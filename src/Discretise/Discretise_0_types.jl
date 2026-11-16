@@ -1,6 +1,7 @@
 export AbstractScheme, AbstractBoundary
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
+export WallCoordinate, KBased, Spalding
 # export Constant, Linear, Upwind, LUST
 export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, LimitedLinearUpwind
 export BoundedUpwind
@@ -121,6 +122,66 @@ y_plus_laminar(E, kappa) = begin
     yL
 end
 
+# --- wall coordinate -------------------------------------------------------
+"""
+    WallCoordinate
+
+How a wall function obtains the friction velocity `u_tau`, and with it `y+`,
+`dU/dy` and the log-layer `omega`. Selected per patch with the `wall_coord`
+keyword of [`KWallFunction`](@ref), [`OmegaWallFunction`](@ref) and
+[`NutWallFunction`](@ref).
+
+Carried as a singleton in a type parameter so the branch resolves at compile
+time and the struct stays `isbits` for GPU execution.
+"""
+abstract type WallCoordinate end
+
+"""
+    KBased() <: WallCoordinate
+
+`u_tau = cmu^0.25*sqrt(k)`, the equilibrium Launder-Spalding estimate. Default,
+and the historical behaviour of every wall function here.
+
+The weakness is circular: `y+` is built from `k`, the wall treatment is selected
+on `y+`, and the wall treatment sets the production of `k`. A transient dip in
+`k` therefore changes the wall treatment, which is how the near-wall latch
+documented at `ω_blend` becomes possible. Use [`Spalding`](@ref) where `k` is
+not reliable - a boiling or bubbly wall, where the near-wall mixture viscosity
+and density swing by an order of magnitude as void appears.
+"""
+struct KBased <: WallCoordinate end
+
+"""
+    Spalding() <: WallCoordinate
+
+`u_tau` from Spalding's single formula for the law of the wall, solved by Newton
+iteration on the near-wall tangential velocity:
+
+    y+ = u+ + (1/E)*[exp(k*u+) - 1 - k*u+ - (k*u+)^2/2 - (k*u+)^3/6]
+
+One smooth relation valid continuously from the wall through the buffer layer
+into the log layer, so nothing switches on `y+` anywhere, and `k` does not enter
+at all. That breaks the `k -> y+ -> P_k -> k` loop, which has no physical
+content - it is an artefact of using `k` to define the wall coordinate.
+
+`U` near the wall is set by the pressure gradient and the inlet, so unlike `k` it
+cannot collapse. The trade is that any `u_tau`-from-velocity form assumes a local
+equilibrium layer, so it is wrong in separation and at stagnation where the
+tangential velocity vanishes - but it degrades there rather than latching,
+because recovery does not depend on the quantity that collapsed.
+
+Spalding's original cubic term is retained; OpenFOAM's `nutUSpaldingWallFunction`
+drops it, which makes a small difference in the buffer layer only.
+"""
+struct Spalding <: WallCoordinate end
+
+wall_coordinate(c::WallCoordinate) = c
+wall_coordinate(s::Symbol) =
+    s === :k         ? KBased()   :
+    s === :spalding  ? Spalding()  :
+    throw(ArgumentError(
+        "`wall_coord` must be :k or :spalding (or a WallCoordinate), got :$s"))
+
 # Kwall function structure and constructor
 struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
     ID::I 
@@ -129,27 +190,31 @@ struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure KWallFunction
 
-@kwdef struct KWallFunctionValue{F<:AbstractFloat}
+@kwdef struct KWallFunctionValue{F<:AbstractFloat,C<:WallCoordinate}
     kappa::F
     beta1::F
     cmu::F
     B::F
     E::F
     yPlusLam::F
+    coord::C = KBased()
 end
 Adapt.@adapt_structure KWallFunctionValue
 
 adapt_value(value::KWallFunctionValue, mesh) = begin
     F = _get_float(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    KWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
+    (; kappa, beta1, cmu, B, E, yPlusLam, coord) = value
+    KWallFunctionValue{F,typeof(coord)}(
+            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+            coord=coord
             )
 end
-KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
+KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8,
+              wall_coord=:k) = begin
     yPlusLam = y_plus_laminar(E, kappa)
     KWallFunction(name, KWallFunctionValue(
-        kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
+        kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+        coord=wall_coordinate(wall_coord)))
 end
 # Omega wall function structure and constructor
 struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
@@ -159,29 +224,33 @@ struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure OmegaWallFunction
 
-@kwdef struct OmegaWallFunctionValue{F<:AbstractFloat}
+@kwdef struct OmegaWallFunctionValue{F<:AbstractFloat,C<:WallCoordinate}
     kappa::F
     beta1::F
     cmu::F
     B::F
     E::F
     yPlusLam::F
+    coord::C = KBased()
 end
 Adapt.@adapt_structure OmegaWallFunctionValue
 
 adapt_value(value::OmegaWallFunctionValue, mesh) = begin
     F = _get_float(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    OmegaWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
+    (; kappa, beta1, cmu, B, E, yPlusLam, coord) = value
+    OmegaWallFunctionValue{F,typeof(coord)}(
+            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+            coord=coord
             )
 end
 
-OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
+OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8,
+                  wall_coord=:k) = begin
     yPlusLam = y_plus_laminar(E, kappa)
     OmegaWallFunction(
         name, OmegaWallFunctionValue(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam)
+            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+            coord=wall_coordinate(wall_coord))
         )
 end
 
@@ -193,27 +262,32 @@ struct NutWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure NutWallFunction
 
-@kwdef struct NutWallFunctionValue{F<:AbstractFloat}
+@kwdef struct NutWallFunctionValue{F<:AbstractFloat,C<:WallCoordinate}
     kappa::F
     beta1::F
     cmu::F
     B::F
     E::F
     yPlusLam::F
+    coord::C = KBased()
 end
 Adapt.Adapt.@adapt_structure NutWallFunctionValue
 
 adapt_value(value::NutWallFunctionValue, mesh) = begin
     F = _get_float(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    NutWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
+    (; kappa, beta1, cmu, B, E, yPlusLam, coord) = value
+    NutWallFunctionValue{F,typeof(coord)}(
+            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+            coord=coord
             )
 end
 
-NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
+NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8,
+                wall_coord=:k) = begin
     yPlusLam = y_plus_laminar(E, kappa)
-    NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
+    NutWallFunction(name, NutWallFunctionValue(
+        kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam,
+        coord=wall_coordinate(wall_coord)))
 end
 # Nut mixing-length wall function (LES wall model, no TKE required)
 struct NutMixingLengthWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction

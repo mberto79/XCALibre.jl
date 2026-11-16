@@ -371,7 +371,16 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
     r0 = _initial_residual_norm!(solver, phiEqn, values, b, x, config)
     # x₀ already meets the target: Krylov.jl's iterate would be stale
-    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res
+    if !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0)
+        # Gate G1: a solve that converged in zero iterations is still a solve, and
+        # the monitor has to see it. Without this, a problem already sitting at its
+        # exact solution records NOTHING, and `check_linear_convergence` cannot
+        # tell "every solve converged" from "no solve ever ran" - it reports the
+        # latter as a failure. `record_linear_solve!` recomputes the true residual
+        # from A, values and b, so iterations=0 is the only thing it needs told.
+        record_linear_solve!(phiEqn, setup, component, config, 0)
+        return res
+    end
     # R and Fx are scratch once `residual` has summed them
     scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
@@ -391,6 +400,13 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
 
     _krylov_converged(solver) || _warn_unconverged(phiEqn, setup, component,
         solver.stats.status, Krylov.iteration_count(solver), config)
+
+    # Gate G1: hand the linear-solve statistics to the residual monitor.
+    # Safe here even though `record_linear_solve!` borrows the equation's R/Fx
+    # scratch: `res` above is computed from x0 BEFORE the solve, so it is
+    # already a scalar and cannot be disturbed by this call.
+    record_linear_solve!(phiEqn, setup, component, config,
+                         Krylov.iteration_count(solver))
     return res
 end
 
@@ -402,6 +418,7 @@ function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, compone
     apply_smoother!(setup.smoother, values, A, b, config.hardware)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
+    record_linear_solve!(phiEqn, setup, component, config, iterations)
     return res
 end
 

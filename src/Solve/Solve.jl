@@ -3,6 +3,7 @@ module Solve
 using Adapt
 using Krylov
 using Statistics
+using Printf
 using SparseArrays
 using LinearOperators
 # using LDLFactorizations
@@ -33,6 +34,7 @@ include("Solve_1_Krylov_solvers.jl")
 include("Solve_1_mixed_precision.jl")
 include("Solve_1_api.jl")
 include("Solve_2_lagged_terms.jl")
+include("Solve_2_monitor.jl")
 include("AMG/AMG.jl")
 include("Solve_3_preconditioner_table.jl")
 

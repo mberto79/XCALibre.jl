@@ -504,6 +504,35 @@ NutWallFunction(name)
 ```
 - `name` is a symbol providing the boundary name
 
+#### Wall coordinate
+
+All three of the conditions above derive `y+`, `dU/dy` and the log-layer `omega`
+from a friction velocity, and accept a `wall_coord` keyword selecting how that
+friction velocity is obtained:
+
+```julia
+KWallFunction(name; wall_coord=:k)          # default
+KWallFunction(name; wall_coord=:spalding)
+```
+
+- `:k` uses the equilibrium estimate `u_tau = cmu^0.25*sqrt(k)`. This is the
+  default and the historical behaviour.
+- `:spalding` solves Spalding's single formula for the law of the wall on the
+  near-wall tangential velocity, so `k` does not enter the wall treatment at all.
+
+Prefer `:spalding` where `k` is not a reliable quantity at the wall. With `:k`
+the wall coordinate is built from `k`, the wall treatment is selected on that
+coordinate, and the wall treatment sets the production of `k` — so a transient
+dip in `k` changes the wall treatment. In a boiling or bubbly near-wall flow,
+where the mixture viscosity and density change by an order of magnitude as void
+appears, that feedback can depress the wall layer. `U` near the wall is set by
+the pressure gradient and the inlet and cannot collapse in the same way.
+
+Spalding assumes a local equilibrium layer, so it is not appropriate in
+separated flow or at a stagnation point where the tangential velocity vanishes.
+Set it per patch, so a heated or boiling wall can use `:spalding` while the rest
+of the domain keeps `:k`.
+
 ### Assigning conditions (macro)
 
 XCALibre.jl requires that a boundary condition is assigned to every single patch in the domain (as defined within the mesh object) for every field that is part of the solution. To facilitate this process, XCALibre.jl provides the `@assign` macro for convenience. The `@assign` macro has the following signature:

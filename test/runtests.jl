@@ -81,6 +81,20 @@ const TIERS = [
         "unit/Postprocess/test_post_process_steady.jl",
         "unit/Postprocess/test_viscous_force_bcs.jl",
         "unit/Postprocess/test_probe.jl",
+
+        # LH2 phase 1 (tank). Physics closures for two-phase self-pressurisation:
+        # tabulated real-fluid properties, Peng-Robinson, the phase-change models
+        # and the two-phase energy equation. All pure unit tests.
+        "unit/ModelPhysics/unit_test_phase_properties.jl",
+        "unit/ModelPhysics/unit_test_property_tables.jl",
+        "unit/ModelPhysics/unit_test_peng_robinson.jl",
+        "unit/ModelPhysics/unit_test_phase_change.jl",
+        "unit/ModelPhysics/unit_test_phase_change_relaxation.jl",
+        "unit/ModelPhysics/unit_test_twophase_energy.jl",
+        "unit/ModelPhysics/unit_test_compressible_ullage.jl",
+        "unit/Discretise/unit_test_fixed_heat_flux.jl",
+        # Skips cleanly unless examples/0_GRIDS/ksite_wedge/constant/polyMesh exists.
+        "unit/Mesh/unit_test_ksite_wedge_mesh.jl",
     ],
     "cases" => [
         "cases/test_2d_laplace_steady.jl",

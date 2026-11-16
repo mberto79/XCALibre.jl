@@ -1,0 +1,44 @@
+# K-Site LH2 tank self-pressurisation - ullage pressure history
+# Case K(i): 50% fill, wall heat flux 3.5 W/m^2, initial pressure ~103 kPa
+#
+# Experiment: Hasan, Lin & Van Dresar (1991), NASA TM-103804, K-Site tank.
+# Digitised values as supplied with the dataset of Fernandes et al., Int. J. Heat
+# Mass Transfer 256 (2026) 128067.
+# Extracted from ACFDComparisonofInterfacialPhaseChangeModels-ExpData-KSite-MHTB.xlsx
+# sheet1 columns Time_P_K3/P_K3 (K3 = the 3.5 W/m^2 case).
+time_s,pressure_Pa
+112.691,103498
+1841.05,107954
+3671.17,111536
+5501.52,115205
+7383.67,118786
+9108.84,122018
+10884.7,124725
+12608,127258
+14435.6,129877
+16313.9,131972
+18088.4,134154
+19966.9,136336
+21689.8,138693
+23517.4,141313
+25344.8,143845
+27172.4,146464
+29000.5,149259
+30725,152228
+32553.1,155023
+34277.6,157992
+36157.2,160612
+37933.7,163581
+39709.8,166376
+41590.3,169345
+43418.9,172314
+45143.3,175284
+46816,178341
+48696.4,181223
+50421.1,184280
+52249.8,187336
+54026.6,190393
+55855.1,193363
+57683.9,196419
+59460.6,199476
+61289.6,202621

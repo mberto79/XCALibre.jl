@@ -23,6 +23,9 @@ processor*/
 
 !NIST_*.csv
 !test/CBC_Data/*.csv
+# experimental reference data for the validation cases: these are the measured
+# traces the cases are scored against, so they belong in the repo
+!test/cases/data/*.csv
 *.txt
 CLAUDE.md
 AGENTS.md

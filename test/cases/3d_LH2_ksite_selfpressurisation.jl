@@ -18,7 +18,8 @@
 #  Runs end to end: the two-phase energy equation, `FixedHeatFlux`, the
 #  compressible ideal-gas ullage and the phase change models are all in place.
 #  Known deviations from the paper, each marked where it occurs below:
-#    - isothermal start instead of the measured initial profile   # TO OBTAIN
+#    - the ullage above z = +0.415 m is a linear extrapolation of the measured
+#      T105->T138 gradient; the top 0.55 m of the profile is unmeasured
 #    - heat flux applied to the fluid, not through a conjugate wall # SIMPLIFICATION
 #    - vapour transport properties (mu, k, cp) held constant, where the paper
 #      uses temperature-dependent NIST values for both phases       # SIMPLIFICATION
@@ -46,6 +47,7 @@
 
 using XCALibre
 using Test
+using Printf
 
 # -----------------------------------------------------------------------------
 # Case selection  (paper Table 1 and Table 3)
@@ -61,6 +63,12 @@ FILL_LEVEL  = 0.50          # both K-Site cases; 50% => flat interface at z = 0
 p_operating = 103.0e3       # [Pa] initial tank pressure (paper Table 3)
 
 DURATION = 4*3600.0   # [s] run for 4 hr to reach the measured data, not the full 17.5 hr
+# Smoke runs: XCAL_KSITE_DURATION=120 shortens the run without editing the case.
+# The end-of-run comparison against the measured trace is only meaningful over
+# the full window, so a shortened run reports but does not assert against it.
+DURATION = parse(Float64, get(ENV, "XCAL_KSITE_DURATION", string(DURATION)))
+SHORT_RUN = DURATION < 4*3600.0
+SHORT_RUN && @warn "Shortened run: the measured-trace comparison will not be asserted" DURATION
 
 # -----------------------------------------------------------------------------
 # Phase change model  (paper Sec. 3.4, Table 4 - baseline coefficients marked *)
@@ -116,8 +124,8 @@ end
 #     julia --project=. examples/0_GRIDS/split_tankwall.jl \
 #         examples/0_GRIDS/ksite_wedge_opt examples/0_GRIDS/ksite_wedge_opt_split
 # then validate with
-#     julia --project=. test/unit_test_ksite_wedge_mesh.jl \
-#         examples/0_GRIDS/ksite_wedge_opt
+#     XCAL_KSITE_DIR=examples/0_GRIDS/ksite_wedge_opt julia --project=test \
+#         test/unit/Mesh/unit_test_ksite_wedge_mesh.jl
 #
 # 4984 cells, graded to 1.16 mm at the wall and 5.00 mm at the interface. Every
 # block edge is graded from the cell it has to match across the seam, so the
@@ -144,12 +152,102 @@ z_fill = 0.0        # 50% fill of an ellipsoid => interface at the equator
 # valid 21.01-32.27 K. At 103 kPa this gives T_sat ~ 20.43 K.
 T_sat_0 = 20.43
 
-# The paper applies the measured initial temperature profile (varying with
-# height only) from Van Dresar et al. for the K-Site cases, rather than an
-# isothermal start - Hasan notes this materially changes the early
-# pressurisation rate. That profile is not in the repo; an isothermal start at
-# T_sat is used here as a stand-in and is a known deviation.  # TO OBTAIN
-T_liquid_0 = T_sat_0
+# -----------------------------------------------------------------------------
+# Measured initial temperature profile
+# -----------------------------------------------------------------------------
+# The paper applies the measured initial profile (varying with height only) from
+# Van Dresar et al. rather than an isothermal start, and Hasan notes this
+# materially changes the EARLY pressurisation rate - which is most of what a
+# 4 hr window sees. The profile is the t = 0 sample of each thermocouple in the
+# dataset supplied with Fernandes et al., read from the data file rather than
+# hardcoded so the initial condition cannot drift away from the trace the run is
+# later scored against.
+#
+# Sensor names are read as centimetres above the tank bottom, so z = h - b_semi.
+# That reading is UNCONFIRMED against NASA TM-103804 (see the data file header).
+# It is deliberately the SAME reading the probe block uses: if the heights are
+# wrong they are wrong identically in the initial condition and in the
+# comparison, so the two can never disagree with each other.
+#
+#   sensor   h [m]    z [m]     T0 [K]    vs T_sat_0
+#   T138     1.38    +0.4150   22.8017    +2.3717   ullage, strongly superheated
+#   T105     1.05    +0.0850   20.9608    +0.5308   ullage, just above interface
+#   T24      0.24    -0.7250   20.0001    -0.4299   liquid, subcooled bulk
+#
+# So the tank does NOT start at equilibrium: the ullage holds 2.4 K of stored
+# superheat and the bulk liquid is 0.43 K subcooled. An isothermal start at
+# T_sat discards both.
+INITIAL_PROFILE_SENSORS = [("T24", 0.24), ("T105", 1.05), ("T138", 1.38)]
+
+"""Smallest-time sample of each named sensor, as (z, T) sorted by z."""
+function _measured_initial_profile(path, sensors, b_semi)
+    first_sample = Dict{String,Tuple{Float64,Float64}}()   # sensor => (t, T)
+    for ln in eachline(path)
+        (isempty(ln) || startswith(ln, "#") || startswith(ln, "sensor")) && continue
+        f = split(ln, ',')
+        length(f) == 3 || continue
+        name = String(strip(f[1]))
+        t, T = parse(Float64, f[2]), parse(Float64, f[3])
+        if !haskey(first_sample, name) || t < first_sample[name][1]
+            first_sample[name] = (t, T)
+        end
+    end
+    pts = Tuple{Float64,Float64}[]
+    for (name, h) in sensors
+        haskey(first_sample, name) ||
+            error("sensor $name not found in $path - cannot build the initial profile")
+        push!(pts, (h - b_semi, first_sample[name][2]))
+    end
+    return sort!(pts; by = first)
+end
+
+# The interface is pinned to saturation. This is a physical constraint, not a
+# measurement: a liquid-vapour interface in equilibrium sits at the saturation
+# temperature of the local pressure. It also makes the initial phase-change flux
+# identically zero, so the run starts from interfacial equilibrium and the early
+# pressurisation comes from the wall flux and the stored ullage superheat rather
+# than from a seeded interfacial jump.
+INITIAL_PROFILE = sort!(
+    vcat(_measured_initial_profile(
+             joinpath(@__DIR__, "data", "ksite_Ki_3.5Wm2_temperatures.csv"),
+             INITIAL_PROFILE_SENSORS, b_semi),
+         [(z_fill, T_sat_0)]);
+    by = first)
+
+# THE TWO UNCONSTRAINED REGIONS. Three sensors and one pinned interface fix the
+# profile only between z = -0.725 and z = +0.415. Outside that:
+#
+#   below T24 (z < -0.725, the lowest 0.24 m): held at the T24 reading. In a
+#       self-pressurising tank the stratified layer is concentrated near the
+#       interface and the bulk below is close to uniform, so extending the
+#       deepest reading downwards is the minimal assumption.
+#
+#   above T138 (z > +0.415, the top 0.55 m - more than half the ullage height):
+#       genuinely unconstrained, and it matters, because it sets the initial
+#       ullage mean temperature and hence rho_v = p/(R*T).
+#         :linear  continues the measured T105 -> T138 gradient (5.58 K/m),
+#                  giving ~25.9 K at the dome.
+#         :flat    holds 22.80 K above the last sensor.
+#       `:linear` is the default: the dome is the heated boundary, so a
+#       zero-gradient ullage cap over half its height contradicts the only
+#       mechanism in the problem. It is an extrapolation over 0.55 m and is
+#       flagged as such - the two settings differ by ~6% in initial ullage
+#       density, so this is a real sensitivity and not a formality.
+ULLAGE_EXTRAPOLATION = :linear          # :linear | :flat
+
+"""Initial temperature at height `z`, piecewise linear through `INITIAL_PROFILE`."""
+function T_initial(z)
+    zs, Ts = first.(INITIAL_PROFILE), last.(INITIAL_PROFILE)
+    z <= zs[1] && return Ts[1]
+    if z >= zs[end]
+        ULLAGE_EXTRAPOLATION === :flat && return Ts[end]
+        grad = (Ts[end] - Ts[end-1]) / (zs[end] - zs[end-1])
+        return Ts[end] + grad*(z - zs[end])
+    end
+    i = searchsortedlast(zs, z)
+    w = (z - zs[i]) / (zs[i+1] - zs[i])
+    return Ts[i] + w*(Ts[i+1] - Ts[i])
+end
 
 noSlipVelocity = [0.0, 0.0, 0.0]
 gravity = Gravity([0.0, 0.0, -9.81])   # tank axis is z
@@ -339,10 +437,15 @@ solvers = (
     U = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(),
         convergence=1e-7, relax=1.0, rtol=0.0, atol=1.0e-6),
+    # The compressible multiphase pressure matrix is NOT symmetric, so Cg() is
+    # invalid here (it is accepted on this mesh size and returns an answer - see
+    # the note at the top of the file). Bicgstab() with AMG as the preconditioner
+    # is the 0.7 API; the older `SolverSetup(solver=AMG(mode=Bicgstab()))` form
+    # still runs through a deprecation shim but SILENTLY DISCARDS the
+    # preconditioner argument, which is why it is spelled out properly here.
     p_rgh = SolverSetup(
-        solver = AMG(mode = Bicgstab(),
-        smoother = AMGGaussSeidel(sweep = AMGForwardSweep())), 
-        preconditioner=Jacobi(),
+        solver = Bicgstab(),
+        preconditioner = AMG(Pairwise(), smoother = GaussSeidel()),
         convergence=1e-7, relax=1.0, rtol=0.0, atol=1.0e-8),
     alpha = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(),
@@ -417,7 +520,20 @@ if z_fill != 0.0
         max_corner = [ a_semi,  a_semi,  z_fill+1e-6],
         config = config)
 end
-initialise!(model.energy.T, T_liquid_0)
+# Stratified start, per `T_initial` above. Built on the host and copied, so the
+# same code path works on a GPU backend: `adapt` preserves cell ordering.
+initialise!(model.energy.T, T_sat_0)
+copyto!(model.energy.T.values, [T_initial(c.centre[3]) for c in mesh.cells])
+let Tv = Array(model.energy.T.values)
+    @info "Initial temperature profile applied" extrapolation=ULLAGE_EXTRAPOLATION
+    for (z, T) in INITIAL_PROFILE
+        @printf("     anchor  z = %+7.4f m   T = %8.4f K
+", z, T)
+    end
+    @printf("     field   min %8.4f K   max %8.4f K   mean %8.4f K
+",
+            minimum(Tv), maximum(Tv), sum(Tv)/length(Tv))
+end
 initialise!(model.fluid.alpha, 0.0)                       # vapour everywhere
 setField_Box!(
     mesh = mesh,

@@ -460,24 +460,75 @@ evaporation:
 
 `pc === nothing` zeroes the field, which is the no-phase-change case. `area`
 selects the interfacial area closure - see [`AbstractInterfacialArea`](@ref).
+
+`donor_eps` applies the DONOR GATE - see [`_donor_gate`](@ref). A negative value
+(the default) leaves it off, which is the historical behaviour.
 """
 function phase_change_rate!(mdot, ::Nothing, area, alpha, gradAlphaMag, T, p_abs,
-                            rho_l, rho_v, sat, L, R_sp, config)
+                            rho_l, rho_v, sat, L, R_sp, config; donor_eps=-one(Float64))
     fill!(mdot.values, zero(eltype(mdot.values)))
     return nothing
 end
 
 function phase_change_rate!(mdot, pc::AbstractPhaseChangeModel, area, alpha,
                             gradAlphaMag, T, p_abs, rho_l, rho_v, sat, L, R_sp,
-                            config)
+                            config; donor_eps=-one(eltype(mdot.values)))
     (; hardware) = config
     (; backend, workgroup) = hardware
 
     ndrange = length(mdot)
     kernel! = _phase_change_rate!(_setup(backend, workgroup, ndrange)...)
     kernel!(mdot, pc, area, alpha, gradAlphaMag, T, p_abs, rho_l, rho_v, sat, L, R_sp,
-            Val(uses_interfacial_area(pc)))
+            Val(uses_interfacial_area(pc)), eltype(mdot.values)(donor_eps))
     return nothing
+end
+
+"""
+    _donor_gate(mdot, a_l, eps) -> mdot
+
+Zero the rate where the phase it would CONSUME is absent from the cell.
+
+`ResolvedInterface` closes the interfacial area as `a_i = |grad(alpha)|`, and a
+Gauss gradient is nonzero in the NEIGHBOURS of the interface, not only in the
+cells the interface passes through. So a cell holding one phase only still gets
+`a_i > 0` and therefore a nonzero rate - an interfacial area in a cell with no
+interface in it. Condensation there has no vapour to condense, evaporation no
+liquid to evaporate.
+
+MEASURED (K-Site tank, 4984 cells, 2500 steps): ~502 cells/step leave `[0, 1]`
+before `clamp_alpha_donor!` puts them back, and 99.9% of them sit at exactly
+`alpha = 0` or `alpha = 1`. Only ~102 cells/step hold an intermediate `alpha`,
+so the offending set is five times the resolved interface itself.
+
+### What the gate does and does not change
+
+`clamp_alpha_donor!` already rescales `mdot` wherever it clamps, and the energy
+and pressure equations are assembled AFTER it, so the rate those see is already
+the one `alpha` accepted - the gate does not fix a mass or energy inconsistency.
+What it removes is the phantom source's effect on everything evaluated BEFORE the
+clamp: the bounds `mules_limit!` computes, and the lagged rate `relax_source!`
+carries into the next step.
+
+### It costs interfacial area
+
+`integral(|grad(alpha)|)` through the interface recovers its area only if the
+whole support of the gradient is kept. For a one-cell-smeared step
+`alpha = [1, 1, 0.5, 0, 0]` the three nonzero gradient magnitudes are
+`0.25/h, 0.5/h, 0.25/h`, summing to exactly the area; gating one end removes a
+quarter of it. The gate is therefore not conservative, and the right comparison
+is against the measured pressurisation rate, not against boundedness alone.
+
+The gate is ONE-SIDED, which is what keeps that cost to one end: a pure-liquid
+cell may still evaporate, a pure-vapour cell may still condense.
+"""
+@inline function _donor_gate(mdot, a_l, eps)
+    eps < zero(eps) && return mdot                      # gate off
+    if mdot > zero(mdot)                                # evaporation: needs liquid
+        return a_l > eps ? mdot : zero(mdot)
+    elseif mdot < zero(mdot)                            # condensation: needs vapour
+        return a_l < one(a_l) - eps ? mdot : zero(mdot)
+    end
+    return mdot
 end
 
 """
@@ -501,7 +552,7 @@ uses_interfacial_area(::Lee) = false
 
 @kernel inbounds=true function _phase_change_rate!(
     mdot, pc, area, alpha_l, gradAlphaMag, T, p_abs, rho_l, rho_v, sat, L, R_sp,
-    area_scaled)
+    area_scaled, donor_eps)
     i = @index(Global)
     t = T[i]
     p = p_abs[i]
@@ -510,7 +561,8 @@ uses_interfacial_area(::Lee) = false
     flux = interfacial_mass_flux(pc, a_l, t, p, T_sat,
                                  rho_l[i], rho_v[i], sat, L, R_sp)
     # `Val` so the branch resolves at compile time and the kernel stays GPU-safe.
-    mdot[i] = _scale_by_area(area_scaled, flux, area, a_l, gradAlphaMag[i])
+    rate = _scale_by_area(area_scaled, flux, area, a_l, gradAlphaMag[i])
+    mdot[i] = _donor_gate(rate, a_l, donor_eps)
 end
 
 # `a_i = 6*a*(1 - a)/d` is symmetric under `a -> 1 - a`, so the dispersed closure

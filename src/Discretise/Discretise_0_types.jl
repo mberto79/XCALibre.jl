@@ -74,6 +74,7 @@ scheme to first order at extrema and discontinuities.
 """
 struct LimitedLinearUpwind <: AbstractScheme end
 struct BoundedUpwind <: AbstractScheme end
+
 struct Gauss <: AbstractScheme end
 struct Midpoint <: AbstractScheme end
 

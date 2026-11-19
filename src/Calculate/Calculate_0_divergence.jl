@@ -1,5 +1,6 @@
 export Div
-export div! 
+export div!
+export div_advective!
 
 # Define Divergence type and functionality
 
@@ -165,6 +166,83 @@ end
         end
     end
 end
+"""
+    div_advective!(phi, psif, phif, alpha, config)
+
+Cell values of `div(psif) - alpha*div(phif)`, accumulated as ONE face sum:
+
+    phi[i] = (1/V_i) * sum_f nsign_f * (psif[f] - alpha[i]*phif[f])
+
+Algebraically this is just the difference of two divergences, but it is not the
+same computation. Forming it face by face makes each contribution
+`psif[f] - alpha[i]*phif[f]` small wherever the face value of the advected
+quantity matches the cell value, and EXACTLY zero where they agree in floating
+point - so a cell whose faces all carry the cell's own value contributes nothing,
+whatever the magnitude of the fluxes through it.
+
+Taking two separate divergences and subtracting them afterwards (the obvious
+spelling) instead forms two large sums, divides each by the volume, and relies on
+the difference of the rounded results. For the VOF alpha equation's advective
+form, `div(alpha*u) - alpha*div(u)`, that difference is the whole term.
+
+Used by `advance_alpha!`. `psif` is the advected flux (here the MULES-limited
+`alpha_f*phi_f`), `phif` the raw volumetric/mass flux, and `alpha` the cell field
+being advected.
+"""
+function div_advective!(phi::ScalarField, psif::FaceScalarField,
+                        phif::FaceScalarField, alpha, config)
+    mesh = phi.mesh
+    (; cells, cell_nsign, cell_faces, faces) = mesh
+    (; hardware) = config
+    (; backend, workgroup) = hardware
+    F = _get_float(mesh)
+
+    ndrange = length(cells)
+    kernel! = _sized(div_advective_kernel!, backend, workgroup, ndrange)
+    kernel!(cells, F, cell_faces, cell_nsign, faces, phi, psif, phif, alpha)
+
+    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    ndrange = length(boundary_cells)
+    kernel! = _sized(div_advective_boundary_kernel!, backend, workgroup, ndrange)
+    kernel!(faces, cells, phi, psif, phif, alpha,
+            boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+end
+
+@kernel function div_advective_kernel!(
+    cells::AbstractArray{Cell{TF,SV,UR}}, F, cell_faces, cell_nsign, faces,
+    phi, psif, phif, alpha) where {TF,SV,UR}
+    i = @index(Global)
+
+    @inbounds begin
+        volume, faces_range = cells.volume[i], cells.faces_range[i]
+        a = alpha[i]
+        reduction = zero(TF)
+        for fi ∈ faces_range
+            fID = cell_faces[fi]
+            nsign = cell_nsign[fi]
+            # The subtraction happens HERE, per face, before any summation.
+            reduction += (psif[fID] - a*phif[fID])*nsign
+        end
+        phi.values[i] = reduction/volume
+    end
+end
+
+@kernel function div_advective_boundary_kernel!(
+    faces, cells, phi, psif, phif, alpha,
+    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    j = @index(Global)
+
+    @inbounds begin
+        cID = boundary_cells[j]
+        volume = cells.volume[cID]
+        a = alpha[cID]
+        for k ∈ boundary_cell_faces_range[j]
+            fID = boundary_cell_faces[k]
+            phi.values[cID] += (psif[fID] - a*phif[fID])/volume
+        end
+    end
+end
+
 # Divergence of a cell tensor field scaled by a face coefficient
 
 """

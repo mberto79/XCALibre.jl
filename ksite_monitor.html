@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-Site Live Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  color-scheme: light;
+  --page:#f9f9f7; --surface:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e;
+  --muted:#898781; --grid:#e1e0d9; --baseline:#c3c2b7;
+  --blue:#2a78d6; --orange:#eb6834; --aqua:#1baf7a;
+  --good:#006300; --warn:#eda100; --bad:#e34948;
+  --border:rgba(11,11,11,.10);
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --page:#0d0d0d; --surface:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
+    --muted:#898781; --grid:#2c2c2a; --baseline:#383835;
+    --blue:#3987e5; --orange:#d95926; --aqua:#199e70;
+    --good:#0ca30c; --warn:#c98500; --bad:#e66767;
+    --border:rgba(255,255,255,.10);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --page:#0d0d0d; --surface:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7;
+  --muted:#898781; --grid:#2c2c2a; --baseline:#383835;
+  --blue:#3987e5; --orange:#d95926; --aqua:#199e70;
+  --good:#0ca30c; --warn:#c98500; --bad:#e66767;
+  --border:rgba(255,255,255,.10);
+}
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--page); color:var(--ink);
+  font-family:var(--sans); font-size:15px; line-height:1.5;
+  padding:24px 16px 48px;
+}
+.wrap{max-width:1320px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;margin-bottom:6px}
+h1{font-size:23px;font-weight:600;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.sub{color:var(--ink2);font-size:13.5px;margin:4px 0 0}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,select,input{
+  font:inherit;font-size:13px;color:var(--ink);background:var(--surface);
+  border:1px solid var(--border);border-radius:7px;padding:6px 11px;cursor:pointer;
+}
+button:hover{border-color:var(--muted)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+input[type=number]{width:92px;cursor:text;font-family:var(--mono)}
+label{font-size:12.5px;color:var(--ink2)}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 10px}
+.chip{
+  background:var(--surface);border:1px solid var(--border);border-radius:9px;
+  padding:9px 13px;min-width:116px;
+}
+.chip .k{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.chip .v{font-family:var(--mono);font-size:17px;font-weight:500;margin-top:2px;font-variant-numeric:tabular-nums}
+.chip .v.sm{font-size:14px}
+
+.bar{height:6px;background:var(--grid);border-radius:99px;overflow:hidden;margin:6px 0 22px}
+.bar>i{display:block;height:100%;background:var(--blue);width:0;transition:width .4s ease}
+
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:14px 14px 8px}
+.panel h2{font-size:13.5px;font-weight:600;margin:0 0 2px;color:var(--ink)}
+.panel p.note{font-size:11.5px;color:var(--muted);margin:0 0 8px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:8px}
+th,td{text-align:right;padding:7px 10px;border-bottom:1px solid var(--grid)}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+td{font-family:var(--mono);font-variant-numeric:tabular-nums}
+td:first-child{font-family:var(--sans)}
+.metrics{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:14px;margin-top:16px}
+.metrics h2{font-size:13.5px;font-weight:600;margin:0 0 2px}
+.tbl-wrap{overflow-x:auto}
+.ok{color:var(--good)} .mid{color:var(--warn)} .off{color:var(--bad)}
+.err{background:var(--surface);border:1px solid var(--bad);border-radius:11px;padding:14px;margin-top:16px;font-size:13.5px}
+.err code{font-family:var(--mono);font-size:12.5px}
+footer{margin-top:22px;font-size:11.5px;color:var(--muted)}
+.dot{display:inline-block;width:7px;height:7px;border-radius:99px;background:var(--muted);margin-right:6px;vertical-align:1px}
+.dot.live{background:var(--good)}
+.dot.stale{background:var(--warn)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>K-Site Live Monitor</h1>
+    <p class="sub">K(i) LH<sub>2</sub> self-pressurisation &mdash; 50% fill, q<sub>w</sub> = 3.5 W m<sup>&minus;2</sup>, Schrage &sigma; = 10<sup>&minus;3</sup></p>
+  </div>
+  <div class="controls">
+    <label for="dur">target&nbsp;s</label>
+    <input id="dur" type="number" value="14400" min="1" step="600">
+    <label for="iv">every</label>
+    <select id="iv">
+      <option value="5000">5 s</option>
+      <option value="15000" selected>15 s</option>
+      <option value="30000">30 s</option>
+      <option value="60000">60 s</option>
+    </select>
+    <button id="pause">Pause</button>
+    <button id="theme">Theme</button>
+  </div>
+</header>
+
+<div class="chips" id="chips"></div>
+<div class="bar"><i id="bar"></i></div>
+
+<div class="grid">
+  <div class="panel">
+    <h2>A &nbsp; Ullage pressure</h2>
+    <p class="note">line = XCALibre &nbsp;&middot;&nbsp; circles = measured (Hasan et al. 1991)</p>
+    <div id="pA"></div>
+  </div>
+  <div class="panel">
+    <h2>B &nbsp; Pressure rise, each series referenced to its own p&#8320;</h2>
+    <p class="note">the discriminating metric &mdash; absolute pressure divides the error by the initial charge</p>
+    <div id="pB"></div>
+  </div>
+  <div class="panel">
+    <h2>C &nbsp; Pressurisation rate</h2>
+    <p class="note">solid = XCALibre fitted over 600 s &nbsp;&middot;&nbsp; bars = measured secants, dotted = sim over the same interval</p>
+    <div id="pC"></div>
+  </div>
+  <div class="panel">
+    <h2>D &nbsp; Thermal stratification</h2>
+    <p class="note">lines = XCALibre &nbsp;&middot;&nbsp; circles = measured &nbsp;&middot;&nbsp; colour = sensor</p>
+    <div id="pD"></div>
+  </div>
+</div>
+
+<div class="metrics">
+  <h2>Current error</h2>
+  <p class="note" style="color:var(--muted);font-size:11.5px;margin:0 0 4px">
+    measured values interpolated to the simulated time; rise referenced to each series' own back-extrapolated p&#8320;</p>
+  <div class="tbl-wrap"><table id="tbl"><tbody></tbody></table></div>
+</div>
+
+<div id="err"></div>
+
+<footer>
+  Reads <code>ksite_p_ullage.csv</code>, <code>ksite_T138/T105/T24.csv</code> and
+  <code>test/cases/data/ksite_Ki_3.5Wm2_*.csv</code> from the directory this page is served from.
+  Measurements digitised from Hasan, Lin &amp; Van Dresar (1991) NASA TM-103804, as supplied with
+  Fernandes et al., Int. J. Heat Mass Transfer 256 (2026) 128067.
+</footer>
+
+</div>
+
+<script>
+"use strict";
+
+const SENSORS = [
+  {name:"T138", h:1.38, col:"--blue"},
+  {name:"T105", h:1.05, col:"--orange"},
+  {name:"T24",  h:0.24, col:"--aqua"},
+];
+const B_SEMI = 0.965;
+const WINDOW = 600;            // s, rolling fit for dp/dt
+
+const $ = s => document.querySelector(s);
+const cv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+/* ---------- loading ---------- */
+async function text(url){
+  const r = await fetch(url + "?t=" + Date.now(), {cache:"no-store"});
+  if(!r.ok) throw new Error(url + " → HTTP " + r.status);
+  return r.text();
+}
+// XCALibre probe CSV: "time,f". Tolerates a torn final line while the solver writes.
+function probe(src){
+  const t=[], v=[];
+  for(const ln of src.split(/\r?\n/)){
+    if(!ln || ln[0]==="#") continue;
+    const f = ln.split(",");
+    if(f.length<2) continue;
+    const a=parseFloat(f[0]), b=parseFloat(f[1]);
+    if(Number.isFinite(a) && Number.isFinite(b)){ t.push(a); v.push(b); }
+  }
+  const o = t.map((x,i)=>[x,v[i]]).sort((p,q)=>p[0]-q[0]);
+  const out=[];
+  for(const p of o){ if(!out.length || out[out.length-1][0]!==p[0]) out.push(p); else out[out.length-1]=p; }
+  return out;
+}
+function measPressure(src){
+  const out=[];
+  for(const ln of src.split(/\r?\n/)){
+    if(!ln || ln[0]==="#" || ln.startsWith("time")) continue;
+    const f=ln.split(","); if(f.length<2) continue;
+    const a=parseFloat(f[0]), b=parseFloat(f[1]);
+    if(Number.isFinite(a)&&Number.isFinite(b)) out.push([a,b]);
+  }
+  return out.sort((p,q)=>p[0]-q[0]);
+}
+function measTemps(src){
+  const m={};
+  for(const ln of src.split(/\r?\n/)){
+    if(!ln || ln[0]==="#" || ln.startsWith("sensor")) continue;
+    const f=ln.split(","); if(f.length<3) continue;
+    const k=f[0].trim(), a=parseFloat(f[1]), b=parseFloat(f[2]);
+    if(!Number.isFinite(a)||!Number.isFinite(b)) continue;
+    (m[k] ||= []).push([a,b]);
+  }
+  for(const k in m) m[k].sort((p,q)=>p[0]-q[0]);
+  return m;
+}
+
+/* ---------- maths ---------- */
+function at(series, q){
+  if(!series.length) return NaN;
+  if(series.length===1) return series[0][1];
+  if(q<=series[0][0]) return series[0][1];
+  if(q>=series[series.length-1][0]) return series[series.length-1][1];
+  let lo=0, hi=series.length-1;
+  while(hi-lo>1){ const mid=(lo+hi)>>1; if(series[mid][0]<=q) lo=mid; else hi=mid; }
+  const [x0,y0]=series[lo], [x1,y1]=series[hi];
+  return y0 + (y1-y0)*(q-x0)/(x1-x0);
+}
+// value at t=0, back-extrapolated from the first two samples
+function atZero(s){
+  if(!s.length) return NaN;
+  if(s.length===1 || s[0][0]<=0) return at(s,0);
+  const [[x0,y0],[x1,y1]] = s;
+  return y0 - (y1-y0)/(x1-x0)*x0;
+}
+function rollingSlope(s, win){
+  const out=[];
+  for(let i=0;i<s.length;i++){
+    const t=s[i][0];
+    let n=0,sx=0,sy=0,sxx=0,sxy=0;
+    for(let j=0;j<s.length;j++){
+      const x=s[j][0]; if(x<t-win/2||x>t+win/2) continue;
+      const y=s[j][1]; n++; sx+=x; sy+=y; sxx+=x*x; sxy+=x*y;
+    }
+    if(n>=3){
+      const d=n*sxx-sx*sx;
+      if(Math.abs(d)>1e-12) out.push([t,(n*sxy-sx*sy)/d]);
+    }
+  }
+  return out;
+}
+const fmt=(x,d=2)=>Number.isFinite(x)?x.toFixed(d):"—";
+
+/* ---------- svg plotting ---------- */
+const NS="http://www.w3.org/2000/svg";
+function el(n,a){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);return e;}
+function ticks(lo,hi,n){
+  if(!(hi>lo)) return [lo];
+  const raw=(hi-lo)/n, mag=Math.pow(10,Math.floor(Math.log10(raw))), norm=raw/mag;
+  const step=(norm<=1?1:norm<=2?2:norm<=5?5:10)*mag;
+  const out=[]; for(let v=Math.ceil(lo/step)*step; v<=hi+1e-9; v+=step) out.push(+v.toFixed(10));
+  return out;
+}
+function plot(host, spec){
+  const W=560, H=330, M={t:12,r:spec.padRight||16,b:44,l:62};
+  host.textContent="";
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":spec.title||""});
+  // Segment data is [x0,x1,y], not [x,y] - expanding it here keeps the y-autoscale
+  // from reading a time value as a magnitude (which silently wrecked panel C).
+  const pts=spec.series.flatMap(s=>
+    s.type==="segments" ? (s.data||[]).flatMap(g=>[[g[0],g[2]],[g[1],g[2]]])
+                        : (s.data||[]));
+  if(!pts.length){
+    svg.appendChild(el("text",{x:W/2,y:H/2,"text-anchor":"middle",fill:cv("--muted"),"font-size":13}))
+       .textContent="waiting for data";
+    host.appendChild(svg); return;
+  }
+  let x0=spec.xlim?spec.xlim[0]:Math.min(...pts.map(p=>p[0]));
+  let x1=spec.xlim?spec.xlim[1]:Math.max(...pts.map(p=>p[0]));
+  let y0=Math.min(...pts.map(p=>p[1])), y1=Math.max(...pts.map(p=>p[1]));
+  if(!(x1>x0)) x1=x0+1;
+  const pad=(y1-y0)*(spec.ypad??0.12) || Math.abs(y1||1)*0.05;
+  y0-=pad; y1+=pad;
+  const X=v=>M.l+(v-x0)/(x1-x0)*(W-M.l-M.r);
+  const Y=v=>H-M.b-(v-y0)/(y1-y0)*(H-M.t-M.b);
+
+  for(const v of ticks(y0,y1,5)){
+    svg.appendChild(el("line",{x1:M.l,x2:W-M.r,y1:Y(v),y2:Y(v),stroke:cv("--grid"),"stroke-width":1}));
+    const tx=el("text",{x:M.l-9,y:Y(v)+4,"text-anchor":"end",fill:cv("--ink2"),"font-size":11,"font-family":"var(--mono)"});
+    tx.textContent=(+v.toFixed(6)).toString(); svg.appendChild(tx);
+  }
+  for(const v of ticks(x0,x1,6)){
+    const tx=el("text",{x:X(v),y:H-M.b+19,"text-anchor":"middle",fill:cv("--ink2"),"font-size":11,"font-family":"var(--mono)"});
+    tx.textContent=(+v.toFixed(3)).toString(); svg.appendChild(tx);
+  }
+  svg.appendChild(el("line",{x1:M.l,x2:W-M.r,y1:H-M.b,y2:H-M.b,stroke:cv("--baseline"),"stroke-width":1}));
+  svg.appendChild(el("line",{x1:M.l,x2:M.l,y1:M.t,y2:H-M.b,stroke:cv("--baseline"),"stroke-width":1}));
+
+  let t=el("text",{x:(M.l+W-M.r)/2,y:H-6,"text-anchor":"middle",fill:cv("--ink2"),"font-size":12});
+  t.textContent=spec.xlabel||""; svg.appendChild(t);
+  t=el("text",{x:14,y:(M.t+H-M.b)/2,"text-anchor":"middle",fill:cv("--ink2"),"font-size":12,
+               transform:`rotate(-90 14 ${(M.t+H-M.b)/2})`});
+  t.textContent=spec.ylabel||""; svg.appendChild(t);
+
+  for(const s of spec.series){
+    const col=cv(s.col||"--blue"), d=s.data||[];
+    if(!d.length) continue;
+    if(s.type==="line"){
+      svg.appendChild(el("path",{d:d.map((p,i)=>(i?"L":"M")+X(p[0])+" "+Y(p[1])).join(" "),
+        fill:"none",stroke:col,"stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round",
+        ...(s.dash?{"stroke-dasharray":s.dash}:{})}));
+    }else if(s.type==="markers"){
+      for(const p of d) svg.appendChild(el("circle",{cx:X(p[0]),cy:Y(p[1]),r:4.5,
+        fill:col,stroke:cv("--surface"),"stroke-width":1.6}));
+    }else if(s.type==="segments"){
+      for(const g of d) svg.appendChild(el("line",{x1:X(g[0]),x2:X(g[1]),y1:Y(g[2]),y2:Y(g[2]),
+        stroke:col,"stroke-width":2,"stroke-linecap":"butt",
+        ...(s.dash?{"stroke-dasharray":s.dash}:{})}));
+    }
+    if(s.label && s.type!=="segments"){
+      const last=d[d.length-1], lx=s.type==="line"?X(last[0])+6:X(last[0])+8;
+      const lb=el("text",{x:lx,y:Y(last[1])+4,fill:col,"font-size":11.5,"font-weight":500});
+      lb.textContent=s.label; svg.appendChild(lb);
+    }
+  }
+  host.appendChild(svg);
+}
+
+/* ---------- state ---------- */
+let timer=null, paused=false, prev=null, rate=null;
+
+function chip(k,v,cls){
+  return `<div class="chip"><div class="k">${k}</div><div class="v ${cls||""}">${v}</div></div>`;
+}
+function hhmm(s){
+  if(!Number.isFinite(s)||s<0) return "—";
+  const h=Math.floor(s/3600), m=Math.floor((s%3600)/60);
+  return h+"h "+String(m).padStart(2,"0")+"m";
+}
+
+async function tick(){
+  const box=$("#err");
+  let sp, sT={}, xp, xT;
+  try{
+    const [a,b,c,d,e,f] = await Promise.all([
+      text("ksite_p_ullage.csv"), text("ksite_T138.csv"), text("ksite_T105.csv"),
+      text("ksite_T24.csv"),
+      text("test/cases/data/ksite_Ki_3.5Wm2_pressure.csv"),
+      text("test/cases/data/ksite_Ki_3.5Wm2_temperatures.csv"),
+    ]);
+    sp=probe(a); sT={T138:probe(b),T105:probe(c),T24:probe(d)};
+    xp=measPressure(e); xT=measTemps(f);
+    box.innerHTML="";
+  }catch(ex){
+    box.innerHTML=`<div class="err"><strong>Cannot read the data files.</strong><br>
+      ${ex.message}<br><br>This page must be <em>served</em>, not opened as a
+      <code>file://</code> URL &mdash; browsers block local fetches. From the repo root run
+      <code>python -m http.server 8000</code> then open
+      <code>http://localhost:8000/ksite_monitor.html</code>.</div>`;
+    return;
+  }
+  if(sp.length<1){ box.innerHTML=`<div class="err">No simulated samples yet &mdash; the run writes its first probe at t = dt.</div>`; return; }
+
+  const tEnd=sp[sp.length-1][0];
+  const dur=Math.max(1,parseFloat($("#dur").value)||14400);
+  const pct=Math.min(100,100*tEnd/dur);
+
+  // rate from successive polls (no log parsing needed)
+  const now=Date.now();
+  if(prev && tEnd>prev.t){
+    const r=(tEnd-prev.t)/((now-prev.w)/1000);
+    rate = rate==null ? r : 0.6*rate+0.4*r;     // light smoothing
+  }
+  if(!prev || tEnd>prev.t) prev={t:tEnd,w:now};
+  const live = prev && (now-prev.w)<120000 && pct<100;
+
+  const sp0=atZero(sp), xp0=atZero(xp);
+  const xpEnd=at(xp,tEnd);
+  const dps=sp[sp.length-1][1]-sp0, dpx=xpEnd-xp0;
+  const eta = (rate&&rate>0&&pct<100) ? (dur-tEnd)/rate : NaN;
+
+  $("#chips").innerHTML =
+    chip("simulated", hhmm(tEnd)) +
+    chip("progress", pct.toFixed(1)+"%") +
+    chip("ullage p", fmt(sp[sp.length-1][1]/1e3,2)+" kPa") +
+    chip("rise error", (Number.isFinite(dpx)&&dpx!==0?(100*(dps-dpx)/dpx>=0?"+":"")+fmt(100*(dps-dpx)/dpx,1)+"%":"—"),
+         Math.abs(100*(dps-dpx)/dpx)<5?"ok":Math.abs(100*(dps-dpx)/dpx)<15?"mid":"off") +
+    chip("speed", rate?fmt(rate,1)+"×":"—","sm") +
+    chip("eta", hhmm(eta),"sm") +
+    chip("updated", `<span class="dot ${live?"live":"stale"}"></span>`+
+         new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}),"sm");
+  $("#bar").style.width=pct+"%";
+
+  const hrs=s=>s/3600, xhi=tEnd*1.04;
+  const inWin=p=>p[0]<=xhi;
+
+  plot($("#pA"),{
+    xlabel:"time  [h]", ylabel:"ullage pressure  [kPa]", xlim:[0,hrs(xhi)],
+    series:[
+      {type:"line",col:"--blue",data:sp.map(p=>[hrs(p[0]),p[1]/1e3])},
+      {type:"markers",col:"--ink",data:xp.filter(inWin).map(p=>[hrs(p[0]),p[1]/1e3])},
+    ]});
+
+  plot($("#pB"),{
+    xlabel:"time  [h]", ylabel:"Δp = p − p₀  [kPa]", xlim:[0,hrs(xhi)],
+    series:[
+      {type:"line",col:"--blue",data:sp.map(p=>[hrs(p[0]),(p[1]-sp0)/1e3])},
+      {type:"markers",col:"--ink",data:xp.filter(inWin).map(p=>[hrs(p[0]),(p[1]-xp0)/1e3])},
+    ]});
+
+  const segX=[], segS=[];
+  for(let i=0;i<xp.length-1;i++){
+    const t0=xp[i][0], t1=xp[i+1][0];
+    if(t1<=0 || t0>=xhi) continue;
+    const lo=Math.max(t0,0), hi=Math.min(t1,xhi);
+    segX.push([hrs(lo),hrs(hi),(xp[i+1][1]-xp[i][1])/(t1-t0)]);
+    const slo=Math.max(t0,0), shi=Math.min(t1,tEnd);
+    if(shi>slo) segS.push([hrs(lo),hrs(hi),(at(sp,shi)-at(sp,slo))/(shi-slo)]);
+  }
+  plot($("#pC"),{
+    xlabel:"time  [h]", ylabel:"dp/dt  [Pa s⁻¹]", xlim:[0,hrs(xhi)], ypad:0.22,
+    series:[
+      {type:"line",col:"--blue",data:rollingSlope(sp,WINDOW).map(p=>[hrs(p[0]),p[1]])},
+      {type:"segments",col:"--ink",data:segX},
+      {type:"segments",col:"--blue",data:segS,dash:"2 3"},
+    ]});
+
+  plot($("#pD"),{
+    xlabel:"time  [h]", ylabel:"temperature  [K]", xlim:[0,hrs(xhi)], padRight:74,
+    series:SENSORS.flatMap(s=>[
+      {type:"line",col:s.col,data:(sT[s.name]||[]).map(p=>[hrs(p[0]),p[1]]),
+       label:`${s.name} ${(s.h-B_SEMI>=0?"+":"")}${(s.h-B_SEMI).toFixed(2)} m`},
+      // >=0 not >=-200: T138's first sample sits at t = -85.4 s in the source
+      // workbook, and the svg does not clip, so it would draw outside the axes.
+      {type:"markers",col:s.col,data:(xT[s.name]||[]).filter(p=>p[0]<=xhi&&p[0]>=0).map(p=>[hrs(p[0]),p[1]])},
+    ])});
+
+  const cls=(v,a,b)=>Math.abs(v)<a?"ok":Math.abs(v)<b?"mid":"off";
+  let rows=`<tr><th>quantity</th><th>XCALibre</th><th>measured</th><th>error</th></tr>`;
+  rows+=`<tr><td>ullage pressure</td><td>${fmt(sp[sp.length-1][1]/1e3,3)} kPa</td>
+    <td>${fmt(xpEnd/1e3,3)} kPa</td>
+    <td class="${cls(100*(sp[sp.length-1][1]-xpEnd)/xpEnd,1,3)}">${fmt(100*(sp[sp.length-1][1]-xpEnd)/xpEnd,2)}%</td></tr>`;
+  rows+=`<tr><td>pressure rise</td><td>${fmt(dps/1e3,3)} kPa</td><td>${fmt(dpx/1e3,3)} kPa</td>
+    <td class="${cls(100*(dps-dpx)/dpx,5,15)}">${fmt(100*(dps-dpx)/dpx,1)}% of rise</td></tr>`;
+  rows+=`<tr><td>mean dp/dt</td><td>${fmt(dps/tEnd,4)} Pa/s</td><td>${fmt(dpx/tEnd,4)} Pa/s</td><td></td></tr>`;
+  for(const s of SENSORS){
+    const d=sT[s.name]||[]; if(!d.length||!xT[s.name]) continue;
+    const sv=d[d.length-1][1], ev=at(xT[s.name],tEnd);
+    rows+=`<tr><td>${s.name} &nbsp;z = ${(s.h-B_SEMI>=0?"+":"")}${(s.h-B_SEMI).toFixed(3)} m</td>
+      <td>${fmt(sv,3)} K</td><td>${fmt(ev,3)} K</td>
+      <td class="${cls(sv-ev,0.3,1.0)}">${(sv-ev>=0?"+":"")}${fmt(sv-ev,3)} K</td></tr>`;
+  }
+  $("#tbl").querySelector("tbody").innerHTML=rows;
+}
+
+function schedule(){
+  if(timer) clearInterval(timer);
+  if(!paused) timer=setInterval(tick, parseInt($("#iv").value,10));
+}
+$("#pause").addEventListener("click",()=>{
+  paused=!paused; $("#pause").textContent=paused?"Resume":"Pause";
+  if(paused){ if(timer) clearInterval(timer); timer=null; } else { tick(); schedule(); }
+});
+$("#iv").addEventListener("change",schedule);
+$("#dur").addEventListener("change",tick);
+$("#theme").addEventListener("click",()=>{
+  const r=document.documentElement;
+  const dark=r.getAttribute("data-theme")==="dark" ||
+    (!r.hasAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+  r.setAttribute("data-theme", dark?"light":"dark");
+  try{ localStorage.setItem("ksite-theme", dark?"light":"dark"); }catch(e){}
+  tick();
+});
+try{
+  const saved=localStorage.getItem("ksite-theme");
+  if(saved) document.documentElement.setAttribute("data-theme",saved);
+}catch(e){}
+
+tick(); schedule();
+</script>
+</body>
+</html>

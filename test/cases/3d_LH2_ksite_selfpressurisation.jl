@@ -70,6 +70,27 @@ DURATION = parse(Float64, get(ENV, "XCAL_KSITE_DURATION", string(DURATION)))
 SHORT_RUN = DURATION < 4*3600.0
 SHORT_RUN && @warn "Shortened run: the measured-trace comparison will not be asserted" DURATION
 
+# STATIONARY INTERFACE, XCAL_KSITE_FREEZE_ALPHA=1.
+#
+# Fernandes et al. Sec. 3.1 hold the interface stationary. We do not, and the
+# consequence is measurable: the free run tracks the measured pressure to ~1 h
+# (+2.6% on rise at 3720 s) and then suffers a 3.9 kPa depressurisation between
+# t = 5220 s and 7680 s that it never recovers from, ending 64.6% low.
+#
+# Freezing alpha removes interface motion as a degree of freedom, so this run
+# answers a question the free run cannot: is the Schrage closure itself right?
+# A frozen run that tracks the measurement puts the defect in VOF transport; one
+# that fails the same way puts it in the phase-change model or the wall load.
+#
+# Outputs are suffixed so a frozen run never overwrites the free-run baseline.
+# `XCAL_KSITE_TAG` suffixes the outputs further, so two runs that differ only in
+# a solver ENV switch (the phase-change donor gate, say) can run side by side in
+# one directory without one silently overwriting the other's probe history. That
+# has already cost one 4 h baseline.
+FREEZE_ALPHA = get(ENV, "XCAL_KSITE_FREEZE_ALPHA", "0") == "1"
+RUN_TAG      = (FREEZE_ALPHA ? "_frozen" : "") * get(ENV, "XCAL_KSITE_TAG", "")
+FREEZE_ALPHA && @info "Stationary interface: alpha held at its initial value (paper Sec. 3.1)"
+
 # -----------------------------------------------------------------------------
 # Phase change model  (paper Sec. 3.4, Table 4 - baseline coefficients marked *)
 # -----------------------------------------------------------------------------
@@ -132,8 +153,29 @@ end
 # worst neighbour volume ratio away from the axis is 1.54 (the previous
 # `ksite_wedge_fine` reached 3.90 at the core/east interface).
 
+# The grading above fixed the seam's VOLUME RATIO (3.90 -> 1.54), but not its
+# other two quality metrics. Exact checkMesh-style numbers for this grid:
+#
+#   region            non-orth med / p95 / MAX   skew med / p95 / MAX
+#   all faces             5.8 / 14.6 / 35.6        0.002 / 0.029 / 0.400
+#   core/east seam       13.6 / 29.7 / 35.6        0.010 / 0.246 / 0.400
+#   everywhere else       5.6 / 14.6 / 22.0        0.002 / 0.029 / 0.198
+#
+# The mesh's single worst face on BOTH metrics is at r=0.445, z=+/-0.408, which
+# is where the persistent velocity artefact sits. These are still comfortably
+# inside checkMesh tolerance (severe is >70 deg and skew >4), so this is the
+# mesh's relatively worst patch, not a bad mesh.
+#
+# XCAL_KSITE_GRID selects the grid. It must be a *_split grid: the solver's
+# boundary list needs tankWallLiqLower / tankWallUllage / tankWallLiqUpper, and
+# the unsplit grids carry a single `tankWall` patch instead.
+#   ksite_wedge_opt_split   4984 cells, seam 35.6 deg / skew 0.400 / volr 1.21
+#   ksite_wedge_split       3378 cells, seam 43.4 deg / skew 0.410 / volr 1.85
+#   ksite_wedge_fine_split 15844 cells, seam 45.2 deg / skew 0.382 / volr 3.37
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
-mesh_file = joinpath(grids_dir, "ksite_wedge_opt_split", "constant", "polyMesh")
+const GRID = get(ENV, "XCAL_KSITE_GRID", "ksite_wedge_opt_split")
+mesh_file = joinpath(grids_dir, GRID, "constant", "polyMesh")
+@info "K-Site grid" grid=GRID
 mesh = FOAM3D_mesh(mesh_file, scale=1.0, integer_type=Int64, float_type=Float64)
 
 backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
@@ -280,12 +322,47 @@ gravity = Gravity([0.0, 0.0, -9.81])   # tank axis is z
 # back to the saturation line part-way up a column; 25 K is inside that at 1 bar
 # (T_sat ~ 20.3 K). Hotter cells - the ullage - read the boundary value, which is
 # weighted by alpha ~ 0 there.
-lh2 = RealFluid(H2(), :liquid; p=(1.0e5, 4e5), T=(19.0, 25.0), np=61, nT=61)
+# INCOMPRESSIBLE LIQUID. `p_ref` evaluates every liquid property at one pressure,
+# so rho = rho(T) and psi is EXACTLY zero.
+#
+# LH2's isothermal compressibility is ~1.2e-8 /Pa, so the whole K(i) rise from
+# 103 to 207 kPa moves the liquid density by ~0.1%, against ~1.4 kg/m^3/K - about
+# 2%/K - from temperature. The pressure dependence is noise; the temperature
+# dependence is the physics, because it is what makes the wall-heated boundary
+# layer buoyant and drives the thermal stratification this case validates.
+#
+# `RealFluid`'s docstring warns against `p_ref` for "a sealed self-pressurising
+# tank, since a zero compressibility cannot pressurise". That applies to the
+# phase that DOES the pressurising. Here that is the vapour, which stays an
+# `IdealGas` with psi = 1/p; the liquid only has to expand with temperature,
+# which `beta(T)` still provides. Locking the liquid alone is the docstring's own
+# worked case: pressure contributes 0.006% to drho/rho where temperature
+# contributes 16%.
+#
+# XCAL_KSITE_COMPRESSIBLE_LIQUID=1 restores rho(p,T) for comparison.
+LIQUID_PSI = get(ENV, "XCAL_KSITE_COMPRESSIBLE_LIQUID", "0") == "1"
+lh2 = LIQUID_PSI ?
+    RealFluid(H2(), :liquid; p=(1.0e5, 4e5), T=(19.0, 25.0), np=61, nT=61) :
+    RealFluid(H2(), :liquid; p=(1.0e5, 4e5), T=(19.0, 25.0), np=61, nT=61,
+              p_ref=p_operating)
+
+# INTERFACE COMPRESSION. `cAlpha` scales the artificial compression velocity
+# MULES adds normal to the interface to keep it sharp:
+# `compr_speed = min(cAlpha * |phi|/|Sf|, phimax)` in `_compression_flux!`.
+# It is a known source of SPURIOUS INTERFACIAL VELOCITY, and surface tension is
+# already zero here, so there is no capillary balance for it to be fighting.
+# cAlpha = 0 turns it off entirely (the flux becomes identically zero - nothing
+# divides by it) at the cost of a progressively smeared interface.
+#
+# Tested because the self-excited slosh is the root cause of both remaining
+# validation errors and this is the last untried lever - see the K-Site slosh
+# notes. XCAL_KSITE_CALPHA=0 to disable, default 1.0 for the reference behaviour.
+CALPHA = parse(Float64, get(ENV, "XCAL_KSITE_CALPHA", "1.0"))
 
 model = Physics(
     time = Transient(),
     fluid = Fluid{Multiphase}(
-        model = VOF(cAlpha=1.0, sigma=0.0),   # surface tension neglected (Sec 3.2)
+        model = VOF(cAlpha=CALPHA, sigma=0.0),   # surface tension neglected (Sec 3.2)
 
         phases = (
             # --- liquid hydrogen (alpha = 1) --------------------------------
@@ -307,6 +384,10 @@ model = Physics(
         h_fg = 446.0e3,             # [J/kg] latent heat (from EOS when available)
         p_operating = p_operating,
         pressure_form = :volume,
+
+        # Stationary interface - see FREEZE_ALPHA above. `false` is the normal
+        # path and changes nothing.
+        alpha_frozen = FREEZE_ALPHA,
         thermo_acoustic = :explicit,
 
         # Local-density `p_rgh` split (the interFoam form), chosen EXPLICITLY.
@@ -352,18 +433,24 @@ model = Physics(
 #    5.0 W        23.3 K            STABLE: ullage |U| flat at 2.3-3.8e-3 for the
 #                                   whole run, T_max rises monotonically
 #
-# Until XCALibre has fluid/solid coupling, the wall is treated the way the paper
-# treats MHTB (Sec. 3.6): a CONSTANT split between the ullage-side and
-# liquid-side wall patches, on the split mesh. Because the true
-# load is transient, the constant used is the TIME-AVERAGE of the Fig. 6(a) curve
-# over this run's `DURATION` - the steady 5 W alone starves the ullage over a
-# short window (measured: pressure rise 66% low over 4 h), while 18 W alone
-# over-heats it for the whole run.
+# Until XCALibre has fluid/solid coupling, the wall is treated as a split between
+# the ullage-side and liquid-side patches on the split mesh - the approach the
+# paper's own conclusions endorse as an alternative to the conjugate solve
+# ("Results with conjugate heat transfer and heat flux split between liquid and
+# vapour, both show good predictability... operating with a heat flux split
+# requires prior knowledge of the heat transfer").
+#
+# The split FOLLOWS Fig. 6(a) IN TIME rather than being a constant. Neither
+# endpoint works alone: the 5 W asymptote starves the ullage over a short window
+# (measured: pressure rise 66% low over 4 h) and 18 W over-heats it for the whole
+# run. A time-average over `DURATION` is exact only at t = DURATION and too cold
+# before it - measured at t = 3720 s, 30% short on ullage energy, pressure rise
+# 21.3% low, T138 1.375 K cold.
 #
 # LIMITATIONS: the endpoints are read off Fig. 6(a) and the decay constant is
-# inferred from "approximately 6 h"; the split applies to K(i) ONLY - this tank,
-# 50% fill, 3.5 W/m2 - and does not transfer to K(ii) or another fill level. The
-# correct treatment is a conjugate solid solve.               # SIMPLIFICATION
+# inferred from the paper's "approximately 6 h"; the split applies to K(i) ONLY -
+# this tank, 50% fill, 3.5 W/m2 - and does not transfer to K(ii) or another fill
+# level. The correct treatment is a conjugate solid solve.    # SIMPLIFICATION
 
 # Wall areas come from the MESH, not a constant: they set the W -> W/m^2
 # conversion below, so a hardcoded pair silently mis-scales the heat load the
@@ -373,16 +460,50 @@ patch_area(name) = 72*sum(mesh.faces[f].area
 A_ULL = patch_area(:tankWallUllage)
 A_LIQ = patch_area(:tankWallLiqLower) + patch_area(:tankWallLiqUpper)
 @info "Wall patch areas" A_ULL A_LIQ total=A_ULL+A_LIQ analytic=13.9777
-if CASE === :Ki
-    Q_TOT, Q_V_INF, Q_V_0 = 48.0, 5.0, 18.0     # [W] Fig. 6(a) endpoints
-    TAU_W = 2*3600.0                            # [s] ~6 h transient => tau ~ 2 h
-    qv_W = Q_V_INF + (Q_V_0 - Q_V_INF)*(TAU_W/DURATION)*(1 - exp(-DURATION/TAU_W))
-    q_ullage, q_liquid = qv_W/A_ULL, (Q_TOT - qv_W)/A_LIQ
-else
-    # No published split for K(ii); fall back to the uniform flux.
-    q_ullage = q_liquid = WALL_HEAT_FLUX
+# Fig. 6(a) gives the vapour-side load as a TRANSIENT: ~18 W at t = 0 decaying to
+# ~5 W, with the paper stating the transient lasts "approximately 6 h" for the
+# 3.5 W/m^2 case, i.e. tau ~ 2 h. The liquid side carries the remainder of 48 W.
+#
+# This used to be imposed as the time-AVERAGE of that curve over `DURATION`,
+# which is exact only at t = DURATION and too cold at every earlier time - a
+# systematic bias when the comparison is against a measured trajectory. Measured
+# at t = 3720 s with the averaged form: ullage energy 30% short, pressure rise
+# 21.3% low, T138 1.375 K cold while both liquid probes sat within 0.1 K.
+const Q_TOT   = 48.0        # [W] total into the fluid (Table 1 nominal: 49.0)
+const Q_V_INF = 5.0         # [W] vapour-side asymptote,  Fig. 6(a)
+const Q_V_0   = 18.0        # [W] vapour-side at t = 0,   Fig. 6(a)
+# [s] "approximately 6 h" transient => tau ~ 2 h. The decay constant is INFERRED
+# from that phrase rather than published, so it is overridable for sensitivity
+# work - and a short tau is also how the time-dependence of the BC is tested.
+const TAU_W   = parse(Float64, get(ENV, "XCAL_KSITE_TAU_W", string(2*3600.0)))
+
+# Built in a `let` so the closures capture plain `Float64`s rather than boxed
+# globals: a captured non-const global makes the BC non-isbits, which costs a
+# dynamic dispatch per boundary face per step on the CPU and breaks the GPU path.
+Q_ullage, q_ullage_f, q_liquid_f =
+    if CASE === :Ki
+        let qi = Q_V_INF, q0 = Q_V_0, tau = TAU_W, qt = Q_TOT, au = A_ULL, al = A_LIQ
+            qv = t -> qi + (q0 - qi)*exp(-t/tau)
+            (qv,
+             (xyz, t, i) -> qv(t)/au,
+             (xyz, t, i) -> (qt - qv(t))/al)
+        end
+    else
+        # No published split for K(ii); fall back to the uniform flux.
+        let q = WALL_HEAT_FLUX, au = A_ULL
+            (t -> q*au, (xyz, t, i) -> q, (xyz, t, i) -> q)
+        end
+    end
+
+@info "Wall heat split (time-varying, Fig. 6(a))" A_ULL A_LIQ
+for t in (0.0, DURATION/2, DURATION)
+    # Wattages are derived from the CLOSURES THE BCs ACTUALLY CARRY, not from
+    # Q_TOT: that constant is the K(i) total and would misreport K(ii), whose
+    # total is 28.0 W.
+    qu, ql = q_ullage_f(nothing, t, 1), q_liquid_f(nothing, t, 1)
+    @printf("     t = %8.1f s   ullage %6.2f W (%7.4f W/m^2)   liquid %6.2f W (%7.4f W/m^2)   total %6.2f W\n",
+            t, qu*A_ULL, qu, ql*A_LIQ, ql, qu*A_ULL + ql*A_LIQ)
 end
-@info "Wall heat split" q_ullage q_liquid ullage_W=q_ullage*A_ULL liquid_W=q_liquid*A_LIQ
 
 BCs = assign(
     region = mesh_dev,
@@ -412,9 +533,9 @@ BCs = assign(
             Empty(:axis),
         ],
         T = [
-            FixedHeatFlux(:tankWallLiqLower, q_liquid),
-            FixedHeatFlux(:tankWallUllage, q_ullage),
-            FixedHeatFlux(:tankWallLiqUpper, q_liquid),
+            FixedHeatFluxFunction(:tankWallLiqLower, q_liquid_f),
+            FixedHeatFluxFunction(:tankWallUllage, q_ullage_f),
+            FixedHeatFluxFunction(:tankWallLiqUpper, q_liquid_f),
             Symmetry(:wedgeFront),
             Symmetry(:wedgeBack),
             Empty(:axis),
@@ -425,12 +546,90 @@ BCs = assign(
 # -----------------------------------------------------------------------------
 # Numerics  (paper Sec. 3.5: dt = 0.01 s, 5 inner iterations, 2nd order)
 # -----------------------------------------------------------------------------
+# CONVECTION SCHEME. `LUST` (the previous setting) is 75% linear (central) / 25%
+# upwind, and central differencing is bounded only to a cell Peclet number of
+# ~2. Measured ullage Pe here is median 40, p90 166, max 551, so momentum sits
+# far outside that bound and `U` carried a real 2*dx mode: Moran's I over face
+# adjacency fell 0.77 -> 0.28 within ten minutes while `p_rgh` held 0.967-0.974
+# throughout. Pressure staying smooth is what rules out Rhie-Chow decoupling and
+# points at the convection scheme - see `ksite_ullage_checkerboard.png`.
+#
+# CAUTION: `LinearUpwind` and `LimitedLinearUpwind` need grad(U), which the
+# multiphase solver does not pass - it builds the 2-argument form
+# `Divergence{schemes.U.divergence}(rhoPhi, U)` at Solvers_5_Multiphase.jl:2433.
+# Both therefore REDUCE TO `Upwind` (with a warning). Until that is wired
+# through, only LUST / Upwind / Linear are actually distinct settings here.
+const _DIV_SCHEMES = Dict(
+    "LUST"                => LUST,
+    "Upwind"              => Upwind,
+    "Linear"              => Linear,
+    "LinearUpwind"        => LinearUpwind,
+    "LimitedLinearUpwind" => LimitedLinearUpwind,
+    "LUSTLU"              => LUSTLU,
+)
+_div(var, default) = begin
+    name = get(ENV, var, default)
+    haskey(_DIV_SCHEMES, name) || error(
+        "$(var)=$(name) is not one of " * join(sort(collect(keys(_DIV_SCHEMES))), ", "))
+    (name, _DIV_SCHEMES[name])
+end
+# `T` is split out from `U` on purpose. Its Moran's I is 0.97, i.e. temperature
+# is NOT oscillating, so upwinding it buys no stability and costs first-order
+# numerical diffusion in the energy equation - which smears the very
+# stratification T105/T138/T24 are validating. Set XCAL_KSITE_DIV_T=LUST to
+# isolate the momentum change.
+const (_U_DIV_NAME, U_DIV) = _div("XCAL_KSITE_DIV",   "Upwind")
+const (_T_DIV_NAME, T_DIV) = _div("XCAL_KSITE_DIV_T", "Upwind")
+@info "K-Site divergence schemes" U=_U_DIV_NAME T=_T_DIV_NAME alpha="Upwind"
+
+# NON-ORTHOGONAL PRESSURE CORRECTORS. `Laplacian{Linear}` assembles only the
+# implicit part of the face diffusion, with the over-relaxed coefficient
+# |Sf|/(|n.e| delta), and drops the remainder Tf = Sf - Ef (magnitude
+# |Sf| tan(theta)). The pressure Poisson equation is then not the operator
+# intended on a non-orthogonal face, so the projected velocity is not solenoidal
+# there while p_rgh itself stays smooth - which is exactly the signature of the
+# ullage artefact. Measured at the affected cells on the fine grid:
+# non-orthogonality 39.8 deg vs 2.6 deg elsewhere, |Tf.grad(p)|/V 10.7x the
+# clean-cell median.
+#
+# Every other pressure solver in XCALibre already re-solves with that term as an
+# explicit source; the multiphase one accepted `ncorrectors` but never used it.
+# XCAL_KSITE_NONORTH sets the number of corrector solves; 0 (the default) keeps
+# the previous behaviour. Each corrector costs one extra pressure solve.
+#
+# KEEP THIS AT 0. Measured 2026-11-18 on ksite_wedge_opt_split, Upwind on U and T,
+# with both halves of the correction in place (pressure source AND face mass flux):
+# the correction is converged - ncorrectors=2 reproduces ncorrectors=1 to within 1%
+# on the ullage velocity - but it destabilises the run. Mean Uz momentum residual
+# per 60 s window stays flat at ~0.017 with ncorrectors=0 and roughly doubles every
+# 60 s past t=300 s with ncorrectors=1 (0.033 -> 0.101 -> 0.148, peak 1.61). Ullage
+# pressure peaks at 104040 Pa (420 s) then collapses to 100887 Pa by 600 s, below
+# both the 102992 Pa start and p_operating, so the `p_ullage > p_operating` test
+# below fails. ncorrectors=2 is worse still, on both measures and for the whole
+# overlap from t=180 s on: pressure deficit against the control -15.4 Pa at 180 s
+# and -94.6 Pa at 240 s, where ncorrectors=1 is at -9.3 and -14.9 Pa; mean Uz
+# residual over 240-300 s 0.078 against ncorrectors=1's 0.021. So the instability
+# scales with the amount of correction applied, roughly doubling in rate from one
+# corrector to two.
+#
+# It also does NOT fix the ullage seam artefact it was meant to address: the
+# threshold-free odd-even amplitude goes 15.09 (ncorr0) -> 16.67 (ncorr1) ->
+# 17.70 mm/s (ncorr2). Judging it on n_osc or a variance-normalised max|s| makes it
+# look cured only because the ullage rms velocity triples.
+#
+# Leading hypothesis for the instability, untested: the momentum Laplacian is still
+# uncorrected and over-diffuses by 1/cos(theta) (23% on this grid's worst faces), so
+# an exact pressure gradient balanced against an over-diffusive momentum operator is
+# an inconsistent pair and leaves a residual force on the skewed seam faces.
+NONORTH = parse(Int, get(ENV, "XCAL_KSITE_NONORTH", "0"))
+@info "K-Site non-orthogonal pressure correctors" ncorrectors=NONORTH
+
 schemes = (
-    U     = Schemes(time=Euler, divergence=LUST, laplacian=Linear),
+    U     = Schemes(time=Euler, divergence=U_DIV, laplacian=Linear),
     p     = Schemes(time=Euler, gradient=Gauss,    laplacian=Linear),
     p_rgh = Schemes(time=Euler, gradient=Gauss,    laplacian=Linear),
     alpha = Schemes(time=Euler, divergence=Upwind, laplacian=Linear),
-    T     = Schemes(time=Euler, divergence=LUST, laplacian=Linear),
+    T     = Schemes(time=Euler, divergence=T_DIV, laplacian=Linear),
 )
 
 solvers = (
@@ -463,7 +662,10 @@ dt = 0.01 # gravity wave courant limit avove this.
 runtime = Runtime(
     iterations = round(Int, DURATION/dt),
     time_step  = dt,
-    write_interval = round(Int, 150/dt)
+    # Field writes. Same Nyquist caveat as PROBE_INTERVAL: at 150 s these are
+    # 139x under-sampled against the slosh, so they show its aliased position,
+    # never its motion. Use XCAL_KSITE_WRITE_DT to resolve it.
+    write_interval = round(Int, parse(Float64, get(ENV, "XCAL_KSITE_WRITE_DT", "150"))/dt)
 )
 
 # -----------------------------------------------------------------------------
@@ -472,8 +674,16 @@ runtime = Runtime(
 # Ullage pressure plus the three K(i) thermocouples. Sensor names are read as
 # centimetres above the tank bottom, so z = height - b_semi on this mesh. That
 # reading is UNCONFIRMED against NASA TM-103804 - see the data file header.
-PROBE_INTERVAL = 60.0                            # [s] of flow time per sample
-PROBE_NAMES    = ["ksite_p_ullage", "ksite_T138", "ksite_T105", "ksite_T24"]
+# NYQUIST. The tank's fundamental AXISYMMETRIC slosh mode (the only family a
+# wedge admits - the m=1 asymmetric mode needs azimuthal freedom this mesh does
+# not have) has period 2*pi/sqrt(g*k*tanh(k*h)) with k = 3.832/R: R = 1.098 m and
+# h = 0.964 m give T = 1.08 s. A 60 s point sample is therefore 56x UNDER-sampled
+# and aliases that oscillation into what looks like noise in the probe traces.
+# 60 s is right for the pressurisation trend the validation is about; drop it to
+# ~0.25 s with XCAL_KSITE_PROBE_DT when the question is the oscillation itself.
+PROBE_INTERVAL = parse(Float64, get(ENV, "XCAL_KSITE_PROBE_DT", "60.0"))
+PROBE_NAMES    = ["ksite_p_ullage$(RUN_TAG)", "ksite_T138$(RUN_TAG)",
+                  "ksite_T105$(RUN_TAG)", "ksite_T24$(RUN_TAG)"]
 PROBE_HEIGHTS  = [1.38, 1.05, 0.24]              # [m] above the tank bottom
 
 # Probes append, so a file left by an earlier run would corrupt the comparison.
@@ -551,7 +761,9 @@ ENV["XCALIBRE_UFLUX_BLEND"] = "0"
 ENV["XCALIBRE_GHF_MIDPOINT"] = "1"
 ENV["XCALIBRE_VOF_AUDIT"]       = "1"
 ENV["XCALIBRE_VOF_AUDIT_EVERY"] = "2500"
-residuals = run!(model, config, inner_loops=2)
+# 5 inner iterations to match the paper's solver settings (Sec. 3.5: "a time step
+# of 0.01 s, is used with five inner iterations per time step"). Previously 2.
+residuals = run!(model, config, inner_loops=5, ncorrectors=NONORTH)
 
 # -----------------------------------------------------------------------------
 # Validation against the K-Site measurements
@@ -633,7 +845,7 @@ else
     end
 
     # One file per run for plotting against the measurements.
-    open("ksite_$(CASE)_$(PHASE_CHANGE_MODEL)_simulated.csv", "w") do io
+    open("ksite_$(CASE)_$(PHASE_CHANGE_MODEL)$(RUN_TAG)_simulated.csv", "w") do io
         println(io, "# XCALibre K-Site $(CASE), q_w = $(WALL_HEAT_FLUX) W/m^2, $(PHASE_CHANGE_MODEL), dt = $(dt) s")
         println(io, "time_s,p_ullage_Pa,T138_K,T105_K,T24_K")
         series = [isfile(PROBE_NAMES[i+1] * ".csv") ? read_xy(PROBE_NAMES[i+1] * ".csv") : (Float64[], Float64[])

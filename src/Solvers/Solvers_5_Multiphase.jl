@@ -45,6 +45,33 @@ multiphase_p_operating(fluid) = get(fluid.physics_properties, :p_operating, 0.0)
 """Optional `phase_change = Schrage(...)` / `Lee(...)` / `ModifiedEnergyJump(...)`."""
 multiphase_phase_change(fluid) = get(fluid.physics_properties, :phase_change, nothing)
 
+"""
+    multiphase_alpha_frozen(fluid) -> Bool
+
+Optional `alpha_frozen = true`: hold the interface STATIONARY by suppressing its
+ADVECTIVE motion. `alpha` is not transported - no advective flux, no interface
+compression, no MULES solve - but phase change still updates it through
+[`apply_phase_change_alpha!`](@ref), with that function's donor limit.
+
+Suppressing the phase-change update as well does not work and is not what a
+stationary interface means. The volume phase change sources into the pressure
+equation and the liquid it consumes from `alpha` are two halves of one
+statement; keeping the source without the sink creates volume from a liquid that
+is never consumed, and on K-Site that reaches a NEGATIVE absolute pressure
+(-2.9 kPa) within 3.4 s.
+
+What this removes is interface motion driven by the flow - on the K-Site tank, a
+self-excited slosh. Phase change alone displaces the interface by microns over
+hours, which is why Fernandes et al. (2026) Sec. 3.1 can hold it stationary at
+all. Matching that assumption is what makes a like-for-like comparison with the
+paper possible: it removes interface motion as a degree of freedom, so a
+disagreement is attributable to the phase-change closure rather than to VOF
+transport.
+
+Diagnostic/comparison option. Do not use it where the interface genuinely moves.
+"""
+multiphase_alpha_frozen(fluid) = get(fluid.physics_properties, :alpha_frozen, false)
+
 """Optional `saturation = Antoine(...)`; defaults to the hydrogen fit."""
 multiphase_saturation(fluid) = get(fluid.physics_properties, :saturation, Antoine())
 
@@ -914,6 +941,48 @@ mutable struct VOFMassAudit{S}
     cl_lo_p::Float64
     mules_hi::Float64   # alpha outside [0,1] as MULES left it
     mules_lo::Float64
+    # Same clamp split at a LOOSER band (1e-3). `cl_up_p`/`cl_lo_p` call a cell
+    # "pure" at 1e-6, which a VOF interface smeared over 2-3 cells will satisfy
+    # one cell outside the band - so "pure" there does NOT mean "bulk". If the
+    # 1e-3 numbers are much smaller than the 1e-6 ones, the clamping is in the
+    # interface band after all, which is what the alpha*(1-alpha) weighting of
+    # the uncancelled dilatation predicts.
+    cl_up_p3::Float64
+    cl_lo_p3::Float64
+    # Closest approach to an exact bound among cells counted as "pure" at 1e-6:
+    # min(1 - a0) for the alpha>1 bucket, min(a0) for alpha<0. A value near
+    # machine epsilon means genuine bulk; 1e-7..1e-4 means interface skirt.
+    cl_up_gap::Float64
+    cl_lo_gap::Float64
+    # DIRECT measurement of the out-of-bounds excursion, sampled between the
+    # alpha update and `clamp_alpha_donor!` - i.e. exactly where alpha is free to
+    # be outside [0,1]. Nothing else here measures that: `mules_hi/lo` read alpha
+    # at the START of a step, after the previous step's clamp, so they are
+    # tautologically zero; and the `cl_*` buckets are a difference against a
+    # phase-change-only reconstruction, which is NOT clamped mass.
+    ob_hi::Float64      # max(alpha - 1) over cells and steps
+    ob_lo::Float64      # max(-alpha)
+    ob_n::Float64       # cell-steps outside [0,1]
+    ob_vol::Float64     # integral of the excursion   [m^3]
+    ob_n_if::Float64    # of those, how many sat in the interface band
+    band_n::Float64     # cells with intermediate alpha, over ALL cells & steps
+    grad_n::Float64     # cells with |grad(alpha)| != 0, i.e. where mdot can fire
+    ob_a_min::Float64   # range of alpha_prev over offending cells
+    ob_a_max::Float64
+    # Where `ResolvedInterface` puts the interfacial area, and what the DONOR
+    # GATE would remove. `ai_tot` is the integral of |grad(alpha)| over cells and
+    # steps; `ai_hi`/`ai_lo` are the parts of it sitting in cells that hold one
+    # phase only (alpha_liq at 1 or at 0 within 1e-6). Those two are the area the
+    # gate gives up - see `_donor_gate`. They depend on alpha and the gradient
+    # alone, so they are measured identically with the gate on or off, which is
+    # what makes the two runs comparable.
+    ai_tot::Float64     # int |grad(alpha)| dV dt                     [m^2 s]
+    ai_hi::Float64      # ... in pure-LIQUID cells (condensation gated)
+    ai_lo::Float64      # ... in pure-VAPOUR cells (evaporation gated)
+    # The rate the gate removes, as mass. With the gate OFF these are what it
+    # WOULD take; with it ON they must be zero, which is the verification.
+    pc_gate_hi::Float64 # condensation in pure-liquid cells            [kg]
+    pc_gate_lo::Float64 # evaporation in pure-vapour cells             [kg]
     g_evap::Float64     # unlimited rate, split by sign   [kg]
     g_cond::Float64
     lim::Float64        # rate removed by the donor limit [kg]
@@ -932,8 +1001,11 @@ function VOFMassAudit(mesh, time, alpha, rho_l, rho_v, tracked_is_liquid)
     every = parse(Int, get(ENV, "XCALIBRE_VOF_AUDIT_EVERY", "50"))
     M_l, M_v, V_l = _vof_audit_masses(alpha, rho_l, rho_v, mesh, tracked_is_liquid)
     n = length(mesh.cells)
-    return VOFMassAudit(every, 0, Float64(time), M_l, M_v, V_l, zeros(21)...,
-                        zeros(n), zeros(n), ScalarField(mesh))
+    a = VOFMassAudit(every, 0, Float64(time), M_l, M_v, V_l, zeros(39)...,
+                     zeros(n), zeros(n), ScalarField(mesh))
+    a.cl_up_gap = a.cl_lo_gap = Inf   # minima
+    a.ob_a_min = Inf; a.ob_a_max = -Inf
+    return a
 end
 
 function _vof_audit_masses(alpha, rho_l, rho_v, mesh, tracked_is_liquid)
@@ -949,6 +1021,30 @@ function _vof_audit_masses(alpha, rho_l, rho_v, mesh, tracked_is_liquid)
     return M_l, M_v, V_l
 end
 
+# Right after `phase_change_rate!`, BEFORE relaxation and before the wall source
+# is summed in, so it reads the bulk closure alone. `alpha_l` is the LIQUID
+# fraction and `gmag` the gradient magnitude the closure actually used; `mdot` is
+# the rate as the closure left it. Measures two things the rest of the audit
+# cannot: how much of `int |grad(alpha)|` lies in cells holding a single phase,
+# and how much phase change that area is driving there.
+function _vof_audit_area!(a, alpha_l, gmag, mdot, dt, mesh; eps=1e-6)
+    (; cells) = mesh
+    for i in eachindex(cells)
+        v = cells[i].volume
+        g = gmag[i]
+        a.ai_tot += g*v*dt
+        al = alpha_l[i]
+        m  = mdot[i]
+        if al >= 1 - eps                 # pure liquid: nothing to condense
+            a.ai_hi += g*v*dt
+            m < 0 && (a.pc_gate_hi += m*v*dt)
+        elseif al <= eps                 # pure vapour: nothing to evaporate
+            a.ai_lo += g*v*dt
+            m > 0 && (a.pc_gate_lo += m*v*dt)
+        end
+    end
+end
+
 # Right after `advance_alpha!`. `s` converts a tracked-phase change into a
 # liquid one.
 function _vof_audit_transport!(a, alpha_prev, div_alpha, div_mdotf, dt, mesh,
@@ -959,6 +1055,45 @@ function _vof_audit_transport!(a, alpha_prev, div_alpha, div_mdotf, dt, mesh,
         v = cells[i].volume
         a.adv   += -s*dt*div_alpha[i]*v
         a.dilat +=  s*dt*alpha_prev[i]*div_mdotf[i]*v
+    end
+    return nothing
+end
+
+"""
+Sample how far `alpha` is outside `[0, 1]`. Call BETWEEN the alpha update and
+`clamp_alpha_donor!`: that window is the only place the excursion is visible,
+because the clamp removes it and every other accumulator here reads a clamped
+field.
+"""
+function _vof_audit_bounds!(a, alpha, alpha_prev, mesh, gmag=nothing)
+    (; cells) = mesh
+    for i in eachindex(cells)
+        # Population counts, over EVERY cell, not just the offenders. If the
+        # band count is ~0 while `grad_n` is large, the interface is a perfect
+        # step and `a_i = |grad(alpha)|` is firing the phase change in cells
+        # that are 100% one phase - which have nowhere to put the transfer.
+        1e-6 < alpha_prev[i] < 1 - 1e-6 && (a.band_n += 1)
+        gmag === nothing || (gmag[i] > 0 && (a.grad_n += 1))
+        x = alpha[i]
+        out = x > 1 || x < 0
+        out || continue
+        if x > 1
+            a.ob_hi   = max(a.ob_hi, x - 1)
+            a.ob_vol += (x - 1)*cells[i].volume
+        else
+            a.ob_lo   = max(a.ob_lo, -x)
+            a.ob_vol += (-x)*cells[i].volume
+        end
+        a.ob_n += 1
+        # WHERE. `alpha_prev` is the step-start value, so this says whether the
+        # cell that went out of bounds was already mixed (interface band) or sat
+        # at a bound. A differenced advective operator makes the second case
+        # exactly zero, so if these are bulk cells the cause is the SOURCE, and
+        # if they are band cells it is the limiter or the compression flux.
+        a0 = alpha_prev[i]
+        1e-6 < a0 < 1 - 1e-6 && (a.ob_n_if += 1)
+        a.ob_a_min = min(a.ob_a_min, a0)
+        a.ob_a_max = max(a.ob_a_max, a0)
     end
     return nothing
 end
@@ -986,10 +1121,19 @@ function _vof_audit_phase_change!(a, alpha, alpha_prev, mdot, rho_tracked, rho_o
         a_int = am + sign*dt*mp*((1 - a0)/rho_tracked[i] + a0/rho_other[i])
         c     = s*(alpha[i] - a_int)*v
         iface = 1e-6 < a0 < 1 - 1e-6
+        # Same test at a looser band. A VOF interface smeared over 2-3 cells puts
+        # the cell just outside the band at a0 = 1 - O(1e-7), which the 1e-6 test
+        # calls "pure" - so the two bands together say whether the clamping is
+        # really in the bulk or only looks that way.
+        iface3 = 1e-3 < a0 < 1 - 1e-3
         if a_int > 1
             iface ? (a.cl_up_i += c) : (a.cl_up_p += c)
+            iface3 || (a.cl_up_p3 += c)
+            iface || (a.cl_up_gap = min(a.cl_up_gap, 1 - a0))
         elseif a_int < 0
             iface ? (a.cl_lo_i += c) : (a.cl_lo_p += c)
+            iface3 || (a.cl_lo_p3 += c)
+            iface || (a.cl_lo_gap = min(a.cl_lo_gap, a0))
         end
         a.mules_hi += max(am - 1, 0.0)*v
         a.mules_lo += min(am, 0.0)*v
@@ -1066,6 +1210,34 @@ function _vof_audit_step!(a, iteration, time, mdotf, expansion, expansion_therma
     println("   clamp split  alpha>1: iface ", f(rl*a.cl_up_i), " pure ", f(rl*a.cl_up_p),
             "   alpha<0: iface ", f(rl*a.cl_lo_i), " pure ", f(rl*a.cl_lo_p),
             "   | MULES left (sum over steps) >1 ", f(rl*a.mules_hi), " <0 ", f(rl*a.mules_lo), " kg")
+    # Where the "pure" clamping really sits. If the 1e-3 figures collapse
+    # relative to the 1e-6 ones, those cells are the interface skirt, not bulk -
+    # which is what the alpha*(1-alpha) weighting of the uncancelled dilatation
+    # predicts. `gap` is the closest any such cell came to an exact bound.
+    println("   OUT OF BOUNDS (pre-clamp)  max(alpha-1) ", f(a.ob_hi),
+            "  max(-alpha) ", f(a.ob_lo),
+            "  cell-steps ", Int(a.ob_n), "  excursion ", f(a.ob_vol), " m^3")
+    println("      population: cells with intermediate alpha ", Int(a.band_n),
+            "   cells with |grad(alpha)|>0 ", Int(a.grad_n))
+    println("      of those, interface-band cells ", Int(a.ob_n_if),
+            " (", a.ob_n > 0 ? round(100*a.ob_n_if/a.ob_n, digits=1) : 0.0, "%)",
+            "   alpha_prev range ", f(a.ob_a_min), " .. ", f(a.ob_a_max))
+    # Where `ResolvedInterface` puts the area, and what the donor gate costs.
+    # `pure` is the share of int|grad(alpha)| sitting in cells that hold a single
+    # phase - area the gate gives up. `gated` is the phase change that area is
+    # driving there; with XCALIBRE_PC_DONOR_GATE set it must read zero.
+    if a.ai_tot > 0
+        println("   interfacial area  int|grad(alpha)| ", f(a.ai_tot), " m^2 s",
+                "   in pure cells: liquid ",
+                round(100*a.ai_hi/a.ai_tot, digits=1), "%  vapour ",
+                round(100*a.ai_lo/a.ai_tot, digits=1), "%",
+                " (", round(100*(a.ai_hi + a.ai_lo)/a.ai_tot, digits=1), "% total)")
+        println("      gated rate: condensation in pure liquid ", f(a.pc_gate_hi),
+                "  evaporation in pure vapour ", f(a.pc_gate_lo), " kg")
+    end
+    println("   clamp depth  bulk at 1e-3: alpha>1 ", f(rl*a.cl_up_p3),
+            "  alpha<0 ", f(rl*a.cl_lo_p3), " kg",
+            "   | gap to bound: hi ", f(a.cl_up_gap), " lo ", f(a.cl_lo_gap))
     println("   rate         unlimited evap ", f(a.g_evap), "  cond ", f(a.g_cond),
             "  removed by donor limit ", f(a.lim), " kg")
     println("  volume  expansion_pc ", f(a.exp_pc), "  expansion_th ", f(a.exp_th),
@@ -1076,6 +1248,11 @@ function _vof_audit_step!(a, iteration, time, mdotf, expansion, expansion_therma
     a.t0 = time; a.M_l0 = M_l; a.M_v0 = M_v; a.V_l0 = V_l
     a.evap = a.adv = a.dilat = a.pc_sink = a.pc_int = a.pc_act = 0.0
     a.cl_up_i = a.cl_up_p = a.cl_lo_i = a.cl_lo_p = a.mules_hi = a.mules_lo = 0.0
+    a.cl_up_p3 = a.cl_lo_p3 = 0.0
+    a.cl_up_gap = a.cl_lo_gap = Inf
+    a.ob_hi = a.ob_lo = a.ob_n = a.ob_vol = a.ob_n_if = 0.0
+    a.band_n = a.grad_n = 0.0
+    a.ob_a_min = Inf; a.ob_a_max = -Inf
     a.g_evap = a.g_cond = a.lim = 0.0
     a.exp_th = a.exp_pc = a.psidp = a.divu = a.vol_res = a.dgdt_v = 0.0
     return nothing
@@ -1686,7 +1863,7 @@ incompressible path keeps using `solve_equation!` unchanged.
 """
 function solve_pressure_compressible!(
     p_eqn, p_rgh, p_rgh_start, BCs, solversetup, config;
-    ref=nothing, time=nothing, sealed=true)
+    ref=nothing, time=nothing, sealed=true, nonorthogonal=nothing)
 
     # `sealed` selects which field the Time term differences against.
     #
@@ -1705,6 +1882,16 @@ function solve_pressure_compressible!(
     discretise!(p_eqn, sealed ? p_rgh_start : p_rgh, config)
     apply_boundary_conditions!(p_eqn, BCs, nothing, time, config)
     setReference!(p_eqn, ref, 1, config)
+    # `nonorthogonal = (grad, flux, store)` adds the explicit non-orthogonal source that
+    # `Laplacian{Linear}` leaves out, in the same slot SIMPLE/CPISO add it: after the
+    # reference is set and before the preconditioner is rebuilt. `store` keeps each face's
+    # correction so the caller can put the SAME term into the face mass flux - the pressure
+    # source alone leaves the flux inconsistent with the pressure it solved for. `nothing`
+    # keeps the previous behaviour exactly.
+    if nonorthogonal !== nothing
+        nonorthogonal_face_correction(
+            p_eqn, nonorthogonal[1], nonorthogonal[2], config; correction=nonorthogonal[3])
+    end
     update_preconditioner!(p_eqn.preconditioner, p_rgh.mesh, config)
     return solve_system!(p_eqn, solversetup, p_rgh, nothing, config)
 end
@@ -2152,6 +2339,7 @@ function setup_multiphase_solvers(
         alpha_prev    = ScalarField(mesh),
 
         div_alpha     = ScalarField(mesh),
+        div_adv       = ScalarField(mesh),   # div(alpha_f*phi) - alpha*div(phi)
         div_mdotf     = ScalarField(mesh),
 
         alpha_fluxf   = FaceScalarField(mesh),
@@ -2467,7 +2655,7 @@ function MULTIPHASE(
     transpose_stress=true
     )
 
-    (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
+    (; alpha_prev, div_alpha, div_adv, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiHf, phiAf,
        Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
        alphaMaxLocal, alphaMinLocal, Su_alpha, Sp_alpha) = mules
@@ -2571,6 +2759,14 @@ function MULTIPHASE(
     # the same one the discretisation reads. `psif` is loop-local working storage.
     pconv = compressible ? get_flux(p_eqn, 3) : nothing
     psif = FaceScalarField(mesh)
+
+    # Per-face store for the explicit non-orthogonal correction. The pressure equation and the
+    # face mass flux must BOTH carry the term: solving a pressure that assumes a flux containing
+    # T_f.grad(p) while reconstructing a flux that omits it violates continuity by exactly that
+    # amount, which showed up as ~2x the ullage velocity and a 13x pressurisation rate. SIMPLE,
+    # CSIMPLE and PISO all keep this field for the same reason. `nothing` when the correction is
+    # off, which makes `correct_nonorthogonal_mass_flux!` a no-op.
+    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
 
     p_operating = multiphase_p_operating(model.fluid)
     # Reference density for the p_rgh split - see `multiphase_rho_ref`.
@@ -2692,6 +2888,17 @@ Ignored here.""" pressure_form=:volume
     if phase_change !== nothing
         @info "Bulk phase change interfacial area" closure=typeof(interfacial_area).name.wrapper
     end
+
+    # Stationary interface - see `multiphase_alpha_frozen`. Announced loudly
+    # because it silently changes what the run means: alpha is an imposed field,
+    # not a solved one.
+    frozen_alpha = multiphase_alpha_frozen(model.fluid)
+    frozen_alpha && @warn "Interface STATIONARY (`alpha_frozen = true`): alpha is " *
+        "not transported - no advection, no interface compression, no MULES " *
+        "solve. Phase change still updates alpha, and still sources volume into " *
+        "the pressure equation and latent heat into the energy equation. " *
+        "Comparison/diagnostic mode: matches Fernandes et al. (2026) Sec. 3.1, " *
+        "not a free-surface run."
 
     # --- wall nucleate boiling ----------------------------------------------
     # A second, independent source of vapour: the bulk models above act on the
@@ -3034,6 +3241,17 @@ Ignored here.""" pressure_form=:volume
         VOFMassAudit(mesh, time, alpha, phases[liq].rho, phases[vap].rho,
                      tracked_is_liquid) : nothing
 
+    # DONOR GATE for the bulk phase-change rate - see `_donor_gate`. Read once,
+    # here, because the kernel that uses it must stay GPU-safe. Negative is off,
+    # which is the default and the historical behaviour; the gate changes the
+    # interfacial area the closure delivers, so it is opt-in until the K-Site
+    # pressurisation rate has been re-measured with it on.
+    pc_donor_eps = TF(parse(Float64, get(ENV, "XCALIBRE_PC_DONOR_GATE", "-1")))
+    pc_donor_eps < 0 || @warn string(
+        "Phase-change DONOR GATE active (eps = ", pc_donor_eps, "): the rate is ",
+        "zeroed where the consumed phase is absent. This reduces the ",
+        "interfacial area `ResolvedInterface` delivers - see `_donor_gate`.")
+
     @time for iteration ∈ 1:iterations
 
         note_solver_iteration!(iteration)  # tags G1 records with the time step
@@ -3371,7 +3589,17 @@ Ignored here.""" pressure_form=:volume
                 mdot_pc, phase_change, interfacial_area, alpha_liq, gradAlphaMag_pc,
                 model.energy.T, p_abs,
                 phases[liq].rho, phases[vap].rho,
-                saturation, h_fg, R_vapour, config)
+                saturation, h_fg, R_vapour, config; donor_eps=pc_donor_eps)
+
+            # Where the closure put the interfacial area, and how much phase
+            # change it is driving in single-phase cells. Read here, before
+            # relaxation and before the wall source, so it is the bulk closure
+            # alone - and from alpha and the gradient, so it is comparable with
+            # the gate on or off.
+            vof_audit === nothing || phase_change === nothing ||
+                !(interfacial_area isa ResolvedInterface) ||
+                _vof_audit_area!(vof_audit, alpha_liq, gradAlphaMag_pc, mdot_pc,
+                                 dt_cpu[1], mesh)
 
             # Relax the BULK rate while `mdot_pc` still holds it alone, i.e.
             # before the wall contribution is summed in. Relaxing afterwards
@@ -3424,9 +3652,39 @@ Ignored here.""" pressure_form=:volume
             vof_audit === nothing || (copyto!(vof_audit.alpha_pre, alpha.values);
                                       mdot_pc === nothing ||
                                           copyto!(vof_audit.mdot_pre, mdot_pc.values))
+            if frozen_alpha
+                # STATIONARY INTERFACE - see `multiphase_alpha_frozen`. TRANSPORT
+                # is skipped (no advection, no interface compression), but phase
+                # change still updates alpha.
+                #
+                # Freezing alpha outright does NOT work, and is not what a
+                # stationary interface means. The volume that phase change
+                # sources into the pressure equation and the liquid it consumes
+                # from alpha are two halves of one statement: keep the source and
+                # drop the sink and the pressure equation creates volume out of a
+                # liquid that is never consumed. Measured on K-Site, that reaches
+                # a NEGATIVE absolute pressure in 3.4 s (-2.9 kPa), which then
+                # throws out of `saturation_temperature`.
+                #
+                # What is frozen here is the ADVECTIVE motion of the interface -
+                # the self-excited slosh. Phase change on its own moves the
+                # interface by microns over hours, which is precisely why
+                # Fernandes et al. Sec. 3.1 can hold it stationary at all.
+                #
+                # `alpha_prev` is set here because `advance_alpha!`, which
+                # normally sets it, is the thing being skipped; leaving it stale
+                # would silently feed a one-step-old field to the donor limit.
+                # No `clamp_alpha_donor!` follows: `apply_phase_change_alpha!`
+                # already applies that limit internally.
+                @. alpha_prev.values = alpha.values
+                apply_phase_change_alpha!(alpha, alpha_prev, mdot_pc,
+                                          phases[main].rho, phases[secondary].rho,
+                                          dt_cpu[1], config; sign=pc_sign)
+                @. alpha_fluxf.values = mdotf.values*alphaf.values
+            else
             advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                            alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
-                           alpha_fluxf, div_alpha, div_mdotf,
+                           alpha_fluxf, div_alpha, div_adv, div_mdotf,
                            Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
                            alphaMaxLocal, alphaMinLocal, Su_alpha, Sp_alpha,
                            C_alpha, dt_cpu[1], time, compressible, config;
@@ -3437,10 +3695,27 @@ Ignored here.""" pressure_form=:volume
             vof_audit === nothing ||
                 _vof_audit_transport!(vof_audit, alpha_prev, div_alpha, div_mdotf,
                                       dt_cpu[1], mesh, tracked_is_liquid)
+            # BEFORE the clamp: the only point where an out-of-bounds alpha
+            # still exists to be measured.
+            vof_audit === nothing ||
+                _vof_audit_bounds!(vof_audit, alpha, alpha_prev, mesh,
+                                   gradAlphaMag_pc === nothing ? nothing :
+                                       gradAlphaMag_pc.values)
             mdot_pc === nothing ||
                 clamp_alpha_donor!(alpha, alpha_prev, mdot_pc,
                                    phases[main].rho, phases[secondary].rho,
                                    dt_cpu[1], config; sign=pc_sign)
+            end
+            # AFTER the donor clamp, so `a.lim` sees what the limiter removed and
+            # the clamp split compares the clamped alpha against the unlimited
+            # one. This call was missing: the accumulators it feeds (evaporated,
+            # pc sink/cancel, the clamp split, MULES leftovers and the unlimited
+            # evap/cond rates) were therefore pinned at zero in every audit
+            # report, which reads as "no phase change" whatever the solver did.
+            vof_audit === nothing || mdot_pc === nothing ||
+                _vof_audit_phase_change!(vof_audit, alpha, alpha_prev, mdot_pc,
+                                         phases[main].rho, phases[secondary].rho,
+                                         pc_sign, dt_cpu[1], mesh, tracked_is_liquid)
         end
 
         if mdot_pc !== nothing
@@ -3806,6 +4081,37 @@ Ignored here.""" pressure_form=:volume
                                 config; ref=pref, time=time)
             end
 
+            # NON-ORTHOGONAL CORRECTORS.
+            #
+            # `Laplacian{Linear}` assembles only the implicit part of the face diffusion,
+            # with the OVER-RELAXED coefficient `_gDiff = |Sf|/(|n.e| delta)`, and drops the
+            # remainder `Tf = Sf - Ef` (magnitude `|Sf| tan(theta)`) entirely - its
+            # `scheme_source!` returns zero. The pressure Poisson equation is therefore not
+            # the operator intended wherever the mesh is non-orthogonal, and the projected
+            # velocity is not solenoidal there even though p_rgh itself stays smooth.
+            #
+            # Every other pressure-based solver here already re-solves with that term as an
+            # explicit source - SIMPLE, SIMPLE-MRF, CSIMPLE, PISO, CPISO and the potential
+            # flow solver all call `nonorthogonal_face_correction`. This solver accepted
+            # `ncorrectors` but never consumed it, so the multiphase pressure equation was
+            # the only one left uncorrected.
+            #
+            # `p_flux` is the equation's own Laplacian coefficient (`get_flux(p_eqn, ...)`),
+            # so this is the right flux in both the volume and the mass form. Default
+            # `ncorrectors = 0` leaves the previous behaviour untouched. The incompressible
+            # branch is not corrected here: `solve_equation!` has no source hook, and the
+            # compressible path is the one under test.
+            if compressible
+                for _ ∈ 1:ncorrectors
+                    grad!(∇p_rgh, p_rghf, p_rgh, boundaries.p_rgh, time, config)
+                    limit_gradient!(schemes.p_rgh.limiter, ∇p_rgh, p_rgh, config)
+                    rp = solve_pressure_compressible!(
+                        p_eqn, p_rgh, p_rgh_start, boundaries.p_rgh, solvers.p_rgh,
+                        config; ref=pref, time=time, sealed=sealed_pressure,
+                        nonorthogonal=(∇p_rgh.result, p_flux, nonorthogonal_flux))
+                end
+            end
+
             grad!(∇p_rgh, p_rghf, p_rgh, boundaries.p_rgh, time, config)
             limit_gradient!(schemes.p_rgh.limiter, ∇p_rgh, p_rgh, config)
 
@@ -3819,6 +4125,14 @@ Ignored here.""" pressure_form=:volume
             # `prev` holds p_rgh before this iteration's solve (set above).
             correct_mass_flux_mp!(
                 mdotf, p_eqn, config; previous=prev, time=time)
+
+            # The other half of the non-orthogonal correction. `correct_mass_flux_mp!` rebuilds
+            # the flux from the orthogonal face coefficient alone (`face_gDiff`), so without this
+            # the flux omits a term the pressure equation assumed it had. Placed where SIMPLE puts
+            # it - immediately after the orthogonal flux correction and BEFORE the mass-form
+            # rescaling, since the stored values carry the Laplacian coefficient's own units. A
+            # no-op when the correction is off (`nonorthogonal_flux === nothing`).
+            correct_nonorthogonal_mass_flux!(mdotf, nonorthogonal_flux, config)
 
             # Back to a volumetric flux (see the scaling above).
             mass_form && @. mdotf.values /= rhof_flux.values
@@ -4345,7 +4659,7 @@ end
 
 function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                         alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
-                        alpha_fluxf, div_alpha, div_mdotf,
+                        alpha_fluxf, div_alpha, div_adv, div_mdotf,
                         Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
                         alphaMaxLocal, alphaMinLocal, Su_alpha, Sp_alpha,
                         C_alpha, dt, time, compressible, config;
@@ -4415,7 +4729,37 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                  dt, mesh, config)
 
     @. alpha_fluxf.values = phiLf.values + phiAf.values
-    div!(div_alpha, alpha_fluxf, config)
+    div!(div_alpha, alpha_fluxf, config)   # kept: the audit reports this split
+
+    # ADVECTIVE FORM, DIFFERENCED. `div_alpha - alpha*div_mdotf` is the whole
+    # transport term, and spelling it as two divisions by volume that are then
+    # subtracted leaves a residual wherever the face value of alpha differs from
+    # the cell's. `div_advective!` accumulates `psif - alpha*phif` face by face
+    # instead, so a cell whose faces all carry its own value contributes exactly
+    # zero whatever the flux magnitude - which is the statement that alpha cannot
+    # leave a bound it is already sitting on.
+    #
+    # Measured before this (K-Site, 120 s, incompressible liquid): alpha left
+    # [0,1] in ~10% of cell-steps, max(alpha-1) = 7.5e-5. Set
+    # XCALIBRE_ALPHA_DIFF=0 to restore the two-divergence spelling and compare.
+    use_diff = get(ENV, "XCALIBRE_ALPHA_DIFF", "1") == "1"
+    if use_diff
+        div_advective!(div_adv, alpha_fluxf, mdotf, alpha_prev, config)
+        # `mules_limit!` above has already seen `Su_alpha` WITH the dilatation,
+        # so its bounds are unchanged. The update must not count it twice, so
+        # rebuild the source as the phase change alone - recomputed from scratch
+        # rather than subtracted back out, which would lose the small
+        # phase-change term inside the large dilatation.
+        fill!(Su_alpha.values, 0)
+        fill!(Sp_alpha.values, 0)
+        if mdot !== nothing
+            add_phase_change_susp!(Su_alpha, Sp_alpha, alpha_prev, mdot,
+                                   rho_tracked, rho_other, pc_sign, config)
+        end
+    else
+        @. div_adv.values = div_alpha.values - alpha_prev.values*div_mdotf.values
+        @. Su_alpha.values = Su_alpha.values - alpha_prev.values*div_mdotf.values
+    end
 
     # Volume fraction update.
     #
@@ -4509,7 +4853,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     # `alpha_prev - dt*(div_alpha - alpha_prev*div_mdotf)`; writing it this way
     # is what lets further sources (phase change, dgdt) enter here AND in the
     # limiter from one place.
-    @. alpha.values = (alpha_prev.values - dt*div_alpha.values + dt*Su_alpha.values) /
+    @. alpha.values = (alpha_prev.values - dt*div_adv.values + dt*Su_alpha.values) /
                       (1 - dt*Sp_alpha.values)
 
     interpolate_vanleer!(alphaf, alpha, ∇alpha, mdotf, config)

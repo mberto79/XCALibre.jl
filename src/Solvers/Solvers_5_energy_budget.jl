@@ -156,10 +156,15 @@ end
 """
     wall_heat_input(model, patches, config) -> W
 
-Total power entering through `patches`, read from their `FixedHeatFlux`
-condition on `T` so it always matches the flux actually applied.
+Total power entering through `patches`, read from their `FixedHeatFlux` or
+`FixedHeatFluxFunction` condition on `T` so it always matches the flux actually
+applied.
+
+`time` is required when any patch carries a `FixedHeatFluxFunction`, because that
+flux is only defined at an instant; passing it for a constant `FixedHeatFlux` is
+harmless and ignored.
 """
-function wall_heat_input(model, patches, config)
+function wall_heat_input(model, patches, config; time=nothing)
     mesh = model.domain
     (; faces) = mesh
     boundaries_cpu = get_boundaries(mesh.boundaries)
@@ -169,19 +174,32 @@ function wall_heat_input(model, patches, config)
         idx = boundary_index(boundaries_cpu, name)
         idx === nothing && throw(ArgumentError("`:$name` is not a boundary of this mesh"))
         bc = _find_boundary_condition(config.boundaries.T, idx)
-        bc isa FixedHeatFlux || throw(ArgumentError(
-            """Energy budget: patch `:$name` carries a \
+        if bc isa FixedHeatFlux
+            for fID in boundaries_cpu[idx].IDs_range
+                total += bc.value*faces[fID].area
+            end
+        elseif bc isa FixedHeatFluxFunction
+            time === nothing && throw(ArgumentError(
+                """Energy budget: patch `:$name` carries a `FixedHeatFluxFunction`, \
+whose flux depends on time, but no `time` was supplied to `wall_heat_input`."""))
+            start = boundaries_cpu[idx].IDs_range.start
+            for fID in boundaries_cpu[idx].IDs_range
+                q = bc.value(faces[fID].centre, time, fID - start + 1)
+                total += q*faces[fID].area
+            end
+        else
+            throw(ArgumentError(
+                """Energy budget: patch `:$name` carries a \
 $(bc === nothing ? "missing" : string(typeof(bc).name.wrapper)) condition on `T`, \
-but the budget reads the applied power from a `FixedHeatFlux`."""))
-        for fID in boundaries_cpu[idx].IDs_range
-            total += bc.value*faces[fID].area
+but the budget reads the applied power from a `FixedHeatFlux` or \
+`FixedHeatFluxFunction`."""))
         end
     end
     return total
 end
 
 """
-    energy_budget!(eb::EnergyBudget, model, dt, config) -> NamedTuple
+    energy_budget!(eb::EnergyBudget, model, dt, config; time=nothing) -> NamedTuple
 
 Evaluate the global energy budget for the step just completed.
 
@@ -196,10 +214,11 @@ means the solver is creating or destroying energy at the same rate as the heater
 The first call has no previous state and returns `dEdt = NaN`; use it to prime
 the budget and read from the second call onwards.
 """
-function energy_budget!(eb::EnergyBudget, model, dt, config)
+function energy_budget!(eb::EnergyBudget, model, dt, config; time=nothing)
     E = total_mixture_enthalpy(model, eb.h_fg)
 
-    Q_wall = isempty(eb.wall_patches) ? 0.0 : wall_heat_input(model, eb.wall_patches, config)
+    Q_wall = isempty(eb.wall_patches) ? 0.0 :
+        wall_heat_input(model, eb.wall_patches, config; time=time)
     # `boundary_enthalpy_flux` is positive OUTWARD, so an inlet (flow entering,
     # negative outward flux) contributes a positive gain once negated.
     H_in  = isempty(eb.inlet_patches)  ? 0.0 :

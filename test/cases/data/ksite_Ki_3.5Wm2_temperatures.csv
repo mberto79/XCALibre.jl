@@ -7,9 +7,11 @@
 # Extracted from ACFDComparisonofInterfacialPhaseChangeModels-ExpData-KSite-MHTB.xlsx
 # sheet1 columns Time_T138/T138, Time_T105/T105, Time_T24/T24.
 #
-# UNCONFIRMED: sensor names read as heights in cm above the tank bottom
-# (1.38, 1.05 and 0.24 m; the 50% interface sits at 0.965 m). Physically
-# consistent with the readings but NOT verified against NASA TM-103804.
+# CONFIRMED by Fernandes et al. Sec. 2: sensor names are heights in cm above the
+# tank base - "T024, located in the liquid phase at 24 cm above the base; T105,
+# positioned just above the liquid-vapour interface at 105 cm; and T138, situated
+# in the vapour phase at 138 cm". The 50% interface sits at 0.965 m, so T105 is
+# 8.5 cm above it, matching the paper's description.
 # Each sensor has its own time base, hence the long format. T138's first
 # sample has t = -85.4 s in the source workbook; kept exactly as supplied.
 sensor,time_s,T_K

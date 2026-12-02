@@ -21,8 +21,8 @@ to `N`, where `N` is the number of faces on the boundary. The calling convention
 
 The gradient is taken along the outward unit normal of the boundary face, `g = ∇φ⋅n`. The face
 value is `φ_f = φ_P + g δ`, where `φ_P` is the owner-cell value and `δ` the distance from the
-cell centre to the face, and the diffusive flux into the domain through the face is `Γ g A`. A
-function that returns zero gives the same results as `Zerogradient`, and a constant scalar `g` the
+cell centre to the face, and the diffusive flux into the domain through the face is `Γ g A`.
+A function that returns zero gives the same results as `Zerogradient`, and a constant scalar `g` the
 same results as `Neumann(ID, g)`.
 
 # Example

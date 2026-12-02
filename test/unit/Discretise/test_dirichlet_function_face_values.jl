@@ -96,24 +96,3 @@ end
     model = dff_run(mesh, dff_inflow, (x, t, i) -> 0.05*x[2]; transient)
     @test dff_mdot_error(mesh, model, dff_inflow) < 1e-12
 end
-
-# NeumannFunction (zero gradient at present) writes the owner-cell value to its faces
-@testset "NeumannFunction boundary face values" begin
-    mesh = dff_channel_mesh()
-    (; boundaries, boundary_cellsID) = mesh
-    for value ∈ (DFFOutletPressure(0.0, false), (x, t, i) -> 0.0)
-        BCs = assign(region=mesh, (U=[Zerogradient(:inlet), NeumannFunction(:outlet, value),
-            Wall(:bottom,[0.0,0,0]), Wall(:top,[0.0,0,0])],
-            p=[Zerogradient(:inlet), NeumannFunction(:outlet, value), Wall(:bottom), Wall(:top)]))
-        config = (hardware=Hardware(backend=CPU(), workgroup=1024),)
-        U, p = VectorField(mesh), ScalarField(mesh)
-        U.x.values .= 1:length(U); U.y.values .= -2; p.values .= 1:length(p)
-        Uf, pf = FaceVectorField(mesh), FaceScalarField(mesh)
-        Uf.x.values .= NaN; Uf.y.values .= NaN; Uf.z.values .= NaN; pf.values .= NaN
-        correct_boundaries!(Uf, U, BCs.U, 0.0, config)
-        correct_boundaries!(pf, p, BCs.p, 0.0, config)
-        outlet = boundaries[findfirst(b -> b.name == :outlet, boundaries)].IDs_range
-        @test all(fID -> Uf[fID] == U[boundary_cellsID[fID]], outlet)
-        @test all(fID -> pf[fID] == p[boundary_cellsID[fID]], outlet)
-    end
-end

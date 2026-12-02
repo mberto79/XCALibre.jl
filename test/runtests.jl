@@ -32,6 +32,7 @@ const TIERS = [
         "unit/Discretise/test_physical_boundary_conditions.jl",
         "unit/Discretise/test_laplace.jl",
         "unit/Discretise/test_neumann_sign.jl",
+        "unit/Discretise/test_neumann_function.jl",
         "unit/Discretise/test_robin.jl",
         "unit/Discretise/test_nonorthogonal_flux.jl",
         "unit/Discretise/test_boundary_accumulation.jl",

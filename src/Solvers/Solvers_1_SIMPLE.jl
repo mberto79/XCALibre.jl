@@ -651,6 +651,16 @@ end
 end
 
 @inline function correct_boundary_mass_flux_bc!(
+    BC::NeumannFunction, U_BCs, mdotf, p, previous, pflux, psign, faces,
+    boundary_cellsID, time, i, fID)
+    @inbounds begin
+        face = faces[fID]
+        mdotf[fID] -= pflux[fID] * face.area * BC.value(face.centre, time, i)
+    end
+    nothing
+end
+
+@inline function correct_boundary_mass_flux_bc!(
     BC::Extrapolated, U_BCs, mdotf, p, previous, pflux, psign, faces,
     boundary_cellsID, time, i, fID)
     correct_extrapolated_mass_flux_dispatch!(

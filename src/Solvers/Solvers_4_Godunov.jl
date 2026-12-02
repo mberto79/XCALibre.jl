@@ -202,6 +202,21 @@ end
 
 @inline ghost_temperature(bc, face, T_int::TF, time, i) where TF = ghost_temperature(bc, T_int)
 
+# Prescribed normal gradient g: velocity and pressure ghosts mirror about the face (face value
+# φ_P + g δ), the temperature ghost is the face value itself, as for fixed temperatures
+@inline function ghost_velocity(
+    bc::NeumannFunction, face, U_int::SV, n::SV, time, i
+) where {TF, SV<:SVector{3,TF}}
+    g = bc.value(face.centre, TF(time), i)
+    U_int + 2*TF(face.delta)*SV(TF(g[1]), TF(g[2]), TF(g[3]))
+end
+
+@inline ghost_pressure(bc::NeumannFunction, face, p_int::TF, n, time, i) where TF =
+    p_int + 2*TF(face.delta)*TF(bc.value(face.centre, TF(time), i))
+
+@inline ghost_temperature(bc::NeumannFunction, face, T_int::TF, time, i) where TF =
+    T_int + TF(face.delta)*TF(bc.value(face.centre, TF(time), i))
+
 @inline function ghost_temperature(bc::DirichletFunction, face, T_int::TF, time, i) where TF
     TF(bc.value(face.centre, TF(time), i))
 end
@@ -984,12 +999,21 @@ end
 # Wall heat flux helpers — dispatch on energy BC type
 # ============================================================
 
-@inline wall_heat_flux(::AbstractNeumann, kf, gradT, T, normal, delta, cID, fID) = zero(kf)
-@inline wall_heat_flux(::AbstractPhysicalConstraint, kf, gradT, T, normal, delta, cID, fID) = zero(kf)
+@inline wall_heat_flux(::AbstractNeumann, kf, gradT, T, normal, delta, cID, fID, time) = zero(kf)
+@inline wall_heat_flux(::AbstractPhysicalConstraint, kf, gradT, T, normal, delta, cID, fID, time) = zero(kf)
+
+# Prescribed normal temperature gradient g (outward normal): κ g at the face centre and `time`
+@inline function wall_heat_flux(
+    bc_T::NeumannFunction, kf, gradT, T, normal, delta, cID, fID, time
+)
+    face_centre = T.mesh.faces.centre[fID]
+    i = fID - bc_T.IDs_range.start + 1
+    kf * typeof(kf)(bc_T.value(face_centre, time, i))
+end
 
 # Isothermal (FixedTemperature): κ*(T_wall-T_cell)/δ
 @inline function wall_heat_flux(
-    bc_T::FixedTemperature, kf, gradT, T, normal, delta, cID, fID
+    bc_T::FixedTemperature, kf, gradT, T, normal, delta, cID, fID, time
 )
     T_wall = typeof(kf)(bc_T.value.T)
     kf * (T_wall - T[cID]) / delta
@@ -997,7 +1021,7 @@ end
 
 # Isothermal (Dirichlet on T): κ*(T_wall-T_cell)/δ
 @inline function wall_heat_flux(
-    bc_T::Dirichlet, kf, gradT, T, normal, delta, cID, fID
+    bc_T::Dirichlet, kf, gradT, T, normal, delta, cID, fID, time
 )
     T_wall = typeof(kf)(bc_T.value)
     kf * (T_wall - T[cID]) / delta
@@ -1005,7 +1029,7 @@ end
 
 # Fallback: κ*(∇T·n) from cell-centred gradient
 @inline function wall_heat_flux(
-    bc_T, kf, gradT, T, normal, delta, cID, fID
+    bc_T, kf, gradT, T, normal, delta, cID, fID, time
 )
     kf * (gradT[cID] ⋅ normal)
 end
@@ -1013,7 +1037,7 @@ end
 @kernel function _viscous_bc_flux!(
     U_BCs, T_BCs,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, time
 )
     j = @index(Global)
     @uniform (; boundary_cell_faces_range, boundary_cell_faces) = mesh
@@ -1023,7 +1047,7 @@ end
         _viscous_bc_dispatch!(
             U_BCs, T_BCs,
             res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, boundary_cell_faces[k]
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, boundary_cell_faces[k], time
         )
     end
 end
@@ -1031,7 +1055,7 @@ end
 @generated function _viscous_bc_dispatch!(
     U_BCs, T_BCs,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     n = length(U_BCs.parameters)
     exprs = []
@@ -1044,7 +1068,7 @@ end
                 _apply_viscous_bc!(
                     bc_U_i, bc_T_i,
                     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+                    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
                 )
             end
         end
@@ -1063,7 +1087,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1081,7 +1105,7 @@ end
     tau_n   = mueff_f * ((gradU_f + gradU_f') * normal - two_thirds * divU * normal)
 
     kf       = kappa_eff[fID]
-    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID)
+    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID, time)
     F_visc_E = (Uf_face ⋅ tau_n) + q_wall
 
     tau_n_area = tau_n * area
@@ -1095,7 +1119,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Wall, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1115,7 +1139,7 @@ end
     tau_n   = mueff_f * ((gradU_f + gradU_f') * normal - two_thirds * divU * normal)
 
     kf       = kappa_eff[fID]
-    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID)
+    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID, time)
     F_visc_E = (U_wall ⋅ tau_n) + q_wall
 
     tau_n_area = tau_n * area
@@ -1129,7 +1153,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Union{Slip, Symmetry}, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     nothing
 end
@@ -1138,7 +1162,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Union{PeriodicParent, Periodic}, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1342,7 +1366,7 @@ function compute_residuals!(
 
     kernel! = _sized(_viscous_bc_flux!, backend, workgroup, n_bcells)
     kernel!(boundaries.U, boundaries.T, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh)
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, time)
 end
 
 function recover_primitives!(workspace, model, config)

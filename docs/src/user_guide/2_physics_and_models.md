@@ -444,7 +444,7 @@ NeumannFunction(name, func)
 ```
 
 - `name` is a symbol providing the boundary name
-- `func` is a function `func(coords, time, index)` (or an `XCALibreUserFunctor`) returning the
+- `func` is a function `func(coords, time, index)` (or an `XCALibreUserFunctor`) that gives the
   gradient along the outward face normal, `∇φ⋅n`: a number for a scalar field, or an `SVector`
   holding the normal derivative of each component for a vector field. It follows the same
   calling convention as `DirichletFunction`.

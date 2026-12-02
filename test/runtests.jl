@@ -36,6 +36,7 @@ const TIERS = [
         "unit/Discretise/test_robin.jl",
         "unit/Discretise/test_nonorthogonal_flux.jl",
         "unit/Discretise/test_boundary_accumulation.jl",
+        "unit/Discretise/test_dirichlet_function_face_values.jl",
         "unit/Discretise/test_linear_upwind.jl",
         "unit/Discretise/test_lustdc.jl",
         "unit/Discretise/test_lustlu.jl",

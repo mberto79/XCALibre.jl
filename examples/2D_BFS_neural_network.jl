@@ -58,14 +58,13 @@ plot(
 scatter!(y_test', vx_trained', label="Trained output")
 
 
-struct Inflow{F,I,O,N,V,T} <: XCALibreUserFunctor
+struct Inflow{F,I,O,N,V} <: XCALibreUserFunctor
     U::F        # maximum velocity
     H::F        # inlet height
     input::I    # vector to hold input coordinates
     output::O   # vector to hold model inferred values
     network::N  # model itself
     xdir::V     # struct used to define x-direction unit vector
-    steady::T   # required field! (Bool)
 end
 Adapt.@adapt_structure Inflow
 
@@ -129,8 +128,7 @@ inlet_profile= Inflow(
     input,
     output,
     inflowNetwork,
-    [1,0,0],
-    true
+    [1,0,0]
 )
 
 velocity = [0.5, 0.0, 0.0]

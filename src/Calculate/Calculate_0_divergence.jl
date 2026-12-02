@@ -317,8 +317,13 @@ end
 end
 @inline _boundary_sngrad(BC::RotatingWall, Uc, delta, normal, faces, fID, time) =
     (convert(typeof(Uc), BC.value(faces[fID])) - Uc)/delta
-# zero-gradient conditions (Outlet and NeumannFunction are zero gradient for velocity)
-@inline _boundary_sngrad(::Union{Zerogradient,Extrapolated,Outlet,NeumannFunction}, Uc, delta, normal, faces, fID, time) =
+# prescribed normal gradient: the user function g(coords, time, index) of the face
+@inline function _boundary_sngrad(BC::NeumannFunction, Uc, delta, normal, faces, fID, time)
+    i = fID - BC.IDs_range.start + 1
+    convert(typeof(Uc), BC.value(faces.centre[fID], time, i))
+end
+# zero-gradient conditions (Outlet is zero gradient for velocity)
+@inline _boundary_sngrad(::Union{Zerogradient,Extrapolated,Outlet}, Uc, delta, normal, faces, fID, time) =
     zero(Uc)
 # mirror condition: face value U_c - (U_c·n)n, normal gradient -(U_c·n)n/delta
 @inline _boundary_sngrad(::Union{Slip,Symmetry}, Uc, delta, normal, faces, fID, time) = -(Uc⋅normal)*normal/delta

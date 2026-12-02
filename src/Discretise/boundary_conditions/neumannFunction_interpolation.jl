@@ -6,7 +6,7 @@
         # i = fID - BC.IDs_range.start + 1
         # phif[fID] = BC.value(face.centre, time, i)
         cID = boundary_cellsID[fID]
-        phif = phi[cID]
+        phif[fID] = phi[cID]
     end
     nothing
 end
@@ -19,7 +19,7 @@ end
         # i = fID - BC.IDs_range.start + 1
         # psif[fID] = BC.value(face.centre, time, i)
         cID = boundary_cellsID[fID]
-        psif = psi[cID]
+        psif[fID] = psi[cID]
     end
     nothing
 end
@@ -32,7 +32,7 @@ end
         # i = fID - BC.IDs_range.start + 1
         # phif[fID] = BC.value(face.centre, time, i)
         cID = boundary_cellsID[fID]
-        phif = phi[cID]
+        phif[fID] = phi[cID]
     end
     nothing
 end
@@ -45,7 +45,7 @@ end
         # i = fID - BC.IDs_range.start + 1
         # psif[fID] = BC.value(face.centre, time, i)
         cID = boundary_cellsID[fID]
-        psif = psi[cID]
+        psif[fID] = psi[cID]
     end
     nothing
 end

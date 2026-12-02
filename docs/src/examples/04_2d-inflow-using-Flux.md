@@ -120,17 +120,16 @@ savefig("flux_comparison.svg"); nothing # hide
 
 ### Define inlet condition and interface
 
-The next step is to define some interfaces to allow passing the model as if it was a simple Julia function. This requires only 3 key ingredients. First, a struct is defined that will contain any user data needed as well as the model itself. In this case, the following structure has been used (but users are completely free to define their own structures).  The only requirements are that the structure should be a subtype of `XCALibreUserFunctor` and it must contain the `steady` property.
+The next step is to define some interfaces to allow passing the model as if it was a simple Julia function. This requires only 3 key ingredients. First, a struct is defined that will contain any user data needed as well as the model itself. In this case, the following structure has been used (but users are completely free to define their own structures).  The only requirement is that the structure should be a subtype of `XCALibreUserFunctor`.
 
 ```@example flux
-struct Inflow{F,I,O,N,V,T} <: XCALibreUserFunctor
+struct Inflow{F,I,O,N,V} <: XCALibreUserFunctor
     U::F        # maximum velocity
     H::F        # inlet height
     input::I    # vector to hold input coordinates
     output::O   # vector to hold model inferred values
     network::N  # model itself
     xdir::V     # struct used to define x-direction unit vector
-    steady::T   # required field! (Bool)
 end
 ```
 
@@ -204,8 +203,7 @@ inlet_profile= Inflow(
     input,
     output,
     inflowNetwork,
-    [1,0,0],
-    true
+    [1,0,0]
 )
 
 ```

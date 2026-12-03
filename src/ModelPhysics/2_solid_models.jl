@@ -50,7 +50,10 @@ end
     cp = ConstantScalar(cp)
     rho = ConstantScalar(rho)
     
-    rDf = ConstantScalar(1.0/k.values[1])
+    # Face coefficient of the conduction Laplacian, i.e. the conductivity k
+    # itself: the energy equation is rho*cp*dT/dt = div(k*grad(T)). (It used to
+    # hold 1/k, which solved the problem for a conductivity of 1/k.)
+    rDf = ConstantScalar(k.values[1])
 
     rhocp = rho.values[1] * cp.values[1]
     rhocp = ConstantScalar(rhocp)

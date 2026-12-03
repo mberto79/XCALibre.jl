@@ -56,6 +56,7 @@ const TIERS = [
         "unit/Solve/test_preconditioner_paths.jl",
         "unit/Solvers/test_reconstruct.jl",
         "unit/Solvers/test_potential_flow.jl",
+        "unit/Solvers/test_conduction_conductivity.jl",
         "unit/Solvers/test_run_continuation.jl",
         "unit/Solvers/test_compressible_mass_flux.jl",
         "unit/Solvers/test_consistent_coupling.jl",

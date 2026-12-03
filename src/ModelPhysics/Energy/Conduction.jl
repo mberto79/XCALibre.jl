@@ -37,8 +37,7 @@ function initialise(
         update_thermo_properties!(k, cp, T_field, model.solid)
 
         interpolate_harmonic!(kf, k, config)
-        initialise!(rDf, 1.0)
-        @. rDf.values *= (1.0/kf.values)
+        @. rDf.values = kf.values   # Laplacian coefficient is k_f, not 1/k_f
 
         @. rhocp_field.values = rho.values
         @. rhocp_field.values *= cp.values
@@ -57,8 +56,7 @@ function energy!(
     update_thermo_properties!(k, cp, T_field, model.solid)
 
     interpolate_harmonic!(kf, k, config)
-    initialise!(rDf, 1.0)
-    @. rDf.values *= (1.0/kf.values)
+    @. rDf.values = kf.values   # Laplacian coefficient is k_f, not 1/k_f
 
     @. rhocp_field.values = rho.values
     @. rhocp_field.values *= cp.values

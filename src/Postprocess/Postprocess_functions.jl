@@ -145,8 +145,9 @@ the velocity condition, `(U_b - U_c)/δ`. This includes the transposed (explicit
 momentum equation, so the result is the force the solver applies. `U_b` is the face value of the
 velocity boundary condition: the fixed vector of `Wall` and `Dirichlet`, the function of
 `DirichletFunction` evaluated at the face centre and `time`, or the rotation velocity of
-`RotatingWall`. Zero-gradient conditions have a zero normal gradient, so only the tangential
-derivatives of the cell gradient act there. Patches with a `Slip` or `Symmetry` velocity boundary
+`RotatingWall`. `NeumannFunction` uses its prescribed normal gradient at the face centre and
+`time`; zero-gradient conditions have a zero normal gradient, so only the tangential derivatives
+of the cell gradient act there. Patches with a `Slip` or `Symmetry` velocity boundary
 condition exert no shear, so their viscous force is zero.
 
 On a distributed mesh the call is collective: every rank must make it, and all ranks return the

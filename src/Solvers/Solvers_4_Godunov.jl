@@ -146,7 +146,6 @@ struct GodunovWorkspace{SF<:ScalarField, VF<:VectorField, V<:AbstractVector}
     res_rhoUz::SF   # z-momentum residual accumulator
     res_rhoE::SF    # energy residual accumulator
     Mach::SF        # Mach number field
-    dt_cell::V      # per-cell adaptive time step
     nu_eff::V       # cell-level effective kinematic viscosity (nu + nut) for diffusive CFL
     # RK2 stage storage (W^n saved before stage-1 Euler update)
     rho_0::V        # ρ   at start of time step
@@ -202,6 +201,21 @@ end
 end
 
 @inline ghost_temperature(bc, face, T_int::TF, time, i) where TF = ghost_temperature(bc, T_int)
+
+# Prescribed normal gradient g: velocity and pressure ghosts mirror about the face (face value
+# φ_P + g δ), the temperature ghost is the face value itself, as for fixed temperatures
+@inline function ghost_velocity(
+    bc::NeumannFunction, face, U_int::SV, n::SV, time, i
+) where {TF, SV<:SVector{3,TF}}
+    g = bc.value(face.centre, TF(time), i)
+    U_int + 2*TF(face.delta)*SV(TF(g[1]), TF(g[2]), TF(g[3]))
+end
+
+@inline ghost_pressure(bc::NeumannFunction, face, p_int::TF, n, time, i) where TF =
+    p_int + 2*TF(face.delta)*TF(bc.value(face.centre, TF(time), i))
+
+@inline ghost_temperature(bc::NeumannFunction, face, T_int::TF, time, i) where TF =
+    T_int + TF(face.delta)*TF(bc.value(face.centre, TF(time), i))
 
 @inline function ghost_temperature(bc::DirichletFunction, face, T_int::TF, time, i) where TF
     TF(bc.value(face.centre, TF(time), i))
@@ -784,33 +798,21 @@ function update_nu_eff_cell!(nu_eff, nu_mol, turb_model, backend, workgroup, n_c
     end
 end
 
-"""Return fixed dt from `runtime.dt[1]` (no kernel launch)."""
-function compute_dt!(workspace, model, runtime::Runtime{<:Any,<:Any,<:Any,Nothing}, config, dim_exp, iteration=1)
-    TF = eltype(workspace.dt_cell)
-    return TF(runtime.dt[1])
+# NEW SECTION: acoustic Courant number
+
+# spectral radius of the cell: convective (|U·n| + a) face sum and diffusive ν_eff Σ A²/V²
+# (= 2 d ν/dx² on a Cartesian cell)
+struct AcousticCo{V} <: CourantCriterion
+    nu_eff::V
 end
 
-# Compute the CFL-limited global dt (minimum of the per-cell spectral-radius dt); update `runtime.dt` in place.
-function compute_dt!(workspace, model, runtime::Runtime{<:Any,<:Any,<:Any,<:AdaptiveTimeStepping}, config, dim_exp, iteration=1)
-    TF = eltype(workspace.dt_cell)
-    (; dt_cell, nu_eff) = workspace
-    (; rho) = model.fluid
-    (; U, p) = model.momentum
+function courant_rate!(rate, c::AcousticCo, model, config)
     (; backend, workgroup) = config.hardware
-    kernel! = _sized(_compute_dt_local!, backend, workgroup, length(model.domain.cells))
-    kernel!(dt_cell, rho, U, p, model.domain, model.fluid, TF(runtime.adaptive.maxCo), nu_eff)
-    dt = global_min(minimum(_owned(dt_cell, model.domain)), model.domain)
-    runtime.dt .= dt
-    return dt
+    kernel! = _sized(_acoustic_rate!, backend, workgroup, length(rate))
+    kernel!(rate, model.fluid.rho, model.momentum.U, model.momentum.p, model.domain, model.fluid, c.nu_eff)
 end
 
-# time step of cell i: a scalar (global dt) or a per-cell array (local time stepping)
-@inline _dt_at(dt::Number, i) = dt
-@inline _dt_at(dt::AbstractArray, i) = @inbounds dt[i]
-
-# Local time step from the spectral radius of the cell: convective part from the face sums,
-# diffusive part from ν_eff Σ A²/V² (= 2 d ν/dx² on a Cartesian cell, as in the global CFL)
-@kernel function _compute_dt_local!(dt_cell, rho, U, p, mesh, fluid, cfl, nu_eff)
+@kernel function _acoustic_rate!(rate, rho, U, p, mesh, fluid, nu_eff)
     i = @index(Global)
 
     @uniform begin
@@ -830,41 +832,13 @@ end
             conv += (abs(Ui ⋅ normal) + ai) * area
             visc += area * area
         end
-        lambda = TF(0.5) * conv / Vi + nu_eff[i] * visc / (Vi * Vi)
-        dt_cell[i] = cfl / (lambda + TF(1e-30))
+        rate[i] = TF(0.5) * conv / Vi + nu_eff[i] * visc / (Vi * Vi)
     end
 end
 
-# owned entries of a per-cell array (ghost entries come from partial face lists)
-_owned(v, mesh) = view(v, 1:n_owned_cells(mesh))
-
-_time_increment(dt::Number, mesh) = dt
-_time_increment(dt::AbstractArray, mesh) = global_min(minimum(_owned(dt, mesh)), mesh)
-
-# reduction of the per-cell dt over the owned cells of every rank
-_reduce_dt(::MinDt, dt_cell, mesh) = global_min(minimum(_owned(dt_cell, mesh)), mesh)
-_reduce_dt(::MaxDt, dt_cell, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
-function _reduce_dt(::MeanDt, dt_cell, mesh)
-    dt = _owned(dt_cell, mesh)
-    sums = global_sum([sum(dt), length(dt)], mesh)
-    return sums[1] / sums[2]
-end
-
-# Local time stepping: fill `workspace.dt_cell` with per-cell dt (Courant ramp); `runtime.dt` holds the minimum.
-function compute_dt!(workspace, model, runtime::Runtime{<:Any,<:Any,<:Any,<:LocalTimeStepping}, config, dim_exp, iteration=1)
-    TF = eltype(workspace.dt_cell)
-    (; maxCo, startCo, ramp) = runtime.adaptive
-    frac = ramp > 0 ? min(one(TF), TF(iteration - 1) / TF(ramp)) : one(TF)
-    cfl = TF(startCo + (maxCo - startCo) * frac)
-    (; dt_cell, nu_eff) = workspace
-    (; rho) = model.fluid
-    (; U, p) = model.momentum
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_compute_dt_local!, backend, workgroup, length(model.domain.cells))
-    kernel!(dt_cell, rho, U, p, model.domain, model.fluid, cfl, nu_eff)
-    runtime.dt .= _reduce_dt(runtime.adaptive.turbulence_dt, dt_cell, model.domain)
-    return dt_cell
-end
+# time step of cell i: a scalar (global dt) or a per-cell array (local time stepping)
+@inline _dt_at(dt::Number, i) = dt
+@inline _dt_at(dt::AbstractArray, i) = @inbounds dt[i]
 
 @kernel function _forward_euler!(rho, rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, cells, dt)
     i = @index(Global)
@@ -1025,12 +999,21 @@ end
 # Wall heat flux helpers — dispatch on energy BC type
 # ============================================================
 
-@inline wall_heat_flux(::AbstractNeumann, kf, gradT, T, normal, delta, cID, fID) = zero(kf)
-@inline wall_heat_flux(::AbstractPhysicalConstraint, kf, gradT, T, normal, delta, cID, fID) = zero(kf)
+@inline wall_heat_flux(::AbstractNeumann, kf, gradT, T, normal, delta, cID, fID, time) = zero(kf)
+@inline wall_heat_flux(::AbstractPhysicalConstraint, kf, gradT, T, normal, delta, cID, fID, time) = zero(kf)
+
+# Prescribed normal temperature gradient g (outward normal): κ g at the face centre and `time`
+@inline function wall_heat_flux(
+    bc_T::NeumannFunction, kf, gradT, T, normal, delta, cID, fID, time
+)
+    face_centre = T.mesh.faces.centre[fID]
+    i = fID - bc_T.IDs_range.start + 1
+    kf * typeof(kf)(bc_T.value(face_centre, time, i))
+end
 
 # Isothermal (FixedTemperature): κ*(T_wall-T_cell)/δ
 @inline function wall_heat_flux(
-    bc_T::FixedTemperature, kf, gradT, T, normal, delta, cID, fID
+    bc_T::FixedTemperature, kf, gradT, T, normal, delta, cID, fID, time
 )
     T_wall = typeof(kf)(bc_T.value.T)
     kf * (T_wall - T[cID]) / delta
@@ -1038,7 +1021,7 @@ end
 
 # Isothermal (Dirichlet on T): κ*(T_wall-T_cell)/δ
 @inline function wall_heat_flux(
-    bc_T::Dirichlet, kf, gradT, T, normal, delta, cID, fID
+    bc_T::Dirichlet, kf, gradT, T, normal, delta, cID, fID, time
 )
     T_wall = typeof(kf)(bc_T.value)
     kf * (T_wall - T[cID]) / delta
@@ -1046,7 +1029,7 @@ end
 
 # Fallback: κ*(∇T·n) from cell-centred gradient
 @inline function wall_heat_flux(
-    bc_T, kf, gradT, T, normal, delta, cID, fID
+    bc_T, kf, gradT, T, normal, delta, cID, fID, time
 )
     kf * (gradT[cID] ⋅ normal)
 end
@@ -1054,7 +1037,7 @@ end
 @kernel function _viscous_bc_flux!(
     U_BCs, T_BCs,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, time
 )
     j = @index(Global)
     @uniform (; boundary_cell_faces_range, boundary_cell_faces) = mesh
@@ -1064,7 +1047,7 @@ end
         _viscous_bc_dispatch!(
             U_BCs, T_BCs,
             res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, boundary_cell_faces[k]
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, boundary_cell_faces[k], time
         )
     end
 end
@@ -1072,7 +1055,7 @@ end
 @generated function _viscous_bc_dispatch!(
     U_BCs, T_BCs,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     n = length(U_BCs.parameters)
     exprs = []
@@ -1085,7 +1068,7 @@ end
                 _apply_viscous_bc!(
                     bc_U_i, bc_T_i,
                     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+                    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
                 )
             end
         end
@@ -1104,7 +1087,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1122,7 +1105,7 @@ end
     tau_n   = mueff_f * ((gradU_f + gradU_f') * normal - two_thirds * divU * normal)
 
     kf       = kappa_eff[fID]
-    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID)
+    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID, time)
     F_visc_E = (Uf_face ⋅ tau_n) + q_wall
 
     tau_n_area = tau_n * area
@@ -1136,7 +1119,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Wall, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1156,7 +1139,7 @@ end
     tau_n   = mueff_f * ((gradU_f + gradU_f') * normal - two_thirds * divU * normal)
 
     kf       = kappa_eff[fID]
-    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID)
+    q_wall   = wall_heat_flux(bc_T, kf, gradT, T, normal, delta, cID, fID, time)
     F_visc_E = (U_wall ⋅ tau_n) + q_wall
 
     tau_n_area = tau_n * area
@@ -1170,7 +1153,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Union{Slip, Symmetry}, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     nothing
 end
@@ -1179,7 +1162,7 @@ end
 @inline function _apply_viscous_bc!(
     bc_U::Union{PeriodicParent, Periodic}, bc_T,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID
+    U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, fID, time
 )
     (; faces) = mesh
     face = faces[fID]
@@ -1232,7 +1215,7 @@ Explicit Godunov-type density-based solver for compressible flows, including sup
 - `reconstruction` — spatial reconstruction: `Upwind()` (1st order, default) or `MUSCL{L}()` (2nd order) where `L` is a slope limiter: `VanLeer`, `MinMod`, or `Superbee`
 - `time_stepping` — explicit time integration: `FEuler()` (1st order, default) or `RK2()` (2nd order SSP) or the steady multistage schemes `RK3()`, `RK4()`, `RK5()`
 
-`Runtime(adaptive=LocalTimeStepping(maxCo=..., ramp=...))` enables per-cell pseudo-time stepping (steady problems).
+`Runtime(time_step=LocalTimeStepping(maxCo=..., ramp=...))` enables per-cell pseudo-time stepping (steady problems).
 
 `forces=(patches=[:wall], interval=10)` records pressure and viscous force histories in `residuals.forces`.
 
@@ -1296,7 +1279,6 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
     res_rhoUz = ScalarField(mesh)
     res_rhoE = ScalarField(mesh)
     Mach     = ScalarField(mesh)
-    dt_cell      = KernelAbstractions.zeros(backend, TF, n_cells)
     nu_eff_cell  = KernelAbstractions.zeros(backend, TF, n_cells)
     rho_0    = KernelAbstractions.zeros(backend, TF, n_cells)
     rhoUx_0  = KernelAbstractions.zeros(backend, TF, n_cells)
@@ -1305,7 +1287,7 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
     rhoE_0   = KernelAbstractions.zeros(backend, TF, n_cells)
 
     workspace = GodunovWorkspace(
-        rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, Mach, dt_cell,
+        rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, Mach,
         nu_eff_cell, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
@@ -1384,7 +1366,7 @@ function compute_residuals!(
 
     kernel! = _sized(_viscous_bc_flux!, backend, workgroup, n_bcells)
     kernel!(boundaries.U, boundaries.T, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh)
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, mesh, time)
 end
 
 function recover_primitives!(workspace, model, config)
@@ -1569,8 +1551,6 @@ function GODUNOV(
     n_cells = length(mesh.cells)
     TF = _get_float(mesh)
 
-    dim_exp = _base_mesh(mesh) isa Mesh2 ? TF(0.5) : TF(1/3)   # dx = V^dim_exp
-
     outputWriter = initialise_writer(output, model.domain)
 
     (; gradU) = S
@@ -1610,7 +1590,8 @@ function GODUNOV(
     R_rhoU = ones(TF, iterations)
     R_rhoE = ones(TF, iterations)
     force_log = _force_log(forces)
-    local_dt  = runtime.adaptive isa LocalTimeStepping
+    local_dt  = runtime.mode isa LocalTimeStepping
+    dt_control = TimeStepControl((AcousticCo(workspace.nu_eff),), model, config; explicit=true, monitor=false)
 
     @info "Starting GODUNOV time loop ($(typeof(time_scheme)))..."
 
@@ -1637,8 +1618,9 @@ function GODUNOV(
         R_rhoE[iteration] = rhoE_res
 
         # 3. Time step (adaptive CFL or fixed)
-        dt = compute_dt!(workspace, model, runtime, config, dim_exp, iteration)
-        dt_time = _time_increment(dt, mesh)   # local time stepping: dt is the per-cell array, time follows the minimum
+        update_time_step!(dt_control, model, config, iteration)
+        dt = cell_time_step(dt_control)
+        dt_time = time_step(dt_control)   # local time stepping: time follows the smallest cell step
         time += dt_time
 
         # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)
@@ -1681,7 +1663,7 @@ function GODUNOV(
     end # time loop
 
     # normalised by the residual at the end of the Courant ramp (first iteration without LTS)
-    iter0 = local_dt ? min(runtime.adaptive.ramp + 1, iterations) : 1
+    iter0 = local_dt ? min(runtime.mode.ramp + 1, iterations) : 1
     function rel(R)
         i0 = findfirst(x -> isfinite(x) && x > 0, @view R[iter0:end])
         ref = isnothing(i0) ? one(TF) : R[iter0 + i0 - 1]

@@ -2695,9 +2695,7 @@ function MULTIPHASE(
 
     @info "Allocating working memory..."
 
-    dt_cpu = zeros(TF, 1)
-    copyto!(dt_cpu, runtime.dt)
-    postprocess = convert_time_to_iterations(postprocess, model, dt_cpu[1], iterations)
+    postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
 
     mueff = get_flux(U_eqn, 3)
 
@@ -3222,8 +3220,6 @@ Ignored here.""" pressure_form=:volume
     R_uz    = ones(TF, iterations)
     R_p     = ones(TF, iterations)
     R_alpha = ones(TF, iterations)
-    cellsCourant      = KernelAbstractions.zeros(backend, TF, n_cells)
-    cellsAlphaCourant = KernelAbstractions.zeros(backend, TF, n_cells)
 
     time = zero(TF)
     interpolate!(Uf, U, config)
@@ -3252,6 +3248,8 @@ Ignored here.""" pressure_form=:volume
         (rhoHv = VectorField(mesh), rhoLf = FaceScalarField(mesh)) : nothing
     hv_rho === nothing || @info "H/a_P interpolated to faces as interp(rho*Hv)/interp(rho) (XCALIBRE_HV_RHO_INTERP=1)"
 
+    dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
+
     @info "Starting multiphase solver..."
 
     bar = _progress_bar(iterations, progress)
@@ -3277,11 +3275,11 @@ Ignored here.""" pressure_form=:volume
 
         note_solver_iteration!(iteration)  # tags G1 records with the time step
 
-        copyto!(dt_cpu, config.runtime.dt)
-        time += dt_cpu[1]
+        dt = time_step(dt_control)
+        time += dt
 
         @. rho_prev.values = rho.values
-        begin_time_flux!(tflux, mdotf, U, rho, rhof, dt_cpu[1]) # old levels before the alpha update
+        begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
         ddt_consistent === nothing || copyto!(ddt_consistent.vold.values, mdotf.values) # phi^n, volumetric
         if bud !== nothing
             copyto!(bud.Ustart.x.values, U.x.values)
@@ -3303,7 +3301,7 @@ Ignored here.""" pressure_form=:volume
             grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
             limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
 
-            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt_cpu[1], config)
+            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
 
             # `U_prev` snapshotted HERE, after use, so it carries the velocity of
             # the step before into the NEXT call - see the note above.
@@ -3541,7 +3539,7 @@ Ignored here.""" pressure_form=:volume
             ralpha = advance_alpha_implicit!(
                 alpha_eqn, model, ∇alpha, ∇alphaf, mdotf, Urdotf,
                 S_alpha, drift_phi, drift_flux, mdot_lagged, phases[main].rho,
-                dt_cpu[1], time, config; pc_sign=pc_sign,
+                dt, time, config; pc_sign=pc_sign,
                 p_abs=p_abs, T_prev=T_prev, dpdt=dpdt,
                 eos_tracked=phases[main].rho_model,
                 beta_tracked=_phase_beta_field(phases[main]))
@@ -3626,7 +3624,7 @@ Ignored here.""" pressure_form=:volume
             vof_audit === nothing || phase_change === nothing ||
                 !(interfacial_area isa ResolvedInterface) ||
                 _vof_audit_area!(vof_audit, alpha_liq, gradAlphaMag_pc, mdot_pc,
-                                 dt_cpu[1], mesh)
+                                 dt, mesh)
 
             # Relax the BULK rate while `mdot_pc` still holds it alone, i.e.
             # before the wall contribution is summed in. Relaxing afterwards
@@ -3648,7 +3646,7 @@ Ignored here.""" pressure_form=:volume
                     @. alpha_liq.values = 1 - alpha.values
                 end
                 wall_boiling_source!(wallBoiling, model, p_abs, saturation, h_fg,
-                                     g_magnitude, sigma_material, dt_cpu[1], config;
+                                     g_magnitude, sigma_material, dt, config;
                                      alpha_liq = alpha_liq,
                                      # For the Eqn-2112 bubbly layer void. `∇alpha`
                                      # is the gradient of the TRACKED fraction, so
@@ -3706,7 +3704,7 @@ Ignored here.""" pressure_form=:volume
                 @. alpha_prev.values = alpha.values
                 apply_phase_change_alpha!(alpha, alpha_prev, mdot_pc,
                                           phases[main].rho, phases[secondary].rho,
-                                          dt_cpu[1], config; sign=pc_sign)
+                                          dt, config; sign=pc_sign)
                 @. alpha_fluxf.values = mdotf.values*alphaf.values
             else
             advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
@@ -3714,14 +3712,14 @@ Ignored here.""" pressure_form=:volume
                            alpha_fluxf, div_alpha, div_adv, div_mdotf,
                            Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
                            alphaMaxLocal, alphaMinLocal, Su_alpha, Sp_alpha,
-                           C_alpha, dt_cpu[1], time, compressible, config;
+                           C_alpha, dt, time, compressible, config;
                            mdot = mdot_pc,
                            rho_tracked = phases[main].rho,
                            rho_other = phases[secondary].rho,
                            pc_sign = pc_sign)
             vof_audit === nothing ||
                 _vof_audit_transport!(vof_audit, alpha_prev, div_alpha, div_mdotf,
-                                      dt_cpu[1], mesh, tracked_is_liquid)
+                                      dt, mesh, tracked_is_liquid)
             # BEFORE the clamp: the only point where an out-of-bounds alpha
             # still exists to be measured.
             vof_audit === nothing ||
@@ -3731,7 +3729,7 @@ Ignored here.""" pressure_form=:volume
             mdot_pc === nothing ||
                 clamp_alpha_donor!(alpha, alpha_prev, mdot_pc,
                                    phases[main].rho, phases[secondary].rho,
-                                   dt_cpu[1], config; sign=pc_sign)
+                                   dt, config; sign=pc_sign)
             end
             # AFTER the donor clamp, so `a.lim` sees what the limiter removed and
             # the clamp split compares the clamped alpha against the unlimited
@@ -3742,7 +3740,7 @@ Ignored here.""" pressure_form=:volume
             vof_audit === nothing || mdot_pc === nothing ||
                 _vof_audit_phase_change!(vof_audit, alpha, alpha_prev, mdot_pc,
                                          phases[main].rho, phases[secondary].rho,
-                                         pc_sign, dt_cpu[1], mesh, tracked_is_liquid)
+                                         pc_sign, dt, mesh, tracked_is_liquid)
         end
 
         if mdot_pc !== nothing
@@ -3772,7 +3770,7 @@ Ignored here.""" pressure_form=:volume
             # pressure work. One term of the pressure/temperature coupling has to
             # lag in a segregated loop; the expansion driver below is the one kept
             # current, since it is what actually sets the pressurisation rate.
-            @. dpdt.values = (p_abs.values - p_abs_prev.values)/dt_cpu[1]
+            @. dpdt.values = (p_abs.values - p_abs_prev.values)/dt
             @. p_abs_prev.values = p_abs.values
 
             # Damp how fast dp/dt may CHANGE, without altering its converged
@@ -3785,7 +3783,7 @@ Ignored here.""" pressure_form=:volume
             relax_source!(dpdt, dpdt_prev,
                           pressure_work_relax_factor(relax_pressure_work,
                                                      pressure_work_tau,
-                                                     dt_cpu[1]),
+                                                     dt),
                           config)
             @. T_prev.values = model.energy.T.values
             @. p_rgh_start.values = p_rgh.values
@@ -3809,7 +3807,7 @@ Ignored here.""" pressure_form=:volume
         # interface. No-op when the energy model is Isothermal.
         multiphase_energy!(energyModel, model, alpha_fluxf, mdotf, phi_drift,
                            phase_faces, nueff,
-                           dpdt, mdot_pc, h_fg, time, dt_cpu[1], config)
+                           dpdt, mdot_pc, h_fg, time, dt, config)
 
         # MASS FORM: measured `d(rho_m)/dt`, the STAR-CCM+ formulation.
         #
@@ -3831,7 +3829,7 @@ Ignored here.""" pressure_form=:volume
         # must be added back, which is what the `psi` term here does.
         if compressible
             update_expansion!(expansion, alpha, (phases[main], phases[secondary]),
-                              model.energy.T, T_prev, dt_cpu[1], config;
+                              model.energy.T, T_prev, dt, config;
                               mass_form=mass_form,
                               S_T    = ta_implicit ? ta_S_T : nothing,
                               rho_cp = ta_implicit ? ta_rho_cp : nothing)
@@ -3923,7 +3921,7 @@ Ignored here.""" pressure_form=:volume
                 get(ENV, "ALPHA_DENSITY_RATE", "1") == "0" ||
                     add_alpha_density_rate!(expansion, alpha, alpha_prev,
                                             phases[main].rho, phases[secondary].rho,
-                                            dt_cpu[1], config)
+                                            dt, config)
             else
                 add_phase_change_volume!(
                     expansion, mdot_pc,
@@ -4189,7 +4187,7 @@ Ignored here.""" pressure_form=:volume
             _vof_audit_step!(vof_audit, iteration, time, mdotf, expansion,
                              expansion_thermal, compressible ? psi : nothing,
                              p_rgh, p_rgh_start, alpha,
-                             phases[liq].rho, phases[vap].rho, dt_cpu[1], mesh,
+                             phases[liq].rho, phases[vap].rho, dt, mesh,
                              tracked_is_liquid, config;
                              ph_tracked = tracked_is_liquid ? phases[liq] : phases[vap],
                              ph_other   = tracked_is_liquid ? phases[vap] : phases[liq],
@@ -4203,9 +4201,8 @@ Ignored here.""" pressure_form=:volume
         update_nueff!(nueff, nuf, model.turbulence, config)
         @. mueff.values = rhof.values * nueff.values
 
-        courant      = max_courant_number!(cellsCourant, model, config)
-        alphaCourant = max_alpha_courant_number!(cellsAlphaCourant, alpha, mdotf, model, config, dt_cpu[1])
-        update_dt!(config.runtime, courant, alphaCourant)
+        update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
+        courant, alphaCourant = courant_numbers(dt_control)
 
         R_ux[iteration]    = rx
         R_uy[iteration]    = ry
@@ -4215,7 +4212,7 @@ Ignored here.""" pressure_form=:volume
 
         isnothing(bar) || ProgressMeter.next!(
             bar, showvalues = [
-                (:dt, dt_cpu[1]),
+                (:dt, dt),
                 (:time, time),
                 (:Courant, courant),
                 (:AlphaCourant, alphaCourant),
@@ -4242,7 +4239,7 @@ Ignored here.""" pressure_form=:volume
             #
             # Diagnostic only, off by default, no effect on the solution.
             if get(ENV, "XCALIBRE_MASS_AUDIT", "0") == "1"
-                _mass_audit(iteration, rho, rho_prev, rhoPhi, dt_cpu[1],
+                _mass_audit(iteration, rho, rho_prev, rhoPhi, dt,
                             mesh, wallBoiling, h_fg,
                             phi_drift, Dtf, ∇alpha, ∇alphaf, phase_faces,
                             phi_drift_w, expansion, expansion_thermal, mdotf,
@@ -4288,6 +4285,35 @@ Ignored here.""" pressure_form=:volume
     store_flux!(model.momentum, mdotf)
     return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p, alpha=R_alpha)
 end
+
+# NEW SECTION: interface Courant number Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
+
+struct InterfaceCo{A,F} <: CourantCriterion
+    alpha::A
+    mdotf::F
+end
+
+target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
+
+function courant_rate!(rate, c::InterfaceCo, model, config)
+    (; backend, workgroup) = config.hardware
+    kernel! = _sized(_interface_rate!, backend, workgroup, length(rate))
+    kernel!(rate, c.alpha, c.mdotf, model.domain)
+end
+
+@kernel function _interface_rate!(rate, alpha, mdotf, mesh)
+    i = @index(Global)
+    @uniform (; cells, cell_faces) = mesh
+    @inbounds begin
+        flux = zero(eltype(rate))
+        for k ∈ cells[i].faces_range
+            flux += abs(mdotf[cell_faces[k]])
+        end
+        rate[i] = nearInterface(alpha[i]) * flux / cells[i].volume
+    end
+end
+
+@inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
 
 
 

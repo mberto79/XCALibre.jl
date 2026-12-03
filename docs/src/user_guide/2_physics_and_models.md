@@ -439,6 +439,30 @@ modelled rather than resolved, so a wall temperature recovered from the first
 cell inherits that treatment. Use `FixedTemperature` instead when the wall
 temperature is the quantity being imposed and the flux should follow.
 
+```julia
+NeumannFunction(name, func)
+```
+
+- `name` is a symbol providing the boundary name
+- `func` is a function `func(coords, time, index)` (or an `XCALibreUserFunctor`) that gives the
+  gradient along the outward face normal, `∇φ⋅n`: a number for a scalar field, or an `SVector`
+  holding the normal derivative of each component for a vector field. It follows the same
+  calling convention as `DirichletFunction`.
+
+The face value is `φ_P + g δ`, with `δ` the distance from the cell centre to the face, and the
+diffusive boundary flux is `Γ g A`. A function returning zero reproduces `Zerogradient`, and a
+constant scalar `g` reproduces `Neumann(name, g)`. For example, a heat flux varying along a wall
+of a steady conduction case:
+
+```julia
+T = [
+    NeumannFunction(:right, (x, t, i) -> -2.0*x[2]),
+    Dirichlet(:left, 300.0)
+]
+```
+
+See [`XCALibre.Discretise.NeumannFunction`](@ref) for the full contract.
+
 ### `Robin` condition
 
 `Robin` imposes the mixed constraint `a·φ + b·∇φ·n = value` on a scalar field, e.g. a convective heat-transfer condition. `a=1, b=0` recovers `Dirichlet` and `a=0, b=1` recovers `Neumann`.

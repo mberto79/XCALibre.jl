@@ -223,8 +223,18 @@ end
 
 # in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
 # `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
+#
+# `consistent = (; rho, vold, krD, rhorD)` (variable density, opt-in): weight the old face flux by
+# interp(ρⁿ·rD) instead of interp(rD)·ρ_f, as interFoam does (`fvc::interpolate(rho*rAU)*
+# fvc::ddtCorr(U, phi)`). `rho` is the cell density the old momentum ρⁿUⁿ was formed with, `vold`
+# the old VOLUMETRIC face flux φⁿ, `krD`/`rhorD` scratch. Across a density jump interp(rD)·ρ_f
+# exceeds interp(ρ·rD) by interp(ρ)·interp(1/ρ) (about 8 at the K-Site interface): the θ bound in
+# `_time_flux_weight` then caps the face memory but shrinks the subtraction of the interpolated
+# cell memory by the same factor, so the two memories are partly counted twice, and a uniform
+# translation across the interface is not preserved. With interp(ρⁿ·rD) the correction is exactly
+# zero for uniform Uⁿ with φⁿ = Uⁿ·S, on any density field.
 time_flux!(::Nothing, args...; kwargs...) = nothing
-function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
+function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing, consistent=nothing)
     dt = eltype(flux.values)(tf.dt[1])
     (; w, wf, uold, rDf, phi, mold, mask, pairs) = tf
     @. w.x.values = rD.values*uold.x.values/dt
@@ -235,9 +245,18 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     flux!(phi, wf, config)
     interpolate!(rDf, rD, config)
     correct_interpolation_periodic(rDf, rD, BCs, config)
-    r = isnothing(rhof) ? one(dt) : rhof.values
-    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
-        (rDf.values*mold.values/dt - phi.values), zero(dt))
+    if isnothing(consistent)
+        r = isnothing(rhof) ? one(dt) : rhof.values
+        @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
+            (rDf.values*mold.values/dt - phi.values), zero(dt))
+    else
+        (; rho, vold, krD, rhorD) = consistent
+        @. rhorD.values = rho.values*rD.values
+        interpolate!(krD, rhorD, config)
+        correct_interpolation_periodic(krD, rhorD, BCs, config)
+        @. phi.values = ifelse(mask, _time_flux_weight(krD.values, one(dt), vold.values, phi.values, dt)*
+            (krD.values*vold.values/dt - phi.values), zero(dt))
+    end
     old_pressure_flux!(phi, tf.pold, tf, rD, BCs, time, config)
     @. flux.values += phi.values
     parents, partners = pairs

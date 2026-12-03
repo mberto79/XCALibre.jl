@@ -3207,6 +3207,16 @@ Ignored here.""" pressure_form=:volume
     U_flux  = (uflux_write || uflux_blend > 0) ? VectorField(mesh) : nothing
     U_fluxd = uflux_write ? VectorField(mesh) : nothing
 
+    # U BUDGET - diagnostic only, off by default, no effect on the solution. See
+    # `_ubudget_write!`. CPU only: it reads the matrix and fields on the host.
+    ubudget = get(ENV, "XCALIBRE_UBUDGET", "0") == "1"
+    bud = ubudget ? (Ustart = VectorField(mesh), mem = VectorField(mesh),
+                     src = VectorField(mesh), nb = VectorField(mesh),
+                     dUp = VectorField(mesh), Hf = VectorField(mesh),
+                     tf = VectorField(mesh), pf = VectorField(mesh),
+                     Uflux = VectorField(mesh), rest = VectorField(mesh),
+                     Uf = FaceVectorField(mesh), sf = FaceScalarField(mesh)) : nothing
+
     R_ux    = ones(TF, iterations)
     R_uy    = ones(TF, iterations)
     R_uz    = ones(TF, iterations)
@@ -3230,6 +3240,17 @@ Ignored here.""" pressure_form=:volume
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    # OpenFOAM-consistent weighting of the old face flux, interp(rho^n*rD) - see `time_flux!`.
+    # Opt-in (XCALIBRE_DDTCORR_RHORD=1) until it has been run against the K-Site cases.
+    ddt_consistent = get(ENV, "XCALIBRE_DDTCORR_RHORD", "0") == "1" ?
+        (rho = rho_prev, vold = FaceScalarField(mesh), krD = FaceScalarField(mesh),
+         rhorD = ScalarField(mesh)) : nothing
+    ddt_consistent === nothing || @info "Time-flux correction weighted by interp(rho^n*rD) (XCALIBRE_DDTCORR_RHORD=1)"
+    # DENSITY-WEIGHTED H/a_P on faces - see `_rho_weighted_interpolate!`. Opt-in experiment
+    # (XCALIBRE_HV_RHO_INTERP=1) against the interface-row Uz mirror; off = linear, as interFoam.
+    hv_rho = get(ENV, "XCALIBRE_HV_RHO_INTERP", "0") == "1" ?
+        (rhoHv = VectorField(mesh), rhoLf = FaceScalarField(mesh)) : nothing
+    hv_rho === nothing || @info "H/a_P interpolated to faces as interp(rho*Hv)/interp(rho) (XCALIBRE_HV_RHO_INTERP=1)"
 
     @info "Starting multiphase solver..."
 
@@ -3261,6 +3282,12 @@ Ignored here.""" pressure_form=:volume
 
         @. rho_prev.values = rho.values
         begin_time_flux!(tflux, mdotf, U, rho, rhof, dt_cpu[1]) # old levels before the alpha update
+        ddt_consistent === nothing || copyto!(ddt_consistent.vold.values, mdotf.values) # phi^n, volumetric
+        if bud !== nothing
+            copyto!(bud.Ustart.x.values, U.x.values)
+            copyto!(bud.Ustart.y.values, U.y.values)
+            copyto!(bud.Ustart.z.values, U.z.values)
+        end
 
         if typeof(mp_model) <: Mixture
             # NOTE: `U_prev` is deliberately NOT refreshed here. It is snapshotted
@@ -4017,11 +4044,15 @@ Ignored here.""" pressure_form=:volume
         for i ∈ 1:inner_loops
             H!(Hv, U, U_eqn, config)
 
-            interpolate!(Uf, Hv, config)
+            if hv_rho === nothing
+                interpolate!(Uf, Hv, config)
+            else
+                _rho_weighted_interpolate!(Uf, Hv, rho, hv_rho, config)
+            end
             correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
             flux!(mdotf, Uf, config)
-            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
+            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof, consistent=ddt_consistent)
 
             phi_gf!(phi_gf, rho, rhof, ghf, g_vector, rho_ref, rDf, model, config)
 
@@ -4239,6 +4270,9 @@ Ignored here.""" pressure_form=:volume
                               ("U", U), ("U_flux", U_flux), ("U_minus_Uflux", U_fluxd);
                               suffix="_uflux")
             end
+            bud === nothing || _ubudget_write!(bud, U, Hv, rD, rDf, ∇p_rghf_reconstructed,
+                ∇p_rghf_deconstructed, tflux, mdotf, U_eqn, boundaries.U, time, moments,
+                mesh, outputWriter, iteration, config; hv_rho=hv_rho, rho=rho)
             save_postprocessing(postprocess, iteration, time, mesh, outputWriter, config.boundaries)
             # Heated wall patches as a separate SURFACE file: the RPI partition
             # lives on boundary faces and has no cell-centred counterpart.
@@ -5238,6 +5272,100 @@ end
         # reference, not as a gradient of density. See `multiphase_rho_ref`.
         phi_gf[fID] = rDf[fID]*(rhof[fID] - rho_ref)*gn*area
     end
+end
+
+"""
+    _rho_weighted_interpolate!(Uf, Hv, rho, scr, config)
+
+Face value of H/a_P as `interp(rho*Hv)/interp(rho)` (linear interpolations), an opt-in
+alternative (`XCALIBRE_HV_RHO_INTERP=1`) to interFoam's `fvc::flux(HbyA)`.
+
+Identical to linear interpolation wherever `rho` is uniform, and exact for a uniform `Hv`
+on any density field. At an interface face it weights each side by its density, so the
+predicted flux follows the heavy side: on the K-Site interface the vapour cell's weight
+drops from ~0.5 to ~0.03.
+
+Why: an interface face carries almost no volume flux, and the time-consistent flux
+correction is off there (its coupling coefficient vanishes with the old flux). The
+predictor is therefore the LINEAR average of the cells either side. When the first vapour
+cell carries a real vertical velocity, the pressure must cancel half of it at every step.
+That same pressure also corrects the cells (`rD*reconstruct(F)`), and the cells settle
+where the linear average is zero: U_interface = -U_vapour, U_liquid = -U_interface, ...
+This is the alternating Uz measured with `XCALIBRE_UBUDGET`.
+"""
+function _rho_weighted_interpolate!(Uf, Hv, rho, scr, config)
+    (; rhoHv, rhoLf) = scr
+    @. rhoHv.x.values = rho.values*Hv.x.values
+    @. rhoHv.y.values = rho.values*Hv.y.values
+    @. rhoHv.z.values = rho.values*Hv.z.values
+    interpolate!(Uf, rhoHv, config)
+    interpolate!(rhoLf, rho, config)
+    @. Uf.x.values /= rhoLf.values
+    @. Uf.y.values /= rhoLf.values
+    @. Uf.z.values /= rhoLf.values
+    nothing
+end
+
+"""
+    _ubudget_write!(bud, U, Hv, rD, rDf, gradp_cell, gradp_face, tflux, mdotf, U_eqn,
+                    BCsU, time, moments, mesh, outputWriter, iteration, config)
+
+U BUDGET (`XCALIBRE_UBUDGET=1`): diagnostic only, no effect on the solution, CPU only.
+At each write it splits the cell velocity of the LAST inner iteration into the terms
+that built it, and the face flux into the matching parts (reconstructed to cells):
+
+    U      = cell_mem + cell_src + cell_nb + cell_p
+             cell_mem = rD*rho^n*U^n/dt          old momentum (the time term's source)
+             cell_src = b/a_P - cell_mem          explicit sources and boundary terms
+             cell_nb  = -sum(a_nb*U_nb)/a_P       neighbour coupling (convection, diffusion)
+             cell_p   = rD*R(F)                   pressure + buoyancy, F per unit rDf
+    U_flux = R(mdotf) = face_H + face_tflux + face_p + face_rest
+             face_H     = R(interp(Hv).S)
+             face_tflux = R(time-consistent flux correction)
+             face_p     = R(rDf*F)
+             face_rest  = remainder (pressure convection, flux blend)
+
+`U_start` is the velocity at the start of the step, so `U - U_start` is the step's change.
+"""
+function _ubudget_write!(bud, U, Hv, rD, rDf, gradp_cell, gradp_face, tflux, mdotf, U_eqn,
+                         BCsU, time, moments, mesh, outputWriter, iteration, config;
+                         hv_rho=nothing, rho=nothing)
+    (; Ustart, mem, src, nb, dUp, Hf, tf, pf, Uflux, rest, Uf, sf) = bud
+    A = _A(U_eqn)
+    nzval, colval, rowptr = get_sparse_fields(A)
+    (; bx, by, bz) = U_eqn.equation
+    dnz = U_eqn.equation.diag_nz
+    w = tflux.w
+    for i in eachindex(rD.values)
+        D = nzval[dnz[i]]
+        for (b, wc, m, s, n, h, r, g) in ((bx, w.x, mem.x, src.x, nb.x, Hv.x, dUp.x, gradp_cell.x),
+                                          (by, w.y, mem.y, src.y, nb.y, Hv.y, dUp.y, gradp_cell.y),
+                                          (bz, w.z, mem.z, src.z, nb.z, Hv.z, dUp.z, gradp_cell.z))
+            bD = b[i]/D
+            m.values[i] = wc.values[i]
+            s.values[i] = bD - m.values[i]
+            n.values[i] = h.values[i] - bD
+            r.values[i] = rD.values[i]*g.values[i]
+        end
+    end
+    hv_rho === nothing ? interpolate!(Uf, Hv, config) :
+                         _rho_weighted_interpolate!(Uf, Hv, rho, hv_rho, config)
+    correct_boundaries!(Uf, Hv, BCsU, time, config)
+    flux!(sf, Uf, config)
+    reconstruct!(Hf, sf, moments, config)
+    reconstruct!(tf, tflux.phi, moments, config)
+    @. sf.values = rDf.values*gradp_face.values
+    reconstruct!(pf, sf, moments, config)
+    reconstruct!(Uflux, mdotf, moments, config)
+    for (r, a, h, t, p) in ((rest.x, Uflux.x, Hf.x, tf.x, pf.x), (rest.y, Uflux.y, Hf.y, tf.y, pf.y),
+                            (rest.z, Uflux.z, Hf.z, tf.z, pf.z))
+        @. r.values = a.values - h.values - t.values - p.values
+    end
+    write_results(iteration, time, mesh, outputWriter, config.boundaries,
+                  ("U", U), ("U_start", Ustart), ("cell_mem", mem), ("cell_src", src),
+                  ("cell_nb", nb), ("cell_p", dUp), ("U_flux", Uflux), ("face_H", Hf),
+                  ("face_tflux", tf), ("face_p", pf), ("face_rest", rest); suffix="_ubudget")
+    nothing
 end
 
 """

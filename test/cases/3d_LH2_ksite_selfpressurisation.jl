@@ -172,6 +172,9 @@ end
 #   ksite_wedge_opt_split   4984 cells, seam 35.6 deg / skew 0.400 / volr 1.21
 #   ksite_wedge_split       3378 cells, seam 43.4 deg / skew 0.410 / volr 1.85
 #   ksite_wedge_fine_split 15844 cells, seam 45.2 deg / skew 0.382 / volr 3.37
+#   ksite_wedge_smooth_split      corner-smoothed opt_split (see its README)
+#   ksite_wedge_smooth_split_mid  smooth_split with a cell ROW CENTRED on z = 0, so the
+#                                 50% interface starts mid-cell (see its README)
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 const GRID = get(ENV, "XCAL_KSITE_GRID", "ksite_wedge_opt_split")
 mesh_file = joinpath(grids_dir, GRID, "constant", "polyMesh")
@@ -469,40 +472,95 @@ A_LIQ = patch_area(:tankWallLiqLower) + patch_area(:tankWallLiqUpper)
 # systematic bias when the comparison is against a measured trajectory. Measured
 # at t = 3720 s with the averaged form: ullage energy 30% short, pressure rise
 # 21.3% low, T138 1.375 K cold while both liquid probes sat within 0.1 K.
-const Q_TOT   = 48.0        # [W] total into the fluid (Table 1 nominal: 49.0)
-const Q_V_INF = 5.0         # [W] vapour-side asymptote,  Fig. 6(a)
-const Q_V_0   = 18.0        # [W] vapour-side at t = 0,   Fig. 6(a)
+# [W] total into the fluid. The default 48.0 is 2% below Table 1's 49.0 W for K(i)
+# and 1.7% below 3.50 W/m^2 over the MESHED wall area (13.9569 m^2 -> 48.85 W), so it
+# is a third free parameter alongside the two split endpoints, not a measured input.
+# Overridable so the total and the split can be varied independently.
+const Q_TOT   = parse(Float64, get(ENV, "XCAL_KSITE_Q_TOT", "48.0"))
+# Both endpoints are READ OFF Fig. 6(a), so both carry digitisation error, and the
+# measured pressure rise is not consistent with either held alone: 18 W is ~50% too
+# hot early, 5 W ~60% too cold over 4 h. They are overridable for the same reason
+# `TAU_W` is - the split is a SIMPLIFICATION standing in for a conjugate wall solve,
+# and these three numbers are the case's only free parameters, so being able to
+# sweep them is how their influence gets bounded rather than assumed.
+#
+# Setting Q_V_0 == Q_V_INF makes the load CONSTANT at that value (the exponential
+# term vanishes identically): the asymptotic, post-transient split.
+const Q_V_INF = parse(Float64, get(ENV, "XCAL_KSITE_QV_INF", "5.0"))   # [W] asymptote, Fig. 6(a)
+const Q_V_0   = parse(Float64, get(ENV, "XCAL_KSITE_QV_0",  "18.0"))   # [W] at t = 0,   Fig. 6(a)
 # [s] "approximately 6 h" transient => tau ~ 2 h. The decay constant is INFERRED
 # from that phrase rather than published, so it is overridable for sensitivity
 # work - and a short tau is also how the time-dependence of the BC is tested.
 const TAU_W   = parse(Float64, get(ENV, "XCAL_KSITE_TAU_W", string(2*3600.0)))
+
+# CONTACT-LINE BAND (mechanism test, OFF by default). Of the liquid-side load,
+# BAND_W watts are applied as an exponential band below the contact line,
+#     q_band(z) = BAND_W * exp(-(BAND_Z0 - z)/BAND_LAMBDA) / A_BAND,  z <= BAND_Z0,
+# and the remainder (Q_TOT - q_v(t) - BAND_W) stays uniform over the wetted wall.
+#
+# Why: in the conjugate solve of Fernandes et al. (Sec. 4.2.1, 4.4, Fig. 6(c)) the
+# dry wall conducts the heat the vapour does not take down to the wetted wall
+# "particularly near the wall-interface region", where it drives evaporation at
+# the wall. A uniform liquid flux puts 95% of the load below the top 5 cm of
+# liquid, and the K(i) runs showed that heat never reaches the surface: the
+# heated wall layer detrains into the stratified core at mid-depth. The band
+# stands in for the conducted heat. The exponential is a thin-fin profile:
+# BAND_LAMBDA ~ sqrt(k_wall t_wall / h_liquid), a few cm for 2.08 mm aluminium.
+# SIMPLIFICATION: a fixed band at the INITIAL contact line. The interface moves by
+# millimetres over a K(i) run, and a conjugate wall solve is the correct treatment.
+#
+# A_BAND is the band's weighted area on the MESH, computed with the same shape
+# function the BC evaluates at each face centre, so the band delivers exactly
+# BAND_W on this grid.
+const BAND_W      = parse(Float64, get(ENV, "XCAL_KSITE_BAND_W", "0.0"))      # [W]
+const BAND_LAMBDA = parse(Float64, get(ENV, "XCAL_KSITE_BAND_LAMBDA", "0.05")) # [m]
+const BAND_Z0     = parse(Float64, get(ENV, "XCAL_KSITE_BAND_Z0", string(z_fill))) # [m]
+# z0 + 0.1 mm: on a *_mid grid the wall face straddling the contact line is
+# centred on z0 to within microns, and it belongs to the liquid patch, so it must
+# count as the band's first face rather than fall either side by rounding.
+band_shape(z, z0, lam) = ifelse(z <= z0 + 1e-4, exp(-max(z0 - z, zero(z))/lam), zero(z))
+const LIQ_PATCHES = (:tankWallLiqLower, :tankWallLiqUpper)
+A_BAND = 72*sum(mesh.faces[f].area*band_shape(mesh.faces[f].centre[3], BAND_Z0, BAND_LAMBDA)
+    for name in LIQ_PATCHES
+    for f in only(filter(b -> b.name === name, mesh.boundaries)).IDs_range)
 
 # Built in a `let` so the closures capture plain `Float64`s rather than boxed
 # globals: a captured non-const global makes the BC non-isbits, which costs a
 # dynamic dispatch per boundary face per step on the CPU and breaks the GPU path.
 Q_ullage, q_ullage_f, q_liquid_f =
     if CASE === :Ki
-        let qi = Q_V_INF, q0 = Q_V_0, tau = TAU_W, qt = Q_TOT, au = A_ULL, al = A_LIQ
+        let qi = Q_V_INF, q0 = Q_V_0, tau = TAU_W, qt = Q_TOT, au = A_ULL, al = A_LIQ,
+            bw = BAND_W, z0 = BAND_Z0, lam = BAND_LAMBDA, ab = A_BAND
             qv = t -> qi + (q0 - qi)*exp(-t/tau)
             (qv,
              (xyz, t, i) -> qv(t)/au,
-             (xyz, t, i) -> (qt - qv(t))/al)
+             (xyz, t, i) -> (qt - qv(t) - bw)/al + bw*band_shape(xyz[3], z0, lam)/ab)
         end
     else
         # No published split for K(ii); fall back to the uniform flux.
+        BAND_W == 0 || error("XCAL_KSITE_BAND_W is implemented for K(i) only")
         let q = WALL_HEAT_FLUX, au = A_ULL
             (t -> q*au, (xyz, t, i) -> q, (xyz, t, i) -> q)
         end
     end
 
-@info "Wall heat split (time-varying, Fig. 6(a))" A_ULL A_LIQ
+@info "Wall heat split" A_ULL A_LIQ Q_TOT Q_V_0 Q_V_INF TAU_W constant=(Q_V_0 == Q_V_INF) BAND_W BAND_LAMBDA BAND_Z0 A_BAND
+# Integrate a flux closure over a patch set exactly as the BC applies it: at every
+# face centre, times the face area, times the wedge factor.
+patch_power(fn, names, t) = 72*sum(mesh.faces[f].area*fn(mesh.faces[f].centre, t, 0)
+    for name in names
+    for f in only(filter(b -> b.name === name, mesh.boundaries)).IDs_range)
 for t in (0.0, DURATION/2, DURATION)
-    # Wattages are derived from the CLOSURES THE BCs ACTUALLY CARRY, not from
-    # Q_TOT: that constant is the K(i) total and would misreport K(ii), whose
-    # total is 28.0 W.
-    qu, ql = q_ullage_f(nothing, t, 1), q_liquid_f(nothing, t, 1)
-    @printf("     t = %8.1f s   ullage %6.2f W (%7.4f W/m^2)   liquid %6.2f W (%7.4f W/m^2)   total %6.2f W\n",
-            t, qu*A_ULL, qu, ql*A_LIQ, ql, qu*A_ULL + ql*A_LIQ)
+    # Wattages come from the CLOSURES THE BCs ACTUALLY CARRY, integrated over the
+    # faces, not from Q_TOT: that constant is the K(i) total and would misreport
+    # K(ii) (28.0 W), and with a band the liquid flux is no longer uniform.
+    # `@info`, not `@printf`: printf writes to stdout, where the progress meter
+    # overwrites it and a redirected log loses it altogether. These are the case's
+    # only free parameters, so a swept run that does not record them is not
+    # auditable after the fact.
+    Wu = patch_power(q_ullage_f, (:tankWallUllage,), t)
+    Wl = patch_power(q_liquid_f, LIQ_PATCHES, t)
+    @info @sprintf("wall heat at t = %.1f s", t) ullage_W=Wu liquid_W=Wl total_W=Wu+Wl band_W=BAND_W liquid_uniform_Wm2=(Wl - BAND_W)/A_LIQ
 end
 
 BCs = assign(
@@ -744,14 +802,20 @@ let Tv = Array(model.energy.T.values)
 ",
             minimum(Tv), maximum(Tv), sum(Tv)/length(Tv))
 end
-initialise!(model.fluid.alpha, 0.0)                       # vapour everywhere
-setField_Box!(
-    mesh = mesh,
-    field = model.fluid.alpha,
-    value = 1.0,
-    min_corner = [-a_semi, -a_semi, -b_semi],
-    max_corner = [ a_semi,  a_semi,  z_fill+1e-6],
-    config = config)
+# Each cell starts with the VOLUME FRACTION of it lying below z_fill, from its
+# vertical extent. Where z_fill is a cell face (the *_split grids) this is the old
+# centre test exactly: 1 below, 0 above. Where z_fill cuts a cell - the *_mid grid
+# puts a row CENTRE on z = 0 - that row starts at 0.5 instead of being rounded to
+# full or empty, which would put the interface back on a face 2.5 mm away. Exact
+# for the flat-layered equatorial band; z_fill must lie inside it.
+alpha_0 = map(mesh.cells) do c
+    lo, hi = extrema(mesh.nodes[mesh.cell_nodes[k]].coords[3] for k in c.nodes_range)
+    clamp((z_fill - lo)/(hi - lo), 0.0, 1.0)
+end
+copyto!(model.fluid.alpha.values, alpha_0)
+let V = [c.volume for c in mesh.cells]
+    @info "Initial interface" z_fill liquid_volume_fraction=sum(alpha_0 .* V)/sum(V) cells_cut=count(a -> 0 < a < 1, alpha_0)
+end
 
 # -----------------------------------------------------------------------------
 # Run

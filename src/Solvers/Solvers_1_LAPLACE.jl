@@ -34,6 +34,10 @@ function laplace!(
     petsc_options=""
     )
     check_distributed_support(:Laplace, model)
+    model.time isa Steady ?
+        reject_crank_nicolson(config.schemes, "laplace! for a steady model",
+            "a steady solve has no time levels; use SteadyState") :
+        check_time_schemes(config.schemes)
 
     residuals = setup_laplace_solver(
         LAPLACE, model, config;
@@ -129,21 +133,21 @@ function LAPLACE(
     (; k, kf, cp, rho, rhocp, rDf) = model.solid
     mesh = model.domain
     (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
+    check_steady_runtime(model, runtime)
     (; iterations, write_interval, dt) = runtime
     (; backend) = hardware
 
     distributed = is_distributed_mesh(mesh)
 
-    dt_cpu = zeros(_get_float(mesh), 1)
-    copyto!(dt_cpu, config.runtime.dt)
+    dt_host = host_dt(runtime, _get_float(mesh))
 
-    postprocess = convert_time_to_iterations(postprocess,model,dt_cpu[1],iterations)
+    postprocess = convert_time_to_iterations(postprocess,model,dt_host,iterations)
     @info "Starting LAPLACE loops..."
     bar = _progress_bar(iterations, progress && !distributed)
 
     sync!(T, mesh, config) # prime ghosts (no-op serial)
     for iteration ∈ 1:iterations
-        time = iteration *dt
+        time = iteration*dt_host
 
         rt = solve_equation!(T_eqn, T, boundaries.T, solvers, config; time=time)
 
@@ -168,15 +172,15 @@ function LAPLACE(
 
         isnothing(bar) || ProgressMeter.next!(
             bar, showvalues = [
-                (:time, iteration*dt_cpu[1]),
+                (:time, iteration*dt_host),
                 (:T_residual, R_T[iteration])
                 ]
             )
 
-        distributed || runtime_postprocessing!(postprocess,iteration,iterations,nothing,time,config)
+        runtime_postprocessing!(postprocess,iteration,iterations,nothing,time,config)
         if iteration%write_interval + signbit(write_interval) == 0
             outputWriter === nothing || save_output(model, outputWriter, iteration, time, config)
-            distributed || save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
+            save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
         end
 
     end # end for loop

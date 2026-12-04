@@ -26,6 +26,11 @@ To help use keep the codebase consistent and allow us to merge future Pull Reque
 * For contributions that may require code reorganisation please do get in touch to ensure this aligns with any planned changes (open an issue). PRs will likely be requested against the current `dev` branch
 * Ideally, all contributions will also include basic documentation and tests.
 
+### Changelog entries
+* Do not edit `CHANGELOG.md`. Instead, add one file per PR, `changelog/unreleased/<branch-name>.md`, with one line per entry starting with its category, e.g. `* fixed: ...` or `* added: ...`
+* Categories are `added`, `changed`, `fixed`, `breaking`, `deprecated` and `removed`; one file can hold entries of several categories
+* The PR link `[#N](@ref)` is added automatically at release time. Small changes users would not notice need no entry. See `changelog/README.md` for details
+
 ### Help wanted
 * If you have specific expertise in MPI or Multi-GPU implementation and wish to get involved please get in touch.
 
@@ -111,6 +116,30 @@ Developers and contributors are encouraged to explore the source code for exampl
 ```@docs; canonical=false
 XCALibre.Discretise.@define_boundary
 ```
+
+## Time-step control
+---
+
+Every transient solver chooses its time step through one shared `TimeStepControl` (`src/Solvers/Solvers_0_time_step.jl`), so fixed, adaptive (`AdaptiveTimeStepping`) and local (`LocalTimeStepping`) time stepping, MPI reductions and the host copy of `dt` are implemented once. A solver lists its constraints and calls two functions:
+
+```julia
+dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
+for iteration ∈ 1:iterations
+    dt = time_step(dt_control)          # host value: never read runtime.dt on the host
+    ...
+    update_time_step!(dt_control, model, config, iteration + 1)   # dt of the next iteration
+    courant, alphaCourant = courant_numbers(dt_control)
+end
+```
+
+A constraint is one of two kinds, defined next to the solver that needs it:
+
+* `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`).
+* `TimeStepLimit`: implements `max_time_step(limit, model, config)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
+
+The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt, config)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
+
+Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
 
 ## Implementing new models
 ---

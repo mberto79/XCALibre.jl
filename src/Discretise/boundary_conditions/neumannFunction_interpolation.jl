@@ -1,51 +1,22 @@
+# face value φ_f = φ_P + g δ with the gradient g evaluated at the face centre and `time`
 @inline function boundary_interpolation!(
-    BC::NeumannFunction{T,Test,R}, phif::FaceScalarField, phi, boundary_cellsID, time, fID) where {T,Test<:Function,R}
+    BC::NeumannFunction, phif::FaceScalarField, phi, boundary_cellsID, time, fID)
     (; faces) = phi.mesh
     @inbounds begin
-        # face = faces[fID]
-        # i = fID - BC.IDs_range.start + 1
-        # phif[fID] = BC.value(face.centre, time, i)
+        i = fID - BC.IDs_range.start + 1
         cID = boundary_cellsID[fID]
-        phif = phi[cID]
+        phif[fID] = phi[cID] + faces.delta[fID]*_neumann_gradient(BC, faces, fID, time, i)
     end
     nothing
 end
 
 @inline function boundary_interpolation!(
-    BC::NeumannFunction{T,Test,R}, psif::FaceVectorField, psi, boundary_cellsID, time, fID) where {T,Test<:Function,R}
+    BC::NeumannFunction, psif::FaceVectorField, psi, boundary_cellsID, time, fID)
     (; faces) = psi.mesh
     @inbounds begin
-        # face = faces[fID]
-        # i = fID - BC.IDs_range.start + 1
-        # psif[fID] = BC.value(face.centre, time, i)
+        i = fID - BC.IDs_range.start + 1
         cID = boundary_cellsID[fID]
-        psif = psi[cID]
-    end
-    nothing
-end
-
-@inline function boundary_interpolation!(
-    BC::NeumannFunction{T,Test,R}, phif::FaceScalarField, phi, boundary_cellsID, time, fID) where {T,Test<:XCALibreUserFunctor,R}
-    (; faces) = phi.mesh
-    @inbounds begin
-        # face = faces[fID]
-        # i = fID - BC.IDs_range.start + 1
-        # phif[fID] = BC.value(face.centre, time, i)
-        cID = boundary_cellsID[fID]
-        phif = phi[cID]
-    end
-    nothing
-end
-
-@inline function boundary_interpolation!(
-    BC::NeumannFunction{T,Test,R}, psif::FaceVectorField, psi, boundary_cellsID, time, fID) where {T,Test<:XCALibreUserFunctor,R}
-    (; faces) = psi.mesh
-    @inbounds begin
-        # face = faces[fID]
-        # i = fID - BC.IDs_range.start + 1
-        # psif[fID] = BC.value(face.centre, time, i)
-        cID = boundary_cellsID[fID]
-        psif = psi[cID]
+        psif[fID] = psi[cID] + faces.delta[fID]*_neumann_gradient(BC, faces, fID, time, i)
     end
     nothing
 end

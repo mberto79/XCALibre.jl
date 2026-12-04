@@ -6,6 +6,9 @@ function filmModel!(
     inner_loops=2, progress=true
 )
     check_distributed_support(:FilmModel, model)
+    reject_crank_nicolson(config.schemes, "filmModel!",
+        "the film thickness and velocity are coupled by an explicit first-order step, so the time \
+        integration cannot be second order; use Euler")
     residuals = setup_FilmModel_Solver(
         FilmModel, model, config,
         output=output,
@@ -99,16 +102,14 @@ function FilmModel(
     (; rho, nu) = model.fluid
     mesh = model.domain
     (; solvers, schemes, runtime, boundaries, postprocess) = config
-    (; iterations, write_interval, dt) = runtime
+    (; iterations, write_interval) = runtime
     backend = config.hardware.backend
     
     TF = _get_float(mesh)
     n_cells = length(mesh.cells)
     capillaryDtFaces = KernelAbstractions.zeros(backend, TF, length(mesh.faces))
 
-    dt_cpu = zeros(TF, 1)
-
-    postprocess = convert_time_to_iterations(postprocess, model, dt, iterations)
+    postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
     phif_U = get_flux(U_eqn, 2)
     phif = FaceScalarField(mesh)
     # Parabolic velocity profile correction (Meredith Eq 2 Dv): ∫u² dy = (6/5) h ū²
@@ -184,8 +185,6 @@ function FilmModel(
     R_u = zeros(TF, iterations)
     R_h = zeros(TF, iterations)
     courant = zeros(TF, iterations)
-    cellsCourant = KernelAbstractions.zeros(backend, TF, n_cells)
-    cellsFilmCourant = KernelAbstractions.zeros(backend, TF, n_cells)
 
     # Initial calculations
     time = zero(TF) # assuming time = 0
@@ -207,10 +206,8 @@ function FilmModel(
         phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, config, phif_U, profile_factor
     )
-    update_capillary_dt!(
-        config.runtime, capillaryDtFaces, mesh, hf, wf, rho.values[1], coeffs, config
-    )
-    copyto!(dt_cpu, config.runtime.dt)
+    dt_control = TimeStepControl((ConvectiveCo(), FilmCo(phif, hf, coeffs.h_crit)), model, config;
+        limits=(CapillaryLimit(capillaryDtFaces, hf, wf, rho.values[1], coeffs),))
 
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
     update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
@@ -232,12 +229,8 @@ function FilmModel(
     #rh = 0
     rx = ry = rz = zero(TF)
     for iteration ∈ 1:iterations
-        min_capillary_dt = update_capillary_dt!(
-            config.runtime, capillaryDtFaces, mesh, hf, wf, rho.values[1], coeffs, config
-        )
-        copyto!(dt_cpu, config.runtime.dt)
-        time += dt_cpu[1]
-        step_dt = dt_cpu[1]
+        step_dt = time_step(dt_control)
+        time += step_dt
 
         copyto!(h_old, h.values) # store previous h before inner loop
 
@@ -255,7 +248,10 @@ function FilmModel(
         )
         rh = zero(TF)
         for i ∈ 1:inner_loops
-            H!(Hv, tempU, U_eqn, config)
+            # PISO corrector: H is built from the velocity corrected in the previous loop
+            # (the predictor in the first loop), so that a converged step satisfies the
+            # discrete momentum equation independently of Δt.
+            H!(Hv, U, U_eqn, config)
 
             correct_film_velocity!(
                 tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
@@ -267,10 +263,12 @@ function FilmModel(
             )
 
             getDf!(Df, rDf, hf, wcf, gNormalf, config)
+            zero_film_correction_flux!(Df, boundaries.U, config)
             update_film_surface_flux!(
                 filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
                 P_surf, P_surff, rho.values[1], config
             )
+            zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
             div!(surfaceFluxDiv, filmSurfaceFlux, config)
             
             copyto!(prev, h.values)
@@ -292,6 +290,7 @@ function FilmModel(
                 coeffs.σ, gNormalf, time, config
             )
             getDf!(Df, rDf, hf, wcf, gNormalf, config)
+            zero_film_correction_flux!(Df, boundaries.U, config)
 
             correct_film_velocity!(
                 U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
@@ -309,6 +308,7 @@ function FilmModel(
                 filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
                 P_surf, P_surff, rho.values[1], config
             )
+            zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
             correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
         end
 
@@ -322,15 +322,8 @@ function FilmModel(
 
         apply_wetting_to_velocity!(U, w, config)
 
-        correct_film_velocity!(
-            tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
-            surfaceNormal, config; include_hydrostatic=false, include_surface=false
-        )
-        update_film_fluxes!(
-            phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
-            boundaries.U, boundaries.h, time, config
-        )
-        apply_film_convection_flux!(phif, h_eqn.model.terms[2], h, config)
+        # Momentum is convected by the final conservative film flux (the h-equation flux
+        # of the last inner loop), not by a flux rebuilt from H/a_P.
         scale_face_flux!(phif_U, phif, profile_factor, config)
 
         grad!(∇w, wf, w, internal_BCs.w, time, config)
@@ -342,14 +335,9 @@ function FilmModel(
         R_u[iteration] = max(rx, ry, rz)
         R_h[iteration] = rh
 
-        maxCourant = max_courant_number!(cellsCourant, model, config)
-        maxFilmCourant = max_film_courant_number!(cellsFilmCourant, phif, hf, coeffs.h_crit, config)
-        limitingCourant = max(maxCourant, maxFilmCourant)
+        update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
+        limitingCourant = maximum(courant_numbers(dt_control))
         courant[iteration] = limitingCourant
-        update_dt!(config.runtime, limitingCourant)
-        update_capillary_dt!(
-            config.runtime, capillaryDtFaces, mesh, hf, wf, rho.values[1], coeffs, config
-        )
 
         isnothing(bar) || ProgressMeter.next!(
             bar, showvalues = [
@@ -515,17 +503,6 @@ end
     @inbounds begin
         PLf[i] = Pg - P_hydrf[i] - P_surff[i]
     end
-end
-
-function update_film_fluxes!(
-    phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, config
-)
-    interpolate!(Uf, U, config)
-    correct_boundaries!(Uf, U, UBCs, time, config)
-    flux!(mdotf, Uf, config)
-    apply_film_boundary_flux_policy!(mdotf, hBCs, config)
-    apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
-    apply_film_flux!(phif, filmVelocityFlux, hf, config)
 end
 
 function update_film_fluxes!(
@@ -821,15 +798,6 @@ end
     end
 end
 
-function apply_film_flux!(phif, filmVelocityFlux, hf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_apply_film_flux!, backend, workgroup, ndrange)
-    kernel!(phif, filmVelocityFlux, hf)
-end
-
 function apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
     (; hardware) = config
     (; backend, workgroup) = hardware
@@ -837,14 +805,6 @@ function apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
     ndrange = length(phif)
     kernel! = _sized(_apply_film_flux!, backend, workgroup, ndrange)
     kernel!(phif, scaledFlux, filmVelocityFlux, hf, scale)
-end
-
-@kernel function _apply_film_flux!(phif, filmVelocityFlux, hf)
-    fID = @index(Global)
-
-    @inbounds begin
-        phif[fID] = filmVelocityFlux[fID] * hf[fID]
-    end
 end
 
 @kernel function _apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale)
@@ -1001,6 +961,28 @@ end
     end
 end
 
+# Where the U BC fixes the normal velocity the film flux is h_b·(U_b·S): the gravity (Df)
+# and surface-tension correction fluxes, scaled by rD_f and hence by Δt, are zeroed there
+# so that a prescribed inflow is honoured independently of Δt.
+function zero_film_correction_flux!(faceFlux, UBCs::Tuple, config)
+    for UBC in UBCs
+        zero_film_correction_flux!(faceFlux, UBC, config)
+    end
+end
+
+zero_film_correction_flux!(faceFlux, UBC, config) = nothing
+
+function zero_film_correction_flux!(
+    faceFlux, UBC::Union{AbstractDirichlet,Wall,RotatingWall,Slip,Symmetry}, config
+)
+    (; hardware) = config
+    (; backend, workgroup) = hardware
+
+    ndrange = length(UBC.IDs_range)
+    kernel! = _apply_film_noflux_boundary_flux_policy!(backend)
+    kernel!(faceFlux, UBC.IDs_range; _dynamic_setup(backend, workgroup, ndrange)...)
+end
+
 @kernel function _zero_face_flux!(faceFlux)
     fID = @index(Global)
 
@@ -1125,26 +1107,57 @@ end
     end
 end
 
-function update_capillary_dt!(runtime, capillaryDtFaces, mesh, hf, wf, rho, coeffs, config)
-    min_capillary_dt = capillary_time_step!(
-        capillaryDtFaces, mesh, hf, wf, rho, coeffs.σ, coeffs.h_crit, config
-    )
-    limit_capillary_dt!(runtime, min_capillary_dt, coeffs)
-    return min_capillary_dt
+# NEW SECTION: film time-step constraints
+
+# film Courant number Σ|φf|/(max(|hf|, h_crit) V)
+struct FilmCo{P,H,T} <: CourantCriterion
+    phif::P
+    hf::H
+    h_crit::T
+end
+
+function courant_rate!(rate, c::FilmCo, model, config)
+    (; backend, workgroup) = config.hardware
+    kernel! = _sized(_film_rate!, backend, workgroup, length(rate))
+    kernel!(rate, c.phif, c.hf, c.h_crit, model.domain)
+end
+
+@kernel function _film_rate!(rate, phif, hf, h_crit, mesh)
+    cID = @index(Global)
+    @uniform (; cells, cell_faces) = mesh
+    @inbounds begin
+        flux_sum = zero(eltype(rate))
+        for i in cells[cID].faces_range
+            fID = cell_faces[i]
+            flux_sum += abs(phif[fID]) / max(abs(hf[fID]), h_crit)
+        end
+        rate[cID] = flux_sum / cells[cID].volume
+    end
+end
+
+# shallow-film capillary bound and the user cap coeffs.capillary_dt, both off when σ = 0
+struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit
+    dt_faces::F
+    hf::H
+    wf::W
+    rho::R
+    coeffs::C
+end
+
+function max_time_step(l::CapillaryLimit, model, config)
+    (; σ, h_crit, capillary_dt) = l.coeffs
+    TF = eltype(l.dt_faces)
+    σ > 0 || return TF(Inf)
+    dt_wave = capillary_time_step!(l.dt_faces, model.domain, l.hf, l.wf, l.rho, σ, h_crit, config)
+    dt_max = isfinite(dt_wave) && dt_wave > 0 ? TF(dt_wave) : TF(Inf)
+    return capillary_dt > 0 ? min(dt_max, TF(capillary_dt)) : dt_max
 end
 
 function capillary_time_step!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, config)
-    if σ <= 0
-        return oftype(rho, Inf)
-    end
-
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
+    (; backend, workgroup) = config.hardware
     ndrange = length(capillaryDtFaces)
     kernel! = _sized(_capillary_time_step!, backend, workgroup, ndrange)
     kernel!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, length(mesh.boundary_cellsID))
-
     return minimum(capillaryDtFaces)
 end
 
@@ -1159,29 +1172,6 @@ end
         else
             capillaryDtFaces[i] = oftype(hf[i], Inf)
         end
-    end
-end
-
-function limit_capillary_dt!(runtime::Runtime, min_capillary_dt, coeffs)
-    if coeffs.σ > 0
-        backend = KernelAbstractions.get_backend(runtime.dt)
-        kernel! = _sized(_limit_capillary_dt!, backend, 1, 1)
-        kernel!(runtime.dt, min_capillary_dt, coeffs.capillary_dt)
-    end
-end
-
-@kernel function _limit_capillary_dt!(dt, min_capillary_dt, capillary_dt)
-    i = @index(Global)
-
-    @inbounds begin
-        next_dt = dt[i]
-        if isfinite(min_capillary_dt) && min_capillary_dt > zero(min_capillary_dt)
-            next_dt = min(next_dt, min_capillary_dt)
-        end
-        if capillary_dt > zero(capillary_dt)
-            next_dt = min(next_dt, capillary_dt)
-        end
-        dt[i] = next_dt
     end
 end
 
@@ -1315,7 +1305,7 @@ end
 
 film_convection_mode(term::Operator{F,P,I,Divergence{Linear}}) where {F,P,I} = 1
 film_convection_mode(term::Operator{F,P,I,Divergence{Upwind}}) where {F,P,I} = 2
-film_convection_mode(term::Operator{F,P,I,Divergence{LUST}}) where {F,P,I} = 3
+film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC,LUSTLU}}}) where {F,P,I} = 3
 
 function apply_film_convection_flux!(phif, convection_term, h, config)
     (; mesh) = phif
@@ -1406,32 +1396,3 @@ end
     end
 end
 
-function max_film_courant_number!(cellsFilmCourant, phif, hf, h_crit, config)
-    (; mesh) = phif
-    (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(cellsFilmCourant)
-    kernel! = _sized(_max_film_courant_number!, backend, workgroup, ndrange)
-    kernel!(cellsFilmCourant, phif, hf, h_crit, runtime, mesh)
-    return maximum(cellsFilmCourant)
-end
-
-@kernel function _max_film_courant_number!(cellsFilmCourant, phif, hf, h_crit, runtime, mesh)
-    cID = @index(Global)
-
-    @uniform begin
-        cells = mesh.cells
-        cell_faces = mesh.cell_faces
-    end
-
-    @inbounds begin
-        flux_sum = zero(eltype(cellsFilmCourant))
-        for i in cells[cID].faces_range
-            fID = cell_faces[i]
-            h_scale = max(abs(hf[fID]), h_crit)
-            flux_sum += abs(phif[fID]) / h_scale
-        end
-        cellsFilmCourant[cID] = runtime.dt[1] * flux_sum / cells[cID].volume
-    end
-end

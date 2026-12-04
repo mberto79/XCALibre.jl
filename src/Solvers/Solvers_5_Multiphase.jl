@@ -5,6 +5,9 @@ function multiphase!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true,
     transpose_stress=true)
     check_distributed_support(:multiphase, model)
+    reject_crank_nicolson(config.schemes, "multiphase!",
+        "the volume fraction is advanced by an explicit first-order (MULES) step, so the time \
+        integration cannot be second order; use Euler")
 
     residuals = setup_multiphase_solvers(
         MULTIPHASE, model, config;
@@ -205,9 +208,7 @@ function MULTIPHASE(
 
     @info "Allocating working memory..."
 
-    dt_cpu = zeros(TF, 1)
-    copyto!(dt_cpu, runtime.dt)
-    postprocess = convert_time_to_iterations(postprocess, model, dt_cpu[1], iterations)
+    postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
 
     mueff = get_flux(U_eqn, 3)
     rDf   = get_flux(p_eqn, 1)
@@ -284,8 +285,6 @@ function MULTIPHASE(
     R_uz    = ones(TF, iterations)
     R_p     = ones(TF, iterations)
     R_alpha = ones(TF, iterations)
-    cellsCourant      = KernelAbstractions.zeros(backend, TF, n_cells)
-    cellsAlphaCourant = KernelAbstractions.zeros(backend, TF, n_cells)
 
     time = zero(TF)
     interpolate!(Uf, U, config)
@@ -301,6 +300,9 @@ function MULTIPHASE(
     limit_gradient!(schemes.U.limiter, gradU, U, config)
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+
+    dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
     @info "Starting multiphase solver..."
 
@@ -308,10 +310,11 @@ function MULTIPHASE(
 
     for iteration ∈ 1:iterations
 
-        copyto!(dt_cpu, config.runtime.dt)
-        time += dt_cpu[1]
+        dt = time_step(dt_control)
+        time += dt
 
         @. rho_prev.values = rho.values
+        begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
 
         if typeof(mp_model) <: Mixture
             @. U_prev.x.values = U.x.values
@@ -325,7 +328,7 @@ function MULTIPHASE(
             grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
             limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
 
-            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt_cpu[1], config)
+            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
             compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
                         phases[main].rho, phases[secondary].rho, phases[main].mu,
                         diameter, tau_d_field, config)
@@ -341,7 +344,7 @@ function MULTIPHASE(
                        alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
                        alpha_fluxf, div_alpha, div_mdotf,
                        Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
-                       alphaMaxLocal, alphaMinLocal, C_alpha, dt_cpu[1], time, config)
+                       alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
         ralpha = zero(TF)
 
         # Mixture property update from the new alpha
@@ -366,7 +369,7 @@ function MULTIPHASE(
 
         # gradU of the start-of-step velocity (updated by turbulence! below), mueff of the new alpha
         transpose_stress && transpose_stress!(
-            divτT, mueff, gradU, boundaries.U, config; cell_mueff=mueffc)
+            divτT, mueff, gradU, boundaries.U, time, config; cell_mueff=mueffc)
 
         rx, ry, rz = solve_equation!(
             U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config; rho_prev=rho_prev, time=time)
@@ -384,6 +387,7 @@ function MULTIPHASE(
             correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
             flux!(mdotf, Uf, config)
+            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
 
             phi_gf!(phi_gf, rho, ghf, rDf, model, config)
 
@@ -419,9 +423,8 @@ function MULTIPHASE(
         update_nueff!(nueff, nuf, model.turbulence, config)
         @. mueff.values = rhof.values * nueff.values
 
-        courant      = max_courant_number!(cellsCourant, model, config)
-        alphaCourant = max_alpha_courant_number!(cellsAlphaCourant, alpha, mdotf, model, config, dt_cpu[1])
-        update_dt!(config.runtime, courant, alphaCourant)
+        update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
+        courant, alphaCourant = courant_numbers(dt_control)
 
         R_ux[iteration]    = rx
         R_uy[iteration]    = ry
@@ -431,7 +434,7 @@ function MULTIPHASE(
 
         isnothing(bar) || ProgressMeter.next!(
             bar, showvalues = [
-                (:dt, dt_cpu[1]),
+                (:dt, dt),
                 (:time, time),
                 (:Courant, courant),
                 (:AlphaCourant, alphaCourant),
@@ -455,6 +458,35 @@ function MULTIPHASE(
     store_flux!(model.momentum, mdotf)
     return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p, alpha=R_alpha)
 end
+
+# NEW SECTION: interface Courant number Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
+
+struct InterfaceCo{A,F} <: CourantCriterion
+    alpha::A
+    mdotf::F
+end
+
+target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
+
+function courant_rate!(rate, c::InterfaceCo, model, config)
+    (; backend, workgroup) = config.hardware
+    kernel! = _sized(_interface_rate!, backend, workgroup, length(rate))
+    kernel!(rate, c.alpha, c.mdotf, model.domain)
+end
+
+@kernel function _interface_rate!(rate, alpha, mdotf, mesh)
+    i = @index(Global)
+    @uniform (; cells, cell_faces) = mesh
+    @inbounds begin
+        flux = zero(eltype(rate))
+        for k ∈ cells[i].faces_range
+            flux += abs(mdotf[cell_faces[k]])
+        end
+        rate[i] = nearInterface(alpha[i]) * flux / cells[i].volume
+    end
+end
+
+@inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
 
 
 
@@ -751,11 +783,11 @@ function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
     kernel! = _sized(_reconstruct_internal_moments!, backend, workgroup, ndrange)
     kernel!(cells, cell_faces, faces, psif, moments)
 
-    n_boundary_faces = length(mesh.boundary_cellsID)
-    if n_boundary_faces > 0
+    n_boundary_cells = length(mesh.boundary_cells)
+    if n_boundary_cells > 0
         # psif is 0 on boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
-        kernel! = _sized(_reconstruct_boundary_moments!, backend, workgroup, n_boundary_faces)
-        kernel!(faces, psif, moments)
+        kernel! = _sized(_reconstruct_boundary_moments!, backend, workgroup, n_boundary_cells)
+        kernel!(faces, psif, moments, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
 
     # a DistributedMesh is not <: Mesh2, and the 3D branch inverts a moment matrix singular in 2D
@@ -790,24 +822,27 @@ end
     end
 end
 
-@kernel function _reconstruct_boundary_moments!(faces, psif, moments)
-    fID = @index(Global)
+# one work item per boundary cell adds its faces in face order (deterministic)
+@kernel function _reconstruct_boundary_moments!(faces, psif, moments, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    j = @index(Global)
     @inbounds begin
-        face = faces[fID]
-        cID = face.ownerCells[1]
-        (; area, normal) = face
-        M = area*(normal*normal')
-        b = psif[fID]*normal
+        cID = boundary_cells[j]
+        for k ∈ boundary_cell_faces_range[j]
+            fID = boundary_cell_faces[k]
+            area, normal = faces.area[fID], faces.normal[fID]
+            M = area*(normal*normal')
+            b = psif[fID]*normal
 
-        Atomix.@atomic moments[cID,1] += M[1,1]
-        Atomix.@atomic moments[cID,2] += M[1,2]
-        Atomix.@atomic moments[cID,3] += M[1,3]
-        Atomix.@atomic moments[cID,4] += M[2,2]
-        Atomix.@atomic moments[cID,5] += M[2,3]
-        Atomix.@atomic moments[cID,6] += M[3,3]
-        Atomix.@atomic moments[cID,7] += b[1]
-        Atomix.@atomic moments[cID,8] += b[2]
-        Atomix.@atomic moments[cID,9] += b[3]
+            moments[cID,1] += M[1,1]
+            moments[cID,2] += M[1,2]
+            moments[cID,3] += M[1,3]
+            moments[cID,4] += M[2,2]
+            moments[cID,5] += M[2,3]
+            moments[cID,6] += M[3,3]
+            moments[cID,7] += b[1]
+            moments[cID,8] += b[2]
+            moments[cID,9] += b[3]
+        end
     end
 end
 
@@ -1312,10 +1347,6 @@ function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
     (; backend, workgroup) = hardware
 
     p = p_eqn.model.terms[1].phi
-    A = _A(p_eqn)
-    nzval = _nzval(A)
-    colval = _colval(A)
-    rowptr = _rowptr(A)
 
     n_faces = length(faces)
     n_bfaces = length(boundary_cellsID)
@@ -1329,8 +1360,7 @@ function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
 
     p_BCs = config.boundaries.p_rgh # this line had to be changed from ".p"
     for BC ∈ p_BCs
-        correct_mass_periodic(
-            BC, mdotf, p, nzval, colval, rowptr, cells, faces, backend, workgroup)
+        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces, backend, workgroup)
         KernelAbstractions.synchronize(backend)
     end
 
@@ -1486,10 +1516,9 @@ function div_slip_outer!(vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf, c
     kernel! = _sized(div_slip_outer_kernel!, backend, workgroup, ndrange)
     kernel!(cells, cell_faces, cell_nsign, faces, vector, alphaf, rhof, rho1f, rho2f, Urf)
 
-    nbfaces = length(mesh.boundary_cellsID)
-    ndrange = nbfaces
+    ndrange = length(mesh.boundary_cells)
     kernel! = _sized(div_slip_outer_boundary_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf)
+    kernel!(faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
 end
 
 @kernel inbounds=true function div_slip_outer_kernel!(cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces, vector, alphaf, rhof, rho1f, rho2f, Urf) where {TF,SV,UR}
@@ -1525,24 +1554,29 @@ end
     end
 end
 
-@kernel function div_slip_outer_boundary_kernel!(faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf)
-    i = @index(Global)
+# one work item per boundary cell adds its faces in face order (deterministic)
+@kernel function div_slip_outer_boundary_kernel!(faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf,
+    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    j = @index(Global)
 
     @inbounds begin
         TF = eltype(Urf.x)
-        cID = faces[i].ownerCells[1]
-        volume = cells[cID].volume
-        (; area, normal) = faces[i]
+        cID = boundary_cells[j]
+        volume = cells.volume[cID]
+        for k ∈ boundary_cell_faces_range[j]
+            i = boundary_cell_faces[k]
+            area, normal = faces.area[i], faces.normal[i]
 
-        ux = Urf.x[i]
-        uy = Urf.y[i]
-        uz = Urf.z[i]
+            ux = Urf.x[i]
+            uy = Urf.y[i]
+            uz = Urf.z[i]
 
-        coeff = _slip_coeff(alphaf, rhof, rho1f, rho2f, i, TF)
-        w = coeff * (ux*normal[1] + uy*normal[2] + uz*normal[3]) * area / volume
+            coeff = _slip_coeff(alphaf, rhof, rho1f, rho2f, i, TF)
+            w = coeff * (ux*normal[1] + uy*normal[2] + uz*normal[3]) * area / volume
 
-        Atomix.@atomic vector.x.values[cID] += w * ux
-        Atomix.@atomic vector.y.values[cID] += w * uy
-        Atomix.@atomic vector.z.values[cID] += w * uz
+            vector.x.values[cID] += w * ux
+            vector.y.values[cID] += w * uy
+            vector.z.values[cID] += w * uz
+        end
     end
 end

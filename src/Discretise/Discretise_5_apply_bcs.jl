@@ -27,6 +27,7 @@ function _apply_boundary_conditions!(
     colval = _colval(A)
     rowptr = _rowptr(A)
     nzval = _nzval(A)
+    diag_nz = eqn.equation.diag_nz
 
     for BC ∈ BCs
         facesID_range = BC.IDs_range
@@ -45,7 +46,7 @@ function _apply_boundary_conditions!(
     kernel! = _sized(apply_boundary_conditions_kernel!, backend, workgroup, ndrange)
     kernel!(
         kmodel, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
-        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, b, component, time,
+        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time,
         ndrange=ndrange
         )
 
@@ -59,19 +60,19 @@ update_user_boundary!(
 
 @kernel function apply_boundary_conditions_kernel!(
     model::Model{TN,SN,T,S}, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
-    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, b, component, time
+    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time
     ) where {TN,SN,T,S}
     j = @index(Global)
 
     @inbounds for k ∈ boundary_cell_faces_range[j]
         calculate_coefficients(
-            BCs, model, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, b, component, time,
-            boundary_cell_faces[k])
+            BCs, model, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component,
+            time, boundary_cell_faces[k])
     end
 end
 
 @generated function calculate_coefficients(
-    BCs, model, terms, faces, cells, boundary_cellsID,colval, rowptr, nzval, b, component, time, fID)
+    BCs, model, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component, time, fID)
     N = length(BCs.parameters)
     unroll = Expr(:block)
     for bci ∈ 1:N
@@ -83,7 +84,7 @@ end
                     i = fID - start + 1
                     cellID = boundary_cellsID[fID]
 
-                    zcellID = spindex(rowptr, colval, cellID, cellID)
+                    zcellID = diag_nz[cellID]
                     AP, BP = apply!(
                         model, BC, terms, 
                         colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time

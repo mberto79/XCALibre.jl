@@ -85,7 +85,7 @@ function MixedWorkspace(p::MixedF32, solver::AbstractLinearSolver, preconditione
     nzval .= _nzval(A)
     r = _krylov_vector(similar(b, Float32))
     opA = _lowprecision_operator(A, nzval)
-    P = Preconditioner{typeof(preconditioner)}(opA)
+    P = Preconditioner{typeof(preconditioner)}(opA, dptr)
     krylov = _workspace(solver, r)
     MixedWorkspace(p, krylov, opA, nzval, r, similar(r), P, nothing, nothing, dptr,
         nothing, _shadow_buffer(krylov, r))

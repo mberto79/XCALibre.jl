@@ -360,11 +360,11 @@ function fix_wall_row!(eqn, BC::OmegaWallFunction, model, config)
     boundary_cellsID = model.domain.boundary_cellsID
     ndrange = length(BC.IDs_range)
     kernel! = _fix_wall_row!(backend)
-    kernel!(_colval(A), _rowptr(A), _nzval(A), b, boundary_cellsID, BC.IDs_range[1];
+    kernel!(_rowptr(A), _nzval(A), eqn.equation.diag_nz, b, boundary_cellsID, BC.IDs_range[1];
         _dynamic_setup(backend, workgroup, ndrange)...)
 end
 
-@kernel function _fix_wall_row!(colval, rowptr, nzval, b, boundary_cellsID, start_ID)
+@kernel function _fix_wall_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start_ID)
     i = @index(Global)
     fID = i + start_ID - 1
     @inbounds begin
@@ -373,7 +373,7 @@ end
         for nzi ∈ rowptr[cID]:(rowptr[cID+1] - 1)
             nzval[nzi] = z
         end
-        nzval[spindex(rowptr, colval, cID, cID)] = one(eltype(nzval))
+        nzval[diag_nz[cID]] = one(eltype(nzval))
         b[cID] = z
     end
 end

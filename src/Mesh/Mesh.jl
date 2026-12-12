@@ -15,4 +15,6 @@ include("Mesh_1_functions.jl")
 
 include("Mesh_2_reorder.jl")
 
+include("Mesh_3_check.jl")
+
 end

@@ -166,6 +166,27 @@ function bounding_box(dm::DistributedMesh)
            typeof(pmax)(MPI.Allreduce(Vector(pmax), max, comm))
 end
 
+# owned cells only; a face to a ghost counts half on each rank. Node counts are not reduced
+# (nodes have no global ids), so `nodes` is `missing`. Prints on rank 0.
+function check_mesh(dm::DistributedMesh; io::IO=stdout, verbose::Bool=true)
+    m = _host_mesh(getfield(dm, :mesh))
+    comm, n = getfield(dm, :comm), getfield(dm, :partition).n_owned
+    q = _mesh_quality(m; ncells=n, owned=c -> c <= n)
+    red(x, op) = MPI.Allreduce(x, op, comm)
+    q = (; min_vol=red(q.min_vol, min), max_vol=red(q.max_vol, max), max_angle=red(q.max_angle, max),
+        sum_angle=red(q.sum_angle, +), sum_area=red(q.sum_area, +), max_skew=red(q.max_skew, max),
+        max_ar=red(q.max_ar, max))
+    nb = total_boundary_faces(m)
+    internal = sum((Int(c1 <= n) + Int(c2 <= n)) for (c1, c2) ∈ m.face_ownerCells[nb+1:end]; init=0)
+    patches = [b.name => red(count(f -> m.boundary_cellsID[f] <= n, b.IDs_range), +)
+        for b ∈ get_boundaries(m.boundaries)]
+    report = _mesh_report(m, q; cells=red(n, +), faces=red(internal, +) ÷ 2 + sum(last, patches; init=0),
+        nodes=missing, bbox=bounding_box(dm), patches)
+    _check_mesh_warnings(report)
+    verbose && MPI.Comm_rank(comm) == 0 && _print_mesh_report(io, report)
+    report
+end
+
 # MeshWave wall distance: a cell touching a wall node needs every wall face through that node,
 # and some belong to other ranks. A node shared between ranks lies on a processor face of each
 # rank that holds a cell around it (the cells around a node connect through faces containing

@@ -46,6 +46,19 @@ mesh = reorder_mesh!(UNV3D_mesh(mesh_file, scale=0.001))
 reorder_mesh!
 ```
 
+### Mesh check
+
+`check_mesh` prints the size, bounding box, patches and quality of a loaded mesh (cell volumes, non-orthogonality, skewness and aspect ratio) and returns the figures as a `NamedTuple`. Call it after loading a mesh: a zero or negative cell volume is an error, and very non-orthogonal faces or a bounding box that suggests the wrong units give a warning with a hint.
+
+```julia
+mesh = UNV2D_mesh(mesh_file, scale=0.001)
+check_mesh(mesh)
+```
+
+```@docs
+check_mesh
+```
+
 
 
 ### Mesh limitations and requirements

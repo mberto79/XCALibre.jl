@@ -39,9 +39,9 @@ In order to calculate the lift-to-drag ratio, the pressure and viscous forces ov
 
 ```julia
 # Lift to drag ratio calculation
-lift_to_drag(patch::Symbol, model, ρ, nu, α) = begin
-    Fp = pressure_force(patch, model.momentum.p, ρ)
-    Fv = viscous_force(patch, model.momentum.U, ρ, nu, model.turbulence.nut)
+lift_to_drag(patch::Symbol, model, config, α) = begin
+    Fp = pressure_force(patch, model, config)
+    Fv = viscous_force(patch, model, config)
     Ft = Fp + Fv
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
     aero_eff = Ft[2]/Ft[1]
@@ -50,11 +50,12 @@ lift_to_drag(patch::Symbol, model, ρ, nu, α) = begin
 end 
 
 # Aerodynamic coefficient calculation
-aero_coeffs(patch::Symbol, chord, velocity, model, ρ, nu, α) = begin
-    Fp = pressure_force(patch, model.momentum.p, ρ)
-    Fv = viscous_force(patch, model.momentum.U, ρ, nu, model.turbulence.nut)
+aero_coeffs(patch::Symbol, chord, velocity, model, config, α) = begin
+    Fp = pressure_force(patch, model, config)
+    Fv = viscous_force(patch, model, config)
     Ft = Fp + Fv
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
+    ρ = model.fluid.rho.values
     C_l = 2Ft[2]/(ρ*(velocity[1]^2)*chord*0.001)
     C_d = 2Ft[1]/(ρ*(velocity[1]^2)*chord*0.001)
     print("Lift Coefficient: ",round(C_l,sigdigits = 4))
@@ -101,7 +102,7 @@ function foil_optim(α::Vector{Float64})
 
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Incompressible}(nu = nu),
+        fluid = Fluid{Incompressible}(nu = nu, rho = ρ),
         turbulence = RANS{KOmega}(),
         energy = Energy{Isothermal}(),
         domain = mesh_dev
@@ -217,7 +218,7 @@ function foil_optim(α::Vector{Float64})
         plot!(iterations, residuals.p, yscale=:log10, label="p")
     end
 
-    aero_eff = lift_to_drag(:foil, model, ρ, nu, α[1]) # Calculates lift-to-drag ratio
+    aero_eff = lift_to_drag(:foil, model, config, α[1]) # Calculates lift-to-drag ratio
 
     # relocate XCALibre.jl vtk output files
     aero_eff_out = round(aero_eff,digits=3)

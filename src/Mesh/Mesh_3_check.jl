@@ -13,8 +13,9 @@ Definitions, for an internal face with unit normal `n`, centre `f` and owner cen
 
 - non-orthogonality: the angle between `n` and `d = c₂ - c₁`;
 - skewness: `|f - x|/|d|`, where `x` is the point where the line `c₁ + t d` crosses the face plane;
-- aspect ratio: `Σ|S_f| / (6 V^(2/3))` in 3D and `Σ|S_f| / (4 V^(1/2))` in 2D, summed over the
-  faces of a cell (1 for a cube or a square).
+- aspect ratio (as OpenFOAM's `checkMesh`): with `s = Σ_f |S_f|` summed component by component over
+  the faces of a cell, `max(s)/min(s)` over the solved directions; in 3D at least `Σs / (6 V^(2/3))`.
+  It is 1 for a cube or a square and 38 for a 38 × 1 × 1 box.
 
 A cell with a non-positive volume is an error. Non-orthogonality above 70° and a bounding box
 larger than 100 m give warnings with a hint. The mesh is checked on the host. On a distributed mesh
@@ -37,14 +38,16 @@ _mesh_dim(::Mesh3) = 3
 function _mesh_quality(mesh; ncells=length(mesh.cell_volume), owned=c -> true)
     (; face_ownerCells, face_normal, face_centre, face_area, cell_centre, cell_volume) = mesh
     nbfaces = total_boundary_faces(mesh)
-    surface = zeros(Float64, length(cell_volume))
+    dim = _mesh_dim(mesh)
+    surface = zeros(SVector{3,Float64}, length(cell_volume))
     max_angle, sum_angle, sum_area, max_skew = 0.0, 0.0, 0.0, 0.0
     for fID ∈ eachindex(face_area)
         c1, c2 = face_ownerCells[fID]
         a = Float64(face_area[fID])
-        surface[c1] += a
+        Sf = abs.(SVector{3,Float64}(face_normal[fID]))*a
+        surface[c1] += Sf
         fID <= nbfaces && continue
-        surface[c2] += a
+        surface[c2] += Sf
         # a face to a ghost cell is seen by both ranks: half weight on each
         w = (owned(c1) + owned(c2))/2
         w == 0 && continue
@@ -59,13 +62,14 @@ function _mesh_quality(mesh; ncells=length(mesh.cell_volume), owned=c -> true)
         x = cell_centre[c1] + t*d
         max_skew = max(max_skew, Float64(norm(face_centre[fID] - x)/norm(d)))
     end
-    dim = _mesh_dim(mesh)
     min_vol, max_vol, max_ar = Inf, -Inf, 0.0
     for c ∈ 1:ncells
         V = Float64(cell_volume[c])
         min_vol, max_vol = min(min_vol, V), max(max_vol, V)
         V > 0 || continue
-        ar = dim == 3 ? surface[c]/(6V^(2/3)) : surface[c]/(4sqrt(V))
+        s = surface[c]
+        ar = dim == 3 ? max(maximum(s)/max(minimum(s), floatmin()), sum(s)/(6V^(2/3))) :
+            max(s[1], s[2])/max(min(s[1], s[2]), floatmin()) # 2D meshes lie in the x-y plane
         max_ar = max(max_ar, ar)
     end
     (; min_vol, max_vol, max_angle, sum_angle, sum_area, max_skew, max_ar)

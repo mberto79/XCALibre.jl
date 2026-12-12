@@ -141,7 +141,7 @@ function initialise(
     Ω = ScalarField(mesh)
 
     ∇k = Grad{schemes.k.gradient}(k)
-    ∇ω = Grad{schemes.p.gradient}(omega)
+    ∇ω = Grad{schemes.omega.gradient}(omega)
     
     k_eqn = (
             Time{schemes.k.time}(rho, k)

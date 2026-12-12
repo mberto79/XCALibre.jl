@@ -69,6 +69,7 @@ const TIERS = [
         "unit/ModelPhysics/test_parallel_cell_updates.jl",
         "unit/ModelPhysics/test_lke_diffusion.jl",
         "unit/ModelPhysics/test_lke_production.jl",
+        "unit/ModelPhysics/test_omega_gradient_scheme.jl",
         "unit/ModelPhysics/test_transpose_stress.jl",
         "unit/ModelPhysics/test_thermo_psi_time.jl",
         "unit/ModelPhysics/test_viscous_work.jl",

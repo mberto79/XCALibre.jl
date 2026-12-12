@@ -77,6 +77,7 @@ const TIERS = [
         "unit/ModelPhysics/test_viscosity_models.jl",
         "unit/ModelPhysics/test_fluidProperties.jl",
         "unit/ModelPhysics/test_turbulence_float_types.jl",
+        "unit/Postprocess/test_boundary_average.jl",
         "unit/Postprocess/test_field_average.jl",
         "unit/Postprocess/test_field_rms.jl",
         "unit/Postprocess/test_reynolds_stress.jl",

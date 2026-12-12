@@ -1,0 +1,1 @@
+* removed: the one-element `get_float` and `get_int` arrays of `Mesh2` and `Mesh3`; the mesh float and integer types come from the mesh arrays (`_get_float(mesh)`, `_get_int(mesh)`), and device meshes no longer carry the two extra arrays. Partition files keep their format.

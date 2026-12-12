@@ -84,7 +84,7 @@ function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), ke
         _xdm_write_array(io, mesh.nodes, T.node)
         _xdm_write_array(io, mesh.node_cells, TI)
         _xdm_write_array(io, mesh.boundary_cellsID, TI)
-        # type tags only: placeholders keep the part format
+        # placeholders of the former type tags keep the part format
         _xdm_write_array(io, [zero(SVector{3,_get_float(mesh)})], SVector{3,_get_float(mesh)})
         _xdm_write_array(io, [UnitRange{TI}(0, 0)], UnitRange{TI})
         part === nothing && return
@@ -143,10 +143,10 @@ function _read_xdm_body(io, h)
     nodes = _xdm_read_array(io, T.node, h.nnodes)
     node_cells = _xdm_read_array(io, TI, h.nnode_cells)
     boundary_cellsID = _xdm_read_array(io, TI, h.nbfaces)
-    get_float = _xdm_read_array(io, SVector{3,TF}, 1)[1]
-    get_int = _xdm_read_array(io, UnitRange{TI}, 1)[1]
+    # placeholders of the former type tags: read past them to keep the part format
+    _xdm_read_array(io, SVector{3,TF}, 1); _xdm_read_array(io, UnitRange{TI}, 1)
     mesh = T.mesh(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-        boundaries, nodes, node_cells, get_float, get_int, boundary_cellsID)
+        boundaries, nodes, node_cells, boundary_cellsID)
     h.kind == 0 && return mesh
     nlocal = h.n_owned + h.n_ghost
     l2g = _xdm_read_array(io, GlobalInt, nlocal)

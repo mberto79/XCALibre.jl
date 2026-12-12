@@ -1,9 +1,9 @@
 test_grids_dir = pkgdir(XCALibre, "test", "grids")
 
 function test_mesh_precision(mesh, integer_type, float_type)
-    @test eltype(mesh.get_int) === integer_type
-    @test eltype(mesh.get_float) === float_type
-    @test length(mesh.get_int) == length(mesh.get_float) == 1
+    @test _get_int(mesh) === integer_type
+    @test _get_float(mesh) === float_type
+    @test !hasfield(typeof(mesh), :get_float) && !hasfield(typeof(mesh), :get_int)
     @test eltype(mesh.cell_nodes) === integer_type
     @test eltype(mesh.cell_faces) === integer_type
     @test eltype(mesh.cell_neighbours) === integer_type

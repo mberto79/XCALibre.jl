@@ -144,7 +144,7 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     end
 
     lmesh = Mesh3(all_cells, mesh.cell_nodes, new_cf, new_cn, new_cs, new_faces, mesh.face_nodes,
-        boundaries[1:nphys], mesh.nodes, mesh.node_cells, mesh.get_float, mesh.get_int, boundary_cellsID[1:nb])
+        boundaries[1:nphys], mesh.nodes, mesh.node_cells, boundary_cellsID[1:nb])
     n_ghost = length(gcells)
     partition = Partition(rank, MPI.Comm_size(comm), n_owned, n_ghost, vcat(l2g_owned, l2g_ghost),
         vcat(fill(TI(rank), n_owned), owner_ghost), row_start, row_start + n_owned - 1)

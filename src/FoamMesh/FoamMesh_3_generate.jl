@@ -23,8 +23,6 @@ function generate_mesh(foamdata, connectivity, TI, TF) # TI and TF are int and f
         boundaries,
         nodes,
         connectivity.node_cells,
-        SVector{3}(zeros(TF,3)),
-        UnitRange{TI}(0,0),
         boundary_cellsID
     )
 end

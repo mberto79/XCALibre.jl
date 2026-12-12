@@ -323,8 +323,7 @@ function _construct_mesh_entities(points, cells_UNV, boundaryElements,
 
     return Mesh3(
         cells, all_cell_nodes, cell_faces_vec, cell_neigh_vec, cell_nsign_vec,
-        faces, face_nodes, boundaries, nodes, node_cells,
-        SVector{3, F}(zero(F),zero(F),zero(F)), I(0):I(0), boundary_cellsID
+        faces, face_nodes, boundaries, nodes, node_cells, boundary_cellsID
     )
 end
 

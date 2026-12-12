@@ -97,9 +97,6 @@ update_mesh_format(mesh, integer, float) = begin
         )
     end
     
-    # Set get_float and get_int arrays
-    get_float = cells[1].centre
-    get_int = cells[1].faces_range
     
     # PROCESSING FACES
     
@@ -148,8 +145,6 @@ update_mesh_format(mesh, integer, float) = begin
         boundaries,
         nodes,
         node_cells,
-        get_float,
-        get_int,
         boundary_cellsID
     ) 
 end

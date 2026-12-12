@@ -242,7 +242,7 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
     end
     boundary_cellsID = TI[new_faces[f].ownerCells[1] for f ∈ 1:nb]
     lmesh = _mesh_like(mesh, new_cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, new_faces,
-        face_nodes, boundaries, new_nodes, node_cells, mesh.get_float, mesh.get_int, boundary_cellsID)
+        face_nodes, boundaries, new_nodes, node_cells, boundary_cellsID)
 
     gowner = TI[Int(ghost_info[g][2]) for g ∈ ghosts]
     l2g = vcat(collect(GlobalInt, row_start:row_start+n_owned-1), GlobalInt[new_gid[g] for g ∈ ghosts])

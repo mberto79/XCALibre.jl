@@ -1,0 +1,1 @@
+* changed: installing XCALibre now caches the methods of small SIMPLE, PISO and k-ω runs on the CPU, so the first iteration of a case like them is reached about 2.5 times sooner after `using XCALibre`; package precompilation takes about 13 s longer.

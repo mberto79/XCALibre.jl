@@ -55,9 +55,9 @@ function setup_multiphase_solvers(
     TF = _get_float(mesh)
     time = zero(TF)
 
-    ∇p = Grad{schemes.p_rgh.gradient}(p)
+    ∇p = Grad(schemes.p_rgh.gradient, p)
 
-    ∇p_rgh = Grad{schemes.p_rgh.gradient}(p_rgh)
+    ∇p_rgh = Grad(schemes.p_rgh.gradient, p_rgh)
     grad!(∇p_rgh, p_rghf, p_rgh, boundaries.p_rgh, time, config)
     limit_gradient!(schemes.p_rgh.limiter, ∇p_rgh, p_rgh, config)
 
@@ -123,8 +123,8 @@ function setup_multiphase_solvers(
 
         U_eqn = (
             Time{schemes.U.time}(rho, U)
-            + Divergence{schemes.U.divergence}(rhoPhi, U)
-            - Laplacian{schemes.U.laplacian}(mueff, U)
+            + Divergence(schemes.U.divergence, rhoPhi, U)
+            - Laplacian(schemes.U.laplacian, mueff, U)
             ==
             - Source(∇p_rgh.result)
             + Source(divτT)
@@ -136,8 +136,8 @@ function setup_multiphase_solvers(
 
         U_eqn = (
             Time{schemes.U.time}(rho, U)
-            + Divergence{schemes.U.divergence}(rhoPhi, U)
-            - Laplacian{schemes.U.laplacian}(mueff, U)
+            + Divergence(schemes.U.divergence, rhoPhi, U)
+            - Laplacian(schemes.U.laplacian, mueff, U)
             ==
             - Source(∇p_rgh.result)
             + Source(divτT)
@@ -147,7 +147,7 @@ function setup_multiphase_solvers(
     end
 
     p_eqn = (
-        - Laplacian{schemes.p.laplacian}(rDf, p_rgh)
+        - Laplacian(schemes.p.laplacian, rDf, p_rgh)
         ==
         - Source(divHv)
     ) → ScalarEquation(p_rgh, boundaries.p_rgh)
@@ -218,7 +218,7 @@ function MULTIPHASE(
 
     outputWriter = initialise_writer(output, mesh)
 
-    gradU  = Grad{schemes.U.gradient}(U)
+    gradU  = Grad(schemes.U.gradient, U)
     gradUT = T(gradU)
     Uf = FaceVectorField(mesh)
     S  = StrainRate(gradU, gradUT, U, Uf)
@@ -239,7 +239,7 @@ function MULTIPHASE(
     mu1f  = FaceScalarField(mesh); initialise!(mu1f,  mu1_val)
     mu2f  = FaceScalarField(mesh); initialise!(mu2f,  mu2_val)
 
-    ∇alpha  = Grad{schemes.alpha.gradient}(alpha)
+    ∇alpha  = Grad(schemes.alpha.gradient, alpha)
     ∇alphaf = FaceVectorField(mesh)
 
     if typeof(mp_model) <: Mixture
@@ -256,7 +256,7 @@ function MULTIPHASE(
         DUmDt  = VectorField(mesh)
         Ur     = VectorField(mesh)
         Urf    = FaceVectorField(mesh)
-        ∇U     = Grad{schemes.U.gradient}(U)
+        ∇U     = Grad(schemes.U.gradient, U)
     end
 
     if typeof(mp_model) <: VOF

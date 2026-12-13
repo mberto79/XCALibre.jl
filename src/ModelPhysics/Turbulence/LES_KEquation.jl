@@ -95,8 +95,8 @@ function initialise(
 
     k_eqn = (
             Time{schemes.k.time}(rho, k)
-            + Divergence{schemes.k.divergence}(mdotf, k) 
-            - Laplacian{schemes.k.laplacian}(mueffk, k) 
+            + Divergence(schemes.k.divergence, mdotf, k) 
+            - Laplacian(schemes.k.laplacian, mueffk, k) 
             + Si(Dkf,k) # Dkf = (Ce*rho*sqrt(k)/Δ)*k
             + Si(divU,k) # Needs adding
             ==

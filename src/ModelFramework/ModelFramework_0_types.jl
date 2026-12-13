@@ -46,10 +46,12 @@ function Adapt.adapt_structure(to, itp::Laplacian{T}) where {T}
     Laplacian{T}()
 end
 
-struct Divergence{T} end
-function Adapt.adapt_structure(to, itp::Divergence{T}) where {T}
-    Divergence{T}()
+# `scheme` is the convection scheme instance; its type is the parameter BC methods dispatch on
+struct Divergence{T}
+    scheme::T
 end
+Divergence{T}() where T = Divergence{T}(T())
+Adapt.adapt_structure(to, d::Divergence) = d
 
 struct Si end
 function Adapt.adapt_structure(to, itp::Si)
@@ -66,16 +68,20 @@ Time{T}(phi) where T = Operator(
     ConstantScalar(one(_get_int(phi.mesh))), phi, 1, time_operator(T, phi)
     )
 
-Laplacian{T}(flux, phi) where T = Operator(
-    flux, phi, 1, Laplacian{T}()
-    )
+# a scheme instance as the parameter (the old spelling with `Schemes` fields) forwards to the instance form
+Laplacian{T}(flux, phi) where T =
+    T isa Type ? Operator(flux, phi, 1, Laplacian{T}()) : Laplacian(T, flux, phi)
 
-Divergence{T}(flux, phi) where T = Operator(
-    flux, phi, 1, Divergence{T}()
-    )
+_scheme_instance(T::Type) = T()
+_scheme_instance(s) = s
+
+Divergence{T}(flux, phi) where T = Divergence(_scheme_instance(T), flux, phi)
+Divergence{T}(flux, phi, grad) where T = Divergence(_scheme_instance(T), flux, phi, grad)
+
+Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 
 # schemes without a face reconstruction ignore the gradient (see `LinearUpwind`)
-Divergence{T}(flux, phi, grad) where T = Divergence{T}(flux, phi)
+Divergence(scheme, flux, phi, grad) = Divergence(scheme, flux, phi)
 
 Si(flux, phi) = Operator(
     flux, phi, 1, Si()

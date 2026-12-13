@@ -44,7 +44,7 @@ function potential_flow!(
     phif = FaceScalarField(mesh)
     unit_flux = ConstantScalar(one(TF))
     Phi_eqn = (
-        -Laplacian{schemes.p.laplacian}(unit_flux, Phi) == -Source(divphi)
+        -Laplacian(schemes.p.laplacian, unit_flux, Phi) == -Source(divphi)
     ) → ScalarEquation(Phi, potential_BCs)
 
     # Krylov preconditioner/workspace are serial-only (distributed solves through PETSc PCs)
@@ -81,7 +81,7 @@ function potential_flow!(
         )
     end
 
-    gradPhi = Grad{schemes.p.gradient}(Phi)
+    gradPhi = Grad(schemes.p.gradient, Phi)
     Phi_face = FaceScalarField(mesh)
     # Every potential solve carries the explicit non-orthogonal source (ncorrectors + 1 solves)
     for _ in 1:nonorthogonal_solves(ncorrectors)

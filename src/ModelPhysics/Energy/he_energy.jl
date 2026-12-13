@@ -126,7 +126,7 @@ function initialise(
     energy_to_temperature!(model, he, divK) # divK as scratch, set in energy! before use
     divK.values == T.values || temperature_to_energy!(model, T, he)
 
-    schemes.he.divergence == LUSTLU && throw(ArgumentError(
+    unwrap(schemes.he.divergence) isa LUSTLU && throw(ArgumentError(
         "LUSTLU is not available for he: use LUST, LinearUpwind or LimitedLinearUpwind"))
     cg = convection_gradient(schemes.he.divergence, he, schemes.he.gradient)
     # the internal-energy equation has no kinetic-energy flux
@@ -135,8 +135,8 @@ function initialise(
 
     energy_eqn = (
         Time{schemes.he.time}(rho, he)
-        + Divergence{schemes.he.divergence}(mdotf, he, convection_grad_field(cg))
-        - Laplacian{schemes.he.laplacian}(keff, he)
+        + Divergence(schemes.he.divergence, mdotf, he, convection_grad_field(cg))
+        - Laplacian(schemes.he.laplacian, keff, he)
         ==
         Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi)
     ) → eqn
@@ -410,7 +410,7 @@ Adapt.@adapt_structure KineticGradient
 
 kinetic_convection_gradient(scheme, K, gradient_scheme) =
     is_second_order(scheme) ? KineticGradient(
-        Grad{gradient_scheme}(K), FaceScalarField(K.mesh), ScalarField(K.mesh)) : nothing
+        Grad(gradient_scheme, K), FaceScalarField(K.mesh), ScalarField(K.mesh)) : nothing
 
 # Internal-face K with the face value of the he scheme. Second order: computes ∇h (for the he term) and
 # ∇K (zero-gradient boundary values), limits ∇(h + K) and ∇K, gives h ∇(h + K) - ∇K, and the
@@ -429,7 +429,7 @@ function kinetic_face!(
         Kf, K, cgK.grad.result, he, cg.grad.result, mdotf, scheme, nbfaces, cells, faces)
 end
 
-limit_total_enthalpy!(::Nothing, cg, cgK, he, K, config) = nothing
+limit_total_enthalpy!(::NoLimiter, cg, cgK, he, K, config) = nothing
 
 function limit_total_enthalpy!(limiter, cg, cgK, he, K, config)
     gh = cg.grad.result

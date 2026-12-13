@@ -188,16 +188,20 @@ const SecondOrderUpwind = Union{LinearUpwind,LimitedLinearUpwind}
 is_second_order(::Type) = false
 is_second_order(::Type{<:SecondOrderUpwind}) = true
 is_second_order(::Type{LUSTLU}) = true
+is_second_order(s::ConvectionScheme) = is_second_order(typeof(s))
 
 @inline _upwind(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{Upwind}())
 
-Divergence{S}(flux, phi, grad) where S<:SecondOrderUpwind = Operator(
-    flux, phi, 1, Divergence{S}(), grad)
+Divergence(s::SecondOrderUpwind, flux, phi, grad) = Operator(flux, phi, 1, Divergence(s), grad)
 
-Divergence{S}(flux, phi) where S<:SecondOrderUpwind = begin
-    @warn "Divergence{$S} built without a gradient: this term reduces to Upwind" maxlog=1
-    Operator(flux, phi, 1, Divergence{S}())
+Divergence(s::SecondOrderUpwind, flux, phi) = begin
+    @warn "Divergence{$(typeof(s))} built without a gradient: this term reduces to Upwind" maxlog=1
+    Operator(flux, phi, 1, Divergence(s))
 end
+
+# the orthogonal part for both schemes: the correction passes are set by `ncorrectors` in `run!`, and the
+# boundary conditions dispatch on `Laplacian{Linear}`
+Laplacian(::DiffusionScheme, flux, phi) = Laplacian{Linear}(flux, phi)
 
 @inline scheme!(
     term::Operator{F,P,I,Divergence{S}},
@@ -214,11 +218,11 @@ end
 # LUSTLU: LUST matrix, 1/4 of the LinearUpwind face reconstruction as an explicit source (see LUSTLU)
 @inline _lust(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{LUST}())
 
-Divergence{LUSTLU}(flux, phi, grad) = Operator(flux, phi, 1, Divergence{LUSTLU}(), grad)
+Divergence(s::LUSTLU, flux, phi, grad) = Operator(flux, phi, 1, Divergence(s), grad)
 
-Divergence{LUSTLU}(flux, phi) = begin
+Divergence(s::LUSTLU, flux, phi) = begin
     @warn "Divergence{LUSTLU} built without a gradient: this term reduces to LUST" maxlog=1
-    Operator(flux, phi, 1, Divergence{LUSTLU}())
+    Operator(flux, phi, 1, Divergence(s))
 end
 
 @inline scheme!(

@@ -573,7 +573,8 @@ end
 end
 
 @inline _pconv_face_value(::Linear, F, p1, p2, w) = w*p1 + (one(w) - w)*p2
-@inline _pconv_face_value(::Union{Upwind,BoundedUpwind}, F, p1, p2, w) = F >= zero(F) ? p1 : p2
+@inline _pconv_face_value(::Upwind, F, p1, p2, w) = F >= zero(F) ? p1 : p2
+@inline _pconv_face_value(s::Bounded, F, p1, p2, w) = _pconv_face_value(unwrap(s), F, p1, p2, w)
 @inline _pconv_face_value(::LUST, F, p1, p2, w) =
     typeof(w)(0.75)*_pconv_face_value(Linear(), F, p1, p2, w) +
     typeof(w)(0.25)*_pconv_face_value(Upwind(), F, p1, p2, w)

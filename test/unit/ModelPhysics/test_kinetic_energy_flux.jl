@@ -78,19 +78,19 @@ end
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= TF(5) .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= TF(-1)
-            cg = MP.convection_gradient(S, he, Gauss)
-            cgK = MP.kinetic_convection_gradient(S, K, Gauss)
+            cg = MP.convection_gradient(S(), he, Gauss())
+            cgK = MP.kinetic_convection_gradient(S(), K, Gauss())
             MP.kinetic_face!(Kf, K, cgK, cg, he, BCs.he, lim, mdotf, Divergence{S}(), zero(TF), config)
             Kf, he, cg
         end
         for S ∈ (LinearUpwind, LimitedLinearUpwind, Upwind)
-            Kf, _, _ = run(S, nothing, c -> a⋅c + TF(2))
+            Kf, _, _ = run(S, NoLimiter(), c -> a⋅c + TF(2))
             @test eltype(Kf.values) === TF
             @test all(==(TF(-1)), Kf.values[1:nbfaces]) # boundary faces untouched
             exact = [a⋅faces[f].centre + TF(2) for f ∈ inner]
             @test isapprox(Kf.values[inner], exact; rtol=sqrt(eps(TF))) == (S !== Upwind)
         end
-        for S ∈ (LinearUpwind, LimitedLinearUpwind), lim ∈ (nothing, CellBased())
+        for S ∈ (LinearUpwind, LimitedLinearUpwind), lim ∈ (NoLimiter(), CellBased())
             Kf, he, cg = run(S, lim, c -> TF(2) + TF(100)*sum(abs2, c - x0))
             H = [hface(S, he.values, cg.grad.result, f) + Kf.values[f] for f ∈ inner]
             @test maximum(abs, H .- TF(5)) < 100eps(TF)

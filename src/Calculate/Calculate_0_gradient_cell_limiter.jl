@@ -5,7 +5,7 @@
 export limit_gradient!
 export CellBased
 
-struct CellBased{T<:Real}
+struct CellBased{T<:Real} <: GradientLimiter
     level::T
 end
 Adapt.@adapt_structure CellBased
@@ -15,7 +15,7 @@ function CellBased(level)
     return CellBased{typeof(float(level))}(float(level))
 end
 
-limit_gradient!(method::Nothing, ∇F, F, config) = nothing
+limit_gradient!(method::Union{Nothing,NoLimiter}, ∇F, F, config) = nothing
 
 ### GRADIENT LIMITER - EXPERIMENTAL
 

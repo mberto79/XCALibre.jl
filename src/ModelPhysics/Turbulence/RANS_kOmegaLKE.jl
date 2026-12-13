@@ -180,13 +180,13 @@ function initialise(
     Ω = ScalarField(mesh)
     γ = ScalarField(mesh)
     fv = ScalarField(mesh)
-    ∇k = Grad{schemes.k.gradient}(k)
-    ∇ω = Grad{schemes.omega.gradient}(omega)
+    ∇k = Grad(schemes.k.gradient, k)
+    ∇ω = Grad(schemes.omega.gradient, omega)
 
     kl_eqn = (
             Time{schemes.kl.time}(kl)
-            + Divergence{schemes.kl.divergence}(mdotf, kl) 
-            - Laplacian{schemes.kl.laplacian}(nueffkL, kl) 
+            + Divergence(schemes.kl.divergence, mdotf, kl) 
+            - Laplacian(schemes.kl.laplacian, nueffkL, kl) 
             + Si(DkLf,kl) # DkLf = 2*nu/y^2
             ==
             Source(PkL)
@@ -194,8 +194,8 @@ function initialise(
 
     k_eqn = (
             Time{schemes.k.time}(k)
-            + Divergence{schemes.k.divergence}(mdotf, k) 
-            - Laplacian{schemes.k.laplacian}(nueffk, k) 
+            + Divergence(schemes.k.divergence, mdotf, k) 
+            - Laplacian(schemes.k.laplacian, nueffk, k) 
             + Si(Dkf,k) # Dkf = β⁺*omega
             ==
             Source(Pk)
@@ -203,8 +203,8 @@ function initialise(
     
     ω_eqn = (
             Time{schemes.omega.time}(omega)
-            + Divergence{schemes.omega.divergence}(mdotf, omega) 
-            - Laplacian{schemes.omega.laplacian}(nueffω, omega)
+            + Divergence(schemes.omega.divergence, mdotf, omega) 
+            - Laplacian(schemes.omega.laplacian, nueffω, omega)
             + Si(Dωf,omega)  # Dωf = β1*omega
             - Si(dkdomegadx, omega)
             ==

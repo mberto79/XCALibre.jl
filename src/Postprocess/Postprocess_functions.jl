@@ -152,7 +152,7 @@ end
 function _velocity_gradient(U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
-    gradU = hasU ? Grad{schemes.U.gradient}(U) : Grad{Gauss}(U)
+    gradU = hasU ? Grad(schemes.U.gradient, U) : Grad{Gauss}(U)
     grad!(gradU, FaceVectorField(U.mesh), U, config.boundaries.U, time, config)
     hasU && limit_gradient!(schemes.U.limiter, gradU, U, config)
     return gradU.result

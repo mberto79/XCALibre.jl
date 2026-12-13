@@ -47,7 +47,7 @@ end
 function PISO(
     model, turbulenceModel, ∇p, U_eqn, p_eqn, config; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true, restart=nothing,
-    gradU=Grad{config.schemes.U.gradient}(model.momentum.U),
+    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
     transpose_stress=true
     )
     

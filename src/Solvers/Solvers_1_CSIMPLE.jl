@@ -68,7 +68,7 @@ function setup_compressible_solvers(
 
     @info "Pre-allocating fields..."
     
-    ∇p = Grad{schemes.p.gradient}(p)
+    ∇p = Grad(schemes.p.gradient, p)
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
@@ -76,14 +76,14 @@ function setup_compressible_solvers(
     mueffgradUt = VectorField(mesh) # ∇·(μ_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
     divHv = ScalarField(mesh)
 
-    gradU = Grad{schemes.U.gradient}(U) # also feeds the LinearUpwind face reconstruction
+    gradU = Grad(schemes.U.gradient, U) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
     U_eqn = (
         Time{schemes.U.time}(rho, U)
-        + Divergence{schemes.U.divergence}(mdotf, U, gradU.result) 
-        - Laplacian{schemes.U.laplacian}(mueff, U) 
+        + Divergence(schemes.U.divergence, mdotf, U, gradU.result) 
+        - Laplacian(schemes.U.laplacian, mueff, U) 
         == 
         - Source(∇p.result)
         + Source(mueffgradUt)
@@ -92,15 +92,15 @@ function setup_compressible_solvers(
     if typeof(model.fluid) <: WeaklyCompressible
 
         p_eqn = (
-            - Laplacian{schemes.p.laplacian}(rhorDf, p) == - Source(divHv)
+            - Laplacian(schemes.p.laplacian, rhorDf, p) == - Source(divHv)
         ) → ScalarEquation(p, boundaries.p)
 
     elseif typeof(model.fluid) <: Compressible
 
         pconv = FaceScalarField(mesh)
         p_eqn = (
-            - Laplacian{schemes.p.laplacian}(rhorDf, p) 
-            + Divergence{schemes.p.divergence}(pconv, p) 
+            - Laplacian(schemes.p.laplacian, rhorDf, p) 
+            + Divergence(schemes.p.divergence, pconv, p) 
             == 
             - Source(divHv)
         ) → ScalarEquation(p, boundaries.p)
@@ -138,7 +138,7 @@ end # end function
 function CSIMPLE(
     model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config ; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    gradU=Grad{config.schemes.U.gradient}(model.momentum.U),
+    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
     transpose_stress=true, consistent=false
     )
     
@@ -316,7 +316,7 @@ function CSIMPLE(
         grad!(∇p, pf, p, boundaries.p, time, config)
         limit_gradient!(schemes.p.limiter, ∇p, p, config)
         if typeof(model.fluid) <: Compressible
-            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence(), config)
+            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
         end
         correct_mass_flux!(
             mdotf, p_eqn, config;

@@ -18,6 +18,7 @@ using XCALibre.Multithread: _sized
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
+import XCALibre.ModelFramework: Divergence, Laplacian
 # # using XCALibre.Energy
 
 

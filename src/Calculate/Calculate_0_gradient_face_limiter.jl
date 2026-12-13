@@ -5,7 +5,7 @@
 export limit_gradient!
 export FaceBased
 
-struct FaceBased{T}
+struct FaceBased{T} <: GradientLimiter
     limiter::T
 end
 Adapt.@adapt_structure FaceBased

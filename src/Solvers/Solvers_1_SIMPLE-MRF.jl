@@ -62,7 +62,7 @@ function setup_incompressible_solvers_MRF(
 
     @info "Pre-allocating fields..."
     
-    ∇p = Grad{schemes.p.gradient}(p)
+    ∇p = Grad(schemes.p.gradient, p)
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
@@ -71,14 +71,14 @@ function setup_incompressible_solvers_MRF(
     omegaU = VectorField(mesh)
     divτT = VectorField(mesh) # ∇·(ν_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
 
-    gradU = Grad{schemes.U.gradient}(U) # also feeds the LinearUpwind face reconstruction
+    gradU = Grad(schemes.U.gradient, U) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
     U_eqn = (
         Time{schemes.U.time}(U)
-        + Divergence{schemes.U.divergence}(mdotf, U, gradU.result) 
-        - Laplacian{schemes.U.laplacian}(nueff, U) 
+        + Divergence(schemes.U.divergence, mdotf, U, gradU.result) 
+        - Laplacian(schemes.U.laplacian, nueff, U) 
         == 
         - Source(∇p.result)
         - Source(omegaU)
@@ -86,7 +86,7 @@ function setup_incompressible_solvers_MRF(
     ) → VectorEquation(U, boundaries.U)
 
     p_eqn = (
-        - Laplacian{schemes.p.laplacian}(rDf, p) == - Source(divHv)
+        - Laplacian(schemes.p.laplacian, rDf, p) == - Source(divHv)
     ) → ScalarEquation(p, boundaries.p)
 
     @info "Initialising preconditioners..."
@@ -117,7 +117,7 @@ end # end function
 function SIMPLE_MRF(
     model, turbulenceModel, ∇p, U_eqn, p_eqn, config; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    gradU=Grad{config.schemes.U.gradient}(model.momentum.U),
+    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
     transpose_stress=true
     )
     

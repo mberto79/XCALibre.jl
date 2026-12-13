@@ -1275,17 +1275,17 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
 
     @info "Allocating viscous and turbulence fields..."
 
-    gradU  = Grad{schemes.U.gradient}(U)
+    gradU  = Grad(schemes.U.gradient, U)
     gradUT = T(gradU)
     Uf_s   = FaceVectorField(mesh)  # separate Uf for StrainRate
     S      = StrainRate(gradU, gradUT, U, Uf_s)
 
     T_field = model.energy.T
-    gradT   = Grad{schemes.T.gradient}(T_field)
+    gradT   = Grad(schemes.T.gradient, T_field)
 
     # MUSCL reconstruction gradients (gradU reused from StrainRate)
-    gradRho = Grad{schemes.p.gradient}(rho)
-    gradP   = Grad{schemes.p.gradient}(p)
+    gradRho = Grad(schemes.p.gradient, rho)
+    gradP   = Grad(schemes.p.gradient, p)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
@@ -1299,7 +1299,7 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
     template_eqn = (
-        - Laplacian{schemes.p.laplacian}(rhorDf, p) == - Source(ScalarField(mesh))
+        - Laplacian(schemes.p.laplacian, rhorDf, p) == - Source(ScalarField(mesh))
     ) → ScalarEquation(p, boundaries.p)
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, template_eqn, config)
 

@@ -1,7 +1,7 @@
 export limit_gradient!
 export MFaceBased
 
-struct MFaceBased end
+struct MFaceBased <: GradientLimiter end
 MFaceBased(mesh::AbstractMesh) = MFaceBased()
 
 ### GRADIENT LIMITER - EXPERIMENTAL

@@ -75,7 +75,7 @@ function setup_laplace_solver(
     @info "Defining models..."
     T_eqn = (
         Time{schemes.time}(rhocp, T) #0.0 by default
-        - Laplacian{schemes.laplacian}(rDf, T)
+        - Laplacian(schemes.laplacian, rDf, T)
         ==
         - Source(source_field)
     ) → ScalarEquation(T, boundaries.T)

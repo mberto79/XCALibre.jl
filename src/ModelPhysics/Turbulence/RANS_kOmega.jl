@@ -109,8 +109,8 @@ function initialise(
 
     k_eqn = (
             Time{schemes.k.time}(rho, k)
-            + Divergence{schemes.k.divergence}(mdotf, k, convection_grad_field(∇k)) 
-            - Laplacian{schemes.k.laplacian}(mueffk, k) 
+            + Divergence(schemes.k.divergence, mdotf, k, convection_grad_field(∇k)) 
+            - Laplacian(schemes.k.laplacian, mueffk, k) 
             + Si(Dkf,k) # Dkf = β⁺rho*omega
             ==
             Source(Pk)
@@ -118,8 +118,8 @@ function initialise(
     
     ω_eqn = (
             Time{schemes.omega.time}(rho, omega)
-            + Divergence{schemes.omega.divergence}(mdotf, omega, convection_grad_field(∇ω)) 
-            - Laplacian{schemes.omega.laplacian}(mueffω, omega) 
+            + Divergence(schemes.omega.divergence, mdotf, omega, convection_grad_field(∇ω)) 
+            - Laplacian(schemes.omega.laplacian, mueffω, omega) 
             + Si(Dωf,omega)  # Dωf = rho*β1*omega
             ==
             Source(Pω)

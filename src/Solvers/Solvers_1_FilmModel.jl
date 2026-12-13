@@ -43,19 +43,19 @@ function setup_FilmModel_Solver(solver_variant, model, config;
     
 
     @info "Defining models"
-    h_divergence = schemes.h.divergence === Linear ? LUST : schemes.h.divergence
-    if schemes.h.divergence === Linear
+    h_divergence = schemes.h.divergence isa Linear ? LUST() : schemes.h.divergence
+    if schemes.h.divergence isa Linear
         @info "Using LUST for film h convection; pure Linear h convection is not checkerboard-safe for this solver"
     end
-    if h_divergence === BoundedUpwind
-        error("BoundedUpwind is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
+    if bounded(h_divergence)
+        error("$(typeof(h_divergence)) is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
     end
 
     # Edit
     @info "U equation still need updating"
     U_eqn = (
         Time{schemes.U.time}(h, U)
-        + Divergence{schemes.U.divergence}(phif_U,U)
+        + Divergence(schemes.U.divergence, phif_U,U)
         + Si(nu_h, U)
         ==
         - Source(h∇PL)
@@ -66,8 +66,8 @@ function setup_FilmModel_Solver(solver_variant, model, config;
 
     h_eqn = (
         Time{schemes.h.time}(h)
-        + Divergence{h_divergence}(filmVelocityFlux,h)
-        - Laplacian{schemes.h.laplacian}(Df,h)
+        + Divergence(h_divergence, filmVelocityFlux,h)
+        - Laplacian(schemes.h.laplacian, Df,h)
         ==
         - Source(surfaceFluxDiv)
         + Source(Sm)
@@ -149,7 +149,7 @@ function FilmModel(
     w = ScalarField(mesh)
     wf = FaceScalarField(mesh)
     wcf = FaceScalarField(mesh)
-    ∇w = Grad{schemes.h.gradient}(w)
+    ∇w = Grad(schemes.h.gradient, w)
 
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)

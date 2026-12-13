@@ -9,7 +9,7 @@ Adapt.@adapt_structure ConvectionGradient
 
 convection_gradient(scheme, phi, gradient_scheme) =
     is_second_order(scheme) ? ConvectionGradient(
-        Grad{gradient_scheme}(phi), FaceScalarField(phi.mesh)) : nothing
+        Grad(gradient_scheme, phi), FaceScalarField(phi.mesh)) : nothing
 
 # gradient argument of Divergence{scheme}(flux, phi, grad)
 convection_grad_field(::Nothing) = nothing

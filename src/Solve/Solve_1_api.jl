@@ -256,44 +256,38 @@ _first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))
 _mode(::Real) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 
-# Set schemes function definition with default set variables
 """
-    Schemes(;
-        # keyword arguments and their default values
-        time=SteadyState,
-        divergence=Linear, 
-        laplacian=Linear, 
-        gradient=Gauss,
-        limiter=nothing) = begin
+    Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
 
-        # Returns Schemes struct used to configure discretisation
-        
-        Schemes(
-            time=time,
-            divergence=divergence,
-            laplacian=laplacian,
-            gradient=gradient,
-            limiter=limiter
-        )   
-    end
-
-The `Schemes` struct is used at the top-level API to help users define discretisation schemes for every field solved.
+The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
 # Inputs
 
-- `time`: is used to set the time schemes (default is `SteadyState`)
-- `divergence`: is used to set the divergence scheme (default is `Linear`) 
-- `laplacian`: is used to set the laplacian scheme (default is `Linear`)
-- `gradient`:  is used to set the gradient scheme (default is `Gauss`)
-- `limiter`: is used to specify if gradient limiters should be used, currently supported limiters include `CellBased`, `Venkatakrishnan`, `FaceBased` and `MFaceBased` (default is `nothing`)
+- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`)
+- `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
+- `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
+- `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
+- `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased(mesh)` or `MFaceBased()`
+
+Scheme types (`divergence=Upwind`), `limiter=nothing` and `laplacian=Linear` are still accepted and
+turned into the instances above.
 """
-@kwdef struct Schemes
-    time=SteadyState
-    divergence=Linear
-    laplacian=Linear
-    gradient=Gauss
-    limiter=nothing
+struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
+    time::T
+    divergence::D
+    laplacian::L
+    gradient::G
+    limiter::Lim
 end
+Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
+    Schemes(time, _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+
+# old spellings: scheme types, `nothing` for no limiter, `Linear` as the Laplacian scheme
+_scheme(s::AbstractScheme) = s
+_scheme(::Type{S}) where S<:AbstractScheme = S()
+_scheme(::Nothing) = NoLimiter()
+_laplacian_scheme(::Type{Linear}) = Corrected()
+_laplacian_scheme(s) = _scheme(s)
 
 
 # eqn.model.terms[1].flux implies that the time term must always be defined first when constructing an equation.

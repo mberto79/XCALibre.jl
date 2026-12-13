@@ -1,22 +1,29 @@
 export AbstractScheme, AbstractBoundary
+export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-# export Constant, Linear, Upwind, LUST
 export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, LimitedLinearUpwind
-export BoundedUpwind
+export Bounded, BoundedUpwind, bounded, unwrap
+export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
 
 abstract type AbstractScheme end
-# struct Constant <: AbstractScheme end
-struct Linear <: AbstractScheme end
-struct Upwind <: AbstractScheme end
-struct LUST <: AbstractScheme end
+abstract type TimeScheme <: AbstractScheme end
+abstract type InterpolationScheme <: AbstractScheme end
+abstract type ConvectionScheme <: InterpolationScheme end
+abstract type DiffusionScheme <: AbstractScheme end
+abstract type GradientScheme <: AbstractScheme end
+abstract type GradientLimiter <: AbstractScheme end
+
+struct Linear <: ConvectionScheme end
+struct Upwind <: ConvectionScheme end
+struct LUST <: ConvectionScheme end
 
 @doc raw"""
-    LUSTDC <: AbstractScheme
+    LUSTDC <: ConvectionScheme
 
 `LUST` in deferred-correction form. The matrix holds the upwind coefficients, so it stays
 diagonally dominant, and the face correction ``\frac{3}{4}(\phi_{lin} - \phi_U)`` is added
@@ -29,10 +36,10 @@ differ from `LUST` by ``O(\Delta t)`` and the stable time step is smaller; use `
 transient and LES runs. This is not OpenFOAM's `LUST`, which keeps the linear part implicit and
 corrects the remaining quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does.
 """
-struct LUSTDC <: AbstractScheme end
+struct LUSTDC <: ConvectionScheme end
 
 @doc raw"""
-    LUSTLU <: AbstractScheme
+    LUSTLU <: ConvectionScheme
 
 `LUST` plus an explicit second-order correction of its upwind share, for transient and LES runs.
 The matrix holds the `LUST` coefficients (75 % linear, 25 % upwind), and the upwind quarter of the
@@ -46,10 +53,10 @@ solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary
 `LUST` coefficients; periodic patches also get the correction. Without a gradient the scheme
 reduces to `LUST` (as in the film and multiphase solvers). It is not available for `he`.
 """
-struct LUSTLU <: AbstractScheme end
+struct LUSTLU <: ConvectionScheme end
 
 @doc raw"""
-    LinearUpwind <: AbstractScheme
+    LinearUpwind <: ConvectionScheme
 
 Second-order upwind divergence scheme. The matrix holds the upwind coefficients and the face
 value is corrected explicitly (deferred correction) with the gradient of the upwind cell,
@@ -58,10 +65,10 @@ supplied through the equation's operator, `Divergence{LinearUpwind}(flux, phi, g
 solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary faces use
 upwind values. Without a gradient the scheme reduces to `Upwind`.
 """
-struct LinearUpwind <: AbstractScheme end
+struct LinearUpwind <: ConvectionScheme end
 
 @doc raw"""
-    LimitedLinearUpwind <: AbstractScheme
+    LimitedLinearUpwind <: ConvectionScheme
 
 Bounded form of `LinearUpwind`. The face correction ``\delta`` is limited per face with the
 downwind value, ``0 \le \delta/\Delta \le \min(r, 1)``, where ``\Delta = \phi_D - \phi_U`` and
@@ -71,13 +78,66 @@ solutions stay bounded on regular meshes, and over- and undershoots are much red
 ones. The limiter is inactive for linear fields on uniform meshes (``r = 1``) and reduces the
 scheme to first order at extrema and discontinuities.
 """
-struct LimitedLinearUpwind <: AbstractScheme end
-struct BoundedUpwind <: AbstractScheme end
-struct Gauss <: AbstractScheme end
-struct Midpoint <: AbstractScheme end
+struct LimitedLinearUpwind <: ConvectionScheme end
 
 @doc raw"""
-    LeastSquares <: AbstractScheme
+    Bounded(scheme::ConvectionScheme)
+
+The convection scheme `scheme` minus ``\phi_P \sum_f \dot{m}_f``, the continuity error of the face
+fluxes times the cell value, added to the diagonal (OpenFOAM's `bounded Gauss <scheme>`). Face values
+are those of `scheme`. Meant for steady runs, where the fluxes satisfy continuity only at
+convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
+"""
+struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
+    scheme::S
+end
+Bounded{S}() where S<:ConvectionScheme = Bounded(S())
+const BoundedUpwind = Bounded{Upwind}
+
+@doc raw"""
+    bounded(scheme::ConvectionScheme)
+
+`true` for a `Bounded` scheme, whose matrix carries ``-\sum_f \dot{m}_f`` on the diagonal.
+"""
+bounded(::ConvectionScheme) = false
+bounded(::Bounded) = true
+
+"""
+    unwrap(scheme::ConvectionScheme)
+
+The scheme inside a wrapper such as `Bounded`; any other scheme is returned as it is.
+"""
+unwrap(s::ConvectionScheme) = s
+unwrap(b::Bounded) = unwrap(b.scheme)
+
+@doc raw"""
+    Orthogonal()
+
+Laplacian scheme without non-orthogonal correction: the face gradient is ``(\phi_N - \phi_P)/|\mathbf{d}|``
+projected on the face normal.
+"""
+struct Orthogonal <: DiffusionScheme end
+
+"""
+    Corrected()
+
+Laplacian scheme with explicit non-orthogonal correction. Until the correction count is bound to the
+equation, the number of correction passes is set by `ncorrectors` in `run!`.
+"""
+struct Corrected <: DiffusionScheme end
+
+struct Gauss <: GradientScheme end
+struct Midpoint <: GradientScheme end
+
+"""
+    NoLimiter()
+
+Gradient limiter that leaves the gradient unchanged (the default).
+"""
+struct NoLimiter <: GradientLimiter end
+
+@doc raw"""
+    LeastSquares <: GradientScheme
 
 Gradient scheme, selected with `Schemes(gradient=LeastSquares)`. The gradient of a cell is the
 weighted least-squares fit ``\min \sum_f w_f (\phi_f - \phi_P - \nabla\phi\cdot\mathbf{d}_f)^2``
@@ -87,9 +147,9 @@ over its faces, with ``\mathbf{d}_f`` the vector from the cell centre to the nei
 linear fields on any mesh, skewed or stretched, where `Gauss` is not, and is computed cell by
 cell from a 3 x 3 normal matrix inverted once per `Grad`.
 """
-struct LeastSquares <: AbstractScheme end
-struct SteadyState <: AbstractScheme end 
-struct Euler <: AbstractScheme end 
+struct LeastSquares <: GradientScheme end
+struct SteadyState <: TimeScheme end
+struct Euler <: TimeScheme end
 """
     CrankNicolson(ψ=1)
 
@@ -100,7 +160,7 @@ backward Euler, and values in between damp the oscillations the trapezoidal rule
 undamped. `CrankNicolson` without arguments is `CrankNicolson(1)`. The first time step of a run
 is a backward-Euler step.
 """
-struct CrankNicolson <: AbstractScheme
+struct CrankNicolson <: TimeScheme
     ψ::Float64
 end
 CrankNicolson() = CrankNicolson(1.0)

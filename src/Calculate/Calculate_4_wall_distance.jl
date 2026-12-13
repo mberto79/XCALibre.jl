@@ -65,7 +65,7 @@ function wall_distance!(method::Poisson, model, walls, config)
     phi = ScalarField(mesh)
 
     phi_eqn = (
-        -Laplacian{schemes.y.laplacian}(ConstantScalar(1.0), phi) 
+        -Laplacian(schemes.y.laplacian, ConstantScalar(1.0), phi) 
         == 
         Source(ConstantScalar(1.0))
     # ) → ScalarEquation(phi, wallBCs.y) # wallBCs are used when setting up BCs for the user
@@ -85,7 +85,7 @@ function wall_distance!(method::Poisson, model, walls, config)
 
     TF = _get_float(mesh)
 
-    phiGrad = Grad{schemes.y.gradient}(phi)
+    phiGrad = Grad(schemes.y.gradient, phi)
     phif = FaceScalarField(mesh)
     # grad!(phiGrad, phif, phi, wallBCs.y, zero(TF), config) # assuming time=0
     grad!(phiGrad, phif, phi, boundaries.y, zero(TF), config) # assuming time=0

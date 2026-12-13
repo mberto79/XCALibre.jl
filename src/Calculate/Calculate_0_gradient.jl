@@ -28,6 +28,8 @@ Base.broadcastable(g::Grad) = g.result
 _grad_correctors(::Type{S}, mesh) where S = one(_get_int(mesh))
 _grad_correctors(::Type{LeastSquares}, mesh) = _lsq_geometry(mesh)
 
+Grad(scheme::GradientScheme, phi) = Grad{typeof(scheme)}(phi)
+
 # Grad outer constructor for scalar field definition
 Grad{S}(phi::ScalarField) where S= begin
     # Retrieve mesh and define grad as vector field

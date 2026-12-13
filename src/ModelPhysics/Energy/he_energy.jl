@@ -180,8 +180,7 @@ function energy!(
     (; U, p, Uf) = model.momentum
     (; he, hef, T, K, Kf, prevP, prevRhoK, S_he, mueff_cell) = model.energy
     (; energy_eqn, state, convection_gradient, kinetic_gradient) = energy
-    (; solvers, schemes, runtime, hardware, boundaries) = config
-    (; backend) = hardware
+    (; solvers, schemes, runtime, boundaries) = config
 
     keff = get_flux(energy_eqn, 3)
 
@@ -421,14 +420,13 @@ kinetic_face!(Kf, K, cgK::Nothing, cg, he, BCs, limiter, mdotf, scheme, time, co
 
 function kinetic_face!(
     Kf, K, cgK::KineticGradient, cg, he, BCs, limiter, mdotf, scheme, time, config)
-    (; faces, boundary_cellsID) = Kf.mesh
-    (; backend, workgroup) = config.hardware
+    (; cells, faces, boundary_cellsID) = Kf.mesh
     nbfaces = length(boundary_cellsID)
     grad!(cg.grad, cg.phif, he, BCs, time, config)
     kinetic_gradient!(cgK.grad, cgK.phif, K, config)
     limit_total_enthalpy!(limiter, cg, cgK, he, K, config)
-    kernel! = _sized(_kinetic_face!, backend, workgroup, length(faces) - nbfaces)
-    kernel!(Kf, K, cgK.grad.result, he, cg.grad.result, mdotf, scheme, nbfaces)
+    launch!(_kinetic_face!, length(faces) - nbfaces,
+        Kf, K, cgK.grad.result, he, cg.grad.result, mdotf, scheme, nbfaces, cells, faces)
 end
 
 limit_total_enthalpy!(::Nothing, cg, cgK, he, K, config) = nothing
@@ -472,23 +470,19 @@ end
 
 # linear internal face values and the owner-cell value on boundary faces
 function zero_gradient_faces!(phif, phi, config)
-    (; backend, workgroup) = config.hardware
     interpolate!(phif, phi)
-    kernel! = _sized(_zero_gradient_faces!, backend, workgroup, length(phi.mesh.boundary_cellsID))
-    kernel!(phif, phi)
+    boundary_cellsID = phif.mesh.boundary_cellsID
+    launch!(_zero_gradient_faces!, length(phi.mesh.boundary_cellsID), phif, phi, boundary_cellsID)
 end
 
-@kernel inbounds=true function _zero_gradient_faces!(phif, phi)
+@kernel inbounds=true function _zero_gradient_faces!(phif, phi, boundary_cellsID)
     i = @index(Global)
-    @uniform boundary_cellsID = phif.mesh.boundary_cellsID
     phif[i] = phi[boundary_cellsID[i]]
 end
 
-@kernel inbounds=true function _kinetic_face!(Kf, K, gradK, h, gradh, mdotf, scheme, nbfaces)
+@kernel inbounds=true function _kinetic_face!(Kf, K, gradK, h, gradh, mdotf, scheme, nbfaces, cells, faces)
     j = @index(Global)
     i = j + nbfaces
-    @uniform cells = Kf.mesh.cells
-    @uniform faces = Kf.mesh.faces
     c1, c2 = faces.ownerCells[i]
     uID, dID = mdotf[i] > zero(mdotf[i]) ? (c1, c2) : (c2, c1)
     xU = cells.centre[uID]
@@ -506,31 +500,27 @@ end
 end
 
 function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
 
     mesh = Phi.mesh
     n_cells = length(mesh.cells)
 
-    kernel! = _sized(_viscous_dissipation!, backend, workgroup, n_cells)
-    kernel!(Phi.values, mueff_cell, gradU.result)
+    launch!(_viscous_dissipation!, n_cells, Phi.values, mueff_cell, gradU.result)
     KernelAbstractions.synchronize(backend)
 
     for BC ∈ U_BCs
-        zero_viscous_dissipation!(BC, Phi, mesh, backend, workgroup)
+        zero_viscous_dissipation!(BC, Phi, mesh, backend)
     end
 end
 
-zero_viscous_dissipation!(BC, Phi, mesh, backend, workgroup) = nothing
+zero_viscous_dissipation!(BC, Phi, mesh, backend) = nothing
 
 function zero_viscous_dissipation!(
-    BC::Union{Slip,Symmetry}, Phi, mesh, backend, workgroup)
+    BC::Union{Slip,Symmetry}, Phi, mesh, backend)
     (; IDs_range) = BC
     ndrange = length(IDs_range)
     ndrange == 0 && return nothing
-    kernel! = _zero_viscous_dissipation!(backend)
-    kernel!(Phi.values, mesh.boundary_cellsID, IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_zero_viscous_dissipation!, ndrange, Phi.values, mesh.boundary_cellsID, IDs_range)
     KernelAbstractions.synchronize(backend)
 end
 
@@ -560,22 +550,19 @@ end
 # stress), U_f upwinded by the mass flux; boundary faces use `_boundary_sngrad` at `time`, periodic
 # faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
 function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
     mesh = Phi.mesh
     (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
-    Phiv, Uv, Ufv, G = Phi.values, field_values(U), _face_vector_values(Uf), field_values(gradU.result)
-    kernel! = _sized(_viscous_work_cells!, backend, workgroup, length(cells))
-    kernel!(Phiv, mueff.values, mueff_cell.values, G, Uv, mdotf.values, face_gDiff,
-        cells, cell_faces, cell_nsign, faces)
+    G = gradU.result
+    launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, mueff_cell.values, G, U, mdotf.values,
+        face_gDiff, cells, cell_faces, cell_nsign, faces)
     KernelAbstractions.synchronize(backend)
     for BC ∈ U_BCs
         _viscous_work_boundary!(
-            Phiv, mueff.values, mueff_cell.values, G, Uv, Ufv, mdotf.values, BC, time, mesh, backend, workgroup)
+            Phi.values, mueff.values, mueff_cell.values, G, U, Uf, mdotf.values, BC, time, mesh, backend)
     end
     nothing
 end
-
-_face_vector_values(Uf::FaceVectorField) = VectorValues(Uf.x.values, Uf.y.values, Uf.z.values)
 
 # stress per unit viscosity, τ/μ_eff, and its transpose part dev2((∇U)ᵀ), from G[i,j] = ∂U_i/∂x_j
 @inline _stress(G, ::Type{TF}) where TF = G + G' - (TF(2)/3)*tr(G)*I
@@ -607,19 +594,19 @@ _face_vector_values(Uf::FaceVectorField) = VectorValues(Uf.x.values, Uf.y.values
 end
 
 _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh, backend, workgroup) =
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh, backend) =
     nothing
 
 function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh, backend, workgroup)
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh, backend)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; face_map, transform) = BC.value
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     # the partner cell centre is shifted by -distance seen from the parent patch, +distance from the other
     shift = BC isa PeriodicParent ? -transform.distance : transform.distance
-    kernel! = _sized(_viscous_work_periodic_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, BC isa PeriodicParent, cells, faces,
+    launch!(_viscous_work_periodic_kernel!, length(boundary_cells),
+        Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, BC isa PeriodicParent, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     KernelAbstractions.synchronize(backend)
 end
@@ -655,12 +642,12 @@ end
 
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)
 function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh, backend, workgroup)
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh, backend)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_viscous_work_boundary_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
+    launch!(_viscous_work_boundary_kernel!, length(boundary_cells),
+        Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     KernelAbstractions.synchronize(backend)
 end
@@ -680,12 +667,9 @@ end
 end
 
 function _compute_pdivU!(S::ScalarField, p, gradU, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = S.mesh
     n_cells = length(mesh.cells)
-    kernel! = _sized(_pdivU_kernel!, backend, workgroup, n_cells)
-    kernel!(S.values, p.values, gradU.result)
+    launch!(_pdivU_kernel!, n_cells, S.values, p.values, gradU.result)
 end
 
 @kernel function _pdivU_kernel!(S, p, gradU)

@@ -198,33 +198,28 @@ function turbulence!(
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
     # One pass over the cells and one over the faces: the strain-rate magnitude feeds both
     # productions, so writing it to Pk and reading it back twice was three passes for one.
-    # Every field is bound with `field_values` so the closures carry values, not meshes.
-    gradUv = field_values(gradU.result)
-    rhov, omegav, nutv = field_values(rho), field_values(omega), field_values(nut)
-    Pkv, Pωv, Dkv, Dωv = field_values(Pk), field_values(Pω), field_values(Dkf), field_values(Dωf)
-    xcal_foreach(Pkv, config) do i
+    gradUr = gradU.result
+    foreach_cell(Pk) do i
         @inbounds begin
-            gradi = gradUv[i]
+            gradi = gradUr[i]
             Sij = (gradi + gradi')/2
             GbyNu = 2*sum(Sij .* Sij)
-            rhoi = rhov[i]
-            omegai = omegav[i]
-            Pωv[i] = rhoi*coeffs.α1*GbyNu
-            Pkv[i] = rhoi*nutv[i]*GbyNu
-            Dωv[i] = rhoi*coeffs.β1*omegai
-            Dkv[i] = rhoi*coeffs.β⁺*omegai
+            rhoi = rho[i]
+            omegai = omega[i]
+            Pω[i] = rhoi*coeffs.α1*GbyNu
+            Pk[i] = rhoi*nut[i]*GbyNu
+            Dωf[i] = rhoi*coeffs.β1*omegai
+            Dkf[i] = rhoi*coeffs.β⁺*omegai
         end
     end
     correct_production!(Pk, boundaries.k, model, S.gradU, config, wall_scratch) # Must be after previous line
-    rhofv, nufv, nutfv = field_values(rhof), field_values(nuf), field_values(nutf)
-    mueffkv, mueffωv = field_values(mueffk), field_values(mueffω)
-    xcal_foreach(mueffkv, config) do i
+    foreach_face(mueffk) do i
         @inbounds begin
-            rhofi = rhofv[i]
-            nufi = nufv[i]
-            nutfi = nutfv[i]
-            mueffωv[i] = rhofi*(nufi + coeffs.σω*nutfi)
-            mueffkv[i] = rhofi*(nufi + coeffs.σk*nutfi)
+            rhofi = rhof[i]
+            nufi = nuf[i]
+            nutfi = nutf[i]
+            mueffω[i] = rhofi*(nufi + coeffs.σω*nutfi)
+            mueffk[i] = rhofi*(nufi + coeffs.σk*nutfi)
         end
     end
 
@@ -255,9 +250,8 @@ function turbulence!(
     bound!(k, prev, config)
     # relax!(k, prev, solvers.k.relax)
 
-    kv = k.values # nutv and omegav are bound above; rebinding a captured name boxes it
-    xcal_foreach(nutv, config) do i
-        nutv[i] = kv[i]/omegav[i]
+    foreach_cell(nut) do i
+        nut[i] = k[i]/omega[i]
     end
 
     interpolate!(nutf, nut)
@@ -271,9 +265,8 @@ end
 
 function eddy_viscosity!(rans::KOmegaModel, model::Physics, S, time, config)
     (; k, omega, nut, nutf) = rans.turbulence
-    kv, omegav, nutv = field_values(k), field_values(omega), field_values(nut)
-    xcal_foreach(nutv, config) do i
-        nutv[i] = kv[i]/omegav[i]
+    foreach_cell(nut) do i
+        nut[i] = k[i]/omega[i]
     end
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)

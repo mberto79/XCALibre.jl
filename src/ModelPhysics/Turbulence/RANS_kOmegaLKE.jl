@@ -314,7 +314,7 @@ function turbulence!(
     η = coeffs.η
 
     # Calculate gamma, PkL, DkLf, nueffkLS (fused gamma + kl setup)
-    xcal_foreach(γ, config) do i
+    foreach_cell(γ) do i
         nu_i = nu[i]
         y_i = y[i]
         kl_i = kl[i]
@@ -343,7 +343,7 @@ function turbulence!(
     # Boundary faces use the boundary values of kl, k and omega (gamma from the owner cell), not the
     # nut boundary conditions: a low-Re wall has nut = 0, which would remove the viscous wall flux.
     correct_boundaries!(klf, kl, boundaries.kl, time, config)
-    xcal_foreach(boundary_cellsID, config) do fID
+    foreach_face(boundary_cellsID) do fID
         cID = boundary_cellsID[fID]
         nueffkL[fID] = nuf[fID] + coeffs.σkL * sqrt(max(klf[fID], 0.0)) * y[cID]
     end
@@ -363,7 +363,7 @@ function turbulence!(
     inner_product!(dkdomegadx, ∇k, ∇ω, config)
 
     # Setup and Solve omega Equation
-    xcal_foreach(omega, config) do i
+    foreach_cell(omega) do i
         omega_i = omega[i] 
         safe_omega = max(omega_i, 1e-15)
         
@@ -377,7 +377,7 @@ function turbulence!(
     interpolate!(nueffω, nueffωS)
     correct_boundaries!(kf, k, boundaries.k, time, config)
     correct_boundaries!(omegaf, omega, boundaries.omega, time, config)
-    xcal_foreach(boundary_cellsID, config) do fID
+    foreach_face(boundary_cellsID) do fID
         cID = boundary_cellsID[fID]
         nueffω[fID] = nuf[fID] + coeffs.σω * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
     end
@@ -393,7 +393,7 @@ function turbulence!(
     bound!(omega, prev, config)
 
     # Calculate fv and setup k equation (fused)
-    xcal_foreach(k, config) do i
+    foreach_cell(k) do i
         omega_i = omega[i]
         gamma_val = γ[i]
         safe_omega = max(omega_i, 1e-15)
@@ -417,7 +417,7 @@ function turbulence!(
 
     interpolate!(nueffk, nueffkS)
     correct_boundaries!(omegaf, omega, boundaries.omega, time, config) # omega was just solved
-    xcal_foreach(boundary_cellsID, config) do fID
+    foreach_face(boundary_cellsID) do fID
         cID = boundary_cellsID[fID]
         nueffk[fID] = nuf[fID] + coeffs.σk * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
     end
@@ -456,7 +456,7 @@ function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)
     kMin = eps()
     grad!(gradU, Uf, U, config.boundaries.U, time, config)
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
-    xcal_foreach(model.turbulence.k, config) do i
+    foreach_cell(model.turbulence.k) do i
         g = gradU[i]
 
         # Velocity divergence
@@ -486,7 +486,7 @@ function _lke_eddy_viscosity!(rans::KOmegaLKEModel, model, time, config)
     (; nuL, nuts, Ω, normU, S2, ReLambda, wall_scratch) = rans
     boundaries = config.boundaries
     η = coeffs.η
-    xcal_foreach(nut, config) do i
+    foreach_cell(nut) do i
         kl_i = kl[i]
         nu_i = nu[i]
         y_i = y[i]

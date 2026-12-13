@@ -68,15 +68,12 @@ end
 end
 
 function cell_surface_area(field, fieldBCs, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
     (; mesh) = field
 
     areaSum = _convert_array!(zeros(_get_float(mesh),length(field)), backend)
-    (; boundaries, faces) = mesh
-    ndrange=length(field)
-    kernel! = _sized(_area_sum!, backend, workgroup, ndrange)
-    kernel!(areaSum, mesh)
+    (; boundaries, faces, cells, cell_faces) = mesh
+    launch!(_area_sum!, length(field), areaSum, faces, cells, cell_faces)
 
     # add non-empty boundary contributions
     boundaries_cpu = get_boundaries(boundaries)
@@ -90,21 +87,15 @@ function cell_surface_area(field, fieldBCs, config)
         facesID_range = boundaries_cpu[BC.ID].IDs_range
         isempty(facesID_range) && continue
 
-        ndrange=length(boundary_cells)
-        kernel! = _add_boundary_area!(backend)
-        kernel!(areaSum, facesID_range, faces, boundary_cells, boundary_cell_faces_range,
-            boundary_cell_faces; _dynamic_setup(backend, workgroup, ndrange)...)
+        launch!(_add_boundary_area!, length(boundary_cells),
+            areaSum, facesID_range, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     end
     return areaSum
 end
 
-@kernel function _area_sum!(areaSum, mesh)
+@kernel function _area_sum!(areaSum, faces, cells, cell_faces)
     i = @index(Global)
 
-    @uniform begin
-        (; faces, cells, cell_faces) = mesh
-    end
-     
     @inbounds begin
         (; faces_range) = cells[i]
 
@@ -134,28 +125,18 @@ end
 
 
 function basic_filter_new!(phiFiltered, phif, surfaceArea, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    (; boundary_cells) = phiFiltered.mesh
-    
-    ndrange=length(phiFiltered)
-    kernel! = _sized(_surface_sum!, backend, workgroup, ndrange)
-    kernel!(phiFiltered, phif, surfaceArea)
+    (; faces, cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = phiFiltered.mesh
+
+    launch!(_surface_sum!, length(phiFiltered), phiFiltered, phif, surfaceArea, faces, cells, cell_faces)
 
     # boundary faces contribution: one work item per boundary cell (deterministic)
-    ndrange=length(boundary_cells)
-    kernel! = _sized(_add_boundary_faces!, backend, workgroup, ndrange)
-    kernel!(phiFiltered, phif, surfaceArea)
+    launch!(_add_boundary_faces!, length(boundary_cells), phiFiltered, phif, surfaceArea,
+        faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 
 end
 
-@kernel function _surface_sum!(phiFiltered, phif::AbstractScalarField, surfaceArea)
+@kernel function _surface_sum!(phiFiltered, phif::AbstractScalarField, surfaceArea, faces, cells, cell_faces)
     i = @index(Global)
-
-    @uniform begin
-        (; mesh) = phiFiltered
-        (; faces, cells, cell_faces, cell_nsign) = mesh
-    end
      
     @inbounds begin
         (; volume, faces_range) = cells[i]
@@ -175,13 +156,8 @@ end
     end
 end
 
-@kernel function _surface_sum!(phiFiltered, phif::AbstractVectorField, surfaceArea)
+@kernel function _surface_sum!(phiFiltered, phif::AbstractVectorField, surfaceArea, faces, cells, cell_faces)
     i = @index(Global)
-
-    @uniform begin
-        (; mesh) = phiFiltered
-        (; faces, cells, cell_faces, cell_nsign) = mesh
-    end
      
     @inbounds begin
         (; volume, faces_range) = cells[i]
@@ -202,13 +178,9 @@ end
     end
 end
 
-@kernel function _add_boundary_faces!(phiFiltered::Output, phif::Field, surfaceArea) where {Output,Field}
+@kernel function _add_boundary_faces!(phiFiltered::Output, phif::Field, surfaceArea,
+    faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) where {Output,Field}
     j = @index(Global)
-
-    @uniform begin
-        (; mesh) = phiFiltered
-        (; faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    end
 
     cID = boundary_cells[j]
     for k ∈ boundary_cell_faces_range[j]
@@ -228,27 +200,15 @@ end
 
 
 function basic_filter!(phiFiltered, phi, surfaceArea, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # (; x, y, z) = grad.result
-    
-    # # Launch result calculation kernel
-    ndrange=length(phiFiltered)
-    kernel! = _sized(_integrate_surface!, backend, workgroup, ndrange)
-    kernel!(phiFiltered, phi, surfaceArea)
+    (; backend) = config.hardware
+    (; faces, cells, cell_faces, cell_nsign) = phiFiltered.mesh
+    launch!(_integrate_surface!, length(phiFiltered), phiFiltered, phi, surfaceArea, faces, cells, cell_faces, cell_nsign)
     KernelAbstractions.synchronize(backend)
 
 end
 
-@kernel function _integrate_surface!(phiFiltered, phi::ScalarField, surfaceArea)
+@kernel function _integrate_surface!(phiFiltered, phi::ScalarField, surfaceArea, faces, cells, cell_faces, cell_nsign)
     i = @index(Global)
-
-    @uniform begin
-        # (; mesh, values) = phif
-        (; mesh) = phi
-        (; faces, cells, cell_faces, cell_nsign) = mesh
-    end
      
     @inbounds begin
         (; volume, faces_range) = cells[i]
@@ -270,14 +230,8 @@ end
     end
 end
 
-@kernel function _integrate_surface!(phiFiltered, phi::VectorField, surfaceArea)
+@kernel function _integrate_surface!(phiFiltered, phi::VectorField, surfaceArea, faces, cells, cell_faces, cell_nsign)
     i = @index(Global)
-
-    @uniform begin
-        # (; mesh, values) = phif
-        (; mesh) = phi
-        (; faces, cells, cell_faces, cell_nsign) = mesh
-    end
      
     @inbounds begin
         (; volume, faces_range) = cells[i]
@@ -299,14 +253,8 @@ end
     end
 end
 
-@kernel function _integrate_surface!(phiFiltered, phi::AbstractTensorField, surfaceArea)
+@kernel function _integrate_surface!(phiFiltered, phi::AbstractTensorField, surfaceArea, faces, cells, cell_faces, cell_nsign)
     i = @index(Global)
-
-    @uniform begin
-        # (; mesh, values) = phif
-        (; mesh) = phiFiltered
-        (; faces, cells, cell_faces, cell_nsign) = mesh
-    end
      
     @inbounds begin
         (; volume, faces_range) = cells[i]

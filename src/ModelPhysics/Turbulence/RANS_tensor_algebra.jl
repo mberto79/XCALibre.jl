@@ -3,16 +3,11 @@ export double_inner_product!
 export magnitude!, magnitude2!
 
 inner_product!(S::F, ∇1::Grad, ∇2::Grad, config) where F<:ScalarField = begin
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(S)
-    kernel! = _sized(_inner_product!, backend, workgroup, ndrange)
-    kernel!(S, ∇1, ∇2)
-    # KernelAbstractions.synchronize(backend)
+    launch!(_inner_product!, length(S), S, ∇1, ∇2)
 end
 
-@kernel function _inner_product!(S::F, ∇1::Grad, ∇2::Grad) where F<:ScalarField
+# the gradients arrive as their result fields
+@kernel function _inner_product!(S::F, ∇1, ∇2) where F<:ScalarField
     i = @index(Global)
     @uniform values = S.values
     # for i ∈ eachindex(S.values)
@@ -38,13 +33,7 @@ end
 
 # function magnitude!(magS::ScalarField, S::AbstractVectorField, config)
 function magnitude!(magS::ScalarField, S, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(magS)
-    kernel! = _sized(_magnitude!, backend, workgroup, ndrange)
-    kernel!(magS, S)
-    # KernelAbstractions.synchronize(backend)
+    launch!(_magnitude!, length(magS), magS, S)
 end
 
 # @kernel function _magnitude!(magS::ScalarField, S::AbstractVectorField)
@@ -58,14 +47,8 @@ end
 function magnitude2!(
     magS, S, config; scale_factor=1.0
     )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     scale = eltype(magS)(scale_factor)
-    ndrange = length(magS)
-    kernel! = _sized(_magnitude2!, backend, workgroup, ndrange)
-    kernel!(magS, S, scale)
-    # KernelAbstractions.synchronize(backend)
+    launch!(_magnitude2!, length(magS), magS, S, scale)
 end
 
 @kernel function _magnitude2!(
@@ -109,12 +92,8 @@ end
 end
 
 function square!(psi2, psi, config; scale_factor=1.0)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     scale = eltype(psi2)(scale_factor)
-    kernel! = _square!(backend, workgroup)
-    kernel!(psi2, psi, scale, ndrange = length(psi2))
+    launch!(_square!, length(psi2), psi2, psi, scale)
     nothing
 end
 

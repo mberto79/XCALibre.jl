@@ -119,13 +119,12 @@ function turbulence!(
     grad!(gradU, Uf, U, boundaries.U, time, config) # update gradient (and S)
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
     
-    # Bind values, not fields, so the closure carries no mesh (xcal_foreach runs on any backend)
-    nutv, Δv, gradUv = field_values(nut), field_values(Δ), field_values(gradU.result)
-    xcal_foreach(nutv, config) do i
-        gradUi = gradUv[i]
+    gradUr = gradU.result
+    foreach_cell(nut) do i
+        gradUi = gradUr[i]
         Si = (gradUi + gradUi')/2
         magS = sqrt(2*Si⋅Si)
-        nutv[i] = Δv[i]*magS # Δ is (Cs*Δ)^2
+        nut[i] = Δ[i]*magS # Δ is (Cs*Δ)^2
     end
 
     interpolate!(nutf, nut)

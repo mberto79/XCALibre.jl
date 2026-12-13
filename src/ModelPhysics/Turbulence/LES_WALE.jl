@@ -125,10 +125,9 @@ function turbulence!(
     grad!(gradU, Uf, U, boundaries.U, time, config) # update gradient (and S)
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
     
-    # Bind values, not fields, so the closure carries no mesh (xcal_foreach runs on any backend)
-    nutv, Δv, gradUv = field_values(nut), field_values(Δ), field_values(gradU.result)
-    xcal_foreach(nutv, config) do i
-        gradUi = gradUv[i]
+    gradUr = gradU.result
+    foreach_cell(nut) do i
+        gradUi = gradUr[i]
         Tf = eltype(gradUi)
         Si = (gradUi + gradUi')/2 # S
         SS = Si⋅Si # S:S
@@ -140,7 +139,7 @@ function turbulence!(
 
         num = SdSd^Tf(1.5)
         den = SS^Tf(2.5) + SdSd^Tf(1.25)
-        nutv[i] = ifelse(den > 0, Δv[i]*num/den, zero(num)) # Δ is (Cw*Δ)^2; den=0 where gradU=0
+        nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (Cw*Δ)^2; den=0 where gradU=0
     end
 
     sync!(nut, mesh, config) # ghost nut must match the owning rank before face interpolation

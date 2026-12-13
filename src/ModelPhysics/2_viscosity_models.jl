@@ -13,13 +13,10 @@ function update_viscosity!(fluid, energy, config)
 end
 
 function update_viscosity_cell!(fluid, energy, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     (; nu, visc_model) = fluid
-
-    ndrange = length(nu)
-    kernal! = _sized(_update_viscosity_cell!, backend, workgroup, ndrange)
-    kernal!(nu, visc_model, fluid, energy)
+    # constant viscosity: nu is a ConstantScalar (no array to launch on) and there is nothing to update
+    visc_model isa ConstantViscosity && return nothing
+    launch!(_update_viscosity_cell!, length(nu), nu, visc_model, fluid, energy)
 end
 
 
@@ -53,9 +50,6 @@ initialise_viscosity(nu::Float64, mesh) = begin
     nu = ConstantScalar(nu)
     nuf = nu
     return nu, nuf, ConstantViscosity()
-end
-
-@kernel function _update_viscosity_cell!(nu, visc::ConstantViscosity, fluid, energy)
 end
 
 function update_viscosity_face!(fluid, visc_model::ConstantViscosity, config)

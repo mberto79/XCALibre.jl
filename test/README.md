@@ -33,6 +33,7 @@ unit/Mesh: test_mesh_conversion (readers, writers), test_foam_padded_neighbour, 
 unit/IOFormats: test_foam_writer_unset_bcs
 unit/Multithread: test_kernel_index_pattern (source scan: `@index` bound on its own), test_launch (launch!, foreach_cell, field broadcast, KernelView, capture check, launch settings)
 unit/Simulate: test_clock (Clock, StepData)
+unit/Fields: test_fields (value_type, mesh-free components, initialise! from a function)
 unit/Preprocess: test_setFields (region initialisation)
 unit/Calculate: test_wall_distance, test_least_squares, test_venkat_limiter
 unit/Discretise: test_physical_boundary_conditions, test_laplace (analytic), test_neumann_sign, test_robin, test_nonorthogonal_flux (flux continuity), test_boundary_accumulation (deterministic sums), test_linear_upwind, test_lustdc, test_lustlu, test_crank_nicolson (temporal order)

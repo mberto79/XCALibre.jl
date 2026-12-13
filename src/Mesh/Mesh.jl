@@ -7,7 +7,7 @@ using Adapt
 using KernelAbstractions
 using GPUArrays
 using XCALibre.Multithread: _active_backend
-import XCALibre.Multithread: nonvalue
+import XCALibre.Multithread: nonvalue, value_type
 # using CUDA, AMDGPU
 
 include("Mesh_0_types.jl")

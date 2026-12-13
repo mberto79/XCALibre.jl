@@ -13,6 +13,7 @@ export validate_single_precision_mesh
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
 _get_float(mesh) = eltype(mesh.cell_volume)
+value_type(mesh::AbstractMesh) = _get_float(mesh)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
 
 _index_capacity_error(::Type{TI}, what) where TI = ArgumentError(

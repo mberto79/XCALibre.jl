@@ -240,6 +240,12 @@ Base.eachindex(t::AbstractTensorField) = eachindex(t.xx)
 KA.get_backend(t::AbstractTensorField) = KA.get_backend(t.xx)
 _mesh(field::AbstractField) = field.mesh # catch all accessor to mesh
 
+value_type(f::ConstantScalar) = typeof(f.values)
+value_type(f::ConstantVector) = typeof(f.x)
+value_type(f::Union{ScalarField,FaceScalarField}) = value_type(f.values)
+value_type(f::Union{VectorField,FaceVectorField}) = value_type(f.x)
+value_type(f::AbstractTensorField) = value_type(f.xx)
+
 # the transpose shares the storage with the roles of the off-diagonal arrays swapped
 transpose_values(t::TensorField) = TensorValues(
     t.xx.values, t.yx.values, t.zx.values,

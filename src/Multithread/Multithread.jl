@@ -2,6 +2,7 @@ module Multithread
 
 export AutoTune
 export _setup, _dynamic_setup, xcal_foreach
+export value_type
 
 using KernelAbstractions
 import AcceleratedKernels as AK
@@ -22,6 +23,15 @@ include("xvector.jl")
 include("firsttouch.jl")
 
 struct AutoTune end
+
+"""
+    value_type(x)
+
+Number type of the values held by `x`: the float type of a mesh, the element type of a
+field's or an array's storage. Coefficients and boundary values are converted to it.
+"""
+function value_type end
+value_type(a::AbstractArray) = eltype(a)
 
 _setup(backend::CPU, workgroup::AutoTune, ndrange::I) where {I<: Integer} = begin
     (backend, cld(max(ndrange, one(I)), Threads.nthreads()), ndrange)

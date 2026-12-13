@@ -129,7 +129,7 @@ struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure KWallFunction
 
-@kwdef struct KWallFunctionValue{F<:AbstractFloat}
+@kwdef struct KWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -159,7 +159,7 @@ struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure OmegaWallFunction
 
-@kwdef struct OmegaWallFunctionValue{F<:AbstractFloat}
+@kwdef struct OmegaWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -193,7 +193,7 @@ struct NutWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure NutWallFunction
 
-@kwdef struct NutWallFunctionValue{F<:AbstractFloat}
+@kwdef struct NutWallFunctionValue{F<:Real}
     kappa::F
     beta1::F
     cmu::F
@@ -223,7 +223,7 @@ struct NutMixingLengthWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
 end
 Adapt.@adapt_structure NutMixingLengthWallFunction
 
-@kwdef struct NutMixingLengthWallFunctionValue{F<:AbstractFloat}
+@kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
     kappa::F
     E::F
     yPlusLam::F

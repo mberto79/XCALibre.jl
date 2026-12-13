@@ -39,7 +39,7 @@ _mesh_dim(::Mesh3) = Val(3)
 
 # The host copy `dt` is the global time step (the time increment under LocalTimeStepping), so
 # solvers never read `runtime.dt` from the device; `rate` holds the cell time steps under LTS.
-mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:AbstractFloat,N}
+mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     const criteria::C
     const limits::L
     const mode::A

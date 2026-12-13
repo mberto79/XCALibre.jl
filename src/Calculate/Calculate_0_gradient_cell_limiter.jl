@@ -5,7 +5,7 @@
 export limit_gradient!
 export CellBased
 
-struct CellBased{T<:AbstractFloat}
+struct CellBased{T<:Real}
     level::T
 end
 Adapt.@adapt_structure CellBased

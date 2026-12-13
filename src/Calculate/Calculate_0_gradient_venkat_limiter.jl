@@ -18,7 +18,7 @@ scale (cube root of the volume, square root of the area on 2D meshes). ε² is c
 the limited field, so its effect depends on the units of the field: for velocities and pressures in SI units
 and cell sizes well below 1 m it is negligible unless `K` is large. `K = 0` limits all differences.
 """
-struct Venkatakrishnan{T<:AbstractFloat}
+struct Venkatakrishnan{T<:Real}
     K::T
     function Venkatakrishnan(K::Real)
         (K ≥ 0) || error("Venkatakrishnan limiter: `K` must be non-negative, got $K")

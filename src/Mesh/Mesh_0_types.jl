@@ -8,12 +8,12 @@ abstract type AbstractMesh end
 nonvalue(::Type{<:AbstractMesh}) = true
 
 """
-    struct Node{SV3<:SVector{3,<:AbstractFloat}, UR<:UnitRange{<:Integer}}
+    struct Node{SV3<:SVector{3,<:Real}, UR<:UnitRange{<:Integer}}
         coords::SV3     # node coordinates
         cells_range::UR # range to access neighbour cells in Mesh3.node_cells
     end
 """
-struct Node{SV3<:SVector{3,<:AbstractFloat}, UR<:UnitRange{<:Integer}}
+struct Node{SV3<:SVector{3,<:Real}, UR<:UnitRange{<:Integer}}
     coords::SV3     # node coordinates
     cells_range::UR # range to access neighbour cells in Mesh3.node_cells
 end
@@ -34,14 +34,14 @@ Adapt.@adapt_structure Boundary
 
 
 """
-    struct Cell{F<:AbstractFloat, SV3<:SVector{3,F},UR<:UnitRange{<:Integer}}
+    struct Cell{F<:Real, SV3<:SVector{3,F},UR<:UnitRange{<:Integer}}
         centre::SV3     # coordinate of cell centroid
         volume::F       # cell volume
         nodes_range::UR # range to access cell nodes in Mesh3.cell_nodes
         faces_range::UR # range to access cell faces info (faces, neighbours cells, etc.)
     end
 """
-struct Cell{F<:AbstractFloat, SV3<:SVector{3,F},UR<:UnitRange{<:Integer}}
+struct Cell{F<:Real, SV3<:SVector{3,F},UR<:UnitRange{<:Integer}}
     centre::SV3     # coordinate of cell centroid
     volume::F       # cell volume
     nodes_range::UR # range to access cell nodes in Mesh3.cell_nodes
@@ -50,7 +50,7 @@ end
 Adapt.@adapt_structure Cell
 
 # dispatch on ::Type{} so TI and TF may differ and the result type is inferable
-Cell(::Type{TI}, ::Type{TF}) where {TI<:Integer, TF<:AbstractFloat} = begin
+Cell(::Type{TI}, ::Type{TF}) where {TI<:Integer, TF<:Real} = begin
     Cell(
         SVector{3,TF}(0.0,0.0,0.0),
         zero(TF),
@@ -63,7 +63,7 @@ end
 # 2D and 3D Face types
 
 struct Face2D{
-    F<:AbstractFloat, 
+    F<:Real, 
     SV2<:SVector{2,<:Integer},
     SV3<:SVector{3,F}, 
     UR<:UnitRange{<:Integer}
@@ -83,7 +83,7 @@ Adapt.@adapt_structure Face2D
 
 """
     struct Face3D{
-        F<:AbstractFloat, 
+        F<:Real, 
         SV2<:SVector{2,<:Integer},
         SV3<:SVector{3,F}, 
         UR<:UnitRange{<:Integer}
@@ -100,7 +100,7 @@ Adapt.@adapt_structure Face2D
     end
 """
 struct Face3D{
-    F<:AbstractFloat, 
+    F<:Real, 
     SV2<:SVector{2,<:Integer},
     SV3<:SVector{3,F}, 
     UR<:UnitRange{<:Integer}
@@ -118,7 +118,7 @@ end
 Adapt.@adapt_structure Face3D
 
 # dispatch on ::Type{} so TI and TF may differ and the result type is inferable
-Face3D(::Type{TI}, ::Type{TF}) where {TI<:Integer, TF<:AbstractFloat} = begin
+Face3D(::Type{TI}, ::Type{TF}) where {TI<:Integer, TF<:Real} = begin
     Face3D(
         UnitRange{TI}(0,0),
         SVector{2,TI}(0,0),

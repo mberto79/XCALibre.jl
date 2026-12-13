@@ -274,7 +274,7 @@ function _outward_face_signs(face_nodes, area_vectors, centres)
     return signs, true
 end
 
-function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:AbstractFloat}
+function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
     area_vector = SVector{3, TF}(0, 0, 0)
     n_nodes = length(nIDs)
     @inbounds for i in 1:n_nodes
@@ -555,7 +555,7 @@ end
 
 # Convert mesh to float type TF, but only after a cheap representability check.
 # Falls back to the original mesh (with a warning) if narrowing would be unsafe.
-function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:AbstractFloat}
+function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:Real}
     _get_float(mesh) === TF && return mesh
     if TF === Float32 && !float32_representable(mesh)
         @warn "Mesh geometry is not reliably representable in Float32; keeping $(_get_float(mesh)) mesh."
@@ -564,7 +564,7 @@ function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:AbstractF
     return _rebuild_mesh_float(mesh, TF)
 end
 
-function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:AbstractFloat}
+function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:Real}
     nodes = [Node(SVector{3,TF}(n.coords), n.cells_range) for n in mesh.nodes]
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face3D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),
@@ -574,7 +574,7 @@ function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:AbstractFloat}
           mesh.boundary_cellsID)
 end
 
-function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:AbstractFloat}
+function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
     nodes = [Node(SVector{3,TF}(n.coords), n.cells_range) for n in mesh.nodes]
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face2D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),

@@ -17,7 +17,7 @@ abstract type AbstractTimeStepping end
 initial_time_step(mode::AbstractTimeStepping) = mode.dt
 
 struct SolverSetup{
-    F<:AbstractFloat,
+    F<:Real,
     I<:Integer,
     S1<:AbstractLinearSolver,
     S2<:Union{Nothing, AbstractSmoother},
@@ -122,7 +122,7 @@ _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditione
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn, BCs, config) =
     set_preconditioner(setup.preconditioner, eqn, BCs, config)
 
-struct AdaptiveTimeStepping{F<:AbstractFloat} <: AbstractTimeStepping
+struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     dt::F
     maxCo::F
     maxAlphaCo::F
@@ -194,7 +194,7 @@ converged run does not depend on `dt` and the iterations are not a time history.
   `startCo` to `maxCo` (`0` = no ramp). Useful to start from a uniform field.
 - `turbulence_dt::Symbol`: the implicit turbulence equations take one time step, the `:min` (default), `:mean` or `:max` of the cell time steps of the iteration.
 """
-struct LocalTimeStepping{F<:AbstractFloat,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
+struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
     maxCo::F
     startCo::F
     ramp::I
@@ -213,7 +213,7 @@ end
 # pseudo-time: every iteration sets dt from the cell steps before it is used
 initial_time_step(::LocalTimeStepping) = 1.0
 
-struct Runtime{I<:Integer,F<:AbstractFloat, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping}}
+struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping}}
     iterations::I
     dt::V
     write_interval::I

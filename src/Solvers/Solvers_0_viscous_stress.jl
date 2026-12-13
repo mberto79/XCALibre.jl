@@ -20,14 +20,12 @@ function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff
     mesh = source.mesh
     t = gradU.result # ghost values current: grad! exchanges its result
     _sync_cell_viscosity!(cell_mueff, mesh, config)
-    tensor = Dev2(transpose_values(t))
+    tensor = Dev2(transpose_values(t)) # Dev2(T(t)) rounds differently in div!
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)
-    div!(source, mueff, tensor, (), config; Γc=_kernel_values(cell_mueff)) # internal faces
-    (; backend, workgroup) = config.hardware
-    sourcev, mueffv, gradUv, Uv = field_values(source), _kernel_values(mueff), field_values(t), field_values(gradU.field)
-    mueffc = _kernel_values(cell_mueff)
+    div!(source, mueff, tensor, (), config; Γc=cell_mueff) # internal faces
+    (; backend, workgroup) = config.hardware # div_tensor_periodic! still takes them
     for BC ∈ U_BCs
-        _transpose_stress_boundary!(sourcev, mueffv, mueffc, tensor, gradUv, Uv, BC, time, mesh, backend, workgroup)
+        _transpose_stress_boundary!(source, mueff, cell_mueff, tensor, t, gradU.field, BC, time, mesh, backend, workgroup)
     end
     nothing
 end
@@ -47,8 +45,8 @@ function _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, BC
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_transpose_stress_boundary_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(source, mueff, gradU, U, BC, IDs_range, cells, faces, time,
+    launch!(_transpose_stress_boundary_kernel!, length(boundary_cells),
+        source, mueff, gradU, U, BC, IDs_range, cells, faces, time,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     KernelAbstractions.synchronize(backend)
 end
@@ -100,7 +98,6 @@ _sync_cell_viscosity!(c::CellViscosity, mesh, config) = begin
     _sync_cell!(c.rho, mesh, config); _sync_cell!(c.nu, mesh, config); _sync_cell!(c.nut, mesh, config)
 end
 _sync_cell_viscosity!(c, mesh, config) = nothing
-_kernel_values(c::CellViscosity) = CellViscosity(_kernel_values(c.rho), _kernel_values(c.nu), _kernel_values(c.nut))
 
 """
     cell_nueff(nu, turbulence)

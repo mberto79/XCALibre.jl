@@ -19,19 +19,21 @@ target_courant(::CourantCriterion, mode) = mode.maxCo
 struct ConvectiveCo <: CourantCriterion end
 
 function courant_rate!(rate, ::ConvectiveCo, model, config)
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_convective_rate!, backend, workgroup, length(rate))
-    kernel!(rate, model.momentum.U, _base_mesh(model.domain))
+    mesh = _base_mesh(model.domain)
+    launch!(_convective_rate!, length(rate), rate, model.momentum.U, mesh.cells, _mesh_dim(mesh))
 end
 
-@kernel function _convective_rate!(rate, U, mesh)
+@kernel function _convective_rate!(rate, U, cells, dim)
     i = @index(Global)
-    @uniform cells = mesh.cells
-    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, mesh)
+    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, dim)
 end
 
-@inline _cell_length(volume, ::Mesh2) = sqrt(volume)
-@inline _cell_length(volume, ::Mesh3) = volume^(one(volume)/typeof(volume)(3))
+# the mesh dimension as a value a kernel can take
+_mesh_dim(::Mesh2) = Val(2)
+_mesh_dim(::Mesh3) = Val(3)
+
+@inline _cell_length(volume, ::Val{2}) = sqrt(volume)
+@inline _cell_length(volume, ::Val{3}) = volume^(one(volume)/typeof(volume)(3))
 
 # NEW SECTION: time-step control
 

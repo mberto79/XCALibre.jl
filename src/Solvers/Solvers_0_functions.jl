@@ -74,17 +74,14 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 # SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
 function consistent_inverse_diagonal!(rDt, rD, eqn, config; halo=true)
-    (; backend, workgroup) = config.hardware
     nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
-    ndrange = length(rDt)
-    kernel! = _sized(_consistent_inverse_diagonal!, backend, workgroup, ndrange)
-    kernel!(rDt, rD, nzval, rowptr, eqn.equation.diag_nz)
+    launch!(_consistent_inverse_diagonal!, length(rDt),
+        rDt, rD, nzval, rowptr, eqn.equation.diag_nz, rDt.mesh.cells)
     halo && sync!(rDt, rDt.mesh, config) # self-syncing seam (no-op serial)
 end
 
-@kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz)
+@kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz, cells)
     i = @index(Global)
-    @uniform cells = rDt.mesh.cells
     @inbounds begin
         rowsum = zero(eltype(nzval))
         for k ∈ rowptr[i]:(rowptr[i+1] - 1)
@@ -99,16 +96,14 @@ end
 # coefficient of the pressure Laplacian; boundary faces use the owner cell and the boundary
 # pressure in pf. rhof = nothing for incompressible (volumetric) fluxes.
 function consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
-    (; backend, workgroup) = config.hardware
-    ndrange = length(mdotf)
-    kernel! = _sized(_consistent_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, rhof, rDt, rD, p, pf)
+    (; faces, boundary_cellsID, face_gDiff) = p.mesh
+    launch!(_consistent_flux!, length(mdotf),
+        mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
 end
 
-@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf)
+@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
     fID = @index(Global)
     @uniform begin
-        (; faces, boundary_cellsID, face_gDiff) = p.mesh
         n_bfaces = length(boundary_cellsID)
     end
     @inbounds begin
@@ -131,7 +126,7 @@ end
 # Cell part of the consistent correction, H/a_P + (rDt - rD) ∇p, so that U = Hv - rDt ∇p.
 function consistent_H!(Hv, rDt, rD, ∇p, config)
     gradp = ∇p.result
-    xcal_foreach(rD, config) do i
+    foreach_cell(rD) do i
         Hv[i] = Hv[i] + (rDt[i] - rD[i])*gradp[i]
     end
 end
@@ -261,17 +256,14 @@ end
 # phif -= rD_f·(∇p)_f·S with the compact face gradient of the pressure Laplacian, on interior faces
 # and periodic parent faces
 function compact_pressure_flux!(phif, p, rDf, BCs, config)
-    (; backend, workgroup) = config.hardware
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
-    ndrange = length(mesh.faces) - n_bfaces
-    kernel! = _sized(_compact_pressure_flux!, backend, workgroup, ndrange)
-    kernel!(phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
+    launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
+        phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
     for BC ∈ BCs
         BC isa PeriodicParent || continue
-        ndrange = length(BC.IDs_range)
-        kernel! = _sized(_compact_pressure_flux_periodic!, backend, workgroup, ndrange)
-        kernel!(phif, p, rDf, mesh.faces, mesh.cells, BC.IDs_range, BC.value.face_map,
+        launch!(_compact_pressure_flux_periodic!, length(BC.IDs_range),
+            phif, p, rDf, mesh.faces, mesh.cells, BC.IDs_range, BC.value.face_map,
             BC.value.transform.distance)
     end
     nothing
@@ -563,12 +555,11 @@ end
 # Divergence(pconv, p) in the pressure matrix, so mdotf is the flux the pressure equation balances.
 # Boundary faces take the boundary pressure pf, as the matrix does.
 function add_pressure_convection_flux!(mdotf, pconv, p, pf, scheme::AbstractScheme, config)
-    (; backend, workgroup) = config.hardware
     (; faces, boundary_cellsID) = p.mesh
     n_bfaces = length(boundary_cellsID)
     @views @. mdotf.values[1:n_bfaces] += pconv.values[1:n_bfaces]*pf.values[1:n_bfaces]
-    kernel! = _sized(_add_pressure_convection_flux!, backend, workgroup, length(faces) - n_bfaces)
-    kernel!(mdotf, pconv, p, faces, scheme, n_bfaces)
+    launch!(_add_pressure_convection_flux!, length(faces) - n_bfaces,
+        mdotf, pconv, p, faces, scheme, n_bfaces)
 end
 
 @kernel function _add_pressure_convection_flux!(mdotf, pconv, p, faces, scheme, n_bfaces)

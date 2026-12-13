@@ -363,12 +363,16 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     opA = A
     b = _b(phiEqn, component)
 
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
-    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, hardware)
+    if _one_pass(setup.smoother, solver)
+        res, r0 = _residuals!(phiEqn, values, b, x)
+    else
+        res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
+        apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, hardware)
+        r0 = _initial_residual_norm!(solver, phiEqn, values, b, x, config)
+    end
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
-    r0 = _initial_residual_norm!(solver, phiEqn, values, b, x, config)
     # x₀ already meets the target: Krylov.jl's iterate would be stale
     !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res
     # R and Fx are scratch once `residual` has summed them
@@ -431,6 +435,43 @@ _component_tag(::Nothing) = ""
 _component_tag(::XDir) = "x component"
 _component_tag(::YDir) = "y component"
 _component_tag(::ZDir) = "z component"
+
+# with no smoother the outer residual and the Krylov stop norm come from one product Ax₀:
+# R holds b - Ax₀, then D⁻¹(b - Ax₀)
+_one_pass(smoother, solver) = false
+_one_pass(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}) = true
+function _residuals!(eqn, values, b, x)
+    (; A, R, Fx, diag_nz) = eqn.equation
+    launch!(_signed_residual!, length(values), R, Fx, _rowptr(A), _colval(A), _nzval(A), values, b)
+    res = _scaled_residual(sum(abs, R), sum(Fx))
+    launch!(_jacobi_scale!, length(R), R, _nzval(A), diag_nz)
+    r0 = _like_workspace(x, R)
+    res, sqrt(Krylov.kdotr(length(R), r0, r0))
+end
+
+@kernel function _signed_residual!(R, Fx, @Const(rowptr), @Const(colval), @Const(nzval), @Const(values), @Const(b))
+    i = @index(Global)
+    Ax = zero(eltype(R))
+    Dx = zero(eltype(R))
+    xi = values[i]
+    @inbounds for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
+        Aij = nzval[nzi]
+        j = colval[nzi]
+        Ax += Aij * values[j]
+        if j == i
+            Dx = Aij * xi
+        end
+    end
+    @inbounds begin
+        R[i] = b[i] - Ax
+        Fx[i] = abs(Dx)
+    end
+end
+
+@kernel function _jacobi_scale!(R, @Const(nzval), @Const(dptr))
+    i = @index(Global)
+    @inbounds R[i] = R[i]/abs(nzval[dptr[i]])
+end
 
 # ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in the scratch array R (scratch once `residual` has run), for
 # CG's target and BiCGStab's shadow. GMRES and CGS take it from their own first residual
@@ -583,13 +624,10 @@ function residual(eqn, component, config)
     nzval = _nzval(A)
     launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, values, b)
 
-    denominator = sum(Fx)
-    denominator = ifelse(denominator > eps(denominator), denominator, one(denominator))
-    Residual = sum(R) / denominator
-
-    # Alternative: OpenFOAM normalised residual T1/(T2 + T3) (not optimised)
-    return Residual
+    return _scaled_residual(sum(R), sum(Fx))
 end
+
+_scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))
 
 @kernel function _scaled_residual!(R, Fx, @Const(rowptr), @Const(colval), @Const(nzval), @Const(values), @Const(b))
     i = @index(Global)

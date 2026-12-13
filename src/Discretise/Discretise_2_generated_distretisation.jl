@@ -18,17 +18,18 @@ _kernel_field(t::TensorField, m=()) = TensorField(
 refresh_gradient!(g) = nothing
 _refresh_gradients!(terms) = (map(t -> refresh_gradient!(t.grad), terms); nothing)
 
-_kernel_model(model, mesh) = begin
+# `extra` sources of one solve (the pressure gradient of a momentum solve) come first
+_kernel_model(model, mesh, extra=()) = begin
     m = (; face_gDiff=mesh.face_gDiff)
     terms = map(t -> Operator(
         _kernel_field(t.flux), _kernel_field(t.phi, m), t.sign, _kernel_type(t.type),
         _kernel_field(t.grad)), model.terms)
-    sources = map(s -> Src(_kernel_field(s.field), s.sign), model.sources)
+    sources = map(s -> Source(_kernel_field(s.field), s.sign), (extra..., model.sources...)) # lowers Production
     terms, sources
 end
 
 function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
     ) where {T<:VectorModel,M,E,S,P}
     (; hardware, runtime) = config
     (; backend, workgroup) = hardware
@@ -51,7 +52,7 @@ function discretise!(
 
     _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
 
-    terms, sources = _kernel_model(model, mesh)
+    terms, sources = _kernel_model(model, mesh, extra)
     (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
     ndrange = length(cells)
     kernel! = _sized(_discretise_vector_model!, backend, workgroup, ndrange)
@@ -98,7 +99,7 @@ end
         nzval0[cIndex] = ac_sum + ac
 
         # Call sources generated function
-        bx2, by2, bz2 = _sources!(sources, volume, i)
+        bx2, by2, bz2 = _vector_sources!(sources, volume, i)
         bx[i] = _add_face_source(bx1 + bx2, bf, 1)
         by[i] = _add_face_source(by1 + by2, bf, 2)
         bz[i] = _add_face_source(bz1 + bz2, bf, 3)
@@ -106,7 +107,7 @@ end
 end
 
 function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
     (; hardware, runtime) = config
@@ -128,7 +129,7 @@ function discretise!(
 
     _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
 
-    terms, sources = _kernel_model(model, mesh)
+    terms, sources = _kernel_model(model, mesh, extra)
     (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
     ndrange = length(cells)
     kernel! = _sized(_discretise_scalar_model!, backend, workgroup, ndrange)
@@ -188,34 +189,13 @@ end
     end
 end
 
-return_quote(x, t) = :(nothing)
-
-# Scheme generated function definition
-@generated function _scheme!(
-    terms::TERMS, nzval::AbstractArray{F}, cells, faces,
-    nID, ns, cIndex, nIndex, fID, prev, runtime
-    ) where {TERMS,F}
-    TN = fieldcount(TERMS)
-    # Allocate expression array to store scheme function
-    out = Expr(:block)
-
-    # Loop over number of terms and store scheme function in array
-    for t in 1:TN
-        function_call_scheme = quote
-            ac, an = scheme!(terms[$t], nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
-            AC += F(ac)
-            AN += F(an)
-        end
-        push!(out.args, function_call_scheme)
-    end
-    # out
-    quote
-        z = zero(F)
-        AC = z
-        AN = z
-        $(out.args...)
-        return AC, AN
-    end
+# term sums are left folds from zero in term order, with the conversions of the former generated code
+@inline _scheme!(terms, nzval::AbstractArray{F}, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime) where F =
+    _scheme_fold(terms, zero(F), zero(F), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+@inline _scheme_fold(::Tuple{}, AC, AN, args...) = (AC, AN)
+@inline function _scheme_fold(terms::Tuple{Any,Vararg}, AC::F, AN::F, nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime) where F
+    ac, an = scheme!(first(terms), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+    _scheme_fold(Base.tail(terms), AC + F(ac), AN + F(an), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
 end
 
 # `bf` sums the explicit face sources (SVector{3} for vectors); `nothing` when no operator has one.
@@ -234,101 +214,41 @@ end
 @inline _add_face_source(b, bf::AbstractVector, k) = b + bf[k]
 @inline _add_face_source(b, bf::Number, k) = b + bf
 
-# Scheme source generated function definition
-@generated function _scheme_source!(terms::TERMS, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev::P, runtime, rho_prev) where {TERMS,F,P}
-    TN = fieldcount(TERMS)
-    # Allocate expression array to store scheme_source function
-    out = Expr(:block)
-    
-    # Loop over number of terms and store scheme_source function in array
-    if !(P <: AbstractVectorField)
-        for t in 1:TN
-            function_call_scheme_source = quote
-                ac, b = scheme_source!(terms[$t], cells, cID, cIndex, prev, runtime, rho_prev)
-                AC += F(ac)
-                B += F(b)
-            end
-            push!(out.args, function_call_scheme_source)
-        end
-        return quote
-            z = zero(F)
-            ac = z
-            b = z
-            AC = z
-            B = z
-            $(out.args...)
-            return AC, B
-        end
-    else
-        for t in 1:TN
-            function_call_scheme_source = quote
-                ac, bx = scheme_source!(terms[$t], cells, cID, cIndex, prev.x, runtime, rho_prev)
-                ac, by = scheme_source!(terms[$t], cells, cID, cIndex, prev.y, runtime, rho_prev)
-                ac, bz = scheme_source!(terms[$t], cells, cID, cIndex, prev.z, runtime, rho_prev)
-                AC += F(ac) # assuming ac's for all directions are equal
-                BX += F(bx)
-                BY += F(by)
-                BZ += F(bz)
-            end
-            push!(out.args, function_call_scheme_source)
-        end
-        return quote
-            z = zero(F)
-            ac = z
-            bx = z
-            by = z
-            bz = z
-            AC = z
-            BX = z
-            BY = z
-            BZ = z
-            $(out.args...)
-            return AC, BX, BY, BZ
-        end
-    end
+@inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev, runtime, rho_prev) where F =
+    _scheme_source_fold(terms, zero(F), zero(F), cells, cID, cIndex, prev, runtime, rho_prev)
+@inline _scheme_source_fold(::Tuple{}, AC, B, args...) = (AC, B)
+@inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, B::F, cells, cID, cIndex, prev, runtime, rho_prev) where F
+    ac, b = scheme_source!(first(terms), cells, cID, cIndex, prev, runtime, rho_prev)
+    _scheme_source_fold(Base.tail(terms), AC + F(ac), B + F(b), cells, cID, cIndex, prev, runtime, rho_prev)
 end
 
-# Sources generated function definition
-@generated function _sources!(
-    sources::SRC, volume::F, cID
-    ) where {SRC,F}
-    SN = fieldcount(SRC)
-    # Allocate expression array to store source function
-    out = Expr(:block)
+# vector unknown: one call per component; the diagonal is taken from the z call (equal for all three)
+@inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev::AbstractVectorField, runtime, rho_prev) where F =
+    _scheme_source_fold(terms, zero(F), zero(F), zero(F), zero(F), cells, cID, cIndex, prev, runtime, rho_prev)
+@inline _scheme_source_fold(::Tuple{}, AC, BX, BY, BZ, args...) = (AC, BX, BY, BZ)
+@inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, BX::F, BY::F, BZ::F, cells, cID, cIndex, prev, runtime, rho_prev) where F
+    t = first(terms)
+    ac, bx = scheme_source!(t, cells, cID, cIndex, prev.x, runtime, rho_prev)
+    ac, by = scheme_source!(t, cells, cID, cIndex, prev.y, runtime, rho_prev)
+    ac, bz = scheme_source!(t, cells, cID, cIndex, prev.z, runtime, rho_prev)
+    _scheme_source_fold(Base.tail(terms), AC + F(ac), BX + F(bx), BY + F(by), BZ + F(bz),
+        cells, cID, cIndex, prev, runtime, rho_prev)
+end
 
-    # Loop over number of terms and store source function in array
-    if SRC.parameters[1].parameters[1] <: AbstractScalarField
-        for s in 1:SN
-            expression_call_sources = quote
-                (; field, sign) = sources[$s]
-                B += F(sign*field[cID]*volume)
-            end
-            push!(out.args, expression_call_sources)
-        end
-        return quote
-            B = zero(F)
-            $(out.args...)
-            return B
-        end
-    elseif SRC.parameters[1].parameters[1] <: AbstractVectorField
-        for s in 1:SN
-            expression_call_sources = quote
-                (; field, sign) = sources[$s]
-                Bx += F(sign*field.x[cID]*volume)
-                By += F(sign*field.y[cID]*volume)
-                Bz += F(sign*field.z[cID]*volume)
-            end
-            push!(out.args, expression_call_sources)
-        end
-        return quote
-            z = zero(F)
-            Bx = z
-            By = z
-            Bz = z
-            $(out.args...)
-            return Bx, By, Bz
-        end
-    end
+@inline _sources!(sources, volume::F, cID) where F = _sources_fold(sources, zero(F), volume, cID)
+@inline _sources_fold(::Tuple{}, B, volume, cID) = B
+@inline function _sources_fold(sources::Tuple{Any,Vararg}, B::F, volume, cID) where F
+    (; field, sign) = first(sources)
+    _sources_fold(Base.tail(sources), B + F(sign*field[cID]*volume), volume, cID)
+end
+
+@inline _vector_sources!(sources, volume::F, cID) where F =
+    _vector_sources_fold(sources, zero(F), zero(F), zero(F), volume, cID)
+@inline _vector_sources_fold(::Tuple{}, Bx, By, Bz, volume, cID) = (Bx, By, Bz)
+@inline function _vector_sources_fold(sources::Tuple{Any,Vararg}, Bx::F, By::F, Bz::F, volume, cID) where F
+    (; field, sign) = first(sources)
+    _vector_sources_fold(Base.tail(sources), Bx + F(sign*field.x[cID]*volume),
+        By + F(sign*field.y[cID]*volume), Bz + F(sign*field.z[cID]*volume), volume, cID)
 end
 
 @kernel function set_nzval!(nzval::AbstractArray{T}) where T

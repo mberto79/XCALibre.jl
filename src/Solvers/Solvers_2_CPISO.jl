@@ -63,82 +63,51 @@ function setup_unsteady_compressible_solvers(
 
     @info "Pre-allocating fields..."
 
-    ∇p = Grad(p, schemes.p; mesh, bcs=boundaries.p, buffer=pf)
+    bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+    ∇p = bind!(bindings, grad(p; buffer=pf))
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
     mueff = FaceScalarField(mesh)
-    mueffgradUt = VectorField(mesh) # ∇·(μ_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
     divHv = ScalarField(mesh)
     psi = ScalarField(mesh)
 
 
-    gradU = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf) # also feeds the LinearUpwind face reconstruction
+    gradU = bind!(bindings, grad(U; buffer=Uf)) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
-    U_eqn = (
-        Time{schemes.U.time}(rho, U)
-        + Divergence(schemes.U.divergence, mdotf, U, gradU.result)
-        - Laplacian(schemes.U.laplacian, mueff, U)
-        ==
-        - Source(∇p.result)
-        + Source(mueffgradUt)
-    ) → VectorEquation(U, boundaries.U)
+    U_eqn = Equation(
+        Time(rho, U) + Divergence(mdotf, U) - _viscous_stress(mueff, U, cell_mueff(rho, model.fluid.nu, model.turbulence), transpose_stress) == 0;
+        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        bindings)
 
-    if typeof(model.fluid) <: WeaklyCompressible
-
-        p_eqn = (
-            Time{schemes.p.time}(psi, p)  # correction(fvm::ddt(p)) means d(p)/d(t) - d(pold)/d(t)
-            - Laplacian(schemes.p.laplacian, rhorDf, p)
-            ==
-            - Source(divHv)
-        ) → ScalarEquation(p, boundaries.p)
-
-    elseif typeof(model.fluid) <: Compressible
-
-        pconv = FaceScalarField(mesh)
-
-        p_eqn = (
-            Time{schemes.p.time}(psi, p)
-            - Laplacian(schemes.p.laplacian, rhorDf, p)
-            + Divergence(schemes.p.divergence, pconv, p)
-            ==
-            -Source(divHv)
-        ) → ScalarEquation(p, boundaries.p)
-    end
-
-    @info "Initialising preconditioners..."
-
-    @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-    @reset p_eqn.preconditioner = set_preconditioner(solvers.p, p_eqn)
-
-    @info "Pre-allocating solvers..."
-
-    @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-    @reset p_eqn.solver = _workspace(solvers.p, p_eqn)
+    pconv = model.fluid isa Compressible ? FaceScalarField(mesh) : nothing
+    # correction(fvm::ddt(p)) means d(p)/d(t) - d(pold)/d(t)
+    p_eqn = Equation(
+        Time(psi, p) + _compressible_pressure_terms(model.fluid, rhorDf, pconv, p)
+        == -Source(divHv);
+        name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        relaxation=Explicit(), correctors=ncorrectors, grad=∇p, bindings,
+        limit=solvers.p.limit)
 
     @info "Initialising energy model..."
-    energyModel = initialise(model.energy, model, mdotf, rho, p_eqn, config)
+    energyModel = initialise(model.energy, model, mdotf, rho, p_eqn.eqn, config)
 
     @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config)
 
     residuals  = solver_variant(
-        model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config; gradU=gradU,
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, outer_loops=outer_loops, progress=progress,
-        transpose_stress=transpose_stress)
+        model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config; gradU,
+        fields=(; mdotf, mueff, rhorDf, divHv, Psi=psi, pconv),
+        output, pref, ncorrectors, inner_loops, outer_loops, progress, transpose_stress)
 
     return residuals
 end # end function
 
 function CPISO(
-    model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config;
+    model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config; gradU, fields,
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, outer_loops=1, progress=true,
-    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
     transpose_stress=true)
 
     # Extract model variables and configuration
@@ -147,26 +116,12 @@ function CPISO(
     (; nut) = model.turbulence
 
     mesh = model.domain
-    p_model = p_eqn.model
     (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
     (; iterations, write_interval) = runtime
     (; backend) = hardware
 
     postprocess = convert_time_to_iterations(postprocess,model,host_dt(runtime, _get_float(mesh)),iterations)
-    mdotf = get_flux(U_eqn, 2)
-    mueff = get_flux(U_eqn, 3)
-    mueffgradUt = get_source(U_eqn, 2)
-    rhorDf = get_flux(p_eqn, 2)
-    divHv = get_source(p_eqn, 1)
-
-    # Extract psi from the Time term in p_eqn (flux index 1)
-    Psi = get_flux(p_eqn, 1)
-
-    # Extract pconv for Compressible (flux index 3, after Time and Laplacian)
-    pconv = nothing
-    if typeof(model.fluid) <: Compressible
-        pconv = get_flux(p_eqn, 3)
-    end
+    (; mdotf, mueff, rhorDf, divHv, Psi, pconv) = fields
 
     outputWriter = initialise_writer(output, model.domain)
 
@@ -177,13 +132,11 @@ function CPISO(
     Uf = FaceVectorField(mesh)
     S = StrainRate(gradU, gradUT, U, Uf)
 
-    n_cells = length(mesh.cells)
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
 
-    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
     Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
     div_Hv = Div(mdotf; mesh, result=divHv)
@@ -191,9 +144,6 @@ function CPISO(
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells)
-    p_boundary_reference = similar(prev)
-    prevRhoK = KernelAbstractions.zeros(backend, TF, n_cells)
 
     # Pre-allocate vectors to hold residuals
     R_ux = ones(TF, iterations)
@@ -218,14 +168,12 @@ function CPISO(
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values*nueff.values
-    mueffc = cell_mueff(rho, nu, model.turbulence) # cell μ_eff for the transpose stress
     grad!(gradU) # for the stress term of the first time step
 
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
 
-    lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
-        explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),
+    lagged = LaggedTerms(U_eqn.eqn, (mdotf, mueff, nueff, gradU.result,
+        explicit_fields(turbulenceModel, model)...); levels=((p_eqn.eqn, p, Psi),),
         evaluate=() -> (eddy_viscosity!(turbulenceModel, model, S, time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
 
@@ -242,9 +190,6 @@ function CPISO(
         begin_time_flux!(tflux, mdotf, U, rho, nothing, dt; pressure=(p, ∇p))
         extrapolate_lagged!(lagged, time, dt, config) # explicit terms at the time level of the scheme
 
-        # gradU and mueff of the start-of-step velocity (updated by turbulence! below)
-        transpose_stress && transpose_stress!(
-            mueffgradUt, mueff, gradU, boundaries.U, time, config; cell_mueff=mueffc)
 
         # Store previous values for next time step energy source terms
         @. model.energy.prevRhoK = rho.values*0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
@@ -252,24 +197,22 @@ function CPISO(
 
         rx = ry = rz = rp = zero(TF)
         for outer ∈ 1:outer_loops
+        clock.pass = outer # the explicit viscous stress is computed on the first pass only
         # Set up and solve momentum equations
-        rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config;
-            rho_prev=rho, time=time)
+        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p))
 
         # Energy after correctors so dp/dt = (p_corrected - prevP)/dt ≠ 0
         energy!(energyModel, model, mdotf, ∇p, gradU, mueff, time, dt, config)
         thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
 
         # Pressure correction setup (outside corrector loop)
-        inverse_diagonal!(rD, U_eqn)
+        inverse_diagonal!(rD, U_eqn.eqn)
         interpolate!(rhorDf, rD)
         correct_interpolation_periodic(rhorDf, rD, boundaries.U, config)
         @. rhorDf.values *= rhof.values
 
-        remove_pressure_source!(U_eqn, ∇p)
-
         for i ∈ 1:inner_loops
-            H!(Hv, U_eqn)
+            H!(Hv, U_eqn.eqn)
 
             interpolate!(Hvface)
 
@@ -293,31 +236,8 @@ function CPISO(
                 div!(div_Hv)
             end
 
-            # Pressure calculations
-            @. prev = p.values
-            @. p_boundary_reference = p.values
-            if ncorrectors == 0
-                rp = solve_equation!(p_eqn, p, boundaries.p, solvers.p, config; ref=nothing, time=time)
-            end
-
-            # Non-orthogonal correction: every pressure solve carries the explicit
-            # non-orthogonal source (see CSIMPLE)
-            for j ∈ 1:nonorthogonal_solves(ncorrectors)
-                grad!(∇p)
-                @. p_boundary_reference = p.values
-                discretise!(p_eqn, p, config; time)
-                apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
-                setReference!(p_eqn, pref, 1, config)
-                nonorthogonal_face_correction(
-                    p_eqn, ∇p, rhorDf, config; correction=nonorthogonal_flux)
-                update_preconditioner!(p_eqn.preconditioner, p.mesh, config)
-                rp = solve_system!(p_eqn, solvers.p, p, nothing, config)
-            end
-
-            if !isnothing(solvers.p.limit)
-                pmin = solvers.p.limit[1]; pmax = solvers.p.limit[2]
-                clamp!(p.values, pmin, pmax)
-            end
+            # the uncorrected solve takes no reference, as before
+            rp = solve!(p_eqn; reference=ncorrectors > 0 ? pref : nothing).initial_residual
 
             # All pressure-dependent fluxes use the unrelaxed pressure solution.
             grad!(∇p)
@@ -326,12 +246,11 @@ function CPISO(
                 add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
             end
             correct_mass_flux!(
-                mdotf, p_eqn, config;
-                previous=p_boundary_reference, time=time,
-                nonorthogonal=nonorthogonal_flux)
+                mdotf, p_eqn.eqn, config;
+                previous=boundary_reference(p_eqn), time=time,
+                nonorthogonal=p_eqn.correction)
 
-            pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
-            relax!(p, prev, pressure_relaxation)
+            relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
             grad!(∇p)
 
             # TO-DO: this needs to be exposed to users eventually
@@ -343,9 +262,10 @@ function CPISO(
 
         end # corrector loop end
         end # outer loop end
+        clock.pass = 1
 
         # Turbulence outside corrector loop
-        turbulence!(turbulenceModel, model, S, prev, time, config)
+        turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config)
         update_effective_viscosity!(model, nueff, mueff, config)
 
         

@@ -18,6 +18,7 @@ include("Discretise/Discretise.jl")
 include("Solve/Solve.jl")
 include("Simulate/Simulate.jl")
 include("Calculate/Calculate.jl")
+include("Equations/Equations.jl")
 include("IOFormats/IOFormats.jl")
 include("ModelPhysics/ModelPhysics.jl")
 include("Postprocess/Postprocess.jl")
@@ -37,6 +38,7 @@ using Reexport
 @reexport using XCALibre.Discretise
 @reexport using XCALibre.Solve
 @reexport using XCALibre.Calculate
+@reexport using XCALibre.Equations
 @reexport using XCALibre.ModelPhysics
 @reexport using XCALibre.Simulate
 @reexport using XCALibre.Postprocess

@@ -162,6 +162,31 @@ The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `no
 
 Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
 
+## Defining and solving equations
+
+Solvers and models describe each transport equation once, at set-up, and bind it with `Equation`; the loop then calls `solve!`. A term without a scheme takes the one in the `Schemes` of the unknown:
+
+```julia
+bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+∇p = bind!(bindings, grad(p))     # same object wherever grad(p) is asked for
+∇U = bind!(bindings, grad(U))
+U_eqn = Equation(Time(U) + Divergence(mdotf, U) - ViscousStress(nueff, U) == 0;
+    name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime, bindings)
+p_eqn = Equation(-Laplacian(rDf, p) == -Source(divHv);
+    name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+    relaxation=Explicit(), correctors=ncorrectors, grad=∇p)
+
+solve!(U_eqn, -∇p)    # assemble, relax the matrix, solve; returns SolveStats per component
+solve!(p_eqn)         # ncorrectors non-orthogonal passes, ∇p refreshed before each
+relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!
+```
+
+- Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `Implicit()` uses ``a_P/\alpha``; `Explicit()` leaves the matrix alone and `relax!` blends the solution instead.
+- `ViscousStress(μ, U)` is ``\nabla\cdot(\mu\nabla U) + \nabla\cdot(\mu(\nabla U)^T)``: the first part is implicit, the second an explicit source computed once per time step from the bound gradient of `U`.
+- `Bindings` makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme, limiter and `limited` flag. A convection scheme that needs a gradient uses the bound one, or makes its own and refreshes it.
+- Errors are raised at bind: more than one `Time` term, terms on different unknowns, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.
+- `show(eqn)` prints the equation, its schemes, boundary conditions and solver settings, and the residuals of the last solve. `assemble!`, `relax_matrix!` and `linsolve!` run the steps of `solve!` one at a time.
+
 ## Implementing new convection schemes
 
 A convection scheme gives the face value of the transported field seen from the cell ``P`` of the matrix row, for the flux ``\dot{m}`` leaving ``P``: ``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``. A new scheme is a singleton type and a few methods (see `?ConvectionScheme`):

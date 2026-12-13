@@ -13,6 +13,7 @@ Modules = [
     XCALibre.Discretise, 
     XCALibre.Solve,
     XCALibre.Calculate, 
+    XCALibre.Equations,
     XCALibre.ModelPhysics,
     XCALibre.Simulate,
     XCALibre.Solvers,

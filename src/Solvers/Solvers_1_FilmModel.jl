@@ -53,53 +53,19 @@ function setup_FilmModel_Solver(solver_variant, model, config;
         error("$(typeof(h_divergence)) is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
     end
 
-    # Edit
-    @info "U equation still need updating"
-    U_eqn = (
-        Time{schemes.U.time}(h, U)
-        + Divergence(schemes.U.divergence, phif_U,U)
-        + Si(nu_h, U)
-        ==
-        - Source(h∇PL)
-        + Source(Ph)
-        + Source(τθw)
-        
-    ) → VectorEquation(U, boundaries.U)
+    runtime = config.runtime
+    U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == -Source(h∇PL) + Source(Ph) + Source(τθw);
+        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
+    # h convection stays without the gradient: correct_film_flux2! rebuilds the conservative flux from the face weights
+    h_old = ScalarField(mesh)
+    h_eqn = Equation(Time(h) + Divergence(h_divergence, filmVelocityFlux, h) - Laplacian(Df, h) == -Source(surfaceFluxDiv) + Source(Sm);
+        name=:h, mesh, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit(), old=h_old)
 
-    h_eqn = (
-        Time{schemes.h.time}(h)
-        + Divergence(h_divergence, filmVelocityFlux,h)
-        - Laplacian(schemes.h.laplacian, Df,h)
-        ==
-        - Source(surfaceFluxDiv)
-        + Source(Sm)
-    ) → ScalarEquation(h, boundaries.h)
-
-    @info "Initialising preconditioners"
-
-    @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-    @reset h_eqn.preconditioner = set_preconditioner(solvers.h, h_eqn)
-
-    @info "Pre-allocating solvers"
-
-    @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-    @reset h_eqn.solver = _workspace(solvers.h, h_eqn)
-
-    @info "Initialising turbulence model"
-    #p_eqn = (Time{schemes.h.time}(rho_l,h)==Source(Sm)) → ScalarEquation(h, boundaries.h)
-    #turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
-
-    residuals = solver_variant(
-        model, #turbulenceModel,
-         U_eqn, h_eqn, config; output=output, inner_loops=inner_loops, progress=progress
-    )
+    fields = (; phif_U, nu_h, h∇PL, Ph, τθw, filmVelocityFlux, Df, surfaceFluxDiv, h_old)
+    solver_variant(model, U_eqn, h_eqn, config; fields, output, inner_loops, progress)
 end
 
-function FilmModel(
-    model, #turbulenceModel,
-     U_eqn, h_eqn, config;
-    output=VTK(), ncorrectors=0, inner_loops=2, progress=true
-)
+function FilmModel(model, U_eqn, h_eqn, config; fields, output=VTK(), ncorrectors=0, inner_loops=2, progress=true)
     (; U, h, Uf, hf, coeffs) = model.momentum
     (; rho, nu) = model.fluid
     mesh = model.domain
@@ -108,23 +74,13 @@ function FilmModel(
     backend = config.hardware.backend
     
     TF = _get_float(mesh)
-    n_cells = length(mesh.cells)
     capillaryDtFaces = KernelAbstractions.zeros(backend, TF, length(mesh.faces))
 
     postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
-    phif_U = get_flux(U_eqn, 2)
+    (; phif_U, nu_h, h∇PL, Ph, τθw, filmVelocityFlux, Df, surfaceFluxDiv, h_old) = fields
     phif = FaceScalarField(mesh)
     # Parabolic velocity profile correction (Meredith Eq 2 Dv): ∫u² dy = (6/5) h ū²
     profile_factor = TF(6) / TF(5)
-    nu_h = get_flux(U_eqn, 3)
-
-    h∇PL = get_source(U_eqn, 1)
-    Ph = get_source(U_eqn,2)
-    τθw = get_source(U_eqn,3)
-
-    filmVelocityFlux = get_flux(h_eqn, 2)
-    Df = get_flux(h_eqn, 3)
-    surfaceFluxDiv = get_source(h_eqn, 1)
 
     outputWriter = initialise_writer(output, model.domain)
 
@@ -181,8 +137,6 @@ function FilmModel(
     else
         efm_wetting_mode()
     end
-    h_old = KernelAbstractions.zeros(backend, TF, n_cells)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells)
 
     # Pre-allocate vectors to hold residuals
     R_u = zeros(TF, iterations)
@@ -230,7 +184,6 @@ function FilmModel(
     
     bar = _progress_bar(iterations, progress)
             
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
     #rh = 0
     rx = ry = rz = zero(TF)
     for iteration ∈ 1:iterations
@@ -238,16 +191,16 @@ function FilmModel(
         time += step_dt
         clock.time = time
 
-        copyto!(h_old, h.values) # store previous h before inner loop
+        copyto!(h_old.values, h.values) # h at the start of the step: the old level of every inner h solve
 
-        rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config, time=time)
+        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn))
         project_vector_field_to_surface!(U, surfaceNormal, config)
         
-        inverse_diagonal!(rD, U_eqn)
+        inverse_diagonal!(rD, U_eqn.eqn)
         interpolate!(rDf, rD)
-        remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
+        remove_film_pressure_source!(U_eqn.eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
 
-        H!(Hv, U_eqn)
+        H!(Hv, U_eqn.eqn)
         correct_film_velocity!(
             tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
             surfaceNormal, config; include_hydrostatic=false, include_surface=false
@@ -257,7 +210,7 @@ function FilmModel(
             # PISO corrector: H is built from the velocity corrected in the previous loop
             # (the predictor in the first loop), so that a converged step satisfies the
             # discrete momentum equation independently of Δt.
-            H!(Hv, U_eqn)
+            H!(Hv, U_eqn.eqn)
 
             correct_film_velocity!(
                 tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
@@ -277,14 +230,8 @@ function FilmModel(
             zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
             div!(divSurfaceFlux)
             
-            copyto!(prev, h.values)
-            rh = solve_film_h_equation!(h_eqn, h, h_old, boundaries.h, solvers.h, config, time=time)
-
-            if i == inner_loops
-                relax!(h, prev, 1.0)
-            else
-                relax!(h, prev, solvers.h.relax)
-            end 
+            rh = solve!(h_eqn).initial_residual
+            relax!(h_eqn; factor=i == inner_loops ? one(TF) : solvers.h.relax)
 
             bound_h_nonnegative!(h, config)
             update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
@@ -315,7 +262,7 @@ function FilmModel(
                 P_surf, P_surff, rho.values[1], config
             )
             zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-            correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
+            correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn.eqn, hf, w, wf, boundaries.h, time, config)
         end
 
         update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
@@ -734,16 +681,6 @@ end
         phif[fID] = flux
         scaledFlux[fID] = scale * flux
     end
-end
-
-function solve_film_h_equation!(
-    h_eqn, h, h_old, hBCs, solversetup, config; time=nothing
-)
-    discretise!(h_eqn, h_old, config)
-    apply_boundary_conditions!(h_eqn, hBCs, nothing, time, config)
-    setReference!(h_eqn, nothing, 1, config)
-    update_preconditioner!(h_eqn.preconditioner, h.mesh, config)
-    solve_system!(h_eqn, solversetup, h, nothing, config)
 end
 
 

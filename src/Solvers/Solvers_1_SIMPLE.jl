@@ -70,70 +70,42 @@ function setup_incompressible_solvers(
 
     @info "Pre-allocating fields..."
 
-    ∇p = Grad(p, schemes.p; mesh, bcs=boundaries.p, buffer=pf)
+    bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+    ∇p = bind!(bindings, grad(p; buffer=pf))
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
-    divτT = VectorField(mesh) # ∇·(ν_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
 
-    gradU = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf) # also feeds the LinearUpwind face reconstruction
+    gradU = bind!(bindings, grad(U; buffer=Uf)) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
-    U_eqn = (
-        Time{schemes.U.time}(U)
-        + Divergence(schemes.U.divergence, mdotf, U, gradU.result)
-        - Laplacian(schemes.U.laplacian, nueff, U)
-        ==
-        - Source(∇p.result)
-        + Source(divτT)
-    ) → VectorEquation(U, boundaries.U)
-
-    p_eqn = (
-        - Laplacian(schemes.p.laplacian, rDf, p) == - Source(divHv)
-    ) → ScalarEquation(p, boundaries.p)
-
-    # distributed solves use PETSc PCs; Krylov preconditioner/workspace setup is serial-only.
-    # mesh is concrete here so the branch is resolved at compile time (zero serial cost).
-    if !is_distributed_mesh(mesh)
-        @info "Initialising preconditioners..."
-        @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-        @reset p_eqn.preconditioner = set_preconditioner(solvers.p, p_eqn)
-
-        @info "Pre-allocating solvers..."
-        @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-        @reset p_eqn.solver = _workspace(solvers.p, p_eqn)
-    end
+    U_eqn = Equation(
+        Time(U) + Divergence(mdotf, U) - _viscous_stress(nueff, U, cell_nueff(model.fluid.nu, model.turbulence), transpose_stress) == 0;
+        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        bindings, petsc_options)
+    p_eqn = Equation(
+        -Laplacian(rDf, p) == -Source(divHv);
+        name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        relaxation=Explicit(), correctors=ncorrectors, grad=∇p, petsc_options)
 
     @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config)
 
-    # wrap eqns for the linear-solve seam: identity serial, DistributedEqn on a DistributedMesh
-    U_eqn = wrap_eqn(U_eqn, mesh, solvers.U, config; petsc_options, label="U")
-    p_eqn = wrap_eqn(p_eqn, mesh, solvers.p, config; petsc_options, label="p")
-
-    # only SIMPLE takes `consistent`; PISO shares this setup and has no such keyword
-    consistent_kwarg = solver_variant === SIMPLE ? (; consistent) : (;)
-    residuals  = solver_variant(
-        model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU=gradU,
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, progress=progress,
-        restart=restart,
-        transpose_stress=transpose_stress,
-        consistent_kwarg...)
+    # only SIMPLE takes `consistent`, only PISO `inner_loops`
+    variant_kwargs = solver_variant === SIMPLE ? (; consistent) : (; inner_loops)
+    residuals = solver_variant(
+        model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU, fields=(; mdotf, nueff, rDf, divHv),
+        output, pref, progress, restart, transpose_stress, variant_kwargs...)
 
     return residuals
 end # end function
 
 function SIMPLE(
-    model, turbulenceModel, ∇p, U_eqn, p_eqn, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true, restart=nothing,
-    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
-    transpose_stress=true, consistent=false
+    model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU, fields,
+    output=VTK(), pref=nothing, progress=true, restart=nothing, transpose_stress=true, consistent=false
     )
 
     # Extract model variables and configuration
@@ -145,21 +117,13 @@ function SIMPLE(
     (; iterations, write_interval,dt) = runtime
     (; backend) = hardware
 
-    # wrapped eqns solve through the seam (serial identity / DistributedEqn); the raw eqns
-    # are assembled/discretised in-place below. distributed skips ProgressMeter.
-    U_deqn, p_deqn = U_eqn, p_eqn
-    U_eqn, p_eqn = unwrap_eqn(U_eqn), unwrap_eqn(p_eqn)
     distributed = is_distributed_mesh(mesh)
     is3d = _base_mesh(mesh) isa Mesh3
 
     dt_host = host_dt(runtime, _get_float(mesh))
 
     postprocess = convert_time_to_iterations(postprocess,model,dt_host,iterations)
-    mdotf = get_flux(U_eqn, 2)
-    nueff = get_flux(U_eqn, 3)
-    rDf = get_flux(p_eqn, 1)
-    divHv = get_source(p_eqn, 1)
-    divτT = get_source(U_eqn, 2)
+    (; mdotf, nueff, rDf, divHv) = fields
 
     # a negative write_interval writes nothing, so the writer (host mesh copy, VTK strings) is never built
     outputWriter = signbit(write_interval) ? nothing : initialise_writer(output, model.domain)
@@ -171,20 +135,15 @@ function SIMPLE(
     gradUT = T(gradU)
     S = StrainRate(gradU, gradUT, U, Uf)
 
-    n_cells = length(mesh.cells)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = consistent ? ScalarField(mesh) : rD # consistent coupling coefficient (aliases rD if off)
-    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
     Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
     pface = FaceView(p; mesh, bcs=boundaries.p, buffer=pf)
     div_Hv = Div(mdotf; mesh, result=divHv)
 
-    # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells)
-    p_boundary_reference = similar(prev)
 
     # Pre-allocate vectors to hold residuals
     R_ux = zeros(TF, iterations)
@@ -206,28 +165,21 @@ function SIMPLE(
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nu, model.turbulence)
-    nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
     @info "Starting SIMPLE loops..."
 
     bar = _progress_bar(iterations, progress && !distributed)
 
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
 
     for iteration ∈ start+1:iterations
         time = iteration
         clock.time = time
 
-        # gradU and nueff of the current velocity (updated by turbulence! below)
-        transpose_stress && transpose_stress!(
-            divτT, nueff, gradU, boundaries.U, time, config; cell_mueff=nueffc)
-
-        rx, ry, rz = solve_equation!(U_deqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config)
+        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p))
 
         # Pressure correction
-        remove_pressure_source!(U_eqn, ∇p)
-        H!(Hv, rD, U_eqn)
-        consistent && consistent_inverse_diagonal!(rDt, rD, U_eqn, config)
+        H!(Hv, rD, U_eqn.eqn)
+        consistent && consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn, config)
         interpolate!(rDf, rDt)
         correct_interpolation_periodic(rDf, rDt, boundaries.U, config)
 
@@ -239,41 +191,21 @@ function SIMPLE(
         end
         div!(div_Hv)
 
-        # Pressure calculations
-        pv = p.values
-        foreach_cell(prev) do i
-            prev[i] = p_boundary_reference[i] = pv[i]
-        end
-        if ncorrectors == 0
-            rp = solve_equation!(p_deqn, p, boundaries.p, solvers.p, config; ref=pref)
-        end
-
-        # Every pressure solve carries the explicit non-orthogonal source (see CSIMPLE)
-        for i ∈ 1:nonorthogonal_solves(ncorrectors)
-            grad!(∇p)
-            @. p_boundary_reference = p.values
-            discretise!(p_eqn, p, config)
-            apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
-            setReference!(p_deqn, pref, 1, config)
-            nonorthogonal_face_correction(
-                p_eqn, ∇p, rDf, config; correction=nonorthogonal_flux)
-            distributed || update_preconditioner!(p_eqn.preconditioner, p.mesh, config)
-            rp = solve_system!(p_deqn, solvers.p, p, nothing, config)
-        end
+        rp = solve!(p_eqn; reference=pref).initial_residual
 
         # Flux correction must use the unrelaxed pressure solution so that the
         # pressure equation removes the full predicted continuity error. Pressure
         # relaxation applies only to the momentum/velocity correction.
         correct_mass_flux!(
-            mdotf, p_eqn, config;
-            previous=p_boundary_reference, time=time,
-            nonorthogonal=nonorthogonal_flux)
+            mdotf, p_eqn.eqn, config;
+            previous=boundary_reference(p_eqn), time=time,
+            nonorthogonal=p_eqn.correction)
 
-        relax!(p, prev, solvers.p.relax)
+        relax!(p_eqn)
         grad!(∇p)
         correct_velocity!(U, Hv, ∇p, rDt)
 
-        turbulence!(turbulenceModel, model, S, prev, time, config)
+        turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config) # pre-solve copy: scratch after relax!
         update_nueff!(nueff, nu, model.turbulence)
 
         R_ux[iteration] = rx
@@ -325,64 +257,6 @@ function SIMPLE(
     return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p)
 end
 
-# Floor on the projection of dPN onto the face normal. Past it the correction is clamped
-# and stops complementing the unclamped implicit coefficient in Discretise_1_schemes.jl,
-# trading the exact face gradient for a bounded explicit source.
-const MIN_PROJECTED_DELTA_RATIO = 0.05
-
-# Number of corrected pressure solves for `ncorrectors` non-orthogonal correctors: none when the
-# correction is off, otherwise ncorrectors + 1, each with the explicit non-orthogonal source.
-nonorthogonal_solves(ncorrectors) = ncorrectors > 0 ? ncorrectors + 1 : 0
-
-@inline store_face_correction!(::Nothing, fID, value) = nothing
-
-@inline function store_face_correction!(correction, fID, value)
-    @inbounds correction[fID] = value
-    nothing
-end
-
-function nonorthogonal_face_correction(eqn, grad, flux, config; correction=nothing)
-    mesh = grad.mesh
-    (; faces, cells, cell_faces, cell_nsign) = mesh
-
-    (; b) = eqn.equation
-
-    # each cell sums the corrections of its internal faces (no atomics): the sum is the same
-    # whatever the thread count, and each face's correction is evaluated alike from both cells
-    launch!(_nonorthogonal_face_correction, length(cells),
-        b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-end
-
-@kernel function _nonorthogonal_face_correction(
-    b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-    i = @index(Global)
-    @inbounds begin
-        source = zero(eltype(b))
-        for fi ∈ cells.faces_range[i]
-            fID = cell_faces[fi]
-            face = faces[fID]
-            (; ownerCells, area, normal, weight) = face
-            cID1 = ownerCells[1]
-            cID2 = ownerCells[2]
-
-            gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
-            dPN = cells[cID2].centre - cells[cID1].centre
-            projected_delta = max(
-                dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
-            correction_vector = normal - dPN/projected_delta
-            face_correction = flux[fID]*area*(gradi⋅correction_vector)
-
-            if cID1 == i
-                store_face_correction!(correction, fID, face_correction)
-                source += face_correction
-            else
-                source -= face_correction
-            end
-        end
-        b[i] += source
-    end
-end
-
 ### TEMP LOCATION FOR PROTOTYPING
 
 function correct_mass_flux!(
@@ -399,7 +273,7 @@ function correct_mass_flux!(
 
     # The face flux of the Laplacian term only: in the compressible solvers the matrix also
     # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
-    pterm = p_eqn.model.terms[laplacian_term_index(p_eqn.model.terms)]
+    pterm = laplacian_term(p_eqn.model.terms)
     launch!(_correct_mass_flux!, n_ifaces,
         mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
 
@@ -523,19 +397,15 @@ end
 
 ### Correct mass flux at pressure boundaries
 
-# Compile-time lookup of the Laplacian term by type (its face flux rhorDf is needed), so
-# correct_mass_flux! is independent of term ordering (the transient p_eqn has Time first).
-@generated function laplacian_term_index(terms)
-    for (i, Op) ∈ enumerate(terms.parameters)
-        Op <: Operator && Op.parameters[4] <: Laplacian && return :($i)
-    end
-    error("correct_mass_flux!: no Laplacian term found in the pressure equation")
-end
+# the Laplacian term by type (its face flux rhorDf is needed), whatever the term order
+laplacian_term(terms::Tuple) = _laplacian_term(terms...)
+_laplacian_term(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, rest...) = t
+_laplacian_term(t, rest...) = _laplacian_term(rest...)
+_laplacian_term() = error("correct_mass_flux!: no Laplacian term found in the pressure equation")
 
 function correct_boundary_mass_flux!(
     mdotf, p_eqn, p_BCs, U_BCs, previous, time, config)
-    terms = p_eqn.model.terms
-    pterm = terms[laplacian_term_index(terms)]
+    pterm = laplacian_term(p_eqn.model.terms)
     p = pterm.phi
     pflux = pterm.flux
     psign = pterm.sign

@@ -118,8 +118,8 @@ end
             Divergence{Upwind}(mdotf, U), Divergence{LUST}(mdotf, U),
             Divergence{BoundedUpwind}(mdotf, U))
         for (st0, vt0) ∈ zip(sterms, vterms)
-            st = sgn > 0 ? st0 : only(-st0)
-            vt = sgn > 0 ? vt0 : only(-vt0)
+            st = sgn > 0 ? st0 : -st0
+            vt = sgn > 0 ? vt0 : -vt0
             for (i, fID) ∈ enumerate(right)
                 cID = boundary_cellsID[fID]
                 args(term, comp) = (term, Int[], Int[], Float64[], cID, cID, cells, faces, fID, i, comp, 0.0)

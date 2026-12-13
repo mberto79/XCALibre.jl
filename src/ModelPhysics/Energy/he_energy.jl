@@ -65,8 +65,9 @@ end
 Adapt.@adapt_structure InternalEnergy
 
 # Unified equation model container
-struct EnergyEquationModel{E1,State,CG,KG,R}
+struct EnergyEquationModel{E1,W,State,CG,KG,R}
     energy_eqn::E1
+    work::W # coefficient and sources of the energy equation
     state::State
     convection_gradient::CG # gradient of he for second-order convection schemes (or nothing)
     kinetic_gradient::KG # KineticGradient for the same schemes, sensible enthalpy only (or nothing)
@@ -115,7 +116,6 @@ function initialise(
     (; he, T, S_he) = energy
     (; solvers, schemes, runtime, boundaries) = config
     mesh = model.domain
-    eqn = peqn.equation
 
     keff = FaceScalarField(mesh)
     divK = ScalarField(mesh)
@@ -133,21 +133,16 @@ function initialise(
     cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh) : nothing
     cg = he_convection_gradient(schemes.he, he, mesh, boundaries.he, cgK)
 
-    energy_eqn = (
-        Time{schemes.he.time}(rho, he)
-        + Divergence(schemes.he.divergence, mdotf, he, _result(cg))
-        - Laplacian(schemes.he.laplacian, keff, he)
-        ==
-        Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi)
-    ) → eqn
-
-    @reset energy_eqn.preconditioner = set_preconditioner(solvers.he, energy_eqn)
-    @reset energy_eqn.solver = _workspace(solvers.he, energy_eqn)
+    # convection bound already: its gradient is set by kinetic_face! or refreshed in energy!
+    energy_eqn = Equation(
+        Time(rho, he) + Divergence(schemes.he.divergence, mdotf, he, _result(cg)) - Laplacian(keff, he)
+        == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi);
+        name=:he, mesh, bcs=boundaries.he, schemes=schemes.he, solver=solvers.he, runtime, storage=peqn)
 
     init_residual = (:he, 1.0)
     state = ModelState(init_residual, false)
-    rates = is_crank_nicolson_time(energy_eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
-    return EnergyEquationModel(energy_eqn, state, cg, cgK, rates)
+    rates = is_crank_nicolson_time(energy_eqn.eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
+    return EnergyEquationModel(energy_eqn, (; keff, S_he, divK, dKdt, Phi), state, cg, cgK, rates)
 end
 
 """
@@ -182,12 +177,7 @@ function energy!(
     (; energy_eqn, state, convection_gradient, kinetic_gradient) = energy
     (; solvers, schemes, runtime, boundaries) = config
 
-    keff = get_flux(energy_eqn, 3)
-
-    S_he = get_source(energy_eqn, 1)
-    divK = get_source(energy_eqn, 2)
-    dKdt = get_source(energy_eqn, 3)
-    Phi = get_source(energy_eqn, 4)
+    (; keff, S_he, divK, dKdt, Phi) = energy.work
 
     # Set diffusion coefficient based on energy model type
     if model.energy isa SensibleEnthalpy
@@ -209,14 +199,14 @@ function energy!(
         # K takes the face interpolation of the he convection term (term 2), so h + K is convected
         # by one discrete operator; boundary faces keep K of the boundary velocity
         @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
-        kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, mdotf, energy_eqn.model.terms[2].type, config)
+        kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, mdotf, energy_eqn.eqn.model.terms[2].type, config)
         @. Kf.values *= mdotf.values
         div!(Div(Kf; mesh, result=divK))
         if isnothing(energy.rates)
             @. dKdt.values = (rho.values*K.values - prevRhoK)/dt
             @. S_he.values = (p.values - prevP)/dt
         else # rates with the scheme of the Time term, at the time level of the step
-            term = energy_eqn.model.terms[1]
+            term = energy_eqn.time_term
             time_level!(term, he, rho, time, config) # c and Δt of the step
             @. dKdt.values = rho.values*K.values
             rate!(dKdt.values, energy.rates.K, term, dKdt.values, prevRhoK, time)
@@ -242,11 +232,7 @@ function energy!(
 
     # Set up and solve energy equation (second-order he: gradient set by kinetic_face!)
     isnothing(kinetic_gradient) && !isnothing(convection_gradient) && grad!(convection_gradient)
-    discretise!(energy_eqn, he, config; time)
-    apply_boundary_conditions!(energy_eqn, boundaries.he, nothing, time, config)
-    implicit_relaxation_diagdom!(energy_eqn, he.values, solvers.he.relax, nothing, config)
-    update_preconditioner!(energy_eqn.preconditioner, mesh, config)
-    he_res = solve_system!(energy_eqn, solvers.he, he, nothing, config)
+    he_res = solve!(energy_eqn).initial_residual
 
     if !isnothing(solvers.he.limit)
         Tmin = solvers.he.limit[1]; Tmax = solvers.he.limit[2]

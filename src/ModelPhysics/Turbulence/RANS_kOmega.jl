@@ -26,10 +26,11 @@ struct KOmega{S1,S2,S3,F3,C} <: AbstractRANSModel
 end
 Adapt.@adapt_structure KOmega
 
-struct KOmegaModel{T,E1,E2,S1,WS,L} 
+struct KOmegaModel{T,E1,E2,W,S1,WS,L}
     turbulence::T
-    k_eqn::E1 
+    k_eqn::E1
     ω_eqn::E2
+    work::W # coefficients and sources of the two equations
     state::S1
     wall_scratch::WS
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
@@ -92,54 +93,30 @@ function initialise(
     (; rho) = model.fluid
     (; solvers, schemes, runtime, boundaries) = config
     mesh = model.domain
-    eqn = peqn.equation
 
-    # define fluxes and sources
     mueffk = FaceScalarField(mesh)
     mueffω = FaceScalarField(mesh)
     Dkf = ScalarField(mesh)
     Dωf = ScalarField(mesh)
     Pk = ScalarField(mesh)
     Pω = ScalarField(mesh)
-    
-    k_eqn = (
-            Time{schemes.k.time}(rho, k)
-            + Divergence(schemes.k, mdotf, k; mesh, bcs=boundaries.k)
-            - Laplacian(schemes.k.laplacian, mueffk, k) 
-            + Si(Dkf,k) # Dkf = β⁺rho*omega
-            ==
-            Source(Pk)
-        ) → eqn
-    
-    ω_eqn = (
-            Time{schemes.omega.time}(rho, omega)
-            + Divergence(schemes.omega, mdotf, omega; mesh, bcs=boundaries.omega)
-            - Laplacian(schemes.omega.laplacian, mueffω, omega) 
-            + Si(Dωf,omega)  # Dωf = rho*β1*omega
-            ==
-            Source(Pω)
-    ) → eqn
+    levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
+    wall = wall_scratch(mesh, boundaries, config)
 
-    # Krylov preconditioner/workspace are serial-only (distributed solves through PETSc PCs)
-    if !is_distributed_mesh(mesh)
-        @reset k_eqn.preconditioner = set_preconditioner(solvers.k, k_eqn)
-        @reset ω_eqn.preconditioner = k_eqn.preconditioner
-        @reset k_eqn.solver = _workspace(solvers.k, k_eqn)
-        @reset ω_eqn.solver = _workspace(solvers.omega, ω_eqn)
-    end
-
-    levels = transport_levels(k_eqn, (k=k, omega=omega), mesh)
-
-    # wrap transported-scalar eqns for the distributed solve seam (identity serial). This is
-    # the single hook that makes any turbulence model distributed-capable.
-    k_eqn = wrap_eqn(k_eqn, mesh, solvers.k, config; label="k")
-    ω_eqn = wrap_eqn(ω_eqn, mesh, solvers.omega, config; label="omega")
+    # k and ω share the pressure matrix storage and k's preconditioner
+    k_eqn = Equation(
+        Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k) + Si(Dkf, k) == Production(Pk);
+        name=:k, mesh, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
+    ω_eqn = Equation(
+        Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(mueffω, omega) + Si(Dωf, omega) == Source(Pω);
+        name=:omega, mesh, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
+        storage=peqn, preconditioner=k_eqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage(),
+        constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
 
     initial_residual = ((:k, 1.0),(:omega, 1.0))
-    return KOmegaModel(
-        turbulence, k_eqn, ω_eqn, ModelState(initial_residual, false),
-        wall_scratch(mesh, boundaries, config), levels
-        ), config
+    work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω)
+    return KOmegaModel(turbulence, k_eqn, ω_eqn, work, ModelState(initial_residual, false), wall, levels), config
 end
 
 # Model solver call (implementation)
@@ -163,30 +140,12 @@ function turbulence!(
     rans::KOmegaModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
-    mesh = model.domain
-    distributed = is_distributed_mesh(mesh)
-
     (; rho, rhof, nu, nuf) = model.fluid
     (;k, omega, nut, nutf, coeffs) = rans.turbulence
     (; U, Uf, gradU) = S
     (;k_eqn, ω_eqn, state, wall_scratch) = rans
+    (; mueffk, mueffω, Dkf, Dωf, Pk, Pω) = rans.work
     (; solvers, runtime, boundaries) = config
-
-    # wrapped eqns solve through the seam; raw eqns are assembled/discretised in place
-    k_deqn, ω_deqn = k_eqn, ω_eqn
-    k_eqn, ω_eqn = unwrap_eqn(k_eqn), unwrap_eqn(ω_eqn)
-
-    mueffk = get_flux(k_eqn, 3)
-    Dkf = get_flux(k_eqn, 4)
-    Pk = get_source(k_eqn, 1)
-
-    mueffω = get_flux(ω_eqn, 3)
-    Dωf = get_flux(ω_eqn, 4)
-    Pω = get_source(ω_eqn, 1)
-
-    # update fluxes and sources
-
-    # TO-DO: Need to bring gradient calculation inside turbulence models!!!!!
 
     grad!(gradU)
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
@@ -217,30 +176,8 @@ function turbulence!(
         end
     end
 
-    # Solve omega equation
-    # prev .= omega.values
-    discretise!(ω_eqn, old_level(rans.levels, :omega, omega), config; time)
-    apply_boundary_conditions!(ω_eqn, boundaries.omega, nothing, time, config)
-    # implicit_relaxation!(ω_eqn, omega.values, solvers.omega.relax, nothing, config)
-    implicit_relaxation_diagdom!(ω_eqn, omega.values, solvers.omega.relax, nothing, config)
-    constrain_equation!(ω_eqn, boundaries.omega, model, config, wall_scratch) # active with WFs only
-    distributed || update_preconditioner!(ω_eqn.preconditioner, mesh, config)
-    ω_res = solve_system!(ω_deqn, solvers.omega, omega, nothing, config)
-
-    # constrain_boundary!(omega, boundaries.omega, model, config) # active with WFs only
-    bound!(omega, prev, config)
-    # relax!(omega, prev, solvers.omega.relax)
-
-    # Solve k equation
-    # prev .= k.values
-    discretise!(k_eqn, old_level(rans.levels, :k, k), config; time)
-    apply_boundary_conditions!(k_eqn, boundaries.k, nothing, time, config)
-    # implicit_relaxation!(k_eqn, k.values, solvers.k.relax, nothing, config)
-    implicit_relaxation_diagdom!(k_eqn, k.values, solvers.k.relax, nothing, config)
-    distributed || update_preconditioner!(k_eqn.preconditioner, mesh, config)
-    k_res = solve_system!(k_deqn, solvers.k, k, nothing, config)
-    bound!(k, prev, config)
-    # relax!(k, prev, solvers.k.relax)
+    ω_res = solve!(ω_eqn).initial_residual
+    k_res = solve!(k_eqn).initial_residual
 
     foreach_cell(nut) do i
         nut[i] = k[i]/omega[i]

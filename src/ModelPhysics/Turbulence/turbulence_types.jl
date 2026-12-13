@@ -61,6 +61,8 @@ _lag_pairs(m, model) = hasproperty(m, :levels) && !isnothing(m.levels) ?
 # a transport model's lagged copies and old levels of its fields, for Crank-Nicolson only
 transport_levels(eqn, fields, mesh) = is_crank_nicolson_time(eqn) ?
     (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing
+scheme_levels(scheme, fields, mesh) = scheme isa CrankNicolson || scheme === CrankNicolson ?
+    (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing
 is_crank_nicolson_time(eqn) = unwrap_eqn(eqn).model.terms[1].type isa Time{CrankNicolson}
 
 # coefficients from the lagged copies (kept positive), old levels kept for the Time terms

@@ -6,7 +6,7 @@ import XCALibre.Solvers: setup_incompressible_solvers, correct_mass_flux!, inver
     remove_pressure_source!, H!, correct_velocity!, flux!, update_nueff!
 import XCALibre.Solve: solve_equation!, relax!, unwrap_eqn, sync!
 import XCALibre.Calculate: div!
-import XCALibre.ModelFramework: get_flux, get_source, XDir, YDir, ZDir
+import XCALibre.ModelFramework: XDir, YDir, ZDir
 
 MPI.Init()
 comm = MPI.COMM_WORLD
@@ -26,20 +26,16 @@ end
 gmesh = rank == 0 ? bfs_mesh() : nothing
 dm = distribute(gmesh; comm)
 model, config = limited_case(dm; iterations=3)
-captured = setup_incompressible_solvers((args...; kwargs...) -> args, model, config)
+captured, captured_kw = setup_incompressible_solvers((args...; kwargs...) -> (args, kwargs), model, config)
 _, _, ∇p, U_deqn, p_deqn, config = captured
 (; U, p, Uf, pf) = model.momentum
 (; solvers, schemes, boundaries) = config
 U_eqn, p_eqn = unwrap_eqn(U_deqn), unwrap_eqn(p_deqn)
-mdotf = get_flux(U_eqn, 2)
-nueff = get_flux(U_eqn, 3)
+(; mdotf, nueff, rDf, divHv) = captured_kw[:fields]
 nu = model.fluid.nu
-rDf = get_flux(p_eqn, 1)
-divHv = get_source(p_eqn, 1)
 rD = ScalarField(dm)
 Hv = VectorField(dm)
 prev = similar(p.values)
-xdir, ydir, zdir = XDir(), YDir(), ZDir()
 time = 1
 
 mismatches = Pair{String,Float64}[]
@@ -52,18 +48,17 @@ grad!(∇p); chk("grad! (setup)", ∇p.result)
 update_nueff!(nueff, nu, model.turbulence, config)
 
 for iteration ∈ 1:2
-    solve_equation!(U_deqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config); chk("solve_system! U", U)
+    solve!(U_deqn, -∇p); chk("solve! U", U)
     inverse_diagonal!(rD, U_eqn, config); chk("inverse_diagonal!", rD)
     H!(Hv, U, U_eqn, config); chk("H!", Hv)
     inverse_diagonal!(rD, U_eqn, config; halo=false)
-    remove_pressure_source!(U_eqn, ∇p, config)
     H!(Hv, U, U_eqn, config; halo=false)
     sync!((rD, Hv), dm, config); chk("sync! (rD, Hv) rD", rD); chk("sync! (rD, Hv) Hv", Hv)
     interpolate!(rDf, rD, config)
     interpolate!(Uf, Hv, config); correct_boundaries!(Uf, Hv, boundaries.U, time, config)
     flux!(mdotf, Uf, config); div!(Div(mdotf; mesh=dm, result=divHv))
     copyto!(prev, p.values)
-    solve_equation!(p_deqn, p, boundaries.p, solvers.p, config; ref=nothing); chk("solve_system! p", p)
+    solve!(p_deqn); chk("solve! p", p)
     correct_mass_flux!(mdotf, p_eqn, config; previous=prev, time=time)
     relax!(p, prev, solvers.p.relax); chk("relax!", p)
     grad!(∇p); chk("grad!", ∇p.result)

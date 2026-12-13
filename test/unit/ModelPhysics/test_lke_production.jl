@@ -76,7 +76,7 @@ using Test
 
     # Pω = Cω1*Pk - (2/3)*Cω1*divU*ω with ω = ω0 when the source is built
     Cω1 = model.turbulence.coeffs.Cω1
-    Pω = get_source(rans.ω_eqn, 1).values
+    Pω = rans.work.Pω.values
     Pk = Pω ./ Cω1 .+ (2/3) .* rans.divU.values .* ω0
 
     function production(g, product)

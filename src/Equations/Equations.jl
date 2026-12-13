@@ -1,0 +1,35 @@
+module Equations
+
+using Accessors
+using Adapt
+using KernelAbstractions
+using LinearAlgebra
+using Printf
+using StaticArrays
+import Krylov
+
+using XCALibre.Multithread
+using XCALibre.Mesh
+using XCALibre.Fields
+using XCALibre.ModelFramework
+using XCALibre.ModelFramework: Unbound, _terms, _sources
+using XCALibre.Discretise
+using XCALibre.Solve
+using XCALibre.Solve: _krylov_converged
+import XCALibre.Solve: relax!, unwrap_eqn
+import XCALibre.ModelFramework: get_phi
+import XCALibre.Multithread: nonvalue
+import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
+import XCALibre.Calculate as Calculate
+using XCALibre.Calculate: wall_distance_config, normal_distance!
+using XCALibre.Simulate
+using XCALibre.Calculate
+
+include("Equations_0_types.jl")
+include("Equations_1_bind.jl")
+include("Equations_2_solve.jl")
+include("Equations_3_viscous_stress.jl")
+include("Equations_4_wall_distance.jl")
+include("Equations_5_bindings.jl")
+
+end

@@ -3,9 +3,9 @@ using XCALibre.Testing: check_conventions, CONVENTION_RULES
 
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
-    generated = 16,
-    hardware_argument = 474,
-    mesh_read = 187, # from stage 2: no new reads
+    generated = 12,
+    hardware_argument = 472,
+    mesh_read = 181, # from stage 2: no new reads
     hardware_unpack = 44,
     raw_launch = 3,
     untyped_lookup = 14,

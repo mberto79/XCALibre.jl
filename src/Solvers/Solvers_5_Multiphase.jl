@@ -57,7 +57,8 @@ function setup_multiphase_solvers(
     TF = _get_float(mesh)
     time = zero(TF)
 
-    ∇p_rgh = Grad(p_rgh, schemes.p_rgh; mesh, bcs=boundaries.p_rgh, buffer=p_rghf)
+    bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p_rgh))
+    ∇p_rgh = bind!(bindings, grad(p_rgh; buffer=p_rghf))
     grad!(∇p_rgh)
 
     mdotf = FaceScalarField(mesh)
@@ -114,62 +115,31 @@ function setup_multiphase_solvers(
     compute_gh!(gh, g, config)
     compute_ghf!(ghf, g, config)
 
-    divτT = VectorField(mesh) # ∇·(μ_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
+    Uf = FaceVectorField(mesh)
+    gradU = bind!(bindings, grad(U; buffer=Uf))
 
     @info "Defining models..."
 
-    if typeof(mp_model) <: VOF
+    rho_prev = ScalarField(mesh)
+    U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
+        _viscous_stress(mueff, U, cell_mueff(rho, nu, model.turbulence), transpose_stress)
+    U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
+        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        bindings, rho_old=rho_prev)
 
-        U_eqn = (
-            Time{schemes.U.time}(rho, U)
-            + Divergence(schemes.U.divergence, rhoPhi, U)
-            - Laplacian(schemes.U.laplacian, mueff, U)
-            ==
-            - Source(∇p_rgh.result)
-            + Source(divτT)
-        ) → VectorEquation(U, boundaries.U)
-
-    elseif typeof(mp_model) <: Mixture
-
-        div_slip_momentum = extra_models[1]
-
-        U_eqn = (
-            Time{schemes.U.time}(rho, U)
-            + Divergence(schemes.U.divergence, rhoPhi, U)
-            - Laplacian(schemes.U.laplacian, mueff, U)
-            ==
-            - Source(∇p_rgh.result)
-            + Source(divτT)
-            - Source(div_slip_momentum)
-        ) → VectorEquation(U, boundaries.U)
-
-    end
-
-    p_eqn = (
-        - Laplacian(schemes.p.laplacian, rDf, p_rgh)
-        ==
-        - Source(divHv)
-    ) → ScalarEquation(p_rgh, boundaries.p_rgh)
-
-    @info "Initialising preconditioners..."
-
-    @reset U_eqn.preconditioner = set_preconditioner(solvers.U, U_eqn)
-    @reset p_eqn.preconditioner = set_preconditioner(solvers.p_rgh, p_eqn)
-
-    @info "Pre-allocating solvers..."
-
-    @reset U_eqn.solver = _workspace(solvers.U, U_eqn, XDir())
-    @reset p_eqn.solver = _workspace(solvers.p_rgh, p_eqn)
+    # p_rgh takes the pressure schemes; it is not under-relaxed
+    p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);
+        name=:p_rgh, mesh, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
+        relaxation=Explicit())
 
     @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config)
 
     residuals = solver_variant(
         model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
         mdotf, rhoPhi, gh, ghf, phi_g, phi_gf, extra_models, mules, config;
-        output=output, pref=pref,
-        ncorrectors=ncorrectors, inner_loops=inner_loops, progress=progress,
-        transpose_stress=transpose_stress)
+        fields=(; mueff, rDf, divHv, rho_prev, gradU, Uf),
+        output, pref, inner_loops, progress, transpose_stress)
 
     return residuals
 end
@@ -179,9 +149,8 @@ end
 function MULTIPHASE(
     model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
     mdotf, rhoPhi, gh, ghf, phi_g, phi_gf,
-    extra_models, mules, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=3, progress=true,
-    transpose_stress=true
+    extra_models, mules, config; fields,
+    output=VTK(), pref=nothing, inner_loops=3, progress=true, transpose_stress=true
     )
 
     (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
@@ -209,17 +178,12 @@ function MULTIPHASE(
 
     postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
 
-    mueff = get_flux(U_eqn, 3)
-    rDf   = get_flux(p_eqn, 1)
-    divHv = get_source(p_eqn, 1)
+    (; mueff, rDf, divHv, rho_prev, gradU, Uf) = fields
     div_Hv = Div(mdotf; mesh, result=divHv)
-    divτT = get_source(U_eqn, 2)
     nueff = FaceScalarField(mesh)
 
     outputWriter = initialise_writer(output, mesh)
 
-    Uf = FaceVectorField(mesh)
-    gradU  = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf)
     gradUT = T(gradU)
     S  = StrainRate(gradU, gradUT, U, Uf)
 
@@ -279,8 +243,6 @@ function MULTIPHASE(
     Uface    = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
     Hvface   = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
     rD       = ScalarField(mesh)
-    rho_prev = ScalarField(mesh)
-    prev     = KernelAbstractions.zeros(backend, TF, n_cells)
 
     R_ux    = ones(TF, iterations)
     R_uy    = ones(TF, iterations)
@@ -297,11 +259,9 @@ function MULTIPHASE(
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
-    mueffc = cell_mueff(rho, nu, model.turbulence) # cell mixture μ_eff for the transpose stress
     grad!(gradU) # for the stress term of the first time step
 
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
 
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
@@ -368,21 +328,15 @@ function MULTIPHASE(
             p_rgh, rho, ghf, mesh, moments, config;
             sigma=sigma, kappaf=kappaf, alpha=alpha)
 
-        # gradU of the start-of-step velocity (updated by turbulence! below), mueff of the new alpha
-        transpose_stress && transpose_stress!(
-            divτT, mueff, gradU, boundaries.U, time, config; cell_mueff=mueffc)
 
-        rx, ry, rz = solve_equation!(
-            U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config; rho_prev=rho_prev, time=time)
+        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p_rgh))
 
-        inverse_diagonal!(rD, U_eqn)
+        inverse_diagonal!(rD, U_eqn.eqn)
         interpolate!(rDf, rD)
-
-        remove_pressure_source!(U_eqn, ∇p_rgh)
 
         rp = 0.0
         for i ∈ 1:inner_loops
-            H!(Hv, U_eqn)
+            H!(Hv, U_eqn.eqn)
 
             flux!(mdotf, Hvface)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
@@ -399,14 +353,12 @@ function MULTIPHASE(
 
             div!(div_Hv)
 
-            @. prev = p_rgh.values
-            rp = solve_equation!(p_eqn, p_rgh, boundaries.p_rgh, solvers.p_rgh,
-                                 config; ref=pref, time=time)
+            rp = solve!(p_eqn; reference=pref).initial_residual
 
             grad!(∇p_rgh)
 
             correct_mass_flux_mp!(
-                mdotf, p_eqn, config; previous=prev, time=time)
+                mdotf, p_eqn.eqn, config; previous=boundary_reference(p_eqn), time=time)
 
             pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
             reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
@@ -416,7 +368,7 @@ function MULTIPHASE(
 
         @. p.values = p_rgh.values + (rho.values * gh.values)
 
-        turbulence!(turbulenceModel, model, S, prev, time, config)
+        turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config)
         update_nueff!(nueff, nuf, model.turbulence)
         @. mueff.values = rhof.values * nueff.values
 
@@ -1264,7 +1216,7 @@ function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
     n_bfaces = length(boundary_cellsID)
     n_ifaces = n_faces - n_bfaces
 
-    pterm = p_eqn.model.terms[laplacian_term_index(p_eqn.model.terms)]
+    pterm = laplacian_term(p_eqn.model.terms)
     launch!(_correct_mass_flux!, n_ifaces,
         mdotf, p, pterm.flux, pterm.sign, mdotf.mesh.face_gDiff, faces, n_bfaces)
     KernelAbstractions.synchronize(backend)

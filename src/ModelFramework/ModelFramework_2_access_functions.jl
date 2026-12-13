@@ -1,5 +1,5 @@
-export get_phi, get_flux
-export get_source, get_source_sign
+export get_phi
+export get_source_sign
 export _A, _A0, _b
 export _nzval, _colval, _rowptr
 export get_sparse_fields
@@ -34,14 +34,6 @@ ZDir() = ZDir(3)
 
 @inline get_phi(eqn::ModelEquation{T,M,E,S,P}) where {T,M,E,S,P} = begin 
     eqn.model.terms[1].phi
-end
-
-@inline get_flux(eqn::ModelEquation{T,M,E,S,P}, ti::Integer) where {T,M,E,S,P} = begin 
-    eqn.model.terms[ti].flux
-end
-
-@inline get_source(eqn::ModelEquation{T,M,E,S,P}, ti::Integer) where {T,M,E,S,P} = begin 
-    eqn.model.sources[ti].field
 end
 
 @inline get_source_sign(eqn::ModelEquation{T,M,E,S,P}, ti::Integer) where {T,M,E,S,P} = begin 

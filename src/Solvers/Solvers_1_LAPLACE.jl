@@ -73,27 +73,14 @@ function setup_laplace_solver(
 
 
     @info "Defining models..."
-    T_eqn = (
-        Time{schemes.time}(rhocp, T) #0.0 by default
-        - Laplacian(schemes.laplacian, rDf, T)
-        ==
-        - Source(source_field)
-    ) → ScalarEquation(T, boundaries.T)
-
-    # Krylov preconditioner/workspace are serial-only (distributed uses PETSc PCs)
-    if !is_distributed_mesh(mesh)
-        @info "Initialising preconditioners..."
-        @reset T_eqn.preconditioner = set_preconditioner(solvers, T_eqn)
-
-        @info "Pre-allocating solvers..."
-        @reset T_eqn.solver = _workspace(solvers, T_eqn)
-    end
+    T_eqn = Equation(
+        Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
+        name=:T, mesh, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=Explicit(),
+        petsc_options)
 
     @info "Initialising energy model..."
     energyModel = initialise(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
 
-    # wrap for the linear-solve seam (identity serial / DistributedEqn on a DistributedMesh)
-    T_eqn = wrap_eqn(T_eqn, mesh, solvers, config; petsc_options, label="T")
 
 
     # The part that was previously inside the solver
@@ -103,9 +90,7 @@ function setup_laplace_solver(
 
     @info "Allocating working memory..."
 
-    n_cells = length(mesh.cells)
     TF = _get_float(mesh)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells) 
     R_T = ones(TF, iterations)
     
     # Initial calculations
@@ -146,10 +131,12 @@ function LAPLACE(
     bar = _progress_bar(iterations, progress && !distributed)
 
     sync!(T, mesh, config) # prime ghosts (no-op serial)
+    clock = T_eqn.clock
     for iteration ∈ 1:iterations
         time = iteration*dt_host
+        clock.time = time
 
-        rt = solve_equation!(T_eqn, T, boundaries.T, solvers, config; time=time)
+        rt = solve!(T_eqn).initial_residual
 
         if typeof(model.solid) <: NonUniform
             energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)

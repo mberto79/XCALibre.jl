@@ -66,21 +66,10 @@ initialise!(model.energy.T, 15)
 
 
  @info "Defining models..."
-    T_eqn = (
-        Time{schemes.time}(model.solid.rhocp, model.energy.T) #0.0 by default
-        - Laplacian{schemes.laplacian}(model.solid.rDf, model.energy.T)
-        ==
-        - Source(source_field)
-    ) → ScalarEquation(model.energy.T, config.boundaries.T)
-
-
-@info "Initialising preconditioners..."
-
-@reset T_eqn.preconditioner = set_preconditioner(solvers.preconditioner, T_eqn)
-
-@info "Pre-allocating solvers..."
-
-@reset T_eqn.solver = _workspace(solvers.solver, _b(T_eqn))
+    T_eqn = Equation(
+        Time(model.solid.rhocp, model.energy.T) - Laplacian(model.solid.rDf, model.energy.T)
+        == -Source(source_field);
+        name=:T, mesh, bcs=config.boundaries.T, schemes, solver=solvers, runtime, relaxation=Explicit())
 
 
 # The part that was previously inside the solver
@@ -105,8 +94,8 @@ XCALibre.Solvers.LAPLACE(
     outputWriter, R_T, time
 )
 
-solution_A_matrix = T_eqn.equation.A.parent
-solution_b_vector = T_eqn.equation.b
+solution_A_matrix = T_eqn.eqn.equation.A.parent
+solution_b_vector = T_eqn.eqn.equation.b
 
 expected_A_matrix = [
      4.0  -1.0   0.0  -1.0   0.0   0.0   0.0   0.0   0.0;
@@ -137,3 +126,9 @@ kernel!(R, Dx, rowptr, colval, nzval, x, b; ndrange=2)
 KernelAbstractions.synchronize(CPU())
 
 @test R == [1.0, 1.0] && Dx == [4.0, 6.0] && sum(R) / sum(Dx) ≈ 0.2
+
+# one pass for the outer residual and the Krylov stop norm: R holds b - Ax, then D⁻¹(b - Ax)
+fill!(R, 0.0); fill!(Dx, 0.0)
+XCALibre.Solve._signed_residual!(CPU(), 2)(R, Dx, rowptr, colval, nzval, x, b; ndrange=2)
+KernelAbstractions.synchronize(CPU())
+@test R == [1.0, -1.0] && Dx == [4.0, 6.0] && sum(abs, R) / sum(Dx) ≈ 0.2

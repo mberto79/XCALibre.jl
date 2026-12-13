@@ -47,39 +47,23 @@ function Solve.solve_equation!(
     solve_system!(deqn, solversetup, phi, nothing, config)
 end
 
-# mirrors serial VectorModel solve with one width-3 exchange after all components: a component's
-# solve reads only owned rows, and each residual is taken on x₀ (ghosts current) before its solve
-function Solve.solve_equation!(
-    deqn::DistributedEqn, psi, psiBCs, solversetup, xdir::XDir, ydir::YDir, zdir::ZDir, config;
-    time=nothing)
-    eqn = deqn.eqn
+# bound-equation seams: each component keeps its local residual sums; one exchange of the vector and
+# one all-reduce after the last
+Equations._is3d(dm::DistributedMesh) = Equations._is3d(getfield(dm, :mesh))
+
+function Equations._component_solve!(deqn::DistributedEqn, e, φ, dir, k)
+    deqn.red[2k - 1], deqn.red[2k] = _local_residual!(deqn, dir, Equations._config(e))
+    _solve_owned!(deqn, φ, dir)
+    zero(eltype(deqn.red))
+end
+
+function Equations._finish_components(deqn::DistributedEqn, e, res, is3d)
     red = deqn.red
-    discretise!(eqn, psi, config, rho_prev=eqn.model.terms[1].flux, time=time)
-    update_equation!(eqn, config)
-    apply_boundary_conditions!(eqn, psiBCs, xdir, time, config)
-    implicit_relaxation_diagdom!(eqn, psi.x.values, solversetup.relax, xdir, config)
-    red[1], red[2] = _local_residual!(deqn, xdir, config)
-    _solve_owned!(deqn, psi.x, xdir)
-
-    update_equation!(eqn, config)
-    apply_boundary_conditions!(eqn, psiBCs, ydir, time, config)
-    implicit_relaxation_diagdom!(eqn, psi.y.values, solversetup.relax, ydir, config)
-    red[3], red[4] = _local_residual!(deqn, ydir, config)
-    _solve_owned!(deqn, psi.y, ydir)
-
-    is3d = psi.mesh.mesh isa Mesh3
-    red[5], red[6] = zero(eltype(red)), zero(eltype(red))
-    if is3d
-        update_equation!(eqn, config)
-        apply_boundary_conditions!(eqn, psiBCs, zdir, time, config)
-        implicit_relaxation_diagdom!(eqn, psi.z.values, solversetup.relax, zdir, config)
-        red[5], red[6] = _local_residual!(deqn, zdir, config)
-        _solve_owned!(deqn, psi.z, zdir)
-    end
-    sync!(psi, psi.mesh, config)
+    is3d || (red[5] = red[6] = zero(eltype(red)))
+    sync!(e.unknown, e.mesh, Equations._config(e))
     _allreduce!(deqn)
-    resz = is3d ? _scaled(red[5], red[6]) : zero(_get_float(psi.mesh))
-    return _scaled(red[1], red[2]), _scaled(red[3], red[4]), resz
+    rz = is3d ? _scaled(red[5], red[6]) : zero(eltype(red))
+    _scaled(red[1], red[2]), _scaled(red[3], red[4]), rz
 end
 
 _solve_owned!(deqn, result, component) = begin

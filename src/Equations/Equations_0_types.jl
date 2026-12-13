@@ -1,0 +1,114 @@
+export DiagonalDominance, Implicit, Explicit, NeighbourAverage, Own, SolveStats
+
+"""
+    DiagonalDominance()
+
+Matrix relaxation that raises each diagonal to `max(|a_P|, Σ|a_N|)/α` and moves the difference
+to the right-hand side with the current value, `α` being `relax` of the solver settings. The
+default relaxation of an `Equation`.
+"""
+struct DiagonalDominance end
+
+"""
+    Implicit()
+
+Matrix relaxation `a_P ← a_P/α`, `b ← b + (1 - α) a_P φ`, `α` being `relax` of the solver settings.
+"""
+struct Implicit end
+
+"""
+    Explicit()
+
+No matrix relaxation: `solve!` keeps a copy of the unknown before the solve, and `relax!(eqn)`
+blends the solution towards it, `φ ← φ₀ + α(φ - φ₀)`. Used by pressure equations.
+"""
+struct Explicit end
+
+const RelaxationMode = Union{DiagonalDominance,Implicit,Explicit}
+
+"""
+    NeighbourAverage()
+
+Bounds of a non-negative unknown applied after its solve: a negative cell value is replaced by
+the average of the positive values of its neighbours.
+"""
+struct NeighbourAverage end
+
+"""
+    Own()
+
+Storage keyword of an `Equation`: its matrix and right-hand side are its own, not shared with
+the other equations of the same kind.
+"""
+struct Own end
+
+"""
+    SolveStats
+
+Statistics of one linear solve (one component of a vector unknown): `initial_residual`, the scaled
+residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve; `final_residual` (`NaN` where the linear solver
+does not report it); `iterations` (`-1` where not reported); `converged`; `seconds`, host time of
+the call (the device may still be working when it returns).
+"""
+# explicit part of a ViscousStress term, added to the sources as Source(work, sign)
+struct StressPart{W,M,C,G,B,S}
+    work::W
+    mu::M
+    cell::C
+    grad::G
+    bcs::B
+    explicit::Bool
+    sign::S
+end
+Adapt.@adapt_structure StressPart
+
+struct SolveStats{F<:Real}
+    initial_residual::F
+    final_residual::F
+    iterations::Int
+    converged::Bool
+    seconds::Float64
+end
+SolveStats{F}() where F = SolveStats{F}(F(NaN), F(NaN), 0, false, 0.0)
+
+# run-time state of a bound equation; the only mutable part
+mutable struct EquationState{N,F}
+    stats::NTuple{N,SolveStats{F}}
+    relaxable::Bool
+end
+
+# descriptions record a field and options and allocate nothing; bind! makes the bound object
+struct GradDescription{F,B}
+    field::F
+    limited::Bool
+    buffer::B
+end
+struct FaceDescription{F,B,FB}
+    field::F
+    bcs::B
+    buffer::FB
+end
+struct DivDescription{F,R}
+    flux::F
+    result::R
+end
+
+"""
+    Bindings(; mesh, schemes, boundaries, fields, clock=run_clock(F))
+
+Binds the `grad`, `face` and `div` descriptions of a solver and its models with `bind!`. `fields`
+names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
+name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
+identical when they name the same field, gradient scheme, limiter and `limited` flag. An
+`Equation` bound with `bindings=b` reads from `b` the gradients its convection scheme and its
+`ViscousStress` term use.
+"""
+struct Bindings{K,S,B,N}
+    common::K # (; mesh, clock), given to every bound object
+    schemes::S
+    boundaries::B
+    fields::N
+    bound::Vector{Tuple{Type,AbstractField,Tuple,AbstractField}}
+end
+Bindings(; mesh, schemes, boundaries, fields::NamedTuple, clock=run_clock(_get_float(mesh))) =
+    Bindings((; mesh, clock), schemes, boundaries, fields, Tuple{Type,AbstractField,Tuple,AbstractField}[])

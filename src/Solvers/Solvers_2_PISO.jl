@@ -47,10 +47,8 @@ function piso!(
 end
 
 function PISO(
-    model, turbulenceModel, ∇p, U_eqn, p_eqn, config; 
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true, restart=nothing,
-    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
-    transpose_stress=true
+    model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU, fields,
+    output=VTK(), pref=nothing, inner_loops=2, progress=true, restart=nothing, transpose_stress=true
     )
     
     # Extract model variables and configuration
@@ -61,17 +59,10 @@ function PISO(
     (; iterations, write_interval) = runtime
     (; backend) = hardware
 
-    # wrapped eqns solve through the seam; raw eqns are assembled/discretised in place
-    U_deqn, p_deqn = U_eqn, p_eqn
-    U_eqn, p_eqn = unwrap_eqn(U_eqn), unwrap_eqn(p_eqn)
     distributed = is_distributed_mesh(mesh)
 
     postprocess = convert_time_to_iterations(postprocess,model,host_dt(runtime, _get_float(mesh)),iterations)
-    mdotf = get_flux(U_eqn, 2)
-    nueff = get_flux(U_eqn, 3)
-    rDf = get_flux(p_eqn, 1)
-    divHv = get_source(p_eqn, 1)
-    divτT = get_source(U_eqn, 2)
+    (; mdotf, nueff, rDf, divHv) = fields
 
     # a negative write_interval writes nothing, so the writer (host mesh copy, VTK strings) is never built
     outputWriter = signbit(write_interval) ? nothing : initialise_writer(output, model.domain)
@@ -84,21 +75,14 @@ function PISO(
     Uf = FaceVectorField(mesh)
     S = StrainRate(gradU, gradUT, U, Uf)
 
-    n_cells = length(mesh.cells)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
-    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
     Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
     div_Hv = Div(mdotf; mesh, result=divHv)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
-    TI = _get_int(mesh)
-    # prev = zeros(TF, n_cells)
-    # prev = _convert_array!(prev, backend)
-    prev = KernelAbstractions.zeros(backend, TF, n_cells)
-    p_boundary_reference = similar(prev)
 
     # Pre-allocate vectors to hold residuals
     R_ux = ones(TF, iterations)
@@ -121,11 +105,9 @@ function PISO(
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nu, model.turbulence)
-    nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
-    xdir, ydir, zdir = XDir(), YDir(), ZDir()
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
-    lagged = LaggedTerms(U_eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
+    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
+    lagged = LaggedTerms(U_eqn.eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
         evaluate=explicit_terms(turbulenceModel, model, S, nueff, nu, time, config))
 
     dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt
@@ -142,59 +124,30 @@ function PISO(
         begin_time_flux!(tflux, mdotf, U, nothing, nothing, dt; pressure=(p, ∇p))
         extrapolate_lagged!(lagged, time, dt, config) # explicit terms at the time level of the scheme
 
-        # gradU and nueff of the start-of-step velocity (updated by turbulence! below)
-        transpose_stress && transpose_stress!(
-            divτT, nueff, gradU, boundaries.U, time, config; cell_mueff=nueffc)
-
-        rx, ry, rz = solve_equation!(
-            U_deqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config; time=time)
+        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p))
 
         # Pressure correction
-        inverse_diagonal!(rD, U_eqn)
+        inverse_diagonal!(rD, U_eqn.eqn)
         interpolate!(rDf, rD)
         correct_interpolation_periodic(rDf, rD, boundaries.U, config)
-        remove_pressure_source!(U_eqn, ∇p)
 
         rp = 0.0
         for i ∈ 1:inner_loops
-            H!(Hv, U_eqn)
+            H!(Hv, U_eqn.eqn)
 
             flux!(mdotf, Hvface)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config)
             div!(div_Hv)
 
-            # Pressure calculations (previous implementation)
-            # @. prev = p.values
-            foreach_cell(prev) do i
-                prev[i] = p[i]
-            end
-            @. p_boundary_reference = p.values
-            if ncorrectors == 0
-                rp = solve_equation!(
-                    p_deqn, p, boundaries.p, solvers.p, config; ref=pref, time=time)
-            end
-
-            # Every pressure solve carries the explicit non-orthogonal source (see CSIMPLE)
-            for j ∈ 1:nonorthogonal_solves(ncorrectors)
-                grad!(∇p)
-                @. p_boundary_reference = p.values
-                discretise!(p_eqn, p, config)
-                apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
-                setReference!(p_deqn, pref, 1, config)
-                nonorthogonal_face_correction(
-                    p_eqn, ∇p, rDf, config; correction=nonorthogonal_flux)
-                distributed || update_preconditioner!(p_eqn.preconditioner, p.mesh, config)
-                rp = solve_system!(p_deqn, solvers.p, p, nothing, config)
-            end
+            rp = solve!(p_eqn; reference=pref).initial_residual
 
             # Close continuity before relaxing pressure for the velocity correction.
             correct_mass_flux!(
-                mdotf, p_eqn, config;
-                previous=p_boundary_reference, time=time,
-                nonorthogonal=nonorthogonal_flux)
+                mdotf, p_eqn.eqn, config;
+                previous=boundary_reference(p_eqn), time=time,
+                nonorthogonal=p_eqn.correction)
 
-            pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
-            relax!(p, prev, pressure_relaxation)
+            relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
             grad!(∇p)
             correct_velocity!(U, Hv, ∇p, rD)
 
@@ -202,7 +155,7 @@ function PISO(
 
         # correct_mass_flux!(mdotf, p, rDf, config) # new approach
 
-    turbulence!(turbulenceModel, model, S, prev, time, config)
+    turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config)
     update_nueff!(nueff, nu, model.turbulence)
 
 

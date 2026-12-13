@@ -1,6 +1,6 @@
 export AbstractOperator, AbstractSource, AbstractEquation   
-export Operator, Source, Src
-export Time, Laplacian, Divergence, Si, time_operator
+export Operator, Source, Src, Production, AbstractSourceTerm, source_field
+export Time, Laplacian, Divergence, ViscousStress, Si, time_operator, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
 export spindex, spindex_csc
@@ -87,21 +87,104 @@ Si(flux, phi) = Operator(
     flux, phi, 1, Si()
 )
 
+# DESCRIPTIONS
+
+"""
+    One()
+
+Unit coefficient of a term, as in `Time(U)` (`∂U/∂t`).
+"""
+struct One end
+
+# a term whose scheme is bound later from the unknown's `Schemes` (or from `scheme=`)
+struct Unbound{K,S}
+    scheme::S
+end
+Unbound{K}(scheme) where K = Unbound{K,typeof(scheme)}(scheme)
+
+"""
+    Time(coefficient, φ)
+    Time(φ)
+
+Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`; the time scheme is bound from the
+schemes of `φ` when the equation is bound.
+"""
+Time(flux, phi) = Operator(flux, phi, 1, Unbound{Time}(nothing))
+Time(phi::AbstractField) = Time(One(), phi)
+
+"""
+    Laplacian(Γ, φ; scheme=nothing)
+
+Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`. The scheme is bound from the
+schemes of `φ` unless `scheme` is given.
+"""
+Laplacian(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Laplacian}(scheme))
+
+"""
+    Divergence(ṁ, φ; scheme=nothing)
+
+Convection `∇·(ṁ φ)` of the unknown `φ` by the face flux `ṁ`. The scheme is bound from the
+schemes of `φ` unless `scheme` is given; a gradient the scheme requires is bound with it.
+"""
+Divergence(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Divergence}(scheme))
+
+"""
+    ViscousStress(μ, U)
+
+Viscous stress `∇·[μ(∇U + ∇Uᵀ - ⅔(∇·U)I)]` of the velocity `U` with face viscosity `μ` (`ν_eff` or
+`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`,
+computed on the first outer pass of each step from the declared gradient of `U` (the `gradients`
+of `Equation`) and added after the other sources.
+"""
+struct ViscousStress end
+ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)
+# `cell`: cell view of μ for interior faces; `explicit=false` leaves out the explicit part (a solver's transpose_stress=false)
+_viscous_stress(mu, U, cell, explicit) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell, explicit)))
+
 # SOURCES
 
-# Base Source
-struct Src{F,S} <: AbstractSource
-    field::F 
-    sign::S 
-    # type::T
+"""
+    AbstractSourceTerm
+
+Explicit source on the right-hand side of an equation, `∫ S dV` with `S` read per cell from
+`source_field(t)`. A subtype tags the role of a source (`Production`) so boundary conditions can
+dispatch on it; every subtype is assembled as a `Source` of the same field and sign.
+"""
+abstract type AbstractSourceTerm <: AbstractSource end
+
+"""
+    Source(field)
+
+Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field.
+"""
+struct Source{F,S} <: AbstractSourceTerm
+    field::F
+    sign::S
 end
-Adapt.@adapt_structure Src
-
-# Source types
-
-struct Source end
 Adapt.@adapt_structure Source
-Source(f::T) where T = Src(f, 1)
+Source(f) = Source(f, 1)
+
+"""
+    Production(field)
+
+A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation).
+Wall functions dispatch on it; it is assembled exactly as `Source(field)`.
+"""
+struct Production{F,S} <: AbstractSourceTerm
+    field::F
+    sign::S
+end
+Adapt.@adapt_structure Production
+Production(f) = Production(f, 1)
+
+source_field(s::AbstractSourceTerm) = s.field
+_flip(s::Source) = Source(s.field, -s.sign)
+_flip(s::Production) = Production(s.field, -s.sign)
+
+# lowered before assembly so every tagged source shares the kernel of `Source`
+_lower_source(s::AbstractSourceTerm) = Source(s.field, s.sign)
+
+const Src = Source
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}
@@ -156,7 +239,6 @@ _extend_matrix(BC, mesh, i, j) = begin
     return i, j
 end
 
-# ScalarEquation(mesh::AbstractMesh) = begin
 ScalarEquation(phi::ScalarField, BCs) = begin
     mesh = phi.mesh
     nCells = length(mesh.cells)

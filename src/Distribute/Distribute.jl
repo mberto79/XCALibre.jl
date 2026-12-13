@@ -17,6 +17,8 @@ using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.ModelPhysics
 using XCALibre.Calculate
+using XCALibre.Equations
+import XCALibre.Equations as Equations
 using XCALibre.Solvers
 import XCALibre.Fields: initialise!
 import XCALibre.Solvers: global_max, _base_mesh

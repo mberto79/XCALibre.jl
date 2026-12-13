@@ -21,11 +21,12 @@ struct KEquation{S,SF,C} <: AbstractLESModel
 end
 Adapt.@adapt_structure KEquation
 
-struct KEquationModel{T,D,S1,S2,E1,WS,L}
+struct KEquationModel{T,D,S1,S2,E1,W,WS,L}
     turbulence::T
-    Δ::D 
+    Δ::D
     magS::S1
     k_eqn::E1
+    work::W # coefficients and sources of the k equation
     state::S2
     wall_scratch::WS
     levels::L   # lagged copy and old level of k under Crank-Nicolson (`nothing` otherwise)
@@ -81,40 +82,33 @@ function initialise(
     mesh = model.domain
     (; k, nut) = turbulence
     (; rho) = model.fluid
-    eqn = peqn.equation
-    
+
     magS = ScalarField(mesh)
     Δ = ScalarField(mesh)
     Pk = ScalarField(mesh)
     mueffk = FaceScalarField(mesh)
     Dkf = ScalarField(mesh)
     divU = ScalarField(mesh)
-    kSource = ScalarField(mesh)
 
     delta!(Δ, mesh, config)
 
-    k_eqn = (
-            Time{schemes.k.time}(rho, k)
-            + Divergence(schemes.k.divergence, mdotf, k) 
-            - Laplacian(schemes.k.laplacian, mueffk, k) 
-            + Si(Dkf,k) # Dkf = (Ce*rho*sqrt(k)/Δ)*k
-            + Si(divU,k) # Needs adding
-            ==
-            Source(Pk)
-        ) → eqn
+    levels = scheme_levels(schemes.k.time, (k=k,), mesh)
+    k_eqn = Equation(
+        Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k)
+        + Si(Dkf, k) + Si(divU, k) == Source(Pk);
+        name=:k, mesh, bcs=config.boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
 
-    @reset k_eqn.preconditioner = set_preconditioner(solvers.k, k_eqn)
-    @reset k_eqn.solver = _workspace(solvers.k, k_eqn)
-    
     initial_residual = ((:k, 1.0),)
     return KEquationModel(
         turbulence, 
         Δ, 
         magS, 
         k_eqn,
+        (; Pk, mueffk, Dkf, divU),
         ModelState(initial_residual, false),
         wall_scratch(mesh, config.boundaries, config),
-        transport_levels(k_eqn, (k=k,), mesh)
+        levels
     ), config
 end
 
@@ -148,11 +142,7 @@ function turbulence!(
     (; U, Uf, gradU) = S
     (; Δ, magS) = les
 
-    Pk = get_source(k_eqn, 1)
-    mdotf = get_flux(k_eqn, 2)
-    mueffk = get_flux(k_eqn, 3)
-    Dkf = get_flux(k_eqn, 4)
-    divU = get_flux(k_eqn, 5)
+    (; Pk, mueffk, Dkf, divU) = les.work
 
     grad!(gradU)
     lagged_coefficients!(les.levels, (k=k,))
@@ -173,16 +163,7 @@ function turbulence!(
         divU[i] = twoThirds*rhoi*tr(gradUi)
     end
     
-    # Solve k equation
-    # prev .= k.values
-    discretise!(k_eqn, old_level(les.levels, :k, k), config; time)
-    apply_boundary_conditions!(k_eqn, boundaries.k, nothing, time, config)
-    # implicit_relaxation!(k_eqn, k.values, solvers.k.relax, nothing, config)
-    implicit_relaxation_diagdom!(k_eqn, k.values, solvers.k.relax, nothing, config)
-    update_preconditioner!(k_eqn.preconditioner, mesh, config)
-    k_res = solve_system!(k_eqn, solvers.k, k, nothing, config)
-    bound!(k, prev, config)
-    # relax!(k, prev, solvers.k.relax)
+    k_res = solve!(k_eqn).initial_residual
 
     foreach_cell(nut) do i
         nut[i] = coeffs.ck*Δ[i]*sqrt(k[i])

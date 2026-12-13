@@ -71,23 +71,22 @@ dm2 = distribute(gm2; comm=comm)
 model2, config2 = incompressible_case(dm2, bfs_bcs; iterations=3)
 # capture the wrapped eqns the solver body receives, after the body has run: its iterations set
 # the face viscosity, mass flux and pressure source, so the measured solves are non-trivial
-captured = setup_incompressible_solvers(
-    (args...; kwargs...) -> (SIMPLE(args...; kwargs...); args), model2, config2)
+captured, captured_kw = setup_incompressible_solvers(
+    (args...; inner_loops, kwargs...) -> (SIMPLE(args...; kwargs...); (args, kwargs)), model2, config2)
 _, _, ∇p, U_deqn, p_deqn, config2 = captured
 (; U, p) = model2.momentum
 bcs2 = config2.boundaries
 U_eqn, p_eqn = unwrap_eqn(U_deqn), unwrap_eqn(p_deqn)
-mdotf = XCALibre.ModelFramework.get_flux(U_eqn, 2)
-xdir, ydir, zdir = XCALibre.ModelFramework.XDir(), XCALibre.ModelFramework.YDir(), XCALibre.ModelFramework.ZDir()
+(; mdotf) = captured_kw[:fields]
 
-usolve!() = solve_equation!(U_deqn, U, bcs2.U, config2.solvers.U, xdir, ydir, zdir, config2)
-psolve_eqn!() = solve_equation!(p_deqn, p, bcs2.p, config2.solvers.p, config2; ref=nothing)
+usolve!() = solve!(U_deqn, -∇p)
+psolve_eqn!() = solve!(p_deqn)
 
 # a solve that stops at once (zero face viscosity: no interior matrix) would measure nothing
 ksp_state(d) = (s = d.solver; (Int(PETSc.LibPETSc.KSPGetConvergedReason(s.petsclib, s.ksp)),
     Int(PETSc.LibPETSc.KSPGetIterationNumber(s.petsclib, s.ksp))))
-usolve!(); u_reason, u_its = ksp_state(U_deqn)
-psolve_eqn!(); p_reason, p_its = ksp_state(p_deqn)
+usolve!(); u_reason, u_its = ksp_state(U_deqn.seam)
+psolve_eqn!(); p_reason, p_its = ksp_state(p_deqn.seam)
 usolve!(); psolve_eqn!() # warmup
 p_prev = similar(p.values)
 copyto!(p_prev, p.values)
@@ -120,11 +119,8 @@ println("PERF5 rank=$rank ueqn=$a_ueqn peqn=$a_peqn sym=$a_sym cmf=$a_cmf " *
     @test a_ueqn <= 98_304 + 8_192 * max(1, length(dm2.procs))
     @test a_peqn <= 40_960 + 4_096 * max(1, length(dm2.procs))
 
-    @test (@inferred solve_equation!(
-        U_deqn, U, bcs2.U, config2.solvers.U, xdir, ydir, zdir, config2)) isa
-        Tuple{Float64,Float64,Float64}
-    @test (@inferred solve_equation!(
-        p_deqn, p, bcs2.p, config2.solvers.p, config2; ref=nothing)) isa Float64
+    @test (@inferred solve!(U_deqn, -∇p)) isa NTuple{3,SolveStats{Float64}}
+    @test (@inferred solve!(p_deqn)) isa SolveStats{Float64}
     @test (@inferred update_time_step!(dtc, model2, config2, 2)) isa TimeStepControl
 end
 

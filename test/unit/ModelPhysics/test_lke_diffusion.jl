@@ -84,9 +84,9 @@ using Test
     @test rans.nueffωS.values ≈ nu .+ σω .* γ .* k0 ./ ω0 rtol=1e-12
     @test rans.nueffkS.values ≈ nu .+ σk .* γ .* k0 ./ max.(ω, 1e-15) rtol=1e-12
 
-    nueffkL = get_flux(rans.kl_eqn, 3).values
-    nueffk  = get_flux(rans.k_eqn, 3).values
-    nueffω  = get_flux(rans.ω_eqn, 3).values
+    nueffkL = rans.work.nueffkL.values
+    nueffk  = rans.work.nueffk.values
+    nueffω  = rans.work.nueffω.values
     patch(name) = mesh.boundaries[boundary_index(mesh.boundaries, name)].IDs_range
     owner = mesh.boundary_cellsID
 

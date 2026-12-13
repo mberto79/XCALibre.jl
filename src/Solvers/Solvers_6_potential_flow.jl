@@ -43,19 +43,11 @@ function potential_flow!(
     divphi = ScalarField(mesh)
     phif = FaceScalarField(mesh)
     unit_flux = ConstantScalar(one(TF))
-    Phi_eqn = (
-        -Laplacian(schemes.p.laplacian, unit_flux, Phi) == -Source(divphi)
-    ) → ScalarEquation(Phi, potential_BCs)
-
-    # Krylov preconditioner/workspace are serial-only (distributed solves through PETSc PCs)
-    distributed = is_distributed_mesh(mesh)
-    if !distributed
-        @reset Phi_eqn.preconditioner = set_preconditioner(
-            solvers.p, Phi_eqn)
-        @reset Phi_eqn.solver = _workspace(solvers.p, Phi_eqn)
-    end
-    Phi_deqn = wrap_eqn(Phi_eqn, mesh, solvers.p, config; petsc_options, label="Phi")
-    Phi_eqn = unwrap_eqn(Phi_deqn)
+    clock = Clock(TF; time=time_value)
+    gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
+    Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
+        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p, runtime=config.runtime,
+        relaxation=Explicit(), correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
 
     if from_rest # the initial flux comes from the boundary conditions only
         fill!(U.x.values, zero(TF)); fill!(U.y.values, zero(TF)); fill!(U.z.values, zero(TF))
@@ -67,42 +59,10 @@ function potential_flow!(
 
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
-    previous = similar(Phi.values)
-    @. previous = Phi.values
-    nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
-
-    residual = zero(TF)
-    if ncorrectors == 0
-        residual = solve_equation!(
-            Phi_deqn, Phi, potential_BCs, solvers.p, potential_config;
-            ref=reference, time=time_value,
-        )
-    end
-
-    gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock=Clock(TF; time=time_value))
-    # Every potential solve carries the explicit non-orthogonal source (ncorrectors + 1 solves)
-    for _ in 1:nonorthogonal_solves(ncorrectors)
-        grad!(gradPhi)
-        # The flux correction reads the owner value this assembly was built from.
-        @. previous = Phi.values
-        discretise!(Phi_eqn, Phi, potential_config)
-        apply_boundary_conditions!(
-            Phi_eqn, potential_BCs, nothing, time_value, potential_config)
-        setReference!(Phi_deqn, reference, 1, potential_config)
-        nonorthogonal_face_correction(
-            Phi_eqn, gradPhi, unit_flux, potential_config;
-            correction=nonorthogonal_flux)
-        distributed || update_preconditioner!(
-            Phi_eqn.preconditioner, mesh, potential_config)
-        residual = solve_system!(
-            Phi_deqn, solvers.p, Phi, nothing, potential_config)
-    end
-
+    residual = solve!(Phi_eqn; reference).initial_residual
     correct_mass_flux!(
-        phif, Phi_eqn, potential_config;
-        previous=previous, time=time_value,
-        nonorthogonal=nonorthogonal_flux,
-    )
+        phif, Phi_eqn.eqn, potential_config;
+        previous=boundary_reference(Phi_eqn), time=time_value, nonorthogonal=Phi_eqn.correction)
     moments = KernelAbstractions.allocate(backend, TF, length(mesh.cells), 9)
     reconstruct!(U, phif, moments, potential_config)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only

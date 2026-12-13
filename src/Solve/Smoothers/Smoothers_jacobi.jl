@@ -90,10 +90,8 @@ end
 function _smoother_launch(
     backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
     )
-    ndrange = length(x)
-    kernel! = _sized(_apply_smoother_gpu!, backend, workgroup, ndrange)
     for _ ∈ 1:smoother.loops
-        kernel!(smoother, x, b, nzval, colval, rowptr, diag_nz)
+        launch!(_apply_smoother_gpu!, length(x), smoother, x, b, nzval, colval, rowptr, diag_nz)
         # KernelAbstractions.synchronize(backend)
         @inbounds x .= smoother.x_temp
     end

@@ -123,8 +123,7 @@ function _diagonal_positions(A)
     rowptr = _rowptr(A)
     n = Int(_m(A))
     dptr = similar(rowptr, n)
-    kernel! = _diagonal_positions!(_setup(get_backend(rowptr), 256, n)...)
-    kernel!(dptr, rowptr, _colval(A))
+    launch!(_diagonal_positions!, n, dptr, rowptr, _colval(A))
     dptr
 end
 
@@ -144,10 +143,8 @@ end
 _lowprecision_operator(A, nzval) = csr_operator(_rowptr(A), _colval(A), nzval, Int(_m(A)))
 
 function csr_operator(rowptr, colval, nzval::AbstractVector{T}, n) where T
-    backend = get_backend(nzval)
     apply! = (res, v, α, β) -> begin
-        kernel! = _csr_mul!(_setup(backend, 256, n)...)
-        kernel!(res, rowptr, colval, nzval, v, α, β)
+        launch!(_csr_mul!, n, res, rowptr, colval, nzval, v, α, β)
         res
     end
     LinearOperator{T,typeof(nzval)}(n, n, false, false, apply!, apply!, apply!)
@@ -155,10 +152,8 @@ end
 
 # off-diagonals in nzval (zero on the diagonal) plus a separate diagonal, on vectors like proto
 function csr_operator(rowptr, colval, nzval, diag, proto::AbstractVector{T}, n) where T
-    backend = get_backend(diag)
     apply! = (res, v, α, β) -> begin
-        kernel! = _csr_diag_mul!(_setup(backend, 256, n)...)
-        kernel!(res, rowptr, colval, nzval, diag, v, α, β)
+        launch!(_csr_diag_mul!, n, res, rowptr, colval, nzval, diag, v, α, β)
         res
     end
     LinearOperator{T,typeof(proto)}(n, n, false, false, apply!, apply!, apply!)
@@ -235,10 +230,9 @@ _skips_correction(rnorm, target, setup) =
 function _mixed_correction!(ws::MixedWorkspace{MixedF32}, A, b, values, rtol, target, setup, config, mesh;
         solve=true)
     (; itmax, atol) = setup
-    (; backend, workgroup) = config.hardware
     n = length(values)
-    kernel! = _sized(_mixed_residual!, backend, workgroup, n)
-    kernel!(ws.r, _data(ws.dinv), ws.nzval, _rowptr(A), _colval(A), _nzval(A), ws.dptr, values, b)
+    launch!(_mixed_residual!, n, ws.r, _data(ws.dinv), ws.nzval, _rowptr(A), _colval(A), _nzval(A), ws.dptr,
+        values, b)
     rnorm = Float64(norm(ws.dinv))
     (!solve || _skips_correction(rnorm, target, setup)) && return 0, rnorm
     # A is unchanged by later corrections of the same solve
@@ -249,8 +243,7 @@ function _mixed_correction!(ws::MixedWorkspace{MixedF32}, A, b, values, rtol, ta
     krylov_solve!(ws.krylov, ws.opA, ws.r; _mixed_shadow(ws)..., kw...)
     _broke_down(ws.krylov, itmax) && krylov_solve!(ws.krylov, ws.opA, ws.r; c=_fallback_shadow!(ws.c), kw...)
     _correction_broke_down(ws, itmax) && return Krylov.iteration_count(ws.krylov), rnorm
-    kernel! = _sized(_add_correction!, backend, workgroup, n)
-    kernel!(values, ws.krylov.x, one(eltype(values)))
+    launch!(_add_correction!, n, values, ws.krylov.x, one(eltype(values)))
     Krylov.iteration_count(ws.krylov), rnorm
 end
 
@@ -260,23 +253,19 @@ end
 function _mixed_correction!(ws::MixedWorkspace{MixedF16}, A, b, values, rtol, target, setup, config, mesh;
         solve=true)
     (; itmax, atol) = setup
-    hardware = config.hardware
-    (; backend, workgroup) = hardware
     rowptr, colval, nzval = _rowptr(A), _colval(A), _nzval(A)
     T = _work_type(ws.precision)
     F = eltype(values)
     n = length(values)
-    kernel! = _sized(_inv_sqrt_diagonal!, backend, workgroup, n)
-    kernel!(ws.s, ws.dptr, nzval)
-    kernel! = _sized(_mixed_residual_compensated!, backend, workgroup, n)
-    kernel!(ws.rfull, ws.comp.ad, ws.nzval, ws.comp.diag, ws.dinv, rowptr, colval, nzval, values, b, ws.s)
+    launch!(_inv_sqrt_diagonal!, n, ws.s, ws.dptr, nzval)
+    launch!(_mixed_residual_compensated!, n,
+        ws.rfull, ws.comp.ad, ws.nzval, ws.comp.diag, ws.dinv, rowptr, colval, nzval, values, b, ws.s)
     # tolerances apply to D⁻¹(b - Ax), not the scaled residual
     rnorm = norm(ws.comp.ad)
     snorm = norm(ws.rfull)
     (!solve || iszero(snorm) || _skips_correction(rnorm, target, setup)) && return 0, rnorm
     # unit 2-norm: Krylov's dot products return T and n·max² overflows Float16
-    kernel! = _sized(_scale_cast!, backend, workgroup, n)
-    kernel!(ws.r, ws.rfull, inv(snorm))
+    launch!(_scale_cast!, n, ws.r, ws.rfull, inv(snorm))
     # Krylov.jl sees S·(b - Ax)/‖S·(b - Ax)‖, so the target becomes a relative reduction
     atol_c, rtol_c = _correction_tol(atol, rtol, target, rnorm)
     kw = (; _stop_kwargs(ws.krylov, ws.P, nothing, T(atol_c/rnorm), T(rtol_c), one(T))..., itmax=itmax,
@@ -285,18 +274,15 @@ function _mixed_correction!(ws::MixedWorkspace{MixedF16}, A, b, values, rtol, ta
     _broke_down(ws.krylov, itmax) && krylov_solve!(ws.krylov, ws.opA, ws.r; c=_fallback_shadow!(ws.c), kw...)
     _correction_broke_down(ws, itmax) && return Krylov.iteration_count(ws.krylov), rnorm
     d = ws.krylov.x
-    ω = _step_length(ws, A, d, hardware)
-    kernel! = _sized(_add_scaled_correction!, backend, workgroup, n)
-    kernel!(values, d, ws.s, F(ω))
+    ω = _step_length(ws, A, d)
+    launch!(_add_scaled_correction!, n, values, d, ws.s, F(ω))
     Krylov.iteration_count(ws.krylov), rnorm
 end
 
 # ω minimising ‖S·(b - Ax) - ω·S·A·S·d‖₂
-function _step_length(ws, A, d, hardware)
-    (; backend, workgroup) = hardware
+function _step_length(ws, A, d)
     (; ad) = ws.comp
-    kernel! = _sized(_correction_product!, backend, workgroup, length(ad))
-    kernel!(ad, _rowptr(A), _colval(A), _nzval(A), ws.s, d)
+    launch!(_correction_product!, length(ad), ad, _rowptr(A), _colval(A), _nzval(A), ws.s, d)
     den = dot(ad, ad)
     iszero(den) ? zero(den) : dot(ws.rfull, ad)/den
 end

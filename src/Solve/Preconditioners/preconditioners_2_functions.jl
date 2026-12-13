@@ -33,21 +33,13 @@ begin
 end
 
 function update_preconditioner!(P::Preconditioner{NormDiagonal,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
-    # backend = _get_backend(mesh)
-
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    
     A = P.A
     nzval_array = _nzval(A)
     colptr_array = _rowptr(A)
 
     storage = P.storage
 
-    ndrange = _m(A)
-    kernel! = _sized(update_NormDiagonal!, backend, workgroup, ndrange)
-    kernel!(colptr_array, nzval_array, storage)
-    # KernelAbstractions.synchronize(backend)
+    launch!(update_NormDiagonal!, _m(A), colptr_array, nzval_array, storage)
 end
 
 @kernel function update_NormDiagonal!(rowptr, nzval, storage)
@@ -63,11 +55,8 @@ end
 end
 
 function update_preconditioner!(P::Preconditioner{Jacobi,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
-    (; backend, workgroup) = config.hardware
     (; dinv, diag_nz) = P.storage
-    ndrange = length(dinv)
-    kernel! = _sized(update_Jacobi!, backend, workgroup, ndrange)
-    kernel!(_nzval(P.A), diag_nz, dinv)
+    launch!(update_Jacobi!, length(dinv), _nzval(P.A), diag_nz, dinv)
 end
 
 @kernel function update_Jacobi!(nzval, diag_nz, dinv)
@@ -84,7 +73,7 @@ function diagonal_nz(A)
     rowptr, colval = _rowptr(A), _colval(A)
     m = length(rowptr) - 1
     diag_nz = KernelAbstractions.zeros(_active_backend(backend), eltype(rowptr), m)
-    _diagonal_nz!(_setup(backend, 256, m)...)(diag_nz, rowptr, colval)
+    launch!(_diagonal_nz!, m, diag_nz, rowptr, colval)
     diag_nz
 end
 
@@ -117,11 +106,9 @@ _n(A::SparseXCSR) = parent(A).n
 # LinearOperators' opDiagonal applies the diagonal with a serial broadcast, once (Cg) or twice
 # (Bicgstab) per Krylov iteration; threading it is worth 6% of every Krylov iteration.
 function diagonal_operator(d::AbstractVector{T}) where T
-    backend = get_backend(d)
     n = length(d)
     apply! = (res, v, α, β) -> begin
-        kernel! = _diagonal_mul!(_setup(backend, 256, n)...)
-        kernel!(res, d, v, α, β)
+        launch!(_diagonal_mul!, n, res, d, v, α, β)
         res
     end
     LinearOperator{T,typeof(d)}(n, n, true, isreal(d), apply!, apply!, apply!)

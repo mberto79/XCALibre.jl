@@ -127,8 +127,7 @@ function _inv_abs_diagonal_data!(dinv::Vector, nzval, dptr)
     end
 end
 function _inv_abs_diagonal_data!(dinv, nzval, dptr)
-    kernel! = _inv_abs_diagonal_kernel!(_setup(get_backend(dinv), 256, length(dinv))...)
-    kernel!(dinv, nzval, dptr)
+    launch!(_inv_abs_diagonal_kernel!, length(dinv), dinv, nzval, dptr)
 end
 @kernel function _inv_abs_diagonal_kernel!(dinv, @Const(nzval), @Const(dptr))
     i = @index(Global)
@@ -145,8 +144,7 @@ function _scale_rows_data!(y::Vector, x, nzval, dptr, inv)
     end
 end
 function _scale_rows_data!(y, x, nzval, dptr, inv)
-    kernel! = _scale_rows_kernel!(_setup(get_backend(y), 256, length(y))...)
-    kernel!(y, x, nzval, dptr, inv)
+    launch!(_scale_rows_kernel!, length(y), y, x, nzval, dptr, inv)
 end
 @kernel function _scale_rows_kernel!(y, @Const(x), @Const(nzval), @Const(dptr), inv)
     i = @index(Global)
@@ -177,8 +175,7 @@ end
 # residual that solves meet in practice, and keeps threaded runs bit-reproducible
 function _fallback_shadow!(c)
     data = c isa XVector ? parent(c) : c
-    kernel! = _sized(_fallback_shadow_kernel!, get_backend(data), 256, length(data))
-    kernel!(data)
+    launch!(_fallback_shadow_kernel!, length(data), data)
     return c
 end
 

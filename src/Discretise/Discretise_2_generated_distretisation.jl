@@ -137,7 +137,7 @@ _pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(me
 
 fill_nzval!(nzval, config) = begin
     z = zero(eltype(nzval))
-    xcal_foreach(nzval, config) do i
+    foreach_cell(nzval) do i
         nzval[i] = z
     end
 end
@@ -341,9 +341,6 @@ end
 
 # Reset main equation to reuse in segregated solver
 function update_equation!(eqn::ModelEquation{T,M,E,S,P}, config) where {T<:VectorModel,M,E,S,P}
-    (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
-
     # Sparse array and b accessor call
     A = _A(eqn)
     A0 = _A0(eqn)
@@ -352,11 +349,7 @@ function update_equation!(eqn::ModelEquation{T,M,E,S,P}, config) where {T<:Vecto
     nzval0 = _nzval(A0)
     nzval = _nzval(A)
 
-    # Call set nzval to zero kernel
-    ndrange = length(nzval0)
-    kernel! = _sized(_update_equation!, backend, workgroup, ndrange)
-    kernel!(nzval, nzval0)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_update_equation!, length(nzval0), nzval, nzval0)
 end
 
 @kernel function _update_equation!(nzval, nzval0) 

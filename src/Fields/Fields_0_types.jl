@@ -222,7 +222,7 @@ TensorField(mesh::AbstractMesh) = begin
     )
 end
 
-Base.getindex(T::TensorField, i::Integer) = begin
+Base.@propagate_inbounds Base.getindex(T::TensorField, i::Integer) = begin
     Tf = eltype(T.xx.values)
     SMatrix{3,3,Tf,9}(
         T.xx[i],
@@ -237,7 +237,7 @@ Base.getindex(T::TensorField, i::Integer) = begin
         )
 end
 
-Base.setindex!(T::TensorField, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
+Base.@propagate_inbounds Base.setindex!(T::TensorField, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
     T.xx[i] = t[1,1]
     T.yx[i] = t[2,1]
     T.zx[i] = t[3,1]
@@ -363,7 +363,7 @@ struct T{F<:AbstractField} # Needs to be abstractTensor type
     parent::F
 end
 Adapt.@adapt_structure T
-Base.getindex(t::T{F}, i::Integer) where F<:TensorField = begin # type calls need sorting
+Base.@propagate_inbounds Base.getindex(t::T{F}, i::Integer) where F<:TensorField = begin # type calls need sorting
     T = t.parent
     Tf = eltype(T.xx.values)
     SMatrix{3,3,Tf,9}(

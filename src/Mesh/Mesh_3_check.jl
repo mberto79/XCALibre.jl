@@ -13,7 +13,7 @@ Definitions, for an internal face with unit normal `n`, centre `f` and owner cen
 
 - non-orthogonality: the angle between `n` and `d = c₂ - c₁`;
 - skewness: `|f - x|/|d|`, where `x` is the point where the line `c₁ + t d` crosses the face plane;
-- aspect ratio (as OpenFOAM's `checkMesh`): with `s = Σ_f |S_f|` summed component by component over
+- aspect ratio: with `s = Σ_f |S_f|` summed component by component over
   the faces of a cell, `max(s)/min(s)` over the solved directions; in 3D at least `Σs / (6 V^(2/3))`.
   It is 1 for a cube or a square and 38 for a 38 × 1 × 1 box.
 

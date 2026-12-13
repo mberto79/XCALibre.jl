@@ -147,7 +147,7 @@ solvers = (
     )
 );
 
-time_step = if EFM_ADAPTIVE
+time_stepping = if EFM_ADAPTIVE
     AdaptiveTimeStepping(
         dt=Δt,
         maxCo=EFM_MAX_CO,
@@ -160,7 +160,7 @@ end
 
 runtime = Runtime(
     iterations=EFM_ITERS,
-    time_step=time_step,
+    time_step=time_stepping,
     write_interval=EFM_WRITE_INTERVAL
 )
 

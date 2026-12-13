@@ -555,26 +555,21 @@ end
 # Divergence(pconv, p) in the pressure matrix, so mdotf is the flux the pressure equation balances.
 # Boundary faces take the boundary pressure pf, as the matrix does.
 function add_pressure_convection_flux!(mdotf, pconv, p, pf, scheme::AbstractScheme, config)
-    (; faces, boundary_cellsID) = p.mesh
+    isempty(requires(scheme)) || throw(ArgumentError(
+        "the pressure divergence scheme $(typeof(scheme)) needs a cell gradient of p, which the pressure equation does not compute"))
+    (; cells, faces, boundary_cellsID) = p.mesh
     n_bfaces = length(boundary_cellsID)
     @views @. mdotf.values[1:n_bfaces] += pconv.values[1:n_bfaces]*pf.values[1:n_bfaces]
     launch!(_add_pressure_convection_flux!, length(faces) - n_bfaces,
-        mdotf, pconv, p, faces, scheme, n_bfaces)
+        mdotf, pconv, p, cells, faces, scheme, n_bfaces)
 end
 
-@kernel function _add_pressure_convection_flux!(mdotf, pconv, p, faces, scheme, n_bfaces)
+@kernel function _add_pressure_convection_flux!(mdotf, pconv, p, cells, faces, scheme, n_bfaces)
     i = @index(Global)
     fID = i + n_bfaces
     @inbounds begin
         cID1, cID2 = faces.ownerCells[fID]
         F = pconv[fID]
-        mdotf[fID] += F*_pconv_face_value(scheme, F, p[cID1], p[cID2], faces.weight[fID])
+        mdotf[fID] += F*face_value(scheme, OrientedFace(faces, cells, fID, Int8(1)), F, CellPair(p, nothing, cID1, cID2))
     end
 end
-
-@inline _pconv_face_value(::Linear, F, p1, p2, w) = w*p1 + (one(w) - w)*p2
-@inline _pconv_face_value(::Upwind, F, p1, p2, w) = F >= zero(F) ? p1 : p2
-@inline _pconv_face_value(s::Bounded, F, p1, p2, w) = _pconv_face_value(unwrap(s), F, p1, p2, w)
-@inline _pconv_face_value(::LUST, F, p1, p2, w) =
-    typeof(w)(0.75)*_pconv_face_value(Linear(), F, p1, p2, w) +
-    typeof(w)(0.25)*_pconv_face_value(Upwind(), F, p1, p2, w)

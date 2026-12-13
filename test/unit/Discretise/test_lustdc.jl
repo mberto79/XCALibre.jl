@@ -173,8 +173,8 @@ end
         t = Divergence{scheme}(uniform_flux(quad, u), ScalarField(quad))
         @test XCALibre.Solvers.film_convection_mode(t) == 3
     end
-    @test XCALibre.Discretise.convected_face_value(Divergence{LUSTDC}(), 1.0, 3.0, 0.5, 1.0) ==
-        XCALibre.Discretise.convected_face_value(Divergence{LUST}(), 1.0, 3.0, 0.5, 1.0)
+    c = XCALibre.Discretise.CellPair([1.0, 3.0], nothing, 1, 2)
+    @test face_value(LUSTDC(), (weight=0.5,), 1.0, c) ≈ face_value(LUST(), (weight=0.5,), 1.0, c)
     for (TF, TI) ∈ ((Float32, Int32), (Float64, Int64))
         m = adapt(backend, UNV2D_mesh(joinpath(grids_dir, "trig40.unv"), float_type=TF, integer_type=TI))
         fl = FaceVectorField(m); fl.x.values .= TF(1); fl.y.values .= TF(0.6)

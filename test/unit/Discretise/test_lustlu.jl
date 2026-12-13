@@ -116,5 +116,5 @@ end
     @test XCALibre.Discretise.has_face_source(typeof(term))
     termLUST = Divergence{LUST}(lustlu_flux(mesh), phi)
     @test !XCALibre.Discretise.has_face_source(typeof(termLUST))
-    @test XCALibre.Discretise.convected_face_value(Divergence{LUST}(), 1.0, 3.0, 0.5, 1.0) == 1.75
+    @test face_value(LUST(), (weight=0.5,), 1.0, XCALibre.Discretise.CellPair([1.0, 3.0], nothing, 1, 2)) == 1.75
 end

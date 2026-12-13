@@ -283,105 +283,35 @@ has_correction(::LimitedLinearUpwind) = true
     end
 end
 
+# LUST: 75 % linear, 25 % upwind
+@inline function face_weights(::LUST, face, flux)
+    lP, lN = face_weights(Linear(), face, flux)
+    uP, uN = face_weights(Upwind(), face, flux)
+    a, b = typeof(flux)(0.75), typeof(flux)(0.25)
+    (a*lP + b*uP, a*lN + b*uN)
+end
+
+# LUSTDC: upwind matrix, 3/4 (linear - upwind) as the correction (see LUSTDC)
+@inline face_weights(::LUSTDC, face, flux) = face_weights(Upwind(), face, flux)
+has_correction(::LUSTDC) = true
+@inline function face_correction(::LUSTDC, face, flux, c)
+    φP, φN = c.φ_owner, c.φ_neighbour
+    w = face.weight
+    typeof(w)(0.75)*(w*φP + (one(w) - w)*φN - (flux >= zero(flux) ? φP : φN))
+end
+
+# LUSTLU: LUST matrix, 1/4 of the LinearUpwind reconstruction as the correction (see LUSTLU)
+@inline face_weights(::LUSTLU, face, flux) = face_weights(LUST(), face, flux)
+requires(::LUSTLU) = (CellGradient(),)
+has_correction(::LUSTLU) = true
+@inline face_correction(::LUSTLU, face, flux, c) =
+    typeof(flux)(0.25)*face_correction(LinearUpwind(), face, flux, c)
+
 # Bounded: the wrapped scheme; the diagonal term is added by scheme!
 requires(b::Bounded) = requires(b.scheme)
 has_correction(b::Bounded) = has_correction(b.scheme)
 @inline face_weights(b::Bounded, face, flux) = face_weights(b.scheme, face, flux)
 @inline face_correction(b::Bounded, face, flux, c) = face_correction(b.scheme, face, flux, c)
-
-# LUST
-@inline function scheme!(
-    term::Operator{F,P,I,Divergence{LUST}}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
-    )  where {F,P,I}
-    
-    w = faces.weight[fID]
-    signbit(ns) ? w = one(w) - w : w
-
-    # Calculate link coefficients
-    ap = term.sign*(term.flux[fID]*ns)
-    acLinear = ap*w 
-    anLinear = ap*(one(w) - w)
-    z = zero(ap)
-    acUpwind = max(ap, z)
-    anUpwind = -max(-ap, z)
-    three_quarters = typeof(ap)(0.75)
-    quarter = typeof(ap)(0.25)
-    ac = three_quarters*acLinear + quarter*acUpwind
-    an = three_quarters*anLinear + quarter*anUpwind
-    return ac, an
-end
-@inline scheme_source!(
-    term::Operator{F,P,I,Divergence{LUST}}, cells, cID, cIndex, prev, runtime, rho_prev) where {F,P,I} = begin
-    0.0, 0.0
-end
-
-# LUSTDC: upwind matrix, 3/4 (linear - upwind) face value as an explicit source (see LUSTDC)
-@inline scheme!(
-    term::Operator{F,P,I,Divergence{LUSTDC}},
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
-    ) where {F,P,I} = scheme!(
-        _upwind(term), nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
-
-@inline scheme_source!(
-    term::Operator{F,P,I,Divergence{LUSTDC}}, cells, cID, cIndex, prev, runtime, rho_prev
-    ) where {F,P,I} = begin
-    0.0, 0.0
-end
-
-@inline function scheme_face_source!(
-    term::Operator{F,P,I,Divergence{LUSTDC}}, cells, faces, cID, nID, ns, fID
-    ) where {F,P,I}
-    flux = term.sign*term.flux[fID]*ns
-    w = faces.weight[fID]
-    signbit(ns) ? w = one(w) - w : w
-    phiP, phiN = term.phi[cID], term.phi[nID]
-    phiU = flux > zero(flux) ? phiP : phiN
-    return -flux*typeof(w)(0.75)*(w*phiP + (one(w) - w)*phiN - phiU)
-end
-
-@inline scheme!(
-    term::Operator{F,P,I,Divergence{LUSTLU}},
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
-    ) where {F,P,I} = scheme!(
-        _lust(term), nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
-
-@inline scheme_source!(
-    term::Operator{F,P,I,Divergence{LUSTLU}}, cells, cID, cIndex, prev, runtime, rho_prev
-    ) where {F,P,I} = scheme_source!(_lust(term), cells, cID, cIndex, prev, runtime, rho_prev)
-
-@inline function scheme_face_source!(
-    term::Operator{F,P,I,Divergence{LUSTLU}}, cells, faces, cID, nID, ns, fID
-    ) where {F,P,I}
-    flux = term.sign*term.flux[fID]*ns
-    uID = flux > zero(flux) ? cID : nID
-    d = faces.centre[fID] - cells.centre[uID]
-    return -flux*typeof(flux)(0.25)*reconstruct(term.grad[uID], d)
-end
-
-has_face_source(::Type{<:Operator{F,P,I,Divergence{LUSTDC}}}) where {F,P,I} = true
-has_face_source(::Type{<:Operator{F,P,I,Divergence{LUSTLU},G}}) where {F,P,I,G<:AbstractField} = true
-has_face_source(::Type{<:Operator{F,P,I,Divergence{LUSTLU},Nothing}}) where {F,P,I} = false
-Divergence(s::LUSTLU, flux, phi, grad) = Operator(flux, phi, 1, Divergence(s), grad)
-Divergence(s::LUSTLU, flux, phi) = begin
-    @warn "Divergence{LUSTLU} built without a gradient: this term reduces to LUST" maxlog=1
-    Operator(flux, phi, 1, Divergence(s))
-end
-
-# Face value of a divergence scheme for an explicitly convected field: flux*value is the face flux the
-# scheme's coefficients give (w: owner weight). BoundedUpwind interpolates as Upwind; its extra
-# -phi_P*sum(flux) part is a diagonal term, not a face value.
-@inline convected_face_value(::Divergence{Linear}, phiP, phiN, w, flux) = w*phiP + (one(w) - w)*phiN
-
-@inline convected_face_value(::Divergence{<:Union{Upwind,BoundedUpwind}}, phiP, phiN, w, flux) =
-    flux >= zero(flux) ? phiP : phiN
-
-@inline function convected_face_value(::Divergence{<:Union{LUST,LUSTDC}}, phiP, phiN, w, flux)
-    phiUpwind = flux >= zero(flux) ? phiP : phiN
-    three_quarters = typeof(w)(0.75)
-    quarter = typeof(w)(0.25)
-    three_quarters*(w*phiP + (one(w) - w)*phiN) + quarter*phiUpwind
-end
 
 # IMPLICIT SOURCE
 @inline function scheme!(

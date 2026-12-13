@@ -15,6 +15,7 @@ import LinearAlgebra
 import SparseArrays
 import KernelAbstractions
 import Adapt
+using ScopedValues: ScopedValue, with
 
 include("spmvm.jl")
 include("xvector.jl")
@@ -93,5 +94,7 @@ end
     i = @index(Global)
     @inline func(i)
 end
+
+include("Multithread_1_launch.jl")
 
 end # end module

@@ -26,6 +26,7 @@ const TIERS = [
         "unit/Mesh/test_unv2d_geometry.jl",
         "unit/IOFormats/test_foam_writer_unset_bcs.jl",
         "unit/Multithread/test_kernel_index_pattern.jl",
+        "unit/Multithread/test_launch.jl",
         "unit/Preprocess/test_setFields.jl",
         "unit/Calculate/test_wall_distance.jl",
         "unit/Calculate/test_least_squares.jl",

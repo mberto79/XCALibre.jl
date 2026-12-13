@@ -5,6 +5,7 @@ export AbstractMesh
 export AbstractWriter, VTK, OpenFOAM
 
 abstract type AbstractMesh end
+nonvalue(::Type{<:AbstractMesh}) = true
 
 """
     struct Node{SV3<:SVector{3,<:AbstractFloat}, UR<:UnitRange{<:Integer}}

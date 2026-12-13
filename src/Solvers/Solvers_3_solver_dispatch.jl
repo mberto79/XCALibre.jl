@@ -62,7 +62,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=3, progress=true,
     transpose_stress=true
     ) where{T,F<:Multiphase,SO,M,Tu,E,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals = multiphase!(
         model, config,
         output=output,
@@ -108,7 +108,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
     petsc_options=""
     ) where{T,F,SO,M,Tu,E<:Conduction,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals = laplace!(
         model, config,
         output=output,
@@ -155,7 +155,7 @@ run!(
     petsc_options="", restart=nothing,
     transpose_stress=true, consistent=false
     ) where{T<:Steady,F<:Incompressible,M,Tu,E,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals=nothing
     residuals = simple!(
         model, config,
@@ -205,7 +205,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
     transpose_stress=true
     ) where{T<:Steady,F<:Incompressible_MRF,M,Tu,E,D,BI} = 
-begin
+with_launch(config.hardware) do
     residuals = simple_MRF!(
         model, config, 
         output=output,
@@ -252,7 +252,7 @@ run!(
     model::Physics{T,F,S,M,Tu,E,D,BI}, config; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true
     ) where{T<:Transient,F<:Incompressible,S,M<:EFM,Tu,E,D,BI} = 
-begin
+with_launch(config.hardware) do
     
     residuals=filmModel!(
         model,config,
@@ -268,7 +268,7 @@ run!(
     petsc_options="", restart=nothing,
     transpose_stress=true
     ) where{T<:Transient,F<:Incompressible,S,M,Tu,E,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals = piso!(
         model, config,
         output=output,
@@ -318,7 +318,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
     transpose_stress=true, consistent=false
     ) where{T<:Steady,F<:WeaklyCompressible,M,Tu,E,D,BI} = 
-begin
+with_launch(config.hardware) do
     residuals = csimple!(
         model, config, 
         output=output,
@@ -337,7 +337,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
     transpose_stress=true, consistent=false
     ) where{T<:Steady,F<:Compressible,M,Tu,E,D,BI} = 
-begin
+with_launch(config.hardware) do
     residuals = csimple!(
         model, config, 
         output=output,
@@ -384,7 +384,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, outer_loops=1, progress=true,
     transpose_stress=true
     ) where{T<:Transient,F<:WeaklyCompressible,M,Tu,E,D,BI} = 
-begin
+with_launch(config.hardware) do
     residuals = cpiso!(
         model, config, 
         output=output,
@@ -402,7 +402,7 @@ run!(
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, outer_loops=1, progress=true,
     transpose_stress=true
     ) where{T<:Transient,F<:Compressible,M,Tu,E,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals = cpiso!(
         model, config,
         output=output,
@@ -438,7 +438,7 @@ run!(
     model::Physics{T,F,M,Tu,E,D,BI}, config;
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true, forces=nothing
     ) where{T,F<:SupersonicFlow,M,Tu,E,D,BI} =
-begin
+with_launch(config.hardware) do
     residuals = godunov!(model, config, output=output, progress=progress, forces=forces)
     return residuals
 end

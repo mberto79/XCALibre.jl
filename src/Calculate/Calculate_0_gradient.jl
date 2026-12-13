@@ -20,6 +20,8 @@ function Adapt.adapt_structure(to, itp::Grad{S}) where {S}
     mesh = Adapt.adapt_structure(to, itp.mesh); M = typeof(mesh)
     Grad{S,F,R,I,M}(field, result, correctors, correct, mesh)
 end
+Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
+Base.broadcastable(g::Grad) = g.result
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)

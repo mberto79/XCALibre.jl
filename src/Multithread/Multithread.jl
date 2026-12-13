@@ -1,7 +1,7 @@
 module Multithread
 
 export AutoTune
-export _setup, _dynamic_setup, xcal_foreach
+export _setup, _dynamic_setup
 export value_type
 
 using KernelAbstractions
@@ -70,10 +70,6 @@ _sized(f, backend, workgroup, ndrange) = begin
     AutoSizedLaunch(f(backend), wg, nd)
 end
 
-xcal_foreach(func, arr, config) = begin
-    (; backend, workgroup) = config.hardware
-    _xcal_foreach(func, arr, backend, workgroup)
-end
 
 _xcal_foreach(func, arr, backend::CPU, workgroup) = begin
     backend.static && return _static_foreach(func, length(arr))

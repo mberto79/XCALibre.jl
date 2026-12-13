@@ -103,25 +103,25 @@ end
     @test XCALibre._get_backend(mesh) === XCALibre.CPU()
 end
 
-# xcal_foreach on CPU(static=true) runs the solver's fixed chunks: same result as CPU(), and every
+# foreach_cell on CPU(static=true) runs the solver's fixed chunks: same result as CPU(), and every
 # chunk on one thread, so field loops touch the pages first touch placed for that thread
-@testset "Static xcal_foreach ($(Threads.nthreads()) threads)" begin
+@testset "Static foreach_cell ($(Threads.nthreads()) threads)" begin
     MT = XCALibre.Multithread
-    config(backend) = (; hardware=Hardware(backend=backend, workgroup=AutoTune()))
+    each(f, y, backend) = XCALibre.with_launch(() -> foreach_cell(f, y), Hardware(backend=backend, workgroup=AutoTune()))
     for n ∈ (1_000, 300_001)
         x = rand(n)
         ys, yd = zeros(n), zeros(n)
-        xcal_foreach(ys, config(XCALibre.CPU(static=true))) do i
+        each(ys, XCALibre.CPU(static=true)) do i
             ys[i] = 2x[i] + i
         end
-        xcal_foreach(yd, config(XCALibre.CPU())) do i
+        each(yd, XCALibre.CPU()) do i
             yd[i] = 2x[i] + i
         end
         @test ys == yd == 2 .* x .+ (1:n)
     end
     n, k = 300_001, Threads.nthreads()
     tid = zeros(Int, n)
-    xcal_foreach(tid, config(XCALibre.CPU(static=true))) do i
+    each(tid, XCALibre.CPU(static=true)) do i
         tid[i] = Threads.threadid()
     end
     owners = [unique(tid[MT._chunk(n, k, c)]) for c ∈ 1:k]

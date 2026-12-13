@@ -16,7 +16,6 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
 using XCALibre.Simulate: with_launch
 using XCALibre.Mesh
 using XCALibre.Fields

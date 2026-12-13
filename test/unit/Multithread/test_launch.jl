@@ -101,13 +101,13 @@ end
         @test @allocated(good(b)) == 0
     end
 
-    @testset "allocations no higher than xcal_foreach" begin
+    @testset "allocations no higher than the bare loop" begin
         a, b = ScalarField(mesh), ScalarField(mesh)
-        config = (; hardware = Hardware(backend=CPU(), workgroup=LaunchSettings().cpu))
-        old(a, b, config) = (av = a.values; bv = b.values; xcal_foreach(i -> (bv[i] = av[i]), bv, config))
+        wg = LaunchSettings().cpu
+        bare(a, b) = (av = a.values; bv = b.values; XCALibre.Multithread._xcal_foreach(i -> (bv[i] = av[i]), bv, CPU(), wg))
         new(a, b) = foreach_cell(i -> (b[i] = a[i]), b)
-        old(a, b, config); new(a, b)
-        @test @allocated(new(a, b)) <= @allocated(old(a, b, config))
+        bare(a, b); new(a, b)
+        @test @allocated(new(a, b)) <= @allocated(bare(a, b))
     end
 
     @testset "launch settings" begin

@@ -16,3 +16,6 @@ Solvers.correct_velocity!(U, Hv, ∇p, rD, config) = Solvers.correct_velocity!(U
 Solvers.remove_pressure_source!(U_eqn, ∇p, config) = Solvers.remove_pressure_source!(U_eqn, ∇p)
 Solvers.H!(Hv, U::VectorField, U_eqn, config; halo=true) =
     halo ? Solvers.H!(Hv, U_eqn) : Solvers._H_owned!(Hv, U_eqn)
+
+export xcal_foreach
+xcal_foreach(func, arr, config) = Simulate.with_launch(() -> foreach_cell(func, arr), config.hardware)

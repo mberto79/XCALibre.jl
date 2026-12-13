@@ -61,7 +61,7 @@ function run_case(timeScheme, dt)
     config = Configuration(
         solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
 
-    model.energy.T.values .= 1 .+ cos.(pi .* xc) # initialise! takes a uniform value only
+    initialise!(model.energy.T, (x, y, z) -> 1 + cos(pi*x))
 
     run!(model, config; progress=false)
 

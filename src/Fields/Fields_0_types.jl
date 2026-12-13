@@ -246,40 +246,6 @@ value_type(f::Union{ScalarField,FaceScalarField}) = value_type(f.values)
 value_type(f::Union{VectorField,FaceVectorField}) = value_type(f.x)
 value_type(f::AbstractTensorField) = value_type(f.xx)
 
-# the transpose shares the storage with the roles of the off-diagonal arrays swapped
-transpose_values(t::TensorField) = TensorValues(
-    t.xx.values, t.yx.values, t.zx.values,
-    t.xy.values, t.yy.values, t.zy.values,
-    t.xz.values, t.yz.values, t.zz.values)
-
-struct TensorValues{A}
-    xx::A
-    xy::A
-    xz::A
-    yx::A
-    yy::A
-    yz::A
-    zx::A
-    zy::A
-    zz::A
-end
-Adapt.@adapt_structure TensorValues
-
-@inline Base.getindex(t::TensorValues, i::Integer) = begin
-    Tf = eltype(t.xx)
-    @inbounds SMatrix{3,3,Tf,9}(
-        t.xx[i],
-        t.yx[i],
-        t.zx[i],
-        t.xy[i],
-        t.yy[i],
-        t.zy[i],
-        t.xz[i],
-        t.yz[i],
-        t.zz[i],
-        )
-end
-
 #Symmetric tensor 
 struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9,M} <: AbstractTensorField
     xx::S1

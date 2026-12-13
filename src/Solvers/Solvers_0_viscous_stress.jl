@@ -20,7 +20,7 @@ function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff
     mesh = source.mesh
     t = gradU.result # ghost values current: grad! exchanges its result
     _sync_cell_viscosity!(cell_mueff, mesh, config)
-    tensor = Dev2(transpose_values(t)) # Dev2(T(t)) rounds differently in div!
+    tensor = Dev2(T(t))
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)
     div!(source, mueff, tensor, (), config; Γc=cell_mueff) # internal faces
     (; backend, workgroup) = config.hardware # div_tensor_periodic! still takes them

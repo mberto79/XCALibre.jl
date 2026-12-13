@@ -19,7 +19,6 @@ using XCALibre.Multithread
 using XCALibre.Simulate: with_launch
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Fields: transpose_values
 import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
 using XCALibre.ModelFramework
 using XCALibre.Discretise

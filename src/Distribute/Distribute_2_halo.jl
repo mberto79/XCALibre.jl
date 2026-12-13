@@ -161,8 +161,7 @@ function halo_exchange!(phi, H::HaloExchange, backend, workgroup)
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
-        kernel! = _sized(_pack!, backend, workgroup, length(idx))
-        kernel!(H.send_bufs[k], phi, idx)
+        launch!(_pack!, length(idx), H.send_bufs[k], phi, idx)
     end
     KernelAbstractions.synchronize(backend)
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
@@ -171,8 +170,7 @@ function halo_exchange!(phi, H::HaloExchange, backend, workgroup)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.recv_bufs[k], H.host_recv[k])
         idx = H.recv_idx[k]
-        kernel! = _sized(_unpack!, backend, workgroup, length(idx))
-        kernel!(phi, H.recv_bufs[k], idx)
+        launch!(_unpack!, length(idx), phi, H.recv_bufs[k], idx)
     end
     KernelAbstractions.synchronize(backend)
     MPI.Waitall(H.send_reqs)
@@ -189,10 +187,8 @@ function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
     end
     for k ∈ eachindex(H.neighbours)
         idx = H.recv_idx[k]
-        kernel! = _sized(_pack!, backend, workgroup, length(idx))
-        kernel!(H.recv_bufs[k], phi, idx)
-        zero! = _sized(_zero!, backend, workgroup, length(idx))
-        zero!(phi, idx)
+        launch!(_pack!, length(idx), H.recv_bufs[k], phi, idx)
+        launch!(_zero!, length(idx), phi, idx)
     end
     KernelAbstractions.synchronize(backend)
     for k ∈ eachindex(H.neighbours)
@@ -203,8 +199,7 @@ function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.send_bufs[k], H.host_send[k])
         idx = H.send_idx[k]
-        kernel! = _sized(_unpack_add!, backend, workgroup, length(idx))
-        kernel!(phi, H.send_bufs[k], idx)
+        launch!(_unpack_add!, length(idx), phi, H.send_bufs[k], idx)
     end
     KernelAbstractions.synchronize(backend)
     MPI.Waitall(sreqs)

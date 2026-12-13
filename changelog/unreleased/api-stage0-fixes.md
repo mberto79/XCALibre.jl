@@ -1,3 +1,4 @@
+* changed: `Physics` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * fixed: `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * changed: The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * fixed: Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.

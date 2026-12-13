@@ -2,7 +2,7 @@ export AbstractScheme, AbstractBoundary
 export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, LimitedLinearUpwind
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind
 export Bounded, BoundedUpwind, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson
@@ -105,17 +105,29 @@ upwind values. Without a gradient the scheme reduces to `Upwind`.
 struct LinearUpwind <: ConvectionScheme end
 
 @doc raw"""
-    LimitedLinearUpwind <: ConvectionScheme
+    Limited(scheme::ConvectionScheme)
 
-Bounded form of `LinearUpwind`. The face correction ``\delta`` is limited per face with the
-downwind value, ``0 \le \delta/\Delta \le \min(r, 1)``, where ``\Delta = \phi_D - \phi_U`` and
-``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``. The face value then lies
-between the upwind and downwind values and local extrema are convected with upwind values. Steady
-solutions stay bounded on regular meshes, and over- and undershoots are much reduced on irregular
-ones. The limiter is inactive for linear fields on uniform meshes (``r = 1``) and reduces the
-scheme to first order at extrema and discontinuities.
+The face value of `scheme` limited per face with the downwind value. With the upwind and downwind
+cells ``U`` and ``D``, ``\Delta = \phi_D - \phi_U`` and ``\delta = \phi_f - \phi_U``, the face value
+is kept in ``0 \le \delta/\Delta \le \min(r, 1)``, where
+``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``. It then lies between the
+upwind and downwind values and local extrema are convected with upwind values. Steady solutions stay
+bounded on regular meshes, and over- and undershoots are much reduced on irregular ones. The limit is
+inactive for linear fields on uniform meshes (``r = 1``). The matrix is that of `scheme`; the limited
+part is added explicitly, so the cell gradient is required. `Limited(Bounded(s))` is
+`Bounded(Limited(s))`.
 """
-struct LimitedLinearUpwind <: ConvectionScheme end
+struct Limited{S<:ConvectionScheme} <: ConvectionScheme
+    scheme::S
+end
+Limited{S}() where S<:ConvectionScheme = Limited(S())
+
+"""
+    LimitedLinearUpwind
+
+`Limited(LinearUpwind())`: the `LinearUpwind` correction kept between the upwind and downwind values.
+"""
+const LimitedLinearUpwind = Limited{LinearUpwind}
 
 @doc raw"""
     Bounded(scheme::ConvectionScheme)
@@ -130,6 +142,7 @@ struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
 end
 Bounded{S}() where S<:ConvectionScheme = Bounded(S())
 const BoundedUpwind = Bounded{Upwind}
+Limited(b::Bounded) = Bounded(Limited(b.scheme))
 
 @doc raw"""
     bounded(scheme::ConvectionScheme)
@@ -142,10 +155,11 @@ bounded(::Bounded) = true
 """
     unwrap(scheme::ConvectionScheme)
 
-The scheme inside a wrapper such as `Bounded`; any other scheme is returned as it is.
+The scheme inside the wrappers `Bounded` and `Limited`; any other scheme is returned as it is.
 """
 unwrap(s::ConvectionScheme) = s
 unwrap(b::Bounded) = unwrap(b.scheme)
+unwrap(l::Limited) = unwrap(l.scheme)
 
 @doc raw"""
     Orthogonal()

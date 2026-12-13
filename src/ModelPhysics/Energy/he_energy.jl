@@ -126,8 +126,9 @@ function initialise(
     energy_to_temperature!(model, he, divK) # divK as scratch, set in energy! before use
     divK.values == T.values || temperature_to_energy!(model, T, he)
 
-    unwrap(schemes.he.divergence) isa LUSTLU && throw(ArgumentError(
-        "LUSTLU is not available for he: use LUST, LinearUpwind or LimitedLinearUpwind"))
+    hs = schemes.he.divergence
+    is_second_order(hs) && !(hs isa Union{LinearUpwind,LimitedLinearUpwind}) && throw(ArgumentError(
+        "$(typeof(hs)) is not available for he: of the schemes that need a gradient, he takes LinearUpwind and Limited(LinearUpwind())"))
     # the internal-energy equation has no kinetic-energy flux
     cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh) : nothing
     cg = he_convection_gradient(schemes.he, he, mesh, boundaries.he, cgK)

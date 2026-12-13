@@ -36,7 +36,8 @@ end
 
 @testset "built-in schemes pass test_scheme" begin
     for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), LimitedLinearUpwind(),
-             Bounded(Upwind()), Bounded(LinearUpwind()))
+             Bounded(Upwind()), Bounded(LinearUpwind()), Limited(LUSTLU()), Limited(LUSTDC()),
+             Bounded(Limited(LUST())))
         test_scheme(s)
     end
 end

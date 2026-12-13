@@ -68,7 +68,7 @@ The list of turbulence models available is expected to expand. The following tur
 * Linear - second order schemes for gradients, laplacian and divergence terms
 * Upwind - first order upwind-biased scheme for divergence terms
 * LUST (divergence) - mixed order upwind-biased scheme for divergence terms
-* LinearUpwind and LimitedLinearUpwind (divergence) - second order upwind schemes (deferred correction), the latter bounded
+* LinearUpwind (divergence) - second order upwind scheme (deferred correction); `Limited(s)` bounds the face value of any convection scheme
 * Midpoint - skew-corrected scheme for gradient calculations
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * SteadyState - dummy scheme used to dispatch solvers for operation in steady mode

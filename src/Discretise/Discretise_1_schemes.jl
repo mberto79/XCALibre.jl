@@ -288,18 +288,19 @@ has_correction(::LinearUpwind) = true
 @inline face_correction(::LinearUpwind, face, flux, c) =
     flux >= zero(flux) ? reconstruct(c.∇φ_owner, face.dP) : reconstruct(c.∇φ_neighbour, face.dN)
 
-# LimitedLinearUpwind: the LinearUpwind correction kept in the TVD region
-@inline face_weights(::LimitedLinearUpwind, face, flux) = face_weights(Upwind(), face, flux)
-requires(::LimitedLinearUpwind) = (CellGradient(),)
-has_correction(::LimitedLinearUpwind) = true
-@inline function face_correction(::LimitedLinearUpwind, face, flux, c)
-    if flux >= zero(flux)
-        g = c.∇φ_owner
-        _limit_tvd.(reconstruct(g, face.dP), reconstruct(g, face.dPN), c.φ_neighbour - c.φ_owner)
-    else
-        g = c.∇φ_neighbour
-        _limit_tvd.(reconstruct(g, face.dN), reconstruct(g, -face.dPN), c.φ_owner - c.φ_neighbour)
-    end
+# Limited: the face value of the wrapped scheme kept in the TVD region of the upwind cell
+requires(l::Limited) = (r = requires(l.scheme); CellGradient() in r ? r : (r..., CellGradient()))
+has_correction(::Limited) = true
+@inline face_weights(l::Limited, face, flux) = face_weights(l.scheme, face, flux)
+@inline function face_correction(l::Limited, face, flux, c)
+    s = l.scheme
+    wP, wN = face_weights(s, face, flux)
+    δ = has_correction(s) ? face_correction(s, face, flux, c) : zero(c.φ_owner)
+    up = flux >= zero(flux)
+    φU, φD = up ? (c.φ_owner, c.φ_neighbour) : (c.φ_neighbour, c.φ_owner)
+    g = up ? reconstruct(c.∇φ_owner, face.dPN) : reconstruct(c.∇φ_neighbour, -face.dPN)
+    offset = wP*c.φ_owner + wN*c.φ_neighbour - φU # exactly zero for upwind weights
+    _limit_tvd.(offset + δ, g, φD - φU) - offset
 end
 
 # LUST: 75 % linear, 25 % upwind

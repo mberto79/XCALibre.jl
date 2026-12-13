@@ -1,5 +1,6 @@
 * added: Schemes are given as instances, `Schemes(divergence=LinearUpwind(), laplacian=Corrected(), limiter=FaceBased())`; types such as `Upwind` are still accepted.
 * added: `Bounded(s)` bounds any convection scheme; `Bounded(Upwind())` is `BoundedUpwind()`.
+* added: `Limited(s)` keeps the face value of any convection scheme between the upwind and downwind values; `LimitedLinearUpwind()` is `Limited(LinearUpwind())`.
 * added: A convection scheme is a type with `face_weights` and, optionally, `face_correction`; `check_scheme` names a missing method. See `?ConvectionScheme`.
 * added: Bound gradients, `Grad(φ; mesh, scheme, limiter, bcs)`, with `grad!(∇φ)` (computes, then limits) and `limit!(∇φ)`.
 * added: `FaceView(φ; mesh, bcs)` with `interpolate!` and `flux!`, and `Div(flux; mesh)` with `div!`.

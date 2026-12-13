@@ -148,5 +148,10 @@ end
         @test last(residuals.p) < 1e-6
         @test maximum(model.energy.T.values) > 1.25temp # the shock is there
         @test maximum(abs, T0 ./ T0_inf .- 1) < 1e-4 # upwind K: 3e-2 to 5e-2; h and K limited apart: 5e-3 to 7e-3
+        if hes === LUST # he has no K reconstruction for other schemes that need a gradient
+            bad = Configuration(; solvers, schemes=merge(schemes, (he=Schemes(divergence=Limited(LUST())),)),
+                boundaries=BCs, runtime=Runtime(iterations=1, write_interval=-1, time_step=1), hardware=config.hardware)
+            @test_throws ArgumentError run!(model, bad; progress=false)
+        end
     end
 end

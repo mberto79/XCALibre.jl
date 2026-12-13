@@ -107,6 +107,23 @@ end
     @test b[2] ≈ b[1]
 end
 
+@testset "Limited keeps face values between the upwind and downwind values" begin
+    (; cells, faces, boundary_cellsID) = quad
+    φ = rand(length(cells))
+    ∇φ = [SVector(randn(), randn(), 0.0) for _ ∈ cells]
+    for s ∈ (LUSTLU(), LUSTDC(), LUST(), Linear(), LinearUpwind()), flux ∈ (1.0, -1.0)
+        @test all(length(boundary_cellsID)+1:length(faces)) do fID
+            P, N = faces.ownerCells[fID]
+            f = XCALibre.Discretise.OrientedFace(faces, cells, fID, 1)
+            v = face_value(Limited(s), f, flux, XCALibre.Discretise.CellPair(φ, ∇φ, P, N))
+            min(φ[P], φ[N]) - 1e-12 <= v <= max(φ[P], φ[N]) + 1e-12
+        end
+    end
+    @test Limited(Bounded(LUST())) === Bounded(Limited(LUST()))
+    @test LimitedLinearUpwind() === Limited(LinearUpwind())
+    @test requires(Limited(LUSTDC())) == (CellGradient(),)
+end
+
 @testset "Boundary conditions reuse the Upwind coefficients" begin
     mesh = quad
     mdotf = uniform_flux(mesh)

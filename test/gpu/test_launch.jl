@@ -37,3 +37,14 @@ end
     @test argbytes(Adapt.adapt(KernelView(), s)) == argbytes(s.values)
     @test argbytes(s) > argbytes(s.values)
 end
+
+@testset "initialise! from a function on the GPU" begin
+    g = ScalarField(adapt(CUDABackend(), host)); c = ScalarField(host)
+    gv = VectorField(adapt(CUDABackend(), host)); cv = VectorField(host)
+    for (s, v) ∈ ((g, gv), (c, cv))
+        initialise!(s, (x, y, z) -> 2x + y)
+        initialise!(v, (x, y, z) -> SVector(x, y, z))
+    end
+    @test Array(g.values) == c.values
+    @test Array(gv.x.values) == cv.x.values && Array(gv.y.values) == cv.y.values
+end

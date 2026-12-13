@@ -37,8 +37,9 @@ mutable struct HaloCache
     w1::Any                   # HaloExchange (width 1) or nothing
     w3::Any                   # HaloExchange (width 3) or nothing
     w4::Any                   # HaloExchange (width 4, a scalar and a vector packed) or nothing
+    w9::Any                   # HaloExchange (width 9, a tensor) or nothing
 end
-HaloCache() = HaloCache(nothing, nothing, nothing)
+HaloCache() = HaloCache(nothing, nothing, nothing, nothing)
 
 """
     DistributedMesh <: AbstractMesh

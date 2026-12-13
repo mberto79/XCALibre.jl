@@ -18,11 +18,7 @@ conditions, including `DirichletFunction`, take their face value at `time`.
 """
 function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff=nothing)
     mesh = source.mesh
-    # ghost cells of a distributed mesh feed the processor faces: exchange ∇U row by row
-    t = gradU.result
-    sync!(VectorField(t.xx, t.xy, t.xz, mesh), mesh, config)
-    sync!(VectorField(t.yx, t.yy, t.yz, mesh), mesh, config)
-    sync!(VectorField(t.zx, t.zy, t.zz, mesh), mesh, config)
+    t = gradU.result # ghost values current: grad! exchanges its result
     _sync_cell_viscosity!(cell_mueff, mesh, config)
     tensor = Dev2(transpose_values(t))
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)

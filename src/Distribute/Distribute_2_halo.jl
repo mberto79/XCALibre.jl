@@ -1,6 +1,6 @@
 export HaloExchange, halo_exchange!
 
-# halo schedule with one buffer pair per neighbour (width 1 scalar, 3 vector, 4 both) and
+# halo schedule with one buffer pair per neighbour (width 1 scalar, 3 vector, 4 both, 9 tensor) and
 # persistent MPI requests bound to them, so repeat exchanges only start and wait
 struct HaloExchange{TF,VI,VB}
     comm::MPI.Comm
@@ -76,6 +76,17 @@ end
     end
 end
 
+@kernel function _pack!(buf, t::TensorField, idx)
+    i = @index(Global)
+    @inbounds begin
+        g = t[idx[i]]
+        o = 9i - 9
+        for k ∈ 1:9
+            buf[o + k] = g[k]
+        end
+    end
+end
+
 @kernel function _unpack!(phi::AbstractScalarField, buf, idx)
     i = @index(Global)
     @inbounds phi[idx[i]] = buf[i]
@@ -93,6 +104,14 @@ end
         c = idx[i]
         s[c] = buf[4i-3]
         U[c] = SVector{3}(buf[4i-2], buf[4i-1], buf[4i])
+    end
+end
+
+@kernel function _unpack!(t::TensorField, buf, idx)
+    i = @index(Global)
+    @inbounds begin
+        o = 9i - 9
+        t[idx[i]] = SMatrix{3,3}(ntuple(k -> buf[o + k], Val(9)))
     end
 end
 

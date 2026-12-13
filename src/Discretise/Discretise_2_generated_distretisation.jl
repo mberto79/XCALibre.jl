@@ -46,7 +46,6 @@ function discretise!(
 
     _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
 
-    _sync_gradients!(model.terms, mesh, config)
     terms, sources = _kernel_model(model, mesh)
     (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
     ndrange = length(cells)
@@ -123,7 +122,6 @@ function discretise!(
 
     _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
 
-    _sync_gradients!(model.terms, mesh, config)
     terms, sources = _kernel_model(model, mesh)
     (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
     ndrange = length(cells)
@@ -235,16 +233,6 @@ end
 @inline _add_face_source(b, ::Nothing, k) = b
 @inline _add_face_source(b, bf::AbstractVector, k) = b + bf[k]
 @inline _add_face_source(b, bf::Number, k) = b + bf
-
-# Ghost gradients are not consistent on other ranks; distributed meshes extend this hook
-sync_gradient!(grad, mesh, config) = nothing
-
-@generated function _sync_gradients!(terms::TERMS, mesh, config) where {TERMS}
-    idx = [t for t in 1:fieldcount(TERMS) if has_face_source(fieldtype(TERMS, t))]
-    isempty(idx) && return :(nothing)
-    calls = [:(sync_gradient!(terms[$t].grad, mesh, config)) for t in idx]
-    :($(calls...); nothing)
-end
 
 # Scheme source generated function definition
 @generated function _scheme_source!(terms::TERMS, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev::P, runtime, rho_prev) where {TERMS,F,P}

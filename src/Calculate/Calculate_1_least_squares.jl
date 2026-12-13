@@ -109,7 +109,7 @@ function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, config) whe
 
     kernel! = _sized(_lsq_solve_scalar!, backend, workgroup, n)
     kernel!(x, y, z, grad.correctors.Ginv...)
-    sync!(grad.result, mesh, config) # self-syncing seam (no-op serial)
+    exchange!(grad.result)
     return nothing
 end
 
@@ -165,7 +165,7 @@ function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, psif, psi, config) whe
 
     kernel! = _sized(_lsq_solve_vector!, backend, workgroup, n)
     kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, grad.correctors.Ginv...)
-    sync!(grad.result, mesh, config)
+    exchange!(grad.result)
     return nothing
 end
 

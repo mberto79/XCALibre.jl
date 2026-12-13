@@ -146,9 +146,9 @@ is3d = dm2.mesh isa Mesh3
 println("COMM rank=$rank exchanges/iter=$halo_per_iter allreduces/iter=$red_per_iter")
 
 @testset "communication budget (rank $rank)" begin
-    # laminar SIMPLE: one per row of ∇U (transpose stress), U after its solve, rD with Hv, p after
+    # laminar SIMPLE: ∇U (one width-9 message, in grad!), U after its solve, rD with Hv, p after
     # its solve, p after relaxation, grad p; one all-reduce for U's residuals and one for p's. A new
     # round is a regression.
-    @test halo_per_iter == 8
+    @test halo_per_iter == 6
     @test red_per_iter == 2
 end

@@ -1386,9 +1386,6 @@ function recover_primitives!(workspace, model, config)
     kernel!(U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.fluid)
 end
 
-# the flux kernels read gradU of ghost cells (processor faces); tensor gradients are not
-# exchanged by grad!, so the velocity gradient is synced here (no-op serial)
-_sync_gradU!(gradU, mesh, config) = Discretise.sync_gradient!(gradU.result, mesh, config)
 
 function interpolate_primitive_fields!(
     model, boundaries, rhof, mdotf, time, config
@@ -1445,7 +1442,6 @@ function refresh_stage!(
     limit_gradient!(schemes.T.limiter, gradT, T, config)
     grad!(gradU, Uf, U, boundaries.U, time, config)
     limit_gradient!(schemes.U.limiter, gradU, U, config)
-    _sync_gradU!(gradU, model.domain, config)
     update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
 end
@@ -1580,7 +1576,6 @@ function GODUNOV(
 
     grad!(gradU, Uf, U, boundaries.U, time, config)
     limit_gradient!(schemes.U.limiter, gradU, U, config)
-    _sync_gradU!(gradU, mesh, config)
     grad!(gradT, Tf, T, boundaries.T, time, config)
     limit_gradient!(schemes.T.limiter, gradT, T, config)
     update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
@@ -1640,7 +1635,6 @@ function GODUNOV(
 
         # 8. Turbulence update (recomputes gradU and S internally)
         turbulence!(turbulenceModel, model, S, prev, time, config)
-        _sync_gradU!(gradU, mesh, config)
 
         # 9. Effective viscosity and thermal conductivity
         update_nueff!(nueff, nu, model.turbulence)

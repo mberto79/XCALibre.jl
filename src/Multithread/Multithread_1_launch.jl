@@ -112,9 +112,11 @@ function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     nothing
 end
 
-_launch!(kernel, backend::CPU, s, n, kargs) = s.cpu == 0 ?
-    kernel(backend)(kargs...; _dynamic_setup(backend, AutoTune(), n)...) :
-    kernel(backend, s.cpu)(kargs...; ndrange=n)
+# one kernel variant on the CPU: a static workgroup beside the dynamic one doubles compiled code
+function _launch!(kernel, backend::CPU, s, n, kargs)
+    workgroupsize = s.cpu == 0 ? cld(max(n, 1), Threads.nthreads()) : s.cpu
+    kernel(backend)(kargs...; workgroupsize, ndrange=n)
+end
 _launch!(kernel, backend, s, n, kargs) = kernel(backend, s.gpu)(kargs...; ndrange=n)
 
 """

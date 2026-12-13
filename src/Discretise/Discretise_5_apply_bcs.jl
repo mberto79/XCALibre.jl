@@ -11,10 +11,6 @@ function _apply_boundary_conditions!(
     model::Model{TN,SN,T,S}, BCs::B, eqn, component, time, config) where {TN,SN,T,S,B}
     nTerms = length(model.terms)
 
-    # backend = _get_backend(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Retriecve variables for function
     mesh = model.terms[1].phi.mesh
     A = _A(eqn)
@@ -43,12 +39,9 @@ function _apply_boundary_conditions!(
     ndrange = length(boundary_cells)
     terms = map(t -> Operator(t.flux, t.phi, t.sign, _kernel_type(t.type), t.grad), model.terms)
     kmodel = Model{TN,SN,typeof(terms),S}(terms, model.sources)
-    kernel! = _sized(apply_boundary_conditions_kernel!, backend, workgroup, ndrange)
-    kernel!(
+    launch!(apply_boundary_conditions_kernel!, ndrange,
         kmodel, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
-        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time,
-        ndrange=ndrange
-        )
+        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
 
 end
 

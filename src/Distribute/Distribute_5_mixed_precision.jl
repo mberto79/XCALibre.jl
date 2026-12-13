@@ -65,12 +65,11 @@ _inner_rtol(s::MixedPETScSolver) = max(s.rtol, Solve._attainable_rtol(MixedF32()
 # where the serial correction does; returns that norm. Ghosts are refreshed first since r = b - Ax reads them
 function _correct!(deqn, result, component, target; solve=true)
     s, eqn = deqn.solver, deqn.eqn
-    (; backend, workgroup) = s.config.hardware
     values = result.values
     sync!(result, get_phi(eqn).mesh, s.config)
     A = _A(eqn)
-    kernel! = _sized(Solve._mixed_residual!, backend, workgroup, s.n_owned)
-    kernel!(s.r, s.w, s.nzval, _rowptr(A), _colval(A), _nzval(A), eqn.equation.diag_nz, values, _b(eqn, component))
+    launch!(Solve._mixed_residual!, s.n_owned,
+        s.r, s.w, s.nzval, _rowptr(A), _colval(A), _nzval(A), eqn.equation.diag_nz, values, _b(eqn, component))
     rnorm = sqrt(MPI.Allreduce(Float64(sum(abs2, s.w)), +, _comm(deqn)))
     (!solve || Solve._skips_correction(rnorm, target, s)) && return rnorm
     fill!(s.d, zero(eltype(s.d)))
@@ -79,7 +78,6 @@ function _correct!(deqn, result, component, target; solve=true)
     atol_c, rtol_c = Solve._correction_tol(s.atol, _inner_rtol(s), target, rnorm)
     pset_tolerances!(s.petsc, atol_c, rtol_c, Solve._stop_target(atol_c, rtol_c, rnorm))
     psolve!(s.petsc, s.d)
-    kernel! = _sized(Solve._add_correction!, backend, workgroup, s.n_owned)
-    kernel!(values, s.d, one(eltype(values)))
+    launch!(Solve._add_correction!, s.n_owned, values, s.d, one(eltype(values)))
     rnorm
 end

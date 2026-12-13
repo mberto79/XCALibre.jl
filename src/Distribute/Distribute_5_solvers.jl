@@ -114,10 +114,8 @@ function _local_residual!(deqn::DistributedEqn, component, config)
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
-    (; backend, workgroup) = config.hardware
     n = deqn.partition.n_owned
-    kernel! = _sized(Solve._scaled_residual!, backend, workgroup, n)
-    kernel!(R, Fx, _rowptr(A), _colval(A), _nzval(A), values, b)
+    launch!(Solve._scaled_residual!, n, R, Fx, _rowptr(A), _colval(A), _nzval(A), values, b)
     _local_sums(deqn, R, Fx)
 end
 

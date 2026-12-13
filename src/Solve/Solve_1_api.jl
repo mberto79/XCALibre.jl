@@ -363,7 +363,6 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     (; x) = solver
     
     (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
     (; values, mesh) = result
     
     A = _A(phiEqn)
@@ -390,9 +389,7 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     if _broke_down(solver, itmax)
         @warn "$(nameof(typeof(solver))) broke down twice; the field keeps its previous values" maxlog=10
     else
-        ndrange = length(values)
-        kernel! = _sized(_copy!, backend, workgroup, ndrange)
-        kernel!(values, x)
+        launch!(_copy!, length(values), values, x)
     end
 
     _krylov_converged(solver) || _warn_unconverged(phiEqn, setup, component,
@@ -429,10 +426,8 @@ end
 # serial solves report ‖D⁻¹(b - Ax)‖₂ of the returned iterate, formed in the scratch array R
 function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, config)
     (; A, R, diag_nz) = eqn.equation
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_initial_residual!, backend, workgroup, length(R))
-    kernel!(R, _rowptr(A), _colval(A), _nzval(A), diag_nz, get_values(get_phi(eqn), component),
-        _b(eqn, component))
+    launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
+        get_values(get_phi(eqn), component), _b(eqn, component))
     tag = _component_tag(component)
     _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
         "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(eqn.solver), tag))
@@ -448,9 +443,7 @@ _component_tag(::ZDir) = "z component"
 _initial_residual_norm!(solver, eqn, x0, b, x, config) = nothing
 function _initial_residual_norm!(::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, config)
     (; A, R, diag_nz) = eqn.equation
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_initial_residual!, backend, workgroup, length(R))
-    kernel!(R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
+    launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
     r0 = _like_workspace(x, R)
     sqrt(Krylov.kdotr(length(R), r0, r0))
 end
@@ -502,9 +495,6 @@ end
 # Prepare variables for kernel and call
 function implicit_relaxation!(
     phiEqn::E, field, alpha, component, config) where E<:ModelEquation
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -513,9 +503,7 @@ function implicit_relaxation!(
     nzval = _nzval(A)
     diag_nz = phiEqn.equation.diag_nz
 
-    ndrange = length(b)
-    kernel! = _sized(implicit_relaxation_kernel!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
+    launch!(implicit_relaxation_kernel!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
     # KernelAbstractions.synchronize(backend)
 end
 
@@ -535,9 +523,6 @@ end
 # Prepare variables for kernel and call
 function implicit_relaxation_diagdom!(
     phiEqn::E, field, alpha, component, config) where E<:ModelEquation
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -546,9 +531,7 @@ function implicit_relaxation_diagdom!(
     nzval = _nzval(A)
     diag_nz = phiEqn.equation.diag_nz
 
-    ndrange = length(b)
-    kernel! = _sized(_implicit_relaxation_diagdom!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
+    launch!(_implicit_relaxation_diagdom!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
     # KernelAbstractions.synchronize(backend)
 end
 
@@ -581,13 +564,8 @@ function setReference!(pEqn::E, pRef, cellID, config) where E<:ModelEquation
     if pRef === nothing
         return nothing
     else
-        (; hardware) = config
-        (; backend, workgroup) = hardware
         (; b, A, diag_nz) = pEqn.equation
-
-        ndrange = 1
-        kernel! = _sized(_setReference!, backend, workgroup, ndrange)
-        kernel!(_nzval(A), diag_nz, b, pRef, cellID)
+        launch!(_setReference!, 1, _nzval(A), diag_nz, b, pRef, cellID)
     end
 end
 
@@ -605,14 +583,11 @@ function residual(eqn, component, config)
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
-    (; backend, workgroup) = config.hardware
 
     rowptr = _rowptr(A)
     colval = _colval(A)
     nzval = _nzval(A)
-    ndrange = length(values)
-    kernel! = _sized(_scaled_residual!, backend, workgroup, ndrange)
-    kernel!(R, Fx, rowptr, colval, nzval, values, b)
+    launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, values, b)
 
     denominator = sum(Fx)
     denominator = ifelse(denominator > eps(denominator), denominator, one(denominator))
@@ -693,8 +668,6 @@ n_owned_cells(mesh) = length(mesh.cells)
 global_cell_index(mesh, i) = i
 
 function make_symmetric!(eqn, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     (; b, A) = eqn.equation
     mesh = get_phi(eqn).mesh
     (; faces) = mesh
@@ -703,9 +676,7 @@ function make_symmetric!(eqn, config)
     rowptr = _rowptr(A)
 
     nbfaces = mesh.boundary_cellsID |> length
-    ndrange = length(faces) - nbfaces
-    kernel! = _sized(_make_symmetric!, backend, workgroup, ndrange)
-    kernel!(colval, rowptr, nzval, faces, nbfaces)
+    launch!(_make_symmetric!, length(faces) - nbfaces, colval, rowptr, nzval, faces, nbfaces)
 end
 
 @kernel function _make_symmetric!(colval, rowptr, nzval, faces, nbfaces)

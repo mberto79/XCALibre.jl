@@ -33,10 +33,10 @@ end
 _launch_amg_kernel!(hierarchy::AbstractAMGHierarchy, kernel, ndrange, args...) =
     _launch_amg_kernel!(hierarchy.backend, hierarchy.workgroup, kernel, ndrange, args...)
 
+# backend and workgroup are unused: the backend comes from the arrays, the workgroup from LAUNCH
 function _launch_amg_kernel!(backend, workgroup::Integer, kernel, ndrange, args...)
     ndrange <= 0 && return nothing
-    kernel! = _sized(kernel, backend, workgroup, ndrange)
-    kernel!(args...)
+    launch!(kernel, ndrange, args...)
     return nothing
 end
 

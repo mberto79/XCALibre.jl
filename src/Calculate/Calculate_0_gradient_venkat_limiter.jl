@@ -28,87 +28,14 @@ end
 Adapt.@adapt_structure Venkatakrishnan
 Venkatakrishnan() = Venkatakrishnan(5.0)
 
-# exponent turning the cell measure into a length (2D meshes store the cell area as volume)
-_cell_length_power(::Mesh2) = 1//2
-_cell_length_power(::Mesh3) = 1//3
-_cell_length_power(mesh::AbstractMesh) = _cell_length_power(mesh.mesh) # wrapped meshes (DistributedMesh)
-
-function limit_gradient!(method::Venkatakrishnan, ∇F, F::ScalarField, config)
-    mesh = F.mesh
-    (; cells, cell_neighbours, cell_faces, faces) = mesh
-    TF = _get_float(mesh)
-    K = TF(method.K)
-    power = TF(_cell_length_power(mesh))
-
-    (; x, y, z) = ∇F.result
-
-    launch!(_limit_gradient!, length(cells), method, K, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
-    sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
-end
-
-function limit_gradient!(method::Venkatakrishnan, ∇F, F::VectorField, config)
-    mesh = F.mesh
-    (; cells, cell_neighbours, cell_faces, faces) = mesh
-    TF = _get_float(mesh)
-    K = TF(method.K)
-    power = TF(_cell_length_power(mesh))
-
-    (; xx, xy, xz) = ∇F.result
-    (; yx, yy, yz) = ∇F.result
-    (; zx, zy, zz) = ∇F.result
-
-    n = length(cells)
-    launch!(_limit_gradient!, n, method, K, power, xx, xy, xz, F.x, cells, cell_neighbours, cell_faces, faces)
-    launch!(_limit_gradient!, n, method, K, power, yx, yy, yz, F.y, cells, cell_neighbours, cell_faces, faces)
-    launch!(_limit_gradient!, n, method, K, power, zx, zy, zz, F.z, cells, cell_neighbours, cell_faces, faces)
-    sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
-end
-
-@kernel function _limit_gradient!(
-    ::Venkatakrishnan, K, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
-    cID = @index(Global)
-
-    @inbounds begin
-        faces_range = cells.faces_range[cID]
-        phiP = F[cID]
-        phiMax = phiP
-        phiMin = phiP
-
-        for fi ∈ faces_range
-            nID = cell_neighbours[fi]
-            phiN = F[nID]
-            phiMax = max(phiN, phiMax)
-            phiMin = min(phiN, phiMin)
-        end
-
-        grad0 = SVector{3}(x[cID], y[cID], z[cID])
-
-        cc = cells.centre[cID]
-        h = cells.volume[cID]^power
-        Kh = K*h
-        eps2 = Kh*Kh*Kh
-        two = one(phiP) + one(phiP)
-        limiter = one(phiP) # also clips the smooth function, which exceeds 1 for ratios above 2
-        ϵ = 10 * eps(phiP)
-
-        for fi ∈ faces_range
-            fID = cell_faces[fi]
-
-            fc = faces.centre[fID]
-            δϕ = (fc - cc)⋅grad0
-
-            if abs(δϕ) > ϵ
-                Δ = ifelse(δϕ > zero(δϕ), phiMax - phiP, phiMin - phiP)
-                ΔΔ = Δ*Δ
-                # floatmin: with ε = 0 and φ_P = 0 the guard ϵ underflows and δϕ² can be 0 (0/0)
-                den = max(ΔΔ + two*δϕ*δϕ + δϕ*Δ + eps2, floatmin(phiP))
-                ψ = (ΔΔ + eps2 + two*δϕ*Δ)/den
-                limiter = min(limiter, ψ)
-            end
-        end
-        grad0 *= limiter
-        x.values[cID] = grad0[1]
-        y.values[cID] = grad0[2]
-        z.values[cID] = grad0[3]
-    end
+@inline function limiter_ratio(l::Venkatakrishnan, Δmax, Δmin, Δface, cell)
+    Δ = ifelse(Δface > zero(Δface), Δmax, Δmin)
+    Kh = oftype(Δ, l.K)*cell.h
+    eps2 = Kh*Kh*Kh
+    two = one(Δ) + one(Δ)
+    ΔΔ = Δ*Δ
+    # floatmin: with ε = 0 and φ_P = 0 the guard ϵ underflows and δϕ² can be 0 (0/0)
+    den = max(ΔΔ + two*Δface*Δface + Δface*Δ + eps2, floatmin(Δ))
+    # the smooth function exceeds 1 for ratios above 2; the pass clips it at 1
+    (ΔΔ + eps2 + two*Δface*Δ)/den
 end

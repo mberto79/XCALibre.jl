@@ -77,7 +77,7 @@ config_for(workgroup) = (hardware = Hardware(backend=CPU(), workgroup=workgroup)
             ∇phi.result.x.values .= getindex.(grad0, 1)
             ∇phi.result.y.values .= getindex.(grad0, 2)
             ∇phi.result.z.values .= getindex.(grad0, 3)
-            limit_gradient!(MFaceBased(mesh), ∇phi, phi, config_for(workgroup))
+            limit_gradient!(MFaceBased(), ∇phi, phi, config_for(workgroup))
             [∇phi[i] for i ∈ 1:ncells]
         end
         serial = limited(ncells)

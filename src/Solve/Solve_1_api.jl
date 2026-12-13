@@ -267,7 +267,7 @@ The discretisation schemes of one field, given per field name in `Configuration(
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
-- `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased(mesh)` or `MFaceBased()`
+- `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
 
 Scheme types (`divergence=Upwind`), `limiter=nothing` and `laplacian=Linear` are still accepted and
 turned into the instances above.

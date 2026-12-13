@@ -1,15 +1,19 @@
-export limit_gradient!
 export MFaceBased
 
+"""
+    MFaceBased()
+
+Face-by-face gradient limiter, selected with `Schemes(limiter=MFaceBased())`: for each face of a cell the
+gradient is corrected along the face direction just enough to keep the extrapolated value within the cell and
+neighbour values.
+"""
 struct MFaceBased <: GradientLimiter end
 MFaceBased(mesh::AbstractMesh) = MFaceBased()
 
-### GRADIENT LIMITER - EXPERIMENTAL
-
-function limit_gradient!(method::MFaceBased, ∇F, F, config)
-    (; cells, faces, cell_faces, cell_neighbours) = F.mesh
-    launch!(_limit_gradient!, length(cells), method, ∇F.result, F, cells, faces, cell_faces, cell_neighbours)
-    sync!(∇F.result, F.mesh, config) # ghost updates depend on faces absent locally
+function limit!(lim::MFaceBased, ∇φ, φ, work)
+    (; cells, faces, cell_faces, cell_neighbours) = ∇φ.mesh
+    launch!(_limit_gradient!, length(cells), lim, ∇φ.result, φ, cells, faces, cell_faces, cell_neighbours)
+    exchange!(∇φ.result) # ghost updates depend on faces absent locally
 end
 
 # One work item per cell, visiting its internal faces in order: only this cell's gradient

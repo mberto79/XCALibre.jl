@@ -218,10 +218,8 @@ return_quote(x, t) = :(nothing)
     end
 end
 
-# Face source: `bf` accumulates the explicit face contributions of the operators with `has_face_source`
-# (SVector{3} for vector, scalar otherwise); it is `nothing` when no operator has one, so equations
-# without second-order schemes carry no extra work.
-# plain recursion, not @generated: a generator would not see the methods of schemes defined after it
+# `bf` sums the explicit face sources (SVector{3} for vectors); `nothing` when no operator has one.
+# Plain recursion, not @generated: a generator would not see methods of schemes defined after it.
 @inline _face_source_init(terms, z) = _has_face_source(terms) ? z : nothing
 @inline _has_face_source(::Tuple{}) = false
 @inline _has_face_source(terms::Tuple) = has_face_source(typeof(first(terms))) || _has_face_source(Base.tail(terms))

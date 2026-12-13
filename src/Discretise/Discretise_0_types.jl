@@ -121,7 +121,7 @@ struct LimitedLinearUpwind <: ConvectionScheme end
     Bounded(scheme::ConvectionScheme)
 
 The convection scheme `scheme` minus ``\phi_P \sum_f \dot{m}_f``, the continuity error of the face
-fluxes times the cell value, added to the diagonal (OpenFOAM's `bounded Gauss <scheme>`). Face values
+fluxes times the cell value, added to the diagonal. Face values
 are those of `scheme`. Meant for steady runs, where the fluxes satisfy continuity only at
 convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
 """

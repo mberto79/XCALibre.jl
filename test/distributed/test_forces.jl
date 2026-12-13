@@ -1,5 +1,5 @@
-# pressure_force/viscous_force on a distributed mesh: each rank integrates its own patch faces and
-# the sum over ranks matches the serial integral, also for a patch some ranks hold no faces of.
+# pressure_force/viscous_force/boundary_average on a distributed mesh: each rank integrates its own
+# patch faces and the sum over ranks matches the serial integral, also for a patch some ranks hold no faces of.
 using XCALibre, PETSc, MPI, Test
 
 MPI.Init()
@@ -21,8 +21,9 @@ patches = (:wall, :top, :inlet, :outlet)
 
 # viscous_force takes the wall velocity of each face from the U condition of every patch
 # (Dirichlet inlet, zero-gradient outlet, wall, symmetry top)
-forces(model, config) = [(pressure_force(p, model, config), viscous_force(p, model, config))
-    for p ∈ patches]
+forces(model, config) = [(pressure_force(p, model, config), viscous_force(p, model, config),
+    boundary_average(p, model.momentum.p, config.boundaries.p, config),
+    boundary_average(p, model.momentum.U, config.boundaries.U, config)) for p ∈ patches]
 
 gmesh = rank == 0 ? bfs_mesh() : nothing
 ref = if rank == 0
@@ -41,9 +42,9 @@ dist = forces(model, config)
 
 @testset "distributed patch forces (rank $rank)" begin
     for (k, patch) ∈ enumerate(patches)
-        (Fp_s, Fv_s), (Fp_d, Fv_d) = ref[k], dist[k]
-        @test maximum(abs.(Fp_d .- Fp_s)) <= 1e-12 * max(1.0, maximum(abs.(Fp_s)))
-        @test maximum(abs.(Fv_d .- Fv_s)) <= 1e-12 * max(1.0, maximum(abs.(Fv_s)))
+        for (s, d) ∈ zip(ref[k], dist[k])
+            @test maximum(abs.(d .- s)) <= 1e-12 * max(1.0, maximum(abs.(s)))
+        end
     end
 end
 rank == 0 && println("forces n=$(MPI.Comm_size(comm)): ", dist)

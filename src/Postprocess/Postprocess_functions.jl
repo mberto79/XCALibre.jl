@@ -176,66 +176,45 @@ _check_shear_patch(BC::Union{Periodic,PeriodicParent,Empty}, patch) = throw(Argu
     "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear"))
 
 """
-    function boundary_average(patch::Symbol, field, config; time=0)
-        # Extract mesh object
-        mesh = field.mesh
+    boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
 
-        # Determine ID (index) of the boundary patch 
-        ID = boundary_index(mesh.boundaries, patch)
-        @info "calculating average on patch: \$patch at index \$ID"
-        boundary = mesh.boundaries[ID]
-        (; IDs_range) = boundary
+Area-weighted mean of a `ScalarField` or `VectorField` over a boundary patch,
+`Σ_f φ_f |S_f| / Σ_f |S_f|`, with `φ_f` the boundary face values given by `fieldBCs`.
+Returns a scalar, or an `SVector` of 3 components for a vector field.
 
-        # Create face field of same type provided by user (scalar or vector)
-        sum = nothing
-        if typeof(field) <: VectorField 
-            faceField = FaceVectorField(mesh)
-            sum = zeros(_get_float(mesh), 3) # create zero vector
-        else
-            faceField = FaceScalarField(mesh)
-            sum = zero(_get_float(mesh)) # create zero
-        end
+# Input arguments
 
-        # Interpolate CFD results to boundary
-        interpolate!(faceField, field, config)
-        correct_boundaries!(faceField, field, field.BCs, time, config)
+- `patch::Symbol` name of the boundary of interest
+- `field` the cell field to average
+- `fieldBCs` boundary conditions of `field` (e.g. `config.boundaries.U`)
+- `config` `Configuration` object
 
-        # Calculate the average
-        for fID ∈ IDs_range
-            sum += faceField[fID]
-        end
-        ave = sum/length(IDs_range)
+# Optional arguments
 
-        # return average
-        return ave
-    end
+- `time` the time at which the boundary conditions are evaluated (default `0`)
+
+On a distributed mesh the call is collective and every rank returns the mean over the whole patch.
 """
 function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
     mesh = field.mesh
-
     ID = boundary_index(mesh.boundaries, patch)
     @info "calculating average on patch: $patch at index $ID"
-    boundary = mesh.boundaries[ID]
-    (; IDs_range) = boundary
+    (; IDs_range) = get_boundaries(mesh.boundaries)[ID]
 
-    sum = nothing
-    if typeof(field) <: VectorField 
-        faceField = FaceVectorField(mesh)
-        sum = zeros(_get_float(mesh), 3) # create zero vector
-    else
-        faceField = FaceScalarField(mesh)
-        sum = zero(_get_float(mesh)) # create zero
-    end
+    faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
     interpolate!(faceField, field, config)
     correct_boundaries!(faceField, field, fieldBCs, time, config)
 
-    for fID ∈ IDs_range
-        sum += faceField[fID]
-    end
-
-    ave = sum/length(IDs_range)
-    return ave
+    area = _get_float(mesh)[f.area for f ∈ Array(view(mesh.faces, IDs_range))]
+    sums = global_sum(vcat(_area_weighted_sums(faceField, IDs_range, area), sum(area)), mesh)
+    return _patch_mean(faceField, sums)
 end
+
+_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(view(f.values, r)) .* area)]
+_area_weighted_sums(f::FaceVectorField, r, area) =
+    [sum(Array(view(c.values, r)) .* area) for c ∈ (f.x, f.y, f.z)]
+_patch_mean(::FaceScalarField, sums) = sums[1]/sums[2]
+_patch_mean(::FaceVectorField, sums) = SVector{3}(sums[1], sums[2], sums[3])/sums[4]
 
 """
     wall_shear_stress(patch::Symbol, model, config; time=0)

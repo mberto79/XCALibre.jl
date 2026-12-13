@@ -25,7 +25,7 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
+    fluid = Fluid{Incompressible}(nu = nu, rho = 1.25),
     turbulence = RANS{KOmega}(),
     energy = Energy{Isothermal}(),
     domain = mesh_dev
@@ -117,7 +117,7 @@ initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
 residuals = run!(model, config) # 36.90k allocs
 
-Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut)
-Fp = pressure_force(:wall, model.momentum.p, 1.25)
-Fv = viscous_force(:wall, model.momentum.U, 1.25, nu, model.turbulence.nut)
+Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut, config)
+Fp = pressure_force(:wall, model, config)
+Fv = viscous_force(:wall, model, config)
 

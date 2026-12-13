@@ -115,7 +115,7 @@ function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG
     values = result.values
     res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     update!(workspace, A, solver, config, get_phi(phiEqn).mesh)
-    apply_smoother!(setup.smoother, values, A, b, config.hardware)
+    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     x = workspace.solution
     copyto!(x, values)
 

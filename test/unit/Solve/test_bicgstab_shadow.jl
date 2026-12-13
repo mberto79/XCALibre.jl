@@ -80,7 +80,7 @@ x0 = x_conv .+ 1e-3 .* sin.(5 .* (1:n) ./ n)
 T.values .= x0
 XCALibre.Solve.solve_system!(T_eqn, solvers.T, T, nothing, config)
 
-M = Diagonal(copy(T_eqn.preconditioner.storage))
+M = Diagonal(copy(T_eqn.preconditioner.storage.dinv))
 reference(c) = Krylov.bicgstab(Acsc, b, x0; c=c, M=M, rtol=rtol, atol=atol, itmax=itmax)[1]
 x_shadow = reference(M*(b - Acsc*x0))
 x_default = reference(b)

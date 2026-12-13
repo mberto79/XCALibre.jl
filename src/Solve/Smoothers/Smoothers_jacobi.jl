@@ -51,32 +51,32 @@ JacobiSmoother(; domain, loops, omega=2/3) = begin
     JacobiSmoother(loops, F(omega), adapt(backend, x))
 end
 
-apply_smoother!(smoother::Nothing, x, A, b, hardware) = nothing
+apply_smoother!(smoother::Nothing, x, A, b, diag_nz, hardware) = nothing
 
-function apply_smoother!(smoother::AbstractSmoother, x, A, b, hardware)
+function apply_smoother!(smoother::AbstractSmoother, x, A, b, diag_nz, hardware)
     (; backend, workgroup) = hardware
 
     nzval = _nzval(A)
     colval = _colval(A)
     rowptr = _rowptr(A)
 
-    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, workgroup)
+    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup)
 end
 
 # CPU implementation
 function _smoother_launch(
-    backend::CPU, smoother, x, b, nzval, colval, rowptr, workgroup
+    backend::CPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
     )
-    _apply_smoother!(smoother, x, b, nzval, colval, rowptr)
+    _apply_smoother!(smoother, x, b, nzval, colval, rowptr, diag_nz)
 end
 
 function _apply_smoother!(
-    smoother::JacobiSmoother, x, b, nzval, colval, rowptr
+    smoother::JacobiSmoother, x, b, nzval, colval, rowptr, diag_nz
     )
     ω = smoother.omega
     for _ ∈ 1:smoother.loops
         Threads.@threads for cID ∈ eachindex(x)
-            cIndex =  spindex(rowptr, colval, cID, cID)
+            cIndex = diag_nz[cID]
             xi = multiply_row(x, b, ω, nzval, rowptr, colval,  cID, cIndex)
             smoother.x_temp[cID] = xi
         end
@@ -88,23 +88,23 @@ end
 
 # GPU Kernel
 function _smoother_launch(
-    backend::GPU, smoother, x, b, nzval, colval, rowptr, workgroup
+    backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
     )
     ndrange = length(x)
     kernel! = _sized(_apply_smoother_gpu!, backend, workgroup, ndrange)
     for _ ∈ 1:smoother.loops
-        kernel!(smoother, x, b, nzval, colval, rowptr)
+        kernel!(smoother, x, b, nzval, colval, rowptr, diag_nz)
         # KernelAbstractions.synchronize(backend)
         @inbounds x .= smoother.x_temp
     end
 end
 
 @kernel function _apply_smoother_gpu!(
-    smoother::JacobiSmoother, x, b, nzval, colval, rowptr
+    smoother::JacobiSmoother, x, b, nzval, colval, rowptr, diag_nz
     )
     cID = @index(Global)
     ω = smoother.omega
-    cIndex =  spindex(rowptr, colval, cID, cID)
+    cIndex = diag_nz[cID]
     xi = multiply_row(x, b, ω, nzval, rowptr, colval,  cID, cIndex)
     smoother.x_temp[cID] = xi
 end

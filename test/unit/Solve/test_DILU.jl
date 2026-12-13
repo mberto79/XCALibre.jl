@@ -43,5 +43,12 @@ Acsr32 = sparsecsr([1, 2], [1, 2], Float32[2, 3], 2, 2)
 P_jacobi = XCALibre.Solve.Preconditioner{Jacobi}(Acsr32)
 P_norm_diagonal = XCALibre.Solve.Preconditioner{NormDiagonal}(Acsr32)
 
-@test eltype(P_jacobi.storage) === Float32
+@test eltype(P_jacobi.storage.dinv) === Float32
 @test eltype(P_norm_diagonal.storage) === Float32
+
+# Jacobi finds each diagonal entry once, at construction; updates read it back
+Aj = sparsecsr([1, 1, 2, 2, 3, 3], [1, 2, 1, 2, 2, 3], [4.0, -1.0, -1.0, -5.0, 2.0, 3.0], 3, 3)
+Pj = XCALibre.Solve.Preconditioner{Jacobi}(Aj)
+@test Pj.storage.diag_nz == [XCALibre.spindex(Aj.rowptr, Aj.colval, i, i) for i ∈ 1:3]
+XCALibre.Solve.update_preconditioner!(Pj, nothing, (hardware=(backend=CPU(), workgroup=2),))
+@test Pj.storage.dinv ≈ [1/4, 1/5, 1/3]

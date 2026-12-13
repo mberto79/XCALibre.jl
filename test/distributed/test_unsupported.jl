@@ -15,7 +15,7 @@ dm = distribute(gmesh; comm=comm)
 model, config = incompressible_case(dm, bfs_bcs; iterations=1)
 
 les_model = Physics(
-    time = Steady(),
+    time = Transient(),
     fluid = Fluid{Incompressible}(nu=1e-3),
     turbulence = LES{Smagorinsky}(),
     energy = Energy{Isothermal}(),
@@ -53,7 +53,7 @@ compressible_model = Physics(
     @test_throws ErrorException check(:FilmModel, model)
 
     # supported solver, unsupported model
-    @test_throws ErrorException check(:SIMPLE, les_model)
+    @test_throws ErrorException check(:PISO, les_model)
     @test_throws ErrorException check(:SIMPLE, compressible_model)
     @test_throws ErrorException check(:Godunov, godunov_model(LES{Smagorinsky}()))
     @test_throws ErrorException check(:Godunov, godunov_model(LES{WALE}()))

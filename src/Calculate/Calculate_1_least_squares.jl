@@ -32,12 +32,10 @@ function _lsq_geometry(mesh)
     n = length(mesh.cells)
     nb = length(mesh.boundary_cells)
     G = ntuple(_ -> KernelAbstractions.zeros(backend, TF, n), 6)
-    kernel! = _sized(_lsq_geometry_internal!, backend, 256, n)
-    kernel!(G..., mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
-    kernel! = _sized(_lsq_geometry_boundary!, backend, 256, nb)
-    kernel!(G..., mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
-    kernel! = _sized(_lsq_geometry_invert!, backend, 256, n)
-    kernel!(G...)
+    launch!(_lsq_geometry_internal!, n, G..., mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
+    launch!(_lsq_geometry_boundary!, nb,
+        G..., mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+    launch!(_lsq_geometry_invert!, n, G...)
     return LSQGeometry(G)
 end
 
@@ -95,20 +93,15 @@ end
 # SCALAR FIELD -> VECTOR GRADIENT ------------------------------------------------------------
 
 function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, config) where {F,R<:VectorField,I<:LSQGeometry,M}
-    (; backend, workgroup) = config.hardware
     (; x, y, z) = grad.result
     (; mesh) = phi
     n = length(x)
     nbcells = length(mesh.boundary_cells)
 
-    kernel! = _sized(_lsq_internal_scalar!, backend, workgroup, n)
-    kernel!(x, y, z, phi, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
-
-    kernel! = _sized(_lsq_boundary_scalar!, backend, workgroup, nbcells)
-    kernel!(x, y, z, phif, phi, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
-
-    kernel! = _sized(_lsq_solve_scalar!, backend, workgroup, n)
-    kernel!(x, y, z, grad.correctors.Ginv...)
+    launch!(_lsq_internal_scalar!, n, x, y, z, phi, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
+    launch!(_lsq_boundary_scalar!, nbcells,
+        x, y, z, phif, phi, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+    launch!(_lsq_solve_scalar!, n, x, y, z, grad.correctors.Ginv...)
     exchange!(grad.result)
     return nothing
 end
@@ -151,20 +144,15 @@ end
 # VECTOR FIELD -> TENSOR GRADIENT ------------------------------------------------------------
 
 function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, psif, psi, config) where {F,R<:TensorField,I<:LSQGeometry,M}
-    (; backend, workgroup) = config.hardware
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = grad.result
     (; mesh) = psi
     n = length(xx)
     nbcells = length(mesh.boundary_cells)
 
-    kernel! = _sized(_lsq_internal_vector!, backend, workgroup, n)
-    kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psi, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
-
-    kernel! = _sized(_lsq_boundary_vector!, backend, workgroup, nbcells)
-    kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psif, psi, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
-
-    kernel! = _sized(_lsq_solve_vector!, backend, workgroup, n)
-    kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, grad.correctors.Ginv...)
+    launch!(_lsq_internal_vector!, n, xx, xy, xz, yx, yy, yz, zx, zy, zz, psi, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
+    launch!(_lsq_boundary_vector!, nbcells, xx, xy, xz, yx, yy, yz, zx, zy, zz, psif, psi,
+        mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+    launch!(_lsq_solve_vector!, n, xx, xy, xz, yx, yy, yz, zx, zy, zz, grad.correctors.Ginv...)
     exchange!(grad.result)
     return nothing
 end
@@ -224,19 +212,16 @@ end
 # Empty patches (2D cases on a one-cell-thick 3D mesh) store zero in the face field and carry
 # no information: take the owner-cell value there, so the faces add no z-variation to the fit.
 function _lsq_empty_faces!(phif, phi, BCs, config)
-    (; backend, workgroup) = config.hardware
     for BC ∈ BCs
         BC isa Empty || continue
         range = BC.IDs_range
-        kernel! = _sized(_lsq_empty_faces_kernel!, backend, workgroup, length(range))
-        kernel!(phif, phi, first(range) - 1)
+        launch!(_lsq_empty_faces_kernel!, length(range), phif, phi, first(range) - 1, phi.mesh.boundary_cellsID)
     end
     return nothing
 end
 
-@kernel inbounds=true function _lsq_empty_faces_kernel!(phif, phi, offset)
+@kernel inbounds=true function _lsq_empty_faces_kernel!(phif, phi, offset, boundary_cellsID)
     i = @index(Global)
-    @uniform boundary_cellsID = phi.mesh.boundary_cellsID
     fID = i + offset
     phif[fID] = phi[boundary_cellsID[fID]]
 end

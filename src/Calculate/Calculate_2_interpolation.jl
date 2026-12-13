@@ -67,11 +67,7 @@ function interpolate_vanleer!(phif::FaceScalarField, phi::ScalarField, grad::Gra
     mesh = phif.mesh
     (; faces) = mesh
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(_interpolate_vanleer!, backend, workgroup, ndrange)
-    kernel!(fvals, vals, grad, mdotf, faces)
+    launch!(_interpolate_vanleer!, length(faces), fvals, vals, grad, mdotf, faces)
 end
 
 @kernel function _interpolate_vanleer!(fvals, vals, grad, mdotf, faces)
@@ -125,11 +121,7 @@ function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, mdotf, co
 
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇psi.result
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(_interpolate_vanleer_vector!, backend, workgroup, ndrange)
-    kernel!(psif, psi, xx, xy, xz, yx, yy, yz, zx, zy, zz, mdotf, faces)
+    launch!(_interpolate_vanleer_vector!, length(faces), psif, psi, xx, xy, xz, yx, yy, yz, zx, zy, zz, mdotf, faces)
 end
 
 @kernel function _interpolate_vanleer_vector!(
@@ -190,11 +182,7 @@ function interpolate_upwind!(phif::FaceScalarField, phi::ScalarField, mdotf, con
     mesh = phif.mesh
     (; cells, faces) = mesh
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(_interpolate_upwind!, backend, workgroup, ndrange)
-    kernel!(fvals, vals, mdotf, faces)
+    launch!(_interpolate_upwind!, length(faces), fvals, vals, mdotf, faces)
 end
 
 @kernel function _interpolate_upwind!(fvals, vals, mdotf, faces)
@@ -242,10 +230,8 @@ function interpolate!(phif::FaceScalarField, phi::ScalarField, mdotf::FaceScalar
             "kinetic-energy flux of the energy equation: he supports Upwind, BoundedUpwind, LUST, LUSTDC, Linear, " *
             "LinearUpwind and LimitedLinearUpwind (the last two reconstruct K with its gradient in energy!)"))
     (; faces, boundary_cellsID) = phif.mesh
-    (; backend, workgroup) = config.hardware
     nbfaces = length(boundary_cellsID)
-    kernel! = _sized(_interpolate_convected!, backend, workgroup, length(faces) - nbfaces)
-    kernel!(phif.values, phi.values, mdotf.values, scheme, faces, nbfaces)
+    launch!(_interpolate_convected!, length(faces) - nbfaces, phif.values, phi.values, mdotf.values, scheme, faces, nbfaces)
 end
 
 @kernel inbounds=true function _interpolate_convected!(fvals, vals, mdotf, scheme, faces, nbfaces)
@@ -262,12 +248,7 @@ function interpolate_upwind!(phif::FaceVectorField, phi::VectorField, mdotf, con
     mesh = phif.mesh
     (; cells, faces) = mesh
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(_interpolate_upwind_vec!, backend, workgroup, ndrange)
-    kernel!(phif, phi, mdotf, faces)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_interpolate_upwind_vec!, length(faces), phif, phi, mdotf, faces)
 end
 
 @kernel function _interpolate_upwind_vec!(phif, phi, mdotf, faces)
@@ -309,13 +290,7 @@ function interpolate_harmonic!(phif::FaceScalarField, phi::ScalarField, config)
     mesh = phif.mesh
     (; cells, faces) = mesh
 
-    # Launch interpolate kernel
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_harmonic_Scalar!, backend, workgroup, ndrange)
-    kernel!(fvals, vals, cells, faces)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(interpolate_harmonic_Scalar!, length(faces), fvals, vals, cells, faces)
 end
 
 @kernel function interpolate_harmonic_Scalar!(fvals, vals, cells, faces)

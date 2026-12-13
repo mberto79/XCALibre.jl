@@ -7,14 +7,12 @@ Sum of all cell volumes in the mesh domain.  Runs on the mesh backend. On a dist
 call is collective and every rank returns the volume of the whole domain.
 """
 function total_volume(mesh, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
     F       = _get_float(mesh)
     cells   = mesh.cells
     n       = n_owned_cells(mesh)
     vols    = KA.zeros(backend, F, n)
-    kernel! = _sized(_cell_volumes!, backend, workgroup, n)
-    kernel!(vols, cells)
+    launch!(_cell_volumes!, n, vols, cells)
     KA.synchronize(backend)
     return global_sum(sum(vols), mesh)
 end
@@ -56,13 +54,11 @@ function weighted_volume_integral(phi::VectorField, weight_func::Func, config) w
 end
 
 function _weighted_sum(phi, weight_func::Func, T, config) where Func
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
     mesh     = phi.mesh
     n        = n_owned_cells(mesh)
     products = KA.zeros(backend, T, n)
-    kernel!  = _sized(_weighted_products!, backend, workgroup, n)
-    kernel!(products, phi, mesh.cells, weight_func)
+    launch!(_weighted_products!, n, products, phi, mesh.cells, weight_func)
     KA.synchronize(backend)
     return _reduce_sum(sum(products), mesh)
 end
@@ -90,13 +86,12 @@ volume_average(phi::ScalarField, config) = _volume_average(phi, eltype(phi), con
 volume_average(phi::VectorField, config) = Vector(_volume_average(phi, SVector{3,eltype(phi.x)}, config))
 
 function _volume_average(phi, T, config)
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
     mesh     = phi.mesh
     n        = n_owned_cells(mesh)
     products = KA.zeros(backend, T, n)
     vols     = KA.zeros(backend, eltype(T), n)
-    kernel!  = _sized(_volume_products!, backend, workgroup, n)
-    kernel!(products, vols, phi, mesh.cells)
+    launch!(_volume_products!, n, products, vols, phi, mesh.cells)
     KA.synchronize(backend)
     sums = global_sum([sum(products)..., sum(vols)], mesh) # one reduction for both sums
     return T(sums[1:end-1]...)/sums[end]

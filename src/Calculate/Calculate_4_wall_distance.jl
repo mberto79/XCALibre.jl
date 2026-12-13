@@ -128,12 +128,8 @@ function wall_distance!(method::Poisson, model, walls, config)
 end
 
 function normal_distance!(y, phi, phiGrad, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phi.values)
-    kernel! = _sized(_normal_distance!, backend, workgroup, ndrange)
-    kernel!(y, phi, phiGrad)
+    (; backend) = config.hardware
+    launch!(_normal_distance!, length(phi.values), y, phi, phiGrad)
     KernelAbstractions.synchronize(backend)
 end
 
@@ -193,7 +189,7 @@ end
 @kernel function _normal_distance!(y, phi, phiGrad)
     i = @index(Global)
 
-    gradMag_raw = norm(phiGrad.result[i])
+    gradMag_raw = norm(phiGrad[i])
     gradMag = isfinite(gradMag_raw) ? gradMag_raw : zero(gradMag_raw)
     radicand_raw = gradMag^2 + 2*phi.values[i]
     radicand = isfinite(radicand_raw) ? max(radicand_raw, zero(radicand_raw)) : zero(radicand_raw)
@@ -309,7 +305,7 @@ remote_wall_faces(mesh, wall_faces) = Tuple{eltype(mesh.node_coords),Vector{elty
 # Reads only the previous state, so the result does not depend on cell order or partitioning.
 function wall_point_sweep!(y_new, origin_new, y, origin, config)
     (; cell_centre, cell_faces_range, cell_neighbours) = y.mesh
-    xcal_foreach(y_new, config) do i
+    foreach_cell(y_new) do i
         c = cell_centre[i]
         d = y[i]
         p = origin[i]

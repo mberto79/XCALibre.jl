@@ -22,7 +22,7 @@ function pressure_force(patch::Symbol, model, config)
     TF = _get_float(mesh)
     # incompressible p is kinematic (p/ρ) so scale by reference density; compressible p is absolute
     rhoref = model.fluid isa AbstractIncompressible ? model.fluid.rho : ConstantScalar(one(TF))
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
 
     ID = boundary_index(model.boundary_info, patch)
     @info "calculating pressure force on patch: $patch at index $ID"
@@ -34,9 +34,7 @@ function pressure_force(patch::Symbol, model, config)
     fy = KernelAbstractions.zeros(backend, TF, n)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
-    kernel! = _pressure_force!(backend)
-    kernel!(fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range;
-        _dynamic_setup(backend, workgroup, n)...)
+    launch!(_pressure_force!, n, fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range)
     KernelAbstractions.synchronize(backend)
 
     Fp = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh) # patch faces are split over the ranks
@@ -97,7 +95,7 @@ function viscous_force(patch::Symbol, model, config; time=0)
     rho = model.fluid.rho
     TF = _get_float(mesh)
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face nut (wall funcs)
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
 
     ID = boundary_index(model.boundary_info, patch)
     @info "calculating viscous force on patch: $patch at index $ID"
@@ -116,9 +114,7 @@ function viscous_force(patch::Symbol, model, config; time=0)
     fy = KernelAbstractions.zeros(backend, TF, n)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
-    kernel! = _viscous_force!(backend)
-    kernel!(fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time);
-        _dynamic_setup(backend, workgroup, n)...)
+    launch!(_viscous_force!, n, fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time))
     KernelAbstractions.synchronize(backend)
 
     Fv = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh)
@@ -152,14 +148,14 @@ end
 
 # Cell gradient of U as the solvers compute it (gradient scheme and limiter of U in
 # `config.schemes`, Gauss without a limiter if the configuration has no U schemes); returns
-# the mesh-free values for the kernels
+# the gradient tensor field
 function _velocity_gradient(U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
     gradU = hasU ? Grad{schemes.U.gradient}(U) : Grad{Gauss}(U)
     grad!(gradU, FaceVectorField(U.mesh), U, config.boundaries.U, time, config)
     hasU && limit_gradient!(schemes.U.limiter, gradU, U, config)
-    return field_values(gradU.result)
+    return gradU.result
 end
 
 # Host-side lookup of the velocity condition of a boundary ID (BCs is a heterogeneous tuple);
@@ -242,7 +238,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face νtf
     (; nu) = model.fluid
     (; U) = model.momentum
-    (; backend, workgroup) = config.hardware
+    (; backend) = config.hardware
     (; boundary_cellsID, faces) = mesh
     ID = boundary_index(model.boundary_info, patch)
     IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
@@ -257,9 +253,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
 
     if !(BC isa Union{Slip,Symmetry}) # mirror conditions carry no shear (as in viscous_force)
         gradU = _velocity_gradient(U, TF(time), config)
-        kernel! = _wall_shear_stress!(backend)
-        kernel!(tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time);
-            _dynamic_setup(backend, workgroup, n)...)
+        launch!(_wall_shear_stress!, n, tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time))
         KernelAbstractions.synchronize(backend)
     end
 

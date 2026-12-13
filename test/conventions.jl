@@ -21,7 +21,13 @@ function check_conventions(path::AbstractString)
         # the launch layer itself defines the old idioms it replaces
         launch_layer = occursin(joinpath("src", "Multithread"), file)
         ex = Meta.parseall(read(file, String); filename=file)
+        signatures = IdDict{Expr,Nothing}() # a definition's own signature is not a call
         _walk(ex, 0) do e, line
+            haskey(signatures, e) && return
+            if e.head ∈ (:function, :(=)) && length(e.args) == 2
+                call = _signature_call(e.args[1])
+                isnothing(call) || (signatures[call] = nothing)
+            end
             rule = _rule(e, launch_layer)
             isnothing(rule) || push!(hits[rule], (file, line))
         end

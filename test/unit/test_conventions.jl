@@ -5,7 +5,7 @@ const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 18,
     hardware_argument = 501,
-    hardware_unpack = 45,
+    hardware_unpack = 44,
     raw_launch = 3,
     untyped_lookup = 14,
 )

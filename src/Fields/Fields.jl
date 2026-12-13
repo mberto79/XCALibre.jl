@@ -9,7 +9,6 @@ using StaticArrays
 import KernelAbstractions as KA
 
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
 import XCALibre.Multithread: kernel_backend, kernel_index_array
 using XCALibre.Mesh
 

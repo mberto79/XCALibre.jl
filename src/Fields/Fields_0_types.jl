@@ -450,37 +450,21 @@ function initialise!(v::FaceVectorField, value::AbstractVector)
 end
 
 function initialise!(s::ScalarField, func::Func) where Func<:Function
-    backend = KA.get_backend(s)
-    ndrange = length(s)
-    kernel! = _sized(_initialise_scalar!, backend, 64, ndrange)
-    kernel!(s, func)
-    KA.synchronize(backend)
-    nothing
-end
-
-@kernel function _initialise_scalar!(s, func::Func) where Func
-    i = @index(Global)
-    @uniform cells = s.mesh.cells
-    @inbounds begin
-        c = cells[i].centre
-        s[i] = func(c[1], c[2], c[3])
+    cells = s.mesh.cells
+    foreach_cell(s) do i
+        @inbounds c = cells[i].centre
+        @inbounds s[i] = func(c[1], c[2], c[3])
     end
+    KA.synchronize(KA.get_backend(s))
+    nothing
 end
 
 function initialise!(v::VectorField, func::Func) where Func<:Function
-    backend = KA.get_backend(v.x)
-    ndrange = length(v.x)
-    kernel! = _sized(_initialise_vector!, backend, 64, ndrange)
-    kernel!(v, func)
-    KA.synchronize(backend)
-    nothing
-end
-
-@kernel function _initialise_vector!(v, func::Func) where Func
-    i = @index(Global)
-    @uniform cells = v.mesh.cells
-    @inbounds begin
-        c = cells[i].centre
-        v[i] = func(c[1], c[2], c[3]) # func must return an SVector
+    cells = v.mesh.cells
+    foreach_cell(v) do i
+        @inbounds c = cells[i].centre
+        @inbounds v[i] = func(c[1], c[2], c[3]) # func must return an SVector
     end
+    KA.synchronize(KA.get_backend(v.x))
+    nothing
 end

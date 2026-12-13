@@ -1,0 +1,76 @@
+# Coding rules checked on the parsed source; stage 2 moves this into XCALibre.Testing.
+# check_conventions(path) returns rule => [(file, line)] for a file or a directory of .jl files.
+
+const CONVENTION_RULES = (
+    abstractfloat_bound = "type bound `<:AbstractFloat`: use `<:Real` so dual numbers and other value types fit",
+    generated = "`@generated` function: write a plain method (or recursion over a tuple) instead",
+    hardware_argument = "`config`, `backend` or `workgroup` argument: take fields and let `launch!` pick the backend",
+    hardware_unpack = "`(; backend, workgroup)` unpack: use `launch!`, `foreach_cell` or `foreach_face`",
+    raw_launch = "`_sized`, `_setup`, `_dynamic_setup` or `xcal_foreach` call: use `launch!`, `foreach_cell` or `foreach_face`",
+    untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
+)
+
+const _HARDWARE_NAMES = (:config, :backend, :workgroup)
+const _RAW_LAUNCHES = (:_sized, :_setup, :_dynamic_setup, :xcal_foreach)
+
+function check_conventions(path::AbstractString)
+    hits = Dict(rule => Tuple{String,Int}[] for rule ∈ keys(CONVENTION_RULES))
+    files = isdir(path) ?
+        [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
+    for file ∈ sort(files)
+        # the launch layer itself defines the old idioms it replaces
+        launch_layer = occursin(joinpath("src", "Multithread"), file)
+        ex = Meta.parseall(read(file, String); filename=file)
+        _walk(ex, 0) do e, line
+            rule = _rule(e, launch_layer)
+            isnothing(rule) || push!(hits[rule], (file, line))
+        end
+    end
+    hits
+end
+
+function _walk(f, ex, line)
+    ex isa Expr || return line
+    f(ex, line)
+    for a ∈ ex.args
+        a isa LineNumberNode ? (line = a.line) : _walk(f, a, line)
+    end
+    line
+end
+
+function _rule(e::Expr, launch_layer)
+    e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
+    e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
+    if e.head ∈ (:function, :(=)) && length(e.args) == 2
+        call = _signature_call(e.args[1])
+        !isnothing(call) && any(∈(_HARDWARE_NAMES), _argnames(call.args[2:end])) && return :hardware_argument
+        lhs = e.args[1]
+        e.head === :(=) && lhs isa Expr && lhs.head === :tuple && !isempty(lhs.args) &&
+            lhs.args[1] isa Expr && lhs.args[1].head === :parameters &&
+            any(∈((:backend, :workgroup)), _argnames(lhs.args[1].args)) && return :hardware_unpack
+    end
+    if e.head === :call
+        !launch_layer && e.args[1] ∈ _RAW_LAUNCHES && return :raw_launch
+        e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
+    end
+    e.head === :curly && e.args[1] ∈ (:Dict, :Vector, :Array) && :Any ∈ e.args[2:end] && return :untyped_lookup
+    e.head === :ref && e.args[1] === :Any && return :untyped_lookup
+    nothing
+end
+
+# the call inside a definition's left side, or nothing when the left side is not a call
+function _signature_call(lhs)
+    while lhs isa Expr && lhs.head ∈ (:where, :(::))
+        lhs = lhs.args[1]
+    end
+    lhs isa Expr && lhs.head === :call ? lhs : nothing
+end
+
+_argnames(args) = reduce(vcat, map(_argname, args); init=Symbol[])
+_argname(a::Symbol) = [a]
+function _argname(a::Expr)
+    a.head ∈ (:kw, :(::), :..., :(=)) && return _argname(a.args[1])
+    a.head === :parameters && return _argnames(a.args)
+    Symbol[]
+end
+_argname(a) = Symbol[]

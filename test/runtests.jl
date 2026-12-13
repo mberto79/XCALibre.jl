@@ -29,6 +29,7 @@ const TIERS = [
         "unit/Multithread/test_launch.jl",
         "unit/Simulate/test_clock.jl",
         "unit/Fields/test_fields.jl",
+        "unit/test_conventions.jl",
         "unit/Preprocess/test_setFields.jl",
         "unit/Calculate/test_wall_distance.jl",
         "unit/Calculate/test_least_squares.jl",

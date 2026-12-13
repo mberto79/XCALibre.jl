@@ -53,9 +53,10 @@ kernel_index_array(x::AbstractArray) = x
 # NEW SECTION: capture check
 
 # extended where non-value objects are defined (meshes, equations): they never enter a kernel
-nonvalue(::Type) = false
+nonvalue(@nospecialize(T::Type)) = false
 
-Base.@assume_effects :foldable function _bad_type(::Type{T}, depth::Int) where T
+# not specialised on the type: one compiled method, folded at compile time for concrete arguments
+Base.@assume_effects :foldable function _bad_type(@nospecialize(T::Type), depth::Int)
     T <: Core.Box && return true
     nonvalue(T) && return true
     (depth > 6 || !isconcretetype(T) || !isstructtype(T) || T <: AbstractArray) && return false
@@ -65,7 +66,7 @@ Base.@assume_effects :foldable function _bad_type(::Type{T}, depth::Int) where T
     false
 end
 
-function _bad_path(::Type{T}, depth::Int) where T
+function _bad_path(@nospecialize(T::Type), depth::Int)
     T <: Core.Box && return "reassigned after capture (a Core.Box); bind it once, for example with `let`"
     nonvalue(T) && return "a $(nameof(T)), which never enters a kernel; pass the arrays it holds"
     (depth > 6 || !isconcretetype(T) || !isstructtype(T) || T <: AbstractArray) && return nothing
@@ -90,7 +91,7 @@ folds away at compile time.
     _bad_type(A, 0) && _throw_bad_args(A)
     nothing
 end
-@noinline _throw_bad_args(::Type{A}) where A = throw(ArgumentError(
+@noinline _throw_bad_args(@nospecialize(A::Type)) = throw(ArgumentError(
     "kernel " * something(_bad_path(A, 0), "argument is not a value")))
 
 # NEW SECTION: launchers

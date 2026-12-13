@@ -313,4 +313,4 @@ struct ModelEquation{T,M,E,S,P}
     preconditioner::P
 end
 Adapt.@adapt_structure ModelEquation
-nonvalue(::Type{<:ModelEquation}) = true
+nonvalue(@nospecialize(T::Type{<:ModelEquation})) = true

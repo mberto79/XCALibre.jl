@@ -369,7 +369,7 @@ _periodic_lustlu_source(bc, term, grad::Nothing, cells::AbstractVector{<:Cell{TF
     fP, cP, fC, cC = isparent ? (fID, cellID, pfID, pcellID) : (pfID, pcellID, fID, cellID)
     flux = term.sign*term.flux[fP] # out of the parent cell
     fU, uID = flux > zero(flux) ? (fP, cP) : (fC, cC)
-    δ = _component(_reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
+    δ = _component(reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
     source = -flux*TF(0.25)*δ # into the parent cell
     isparent ? source : -source
 end

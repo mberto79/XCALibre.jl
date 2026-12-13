@@ -24,7 +24,7 @@ end
         @test Adapt.adapt(KernelView(), v).mesh === () && Adapt.adapt(KernelView(), v).x.mesh === ()
         @test Adapt.adapt(KernelView(), t).mesh === () && Adapt.adapt(KernelView(), t).zz.values === t.zz.values
         @test Adapt.adapt(KernelView(), fs).mesh === ()
-        ∇p = Grad{Gauss}(s)
+        ∇p = Grad(s; mesh, bcs=nothing)
         @test Adapt.adapt(KernelView(), ∇p) isa VectorField{<:Any,<:Any,<:Any,Tuple{}}
     end
 
@@ -58,7 +58,7 @@ end
         launch!(_test_axpy!, n, y, 3.0, x)
         @test all(==(5.0), y.values)
         p, rD, U = ScalarField(mesh), ScalarField(mesh), VectorField(mesh)
-        ∇p = Grad{Gauss}(p)
+        ∇p = Grad(p; mesh, bcs=nothing)
         ∇p.result.x.values .= 1; rD.values .= 2
         launch!(_test_vec!, n, U, ∇p, rD)
         @test all(==(2.0), U.x.values) && all(==(0.0), U.y.values)
@@ -68,7 +68,7 @@ end
     @testset "field broadcast" begin
         p, rD = ScalarField(mesh), ScalarField(mesh)
         U, Hv = VectorField(mesh), VectorField(mesh)
-        ∇p = Grad{Gauss}(p)
+        ∇p = Grad(p; mesh, bcs=nothing)
         Hv.x.values .= 1:n; Hv.y.values .= 2; ∇p.result.x.values .= 3; rD.values .= 0.5
         @. U = Hv - rD*∇p
         @test U.x.values == Hv.x.values .- 0.5 .* 3 && all(==(2.0), U.y.values)

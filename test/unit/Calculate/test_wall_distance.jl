@@ -8,7 +8,7 @@ function test_normal_distance_clamp(backend)
     mesh = adapt(backend, mesh_cpu)
     phi = ScalarField(mesh)
     y = ScalarField(mesh)
-    grad = Grad{Gauss}(phi)
+    grad = Grad(phi; mesh, bcs=nothing)
     phi.values .= -1.0
     config = (; hardware = Hardware(backend=backend, workgroup=backend isa CPU ? 1024 : 32))
 

@@ -161,14 +161,13 @@ end
     solve_step(scheme, limiter) = begin
         phi = ScalarField(mesh)
         phif = FaceScalarField(mesh)
-        gradphi = Grad{Gauss}(phi)
+        gradphi = Grad(phi; mesh, limiter, bcs=phiBCs, buffer=phif)
         eqn = (
             Divergence{scheme}(mdotf, phi, gradphi.result) == Source(ConstantScalar(0.0))
         ) → ScalarEquation(phi, phiBCs)
         change = Inf
         for iteration ∈ 1:200
-            grad!(gradphi, phif, phi, phiBCs, 0.0, config)
-            limit_gradient!(limiter, gradphi, phi, config)
+            grad!(gradphi)
             discretise!(eqn, phi, config)
             apply_boundary_conditions!(eqn, phiBCs, nothing, 0.0, config)
             nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
@@ -182,9 +181,9 @@ end
         overshoot, change
     end
 
-    unlimited, _ = solve_step(LinearUpwind, nothing)
+    unlimited, _ = solve_step(LinearUpwind, NoLimiter())
     limited_gradient, _ = solve_step(LinearUpwind, CellBased())
-    bounded, change = solve_step(LimitedLinearUpwind, nothing)
+    bounded, change = solve_step(LimitedLinearUpwind, NoLimiter())
 
     @test unlimited > 1e-2
     @test limited_gradient < unlimited/4
@@ -245,10 +244,10 @@ end
         flux!(flux, fl, config)
         phi = ScalarField(m)
         phi.values .= [TF(2) + TF(1e-3)*c[1] for c ∈ m.cells.centre]
-        g = Grad{Gauss}(phi)
-        grad!(g, FaceScalarField(m), phi, assign(region=m, (phi = [
+        g = Grad(phi; mesh=m, bcs=assign(region=m, (phi = [
             Dirichlet(:inlet, 1.0), Dirichlet(:bottom, 0.0), Zerogradient(:outlet),
-            Zerogradient(:top)],)).phi, 0.0, config)
+            Zerogradient(:top)],)).phi)
+        grad!(g)
         for scheme ∈ (LinearUpwind, LimitedLinearUpwind)
             eqn = (Divergence{scheme}(flux, phi, g.result) == Source(ScalarField(m))
                 ) → ScalarEquation(phi, ())

@@ -69,7 +69,7 @@ using Test
     p_eqn = (-Laplacian{Linear}(rDf, p) == -Source(ScalarField(mesh))) → ScalarEquation(p, BCs.p)
     rans, config = XCALibre.ModelPhysics.initialise(model.turbulence, model, mdotf, p_eqn, config)
 
-    gradU = Grad{Gauss}(U)
+    gradU = Grad(U; mesh, bcs=config.boundaries.U, buffer=Uf)
     S = StrainRate(gradU, XCALibre.Calculate.T(gradU), U, Uf)
     prev = zeros(length(mesh.cells))
     XCALibre.ModelPhysics.turbulence!(rans, model, S, prev, 1, config)

@@ -152,9 +152,11 @@ end
 function _velocity_gradient(U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
-    gradU = hasU ? Grad(schemes.U.gradient, U) : Grad{Gauss}(U)
-    grad!(gradU, FaceVectorField(U.mesh), U, config.boundaries.U, time, config)
-    hasU && limit_gradient!(schemes.U.limiter, gradU, U, config)
+    mesh = U.mesh
+    clock = Clock(_get_float(mesh); time)
+    gradU = hasU ? Grad(U, schemes.U; mesh, bcs=config.boundaries.U, clock) :
+        Grad(U; mesh, bcs=config.boundaries.U, clock)
+    grad!(gradU)
     return gradU.result
 end
 
@@ -291,11 +293,9 @@ Function to calculate the stress tensor.
 stress_tensor(U, ν, νt, config; time=0) = begin
     mesh = U.mesh
     TF = _get_float(mesh)
-    gradU = Grad{Midpoint}(U)
+    gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(TF; time))
     gradUT = T(gradU)
-    Uf = FaceVectorField(U.mesh)
-    grad!(gradU, Uf, U, config.boundaries.U, TF(time), config)
-    # grad!(gradU, Uf, U, boundaries.U, , config)
+    grad!(gradU)
     nueff = ScalarField(U.mesh) # temp variable
     nueff.values .= ν .+ νt.values
     Reff = TensorField(U.mesh)

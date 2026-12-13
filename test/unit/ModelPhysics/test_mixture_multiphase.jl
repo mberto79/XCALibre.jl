@@ -61,7 +61,7 @@ end
     @testset "compute_DUmDt! with a dUdt jump" begin
         U      = VectorField(mesh_dev)
         U_prev = VectorField(mesh_dev)
-        gradU  = Grad{Gauss}(U)
+        gradU  = Grad(U; mesh=mesh_dev, bcs=nothing)
         DUmDt  = VectorField(mesh_dev)
 
         initialise!(U,      [0.0, 0.2, 0.0])
@@ -104,7 +104,7 @@ end
     @testset "turbulent_dispersion!" begin
         alpha  = ScalarField(mesh_dev)
         Ur     = VectorField(mesh_dev)
-        ∇alpha = Grad{Gauss}(alpha)
+        ∇alpha = Grad(alpha; mesh=mesh_dev, bcs=nothing)
         initialise!(alpha, 0.5)
         initialise!(Ur, [1.0, 2.0, 3.0])
 

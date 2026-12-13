@@ -1,4 +1,5 @@
 using XCALibre
+using XCALibre: limit! # CUDA also exports limit!
 using Test
 using StaticArrays
 using LinearAlgebra
@@ -20,12 +21,11 @@ venkat_interior(mesh) = setdiff(1:length(mesh.cells), unique(mesh.boundary_cells
 function limiter_factors(method, mesh, values; TF=Float64)
     phi = ScalarField(mesh)
     phi.values .= values
-    g = Grad{Gauss}(phi)
-    grad!(g, FaceScalarField(mesh), phi, assign(region=mesh, (phi = [
-        Zerogradient(:inlet), Zerogradient(:outlet), Zerogradient(:bottom), Zerogradient(:top)],)).phi,
-        zero(TF), config)
+    g = Grad(phi; mesh, limiter=method, limited=false, bcs=assign(region=mesh, (phi = [
+        Zerogradient(:inlet), Zerogradient(:outlet), Zerogradient(:bottom), Zerogradient(:top)],)).phi)
+    grad!(g)
     raw = [g.result[i] for i ∈ eachindex(mesh.cells)]
-    limit_gradient!(method, g, phi, config)
+    limit!(g)
     lim = [g.result[i] for i ∈ eachindex(mesh.cells)]
     [norm(r) > 0 ? norm(l)/norm(r) : one(TF) for (r, l) ∈ zip(raw, lim)], lim
 end
@@ -35,11 +35,11 @@ function linear_factors(method, mesh)
     a = SVector(0.3e-3, -0.7e-3, 0.0)
     phi = ScalarField(mesh)
     phi.values .= [a⋅c + 2.0 for c ∈ mesh.cells.centre]
-    g = Grad{Gauss}(phi)
+    g = Grad(phi; mesh, limiter=method, bcs=nothing)
     for i ∈ eachindex(mesh.cells)
         g.result.x[i], g.result.y[i], g.result.z[i] = a
     end
-    limit_gradient!(method, g, phi, config)
+    limit!(g)
     [g.result[i]⋅a/(a⋅a) for i ∈ eachindex(mesh.cells)]
 end
 
@@ -116,11 +116,9 @@ wave_values(mesh) = [sin(c[1]/90)*cos(c[2]/130) for c ∈ mesh.cells.centre]
         U = VectorField(mesh)
         U.x.values .= step_values(mesh)
         U.y.values .= wave_values(mesh)
-        gU = Grad{Gauss}(U)
-        grad!(gU, FaceVectorField(mesh), U, assign(region=mesh, (U = [
-            Extrapolated(:inlet), Extrapolated(:outlet), Extrapolated(:bottom), Extrapolated(:top)],)).U,
-            0.0, config)
-        limit_gradient!(Venkatakrishnan(), gU, U, config)
+        gU = Grad(U; mesh, limiter=Venkatakrishnan(), bcs=assign(region=mesh, (U = [
+            Extrapolated(:inlet), Extrapolated(:outlet), Extrapolated(:bottom), Extrapolated(:top)],)).U)
+        grad!(gU)
         _, limx = limiter_factors(Venkatakrishnan(), mesh, U.x.values)
         _, limy = limiter_factors(Venkatakrishnan(), mesh, U.y.values)
         @test all(i -> gU.result[i][1, :] ≈ limx[i], eachindex(mesh.cells))

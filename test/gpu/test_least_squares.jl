@@ -22,16 +22,14 @@ function gradient(backend, host, scheme, vector)
         copyto!(U.z.values, [cos(30z)*x for (x, y, z) in cx])
         BCs = assign(region=mesh, (U = [name == :inlet ? Dirichlet(:inlet, [1.0, 0.5, 0.0]) :
             name == :wall ? Wall(:wall, [0.0, 0.0, 0.0]) : Zerogradient(name) for name in names],)).U
-        g = Grad{scheme}(U)
-        grad!(g, FaceVectorField(mesh), U, BCs, 0.0, config)
+        g = Grad(U; mesh, scheme=scheme(), bcs=BCs); grad!(g)
         return [Array(getproperty(g.result, f).values) for f in (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz)]
     else
         phi = ScalarField(mesh)
         copyto!(phi.values, [cos(35x)*sin(55y) + z*x for (x, y, z) in cx])
         BCs = assign(region=mesh, (phi = [name == :inlet ? Dirichlet(:inlet, 1.0) :
             Zerogradient(name) for name in names],)).phi
-        g = Grad{scheme}(phi)
-        grad!(g, FaceScalarField(mesh), phi, BCs, 0.0, config)
+        g = Grad(phi; mesh, scheme=scheme(), bcs=BCs); grad!(g)
         return [Array(getproperty(g.result, f).values) for f in (:x, :y, :z)]
     end
 end

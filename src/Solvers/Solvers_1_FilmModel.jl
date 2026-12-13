@@ -9,11 +9,13 @@ function filmModel!(
     reject_crank_nicolson(config.schemes, "filmModel!",
         "the film thickness and velocity are coupled by an explicit first-order step, so the time \
         integration cannot be second order; use Euler")
-    residuals = setup_FilmModel_Solver(
-        FilmModel, model, config,
-        output=output,
-        inner_loops=inner_loops, progress=progress
-    )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_FilmModel_Solver(
+            FilmModel, model, config,
+            output=output,
+            inner_loops=inner_loops, progress=progress
+            )
+    end
     
     return residuals
 end
@@ -134,12 +136,12 @@ function FilmModel(
     mdotf = FaceScalarField(mesh)
     filmSurfaceFlux = FaceScalarField(mesh)
     PLf = FaceScalarField(mesh)
-    ∇PL = Grad{Gauss}(PLf)
+    ∇PL = Grad(PLf; mesh, bcs=nothing, buffer=PLf)
     P_hydrf = FaceScalarField(mesh)
     P_surf = ScalarField(mesh)
     P_surff = FaceScalarField(mesh)
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
+    ∇P_hydr = Grad(P_hydrf; mesh, bcs=nothing, buffer=P_hydrf)
+    ∇P_surf = Grad(P_surff; mesh, bcs=nothing, buffer=P_surff)
 
     tempU = VectorField(mesh)
     Δh = ScalarField(mesh)
@@ -149,7 +151,6 @@ function FilmModel(
     w = ScalarField(mesh)
     wf = FaceScalarField(mesh)
     wcf = FaceScalarField(mesh)
-    ∇w = Grad(schemes.h.gradient, w)
 
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -171,6 +172,7 @@ function FilmModel(
             w = wetting_BCs,
         )
     )
+    ∇w = Grad(w; mesh, scheme=schemes.h.gradient, bcs=internal_BCs.w, buffer=wf)
 
     # Pre-allocate auxiliary variables
     wetting_mode = if hasproperty(coeffs, :wetting_mode)
@@ -188,6 +190,8 @@ function FilmModel(
 
     # Initial calculations
     time = zero(TF) # assuming time = 0
+    clock = ∇w.clock
+    clock.time = time
 
     bound_h_nonnegative!(h, config)
 
@@ -212,9 +216,9 @@ function FilmModel(
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
     update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
 
-    grad!(∇PL, PLf, config)
+    grad!(∇PL)
 
-    grad!(∇w, wf, w, internal_BCs.w, time, config)
+    grad!(∇w)
 
     update_film_force_sources!(
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
@@ -231,6 +235,7 @@ function FilmModel(
     for iteration ∈ 1:iterations
         step_dt = time_step(dt_control)
         time += step_dt
+        clock.time = time
 
         copyto!(h_old, h.values) # store previous h before inner loop
 
@@ -243,7 +248,7 @@ function FilmModel(
 
         H!(Hv, U_eqn)
         correct_film_velocity!(
-            tempU, Hv, h, P_hydrf, P_surff, rD, rho.values[1],
+            tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
             surfaceNormal, config; include_hydrostatic=false, include_surface=false
         )
         rh = zero(TF)
@@ -315,7 +320,7 @@ function FilmModel(
         update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
         update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
 
-        grad!(∇PL, PLf, config)
+        grad!(∇PL)
 
         update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
         update_capillary_face_wetting!(wcf, w, wf, config)
@@ -326,7 +331,7 @@ function FilmModel(
         # of the last inner loop), not by a flux rebuilt from H/a_P.
         scale_face_flux!(phif_U, phif, profile_factor, config)
 
-        grad!(∇w, wf, w, internal_BCs.w, time, config)
+        grad!(∇w)
         update_film_force_sources!(
             Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
             coeffs, rho.values[1], config
@@ -925,20 +930,12 @@ end
     end
 end
 
-function remove_film_pressure_source!(U_eqn, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
-    remove_film_pressure_source!(
-        U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config
-    )
-end
-
 function remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config)
     cells = get_phi(U_eqn).mesh.cells
     (; bx, by, bz) = U_eqn.equation
 
-    grad!(∇P_hydr, P_hydrf, config)
-    grad!(∇P_surf, P_surff, config)
+    grad!(∇P_hydr)
+    grad!(∇P_surf)
 
     launch!(_remove_film_pressure_source!, length(h),
         cells, ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
@@ -1040,23 +1037,6 @@ end
 end
 
 function correct_film_velocity!(
-    U, Hv, h, P_hydrf, P_surff, rD, rho, surfaceNormal, config;
-    include_hydrostatic=true, include_surface=true
-)
-    if !include_hydrostatic && !include_surface
-        copy_projected_vector_field!(U, Hv, surfaceNormal, config)
-        return nothing
-    end
-
-    ∇P_hydr = Grad{Gauss}(P_hydrf)
-    ∇P_surf = Grad{Gauss}(P_surff)
-    correct_film_velocity!(
-        U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho, surfaceNormal, config;
-        include_hydrostatic=include_hydrostatic, include_surface=include_surface
-    )
-end
-
-function correct_film_velocity!(
     U, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho, surfaceNormal, config;
     include_hydrostatic=true, include_surface=true
 )
@@ -1066,10 +1046,10 @@ function correct_film_velocity!(
     end
 
     if include_hydrostatic
-        grad!(∇P_hydr, P_hydrf, config)
+        grad!(∇P_hydr)
     end
     if include_surface
-        grad!(∇P_surf, P_surff, config)
+        grad!(∇P_surf)
     end
 
     hydrostatic_scale = include_hydrostatic ? one(rho) : zero(rho)

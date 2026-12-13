@@ -85,10 +85,8 @@ function wall_distance!(method::Poisson, model, walls, config)
 
     TF = _get_float(mesh)
 
-    phiGrad = Grad(schemes.y.gradient, phi)
-    phif = FaceScalarField(mesh)
-    # grad!(phiGrad, phif, phi, wallBCs.y, zero(TF), config) # assuming time=0
-    grad!(phiGrad, phif, phi, boundaries.y, zero(TF), config) # assuming time=0
+    phiGrad = Grad(phi; mesh, scheme=schemes.y.gradient, bcs=boundaries.y, clock=Clock(TF)) # time 0
+    grad!(phiGrad)
 
     n_cells = length(mesh.cells)
     prev = similar(phi.values)
@@ -116,8 +114,7 @@ function wall_distance!(method::Poisson, model, walls, config)
     
     # explicit_relaxation! overwrote ghost phi after the last solve synced it
     sync!(phi, mesh, config)
-    # grad!(phiGrad, phif, phi, wallBCs.y, zero(TF), config) # assuming time=0
-    grad!(phiGrad, phif, phi, boundaries.y, zero(TF), config) # assuming time=0
+    grad!(phiGrad)
     normal_distance!(y, phi, phiGrad, config)
     # y.values .= phi.values
 

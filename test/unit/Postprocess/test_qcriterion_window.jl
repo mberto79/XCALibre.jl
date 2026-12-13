@@ -17,7 +17,7 @@ model = Physics(
     domain = mesh_dev)
 
 U = model.momentum.U
-gradU = Grad{Gauss}(U)
+gradU = Grad(U; mesh=mesh_dev, bcs=nothing)
 S = StrainRate(gradU, XCALibre.T(gradU), U, FaceVectorField(mesh_dev))
 
 # Solid-body rotation, dU/dy = 1 and dV/dx = -1: zero strain, |Ω|² = 2, so Q = 1

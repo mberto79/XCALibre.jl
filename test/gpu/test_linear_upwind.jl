@@ -20,22 +20,18 @@ function assemble(backend, scheme, vector, limiter=CellBased())
         U = VectorField(mesh)
         copyto!(U.x.values, [sin(40x)*cos(60y) for (x, y, _) in cx])
         copyto!(U.y.values, [x*y*1e3 for (x, y, _) in cx])
-        grad = Grad{Gauss}(U)
         BCs = assign(region=mesh, (U = [Dirichlet(:inlet, [1.0, 0.0, 0.0]), Extrapolated(:outlet),
             Wall(:wall, [0.0, 0.0, 0.0]), Symmetry(:top)],)).U
-        grad!(grad, FaceVectorField(mesh), U, BCs, 0.0, config)
-        limit_gradient!(limiter, grad, U, config)
+        grad = Grad(U; mesh, limiter, bcs=BCs); grad!(grad)
         eqn = (Divergence{scheme}(mdotf, U, grad.result) == Source(VectorField(mesh))) → VectorEquation(U, BCs)
         discretise!(eqn, U, config)
         return Array(eqn.equation.bx), Array(eqn.equation.by)
     else
         phi = ScalarField(mesh)
         copyto!(phi.values, [cos(35x)*sin(55y) for (x, y, _) in cx])
-        grad = Grad{Gauss}(phi)
         BCs = assign(region=mesh, (phi = [Dirichlet(:inlet, 1.0), Zerogradient(:outlet),
             Zerogradient(:wall), Zerogradient(:top)],)).phi
-        grad!(grad, FaceScalarField(mesh), phi, BCs, 0.0, config)
-        limit_gradient!(limiter, grad, phi, config)
+        grad = Grad(phi; mesh, limiter, bcs=BCs); grad!(grad)
         eqn = (Divergence{scheme}(mdotf, phi, grad.result) == Source(ScalarField(mesh))) → ScalarEquation(phi, BCs)
         discretise!(eqn, phi, config)
         return Array(eqn.equation.b), nothing

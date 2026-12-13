@@ -33,13 +33,9 @@ function source_case(mesh)
 
     out = []
     # gradient limiters exchange their ghost values: limited gradients must match serial too
-    for limiter ∈ (nothing, Venkatakrishnan(5.0)), scheme ∈ (LinearUpwind, LimitedLinearUpwind, LUSTDC, LUSTLU)
-        gradU = Grad{Gauss}(U)
-        grad!(gradU, FaceVectorField(mesh), U, BCs.U, 0.0, config)
-        limit_gradient!(limiter, gradU, U, config)
-        gradphi = Grad{Gauss}(phi)
-        grad!(gradphi, FaceScalarField(mesh), phi, BCs.phi, 0.0, config)
-        limit_gradient!(limiter, gradphi, phi, config)
+    for limiter ∈ (NoLimiter(), Venkatakrishnan(5.0)), scheme ∈ (LinearUpwind, LimitedLinearUpwind, LUSTDC, LUSTLU)
+        gradU = Grad(U; mesh, limiter, bcs=BCs.U); grad!(gradU)
+        gradphi = Grad(phi; mesh, limiter, bcs=BCs.phi); grad!(gradphi)
         ueqn = (Divergence{scheme}(mdotf, U, gradU.result) == Source(VectorField(mesh))
             ) → VectorEquation(U, BCs.U)
         discretise!(ueqn, U, config)

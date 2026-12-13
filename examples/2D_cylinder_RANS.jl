@@ -77,7 +77,7 @@ BCs = assign(
     )
 )
 
-limiter = MFaceBased(model.domain)
+limiter = MFaceBased()
 schemes = (
     U = Schemes(divergence=Upwind, gradient=Gauss, limiter=limiter),
     p = Schemes(gradient=Gauss),

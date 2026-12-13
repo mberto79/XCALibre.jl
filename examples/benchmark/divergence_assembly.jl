@@ -23,8 +23,8 @@ mdotf = FaceScalarField(mesh)
 copyto!(mdotf.values, 1e-3 .* (1 .+ 0.1 .* rand(length(mdotf.values))))
 U = VectorField(mesh); copyto!(U.x.values, rand(ncells))
 k = ScalarField(mesh); copyto!(k.values, rand(ncells))
-gradU = Grad{Gauss}(U)
-gradk = Grad{Gauss}(k)
+gradU = Grad(U; mesh, bcs=nothing)
+gradk = Grad(k; mesh, bcs=nothing)
 nueff = FaceScalarField(mesh); fill!(nueff.values, 1e-3)
 
 # the gradient argument exists only on branches with second-order schemes

@@ -30,7 +30,7 @@ function vw_case(TF, γ, μ; top=nothing, slip=false, updown=1)
         hardware=Hardware(backend=CPU(), workgroup=1024), boundaries=BCs)
 
     U = VectorField(mesh)
-    gradU = Grad{Gauss}(U)
+    gradU = Grad(U; mesh, bcs=nothing)
     G = SMatrix{3,3,TF}(0, 0, 0, γ, 0, 0, 0, 0, 0) # ∂U_x/∂y = γ
     for i ∈ eachindex(mesh.cells)
         U.x.values[i] = γ*mesh.cells[i].centre[2]

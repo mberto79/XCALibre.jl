@@ -5,7 +5,7 @@ using XCALibre, PETSc, MPI, Test
 import XCALibre.Solvers: setup_incompressible_solvers, correct_mass_flux!, inverse_diagonal!,
     remove_pressure_source!, H!, correct_velocity!, flux!, update_nueff!
 import XCALibre.Solve: solve_equation!, relax!, unwrap_eqn, sync!
-import XCALibre.Calculate: limit_gradient!, div!
+import XCALibre.Calculate: div!
 import XCALibre.ModelFramework: get_flux, get_source, XDir, YDir, ZDir
 
 MPI.Init()
@@ -15,7 +15,7 @@ rank = MPI.Comm_rank(comm)
 include(joinpath(@__DIR__, "psimple_case.jl"))
 include(joinpath(@__DIR__, "sst_case.jl"))
 
-# laminar case with a cell limiter on p so limit_gradient! is exercised
+# laminar case with a cell limiter on p so the limiter's exchange is exercised
 function limited_case(mesh; iterations)
     model, config = incompressible_case(mesh, bfs_bcs; iterations)
     schemes = (U=Schemes(divergence=Linear), p=Schemes(limiter=CellBased()))
@@ -48,8 +48,7 @@ chk(name, x) = push!(mismatches, name => check_ghosts(x, dm, config))
 sync!(U, dm, config); sync!(p, dm, config)
 interpolate!(Uf, U, config); correct_boundaries!(Uf, U, boundaries.U, 0.0, config)
 flux!(mdotf, Uf, config)
-grad!(∇p, pf, p, boundaries.p, 0.0, config); chk("grad! (setup)", ∇p.result)
-limit_gradient!(schemes.p.limiter, ∇p, p, config); chk("limit_gradient! (setup)", ∇p.result)
+grad!(∇p); chk("grad! (setup)", ∇p.result)
 update_nueff!(nueff, nu, model.turbulence, config)
 
 for iteration ∈ 1:2
@@ -67,8 +66,7 @@ for iteration ∈ 1:2
     solve_equation!(p_deqn, p, boundaries.p, solvers.p, config; ref=nothing); chk("solve_system! p", p)
     correct_mass_flux!(mdotf, p_eqn, config; previous=prev, time=time)
     relax!(p, prev, solvers.p.relax); chk("relax!", p)
-    grad!(∇p, pf, p, boundaries.p, time, config); chk("grad!", ∇p.result)
-    limit_gradient!(schemes.p.limiter, ∇p, p, config); chk("limit_gradient!", ∇p.result)
+    grad!(∇p); chk("grad!", ∇p.result)
     correct_velocity!(U, Hv, ∇p, rD, config); chk("correct_velocity!", U)
     update_nueff!(nueff, nu, model.turbulence, config)
 end

@@ -30,16 +30,18 @@ function piso!(
     check_distributed_support(:PISO, model)
     check_time_schemes(config.schemes)
 
-    residuals = setup_incompressible_solvers(
-        PISO, model, config;
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, progress=progress,
-        petsc_options=petsc_options,
-        restart=restart,
-        transpose_stress=transpose_stress
-        )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_incompressible_solvers(
+            PISO, model, config;
+            output=output,
+            pref=pref,
+            ncorrectors=ncorrectors,
+            inner_loops=inner_loops, progress=progress,
+            petsc_options=petsc_options,
+            restart=restart,
+            transpose_stress=transpose_stress
+            )
+    end
 
     return residuals
 end
@@ -47,7 +49,7 @@ end
 function PISO(
     model, turbulenceModel, ∇p, U_eqn, p_eqn, config; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true, restart=nothing,
-    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
+    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
     transpose_stress=true
     )
     
@@ -83,7 +85,6 @@ function PISO(
     S = StrainRate(gradU, gradUT, U, Uf)
 
     n_cells = length(mesh.cells)
-    pf = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
@@ -106,16 +107,16 @@ function PISO(
     time = zero(TF) # assuming time=0
     start, restart_time = restart_fields!(mesh, model, restart, config)
     restart_time === nothing || (time = TF(restart_time))
+    clock = ∇p.clock
+    clock.time = time
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
     interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
     flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
-    grad!(∇p, pf, p, boundaries.p, time, config)
-    limit_gradient!(schemes.p.limiter, ∇p, p, config)
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first time step
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+    grad!(∇p)
+    grad!(gradU) # for the stress term of the first time step
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nu, model.turbulence)
@@ -136,6 +137,7 @@ function PISO(
     for iteration ∈ start+1:iterations
         dt = time_step(dt_control)
         time += dt
+        clock.time = time
         begin_time_flux!(tflux, mdotf, U, nothing, nothing, dt; pressure=(p, ∇p))
         extrapolate_lagged!(lagged, time, dt, config) # explicit terms at the time level of the scheme
 
@@ -180,8 +182,7 @@ function PISO(
 
             # Every pressure solve carries the explicit non-orthogonal source (see CSIMPLE)
             for j ∈ 1:nonorthogonal_solves(ncorrectors)
-                grad!(∇p, pf, p, boundaries.p, time, config)
-                limit_gradient!(schemes.p.limiter, ∇p, p, config)
+                grad!(∇p)
                 @. p_boundary_reference = p.values
                 discretise!(p_eqn, p, config)
                 apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
@@ -200,8 +201,7 @@ function PISO(
 
             pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
             relax!(p, prev, pressure_relaxation)
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
+            grad!(∇p)
             correct_velocity!(U, Hv, ∇p, rD)
 
         end # corrector loop end

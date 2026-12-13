@@ -26,8 +26,7 @@ end
 
 function gradient_error(scheme, mesh, f, gradf)
     phi, phif = analytic_fields(mesh, f)
-    g = Grad{scheme}(phi)
-    grad!(g, phif, phi, 0.0, config)
+    g = Grad(phi; mesh, scheme=scheme(), bcs=nothing, buffer=phif); grad!(g)
     maximum(norm(g.result[i] - gradf(mesh.cells.centre[i])) for i ∈ eachindex(mesh.cells))
 end
 
@@ -66,12 +65,12 @@ lin2d_grad(c) = SVector(2.0, -0.7, 0.0)
         for i ∈ 1:length(mesh.boundary_cellsID)
             v = u(mesh.faces.centre[i]); Uf.x[i] = v[1]; Uf.y[i] = v[2]; Uf.z[i] = v[3]
         end
-        g = Grad{LeastSquares}(U); grad!(g, Uf, U, 0.0, config)
+        g = Grad(U; mesh, scheme=LeastSquares(), bcs=nothing, buffer=Uf); grad!(g)
         @test maximum(norm(g.result[i] - A) for i ∈ eachindex(mesh.cells)) < 1e-9
         # same result as the scalar gradient of each component
         s = ScalarField(mesh); sf = FaceScalarField(mesh)
         s.values .= U.x.values; sf.values .= Uf.x.values
-        gs = Grad{LeastSquares}(s); grad!(gs, sf, s, 0.0, config)
+        gs = Grad(s; mesh, scheme=LeastSquares(), bcs=nothing, buffer=sf); grad!(gs)
         @test all(g.result[i][1,:] ≈ gs.result[i] for i ∈ eachindex(mesh.cells))
     end
 
@@ -81,12 +80,10 @@ lin2d_grad(c) = SVector(2.0, -0.7, 0.0)
         bcs = assign(region=mesh, (phi = [
             Dirichlet(:inlet, 0.0), Dirichlet(:outlet, 0.0),
             Dirichlet(:bottom, 0.0), Dirichlet(:top, 0.0)],)).phi
-        g = Grad{LeastSquares}(phi)
-        grad!(g, phif, phi, bcs, 0.0, config)   # boundary value 0 from the BCs
+        g = Grad(phi; mesh, scheme=LeastSquares(), bcs, buffer=phif); grad!(g) # boundary value 0 from the BCs
         phif0 = FaceScalarField(mesh); phif0.values .= phif.values
         phif0.values[1:length(mesh.boundary_cellsID)] .= 0.0
-        g0 = Grad{LeastSquares}(phi)
-        grad!(g0, phif0, phi, 0.0, config)       # same through the face field
+        g0 = Grad(phi; mesh, scheme=LeastSquares(), bcs=nothing, buffer=phif0); grad!(g0) # same through the face field
         @test all(g.result[i] == g0.result[i] for i ∈ eachindex(mesh.cells))
         @test maximum(norm(g.result[i] - lin2d_grad(nothing)) for i ∈ eachindex(mesh.cells)) > 1e-3
     end
@@ -97,8 +94,7 @@ lin2d_grad(c) = SVector(2.0, -0.7, 0.0)
         bcs = assign(region=mesh, (phi = [
             Zerogradient(:inlet), Zerogradient(:outlet), Zerogradient(:upperWall),
             Zerogradient(:lowerWall), Empty(:frontAndBack)],)).phi
-        g = Grad{LeastSquares}(phi)
-        grad!(g, phif, phi, bcs, 0.0, config)
+        g = Grad(phi; mesh, scheme=LeastSquares(), bcs, buffer=phif); grad!(g)
         @test all(isfinite, g.result.x.values)
         @test maximum(abs, g.result.z.values) < 1e-9
     end
@@ -127,8 +123,7 @@ lin2d_grad(c) = SVector(2.0, -0.7, 0.0)
         phi = ScalarField(mesh); phif = FaceScalarField(mesh)
         phi.values .= Float32[lin(c) for c ∈ mesh.cells.centre]
         interpolate!(phif, phi, config)
-        g = Grad{LeastSquares}(phi)
-        grad!(g, phif, phi, 0.0f0, config)
+        g = Grad(phi; mesh, scheme=LeastSquares(), bcs=nothing, buffer=phif); grad!(g)
         @test eltype(g.result.x.values) == Float32
         @test all(isfinite, g.result.x.values)
     end

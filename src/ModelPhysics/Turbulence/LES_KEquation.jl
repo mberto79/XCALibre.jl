@@ -154,8 +154,7 @@ function turbulence!(
     Dkf = get_flux(k_eqn, 4)
     divU = get_flux(k_eqn, 5)
 
-    grad!(gradU, Uf, U, boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
+    grad!(gradU)
     lagged_coefficients!(les.levels, (k=k,))
 
     foreach_face(mueffk) do i

@@ -39,7 +39,7 @@ function stress_fields(mesh, TF, c)
         U.x.values[i] = ts_a*x + ts_b*y
         U.y.values[i] = ts_d*x - ts_a*y
     end
-    gradU = Grad{Gauss}(U)
+    gradU = Grad(U; mesh, bcs=nothing)
     for i ∈ eachindex(mesh.cells)
         gradU.result[i] = ts_G(TF)
     end
@@ -76,7 +76,7 @@ end
     mesh, config = stress_setup(Float64)
     U, gradU, nu = stress_fields(mesh, Float64, 1.0)
     Uf = FaceVectorField(mesh)
-    grad!(gradU, Uf, U, config.boundaries.U, 0.0, config)
+    gradU = Grad(U; mesh, bcs=config.boundaries.U, buffer=Uf); grad!(gradU)
     interior = [i for i ∈ eachindex(mesh.cells) if all(0.05 .< mesh.cells[i].centre[1:2] .< 0.95)]
     @test maximum(norm(gradU[i] - ts_G(Float64)) for i ∈ interior) < 1e-9
 end
@@ -216,8 +216,8 @@ end
         nuf = FaceScalarField(mesh); nuf.values .= [1 + 3f.centre[1] + 5f.centre[2]^2 for f ∈ mesh.faces]
         mdotf = FaceScalarField(mesh); mdotf.values .= [f.normal[1] for f ∈ mesh.faces]
         function terms(BCs)
-            gradU = Grad{Gauss}(U); Uf = FaceVectorField(mesh)
-            grad!(gradU, Uf, U, BCs, zero(TF), config)
+            Uf = FaceVectorField(mesh)
+            gradU = Grad(U; mesh, bcs=BCs, buffer=Uf); grad!(gradU)
             source = VectorField(mesh)
             TS.transpose_stress!(source, nuf, gradU, BCs, zero(TF), config; cell_mueff=TS.cell_nueff(nuc, nothing))
             work = ScalarField(mesh)
@@ -277,7 +277,7 @@ end
         pair = Tuple(bc for bc ∈ BCs if bc isa Union{Periodic,PeriodicParent})
         config = stress_setup(TF)[2]
         U = VectorField(mesh)
-        gradU = Grad{Gauss}(U)
+        gradU = Grad(U; mesh, bcs=nothing)
         for i ∈ eachindex(mesh.cells)
             x, y, _ = mesh.cells[i].centre
             U.x.values[i] = sin(6y) + x

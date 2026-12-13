@@ -1,4 +1,5 @@
 using XCALibre
+using XCALibre: limit! # CUDA also exports limit!
 using LinearAlgebra
 using StaticArrays
 using Test
@@ -72,12 +73,12 @@ config_for(workgroup) = (hardware = Hardware(backend=CPU(), workgroup=workgroup)
 
         phi = ScalarField(mesh)
         phi.values .= phi0
-        ∇phi = Grad{Gauss}(phi)
+        ∇phi = Grad(phi; mesh, limiter=MFaceBased(), bcs=nothing)
         function limited(workgroup)
             ∇phi.result.x.values .= getindex.(grad0, 1)
             ∇phi.result.y.values .= getindex.(grad0, 2)
             ∇phi.result.z.values .= getindex.(grad0, 3)
-            limit_gradient!(MFaceBased(), ∇phi, phi, config_for(workgroup))
+            with_launch(() -> limit!(∇phi), config_for(workgroup).hardware)
             [∇phi[i] for i ∈ 1:ncells]
         end
         serial = limited(ncells)

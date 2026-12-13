@@ -140,8 +140,9 @@ function initialise(
 
     Ω = ScalarField(mesh)
 
-    ∇k = Grad(schemes.k.gradient, k)
-    ∇ω = Grad(schemes.omega.gradient, omega)
+    # plain gradients for cross-diffusion, limited afterwards for second-order convection
+    ∇k = Grad(k, schemes.k; mesh, bcs=boundaries.k, limited=false, buffer=turbulence.kf)
+    ∇ω = Grad(omega, schemes.omega; mesh, bcs=boundaries.omega, limited=false, buffer=turbulence.omegaf)
     
     k_eqn = (
             Time{schemes.k.time}(rho, k)
@@ -229,23 +230,18 @@ function turbulence!(
 
     # update fluxes and sources
 
-    grad!(gradU, Uf, U, boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
+    grad!(gradU)
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
     magnitude2!(Pk, S, config, scale_factor=2.0) # multiplied by 2 (def of Sij)
     magnitude2!(Ω, Vorticity(U, gradU), config, scale_factor=2.0) # 
     # @. Ω.values = sqrt(Ω.values) # This is for the proper NASA formulation
     @. Ω.values = sqrt(Pk.values) # gives better comparison with OF
 
-    grad!(∇ω, omegaf, omega, boundaries.omega, time, config)
-    grad!(∇k, kf, k, boundaries.k, time, config)
+    grad!(∇ω)
+    grad!(∇k)
     inner_product!(dkdomegadx, ∇k, ∇ω, config)
-    # second-order convection schemes reconstruct faces with the limited gradient (the
-    # cross-diffusion term above uses the plain one)
-    is_second_order(config.schemes.k.divergence) &&
-        limit_gradient!(config.schemes.k.limiter, ∇k, k, config)
-    is_second_order(config.schemes.omega.divergence) &&
-        limit_gradient!(config.schemes.omega.limiter, ∇ω, omega, config)
+    is_second_order(config.schemes.k.divergence) && limit!(∇k)
+    is_second_order(config.schemes.omega.divergence) && limit!(∇ω)
 
     @. CDkω.values = max(2*coeffs.σω2*dkdomegadx.values/omega.values, scalar(1e-10))
 
@@ -350,8 +346,7 @@ function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
     (; nu) = model.fluid
     scalar = ScalarFloat(model.domain)
     Pk = get_source(unwrap_eqn(rans.k_eqn), 1)
-    grad!(gradU, Uf, U, config.boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
+    grad!(gradU)
     magnitude2!(Pk, S, config, scale_factor=2.0)
     @. Ω.values = sqrt(Pk.values)
     @. arg2.values = min(max(

@@ -29,8 +29,7 @@ function stress_case(mesh)
     nu.values .= [1 + 30f.centre[1] + 50f.centre[2]^2 for f ∈ mesh.faces]
 
     sync!(U, mesh, config)
-    gradU = Grad{Gauss}(U)
-    grad!(gradU, FaceVectorField(mesh), U, BCs.U, 0.0, config)
+    gradU = Grad(U; mesh, bcs=BCs.U); grad!(gradU)
     source = VectorField(mesh)
     SV.transpose_stress!(source, nu, gradU, BCs.U, 0.0, config)
     # cell-viscosity form (interpolated product): the ghost cell viscosities must be exchanged

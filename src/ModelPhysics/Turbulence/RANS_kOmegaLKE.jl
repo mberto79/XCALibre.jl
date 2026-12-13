@@ -180,8 +180,8 @@ function initialise(
     Ω = ScalarField(mesh)
     γ = ScalarField(mesh)
     fv = ScalarField(mesh)
-    ∇k = Grad(schemes.k.gradient, k)
-    ∇ω = Grad(schemes.omega.gradient, omega)
+    ∇k = Grad(k, schemes.k; mesh, bcs=boundaries.k, limited=false, buffer=kf)
+    ∇ω = Grad(omega, schemes.omega; mesh, bcs=boundaries.omega, limited=false, buffer=omegaf)
 
     kl_eqn = (
             Time{schemes.kl.time}(kl)
@@ -227,8 +227,8 @@ function initialise(
 
     TF = _get_float(mesh)
     time = zero(TF) # assuming time=0
-    grad!(∇ω, omegaf, omega, boundaries.omega, time, config)
-    grad!(∇k, kf, k, boundaries.k, time, config)
+    grad!(∇ω)
+    grad!(∇k)
 
     # Wall distance calculation
     new_config = wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method)
@@ -358,8 +358,8 @@ function turbulence!(
     bound!(kl, prev, config)
 
     # Calculate Gradients for Cross-Diffusion  
-    grad!(∇ω, omegaf, omega, boundaries.omega, time, config)
-    grad!(∇k, kf, k, boundaries.k, time, config)
+    grad!(∇ω)
+    grad!(∇k)
     inner_product!(dkdomegadx, ∇k, ∇ω, config)
 
     # Setup and Solve omega Equation
@@ -454,8 +454,7 @@ function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)
     (; Ω, normU, divU, S2, ReLambda) = rans
     Pk = get_source(rans.k_eqn, 1)
     kMin = eps()
-    grad!(gradU, Uf, U, config.boundaries.U, time, config)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
+    grad!(gradU)
     foreach_cell(model.turbulence.k) do i
         g = gradU[i]
 

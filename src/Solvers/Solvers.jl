@@ -16,7 +16,7 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch
+using XCALibre.Simulate: with_launch, with_clock, Clock
 using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!

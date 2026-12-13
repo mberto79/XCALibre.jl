@@ -38,15 +38,17 @@ function csimple!(
     reject_crank_nicolson(config.schemes, "csimple!",
         "a steady solver has no time levels; use SteadyState")
 
-    residuals = setup_compressible_solvers(
-        CSIMPLE, model, config; 
-        output=output,
-        pref=pref, 
-        ncorrectors=ncorrectors, 
-        inner_loops=inner_loops, progress=progress,
-        transpose_stress=transpose_stress,
-        consistent=consistent
-        )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_compressible_solvers(
+            CSIMPLE, model, config; 
+            output=output,
+            pref=pref, 
+            ncorrectors=ncorrectors, 
+            inner_loops=inner_loops, progress=progress,
+            transpose_stress=transpose_stress,
+            consistent=consistent
+            )
+    end
     return residuals
 end
 
@@ -68,7 +70,7 @@ function setup_compressible_solvers(
 
     @info "Pre-allocating fields..."
     
-    ∇p = Grad(schemes.p.gradient, p)
+    ∇p = Grad(p, schemes.p; mesh, bcs=boundaries.p, buffer=pf)
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
@@ -76,7 +78,7 @@ function setup_compressible_solvers(
     mueffgradUt = VectorField(mesh) # ∇·(μ_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
     divHv = ScalarField(mesh)
 
-    gradU = Grad(schemes.U.gradient, U) # also feeds the LinearUpwind face reconstruction
+    gradU = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
@@ -138,7 +140,7 @@ end # end function
 function CSIMPLE(
     model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config ; 
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
+    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
     transpose_stress=true, consistent=false
     )
     
@@ -200,9 +202,11 @@ function CSIMPLE(
     
     # Initial calculations
     time = zero(TF) # assuming time=0
+    clock = ∇p.clock
+    clock.time = time
     interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    grad!(∇p, pf, p, boundaries.p, time, config)
+    grad!(∇p)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
     @. rhof.values = Psif.values * pf.values
@@ -213,8 +217,7 @@ function CSIMPLE(
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell μ_eff for the transpose stress
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first iteration
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+    grad!(gradU) # for the stress term of the first iteration
 
 
     @info "Starting CSIMPLE loops..."
@@ -225,6 +228,7 @@ function CSIMPLE(
 
     for iteration ∈ 1:iterations
         time = iteration
+        clock.time = time
 
         # gradU and mueff of the current velocity (updated by turbulence! below)
         transpose_stress && transpose_stress!(
@@ -295,8 +299,7 @@ function CSIMPLE(
         # an uncorrected first solve would displace the converged p and leave a continuity error
         # ~ rtol*|source| in the corrected flux.
         for i ∈ 1:nonorthogonal_solves(ncorrectors)
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
+            grad!(∇p)
             @. p_boundary_reference = p.values
             discretise!(p_eqn, p, config)
             apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
@@ -313,8 +316,7 @@ function CSIMPLE(
         end
 
         # Correct pressure-dependent fluxes before under-relaxing cell pressure.
-        grad!(∇p, pf, p, boundaries.p, time, config)
-        limit_gradient!(schemes.p.limiter, ∇p, p, config)
+        grad!(∇p)
         if typeof(model.fluid) <: Compressible
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
         end
@@ -324,8 +326,7 @@ function CSIMPLE(
             nonorthogonal=nonorthogonal_flux)
 
         relax!(p, prev, solvers.p.relax)
-        grad!(∇p, pf, p, boundaries.p, time, config)
-        limit_gradient!(schemes.p.limiter, ∇p, p, config)
+        grad!(∇p)
         correct_velocity!(U, Hv, ∇p, rDt)
         # interpolate!(Uf, U) # Careful: reusing Uf for interpolation
         # correct_boundaries!(Uf, U, boundaries.U, time, config)

@@ -1217,14 +1217,16 @@ function godunov!(model, config; output=VTK(), progress=true, forces=nothing)
         "the turbulence transport is a split step after the explicit flow update, so the time \
         integration cannot be second order; use Euler")
     _check_godunov_bcs(config.boundaries)
-    residuals = _setup_godunov(model, config; output=output, progress=progress, forces=forces)
+    residuals = with_clock(_get_float(model.domain)) do
+        _setup_godunov(model, config; output=output, progress=progress, forces=forces)
+    end
     return residuals
 end
 
-function update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
+function update_recon_gradients!(recon_scheme, gradRho, gradP)
     recon_scheme isa Upwind && return
-    grad!(gradRho, rhof, rho, time, config)
-    grad!(gradP, pf, p, boundaries.p, time, config)
+    grad!(gradRho)
+    grad!(gradP)
 end
 
 function update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
@@ -1275,17 +1277,17 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
 
     @info "Allocating viscous and turbulence fields..."
 
-    gradU  = Grad(schemes.U.gradient, U)
+    gradU  = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf)
     gradUT = T(gradU)
     Uf_s   = FaceVectorField(mesh)  # separate Uf for StrainRate
     S      = StrainRate(gradU, gradUT, U, Uf_s)
 
     T_field = model.energy.T
-    gradT   = Grad(schemes.T.gradient, T_field)
+    gradT   = Grad(T_field, schemes.T; mesh, bcs=boundaries.T, buffer=model.energy.Tf)
 
     # MUSCL reconstruction gradients (gradU reused from StrainRate)
-    gradRho = Grad(schemes.p.gradient, rho)
-    gradP   = Grad(schemes.p.gradient, p)
+    gradRho = Grad(rho; mesh, scheme=schemes.p.gradient, bcs=nothing, buffer=model.fluid.rhof) # rhof set by the caller
+    gradP   = Grad(p; mesh, scheme=schemes.p.gradient, bcs=boundaries.p, buffer=pf)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
@@ -1413,11 +1415,9 @@ function refresh_stage!(
 
     recover_primitives!(workspace, model, config)
     interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
-    grad!(gradT, Tf, T, boundaries.T, time, config)
-    limit_gradient!(schemes.T.limiter, gradT, T, config)
-    grad!(gradU, Uf, U, boundaries.U, time, config)
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
-    update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
+    grad!(gradT)
+    grad!(gradU)
+    update_recon_gradients!(recon_scheme, gradRho, gradP)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
 end
 
@@ -1531,6 +1531,8 @@ function GODUNOV(
     launch!(_prim_to_cons!, n_cells, rhoU, rhoE, rho, U, p, model.fluid)
 
     time = TF(0.0)
+    clock = gradU.clock
+    clock.time = time
 
     nu_mol = TF(model.fluid.nu.values)
 
@@ -1541,11 +1543,9 @@ function GODUNOV(
     update_nueff!(nueff, nu, model.turbulence)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
 
-    grad!(gradU, Uf, U, boundaries.U, time, config)
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
-    grad!(gradT, Tf, T, boundaries.T, time, config)
-    limit_gradient!(schemes.T.limiter, gradT, T, config)
-    update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
+    grad!(gradU)
+    grad!(gradT)
+    update_recon_gradients!(recon_scheme, gradRho, gradP)
 
     @. workspace.nu_eff = nu_mol
     R_rho  = ones(TF, iterations)
@@ -1584,6 +1584,7 @@ function GODUNOV(
         dt = cell_time_step(dt_control)
         dt_time = time_step(dt_control)   # local time stepping: time follows the smallest cell step
         time += dt_time
+        clock.time = time
 
         # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)
         step!(time_scheme, workspace, model, boundaries, flux_scheme, recon_scheme,
@@ -1596,9 +1597,8 @@ function GODUNOV(
         interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
 
         # 7. Gradients (gradU updated by turbulence! below)
-        grad!(gradT, Tf, T, boundaries.T, time, config)
-        limit_gradient!(schemes.T.limiter, gradT, T, config)
-        update_recon_gradients!(recon_scheme, gradRho, gradP, rhof, pf, rho, p, boundaries, time, config)
+        grad!(gradT)
+        update_recon_gradients!(recon_scheme, gradRho, gradP)
 
         # 8. Turbulence update (recomputes gradU and S internally)
         turbulence!(turbulenceModel, model, S, prev, time, config)

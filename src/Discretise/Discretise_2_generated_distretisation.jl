@@ -14,6 +14,10 @@ _kernel_field(t::TensorField, m=()) = TensorField(
     _kernel_field(t.yx), _kernel_field(t.yy), _kernel_field(t.yz),
     _kernel_field(t.zx), _kernel_field(t.zy), _kernel_field(t.zz), m)
 
+# a gradient a term owns (made for its scheme) is refreshed before assembly; a declared one is not
+refresh_gradient!(g) = nothing
+_refresh_gradients!(terms) = (map(t -> refresh_gradient!(t.grad), terms); nothing)
+
 _kernel_model(model, mesh) = begin
     m = (; face_gDiff=mesh.face_gDiff)
     terms = map(t -> Operator(
@@ -28,6 +32,7 @@ function discretise!(
     ) where {T<:VectorModel,M,E,S,P}
     (; hardware, runtime) = config
     (; backend, workgroup) = hardware
+    _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
     # Retrieve variabels for defition
@@ -106,6 +111,7 @@ function discretise!(
 
     (; hardware, runtime) = config
     (; backend, workgroup) = hardware
+    _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
     # Retrieve variabels for defition

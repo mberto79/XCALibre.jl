@@ -32,14 +32,16 @@ function cpiso!(
     check_distributed_support(:CPISO, model)
     check_time_schemes(config.schemes)
 
-    residuals = setup_unsteady_compressible_solvers(
-        CPISO, model, config;
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, outer_loops=outer_loops, progress=progress,
-        transpose_stress=transpose_stress
-        )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_unsteady_compressible_solvers(
+            CPISO, model, config;
+            output=output,
+            pref=pref,
+            ncorrectors=ncorrectors,
+            inner_loops=inner_loops, outer_loops=outer_loops, progress=progress,
+            transpose_stress=transpose_stress
+            )
+    end
 
     return residuals
 end
@@ -61,7 +63,7 @@ function setup_unsteady_compressible_solvers(
 
     @info "Pre-allocating fields..."
 
-    ∇p = Grad(schemes.p.gradient, p)
+    ∇p = Grad(p, schemes.p; mesh, bcs=boundaries.p, buffer=pf)
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
@@ -71,7 +73,7 @@ function setup_unsteady_compressible_solvers(
     psi = ScalarField(mesh)
 
 
-    gradU = Grad(schemes.U.gradient, U) # also feeds the LinearUpwind face reconstruction
+    gradU = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
@@ -136,7 +138,7 @@ end # end function
 function CPISO(
     model, turbulenceModel, energyModel, ∇p, U_eqn, p_eqn, config;
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, outer_loops=1, progress=true,
-    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
+    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
     transpose_stress=true)
 
     # Extract model variables and configuration
@@ -176,7 +178,6 @@ function CPISO(
     S = StrainRate(gradU, gradUT, U, Uf)
 
     n_cells = length(mesh.cells)
-    pf = FaceScalarField(mesh)
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -199,25 +200,24 @@ function CPISO(
 
     # Initial calculations
     time = zero(TF) # assuming time=0
+    clock = ∇p.clock
+    clock.time = time
     interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
     flux!(mdotf, Uf)
-    grad!(∇p, pf, p, boundaries.p, time, config)
+    grad!(∇p)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
     @. rhof.values = Psif.values * pf.values
     flux!(mdotf, Uf, rhof)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
 
-    limit_gradient!(schemes.p.limiter, ∇p, p, config)
-
     update_viscosity!(model.fluid, model.energy, config)
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values*nueff.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell μ_eff for the transpose stress
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first time step
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+    grad!(gradU) # for the stress term of the first time step
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
@@ -236,6 +236,7 @@ function CPISO(
     for iteration ∈ 1:iterations
         dt = time_step(dt_control)
         time += dt
+        clock.time = time
         begin_time_flux!(tflux, mdotf, U, rho, nothing, dt; pressure=(p, ∇p))
         extrapolate_lagged!(lagged, time, dt, config) # explicit terms at the time level of the scheme
 
@@ -303,8 +304,7 @@ function CPISO(
             # Non-orthogonal correction: every pressure solve carries the explicit
             # non-orthogonal source (see CSIMPLE)
             for j ∈ 1:nonorthogonal_solves(ncorrectors)
-                grad!(∇p, pf, p, boundaries.p, time, config)
-                limit_gradient!(schemes.p.limiter, ∇p, p, config)
+                grad!(∇p)
                 @. p_boundary_reference = p.values
                 discretise!(p_eqn, p, config; time)
                 apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
@@ -321,8 +321,7 @@ function CPISO(
             end
 
             # All pressure-dependent fluxes use the unrelaxed pressure solution.
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
+            grad!(∇p)
 
             if typeof(model.fluid) <: Compressible
                 add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
@@ -334,8 +333,7 @@ function CPISO(
 
             pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
             relax!(p, prev, pressure_relaxation)
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
+            grad!(∇p)
 
             # TO-DO: this needs to be exposed to users eventually
             @. rho.values = max.(Psi.values * p.values, 0.001)

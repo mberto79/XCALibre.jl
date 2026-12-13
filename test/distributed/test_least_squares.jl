@@ -25,10 +25,8 @@ function gradients(mesh)
     phi = ScalarField(mesh)
     phi.values .= [cos(35x)*sin(55y) for (x, y, _) ∈ centres]
     sync!(U, mesh, config); sync!(phi, mesh, config)
-    gU = Grad{LeastSquares}(U)
-    grad!(gU, FaceVectorField(mesh), U, BCs.U, 0.0, config)
-    gp = Grad{LeastSquares}(phi)
-    grad!(gp, FaceScalarField(mesh), phi, BCs.phi, 0.0, config)
+    gU = Grad(U; mesh, scheme=LeastSquares(), bcs=BCs.U); grad!(gU)
+    gp = Grad(phi; mesh, scheme=LeastSquares(), bcs=BCs.phi); grad!(gp)
     ([collect(getproperty(gU.result, f).values) for f ∈
       (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz)]...,
      [collect(getproperty(gp.result, f).values) for f ∈ (:x, :y, :z)]...)

@@ -46,8 +46,7 @@ Fwall = viscous_force(:bottom, model, config_wall)
 # direct sum of -ρ ν A (∇U_b + ∇U_bᵀ - ⅔ tr(∇U_b) I)⋅n over the patch faces, with ∇U_b the Gauss
 # cell gradient whose normal part is the normal gradient of the wall condition, (U_w - U_c)/δ
 vf_reference = function (patch, Ub, config)
-    gradU = Grad{Gauss}(U)
-    grad!(gradU, FaceVectorField(mesh_dev), U, config.boundaries.U, 0.0, config)
+    gradU = Grad(U; mesh=mesh_dev, bcs=config.boundaries.U); grad!(gradU)
     IDs_range = mesh_dev.boundaries[boundary_index(mesh_dev.boundaries, patch)].IDs_range
     (; faces, boundary_cellsID) = mesh_dev
     sum(IDs_range) do fID

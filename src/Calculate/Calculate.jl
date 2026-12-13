@@ -18,6 +18,8 @@ using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair
+import XCALibre.Discretise: refresh_gradient!, _kernel_field
+import XCALibre.ModelFramework: Divergence
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate

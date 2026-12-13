@@ -2,7 +2,6 @@
 # minimum over its faces of a ratio keeping the extrapolated face value within the min/max of the cell and its neighbours.
 
 export limit!, limiter_ratio, limiter_work
-export limit_gradient!
 export CellBased
 
 """
@@ -119,5 +118,3 @@ end
     end
 end
 
-limit_gradient!(lim::GradientLimiter, ∇F, F, config) = limit!(lim, ∇F, F, limiter_work(lim, ∇F.mesh))
-limit_gradient!(::Nothing, ∇F, F, config) = nothing

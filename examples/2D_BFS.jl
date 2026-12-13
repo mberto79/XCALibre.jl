@@ -56,12 +56,12 @@ BCs = assign(
 )
 
 schemes = (
-    # U = Schemes(divergence = Linear, limiter=MFaceBased(model.domain)),
+    # U = Schemes(divergence = Linear, limiter=MFaceBased()),
     # U = Schemes(divergence = Linear),
     U = Schemes(divergence = Upwind),
     p = Schemes()
-    # p = Schemes(limiter=FaceBased(model.domain))
-    # p = Schemes(limiter=MFaceBased(model.domain))
+    # p = Schemes(limiter=FaceBased())
+    # p = Schemes(limiter=MFaceBased())
 )
 
 

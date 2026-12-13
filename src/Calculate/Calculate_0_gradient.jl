@@ -1,15 +1,15 @@
 export Grad
 export grad!, source!
 export get_scheme
-export grad_old!
 
 """
     Grad(φ; mesh, scheme=Gauss(), limiter=NoLimiter(), bcs, limited=true, buffer, clock)
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes it (and limits it unless `limited=false`), `limit!(∇φ)` limits it. `buffer` is the face field the
-boundary values are written to (a new one if not given); `clock` gives the time of time-dependent
-boundary values (the run clock, see `run_clock`). `∇φ.result` holds the gradient.
+boundary values are written to (a new one if not given); with `bcs=nothing` the caller fills it and
+`grad!` uses it as it is. `clock` gives the time of time-dependent boundary values (the run clock, see
+`run_clock`). `∇φ.result` holds the gradient.
 """
 struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C} <: AbstractField
     field::F
@@ -52,11 +52,16 @@ Grad{S}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock
     Grad{S,typeof(φ),typeof(result),typeof(correctors),typeof(mesh),typeof(limiter),typeof(bcs),
         typeof(buffer),typeof(work),typeof(clock)}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock)
 
-Grad(scheme::GradientScheme, phi) = Grad{typeof(scheme)}(phi)
+# the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
+Grad(φ, schemes::Schemes; mesh, bcs, kw...) =
+    Grad(φ; mesh, scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
 
-# unbound: the caller passes the face buffer, BCs and time to grad!
-Grad{S}(phi::AbstractField) where S = (mesh = phi.mesh;
-    Grad{S}(phi, _grad_result(phi, mesh), _grad_correctors(S, mesh), mesh, NoLimiter(), true, nothing, nothing, nothing, nothing))
+refresh_gradient!(g::Grad) = grad!(g)
+_kernel_field(g::Grad, m=()) = _kernel_field(g.result)
+
+# the convection term of φ; a gradient its scheme requires is made here and refreshed by the term
+Divergence(s::Schemes, flux, φ; mesh, bcs) = isempty(requires(s.divergence)) ?
+    Divergence(s.divergence, flux, φ) : Divergence(s.divergence, flux, φ, Grad(φ, s; mesh, bcs))
 
 """
     grad!(∇φ::Grad)
@@ -65,7 +70,12 @@ Computes the bound gradient `∇φ` from its field, boundary conditions and cloc
 (unless bound with `limited=false`). The gradient is exchanged in parallel runs.
 """
 function grad!(∇φ::Grad)
-    grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.bcs, ∇φ.clock.time, launch_config(∇φ.result))
+    time, config = ∇φ.clock.time, launch_config(∇φ.result)
+    if isnothing(∇φ.bcs)
+        _grad!(∇φ, ∇φ.buffer, ∇φ.field, time, config)
+    else
+        _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.bcs, time, config)
+    end
     ∇φ.limited && limit!(∇φ)
     nothing
 end
@@ -111,7 +121,7 @@ end
 
 ## Gauss (uncorrected) gradient calculation
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
     interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
@@ -120,7 +130,7 @@ end
 
 # Tensor field function definition
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
     interpolate!(psif, psi)
     correct_boundaries!(psif, psi, BCs, time, config)
     green_gauss!(grad, psif, config)
@@ -246,7 +256,7 @@ end
       
 end
 
-function grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate_midpoint!(phif, phi, config)
     correct_boundaries!(phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
@@ -260,24 +270,19 @@ function grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
     green_gauss!(grad, phif, config)
     exchange!(grad.result)
 end
 
-function grad!(grad::Grad{Gauss,F,R,I,M}, phif, config) where {F,R<:VectorField,I,M}
-    green_gauss!(grad, phif, config)
-    exchange!(grad.result)
-end
-
-function grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
+function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
     green_gauss!(grad, psif, config)
     exchange!(grad.result)
 end
 
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl
 
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     _lsq_empty_faces!(phif, phi, BCs, config)
@@ -285,10 +290,6 @@ function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) w
 end
 
 # Without BCs: boundary faces use the values already stored in the face field
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time, config) where {F,R,I,M}
+function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, time, config) where {F,R,I,M}
     least_squares!(grad, phif, phi, config)
-end
-
-function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, config) where {F,R,I,M}
-    error("grad!: LeastSquares needs the cell field, use grad!(grad, phif, phi, time, config)")
 end

@@ -81,12 +81,10 @@ function potential_flow!(
         )
     end
 
-    gradPhi = Grad(schemes.p.gradient, Phi)
-    Phi_face = FaceScalarField(mesh)
+    gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock=Clock(TF; time=time_value))
     # Every potential solve carries the explicit non-orthogonal source (ncorrectors + 1 solves)
     for _ in 1:nonorthogonal_solves(ncorrectors)
-        grad!(gradPhi, Phi_face, Phi, potential_BCs, time_value, potential_config)
-        limit_gradient!(schemes.p.limiter, gradPhi, Phi, potential_config)
+        grad!(gradPhi)
         # The flux correction reads the owner value this assembly was built from.
         @. previous = Phi.values
         discretise!(Phi_eqn, Phi, potential_config)

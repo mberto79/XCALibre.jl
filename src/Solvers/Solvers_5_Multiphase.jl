@@ -9,14 +9,16 @@ function multiphase!(
         "the volume fraction is advanced by an explicit first-order (MULES) step, so the time \
         integration cannot be second order; use Euler")
 
-    residuals = setup_multiphase_solvers(
-        MULTIPHASE, model, config;
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, progress=progress,
-        transpose_stress=transpose_stress
-        )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_multiphase_solvers(
+            MULTIPHASE, model, config;
+            output=output,
+            pref=pref,
+            ncorrectors=ncorrectors,
+            inner_loops=inner_loops, progress=progress,
+            transpose_stress=transpose_stress
+            )
+    end
 
     return residuals
 end
@@ -55,11 +57,8 @@ function setup_multiphase_solvers(
     TF = _get_float(mesh)
     time = zero(TF)
 
-    ∇p = Grad(schemes.p_rgh.gradient, p)
-
-    ∇p_rgh = Grad(schemes.p_rgh.gradient, p_rgh)
-    grad!(∇p_rgh, p_rghf, p_rgh, boundaries.p_rgh, time, config)
-    limit_gradient!(schemes.p_rgh.limiter, ∇p_rgh, p_rgh, config)
+    ∇p_rgh = Grad(p_rgh, schemes.p_rgh; mesh, bcs=boundaries.p_rgh, buffer=p_rghf)
+    grad!(∇p_rgh)
 
     mdotf = FaceScalarField(mesh)
     rhoPhi = FaceScalarField(mesh)
@@ -166,7 +165,7 @@ function setup_multiphase_solvers(
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
 
     residuals = solver_variant(
-        model, turbulenceModel, ∇p, ∇p_rgh, U_eqn, p_eqn,
+        model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
         mdotf, rhoPhi, gh, ghf, phi_g, phi_gf, extra_models, mules, config;
         output=output, pref=pref,
         ncorrectors=ncorrectors, inner_loops=inner_loops, progress=progress,
@@ -178,7 +177,7 @@ end
 
 
 function MULTIPHASE(
-    model, turbulenceModel, ∇p, ∇p_rgh, U_eqn, p_eqn,
+    model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
     mdotf, rhoPhi, gh, ghf, phi_g, phi_gf,
     extra_models, mules, config;
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=3, progress=true,
@@ -218,9 +217,9 @@ function MULTIPHASE(
 
     outputWriter = initialise_writer(output, mesh)
 
-    gradU  = Grad(schemes.U.gradient, U)
-    gradUT = T(gradU)
     Uf = FaceVectorField(mesh)
+    gradU  = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf)
+    gradUT = T(gradU)
     S  = StrainRate(gradU, gradUT, U, Uf)
 
     # Aux fields for discretisation consistency
@@ -239,7 +238,7 @@ function MULTIPHASE(
     mu1f  = FaceScalarField(mesh); initialise!(mu1f,  mu1_val)
     mu2f  = FaceScalarField(mesh); initialise!(mu2f,  mu2_val)
 
-    ∇alpha  = Grad(schemes.alpha.gradient, alpha)
+    ∇alpha  = Grad(alpha, schemes.alpha; mesh, bcs=boundaries.alpha, buffer=alphaf)
     ∇alphaf = FaceVectorField(mesh)
 
     if typeof(mp_model) <: Mixture
@@ -256,7 +255,7 @@ function MULTIPHASE(
         DUmDt  = VectorField(mesh)
         Ur     = VectorField(mesh)
         Urf    = FaceVectorField(mesh)
-        ∇U     = Grad(schemes.U.gradient, U)
+        ∇U     = Grad(U; mesh, scheme=schemes.U.gradient, bcs=boundaries.U, buffer=Uf)
     end
 
     if typeof(mp_model) <: VOF
@@ -287,6 +286,8 @@ function MULTIPHASE(
     R_alpha = ones(TF, iterations)
 
     time = zero(TF)
+    clock = gradU.clock
+    clock.time = time
     interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
     flux!(mdotf, Uf)
@@ -296,8 +297,7 @@ function MULTIPHASE(
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell mixture μ_eff for the transpose stress
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first time step
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+    grad!(gradU) # for the stress term of the first time step
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
@@ -312,6 +312,7 @@ function MULTIPHASE(
 
         dt = time_step(dt_control)
         time += dt
+        clock.time = time
 
         @. rho_prev.values = rho.values
         begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
@@ -321,12 +322,11 @@ function MULTIPHASE(
             @. U_prev.y.values = U.y.values
             @. U_prev.z.values = U.z.values
 
-            grad!(∇U, Uf, U, boundaries.U, time, config)
+            grad!(∇U)
         end
 
         if typeof(mp_model) <: Mixture
-            grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
-            limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
+            grad!(∇alpha)
 
             compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
             compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
@@ -405,8 +405,7 @@ function MULTIPHASE(
             rp = solve_equation!(p_eqn, p_rgh, boundaries.p_rgh, solvers.p_rgh,
                                  config; ref=pref, time=time)
 
-            grad!(∇p_rgh, p_rghf, p_rgh, boundaries.p_rgh, time, config)
-            limit_gradient!(schemes.p_rgh.limiter, ∇p_rgh, p_rgh, config)
+            grad!(∇p_rgh)
 
             correct_mass_flux_mp!(
                 mdotf, p_eqn, config; previous=prev, time=time)
@@ -499,8 +498,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     @. alpha_prev.values = alpha.values
 
-    grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
-    limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
+    grad!(∇alpha)
 
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
@@ -579,8 +577,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
                            grad_alpha_mag, time, config)
     (; alpha, alphaf) = model.fluid
     (; schemes, boundaries) = config
-    grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
-    limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
+    grad!(∇alpha)
     interpolate!(∇alphaf, ∇alpha.result)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
     div!(kappa, nhatf_prep)

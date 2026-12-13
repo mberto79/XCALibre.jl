@@ -37,17 +37,19 @@ function simple!(
     reject_crank_nicolson(config.schemes, "simple!",
         "a steady solver has no time levels; use SteadyState")
 
-    residuals = setup_incompressible_solvers(
-        SIMPLE, model, config;
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, progress=progress,
-        petsc_options=petsc_options,
-        restart=restart,
-        transpose_stress=transpose_stress,
-        consistent=consistent
-        )
+    residuals = with_clock(_get_float(model.domain)) do
+        setup_incompressible_solvers(
+            SIMPLE, model, config;
+            output=output,
+            pref=pref,
+            ncorrectors=ncorrectors,
+            inner_loops=inner_loops, progress=progress,
+            petsc_options=petsc_options,
+            restart=restart,
+            transpose_stress=transpose_stress,
+            consistent=consistent
+            )
+    end
 
     return residuals
 end
@@ -68,7 +70,7 @@ function setup_incompressible_solvers(
 
     @info "Pre-allocating fields..."
 
-    ∇p = Grad(schemes.p.gradient, p)
+    ∇p = Grad(p, schemes.p; mesh, bcs=boundaries.p, buffer=pf)
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
@@ -76,7 +78,7 @@ function setup_incompressible_solvers(
     divHv = ScalarField(mesh)
     divτT = VectorField(mesh) # ∇·(ν_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
 
-    gradU = Grad(schemes.U.gradient, U) # also feeds the LinearUpwind face reconstruction
+    gradU = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf) # also feeds the LinearUpwind face reconstruction
 
     @info "Defining models..."
 
@@ -130,7 +132,7 @@ end # end function
 function SIMPLE(
     model, turbulenceModel, ∇p, U_eqn, p_eqn, config;
     output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true, restart=nothing,
-    gradU=Grad(config.schemes.U.gradient, model.momentum.U),
+    gradU=Grad(model.momentum.U, config.schemes.U; mesh=model.domain, bcs=config.boundaries.U, buffer=model.momentum.Uf),
     transpose_stress=true, consistent=false
     )
 
@@ -188,6 +190,8 @@ function SIMPLE(
 
     # Initial calculations
     time = zero(TF) # assuming time=0
+    clock = ∇p.clock
+    clock.time = time
     start, _ = restart_fields!(mesh, model, restart, config)
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
     interpolate!(Uf, U)
@@ -195,10 +199,8 @@ function SIMPLE(
     flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
-    grad!(∇p, pf, p, boundaries.p, time, config)
-    limit_gradient!(schemes.p.limiter, ∇p, p, config)
-    grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first iteration
-    limit_gradient!(schemes.U.limiter, gradU, U, config)
+    grad!(∇p)
+    grad!(gradU) # for the stress term of the first iteration
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
     update_nueff!(nueff, nu, model.turbulence)
@@ -212,6 +214,7 @@ function SIMPLE(
 
     for iteration ∈ start+1:iterations
         time = iteration
+        clock.time = time
 
         # gradU and nueff of the current velocity (updated by turbulence! below)
         transpose_stress && transpose_stress!(
@@ -254,8 +257,7 @@ function SIMPLE(
 
         # Every pressure solve carries the explicit non-orthogonal source (see CSIMPLE)
         for i ∈ 1:nonorthogonal_solves(ncorrectors)
-            grad!(∇p, pf, p, boundaries.p, time, config)
-            limit_gradient!(schemes.p.limiter, ∇p, p, config)
+            grad!(∇p)
             @. p_boundary_reference = p.values
             discretise!(p_eqn, p, config)
             apply_boundary_conditions!(p_eqn, boundaries.p, nothing, time, config)
@@ -275,8 +277,7 @@ function SIMPLE(
             nonorthogonal=nonorthogonal_flux)
 
         relax!(p, prev, solvers.p.relax)
-        grad!(∇p, pf, p, boundaries.p, time, config)
-        limit_gradient!(schemes.p.limiter, ∇p, p, config)
+        grad!(∇p)
         correct_velocity!(U, Hv, ∇p, rDt)
 
         turbulence!(turbulenceModel, model, S, prev, time, config)

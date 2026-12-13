@@ -37,7 +37,7 @@ function _apply_boundary_conditions!(
     # one work item per boundary cell adds its faces in face order: each matrix row and source entry
     # is written by one work item only, so the assembly does not depend on the thread count
     ndrange = length(boundary_cells)
-    terms = map(t -> Operator(t.flux, t.phi, t.sign, _kernel_type(t.type), t.grad), model.terms)
+    terms = map(t -> Operator(t.flux, t.phi, t.sign, _kernel_type(t.type), _kernel_field(t.grad)), model.terms)
     kmodel = Model{TN,SN,typeof(terms),S}(terms, model.sources)
     launch!(apply_boundary_conditions_kernel!, ndrange,
         kmodel, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,

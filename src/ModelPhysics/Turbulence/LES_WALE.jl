@@ -122,8 +122,7 @@ function turbulence!(
     (; Δ) = les
 
     
-    grad!(gradU, Uf, U, boundaries.U, time, config) # update gradient (and S)
-    limit_gradient!(config.schemes.U.limiter, gradU, U, config)
+    grad!(gradU) # update gradient (and S)
     
     gradUr = gradU.result
     foreach_cell(nut) do i

@@ -164,7 +164,7 @@ using XCALibre
 
 schemes = (
     p = Schemes(), # no input provided (will use defaults)
-    U = Schemes(divergence = Upwind, gradient=Midpoint, limiter=MFaceBased(model.domain)),
+    U = Schemes(divergence = Upwind, gradient=Midpoint, limiter=MFaceBased()),
 )
 
 # output

@@ -128,14 +128,13 @@ function initialise(
 
     unwrap(schemes.he.divergence) isa LUSTLU && throw(ArgumentError(
         "LUSTLU is not available for he: use LUST, LinearUpwind or LimitedLinearUpwind"))
-    cg = convection_gradient(schemes.he.divergence, he, schemes.he.gradient)
     # the internal-energy equation has no kinetic-energy flux
-    cgK = energy isa SensibleEnthalpy ?
-        kinetic_convection_gradient(schemes.he.divergence, energy.K, schemes.he.gradient) : nothing
+    cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh) : nothing
+    cg = he_convection_gradient(schemes.he, he, mesh, boundaries.he, cgK)
 
     energy_eqn = (
         Time{schemes.he.time}(rho, he)
-        + Divergence(schemes.he.divergence, mdotf, he, convection_grad_field(cg))
+        + Divergence(schemes.he.divergence, mdotf, he, _result(cg))
         - Laplacian(schemes.he.laplacian, keff, he)
         ==
         Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi)
@@ -202,16 +201,14 @@ function energy!(
     # Internal energy: solves e, has NO kinetic-energy terms; pressure work is -p*div(U).
     if model.energy isa SensibleEnthalpy
         # the viscous work multiplies the stress by the current U: take both from the same field
-        grad!(gradU, Uf, U, boundaries.U, time, config)
-        limit_gradient!(schemes.U.limiter, gradU, U, config)
+        grad!(gradU)
         interpolate!(Uf, U)
         correct_boundaries!(Uf, U, boundaries.U, time, config)
         @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
         # K takes the face interpolation of the he convection term (term 2), so h + K is convected
         # by one discrete operator; boundary faces keep K of the boundary velocity
         @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
-        kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, boundaries.he, schemes.he.limiter,
-            mdotf, energy_eqn.model.terms[2].type, time, config)
+        kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, mdotf, energy_eqn.model.terms[2].type, config)
         @. Kf.values *= mdotf.values
         div!(divK, Kf)
         if isnothing(energy.rates)
@@ -229,8 +226,7 @@ function energy!(
         @. dKdt.values = 0
         # the pressure work at the time level of the Time term (Crank-Nicolson: of this iterate)
         if !isnothing(energy.rates)
-            grad!(gradU, Uf, U, boundaries.U, time, config)
-            limit_gradient!(schemes.U.limiter, gradU, U, config)
+            grad!(gradU)
         end
         _compute_pdivU!(S_he, p, gradU, config)
         @. S_he.values = -S_he.values
@@ -244,8 +240,7 @@ function energy!(
     end
 
     # Set up and solve energy equation (second-order he: gradient set by kinetic_face!)
-    isnothing(kinetic_gradient) && update_convection_gradient!(
-        convection_gradient, he, boundaries.he, schemes.he.limiter, time, config)
+    isnothing(kinetic_gradient) && !isnothing(convection_gradient) && grad!(convection_gradient)
     discretise!(energy_eqn, he, config; time)
     apply_boundary_conditions!(energy_eqn, boundaries.he, nothing, time, config)
     implicit_relaxation_diagdom!(energy_eqn, he.values, solvers.he.relax, nothing, config)
@@ -401,46 +396,50 @@ end
 
 # Second-order he (LinearUpwind, LimitedLinearUpwind): K is reconstructed at the faces like h, and both
 # are limited as one total enthalpy H = h + K, so that a uniform H stays a discrete solution.
-struct KineticGradient{G,F,S}
-    grad::G # Grad of K
-    phif::F # face values of K (scratch for the gradient calculation)
+struct KineticGradient{G,S}
+    grad::G # Grad of K, its buffer filled with zero-gradient boundary values
     H::S # h + K, the field the gradient limiter bounds
 end
 Adapt.@adapt_structure KineticGradient
 
-kinetic_convection_gradient(scheme, K, gradient_scheme) =
-    is_second_order(scheme) ? KineticGradient(
-        Grad(gradient_scheme, K), FaceScalarField(K.mesh), ScalarField(K.mesh)) : nothing
+kinetic_convection_gradient(s::Schemes, K, mesh) = is_second_order(s.divergence) ?
+    KineticGradient(Grad(K, s; mesh, bcs=nothing, limited=false), ScalarField(mesh)) : nothing
+
+# gradient of he for second-order schemes, limited with that of K when the kinetic flux is present
+he_convection_gradient(s::Schemes, he, mesh, bcs, cgK) = is_second_order(s.divergence) ?
+    Grad(he, s; mesh, bcs, limited=isnothing(cgK)) : nothing
+
+_result(::Nothing) = nothing
+_result(g::Grad) = g.result
 
 # Internal-face K with the face value of the he scheme. Second order: computes ∇h (for the he term) and
 # ∇K (zero-gradient boundary values), limits ∇(h + K) and ∇K, gives h ∇(h + K) - ∇K, and the
 # LimitedLinearUpwind K correction takes the TVD clip factor of the h correction on the same face
-kinetic_face!(Kf, K, cgK::Nothing, cg, he, BCs, limiter, mdotf, scheme, time, config) =
+kinetic_face!(Kf, K, cgK::Nothing, cg, he, mdotf, scheme, config) =
     interpolate!(Kf, K, mdotf, scheme, config)
 
-function kinetic_face!(
-    Kf, K, cgK::KineticGradient, cg, he, BCs, limiter, mdotf, scheme, time, config)
+function kinetic_face!(Kf, K, cgK::KineticGradient, cg, he, mdotf, scheme, config)
     (; cells, faces, boundary_cellsID) = Kf.mesh
     nbfaces = length(boundary_cellsID)
-    grad!(cg.grad, cg.phif, he, BCs, time, config)
-    kinetic_gradient!(cgK.grad, cgK.phif, K, config)
-    limit_total_enthalpy!(limiter, cg, cgK, he, K, config)
+    grad!(cg)
+    kinetic_gradient!(cgK.grad, cgK.grad.buffer, K, config)
+    limit_total_enthalpy!(cg.limiter, cg, cgK, he, K)
     launch!(_kinetic_face!, length(faces) - nbfaces,
-        Kf, K, cgK.grad.result, he, cg.grad.result, mdotf, scheme, nbfaces, cells, faces)
+        Kf, K, cgK.grad.result, he, cg.result, mdotf, scheme, nbfaces, cells, faces)
 end
 
-limit_total_enthalpy!(::NoLimiter, cg, cgK, he, K, config) = nothing
+limit_total_enthalpy!(::NoLimiter, cg, cgK, he, K) = nothing
 
-function limit_total_enthalpy!(limiter, cg, cgK, he, K, config)
-    gh = cg.grad.result
+function limit_total_enthalpy!(limiter, cg, cgK, he, K)
+    gh = cg.result
     gK = cgK.grad.result
     H = cgK.H
     @. H.values = he.values + K.values
     @. gh.x.values += gK.x.values
     @. gh.y.values += gK.y.values
     @. gh.z.values += gK.z.values
-    limit_gradient!(limiter, cg.grad, H, config)
-    limit_gradient!(limiter, cgK.grad, K, config)
+    limit!(limiter, cg, H, cg.work)
+    limit!(cgK.grad)
     @. gh.x.values -= gK.x.values
     @. gh.y.values -= gK.y.values
     @. gh.z.values -= gK.z.values

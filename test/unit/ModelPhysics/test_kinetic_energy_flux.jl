@@ -78,9 +78,10 @@ end
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= TF(5) .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= TF(-1)
-            cg = MP.convection_gradient(S(), he, Gauss())
-            cgK = MP.kinetic_convection_gradient(S(), K, Gauss())
-            MP.kinetic_face!(Kf, K, cgK, cg, he, BCs.he, lim, mdotf, Divergence{S}(), zero(TF), config)
+            sch = Schemes(divergence=S(), limiter=lim)
+            cgK = MP.kinetic_convection_gradient(sch, K, mesh)
+            cg = MP.he_convection_gradient(sch, he, mesh, BCs.he, cgK)
+            MP.kinetic_face!(Kf, K, cgK, cg, he, mdotf, Divergence{S}(), config)
             Kf, he, cg
         end
         for S ∈ (LinearUpwind, LimitedLinearUpwind, Upwind)
@@ -92,7 +93,7 @@ end
         end
         for S ∈ (LinearUpwind, LimitedLinearUpwind), lim ∈ (NoLimiter(), CellBased())
             Kf, he, cg = run(S, lim, c -> TF(2) + TF(100)*sum(abs2, c - x0))
-            H = [hface(S, he.values, cg.grad.result, f) + Kf.values[f] for f ∈ inner]
+            H = [hface(S, he.values, cg.result, f) + Kf.values[f] for f ∈ inner]
             @test maximum(abs, H .- TF(5)) < 100eps(TF)
         end
     end

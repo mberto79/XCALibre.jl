@@ -67,10 +67,11 @@ end
 
     # bitwise equal for every schedule; the hand loop may round differently once the compiler
     # contracts the dot product differently (seen on Julia 1.13), so it is checked to round-off
-    grad = Grad{Gauss}(ScalarField(mesh))
+    grad = Grad(ScalarField(mesh); mesh, bcs=nothing, buffer=phif)
     divergence = ScalarField(mesh)
-    grad!(grad, phif, ba_config(1))
-    div!(divergence, psif, ba_config(1))
+    with_launch(ba_config(1).hardware) do
+        grad!(grad); div!(divergence, psif, ba_config(1))
+    end
     rx, ry, rd = copy(grad.result.x.values), copy(grad.result.y.values), copy(divergence.values)
     @test rx ≈ gx rtol=1e-12
     @test ry ≈ gy rtol=1e-12
@@ -78,20 +79,19 @@ end
     @test all(1:repeats) do _
         all(workgroups) do workgroup
             config = ba_config(workgroup)
-            grad!(grad, phif, config)
-            div!(divergence, psif, config)
+            with_launch(() -> (grad!(grad); div!(divergence, psif, config)), config.hardware)
             grad.result.x.values == rx && grad.result.y.values == ry && divergence.values == rd
         end
     end
 
     # least squares: same result for every schedule
     phi = ScalarField(mesh); phi.values .= randn(rng, ncells)
-    lsq = Grad{LeastSquares}(phi)
-    grad!(lsq, phif, phi, 0.0, ba_config(ncells))
+    lsq = Grad(phi; mesh, scheme=LeastSquares(), bcs=nothing, buffer=phif)
+    with_launch(() -> grad!(lsq), ba_config(ncells).hardware)
     lx = copy(lsq.result.x.values)
     @test all(1:repeats) do _
         all(workgroups) do workgroup
-            grad!(lsq, phif, phi, 0.0, ba_config(workgroup))
+            with_launch(() -> grad!(lsq), ba_config(workgroup).hardware)
             lsq.result.x.values == lx
         end
     end

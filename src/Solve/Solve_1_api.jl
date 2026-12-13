@@ -371,7 +371,7 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     b = _b(phiEqn, component)
 
     res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
-    apply_smoother!(setup.smoother, values, A, b, hardware)
+    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, hardware)
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
@@ -405,7 +405,7 @@ function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, compone
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
-    apply_smoother!(setup.smoother, values, A, b, config.hardware)
+    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
     return res
@@ -584,22 +584,19 @@ function setReference!(pEqn::E, pRef, cellID, config) where E<:ModelEquation
     else
         (; hardware) = config
         (; backend, workgroup) = hardware
-        (; b, A) = pEqn.equation
-        nzval = _nzval(A)
-        colval = _colval(A)
-        rowptr = _rowptr(A)
+        (; b, A, diag_nz) = pEqn.equation
 
         ndrange = 1
         kernel! = _sized(_setReference!, backend, workgroup, ndrange)
-        kernel!(nzval, colval, rowptr, b, pRef, cellID)
+        kernel!(_nzval(A), diag_nz, b, pRef, cellID)
     end
 end
 
-@kernel function _setReference!(nzval, colval, rowptr, b, pRef, cellID)
+@kernel function _setReference!(nzval, diag_nz, b, pRef, cellID)
     i = @index(Global)
 
     @inbounds begin
-        cIndex = spindex(rowptr, colval, cellID, cellID)
+        cIndex = diag_nz[cellID]
         b[cellID] = nzval[cIndex]*pRef
         nzval[cIndex] += nzval[cIndex]
     end

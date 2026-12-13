@@ -2,7 +2,7 @@ export set_preconditioner
 export update_preconditioner!
 
 set_preconditioner(PT::T, eqn) where T<:PreconditionerType = begin
-    Preconditioner{T}(eqn.equation.A)
+    Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
 end
 
 set_preconditioner(PT::T, eqn, BCs, config
@@ -27,7 +27,7 @@ begin
         apply_boundary_conditions!(eqn, BCs, nothing, time, config)
     end
 
-    P = Preconditioner{T}(eqn.equation.A)
+    P = Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
     update_preconditioner!(P, mesh, config)
     return P
 end
@@ -63,34 +63,34 @@ end
 end
 
 function update_preconditioner!(P::Preconditioner{Jacobi,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
-    # backend = _get_backend(mesh)
-
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    A = P.A
-    rowval = _colval(A)
-    colptr = _rowptr(A)
-    nzval = _nzval(A)
-    m = _m(A)
-
-    storage = P.storage
-    idx_diagonal = zero(eltype(m)) # index to diagonal element
-
-    ndrange = m
+    (; backend, workgroup) = config.hardware
+    (; dinv, diag_nz) = P.storage
+    ndrange = length(dinv)
     kernel! = _sized(update_Jacobi!, backend, workgroup, ndrange)
-    kernel!(rowval, colptr, nzval, idx_diagonal, storage)
-    # KernelAbstractions.synchronize(backend)
+    kernel!(_nzval(P.A), diag_nz, dinv)
 end
 
-@kernel function update_Jacobi!(colval, rowptr, nzval, idx_diagonal, storage)
+@kernel function update_Jacobi!(nzval, diag_nz, dinv)
     i = @index(Global)
 
     @inbounds begin
-        idx_diagonal = spindex(rowptr, colval, i, i)
-        diagonal = abs(nzval[idx_diagonal])
-        storage[i] = one(diagonal)/diagonal
+        diagonal = abs(nzval[diag_nz[i]])
+        dinv[i] = one(diagonal)/diagonal
     end
+end
+
+function diagonal_nz(A)
+    backend = get_backend(A)
+    rowptr, colval = _rowptr(A), _colval(A)
+    m = length(rowptr) - 1
+    diag_nz = KernelAbstractions.zeros(_active_backend(backend), eltype(rowptr), m)
+    _diagonal_nz!(_setup(backend, 256, m)...)(diag_nz, rowptr, colval)
+    diag_nz
+end
+
+@kernel function _diagonal_nz!(diag_nz, rowptr, colval)
+    i = @index(Global)
+    @inbounds diag_nz[i] = spindex(rowptr, colval, i, i)
 end
 
 

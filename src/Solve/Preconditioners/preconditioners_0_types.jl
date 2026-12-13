@@ -144,12 +144,23 @@ Preconditioner{NormDiagonal}(A::AbstractSparseArray{F,I}) where {F,I} = begin
     Preconditioner{NormDiagonal,typeof(A),typeof(P),typeof(S)}(A,P,S)
 end
 
-Preconditioner{Jacobi}(A::AbstractSparseArray{F,I}) where {F,I} = begin
+# inverse diagonal, and the nzval index of each diagonal entry (fixed by the sparsity pattern)
+struct JacobiStorage{V,VI}
+    dinv::V
+    diag_nz::VI
+end
+Adapt.@adapt_structure JacobiStorage
+
+# diag_nz: the equation's diagonal map when there is one, so the preconditioner holds no copy
+Preconditioner{T}(A, diag_nz) where T = Preconditioner{T}(A)
+
+Preconditioner{Jacobi}(A::AbstractSparseArray{F,I}, diag_nz=diagonal_nz(A)) where {F,I} = begin
     backend = get_backend(A)
     m, n = size(A)
     m == n || throw("Matrix not square")
-    S = KernelAbstractions.zeros(_active_backend(backend), F, m)
-    P = diagonal_operator(S)
+    dinv = KernelAbstractions.zeros(_active_backend(backend), F, m)
+    S = JacobiStorage(dinv, diag_nz)
+    P = diagonal_operator(dinv)
     Preconditioner{Jacobi,typeof(A),typeof(P),typeof(S)}(A,P,S)
 end
 

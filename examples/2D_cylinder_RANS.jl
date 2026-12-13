@@ -29,7 +29,7 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
+    fluid = Fluid{Incompressible}(nu = nu, rho = 1.25),
     # turbulence = RANS{KOmega}(β⁺=0.09),
     turbulence = RANS{KOmega}(),
     energy = Energy{Isothermal}(),
@@ -131,6 +131,6 @@ initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
 residuals = run!(model, config, ncorrectors=1); #, pref=0.0)
 
-Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut)
-Fp = pressure_force(:cylinder, model.momentum.p, 1.25)
-Fv = viscous_force(:cylinder, model.momentum.U, 1.25, nu, model.turbulence.nut)
+Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut, config)
+Fp = pressure_force(:cylinder, model, config)
+Fv = viscous_force(:cylinder, model, config)

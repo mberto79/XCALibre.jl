@@ -37,6 +37,10 @@ struct LES{T,ARG} <:AbstractModelContainer
     args::ARG
 end
 
+check_time_model(time, turbulence) = nothing
+check_time_model(::Steady, ::LES{T}) where T = throw(ArgumentError(
+    "LES{$(nameof(T))} needs time = Transient(): an LES model resolves unsteady eddies, so a steady run is not defined"))
+
 # face fields a restart rebuilds from restored cell fields, as the model's last iteration left them
 restart_turbulence!(turbulence, model, config, time) = nothing
 

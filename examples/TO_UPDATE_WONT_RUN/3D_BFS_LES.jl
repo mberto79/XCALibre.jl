@@ -26,7 +26,7 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
+    fluid = Fluid{Incompressible}(nu = nu, rho = 1.25),
     turbulence = LES{Smagorinsky}(),
     energy = Energy{Isothermal}(),
     domain = mesh
@@ -96,9 +96,9 @@ initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
 residuals = run!(model, config); #, pref=0.0)
 
-Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut)
-Fp = pressure_force(:cylinder, model.momentum.p, 1.25)
-Fv = viscous_force(:cylinder, model.momentum.U, 1.25, nu, model.turbulence.nut)
+Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut, config)
+Fp = pressure_force(:cylinder, model, config)
+Fv = viscous_force(:cylinder, model, config)
 
 plot(; xlims=(0,runtime.iterations), ylims=(1e-10,0))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")

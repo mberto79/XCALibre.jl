@@ -169,7 +169,7 @@ function PISO(
 
             # Pressure calculations (previous implementation)
             # @. prev = p.values
-            xcal_foreach(prev, config) do i
+            foreach_cell(prev) do i
                 prev[i] = p[i]
             end
             @. p_boundary_reference = p.values

@@ -162,6 +162,23 @@ The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `no
 
 Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
 
+## Implementing new convection schemes
+
+A convection scheme gives the face value of the transported field seen from the cell ``P`` of the matrix row, for the flux ``\dot{m}`` leaving ``P``: ``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``. A new scheme is a singleton type and a few methods (see `?ConvectionScheme`):
+
+- `face_weights(::MyScheme, face, flux) -> (wP, wN)`, required, with ``w_P + w_N = 1``.
+- `has_correction(::MyScheme) = true` and `face_correction(::MyScheme, face, flux, c)` for an explicit (deferred) part ``\delta_f``.
+- `requires(::MyScheme) = (CellGradient(),)` when the correction reads `c.∇φ_owner` or `c.∇φ_neighbour`; the `Divergence` term then makes and refreshes the gradient.
+
+Assembly, explicit face values (`face_value`), the `Bounded` wrapper and boundary faces (upwind values unless a boundary condition has code for the scheme) need nothing more. `docs/templates/scheme_template.jl` writes QUICK this way. Check a scheme with the conformance tests:
+
+```julia
+using XCALibre.Testing
+test_scheme(MyScheme())      # contract, consistency, assembly, order, Float32, no allocations
+```
+
+`XCALibre.Testing` also builds meshes in memory (`test_mesh_2d`, `test_mesh_3d`) and runs the coding rules of the CI on a file or folder (`check_conventions`).
+
 ## Implementing new models
 ---
 

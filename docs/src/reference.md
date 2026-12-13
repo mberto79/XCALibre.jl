@@ -18,6 +18,7 @@ Modules = [
     XCALibre.Solvers,
     XCALibre.Postprocess,
     XCALibre.Preprocess,
-    XCALibre.Distribute
+    XCALibre.Distribute,
+    XCALibre.Testing
     ]
 ```

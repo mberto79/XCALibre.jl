@@ -34,7 +34,7 @@ unit/IOFormats: test_foam_writer_unset_bcs
 unit/Multithread: test_kernel_index_pattern (source scan: `@index` bound on its own), test_launch (launch!, foreach_cell, field broadcast, KernelView, capture check, launch settings)
 unit/Simulate: test_clock (Clock, StepData)
 unit/Fields: test_fields (value_type, mesh-free components, initialise! from a function)
-unit: test_conventions (coding rules on src/ with a budget per rule that may only go down; the check is `XCALibre.Testing.check_conventions`)
+unit: test_conventions (coding rules on src/ with a budget per rule that may only go down; the check is `XCALibre.Testing.check_conventions`), test_testing (in-memory meshes, test_scheme on every built-in scheme and on broken schemes), test_templates (runs docs/templates/*.jl)
 unit/Preprocess: test_setFields (region initialisation)
 unit/Calculate: test_wall_distance, test_least_squares, test_venkat_limiter
 unit/Discretise: test_physical_boundary_conditions, test_laplace (analytic), test_neumann_sign, test_robin, test_nonorthogonal_flux (flux continuity), test_boundary_accumulation (deterministic sums), test_linear_upwind, test_lustdc, test_lustlu, test_crank_nicolson (temporal order)

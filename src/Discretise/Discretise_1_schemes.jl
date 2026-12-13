@@ -1,5 +1,5 @@
 export scheme!, scheme_source!, scheme_face_source!, is_second_order
-export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value
+export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
 #= NOTE:
 In source scheme the following indices are used and should be used with care:
@@ -179,7 +179,7 @@ end
 
 # the correction runs only when the gradient it requires was given (otherwise the scheme reduces to its weights)
 # (convection schemes are singletons, so the type gives the scheme)
-_corrects(s, ::Type{G}) where G = has_correction(s) && (isempty(requires(s)) || G <: AbstractField)
+@inline _corrects(s, ::Type{G}) where G = has_correction(s) && (isempty(requires(s)) || G <: AbstractField)
 
 @inline function scheme!(
     term::Operator{F,P,I,Divergence{S}},
@@ -198,9 +198,9 @@ end
 
 # explicit contribution of an internal face (fID) of cell cID to the right-hand side; only operators
 # for which `has_face_source` holds are visited, all others compile to the original code
-has_face_source(::Type{<:Operator}) = false
-has_face_source(::Type{<:Operator{F,P,I,Divergence{S},G}}) where {F,P,I,S<:ConvectionScheme,G} =
-    _corrects(S.instance, G)
+@inline has_face_source(::Type{<:Operator}) = false
+@inline has_face_source(::Type{<:Operator{F,P,I,Divergence{S},G}}) where {F,P,I,S<:ConvectionScheme,G} =
+    _corrects(S(), G)
 
 @inline function scheme_face_source!(
     term::Operator{F,P,I,Divergence{S}}, cells, faces, cID, nID, ns, fID
@@ -210,6 +210,23 @@ has_face_source(::Type{<:Operator{F,P,I,Divergence{S},G}}) where {F,P,I,S<:Conve
     ϕ = term.sign*flux
     c = CellPair(term.phi, term.grad, cID, nID)
     return -ϕ*face_correction(s, OrientedFace(faces, cells, fID, ns), flux, c)
+end
+
+"""
+    check_scheme(scheme::ConvectionScheme)
+
+Throws an `ArgumentError` naming the method a convection scheme is missing. Run when a
+`Divergence` term is built, so a missing method is reported before any kernel runs.
+"""
+function check_scheme(s::ConvectionScheme)
+    S = typeof(s)
+    hasmethod(face_weights, Tuple{S,Any,Any}) || throw(ArgumentError(
+        "$S has no `face_weights(::$S, face, flux) -> (wP, wN)`: every convection scheme defines it"))
+    has_correction(s) && !hasmethod(face_correction, Tuple{S,Any,Any,Any}) && throw(ArgumentError(
+        "$S has `has_correction(::$S) = true` but no `face_correction(::$S, face, flux, c)`"))
+    all(r -> r isa CellGradient, requires(s)) || throw(ArgumentError(
+        "$S: `requires` returns $(requires(s)); the supported requirement is `CellGradient()`"))
+    nothing
 end
 
 """
@@ -224,10 +241,11 @@ The face value of `scheme` for explicit use: ``w_P \\phi_P + w_N \\phi_N`` plus 
     has_correction(s) ? v + face_correction(s, face, flux, c) : v
 end
 
-Divergence(s::ConvectionScheme, flux, phi, grad) =
-    isempty(requires(s)) ? Divergence(s, flux, phi) : Operator(flux, phi, 1, Divergence(s), grad)
+Divergence(s::ConvectionScheme, flux, phi, grad) = (check_scheme(s);
+    isempty(requires(s)) ? Divergence(s, flux, phi) : Operator(flux, phi, 1, Divergence(s), grad))
 
 function Divergence(s::ConvectionScheme, flux, phi)
+    check_scheme(s)
     isempty(requires(s)) ||
         @warn "Divergence{$(typeof(s))} built without the gradient it requires: its face correction is dropped" maxlog=1
     Operator(flux, phi, 1, Divergence(s))
@@ -239,8 +257,9 @@ Laplacian(::DiffusionScheme, flux, phi) = Laplacian{Linear}(flux, phi)
 
 # boundary faces of the deferred-correction schemes take these schemes' coefficients
 @inline _upwind(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{Upwind}())
+@inline _upwind(term::Operator{F,P,I,Divergence{S}}) where {F,P,I,S<:Bounded} =
+    Operator(term.flux, term.phi, term.sign, Divergence{BoundedUpwind}())
 @inline _lust(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{LUST}())
-const SecondOrderUpwind = Union{LinearUpwind,LimitedLinearUpwind}
 
 # true for schemes whose face values need the gradient of the transported field
 is_second_order(s::ConvectionScheme) = !isempty(requires(s))

@@ -30,11 +30,10 @@ function test_scheme(s::ConvectionScheme; float_types=(Float64, Float32))
 end
 
 function _contract(s)
-    @test hasmethod(face_weights, Tuple{typeof(s),Any,Any})
+    @test check_scheme(s) === nothing
     @test requires(s) isa Tuple
     @test has_correction(s) isa Bool
     @test bounded(s) isa Bool
-    has_correction(s) && @test hasmethod(face_correction, Tuple{typeof(s),Any,Any,Any})
 end
 
 _internal_faces(mesh) = length(mesh.boundary_cellsID)+1:length(mesh.face_area)

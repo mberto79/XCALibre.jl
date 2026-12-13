@@ -9,12 +9,16 @@
     z, z
 end
 
-# second-order upwind: boundary faces take upwind values, so every condition reuses its Upwind method
+# a convection scheme without boundary code of its own takes upwind values on boundary faces
+# (bounded upwind for Bounded), so every condition reuses its Upwind method
 @inline (bc::AbstractBoundary)(
     term::Operator{F,P,I,Divergence{S}}, colval, rowptr, nzval, cellID, zcellID,
     cells, faces, fID, i, component, time
-    ) where {F,P,I,S<:SecondOrderUpwind} = bc(
-        _upwind(term), colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+    ) where {F,P,I,S<:ConvectionScheme} = _upwind_boundary(S, bc,
+        term, colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+@inline _upwind_boundary(::Type, bc, term, args...) = bc(_upwind(term), args...)
+# a condition with no Upwind method itself: the method error, not a recursion
+_upwind_boundary(::Type{<:Union{Upwind,BoundedUpwind}}, bc, term, args...) = throw(MethodError(bc, (term, args...)))
 
 # LUSTDC: boundary faces take the LUST coefficients, so the converged state is that of LUST
 @inline (bc::AbstractBoundary)(

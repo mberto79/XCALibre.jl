@@ -13,13 +13,50 @@ export Gauss, Midpoint, LeastSquares
 abstract type AbstractScheme end
 abstract type TimeScheme <: AbstractScheme end
 abstract type InterpolationScheme <: AbstractScheme end
+@doc raw"""
+    ConvectionScheme
+
+Face values of a transported field ``\phi`` for the divergence term
+``\sum_f \dot{m}_f \phi_f``. A scheme writes the face value seen from the cell ``P`` of the
+matrix row, for the flux ``\dot{m}`` leaving ``P``, as implicit weights plus an explicit correction:
+
+``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``.
+
+Required: a singleton `struct MyScheme <: ConvectionScheme end` and
+`face_weights(::MyScheme, face, flux) -> (wP, wN)` with ``w_P + w_N = 1``.
+Optional: `has_correction(::MyScheme) = true` with `face_correction(::MyScheme, face, flux, c)`
+returning ``\delta_f``, and `requires(::MyScheme) = (CellGradient(),)` when the correction reads
+cell gradients. The assembly, the explicit face value (`face_value`), the `Bounded` wrapper and the
+boundary faces (upwind values unless the boundary condition has code for the scheme) come with it.
+Check a scheme with `XCALibre.Testing.test_scheme`; `docs/templates/scheme_template.jl` is a full example.
+"""
 abstract type ConvectionScheme <: InterpolationScheme end
 abstract type DiffusionScheme <: AbstractScheme end
 abstract type GradientScheme <: AbstractScheme end
 abstract type GradientLimiter <: AbstractScheme end
 
+@doc raw"""
+    Linear <: ConvectionScheme
+
+Linear interpolation, ``\phi_f = w \phi_P + (1 - w) \phi_N`` with the geometric weight ``w`` of
+the face. Second order on uniform meshes, unbounded.
+"""
 struct Linear <: ConvectionScheme end
+
+@doc raw"""
+    Upwind <: ConvectionScheme
+
+The upwind cell value, ``\phi_f = \phi_P`` for ``\dot{m} \ge 0`` and ``\phi_N`` otherwise. First
+order and bounded.
+"""
 struct Upwind <: ConvectionScheme end
+
+@doc raw"""
+    LUST <: ConvectionScheme
+
+Linear-upwind blend, ``\phi_f = \frac{3}{4}\phi_{lin} + \frac{1}{4}\phi_U``, fully implicit. See
+`LUSTDC` and `LUSTLU` for the deferred-correction forms.
+"""
 struct LUST <: ConvectionScheme end
 
 @doc raw"""

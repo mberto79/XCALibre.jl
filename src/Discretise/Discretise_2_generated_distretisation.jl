@@ -221,20 +221,16 @@ end
 # Face source: `bf` accumulates the explicit face contributions of the operators with `has_face_source`
 # (SVector{3} for vector, scalar otherwise); it is `nothing` when no operator has one, so equations
 # without second-order schemes carry no extra work.
-@generated function _face_source_init(terms::TERMS, z) where {TERMS}
-    any(t -> has_face_source(fieldtype(TERMS, t)), 1:fieldcount(TERMS)) ? :(z) : :(nothing)
-end
+# plain recursion, not @generated: a generator would not see the methods of schemes defined after it
+@inline _face_source_init(terms, z) = _has_face_source(terms) ? z : nothing
+@inline _has_face_source(::Tuple{}) = false
+@inline _has_face_source(terms::Tuple) = has_face_source(typeof(first(terms))) || _has_face_source(Base.tail(terms))
 
-@generated function _scheme_face_source!(
-    terms::TERMS, bf, cells, faces, cID, nID, ns, fID) where {TERMS}
-    idx = [t for t in 1:fieldcount(TERMS) if has_face_source(fieldtype(TERMS, t))]
-    isempty(idx) && return :(bf)
-    calls = [:(bf += scheme_face_source!(terms[$t], cells, faces, cID, nID, ns, fID)) for t in idx]
-    quote
-        $(calls...)
-        return bf
-    end
-end
+@inline _scheme_face_source!(::Tuple{}, bf, cells, faces, cID, nID, ns, fID) = bf
+@inline _scheme_face_source!(terms::Tuple, bf, cells, faces, cID, nID, ns, fID) = _scheme_face_source!(
+    Base.tail(terms), _face_source_term(first(terms), bf, cells, faces, cID, nID, ns, fID), cells, faces, cID, nID, ns, fID)
+@inline _face_source_term(t, bf, cells, faces, cID, nID, ns, fID) =
+    has_face_source(typeof(t)) ? bf + scheme_face_source!(t, cells, faces, cID, nID, ns, fID) : bf
 
 @inline _add_face_source(b, ::Nothing, k) = b
 @inline _add_face_source(b, bf::AbstractVector, k) = b + bf[k]

@@ -34,9 +34,6 @@ _cell_length_power(::Mesh3) = 1//3
 _cell_length_power(mesh::AbstractMesh) = _cell_length_power(mesh.mesh) # wrapped meshes (DistributedMesh)
 
 function limit_gradient!(method::Venkatakrishnan, ∇F, F::ScalarField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     mesh = F.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
     TF = _get_float(mesh)
@@ -45,16 +42,11 @@ function limit_gradient!(method::Venkatakrishnan, ∇F, F::ScalarField, config)
 
     (; x, y, z) = ∇F.result
 
-    ndrange = length(cells)
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, K, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, length(cells), method, K, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
     sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
 end
 
 function limit_gradient!(method::Venkatakrishnan, ∇F, F::VectorField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     mesh = F.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
     TF = _get_float(mesh)
@@ -65,11 +57,10 @@ function limit_gradient!(method::Venkatakrishnan, ∇F, F::VectorField, config)
     (; yx, yy, yz) = ∇F.result
     (; zx, zy, zz) = ∇F.result
 
-    ndrange = length(cells)
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, K, power, xx, xy, xz, F.x, cells, cell_neighbours, cell_faces, faces)
-    kernel!(method, K, power, yx, yy, yz, F.y, cells, cell_neighbours, cell_faces, faces)
-    kernel!(method, K, power, zx, zy, zz, F.z, cells, cell_neighbours, cell_faces, faces)
+    n = length(cells)
+    launch!(_limit_gradient!, n, method, K, power, xx, xy, xz, F.x, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, n, method, K, power, yx, yy, yz, F.y, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, n, method, K, power, zx, zy, zz, F.z, cells, cell_neighbours, cell_faces, faces)
     sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
 end
 

@@ -20,24 +20,16 @@ limit_gradient!(method::Nothing, ∇F, F, config) = nothing
 ### GRADIENT LIMITER - EXPERIMENTAL
 
 function limit_gradient!(method::CellBased, ∇F, F::ScalarField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     mesh = F.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
 
     (; x, y, z) = ∇F.result
 
-    ndrange = length(cells)
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, length(cells), method, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
     sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
 end
 
 function limit_gradient!(method::CellBased, ∇F, F::VectorField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     mesh = F.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
 
@@ -45,11 +37,10 @@ function limit_gradient!(method::CellBased, ∇F, F::VectorField, config)
     (; yx, yy, yz) = ∇F.result
     (; zx, zy, zz) = ∇F.result
 
-    ndrange = length(cells)
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, xx, xy, xz, F.x, cells, cell_neighbours, cell_faces, faces)
-    kernel!(method, yx, yy, yz, F.y, cells, cell_neighbours, cell_faces, faces)
-    kernel!(method, zx, zy, zz, F.z, cells, cell_neighbours, cell_faces, faces)
+    n = length(cells)
+    launch!(_limit_gradient!, n, method, xx, xy, xz, F.x, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, n, method, yx, yy, yz, F.y, cells, cell_neighbours, cell_faces, faces)
+    launch!(_limit_gradient!, n, method, zx, zy, zz, F.z, cells, cell_neighbours, cell_faces, faces)
     sync!(∇F.result, mesh, config) # ghost limiter values are wrong (partial face lists)
 end
 

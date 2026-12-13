@@ -134,17 +134,8 @@ end
 # Scalar field calculation definition
 
 function interpolate_midpoint!(phif::FaceScalarField, phi::ScalarField, config)
-    # Extract required variables for function
-    (; mesh) = phi
-    (; faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Launch interpolate midpoint kernel for scalar field
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_midpoint_scalar!, backend, workgroup, ndrange)
-    kernel!(faces, phif, phi)
-    # # KernelAbstractions.synchronize(backend)
+    (; faces) = phi.mesh
+    launch!(interpolate_midpoint_scalar!, length(faces), faces, phif, phi)
 end
 
 # Interpolate kernel for scalar field definition
@@ -169,17 +160,8 @@ end
 # Scalar field calculation definition
 
 function interpolate_midpoint!(phif::FaceVectorField, phi::VectorField, config)
-    # Extract required variables for function
-    (; mesh) = phi
-    (; faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Launch interpolate midpoint kernel for scalar field
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_midpoint_vector!, backend, workgroup, ndrange)
-    kernel!(faces, phif, phi)
-    # # KernelAbstractions.synchronize(backend)
+    (; faces) = phi.mesh
+    launch!(interpolate_midpoint_vector!, length(faces), faces, phif, phi)
 end
 
 @kernel function interpolate_midpoint_vector!(
@@ -216,17 +198,11 @@ function correct_interpolation!(grad, phif, phi, config)
     (; mesh) = phif
     (; faces, cells) = mesh
     nbfaces = length(mesh.boundary_cellsID)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     # Set initial weight using the field storage type.
     weight = eltype(phif)(0.5)
 
-    # Launch correct interpolation kernel
-    ndrange = length(faces) - nbfaces
-    kernel! = _sized(correct_interpolation_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, nbfaces, phi, weight, grad, phif)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(correct_interpolation_kernel!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
 end
 
 # Correct interpolation kernel definition

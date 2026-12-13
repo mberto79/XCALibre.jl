@@ -13,7 +13,6 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Multithread: _sized
 using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Fields: field_values # not exported: kernel-argument helper

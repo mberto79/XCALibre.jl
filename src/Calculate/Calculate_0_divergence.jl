@@ -158,13 +158,11 @@ function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     (; cells, cell_faces, cell_nsign, faces) = mesh
     (; backend, workgroup) = config.hardware
 
-    phiv, Γfv = field_values(phi), _kernel_values(Γf)
-    kernel! = _sized(_div_tensor_cells!, backend, workgroup, length(cells))
-    kernel!(phiv, Γfv, Γc, tensor, cells, cell_faces, cell_nsign, faces)
+    launch!(_div_tensor_cells!, length(cells), phi, Γf, Γc, tensor, cells, cell_faces, cell_nsign, faces)
     KernelAbstractions.synchronize(backend)
 
     for BC ∈ BCs
-        _div_tensor_boundary!(phiv, Γfv, Γc, tensor, BC, mesh, backend, workgroup)
+        _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
     end
     nothing
 end
@@ -219,8 +217,7 @@ function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh, backend, workgro
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_div_tensor_boundary_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(phi, Γf, tensor, IDs_range, cells, faces,
+    launch!(_div_tensor_boundary_kernel!, length(boundary_cells), phi, Γf, tensor, IDs_range, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     KernelAbstractions.synchronize(backend)
 end
@@ -246,8 +243,8 @@ function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh, backend, workgrou
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    kernel! = _sized(_div_tensor_periodic_kernel!, backend, workgroup, length(boundary_cells))
-    kernel!(phi, Γf, Γc, tensor, IDs_range, BC.value.face_map, BC isa PeriodicParent, cells, faces,
+    launch!(_div_tensor_periodic_kernel!, length(boundary_cells),
+        phi, Γf, Γc, tensor, IDs_range, BC.value.face_map, BC isa PeriodicParent, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     KernelAbstractions.synchronize(backend)
 end

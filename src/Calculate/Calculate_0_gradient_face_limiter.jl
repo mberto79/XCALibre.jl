@@ -20,9 +20,6 @@ end
 ### GRADIENT LIMITER - EXPERIMENTAL
 
 function limit_gradient!(method::FaceBased, ∇F, F::AbstractField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; cells, faces, boundary_cellsID,) = F.mesh
 
     limiter = method.limiter
@@ -31,13 +28,8 @@ function limit_gradient!(method::FaceBased, ∇F, F::AbstractField, config)
     nbfaces = length(boundary_cellsID)
     internal_faces = length(faces) - nbfaces
 
-    ndrange = internal_faces
-    kernel! = _sized(_limit_gradient!, backend, workgroup, ndrange)
-    kernel!(method, limiter, ∇F, F, cells, faces, nbfaces)
-
-    ndrange = length(F)
-    kernel! = _sized(_update_gradient!, backend, workgroup, ndrange)
-    kernel!(∇F, limiter)
+    launch!(_limit_gradient!, internal_faces, method, limiter, ∇F, F, cells, faces, nbfaces)
+    launch!(_update_gradient!, length(F), ∇F.result, limiter)
 
     sync!(∇F.result, F.mesh, config) # ghost limiter values are wrong (partial face lists)
     nothing
@@ -47,7 +39,7 @@ end
     cID = @index(Global)
 
     @inbounds begin
-        grad.result[cID] *= limiter[cID]
+        grad[cID] *= limiter[cID]
     end
 end
 

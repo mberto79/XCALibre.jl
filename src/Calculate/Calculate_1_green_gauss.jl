@@ -3,31 +3,23 @@ export green_gauss!
 # Green gauss for FaceScalarField
 
 function green_gauss!(grad::Grad{S,F,R,I,M}, phif, config) where {S,F,R<:VectorField,I,M}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; x, y, z) = grad.result
-    
-    # Launch result calculation kernel
-    ndrange = length(x)
-    kernel! = _sized(_green_gauss!, backend, workgroup, ndrange)
-    kernel!(x, y, z, phif)
-    # # KernelAbstractions.synchronize(backend)
+    mesh = phif.mesh
+    (; faces, cells, cell_faces, cell_nsign) = mesh
+    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    launch!(_green_gauss!, length(x), x, y, z, phif, faces, cells, cell_faces, cell_nsign)
 
     # boundary faces, one work item per boundary cell (fixed summation order)
-    ndrange = length(phif.mesh.boundary_cells)
-    kernel! = _sized(boundary_faces_contribution!, backend, workgroup, ndrange)
-    kernel!(x, y, z, phif)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(boundary_faces_contribution!, length(boundary_cells), x, y, z, phif,
+        faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Green Gauss kernel definition
-@kernel function _green_gauss!(dx, dy, dz, phif)
+@kernel function _green_gauss!(dx, dy, dz, phif, faces, cells, cell_faces, cell_nsign)
     i = @index(Global)
 
     @uniform begin
-        (; mesh, values) = phif
-        (; faces, cells, cell_faces, cell_nsign) = mesh
+        (; values) = phif
     end
      
     @inbounds begin
@@ -54,12 +46,12 @@ end
 # Boundary faces contribution kernel definition: one work item per boundary cell adds its faces in
 # face order (no atomics), so the result does not depend on the thread count
 
-@kernel function boundary_faces_contribution!(dx, dy, dz, phif)
+@kernel function boundary_faces_contribution!(
+    dx, dy, dz, phif, faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     j = @index(Global)
 
     @uniform begin
-        (; mesh, values) = phif
-        (; faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+        (; values) = phif
     end
 
     @inbounds begin
@@ -84,31 +76,23 @@ end
 function green_gauss!(
     grad::Grad{S,F,R,I,M}, psif, config) where {S,F,R<:TensorField,I,M}
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = grad.result
-    
-    # Launch result calculation kernel
-    ndrange = length(xx)
-    kernel! = _sized(_green_gauss_vector!, backend, workgroup, ndrange)
-    kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psif)
-    # # KernelAbstractions.synchronize(backend)
+    mesh = psif.mesh
+    (; faces, cells, cell_faces, cell_nsign) = mesh
+    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    launch!(_green_gauss_vector!, length(xx), xx, xy, xz, yx, yy, yz, zx, zy, zz, psif,
+        faces, cells, cell_faces, cell_nsign)
 
     # boundary faces, one work item per boundary cell (fixed summation order)
-    ndrange = length(psif.mesh.boundary_cells)
-    kernel! = _sized(boundary_faces_contribution_vector!, backend, workgroup, ndrange)
-    kernel!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psif)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(boundary_faces_contribution_vector!, length(boundary_cells), xx, xy, xz, yx, yy, yz, zx, zy, zz, psif,
+        faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Green Gauss kernel definition
-@kernel function _green_gauss_vector!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psif)
+@kernel function _green_gauss_vector!(xx, xy, xz, yx, yy, yz, zx, zy, zz, psif, faces, cells, cell_faces, cell_nsign)
     i = @index(Global)
 
     @uniform begin
-        (; mesh) = psif
-        (; faces, cells, cell_faces, cell_nsign) = psif.mesh
         z = zero(eltype(xx.values))
     end
      
@@ -141,13 +125,8 @@ end
 end
 
 @kernel function boundary_faces_contribution_vector!(
-    xx, xy, xz, yx, yy, yz, zx, zy, zz, psif)
+    xx, xy, xz, yx, yy, yz, zx, zy, zz, psif, faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     j = @index(Global)
-
-    @uniform begin
-        (; mesh) = psif
-        (; faces, cells, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    end
 
     @inbounds begin
         cID = boundary_cells[j]

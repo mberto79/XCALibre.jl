@@ -9,9 +9,9 @@ using LinearAlgebra, GaussianProcesses, Distributions
 # using CUDA # uncomment to run on GPU
 &quot;done&quot;
 nothing # hide</code></pre><h3 id="Define-post-processing-functions"><a class="docs-heading-anchor" href="#Define-post-processing-functions">Define post processing functions</a><a id="Define-post-processing-functions-1"></a><a class="docs-heading-anchor-permalink" href="#Define-post-processing-functions" title="Permalink"></a></h3><p>In order to calculate the lift-to-drag ratio, the pressure and viscous forces over the aerofoil must be calculated and summed. The lift and drag components can then be calculated (noting the rotated inflow vector to allow for different aerofoil angles of attack with the same mesh). A function returning the coefficients of lift and drag (not specifically needed for this example) is also presented for convenience.</p><pre><code class="language-julia hljs"># Lift to drag ratio calculation
-lift_to_drag(patch::Symbol, model, ρ, nu, α) = begin
-    Fp = pressure_force(patch, model.momentum.p, ρ)
-    Fv = viscous_force(patch, model.momentum.U, ρ, nu, model.turbulence.nut)
+lift_to_drag(patch::Symbol, model, config, α) = begin
+    Fp = pressure_force(patch, model, config)
+    Fv = viscous_force(patch, model, config)
     Ft = Fp + Fv
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
     aero_eff = Ft[2]/Ft[1]
@@ -20,11 +20,12 @@ lift_to_drag(patch::Symbol, model, ρ, nu, α) = begin
 end 
 
 # Aerodynamic coefficient calculation
-aero_coeffs(patch::Symbol, chord, velocity, model, ρ, nu, α) = begin
-    Fp = pressure_force(patch, model.momentum.p, ρ)
-    Fv = viscous_force(patch, model.momentum.U, ρ, nu, model.turbulence.nut)
+aero_coeffs(patch::Symbol, chord, velocity, model, config, α) = begin
+    Fp = pressure_force(patch, model, config)
+    Fv = viscous_force(patch, model, config)
     Ft = Fp + Fv
     Ft = [cos(-α*π/180) -sin(-α*π/180) 0; sin(-α*π/180) cos(-α*π/180) 0; 0 0 1]*Ft # Rotation matrix to account for rotated inflow
+    ρ = model.fluid.rho.values
     C_l = 2Ft[2]/(ρ*(velocity[1]^2)*chord*0.001)
     C_d = 2Ft[1]/(ρ*(velocity[1]^2)*chord*0.001)
     print(&quot;Lift Coefficient: &quot;,round(C_l,sigdigits = 4))
@@ -55,7 +56,7 @@ mesh_dev = mesh # running on CPU
 
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Incompressible}(nu = nu),
+        fluid = Fluid{Incompressible}(nu = nu, rho = ρ),
         turbulence = RANS{KOmega}(),
         energy = Energy{Isothermal}(),
         domain = mesh_dev
@@ -171,7 +172,7 @@ mesh_dev = mesh # running on CPU
         plot!(iterations, residuals.p, yscale=:log10, label=&quot;p&quot;)
     end
 
-    aero_eff = lift_to_drag(:foil, model, ρ, nu, α[1]) # Calculates lift-to-drag ratio
+    aero_eff = lift_to_drag(:foil, model, config, α[1]) # Calculates lift-to-drag ratio
 
     # relocate XCALibre.jl vtk output files
     aero_eff_out = round(aero_eff,digits=3)
@@ -223,4 +224,4 @@ result = boptimize!(opt) # Runs the optimisation procedure
 using Pkg; Pkg.rm(&quot;BayesianOptimization&quot;, io=devnull) # hide
 
 nothing # hide
-&quot;done&quot;</code></pre><h1 id="Example-Optimisation-Results"><a class="docs-heading-anchor" href="#Example-Optimisation-Results">Example Optimisation Results</a><a id="Example-Optimisation-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Example-Optimisation-Results" title="Permalink"></a></h1><hr/><p><img src="../optimisation_iterations_vs_experiment.svg" alt/></p><p><img src="../optimisation_vs_iteration.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../04_2d-inflow-using-Flux/">« Advanced: Inflow condition using Machine Learning (<code>Flux.jl</code>)</a><a class="docs-footer-nextpage" href="../06_2d-laplace-solver/">Validation: Laplace Solver in 2D Solid Medium »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 2 December 2026 18:48">Wednesday 2 December 2026</span>. Using Julia version 1.10.14.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+&quot;done&quot;</code></pre><h1 id="Example-Optimisation-Results"><a class="docs-heading-anchor" href="#Example-Optimisation-Results">Example Optimisation Results</a><a id="Example-Optimisation-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Example-Optimisation-Results" title="Permalink"></a></h1><hr/><p><img src="../optimisation_iterations_vs_experiment.svg" alt/></p><p><img src="../optimisation_vs_iteration.svg" alt/></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../04_2d-inflow-using-Flux/">« Advanced: Inflow condition using Machine Learning (<code>Flux.jl</code>)</a><a class="docs-footer-nextpage" href="../06_2d-laplace-solver/">Validation: Laplace Solver in 2D Solid Medium »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Sunday 13 December 2026 02:21">Sunday 13 December 2026</span>. Using Julia version 1.10.14.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

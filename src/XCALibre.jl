@@ -26,6 +26,7 @@ include("Solvers/Solvers.jl")
 include("Distribute/Distribute.jl")
 include("Preprocess/Preprocess.jl")
 include("Mesh/BlockMesher2D/BlockMesher2D.jl")
+include("Testing/Testing.jl")
 
 using Reexport
 @reexport using XCALibre.Multithread

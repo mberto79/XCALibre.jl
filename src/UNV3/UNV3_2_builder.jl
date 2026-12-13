@@ -42,15 +42,18 @@ function _UNV3D_mesh(unv_mesh, scale, ::Type{TI}, ::Type{TF}) where {TI<:Integer
     local mesh
 
     t_build = @elapsed begin
-        mesh = _build_UNV3D_mesh_core(points, efaces, cells_UNV, boundaryElements, TI, Float64)
+        mesh = build_mesh(points, efaces, cells_UNV, boundaryElements, TI, TF)
     end
-    mesh = Mesh.convert_mesh_float(mesh, TF)
 
     @info "Mesh constructed in $(round(t_build, digits=3)) seconds."
     @info "Mesh entities: $(length(mesh.nodes)) nodes | $(length(mesh.faces)) faces | $(length(mesh.cells)) cells."
     
     return mesh
 end
+
+# the mesh from the reader's output; XCALibre.Testing builds its meshes through this too
+build_mesh(points, faces, cells, boundaryElements, ::Type{TI}, ::Type{TF}) where {TI,TF} =
+    Mesh.convert_mesh_float(_build_UNV3D_mesh_core(points, faces, cells, boundaryElements, TI, Float64), TF)
 
 # ==============================================================================
 # CORE WORKFLOW ORCHESTRATOR

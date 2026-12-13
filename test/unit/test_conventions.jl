@@ -1,10 +1,11 @@
 # Coding rules on src/: each count may only go down. Lower a budget when a change removes hits.
-include(joinpath(@__DIR__, "..", "conventions.jl"))
+using XCALibre.Testing: check_conventions, CONVENTION_RULES
 
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 18,
-    hardware_argument = 501,
+    hardware_argument = 484,
+    mesh_read = 187, # from stage 2: no new reads
     hardware_unpack = 44,
     raw_launch = 3,
     untyped_lookup = 14,
@@ -41,6 +42,7 @@ const CONVENTION_BUDGET = (
                 (; backend, workgroup) = phi
                 xcal_foreach(i -> i, phi, nothing)
                 Dict{Symbol,Any}()
+                phi.mesh
             end
             """)
         hits = check_conventions(bad)

@@ -1,10 +1,14 @@
-# Coding rules checked on the parsed source; stage 2 moves this into XCALibre.Testing.
-# check_conventions(path) returns rule => [(file, line)] for a file or a directory of .jl files.
 
+"""
+    CONVENTION_RULES
+
+The coding rules [`check_conventions`](@ref) checks, as `rule = message`.
+"""
 const CONVENTION_RULES = (
     abstractfloat_bound = "type bound `<:AbstractFloat`: use `<:Real` so dual numbers and other value types fit",
     generated = "`@generated` function: write a plain method (or recursion over a tuple) instead",
     hardware_argument = "`config`, `backend` or `workgroup` argument: take fields and let `launch!` pick the backend",
+    mesh_read = "`x.mesh` or `(; mesh) = x` read: reach the mesh through a bound object or the region",
     hardware_unpack = "`(; backend, workgroup)` unpack: use `launch!`, `foreach_cell` or `foreach_face`",
     raw_launch = "`_sized`, `_setup`, `_dynamic_setup` or `xcal_foreach` call: use `launch!`, `foreach_cell` or `foreach_face`",
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
@@ -13,6 +17,12 @@ const CONVENTION_RULES = (
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
 const _RAW_LAUNCHES = (:_sized, :_setup, :_dynamic_setup, :xcal_foreach)
 
+"""
+    check_conventions(path) -> Dict(rule => [(file, line), ...])
+
+Checks a `.jl` file, or every `.jl` file under a directory, against the coding rules in
+[`CONVENTION_RULES`](@ref). XCALibre's CI runs it on `src/` with a budget per rule that may only go down.
+"""
 function check_conventions(path::AbstractString)
     hits = Dict(rule => Tuple{String,Int}[] for rule ∈ keys(CONVENTION_RULES))
     files = isdir(path) ?
@@ -54,11 +64,15 @@ function _rule(e::Expr, launch_layer)
         e.head === :(=) && lhs isa Expr && lhs.head === :tuple && !isempty(lhs.args) &&
             lhs.args[1] isa Expr && lhs.args[1].head === :parameters &&
             any(∈((:backend, :workgroup)), _argnames(lhs.args[1].args)) && return :hardware_unpack
+        e.head === :(=) && lhs isa Expr && lhs.head === :tuple && !isempty(lhs.args) &&
+            lhs.args[1] isa Expr && lhs.args[1].head === :parameters &&
+            :mesh ∈ _argnames(lhs.args[1].args) && return :mesh_read
     end
     if e.head === :call
         !launch_layer && e.args[1] ∈ _RAW_LAUNCHES && return :raw_launch
         e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
     end
+    e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read
     e.head === :curly && e.args[1] ∈ (:Dict, :Vector, :Array) && :Any ∈ e.args[2:end] && return :untyped_lookup
     e.head === :ref && e.args[1] === :Any && return :untyped_lookup
     nothing

@@ -365,24 +365,16 @@ end
 
 function initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, G, config)
     (; mesh) = surfaceNormal
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
-    cell_kernel! = _sized(_initialise_film_cell_geometry!, backend, workgroup, length(mesh.cells))
-    cell_kernel!(surfaceNormal, gravityTangent, mesh, G)
+    launch!(_initialise_film_cell_geometry!, length(mesh.cells),
+        surfaceNormal, gravityTangent, mesh.cells, mesh.cell_nodes, mesh.nodes, G)
 
-    face_kernel! = _sized(_initialise_film_face_geometry!, backend, workgroup, length(mesh.faces))
-    face_kernel!(gNormalf, surfaceNormal, mesh, G, length(mesh.boundary_cellsID))
+    launch!(_initialise_film_face_geometry!, length(mesh.faces),
+        gNormalf, surfaceNormal, mesh.faces, mesh.boundary_cellsID, G, length(mesh.boundary_cellsID))
 end
 
-@kernel function _initialise_film_cell_geometry!(surfaceNormal, gravityTangent, mesh, G)
+@kernel function _initialise_film_cell_geometry!(surfaceNormal, gravityTangent, cells, cell_nodes, nodes, G)
     cID = @index(Global)
-
-    @uniform begin
-        cells = mesh.cells
-        cell_nodes = mesh.cell_nodes
-        nodes = mesh.nodes
-    end
 
     @inbounds begin
         nrange = cells[cID].nodes_range
@@ -425,13 +417,8 @@ end
     end
 end
 
-@kernel function _initialise_film_face_geometry!(gNormalf, surfaceNormal, mesh, G, n_bfaces)
+@kernel function _initialise_film_face_geometry!(gNormalf, surfaceNormal, faces, boundary_cellsID, G, n_bfaces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = mesh.faces
-        boundary_cellsID = mesh.boundary_cellsID
-    end
 
     @inbounds begin
         ownerCells = faces[fID].ownerCells
@@ -461,14 +448,9 @@ function update_film_pressure_fields!(
     div!(Δh, ∇hf)
     interpolate!(Δhf, Δh)
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    launch!(_update_film_pressure_cells!, length(h), P_surf, Δh, σ)
 
-    cell_kernel! = _sized(_update_film_pressure_cells!, backend, workgroup, length(h))
-    cell_kernel!(P_surf, Δh, σ)
-
-    face_kernel! = _sized(_update_film_pressure_faces!, backend, workgroup, length(hf))
-    face_kernel!(P_hydrf, P_surff, hf, Δhf, rho, σ, gNormalf)
+    launch!(_update_film_pressure_faces!, length(hf), P_hydrf, P_surff, hf, Δhf, rho, σ, gNormalf)
 end
 
 @kernel function _update_film_pressure_cells!(P_surf, Δh, σ)
@@ -489,12 +471,7 @@ end
 end
 
 function update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(PLf)
-    kernel! = _sized(_update_liquid_pressure!, backend, workgroup, ndrange)
-    kernel!(PLf, P_hydrf, P_surff, Pg)
+    launch!(_update_liquid_pressure!, length(PLf), PLf, P_hydrf, P_surff, Pg)
 end
 
 @kernel function _update_liquid_pressure!(PLf, P_hydrf, P_surff, Pg)
@@ -518,12 +495,7 @@ function update_film_fluxes!(
 end
 
 function scale_face_flux!(scaledFlux, flux, scale, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(scaledFlux)
-    kernel! = _sized(_scale_face_flux!, backend, workgroup, ndrange)
-    kernel!(scaledFlux, flux, scale)
+    launch!(_scale_face_flux!, length(scaledFlux), scaledFlux, flux, scale)
 end
 
 @kernel function _scale_face_flux!(scaledFlux, flux, scale)
@@ -535,12 +507,7 @@ end
 end
 
 function update_film_viscous_source!(nu_h, nu, h, h_floor, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(nu_h)
-    kernel! = _sized(_update_film_viscous_source!, backend, workgroup, ndrange)
-    kernel!(nu_h, nu, h, h_floor)
+    launch!(_update_film_viscous_source!, length(nu_h), nu_h, nu, h, h_floor)
 end
 
 @kernel function _update_film_viscous_source!(nu_h, nu, h, h_floor)
@@ -552,12 +519,7 @@ end
 end
 
 function apply_wetting_to_velocity!(U, w, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(U)
-    kernel! = _sized(_apply_wetting_to_velocity!, backend, workgroup, ndrange)
-    kernel!(U, w)
+    launch!(_apply_wetting_to_velocity!, length(U), U, w)
 end
 
 @kernel function _apply_wetting_to_velocity!(U, w)
@@ -571,13 +533,8 @@ end
 function update_film_force_sources!(
     Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho, config
 )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(h)
-    kernel! = _sized(_update_film_force_sources!, backend, workgroup, ndrange)
     contact_line_scale = coeffs.β * coeffs.σ / rho * (1 - cosd(coeffs.θm))
-    kernel!(
+    launch!(_update_film_force_sources!, length(h),
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent,
         contact_line_scale, rho, coeffs.h_crit
     )
@@ -590,11 +547,11 @@ end
 
     @inbounds begin
         hi = h[i]
-        grad_w = ∇w.result[i]
+        grad_w = ∇w[i]
         film_weight = hi / (hi + h_crit)
 
         Ph[i] = hi * gravityTangent[i]
-        h∇PL[i] = hi * ∇PL.result[i] / rho
+        h∇PL[i] = hi * ∇PL[i] / rho
         τθw[i] = film_weight * contact_line_scale * grad_w
     end
 end
@@ -604,20 +561,14 @@ function update_wetting_fields!(w, wf, h, wBCs, h_crit, time, config)
 end
 
 function update_wetting_fields!(w, wf, h, wBCs, h_crit, wetting_mode, time, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     wetting_mode = efm_wetting_mode(wetting_mode)
     ndrange = length(w)
     if wetting_mode === Val(:allwet)
-        kernel! = _sized(_set_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, one(h_crit))
+        launch!(_set_wetting_field!, ndrange, w, one(h_crit))
     elseif wetting_mode === Val(:smooth)
-        kernel! = _sized(_update_smooth_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, h, h_crit)
+        launch!(_update_smooth_wetting_field!, ndrange, w, h, h_crit)
     else
-        kernel! = _sized(_update_wetting_field!, backend, workgroup, ndrange)
-        kernel!(w, h, h_crit)
+        launch!(_update_wetting_field!, ndrange, w, h, h_crit)
     end
 
     interpolate!(wf, w)
@@ -678,12 +629,7 @@ end
 end
 
 function clamp_face_wetting!(wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(wf)
-    kernel! = _sized(_clamp_face_wetting!, backend, workgroup, ndrange)
-    kernel!(wf)
+    launch!(_clamp_face_wetting!, length(wf), wf)
 end
 
 @kernel function _clamp_face_wetting!(wf)
@@ -695,20 +641,12 @@ end
 end
 
 function update_capillary_face_wetting!(wcf, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(wcf)
-    kernel! = _sized(_update_capillary_face_wetting!, backend, workgroup, ndrange)
-    kernel!(wcf, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_update_capillary_face_wetting!, length(wcf),
+        wcf, w, wf, length(w.mesh.boundary_cellsID), wcf.mesh.faces)
 end
 
-@kernel function _update_capillary_face_wetting!(wcf, w, wf, n_bfaces)
+@kernel function _update_capillary_face_wetting!(wcf, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = wcf.mesh.faces
-    end
 
     @inbounds begin
         if fID <= n_bfaces
@@ -732,23 +670,11 @@ apply_film_boundary_flux_policy!(faceFlux, hBC::Neumann, config) =
     error("Neumann h BC is not implemented for the film solver; use Dirichlet, Extrapolated, Zerogradient, Wall, or Symmetry.")
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC::Union{Wall,Symmetry}, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _apply_film_noflux_boundary_flux_policy!(backend)
-    kernel!(faceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
 end
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _apply_film_outflow_boundary_flux_policy!(backend)
-    kernel!(faceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_outflow_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
 end
 
 @kernel function _apply_film_noflux_boundary_flux_policy!(faceFlux, IDs_range)
@@ -770,20 +696,12 @@ end
 end
 
 function apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(filmVelocityFlux)
-    kernel! = _sized(_apply_wetted_velocity_flux!, backend, workgroup, ndrange)
-    kernel!(filmVelocityFlux, mdotf, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_apply_wetted_velocity_flux!, length(filmVelocityFlux),
+        filmVelocityFlux, mdotf, w, wf, length(w.mesh.boundary_cellsID), filmVelocityFlux.mesh.faces)
 end
 
-@kernel function _apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, n_bfaces)
+@kernel function _apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = filmVelocityFlux.mesh.faces
-    end
 
     @inbounds begin
         flux = mdotf[fID]
@@ -799,12 +717,7 @@ end
 end
 
 function apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_apply_film_flux!, backend, workgroup, ndrange)
-    kernel!(phif, scaledFlux, filmVelocityFlux, hf, scale)
+    launch!(_apply_film_flux!, length(phif), phif, scaledFlux, filmVelocityFlux, hf, scale)
 end
 
 @kernel function _apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale)
@@ -841,12 +754,7 @@ function ModelPhysics.save_output(
 end
 
 function getDf!(Df, rDf, hf, wf, gNormalf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    
-    ndrange = length(hf)
-    kernel! = _sized(_getDf!, backend, workgroup, ndrange)
-    kernel!(Df, rDf, hf, wf, gNormalf)
+    launch!(_getDf!, length(hf), Df, rDf, hf, wf, gNormalf)
 end
 
 @kernel function _getDf!(Df, rDf, hf, wf, gNormalf)
@@ -860,20 +768,17 @@ end
 function correct_film_surface_flux!(phif, rDf, hf, wf, P_surf, P_surff, rho, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
 
     if n_ifaces > 0
-        kernel! = _sized(_correct_film_surface_flux!, backend, workgroup, n_ifaces)
-        kernel!(phif, rDf, hf, wf, P_surf, faces, rho, n_bfaces)
+        launch!(_correct_film_surface_flux!, n_ifaces, phif, rDf, hf, wf, P_surf, faces, rho, n_bfaces)
     end
 
     if n_bfaces > 0
-        kernel! = _sized(_correct_film_surface_flux_boundary!, backend, workgroup, n_bfaces)
-        kernel!(phif, rDf, hf, wf, P_surf, P_surff, faces, boundary_cellsID, rho)
+        launch!(_correct_film_surface_flux_boundary!, n_bfaces,
+            phif, rDf, hf, wf, P_surf, P_surff, faces, boundary_cellsID, rho)
     end
 end
 
@@ -887,12 +792,7 @@ function update_film_surface_flux!(
 end
 
 function zero_face_flux!(faceFlux, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(faceFlux)
-    kernel! = _sized(_zero_face_flux!, backend, workgroup, ndrange)
-    kernel!(faceFlux)
+    launch!(_zero_face_flux!, length(faceFlux), faceFlux)
 end
 
 function limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBCs::Tuple, config)
@@ -904,13 +804,8 @@ end
 limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _limit_dirichlet_correction_flux!(backend)
-    kernel!(correctionFlux, referenceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_limit_dirichlet_correction_flux!, length(hBC.IDs_range),
+        correctionFlux, referenceFlux, hBC.IDs_range)
 end
 
 @kernel function _limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, IDs_range)
@@ -937,13 +832,8 @@ end
 limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _limit_dirichlet_total_flux!(backend)
-    kernel!(totalFlux, referenceFlux, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_limit_dirichlet_total_flux!, length(hBC.IDs_range),
+        totalFlux, referenceFlux, hBC.IDs_range)
 end
 
 @kernel function _limit_dirichlet_total_flux!(totalFlux, referenceFlux, IDs_range)
@@ -975,12 +865,7 @@ zero_film_correction_flux!(faceFlux, UBC, config) = nothing
 function zero_film_correction_flux!(
     faceFlux, UBC::Union{AbstractDirichlet,Wall,RotatingWall,Slip,Symmetry}, config
 )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(UBC.IDs_range)
-    kernel! = _apply_film_noflux_boundary_flux_policy!(backend)
-    kernel!(faceFlux, UBC.IDs_range; _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(UBC.IDs_range), faceFlux, UBC.IDs_range)
 end
 
 @kernel function _zero_face_flux!(faceFlux)
@@ -992,20 +877,12 @@ end
 end
 
 function apply_donor_wetting_to_flux!(faceFlux, w, wf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(faceFlux)
-    kernel! = _sized(_apply_donor_wetting_to_flux!, backend, workgroup, ndrange)
-    kernel!(faceFlux, w, wf, length(w.mesh.boundary_cellsID))
+    launch!(_apply_donor_wetting_to_flux!, length(faceFlux),
+        faceFlux, w, wf, length(w.mesh.boundary_cellsID), faceFlux.mesh.faces)
 end
 
-@kernel function _apply_donor_wetting_to_flux!(faceFlux, w, wf, n_bfaces)
+@kernel function _apply_donor_wetting_to_flux!(faceFlux, w, wf, n_bfaces, faces)
     fID = @index(Global)
-
-    @uniform begin
-        faces = faceFlux.mesh.faces
-    end
 
     @inbounds begin
         flux = faceFlux[fID]
@@ -1057,18 +934,14 @@ function remove_film_pressure_source!(U_eqn, P_hydrf, P_surff, rho, h, surfaceNo
 end
 
 function remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     cells = get_phi(U_eqn).mesh.cells
     (; bx, by, bz) = U_eqn.equation
 
     grad!(∇P_hydr, P_hydrf, config)
     grad!(∇P_surf, P_surff, config)
 
-    ndrange = length(h)
-    kernel! = _sized(_remove_film_pressure_source!, backend, workgroup, ndrange)
-    kernel!(cells, ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_remove_film_pressure_source!, length(h),
+        cells, ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
 end
 
 @kernel function _remove_film_pressure_source!(cells,  ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
@@ -1077,7 +950,7 @@ end
     @inbounds begin
         (; volume) = cells[i]
         n = surfaceNormal[i]
-        gradp = ∇P_hydr.result[i] + ∇P_surf.result[i]
+        gradp = ∇P_hydr[i] + ∇P_surf[i]
         gradp -= (gradp ⋅ n) * n
         source = h[i] * gradp * volume / rho
         bx[i] -= source[1]
@@ -1087,14 +960,9 @@ end
 end
 
 function bound_h_nonnegative!(h, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; cells) = h.mesh
-    ndrange = length(cells)
 
-    kernel! = _sized(_bound_h_nonnegative!, backend, workgroup, ndrange)
-    kernel!(h)
+    launch!(_bound_h_nonnegative!, length(cells), h)
 end
 
 @kernel function _bound_h_nonnegative!(h)
@@ -1117,14 +985,12 @@ struct FilmCo{P,H,T} <: CourantCriterion
 end
 
 function courant_rate!(rate, c::FilmCo, model, config)
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_film_rate!, backend, workgroup, length(rate))
-    kernel!(rate, c.phif, c.hf, c.h_crit, model.domain)
+    (; cells, cell_faces) = model.domain
+    launch!(_film_rate!, length(rate), rate, c.phif, c.hf, c.h_crit, cells, cell_faces)
 end
 
-@kernel function _film_rate!(rate, phif, hf, h_crit, mesh)
+@kernel function _film_rate!(rate, phif, hf, h_crit, cells, cell_faces)
     cID = @index(Global)
-    @uniform (; cells, cell_faces) = mesh
     @inbounds begin
         flux_sum = zero(eltype(rate))
         for i in cells[cID].faces_range
@@ -1154,20 +1020,18 @@ function max_time_step(l::CapillaryLimit, model, config)
 end
 
 function capillary_time_step!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, config)
-    (; backend, workgroup) = config.hardware
-    ndrange = length(capillaryDtFaces)
-    kernel! = _sized(_capillary_time_step!, backend, workgroup, ndrange)
-    kernel!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, length(mesh.boundary_cellsID))
+    launch!(_capillary_time_step!, length(capillaryDtFaces),
+        capillaryDtFaces, mesh.faces, hf, wf, rho, σ, h_crit, length(mesh.boundary_cellsID))
     return minimum(capillaryDtFaces)
 end
 
-@kernel function _capillary_time_step!(capillaryDtFaces, mesh, hf, wf, rho, σ, h_crit, n_bfaces)
+@kernel function _capillary_time_step!(capillaryDtFaces, faces, hf, wf, rho, σ, h_crit, n_bfaces)
     i = @index(Global)
 
     @inbounds begin
         # Shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx.
         if i > n_bfaces && wf[i] > zero(wf[i]) && hf[i] > h_crit
-            dx = mesh.faces[i].delta
+            dx = faces[i].delta
             capillaryDtFaces[i] = sqrt(rho * dx^4 / (4 * pi^2 * σ * max(hf[i], h_crit)))
         else
             capillaryDtFaces[i] = oftype(hf[i], Inf)
@@ -1201,9 +1065,6 @@ function correct_film_velocity!(
         return nothing
     end
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     if include_hydrostatic
         grad!(∇P_hydr, P_hydrf, config)
     end
@@ -1211,29 +1072,18 @@ function correct_film_velocity!(
         grad!(∇P_surf, P_surff, config)
     end
 
-    ndrange = length(U)
-    kernel! = _sized(_correct_film_velocity!, backend, workgroup, ndrange)
     hydrostatic_scale = include_hydrostatic ? one(rho) : zero(rho)
     surface_scale = include_surface ? one(rho) : zero(rho)
-    kernel!(U, Hv, h, rD, ∇P_hydr, ∇P_surf, surfaceNormal, rho, hydrostatic_scale, surface_scale)
+    launch!(_correct_film_velocity!, length(U),
+        U, Hv, h, rD, ∇P_hydr, ∇P_surf, surfaceNormal, rho, hydrostatic_scale, surface_scale)
 end
 
 function copy_projected_vector_field!(dest, src, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(dest)
-    kernel! = _sized(_copy_projected_vector_field!, backend, workgroup, ndrange)
-    kernel!(dest, src, surfaceNormal)
+    launch!(_copy_projected_vector_field!, length(dest), dest, src, surfaceNormal)
 end
 
 function project_vector_field_to_surface!(field, surfaceNormal, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(field)
-    kernel! = _sized(_project_vector_field_to_surface!, backend, workgroup, ndrange)
-    kernel!(field, surfaceNormal)
+    launch!(_project_vector_field_to_surface!, length(field), field, surfaceNormal)
 end
 
 @kernel function _project_vector_field_to_surface!(field, surfaceNormal)
@@ -1263,7 +1113,7 @@ end
 
     @inbounds begin
         n = surfaceNormal[i]
-        pressure_gradient = hydrostatic_scale*∇P_hydr.result[i] + surface_scale*∇P_surf.result[i]
+        pressure_gradient = hydrostatic_scale*∇P_hydr[i] + surface_scale*∇P_surf[i]
         pressure_gradient -= (pressure_gradient ⋅ n) * n
         value = Hv[i] + pressure_gradient * h[i] * rD[i] / rho
         U[i] = value - (value ⋅ n) * n
@@ -1273,8 +1123,6 @@ end
 function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, time, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     h = h_eqn.model.terms[1].phi
     convection_term = h_eqn.model.terms[2]
@@ -1285,13 +1133,11 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     apply_film_convection_flux!(phif, convection_term, h, config)
 
     if n_bfaces > 0
-        kernel! = _sized(_add_face_flux!, backend, workgroup, n_bfaces)
-        kernel!(phif, filmSurfaceFlux)
+        launch!(_add_face_flux!, n_bfaces, phif, filmSurfaceFlux)
     end
 
     if n_ifaces > 0
-        kernel! = _sized(_correct_film_flux2!, backend, workgroup, n_ifaces)
-        kernel!(phif, filmSurfaceFlux, h, Df, faces, n_bfaces)
+        launch!(_correct_film_flux2!, n_ifaces, phif, filmSurfaceFlux, h, Df, faces, n_bfaces)
     end
 
     for hBC in hBCs
@@ -1310,16 +1156,14 @@ film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC,LUSTL
 function apply_film_convection_flux!(phif, convection_term, h, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
 
     n_ifaces == 0 && return nothing
 
-    kernel! = _sized(_apply_film_convection_flux!, backend, workgroup, n_ifaces)
-    kernel!(phif, convection_term.flux, h, faces, n_bfaces, film_convection_mode(convection_term))
+    launch!(_apply_film_convection_flux!, n_ifaces,
+        phif, convection_term.flux, h, faces, n_bfaces, film_convection_mode(convection_term))
 end
 
 @kernel function _apply_film_convection_flux!(phif, filmVelocityFlux, h, faces, n_bfaces, mode)
@@ -1373,13 +1217,8 @@ correct_film_flux_boundary!(phif, hf, h, Df, hBC, time, config) = nothing
 function correct_film_flux_boundary!(phif, hf, h, Df, hBC::AbstractDirichlet, time, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(hBC.IDs_range)
-    kernel! = _correct_film_flux_dirichlet_boundary!(backend)
-    kernel!(phif, hf, h, Df, faces, boundary_cellsID, hBC.IDs_range;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_film_flux_dirichlet_boundary!, length(hBC.IDs_range),
+        phif, hf, h, Df, faces, boundary_cellsID, hBC.IDs_range)
 end
 
 @kernel function _correct_film_flux_dirichlet_boundary!(

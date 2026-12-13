@@ -308,14 +308,10 @@ end
 # MRF functions
 
 function update_mrf_sources!(omegaU, U, reference_frames, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = U.mesh
     cells = mesh.cells 
 
-    ndrange = length(cells)
-    kernel! = _sized(_update_mrf_sources!, backend, workgroup, ndrange)
-    kernel!(omegaU, U, reference_frames)
+    launch!(_update_mrf_sources!, length(cells), omegaU, U, reference_frames)
 end
 
 @kernel function _update_mrf_sources!(omegaU, U, reference_frames)
@@ -332,21 +328,14 @@ end
 end
 
 function flux_mrf!(phif::FS, psif::FV, config, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_flux_mrf!, backend, workgroup, ndrange)
-    kernel!(phif, psif, reference_frames)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, phif.mesh.faces)
 end
 
-@kernel function _flux_mrf!(phif, psif, reference_frames)
+@kernel function _flux_mrf!(phif, psif, reference_frames, faces)
     i = @index(Global)
 
     @uniform begin
-        (; mesh, values) = phif
-        (; faces) = mesh
+        (; values) = phif
         (; frames, global_mask) = reference_frames
         (; omega, rotaxis, x0) = frames
     end

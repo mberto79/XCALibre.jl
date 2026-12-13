@@ -245,7 +245,7 @@ function SIMPLE(
 
         # Pressure calculations
         pv = p.values
-        xcal_foreach(prev, config) do i
+        foreach_cell(prev) do i
             prev[i] = p_boundary_reference[i] = pv[i]
         end
         if ncorrectors == 0
@@ -351,16 +351,12 @@ function nonorthogonal_face_correction(eqn, grad, flux, config; correction=nothi
     mesh = grad.mesh
     (; faces, cells, cell_faces, cell_nsign) = mesh
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; b) = eqn.equation
 
     # each cell sums the corrections of its internal faces (no atomics): the sum is the same
     # whatever the thread count, and each face's correction is evaluated alike from both cells
-    ndrange = length(cells)
-    kernel! = _sized(_nonorthogonal_face_correction, backend, workgroup, ndrange)
-    kernel!(b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
+    launch!(_nonorthogonal_face_correction, length(cells),
+        b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
 end
 
 @kernel function _nonorthogonal_face_correction(
@@ -398,8 +394,7 @@ end
 function correct_mass_flux!(
     mdotf, p_eqn, config; previous, time=nothing, nonorthogonal=nothing)
     # sngrad = FaceScalarField(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend, workgroup) = config.hardware
 
     p = p_eqn.model.terms[1].phi
     (; faces, cells, boundary_cellsID) = p.mesh
@@ -411,9 +406,8 @@ function correct_mass_flux!(
     # The face flux of the Laplacian term only: in the compressible solvers the matrix also
     # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
     pterm = p_eqn.model.terms[laplacian_term_index(p_eqn.model.terms)]
-    ndrange = n_ifaces
-    kernel! = _sized(_correct_mass_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
+    launch!(_correct_mass_flux!, n_ifaces,
+        mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
 
     correct_nonorthogonal_mass_flux!(mdotf, nonorthogonal, config)
 
@@ -430,11 +424,9 @@ end
 correct_nonorthogonal_mass_flux!(mdotf, ::Nothing, config) = nothing
 
 function correct_nonorthogonal_mass_flux!(mdotf, correction, config)
-    (; backend, workgroup) = config.hardware
     n_bfaces = length(correction.mesh.boundary_cellsID)
-    ndrange = length(correction.mesh.faces) - n_bfaces
-    kernel! = _sized(_correct_nonorthogonal_mass_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, correction, n_bfaces)
+    launch!(_correct_nonorthogonal_mass_flux!, length(correction.mesh.faces) - n_bfaces,
+        mdotf, correction, n_bfaces)
 end
 
 @kernel function _correct_nonorthogonal_mass_flux!(mdotf, correction, n_bfaces)
@@ -462,14 +454,13 @@ correct_mass_periodic(arg...) = nothing
 # The face coefficient of the PeriodicParent Laplacian, not the matrix entry: where the periodic
 # partner cell is also an interior neighbour (two cells across) the entry sums both faces, and in
 # the compressible solvers it also holds the pressure-convection coefficients
+# backend and workgroup unused: the multiphase solver still passes them
 function correct_mass_periodic(
     BC::PeriodicParent, mdotf, p, pterm, cells, faces, backend, workgroup)
     (; IDs_range, value) = BC
     (; face_map, transform) = value
-    ndrange = length(IDs_range)
-    kernel! = _correct_mass_periodic(backend)
-    kernel!(mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map,
-        transform.distance; _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_mass_periodic, length(IDs_range),
+        mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform.distance)
 end
 
 @kernel function _correct_mass_periodic(
@@ -497,11 +488,10 @@ end
 ### Correct interpolation at periodic boundaries
 
 function correct_interpolation_periodic(phif, phi, BCs, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+    (; backend) = config.hardware
 
     for BC ∈ BCs
-        _correct_interpolation_periodic_dispatch(BC, phif, phi, backend, workgroup)
+        _correct_interpolation_periodic_dispatch(BC, phif, phi)
         KernelAbstractions.synchronize(backend)
     end
 
@@ -509,15 +499,12 @@ end
 
 _correct_interpolation_periodic_dispatch(arg...) = nothing
 
-function _correct_interpolation_periodic_dispatch(
-    BC::PeriodicParent, phif, phi, backend, workgroup)
+function _correct_interpolation_periodic_dispatch(BC::PeriodicParent, phif, phi)
     (; cells, faces) = phi.mesh
     (; IDs_range, value) = BC
     (; face_map, transform) = value
-    ndrange = length(IDs_range)
-    kernel! = _correct_interpolation_periodic(backend)
-    kernel!(phif, phi, cells, faces, IDs_range, face_map, transform;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_interpolation_periodic, length(IDs_range),
+        phif, phi, cells, faces, IDs_range, face_map, transform)
 end
 
 @kernel function _correct_interpolation_periodic(phif, phi, cells, faces, IDs_range, face_map, transform)
@@ -554,9 +541,6 @@ end
 
 function correct_boundary_mass_flux!(
     mdotf, p_eqn, p_BCs, U_BCs, previous, time, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     terms = p_eqn.model.terms
     pterm = terms[laplacian_term_index(terms)]
     p = pterm.phi
@@ -564,9 +548,7 @@ function correct_boundary_mass_flux!(
     psign = pterm.sign
 
     (; faces, boundary_cellsID) = p.mesh
-    ndrange = length(boundary_cellsID)
-    kernel! = _sized(_correct_boundary_mass_flux!, backend, workgroup, ndrange)
-    kernel!(
+    launch!(_correct_boundary_mass_flux!, length(boundary_cellsID),
         p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
         faces, boundary_cellsID, time)
 end

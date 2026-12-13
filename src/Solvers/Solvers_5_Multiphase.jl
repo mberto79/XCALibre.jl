@@ -469,14 +469,12 @@ end
 target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
 
 function courant_rate!(rate, c::InterfaceCo, model, config)
-    (; backend, workgroup) = config.hardware
-    kernel! = _sized(_interface_rate!, backend, workgroup, length(rate))
-    kernel!(rate, c.alpha, c.mdotf, model.domain)
+    (; cells, cell_faces) = model.domain
+    launch!(_interface_rate!, length(rate), rate, c.alpha, c.mdotf, cells, cell_faces)
 end
 
-@kernel function _interface_rate!(rate, alpha, mdotf, mesh)
+@kernel function _interface_rate!(rate, alpha, mdotf, cells, cell_faces)
     i = @index(Global)
-    @uniform (; cells, cell_faces) = mesh
     @inbounds begin
         flux = zero(eltype(rate))
         for k ∈ cells[i].faces_range
@@ -623,13 +621,8 @@ end
 Computes `g . x` at cell centres. Used for hydrostatic pressure reconstruction.
 """
 function compute_gh!(gh, g, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     cells = gh.mesh.cells
-
-    ndrange = length(gh)
-    kernel! = _sized(_compute_gh!, backend, workgroup, ndrange)
-    kernel!(gh, g, cells)
+    launch!(_compute_gh!, length(gh), gh, g, cells)
 end
 @kernel inbounds=true function _compute_gh!(gh, g, cells)
     i = @index(Global)
@@ -644,13 +637,8 @@ end
 Computes `g . x` at face centres.
 """
 function compute_ghf!(ghf, g, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     faces = ghf.mesh.faces
-
-    ndrange = length(ghf)
-    kernel! = _sized(_compute_ghf!, backend, workgroup, ndrange)
-    kernel!(ghf, g, faces)
+    launch!(_compute_ghf!, length(ghf), ghf, g, faces)
 end
 @kernel inbounds=true function _compute_ghf!(ghf, g, faces)
     i = @index(Global)
@@ -674,14 +662,10 @@ no density jump (single-phase region) contributes zero.
 """
 function phi_gf!(phi_gf, rho, ghf, rDf, model, config)
     (; faces, cells, boundary_cellsID) = model.domain
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     n_bfaces = length(boundary_cellsID)
 
-    ndrange = length(faces)
-    kernel! = _sized(_phi_gf!, backend, workgroup, ndrange)
-    kernel!(phi_gf, rho, ghf, rDf, faces, cells, n_bfaces)
+    launch!(_phi_gf!, length(faces), phi_gf, rho, ghf, rDf, faces, cells, n_bfaces)
 end
 @kernel function _phi_gf!(phi_gf, rho, ghf, rDf, faces, cells, n_bfaces)
     fID = @index(Global)
@@ -711,13 +695,9 @@ The result is a face scalar later reconstructed to a cell vector (`reconstruct!`
 and fed to `correct_velocity_rgh!`.
 """
 function pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     faces = ∇p_rghf_deconstructed.mesh.faces
-
-    ndrange = length(∇p_rghf_deconstructed)
-    kernel! = _sized(_pressure_grad!, backend, workgroup, ndrange)
-    kernel!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
+    launch!(_pressure_grad!, length(∇p_rghf_deconstructed),
+        p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
 end
 @kernel function _pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
     i = @index(Global)
@@ -739,12 +719,7 @@ end
 Slightly modified version of `correct_velocity!` for convenience.
 """
 function correct_velocity_rgh!(U, Hv, ∇p, rD, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(U)
-    kernel! = _sized(_correct_velocity_rgh!, backend, workgroup, ndrange)
-    kernel!(U, Hv, ∇p, rD)
+    launch!(_correct_velocity_rgh!, length(U), U, Hv, ∇p, rD)
 end
 @kernel function _correct_velocity_rgh!(U, Hv, ∇p, rD)
     i = @index(Global)
@@ -776,27 +751,23 @@ array. Required for discretisation consistency.
 function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
     mesh = phi.mesh
     (; cells, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     ndrange = length(cells)
-    kernel! = _sized(_reconstruct_internal_moments!, backend, workgroup, ndrange)
-    kernel!(cells, cell_faces, faces, psif, moments)
+    launch!(_reconstruct_internal_moments!, ndrange, cells, cell_faces, faces, psif, moments)
 
     n_boundary_cells = length(mesh.boundary_cells)
     if n_boundary_cells > 0
         # psif is 0 on boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
-        kernel! = _sized(_reconstruct_boundary_moments!, backend, workgroup, n_boundary_cells)
-        kernel!(faces, psif, moments, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+        launch!(_reconstruct_boundary_moments!, n_boundary_cells, faces, psif, moments,
+            mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
 
     # a DistributedMesh is not <: Mesh2, and the 3D branch inverts a moment matrix singular in 2D
     if typeof(_base_mesh(mesh)) <: Mesh2
-        kernel! = _sized(_reconstruct_operation_2D!, backend, workgroup, ndrange)
+        launch!(_reconstruct_operation_2D!, ndrange, phi, moments)
     else
-        kernel! = _sized(_reconstruct_operation_3D!, backend, workgroup, ndrange)
+        launch!(_reconstruct_operation_3D!, ndrange, phi, moments)
     end
-    kernel!(phi, moments)
 end
 
 @kernel function _reconstruct_internal_moments!(
@@ -883,14 +854,10 @@ end
 
 # Removes boundary-related problems, required for mass conservation in some cases.
 function zero_boundary_faces!(phif::FaceScalarField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = phif.mesh
     nbfaces = length(mesh.boundary_cellsID)
     if nbfaces > 0
-        ndrange = nbfaces
-        kernel! = _sized(_mmp_zero_boundary_faces!, backend, workgroup, ndrange)
-        kernel!(phif)
+        launch!(_mmp_zero_boundary_faces!, nbfaces, phif)
     end
 end
 @kernel inbounds=true function _mmp_zero_boundary_faces!(phif)
@@ -901,15 +868,10 @@ end
 
 # Zero the drift velocity on boundary faces so no slip flux through walls
 function zero_wall_drift_velocity!(Urf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     nbfaces = length(Urf.mesh.boundary_cellsID)
 
     if nbfaces > 0
-        ndrange = nbfaces
-        kernel! = _sized(_zero_wall_drift_velocity!, backend, workgroup, ndrange)
-        kernel!(Urf)
+        launch!(_zero_wall_drift_velocity!, nbfaces, Urf)
     end
 end
 @kernel inbounds=true function _zero_wall_drift_velocity!(Urf)
@@ -952,8 +914,6 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
                       Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
                       dt, mesh, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     (; cells, cell_nsign, cell_faces, faces) = mesh
 
     n_cells  = length(cells)
@@ -967,40 +927,25 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
     mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
 
     # Numerical consistency
-    ndrange = n_cells
-    kernel! = _sized(_mmp_mules_cell_accum!, backend, workgroup, ndrange)
-    kernel!(cells, cell_faces, cell_nsign, faces,
+    launch!(_mmp_mules_cell_accum!, n_cells, cells, cell_faces, cell_nsign, faces,
             alpha_prev, phiLf, phiAf,
             Pplus, Pminus, Qplus, Qminus,
             alphaMaxLocal, alphaMinLocal, dt)
 
-    ndrange = n_cells
-    kernel! = _sized(_mmp_mules_ratios!, backend, workgroup, ndrange)
-    kernel!(Pplus, Pminus, Qplus, Qminus, Rplus, Rminus)
+    launch!(_mmp_mules_ratios!, n_cells, Pplus, Pminus, Qplus, Qminus, Rplus, Rminus)
 
     # Core MULES operation (compute phi contribution bounded by lambda)
-    ndrange = n_faces
-    kernel! = _sized(_mmp_mules_apply!, backend, workgroup, ndrange)
-    kernel!(phiAf, faces, Rplus, Rminus, nbfaces)
+    launch!(_mmp_mules_apply!, n_faces, phiAf, faces, Rplus, Rminus, nbfaces)
 end
 
 function mules_set_bounds!(::Mixture, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(mesh.cells)
-    kernel! = _sized(_mmp_mules_hard_bounds!, backend, workgroup, ndrange)
-    kernel!(alphaMaxLocal, alphaMinLocal)
+    launch!(_mmp_mules_hard_bounds!, length(mesh.cells), alphaMaxLocal, alphaMinLocal)
 end
 
 function mules_set_bounds!(::VOF, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     (; cells, cell_faces, faces) = mesh
-
-    ndrange = length(cells)
-    kernel! = _sized(_mmp_mules_stencil_bounds!, backend, workgroup, ndrange)
-    kernel!(cells, cell_faces, faces, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    launch!(_mmp_mules_stencil_bounds!, length(cells),
+        cells, cell_faces, faces, alpha_prev, alphaMaxLocal, alphaMinLocal)
 end
 
 @kernel inbounds=true function _mmp_mules_hard_bounds!(alphaMaxLocal, alphaMinLocal)
@@ -1114,22 +1059,16 @@ Anti-diffusive compression face flux:
     phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
 """
 function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh  = phirf.mesh
     faces = mesh.faces
     TF = _get_float(mesh)
 
     # Phi max limits compression flux for numerical stability, compute it separately:
     phi_over_S_buf = similar(mdotf.values)
-    ndrange = length(faces)
-    kernel! = _sized(_fill_phi_over_S!, backend, workgroup, ndrange)
-    kernel!(phi_over_S_buf, mdotf, faces)
+    launch!(_fill_phi_over_S!, length(faces), phi_over_S_buf, mdotf, faces)
     phimax = maximum(phi_over_S_buf)
 
-    ndrange = length(faces)
-    kernel! = _sized(_compression_flux!, backend, workgroup, ndrange)
-    kernel!(phirf, ∇alphaf, mdotf, faces, TF(C_alpha), TF(phimax))
+    launch!(_compression_flux!, length(faces), phirf, ∇alphaf, mdotf, faces, TF(C_alpha), TF(phimax))
 end
 
 @kernel inbounds=true function _fill_phi_over_S!(buf, mdotf, faces)
@@ -1171,12 +1110,8 @@ interpolation weight for kappa_f so that near wall cells with small |∇alpha| d
 ruin the surface-tension force.
 """
 function cell_grad_magnitude!(mag_field, grad, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = mag_field.mesh
-    ndrange = length(mesh.cells)
-    kernel! = _sized(_cell_grad_magnitude!, backend, workgroup, ndrange)
-    kernel!(mag_field, grad.result)
+    launch!(_cell_grad_magnitude!, length(mesh.cells), mag_field, grad.result)
 end
 
 @kernel inbounds=true function _cell_grad_magnitude!(mag_field, grad_result)
@@ -1193,14 +1128,9 @@ it in bulk where kappa is noisy.
 """
 function interpolate_weighted!(phif::FaceScalarField, phi::ScalarField,
                                  weight_field::ScalarField, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = phif.mesh
     (; faces) = mesh
-
-    ndrange = length(faces)
-    kernel! = _sized(_interpolate_weighted!, backend, workgroup, ndrange)
-    kernel!(phif, phi, weight_field, faces)
+    launch!(_interpolate_weighted!, length(faces), phif, phi, weight_field, faces)
 end
 
 @kernel inbounds=true function _interpolate_weighted!(phif, phi, w, faces)
@@ -1223,22 +1153,18 @@ end
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
 function nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh = alpha.mesh
     faces = mesh.faces
     nbfaces = length(mesh.boundary_cellsID)
     nfaces  = length(faces)
 
     if nbfaces > 0
-        kernel! = _sized(_nhat_zero_bfaces!, backend, workgroup, nbfaces)
-        kernel!(nhatf_prep)
+        launch!(_nhat_zero_bfaces!, nbfaces, nhatf_prep)
     end
 
     ninternal = nfaces - nbfaces
     if ninternal > 0
-        kernel! = _sized(_nhat_normalise_ifaces!, backend, workgroup, ninternal)
-        kernel!(nhatf_prep, faces, ∇alphaf, nbfaces)
+        launch!(_nhat_normalise_ifaces!, ninternal, nhatf_prep, faces, ∇alphaf, nbfaces)
     end
 end
 
@@ -1271,13 +1197,8 @@ CSF surface-tension contribution to the face flux:
 `phi_gf -= σ · κf · (∇αf · Sf) · rDf`.
 """
 function surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     faces = phi_gf.mesh.faces
-
-    ndrange = length(phi_gf)
-    kernel! = _sized(_surface_tension_flux!, backend, workgroup, ndrange)
-    kernel!(rDf, sigma, kappaf, alpha, phi_gf, faces)
+    launch!(_surface_tension_flux!, length(phi_gf), rDf, sigma, kappaf, alpha, phi_gf, faces)
 end
 
 @kernel inbounds=true function _surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, faces)
@@ -1312,13 +1233,9 @@ function well_balanced_pressure_grad!(
     sigma=zero(eltype(p_rgh.values)),
     kappaf, alpha,
 )
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     faces = mesh.faces
-
-    ndrange = length(faces)
-    kernel! = _sized(_well_balanced_pressure_face!, backend, workgroup, ndrange)
-    kernel!(face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces)
+    launch!(_well_balanced_pressure_face!, length(faces),
+        face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces)
 
     reconstruct!(grad_field, face_buf, moments, config)
 end
@@ -1353,9 +1270,8 @@ function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
     n_ifaces = n_faces - n_bfaces
 
     pterm = p_eqn.model.terms[laplacian_term_index(p_eqn.model.terms)]
-    ndrange = n_ifaces
-    kernel! = _sized(_correct_mass_flux!, backend, workgroup, ndrange)
-    kernel!(mdotf, p, pterm.flux, pterm.sign, mdotf.mesh.face_gDiff, faces, n_bfaces)
+    launch!(_correct_mass_flux!, n_ifaces,
+        mdotf, p, pterm.flux, pterm.sign, mdotf.mesh.face_gDiff, faces, n_bfaces)
     KernelAbstractions.synchronize(backend)
 
     p_BCs = config.boundaries.p_rgh # this line had to be changed from ".p"
@@ -1372,12 +1288,7 @@ end
 
 
 function compute_DUmDt!(DUmDt, U, U_prev, gradU, dt, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(DUmDt)
-    kernel! = _sized(_compute_DUmDt!, backend, workgroup, ndrange)
-    kernel!(DUmDt, U, U_prev, gradU.result, dt)
+    launch!(_compute_DUmDt!, length(DUmDt), DUmDt, U, U_prev, gradU.result, dt)
 end
 
 @kernel inbounds=true function _compute_DUmDt!(DUmDt, U, U_prev, gradU_result, dt)
@@ -1410,12 +1321,7 @@ end
 end
 
 function compute_Ur!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(Ur)
-    kernel! = _sized(_compute_Ur!, backend, workgroup, ndrange)
-    kernel!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
+    launch!(_compute_Ur!, length(Ur), Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
 end
 
 @kernel inbounds=true function _compute_Ur!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
@@ -1455,13 +1361,8 @@ function turbulent_dispersion!(Ur, alpha, ∇alpha, turbulence, Sc_t, config)
         return nothing
     end
 
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     nut = turbulence.nut
-
-    ndrange = length(Ur)
-    kernel! = _sized(_turbulent_dispersion!, backend, workgroup, ndrange)
-    kernel!(Ur, alpha, ∇alpha.result, nut, Sc_t)
+    launch!(_turbulent_dispersion!, length(Ur), Ur, alpha, ∇alpha.result, nut, Sc_t)
 end
 
 @kernel inbounds=true function _turbulent_dispersion!(Ur, alpha, gradA, nut, Sc_t)
@@ -1484,14 +1385,9 @@ end
 end
 
 function face_dot_Sf!(phidotf, phif, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
     mesh  = phidotf.mesh
     faces = mesh.faces
-
-    ndrange = length(faces)
-    kernel! = _sized(_face_dot_Sf!, backend, workgroup, ndrange)
-    kernel!(phidotf, phif, faces)
+    launch!(_face_dot_Sf!, length(faces), phidotf, phif, faces)
 end
 
 @kernel inbounds=true function _face_dot_Sf!(phidotf, phif, faces)
@@ -1509,16 +1405,13 @@ end
 function div_slip_outer!(vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf, config)
     mesh = vector.mesh
     (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
-    ndrange = length(cells)
-    kernel! = _sized(div_slip_outer_kernel!, backend, workgroup, ndrange)
-    kernel!(cells, cell_faces, cell_nsign, faces, vector, alphaf, rhof, rho1f, rho2f, Urf)
+    launch!(div_slip_outer_kernel!, length(cells),
+        cells, cell_faces, cell_nsign, faces, vector, alphaf, rhof, rho1f, rho2f, Urf)
 
-    ndrange = length(mesh.boundary_cells)
-    kernel! = _sized(div_slip_outer_boundary_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+    launch!(div_slip_outer_boundary_kernel!, length(mesh.boundary_cells),
+        faces, cells, vector, alphaf, rhof, rho1f, rho2f, Urf,
+        mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
 end
 
 @kernel inbounds=true function div_slip_outer_kernel!(cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces, vector, alphaf, rhof, rho1f, rho2f, Urf) where {TF,SV,UR}

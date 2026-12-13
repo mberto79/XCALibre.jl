@@ -128,7 +128,7 @@ function turbulence!(
         nutv[i] = Δv[i]*magS # Δ is (Cs*Δ)^2
     end
 
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 end

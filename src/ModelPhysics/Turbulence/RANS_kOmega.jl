@@ -241,7 +241,7 @@ function turbulence!(
 
     # constrain_boundary!(omega, boundaries.omega, model, config) # active with WFs only
     bound!(omega, prev, config)
-    # explicit_relaxation!(omega, prev, solvers.omega.relax, config)
+    # relax!(omega, prev, solvers.omega.relax)
 
     # Solve k equation
     # prev .= k.values
@@ -253,14 +253,14 @@ function turbulence!(
     distributed || update_preconditioner!(k_eqn.preconditioner, mesh, config)
     k_res = solve_system!(k_deqn, solvers.k, k, nothing, config)
     bound!(k, prev, config)
-    # explicit_relaxation!(k, prev, solvers.k.relax, config)
+    # relax!(k, prev, solvers.k.relax)
 
     kv = k.values # nutv and omegav are bound above; rebinding a captured name boxes it
     xcal_foreach(nutv, config) do i
         nutv[i] = kv[i]/omegav[i]
     end
 
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 
@@ -275,7 +275,7 @@ function eddy_viscosity!(rans::KOmegaModel, model::Physics, S, time, config)
     xcal_foreach(nutv, config) do i
         nutv[i] = kv[i]/omegav[i]
     end
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)
 end

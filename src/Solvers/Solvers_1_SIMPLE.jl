@@ -190,9 +190,9 @@ function SIMPLE(
     time = zero(TF) # assuming time=0
     start, _ = restart_fields!(mesh, model, restart, config)
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
     grad!(∇p, pf, p, boundaries.p, time, config)
@@ -201,7 +201,7 @@ function SIMPLE(
     limit_gradient!(schemes.U.limiter, gradU, U, config)
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
     nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
     @info "Starting SIMPLE loops..."
@@ -220,30 +220,28 @@ function SIMPLE(
         rx, ry, rz = solve_equation!(U_deqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config)
 
         # Pressure correction
-        inverse_diagonal!(rD, U_eqn, config; halo=false)
-        remove_pressure_source!(U_eqn, ∇p, config)
-        H!(Hv, U, U_eqn, config; halo=false)
-        sync!((rD, Hv), mesh, config) # one exchange for both (no-op serial)
+        remove_pressure_source!(U_eqn, ∇p)
+        H!(Hv, rD, U_eqn)
         consistent && consistent_inverse_diagonal!(rDt, rD, U_eqn, config)
-        interpolate!(rDf, rDt, config)
+        interpolate!(rDf, rDt)
         correct_interpolation_periodic(rDf, rDt, boundaries.U, config)
 
         # Interpolate faces
-        interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
+        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
         correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
         # old approach
-        # div!(divHv, Uf, config)
+        # div!(divHv, Uf)
 
         # new approach
-        flux!(mdotf, Uf, config)
+        flux!(mdotf, Uf)
         if consistent # face and cell parts, after the fluxes were built from H/a_P
-            interpolate!(pf, p, config)
+            interpolate!(pf, p)
             correct_boundaries!(pf, p, boundaries.p, time, config)
             consistent_flux!(mdotf, nothing, rDt, rD, p, pf, config)
             consistent_H!(Hv, rDt, rD, ∇p, config)
         end
-        div!(divHv, mdotf, config)
+        div!(divHv, mdotf)
 
         # Pressure calculations
         pv = p.values
@@ -276,13 +274,13 @@ function SIMPLE(
             previous=p_boundary_reference, time=time,
             nonorthogonal=nonorthogonal_flux)
 
-        explicit_relaxation!(p, prev, solvers.p.relax, config)
+        relax!(p, prev, solvers.p.relax)
         grad!(∇p, pf, p, boundaries.p, time, config)
         limit_gradient!(schemes.p.limiter, ∇p, p, config)
-        correct_velocity!(U, Hv, ∇p, rDt, config)
+        correct_velocity!(U, Hv, ∇p, rDt)
 
         turbulence!(turbulenceModel, model, S, prev, time, config)
-        update_nueff!(nueff, nu, model.turbulence, config)
+        update_nueff!(nueff, nu, model.turbulence)
 
         R_ux[iteration] = rx
         R_uy[iteration] = ry

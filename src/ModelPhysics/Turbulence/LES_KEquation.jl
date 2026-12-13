@@ -187,13 +187,13 @@ function turbulence!(
     update_preconditioner!(k_eqn.preconditioner, mesh, config)
     k_res = solve_system!(k_eqn, solvers.k, k, nothing, config)
     bound!(k, prev, config)
-    # explicit_relaxation!(k, prev, solvers.k.relax, config)
+    # relax!(k, prev, solvers.k.relax)
 
     xcal_foreach(nutv, config) do i
         nutv[i] = coeffs.ck*Δv[i]*sqrt(kv[i])
     end
 
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 
@@ -209,7 +209,7 @@ function eddy_viscosity!(les::KEquationModel, model::Physics, S, time, config)
     xcal_foreach(nutv, config) do i
         nutv[i] = coeffs.ck*Δv[i]*sqrt(max(kv[i], zero(eltype(kv))))
     end
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, les.wall_scratch)
 end

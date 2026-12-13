@@ -1,7 +1,7 @@
 export SolverSetup, Runtime, Schemes
-export explicit_relaxation!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
+export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export sync!
+export sync!, exchange!
 export wrap_eqn
 export unwrap_eqn
 export is_distributed_mesh
@@ -479,15 +479,14 @@ end
     end
 end
 
-function explicit_relaxation!(phi, phi0, alpha, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
+"""
+    relax!(phi, phi0, alpha)
 
-    ndrange = length(phi)
-    kernel! = _sized(explicit_relaxation_kernel!, backend, workgroup, ndrange)
-    kernel!(phi, phi0, alpha)
-    # KernelAbstractions.synchronize(backend)
-    sync!(phi, phi.mesh, config) # self-syncing seam (no-op serial)
+Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)`; ghost cells are exchanged.
+"""
+function relax!(phi, phi0, alpha)
+    launch!(explicit_relaxation_kernel!, length(phi), phi, phi0, alpha)
+    exchange!(phi)
 end
 
 @kernel function explicit_relaxation_kernel!(phi, phi0, alpha)
@@ -646,6 +645,20 @@ end
 
 # halo-exchange seam: DistributedMesh method lives in Distribute; serial is a free no-op
 @inline sync!(x, mesh::Union{Mesh2,Mesh3}, config) = nothing
+
+"""
+    exchange!(φ)
+
+Fills the ghost cells of `φ` with their owners' values on a distributed mesh; does nothing on a
+serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one message. Framework
+operations exchange their results themselves; call it only after a hand-written kernel that
+fills a field on owned cells and is followed by a read of neighbour values.
+"""
+@inline exchange!(x) = (exchange!(x, exchange_mesh(x)); nothing)
+@inline exchange!(x, ::Union{Mesh2,Mesh3}) = nothing
+
+exchange_mesh(x::AbstractField) = _mesh(x)
+exchange_mesh(x::Tuple) = exchange_mesh(first(x))
 
 # linear-solve seam: setup wraps each eqn so the body calls generic solve_equation!/
 # solve_system!. Serial = identity; Distribute overrides for DistributedMesh (DistributedEqn +

@@ -237,11 +237,11 @@ function FilmModel(
         rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config, time=time)
         project_vector_field_to_surface!(U, surfaceNormal, config)
         
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
+        inverse_diagonal!(rD, U_eqn)
+        interpolate!(rDf, rD)
         remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
 
-        H!(Hv, U, U_eqn, config)
+        H!(Hv, U_eqn)
         correct_film_velocity!(
             tempU, Hv, h, P_hydrf, P_surff, rD, rho.values[1],
             surfaceNormal, config; include_hydrostatic=false, include_surface=false
@@ -251,7 +251,7 @@ function FilmModel(
             # PISO corrector: H is built from the velocity corrected in the previous loop
             # (the predictor in the first loop), so that a converged step satisfies the
             # discrete momentum equation independently of Δt.
-            H!(Hv, U, U_eqn, config)
+            H!(Hv, U_eqn)
 
             correct_film_velocity!(
                 tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
@@ -269,15 +269,15 @@ function FilmModel(
                 P_surf, P_surff, rho.values[1], config
             )
             zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-            div!(surfaceFluxDiv, filmSurfaceFlux, config)
+            div!(surfaceFluxDiv, filmSurfaceFlux)
             
             copyto!(prev, h.values)
             rh = solve_film_h_equation!(h_eqn, h, h_old, boundaries.h, solvers.h, config, time=time)
 
             if i == inner_loops
-                explicit_relaxation!(h, prev, 1.0, config)
+                relax!(h, prev, 1.0)
             else
-                explicit_relaxation!(h, prev, solvers.h.relax, config)
+                relax!(h, prev, solvers.h.relax)
             end 
 
             bound_h_nonnegative!(h, config)
@@ -458,8 +458,8 @@ function update_film_pressure_fields!(
     hBCs, rho, σ, gNormalf, time, config
 )
     surface_gradient!(∇hf, hf, h, hBCs, time, config)
-    div!(Δh, ∇hf, config)
-    interpolate!(Δhf, Δh, config)
+    div!(Δh, ∇hf)
+    interpolate!(Δhf, Δh)
 
     (; hardware) = config
     (; backend, workgroup) = hardware
@@ -509,9 +509,9 @@ function update_film_fluxes!(
     phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, config,
     scaledFlux, scale
 )
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, UBCs, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     apply_film_boundary_flux_policy!(mdotf, hBCs, config)
     apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
     apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
@@ -620,7 +620,7 @@ function update_wetting_fields!(w, wf, h, wBCs, h_crit, wetting_mode, time, conf
         kernel!(w, h, h_crit)
     end
 
-    interpolate!(wf, w, config)
+    interpolate!(wf, w)
     correct_boundaries!(wf, w, wBCs, time, config)
     clamp_face_wetting!(wf, config)
 end

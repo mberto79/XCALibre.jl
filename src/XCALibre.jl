@@ -51,6 +51,7 @@ using Reexport
 using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperators
 using ProgressMeter, Printf, Adapt
 
+include("deprecations.jl")
 include("precompile.jl")
 
 end # module

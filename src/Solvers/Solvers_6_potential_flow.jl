@@ -62,10 +62,10 @@ function potential_flow!(
     end
     # nothing has run before this call, so a distributed U still has unset ghosts
     sync!(U, mesh, potential_config)
-    interpolate!(Uf, U, potential_config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time_value, potential_config)
-    flux!(phif, Uf, potential_config)
-    div!(divphi, phif, potential_config)
+    flux!(phif, Uf)
+    div!(divphi, phif)
 
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
@@ -111,7 +111,7 @@ function potential_flow!(
     reconstruct!(U, phif, moments, potential_config)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only
     sync!(U, mesh, potential_config)
-    interpolate!(Uf, U, potential_config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time_value, potential_config)
 
     return (; residual, flux=phif, potential=Phi)

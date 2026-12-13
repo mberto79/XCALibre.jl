@@ -166,9 +166,9 @@ function SIMPLE_MRF(
     
     # Initial calculations
     time = zero(TF) # assuming time=0
-    interpolate!(Uf, U, config)   
+    interpolate!(Uf, U)   
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
     grad!(∇p, pf, p, boundaries.p, time, config)
     limit_gradient!(schemes.p.limiter, ∇p, p, config)
@@ -176,7 +176,7 @@ function SIMPLE_MRF(
     limit_gradient!(schemes.U.limiter, gradU, U, config)
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
     nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
     @info "Starting SIMPLE_MRF loops..."
@@ -198,19 +198,19 @@ function SIMPLE_MRF(
         rx, ry, rz = solve_equation!(U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config)
         
         # Pressure correction
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
+        inverse_diagonal!(rD, U_eqn)
+        interpolate!(rDf, rD)
         correct_interpolation_periodic(rDf, rD, boundaries.U, config)
-        remove_pressure_source!(U_eqn, ∇p, config)
-        H!(Hv, U, U_eqn, config)
+        remove_pressure_source!(U_eqn, ∇p)
+        H!(Hv, U_eqn)
         
         # Interpolate faces
-        interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
+        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
         correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
 
         flux_mrf!(mdotf, Uf, config, refFrames)
-        div!(divHv, mdotf, config)
+        div!(divHv, mdotf)
         
         # Pressure calculations
         @. prev = p.values
@@ -240,13 +240,13 @@ function SIMPLE_MRF(
             previous=p_boundary_reference, time=time,
             nonorthogonal=nonorthogonal_flux)
 
-        explicit_relaxation!(p, prev, solvers.p.relax, config)
+        relax!(p, prev, solvers.p.relax)
         grad!(∇p, pf, p, boundaries.p, time, config)
         limit_gradient!(schemes.p.limiter, ∇p, p, config)
-        correct_velocity!(U, Hv, ∇p, rD, config)
+        correct_velocity!(U, Hv, ∇p, rD)
 
         turbulence!(turbulenceModel, model, S, prev, time, config) 
-        update_nueff!(nueff, nu, model.turbulence, config)
+        update_nueff!(nueff, nu, model.turbulence)
 
         R_ux[iteration] = rx
         R_uy[iteration] = ry

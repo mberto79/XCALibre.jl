@@ -107,9 +107,9 @@ function PISO(
     start, restart_time = restart_fields!(mesh, model, restart, config)
     restart_time === nothing || (time = TF(restart_time))
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
     grad!(∇p, pf, p, boundaries.p, time, config)
@@ -118,7 +118,7 @@ function PISO(
     limit_gradient!(schemes.U.limiter, gradU, U, config)
 
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
     nueffc = cell_nueff(nu, model.turbulence) # cell ν_eff for the transpose stress
 
     xdir, ydir, zdir = XDir(), YDir(), ZDir()
@@ -147,25 +147,25 @@ function PISO(
             U_deqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config; time=time)
 
         # Pressure correction
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
+        inverse_diagonal!(rD, U_eqn)
+        interpolate!(rDf, rD)
         correct_interpolation_periodic(rDf, rD, boundaries.U, config)
-        remove_pressure_source!(U_eqn, ∇p, config)
+        remove_pressure_source!(U_eqn, ∇p)
 
         rp = 0.0
         for i ∈ 1:inner_loops
-            H!(Hv, U, U_eqn, config)
+            H!(Hv, U_eqn)
 
             # Interpolate faces
-            interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
+            interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
             correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
-            # div!(divHv, Uf, config)
+            # div!(divHv, Uf)
 
             # new approach
-            flux!(mdotf, Uf, config)
+            flux!(mdotf, Uf)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config)
-            div!(divHv, mdotf, config)
+            div!(divHv, mdotf)
 
             # Pressure calculations (previous implementation)
             # @. prev = p.values
@@ -199,17 +199,17 @@ function PISO(
                 nonorthogonal=nonorthogonal_flux)
 
             pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
-            explicit_relaxation!(p, prev, pressure_relaxation, config)
+            relax!(p, prev, pressure_relaxation)
             grad!(∇p, pf, p, boundaries.p, time, config)
             limit_gradient!(schemes.p.limiter, ∇p, p, config)
-            correct_velocity!(U, Hv, ∇p, rD, config)
+            correct_velocity!(U, Hv, ∇p, rD)
 
         end # corrector loop end
 
         # correct_mass_flux!(mdotf, p, rDf, config) # new approach
 
     turbulence!(turbulenceModel, model, S, prev, time, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
 
 
     update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration

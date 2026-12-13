@@ -3,20 +3,12 @@ export flux!, update_nueff!, inverse_diagonal!, remove_pressure_source!, H!, cor
 
 ## UPDATE EFFECTIVE VISCOSITY
 
-function update_nueff!(nueff, nu, turb_model, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(nueff)
+function update_nueff!(nueff, nu, turb_model)
     if typeof(turb_model) <: Laminar
-        kernel! = _sized(update_nueff_laminar!, backend, workgroup, ndrange)
-        kernel!(nu, nueff)
+        launch!(update_nueff_laminar!, length(nueff), nu, nueff)
     else
-        (; nutf) = turb_model
-        kernel! = _sized(update_nueff_turbulent!, backend, workgroup, ndrange)
-        kernel!(nu, nutf, nueff)
+        launch!(update_nueff_turbulent!, length(nueff), nu, turb_model.nutf, nueff)
     end
-
 end
 
 @kernel function update_nueff_laminar!(nu, nueff)
@@ -38,22 +30,15 @@ end
 
 ## FLUX CALCULATION
 
-function flux!(phif::FS, psif::FV, config) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(flux_kernel!, backend, workgroup, ndrange)
-    kernel!(phif, psif)
-    # # KernelAbstractions.synchronize(backend)
+function flux!(phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(flux_kernel!, length(phif), phif, psif, psif.mesh.faces)
 end
 
-@kernel function flux_kernel!(phif, psif)
+@kernel function flux_kernel!(phif, psif, faces)
     i = @index(Global)
 
     @uniform begin
         (; values) = phif
-        (; faces) = psif.mesh
     end
 
     @inbounds begin
@@ -63,22 +48,15 @@ end
     end
 end
 
-function flux!(phif::FS, psif::FV, rhof::FS, config) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(phif)
-    kernel! = _sized(_flux!, backend, workgroup, ndrange)
-    kernel!(phif, psif, rhof)
-    # # KernelAbstractions.synchronize(backend)
+function flux!(phif::FS, psif::FV, rhof::FS) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(_flux!, length(phif), phif, psif, rhof, psif.mesh.faces)
 end
 
-@kernel function _flux!(phif, psif, rhof)
+@kernel function _flux!(phif, psif, rhof, faces)
     i = @index(Global)
 
     @uniform begin
         (; values) = phif
-        (; faces) = psif.mesh
     end
 
     @inbounds begin
@@ -230,10 +208,10 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     @. w.x.values = rD.values*uold.x.values/dt
     @. w.y.values = rD.values*uold.y.values/dt
     @. w.z.values = rD.values*uold.z.values/dt
-    interpolate!(wf, w, config)
+    interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
-    flux!(phi, wf, config)
-    interpolate!(rDf, rD, config)
+    flux!(phi, wf)
+    interpolate!(rDf, rD)
     correct_interpolation_periodic(rDf, rD, BCs, config)
     r = isnothing(rhof) ? one(dt) : rhof.values
     @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
@@ -272,9 +250,9 @@ function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
     @. w.x.values = rD.values*g.x.values
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
-    interpolate!(wf, w, config)
+    interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
-    flux!(op.phi, wf, config)
+    flux!(op.phi, wf)
     compact_pressure_flux!(op.phi, op.dp, rDf, BCs, config)
     @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
     nothing
@@ -334,29 +312,26 @@ end
 # ν_t and ν_eff of the current fields, for time schemes that extrapolate the explicit terms
 explicit_terms(turbulenceModel, model, S, nueff, nu, time, config) = () -> begin
     eddy_viscosity!(turbulenceModel, model, S, time, config)
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
 end
 
-# halo=false leaves ghosts stale for a caller that exchanges rD together with Hv
-function inverse_diagonal!(rD::S, eqn, config; halo=true) where {S<:ScalarField}
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    A = eqn.equation.A # Or should I use A0
-    nzval, colval, rowptr = get_sparse_fields(A)
+"""
+    inverse_diagonal!(rD, eqn)
 
-    ndrange = length(rD)
-    kernel! = _sized(_inverse_diagonal!, backend, workgroup, ndrange)
-    kernel!(rD, nzval, colval, rowptr, eqn.equation.diag_nz)
-    # # KernelAbstractions.synchronize(backend)
-    halo && sync!(rD, rD.mesh, config) # self-syncing seam (no-op serial)
+`rD = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
+"""
+inverse_diagonal!(rD::ScalarField, eqn) = (_inverse_diagonal_owned!(rD, eqn); exchange!(rD); nothing)
+
+function _inverse_diagonal_owned!(rD, eqn)
+    nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
+    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, eqn.equation.diag_nz, rD.mesh.cells)
 end
 
-@kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz)
+@kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz, cells)
     i = @index(Global)
 
     @uniform begin
-        (; mesh, values) = rD
-        cells = mesh.cells
+        (; values) = rD
     end
 
     @inbounds begin
@@ -369,15 +344,8 @@ end
 
 ## VELOCITY CORRECTION
 
-function correct_velocity!(U, Hv, ∇p, rD, config)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    ndrange = length(U)
-    kernel! = _sized(_correct_velocity!, backend, workgroup, ndrange)
-    kernel!(U, Hv, ∇p, rD)
-    # no sync!: ghost U is already consistent (Hv/∇p/rD ghosts synced, kernel is pointwise)
-end
+# ghost U needs no exchange: Hv, ∇p and rD are exchanged and the update is pointwise
+correct_velocity!(U, Hv, ∇p, rD) = launch!(_correct_velocity!, length(U), U, Hv, ∇p, rD)
 
 @kernel function _correct_velocity!(U, Hv, ∇p, rD)
     i = @index(Global)
@@ -385,7 +353,7 @@ end
     @uniform begin
         Ux, Uy, Uz = U.x, U.y, U.z
         Hvx, Hvy, Hvz = Hv.x, Hv.y, Hv.z
-        dpdx, dpdy, dpdz = ∇p.result.x, ∇p.result.y, ∇p.result.z
+        dpdx, dpdy, dpdz = ∇p.x, ∇p.y, ∇p.z
         rDvalues = rD.values
     end
 
@@ -399,18 +367,10 @@ end
 
 ## PRESSURE CORRECTION AND SOURCE REMOVAL
 
-remove_pressure_source!(U_eqn::ME, ∇p, config) where {ME} = begin # Extend to 3D
-    # backend = _get_backend(get_phi(ux_eqn).mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    cells = get_phi(U_eqn).mesh.cells
-    source_sign = get_source_sign(U_eqn, 1)
+function remove_pressure_source!(U_eqn, ∇p)
     (; bx, by, bz) = U_eqn.equation
-
-    ndrange = length(bx)
-    kernel! = _sized(_remove_pressure_source!, backend, workgroup, ndrange)
-    kernel!(cells, source_sign, ∇p, bx, by, bz)
-    # # KernelAbstractions.synchronize(backend)
+    launch!(_remove_pressure_source!, length(bx),
+        get_phi(U_eqn).mesh.cells, get_source_sign(U_eqn, 1), ∇p, bx, by, bz)
 end
 
 @kernel function _remove_pressure_source!(cells, source_sign, ∇p, bx, by, bz) #Extend to 3D
@@ -426,22 +386,28 @@ end
     end
 end
 
-# Pressure correction
-function H!(Hv, U::VF, U_eqn, config; halo=true) where {VF<:VectorField} # Extend to 3D!
+"""
+    H!(Hv, U_eqn)
+    H!(Hv, rD, U_eqn)
+
+`Hv = H/a_P` of the assembled momentum equation `U_eqn`, from the off-diagonal entries, the
+source and the current velocity. The three-argument form also sets `rD = V/a_P` and exchanges
+both in one message.
+"""
+H!(Hv, U_eqn) = (_H_owned!(Hv, U_eqn); exchange!(Hv); nothing)
+function H!(Hv, rD::ScalarField, U_eqn)
+    _inverse_diagonal_owned!(rD, U_eqn)
+    _H_owned!(Hv, U_eqn)
+    exchange!((rD, Hv))
+    nothing
+end
+
+function _H_owned!(Hv, U_eqn)
     (; cells, cell_neighbours) = Hv.mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    A = _A(U_eqn)
-    nzval, colval, rowptr = get_sparse_fields(A)
+    nzval, colval, rowptr = get_sparse_fields(_A(U_eqn))
     (; bx, by, bz) = U_eqn.equation
-
-    ndrange = length(cells)
-    kernel! = _sized(_H!, backend, workgroup, ndrange)
-    kernel!(cells, cell_neighbours,
-        nzval, rowptr, colval, U_eqn.equation.diag_nz, bx, by, bz, U, Hv)
-    # # KernelAbstractions.synchronize(backend)
-    halo && sync!(Hv, Hv.mesh, config) # self-syncing seam (no-op serial)
+    launch!(_H!, length(cells), cells, cell_neighbours,
+        nzval, rowptr, colval, U_eqn.equation.diag_nz, bx, by, bz, get_phi(U_eqn), Hv)
 end
 
 # Pressure correction kernel

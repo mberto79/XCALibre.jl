@@ -114,7 +114,7 @@ end
 ## Gauss (uncorrected) gradient calculation
 
 function grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
-    interpolate!(phif, phi, config)
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
     sync!(grad.result, grad.result.mesh, config) # self-syncing seam (no-op serial)
@@ -123,7 +123,7 @@ end
 # Tensor field function definition
 
 function grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
-    interpolate!(psif, psi, config)
+    interpolate!(psif, psi)
     correct_boundaries!(psif, psi, BCs, time, config)
     green_gauss!(grad, psif, config)
 end
@@ -300,7 +300,7 @@ end
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl
 
 function grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
-    interpolate!(phif, phi, config)
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
     _lsq_empty_faces!(phif, phi, BCs, config)
     least_squares!(grad, phif, phi, config)

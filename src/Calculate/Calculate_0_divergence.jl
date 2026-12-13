@@ -19,29 +19,13 @@ end
 
 # Divergence function definition
 
-function div!(phi::ScalarField, psif::FaceVectorField, config)
-    # Extract variables for function
+function div!(phi::ScalarField, psif::FaceVectorField)
     mesh = phi.mesh
-    # backend = _get_backend(mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Retrieve user-selected float type
-    F = _get_float(mesh)
-
-    # Launch main calculation kernel
-    ndrange = length(cells)
-    kernel! = _sized(div_kernel!, backend, workgroup, ndrange)
-    kernel!(cells, F, cell_faces, cell_nsign, faces, phi, psif)
-    # KernelAbstractions.synchronize(backend)
-
-    # Launch boundary faces contribution kernel: one work item per boundary cell
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    ndrange = length(boundary_cells)
-    kernel! = _sized(div_boundary_faces_contribution_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    # KernelAbstractions.synchronize(backend)
+    launch!(div_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_boundary_faces_contribution_kernel!, length(boundary_cells),
+        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Divergence calculation kernel
@@ -97,29 +81,13 @@ end
 
 # Divergence function definition - FaceScalarField
 
-function div!(phi::ScalarField, psif::FaceScalarField, config)
-    # Extract variables for function
+function div!(phi::ScalarField, psif::FaceScalarField)
     mesh = phi.mesh
-    # backend = _get_backend(mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    # Retrieve user-selected float type
-    F = _get_float(mesh)
-
-    # Launch main calculation kernel
-    ndrange = length(cells)
-    kernel! = _sized(div_noS_kernel!, backend, workgroup, ndrange)
-    kernel!(cells, F, cell_faces, cell_nsign, faces, phi, psif)
-    # KernelAbstractions.synchronize(backend)
-
-    # Launch boundary faces contribution kernel: one work item per boundary cell
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    ndrange = length(boundary_cells)
-    kernel! = _sized(div_noS_boundary_faces_contribution_kernel!, backend, workgroup, ndrange)
-    kernel!(faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    # KernelAbstractions.synchronize(backend)
+    launch!(div_noS_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_noS_boundary_faces_contribution_kernel!, length(boundary_cells),
+        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 # Divergence calculation kernel - FaceScalarField

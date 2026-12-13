@@ -113,3 +113,21 @@ pmean(df::DistributedScalarField) = begin
     s = sum(view(df.field.values, 1:p.n_owned); init=zero(eltype(df.field)))
     MPI.Allreduce(s, +, df.halo.comm) / MPI.Allreduce(p.n_owned, +, df.halo.comm)
 end
+
+# NEW SECTION: config-free exchange (backend from the field, workgroup from the launch settings)
+
+import XCALibre.Solve: exchange!
+using XCALibre.Multithread: LAUNCH, _launch_backend, kernel_backend
+
+_exchange_field(x::Tuple) = first(x)
+_exchange_field(x) = x
+
+@inline function exchange!(x, dm::DistributedMesh)
+    s = LAUNCH[]
+    backend = _launch_backend(kernel_backend(_exchange_field(x)), s)
+    _exchange_hw!(x, dm, backend, s)
+end
+_exchange_hw!(x, dm, backend::CPU, s) = s.cpu == 0 ?
+    sync!(x, dm, (; hardware=(; backend, workgroup=AutoTune()))) :
+    sync!(x, dm, (; hardware=(; backend, workgroup=s.cpu)))
+_exchange_hw!(x, dm, backend, s) = sync!(x, dm, (; hardware=(; backend, workgroup=s.gpu)))

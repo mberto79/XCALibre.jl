@@ -1,7 +1,7 @@
 export laplacian!, surface_gradient!
 
 function surface_gradient!(gradf, phif, phi, BCs, time, config)
-    interpolate!(phif, phi, config)
+    interpolate!(phif, phi)
     correct_boundaries!(phif, phi, BCs, time, config)
 
     mesh = phi.mesh
@@ -36,7 +36,7 @@ end
 end
 
 function laplacian!(phi_out, phif_in ,phi_in, BCs, time, config; disp_warn=true)
-    interpolate!(phif_in, phi_in, config)
+    interpolate!(phif_in, phi_in)
     correct_boundaries!(phif_in, phi_in, BCs, time, config)
     mesh = phi_out.mesh
 

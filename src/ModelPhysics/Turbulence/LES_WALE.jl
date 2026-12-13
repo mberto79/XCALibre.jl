@@ -144,7 +144,7 @@ function turbulence!(
     end
 
     sync!(nut, mesh, config) # ghost nut must match the owning rank before face interpolation
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 end

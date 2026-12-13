@@ -200,17 +200,17 @@ function CSIMPLE(
     
     # Initial calculations
     time = zero(TF) # assuming time=0
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
     grad!(∇p, pf, p, boundaries.p, time, config)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
     @. rhof.values = Psif.values * pf.values
-    flux!(mdotf, Uf, rhof, config)
+    flux!(mdotf, Uf, rhof)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
     update_viscosity!(model.fluid, model.energy, config)
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nuf, model.turbulence, config)
+    update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell μ_eff for the transpose stress
     grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first iteration
@@ -245,40 +245,40 @@ function CSIMPLE(
         thermo_Psi!(model, Psif, time, config)
 
         # Pressure correction
-        inverse_diagonal!(rD, U_eqn, config)
+        inverse_diagonal!(rD, U_eqn)
         consistent && consistent_inverse_diagonal!(rDt, rD, U_eqn, config)
-        interpolate!(rhorDf, rDt, config)
+        interpolate!(rhorDf, rDt)
         correct_interpolation_periodic(rhorDf, rDt, boundaries.U, config)
         @. rhorDf.values *= rhof.values
 
-        remove_pressure_source!(U_eqn, ∇p, config)
-        H!(Hv, U, U_eqn, config)
+        remove_pressure_source!(U_eqn, ∇p)
+        H!(Hv, U_eqn)
         
         # Interpolate faces
-        interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
+        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
         correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
         if typeof(model.fluid) <: Compressible
-            flux!(pconv, Uf, config)
+            flux!(pconv, Uf)
             @. pconv.values *= Psif.values
 
-            flux!(mdotf, Uf, config)
+            flux!(mdotf, Uf)
             @. mdotf.values *= rhof.values
-            interpolate!(pf, p, config)
+            interpolate!(pf, p)
             correct_boundaries!(pf, p, boundaries.p, time, config)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
             consistent && consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
-            div!(divHv, mdotf, config)
+            div!(divHv, mdotf)
 
         elseif typeof(model.fluid) <: WeaklyCompressible
-            flux!(mdotf, Uf, config)
+            flux!(mdotf, Uf)
             @. mdotf.values *= rhof.values
             if consistent
-                interpolate!(pf, p, config)
+                interpolate!(pf, p)
                 correct_boundaries!(pf, p, boundaries.p, time, config)
                 consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
             end
-            div!(divHv, mdotf, config)
+            div!(divHv, mdotf)
         end
         # cell part of the consistent correction, after the face fluxes were built from H/a_P
         consistent && consistent_H!(Hv, rDt, rD, ∇p, config)
@@ -323,17 +323,17 @@ function CSIMPLE(
             previous=p_boundary_reference, time=time,
             nonorthogonal=nonorthogonal_flux)
 
-        explicit_relaxation!(p, prev, solvers.p.relax, config)
+        relax!(p, prev, solvers.p.relax)
         grad!(∇p, pf, p, boundaries.p, time, config)
         limit_gradient!(schemes.p.limiter, ∇p, p, config)
-        correct_velocity!(U, Hv, ∇p, rDt, config)
-        # interpolate!(Uf, U, config) # Careful: reusing Uf for interpolation
+        correct_velocity!(U, Hv, ∇p, rDt)
+        # interpolate!(Uf, U) # Careful: reusing Uf for interpolation
         # correct_boundaries!(Uf, U, boundaries.U, time, config)
         
         # Perform turbulence calculations and update eddy viscosity
         turbulence!(turbulenceModel, model, S, prev, time, config)
         update_viscosity!(model.fluid, model.energy, config)
-        update_nueff!(nueff, nuf, model.turbulence, config)
+        update_nueff!(nueff, nuf, model.turbulence)
 
         if typeof(model.fluid) <: WeaklyCompressible
             rhorelax = solvers.p.relax

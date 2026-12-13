@@ -214,7 +214,7 @@ function turbulence!(
     update_preconditioner!(k_eqn.preconditioner, mesh, config)
     k_res = solve_system!(k_eqn, solvers.k, k, nothing, config)
     bound!(k, prev, config)
-    # explicit_relaxation!(k, prev, solvers.k.relax, config)
+    # relax!(k, prev, solvers.k.relax)
 
     AK.foreachindex(U, min_elems=workgroup, block_size=workgroup) do i 
         Umag2hati = _filter(MagSqr(U), i) 
@@ -228,7 +228,7 @@ function turbulence!(
     @. nut.values = Ck.values*Δ.values*sqrt(k.values)
     # @. nut.values = 0.094*Δ.values*sqrt(k.values)
 
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, nut.BCs, time, config)
     correct_eddy_viscosity!(nutf, nut.BCs, model, config)
 

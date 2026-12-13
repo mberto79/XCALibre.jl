@@ -205,7 +205,7 @@ function energy!(
         # the viscous work multiplies the stress by the current U: take both from the same field
         grad!(gradU, Uf, U, boundaries.U, time, config)
         limit_gradient!(schemes.U.limiter, gradU, U, config)
-        interpolate!(Uf, U, config)
+        interpolate!(Uf, U)
         correct_boundaries!(Uf, U, boundaries.U, time, config)
         @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
         # K takes the face interpolation of the he convection term (term 2), so h + K is convected
@@ -214,7 +214,7 @@ function energy!(
         kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, boundaries.he, schemes.he.limiter,
             mdotf, energy_eqn.model.terms[2].type, time, config)
         @. Kf.values *= mdotf.values
-        div!(divK, Kf, config)
+        div!(divK, Kf)
         if isnothing(energy.rates)
             @. dKdt.values = (rho.values*K.values - prevRhoK)/dt
             @. S_he.values = (p.values - prevP)/dt
@@ -283,7 +283,7 @@ function thermo_Psi!(
     model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
     ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:SensibleEnthalpy,D,BI}
     (; coeffs, hef, he) = model.energy
-    interpolate!(hef, he, config)
+    interpolate!(hef, he)
     correct_boundaries!(hef, he, config.boundaries.he, time, config)
     (; Tref) = coeffs
     Cp = model.fluid.cp; R = model.fluid.R
@@ -348,7 +348,7 @@ function thermo_Psi!(
     model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
     ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:InternalEnergy,D,BI}
     (; coeffs, hef, he) = model.energy
-    interpolate!(hef, he, config)
+    interpolate!(hef, he)
     correct_boundaries!(hef, he, config.boundaries.he, time, config)
     (; Tref) = coeffs
     Cp = model.fluid.cp; R = model.fluid.R; gamma = model.fluid.gamma
@@ -473,7 +473,7 @@ end
 # linear internal face values and the owner-cell value on boundary faces
 function zero_gradient_faces!(phif, phi, config)
     (; backend, workgroup) = config.hardware
-    interpolate!(phif, phi, config)
+    interpolate!(phif, phi)
     kernel! = _sized(_zero_gradient_faces!, backend, workgroup, length(phi.mesh.boundary_cellsID))
     kernel!(phif, phi)
 end

@@ -1397,16 +1397,16 @@ function interpolate_primitive_fields!(
     (; rho) = model.fluid
     (; T, Tf) = model.energy
 
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    interpolate!(pf, p, config)
+    interpolate!(pf, p)
     correct_boundaries!(pf, p, boundaries.p, time, config)
-    interpolate!(Tf, T, config)
+    interpolate!(Tf, T)
     correct_boundaries!(Tf, T, boundaries.T, time, config)
 
-    interpolate!(rhof, rho, config)
+    interpolate!(rhof, rho)
 
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     @. mdotf.values *= rhof.values
 end
 
@@ -1575,7 +1575,7 @@ function GODUNOV(
 
     interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
 
-    update_nueff!(nueff, nu, model.turbulence, config)
+    update_nueff!(nueff, nu, model.turbulence)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
 
     grad!(gradU, Uf, U, boundaries.U, time, config)
@@ -1643,7 +1643,7 @@ function GODUNOV(
         _sync_gradU!(gradU, mesh, config)
 
         # 9. Effective viscosity and thermal conductivity
-        update_nueff!(nueff, nu, model.turbulence, config)
+        update_nueff!(nueff, nu, model.turbulence)
         update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
 
         # 10. Cell-level ν_eff for next iteration's diffusive CFL

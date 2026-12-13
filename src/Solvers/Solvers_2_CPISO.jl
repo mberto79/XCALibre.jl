@@ -199,21 +199,21 @@ function CPISO(
 
     # Initial calculations
     time = zero(TF) # assuming time=0
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     grad!(∇p, pf, p, boundaries.p, time, config)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
     @. rhof.values = Psif.values * pf.values
-    flux!(mdotf, Uf, rhof, config)
+    flux!(mdotf, Uf, rhof)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
 
     limit_gradient!(schemes.p.limiter, ∇p, p, config)
 
     update_viscosity!(model.fluid, model.energy, config)
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nuf, model.turbulence, config)
+    update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values*nueff.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell μ_eff for the transpose stress
     grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first time step
@@ -258,39 +258,39 @@ function CPISO(
         thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
 
         # Pressure correction setup (outside corrector loop)
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rhorDf, rD, config)
+        inverse_diagonal!(rD, U_eqn)
+        interpolate!(rhorDf, rD)
         correct_interpolation_periodic(rhorDf, rD, boundaries.U, config)
         @. rhorDf.values *= rhof.values
 
-        remove_pressure_source!(U_eqn, ∇p, config)
+        remove_pressure_source!(U_eqn, ∇p)
 
         for i ∈ 1:inner_loops
-            H!(Hv, U, U_eqn, config)
+            H!(Hv, U_eqn)
 
             # Interpolate faces
-            interpolate!(Uf, Hv, config) # Careful: reusing Uf for interpolation
+            interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
             correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
             if typeof(model.fluid) <: Compressible
 
-                flux!(pconv, Uf, config)
+                flux!(pconv, Uf)
                 time_flux!(tflux, pconv, rD, boundaries.U, time, config; rhof=rhof)
                 @. pconv.values *= Psif.values
-                flux!(mdotf, Uf, config)
+                flux!(mdotf, Uf)
                 time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
                 @. mdotf.values *= rhof.values
-                interpolate!(pf, p, config)
+                interpolate!(pf, p)
                 correct_boundaries!(pf, p, boundaries.p, time, config)
                 @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
-                div!(divHv, mdotf, config)
+                div!(divHv, mdotf)
 
             elseif typeof(model.fluid) <: WeaklyCompressible
 
-                flux!(mdotf, Uf, config)
+                flux!(mdotf, Uf)
                 time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
                 @. mdotf.values *= rhof.values
-                div!(divHv, mdotf, config)
+                div!(divHv, mdotf)
             end
 
             # Pressure calculations
@@ -333,7 +333,7 @@ function CPISO(
                 nonorthogonal=nonorthogonal_flux)
 
             pressure_relaxation = i == inner_loops ? one(solvers.p.relax) : solvers.p.relax
-            explicit_relaxation!(p, prev, pressure_relaxation, config)
+            relax!(p, prev, pressure_relaxation)
             grad!(∇p, pf, p, boundaries.p, time, config)
             limit_gradient!(schemes.p.limiter, ∇p, p, config)
 
@@ -342,7 +342,7 @@ function CPISO(
             @. rhof.values = max.(Psif.values * pf.values, 0.001)
 
             # Velocity and boundaries correction
-            correct_velocity!(U, Hv, ∇p, rD, config)
+            correct_velocity!(U, Hv, ∇p, rD)
 
         end # corrector loop end
         end # outer loop end
@@ -389,7 +389,7 @@ end
 function update_effective_viscosity!(model, nueff, mueff, config)
     (; rho, rhof, nu, nuf) = model.fluid
     update_viscosity!(model.fluid, model.energy, config)
-    update_nueff!(nueff, nuf, model.turbulence, config)
+    update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values*nueff.values
     if model.turbulence isa Laminar
         @. model.energy.mueff_cell.values = rho.values*nu.values

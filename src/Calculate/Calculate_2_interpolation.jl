@@ -16,22 +16,9 @@ end
 
 ## SCALAR INTERPOLATION
 
-function interpolate!(phif::FaceScalarField, phi::ScalarField, config)
-    # Extract values arrays from scalar fields 
-    vals = phi.values
-    fvals = phif.values
-
-    # Extract faces from mesh
-    mesh = phi.mesh
-    (; cells, faces) = mesh
-
-    # Launch interpolate kernel
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_Scalar!, backend, workgroup, ndrange)
-    kernel!(fvals, vals, cells, faces)
-    # # KernelAbstractions.synchronize(backend)
+function interpolate!(phif::FaceScalarField, phi::ScalarField)
+    (; cells, faces) = phi.mesh
+    launch!(interpolate_Scalar!, length(phif), phif.values, phi.values, cells, faces)
 end
 
 @kernel function interpolate_Scalar!(fvals, vals, cells, faces)
@@ -131,7 +118,7 @@ function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, mdotf, co
     (; mesh) = psif
     (; faces) = mesh
 
-    interpolate!(psif, psi, config)
+    interpolate!(psif, psi)
 
     ∇psi = Grad{Midpoint}(psi)
     green_gauss!(∇psi, psif, config)
@@ -350,31 +337,8 @@ end
 end
 
 # VECTOR INTERPOLATION
-function interpolate!(psif::FaceVectorField, psi::VectorField, config)
-    # Extract x, y, z, values from FaceVectorField
-    (; mesh) = psif
-
-    #Redefine x, y, z values to be used in kernel
-    xf = psif.x
-    yf = psif.y
-    zf = psif.z
-
-    # Extract x, y, z, values from VectorField
-    xv = psi.x
-    yv = psi.y
-    zv = psi.z
-
-    #Extract faces array from mesh
-    faces = mesh.faces
-
-    # Launch interpolate kernel
-    # backend = _get_backend(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    ndrange = length(faces)
-    kernel! = _sized(interpolate_Vector!, backend, workgroup, ndrange)
-    kernel!(xv, yv, zv, xf, yf, zf, faces)
-    # # KernelAbstractions.synchronize(backend)
+function interpolate!(psif::FaceVectorField, psi::VectorField)
+    launch!(interpolate_Vector!, length(psif), psi.x, psi.y, psi.z, psif.x, psif.y, psif.z, psif.mesh.faces)
 end
 
 @kernel function interpolate_Vector!(@Const(xv), @Const(yv), @Const(zv), xf, yf, zf, @Const(faces))

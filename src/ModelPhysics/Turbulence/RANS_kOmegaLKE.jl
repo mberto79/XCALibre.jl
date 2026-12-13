@@ -339,7 +339,7 @@ function turbulence!(
         nueffkLS[i] = nu_i + coeffs.σkL * sqrt(kl_i) * y_i
     end
 
-    interpolate!(nueffkL, nueffkLS, config)
+    interpolate!(nueffkL, nueffkLS)
     # Boundary faces use the boundary values of kl, k and omega (gamma from the owner cell), not the
     # nut boundary conditions: a low-Re wall has nut = 0, which would remove the viscous wall flux.
     correct_boundaries!(klf, kl, boundaries.kl, time, config)
@@ -374,7 +374,7 @@ function turbulence!(
         dkdomegadx[i] = max((coeffs.σd / (safe_omega^2)) * dkdomegadx[i], 0.0) # x-diffusion
     end
 
-    interpolate!(nueffω, nueffωS, config)
+    interpolate!(nueffω, nueffωS)
     correct_boundaries!(kf, k, boundaries.k, time, config)
     correct_boundaries!(omegaf, omega, boundaries.omega, time, config)
     xcal_foreach(boundary_cellsID, config) do fID
@@ -415,7 +415,7 @@ function turbulence!(
         nueffkS[i] = nu[i] + coeffs.σk * gamma_val * (safe_k / safe_omega) # Medina et al. 2018, Eq. 22
     end
 
-    interpolate!(nueffk, nueffkS, config)
+    interpolate!(nueffk, nueffkS)
     correct_boundaries!(omegaf, omega, boundaries.omega, time, config) # omega was just solved
     xcal_foreach(boundary_cellsID, config) do fID
         cID = boundary_cellsID[fID]
@@ -513,7 +513,7 @@ function _lke_eddy_viscosity!(rans::KOmegaLKEModel, model, time, config)
         nut[i] = nuts_val + nuL_val
     end
 
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 end

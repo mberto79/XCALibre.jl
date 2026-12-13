@@ -267,7 +267,7 @@ function turbulence!(
 
     @. F2.values = tanh(arg2.values^2)
     @. F1.values = tanh(arg1.values^4)
-    interpolate!(F1f, F1, config)
+    interpolate!(F1f, F1)
 
 
     @. σkf.values = coeffs.σk1*F1f.values + (1 - F1f.values)*coeffs.σk2
@@ -313,7 +313,7 @@ function turbulence!(
     
     # constrain_boundary!(omega, omega.BCs, model, config) # active with WFs only
     bound!(omega, prev, config)
-    # explicit_relaxation!(omega, prev, solvers.omega.relax, config)
+    # relax!(omega, prev, solvers.omega.relax)
 
     # Solve k equation
     # prev .= k.values
@@ -324,7 +324,7 @@ function turbulence!(
     distributed || update_preconditioner!(k_eqn.preconditioner, mesh, config)
     k_res = solve_system!(k_deqn, solvers.k, k, nothing, config)
     bound!(k, prev, config)
-    # explicit_relaxation!(k, prev, solvers.k.relax, config)
+    # relax!(k, prev, solvers.k.relax)
 
     @. nut.values = coeffs.α1*k.values/max(
         coeffs.α1*omega.values,
@@ -334,7 +334,7 @@ function turbulence!(
 
     # nut ghosts depend on Ω (from unsynced gradU); sync before interpolating to faces
     sync!(nut, mesh, config)
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 
@@ -360,14 +360,14 @@ function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
     @. F2.values = tanh(arg2.values^2)
     @. nut.values = coeffs.α1*k.values/max(coeffs.α1*omega.values, F2.values*Ω.values)
     sync!(nut, model.domain, config)
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)
 end
 
 function restart_turbulence!(turbulence::KOmegaSST, model, config, time)
     (; nut, nutf) = turbulence
-    interpolate!(nutf, nut, config)
+    interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config)
 end

@@ -202,7 +202,7 @@ function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
     (; IDs_range) = get_boundaries(mesh.boundaries)[ID]
 
     faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
-    interpolate!(faceField, field, config)
+    interpolate!(faceField, field)
     correct_boundaries!(faceField, field, fieldBCs, time, config)
 
     area = _get_float(mesh)[f.area for f ∈ Array(view(mesh.faces, IDs_range))]

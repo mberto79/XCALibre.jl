@@ -104,7 +104,7 @@ function wall_distance!(method::Poisson, model, walls, config)
         distributed || update_preconditioner!(phi_eqn.preconditioner, mesh, config)
         # implicit_relaxation!(phi_eqn, phi.values, solvers.y.relax, nothing, config)
         phi_res = solve_system!(phi_deqn, solvers.y, phi, nothing, config)
-        explicit_relaxation!(phi, prev, solvers.y.relax, config)
+        relax!(phi, prev, solvers.y.relax)
 
         if phi_res < solvers.y.convergence 
             is_report_rank(mesh) && @info "Wall distance converged in $iteration iterations ($phi_res)"

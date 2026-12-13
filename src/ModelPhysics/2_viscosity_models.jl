@@ -100,5 +100,5 @@ end
 end
 
 function update_viscosity_face!(fluid, visc_model::SutherlandViscosity, config)
-    interpolate!(fluid.nuf, fluid.nu, config)
+    interpolate!(fluid.nuf, fluid.nu)
 end

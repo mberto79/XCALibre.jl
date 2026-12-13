@@ -4,7 +4,7 @@
 using XCALibre, PETSc, MPI, Test
 import XCALibre.Solvers: setup_incompressible_solvers, correct_mass_flux!, inverse_diagonal!,
     remove_pressure_source!, H!, correct_velocity!, flux!, update_nueff!
-import XCALibre.Solve: solve_equation!, explicit_relaxation!, unwrap_eqn, sync!
+import XCALibre.Solve: solve_equation!, relax!, unwrap_eqn, sync!
 import XCALibre.Calculate: limit_gradient!, div!
 import XCALibre.ModelFramework: get_flux, get_source, XDir, YDir, ZDir
 
@@ -66,7 +66,7 @@ for iteration ∈ 1:2
     copyto!(prev, p.values)
     solve_equation!(p_deqn, p, boundaries.p, solvers.p, config; ref=nothing); chk("solve_system! p", p)
     correct_mass_flux!(mdotf, p_eqn, config; previous=prev, time=time)
-    explicit_relaxation!(p, prev, solvers.p.relax, config); chk("explicit_relaxation!", p)
+    relax!(p, prev, solvers.p.relax); chk("relax!", p)
     grad!(∇p, pf, p, boundaries.p, time, config); chk("grad!", ∇p.result)
     limit_gradient!(schemes.p.limiter, ∇p, p, config); chk("limit_gradient!", ∇p.result)
     correct_velocity!(U, Hv, ∇p, rD, config); chk("correct_velocity!", U)

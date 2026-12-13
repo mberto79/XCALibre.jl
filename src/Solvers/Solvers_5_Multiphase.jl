@@ -287,13 +287,13 @@ function MULTIPHASE(
     R_alpha = ones(TF, iterations)
 
     time = zero(TF)
-    interpolate!(Uf, U, config)
+    interpolate!(Uf, U)
     correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf, config)
+    flux!(mdotf, Uf)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
     @. rhoPhi.values = mdotf.values * rhof.values
     transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nuf, model.turbulence, config)
+    update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
     mueffc = cell_mueff(rho, nu, model.turbulence) # cell mixture μ_eff for the transpose stress
     grad!(gradU, Uf, U, boundaries.U, time, config) # for the stress term of the first time step
@@ -374,19 +374,19 @@ function MULTIPHASE(
         rx, ry, rz = solve_equation!(
             U_eqn, U, boundaries.U, solvers.U, xdir, ydir, zdir, config; rho_prev=rho_prev, time=time)
 
-        inverse_diagonal!(rD, U_eqn, config)
-        interpolate!(rDf, rD, config)
+        inverse_diagonal!(rD, U_eqn)
+        interpolate!(rDf, rD)
 
-        remove_pressure_source!(U_eqn, ∇p_rgh, config)
+        remove_pressure_source!(U_eqn, ∇p_rgh)
 
         rp = 0.0
         for i ∈ 1:inner_loops
-            H!(Hv, U, U_eqn, config)
+            H!(Hv, U_eqn)
 
-            interpolate!(Uf, Hv, config)
+            interpolate!(Uf, Hv)
             correct_boundaries!(Uf, Hv, boundaries.U, time, config)
 
-            flux!(mdotf, Uf, config)
+            flux!(mdotf, Uf)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
 
             phi_gf!(phi_gf, rho, ghf, rDf, model, config)
@@ -399,7 +399,7 @@ function MULTIPHASE(
 
             @. mdotf.values += phi_gf.values
 
-            div!(divHv, mdotf, config)
+            div!(divHv, mdotf)
 
             @. prev = p_rgh.values
             rp = solve_equation!(p_eqn, p_rgh, boundaries.p_rgh, solvers.p_rgh,
@@ -420,7 +420,7 @@ function MULTIPHASE(
         @. p.values = p_rgh.values + (rho.values * gh.values)
 
         turbulence!(turbulenceModel, model, S, prev, time, config)
-        update_nueff!(nueff, nuf, model.turbulence, config)
+        update_nueff!(nueff, nuf, model.turbulence)
         @. mueff.values = rhof.values * nueff.values
 
         update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
@@ -526,8 +526,8 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                  dt, mesh, config)
 
     @. alpha_fluxf.values = phiLf.values + phiAf.values
-    div!(div_alpha, alpha_fluxf, config)
-    div!(div_mdotf, mdotf, config)
+    div!(div_alpha, alpha_fluxf)
+    div!(div_mdotf, mdotf)
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
@@ -537,7 +537,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 end
 
 function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
-    interpolate!(∇alphaf, ∇alpha.result, config)
+    interpolate!(∇alphaf, ∇alpha.result)
     compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
 end
 alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
@@ -562,7 +562,7 @@ function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mu
     blend_mixture_nu!(nu,  alpha,  rho,  mu1_val, mu2_val)
     blend_mixture_nu!(nuf, alphaf, rhof, mu1_val, mu2_val)
 
-    update_nueff!(nueff, nuf, model.turbulence, config)
+    update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
 
     blend_rhoPhi!(model.fluid.model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
@@ -583,9 +583,9 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     (; schemes, boundaries) = config
     grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
     limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
-    interpolate!(∇alphaf, ∇alpha.result, config)
+    interpolate!(∇alphaf, ∇alpha.result)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
-    div!(kappa, nhatf_prep, config)
+    div!(kappa, nhatf_prep)
     cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)
     interpolate_weighted!(kappaf, kappa, grad_alpha_mag, config)
     return nothing

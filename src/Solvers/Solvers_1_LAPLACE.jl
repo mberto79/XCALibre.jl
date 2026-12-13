@@ -99,7 +99,7 @@ function setup_laplace_solver(
     # The part that was previously inside the solver
     
     outputWriter = initialise_writer(output, model.domain) 
-    interpolate!(Tf, T, config)
+    interpolate!(Tf, T)
 
     @info "Allocating working memory..."
 

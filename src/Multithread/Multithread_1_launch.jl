@@ -1,5 +1,5 @@
 export KernelView, LaunchSettings, LAUNCH, launch_settings
-export launch!, foreach_cell, foreach_face, check_kernel_args
+export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config
 
 """
     KernelView()
@@ -49,6 +49,15 @@ end
 
 # the array whose indices a pass over a field visits; extended for fields in Fields
 kernel_index_array(x::AbstractArray) = x
+
+# the config that kernels not yet launched through launch! still take (boundary conditions)
+function launch_config(x)
+    s = LAUNCH[]
+    backend = _launch_backend(kernel_backend(x), s)
+    (; hardware=(; backend, workgroup=_launch_workgroup(backend, s)))
+end
+_launch_workgroup(::CPU, s) = s.cpu == 0 ? AutoTune() : s.cpu
+_launch_workgroup(backend, s) = s.gpu
 
 # NEW SECTION: capture check
 

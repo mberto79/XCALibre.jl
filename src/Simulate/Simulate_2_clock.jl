@@ -1,4 +1,4 @@
-export Clock, StepData
+export Clock, StepData, with_clock, run_clock
 
 """
     Clock(T=Float64; time=0, dt=0, step=0)
@@ -34,3 +34,21 @@ struct StepData{T<:Real}
 end
 StepData(c::Clock{T}) where T = StepData{T}(c.time, c.dt,
     iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.taken)
+
+# the clock of the solver call in progress: bound objects made during it share it
+const RUN_CLOCK = ScopedValues.ScopedValue{Union{Nothing,Clock}}(nothing)
+
+"""
+    with_clock(f, T::Type{<:Real})
+
+Runs `f()` with a new `Clock{T}` as the run clock: objects bound during `f` (gradients) refer to it
+and the solver loop sets its time.
+"""
+with_clock(f::F, ::Type{T}) where {F,T<:Real} = ScopedValues.with(f, RUN_CLOCK => Clock(T))
+
+"""
+    run_clock(T::Type{<:Real})
+
+The run clock set by `with_clock`, or a new `Clock{T}` at time zero outside a run.
+"""
+run_clock(::Type{T}) where T<:Real = (c = RUN_CLOCK[]; c === nothing ? Clock(T) : c)

@@ -3,22 +3,31 @@ export grad!, source!
 export get_scheme
 export grad_old!
 
-# Define Gradient type and functionality
+"""
+    Grad(φ; mesh, scheme=Gauss(), limiter=NoLimiter(), bcs, limited=true, buffer, clock)
 
-struct Grad{S<:AbstractScheme,F,R,I,M} <: AbstractField
+The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
+computes it (and limits it unless `limited=false`), `limit!(∇φ)` limits it. `buffer` is the face field the
+boundary values are written to (a new one if not given); `clock` gives the time of time-dependent
+boundary values (the run clock, see `run_clock`). `∇φ.result` holds the gradient.
+"""
+struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C} <: AbstractField
     field::F
     result::R
     correctors::I
-    correct::Bool
     mesh::M
+    limiter::L
+    limited::Bool
+    bcs::B
+    buffer::FB
+    work::W
+    clock::C
 end
-function Adapt.adapt_structure(to, itp::Grad{S}) where {S}
-    field = Adapt.adapt_structure(to, itp.field); F = typeof(field)
-    result = Adapt.adapt_structure(to, itp.result); R = typeof(result)
-    correctors = Adapt.adapt_structure(to, itp.correctors); I = typeof(correctors)
-    correct = Adapt.adapt_structure(to, itp.correct)
-    mesh = Adapt.adapt_structure(to, itp.mesh); M = typeof(mesh)
-    Grad{S,F,R,I,M}(field, result, correctors, correct, mesh)
+function Adapt.adapt_structure(to, g::Grad{S}) where {S}
+    a(x) = Adapt.adapt_structure(to, x)
+    args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), g.limited,
+        a(g.bcs), a(g.buffer), a(g.work), g.clock)
+    Grad{S,map(typeof, args[1:5])...,map(typeof, args[7:10])...}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
 Base.broadcastable(g::Grad) = g.result
@@ -28,58 +37,45 @@ Base.broadcastable(g::Grad) = g.result
 _grad_correctors(::Type{S}, mesh) where S = one(_get_int(mesh))
 _grad_correctors(::Type{LeastSquares}, mesh) = _lsq_geometry(mesh)
 
+_grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
+_grad_result(::VectorField, mesh) = TensorField(mesh)
+_grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
+_grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
+
+function Grad(φ; mesh, scheme::GradientScheme=Gauss(), limiter::GradientLimiter=NoLimiter(), bcs,
+        limited::Bool=true, buffer=_grad_buffer(φ, mesh), clock=run_clock(_get_float(mesh)))
+    S = typeof(scheme)
+    Grad{S}(φ, _grad_result(φ, mesh), _grad_correctors(S, mesh), mesh, limiter, limited, bcs, buffer,
+        limiter_work(limiter, mesh), clock)
+end
+Grad{S}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock) where S =
+    Grad{S,typeof(φ),typeof(result),typeof(correctors),typeof(mesh),typeof(limiter),typeof(bcs),
+        typeof(buffer),typeof(work),typeof(clock)}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock)
+
 Grad(scheme::GradientScheme, phi) = Grad{typeof(scheme)}(phi)
 
-# Grad outer constructor for scalar field definition
-Grad{S}(phi::ScalarField) where S= begin
-    # Retrieve mesh and define grad as vector field
-    mesh = phi.mesh
-    grad = VectorField(mesh)
+# unbound: the caller passes the face buffer, BCs and time to grad!
+Grad{S}(phi::AbstractField) where S = (mesh = phi.mesh;
+    Grad{S}(phi, _grad_result(phi, mesh), _grad_correctors(S, mesh), mesh, NoLimiter(), true, nothing, nothing, nothing, nothing))
 
-    # Retrieve user-selected types
-    F = typeof(phi)
-    R = typeof(grad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
+"""
+    grad!(∇φ::Grad)
 
-    # Construct Grad
-    Grad{S,F,R,I,M}(phi, grad, correctors, false, mesh)
+Computes the bound gradient `∇φ` from its field, boundary conditions and clock, then limits it
+(unless bound with `limited=false`). The gradient is exchanged in parallel runs.
+"""
+function grad!(∇φ::Grad)
+    grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.bcs, ∇φ.clock.time, launch_config(∇φ.result))
+    ∇φ.limited && limit!(∇φ)
+    nothing
 end
 
-# Grad outer constructor for vector field definition
-Grad{S}(psi::VectorField) where S = begin
-    # Retrieve mesh and define grad as tensor field
-    mesh = psi.mesh
-    tgrad = TensorField(mesh)
+"""
+    limit!(∇φ::Grad)
 
-    # Retrieve user-selected types
-    F = typeof(psi)
-    R = typeof(tgrad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
-
-    # Construct Grad
-    Grad{S,F,R,I,M}(psi, tgrad, correctors, false, mesh)
-end
-
-# Grad outer constructor for face scalar field definition
-Grad{S}(phi::FaceScalarField) where S= begin
-    # Retrieve mesh and define grad as vector field
-    mesh = phi.mesh
-    grad = VectorField(mesh)
-
-    # Retrieve user-selected types
-    F = typeof(phi)
-    R = typeof(grad)
-    correctors = _grad_correctors(S, mesh)
-    I = typeof(correctors)
-    M = typeof(mesh)
-
-    # Construct Grad
-    Grad{S,F,R,I,M}(phi, grad, correctors, false, mesh)
-end
+Limits the bound gradient `∇φ` with its limiter (also when bound with `limited=false`).
+"""
+limit!(∇φ::Grad) = (limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work); nothing)
 
 Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:VectorField,I,M} = begin
     @inbounds SVector{3}(
@@ -105,7 +101,7 @@ Base.@propagate_inbounds Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where 
         )
 end
 
-Base.@propagate_inbounds Base.getindex(t::T{Grad{S,F,R,I,M}}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
+Base.@propagate_inbounds Base.getindex(t::T{<:Grad{S,F,R,I,M}}, i::Integer) where {S,F,R<:AbstractTensorField,I,M} = begin
     tensor = t.parent.result
     return tensor[i]'
 end

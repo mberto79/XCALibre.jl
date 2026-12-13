@@ -1,1 +1,0 @@
-* added: `check_mesh(mesh)` prints and returns the size, bounding box, patches and quality figures of a mesh (volume range, non-orthogonality, skewness, aspect ratio), with hints for zero or negative volumes, high non-orthogonality and likely unit errors; it works on distributed meshes.

@@ -33,6 +33,7 @@ const TIERS = [
         "unit/test_testing.jl",
         "unit/test_templates.jl",
         "unit/Preprocess/test_setFields.jl",
+        "unit/Calculate/test_old_forms.jl",
         "unit/Calculate/test_wall_distance.jl",
         "unit/Calculate/test_least_squares.jl",
         "unit/Calculate/test_venkat_limiter.jl",

@@ -36,7 +36,7 @@ unit/Simulate: test_clock (Clock, StepData)
 unit/Fields: test_fields (value_type, mesh-free components, initialise! from a function)
 unit: test_conventions (coding rules on src/ with a budget per rule that may only go down; the check is `XCALibre.Testing.check_conventions`), test_testing (in-memory meshes, test_scheme on every built-in scheme and on broken schemes), test_templates (runs docs/templates/*.jl)
 unit/Preprocess: test_setFields (region initialisation)
-unit/Calculate: test_wall_distance, test_least_squares, test_venkat_limiter
+unit/Calculate: test_old_forms (0.7.2 gradient, limiter and divergence forms), test_wall_distance, test_least_squares, test_venkat_limiter
 unit/Discretise: test_physical_boundary_conditions, test_laplace (analytic), test_neumann_sign, test_robin, test_nonorthogonal_flux (flux continuity), test_boundary_accumulation (deterministic sums), test_linear_upwind, test_lustdc, test_lustlu, test_crank_nicolson (temporal order)
 unit/Solve: test_smoothers, test_DILU, test_amg_freeze, test_AMG, test_AMG_matrices, test_xvector, test_bicgstab_shadow, test_krylov_breakdown, test_solve_warning, test_mixed_precision, test_stop_criterion (one stopping rule on every path), test_residual_parity (same outer residual on every linear-solve path), test_preconditioner_paths (preconditioner per solve path)
 unit/Solvers: test_reconstruct (face fluxes), test_potential_flow, test_run_continuation, test_compressible_mass_flux, test_consistent_coupling (SIMPLEC), test_dt_consistent_flux, test_periodic_mass_flux, test_film_dt_consistency

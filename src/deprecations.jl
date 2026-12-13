@@ -17,3 +17,16 @@ Solvers.H!(Hv, U::VectorField, U_eqn, config; halo=true) =
 
 export xcal_foreach
 xcal_foreach(func, arr, config) = Simulate.with_launch(() -> foreach_cell(func, arr), config.hardware)
+
+# user-script gradient, limiter and divergence forms of 0.7.2, kept until 0.8.0
+Calculate.Grad{S}(phi::Union{ScalarField,VectorField}) where S<:GradientScheme =
+    Calculate.Grad(phi; mesh=phi.mesh, scheme=S(), bcs=nothing)
+Calculate.grad!(∇::Calculate.Grad, phif, phi, BCs, time, config) = Calculate._grad!(∇, phif, phi, BCs, time, config)
+Calculate.grad!(∇::Calculate.Grad, phif, phi, time, config) = Calculate._grad!(∇, phif, phi, time, config)
+Calculate.grad!(∇::Calculate.Grad{Gauss}, phif, config) =
+    (Calculate.green_gauss!(∇, phif, config); Calculate.exchange!(∇.result))
+export limit_gradient!
+limit_gradient!(lim::GradientLimiter, ∇F, F, config) = limit!(lim, ∇F, F, limiter_work(lim, ∇F.mesh))
+limit_gradient!(::Nothing, ∇F, F, config) = nothing
+Calculate.div!(phi::ScalarField, psif::Union{FaceScalarField,FaceVectorField}) = Calculate._div!(phi, psif)
+Calculate.div!(phi::ScalarField, psif::Union{FaceScalarField,FaceVectorField}, config) = Calculate._div!(phi, psif)

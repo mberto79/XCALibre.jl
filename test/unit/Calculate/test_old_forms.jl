@@ -23,6 +23,13 @@ using Test
         @test old.result.y.values == new.result.y.values
         @test limit_gradient!(nothing, old, phi, config) === nothing
     end
+    phif = FaceScalarField(mesh)
+    interpolate!(phif, phi)
+    old = Grad{Gauss}(phif)
+    grad!(old, phif, config)
+    new = Grad(phi; mesh, bcs=nothing, buffer=phif)
+    grad!(new)
+    @test old.result.x.values == new.result.x.values
     psif = FaceScalarField(mesh)
     psif.values .= mesh.face_area
     d_old = ScalarField(mesh)

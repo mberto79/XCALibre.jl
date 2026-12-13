@@ -1,3 +1,6 @@
+# a module of its own: the test files share Main, and this one defines types and helpers
+module TestingTests
+
 using XCALibre
 using XCALibre.Testing
 using Test
@@ -64,9 +67,14 @@ face_weights(::UndeclaredGradient, face, flux) = face_weights(Upwind(), face, fl
 has_correction(::UndeclaredGradient) = true
 face_correction(::UndeclaredGradient, face, flux, c) = c.∇φ_owner[1]*zero(flux)
 struct NoWeights <: ConvectionScheme end
+unstable_weight = 0.5 # a non-constant global: not inferred, allocates
+struct NotInferred <: ConvectionScheme end
+face_weights(::NotInferred, face, flux) = (unstable_weight*one(flux), (1 - unstable_weight)*one(flux))
 
 @testset "test_scheme catches broken schemes" begin
-    for s ∈ (WeightsOff(), ConstantOff(), Float64Weights(), UndeclaredGradient(), NoWeights())
+    for s ∈ (WeightsOff(), ConstantOff(), Float64Weights(), UndeclaredGradient(), NoWeights(), NotInferred())
         @test failing(s) > 0
     end
+end
+
 end

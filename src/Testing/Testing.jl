@@ -2,8 +2,8 @@
     XCALibre.Testing
 
 Conformance tests for extension points: in-memory meshes ([`test_mesh_2d`](@ref),
-[`test_mesh_3d`](@ref)), [`test_scheme`](@ref) and [`check_conventions`](@ref). Not loaded by
-`using XCALibre`: call `using XCALibre.Testing`.
+[`test_mesh_3d`](@ref)), [`test_scheme`](@ref) and [`check_conventions`](@ref). Loaded with
+XCALibre but not exported by it: call `using XCALibre.Testing`.
 """
 module Testing
 

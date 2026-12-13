@@ -9,8 +9,8 @@ Base.include(scheme_template, joinpath(@__DIR__, "..", "..", "docs", "templates"
 
 @testset "scheme template" begin
     QUICK = scheme_template.QUICK
-    # boundary faces of a scheme with no boundary code take upwind values: QUICK's matrix,
-    # boundary rows included, is that of LinearUpwind (same weights)
+    # boundary faces of a scheme with no boundary code take upwind values: with upwind weights,
+    # QUICK's matrix, boundary rows included, is that of Upwind (whose boundary code is its own)
     mesh = test_mesh_2d(6, 5; skew=0.2)
     config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing,
         hardware=Hardware(backend=CPU(), workgroup=4),
@@ -28,6 +28,6 @@ Base.include(scheme_template, joinpath(@__DIR__, "..", "..", "docs", "templates"
         apply_boundary_conditions!(eqn, BCs.U, XDir(), 0.0, config)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
-    @test matrix(QUICK()) == matrix(LinearUpwind())
-    @test matrix(Bounded(QUICK())) == matrix(Bounded(LinearUpwind()))
+    @test matrix(QUICK()) == matrix(LinearUpwind()) == matrix(Upwind())
+    @test matrix(Bounded(QUICK())) == matrix(Bounded(LinearUpwind())) == matrix(BoundedUpwind())
 end

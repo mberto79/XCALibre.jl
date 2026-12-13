@@ -8,5 +8,5 @@
 * changed: Boundary faces of a convection scheme with no boundary code of its own, such as `Bounded(LinearUpwind())`, take upwind values instead of raising a `MethodError`.
 * changed: With a pressure limiter, the initial pressure gradient of the `CSIMPLE` solver is limited too.
 * changed: Steady solvers pass the iteration number as a floating-point time to boundary-condition functions in gradient and face-value updates.
-* changed: Results with `LUST` and the second-order schemes can differ by rounding (fused multiply-add order); they are identical with fused multiply-add disabled.
+* changed: Results with `LUST` and the second-order schemes differ from 0.7.2 in the last digits (fused multiply-add order; identical with it disabled). Transient turbulent runs amplify this: after 20 steps of a k-omega SST test with second-order schemes, velocity differs by 4e-6 and eddy viscosity by 3e-3 (relative).
 * deprecated: `Grad{S}(φ)`, `grad!(∇φ, φf, φ, bcs, time, config)`, `limit_gradient!` and `div!(φ, ψf)`; use `Grad(φ; mesh, ...)`, `grad!(∇φ)`, `limit!(∇φ)` and `div!(Div(ψf; mesh))`.

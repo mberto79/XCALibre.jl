@@ -167,10 +167,6 @@ function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     nothing
 end
 
-# kernel arguments are copied per thread: pass field storage, not the field and its mesh
-_kernel_values(f::Union{ConstantScalar,ScalarField,FaceScalarField,VectorField,TensorField}) = field_values(f)
-_kernel_values(f) = f
-
 # each cell sums the fluxes through its internal faces
 # Γ times the face tensor: face coefficient times interpolated tensor, or the interpolated
 # product of cell coefficient and tensor

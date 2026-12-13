@@ -97,10 +97,10 @@ function initialise(
     eqn = peqn.equation
 
     # define fluxes and sources
-    mueffk = FaceScalarField(mesh, store_mesh=false)
-    mueffω = FaceScalarField(mesh, store_mesh=false)
-    Dkf = ScalarField(mesh, store_mesh=false)
-    Dωf = ScalarField(mesh, store_mesh=false)
+    mueffk = FaceScalarField(mesh)
+    mueffω = FaceScalarField(mesh)
+    Dkf = ScalarField(mesh)
+    Dωf = ScalarField(mesh)
     Pk = ScalarField(mesh)
     Pω = ScalarField(mesh)
     

@@ -69,10 +69,10 @@ function setup_incompressible_solvers(
     @info "Pre-allocating fields..."
 
     ∇p = Grad{schemes.p.gradient}(p)
-    mdotf = FaceScalarField(mesh, store_mesh=false)
-    rDf = FaceScalarField(mesh, store_mesh=false)
+    mdotf = FaceScalarField(mesh)
+    rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
-    nueff = FaceScalarField(mesh, store_mesh=false)
+    nueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
     divτT = VectorField(mesh) # ∇·(ν_eff dev2((∇U)ᵀ)), stays zero if transpose_stress=false
 

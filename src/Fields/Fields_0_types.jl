@@ -64,17 +64,13 @@ struct ScalarField{VF,M} <: AbstractScalarField
     mesh::M     # reference to mesh
 end
 Adapt.@adapt_structure ScalarField
-ScalarField(mesh::AbstractMesh; store_mesh=true) =begin
-    ncells  = length(mesh.cells)
-    F = _get_float(mesh)
-    backend = _get_backend(mesh)
-    arr = KernelAbstractions.zeros(backend, F, ncells)
-    if store_mesh
-        return ScalarField(arr, mesh)
-    else
-        return ScalarField(arr, ())
-    end
-end
+ScalarField(mesh::AbstractMesh) = ScalarField(_zeros(mesh, length(mesh.cells)), mesh)
+
+_zeros(mesh, n) = KernelAbstractions.zeros(_get_backend(mesh), _get_float(mesh), n)
+
+# components of vector and tensor fields hold no mesh: adapt would copy it once per component
+_cell_component(mesh) = ScalarField(_zeros(mesh, length(mesh.cells)), ())
+_face_component(mesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)), ())
 
 struct FaceScalarField{VF,M} <: AbstractScalarField
     values::VF
@@ -82,17 +78,7 @@ struct FaceScalarField{VF,M} <: AbstractScalarField
 end
 Adapt.@adapt_structure FaceScalarField
 
-FaceScalarField(mesh::AbstractMesh; store_mesh=true) = begin
-    nfaces  = length(mesh.faces)
-    F = _get_float(mesh)
-    backend = _get_backend(mesh)
-    arr = KernelAbstractions.zeros(backend, F, nfaces)
-    if store_mesh
-        return FaceScalarField(arr, mesh)
-    else
-        return FaceScalarField(arr, ())
-    end
-end
+FaceScalarField(mesh::AbstractMesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)), mesh)
 
 Base.getindex(s::AbstractScalarField, i::I) where I<:Integer = begin
     s.values[i]
@@ -127,9 +113,9 @@ Adapt.@adapt_structure VectorField
 
 VectorField(mesh::AbstractMesh) = begin
     VectorField(
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false), 
-        ScalarField(mesh, store_mesh=false), 
+        _cell_component(mesh),
+        _cell_component(mesh), 
+        _cell_component(mesh), 
         mesh,
         )
 end
@@ -143,9 +129,9 @@ end
 Adapt.@adapt_structure FaceVectorField
 FaceVectorField(mesh::AbstractMesh) = begin
     FaceVectorField(
-        FaceScalarField(mesh, store_mesh=false),
-        FaceScalarField(mesh, store_mesh=false), 
-        FaceScalarField(mesh, store_mesh=false),
+        _face_component(mesh),
+        _face_component(mesh), 
+        _face_component(mesh),
         mesh)
 end
 
@@ -209,15 +195,15 @@ end
 Adapt.@adapt_structure TensorField
 TensorField(mesh::AbstractMesh) = begin
     TensorField(
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
-        ScalarField(mesh, store_mesh=false),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
+        _cell_component(mesh),
         mesh
     )
 end
@@ -254,38 +240,11 @@ Base.eachindex(t::AbstractTensorField) = eachindex(t.xx)
 KA.get_backend(t::AbstractTensorField) = KA.get_backend(t.xx)
 _mesh(field::AbstractField) = field.mesh # catch all accessor to mesh
 
-# VALUE VIEWS
-
-# The bare storage behind a field, indexed exactly as the field is. Kernel arguments are passed
-# by value, so a captured field drags its mesh (416 B for Mesh3) into per-thread local memory.
-field_values(f::ConstantScalar) = f # already mesh-free, and its getindex returns the constant
-field_values(f::Union{ScalarField,FaceScalarField}) = f.values
-field_values(t::TensorField) = TensorValues(
-    t.xx.values, t.xy.values, t.xz.values,
-    t.yx.values, t.yy.values, t.yz.values,
-    t.zx.values, t.zy.values, t.zz.values)
-
-field_values(v::VectorField) = VectorValues(v.x.values, v.y.values, v.z.values)
-
 # the transpose shares the storage with the roles of the off-diagonal arrays swapped
 transpose_values(t::TensorField) = TensorValues(
     t.xx.values, t.yx.values, t.zx.values,
     t.xy.values, t.yy.values, t.zy.values,
     t.xz.values, t.yz.values, t.zz.values)
-
-struct VectorValues{A}
-    x::A
-    y::A
-    z::A
-end
-Adapt.@adapt_structure VectorValues
-
-@inline Base.getindex(v::VectorValues, i::Integer) = @inbounds SVector{3}(v.x[i], v.y[i], v.z[i])
-@inline Base.setindex!(v::VectorValues, x::SVector{3}, i::Integer) = @inbounds begin
-    v.x[i] = x[1]
-    v.y[i] = x[2]
-    v.z[i] = x[3]
-end
 
 struct TensorValues{A}
     xx::A
@@ -341,12 +300,12 @@ end
 # Adapt.@adapt_structure SymmetricTensorField
 
 SymmetricTensorField(mesh::AbstractMesh) = begin
-    xx = ScalarField(mesh, store_mesh=false)
-    xy = ScalarField(mesh, store_mesh=false)
-    xz = ScalarField(mesh, store_mesh=false)
-    yy = ScalarField(mesh, store_mesh=false)
-    yz = ScalarField(mesh, store_mesh=false)
-    zz = ScalarField(mesh, store_mesh=false)
+    xx = _cell_component(mesh)
+    xy = _cell_component(mesh)
+    xz = _cell_component(mesh)
+    yy = _cell_component(mesh)
+    yz = _cell_component(mesh)
+    zz = _cell_component(mesh)
 
     #symmetric components
     yx = xy

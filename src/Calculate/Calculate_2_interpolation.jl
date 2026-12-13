@@ -1,5 +1,6 @@
 # export correct_boundaries!
 export interpolate!, interpolate_upwind!, interpolate_harmonic!, interpolate_vanleer!
+export FaceView
 
 # Temporary functions to extract boundary array
 function to_cpu(boundaries::AbstractArray)
@@ -14,10 +15,49 @@ function to_cpu(boundaries::AbstractGPUArray)
     return boundaries_cpu
 end
 
+## BOUND FACE VALUES
+
+"""
+    FaceView(φ; mesh, bcs=nothing, buffer, clock)
+
+The face values of the cell field `φ`, bound to the boundary conditions `bcs` (often those of
+another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf.result` with the
+linear interpolation and then the boundary values. Without `bcs` boundary faces take the cell value.
+`buffer` is the face field written (a new one if not given); `clock` gives the time of
+time-dependent boundary values (the run clock, see `run_clock`).
+"""
+struct FaceView{F,R,B,M,C} <: AbstractField
+    field::F
+    result::R
+    bcs::B
+    mesh::M
+    clock::C
+end
+FaceView(φ; mesh, bcs=nothing, buffer=_face_buffer(φ, mesh), clock=run_clock(_get_float(mesh))) =
+    FaceView(φ, buffer, bcs, mesh, clock)
+_face_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
+_face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
+Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
+Base.broadcastable(v::FaceView) = v.result
+Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
+
+"""
+    interpolate!(φf::FaceView)
+
+Fills the bound face values `φf` from its cell field and boundary conditions.
+"""
+function interpolate!(v::FaceView)
+    _interpolate!(v.result, v.field, v.mesh)
+    isnothing(v.bcs) || correct_boundaries!(v.result, v.field, v.bcs, v.clock.time, launch_config(v.result))
+    nothing
+end
+
 ## SCALAR INTERPOLATION
 
-function interpolate!(phif::FaceScalarField, phi::ScalarField)
-    (; cells, faces) = phi.mesh
+interpolate!(phif::FaceScalarField, phi::ScalarField) = _interpolate!(phif, phi, phi.mesh)
+
+function _interpolate!(phif::FaceScalarField, phi::ScalarField, mesh)
+    (; cells, faces) = mesh
     launch!(interpolate_Scalar!, length(phif), phif.values, phi.values, cells, faces)
 end
 
@@ -312,9 +352,10 @@ end
 end
 
 # VECTOR INTERPOLATION
-function interpolate!(psif::FaceVectorField, psi::VectorField)
-    launch!(interpolate_Vector!, length(psif), psi.x, psi.y, psi.z, psif.x, psif.y, psif.z, psif.mesh.faces)
-end
+interpolate!(psif::FaceVectorField, psi::VectorField) = _interpolate!(psif, psi, psif.mesh)
+
+_interpolate!(psif::FaceVectorField, psi::VectorField, mesh) =
+    launch!(interpolate_Vector!, length(psif), psi.x, psi.y, psi.z, psif.x, psif.y, psif.z, mesh.faces)
 
 @kernel function interpolate_Vector!(@Const(xv), @Const(yv), @Const(zv), xf, yf, zf, @Const(faces))
     # Define index for thread

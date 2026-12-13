@@ -184,6 +184,10 @@ function CPISO(
     Psif = FaceScalarField(mesh)
 
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    div_Hv = Div(mdotf; mesh, result=divHv)
+    pface = FaceView(p; mesh, bcs=boundaries.p, buffer=pf)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
@@ -202,9 +206,7 @@ function CPISO(
     time = zero(TF) # assuming time=0
     clock = ∇p.clock
     clock.time = time
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf)
+    flux!(mdotf, Uface)
     grad!(∇p)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
@@ -269,9 +271,7 @@ function CPISO(
         for i ∈ 1:inner_loops
             H!(Hv, U_eqn)
 
-            # Interpolate faces
-            interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
-            correct_boundaries!(Uf, Hv, boundaries.U, time, config)
+            interpolate!(Hvface)
 
             if typeof(model.fluid) <: Compressible
 
@@ -281,17 +281,16 @@ function CPISO(
                 flux!(mdotf, Uf)
                 time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
                 @. mdotf.values *= rhof.values
-                interpolate!(pf, p)
-                correct_boundaries!(pf, p, boundaries.p, time, config)
+                interpolate!(pface)
                 @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
-                div!(divHv, mdotf)
+                div!(div_Hv)
 
             elseif typeof(model.fluid) <: WeaklyCompressible
 
                 flux!(mdotf, Uf)
                 time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
                 @. mdotf.values *= rhof.values
-                div!(divHv, mdotf)
+                div!(div_Hv)
             end
 
             # Pressure calculations

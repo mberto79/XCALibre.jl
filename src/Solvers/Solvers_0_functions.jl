@@ -30,6 +30,15 @@ end
 
 ## FLUX CALCULATION
 
+"""
+    flux!(mdotf, φf::FaceView[, rhof])
+
+Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
+(times `rhof` when given).
+"""
+flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(phif, v.result))
+flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(phif, v.result, rhof))
+
 function flux!(phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
     launch!(flux_kernel!, length(phif), phif, psif, psif.mesh.faces)
 end

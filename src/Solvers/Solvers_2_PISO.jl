@@ -88,6 +88,9 @@ function PISO(
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    div_Hv = Div(mdotf; mesh, result=divHv)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
@@ -110,9 +113,7 @@ function PISO(
     clock = ∇p.clock
     clock.time = time
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf)
+    flux!(mdotf, Uface)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
     grad!(∇p)
@@ -158,16 +159,9 @@ function PISO(
         for i ∈ 1:inner_loops
             H!(Hv, U_eqn)
 
-            # Interpolate faces
-            interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
-            correct_boundaries!(Uf, Hv, boundaries.U, time, config)
-
-            # div!(divHv, Uf)
-
-            # new approach
-            flux!(mdotf, Uf)
+            flux!(mdotf, Hvface)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config)
-            div!(divHv, mdotf)
+            div!(div_Hv)
 
             # Pressure calculations (previous implementation)
             # @. prev = p.values

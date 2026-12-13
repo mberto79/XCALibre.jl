@@ -1,26 +1,33 @@
 export Div
 export div! 
 
-# Define Divergence type and functionality
+"""
+    Div(flux; mesh, result=ScalarField(mesh))
 
-struct Div{VF<:VectorField,FVF<:FaceVectorField,F,M}
-    vector::VF
-    face_vector::FVF
-    values::Vector{F}
+The divergence of the face field `flux` (a face flux, or face vectors dotted with the face area),
+bound to its result: `div!(d)` computes `d.result` = Σ_f flux_f / V (or Σ_f flux_f⋅S_f / V).
+`result` may be an existing cell field the caller reads.
+"""
+struct Div{F,R,M} <: AbstractField
+    flux::F
+    result::R
     mesh::M
 end
-Adapt.@adapt_structure Div
-Div(vector::VectorField) = begin
-    mesh = vector.mesh
-    face_vector = FaceVectorField(mesh)
-    values = zeros(F, length(mesh.cells))
-    Div(vector, face_vector, values, mesh)
-end
+Div(flux; mesh, result=ScalarField(mesh)) = Div(flux, result, mesh)
+Adapt.adapt_structure(a::KernelView, d::Div) = Adapt.adapt(a, d.result)
+Base.broadcastable(d::Div) = d.result
+Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
+
+"""
+    div!(d::Div)
+
+Computes the bound divergence `d` from its face field. There is no halo exchange.
+"""
+div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
 # Divergence function definition
 
-function div!(phi::ScalarField, psif::FaceVectorField)
-    mesh = phi.mesh
+function _div!(phi::ScalarField, psif::FaceVectorField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)
@@ -81,8 +88,7 @@ end
 
 # Divergence function definition - FaceScalarField
 
-function div!(phi::ScalarField, psif::FaceScalarField)
-    mesh = phi.mesh
+function _div!(phi::ScalarField, psif::FaceScalarField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_noS_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)

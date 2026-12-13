@@ -27,6 +27,7 @@ using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
+using XCALibre.Calculate: _div!
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats
 using XCALibre.Postprocess

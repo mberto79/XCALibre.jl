@@ -3,8 +3,6 @@
 
 Calculate.interpolate!(phif::FaceScalarField, phi::ScalarField, config) = Calculate.interpolate!(phif, phi)
 Calculate.interpolate!(psif::FaceVectorField, psi::VectorField, config) = Calculate.interpolate!(psif, psi)
-Calculate.div!(phi::ScalarField, psif::FaceVectorField, config) = Calculate.div!(phi, psif)
-Calculate.div!(phi::ScalarField, psif::FaceScalarField, config) = Calculate.div!(phi, psif)
 
 Solvers.update_nueff!(nueff, nu, turb_model, config) = Solvers.update_nueff!(nueff, nu, turb_model)
 Solvers.flux!(phif::FaceScalarField, psif::FaceVectorField, config) = Solvers.flux!(phif, psif)

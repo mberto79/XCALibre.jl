@@ -58,8 +58,8 @@ end
     model.momentum.U.y.values[300] = 3.0
     result = potential_flow!(model, config; ncorrectors=10)
 
-    divergence = ScalarField(mesh)
-    div!(divergence, result.flux, config)
+    div_flux = Div(result.flux; mesh); div!(div_flux)
+    divergence = div_flux.result
     volumes = getproperty.(mesh.cells, :volume)
     continuity_error = sum(abs.(divergence.values).*volumes)/sum(volumes)
 
@@ -110,8 +110,8 @@ end
     result = potential_flow!(model, config; ncorrectors=10)
     Ux = copy(model.momentum.U.x.values)
 
-    divergence = ScalarField(mesh)
-    div!(divergence, result.flux, config)
+    div_flux = Div(result.flux; mesh); div!(div_flux)
+    divergence = div_flux.result
     volumes = getproperty.(mesh.cells, :volume)
     @test sum(abs.(divergence.values).*volumes)/sum(volumes) < 1e-9
     @test mean(Ux) ≈ 1.0 atol=1e-2

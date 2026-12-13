@@ -135,6 +135,7 @@ function FilmModel(
     # Define aux fields
     mdotf = FaceScalarField(mesh)
     filmSurfaceFlux = FaceScalarField(mesh)
+    divSurfaceFlux = Div(filmSurfaceFlux; mesh, result=surfaceFluxDiv)
     PLf = FaceScalarField(mesh)
     ∇PL = Grad(PLf; mesh, bcs=nothing, buffer=PLf)
     P_hydrf = FaceScalarField(mesh)
@@ -274,7 +275,7 @@ function FilmModel(
                 P_surf, P_surff, rho.values[1], config
             )
             zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-            div!(surfaceFluxDiv, filmSurfaceFlux)
+            div!(divSurfaceFlux)
             
             copyto!(prev, h.values)
             rh = solve_film_h_equation!(h_eqn, h, h_old, boundaries.h, solvers.h, config, time=time)
@@ -450,7 +451,7 @@ function update_film_pressure_fields!(
     hBCs, rho, σ, gNormalf, time, config
 )
     surface_gradient!(∇hf, hf, h, hBCs, time, config)
-    div!(Δh, ∇hf)
+    _div!(Δh, ∇hf) # no mesh here until the film model is bound
     interpolate!(Δhf, Δh)
 
     launch!(_update_film_pressure_cells!, length(h), P_surf, Δh, σ)

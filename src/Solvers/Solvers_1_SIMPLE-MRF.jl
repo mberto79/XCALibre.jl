@@ -154,6 +154,9 @@ function SIMPLE_MRF(
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    div_Hv = Div(mdotf; mesh, result=divHv)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
@@ -170,9 +173,7 @@ function SIMPLE_MRF(
     time = zero(TF) # assuming time=0
     clock = ∇p.clock
     clock.time = time
-    interpolate!(Uf, U)   
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf)
+    flux!(mdotf, Uface)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
@@ -207,13 +208,11 @@ function SIMPLE_MRF(
         remove_pressure_source!(U_eqn, ∇p)
         H!(Hv, U_eqn)
         
-        # Interpolate faces
-        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
-        correct_boundaries!(Uf, Hv, boundaries.U, time, config)
+        interpolate!(Hvface)
 
 
         flux_mrf!(mdotf, Uf, config, refFrames)
-        div!(divHv, mdotf)
+        div!(div_Hv)
         
         # Pressure calculations
         @. prev = p.values

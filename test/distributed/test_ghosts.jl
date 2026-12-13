@@ -61,7 +61,7 @@ for iteration ∈ 1:2
     sync!((rD, Hv), dm, config); chk("sync! (rD, Hv) rD", rD); chk("sync! (rD, Hv) Hv", Hv)
     interpolate!(rDf, rD, config)
     interpolate!(Uf, Hv, config); correct_boundaries!(Uf, Hv, boundaries.U, time, config)
-    flux!(mdotf, Uf, config); div!(divHv, mdotf, config)
+    flux!(mdotf, Uf, config); div!(Div(mdotf; mesh=dm, result=divHv))
     copyto!(prev, p.values)
     solve_equation!(p_deqn, p, boundaries.p, solvers.p, config; ref=nothing); chk("solve_system! p", p)
     correct_mass_flux!(mdotf, p_eqn, config; previous=prev, time=time)

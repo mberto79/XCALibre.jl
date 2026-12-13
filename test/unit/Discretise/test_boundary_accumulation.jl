@@ -68,10 +68,9 @@ end
     # bitwise equal for every schedule; the hand loop may round differently once the compiler
     # contracts the dot product differently (seen on Julia 1.13), so it is checked to round-off
     grad = Grad(ScalarField(mesh); mesh, bcs=nothing, buffer=phif)
-    divergence = ScalarField(mesh)
-    with_launch(ba_config(1).hardware) do
-        grad!(grad); div!(divergence, psif, ba_config(1))
-    end
+    div_psi = Div(psif; mesh)
+    divergence = div_psi.result
+    with_launch(() -> (grad!(grad); div!(div_psi)), ba_config(1).hardware)
     rx, ry, rd = copy(grad.result.x.values), copy(grad.result.y.values), copy(divergence.values)
     @test rx ≈ gx rtol=1e-12
     @test ry ≈ gy rtol=1e-12
@@ -79,7 +78,7 @@ end
     @test all(1:repeats) do _
         all(workgroups) do workgroup
             config = ba_config(workgroup)
-            with_launch(() -> (grad!(grad); div!(divergence, psif, config)), config.hardware)
+            with_launch(() -> (grad!(grad); div!(div_psi)), config.hardware)
             grad.result.x.values == rx && grad.result.y.values == ry && divergence.values == rd
         end
     end

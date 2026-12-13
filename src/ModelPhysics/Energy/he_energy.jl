@@ -210,7 +210,7 @@ function energy!(
         @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
         kinetic_face!(Kf, K, kinetic_gradient, convection_gradient, he, mdotf, energy_eqn.model.terms[2].type, config)
         @. Kf.values *= mdotf.values
-        div!(divK, Kf)
+        div!(Div(Kf; mesh, result=divK))
         if isnothing(energy.rates)
             @. dKdt.values = (rho.values*K.values - prevRhoK)/dt
             @. S_he.values = (p.values - prevP)/dt

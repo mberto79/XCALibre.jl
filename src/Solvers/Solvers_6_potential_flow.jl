@@ -62,10 +62,8 @@ function potential_flow!(
     end
     # nothing has run before this call, so a distributed U still has unset ghosts
     sync!(U, mesh, potential_config)
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time_value, potential_config)
-    flux!(phif, Uf)
-    div!(divphi, phif)
+    flux!(phif, FaceView(U; mesh, bcs=boundaries.U, buffer=Uf, clock=Clock(TF; time=time_value)))
+    div!(Div(phif; mesh, result=divphi))
 
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref

@@ -212,6 +212,7 @@ function MULTIPHASE(
     mueff = get_flux(U_eqn, 3)
     rDf   = get_flux(p_eqn, 1)
     divHv = get_source(p_eqn, 1)
+    div_Hv = Div(mdotf; mesh, result=divHv)
     divτT = get_source(U_eqn, 2)
     nueff = FaceScalarField(mesh)
 
@@ -275,6 +276,8 @@ function MULTIPHASE(
     Urdotf   = FaceScalarField(mesh)
 
     Hv       = VectorField(mesh)
+    Uface    = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface   = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
     rD       = ScalarField(mesh)
     rho_prev = ScalarField(mesh)
     prev     = KernelAbstractions.zeros(backend, TF, n_cells)
@@ -288,9 +291,7 @@ function MULTIPHASE(
     time = zero(TF)
     clock = gradU.clock
     clock.time = time
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf)
+    flux!(mdotf, Uface)
     continue_flux!(mdotf, model.momentum, mesh, nothing)
     @. rhoPhi.values = mdotf.values * rhof.values
     transpose_stress && prime_face_nut!(model, boundaries, config)
@@ -383,10 +384,7 @@ function MULTIPHASE(
         for i ∈ 1:inner_loops
             H!(Hv, U_eqn)
 
-            interpolate!(Uf, Hv)
-            correct_boundaries!(Uf, Hv, boundaries.U, time, config)
-
-            flux!(mdotf, Uf)
+            flux!(mdotf, Hvface)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
 
             phi_gf!(phi_gf, rho, ghf, rDf, model, config)
@@ -399,7 +397,7 @@ function MULTIPHASE(
 
             @. mdotf.values += phi_gf.values
 
-            div!(divHv, mdotf)
+            div!(div_Hv)
 
             @. prev = p_rgh.values
             rp = solve_equation!(p_eqn, p_rgh, boundaries.p_rgh, solvers.p_rgh,
@@ -522,8 +520,8 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                  dt, mesh, config)
 
     @. alpha_fluxf.values = phiLf.values + phiAf.values
-    div!(div_alpha, alpha_fluxf)
-    div!(div_mdotf, mdotf)
+    div!(Div(alpha_fluxf; mesh=model.domain, result=div_alpha))
+    div!(Div(mdotf; mesh=model.domain, result=div_mdotf))
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
@@ -580,7 +578,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     grad!(∇alpha)
     interpolate!(∇alphaf, ∇alpha.result)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
-    div!(kappa, nhatf_prep)
+    div!(Div(nhatf_prep; mesh=model.domain, result=kappa))
     cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)
     interpolate_weighted!(kappaf, kappa, grad_alpha_mag, config)
     return nothing

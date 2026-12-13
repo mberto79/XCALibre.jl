@@ -187,6 +187,10 @@ function CSIMPLE(
     Psif = FaceScalarField(mesh)
 
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    div_Hv = Div(mdotf; mesh, result=divHv)
+    pface = FaceView(p; mesh, bcs=boundaries.p, buffer=pf)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
@@ -204,8 +208,7 @@ function CSIMPLE(
     time = zero(TF) # assuming time=0
     clock = ∇p.clock
     clock.time = time
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
+    interpolate!(Uface)
     grad!(∇p)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, time, config);
     @. rho.values = Psi.values * p.values
@@ -258,9 +261,7 @@ function CSIMPLE(
         remove_pressure_source!(U_eqn, ∇p)
         H!(Hv, U_eqn)
         
-        # Interpolate faces
-        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
-        correct_boundaries!(Uf, Hv, boundaries.U, time, config)
+        interpolate!(Hvface)
 
         if typeof(model.fluid) <: Compressible
             flux!(pconv, Uf)
@@ -268,21 +269,19 @@ function CSIMPLE(
 
             flux!(mdotf, Uf)
             @. mdotf.values *= rhof.values
-            interpolate!(pf, p)
-            correct_boundaries!(pf, p, boundaries.p, time, config)
+            interpolate!(pface)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
             consistent && consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
-            div!(divHv, mdotf)
+            div!(div_Hv)
 
         elseif typeof(model.fluid) <: WeaklyCompressible
             flux!(mdotf, Uf)
             @. mdotf.values *= rhof.values
             if consistent
-                interpolate!(pf, p)
-                correct_boundaries!(pf, p, boundaries.p, time, config)
+                interpolate!(pface)
                 consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
             end
-            div!(divHv, mdotf)
+            div!(div_Hv)
         end
         # cell part of the consistent correction, after the face fluxes were built from H/a_P
         consistent && consistent_H!(Hv, rDt, rD, ∇p, config)
@@ -328,8 +327,6 @@ function CSIMPLE(
         relax!(p, prev, solvers.p.relax)
         grad!(∇p)
         correct_velocity!(U, Hv, ∇p, rDt)
-        # interpolate!(Uf, U) # Careful: reusing Uf for interpolation
-        # correct_boundaries!(Uf, U, boundaries.U, time, config)
         
         # Perform turbulence calculations and update eddy viscosity
         turbulence!(turbulenceModel, model, S, prev, time, config)

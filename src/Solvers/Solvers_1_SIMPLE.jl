@@ -176,6 +176,10 @@ function SIMPLE(
     rD = ScalarField(mesh)
     rDt = consistent ? ScalarField(mesh) : rD # consistent coupling coefficient (aliases rD if off)
     nonorthogonal_flux = ncorrectors > 0 ? FaceScalarField(mesh) : nothing
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    pface = FaceView(p; mesh, bcs=boundaries.p, buffer=pf)
+    div_Hv = Div(mdotf; mesh, result=divHv)
 
     # Pre-allocate auxiliary variables
     TF = _get_float(mesh)
@@ -194,9 +198,7 @@ function SIMPLE(
     clock.time = time
     start, _ = restart_fields!(mesh, model, restart, config)
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    flux!(mdotf, Uf)
+    flux!(mdotf, Uface)
     continue_flux!(mdotf, model.momentum, mesh, restart)
     restart_flux!(mesh, mdotf, restart, config)
     grad!(∇p)
@@ -229,22 +231,13 @@ function SIMPLE(
         interpolate!(rDf, rDt)
         correct_interpolation_periodic(rDf, rDt, boundaries.U, config)
 
-        # Interpolate faces
-        interpolate!(Uf, Hv) # Careful: reusing Uf for interpolation
-        correct_boundaries!(Uf, Hv, boundaries.U, time, config)
-
-        # old approach
-        # div!(divHv, Uf)
-
-        # new approach
-        flux!(mdotf, Uf)
+        flux!(mdotf, Hvface)
         if consistent # face and cell parts, after the fluxes were built from H/a_P
-            interpolate!(pf, p)
-            correct_boundaries!(pf, p, boundaries.p, time, config)
+            interpolate!(pface)
             consistent_flux!(mdotf, nothing, rDt, rD, p, pf, config)
             consistent_H!(Hv, rDt, rD, ∇p, config)
         end
-        div!(divHv, mdotf)
+        div!(div_Hv)
 
         # Pressure calculations
         pv = p.values

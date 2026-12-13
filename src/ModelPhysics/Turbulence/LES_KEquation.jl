@@ -158,24 +158,20 @@ function turbulence!(
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
     lagged_coefficients!(les.levels, (k=k,))
 
-    # Bind values, not fields, so the closures carry no mesh (xcal_foreach runs on any backend)
-    rhov, rhofv, nufv, nutfv = field_values(rho), field_values(rhof), field_values(nuf), field_values(nutf)
-    kv, nutv, Δv, gradUv = field_values(k), field_values(nut), field_values(Δ), field_values(gradU.result)
-    mueffkv, Pkv, Dkfv, divUv = field_values(mueffk), field_values(Pk), field_values(Dkf), field_values(divU)
-
-    xcal_foreach(mueffkv, config) do i
-        mueffkv[i] = rhofv[i]*(nufv[i] + nutfv[i])
+    foreach_face(mueffk) do i
+        mueffk[i] = rhof[i]*(nuf[i] + nutf[i])
     end
 
     twoThirds = ScalarFloat(mesh)(2/3)
-    xcal_foreach(Pkv, config) do i
-        gradUi = gradUv[i]
+    gradUr = gradU.result
+    foreach_cell(Pk) do i
+        gradUi = gradUr[i]
         Si = (gradUi + gradUi')/2
         DevSi = Si - eltype(Si)(1/3)*tr(Si)*I # Dev(S)[i]
-        rhoi = rhov[i]
-        Pkv[i] = 2*nutv[i]*rhoi*(gradUi⋅DevSi)
-        Dkfv[i] = coeffs.ce*rhoi*sqrt(kv[i])/Δv[i]
-        divUv[i] = twoThirds*rhoi*tr(gradUi)
+        rhoi = rho[i]
+        Pk[i] = 2*nut[i]*rhoi*(gradUi⋅DevSi)
+        Dkf[i] = coeffs.ce*rhoi*sqrt(k[i])/Δ[i]
+        divU[i] = twoThirds*rhoi*tr(gradUi)
     end
     
     # Solve k equation
@@ -189,8 +185,8 @@ function turbulence!(
     bound!(k, prev, config)
     # relax!(k, prev, solvers.k.relax)
 
-    xcal_foreach(nutv, config) do i
-        nutv[i] = coeffs.ck*Δv[i]*sqrt(kv[i])
+    foreach_cell(nut) do i
+        nut[i] = coeffs.ck*Δ[i]*sqrt(k[i])
     end
 
     interpolate!(nutf, nut)
@@ -205,9 +201,9 @@ end
 
 function eddy_viscosity!(les::KEquationModel, model::Physics, S, time, config)
     (; k, nut, nutf, coeffs) = les.turbulence
-    kv, nutv, Δv = field_values(k), field_values(nut), field_values(les.Δ)
-    xcal_foreach(nutv, config) do i
-        nutv[i] = coeffs.ck*Δv[i]*sqrt(max(kv[i], zero(eltype(kv))))
+    Δ = les.Δ
+    foreach_cell(nut) do i
+        nut[i] = coeffs.ck*Δ[i]*sqrt(max(k[i], zero(eltype(k))))
     end
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)

@@ -1,16 +1,7 @@
 function delta!(Δ, mesh, config)
-    # Extract hardware configuration
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; cells) = mesh
     distance, power = delta_scaling(mesh, config.boundaries[1])
-
-    # set up and launch kernel
-    ndrange = length(cells)
-    kernel! = _sized(_delta!, backend, workgroup, ndrange)
-    kernel!(Δ, distance, power, cells)
-    # KernelAbstractions.synchronize(backend)
+    launch!(_delta!, length(cells), Δ, distance, power, cells)
 end
 
 @kernel function _delta!(Δ, distance, power, cells) # Add types in call to get float type at compile time
@@ -59,8 +50,7 @@ function get_normal(mesh, BC)
 
     n = KernelAbstractions.zeros(backend, _get_float(mesh), 3)
 
-    kernel! = _get_normal!(backend, 1, 1)
-    kernel!(n, faces, BC)
+    launch!(_get_normal!, 1, n, faces, BC)
     return n
 end
 

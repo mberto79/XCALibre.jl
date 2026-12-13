@@ -2,10 +2,6 @@
 bound!(field, config) = bound!(field, similar(field.values), config)
 
 function bound!(field, work, config)
-    # Extract hardware configuration
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     (; values, mesh) = field
     (; cells, cell_neighbours) = mesh
 
@@ -13,10 +9,7 @@ function bound!(field, work, config)
     # so the result does not depend on the order in which cells are bounded.
     copyto!(work, values)
 
-    # set up and launch kernel
-    ndrange = length(values)
-    kernel! = _sized(_bound!, backend, workgroup, ndrange)
-    kernel!(values, work, cells, cell_neighbours)
+    launch!(_bound!, length(values), values, work, cells, cell_neighbours)
     # a ghost cell sees only part of its neighbours, so it takes its owner's bounded value
     sync!(field, mesh, config) # no-op serial
 end
@@ -97,7 +90,7 @@ reset_wall_scratch(mesh, config, ::Nothing) = wall_cell_accumulators(mesh, confi
 reset_wall_scratch(mesh, config, scratch) = begin
     s1, s2 = scratch
     z = zero(eltype(s1))
-    xcal_foreach(s1, config) do i
+    foreach_cell(s1) do i
         s1[i] = z
         s2[i] = z
     end
@@ -113,12 +106,8 @@ function average_wall_cells!(
     values, BC::Union{KWallFunction,OmegaWallFunction,NutMixingLengthWallFunction},
     sums, counts, model, config)
     no_wall_faces(BC) && return nothing
-    (; backend, workgroup) = config.hardware
     boundary_cellsID = model.domain.boundary_cellsID
-    ndrange = length(BC.IDs_range)
-    kernel! = _average_wall_cells!(backend)
-    kernel!(values, sums, counts, boundary_cellsID, BC.IDs_range[1];
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_average_wall_cells!, length(BC.IDs_range), values, sums, counts, boundary_cellsID, BC.IDs_range[1])
 end
 
 @kernel function _average_wall_cells!(values, sums, counts, boundary_cellsID, start_ID)
@@ -149,10 +138,6 @@ set_production!(sums, counts, BC, model, gradU, config) = nothing
 
 function set_production!(sums, counts, BC::KWallFunction, model, gradU, config)
     no_wall_faces(BC) && return nothing
-    # backend = _get_backend(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    
     # Deconstruct mesh to required fields
     mesh = model.domain
     (; faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
@@ -161,12 +146,8 @@ function set_production!(sums, counts, BC::KWallFunction, model, gradU, config)
     (; fluid, momentum, turbulence) = model
 
     # one work item per boundary cell sums its faces of this patch in face order (deterministic)
-    ndrange = length(boundary_cells)
-    kernel! = _set_production!(backend)
-    kernel!(
-        sums, counts, BC, fluid, momentum, turbulence, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces, gradU;
-        _dynamic_setup(backend, workgroup, ndrange)...
-    )
+    launch!(_set_production!, length(boundary_cells),
+        sums, counts, BC, fluid, momentum, turbulence, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces, gradU)
 end
 
 @kernel function _set_production!(
@@ -222,10 +203,6 @@ correct_nut_wall!(nutf, BC, sums, counts, model, config) = nothing
 
 function correct_nut_wall!(νtf, BC::NutWallFunction, sums, counts, model, config)
     no_wall_faces(BC) && return nothing
-    # backend = _get_backend(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-    
     # Deconstruct mesh to required fields
     mesh = model.domain
     (; faces, boundary_cellsID, boundaries) = mesh
@@ -240,10 +217,8 @@ function correct_nut_wall!(νtf, BC::NutWallFunction, sums, counts, model, confi
     start_ID = facesID_range[1]
 
     # Execute apply boundary conditions kernel
-    ndrange=length(facesID_range)
-    kernel! = _correct_nut_wall!(backend)
-    kernel!(νtf.values, fluid, turbulence, BC, faces, boundary_cellsID, start_ID;
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_nut_wall!, length(facesID_range),
+        νtf.values, fluid, turbulence, BC, faces, boundary_cellsID, start_ID)
 end
 
 @kernel function _correct_nut_wall!(
@@ -271,18 +246,14 @@ end
 
 function correct_nut_wall!(νtf, BC::NutMixingLengthWallFunction, sums, counts, model, config)
     no_wall_faces(BC) && return nothing
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     mesh = model.domain
     (; faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     (; fluid, momentum, turbulence) = model
 
     # one work item per boundary cell sums its faces of this patch in face order (deterministic)
-    ndrange = length(boundary_cells)
-    kernel! = _correct_nut_wall_mixing_length!(backend)
-    kernel!(νtf.values, sums, counts, fluid, momentum, turbulence, BC, faces,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces; _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_correct_nut_wall_mixing_length!, length(boundary_cells),
+        νtf.values, sums, counts, fluid, momentum, turbulence, BC, faces,
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 @kernel function _correct_nut_wall_mixing_length!(
@@ -354,14 +325,11 @@ fix_wall_row!(eqn, BC, model, config) = nothing
 # repeated writes are harmless, and the source is then averaged over those faces.
 function fix_wall_row!(eqn, BC::OmegaWallFunction, model, config)
     no_wall_faces(BC) && return nothing
-    (; backend, workgroup) = config.hardware
     A = _A(eqn)
     b = _b(eqn, nothing)
     boundary_cellsID = model.domain.boundary_cellsID
-    ndrange = length(BC.IDs_range)
-    kernel! = _fix_wall_row!(backend)
-    kernel!(_rowptr(A), _nzval(A), eqn.equation.diag_nz, b, boundary_cellsID, BC.IDs_range[1];
-        _dynamic_setup(backend, workgroup, ndrange)...)
+    launch!(_fix_wall_row!, length(BC.IDs_range),
+        _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, boundary_cellsID, BC.IDs_range[1])
 end
 
 @kernel function _fix_wall_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start_ID)
@@ -383,10 +351,6 @@ constrain!(sums, counts, BC, model, config) = nothing
 function constrain!(sums, counts, BC::OmegaWallFunction, model, config)
     no_wall_faces(BC) && return nothing
 
-    # backend = _get_backend(mesh)
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
     # Deconstruct mesh to required fields
     mesh = model.domain
     (; faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
@@ -396,12 +360,8 @@ function constrain!(sums, counts, BC::OmegaWallFunction, model, config)
     turbulence = model.turbulence
 
     # one work item per boundary cell sums its faces of this patch in face order (deterministic)
-    ndrange = length(boundary_cells)
-    kernel! = _constrain!(backend)
-    kernel!(
-        turbulence, fluid, BC, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces, sums, counts;
-        _dynamic_setup(backend, workgroup, ndrange)...
-    )
+    launch!(_constrain!, length(boundary_cells),
+        turbulence, fluid, BC, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces, sums, counts)
 end
 
 @kernel function _constrain!(turbulence, fluid, BC::OmegaWallFunction, faces,

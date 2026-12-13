@@ -101,6 +101,27 @@ All fields behave (mostly) like regular arrays and can be indexed using the stan
 
 
 
+## Kernel launches
+---
+
+Code that loops over cells or faces runs as one kernel on the backend of its arguments. Two calls cover most cases:
+
+* `foreach_cell(f, field)` and `foreach_face(f, field)` call `f(i)` for every cell or face of `field`. Write `f` as a `do i` block; the fields it captures reach the kernel without their mesh.
+* `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n`. Fields passed as arguments are stripped of their mesh, and a `Grad` arrives as its result.
+
+```julia
+foreach_cell(nut) do i
+    nut[i] = k[i]/omega[i]
+end
+```
+
+Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup.
+
+```@docs; canonical=false
+launch!
+foreach_cell
+```
+
 ## Boundary conditions
 ---
 

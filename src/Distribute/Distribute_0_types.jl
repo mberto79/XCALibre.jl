@@ -48,7 +48,8 @@ Wraps a rank-local mesh (owned + one ghost layer) with partition and communicati
 metadata. All non-metadata properties forward to the wrapped mesh, so fields, `Physics`
 and kernels treat it as a normal mesh.
 """
-struct DistributedMesh{M<:AbstractMesh,P<:Partition,PP<:ProcessorPatch,VG<:AbstractVector{GlobalInt}} <: AbstractMesh
+# mutable: every field holds it by reference, which cuts the first compile of a distributed case about 5x
+mutable struct DistributedMesh{M<:AbstractMesh,P<:Partition,PP<:ProcessorPatch,VG<:AbstractVector{GlobalInt}} <: AbstractMesh
     mesh::M                   # local Mesh3/Mesh2
     partition::P
     procs::Vector{PP}

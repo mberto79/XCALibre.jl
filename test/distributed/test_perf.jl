@@ -62,22 +62,21 @@ end
 # NEW SECTION: incompressible hot paths (BFS; capture deqns via the unified setup hook)
 
 include(joinpath(@__DIR__, "psimple_case.jl"))
-import XCALibre.Solvers: SIMPLE, setup_incompressible_solvers, correct_mass_flux!,
-    TimeStepControl, ConvectiveCo, update_time_step!
+import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!
 import XCALibre.Solve: make_symmetric!, unwrap_eqn, sync!
 
 gm2 = rank == 0 ? bfs_mesh() : nothing
 dm2 = distribute(gm2; comm=comm)
 model2, config2 = incompressible_case(dm2, bfs_bcs; iterations=3)
-# capture the wrapped eqns the solver body receives, after the body has run: its iterations set
-# the face viscosity, mass flux and pressure source, so the measured solves are non-trivial
-captured, captured_kw = setup_incompressible_solvers(
-    (args...; inner_loops, kwargs...) -> (SIMPLE(args...; kwargs...); (args, kwargs)), model2, config2)
-_, _, ∇p, U_deqn, p_deqn, config2 = captured
+# the bound equations after the run: its iterations set the face viscosity, mass flux and pressure
+# source, so the measured solves are non-trivial
+sim2 = run!(Simulation(model2, config2))
+(; ∇p, U_eqn, p_eqn, mdotf) = sim2.algorithm
+config2 = sim2.algorithm.config
+U_deqn, p_deqn = U_eqn, p_eqn
 (; U, p) = model2.momentum
 bcs2 = config2.boundaries
 U_eqn, p_eqn = unwrap_eqn(U_deqn), unwrap_eqn(p_deqn)
-(; mdotf) = captured_kw[:fields]
 
 usolve!() = solve!(U_deqn, -∇p)
 psolve_eqn!() = solve!(p_deqn)
@@ -143,8 +142,8 @@ println("COMM rank=$rank exchanges/iter=$halo_per_iter allreduces/iter=$red_per_
 
 @testset "communication budget (rank $rank)" begin
     # laminar SIMPLE: ∇U (one width-9 message, in grad!), U after its solve, rD with Hv, p after
-    # its solve, p after relaxation, grad p; one all-reduce for U's residuals and one for p's. A new
-    # round is a regression.
+    # its solve, p after relaxation, grad p; one all-reduce for U's residuals, one for p's and one for
+    # the driver's stop flags. A new round is a regression.
     @test halo_per_iter == 6
-    @test red_per_iter == 2
+    @test red_per_iter == 3
 end

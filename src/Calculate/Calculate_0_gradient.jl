@@ -3,13 +3,15 @@ export grad!, source!
 export get_scheme
 
 """
-    Grad(φ; mesh, scheme=Gauss(), limiter=NoLimiter(), bcs, limited=true, buffer, clock)
+    Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, limited=true, buffer)
+    Grad(φ; mesh, clock=Clock(F), kwargs...)
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes it (and limits it unless `limited=false`), `limit!(∇φ)` limits it. `buffer` is the face field the
 boundary values are written to (a new one if not given); with `bcs=nothing` the caller fills it and
-`grad!` uses it as it is. `clock` gives the time of time-dependent boundary values (the run clock, see
-`run_clock`). `∇φ.result` holds the gradient.
+`grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes the region's mesh and
+clock, whose time the time-dependent boundary values read, and its mesh-derived data is refreshed by
+`update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the gradient.
 """
 struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C} <: AbstractField
     field::F
@@ -34,18 +36,23 @@ Base.broadcastable(g::Grad) = g.result
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
-_grad_correctors(::Type{S}, mesh) where S = one(_get_int(mesh))
-_grad_correctors(::Type{LeastSquares}, mesh) = _lsq_geometry(mesh)
+_grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
+function _grad_correctors(::Type{LeastSquares}, mesh, region)
+    g = _lsq_geometry(mesh)
+    on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh))
+    g
+end
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
 _grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
 _grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 
-function Grad(φ; mesh, scheme::GradientScheme=Gauss(), limiter::GradientLimiter=NoLimiter(), bcs,
-        limited::Bool=true, buffer=_grad_buffer(φ, mesh), clock=run_clock(_get_float(mesh)))
+function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
+        limiter::GradientLimiter=NoLimiter(), bcs, limited::Bool=true, buffer=_grad_buffer(φ, mesh),
+        clock=region_clock(region, mesh))
     S = typeof(scheme)
-    Grad{S}(φ, _grad_result(φ, mesh), _grad_correctors(S, mesh), mesh, limiter, limited, bcs, buffer,
+    Grad{S}(φ, _grad_result(φ, mesh), _grad_correctors(S, mesh, region), mesh, limiter, limited, bcs, buffer,
         limiter_work(limiter, mesh), clock)
 end
 Grad{S}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock) where S =
@@ -53,8 +60,8 @@ Grad{S}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock
         typeof(buffer),typeof(work),typeof(clock)}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock)
 
 # the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
-Grad(φ, schemes::Schemes; mesh, bcs, kw...) =
-    Grad(φ; mesh, scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
+Grad(φ, schemes::Schemes; bcs, kw...) =
+    Grad(φ; scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
 
 refresh_gradient!(g::Grad) = grad!(g)
 _kernel_field(g::Grad, m=()) = _kernel_field(g.result)

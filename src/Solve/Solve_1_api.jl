@@ -213,13 +213,17 @@ end
 # pseudo-time: every iteration sets dt from the cell steps before it is used
 initial_time_step(::LocalTimeStepping) = 1.0
 
-struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping}}
+struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
     iterations::I
     dt::V
     write_interval::I
     mode::A
+    control::C
 end
 Adapt.@adapt_structure Runtime
+# run control (stops, reports) is read on the host only
+Adapt.adapt_structure(to::KernelView, r::Runtime) =
+    Runtime(r.iterations, adapt(to, r.dt), r.write_interval, adapt(to, r.mode), nothing)
 
 """
     Runtime(; iterations::Integer, write_interval::Integer, time_step)
@@ -235,6 +239,15 @@ This is a convenience function to set the top-level runtime information. The inp
   - a number for a fixed time step in transient simulations;
   - `AdaptiveTimeStepping(dt=..., maxCo=...)` to adjust the time step from the Courant number in transient simulations;
   - `LocalTimeStepping(...)` for local pseudo-time stepping with the density-based solver (`Fluid{SupersonicFlow}`).
+- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
+- `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
+- `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
+- `stop_when`: `Converged()` (the default of steady runs), `Diverged(growth=1e3, window=50)` (opt-in),
+  a tuple of both, or `nothing`. Transient runs do not stop on residuals unless asked.
+- `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
+
+A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
+and continues. Ctrl-C ends the run at the end of the current iteration.
 
 # Examples
 
@@ -245,11 +258,18 @@ runtime = Runtime(iterations=1000, write_interval=100,
     time_step=AdaptiveTimeStepping(dt=1e-4, maxCo=0.75))                   # adaptive time step
 ```
 """
-function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing) where I<:Integer
+function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing,
+    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10)) where I<:Integer
     isnothing(adaptive) || throw(ArgumentError(
         "`Runtime(adaptive=...)` was removed: pass the mode as `time_step`, e.g. `time_step=AdaptiveTimeStepping(dt=1e-3, maxCo=0.5)`"))
-    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step))
+    outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
+    control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
+    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
 end
+
+_stop_when(s::Union{Symbol,Nothing,Converged,Diverged}) = s
+_stop_when(s::Tuple) = (foreach(_stop_when, s); s)
+_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Diverged(...) or a tuple of them, got $s"))
 
 _first_dt(dt::Real) = float(dt)
 _first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))

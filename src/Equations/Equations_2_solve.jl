@@ -46,7 +46,7 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     _limit!(e.limit, phi)
     e.state.relaxable = e.relaxation isa Explicit
     stats = _stats(e, res, t0)
-    e.state.stats = (stats,)
+    _keep!(e.state, (stats,))
     stats
 end
 
@@ -62,7 +62,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     rx, ry, rz = _finish_components(e.seam, e, (rx, ry, rz), is3d)
     foreach(s -> _remove_source!(e, s), extra)
     stats = (_stats(e, rx, t0), _stats(e, ry, t0), _stats(e, rz, t0))
-    e.state.stats = stats
+    _keep!(e.state, stats)
     stats
 end
 
@@ -194,6 +194,7 @@ end
     end
 end
 
+_keep!(s::EquationState, stats) = (s.stats = stats; s.logged && push!(s.history, stats); nothing)
 _stats(e::Equation, res, t0) = SolveStats(res, oftype(res, NaN), _linsolve_info(e.eqn.solver)..., (time_ns() - t0)/1e9)
 _linsolve_info(ws::Krylov.KrylovWorkspace) = (Krylov.iteration_count(ws), _krylov_converged(ws))
 _linsolve_info(ws) = (-1, true)

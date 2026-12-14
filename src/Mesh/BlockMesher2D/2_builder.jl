@@ -349,3 +349,12 @@ function quad(edges::Vector{Edge{I}}, edgesID::Vector{I}) where I
     inner_points = (nx+1-2)*(ny+1-2)
     Block(IDs, nx, ny, nodesID, elementsID, facesID_NS, facesID_EW, inner_points, true)
 end
+
+function geometric_centre(nodes, nodeList) # made generic - requires Node type
+    F = eltype(nodes[1].coords)
+    sum = SVector{3, F}(0.0,0.0,0.0)
+        for ID ∈ nodeList
+            sum += nodes[ID].coords
+        end
+    return sum/(length(nodeList))
+end

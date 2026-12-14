@@ -78,9 +78,7 @@ function _build_UNV3D_mesh_core(points, efaces, cells_UNV, boundaryElements, ::T
         total_faces, n_points, n_cells, I, F
     )
 
-    Mesh.compute_3d_geometry!(mesh)
-
-    return mesh
+    Mesh.compute_geometry!(Mesh.orient_faces!(mesh))
 end
 
 # ==============================================================================

@@ -2,7 +2,7 @@
 # the ghost entries must equal their owners' values exactly; a nonzero names the primitive that
 # lost its sync. Laminar BFS step by step, then two SST iterations through run!.
 using XCALibre, PETSc, MPI, Test
-import XCALibre.Solvers: setup_incompressible_solvers, correct_mass_flux!, inverse_diagonal!,
+import XCALibre.Solvers: correct_mass_flux!, inverse_diagonal!,
     remove_pressure_source!, H!, correct_velocity!, flux!, update_nueff!
 import XCALibre.Solve: solve_equation!, relax!, unwrap_eqn, sync!
 import XCALibre.Calculate: div!
@@ -26,12 +26,12 @@ end
 gmesh = rank == 0 ? bfs_mesh() : nothing
 dm = distribute(gmesh; comm)
 model, config = limited_case(dm; iterations=3)
-captured, captured_kw = setup_incompressible_solvers((args...; kwargs...) -> (args, kwargs), model, config)
-_, _, ∇p, U_deqn, p_deqn, config = captured
+sim = Simulation(model, config)
+(; ∇p, U_eqn, p_eqn, config, mdotf, nueff, rDf, divHv) = sim.algorithm
+U_deqn, p_deqn = U_eqn, p_eqn
 (; U, p, Uf, pf) = model.momentum
 (; solvers, schemes, boundaries) = config
 U_eqn, p_eqn = unwrap_eqn(U_deqn), unwrap_eqn(p_deqn)
-(; mdotf, nueff, rDf, divHv) = captured_kw[:fields]
 nu = model.fluid.nu
 rD = ScalarField(dm)
 Hv = VectorField(dm)

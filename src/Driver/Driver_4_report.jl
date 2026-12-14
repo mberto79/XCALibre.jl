@@ -1,0 +1,142 @@
+# NEW SECTION. Log files and progress report
+
+"""
+    n_ranks(mesh)
+
+Number of MPI ranks the mesh is split over (1 on a serial mesh).
+"""
+n_ranks(mesh) = 1
+
+_version() = string(something(pkgversion(parentmodule(@__MODULE__)), "dev"))
+
+function _header(sim)
+    m = _mesh(sim)
+    ncells = global_sum(n_owned_cells(m), m)
+    patches = join(map(b -> b.name, _boundaries(m)), ", ")
+    backend = sim.hardware === nothing ? "" : string(nameof(typeof(sim.hardware.backend)), ", ")
+    algo = nameof(typeof(sim.algorithm.params))
+    """
+    XCALibre $(_version()) · Julia $(VERSION) · $(backend)$(Threads.nthreads()) threads · $(n_ranks(m)) rank(s)
+    mesh   $(_dims(m))D, $ncells cells, $(length(_boundaries(m))) patches: $patches
+    model  $(sim.transient ? "transient" : "steady") · $algo
+    """
+end
+_boundaries(m) = get_boundaries(m.boundaries) # host copy on a GPU mesh
+_dims(m) = m isa Mesh3 ? 3 : 2
+
+function _open_files!(sim)
+    st = sim.state
+    empty!(st.csv_names)
+    st.report_time = -Inf
+    header = _header(sim) # collective on a distributed mesh
+    _report_rank(sim) || return
+    if _output_on(sim)
+        mode = sim.clock.step > 0 ? "a" : "w"
+        st.logio = open(joinpath(sim.directory, "log.txt"), mode)
+        st.csvio = open(joinpath(sim.directory, "residuals.csv"), mode)
+        print(st.logio, header)
+        flush(st.logio)
+    end
+    show_bar = sim.progress && n_ranks(_mesh(sim)) == 1
+    st.bar = show_bar ? ProgressMeter.Progress(_iterations(sim); dt=1.0, showspeed=true) : nothing
+    show_bar || print(header)
+end
+
+function _close_files!(sim)
+    st = sim.state
+    if st.bar !== nothing
+        st.bar.n = sim.clock.step
+        ProgressMeter.finish!(st.bar)
+        st.bar = nothing
+    end
+    _report_rank(sim) || return
+    footer = _footer(sim)
+    _is_quiet(sim) || print(footer)
+    if st.logio !== nothing
+        print(st.logio, footer)
+        close(st.logio)
+        st.logio = nothing
+    end
+    st.csvio === nothing || (close(st.csvio); st.csvio = nothing)
+end
+_is_quiet(sim) = sim.state.bar !== nothing || sim.progress
+
+function _footer(sim)
+    c = sim.clock
+    wall = time() - sim.state.wall0
+    io = IOBuffer()
+    println(io, "status ", sim.status, " at iteration ", c.step, " · time ", c.time,
+        " · wall time ", round(wall; digits=2), " s")
+    nf = sim.log.non_finite
+    nf === nothing || println(io, "non-finite residual of ", nf.name, " at iteration ", nf.step,
+        " (field min ", nf.min, ", max ", nf.max, "); last regular write at iteration ",
+        sim.state.last_write_step < 0 ? "none" : sim.state.last_write_step)
+    eq = sim.log.seconds
+    wall > 0 && println(io, "time   equations ", round(Int, 100min(eq/wall, 1)), "% · other ",
+        round(Int, 100max(1 - eq/wall, 0)), "%")
+    _output_on(sim) && println(io, "files  log.txt · residuals.csv")
+    String(take!(io))
+end
+
+function _report!(sim)
+    st = sim.state
+    c = sim.clock
+    log = sim.log
+    _report_rank(sim) || return
+    vals = [(n, log.series[n].initial_residual[end]) for n ∈ log.names if log.series[n].step[end] == c.step]
+    _csv!(sim, vals)
+    if st.bar !== nothing
+        sv = [(:iter, string(c.step))]
+        sim.transient && append!(sv, ((:dt, string(c.dt)), (:time, string(c.time))))
+        append!(sv, ((n, string(v)) for (n, v) ∈ vals))
+        ProgressMeter.next!(st.bar; showvalues=sv)
+    end
+    _report_due(sim, _control(sim).report) || return
+    line = _report_line(sim, vals)
+    st.logio === nothing || (println(st.logio, line); flush(st.logio))
+    st.bar === nothing && println(line)
+end
+
+_report_due(sim, r::Iterations) = sim.clock.step % r.n == 0 || sim.clock.step == 1
+function _report_due(sim, r::TimeInterval)
+    due = sim.clock.time - sim.state.report_time >= r.t
+    due && (sim.state.report_time = sim.clock.time)
+    due
+end
+
+function _report_line(sim, vals)
+    c = sim.clock
+    io = IOBuffer()
+    print(io, lpad(c.step, 7))
+    sim.transient && print(io, "  t=", @sprintf("%.4e", c.time), " dt=", @sprintf("%.3e", c.dt))
+    for (n, v) ∈ vals
+        print(io, "  ", n, " ", @sprintf("%.3e", v))
+    end
+    left = _iterations(sim) - c.step
+    print(io, "  ", @sprintf("%.3f", sim.state.step_wall), " s/it  ETA ", round(Int, left*sim.state.step_wall), " s")
+    String(take!(io))
+end
+
+function _csv!(sim, vals)
+    io = sim.state.csvio
+    io === nothing && return
+    names = sim.state.csv_names
+    if isempty(names)
+        append!(names, first.(vals))
+        position(io) == 0 && println(io, join(["iteration"; "time"; String.(names)], ","))
+    end
+    cell(n) = (i = findfirst(v -> first(v) === n, vals); i === nothing ? "" : string(last(vals[i])))
+    println(io, sim.clock.step, ",", sim.clock.time, ",", join(map(cell, names), ","))
+    flush(io)
+end
+
+"""
+    run_summary(sim)
+
+The outcome of a run as a `NamedTuple`: `status`, `iterations` (last step), `time`, `wall_time`,
+`residuals` (the latest of each logged quantity) and `non_finite` (where the first non-finite
+residual appeared, or `nothing`).
+"""
+run_summary(sim::Simulation) = (; status=sim.status, iterations=sim.clock.step, time=sim.clock.time,
+    wall_time=time() - sim.state.wall0, residuals=isempty(sim.log.names) ? (;) : latest(sim.log),
+    non_finite=sim.log.non_finite)

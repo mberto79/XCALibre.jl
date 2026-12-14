@@ -76,7 +76,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::DynKEquation, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::DynKEquation, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; solvers, schemes, runtime) = config
@@ -93,8 +93,9 @@ function initialise(
     divU = ScalarField(mesh)
     kSource = ScalarField(mesh)
 
-    delta!(Δ, mesh, config)
-    @. Δ.values = (((Δ.values^3)/0.001)^0.5) # get 2D delta
+    scaled_delta!() = (delta!(Δ, mesh, config); @. Δ.values = (((Δ.values^3)/0.001)^0.5); nothing) # 2D delta
+    scaled_delta!()
+    on_geometry!(region, scaled_delta!)
     # @. Δ.values = (((Δ.values^3))^0.5) # get 2D delta
     # @. Δ.values = Δ.values^2 # store delta squared since it will be needed
 

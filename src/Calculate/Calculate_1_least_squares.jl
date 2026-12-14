@@ -30,13 +30,17 @@ function _lsq_geometry(mesh)
     TF = eltype(mesh.cells.volume)
     backend = get_backend(mesh.cells.volume)
     n = length(mesh.cells)
-    nb = length(mesh.boundary_cells)
     G = ntuple(_ -> KernelAbstractions.zeros(backend, TF, n), 6)
-    launch!(_lsq_geometry_internal!, n, G..., mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
-    launch!(_lsq_geometry_boundary!, nb,
+    return LSQGeometry(_lsq_geometry!(G, mesh))
+end
+
+function _lsq_geometry!(G, mesh)
+    foreach(g -> fill!(g, zero(eltype(g))), G)
+    launch!(_lsq_geometry_internal!, length(mesh.cells), G..., mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
+    launch!(_lsq_geometry_boundary!, length(mesh.boundary_cells),
         G..., mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
-    launch!(_lsq_geometry_invert!, n, G...)
-    return LSQGeometry(G)
+    launch!(_lsq_geometry_invert!, length(mesh.cells), G...)
+    G
 end
 
 @kernel inbounds=true function _lsq_geometry_internal!(

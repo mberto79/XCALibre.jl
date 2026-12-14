@@ -215,8 +215,7 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
     flux!(phi, wf)
-    interpolate!(rDf, rD)
-    correct_interpolation_periodic(rDf, rD, BCs, config)
+    interpolate_periodic!(rDf, rD, BCs, config)
     r = isnothing(rhof) ? one(dt) : rhof.values
     @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
         (rDf.values*mold.values/dt - phi.values), zero(dt))
@@ -470,11 +469,15 @@ restart_flux!(mesh, mdotf, ::Nothing, config) = nothing
 restart_flux!(mesh, mdotf, restart, config) = restart_fields!(mesh, nothing, restart, config)
 
 # NEW SECTION: run continuation
-# A continued run! starts from the conservative face flux of the previous run when U and p are
-# untouched since; otherwise (first run, initialise!, failed run) the flux stays rebuilt from U.
-continue_flux!(mdotf, momentum, mesh, ::Nothing) = nothing
-continue_flux!(mdotf, momentum, mesh, restart) = nothing # results read from file take precedence
-function continue_flux!(mdotf, momentum::ModelPhysics.regular, mesh, ::Nothing)
+# first-iteration flux: a continued run keeps its own; a new run! reuses the previous run!'s
+# conservative flux when U and p are untouched since, otherwise it is built from U
+function first_flux!(mdotf, clock, momentum, mesh, args...)
+    clock.step == 0 || return nothing
+    flux!(mdotf, args...)
+    continue_flux!(mdotf, momentum, mesh)
+end
+continue_flux!(mdotf, momentum, mesh) = nothing
+function continue_flux!(mdotf, momentum::ModelPhysics.regular, mesh)
     (; U, p, Umdot, pmdot) = momentum
     fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
         U.z.values == Umdot.z.values && p.values == pmdot.values &&

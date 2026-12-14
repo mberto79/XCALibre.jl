@@ -75,7 +75,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::KEquation, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::KEquation, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; solvers, schemes, runtime) = config
@@ -91,12 +91,13 @@ function initialise(
     divU = ScalarField(mesh)
 
     delta!(Δ, mesh, config)
+    on_geometry!(region, () -> delta!(Δ, mesh, config))
 
     levels = scheme_levels(schemes.k.time, (k=k,), mesh)
     k_eqn = Equation(
         Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k)
         + Si(Dkf, k) + Si(divU, k) == Source(Pk);
-        name=:k, mesh, bcs=config.boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        name=:k, region, bcs=config.boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
         storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
 
     initial_residual = ((:k, 1.0),)

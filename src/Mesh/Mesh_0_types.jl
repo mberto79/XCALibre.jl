@@ -1,10 +1,17 @@
 export Node, Boundary, Cell
 export Face2D, Face3D
 export Mesh2, Mesh3
-export AbstractMesh
+export AbstractDomain, AbstractMesh
 export AbstractWriter, VTK, OpenFOAM
 
-abstract type AbstractMesh end
+"""
+    AbstractDomain
+
+What a region is discretised on. Today's unstructured meshes are the only kind (`AbstractMesh`);
+a lattice or a particle set would be another.
+"""
+abstract type AbstractDomain end
+abstract type AbstractMesh <: AbstractDomain end
 nonvalue(@nospecialize(T::Type{<:AbstractMesh})) = true
 
 """

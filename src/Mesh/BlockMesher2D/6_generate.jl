@@ -18,6 +18,5 @@ end
 function generate_mesh!(builder::MeshBuilder2D{I,F}) where {I,F}
     mesh = build!(builder)
     connect!(mesh, builder)
-    geometry!(mesh)
     mesh
 end

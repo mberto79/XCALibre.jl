@@ -1,0 +1,131 @@
+export RunLog, LogSeries
+
+"""
+    LogSeries
+
+The log of one solved quantity (`p`, `Ux`, `k`): per iteration, `step`, `initial_residual` (the
+value reported and tested for convergence), `final_residual` (of the last solve) and `iterations`
+(linear-solver iterations of all its solves); `tolerance`, the `convergence` of its solver
+settings; `solves`, every solve as `(step, SolveStats)`.
+"""
+struct LogSeries{F<:Real}
+    step::Vector{Int}
+    initial_residual::Vector{F}
+    final_residual::Vector{F}
+    iterations::Vector{Int}
+    tolerance::F
+    solves::Vector{Tuple{Int,SolveStats{F}}}
+end
+LogSeries{F}(tolerance) where F = LogSeries{F}(Int[], F[], F[], Int[], F(tolerance), Tuple{Int,SolveStats{F}}[])
+
+"""
+    RunLog
+
+The log of a run, `sim.log`: one `LogSeries` per solved quantity, read as `sim.log.p`,
+`sim.log.Ux`; `names`, in the order first logged.
+"""
+mutable struct RunLog{F<:Real,E}
+    equations::E
+    series::Dict{Symbol,LogSeries{F}}
+    names::Vector{Symbol}
+    non_finite::Union{Nothing,NamedTuple}
+    seconds::Float64 # host time in solve! of all equations
+end
+RunLog{F}(equations) where F =
+    RunLog{F,typeof(equations)}(equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
+
+function Base.getproperty(l::RunLog, s::Symbol)
+    s ∈ fieldnames(RunLog) && return getfield(l, s)
+    series = getfield(l, :series)
+    haskey(series, s) || throw(ArgumentError("the log has no entry $s; it has $(join(getfield(l, :names), ", "))"))
+    series[s]
+end
+Base.propertynames(l::RunLog) = (getfield(l, :names)...,)
+Base.haskey(l::RunLog, s::Symbol) = haskey(getfield(l, :series), s)
+
+function _series!(log::RunLog{F}, name::Symbol, tolerance) where F
+    get!(getfield(log, :series), name) do
+        push!(getfield(log, :names), name)
+        LogSeries{F}(tolerance)
+    end
+end
+
+_component_names(name, ::NTuple{1}) = (name,)
+_component_names(name, ::NTuple{3}) = (Symbol(name, :x), Symbol(name, :y), Symbol(name, :z))
+
+# moves the solves of this iteration from the equations into the log; returns false on a non-finite residual
+function record!(log::RunLog, solver, step::Int)
+    finite = _record_equations!(log, step, log.equations...)
+    _record_residuals!(log, residuals(solver), step) && finite
+end
+
+_record_equations!(log, step) = true
+function _record_equations!(log, step, e, rest...)
+    ok = _record_equation!(log, step, e)
+    _record_equations!(log, step, rest...) && ok
+end
+
+function _record_equation!(log::RunLog{F}, step, e) where F
+    history = e.state.history
+    isempty(history) && return true
+    names = _component_names(e.name, first(history))
+    log.seconds += sum(stats -> first(stats).seconds, history)
+    ok = true
+    for (k, name) ∈ enumerate(names)
+        s = _series!(log, name, e.setup.convergence)
+        its = 0
+        for stats ∈ history
+            st = stats[k]
+            push!(s.solves, (step, st))
+            its += max(st.iterations, 0)
+            if ok && !isfinite(st.initial_residual)
+                ok = false
+                _non_finite!(log, step, name, e.unknown)
+            end
+        end
+        last = history[end][k]
+        push!(s.step, step); push!(s.initial_residual, last.initial_residual)
+        push!(s.final_residual, last.final_residual); push!(s.iterations, its)
+    end
+    empty!(history)
+    ok
+end
+
+function _record_residuals!(log::RunLog{F}, r::NamedTuple, step) where F
+    ok = true
+    for (name, v) ∈ pairs(r)
+        s = _series!(log, name, zero(F))
+        push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, F(NaN))
+        push!(s.iterations, 0)
+        if ok && !isfinite(v)
+            ok = false
+            _non_finite!(log, step, name, nothing)
+        end
+    end
+    ok
+end
+
+function _non_finite!(log::RunLog, step, name, field)
+    log.non_finite === nothing || return
+    lo, hi = _extrema(field)
+    log.non_finite = (; step, name, min=lo, max=hi)
+end
+_extrema(::Nothing) = (NaN, NaN)
+_extrema(f) = (vals = _values(f); (minimum(vals), maximum(vals)))
+_values(f::AbstractScalarField) = f.values
+_values(f::AbstractVectorField) = vcat(Array(f.x.values), Array(f.y.values), Array(f.z.values))
+
+# the latest reported residual of each quantity
+latest(log::RunLog) = (; (n => log.series[n].initial_residual[end] for n ∈ log.names)...)
+
+function converged(log::RunLog)
+    isempty(log.names) && return false
+    all(n -> (s = log.series[n]; s.initial_residual[end] <= s.tolerance), log.names)
+end
+
+function diverged(log::RunLog, d)
+    any(log.names) do n
+        r = log.series[n].initial_residual
+        length(r) > d.window && r[end] >= d.growth*r[end-d.window]
+    end
+end

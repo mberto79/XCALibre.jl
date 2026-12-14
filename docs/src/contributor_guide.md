@@ -158,7 +158,7 @@ A constraint is one of two kinds, defined next to the solver that needs it:
 * `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`).
 * `TimeStepLimit`: implements `max_time_step(limit, model, config)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
 
-The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt, config)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
+The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
 
 Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
 
@@ -203,6 +203,26 @@ test_scheme(MyScheme())      # contract, consistency, assembly, order, Float32, 
 ```
 
 `XCALibre.Testing` also builds meshes in memory (`test_mesh_2d`, `test_mesh_3d`) and runs the coding rules of the CI on a file or folder (`check_conventions`).
+
+## Implementing new algorithms
+
+An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the driver, `run!(sim)`, owns the loop, the clock, the run log, stops and output. An algorithm is a struct of options, a subtype of `AbstractAlgorithm`, with these methods (from `XCALibre.Driver`; `?AbstractAlgorithm` has the contract):
+
+- `built_on(::Type{<:MyAlgorithm})`: the part of `Physics` it solves (`:flow`, `:energy`).
+- `setup(algorithm, state)`: equations and work arrays, built once; returns a `NamedTuple`. `state.model` and `state.config` are the case's `Physics` and `Configuration`; `state.region` is the region the algorithm runs on. Equations, gradients and face views are built with `region=state.region`: they then share the run's mesh and clock, and the run log records the equations.
+- `max_outer_loops(::Type{<:MyAlgorithm})`, optional: 1 for an algorithm that advances its own state on each pass, so `Runtime(outer_loops=2)` is refused when the simulation is built.
+- `start!(solver)`, optional: what the first iteration reads, once per run.
+- `iterate!(solver)`: one outer pass. `solver.params` is the algorithm; the other properties of `solver` are what `setup` returned. Models are updated with `update_models!(solver, slot)` at the slots the algorithm declares with `slots`.
+- `residuals(solver)`, optional: normalised residuals of an algorithm that calls no `solve!`; equations solved with `solve!` are logged without it.
+
+`docs/templates/algorithm_template.jl` writes a small conduction algorithm this way. Run a case with `run!(model, config; algorithm=MyAlgorithm())`, or bind it with `sim = Simulation(model, config; algorithm=MyAlgorithm())` and read `sim.status` and `sim.log` after `run!(sim)`. Check an algorithm with the conformance tests:
+
+```julia
+using XCALibre.Testing
+test_algorithm(MyAlgorithm(), () -> cavity_case(transient=true); outer_loops=(1, 2))
+```
+
+Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 
 ## Implementing new models
 ---

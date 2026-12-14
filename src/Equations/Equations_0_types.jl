@@ -75,6 +75,8 @@ SolveStats{F}() where F = SolveStats{F}(F(NaN), F(NaN), 0, false, 0.0)
 mutable struct EquationState{N,F}
     stats::NTuple{N,SolveStats{F}}
     relaxable::Bool
+    logged::Bool # bound inside a Simulation: every solve is kept in `history` until the log reads it
+    history::Vector{NTuple{N,SolveStats{F}}}
 end
 
 # descriptions record a field and options and allocate nothing; bind! makes the bound object
@@ -94,21 +96,24 @@ struct DivDescription{F,R}
 end
 
 """
-    Bindings(; mesh, schemes, boundaries, fields, clock=run_clock(F))
+    Bindings(; region, schemes, boundaries, fields)
+    Bindings(; mesh, schemes, boundaries, fields, clock=Clock(F))
 
 Binds the `grad`, `face` and `div` descriptions of a solver and its models with `bind!`. `fields`
 names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
 name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
 identical when they name the same field, gradient scheme, limiter and `limited` flag. An
 `Equation` bound with `bindings=b` reads from `b` the gradients its convection scheme and its
-`ViscousStress` term use.
+`ViscousStress` term use. Objects bound with `region=` take its mesh and clock and register their
+geometry refresh with it.
 """
 struct Bindings{K,S,B,N}
-    common::K # (; mesh, clock), given to every bound object
+    common::K # (; region, mesh, clock), given to every bound object
     schemes::S
     boundaries::B
     fields::N
     bound::Vector{Tuple{Type,AbstractField,Tuple,AbstractField}}
 end
-Bindings(; mesh, schemes, boundaries, fields::NamedTuple, clock=run_clock(_get_float(mesh))) =
-    Bindings((; mesh, clock), schemes, boundaries, fields, Tuple{Type,AbstractField,Tuple,AbstractField}[])
+Bindings(; region=nothing, mesh=region_mesh(region), schemes, boundaries, fields::NamedTuple,
+    clock=region_clock(region, mesh)) =
+    Bindings((; region, mesh, clock), schemes, boundaries, fields, Tuple{Type,AbstractField,Tuple,AbstractField}[])

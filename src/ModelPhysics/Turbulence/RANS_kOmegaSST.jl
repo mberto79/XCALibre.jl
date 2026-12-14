@@ -106,7 +106,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::KOmegaSST, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::KOmegaSST, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; solvers, schemes, runtime, boundaries) = config
@@ -140,8 +140,8 @@ function initialise(
     Ω = ScalarField(mesh)
 
     # plain gradients for cross-diffusion, limited afterwards for second-order convection
-    ∇k = Grad(k, schemes.k; mesh, bcs=boundaries.k, limited=false, buffer=turbulence.kf)
-    ∇ω = Grad(omega, schemes.omega; mesh, bcs=boundaries.omega, limited=false, buffer=turbulence.omegaf)
+    ∇k = Grad(k, schemes.k; region, bcs=boundaries.k, limited=false, buffer=turbulence.kf)
+    ∇ω = Grad(omega, schemes.omega; region, bcs=boundaries.omega, limited=false, buffer=turbulence.omegaf)
     
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
     wall = wall_scratch(mesh, boundaries, config)
@@ -150,16 +150,17 @@ function initialise(
     k_eqn = Equation(
         Time(rho, k) + Divergence(schemes.k.divergence, mdotf, k, ∇k.result) - Laplacian(mueffk, k)
         + Si(Dkf, k) == Production(Pk);
-        name=:k, mesh, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
         storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
     ω_eqn = Equation(
         Time(rho, omega) + Divergence(schemes.omega.divergence, mdotf, omega, ∇ω.result)
         - Laplacian(mueffω, omega) + Si(Dωf, omega) + Si(dkdomegadx, omega) == Source(Pω);
-        name=:omega, mesh, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
+        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
         storage=peqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage(),
         constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
 
     new_config = wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method)
+    on_geometry!(region, () -> wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method))
 
     initial_residual = ((:k, 1.0),(:omega, 1.0))
     work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω, dkdomegadx)

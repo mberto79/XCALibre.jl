@@ -23,6 +23,7 @@ import XCALibre.ModelFramework: Divergence
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
+using XCALibre.Simulate: region_mesh, region_clock
 
 
 include("Calculate_0_gradient.jl")

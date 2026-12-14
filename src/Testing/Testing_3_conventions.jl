@@ -30,8 +30,8 @@ function check_conventions(path::AbstractString)
     for file ∈ sort(files)
         # the launch layer itself defines the old idioms it replaces
         launch_layer = occursin(joinpath("src", "Multithread"), file)
-        # old call forms live here on purpose until 0.8.0
-        old_forms = endswith(file, joinpath("src", "deprecations.jl"))
+        # old call forms and today's user API live here on purpose until 0.8.0
+        old_forms = endswith(file, joinpath("src", "deprecations.jl")) || endswith(file, joinpath("src", "legacy_api.jl"))
         ex = Meta.parseall(read(file, String); filename=file)
         signatures = IdDict{Expr,Nothing}() # a definition's own signature is not a call
         _walk(ex, 0) do e, line

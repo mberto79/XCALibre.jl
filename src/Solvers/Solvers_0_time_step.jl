@@ -107,22 +107,26 @@ function update_dt!(ctrl, a::AdaptiveTimeStepping, model, config, iteration)
     TF = typeof(ctrl.dt)
     factor = minimum(map((c, Co) -> TF(target_courant(c, a)) / (Co + eps(TF)), ctrl.criteria, ctrl.courant))
     shrink = ctrl.explicit ? zero(TF) : TF(a.minShrink)
-    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.maxGrow)), config)
+    set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.maxGrow)))
 end
 
-# cell steps cfl/λ, Courant number ramped from startCo to maxCo; runtime.dt takes the
-# turbulence step (min, mean or max of the cell steps)
+# cell steps cfl/λ, Courant number ramped from startCo to maxCo
 function update_dt!(ctrl, a::LocalTimeStepping, model, config, iteration)
     TF = typeof(ctrl.dt)
-    mesh = model.domain
     frac = a.ramp > 0 ? min(one(TF), TF(iteration - 1) / TF(a.ramp)) : one(TF)
     cfl = TF(a.startCo + (a.maxCo - a.startCo) * frac)
     rate = ctrl.rate
     @. rate = cfl / (rate + TF(1e-30))
     ctrl.dt = cfl / (ctrl.max_rate[1] + TF(1e-30))
-    config.runtime.dt .= _reduce_dt(a.turbulence_dt, rate, ctrl.dt, mesh)
     return nothing
 end
+
+# runtime.dt, read by the Time terms, in a run whose algorithm sets the time itself;
+# under LocalTimeStepping the turbulence step (min, mean or max of the cell steps)
+terms_dt!(runtime, ctrl, mesh) = terms_dt!(runtime, ctrl, ctrl.mode, mesh)
+terms_dt!(runtime, ctrl, mode, mesh) = (runtime.dt .= ctrl.dt; nothing)
+terms_dt!(runtime, ctrl, a::LocalTimeStepping, mesh) =
+    (runtime.dt .= _reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh); nothing)
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
 _reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
@@ -136,11 +140,11 @@ _limit_dt!(ctrl, model, config) = _limit_dt!(ctrl, ctrl.limits, model, config)
 _limit_dt!(ctrl, ::Tuple{}, model, config) = nothing
 function _limit_dt!(ctrl, limits::Tuple, model, config)
     dt_max = global_min(minimum(map(l -> max_time_step(l, model, config), limits)), model.domain)
-    dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max), config)
+    dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing
 end
 
-set_time_step!(ctrl, dt, config) = (ctrl.dt = dt; config.runtime.dt .= dt; nothing)
+set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing) # runtime.dt is set by begin_step! or terms_dt!
 
 # host value of runtime.dt for set-up code that runs before a TimeStepControl exists
 host_dt(runtime, TF) = TF(Array(runtime.dt)[1])

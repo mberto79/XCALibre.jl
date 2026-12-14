@@ -10,11 +10,12 @@ using KernelAbstractions
 using LinearAlgebra
 using SparseMatricesCSR
 using XCALibre.Multithread
-import XCALibre.Multithread: launch_settings
+import XCALibre.Multithread: launch_settings, nonvalue
 import ScopedValues
 
 include("Simulate_0_types.jl")
 include("Simulate_1_launch.jl")
 include("Simulate_2_clock.jl")
+include("Simulate_3_region.jl")
 
 end

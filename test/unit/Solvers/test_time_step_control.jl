@@ -31,7 +31,7 @@ struct HalveEven <: XCALibre.Solve.AbstractTimeStepping
     dt::Float64
 end
 update_dt!(ctrl, ::HalveEven, model, config, iteration) =
-    iseven(iteration) && set_time_step!(ctrl, time_step(ctrl)/2, config)
+    iseven(iteration) && set_time_step!(ctrl, time_step(ctrl)/2)
 
 # 10×10 unit square, Δx = 0.1, U = (2, 0, 0): convective rate |U|/Δx = 20 in every cell
 function ts_setup(time_step; time=Transient())
@@ -62,7 +62,7 @@ end
         model, config = ts_setup(AdaptiveTimeStepping(dt=0.01, maxCo=1.0, minShrink=0.5, maxGrow=1.2))
         ctrl = TimeStepControl((ConvectiveCo(),), model, config)
         update_time_step!(ctrl, model, config, 2) # Co = 0.2: wants ×5, grows ×1.2
-        @test time_step(ctrl) ≈ 0.012 && config.runtime.dt[1] ≈ 0.012
+        @test time_step(ctrl) ≈ 0.012
         initialise!(model.momentum.U, [200.0, 0.0, 0.0]) # Co = 24: wants ×1/24, shrinks ×0.5
         update_time_step!(ctrl, model, config, 2)
         @test time_step(ctrl) ≈ 0.006
@@ -87,7 +87,7 @@ end
     @testset "limits apply in every mode" begin
         model, config = ts_setup(0.01)
         ctrl = TimeStepControl((ConvectiveCo(),), model, config; limits=(FixedBound(0.004),))
-        @test time_step(ctrl) == 0.004 && config.runtime.dt[1] == 0.004
+        @test time_step(ctrl) == 0.004
         model, config = ts_setup(AdaptiveTimeStepping(dt=0.01, maxCo=1.0, maxGrow=10.0))
         ctrl = TimeStepControl((ConvectiveCo(),), model, config; limits=(FixedBound(0.03),))
         update_time_step!(ctrl, model, config, 2)
@@ -100,7 +100,7 @@ end
         update_time_step!(ctrl, model, config, 3)
         @test time_step(ctrl) == 0.01
         update_time_step!(ctrl, model, config, 4)
-        @test time_step(ctrl) == 0.005 && config.runtime.dt[1] == 0.005
+        @test time_step(ctrl) == 0.005
         @test only(courant_numbers(ctrl)) ≈ 0.2 # at the dt before the update
     end
 
@@ -112,6 +112,7 @@ end
         ctrl = TimeStepControl((ConvectiveCo(),), model, config; explicit=true)
         update_time_step!(ctrl, model, config, 3) # Co ramped to 0.1 + 0.4·2/4 = 0.3
         @test all(cell_time_step(ctrl) .≈ 0.3 / 20) && time_step(ctrl) ≈ 0.3 / 20
+        XCALibre.Solvers.terms_dt!(config.runtime, ctrl, model.domain) # the step the Time terms read
         @test config.runtime.dt[1] ≈ 0.3 / 20
     end
 

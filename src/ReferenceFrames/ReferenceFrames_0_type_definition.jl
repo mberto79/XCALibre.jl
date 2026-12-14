@@ -3,10 +3,11 @@ export RotatingFrames2D
 export RotatingFrame
 
 
-struct RotatingFrames3D{Data,Mask,Bool}
+struct RotatingFrames3D{Data,Mask,Bool,Z}
     frames::Data
     global_mask::Mask
     polar::Bool
+    zones::Z # the frame definitions, to rebuild the mask
 end
 Adapt.@adapt_structure RotatingFrames3D
 
@@ -31,13 +32,14 @@ RotatingFrames3D(; hardware, mesh, frames, polar=false) = begin
     end
 
     Frames = FramesData(Omega, Rotaxis, X0)
-    RotatingFrames3D(Frames, global_mask, polar)
+    RotatingFrames3D(Frames, global_mask, polar, Tuple(frames))
 end
 
-struct RotatingFrames2D{Data,Mask,Bool}
+struct RotatingFrames2D{Data,Mask,Bool,Z}
     frames::Data
     global_mask::Mask
     polar::Bool
+    zones::Z # the frame definitions, to rebuild the mask
 end
 Adapt.@adapt_structure RotatingFrames2D
 
@@ -63,7 +65,7 @@ RotatingFrames2D(; hardware, mesh, frames, polar=false) = begin
     end
 
     Frames = FramesData(Omega, Rotaxis, X0)
-    RotatingFrames2D(Frames, global_mask, polar)
+    RotatingFrames2D(Frames, global_mask, polar, Tuple(frames))
 end
 
 struct FrameData

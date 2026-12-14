@@ -39,7 +39,7 @@ using Test
 
         p = model.momentum.p
         p_eqn = (-Laplacian{Linear}(FaceScalarField(mesh), p) == -Source(ScalarField(mesh))) → ScalarEquation(p, BCs.p)
-        rans, _ = XCALibre.ModelPhysics.initialise(model.turbulence, model, FaceScalarField(mesh), p_eqn, config)
+        rans, _ = XCALibre.ModelPhysics.initialise(model.turbulence, model, FaceScalarField(mesh), p_eqn, config; region=Region(:main, mesh, Clock(), (;), config))
         @test rans.∇ω isa Grad{LeastSquares}
         @test rans.∇k isa Grad{Gauss}
     end

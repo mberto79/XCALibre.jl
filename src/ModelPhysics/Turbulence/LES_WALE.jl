@@ -74,7 +74,7 @@ Returns a structure holding the fields and data needed for this model
 
 """
 function initialise(
-    turbulence::WALE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::WALE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; solvers, schemes, runtime, boundaries) = config
@@ -82,9 +82,10 @@ function initialise(
     
     Δ = ScalarField(mesh)
 
-    delta!(Δ, mesh, config)
     (; coeffs) = model.turbulence
-    @. Δ.values = (Δ.values*coeffs.C)^2.0
+    scaled_delta!() = (delta!(Δ, mesh, config); @. Δ.values = (Δ.values*coeffs.C)^2.0; nothing)
+    scaled_delta!()
+    on_geometry!(region, scaled_delta!)
     
     return WALEModel(
         turbulence, 

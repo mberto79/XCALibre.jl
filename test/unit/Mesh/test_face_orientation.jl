@@ -73,7 +73,7 @@ closure, nsign_ok, total_area = check_2d_mesh(UNV2D_mesh(dart_file))
 @test nsign_ok
 @test total_area ≈ 1.0
 
-# ---- compute_3d_geometry! end to end: faces in arbitrary node order are reoriented ---------
+# ---- orient_faces! end to end: faces in arbitrary node order are reoriented ----------------
 # (FOAM3D_mesh keeps OpenFOAM's orientation; UNV3D_mesh builds faces in arbitrary order and
 # relies on this.)
 mesh = FOAM3D_mesh(pkgdir(XCALibre, "examples", "0_GRIDS", "OF_pitzDaily", "polyMesh"), scale=1)
@@ -82,5 +82,5 @@ reversed = 1:7:length(mesh.faces)
 for f in reversed
     reverse!(@view mesh.face_nodes[mesh.faces[f].nodes_range])
 end
-XCALibre.Mesh.compute_3d_geometry!(mesh; orient_faces=true)
+compute_geometry!(orient_faces!(mesh))
 @test all(isapprox(face.normal, n; atol=1e-12) for (face, n) in zip(mesh.faces, reference_normals))

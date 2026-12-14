@@ -1,261 +1,174 @@
-export simple!
+export simple!, SIMPLE, SIMPLEC
 
 """
-    simple!(model_in, config;
-        output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
+    simple!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true,
         transpose_stress=true, consistent=false)
 
-Incompressible variant of the SIMPLE algorithm to solving coupled momentum and mass conservation equations.
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC. Incompressible solvers only (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
-- `transpose_stress` include the explicit viscous stress ∇·(ν_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
-- `consistent` use the consistent (SIMPLEC) pressure–velocity coupling (default = `false`). The pressure equation and the velocity and face-flux corrections then use rDt = V/(a_P + Σ a_N), the inverse row sum of the under-relaxed momentum matrix, instead of rD = V/a_P, with the terms (rDt - rD)∇p added to the predicted velocity and face fluxes. rDt does not shrink with the velocity relaxation factor, so the pressure correction is not over-damped and pressure needs little or no under-relaxation; the converged solution is unchanged. Rows with Σ_N a_N + a_P ≤ 10⁻³ a_P keep rD
-
-# Output
-
-This function returns a `NamedTuple` for accessing the residuals (e.g. `residuals.Ux`) with the following entries:
-
-- `Ux` Vector of x-velocity residuals for each iteration.
-- `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of y-velocity residuals for each iteration.
-- `p` Vector of pressure residuals for each iteration.
+Runs the steady incompressible case `model` with the SIMPLE algorithm (`consistent=true`: SIMPLEC),
+as `run!(model, config)` does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of
+each iteration.
+"""
+simple!(model, config; consistent=false, ncorrectors=0, pref=nothing, kwargs...) =
+    run!(model, config; algorithm=(consistent ? SIMPLEC : SIMPLE)(; ncorrectors, pref), kwargs...)
 
 """
-function simple!(
-    model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    petsc_options="", restart=nothing, transpose_stress=true, consistent=false
-    )
-    check_distributed_support(:SIMPLE, model)
-    reject_crank_nicolson(config.schemes, "simple!",
-        "a steady solver has no time levels; use SteadyState")
+    SIMPLE(; ncorrectors=0, pref=nothing)
+    SIMPLEC(; ncorrectors=0, pref=nothing)
 
-    residuals = with_clock(_get_float(model.domain)) do
-        setup_incompressible_solvers(
-            SIMPLE, model, config;
-            output=output,
-            pref=pref,
-            ncorrectors=ncorrectors,
-            inner_loops=inner_loops, progress=progress,
-            petsc_options=petsc_options,
-            restart=restart,
-            transpose_stress=transpose_stress,
-            consistent=consistent
-            )
-    end
+Steady pressure–velocity coupling for incompressible flow: momentum predictor, pressure equation
+from the predicted flux H/a_P, flux and velocity corrections. `ncorrectors`: non-orthogonal
+correction passes of the pressure equation; `pref`: pressure reference value for cases with no
+fixed-pressure boundary.
 
-    return residuals
+SIMPLEC (consistent coupling) uses rDt = V/(a_P + Σ a_N), the inverse row sum of the under-relaxed
+momentum matrix, in place of rD = V/a_P in the pressure equation and the corrections, with the
+terms (rDt - rD)∇p added to the predicted velocity and face fluxes. rDt does not shrink with the
+velocity relaxation factor, so pressure needs little or no under-relaxation; the converged
+solution is unchanged. Rows with Σ_N a_N + a_P ≤ 10⁻³ a_P keep rD.
+"""
+@kwdef struct SIMPLE{P} <: AbstractAlgorithm
+    ncorrectors::Int = 0
+    pref::P = nothing
 end
 
-# Setup for all incompressible algorithms
-function setup_incompressible_solvers(
-    solver_variant, model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    petsc_options="", restart=nothing, transpose_stress=true, consistent=false
-    )
+@kwdef struct SIMPLEC{P} <: AbstractAlgorithm
+    ncorrectors::Int = 0
+    pref::P = nothing
+end
 
-    (; solvers, schemes, runtime, hardware, boundaries) = config
+const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 
-    @info "Extracting configuration and input fields..."
+built_on(::Type{<:SIMPLEFamily}) = :flow
+slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
+default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 
+# fields, equations and the turbulence model shared by SIMPLE, PISO and SIMPLE_MRF; `source` is an
+# explicit momentum source (the rotating-frame term)
+function incompressible_setup(algorithm, state; source=nothing)
+    (; model, config, petsc_options) = state
+    transpose_stress = get(state, :transpose_stress, true)
+    (; solvers, schemes, runtime, boundaries) = config
     (; U, p, Uf, pf) = model.momentum
     mesh = model.domain
 
-    @info "Pre-allocating fields..."
-
-    bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+    bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p))
     ∇p = bind!(bindings, grad(p; buffer=pf))
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
-
     gradU = bind!(bindings, grad(U; buffer=Uf)) # also feeds the LinearUpwind face reconstruction
 
-    @info "Defining models..."
-
-    U_eqn = Equation(
-        Time(U) + Divergence(mdotf, U) - _viscous_stress(nueff, U, cell_nueff(model.fluid.nu, model.turbulence), transpose_stress) == 0;
-        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+    U_terms = Time(U) + Divergence(mdotf, U) -
+        viscous_stress(state.region, nueff, U, cell_nueff(model.fluid.nu, model.turbulence), transpose_stress)
+    U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, petsc_options)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
-        name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
-        relaxation=Explicit(), correctors=ncorrectors, grad=∇p, petsc_options)
+        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
-    @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config; region=state.region)
+    (; model, config, transpose_stress, U, p, mdotf, nueff, rDf, divHv,
+        ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
+end
 
-    # only SIMPLE takes `consistent`, only PISO `inner_loops`
-    variant_kwargs = solver_variant === SIMPLE ? (; consistent) : (; inner_loops)
-    residuals = solver_variant(
-        model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU, fields=(; mdotf, nueff, rDf, divHv),
-        output, pref, progress, restart, transpose_stress, variant_kwargs...)
-
-    return residuals
-end # end function
-
-function SIMPLE(
-    model, turbulenceModel, ∇p, U_eqn, p_eqn, config; gradU, fields,
-    output=VTK(), pref=nothing, progress=true, restart=nothing, transpose_stress=true, consistent=false
-    )
-
-    # Extract model variables and configuration
-    (; U, p, Uf, pf) = model.momentum
-    (; nu) = model.fluid
+# what the first iteration reads
+function incompressible_start!(solver, Uface)
+    (; model, config, U, p, mdotf, nueff, ∇p, gradU, transpose_stress) = solver
     mesh = model.domain
-    (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
-    check_steady_runtime(model, runtime)
-    (; iterations, write_interval,dt) = runtime
-    (; backend) = hardware
-
-    distributed = is_distributed_mesh(mesh)
-    is3d = _base_mesh(mesh) isa Mesh3
-
-    dt_host = host_dt(runtime, _get_float(mesh))
-
-    postprocess = convert_time_to_iterations(postprocess,model,dt_host,iterations)
-    (; mdotf, nueff, rDf, divHv) = fields
-
-    # a negative write_interval writes nothing, so the writer (host mesh copy, VTK strings) is never built
-    outputWriter = signbit(write_interval) ? nothing : initialise_writer(output, model.domain)
-    attach_state!(outputWriter, mdotf, config.runtime.dt)
-
-    @info "Allocating working memory..."
-
-    # Define aux fields
-    gradUT = T(gradU)
-    S = StrainRate(gradU, gradUT, U, Uf)
-
-    Hv = VectorField(mesh)
-    rD = ScalarField(mesh)
-    rDt = consistent ? ScalarField(mesh) : rD # consistent coupling coefficient (aliases rD if off)
-    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
-    pface = FaceView(p; mesh, bcs=boundaries.p, buffer=pf)
-    div_Hv = Div(mdotf; mesh, result=divHv)
-
-    TF = _get_float(mesh)
-
-    # Pre-allocate vectors to hold residuals
-    R_ux = zeros(TF, iterations)
-    R_uy = zeros(TF, iterations)
-    R_uz = zeros(TF, iterations)
-    R_p = zeros(TF, iterations)
-
-    # Initial calculations
-    time = zero(TF) # assuming time=0
-    clock = ∇p.clock
-    clock.time = time
-    start, _ = restart_fields!(mesh, model, restart, config)
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    flux!(mdotf, Uface)
-    continue_flux!(mdotf, model.momentum, mesh, restart)
-    restart_flux!(mesh, mdotf, restart, config)
+    first_flux!(mdotf, solver.region.clock, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
-
-    transpose_stress && prime_face_nut!(model, boundaries, config)
-    update_nueff!(nueff, nu, model.turbulence)
-
-    @info "Starting SIMPLE loops..."
-
-    bar = _progress_bar(iterations, progress && !distributed)
-
-
-    for iteration ∈ start+1:iterations
-        time = iteration
-        clock.time = time
-
-        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p))
-
-        # Pressure correction
-        H!(Hv, rD, U_eqn.eqn)
-        consistent && consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn, config)
-        interpolate!(rDf, rDt)
-        correct_interpolation_periodic(rDf, rDt, boundaries.U, config)
-
-        flux!(mdotf, Hvface)
-        if consistent # face and cell parts, after the fluxes were built from H/a_P
-            interpolate!(pface)
-            consistent_flux!(mdotf, nothing, rDt, rD, p, pf, config)
-            consistent_H!(Hv, rDt, rD, ∇p, config)
-        end
-        div!(div_Hv)
-
-        rp = solve!(p_eqn; reference=pref).initial_residual
-
-        # Flux correction must use the unrelaxed pressure solution so that the
-        # pressure equation removes the full predicted continuity error. Pressure
-        # relaxation applies only to the momentum/velocity correction.
-        correct_mass_flux!(
-            mdotf, p_eqn.eqn, config;
-            previous=boundary_reference(p_eqn), time=time,
-            nonorthogonal=p_eqn.correction)
-
-        relax!(p_eqn)
-        grad!(∇p)
-        correct_velocity!(U, Hv, ∇p, rDt)
-
-        turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config) # pre-solve copy: scratch after relax!
-        update_nueff!(nueff, nu, model.turbulence)
-
-        R_ux[iteration] = rx
-        R_uy[iteration] = ry
-        R_uz[iteration] = rz
-        R_p[iteration] = rp
-
-        Uz_convergence = is3d ? rz <= solvers.U.convergence : true
-
-        if (R_ux[iteration] <= solvers.U.convergence &&
-            R_uy[iteration] <= solvers.U.convergence &&
-            Uz_convergence &&
-            R_p[iteration] <= solvers.p.convergence &&
-            turbulenceModel.state.converged)
-
-            if !isnothing(bar)
-                bar.n = iteration
-                finish!(bar)
-            end
-            is_report_rank(mesh) && @info "Simulation converged in $iteration iterations!"
-            if !signbit(write_interval)
-                outputWriter === nothing || save_output(model, outputWriter, iteration, time, config)
-                save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
-            end
-            break
-        end
-
-        isnothing(bar) || ProgressMeter.next!(
-            bar, showvalues = [
-                (:iter,iteration),
-                (:Ux, R_ux[iteration]),
-                (:Uy, R_uy[iteration]),
-                (:Uz, R_uz[iteration]),
-                (:p, R_p[iteration]),
-                turbulenceModel.state.residuals...
-                ]
-            )
-
-        runtime_postprocessing!(postprocess,iteration,iterations,S,time,config)
-
-        if iteration%write_interval + signbit(write_interval) == 0
-            outputWriter === nothing || save_output(model, outputWriter, iteration, time, config)
-            save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
-        end
-
-    end # end for loop
-
-    store_flux!(model.momentum, mdotf)
-    return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p)
+    transpose_stress && prime_face_nut!(model, config.boundaries, config)
+    update_nueff!(nueff, model.fluid.nu, model.turbulence)
+    nothing
 end
+
+function setup(algorithm::SIMPLEFamily, state)
+    (; model, config) = state
+    check_distributed_support(:SIMPLE, model)
+    reject_crank_nicolson(config.schemes, "simple!",
+        "a steady solver has no time levels; use SteadyState")
+    check_steady_runtime(model, config.runtime)
+    base = incompressible_setup(algorithm, state)
+    mesh = model.domain
+    (; U, p, mdotf, divHv, gradU) = base
+    (; boundaries) = base.config
+    (; Uf, pf) = model.momentum
+    S = StrainRate(gradU, T(gradU), U, Uf)
+    Hv = VectorField(mesh)
+    rD = ScalarField(mesh)
+    rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
+    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
+    div_Hv = Div(mdotf; mesh, result=divHv)
+    (; base..., S, Hv, rD, rDt, Uface, Hvface, pface, div_Hv)
+end
+
+start!(solver::Bound{<:SIMPLEFamily}) = incompressible_start!(solver, solver.Uface)
+
+function iterate!(solver::Bound{<:SIMPLEFamily})
+    (; config, U, p_eqn, U_eqn, ∇p, Hv, rDt, div_Hv, mdotf) = solver
+    (; pref) = solver.params
+
+    update_models!(solver, BeforeFlow())
+    solve!(U_eqn, -∇p)
+
+    predicted_flux!(solver)
+    div!(div_Hv)
+
+    solve!(p_eqn; reference=pref)
+
+    # Flux correction must use the unrelaxed pressure solution so that the
+    # pressure equation removes the full predicted continuity error. Pressure
+    # relaxation applies only to the momentum/velocity correction.
+    correct_mass_flux!(
+        mdotf, p_eqn.eqn, config;
+        previous=boundary_reference(p_eqn), time=solver.region.clock.time,
+        nonorthogonal=p_eqn.correction)
+
+    relax!(p_eqn)
+    grad!(∇p)
+    correct_velocity!(U, Hv, ∇p, rDt)
+
+    if last_pass(solver)
+        update_models!(solver, AfterFlow())
+        update_nueff!(solver.nueff, solver.model.fluid.nu, solver.model.turbulence)
+    end
+end
+
+function predicted_flux!(solver::Bound{<:SIMPLE})
+    (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
+    H!(Hv, rD, U_eqn.eqn)
+    interpolate_periodic!(rDf, rD, config.boundaries.U, config)
+    flux!(mdotf, Hvface)
+end
+
+function predicted_flux!(solver::Bound{<:SIMPLEC})
+    (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
+    H!(Hv, rD, U_eqn.eqn)
+    consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn, config)
+    interpolate_periodic!(rDf, rDt, config.boundaries.U, config)
+    flux!(mdotf, Hvface)
+    # face and cell parts, after the fluxes were built from H/a_P
+    interpolate!(pface)
+    consistent_flux!(mdotf, nothing, rDt, rD, p, pface.result, config)
+    consistent_H!(Hv, rDt, rD, ∇p, config)
+end
+
+# today's output of the solver's fields
+save_fields(solver::Bound, writer, step, time) =
+    save_output(solver.model, writer, step, time, solver.config)
+
+# the turbulence model of today's Physics, after the velocity correction
+update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
+_update_turbulence!(solver) = turbulence!(solver.turbulenceModel, solver.model, solver.S,
+    solver.p_eqn.presolve, solver.region.clock.time, solver.config) # pre-solve copy: scratch after relax!
 
 ### TEMP LOCATION FOR PROTOTYPING
 
@@ -353,6 +266,10 @@ end
 end
 
 ### Correct interpolation at periodic boundaries
+
+# face interpolation with the shared value on periodic pairs
+interpolate_periodic!(phif, phi, BCs, config) =
+    (interpolate!(phif, phi); correct_interpolation_periodic(phif, phi, BCs, config))
 
 function correct_interpolation_periodic(phif, phi, BCs, config)
     (; backend) = config.hardware

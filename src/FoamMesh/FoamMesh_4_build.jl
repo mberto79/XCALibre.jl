@@ -24,6 +24,6 @@ function FOAM3D_mesh(mesh_file; scale=1, integer_type=Int32, float_type=Float64)
         connectivity = connect_mesh(foamdata, integer_type, Float64)
         generate_mesh(foamdata, connectivity, integer_type, Float64)
     end
-    mesh = compute_geometry!(mesh)
+    Mesh.compute_geometry!(mesh) # OpenFOAM defines the face orientation
     return Mesh.convert_mesh_float(mesh, float_type)
 end

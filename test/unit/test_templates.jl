@@ -31,3 +31,19 @@ Base.include(scheme_template, joinpath(@__DIR__, "..", "..", "docs", "templates"
     @test matrix(QUICK()) == matrix(LinearUpwind()) == matrix(Upwind())
     @test matrix(Bounded(QUICK())) == matrix(Bounded(LinearUpwind())) == matrix(BoundedUpwind())
 end
+
+algorithm_template = Module(:algorithm_template)
+Base.include(algorithm_template, joinpath(@__DIR__, "..", "..", "docs", "templates", "algorithm_template.jl"))
+
+@testset "algorithm template" begin
+    # three solves per pass are logged as one entry per step, with the iterations of all three
+    model, config = conduction_case(iterations=2)
+    sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
+    @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+end
+
+# the built-in algorithms on the small cases
+test_algorithm(HeatConduction(), () -> conduction_case(transient=false))
+test_algorithm(SIMPLE(pref=0.0), () -> cavity_case())
+test_algorithm(SIMPLEC(pref=0.0), () -> cavity_case())
+test_algorithm(PISO(pref=0.0), () -> cavity_case(transient=true); outer_loops=(1, 2))

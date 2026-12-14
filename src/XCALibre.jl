@@ -23,6 +23,7 @@ include("IOFormats/IOFormats.jl")
 include("ModelPhysics/ModelPhysics.jl")
 include("Postprocess/Postprocess.jl")
 include("ReferenceFrames/ReferenceFrames.jl")
+include("Driver/Driver.jl")
 include("Solvers/Solvers.jl")
 include("Distribute/Distribute.jl")
 include("Preprocess/Preprocess.jl")
@@ -43,6 +44,7 @@ using Reexport
 @reexport using XCALibre.Simulate
 @reexport using XCALibre.Postprocess
 @reexport using XCALibre.ReferenceFrames
+@reexport using XCALibre.Driver
 @reexport using XCALibre.Solvers
 @reexport using XCALibre.Distribute
 @reexport using XCALibre.Preprocess
@@ -54,6 +56,7 @@ using Reexport
 using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperators
 using ProgressMeter, Printf, Adapt
 
+include("legacy_api.jl")
 include("deprecations.jl")
 include("precompile.jl")
 

@@ -21,3 +21,10 @@ function prime_face_nut!(model, boundaries, config)
     ModelPhysics.correct_eddy_viscosity!(nutf, boundaries.nut, model, config)
     nothing
 end
+
+# the stress term with its cell view declared on the region, as the flow model will from stage 7a;
+# `explicit=false` (a solver's transpose_stress=false) leaves out the explicit part
+function viscous_stress(region, mu, U, cell, explicit)
+    cell_view!(region, mu, cell)
+    explicit ? ViscousStress(mu, U) : _viscous_stress(mu, U, nothing, false)
+end

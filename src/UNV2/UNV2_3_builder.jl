@@ -46,7 +46,6 @@ function build_mesh(points, elements, boundaryElements, ::Type{TI}, ::Type{TF}) 
     cells, faces, nodes, boundaries = generate(points, elements, boundaryElements, bfaces)
     connect!(cells, faces, nodes, boundaries, bfaces)
     mesh = Mesh2(cells, faces, boundaries, nodes)
-    process_geometry!(mesh)
     Mesh.convert_mesh_float(update_mesh_format(mesh, TI, Float64), TF)
 end
 
@@ -62,13 +61,6 @@ end
 function connect!(cells, faces, nodes, boundaries, bfaces)
     face_cell_connectivity!(cells, faces, nodes)
     boundary_connectivity!(boundaries, faces, bfaces)
-end
-
-function process_geometry!(mesh::Mesh2{TI,TF}) where {TI,TF}
-    (; cells, faces, nodes) = mesh
-    cell_centres!(cells, nodes)
-    cell_centres!(faces, nodes)
-    geometry!(mesh)
 end
 
 # SUPPORT FUNCTIONS
@@ -266,26 +258,4 @@ function boundary_connectivity!(
             end
         end
     end
-end
-
-# GEOMETRY FUNCTIONS
-
-function face_centres!(faces, nodes)
-    @inbounds for fID ∈ eachindex(faces)
-        face = faces[fID]
-        nodesID = face.nodesID
-        centre = geometric_centre(nodes, nodesID) # from Mesh module (geometry)
-        face = @set face.centre = centre 
-        faces[fID] = face
-    end 
-end
-
-function cell_centres!(cells, nodes)
-    @inbounds for cID ∈ eachindex(cells)
-        cell = cells[cID]
-        nodesID = cell.nodesID
-        centre = geometric_centre(nodes, nodesID) # from Mesh module (geometry)
-        cell = @set cell.centre = centre 
-        cells[cID] = cell
-    end 
 end

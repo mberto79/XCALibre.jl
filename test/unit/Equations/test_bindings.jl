@@ -35,7 +35,7 @@ using Test
 
     # an equation reads the declared gradient; its ViscousStress term needs one
     nu = FaceScalarField(mesh)
-    eq(bindings) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, mesh,
+    eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
         bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
         convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1, write_interval=-1, time_step=1), bindings)
     U_eqn = eq(b)
@@ -43,4 +43,11 @@ using Test
     @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
     @test U_eqn.eqn.model.terms[1].grad === ∇U.result
     @test_throws ArgumentError eq(nothing)
+    @test U_eqn.stress.cell === nothing
+    # bound in a region, the term reads the cell view declared there for its face viscosity
+    region = Region(:main, mesh, Clock(), (;), nothing)
+    nuc = ConstantScalar(1e-3)
+    cell_view!(region, nu, nuc)
+    U_eqn = eq(b; region)
+    @test U_eqn.stress.cell === nuc && region.equations == [U_eqn]
 end

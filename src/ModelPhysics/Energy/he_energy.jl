@@ -110,7 +110,7 @@ end
 # Unified initialise
 function initialise(
     energy::Union{SensibleEnthalpy, InternalEnergy},
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, rho, peqn, config
+    model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, rho, peqn, config; region
     ) where {T1,F,SO,M,Tu,E,D,BI}
 
     (; he, T, S_he) = energy
@@ -130,14 +130,14 @@ function initialise(
     is_second_order(hs) && !(hs isa Union{LinearUpwind,LimitedLinearUpwind}) && throw(ArgumentError(
         "$(typeof(hs)) is not available for he: of the schemes that need a gradient, he takes LinearUpwind and Limited(LinearUpwind())"))
     # the internal-energy equation has no kinetic-energy flux
-    cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh) : nothing
-    cg = he_convection_gradient(schemes.he, he, mesh, boundaries.he, cgK)
+    cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh, region) : nothing
+    cg = he_convection_gradient(schemes.he, he, mesh, region, boundaries.he, cgK)
 
     # convection bound already: its gradient is set by kinetic_face! or refreshed in energy!
     energy_eqn = Equation(
         Time(rho, he) + Divergence(schemes.he.divergence, mdotf, he, _result(cg)) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi);
-        name=:he, mesh, bcs=boundaries.he, schemes=schemes.he, solver=solvers.he, runtime, storage=peqn)
+        name=:he, region, bcs=boundaries.he, schemes=schemes.he, solver=solvers.he, runtime, storage=peqn)
 
     init_residual = (:he, 1.0)
     state = ModelState(init_residual, false)
@@ -389,12 +389,12 @@ struct KineticGradient{G,S}
 end
 Adapt.@adapt_structure KineticGradient
 
-kinetic_convection_gradient(s::Schemes, K, mesh) = is_second_order(s.divergence) ?
-    KineticGradient(Grad(K, s; mesh, bcs=nothing, limited=false), ScalarField(mesh)) : nothing
+kinetic_convection_gradient(s::Schemes, K, mesh, region) = is_second_order(s.divergence) ?
+    KineticGradient(Grad(K, s; region, mesh, bcs=nothing, limited=false), ScalarField(mesh)) : nothing
 
 # gradient of he for second-order schemes, limited with that of K when the kinetic flux is present
-he_convection_gradient(s::Schemes, he, mesh, bcs, cgK) = is_second_order(s.divergence) ?
-    Grad(he, s; mesh, bcs, limited=isnothing(cgK)) : nothing
+he_convection_gradient(s::Schemes, he, mesh, region, bcs, cgK) = is_second_order(s.divergence) ?
+    Grad(he, s; region, mesh, bcs, limited=isnothing(cgK)) : nothing
 
 _result(::Nothing) = nothing
 _result(g::Grad) = g.result

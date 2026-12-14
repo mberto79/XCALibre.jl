@@ -130,6 +130,12 @@ Solve.global_sum(v, dm::DistributedMesh) =
 Solve.global_min(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, min, getfield(dm, :comm)))
 Solve.n_owned_cells(dm::DistributedMesh) = getfield(dm, :partition).n_owned
+
+# the driver's stop flags: one all-reduce per step, so every rank takes the same branch
+Driver.combine_flags(dm::DistributedMesh, mask::UInt8) =
+    (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(mask, |, getfield(dm, :comm)))
+Driver.n_ranks(dm::DistributedMesh) = MPI.Comm_size(getfield(dm, :comm))
+Driver._dims(dm::DistributedMesh) = Driver._dims(getfield(dm, :mesh))
 Solve.global_cell_index(dm::DistributedMesh, i) = getfield(dm, :orig_cells)[i]
 
 # global_max seam: Courant dt must be identical on every rank

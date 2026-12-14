@@ -1,178 +1,59 @@
-export laplace!
-export LAPLACE
-export setup_laplace_solver
-
+export laplace!, HeatConduction
 
 """
-    laplace!(model_in, config; 
-        output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true)
+    laplace!(model, config; output=VTK(), progress=true, petsc_options="")
 
+Solves the heat conduction equation of `energy = Energy{Conduction}()` on `model.domain`, steady
+or transient, as `run!(model, config)` does. With a `NonUniform` solid, `k` and `cp` are recomputed
+every iteration.
 
-Top-level entry point for solving the Laplace (heat conduction) equation on `model.domain`.  
-Optionally runs in steady or transient mode and can call Conduction energy model for high fidelity (k and cp are recomputed at each iteration).
-
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC. Incompressible solvers only (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
-
-# Output
-
-This function returns a `NamedTuple` for accessing the residuals (e.g. `residuals.Ux`) with the following entries:
-
-- `T` Vector of T residuals for each iteration.
+Returns a `NamedTuple` with `T`, the temperature residual of each iteration.
+"""
+laplace!(model, config; kwargs...) = run!(model, config; kwargs...)
 
 """
-function laplace!(
-    model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    petsc_options=""
-    )
+    HeatConduction()
+
+Algorithm for heat conduction, `ρ cₚ ∂T/∂t = ∇·(k∇T)`, built on `energy = Conduction()`: one solve
+of `T` per iteration; a `NonUniform` solid updates `k` and `cₚ` after it.
+"""
+struct HeatConduction <: AbstractAlgorithm end
+
+built_on(::Type{<:HeatConduction}) = :energy
+default_algorithm(::Conduction, time) = HeatConduction()
+
+function setup(::HeatConduction, state)
+    (; model, config, petsc_options) = state
     check_distributed_support(:Laplace, model)
     model.time isa Steady ?
         reject_crank_nicolson(config.schemes, "laplace! for a steady model",
             "a steady solve has no time levels; use SteadyState") :
         check_time_schemes(config.schemes)
-
-    residuals = setup_laplace_solver(
-        LAPLACE, model, config;
-        output=output,
-        pref=pref,
-        ncorrectors=ncorrectors,
-        inner_loops=inner_loops, progress=progress,
-        petsc_options=petsc_options
-        )
-
-    return residuals
-end
-
-
-function setup_laplace_solver(
-    solver_variant, model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    petsc_options=""
-    )
-
-    (; solvers, schemes, runtime, hardware, boundaries) = config
-    (; iterations, write_interval, dt) = runtime
-    (; backend) = hardware
-
+    check_steady_runtime(model, config.runtime)
+    (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy
-
     (; k, kf, cp, rho, rhocp, rDf) = model.solid
-
     mesh = model.domain
-
-
-    source_field = ScalarField(mesh) #0.0 field
-
-
-    @info "Defining models..."
+    source_field = ScalarField(mesh)
     T_eqn = Equation(
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
-        name=:T, mesh, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=Explicit(),
+        name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=Explicit(),
         petsc_options)
-
-    @info "Initialising energy model..."
-    energyModel = initialise(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
-
-
-
-    # The part that was previously inside the solver
-    
-    outputWriter = initialise_writer(output, model.domain) 
+    energyModel = initialise(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config; region=state.region)
     interpolate!(Tf, T)
-
-    @info "Allocating working memory..."
-
-    TF = _get_float(mesh)
-    R_T = ones(TF, iterations)
-    
-    # Initial calculations
-    time = zero(TF) # assuming time=0
-
-
-    residuals  = solver_variant(
-        model, T_eqn, config; 
-        output=output,
-        pref=pref, 
-        ncorrectors=ncorrectors, 
-        inner_loops=inner_loops, progress=progress,
-        outputWriter, R_T, time)
-
-    return residuals
+    (; T_eqn, energyModel, model, config)
 end
 
-function LAPLACE(
-    model, T_eqn, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    outputWriter, R_T, time
-    )
+start!(solver::Bound{<:HeatConduction}) = sync!(solver.model.energy.T, solver.model.domain, solver.config)
 
-    (; T, Tf) = model.energy
-    (; k, kf, cp, rho, rhocp, rDf) = model.solid
-    mesh = model.domain
-    (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
-    check_steady_runtime(model, runtime)
-    (; iterations, write_interval, dt) = runtime
-    (; backend) = hardware
-
-    distributed = is_distributed_mesh(mesh)
-
-    dt_host = host_dt(runtime, _get_float(mesh))
-
-    postprocess = convert_time_to_iterations(postprocess,model,dt_host,iterations)
-    @info "Starting LAPLACE loops..."
-    bar = _progress_bar(iterations, progress && !distributed)
-
-    sync!(T, mesh, config) # prime ghosts (no-op serial)
-    clock = T_eqn.clock
-    for iteration ∈ 1:iterations
-        time = iteration*dt_host
-        clock.time = time
-
-        rt = solve!(T_eqn).initial_residual
-
-        if typeof(model.solid) <: NonUniform
-            energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
-        end
-
-        R_T[iteration] = rt
-
-        if (R_T[iteration] <= solvers.convergence) && (typeof(model.time) <: Steady)
-            if !isnothing(bar)
-                bar.n = iteration
-                finish!(bar)
-            end
-            is_report_rank(mesh) && @info "Simulation converged in $iteration iterations!"
-            if !signbit(write_interval)
-                outputWriter === nothing || save_output(model, outputWriter, iteration, time, config)
-            end
-
-            break
-        end
-
-        isnothing(bar) || ProgressMeter.next!(
-            bar, showvalues = [
-                (:time, iteration*dt_host),
-                (:T_residual, R_T[iteration])
-                ]
-            )
-
-        runtime_postprocessing!(postprocess,iteration,iterations,nothing,time,config)
-        if iteration%write_interval + signbit(write_interval) == 0
-            outputWriter === nothing || save_output(model, outputWriter, iteration, time, config)
-            save_postprocessing(postprocess,iteration,time,mesh,outputWriter,config.boundaries)
-        end
-
-    end # end for loop
-
-    return (T=R_T,)
+function iterate!(solver::Bound{<:HeatConduction})
+    (; T_eqn, energyModel, model, config) = solver
+    solve!(T_eqn)
+    if model.solid isa NonUniform
+        (; T) = model.energy
+        (; k, kf, cp, rho, rhocp, rDf) = model.solid
+        energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
+    end
 end
 
 function ModelPhysics.save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config

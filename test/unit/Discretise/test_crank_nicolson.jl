@@ -26,7 +26,7 @@ struct CNTimeSteps{V} <: XCALibre.Solve.AbstractTimeStepping
 end
 XCALibre.Solve.initial_time_step(s::CNTimeSteps) = s.dts[1]
 XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
-    iteration <= length(s.dts) && XCALibre.Solvers.set_time_step!(ctrl, s.dts[iteration], config)
+    iteration <= length(s.dts) && XCALibre.Solvers.set_time_step!(ctrl, s.dts[iteration])
 
 @testset "Crank-Nicolson temporal accuracy" begin
 

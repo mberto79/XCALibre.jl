@@ -18,6 +18,9 @@ _kernel_field(t::TensorField, m=()) = TensorField(
 refresh_gradient!(g) = nothing
 _refresh_gradients!(terms) = (map(t -> refresh_gradient!(t.grad), terms); nothing)
 
+# the time step only; run control is host data
+_kernel_runtime(runtime) = adapt(KernelView(), runtime)
+
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
 _kernel_model(model, mesh, extra=()) = begin
     m = (; face_gDiff=mesh.face_gDiff)
@@ -57,7 +60,7 @@ function discretise!(
     ndrange = length(cells)
     kernel! = _sized(_discretise_vector_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval0,
-        diag_nz, face_nz, bx, by, bz, _kernel_field(prev), runtime, _kernel_field(rho_prev))
+        diag_nz, face_nz, bx, by, bz, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
     # # KernelAbstractions.synchronize(backend)
 end
 
@@ -134,7 +137,7 @@ function discretise!(
     ndrange = length(cells)
     kernel! = _sized(_discretise_scalar_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval,
-        diag_nz, face_nz, b, _kernel_field(prev), runtime, _kernel_field(rho_prev))
+        diag_nz, face_nz, b, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
     # # KernelAbstractions.synchronize(backend)
 end
 

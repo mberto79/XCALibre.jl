@@ -22,12 +22,12 @@ using Logging: with_logger, NullLogger
                     bcs = rans ? (; U, p, k=turb(0.01, Zerogradient), omega=turb(100.0, Zerogradient),
                         nut=turb(1e-4, Extrapolated)) : (; U, p)
                     ts = time isa Steady ? SteadyState : Euler
-                    setup(s) = SolverSetup(solver=s, preconditioner=Jacobi(), convergence=1e-7,
+                    settings(s) = SolverSetup(solver=s, preconditioner=Jacobi(), convergence=1e-7,
                         relax=time isa Steady ? 0.7 : 1.0, rtol=1e-3)
-                    solvers = (U=setup(Bicgstab()), p=setup(Cg()))
+                    solvers = (U=settings(Bicgstab()), p=settings(Cg()))
                     schemes = (U=Schemes(time=ts, divergence=Upwind), p=Schemes(time=ts))
                     if rans
-                        solvers = (; solvers..., k=setup(Bicgstab()), omega=setup(Bicgstab()))
+                        solvers = (; solvers..., k=settings(Bicgstab()), omega=settings(Bicgstab()))
                         schemes = (; schemes..., k=Schemes(time=ts, divergence=Upwind),
                             omega=Schemes(time=ts, divergence=Upwind))
                     end

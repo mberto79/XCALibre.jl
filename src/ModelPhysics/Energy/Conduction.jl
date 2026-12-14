@@ -30,7 +30,7 @@ end
 
 
 function initialise(
-    energy::Conduction, model::Physics{T1,F,SO,M,Tu,E,D,BI}, T_field, rDf, rhocp_field, k, kf, cp, rho, config
+    energy::Conduction, model::Physics{T1,F,SO,M,Tu,E,D,BI}, T_field, rDf, rhocp_field, k, kf, cp, rho, config; region
 ) where {T1,F,SO,M,Tu,E,D,BI}
 
     if typeof(model.solid) <: NonUniform

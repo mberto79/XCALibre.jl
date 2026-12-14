@@ -1,4 +1,4 @@
-# update_mesh_format(mesh::UNV2.Mesh2, integer, float) = begin
+# the reader's or BlockMesher's cells and faces in the mesh layout, oriented and with its geometry
 update_mesh_format(mesh, integer, float) = begin
 
     # Pre-allocate memory for mesh entities
@@ -70,7 +70,7 @@ update_mesh_format(mesh, integer, float) = begin
     ni = one(integer) # node index counter
     fi = one(integer) # face index counter
     for (i, cell) ∈ enumerate(mesh.cells)
-        (;nodesID, facesID, neighbours, nsign) = cell
+        (;nodesID, facesID, neighbours) = cell
     
         # collect node data
         nodes_range = ni:(ni + length(nodesID) - 1)
@@ -84,7 +84,7 @@ update_mesh_format(mesh, integer, float) = begin
         for j ∈ eachindex(facesID)
             cell_faces[fi] = facesID[j]
             cell_neighbours[fi] = neighbours[j]
-            cell_nsign[fi] = nsign[j]
+            cell_nsign[fi] = mesh.faces[facesID[j]].ownerCells[1] == i ? 1 : -1
             fi += 1
         end
     
@@ -134,7 +134,7 @@ update_mesh_format(mesh, integer, float) = begin
     end
     
     # CONSTRUCT FINAL MESH (MESH2)
-    Mesh.Mesh2(
+    mesh = Mesh.Mesh2(
         cells,
         cell_nodes,
         cell_faces,
@@ -146,5 +146,6 @@ update_mesh_format(mesh, integer, float) = begin
         nodes,
         node_cells,
         boundary_cellsID
-    ) 
+    )
+    Mesh.compute_geometry!(Mesh.orient_faces!(mesh))
 end

@@ -148,7 +148,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::KOmegaLKE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::KOmegaLKE, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     @info "Initialising k-ω LKE model..."
@@ -181,12 +181,12 @@ function initialise(
     Ω = ScalarField(mesh)
     γ = ScalarField(mesh)
     fv = ScalarField(mesh)
-    ∇k = Grad(k, schemes.k; mesh, bcs=boundaries.k, limited=false, buffer=kf)
-    ∇ω = Grad(omega, schemes.omega; mesh, bcs=boundaries.omega, limited=false, buffer=omegaf)
+    ∇k = Grad(k, schemes.k; region, bcs=boundaries.k, limited=false, buffer=kf)
+    ∇ω = Grad(omega, schemes.omega; region, bcs=boundaries.omega, limited=false, buffer=omegaf)
 
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega, kl=kl), mesh)
     wall = wall_scratch(mesh, boundaries, config)
-    common = (; mesh, runtime, storage=peqn, relaxation=Implicit(), bounds=NeighbourAverage())
+    common = (; region, runtime, storage=peqn, relaxation=Implicit(), bounds=NeighbourAverage())
 
     kl_eqn = Equation(
         Time(kl) + Divergence(mdotf, kl) - Laplacian(nueffkL, kl)
@@ -213,6 +213,7 @@ function initialise(
 
     # Wall distance calculation
     new_config = wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method)
+    on_geometry!(region, () -> wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method))
 
 
     init_residuals = (:k, 1.0),(:kl, 1.0),(:omega, 1.0)

@@ -18,13 +18,15 @@ end
 ## BOUND FACE VALUES
 
 """
-    FaceView(φ; mesh, bcs=nothing, buffer, clock)
+    FaceView(φ; region, bcs=nothing, buffer)
+    FaceView(φ; mesh, clock=Clock(F), kwargs...)
 
 The face values of the cell field `φ`, bound to the boundary conditions `bcs` (often those of
 another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf.result` with the
 linear interpolation and then the boundary values. Without `bcs` boundary faces take the cell value.
-`buffer` is the face field written (a new one if not given); `clock` gives the time of
-time-dependent boundary values (the run clock, see `run_clock`).
+`buffer` is the face field written (a new one if not given). With `region=` it takes the region's
+mesh and clock, whose time the time-dependent boundary values read; outside a simulation give
+`mesh` (and `clock`).
 """
 struct FaceView{F,R,B,M,C} <: AbstractField
     field::F
@@ -33,8 +35,8 @@ struct FaceView{F,R,B,M,C} <: AbstractField
     mesh::M
     clock::C
 end
-FaceView(φ; mesh, bcs=nothing, buffer=_face_buffer(φ, mesh), clock=run_clock(_get_float(mesh))) =
-    FaceView(φ, buffer, bcs, mesh, clock)
+FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
+    clock=region_clock(region, mesh)) = FaceView(φ, buffer, bcs, mesh, clock)
 _face_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)

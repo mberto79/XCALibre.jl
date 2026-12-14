@@ -61,38 +61,10 @@ config = Configuration(
 
 
 
-source_field = ScalarField(mesh) #0.0 field
 initialise!(model.energy.T, 15)
-
-
- @info "Defining models..."
-    T_eqn = Equation(
-        Time(model.solid.rhocp, model.energy.T) - Laplacian(model.solid.rDf, model.energy.T)
-        == -Source(source_field);
-        name=:T, mesh, bcs=config.boundaries.T, schemes, solver=solvers, runtime, relaxation=Explicit())
-
-
-# The part that was previously inside the solver
-
-output=VTK()
-outputWriter = initialise_writer(output, model.domain) 
-interpolate!(model.energy.Tf, model.energy.T, config)
-
-@info "Allocating working memory..."
-
-n_cells = length(mesh.cells)
-TF = _get_float(mesh)
-prev = KernelAbstractions.zeros(backend, TF, n_cells) 
-R_T = ones(TF, iterations)
-
-# Initial calculations
-time = zero(TF) # assuming time=0
-
-XCALibre.Solvers.LAPLACE(
-    model, T_eqn, config;
-    output=output, pref=nothing, ncorrectors=0, inner_loops=0,
-    outputWriter, R_T, time
-)
+sim = Simulation(model, config)
+run!(sim)
+T_eqn = sim.algorithm.T_eqn
 
 solution_A_matrix = T_eqn.eqn.equation.A.parent
 solution_b_vector = T_eqn.eqn.equation.b

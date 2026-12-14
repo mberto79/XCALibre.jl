@@ -52,3 +52,17 @@ end
         end
     end
 end
+# the zone mask again from the frame definitions, after the mesh geometry changed
+function zone_masks!(rf::RotatingFrames3D, mesh, hardware)
+    fill!(rf.global_mask.values, 0)
+    for (ID, z) ∈ enumerate(rf.zones)
+        disc_mask!(z.x0, z.x1, z.radius_inner, z.radius_outer, hardware, mesh; ID, mask=rf.global_mask)
+    end
+end
+
+function zone_masks!(rf::RotatingFrames2D, mesh, hardware)
+    fill!(rf.global_mask.values, 0)
+    for (ID, z) ∈ enumerate(rf.zones)
+        radial_mask!(z.x0, z.radius_inner, z.radius_outer, hardware, mesh; ID, mask=rf.global_mask)
+    end
+end

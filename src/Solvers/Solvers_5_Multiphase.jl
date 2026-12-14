@@ -1,27 +1,21 @@
 export multiphase!
 
-function multiphase!(
-    model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true,
-    transpose_stress=true)
-    check_distributed_support(:multiphase, model)
-    reject_crank_nicolson(config.schemes, "multiphase!",
-        "the volume fraction is advanced by an explicit first-order (MULES) step, so the time \
-        integration cannot be second order; use Euler")
+multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
+    run!(model, config; algorithm=MULTIPHASE(; pref, inner_loops), kwargs...)
 
-    residuals = with_clock(_get_float(model.domain)) do
-        setup_multiphase_solvers(
-            MULTIPHASE, model, config;
-            output=output,
-            pref=pref,
-            ncorrectors=ncorrectors,
-            inner_loops=inner_loops, progress=progress,
-            transpose_stress=transpose_stress
-            )
-    end
-
-    return residuals
+# two-phase VOF or mixture flow of today's Multiphase fluid: MULES for alpha, then a p_rgh PISO step
+@kwdef struct MULTIPHASE{P} <: AbstractAlgorithm
+    pref::P = nothing
+    inner_loops::Int = 3
 end
+
+built_on(::Type{<:MULTIPHASE}) = :flow
+slots(::Type{<:MULTIPHASE}) = (BeforeFlow(), AfterPhase(), AfterFlow())
+default_algorithm(::Multiphase, ::Transient) = MULTIPHASE()
+# MULES overwrites its own copy of alpha, so repeated passes would compound
+max_outer_loops(::Type{<:MULTIPHASE}) = 1
+step_dt(solver::Bound{<:MULTIPHASE}) = time_step(solver.dt_control)
+update_models!(solver::Bound{<:MULTIPHASE}, ::AfterFlow) = _update_turbulence!(solver)
 
 multiphase_extras(::VOF, mesh) = ()
 
@@ -30,34 +24,26 @@ function multiphase_extras(::Mixture, mesh)
     return (div_slip_momentum,)
 end
 
-function setup_multiphase_solvers(
-    solver_variant, model, config;
-    output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-    transpose_stress=true
-    )
-
+function setup(algorithm::MULTIPHASE, state)
+    (; model, config) = state
+    check_distributed_support(:multiphase, model)
+    reject_crank_nicolson(config.schemes, "multiphase!",
+        "the volume fraction is advanced by an explicit first-order (MULES) step, so the time \
+        integration cannot be second order; use Euler")
+    transpose_stress = get(state, :transpose_stress, true)
     (; solvers, schemes, runtime, hardware, boundaries) = config
-
-    @info "Extracting configuration and input fields..."
-
+    (; backend) = hardware
     (; U, p) = model.momentum
     (; alpha, alphaf, rho, rhof, nu, nuf, p_rgh, p_rghf) = model.fluid
-
     mp_model = model.fluid.model
-
     phases = model.fluid.phases
-    volume_fraction = model.fluid.volume_fraction
-    main = volume_fraction
-    secondary = 3 - volume_fraction
-
+    main = model.fluid.volume_fraction
+    secondary = 3 - main
     mesh = model.domain
-
-    @info "Pre-allocating fields..."
-
     TF = _get_float(mesh)
-    time = zero(TF)
+    n_cells = length(mesh.cells)
 
-    bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p_rgh))
+    bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p_rgh))
     ∇p_rgh = bind!(bindings, grad(p_rgh; buffer=p_rghf))
     grad!(∇p_rgh)
 
@@ -68,40 +54,29 @@ function setup_multiphase_solvers(
     nueff = FaceScalarField(mesh)
     mueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
-
     phi_g = VectorField(mesh)
     phi_gf = FaceScalarField(mesh)
-
     extra_models = multiphase_extras(mp_model, mesh)
 
     mules = (
         alpha_prev    = ScalarField(mesh),
-
         div_alpha     = ScalarField(mesh),
         div_mdotf     = ScalarField(mesh),
-
         alpha_fluxf   = FaceScalarField(mesh),
         alphaf_upwind = FaceScalarField(mesh),
         alphaf_HO     = FaceScalarField(mesh),
-
         phiLf         = FaceScalarField(mesh),
         phiHf         = FaceScalarField(mesh),
         phiAf         = FaceScalarField(mesh),
-
         Pplus         = ScalarField(mesh),
         Pminus        = ScalarField(mesh),
-
         Qplus         = ScalarField(mesh),
         Qminus        = ScalarField(mesh),
-
         Rplus         = ScalarField(mesh),
         Rminus        = ScalarField(mesh),
-
         alphaMaxLocal = ScalarField(mesh),
         alphaMinLocal = ScalarField(mesh),
     )
-
-    @info "Computing fluid properties..."
 
     blend_properties!(rho, alpha, phases[main].rho[1], phases[secondary].rho[1])
     blend_properties!(rhof, alphaf, phases[main].rho[1], phases[secondary].rho[1])
@@ -111,81 +86,30 @@ function setup_multiphase_solvers(
     gh = model.fluid.physics_properties.gravity.gh
     ghf = model.fluid.physics_properties.gravity.ghf
     g = model.fluid.physics_properties.gravity.g
-
     compute_gh!(gh, g, config)
     compute_ghf!(ghf, g, config)
+    on_geometry!(state.region, () -> (compute_gh!(gh, g, config); compute_ghf!(ghf, g, config)))
 
     Uf = FaceVectorField(mesh)
     gradU = bind!(bindings, grad(U; buffer=Uf))
 
-    @info "Defining models..."
-
     rho_prev = ScalarField(mesh)
     U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
-        _viscous_stress(mueff, U, cell_mueff(rho, nu, model.turbulence), transpose_stress)
+        viscous_stress(state.region, mueff, U, cell_mueff(rho, nu, model.turbulence), transpose_stress)
     U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
-        name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, rho_old=rho_prev)
 
     # p_rgh takes the pressure schemes; it is not under-relaxed
     p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);
-        name=:p_rgh, mesh, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
+        name=:p_rgh, region=state.region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
         relaxation=Explicit())
 
-    @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config; region=state.region)
 
-    residuals = solver_variant(
-        model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
-        mdotf, rhoPhi, gh, ghf, phi_g, phi_gf, extra_models, mules, config;
-        fields=(; mueff, rDf, divHv, rho_prev, gradU, Uf),
-        output, pref, inner_loops, progress, transpose_stress)
-
-    return residuals
-end
-
-
-
-function MULTIPHASE(
-    model, turbulenceModel, ∇p_rgh, U_eqn, p_eqn,
-    mdotf, rhoPhi, gh, ghf, phi_g, phi_gf,
-    extra_models, mules, config; fields,
-    output=VTK(), pref=nothing, inner_loops=3, progress=true, transpose_stress=true
-    )
-
-    (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
-       alphaf_upwind, alphaf_HO, phiLf, phiHf, phiAf,
-       Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
-       alphaMaxLocal, alphaMinLocal) = mules
-
-    (; U, p) = model.momentum
-    (; nu, nuf, rho, rhof, alpha, alphaf, p_rgh, p_rghf) = model.fluid
-    (; solvers, schemes, runtime, hardware, boundaries, postprocess) = config
-    (; iterations, write_interval) = runtime
-    (; backend) = hardware
-
-    mesh      = model.domain
-    mp_model  = model.fluid.model
-    phases    = model.fluid.phases
-    main      = model.fluid.volume_fraction
-    secondary = 3 - main
-
-    TF      = _get_float(mesh)
-    TI      = _get_int(mesh)
-    n_cells = length(mesh.cells)
-
-    @info "Allocating working memory..."
-
-    postprocess = convert_time_to_iterations(postprocess, model, host_dt(runtime, TF), iterations)
-
-    (; mueff, rDf, divHv, rho_prev, gradU, Uf) = fields
     div_Hv = Div(mdotf; mesh, result=divHv)
-    nueff = FaceScalarField(mesh)
-
-    outputWriter = initialise_writer(output, mesh)
-
-    gradUT = T(gradU)
-    S  = StrainRate(gradU, gradUT, U, Uf)
+    nueff = FaceScalarField(mesh) # the solver's own: the one above only seeds mueff
+    S = StrainRate(gradU, T(gradU), U, Uf)
 
     # Aux fields for discretisation consistency
     ∇p_rghf_deconstructed = FaceScalarField(mesh)
@@ -200,212 +124,154 @@ function MULTIPHASE(
 
     rho1f = FaceScalarField(mesh); initialise!(rho1f, rho1_val)
     rho2f = FaceScalarField(mesh); initialise!(rho2f, rho2_val)
-    mu1f  = FaceScalarField(mesh); initialise!(mu1f,  mu1_val)
-    mu2f  = FaceScalarField(mesh); initialise!(mu2f,  mu2_val)
 
-    ∇alpha  = Grad(alpha, schemes.alpha; mesh, bcs=boundaries.alpha, buffer=alphaf)
+    ∇alpha  = Grad(alpha, schemes.alpha; region=state.region, bcs=boundaries.alpha, buffer=alphaf)
     ∇alphaf = FaceVectorField(mesh)
 
-    if typeof(mp_model) <: Mixture
-        div_slip_momentum, = extra_models
-        Sc_t     = 0.7
-        C_alpha  = 0.0
-        g_vec    = model.fluid.physics_properties.gravity.g
+    mixture = if mp_model isa Mixture
         diameter = mp_model.diameter
-        tau_d    = (rho2_val * diameter^2) / (18.0 * mu1_val + eps())
-        tau_d_field = ConstantScalar(tau_d)
-        # Assumes constant values for now
-
-        U_prev = VectorField(mesh)
-        DUmDt  = VectorField(mesh)
-        Ur     = VectorField(mesh)
-        Urf    = FaceVectorField(mesh)
-        ∇U     = Grad(U; mesh, scheme=schemes.U.gradient, bcs=boundaries.U, buffer=Uf)
-    end
-
-    if typeof(mp_model) <: VOF
-        sigma   = mp_model.sigma
-        C_alpha = mp_model.cAlpha
-
-        nhatf_prep     = FaceVectorField(mesh)
-        kappa          = ScalarField(mesh)
-        kappaf         = FaceScalarField(mesh)
-        grad_alpha_mag = ScalarField(mesh)
+        tau_d = (rho2_val * diameter^2) / (18.0 * mu1_val + eps()) # assumes constant values for now
+        (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
+            tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
+            Ur=VectorField(mesh), Urf=FaceVectorField(mesh),
+            ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U, buffer=Uf))
     else
-        sigma  = zero(TF)
-        kappaf = ConstantScalar(zero(TF))
+        nothing
     end
+    C_alpha = mp_model isa VOF ? mp_model.cAlpha : 0.0
+    vof = if mp_model isa VOF
+        (; nhatf_prep=FaceVectorField(mesh), kappa=ScalarField(mesh), grad_alpha_mag=ScalarField(mesh))
+    else
+        nothing
+    end
+    sigma = mp_model isa VOF ? mp_model.sigma : zero(TF)
+    kappaf = mp_model isa VOF ? FaceScalarField(mesh) : ConstantScalar(zero(TF))
 
-    phirf    = FaceScalarField(mesh)
-    Urdotf   = FaceScalarField(mesh)
+    phirf  = FaceScalarField(mesh)
+    Urdotf = FaceScalarField(mesh)
+    Hv     = VectorField(mesh)
+    Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    rD     = ScalarField(mesh)
+    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
+    dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
-    Hv       = VectorField(mesh)
-    Uface    = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf)
-    Hvface   = FaceView(Hv; mesh, bcs=boundaries.U, buffer=Uf) # reuses Uf
-    rD       = ScalarField(mesh)
+    (; model, config, transpose_stress, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
+        divHv, phi_g, phi_gf, mules, gh, ghf, Uf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
+        turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Uface, Hvface, rD, tflux,
+        dt_control)
+end
 
-    R_ux    = ones(TF, iterations)
-    R_uy    = ones(TF, iterations)
-    R_uz    = ones(TF, iterations)
-    R_p     = ones(TF, iterations)
-    R_alpha = ones(TF, iterations)
-
-    time = zero(TF)
-    clock = gradU.clock
-    clock.time = time
-    flux!(mdotf, Uface)
-    continue_flux!(mdotf, model.momentum, mesh, nothing)
+function start!(solver::Bound{<:MULTIPHASE})
+    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface, transpose_stress) = solver
+    mesh = model.domain
+    (; rhof, nuf) = model.fluid
+    first_flux!(mdotf, solver.region.clock, model.momentum, mesh, Uface)
     @. rhoPhi.values = mdotf.values * rhof.values
-    transpose_stress && prime_face_nut!(model, boundaries, config)
+    transpose_stress && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
     grad!(gradU) # for the stress term of the first time step
+    nothing
+end
 
-    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
+function iterate!(solver::Bound{<:MULTIPHASE})
+    (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_g, phi_gf, mules, gh,
+        ghf, rho_prev, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Hvface, rD, tflux) = solver
+    (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
+       alphaf_upwind, alphaf_HO, phiLf, phiHf, phiAf,
+       Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+       alphaMaxLocal, alphaMinLocal) = mules
+    (; nuf, rho, rhof, alpha, alphaf, p_rgh) = model.fluid
+    (; boundaries) = config
+    (; pref, inner_loops) = solver.params
+    phases = model.fluid.phases
+    main = model.fluid.volume_fraction
+    secondary = 3 - main
+    clock = solver.region.clock
+    time, dt = clock.time, clock.dt
 
-    dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
+    @. rho_prev.values = rho.values
+    begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
+    update_models!(solver, BeforeFlow())
 
-    @info "Starting multiphase solver..."
-
-    bar = _progress_bar(iterations, progress)
-
-    for iteration ∈ 1:iterations
-
-        dt = time_step(dt_control)
-        time += dt
-        clock.time = time
-
-        @. rho_prev.values = rho.values
-        begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
-
-        if typeof(mp_model) <: Mixture
-            @. U_prev.x.values = U.x.values
-            @. U_prev.y.values = U.y.values
-            @. U_prev.z.values = U.z.values
-
-            grad!(∇U)
-        end
-
-        if typeof(mp_model) <: Mixture
-            grad!(∇alpha)
-
-            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
-            compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
-                        phases[main].rho, phases[secondary].rho, phases[main].mu,
-                        diameter, tau_d_field, config)
-            turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
-            
-            interpolate_vanleer!(Urf, Ur, mdotf, config)
-            zero_wall_drift_velocity!(Urf, config)
-            face_dot_Sf!(Urdotf, Urf, config)
-        end
-
-        # Bounded alpha eqn. transport via MULES
-        advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
-                       alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
-                       alpha_fluxf, div_alpha, div_mdotf,
-                       Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
-                       alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
-        ralpha = zero(TF)
-
-        # Mixture property update from the new alpha
-        update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
-                                   rho1_val, rho2_val, mu1_val, mu2_val, config)
-
-        # Interface curvature for surface tension (VOF only)
-        if typeof(mp_model) <: VOF
-            update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf,
-                              grad_alpha_mag, time, config)
-        end
-        
-        # Drift flux divergence (Mixture only)
-        if typeof(mp_model) <: Mixture
-            div_slip_outer!(div_slip_momentum, alphaf, rhof, rho1f, rho2f, Urf, config)
-        end
-
-        well_balanced_pressure_grad!(
-            ∇p_rgh.result, pressure_force_face,
-            p_rgh, rho, ghf, mesh, moments, config;
-            sigma=sigma, kappaf=kappaf, alpha=alpha)
-
-
-        rx, ry, rz = map(s -> s.initial_residual, solve!(U_eqn, -∇p_rgh))
-
-        inverse_diagonal!(rD, U_eqn.eqn)
-        interpolate!(rDf, rD)
-
-        rp = 0.0
-        for i ∈ 1:inner_loops
-            H!(Hv, U_eqn.eqn)
-
-            flux!(mdotf, Hvface)
-            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
-
-            phi_gf!(phi_gf, rho, ghf, rDf, model, config)
-
-            if typeof(mp_model) <: VOF
-                surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
-            end
-
-            reconstruct!(phi_g, phi_gf, moments, config)
-
-            @. mdotf.values += phi_gf.values
-
-            div!(div_Hv)
-
-            rp = solve!(p_eqn; reference=pref).initial_residual
-
-            grad!(∇p_rgh)
-
-            correct_mass_flux_mp!(
-                mdotf, p_eqn.eqn, config; previous=boundary_reference(p_eqn), time=time)
-
-            pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
-            reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
-
-            correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
-        end
-
-        @. p.values = p_rgh.values + (rho.values * gh.values)
-
-        turbulence!(turbulenceModel, model, S, p_eqn.presolve, time, config)
-        update_nueff!(nueff, nuf, model.turbulence)
-        @. mueff.values = rhof.values * nueff.values
-
-        update_time_step!(dt_control, model, config, iteration + 1) # dt of the next iteration
-        courant, alphaCourant = courant_numbers(dt_control)
-
-        R_ux[iteration]    = rx
-        R_uy[iteration]    = ry
-        R_uz[iteration]    = rz
-        R_p[iteration]     = rp
-        R_alpha[iteration] = ralpha
-
-        isnothing(bar) || ProgressMeter.next!(
-            bar, showvalues = [
-                (:dt, dt),
-                (:time, time),
-                (:Courant, courant),
-                (:AlphaCourant, alphaCourant),
-                (:Ux, R_ux[iteration]),
-                (:Uy, R_uy[iteration]),
-                (:Uz, R_uz[iteration]),
-                (:p_rgh, R_p[iteration]),
-                (:alpha, R_alpha[iteration]),
-                turbulenceModel.state.residuals...
-                ]
-            )
-
-        runtime_postprocessing!(postprocess,iteration,iterations,S,time,config)
-
-        if iteration % write_interval + signbit(write_interval) == 0
-            save_output(model, outputWriter, iteration, time, config)
-            save_postprocessing(postprocess, iteration, time, mesh, outputWriter, config.boundaries)
-        end
+    if mp_model isa Mixture
+        (; U_prev, ∇U, DUmDt, Ur, Urf, g_vec, diameter, tau_d_field, Sc_t) = mixture
+        @. U_prev.x.values = U.x.values
+        @. U_prev.y.values = U.y.values
+        @. U_prev.z.values = U.z.values
+        grad!(∇U)
+        grad!(∇alpha)
+        compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
+        compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
+                    phases[main].rho, phases[secondary].rho, phases[main].mu,
+                    diameter, tau_d_field, config)
+        turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
+        interpolate_vanleer!(Urf, Ur, mdotf, config)
+        zero_wall_drift_velocity!(Urf, config)
+        face_dot_Sf!(Urdotf, Urf, config)
     end
 
-    store_flux!(model.momentum, mdotf)
-    return (Ux=R_ux, Uy=R_uy, Uz=R_uz, p=R_p, alpha=R_alpha)
+    # Bounded alpha eqn. transport via MULES
+    advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
+                   alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
+                   alpha_fluxf, div_alpha, div_mdotf,
+                   Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                   alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
+
+    # Mixture property update from the new alpha
+    update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
+                               rho1_val, rho2_val, mu1_val, mu2_val, config)
+
+    # Interface curvature for surface tension (VOF only)
+    mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf_prep, vof.kappa,
+        kappaf, vof.grad_alpha_mag, time, config)
+
+    # Drift flux divergence (Mixture only)
+    mp_model isa Mixture &&
+        div_slip_outer!(mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf, config)
+    update_models!(solver, AfterPhase())
+
+    well_balanced_pressure_grad!(
+        ∇p_rgh.result, pressure_force_face,
+        p_rgh, rho, ghf, model.domain, moments, config;
+        sigma=sigma, kappaf=kappaf, alpha=alpha)
+
+    solve!(U_eqn, -∇p_rgh)
+
+    inverse_diagonal!(rD, U_eqn.eqn)
+    interpolate!(rDf, rD)
+
+    for i ∈ 1:inner_loops
+        H!(Hv, U_eqn.eqn)
+        flux!(mdotf, Hvface)
+        time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
+        phi_gf!(phi_gf, rho, ghf, rDf, model, config)
+        mp_model isa VOF && surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
+        reconstruct!(phi_g, phi_gf, moments, config)
+        @. mdotf.values += phi_gf.values
+        div!(div_Hv)
+
+        solve!(p_eqn; reference=pref)
+
+        grad!(∇p_rgh)
+        correct_mass_flux_mp!(
+            mdotf, p_eqn.eqn, config; previous=boundary_reference(p_eqn), time=time)
+        pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
+        reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
+        correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
+    end
+
+    @. p.values = p_rgh.values + (rho.values * gh.values)
+
+    update_models!(solver, AfterFlow())
+    update_nueff!(nueff, nuf, model.turbulence)
+    @. mueff.values = rhof.values * nueff.values
+    update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # NEW SECTION: interface Courant number Σ|ṁf|/V in cells near the interface, held to maxAlphaCo

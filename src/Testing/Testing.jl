@@ -2,7 +2,8 @@
     XCALibre.Testing
 
 Conformance tests for extension points: in-memory meshes ([`test_mesh_2d`](@ref),
-[`test_mesh_3d`](@ref)), [`test_scheme`](@ref) and [`check_conventions`](@ref). Loaded with
+[`test_mesh_3d`](@ref)), [`test_scheme`](@ref), [`test_algorithm`](@ref) with its small cases, and
+[`check_conventions`](@ref). Loaded with
 XCALibre but not exported by it: call `using XCALibre.Testing`.
 """
 module Testing
@@ -20,11 +21,16 @@ using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair
 using XCALibre.Solve
 using XCALibre.Simulate
+using XCALibre.ModelPhysics
+using XCALibre.Driver
+import XCALibre.Driver as Driver
 
 export test_mesh_2d, test_mesh_3d, test_scheme, check_conventions, CONVENTION_RULES
+export test_algorithm, conduction_case, cavity_case
 
 include("Testing_1_meshes.jl")
 include("Testing_2_schemes.jl")
 include("Testing_3_conventions.jl")
+include("Testing_4_algorithms.jl")
 
 end

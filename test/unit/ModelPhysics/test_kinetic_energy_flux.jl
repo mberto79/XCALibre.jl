@@ -79,8 +79,8 @@ end
             he = ScalarField(mesh); he.values .= TF(5) .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= TF(-1)
             sch = Schemes(divergence=S(), limiter=lim)
-            cgK = MP.kinetic_convection_gradient(sch, K, mesh)
-            cg = MP.he_convection_gradient(sch, he, mesh, BCs.he, cgK)
+            cgK = MP.kinetic_convection_gradient(sch, K, mesh, nothing)
+            cg = MP.he_convection_gradient(sch, he, mesh, nothing, BCs.he, cgK)
             MP.kinetic_face!(Kf, K, cgK, cg, he, mdotf, Divergence{S}(), config)
             Kf, he, cg
         end

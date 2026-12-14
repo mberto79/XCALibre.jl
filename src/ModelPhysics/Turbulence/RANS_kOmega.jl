@@ -86,7 +86,7 @@ Initialisation of turbulent transport equations.
 
 """
 function initialise(
-    turbulence::KOmega, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
+    turbulence::KOmega, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
     ) where {T,F,SO,M,Tu,E,D,BI}
 
     (; k, omega, nut) = turbulence
@@ -106,11 +106,11 @@ function initialise(
     # k and ω share the pressure matrix storage and k's preconditioner
     k_eqn = Equation(
         Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k) + Si(Dkf, k) == Production(Pk);
-        name=:k, mesh, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
         storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
     ω_eqn = Equation(
         Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(mueffω, omega) + Si(Dωf, omega) == Source(Pω);
-        name=:omega, mesh, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
+        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
         storage=peqn, preconditioner=k_eqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage(),
         constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
 

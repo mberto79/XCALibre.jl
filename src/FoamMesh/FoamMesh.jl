@@ -15,7 +15,6 @@ include("FoamMesh_0_types.jl")
 include("FoamMesh_1_read.jl")
 include("FoamMesh_2_connect.jl")
 include("FoamMesh_3_generate.jl")
-include("FoamMesh_4_geometry.jl")
-include("FoamMesh_5_build.jl")
+include("FoamMesh_4_build.jl")
 
 end # module end

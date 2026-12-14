@@ -8,7 +8,7 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-struct Equation{U,E,D,TT,B,SS,R,G,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F}
+struct Equation{U,E,D,TT,B,SS,R,G,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: AbstractBoundEquation
     name::Symbol
     unknown::U
     eqn::E          # ModelEquation assembled in place
@@ -38,7 +38,7 @@ nonvalue(@nospecialize(T::Type{<:Equation})) = true
 Base.getproperty(e::Equation, s::Symbol) = s === :stats ? getfield(e, :state).stats : getfield(e, s)
 
 """
-    Equation(description; name, mesh, bcs, schemes, solver, runtime, kwargs...)
+    Equation(description; name, region, bcs, schemes, solver, runtime, kwargs...)
 
 Binds an equation description. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown); a gradient a convection scheme requires is the one bound in `bindings`
@@ -62,13 +62,16 @@ refreshes.
 - `bounds`: `NeighbourAverage()` to keep the unknown non-negative after each solve.
 - `constraint`: called as `constraint(eqn)` on the assembled equation (wall functions).
 - `limit`: `(min, max)` clamp of the unknown after each solve.
-- `clock`: the run clock (default `run_clock`).
+- `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
+  declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
+  a clock at time zero).
 - `petsc_options`: extra PETSc options on a distributed mesh.
 """
-function Equation(model::Model; name::Symbol, mesh, bcs, schemes, solver, runtime,
+function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
+        solver, runtime,
         relaxation::RelaxationMode=DiagonalDominance(), correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
-        bounds=nothing, constraint=nothing, limit=nothing, clock=run_clock(_get_float(mesh)),
+        bounds=nothing, constraint=nothing, limit=nothing, clock=region_clock(region, mesh),
         petsc_options="")
     unknown = _unknown(model, name)
     correctors > 0 && any(t -> _orthogonal(t, schemes), model.terms) && throw(ArgumentError(
@@ -77,7 +80,7 @@ function Equation(model::Model; name::Symbol, mesh, bcs, schemes, solver, runtim
     terms = map(t -> _bind_term(t, schemes, mesh, bcs, bindings), model.terms)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
-    stress = _stress(_stress_term(name, model.terms...), unknown, mesh, bcs, bindings, name)
+    stress = _stress(_stress_term(name, model.terms...), unknown, mesh, bcs, bindings, name, region)
     sources = _with_stress(model.sources, stress)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs), (), ())
@@ -91,10 +94,13 @@ function Equation(model::Model; name::Symbol, mesh, bcs, schemes, solver, runtim
     correction = correctors > 0 ? FaceScalarField(mesh) : nothing
     F = _get_float(mesh)
     N = unknown isa AbstractVectorField ? 3 : 1
-    state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false)
-    Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, Int(correctors), grad,
+    state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
+        NTuple{N,SolveStats{F}}[])
+    e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, Int(correctors), grad,
         correction, presolve, reference, bounds, constraint, mesh, clock, runtime,
         something(old, unknown), something(rho_old, _rho_term(time_term, terms).flux), limit, stress, state)
+    register!(region, e)
+    e
 end
 
 # the unknown is the field of every term
@@ -155,14 +161,16 @@ function _stress_term(name, t, rest...)
     t
 end
 
-_stress(::Nothing, U, mesh, bcs, bindings, name) = nothing
-function _stress(t, U, mesh, bcs, bindings, name)
+_stress(::Nothing, U, mesh, bcs, bindings, name, region) = nothing
+function _stress(t, U, mesh, bcs, bindings, name, region)
     g = _find(bindings, Grad, U)
     isnothing(g) && throw(ArgumentError(
         "equation $name: ViscousStress reads the gradient of $name; bind grad($name) in the bindings passed with bindings="))
     (; cell, explicit) = t.type.scheme
-    StressPart(VectorField(mesh), t.flux, cell, g, bcs, explicit, -t.sign)
+    StressPart(VectorField(mesh), t.flux, something(cell, declared_view(region, t.flux), Some(nothing)), g, bcs,
+        explicit, -t.sign)
 end
+
 _with_stress(sources, ::Nothing) = sources
 _with_stress(sources, s) = (sources..., Source(s.work, s.sign))
 

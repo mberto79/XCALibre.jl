@@ -1211,17 +1211,19 @@ This function returns a `NamedTuple` for accessing the residuals (e.g. `residual
 
 - `rho` Vector of density residuals for each time step.
 """
-function godunov!(model, config; output=VTK(), progress=true, forces=nothing)
-    check_distributed_support(:Godunov, model)
-    reject_crank_nicolson(config.schemes, "godunov!",
-        "the turbulence transport is a split step after the explicit flow update, so the time \
-        integration cannot be second order; use Euler")
-    _check_godunov_bcs(config.boundaries)
-    residuals = with_clock(_get_float(model.domain)) do
-        _setup_godunov(model, config; output=output, progress=progress, forces=forces)
-    end
-    return residuals
-end
+godunov!(model, config; kwargs...) = run!(model, config; algorithm=GODUNOV(), kwargs...)
+
+# explicit density-based flow of today's SupersonicFlow fluid; flux, reconstruction and time
+# stepping are read from the schemes
+struct GODUNOV <: AbstractAlgorithm end
+
+built_on(::Type{<:GODUNOV}) = :flow
+slots(::Type{<:GODUNOV}) = (AfterFlow(),)
+default_algorithm(::SupersonicFlow, time) = GODUNOV()
+sets_time(::Bound{<:GODUNOV}) = true
+# each pass is a full explicit update that advances the clock
+max_outer_loops(::Type{<:GODUNOV}) = 1
+residuals(solver::Bound{<:GODUNOV}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
 
 function update_recon_gradients!(recon_scheme, gradRho, gradP)
     recon_scheme isa Upwind && return
@@ -1243,14 +1245,19 @@ function _check_godunov_bcs(boundaries)
     end
 end
 
-function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothing)
+function setup(::GODUNOV, state)
+    (; model, config) = state
+    check_distributed_support(:Godunov, model)
+    reject_crank_nicolson(config.schemes, "godunov!",
+        "the turbulence transport is a split step after the explicit flow update, so the time \
+        integration cannot be second order; use Euler")
+    _check_godunov_bcs(config.boundaries)
+    forces = get(state, :forces, nothing)
     (; U, p, Uf, pf) = model.momentum
     (; rho, nu) = model.fluid
     mesh = model.domain
     (; hardware, runtime, schemes, boundaries) = config
     (; backend) = hardware
-
-    @info "Allocating GodunovWorkspace..."
 
     n_cells = length(mesh.cells)
     TF = _get_float(mesh)
@@ -1275,19 +1282,17 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
         nu_eff_cell, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
-    @info "Allocating viscous and turbulence fields..."
-
-    gradU  = Grad(U, schemes.U; mesh, bcs=boundaries.U, buffer=Uf)
+    gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U, buffer=Uf)
     gradUT = T(gradU)
     Uf_s   = FaceVectorField(mesh)  # separate Uf for StrainRate
     S      = StrainRate(gradU, gradUT, U, Uf_s)
 
     T_field = model.energy.T
-    gradT   = Grad(T_field, schemes.T; mesh, bcs=boundaries.T, buffer=model.energy.Tf)
+    gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
 
     # MUSCL reconstruction gradients (gradU reused from StrainRate)
-    gradRho = Grad(rho; mesh, scheme=schemes.p.gradient, bcs=nothing, buffer=model.fluid.rhof) # rhof set by the caller
-    gradP   = Grad(p; mesh, scheme=schemes.p.gradient, bcs=boundaries.p, buffer=pf)
+    gradRho = Grad(rho; region=state.region, scheme=schemes.p.gradient, bcs=nothing, buffer=model.fluid.rhof) # rhof set by the caller
+    gradP   = Grad(p; region=state.region, scheme=schemes.p.gradient, bcs=boundaries.p, buffer=pf)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
@@ -1295,7 +1300,6 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
     mdotf     = FaceScalarField(mesh)
     prev      = KernelAbstractions.zeros(backend, TF, n_cells)
 
-    @info "Initialising turbulence model..."
     # RANS models build their transport equations from a scalar-equation template (peqn.equation); the
     # density-based solver has no pressure equation, so a Laplacian template over p provides it.
     rhorDf = FaceScalarField(mesh)
@@ -1303,19 +1307,102 @@ function _setup_godunov(model, config; output=VTK(), progress=true, forces=nothi
     template_eqn = (
         - Laplacian(schemes.p.laplacian, rhorDf, p) == - Source(ScalarField(mesh))
     ) → ScalarEquation(p, boundaries.p)
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, template_eqn, config)
-
-    @info "Initialising density from p and T..."
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, template_eqn, config; region=state.region)
 
     launch!(_init_rho!, n_cells, rho, p, T_field, model.fluid)
 
-    residuals = GODUNOV(
-        model, workspace, turbulenceModel,
-        S, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf, prev,
-        config; output=output, progress=progress, forces=forces
-    )
-    return residuals
+    (; schemes) = config
+    dt_control = TimeStepControl((AcousticCo(workspace.nu_eff),), model, config; explicit=true, monitor=false)
+    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+        kappa_eff, mdotf, prev, forces, force_log=_force_log(forces), dt_control,
+        flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
+        recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
+        Pr_val=TF(model.fluid.Pr.values), nu_mol=TF(model.fluid.nu.values),
+        n_global=global_sum(n_owned_cells(mesh), mesh), norms=zeros(TF, 3))
 end
+
+# conserved state, face fields, gradients and viscous coefficients from the primitive fields
+function start!(solver::Bound{<:GODUNOV})
+    (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
+        recon_scheme, cp_val, Pr_val, nu_mol) = solver
+    (; U, p) = model.momentum
+    (; rho, nu, R, rhof) = model.fluid
+    (; T) = model.energy
+    mesh = model.domain
+
+    # prime ghosts with the owners' initial state (no-op serial)
+    sync!((p, U), mesh, config); sync!(T, mesh, config)
+    @. rho.values = p.values / (R.values * T.values)
+    launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
+
+    interpolate_primitive_fields!(model, config.boundaries, rhof, mdotf, solver.region.clock.time, config)
+    update_nueff!(nueff, nu, model.turbulence)
+    update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
+    grad!(gradU)
+    grad!(gradT)
+    update_recon_gradients!(recon_scheme, gradRho, gradP)
+    @. workspace.nu_eff = nu_mol
+    nothing
+end
+
+function iterate!(solver::Bound{<:GODUNOV})
+    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+        kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
+        cp_val, Pr_val, nu_mol, n_global, norms) = solver
+    (; Uf) = model.momentum
+    (; nu, rhof) = model.fluid
+    (; boundaries) = config
+    mesh = model.domain
+    clock = solver.region.clock
+
+    # 1. Compute R(W^n)
+    compute_residuals!(workspace, flux_scheme, recon_scheme, boundaries, model,
+                       gradU, gradRho, gradP, gradT, mueff, kappa_eff, Uf, mesh, clock.time, config)
+
+    # 2. L2 residuals (before conservative update); the driver stops on a non-finite one
+    norms .= _residual_norms(workspace, mesh, n_global)
+    all(isfinite, norms) || return nothing
+
+    # 3. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
+    update_time_step!(dt_control, model, config, clock.step)
+    dt = cell_time_step(dt_control)
+    clock.dt_prev = clock.taken == 1 ? time_step(dt_control) : clock.dt
+    clock.dt = time_step(dt_control)
+    clock.time += clock.dt
+    terms_dt!(config.runtime, dt_control, mesh)
+    time = clock.time
+
+    # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)
+    godunov_step!(time_scheme, workspace, model, boundaries, flux_scheme, recon_scheme,
+          gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config)
+
+    # 5. Recover primitives from W^{n+1}
+    recover_primitives!(workspace, model, config)
+
+    # 6. Face interpolation and mass flux
+    interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
+
+    # 7. Gradients (gradU updated by turbulence! below)
+    grad!(gradT)
+    update_recon_gradients!(recon_scheme, gradRho, gradP)
+
+    # 8. Turbulence update (recomputes gradU and S internally)
+    update_models!(solver, AfterFlow())
+
+    # 9. Effective viscosity and thermal conductivity
+    update_nueff!(nueff, nu, model.turbulence)
+    update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
+
+    # 10. Cell-level ν_eff for next iteration's diffusive CFL
+    update_nu_eff_cell!(workspace.nu_eff, nu_mol, model.turbulence, length(mesh.cells))
+
+    _log_forces!(force_log, forces, clock.step, time, model, config)
+    nothing
+end
+
+# the turbulence model of today's Physics after the flow update; no pressure equation, so `prev`
+update_models!(solver::Bound{<:GODUNOV}, ::AfterFlow) = turbulence!(solver.turbulenceModel,
+    solver.model, solver.S, solver.prev, solver.region.clock.time, solver.config)
 
 function compute_residuals!(
     workspace, flux_scheme, recon_scheme, boundaries, model,
@@ -1387,7 +1474,7 @@ function interpolate_primitive_fields!(
 end
 
 """Forward-Euler step: W^{n+1} = W^n - (dt/V)*R(W^n). Call recover_primitives! after."""
-function step!(
+function godunov_step!(
     ::FEuler, workspace, model, boundaries, flux_scheme, recon_scheme,
     gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config
 )
@@ -1423,7 +1510,7 @@ end
 
 # Jameson multistage step: W^(k) = W^n - α_k*(dt/V)*R(W^(k-1)); R(W^n) is pre-computed.
 # `dt` is a scalar or the per-cell array of local time stepping. Call recover_primitives! after.
-function step!(
+function godunov_step!(
     scheme::RKJST{N}, workspace, model, boundaries, flux_scheme, recon_scheme,
     gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config
 ) where {N}
@@ -1453,7 +1540,7 @@ end
 SSP-RK2 step: W^(1)=W^n-(dt/V)*R(W^n), W^(2)=W^(1)-(dt/V)*R(W^(1)), W^{n+1}=0.5*(W^n+W^(2)).
 R(W^n) must be pre-computed. Call recover_primitives! after.
 """
-function step!(
+function godunov_step!(
     ::RK2, workspace, model, boundaries, flux_scheme, recon_scheme,
     gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config
 )
@@ -1488,151 +1575,6 @@ function step!(
 
     # Convex average: W^{n+1} = 0.5*(W^n + W^(2))
     launch!(_rk2_average!, n_cells, rho, rhoU, rhoE, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0)
-end
-
-# ============================================================
-# Main solver loop
-# ============================================================
-
-function GODUNOV(
-    model, workspace, turbulenceModel,
-    S, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf, prev,
-    config; output=VTK(), progress=true, forces=nothing
-)
-    (; U, p, Uf, pf) = model.momentum
-    (; rho, nu, R) = model.fluid
-    (; T, Tf) = model.energy
-    mesh = model.domain
-    (; schemes, runtime, boundaries) = config
-    (; iterations, write_interval) = runtime
-
-    flux_scheme  = get(schemes, :flux, Rusanov())
-    time_scheme  = get(schemes, :time_stepping, FEuler())
-    recon_scheme = get(schemes, :reconstruction, Upwind())
-
-    (; rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
-
-    n_cells = length(mesh.cells)
-    TF = _get_float(mesh)
-
-    outputWriter = initialise_writer(output, model.domain)
-
-    (; gradU) = S
-    cp_val = TF(model.fluid.cp.values)
-    Pr_val = TF(model.fluid.Pr.values)
-    rhof   = model.fluid.rhof
-
-    @info "Initialising conservative variables from primitive fields..."
-
-    # prime ghosts with the owners' initial state (no-op serial)
-    sync!((p, U), mesh, config); sync!(T, mesh, config)
-    @. rho.values = p.values / (R.values * T.values)
-
-    launch!(_prim_to_cons!, n_cells, rhoU, rhoE, rho, U, p, model.fluid)
-
-    time = TF(0.0)
-    clock = gradU.clock
-    clock.time = time
-
-    nu_mol = TF(model.fluid.nu.values)
-
-    @info "Initialising face fields, gradients and viscous coefficients..."
-
-    interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
-
-    update_nueff!(nueff, nu, model.turbulence)
-    update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
-
-    grad!(gradU)
-    grad!(gradT)
-    update_recon_gradients!(recon_scheme, gradRho, gradP)
-
-    @. workspace.nu_eff = nu_mol
-    R_rho  = ones(TF, iterations)
-    R_rhoU = ones(TF, iterations)
-    R_rhoE = ones(TF, iterations)
-    force_log = _force_log(forces)
-    local_dt  = runtime.mode isa LocalTimeStepping
-    dt_control = TimeStepControl((AcousticCo(workspace.nu_eff),), model, config; explicit=true, monitor=false)
-
-    @info "Starting GODUNOV time loop ($(typeof(time_scheme)))..."
-
-    bar = _progress_bar(iterations, progress && !is_distributed_mesh(mesh))
-    n_global = global_sum(n_owned_cells(mesh), mesh)
-
-    for iteration ∈ 1:iterations
-
-        # 1. Compute R(W^n)
-        compute_residuals!(workspace, flux_scheme, recon_scheme, boundaries, model,
-                           gradU, gradRho, gradP, gradT, mueff, kappa_eff, Uf, mesh, time, config)
-
-        # 2. L2 density residual (before conservative update)
-        rho_res, rhoU_res, rhoE_res = _residual_norms(workspace, mesh, n_global)
-        if !isfinite(rho_res)
-            @error "Godunov solver diverged (non-finite density residual) at iteration $iteration; reduce the Courant number"
-            R_rho[iteration:end]  .= TF(NaN)
-            R_rhoU[iteration:end] .= TF(NaN)
-            R_rhoE[iteration:end] .= TF(NaN)
-            break
-        end
-        R_rho[iteration]  = rho_res
-        R_rhoU[iteration] = rhoU_res
-        R_rhoE[iteration] = rhoE_res
-
-        # 3. Time step (adaptive CFL or fixed)
-        update_time_step!(dt_control, model, config, iteration)
-        dt = cell_time_step(dt_control)
-        dt_time = time_step(dt_control)   # local time stepping: time follows the smallest cell step
-        time += dt_time
-        clock.time = time
-
-        # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)
-        step!(time_scheme, workspace, model, boundaries, flux_scheme, recon_scheme,
-              gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config)
-
-        # 5. Recover primitives from W^{n+1}
-        recover_primitives!(workspace, model, config)
-
-        # 6. Face interpolation and mass flux
-        interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
-
-        # 7. Gradients (gradU updated by turbulence! below)
-        grad!(gradT)
-        update_recon_gradients!(recon_scheme, gradRho, gradP)
-
-        # 8. Turbulence update (recomputes gradU and S internally)
-        turbulence!(turbulenceModel, model, S, prev, time, config)
-
-        # 9. Effective viscosity and thermal conductivity
-        update_nueff!(nueff, nu, model.turbulence)
-        update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
-
-        # 10. Cell-level ν_eff for next iteration's diffusive CFL
-        update_nu_eff_cell!(workspace.nu_eff, nu_mol, model.turbulence, n_cells)
-
-        isnothing(bar) || ProgressMeter.next!(bar, showvalues = [
-            (:time, time), (:iter, iteration), (:dt, dt_time), (:continuity_error, rho_res),
-            turbulenceModel.state.residuals...
-        ])
-
-        _log_forces!(force_log, forces, iteration, time, model, config)
-
-        if iteration % write_interval + signbit(write_interval) == 0
-            save_output(model, outputWriter, iteration, time, config)
-        end
-
-    end # time loop
-
-    # normalised by the residual at the end of the Courant ramp (first iteration without LTS)
-    iter0 = local_dt ? min(runtime.mode.ramp + 1, iterations) : 1
-    function rel(R)
-        i0 = findfirst(x -> isfinite(x) && x > 0, @view R[iter0:end])
-        ref = isnothing(i0) ? one(TF) : R[iter0 + i0 - 1]
-        return R ./ ref
-    end
-    base = (rho=R_rho, rhoU=R_rhoU, rhoE=R_rhoE,
-            rho_rel=rel(R_rho), rhoU_rel=rel(R_rhoU), rhoE_rel=rel(R_rhoE))
-    return isnothing(forces) ? base : merge(base, (forces=force_log,))
 end
 
 # RMS of the cell residuals over the owned cells of every rank, one reduction for all three

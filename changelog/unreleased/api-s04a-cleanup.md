@@ -1,0 +1,1 @@
+* fixed: MRF (`RotatingFrames2D`, `RotatingFrames3D`) runs on GPU: frame data and zone mask are built on the device of the mesh, and polar output computes the rotating-frame velocity in a kernel. On CPU the MRF face flux changes by round-off (about 1e-17).

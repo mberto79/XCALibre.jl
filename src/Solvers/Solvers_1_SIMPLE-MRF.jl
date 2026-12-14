@@ -102,8 +102,8 @@ function save_fields(solver::Bound{<:SIMPLE_MRF}, writer, step, time)
     (; model, config) = solver
     (; refFrames) = model.fluid
     refFrames.polar || return save_output(model, writer, step, time, config)
-    save_output_polar(model, writer, step, time, config, refFrames.frames.x0[1],
-        refFrames.frames.rotaxis[1], mask=refFrames.global_mask)
+    save_output_polar(model, writer, step, time, config, refFrames.zones[1].x0,
+        refFrames.zones[1].rotaxis, mask=refFrames.global_mask)
 end
 
 # MRF functions

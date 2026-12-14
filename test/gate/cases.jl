@@ -187,8 +187,8 @@ function mrf(tb; iterations, kw...)
     mesh = test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1)
     dmesh = backend_mesh(tb, mesh)
     hardware = backend_hardware(tb)
-    frames = RotatingFrames2D(hardware=hardware, mesh=mesh, polar=true, frames=[RotatingFrame(omega=10,
-        x1=[0.1, 0.1, 1.0], x0=[0.1, 0.1, 0.0], radius_inner=0.0, radius_outer=0.06, hardware=hardware, mesh=mesh)])
+    frames = RotatingFrames2D(hardware=hardware, mesh=dmesh, polar=true, frames=[RotatingFrame(omega=10,
+        x1=[0.1, 0.1, 1.0], x0=[0.1, 0.1, 0.0], radius_inner=0.0, radius_outer=0.06, hardware=hardware, mesh=dmesh)])
     model = Physics(time=Steady(), fluid=Fluid{Incompressible_MRF}(nu=1e-3, refFrames=frames),
         turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=dmesh)
     bcs = (U=[Wall(n, [0.0, 0.0, 0.0]) for n ∈ (:left, :right, :bottom, :top)], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])

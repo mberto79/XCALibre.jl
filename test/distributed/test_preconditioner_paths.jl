@@ -16,6 +16,11 @@ function fields(p_precon; U_precon=Jacobi(), petsc_options="")
     n = dm.partition.n_owned
     Array(model.momentum.U.x.values)[1:n], Array(model.momentum.p.values)[1:n]
 end
+# global relative gap of (U, p); from three ranks PETSc reductions differ between identical runs by
+# ~1e-14, a changed AMG setting moves the fields by more than 1e-11
+gap(a, b) = maximum(map((x, y) -> MPI.Allreduce(maximum(abs, x .- y; init=0.0), max, comm) /
+    MPI.Allreduce(maximum(abs, x; init=0.0), max, comm), a, b))
+const SAME = 1e-12
 
 const GAMG_COMMON = "-pc_type gamg -pc_gamg_reuse_interpolation true -pc_mg_cycle_type v -pc_gamg_coarse_eq_limit 4096 " *
     "-pc_gamg_aggressive_coarsening 0"
@@ -31,19 +36,16 @@ by_hand(opts) = (p = "$GAMG_COMMON $opts",)
             "-mg_levels_pc_sor_its 1 -mg_levels_pc_sor_local_symmetric true -pc_mg_distinct_smoothup true " *
             "-mg_levels_ksp_max_it 0 -mg_levels_up_ksp_max_it 2"))
     # refresh 1 on both, since a Jacobi() setup rebuilds every solve
-    u_amg, p_amg = fields(AMG(c; smoother=s, sweeps, refresh=1))
-    u_ref, p_ref = fields(Jacobi(); petsc_options=by_hand(opts))
-    @test u_amg == u_ref
-    @test p_amg == p_ref
+    @test gap(fields(AMG(c; smoother=s, sweeps, refresh=1)), fields(Jacobi(); petsc_options=by_hand(opts))) <= SAME
 end
 
 # the translated settings reach PETSc: changing each one changes the fields
 @testset "AMG settings take effect on a distributed mesh (rank $rank)" begin
     base = fields(AMG(SmoothedAggregation(); refresh=1))
-    @test base != fields(AMG(SmoothedAggregation(); smoother=Chebyshev(), refresh=1))
-    @test base != fields(AMG(; refresh=1))
-    @test base != fields(AMG(SmoothedAggregation(); sweeps=(2, 3), refresh=1))
-    @test base != fields(AMG(SmoothedAggregation()))
+    @test gap(base, fields(AMG(SmoothedAggregation(); smoother=Chebyshev(), refresh=1))) > SAME
+    @test gap(base, fields(AMG(; refresh=1))) > SAME
+    @test gap(base, fields(AMG(SmoothedAggregation(); sweeps=(2, 3), refresh=1))) > SAME
+    @test gap(base, fields(AMG(SmoothedAggregation()))) > SAME
 end
 
 # momentum is non-symmetric: with Bicgstab() GAMG symmetrises its aggregation graph

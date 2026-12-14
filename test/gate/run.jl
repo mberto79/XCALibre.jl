@@ -39,7 +39,7 @@ results = Tuple{String,Int,Int,Float64}[]
             include(p) = Base.include($m, p)
         end)
         t = @elapsed ts = @testset "$file" begin
-            Base.include(m, joinpath(@__DIR__, file))
+            Base.include(m, isabspath(file) ? file : joinpath(@__DIR__, file))
         end
         c = Test.get_test_counts(ts)
         push!(results, (file, c.passes + c.cumulative_passes, c.fails + c.errors + c.cumulative_fails + c.cumulative_errors, t))

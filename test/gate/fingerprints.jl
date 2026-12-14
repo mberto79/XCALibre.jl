@@ -2,7 +2,7 @@
 # exact counts (halo exchanges, all-reduces, GPU kernel launches) must equal the reference of the
 # previous stage bit for bit. Time and allocations per iteration are reported, never tested.
 # XCAL_FINGERPRINTS=<dir>: compare (a missing reference fails); with XCAL_FINGERPRINT_MAKE=1 write.
-# Unset: the cells run and must repeat bit for bit and stay finite.
+# Unset: the cells run and must repeat bit for bit and stay finite. XCAL_CELLS=a,b runs only those cells.
 
 using Serialization, Printf
 import XCALibre.Distribute as D
@@ -118,10 +118,12 @@ end
 
 const REF_DIR = get(ENV, "XCAL_FINGERPRINTS", "")
 const MAKE = get(ENV, "XCAL_FINGERPRINT_MAKE", "0") == "1"
+const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell names, for a partial run
 const REPORT = Dict{Symbol,Any}[]
 
 @testset "fingerprints" begin
     for (name, (; case, n, kw, distributed, continues)) ∈ CELLS
+        isempty(ONLY) || String(name) ∈ ONLY || continue
         @testset "$name" begin
             if is_distributed(TB) && !distributed
                 @test_throws "Not supported on a distributed mesh" cd(() -> run_cell(case, n, kw), mktempdir())

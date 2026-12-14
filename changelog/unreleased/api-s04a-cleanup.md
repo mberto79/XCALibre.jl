@@ -1,2 +1,3 @@
 * fixed: MRF (`RotatingFrames2D`, `RotatingFrames3D`) runs on GPU: frame data and zone mask are built on the device of the mesh, and polar output computes the rotating-frame velocity in a kernel. On CPU the MRF face flux changes by round-off (about 1e-17).
 * changed: The first run of a distributed case compiles about 5x faster (`DistributedMesh` is held by reference in every field); results are unchanged.
+* fixed: A second `run!(sim)` of a compressible or density-based case continues bit for bit; before, the run start recomputed density, viscosity and fluxes from the evolved fields. `rebind!` makes the next run start afresh.

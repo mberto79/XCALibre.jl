@@ -8,7 +8,7 @@ Supertype of solution algorithms (`SIMPLE`, `PISO`, ...). An algorithm is a para
 its options and implements:
 
 - `setup(algorithm, state)`: equations, operators and work arrays, built once; returns a `NamedTuple`.
-- `start!(solver)` (optional): what the first iteration reads (first flux, gradients), once per run.
+- `start!(solver)` (optional): what the first iteration reads (first flux, gradients), on the first run.
 - `iterate!(solver)`: one outer pass of the algorithm, with the models updated at their slots.
 - `built_on(::Type{<:A})`: the part of `Physics` it solves (`:flow`, `:energy`, ...).
 - `writes(::Type{<:A})` (optional): fields of other parts it writes; default `()`.
@@ -73,8 +73,9 @@ setup(a::AbstractAlgorithm, state) = throw(MissingMethodError(:setup, typeof(a),
 """
     start!(solver)
 
-Computes what the first iteration of a run reads (first flux, gradients). Called once per run by
-the driver. Optional; the default does nothing.
+Computes what the first iteration reads (first flux, gradients). Called by the driver on the first
+run of a simulation and after `rebind!`; a later run continues from the state at the end of the last
+iteration. Optional; the default does nothing.
 """
 start!(solver::Bound) = nothing
 

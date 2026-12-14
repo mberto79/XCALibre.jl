@@ -9,9 +9,9 @@ import XCALibre.Distribute as D
 
 include(joinpath(@__DIR__, "cases.jl"))
 
-# name => (case, iterations, keywords, distributed, continues); a cell without a distributed path must
-# refuse a distributed mesh with an error; `continues=false` marks a known continuation gap (broken)
-cell(case, n, kw=(;); distributed=true, continues=true) = (; case, n, kw, distributed, continues)
+# name => (case, iterations, keywords, distributed); a cell without a distributed path must refuse a
+# distributed mesh with an error
+cell(case, n, kw=(;); distributed=true) = (; case, n, kw, distributed)
 const CELLS = [
     "heat_steady" => cell(conduction, 6),
     "heat_transient_tri" => cell(conduction, 6, (transient=true, mesh=channel_mesh(cells=:tri))),
@@ -38,13 +38,13 @@ const CELLS = [
     "csimple_he_variant" => cell(compressible, 8, (fluid=Compressible, transient=false, variant=true); distributed=false),
     "csimple_internal_nc0_pref" => cell(compressible, 8, (fluid=Compressible, transient=false, energy=InternalEnergy,
         ncorrectors=0, pref=100000.0); distributed=false),
-    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=RANS{KOmega}(), consistent=true); distributed=false, continues=false),
-    "cpiso_he" => cell(compressible, 6; distributed=false, continues=false),
-    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, ncorrectors=1, relax=0.8); distributed=false, continues=false),
-    "cpiso_nc0_pref" => cell(compressible, 6, (pref=100000.0,); distributed=false, continues=false),
+    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=RANS{KOmega}(), consistent=true); distributed=false),
+    "cpiso_he" => cell(compressible, 6; distributed=false),
+    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, ncorrectors=1, relax=0.8); distributed=false),
+    "cpiso_nc0_pref" => cell(compressible, 6, (pref=100000.0,); distributed=false),
     "mrf" => cell(mrf, 8; distributed=false),
-    "godunov_laminar" => cell(godunov, 10; continues=false),
-    "godunov_sst" => cell(godunov, 10, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)),); continues=false),
+    "godunov_laminar" => cell(godunov, 10),
+    "godunov_sst" => cell(godunov, 10, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)),)),
     "film" => cell(film, 6; distributed=false),
     "film_periodic" => cell(film, 6, (periodic=true,); distributed=false),
     "vof" => cell(multiphase, 6; distributed=false),
@@ -122,7 +122,7 @@ const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell name
 const REPORT = Dict{Symbol,Any}[]
 
 @testset "fingerprints" begin
-    for (name, (; case, n, kw, distributed, continues)) ∈ CELLS
+    for (name, (; case, n, kw, distributed)) ∈ CELLS
         isempty(ONLY) || String(name) ∈ ONLY || continue
         @testset "$name" begin
             if is_distributed(TB) && !distributed
@@ -141,7 +141,7 @@ const REPORT = Dict{Symbol,Any}[]
             # all NaN: a flux not stored yet (momentum.mdotf); partly non-finite is a failure
             finite = all(f -> all(a -> all(isfinite, a) || all(isnan, a), f), values(fp["fields"]))
             @test repeats
-            continues ? (@test continued) : (@test_broken continued)
+            @test continued
             @test ran
             @test finite
             kernels = count_kernels(() -> cd(() -> run_cell(case, n, kw), mktempdir()))
@@ -150,7 +150,7 @@ const REPORT = Dict{Symbol,Any}[]
             isempty(REF_DIR) && continue
             path = _ref_path(name)
             if MAKE
-                repeats && ran && finite && continued == continues || continue # only a green cell is a reference
+                repeats && ran && finite && continued || continue # only a green cell is a reference
                 mkpath(dirname(path))
                 serialize(path, Dict{String,Any}("meta" => _meta(), "fingerprint" => fp, "counts" => c,
                     "seconds_per_iteration" => st.time/n, "bytes_per_iteration" => st.bytes/n))

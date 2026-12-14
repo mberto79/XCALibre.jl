@@ -54,5 +54,6 @@ function rebind!(sim::Simulation, domain, map=nothing)
     typeof(solver) === typeof(sim.algorithm) && typeof(log) === typeof(sim.log) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
     sim.region, sim.algorithm, sim.log = region, solver, log
+    sim.status = :ready # new work arrays: the next run calls start! again
     sim
 end

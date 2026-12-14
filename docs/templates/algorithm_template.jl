@@ -23,7 +23,7 @@ function setup(::SweptConduction, state)
     (; T_eqn)
 end
 
-# once per run, before the first step: what the first iteration reads
+# first run only, before the first step: what the first iteration reads
 start!(solver::Bound{<:SweptConduction}) = nothing
 
 # one outer pass; the driver owns the clock, the log, stops and output

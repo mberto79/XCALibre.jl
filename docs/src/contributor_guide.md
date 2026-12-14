@@ -211,7 +211,7 @@ An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the 
 - `built_on(::Type{<:MyAlgorithm})`: the part of `Physics` it solves (`:flow`, `:energy`).
 - `setup(algorithm, state)`: equations and work arrays, built once; returns a `NamedTuple`. `state.model` and `state.config` are the case's `Physics` and `Configuration`; `state.region` is the region the algorithm runs on. Equations, gradients and face views are built with `region=state.region`: they then share the run's mesh and clock, and the run log records the equations.
 - `max_outer_loops(::Type{<:MyAlgorithm})`, optional: 1 for an algorithm that advances its own state on each pass, so `Runtime(outer_loops=2)` is refused when the simulation is built.
-- `start!(solver)`, optional: what the first iteration reads, once per run.
+- `start!(solver)`, optional: what the first iteration reads, on the first run of a simulation (a later run continues).
 - `iterate!(solver)`: one outer pass. `solver.params` is the algorithm; the other properties of `solver` are what `setup` returned. Models are updated with `update_models!(solver, slot)` at the slots the algorithm declares with `slots`.
 - `residuals(solver)`, optional: normalised residuals of an algorithm that calls no `solve!`; equations solved with `solve!` are logged without it.
 

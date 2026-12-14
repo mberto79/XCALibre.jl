@@ -133,8 +133,9 @@ end
 """
     start_run!(sim)
 
-Starts a run: computes what the first iteration reads (`start!` of the algorithm), opens the log
-files and holds Ctrl-C until the end of each iteration.
+Starts a run: computes what the first iteration reads (`start!` of the algorithm, on the first run
+only; a later run continues from the state the last one left), opens the log files and holds Ctrl-C
+until the end of each iteration.
 """
 function start_run!(sim::Simulation)
     sim.status === :running && throw(ArgumentError("start_run!: the run has started; call step! or finish!"))
@@ -143,7 +144,7 @@ function start_run!(sim::Simulation)
     st.last_write_step = -1
     st.interrupt = false
     sim.clock.taken = 0
-    _launched(sim) do
+    sim.status === :ready && _launched(sim) do
         start!(sim.algorithm)
     end
     Base.exit_on_sigint(false)

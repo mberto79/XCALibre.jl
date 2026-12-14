@@ -1,0 +1,31 @@
+# Fast gate on every backend, one after the other (one heavy job at a time): per-theme results
+# and the wall time of each backend and of the whole gate. Output of each backend in <out>/<backend>.txt.
+#   julia --project=<env> test/gate/gate.jl [--out=dir] [backends...] [-- theme files...]
+# Backends default to cpu cuda mpi; the env needs XCALibre, MPI, PETSc and CUDA.
+using MPI, Printf
+
+args = copy(ARGS)
+i = findfirst(==("--"), args)
+themes = i === nothing ? String[] : args[i+1:end]
+i === nothing || (args = args[1:i-1])
+o = findfirst(a -> startswith(a, "--out="), args)
+out = o === nothing ? mktempdir() : args[o][7:end]
+backends = filter(a -> !startswith(a, "--"), args)
+isempty(backends) && (backends = ["cpu", "cuda", "mpi"])
+mkpath(out)
+
+runner = joinpath(@__DIR__, "run.jl")
+julia = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no`
+cmd(bk) = bk == "mpi" ? `$(MPI.mpiexec()) -n 2 $julia -t 4 $runner mpi $themes` : `$julia -t 8 $runner $bk $themes`
+
+total, failed = 0.0, String[]
+for bk ∈ backends
+    log = joinpath(out, "$bk.txt")
+    t = @elapsed ok = success(pipeline(cmd(bk); stdout=log, stderr=log))
+    global total += t
+    ok || push!(failed, bk)
+    foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(log)))
+    @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, log)
+end
+@printf("FAST GATE %s, %.1f min (target 20 min, reported only)\n", isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
+isempty(failed) || exit(1)

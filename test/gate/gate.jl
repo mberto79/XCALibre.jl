@@ -20,12 +20,12 @@ cmd(bk) = bk == "mpi" ? `$(MPI.mpiexec()) -n 2 $julia -t 4 $runner mpi $themes` 
 
 total, failed = 0.0, String[]
 for bk ∈ backends
-    log = joinpath(out, "$bk.txt")
-    t = @elapsed ok = success(pipeline(cmd(bk); stdout=log, stderr=log))
+    logfile = joinpath(out, "$bk.txt")
+    t = @elapsed ok = open(io -> success(pipeline(cmd(bk); stdout=io, stderr=io)), logfile, "w") # one handle: two would overwrite each other
     global total += t
     ok || push!(failed, bk)
-    foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(log)))
-    @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, log)
+    foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(logfile)))
+    @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
 end
 @printf("FAST GATE %s, %.1f min (target 20 min, reported only)\n", isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
 isempty(failed) || exit(1)

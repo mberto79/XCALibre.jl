@@ -13,7 +13,8 @@
 * fixed: The density-based solver stops on a non-finite momentum or energy residual, not only on a non-finite density residual.
 * changed: Unknown keywords of `run!(model, config; ...)` raise an `ArgumentError` naming the accepted keywords.
 * added: `XCALibre.Testing.test_algorithm` with the small cases `cavity_case` and `conduction_case`, and `docs/templates/algorithm_template.jl`, for new algorithms on the driver.
-* changed: One framework routine computes mesh geometry for every reader (`orient_faces!`, `compute_geometry!`). Geometry changes by round-off (at most 4e-13 relative), case results by up to 1.5e-5.
+* changed: One framework routine computes mesh geometry for every reader (`orient_faces!`, `compute_geometry!`). UNV and OpenFOAM geometry changes by round-off; case results by up to 1.5e-5.
+* fixed: Block-mesher cells are centred at their area centroid, not the vertex average; on skewed cells centres, weights and results change.
 * added: `update_geometry!(region)` or `update_geometry!(sim)` recomputes mesh geometry and the data derived from it after the points move; serial meshes of any float type.
 * added: `rebind!(sim, domain)` binds the algorithm of a simulation again on its domain (new domains and field maps come with topology changes).
 * added: `Simulation(region, algorithm; runtime, options, transient, outer_loops, ...)` binds an algorithm to a `Region` (name, domain, clock, fields, numerics, models); `Simulation(model, config; ...)` builds one from today's inputs.

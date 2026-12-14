@@ -23,7 +23,8 @@ built_on(::Type{<:HeatConduction}) = :energy
 default_algorithm(::Conduction, time) = HeatConduction()
 
 function setup(::HeatConduction, state)
-    (; model, config, petsc_options) = state
+    (; model, config) = state
+    petsc_options = get(state, :petsc_options, nothing)
     check_distributed_support(:Laplace, model)
     model.time isa Steady ?
         reject_crank_nicolson(config.schemes, "laplace! for a steady model",

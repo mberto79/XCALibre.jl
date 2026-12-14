@@ -157,6 +157,9 @@ XCALibre.Driver.setup(::OnePass, state) = (;)
     @test_throws ArgumentError Simulation(region(), OnePass(); runtime, outer_loops=2)
     sim = Simulation(region(), NoIterate(); runtime)
     @test_throws MissingMethodError run!(sim)
+    # a built-in algorithm binds from a region with no options
+    model, config = XCALibre.Testing.cavity_case(iterations=1)
+    @test Simulation(Region(:main, model.domain, Clock(), (;), config, model), SIMPLE(); runtime=config.runtime) isa Simulation
     # residuals of an algorithm that solves no equation are logged and tested by Converged()
     sim = run!(Simulation(region(), Counter(); runtime))
     @test sim.algorithm.n[] == 4 && sim.log.balance.initial_residual == [1.0, 1/2, 1/3, 1/4]

@@ -45,7 +45,8 @@ default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 # fields, equations and the turbulence model shared by SIMPLE, PISO and SIMPLE_MRF; `source` is an
 # explicit momentum source (the rotating-frame term)
 function incompressible_setup(algorithm, state; source=nothing)
-    (; model, config, petsc_options) = state
+    (; model, config) = state
+    petsc_options = get(state, :petsc_options, nothing)
     transpose_stress = get(state, :transpose_stress, true)
     (; solvers, schemes, runtime, boundaries) = config
     (; U, p, Uf, pf) = model.momentum

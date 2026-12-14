@@ -1,7 +1,6 @@
-# Restart: a run resumed from the results written at iteration 50 must retrace the straight run's last 50
-# iterations (SIMPLE laminar, PISO laminar, SIMPLE k-omega SST) under Jacobi. A Crank-Nicolson PISO run
-# resumes with a backward-Euler step, which leaves today's undamped alternating pressure mode: broken
-# until checkpoints carry the time history.
+# Restart: a run resumed at iteration 50 retraces the straight run's last 50 (SIMPLE, PISO, SIMPLE k-omega
+# SST; Jacobi). Crank-Nicolson PISO resumes with a backward-Euler step, which leaves today's undamped
+# alternating pressure mode: broken until checkpoints carry the time history.
 using XCALibre, PETSc, MPI, Test
 
 MPI.Init()

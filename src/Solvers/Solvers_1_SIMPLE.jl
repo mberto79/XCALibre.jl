@@ -151,7 +151,7 @@ end
 save_fields(solver::Bound, writer, step, time) =
     save_output(solver.model, writer, step, time, solver.config)
 
-# the turbulence model of today's Physics, after the velocity correction
+# the turbulence model, after the velocity correction
 update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
 _update_turbulence!(solver) =
     turbulence!(solver.turbulenceModel, solver.model, solver.S, solver.region.clock.time, solver.config)

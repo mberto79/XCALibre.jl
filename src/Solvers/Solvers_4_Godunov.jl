@@ -1399,7 +1399,7 @@ function iterate!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-# the turbulence model of today's Physics after the flow update
+# the turbulence model, after the flow update
 update_models!(solver::Bound{<:GODUNOV}, ::AfterFlow) = turbulence!(solver.turbulenceModel,
     solver.model, solver.S, solver.region.clock.time, solver.config)
 

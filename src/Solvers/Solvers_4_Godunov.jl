@@ -1340,7 +1340,7 @@ function start!(solver::Bound{<:GODUNOV})
     grad!(gradU)
     grad!(gradT)
     update_recon_gradients!(recon_scheme, gradRho, gradP)
-    @. workspace.nu_eff = nu_mol
+    update_nu_eff_cell!(workspace.nu_eff, nu_mol, model.turbulence, length(mesh.cells))
     nothing
 end
 

@@ -226,6 +226,19 @@ end
     @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
 end
 
+# the diffusive rate of the first time step reads ν + ν_t of the initial cells (initial ν_t = 2600 ν)
+function godunov_start_nueff(tb)
+    model, config, kw = godunov(tb; iterations=1, turbulence=RANS{KOmegaSST}(walls=(:bottom,)))
+    sim = start_run!(Simulation(model, config; kw...))
+    nu_eff = gather_cells(tb, model.domain, sim.algorithm.workspace.nu_eff)
+    finish!(sim)
+    nu_eff .- (1e-5 .+ host_cells(tb, model.domain, model.turbulence.nut))
+end
+
+@testset "godunov! starts the diffusive time step from ν + ν_t" begin
+    @test maximum(abs, godunov_start_nueff(TB)) < 1e-12
+end
+
 # NEW SECTION: cpiso! Crank-Nicolson, last (no distributed path; serial results are keyed by call order)
 # acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the density of the time
 # terms that of the state equation at the new time level. U, p and T scaled by their amplitudes

@@ -32,9 +32,8 @@ Incompressible channel on `tb`; `variant=true` selects second-order convection w
 per field.
 """
 function incompressible(tb; iterations, turbulence=RANS{Laminar}(), transient=false, dt=2e-4,
-        time_scheme=transient ? Euler : SteadyState, mesh=channel_mesh(), variant=false,
+        time_scheme=transient ? Euler : SteadyState, mesh=channel_mesh(), dmesh=backend_mesh(tb, mesh), variant=false,
         laplacian=Linear, wallfn=false, relax=nothing, kw...)
-    dmesh = backend_mesh(tb, mesh)
     model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=1e-5),
         turbulence=turbulence, energy=Energy{Isothermal}(), domain=dmesh)
     rans = turbulence isa RANS && !(turbulence isa RANS{Laminar})

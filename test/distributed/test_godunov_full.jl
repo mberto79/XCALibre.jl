@@ -1,5 +1,5 @@
-# godunov! distributed vs serial, full set (not in the gate; runtests_mpi.jl --ranks=2,3
-# test_godunov_full.jl): fixed, adaptive and local time stepping; laminar and KOmegaSST:
+# godunov! distributed vs serial, full set (release tier; runtests_mpi.jl test_godunov_full.jl runs it at 2 and 3 ranks):
+# fixed, adaptive and local time stepping; laminar and KOmegaSST:
 # owned/ghost fields, residual and force histories. Explicit updates match to round-off; with
 # KOmegaSST the k and omega solve tolerance (Krylov.jl serial, PETSc distributed) sets the level.
 using XCALibre, PETSc, MPI, Test

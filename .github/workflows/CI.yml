@@ -34,12 +34,7 @@ jobs:
         tier:
           - unit
           - cases
-          - distributed
           - gate
-        exclude:
-          # MPI gate on the latest Julia release only
-          - version: '1.10'
-            tier: distributed
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -50,8 +45,6 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
         env:
-          # the gate's three-rank files (asymmetric halos, sub-communicator, empty wall-function patch)
-          XCALIBRE_TEST_MAX_RANKS: 3
           # fast gate: MPI on the latest Julia release only
           XCAL_GATE_BACKENDS: ${{ matrix.version == '1.10' && 'cpu' || 'cpu,mpi' }}
         with:

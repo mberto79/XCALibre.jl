@@ -1,5 +1,5 @@
 # Helpers shared by the theme files: TB is the backend of this run (test/gate/run.jl).
-using XCALibre, XCALibre.Testing, Test, StaticArrays, LinearAlgebra
+using XCALibre, XCALibre.Testing, Test, StaticArrays, LinearAlgebra, Serialization
 
 const SERIAL = TestBackend(:cpu)
 
@@ -13,10 +13,19 @@ host_cells(tb, mesh, t::AbstractTensorField) = [SMatrix{3,3}(c...) for c ∈ zip
 maxdiff(a, b) = maximum(norm(x - y) for (x, y) ∈ zip(a, b))
 scale(a) = max(maximum(norm, a), eps())
 
+# serial results by theme and call order: the cpu run writes them, later backends of the same gate read them
+const SERIAL_DIR = get(ENV, "XCAL_GATE_SERIAL", "")
+const ROW = Ref(0)
+
 # f(tb) on this backend; off the CPU, also equal to the serial host result within rtol (relative to its size)
 function on_backend(f; rtol)
     r = f(TB)
-    TB.name === :cpu || @test maxdiff(r, f(SERIAL)) <= rtol*scale(r)
+    path = isempty(SERIAL_DIR) ? "" : joinpath(SERIAL_DIR, "$(nameof(@__MODULE__))_$(ROW[] += 1).jls")
+    if TB.name === :cpu
+        isempty(path) || serialize(path, r)
+    else
+        @test maxdiff(r, isfile(path) ? deserialize(path) : f(SERIAL)) <= rtol*scale(r)
+    end
     r
 end
 

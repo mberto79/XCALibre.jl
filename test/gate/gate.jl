@@ -13,6 +13,9 @@ out = o === nothing ? mktempdir() : args[o][7:end]
 backends = filter(a -> !startswith(a, "--"), args)
 isempty(backends) && (backends = ["cpu", "cuda", "mpi"])
 mkpath(out)
+serial = joinpath(out, "serial") # cpu results of on_backend rows, read by the later backends
+rm(serial; force=true, recursive=true); mkpath(serial)
+ENV["XCAL_GATE_SERIAL"] = serial
 
 runner = joinpath(@__DIR__, "run.jl")
 julia = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no`

@@ -101,7 +101,7 @@ const _MATCH_KEYS = ("julia", "threads", "ranks", "workgroup", "device")
 _rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 _ref_path(name) = joinpath(REF_DIR, string(TB.name), is_distributed(TB) ? "$(name)_rank$(_rank()).jls" : "$name.jls")
 
-# every differing path, for the report
+# every differing path with its relative size, so round-off reads at a glance
 function differences(a, b, path="", out=String[])
     if a isa Dict && b isa Dict
         for k ∈ sort!(collect(union(keys(a), keys(b))))
@@ -111,7 +111,7 @@ function differences(a, b, path="", out=String[])
         foreach(i -> differences(a[i], b[i], "$path[$i]", out), eachindex(a))
     elseif !isequal(a, b)
         push!(out, a isa AbstractArray{<:Number} && b isa AbstractArray{<:Number} && size(a) == size(b) ?
-            "$path: max abs diff $(maximum(abs, a .- b))" : "$path: $(summary(a)) vs $(summary(b))")
+            "$path: max rel diff $(maximum(abs, a .- b) / max(maximum(abs, a), floatmin()))" : "$path: $(summary(a)) vs $(summary(b))")
     end
     out
 end

@@ -15,7 +15,6 @@ conditions, including `DirichletFunction`, take their face value at `time`.
 function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff=nothing)
     mesh = source.mesh
     t = gradU.result # ghost values current: grad! exchanges its result
-    _sync_cell_viscosity!(cell_mueff, mesh, config)
     tensor = Dev2(T(t))
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)
     div!(source, mueff, tensor, (), config; Γc=cell_mueff) # internal faces
@@ -85,13 +84,6 @@ Adapt.@adapt_structure CellViscosity
 @inline Base.getindex(c::CellViscosity, i::Integer) = _times_rho(c.rho, i, _add_nut(c.nut, i, c.nu[i]))
 
 _cell_nut(turbulence) = hasproperty(turbulence, :nut) ? turbulence.nut : nothing
-
-_sync_cell!(field::ScalarField, mesh, config) = exchange!(field)
-_sync_cell!(field, mesh, config) = nothing
-_sync_cell_viscosity!(c::CellViscosity, mesh, config) = begin
-    _sync_cell!(c.rho, mesh, config); _sync_cell!(c.nu, mesh, config); _sync_cell!(c.nut, mesh, config)
-end
-_sync_cell_viscosity!(c, mesh, config) = nothing
 
 """
     cell_nueff(nu, turbulence)

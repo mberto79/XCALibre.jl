@@ -1,4 +1,4 @@
-# Models: wall-function production (density, moving wall, junction average, empty patch) and bound! (Jacobi update,
+# Models: wall-function production (density, moving wall, junction average, empty patch), mixing-length nut ghosts and bound! (Jacobi update,
 # ghosts = owners) on every backend; face compressibility at solver time and Sutherland viscosity off MPI; schedule
 # independence, KOmegaLKE contractions, ∇ω scheme, viscous work, kinetic-energy flux, film Δt independence, mixture
 # slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
@@ -67,6 +67,10 @@ end
     @test all(iszero, Array(nutf.values))
     MP.correct_eddy_viscosity!(nutf, nbcs, model, (hardware=backend_hardware(TB),))
     @test any(>(0), Array(nutf.values)) || isempty(nbcs[boundary_index(WF.boundaries, :bottom)].IDs_range)
+    # the mixing-length condition sets wall-cell nut, and exchanges it
+    mbcs = assign(region=m, (nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
+    MP.correct_eddy_viscosity!(nutf, mbcs, model, (hardware=backend_hardware(TB),))
+    is_distributed(TB) && @test check_ghosts(model.turbulence.nut) == 0
 end
 
 # NEW SECTION: bound! on every backend

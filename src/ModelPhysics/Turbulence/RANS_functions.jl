@@ -153,6 +153,7 @@ end
         sums, counts = reset_wall_scratch(model.domain, config, scratch)
         $(calls...)
         $(avg_calls...)
+        exchange!(model.turbulence.nut) # wall-cell values set on owned cells
         nothing
     end
 end

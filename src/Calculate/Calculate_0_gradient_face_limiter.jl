@@ -116,10 +116,13 @@ end
     end
 end
 
-function atomic_min!(limiter, i, val)
-    old = limiter[i]
-    while val < old
-        old, success = Atomix.@atomicreplace limiter[i] old => val
+atomic_min!(a, i, val) = atomic_replace_while!(<, a, i, val)
+atomic_max!(a, i, val) = atomic_replace_while!(>, a, i, val)
+
+function atomic_replace_while!(better, a, i, val)
+    old = a[i]
+    while better(val, old)
+        old, success = Atomix.@atomicreplace a[i] old => val
         !success || break
     end
     return nothing

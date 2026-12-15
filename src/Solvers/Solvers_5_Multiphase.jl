@@ -64,8 +64,7 @@ function setup(algorithm::MULTIPHASE, state)
         phiAf         = FaceScalarField(mesh),
         Pplus         = ScalarField(mesh),
         Pminus        = ScalarField(mesh),
-        Qplus         = ScalarField(mesh),
-        Qminus        = ScalarField(mesh),
+        alpha_star    = ScalarField(mesh),
         Rplus         = ScalarField(mesh),
         Rminus        = ScalarField(mesh),
         alphaMaxLocal = ScalarField(mesh),
@@ -176,7 +175,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Hvface, rD, tflux) = solver
     (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiHf, phiAf,
-       Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+       Pplus, Pminus, alpha_star, Rplus, Rminus,
        alphaMaxLocal, alphaMinLocal) = mules
     (; nuf, rho, rhof, alpha, alphaf, p_rgh) = model.fluid
     (; boundaries) = config
@@ -212,7 +211,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                    alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
                    alpha_fluxf, div_alpha, div_mdotf,
-                   Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                   Pplus, Pminus, alpha_star, Rplus, Rminus,
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
 
     # Mixture property update from the new alpha
@@ -296,7 +295,7 @@ end
 function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                         alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
                         alpha_fluxf, div_alpha, div_mdotf,
-                        Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                        Pplus, Pminus, alpha_star, Rplus, Rminus,
                         alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
     (; alpha, alphaf) = model.fluid
     (; schemes, boundaries) = config
@@ -309,8 +308,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
     interpolate_upwind_periodic!(alphaf_upwind, alpha, mdotf, boundaries.alpha, time, config)
-    interpolate_vanleer!(alphaf_HO, alpha, ∇alpha, mdotf, config)
-    correct_boundaries!(alphaf_HO, alpha, boundaries.alpha, time, config)
+    interpolate_vanleer_periodic!(alphaf_HO, alpha, ∇alpha, mdotf, boundaries.alpha, time, config)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
@@ -318,11 +316,11 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     @. phiAf.values = phiHf.values - phiLf.values
 
-    zero_boundary_faces!(phiAf, config)
+    zero_boundary_faces!(phiAf, boundaries.alpha)
 
     mules_limit!(mp_model,
                  phiAf, alpha_prev, phiLf,
-                 Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                 Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
                  dt, mesh, config)
 
@@ -332,9 +330,35 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
-    interpolate_vanleer!(alphaf, alpha, ∇alpha, mdotf, config)
-    correct_boundaries!(alphaf, alpha, boundaries.alpha, time, config)
+    interpolate_vanleer_periodic!(alphaf, alpha, ∇alpha, mdotf, boundaries.alpha, time, config)
     return nothing
+end
+
+# van Leer face value with boundary values; a periodic pair takes the cell across the seam
+function interpolate_vanleer_periodic!(phif, phi, grad, mdotf, BCs, time, config)
+    interpolate_vanleer!(phif, phi, grad, mdotf, config)
+    correct_boundaries!(phif, phi, BCs, time, config)
+    (; faces, cells) = phif.mesh
+    for BC ∈ BCs
+        BC isa PeriodicParent || continue
+        launch!(_vanleer_periodic!, length(BC.IDs_range), phif, phi, grad, mdotf, faces, cells,
+            BC.IDs_range, BC.value.face_map, BC.value.transform.distance)
+    end
+end
+
+# projects the upwind gradient on the vector between the pair's cells, as an interior face does
+@kernel inbounds=true function _vanleer_periodic!(phif, phi, grad, mdotf, faces, cells, IDs_range, face_map, distance)
+    i = @index(Global)
+    fID = IDs_range[i]
+    pfID = face_map[i]
+    cID = faces.ownerCells[fID][1]
+    pcID = faces.ownerCells[pfID][1]
+    d = (cells.centre[pcID] - distance) - cells.centre[cID]
+    uID, dID, s = mdotf[fID] >= 0 ? (cID, pcID, 1) : (pcID, cID, -1)
+    phi_U = phi[uID]
+    v = _vanleer_component(phi_U, phi[dID] - phi_U, 2*s*(grad[uID] ⋅ d))
+    phif[fID] = v
+    phif[pfID] = v
 end
 
 function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
@@ -660,17 +684,11 @@ end
 end
 
 
-# Removes boundary-related problems, required for mass conservation in some cases.
-function zero_boundary_faces!(phif::FaceScalarField, config)
-    mesh = phif.mesh
-    nbfaces = length(mesh.boundary_cellsID)
-    if nbfaces > 0
-        launch!(_mmp_zero_boundary_faces!, nbfaces, phif)
+# no anti-diffusive flux through a boundary face; a periodic pair is an interior face
+function zero_boundary_faces!(phif::FaceScalarField, BCs)
+    for BC ∈ BCs
+        BC isa Union{PeriodicParent,Periodic} || fill!(view(phif.values, BC.IDs_range), 0)
     end
-end
-@kernel inbounds=true function _mmp_zero_boundary_faces!(phif)
-    i = @index(Global)
-    phif[i] = zero(eltype(phif.values))
 end
 
 
@@ -694,7 +712,7 @@ end
 """
     mules_limit!(mp_model::AbstractMultiphaseModel,
                  phiAf, alpha_prev, phiLf,
-                 Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                 Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
                  dt, mesh, config)
 
@@ -711,39 +729,37 @@ Logic:
                     prevents isolated alpha=1 cells; preserves sharp interface.
         - `Mixture` hard `[0,1]` limit; must tolerate uniform alpha
                                 without freezing the anti-diffusive drift flux.
-  2. Build low-order α*, P+-, Q+-
-  3. Ratios: R+- = clamp(Q+-/P+-, 0, 1).
+  2. Build low-order α*, P+-
+  3. Ratios: R+- = clamp(Q+-/P+-, 0, 1), Q+- from α* and the bounds.
   4. Per-face apply lambda_f (scales phiAf).
 
-Boundary faces are left unlimited (lambda = 1).
+A periodic pair is limited as an interior face, with the cell across the seam; other
+boundary faces carry no anti-diffusive flux.
 """
 function mules_limit!(mp_model::AbstractMultiphaseModel,
                       phiAf, alpha_prev, phiLf,
-                      Pplus, Pminus, Qplus, Qminus, Rplus, Rminus,
+                      Pplus, Pminus, alpha_star, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
                       dt, mesh, config)
     (; cells, cell_nsign, cell_faces, faces) = mesh
-
-    n_cells  = length(cells)
-    n_faces  = length(faces)
-    nbfaces  = length(mesh.boundary_cellsID)
-
-    fill!(Pplus.values,  0)
-    fill!(Pminus.values, 0)
+    BCs = config.boundaries.alpha
+    n_cells = length(cells)
 
     # Required to prevent isolated alpha=1 cells
     mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
 
-    # Numerical consistency
-    launch!(_mmp_mules_cell_accum!, n_cells, cells, cell_faces, cell_nsign, faces,
-            alpha_prev, phiLf, phiAf,
-            Pplus, Pminus, Qplus, Qminus,
-            alphaMaxLocal, alphaMinLocal, dt)
+    launch!(_mmp_mules_cell_accum!, n_cells, cells, cell_faces, cell_nsign,
+            alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
+    for BC ∈ BCs
+        BC isa Union{PeriodicParent,Periodic} || continue
+        launch!(_mmp_mules_periodic!, length(BC.IDs_range), cells, faces, BC.IDs_range, BC.value.face_map,
+            alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, alphaMaxLocal, alphaMinLocal, dt)
+    end
 
-    launch!(_mmp_mules_ratios!, n_cells, Pplus, Pminus, Qplus, Qminus, Rplus, Rminus)
+    launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
+            alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
 
-    # Core MULES operation (compute phi contribution bounded by lambda)
-    launch!(_mmp_mules_apply!, n_faces, phiAf, faces, Rplus, Rminus, nbfaces)
+    face_term!(phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
 end
 
 function mules_set_bounds!(::Mixture, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
@@ -789,9 +805,8 @@ end
 end
 
 @kernel inbounds=true function _mmp_mules_cell_accum!(
-    cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces,
-    alpha_prev, phiLf, phiAf, Pplus, Pminus, Qplus, Qminus,
-    alphaMaxLocal, alphaMinLocal, dt
+    cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign,
+    alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt
 ) where {TF,SV,UR}
     i = @index(Global)
     (; volume, faces_range) = cells[i]
@@ -815,47 +830,48 @@ end
         end
     end
 
-    alpha_star = alpha_prev[i] - dt / volume * sum_L
-
+    alpha_star[i] = alpha_prev[i] - dt / volume * sum_L
     Pplus[i]  = sum_A_pos
     Pminus[i] = sum_A_neg
-
-    Qplus[i]  = max(zero(TF), (alphaMaxLocal[i] - alpha_star)) * volume / dt
-    Qminus[i] = max(zero(TF), (alpha_star - alphaMinLocal[i])) * volume / dt
 end
 
-@kernel inbounds=true function _mmp_mules_ratios!(Pplus, Pminus, Qplus, Qminus, Rplus, Rminus)
+# a periodic face adds to its own cell as an interior face, and widens the bounds with the cell across
+@kernel inbounds=true function _mmp_mules_periodic!(cells, faces, IDs_range, face_map,
+    alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, alphaMaxLocal, alphaMinLocal, dt)
+    i = @index(Global)
+    fID = IDs_range[i]
+    cID = faces.ownerCells[fID][1]
+    a = alpha_prev[faces.ownerCells[face_map[i]][1]]
+    fA = phiAf[fID]
+    if fA < 0
+        Atomix.@atomic Pplus.values[cID] += -fA
+    else
+        Atomix.@atomic Pminus.values[cID] += fA
+    end
+    Atomix.@atomic alpha_star.values[cID] += -dt / cells.volume[cID] * phiLf[fID]
+    atomic_max!(alphaMaxLocal.values, cID, min(one(a), a))
+    atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
+end
+
+@kernel inbounds=true function _mmp_mules_ratios!(cells, Pplus, Pminus, alpha_star,
+    alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
     i = @index(Global)
     TF = eltype(Pplus.values)
+    volume = cells.volume[i]
 
     Pp = Pplus[i]; Pm = Pminus[i]
-    Qp = Qplus[i]; Qm = Qminus[i]
+    Qp = max(zero(TF), (alphaMaxLocal[i] - alpha_star[i])) * volume / dt
+    Qm = max(zero(TF), (alpha_star[i] - alphaMinLocal[i])) * volume / dt
 
     Rplus[i]  = Pp > eps(TF) ? clamp(Qp / Pp, zero(TF), one(TF)) : one(TF)
     Rminus[i] = Pm > eps(TF) ? clamp(Qm / Pm, zero(TF), one(TF)) : one(TF)
 end
 
-@kernel inbounds=true function _mmp_mules_apply!(phiAf, faces, Rplus, Rminus, nbfaces)
-    i = @index(Global)
-    TF = eltype(phiAf.values)
-    if i > nbfaces
-        face = faces[i]
-        (; ownerCells) = face
-        cID1 = ownerCells[1]
-        cID2 = ownerCells[2]
-    
-        fA = phiAf[i]
-
-        lambda = if fA > zero(TF)
-            min(Rplus[cID2], Rminus[cID1])
-        elseif fA < zero(TF)
-            min(Rplus[cID1], Rminus[cID2])
-        else
-            one(TF)
-        end
-
-        phiAf[i] = lambda * fA
-    end
+# boundary faces (c1 = c2) unlimited: only periodic pairs carry anti-diffusive flux there
+@inline function _mules_limited(fID, c1, c2, delta, faces, phiAf, Rplus, Rminus)
+    fA = phiAf[fID]
+    c1 == c2 && return fA
+    fA * (fA > 0 ? min(Rplus[c2], Rminus[c1]) : min(Rplus[c1], Rminus[c2]))
 end
 
 

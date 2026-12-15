@@ -82,6 +82,7 @@ function iterate!(solver::Bound{<:PISO})
     end
 
     if last_pass(solver)
+        interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
         update_models!(solver, AfterFlow())
         update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
         update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step

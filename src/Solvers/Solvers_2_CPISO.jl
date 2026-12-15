@@ -116,6 +116,7 @@ function iterate!(solver::Bound{<:CPISO})
     end
 
     last_pass(solver) || return nothing
+    interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
     update_models!(solver, AfterFlow())
     update_effective_viscosity!(model, solver.nueff, solver.mueff, config)
     update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step

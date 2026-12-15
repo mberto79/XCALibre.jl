@@ -122,6 +122,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
 
     if last_pass(solver)
+        interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
         update_models!(solver, AfterFlow())
         update_nueff!(solver.nueff, solver.model.fluid.nu, solver.model.turbulence)
     end

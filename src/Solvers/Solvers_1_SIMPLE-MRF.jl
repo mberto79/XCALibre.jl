@@ -79,6 +79,7 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config)
 
     last_pass(solver) || return nothing
+    interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
     update_models!(solver, AfterFlow())
     update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
 end

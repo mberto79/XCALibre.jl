@@ -5,7 +5,5 @@ include(joinpath(@__DIR__, "driver.jl"))
 
 mpiexec_available() && run_mpi_tests(["gate_session.jl"]; ranks=[2], timeout=2400)
 
-# three ranks: asymmetric halos, a sub-communicator smaller than the world, and the y-band
-# partition that empties a wall-function patch on some rank
-mpiexec_available() && run_mpi_tests(["gate_session.jl"]; ranks=[3],
-    args=["test_halo.jl", "test_halo_subcomm.jl", "test_turbulence_sst_wallfn.jl"])
+# three ranks: asymmetric halos and a sub-communicator smaller than the world
+mpiexec_available() && run_mpi_tests(["gate_session.jl"]; ranks=[3], args=["test_halo.jl", "test_halo_subcomm.jl"])

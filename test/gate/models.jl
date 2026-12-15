@@ -353,6 +353,18 @@ if TB.name === :cpu
         end
     end
 
+    # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
+    @testset "kinetic-energy gradient across a periodic seam" begin
+        mesh = test_mesh_2d(12, 10)
+        lr = construct_periodic(mesh, SERIAL.hardware.backend, :left, :right)
+        bcs = assign(region=mesh, (he=[lr..., Zerogradient(:bottom), Zerogradient(:top)],))
+        K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
+        he = ScalarField(mesh); he.values .= 5 .- K.values
+        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.he)
+        MP.grad!(g)
+        @test maximum(i -> norm(g.h[i] + g.K[i]), eachindex(mesh.cells)) < 1e-10
+    end
+
     # steady inviscid adiabatic flow keeps T0 = T + |U|²/(2cp) through the oblique shock of a Mach 2 corner
     @testset "total temperature through a compression corner" begin
         mesh = UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/compression_corner_2d_32_64_SF4.unv"), scale=0.001)

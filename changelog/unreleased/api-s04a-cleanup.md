@@ -46,3 +46,4 @@
 * added: Convection scheme `TVD(limiter)`, ``\phi_f = \phi_U + \psi(r)(\phi_D - \phi_U)/2`` with the ratio of `Limited`; the limiters `VanLeer`, `MinMod`, `Superbee` (exported as before, now subtypes of the new `FluxLimiter`) serve `TVD` and `MUSCL`.
 * fixed: VOF and mixture alpha and drift face values use `TVD(VanLeer())`; the old van Leer ratio lacked the −1 (first order), so their results change.
 * fixed: Interface and film Courant numbers are ½Σ|F_f|/V, equal to |U|/Δx for uniform flow as the convective one; they were twice that, so adaptive steps they limit double.
+* fixed: The kinetic-energy gradient of the second-order h + K energy equation crosses periodic seams as h does; it was zero-gradient there, so ∇(h + K) broke at the seam.

@@ -364,14 +364,15 @@ end
 # uniform H stays a discrete solution: ∇H = lim(∇h + ∇K), ∇h = ∇H - lim ∇K.
 struct TotalEnthalpyGrad{GH,GK,S}
     h::GH # raw gradient of he with its bcs; ∇H - lim ∇K after grad!, read by the he convection term
-    K::GK # gradient of K, cell values on boundary faces, limited with the he limiter
+    K::GK # gradient of K, limited with the he limiter: across connections as h, cell values on other boundary faces
     H::S # h + K, the field the limiter bounds
 end
 
 function total_enthalpy_grad(s::Schemes, he, K, mesh, region, bcs)
     isempty(requires(s.divergence)) && return nothing
-    rawK = Grad(K; region, mesh, scheme=s.gradient, bcs=())
-    ∇K = s.limiter isa NoLimiter ? rawK : Grad(K; region, mesh, scheme=s.gradient, limiter=s.limiter, bcs=(), raw=rawK)
+    Kbcs = filter(is_connection, bcs)
+    rawK = Grad(K; region, mesh, scheme=s.gradient, bcs=Kbcs)
+    ∇K = s.limiter isa NoLimiter ? rawK : Grad(K; region, mesh, scheme=s.gradient, limiter=s.limiter, bcs=Kbcs, raw=rawK)
     TotalEnthalpyGrad(Grad(he; region, mesh, scheme=s.gradient, bcs), ∇K, ScalarField(mesh))
 end
 

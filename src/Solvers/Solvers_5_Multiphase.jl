@@ -122,9 +122,10 @@ function setup(algorithm::MULTIPHASE, state)
     mixture = if mp_model isa Mixture
         diameter = mp_model.diameter
         tau_d = (rho2_val * diameter^2) / (18.0 * mu1_val + eps()) # assumes constant values for now
+        Ur, Urf = VectorField(mesh), FaceVectorField(mesh)
         (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
             tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
-            Ur=VectorField(mesh), Urf=FaceVectorField(mesh),
+            Ur, Urf, ∇Ur=Grad(Ur; region=state.region, bcs=Prefilled(), buffer=Urf),
             ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U))
     else
         nothing
@@ -191,7 +192,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     update_models!(solver, BeforeFlow())
 
     if mp_model isa Mixture
-        (; U_prev, ∇U, DUmDt, Ur, Urf, g_vec, diameter, tau_d_field, Sc_t) = mixture
+        (; U_prev, ∇U, DUmDt, Ur, Urf, ∇Ur, g_vec, diameter, tau_d_field, Sc_t) = mixture
         @. U_prev.x.values = U.x.values
         @. U_prev.y.values = U.y.values
         @. U_prev.z.values = U.z.values
@@ -202,8 +203,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
                     phases[main].rho, phases[secondary].rho, phases[main].mu,
                     diameter, tau_d_field, config)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
-        interpolate_vanleer!(Urf, Ur, mdotf, config)
-        zero_wall_drift_velocity!(Urf, config)
+        drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, boundaries.U, config)
         face_dot_Sf!(Urdotf, Urf, config)
     end
 
@@ -273,8 +273,10 @@ end
 target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
 
 function courant_rate!(rate, c::InterfaceCo, model, config)
-    (; cells, cell_faces) = model.domain
+    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
     launch!(_interface_rate!, length(rate), rate, c.alpha, c.mdotf, cells, cell_faces)
+    launch!(_interface_rate_boundary!, length(boundary_cells), rate, c.alpha, c.mdotf, cells,
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
 @kernel function _interface_rate!(rate, alpha, mdotf, cells, cell_faces)
@@ -286,6 +288,16 @@ end
         end
         rate[i] = nearInterface(alpha[i]) * flux / cells[i].volume
     end
+end
+
+@kernel inbounds=true function _interface_rate_boundary!(rate, alpha, mdotf, cells, boundary_cells, ranges, bfaces)
+    j = @index(Global)
+    cID = boundary_cells[j]
+    flux = zero(eltype(rate))
+    for k ∈ ranges[j]
+        flux += abs(mdotf[bfaces[k]])
+    end
+    rate[cID] += nearInterface(alpha[cID]) * flux / cells.volume[cID]
 end
 
 @inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
@@ -338,6 +350,19 @@ end
 function interpolate_vanleer_periodic!(phif, phi, grad, mdotf, BCs, time, config)
     interpolate_vanleer!(phif, phi, grad, mdotf, config)
     correct_boundaries!(phif, phi, BCs, time, config)
+    vanleer_periodic!(phif, phi, grad, mdotf, BCs)
+end
+
+# drift face velocity: van Leer, none through a boundary face but a periodic pair (gradient from the pair's value)
+function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs, config)
+    interpolate_periodic!(Urf, Ur, BCs)
+    grad!(∇Ur)
+    interpolate_vanleer!(Urf, Ur, ∇Ur, mdotf, config)
+    zero_boundary_faces!(Urf, BCs)
+    vanleer_periodic!(Urf, Ur, ∇Ur, mdotf, BCs)
+end
+
+function vanleer_periodic!(phif, phi, grad, mdotf, BCs)
     (; faces, cells) = phif.mesh
     for BC ∈ BCs
         BC isa PeriodicParent || continue
@@ -356,7 +381,7 @@ end
     d = (cells.centre[pcID] - distance) - cells.centre[cID]
     uID, dID, s = mdotf[fID] >= 0 ? (cID, pcID, 1) : (pcID, cID, -1)
     phi_U = phi[uID]
-    v = _vanleer_component(phi_U, phi[dID] - phi_U, 2*s*(grad[uID] ⋅ d))
+    v = _vanleer_value(phi_U, phi[dID] - phi_U, 2*s*_project(grad[uID], d))
     phif[fID] = v
     phif[pfID] = v
 end
@@ -684,29 +709,14 @@ end
 end
 
 
-# no anti-diffusive flux through a boundary face; a periodic pair is an interior face
-function zero_boundary_faces!(phif::FaceScalarField, BCs)
+# zero on boundary faces; a periodic pair is an interior face
+function zero_boundary_faces!(phif, BCs)
     for BC ∈ BCs
-        BC isa Union{PeriodicParent,Periodic} || fill!(view(phif.values, BC.IDs_range), 0)
+        BC isa Union{PeriodicParent,Periodic} || _zero_faces!(phif, BC.IDs_range)
     end
 end
-
-
-# Zero the drift velocity on boundary faces so no slip flux through walls
-function zero_wall_drift_velocity!(Urf, config)
-    nbfaces = length(Urf.mesh.boundary_cellsID)
-
-    if nbfaces > 0
-        launch!(_zero_wall_drift_velocity!, nbfaces, Urf)
-    end
-end
-@kernel inbounds=true function _zero_wall_drift_velocity!(Urf)
-    i = @index(Global)
-    TF = value_type(Urf)
-    Urf.x[i] = zero(TF)
-    Urf.y[i] = zero(TF)
-    Urf.z[i] = zero(TF)
-end
+_zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
+_zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
 
 """
@@ -892,7 +902,7 @@ function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
     launch!(_fill_phi_over_S!, length(faces), phi_over_S_buf, mdotf, faces)
     phimax = maximum(phi_over_S_buf)
 
-    launch!(_compression_flux!, length(faces), phirf, ∇alphaf, mdotf, faces, TF(C_alpha), TF(phimax))
+    face_term!(phirf, _compression_flux, config.boundaries.alpha, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 
 @kernel inbounds=true function _fill_phi_over_S!(buf, mdotf, faces)
@@ -902,28 +912,14 @@ end
     buf[i] = abs(mdotf[i]) / (area + eps(TF))
 end
 
-@kernel inbounds=true function _compression_flux!(phirf, ∇alphaf, mdotf, faces, C_alpha, phimax)
-    i = @index(Global)
-    face = faces[i]
-    (; area, normal, delta) = face
-    TF = eltype(phirf.values)
-
-    Sf = area * normal
-    grad_alpha     = ∇alphaf[i]
+@inline function _compression_flux(fID, c1, c2, delta, faces, ∇alphaf, mdotf, C_alpha, phimax)
+    area, normal = faces.area[fID], faces.normal[fID]
+    TF = typeof(area)
+    grad_alpha     = ∇alphaf[fID]
     grad_alpha_mag = norm(grad_alpha)
-
-    noise_floor = TF(1.0e-8) / delta
-
-    if grad_alpha_mag > noise_floor
-        nhat = grad_alpha / grad_alpha_mag
-    else
-        nhat = zero(grad_alpha)
-    end
-
-    phi_over_S = abs(mdotf[i]) / (area + eps(TF))
-    compr_speed = min(C_alpha * phi_over_S, phimax)
-
-    phirf[i] = compr_speed * (nhat ⋅ Sf)
+    nhat = grad_alpha_mag > TF(1.0e-8) / delta ? grad_alpha / grad_alpha_mag : zero(grad_alpha)
+    compr_speed = min(C_alpha * (abs(mdotf[fID]) / (area + eps(TF))), phimax)
+    compr_speed * (nhat ⋅ (area * normal))
 end
 
 """

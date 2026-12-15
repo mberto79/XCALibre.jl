@@ -118,13 +118,14 @@ if !is_distributed(TB)
         @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(model.fluid.alpha.values))
     end
 
-    # gravity, surface tension and alpha transport act across a periodic pair as across an interior face: on a uniform
-    # mesh a water column cut by the seam moves as the same column two cells away from it (seam faces without the
-    # forces: U off by 0.83 at step 1; alpha seam faces linear, unlimited and without compression: U off by 0.31 at step 5)
-    @testset "VOF column across a periodic seam moves as away from it" begin
+    # gravity, surface tension, alpha transport and the mixture drift act across a periodic pair as across an interior face:
+    # on a uniform mesh a water column cut by the seam moves as the same column two cells away from it (seam faces without
+    # the forces: U off by 0.83 at step 1; alpha seam faces linear, unlimited and without compression: U off by 0.31 at
+    # step 5; no drift through the seam: mixture U off by 3.9e-12)
+    @testset "$name column across a periodic seam moves as away from it" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1))
         function solution(x0)
-            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh,
+            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh, mixture,
                 alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
             cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
             host_cells(TB, model.domain, model.momentum.U), host_cells(TB, model.domain, model.fluid.alpha)
@@ -133,8 +134,8 @@ if !is_distributed(TB)
         cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
         shifted = [cell[key(c.centre - SVector(0.025, 0.0, 0.0))] for c ∈ mesh.cells]
         (Useam, aseam), (Umid, amid) = solution(0.0), solution(0.025)
-        @test maxdiff(Umid, Useam[shifted]) < 1e-10*scale(Umid)
-        @test maxdiff(amid, aseam[shifted]) < 1e-10
+        @test maxdiff(Umid, Useam[shifted]) < 1e-12*scale(Umid)
+        @test maxdiff(amid, aseam[shifted]) < 1e-12
     end
 end
 

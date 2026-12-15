@@ -152,65 +152,33 @@ end
 
 ## VAN LEER VECTOR INTERPOLATION
 
-function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, mdotf, config)
-    (; mesh) = psif
-    (; faces) = mesh
-
-    interpolate!(psif, psi)
-
-    ∇psi = Grad(psi; mesh, scheme=Midpoint(), bcs=Prefilled(), buffer=psif)
-    green_gauss!(∇psi, psif, config)
-
-    (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇psi.result
-
-    launch!(_interpolate_vanleer_vector!, length(faces), psif, psi, xx, xy, xz, yx, yy, yz, zx, zy, zz, mdotf, faces)
+function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, grad::Grad, mdotf, config)
+    (; faces) = psif.mesh
+    launch!(_interpolate_vanleer_vector!, length(faces), psif, psi, grad, mdotf, faces)
 end
 
-@kernel function _interpolate_vanleer_vector!(
-    psif, psi, xx, xy, xz, yx, yy, yz, zx, zy, zz, mdotf, faces)
+@kernel function _interpolate_vanleer_vector!(psif, psi, grad, mdotf, faces)
     i = @index(Global)
 
     @inbounds begin
         ownerCells, e, delta = faces.ownerCells[i], faces.e[i], faces.delta[i]
-
-        owner1 = ownerCells[1]
-        owner2 = ownerCells[2]
-
-        flux = mdotf[i]
-
+        owner1, owner2 = ownerCells
         if owner1 == owner2
             psif[i] = psi[owner1]
         else
-            if flux >= 0.0
-                uID = owner1
-                dID = owner2
-                se = e
-            else
-                uID = owner2
-                dID = owner1
-                se = -e
-            end
-
+            uID, dID, se = mdotf[i] >= 0.0 ? (owner1, owner2, e) : (owner2, owner1, -e)
             psi_U = psi[uID]
-            psi_D = psi[dID]
-
-            # Gradient rows for upwind cell
-            grad_x = SVector(xx[uID], xy[uID], xz[uID])
-            grad_y = SVector(yx[uID], yy[uID], yz[uID])
-            grad_z = SVector(zx[uID], zy[uID], zz[uID])
-
-            gp_x = 2 * (grad_x ⋅ se) * delta
-            gp_y = 2 * (grad_y ⋅ se) * delta
-            gp_z = 2 * (grad_z ⋅ se) * delta
-
-            px = _vanleer_component(psi_U[1], psi_D[1] - psi_U[1], gp_x)
-            py = _vanleer_component(psi_U[2], psi_D[2] - psi_U[2], gp_y)
-            pz = _vanleer_component(psi_U[3], psi_D[3] - psi_U[3], gp_z)
-
-            psif[i] = SVector(px, py, pz)
+            psif[i] = _vanleer_vector(psi_U, psi[dID] - psi_U, 2 * _project(grad[uID], se) * delta)
         end
     end
 end
+
+# gradient of a scalar (vector) or of a vector (rows: component gradients) along d
+@inline _project(g::SVector, d) = g ⋅ d
+@inline _project(g::SMatrix{3,3}, d) = SVector(g[1, :] ⋅ d, g[2, :] ⋅ d, g[3, :] ⋅ d)
+
+@inline _vanleer_value(phi_U::Number, dphi, gp) = _vanleer_component(phi_U, dphi, gp)
+@inline _vanleer_value(psi_U::SVector, dpsi, gp) = _vanleer_vector(psi_U, dpsi, gp)
 
 
 

@@ -8,6 +8,8 @@ const CPU_RUN = TB.name === :cpu
 const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 
 # NEW SECTION: coding rules
+# old call forms and today's user API, kept on purpose until 0.8.0
+const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
@@ -20,7 +22,7 @@ const CONVENTION_BUDGET = (
 )
 
 CPU_RUN && @testset "coding rules" begin
-    hits = check_conventions(pkgdir(XCALibre, "src"))
+    hits = check_conventions(pkgdir(XCALibre, "src"); exclude=OLD_FORMS)
     @test keys(CONVENTION_BUDGET) == keys(CONVENTION_RULES)
     for (rule, budget) ∈ pairs(CONVENTION_BUDGET)
         n = length(hits[rule])

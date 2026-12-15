@@ -17,18 +17,18 @@ const CONVENTION_RULES = (
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
 
 """
-    check_conventions(path) -> Dict(rule => [(file, line), ...])
+    check_conventions(path; exclude=()) -> Dict(rule => [(file, line), ...])
 
 Checks a `.jl` file, or every `.jl` file under a directory, against the coding rules in
-[`CONVENTION_RULES`](@ref). XCALibre's CI runs it on `src/` with a budget per rule that may only go down.
+[`CONVENTION_RULES`](@ref); files whose names are in `exclude` are skipped. XCALibre's CI runs it on
+`src/` with a budget per rule that may only go down.
 """
-function check_conventions(path::AbstractString)
+function check_conventions(path::AbstractString; exclude=())
     hits = Dict(rule => Tuple{String,Int}[] for rule ∈ keys(CONVENTION_RULES))
     files = isdir(path) ?
         [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
     for file ∈ sort(files)
-        # old call forms and today's user API live here on purpose until 0.8.0
-        old_forms = endswith(file, joinpath("src", "deprecations.jl")) || endswith(file, joinpath("src", "legacy_api.jl"))
+        basename(file) ∈ exclude && continue
         ex = Meta.parseall(read(file, String); filename=file)
         signatures = IdDict{Expr,Nothing}() # a definition's own signature is not a call
         _walk(ex, 0) do e, line
@@ -38,7 +38,7 @@ function check_conventions(path::AbstractString)
                 isnothing(call) || (signatures[call] = nothing)
             end
             rule = _rule(e)
-            isnothing(rule) || old_forms || push!(hits[rule], (file, line))
+            isnothing(rule) || push!(hits[rule], (file, line))
         end
     end
     hits

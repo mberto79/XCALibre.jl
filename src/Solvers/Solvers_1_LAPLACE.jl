@@ -45,7 +45,7 @@ function setup(::HeatConduction, state)
     (; T_eqn, energyModel, model, config)
 end
 
-start!(solver::Bound{<:HeatConduction}) = sync!(solver.model.energy.T, solver.model.domain, solver.config)
+start!(solver::Bound{<:HeatConduction}) = exchange!(solver.model.energy.T)
 
 function iterate!(solver::Bound{<:HeatConduction})
     (; T_eqn, energyModel, model, config) = solver

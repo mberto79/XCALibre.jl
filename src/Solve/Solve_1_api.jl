@@ -1,7 +1,7 @@
 export SolverSetup, Runtime, Schemes
 export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export sync!, exchange!
+export exchange!
 export wrap_eqn
 export unwrap_eqn
 export is_distributed_mesh
@@ -667,9 +667,6 @@ _scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))
         Fx[i] = abs(Dx)
     end
 end
-
-# halo-exchange seam: DistributedMesh method lives in Distribute; serial is a free no-op
-@inline sync!(x, mesh::Union{Mesh2,Mesh3}, config) = nothing
 
 """
     exchange!(φ)

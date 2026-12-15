@@ -80,7 +80,7 @@ end
 function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU, transpose_stress) = solver
     mesh = model.domain
-    sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
+    exchange!(U); exchange!(p) # prime ghosts
     first_flux!(mdotf, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
@@ -153,7 +153,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn.eqn)
-    consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn, config)
+    consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn)
     interpolate_periodic!(rDf, rDt, config.boundaries.U, config)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P

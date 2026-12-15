@@ -93,7 +93,7 @@ end
     @test maxdiff(r, BND_REF) <= 1e-14*scale(r)
     if is_distributed(TB)
         m, phi, config = bounded(TB)
-        @test check_ghosts(phi, m, config) == 0
+        @test check_ghosts(phi) == 0
     end
 end
 

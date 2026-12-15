@@ -254,5 +254,5 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
         ProcessorPatch(Int(q), pf, send, TI[n_owned + i for i ∈ eachindex(ghosts) if gowner[i] == q])
     end
     orig_cells = vcat(GlobalInt[r.orig for r ∈ recs], GlobalInt[ghost_info[g][3] for g ∈ ghosts])
-    DistributedMesh(lmesh, partition, procs, orig_cells, GlobalInt[fr.orig for fr ∈ allf], HaloCache(), comm)
+    DistributedMesh(lmesh, partition, procs, orig_cells, GlobalInt[fr.orig for fr ∈ allf], comm)
 end

@@ -49,7 +49,7 @@ function distribute(case::FOAMCase{TI,TF}; comm=MPI.COMM_WORLD) where {TI,TF}
     dm = _attach_ghosts(mesh, orig, rank, comm)
     TF === Float64 && return dm
     DistributedMesh(convert_mesh_float(getfield(dm, :mesh), TF), getfield(dm, :partition),
-        getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), HaloCache(), comm)
+        getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
 end
 
 # processor patches become interior faces (owned owner, ghost neighbour) in place, so face ids and the
@@ -151,5 +151,5 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     procs = [ProcessorPatch(q, collect(TI, fs), sort!(unique(TI[faces[f].ownerCells[1] for f ∈ fs])),
         recv_ghosts[i]) for (i, (q, fs)) ∈ enumerate(patches)]
     DistributedMesh(lmesh, partition, procs, vcat(GlobalInt.(orig_owned), orig_ghost),
-        zeros(GlobalInt, length(new_faces)), HaloCache(), comm)
+        zeros(GlobalInt, length(new_faces)), comm)
 end

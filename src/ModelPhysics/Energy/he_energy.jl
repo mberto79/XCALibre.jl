@@ -436,7 +436,7 @@ end
 function kinetic_gradient!(grad::Grad{Gauss}, phif, phi, config)
     zero_gradient_faces!(phif, phi, config)
     green_gauss!(grad, phif, config)
-    sync!(grad.result, grad.result.mesh, config)
+    exchange!(grad.result)
 end
 
 function kinetic_gradient!(grad::Grad{Midpoint}, phif, phi, config)
@@ -446,7 +446,7 @@ function kinetic_gradient!(grad::Grad{Midpoint}, phif, phi, config)
         correct_interpolation!(grad, phif, phi, config)
         green_gauss!(grad, phif, config)
     end
-    sync!(grad.result, grad.result.mesh, config)
+    exchange!(grad.result)
 end
 
 function kinetic_gradient!(grad::Grad{LeastSquares}, phif, phi, config)

@@ -86,7 +86,7 @@ Adapt.@adapt_structure CellViscosity
 
 _cell_nut(turbulence) = hasproperty(turbulence, :nut) ? turbulence.nut : nothing
 
-_sync_cell!(field::ScalarField, mesh, config) = sync!(field, mesh, config)
+_sync_cell!(field::ScalarField, mesh, config) = exchange!(field)
 _sync_cell!(field, mesh, config) = nothing
 _sync_cell_viscosity!(c::CellViscosity, mesh, config) = begin
     _sync_cell!(c.rho, mesh, config); _sync_cell!(c.nu, mesh, config); _sync_cell!(c.nut, mesh, config)

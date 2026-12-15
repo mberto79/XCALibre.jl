@@ -142,7 +142,7 @@ function turbulence!(
         nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (Cw*Δ)^2; den=0 where gradU=0
     end
 
-    sync!(nut, mesh, config) # ghost nut must match the owning rank before face interpolation
+    exchange!(nut) # ghost nut must match the owning rank before face interpolation
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)

@@ -30,17 +30,6 @@ struct ProcessorPatch{VI<:AbstractVector{<:Integer}}
     recv_ghosts::VI           # ghost local cell ids to fill on receipt
 end
 
-# width-keyed halo-exchange cache; lazily filled on first sync! (per rank/backend). Mutable +
-# built locally so it survives MPI.send of a DistributedMesh (requests/comm are rank-local) and
-# composes with adapt(backend, dm) — the device copy starts empty and rebuilds on device.
-mutable struct HaloCache
-    w1::Any                   # HaloExchange (width 1) or nothing
-    w3::Any                   # HaloExchange (width 3) or nothing
-    w4::Any                   # HaloExchange (width 4, a scalar and a vector packed) or nothing
-    w9::Any                   # HaloExchange (width 9, a tensor) or nothing
-end
-HaloCache() = HaloCache(nothing, nothing, nothing, nothing)
-
 """
     DistributedMesh <: AbstractMesh
 
@@ -49,21 +38,26 @@ metadata. All non-metadata properties forward to the wrapped mesh, so fields, `P
 and kernels treat it as a normal mesh.
 """
 # mutable: every field holds it by reference, which cuts the first compile of a distributed case about 5x
-mutable struct DistributedMesh{M<:AbstractMesh,P<:Partition,PP<:ProcessorPatch,VG<:AbstractVector{GlobalInt}} <: AbstractMesh
+mutable struct DistributedMesh{M<:AbstractMesh,P<:Partition,PP<:ProcessorPatch,VG<:AbstractVector{GlobalInt},H} <: AbstractMesh
     mesh::M                   # local Mesh3/Mesh2
     partition::P
     procs::Vector{PP}
     orig_cells::VG            # original global cell id per local cell (I/O, gather)
     orig_faces::VG            # original global face id per local face
-    halos::HaloCache          # lazily-built width-1/3 halo caches for self-syncing sync!
+    halos::Dict{Int,H}        # HaloExchange per message width, built at its first exchange
     comm::MPI.Comm            # communicator the partition was made for; every exchange and reduction uses it
 end
+
+# the halo cache starts empty: its MPI requests and device buffers are local to one rank and one device,
+# so a part sent to another rank, adapted to a GPU or given a new communicator builds its own
+DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, comm) =
+    DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, Dict{Int,_halo_type(mesh)}(), comm)
 
 const _DM_FIELDS = (:mesh, :partition, :procs, :orig_cells, :orig_faces, :halos, :comm)
 
 # a received or deserialised part carries the sender's handle, which means nothing on this rank
 _with_comm(dm::DistributedMesh, comm) = DistributedMesh(getfield(dm, :mesh), getfield(dm, :partition),
-    getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), HaloCache(), comm)
+    getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
 
 Base.getproperty(dm::DistributedMesh, s::Symbol) =
     s in _DM_FIELDS ? getfield(dm, s) : getproperty(getfield(dm, :mesh), s)
@@ -76,12 +70,10 @@ Adapt.@adapt_structure Partition
 Adapt.@adapt_structure ProcessorPatch
 
 # metadata stays on host (kernels never read it; HaloExchange and PETSc make their own device copies);
-# only the wrapped mesh moves, and the device copy gets an empty HaloCache so it builds its halos on
-# device at first sync!
+# only the wrapped mesh moves
 Adapt.adapt_structure(to, dm::DistributedMesh) = DistributedMesh(
     Adapt.adapt(to, getfield(dm, :mesh)), getfield(dm, :partition),
-    getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), HaloCache(),
-    getfield(dm, :comm))
+    getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
 
 """
     bind_device!(backend; comm=MPI.COMM_WORLD)

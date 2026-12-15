@@ -272,7 +272,7 @@ if TB.name !== :cuda
             @test length(dm3.faces) == length(extract_subdomain(BOX, slabs .+ 1, rank() + 1; comm=TB.comm).faces)
             q = ScalarField(dm3)
             initialise!(q, p_field)
-            @test check_ghosts(q, dm3, (hardware=backend_hardware(TB),)) == 0
+            @test check_ghosts(q) == 0
             # VTK has no decomposed writer: a write must error, never silently skip
             err = try (write_results(1, 1, m, initialise_writer(VTK(), m), bcs, ("p", p)); nothing) catch e e end
             @test err isa ErrorException && occursin("no decomposed writer", err.msg)

@@ -335,9 +335,7 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
     foreach(f -> f2l[f] = 0, local_faces)
     foreach(nd -> n2l[nd] = 0, local_nodes)
 
-    # halo caches are lazily built on first sync! (per rank/backend) so a DistributedMesh can be
-    # MPI.send-ed intact and adapted to a GPU backend without shipping rank-local MPI state
-    DistributedMesh(lmesh, partition, procs, GlobalInt.(local_cells), GlobalInt.(local_faces), HaloCache(), comm)
+    DistributedMesh(lmesh, partition, procs, GlobalInt.(local_cells), GlobalInt.(local_faces), comm)
 end
 
 # NEW SECTION: entry points

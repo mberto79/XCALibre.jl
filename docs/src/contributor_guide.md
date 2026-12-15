@@ -122,6 +122,8 @@ launch!
 foreach_cell
 ```
 
+On a distributed mesh, framework operations (`solve!`, `grad!`, `relax!`, `H!`, `inverse_diagonal!`, `bound!`) exchange the ghost cells of their results themselves. A hand-written kernel that fills a field on owned cells only, and is followed by a read of neighbour values, calls `exchange!(field)` (a field, or a `(scalar, vector)` tuple sent as one message); it does nothing on a serial mesh.
+
 ## Boundary conditions
 ---
 

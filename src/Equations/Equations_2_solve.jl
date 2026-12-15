@@ -217,7 +217,7 @@ function bound!(field, work, config)
     copyto!(work, values)
     launch!(_bound!, length(values), values, work, cells, cell_neighbours)
     # a ghost cell sees only part of its neighbours, so it takes its owner's bounded value
-    sync!(field, mesh, config)
+    exchange!(field)
 end
 
 @kernel function _bound!(values, unbounded, cells, cell_neighbours)

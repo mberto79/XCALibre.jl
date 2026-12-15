@@ -82,11 +82,11 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 
 # SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
-function consistent_inverse_diagonal!(rDt, rD, eqn, config; halo=true)
+function consistent_inverse_diagonal!(rDt, rD, eqn)
     nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
     launch!(_consistent_inverse_diagonal!, length(rDt),
         rDt, rD, nzval, rowptr, eqn.equation.diag_nz, rDt.mesh.cells)
-    halo && sync!(rDt, rDt.mesh, config) # self-syncing seam (no-op serial)
+    exchange!(rDt)
 end
 
 @kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz, cells)

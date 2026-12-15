@@ -4,3 +4,5 @@
 * fixed: After `rebind!` between runs, the next run builds its first face flux from the fields; before, the rebuilt solver started from an unset flux.
 * fixed: `boundary_average` runs on a GPU mesh; before, it failed with a scalar-indexing error.
 * changed: `launch!`, `foreach_cell` and `foreach_face` synchronise their backend after each kernel, as the hand-written `synchronize` calls after them did; those calls are removed.
+* changed: `launch!` runs on the backend all its array and field arguments share, whatever their order (static arrays and ranges carry none); arguments on different backends raise an `ArgumentError`.
+* changed: `exchange!(field)` replaces `sync!(field, mesh, config)`, which is removed; `check_ghosts(field)` takes no mesh or config; `DistributedScalarField(mesh; comm)`, `DistributedVectorField(mesh; comm)` and `HaloExchange(mesh, width; comm)` take the backend from the mesh, and `halo_exchange!(field, halo)` takes no backend or workgroup.

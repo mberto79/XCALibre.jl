@@ -276,7 +276,7 @@ function turbulence!(
         )
 
     # nut ghosts depend on Ω (from unsynced gradU); sync before interpolating to faces
-    sync!(nut, mesh, config)
+    exchange!(nut)
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
@@ -301,7 +301,7 @@ function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
             500*nu.values/(y.values^2*omega.values)), scalar(100))
     @. F2.values = tanh(arg2.values^2)
     @. nut.values = coeffs.α1*k.values/max(coeffs.α1*omega.values, F2.values*Ω.values)
-    sync!(nut, model.domain, config)
+    exchange!(nut)
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)

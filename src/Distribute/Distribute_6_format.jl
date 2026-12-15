@@ -161,7 +161,7 @@ function _read_xdm_body(io, h)
     end
     procs = [ProcessorPatch(Int(neighbours[i]), lists[1][i], lists[2][i], lists[3][i]) for i ∈ 1:h.nprocs]
     partition = Partition(h.rank, h.nranks, h.n_owned, h.n_ghost, l2g, owner, h.row_start, h.row_end)
-    DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, HaloCache(), MPI.COMM_NULL)
+    DistributedMesh(mesh, partition, procs, orig_cells, orig_faces, MPI.COMM_NULL)
 end
 
 function _read_xdm(path, check)

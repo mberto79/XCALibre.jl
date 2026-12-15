@@ -1331,7 +1331,7 @@ function start!(solver::Bound{<:GODUNOV})
     mesh = model.domain
 
     # prime ghosts with the owners' initial state (no-op serial)
-    sync!((p, U), mesh, config); sync!(T, mesh, config)
+    exchange!((p, U)); exchange!(T)
     @. rho.values = p.values / (R.values * T.values)
     launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
 
@@ -1446,8 +1446,8 @@ function recover_primitives!(workspace, model, config)
     n_cells = length(model.domain.cells)
 
     # ghost cells take the owners' conserved state; the conversion below is pointwise
-    sync!((rho, rhoU), model.domain, config)
-    sync!(rhoE, model.domain, config)
+    exchange!((rho, rhoU))
+    exchange!(rhoE)
 
     launch!(_cons_to_prim!, n_cells, U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.fluid)
 end

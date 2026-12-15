@@ -244,7 +244,7 @@ end
 consistent_diagonal!(::CSIMPLE, solver) = nothing
 consistent_faces!(::CSIMPLE, solver) = nothing
 consistent_cells!(::CSIMPLE, solver) = nothing
-consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn.eqn, s.config)
+consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn.eqn)
 function consistent_faces!(::CSIMPLEC, s)
     (; model, mdotf, rDt, rD, p, pf, pface, config) = s
     model.fluid isa Compressible || interpolate!(pface) # the compressible flux already did

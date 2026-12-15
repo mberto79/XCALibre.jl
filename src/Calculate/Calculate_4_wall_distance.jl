@@ -133,14 +133,14 @@ function wall_distance!(::MeshWave, model, walls, config)
     y_new = ScalarField(mesh)
     origin_new = VectorField(mesh)
     seed_wall_points!(y, origin, mesh, walls)
-    sync!((y, origin), mesh, config)
+    exchange!((y, origin))
 
     sweeps = 0
     changed = true
     while changed
         sweeps += 1
         wall_point_sweep!(y_new, origin_new, y, origin, config)
-        sync!((y_new, origin_new), mesh, config)
+        exchange!((y_new, origin_new))
         changed = global_any(!same_values(y, y_new) || !same_values(origin, origin_new), mesh)
         copyto!(y.values, y_new.values)
         copyto!(origin.x.values, origin_new.x.values)

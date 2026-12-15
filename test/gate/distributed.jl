@@ -7,7 +7,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Solve: make_symmetric!, unwrap_eqn, sync!
+import XCALibre.Solve: make_symmetric!, unwrap_eqn
 import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!, check_distributed_support
 
 rank() = D.MPI.Comm_rank(TB.comm)
@@ -107,8 +107,7 @@ if TB.name === :cpu
         o = D.GlobalInt(typemax(Int32)) + 1
         p = getfield(dm, :partition)
         big = D.DistributedMesh(getfield(dm, :mesh), Partition(p.rank, p.nranks, p.n_owned, p.n_ghost, p.local_to_global .+ o,
-            p.owner, p.row_start + o, p.row_end + o), getfield(dm, :procs), dm.orig_cells .+ o, dm.orig_faces .+ o, D.HaloCache(),
-            D.MPI.COMM_NULL)
+            p.owner, p.row_start + o, p.row_end + o), getfield(dm, :procs), dm.orig_cells .+ o, dm.orig_faces .+ o, D.MPI.COMM_NULL)
         back = D._read_part_file(D._write_xdm(joinpath(bad, "big.xdm"), getfield(big, :mesh), big), 3)
         @test XCALibre.Mesh._get_int(back.mesh) == Int32 && eltype(back.orig_cells) == Int64 && same_part(back, big) &&
             minimum(back.partition.local_to_global) > typemax(Int32)
@@ -120,41 +119,39 @@ if TB.name === :mpi
     @testset "halo: ghosts copy owners, reductions equal serial, adjoint, communicator on the mesh" begin
         comm = TB.comm
         dm = backend_mesh(TB, P3)
-        bk, wg = CPU(), 64
-        cfg = (; hardware=(; backend=bk, workgroup=wg))
         n, nloc = dm.partition.n_owned, length(dm.mesh.cells)
         ghosts = n+1:nloc
         centre(i) = dm.mesh.cells[i].centre
-        phi = DistributedScalarField(dm, bk; comm)
+        phi = DistributedScalarField(dm; comm)
         initialise!(phi, lin)
         phi.field.values[ghosts] .= NaN
-        sync!(phi, cfg)
+        exchange!(phi)
         @test all(i -> phi.field[i] === lin(centre(i)...), ghosts)
         before = copy(phi.field.values)
-        sync!(phi, cfg)
+        exchange!(phi)
         @test phi.field.values == before
-        U = DistributedVectorField(dm, bk; comm)
+        U = DistributedVectorField(dm; comm)
         foreach(i -> (c = centre(i); U.field[i] = SVector(c[1], 2c[2], -c[3])), 1:n)
-        sync!(U, cfg)
+        exchange!(U)
         @test all(i -> (c = centre(i); U.field[i] == SVector(c[1], 2c[2], -c[3])), ghosts)
         # reductions over owned entries
         v = [lin(c.centre...) for c ∈ P3.cells]
-        psi = DistributedScalarField(dm, bk; comm)
+        psi = DistributedScalarField(dm; comm)
         psi.field.values .= 2 .* phi.field.values
         @test pnorm(phi) ≈ norm(v) rtol=1e-14
         @test pdot(phi, psi) ≈ 2sum(abs2, v) rtol=1e-14
         @test pmean(phi) ≈ sum(v)/length(v) rtol=1e-14
         @test (@inferred pnorm(phi)) isa Float64 && (@inferred pdot(phi, psi)) isa Float64 && (@inferred pmean(phi)) isa Float64
         # ⟨v, Hx⟩ == ⟨Hᵀv, x⟩ globally
-        H = HaloExchange(dm, 1, bk; comm)
+        H = HaloExchange(dm, 1; comm)
         x, w = ScalarField(dm), ScalarField(dm)
         x.values .= sin.((1:nloc) .+ 7rank())
         w.values .= cos.((1:nloc) .+ 3rank())
         hx = ScalarField(dm)
         hx.values .= x.values
-        halo_exchange!(hx, H, bk, wg)
+        halo_exchange!(hx, H)
         lhs = D.MPI.Allreduce(dot(w.values, hx.values), +, comm)
-        D.halo_exchange_adjoint!(w, H, bk, wg)
+        D.halo_exchange_adjoint!(w, H)
         @test all(iszero, w.values[ghosts])
         @test D.MPI.Allreduce(dot(w.values, x.values), +, comm) ≈ lhs rtol=1e-12
 
@@ -164,14 +161,14 @@ if TB.name === :mpi
         a, b = ScalarField(dm), ScalarField(dm2)
         foreach(i -> (a[i] = b[i] = lin(centre(i)...)), 1:n)
         a.values[ghosts] .= NaN; b.values[ghosts] .= NaN
-        sync!(a, dm, cfg); sync!(b, dm2, cfg)
-        @test dm2.comm == comm2 && dm2.halos.w1.comm == comm2 && dm2.orig_cells == dm.orig_cells && b.values == a.values
+        exchange!(a); exchange!(b)
+        @test dm2.comm == comm2 && dm2.halos[1].comm == comm2 && dm2.orig_cells == dm.orig_cells && b.values == a.values
         @test XCALibre.Solvers.global_max(Float64(rank() + 1), dm2) == nranks()
         @test XCALibre.Solve.is_report_rank(dm2) == (rank() == 0) && (gather(b, dm2) === nothing) == (rank() != 0)
         # each rank alone: reductions over the sub-communicator, not the world
         sub = D.MPI.Comm_split(comm, rank(), 0)
         dm1 = distribute(P3; comm=sub)
-        q = DistributedScalarField(dm1, bk; comm=sub)
+        q = DistributedScalarField(dm1; comm=sub)
         initialise!(q, lin)
         @test dm1.comm == sub && dm1.partition.n_ghost == 0
         @test pmean(q) ≈ sum(v)/length(v) rtol=1e-14
@@ -262,7 +259,7 @@ if TB.name === :mpi
             sort(dm.orig_cells[dm.boundary_cellsID]) == sort(ref.orig_cells[ref.boundary_cellsID])
         model, config, _ = incompressible(TB; iterations=N, dmesh=dm)
         run!(Simulation(model, config))
-        @test flow_close(dm, model) && check_ghosts(model.momentum.p, dm, config) == 0
+        @test flow_close(dm, model) && check_ghosts(model.momentum.p) == 0
         r = try repartition(dm0) catch e e end
         @test r isa Exception ? r isa ErrorException && occursin("ptscotch", r.msg) :
             D.MPI.Allreduce(r.partition.n_owned, +, TB.comm) == length(M.cells) &&
@@ -288,7 +285,7 @@ if TB.name === :mpi
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
         cfg = sim.algorithm.config
         (; U, p) = model.momentum
-        @test all(f -> check_ghosts(f, m, cfg) == 0, (U, p, ∇p.result))
+        @test all(f -> check_ghosts(f) == 0, (U, p, ∇p.result))
         # ∇U (one width-9 message), U after its solve, rD with Hv, p after its solve, p after relaxation, ∇p;
         # all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
         @test rounds == (6, 3)
@@ -296,7 +293,7 @@ if TB.name === :mpi
         # halo and solve terms scale per neighbour
         pe, prev, np = unwrap_eqn(p_eqn), copy(p.values), max(1, length(m.procs))
         dtc = TimeStepControl((ConvectiveCo(),), model, cfg)
-        a = (halo=alloc(() -> sync!(U, m, cfg)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
+        a = (halo=alloc(() -> exchange!(U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
             sym=alloc(() -> make_symmetric!(pe, cfg)), flux=alloc(() -> correct_mass_flux!(mdotf, pe, cfg; previous=prev, time=1)),
             courant=alloc(() -> update_time_step!(dtc, model, cfg, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
@@ -315,7 +312,7 @@ if TB.name === :mpi
         q = ScalarField(m)
         q.values[owned(m)] .= Float32.(m.orig_cells[owned(m)])
         q.values[m.partition.n_owned+1:end] .= NaN32
-        sync!(q, m, config)
+        exchange!(q)
         @test eltype(q.values) === Float32 && q.values == Float32.(m.orig_cells)
         run!(Simulation(model, config))
         @test eltype(model.momentum.U.x.values) === Float32 && flow_close(m, model; rtol=5e-3)

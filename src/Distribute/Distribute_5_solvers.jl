@@ -60,7 +60,7 @@ end
 function Equations._finish_components(deqn::DistributedEqn, e, res, is3d)
     red = deqn.red
     is3d || (red[5] = red[6] = zero(eltype(red)))
-    sync!(e.unknown, e.mesh, Equations._config(e))
+    exchange!(e.unknown, e.mesh)
     _allreduce!(deqn)
     rz = is3d ? _scaled(red[5], red[6]) : zero(eltype(red))
     _scaled(red[1], red[2]), _scaled(red[3], red[4]), rz
@@ -77,7 +77,7 @@ _is_pure_laplacian(eqn) = length(eqn.model.terms) == 1 && eqn.model.terms[1] isa
 function Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config)
     res = residual(deqn, component, config)
     _solve_owned!(deqn, result, component)
-    sync!(result, get_phi(deqn.eqn).mesh, config)
+    exchange!(result, get_phi(deqn.eqn).mesh)
     res
 end
 

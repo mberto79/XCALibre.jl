@@ -237,10 +237,13 @@ if TB.name === :cpu
         @test occursin("non-finite residual of balance", read(joinpath(dir, "log.txt"), String))
     end
 
-    @testset "the first iteration reads the face ν_t of the initial cells, without the transpose stress too" begin
-        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
-        finish!(start_run!(Simulation(model, config; transpose_stress=false)))
-        @test all(≈(K_IN/W_IN), model.turbulence.nutf.values[length(model.domain.boundary_cellsID)+1:end])
+    @testset "the first iteration reads the face ν_t of the initial cells: $name" for (name, case, turbulence, kw) ∈ (
+            ("SIMPLE without the transpose stress", incompressible, RANS{KOmega}(), (; transpose_stress=false)),
+            ("godunov!", godunov, RANS{KOmegaSST}(walls=(:bottom,)), (;)))
+        model, config, _ = case(TB; iterations=1, turbulence)
+        finish!(start_run!(Simulation(model, config; kw...)))
+        nut = model.turbulence.nut.values[1]
+        @test all(≈(nut), model.turbulence.nutf.values[length(model.domain.boundary_cellsID)+1:end])
     end
 
     # NEW SECTION: mesh changes (serial host meshes only)

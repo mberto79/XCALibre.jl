@@ -1,8 +1,6 @@
-# Fingerprint matrix: each cell runs a few iterations and its fields, face flux, run log and
-# exact counts (halo exchanges, all-reduces, GPU kernel launches) must equal the reference of the
-# previous stage bit for bit. Time and allocations per iteration are reported, never tested.
-# XCAL_FINGERPRINTS=<dir>: compare (a missing reference fails); with XCAL_FINGERPRINT_MAKE=1 write.
-# Unset: the cells run and must repeat bit for bit and stay finite. XCAL_CELLS=a,b runs only those cells.
+# Fingerprint matrix: each cell runs a few iterations; fields, face flux, run log and exact counts (halo exchanges,
+# all-reduces, GPU launches) must equal the previous stage's reference bit for bit; time and allocations are reported.
+# XCAL_FINGERPRINTS=<dir> compares (XCAL_FINGERPRINT_MAKE=1 writes); unset, cells must repeat bitwise. XCAL_CELLS=a,b.
 
 using Serialization, Printf
 import XCALibre.Distribute as D

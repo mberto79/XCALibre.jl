@@ -1,7 +1,6 @@
-# Driver: step! by step equals run!, step!(sim; dt), a second run! continues, stops (converged, wall time, end time,
-# STOP file, interrupt) ending every rank on the same iteration, on every backend; run!(model, config) twice retraces one
-# run and re-initialised fields start afresh (CPU, MPI); restart retraces the straight run (MPI); region, divergence,
-# algorithm contract, log files, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
+# Driver: step!/run! equivalence, step!(sim; dt), continuation and stops (every rank on one iteration) on every backend;
+# run!(model, config) twice and re-initialised fields (CPU, MPI); restart (MPI); region, divergence, contract, log
+# files, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D

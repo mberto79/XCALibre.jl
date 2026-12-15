@@ -1,7 +1,6 @@
-# Fast gate on one backend, one process: compile once, run every theme file in its own module.
+# Fast gate on one backend, one process, each theme file in its own module; env: XCALibre, Test, MPI, PETSc (CUDA for cuda).
 #   julia -t 8 --project=<env> test/gate/run.jl cpu|cuda [theme files...]
 #   mpiexec -n 2 julia -t 4 --project=<env> test/gate/run.jl mpi [theme files...]
-# The env needs XCALibre, Test, MPI and PETSc, and CUDA for `cuda`; test/gate/gate.jl runs all backends.
 using XCALibre, KernelAbstractions, Test, LinearAlgebra, Printf
 using XCALibre.Testing
 

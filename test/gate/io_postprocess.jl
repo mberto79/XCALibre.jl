@@ -1,9 +1,6 @@
-# IO and post-processing: patch integrals (viscous_force with Wall, DirichletFunction and RotatingWall conditions,
-# wall_shear_stress, pressure_force, exact linear shear) on every backend; one transient run feeding FieldAverage,
-# FieldRMS, ReynoldsStress, Qcriterion and two Probes (exact against the recorded samples, windows, probe rows written
-# once) off cuda; area-weighted boundary_average on every backend; window conversion over every accumulator, Q of solid-body rotation,
-# the hand viscous force and stress_tensor time on the CPU; the OpenFOAM writer (BC-less fields, post-processed fields)
-# on CPU and MPI; written values, gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
+# IO and post-processing: patch integrals and boundary_average on every backend; a transient run feeding the averages,
+# Q-criterion and probes off cuda; accumulator windows, Q of solid-body rotation and the hand viscous force on the CPU;
+# the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D

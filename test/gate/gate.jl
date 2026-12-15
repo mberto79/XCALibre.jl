@@ -1,5 +1,4 @@
-# Fast gate on every backend, one after the other (one heavy job at a time): per-theme results
-# and the wall time of each backend and of the whole gate. Output of each backend in <out>/<backend>.txt.
+# Fast gate on every backend in turn (one heavy job at a time): per-theme results and wall times in <out>/<backend>.txt.
 #   julia --project=<env> test/gate/gate.jl [--out=dir] [backends...] [-- theme files...]
 # Backends default to cpu cuda mpi; the env needs XCALibre, MPI, PETSc and CUDA.
 using MPI, Printf

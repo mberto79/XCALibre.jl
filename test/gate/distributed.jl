@@ -1,9 +1,6 @@
-# Distributed: partition_cells/extract_subdomain invariants and partition files (format, kind, rank count, exact round
-# trips, global ids past Int32) on the CPU; on 2-rank MPI halo exchange (owner copies, reductions, adjoint, communicator
-# on the mesh, a sub-communicator smaller than the world), offline/reader/keyed decompositions equal online, unsupported
-# combinations refused, migration equals extraction and solves like serial, one SIMPLE run (rank-invariant residuals,
-# ghosts, halo/all-reduce rounds per iteration, hot-path allocations, inference), a Float32 mesh, and failures on some
-# ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, full godunov, 3 ranks): test/distributed.
+# Distributed: partitioning and partition files on the CPU; on 2-rank MPI halo exchange, decompositions, migration,
+# refusals, one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
+# and failures on some ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, 3 ranks): test/distributed.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D

@@ -1,8 +1,6 @@
-# Release-tier MPI files, each at its rank counts (GPU ranks, 3 ranks, scaling, the full godunov set); the fast gate
-# (test/gate, 2-rank MPI) holds the rest.
+# Release-tier MPI files at their rank counts (GPU ranks, 3 ranks, scaling, full godunov); test/gate holds the rest.
 #   julia --project=<env> test/distributed/runtests_mpi.jl [file...]
-# The env needs XCALibre, MPI, PETSc and Test, and CUDA for the test_gpu* files (they skip if CUDA is
-# loaded but has no working GPU; without CUDA in the env they fail at load: pass the other files by name).
+# Env: XCALibre, MPI, PETSc, Test; CUDA for test_gpu* (without CUDA they fail at load: name the other files).
 using MPI, Test
 
 # rank counts per file; test_scaling spawns its own ranks (1 2 4 8)

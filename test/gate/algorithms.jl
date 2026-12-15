@@ -133,10 +133,8 @@ if !is_distributed(TB)
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
     end
 
-    # gravity, surface tension, alpha transport and the mixture drift act across a periodic pair as across an interior face:
-    # on a uniform mesh a water column cut by the seam moves as the same column two cells away from it (seam faces without
-    # the forces: U off by 0.83 at step 1; alpha seam faces linear, unlimited and without compression: U off by 0.31 at
-    # step 5; no drift through the seam: mixture U off by 3.9e-12)
+    # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
+    # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away
     @testset "$name column across a periodic seam moves as away from it" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1))
         function solution(x0)

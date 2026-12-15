@@ -1,7 +1,6 @@
-# Models: wall-function production (density, moving wall, junction average, empty patch), mixing-length nut ghosts and bound! (Jacobi update,
-# ghosts = owners) on every backend; face compressibility at solver time and Sutherland viscosity off MPI; schedule
-# independence, KOmegaLKE contractions, ∇ω scheme, viscous work, kinetic-energy flux, film Δt independence, mixture
-# slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
+# Models: wall-function production, mixing-length nut ghosts and bound! on every backend; face compressibility and
+# Sutherland viscosity off MPI; schedule independence, KOmegaLKE, ∇ω scheme, viscous work, kinetic-energy flux, film Δt,
+# mixture slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils

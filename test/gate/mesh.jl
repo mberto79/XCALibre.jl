@@ -383,7 +383,7 @@ end
 
 # NEW SECTION: face orientation, boundary distance, UNV2D geometry (host)
 # face normals point out of the owner: decided from each cell's topology, since a test against estimated
-# centres fails on skewed or concave cells (10M-cell motorBike mesh: 92 cells whose faces did not close)
+# centres fails on skewed or concave cells (10M-cell external-flow hex-dominant mesh: 92 cells whose faces did not close)
 function closure_2d(mesh)
     (; cells, cell_faces, cell_nsign, faces, boundary_cellsID) = mesh
     S = [zero(faces[1].normal) for _ ∈ cells]
@@ -424,7 +424,7 @@ if TB.name === :cpu
             @test ((dart[2] + dart[3])/2 - sum(dart)/4) ⋅ SVector(t[2], -t[1], 0.0) < 0
         end
 
-        @testset "cell 80259 of the motorBike 0.6M mesh" begin
+        @testset "concave hex cell of a 0.6M-cell external-flow mesh" begin
             points = [SVector(0, 0, 0),
                 SVector(-0.0089874969104024593, 0.0027923340516830264, 0.0025211030796956635),
                 SVector(-0.017047568841352723, 0.0042494096300187689, 0.0015223759293256922),

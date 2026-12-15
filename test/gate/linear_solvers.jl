@@ -1,7 +1,6 @@
-# Linear solvers: the stopping rule, outer-residual parity, unconverged warnings and shadow-vector breakdowns as one
-# contract over every registered solver, preconditioner and precision on one Laplace system on every backend; smoothers
-# change only the initial guess; native AMG solves on the CPU and the GPU; on the CPU the path rules, AMG settings and
-# hierarchy internals, DILU, XVector; on MPI the PETSc mappings (GAMG options, hypre, petsc_options).
+# Linear solvers: stopping rule, outer-residual parity, warnings and breakdowns as one contract over every solver,
+# preconditioner and precision on every backend; smoothers change only the initial guess; native AMG on CPU and GPU;
+# CPU path rules, AMG settings and internals, DILU, XVector; PETSc mappings on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 using SparseArrays, Adapt
 using SparseMatricesCSR: sparsecsr

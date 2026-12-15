@@ -539,9 +539,8 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-# buf = term(fID, c1, c2, delta, faces, args...) on every face (c1 = c2 on a boundary face); a periodic
-# pair takes the cell across the seam and the pair's cell distance, as its Laplacian does, and its
-# partner face `partner` of that value (`-` for a flux, `identity` for a face value)
+# buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a periodic pair takes the
+# cell across the seam and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value)
 function face_term!(buf, term, BCs, args...; partner=-)
     (; faces, cells) = buf.mesh
     launch!(_face_term!, length(faces), buf, term, faces, args)

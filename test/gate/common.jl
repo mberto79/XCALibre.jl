@@ -13,14 +13,21 @@ host_cells(tb, mesh, t::AbstractTensorField) = [SMatrix{3,3}(c...) for c ∈ zip
 maxdiff(a, b) = maximum(norm(x - y) for (x, y) ∈ zip(a, b))
 scale(a) = max(maximum(norm, a), eps())
 
-# serial results by theme and call order: the cpu run writes them, later backends of the same gate read them
+# serial results by theme, test set and call within it: the cpu run writes them, later backends of the same
+# gate read them; rows a backend skips do not shift the others
 const SERIAL_DIR = get(ENV, "XCAL_GATE_SERIAL", "")
-const ROW = Ref(0)
+const CALLS = Dict{String,Int}()
+function serial_path()
+    isempty(SERIAL_DIR) && return ""
+    set = Test.get_testset().description
+    n = CALLS[set] = get(CALLS, set, 0) + 1
+    joinpath(SERIAL_DIR, "$(nameof(@__MODULE__))_$(hash((set, n))).jls")
+end
 
 # f(tb) on this backend; off the CPU, also equal to the serial host result within rtol (relative to its size)
 function on_backend(f; rtol)
     r = f(TB)
-    path = isempty(SERIAL_DIR) ? "" : joinpath(SERIAL_DIR, "$(nameof(@__MODULE__))_$(ROW[] += 1).jls")
+    path = serial_path()
     if TB.name === :cpu
         isempty(path) || serialize(path, r)
     else

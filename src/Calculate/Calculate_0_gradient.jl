@@ -64,7 +64,6 @@ Grad(φ, schemes::Schemes; bcs, kw...) =
     Grad(φ; scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
 
 refresh_gradient!(g::Grad) = grad!(g)
-_kernel_field(g::Grad, m=()) = _kernel_field(g.result)
 
 # the convection term of φ; a gradient its scheme requires is made here and refreshed by the term
 Divergence(s::Schemes, flux, φ; mesh, bcs) = isempty(requires(s.divergence)) ?

@@ -1,8 +1,7 @@
 
 @inline function boundary_interpolation!(
-    BC::Neumann, phif::FaceScalarField, phi, boundary_cellsID, time, fID)
+    BC::Neumann, phif::FaceScalarField, phi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
-        (; faces) = phi.mesh
         delta = faces.delta[fID]
         cID = boundary_cellsID[fID]
         phif[fID] = phi[cID] + delta*BC.value 
@@ -12,7 +11,7 @@ end
 
 
 @inline function boundary_interpolation!(
-    BC::Neumann, psif::FaceVectorField, psi, boundary_cellsID, time, fID)
+    BC::Neumann, psif::FaceVectorField, psi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         error("Neumann boundary condition for vector fields is not implemented yet.")
     end

@@ -309,7 +309,7 @@ if TB.name === :cpu
             term = Divergence{S}(mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
-                ac, an = scheme!(term, nothing, cells, faces, n, 1, 0, 0, f, nothing, nothing)
+                ac, an = scheme!(term, nothing, cells, faces, nothing, n, 1, 0, 0, f, nothing, nothing)
                 mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end

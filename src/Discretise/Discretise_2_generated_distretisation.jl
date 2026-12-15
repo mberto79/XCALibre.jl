@@ -1,41 +1,16 @@
 export discretise!, update_equation!
 
-# NEW SECTION: kernel arguments
-# Kernel arguments are copied by value into per-thread local memory, so terms, sources and fields
-# reach the discretise kernels without their mesh; phi keeps only the face_gDiff column schemes read.
-_kernel_field(f, m=()) = f
-_kernel_field(f::ScalarField, m=()) = ScalarField(f.values, m)
-_kernel_field(f::FaceScalarField, m=()) = FaceScalarField(f.values, m)
-_kernel_field(f::VectorField, m=()) = VectorField(_kernel_field(f.x), _kernel_field(f.y), _kernel_field(f.z), m)
-_kernel_field(f::FaceVectorField, m=()) =
-    FaceVectorField(_kernel_field(f.x), _kernel_field(f.y), _kernel_field(f.z), m)
-_kernel_field(t::TensorField, m=()) = TensorField(
-    _kernel_field(t.xx), _kernel_field(t.xy), _kernel_field(t.xz),
-    _kernel_field(t.yx), _kernel_field(t.yy), _kernel_field(t.yz),
-    _kernel_field(t.zx), _kernel_field(t.zy), _kernel_field(t.zz), m)
-
 # a gradient a term owns (made for its scheme) is refreshed before assembly; a declared one is not
 refresh_gradient!(g) = nothing
 _refresh_gradients!(terms) = (map(t -> refresh_gradient!(t.grad), terms); nothing)
 
-# the time step only; run control is host data
-_kernel_runtime(runtime) = adapt(KernelView(), runtime)
-
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
-_kernel_model(model, mesh, extra=()) = begin
-    m = (; face_gDiff=mesh.face_gDiff)
-    terms = map(t -> Operator(
-        _kernel_field(t.flux), _kernel_field(t.phi, m), t.sign, _kernel_type(t.type),
-        _kernel_field(t.grad)), model.terms)
-    sources = map(s -> Source(_kernel_field(s.field), s.sign), (extra..., model.sources...)) # lowers Production
-    terms, sources
-end
+_assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
 
 function discretise!(
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
     ) where {T<:VectorModel,M,E,S,P}
-    (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
+    (; runtime) = config
     _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
@@ -55,16 +30,13 @@ function discretise!(
 
     _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
 
-    terms, sources = _kernel_model(model, mesh, extra)
-    (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
-    ndrange = length(cells)
-    kernel! = _sized(_discretise_vector_model!, backend, workgroup, ndrange)
-    kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval0,
-        diag_nz, face_nz, bx, by, bz, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
+    (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
+    launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
+        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval0, diag_nz, face_nz, bx, by, bz, prev, runtime, rho_prev)
 end
 
 @kernel function _discretise_vector_model!(
-    terms::TERMS, sources::SRCS, cells, faces, cell_faces, cell_neighbours, cell_nsign,
+    terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
     nzval0::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, runtime, rho_prev) where {F,TERMS,SRCS}
     i = @index(Global)
 
@@ -88,7 +60,7 @@ end
 
 
             # Call scheme generated fucntion
-            ac, an = _scheme!(terms, nzval0, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+            ac, an = _scheme!(terms, nzval0, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)
             ac_sum += ac
             nzval0[nIndex] = an
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
@@ -112,8 +84,7 @@ function discretise!(
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
-    (; hardware, runtime) = config
-    (; backend, workgroup) = hardware
+    (; runtime) = config
     _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
@@ -131,12 +102,9 @@ function discretise!(
 
     _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
 
-    terms, sources = _kernel_model(model, mesh, extra)
-    (; cells, faces, cell_faces, cell_neighbours, cell_nsign) = mesh
-    ndrange = length(cells)
-    kernel! = _sized(_discretise_scalar_model!, backend, workgroup, ndrange)
-    kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval,
-        diag_nz, face_nz, b, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
+    (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
+    launch!(_discretise_scalar_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
+        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, b, prev, runtime, rho_prev)
 end
 
 # the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless a
@@ -151,7 +119,7 @@ fill_nzval!(nzval, config) = begin
 end
 
 @kernel function _discretise_scalar_model!(
-    terms::TERMS, sources::SRCS, cells, faces, cell_faces, cell_neighbours, cell_nsign,
+    terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
     nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, runtime, rho_prev) where {F,TERMS,SRCS}
 
     i = @index(Global)
@@ -174,7 +142,7 @@ end
             nIndex = face_nz[fi]
 
             # Call scheme generated fucntion
-            ac, an = _scheme!(terms, nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+            ac, an = _scheme!(terms, nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)
             ac_sum += ac
             nzval[nIndex] = an
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
@@ -191,12 +159,12 @@ end
 end
 
 # term sums are left folds from zero in term order, with the conversions of the former generated code
-@inline _scheme!(terms, nzval::AbstractArray{F}, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime) where F =
-    _scheme_fold(terms, zero(F), zero(F), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+@inline _scheme!(terms, nzval::AbstractArray{F}, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime) where F =
+    _scheme_fold(terms, zero(F), zero(F), nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)
 @inline _scheme_fold(::Tuple{}, AC, AN, args...) = (AC, AN)
-@inline function _scheme_fold(terms::Tuple{Any,Vararg}, AC::F, AN::F, nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime) where F
-    ac, an = scheme!(first(terms), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
-    _scheme_fold(Base.tail(terms), AC + F(ac), AN + F(an), nzval, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)
+@inline function _scheme_fold(terms::Tuple{Any,Vararg}, AC::F, AN::F, nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime) where F
+    ac, an = scheme!(first(terms), nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)
+    _scheme_fold(Base.tail(terms), AC + F(ac), AN + F(an), nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)
 end
 
 # `bf` sums the explicit face sources (SVector{3} for vectors); `nothing` when no operator has one.

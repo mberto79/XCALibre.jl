@@ -12,7 +12,7 @@ cIndex - Index of the cell based on sparse matrix. Use to index "nzval_array"
 # SteadyState
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{SteadyState}}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
     # nothing
     z = zero(eltype(nzval_array))
     z, z
@@ -26,7 +26,7 @@ end
 ## Euler
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{Euler}}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
     0.0, 0.0 # add types if this approach works
 end
 
@@ -57,7 +57,7 @@ end
 ## operator's state is the 1-element array holding 1 + c
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{CrankNicolson}}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z
 end
@@ -74,10 +74,9 @@ end
 
 @inline function scheme!(
     term::Operator{F,P,I,Laplacian{Linear}}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
     )  where {F,P,I}
 
-    (; face_gDiff) = term.phi.mesh
     ap = term.sign*term.flux[fID]*face_gDiff[fID]
 
     # Increment sparse array
@@ -183,7 +182,7 @@ end
 
 @inline function scheme!(
     term::Operator{F,P,I,Divergence{S}},
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
     ) where {F,P,I,S<:ConvectionScheme}
     s = term.type.scheme
     flux = term.flux[fID]*ns
@@ -336,7 +335,7 @@ has_correction(b::Bounded) = has_correction(b.scheme)
 # IMPLICIT SOURCE
 @inline function scheme!(
     term::Operator{F,P,I,Si}, 
-    nzval_array, cells, faces, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
     )  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z

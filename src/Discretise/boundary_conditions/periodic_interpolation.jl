@@ -1,16 +1,15 @@
 # Catch all interpolation for Periodic
-@inline boundary_interpolation!(BC::Periodic, phif, phi, boundary_cellsID, time, fID) = 
+@inline boundary_interpolation!(BC::Periodic, phif, phi, faces, cells, boundary_cellsID, time, fID) = 
 begin
     nothing 
 end
 
 @inline function boundary_interpolation!(
     BC::PeriodicParent, phif::FaceScalarField, phi, 
-    boundary_cellsID, time, fID)
+    faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         i = fID - BC.IDs_range.start + 1
         (; transform ) = BC.value
-        (; faces, cells) = phif.mesh
         pfID = BC.value.face_map[i] # id of periodic face
         pcID = faces.ownerCells[pfID][1]
         # cID = boundary_cellsID[fID]
@@ -33,11 +32,10 @@ end
 
 @inline function boundary_interpolation!(
     BC::PeriodicParent, psif::FaceVectorField, psi, 
-    boundary_cellsID, time, fID)
+    faces, cells, boundary_cellsID, time, fID)
     @inbounds begin 
         i = fID - BC.IDs_range.start + 1
         (; transform ) = BC.value
-        (; faces, cells) = psif.mesh
         pfID = BC.value.face_map[i] # id of periodic face
         pcID = faces.ownerCells[pfID][1]
         # cID = boundary_cellsID[fID]

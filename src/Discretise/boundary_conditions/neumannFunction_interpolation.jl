@@ -1,7 +1,6 @@
 # face value φ_f = φ_P + g δ with the gradient g evaluated at the face centre and `time`
 @inline function boundary_interpolation!(
-    BC::NeumannFunction, phif::FaceScalarField, phi, boundary_cellsID, time, fID)
-    (; faces) = phi.mesh
+    BC::NeumannFunction, phif::FaceScalarField, phi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         i = fID - BC.IDs_range.start + 1
         cID = boundary_cellsID[fID]
@@ -11,8 +10,7 @@
 end
 
 @inline function boundary_interpolation!(
-    BC::NeumannFunction, psif::FaceVectorField, psi, boundary_cellsID, time, fID)
-    (; faces) = psi.mesh
+    BC::NeumannFunction, psif::FaceVectorField, psi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         i = fID - BC.IDs_range.start + 1
         cID = boundary_cellsID[fID]

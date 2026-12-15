@@ -1,7 +1,6 @@
 @inline function boundary_interpolation!(
-    BC::Robin, phif::FaceScalarField, phi, boundary_cellsID, time, fID)
+    BC::Robin, phif::FaceScalarField, phi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
-        (; faces) = phi.mesh
         delta = faces.delta[fID]
         cID = boundary_cellsID[fID]
         (; a, b, value) = BC.value
@@ -11,7 +10,7 @@
 end
 
 @inline function boundary_interpolation!(
-    BC::Robin, psif::FaceVectorField, psi, boundary_cellsID, time, fID)
+    BC::Robin, psif::FaceVectorField, psi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         error("Robin boundary condition for vector fields is not implemented yet.")
     end

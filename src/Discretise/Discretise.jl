@@ -15,6 +15,7 @@ using Statistics
 
 using XCALibre.Multithread
 using XCALibre.Mesh
+using XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term

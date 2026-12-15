@@ -56,13 +56,9 @@ end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
 _zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
-# weights from the face distances of the pair
 @inline function _linear_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi)
-    w = faces.delta[pfID]/(faces.delta[fID] + faces.delta[pfID])
-    one_w = one(w) - w
-    v = w*phi[cID] + one_w*phi[pcID]
-    phif[fID] = v
-    phif[pfID] = v
+    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
+    phif[fID] = phif[pfID] = face_value(Linear(), face, nothing, CellPair(phi, nothing, cID, pcID))
 end
 
 @inline function _upwind_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, mdotf)
@@ -73,10 +69,10 @@ end
 
 # projects the upwind gradient on the vector between the pair's cells, as an interior face does
 @inline function _vanleer_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, grad, mdotf)
-    d = (cells.centre[pcID] - transform.distance) - cells.centre[cID]
+    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
     uID, dID, s = mdotf[fID] >= 0 ? (cID, pcID, 1) : (pcID, cID, -1)
     phi_U = phi[uID]
-    v = _vanleer_value(phi_U, phi[dID] - phi_U, 2*s*_project(grad[uID], d))
+    v = _vanleer_value(phi_U, phi[dID] - phi_U, 2*_project(grad[uID], s*face.e)*face.delta)
     phif[fID] = v
     phif[pfID] = v
 end

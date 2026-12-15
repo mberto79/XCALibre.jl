@@ -277,6 +277,29 @@ is_connection(::AbstractPeriodic) = true
     norm(Ef), norm((cells.centre[pcID] - transform.distance) - cells.centre[cID])
 end
 
+# a face pair seen from the parent cell P (face fID) as an interior face to the cell across N, moved back by
+# `transform`: the properties of `OrientedFace`, with weight, delta and e defined as for an interior face
+struct ConnectionFace{FS,CS,I,C,T}
+    faces::FS
+    cells::CS
+    fID::I
+    P::C
+    N::C
+    transform::T
+end
+@inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
+@inline _centre_N(f) = getfield(f, :cells).centre[getfield(f, :N)] - getfield(f, :transform).distance
+@inline _face_centre(f) = getfield(f, :faces).centre[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:dP}) = _face_centre(f) - getfield(f, :cells).centre[getfield(f, :P)]
+@inline _pair_property(f, ::Val{:dN}) = _face_centre(f) - _centre_N(f)
+@inline _pair_property(f, ::Val{:dPN}) = _centre_N(f) - getfield(f, :cells).centre[getfield(f, :P)]
+@inline _pair_property(f, ::Val{:normal}) = getfield(f, :faces).normal[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:area}) = getfield(f, :faces).area[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:weight}) = _pair_geometry(f)[1]
+@inline _pair_property(f, ::Val{:delta}) = _pair_geometry(f)[2]
+@inline _pair_property(f, ::Val{:e}) = _pair_geometry(f)[3]
+@inline _pair_geometry(f) = weight_delta_e(f.dP, f.dN, f.dPN, f.normal)
+
 # the parent face and cell of the pair, and the cell across, seen from either patch
 @inline function _periodic_pair(bc::AbstractPeriodic, faces, cellID, fID, i)
     pfID = bc.value.face_map[i] # face on the other side
@@ -297,14 +320,9 @@ end
     end
 end
 
-# linear interpolation weights of the parent cell (w) and the cell across (wn) at the parent face
-@inline function _periodic_weights(bc, cells, faces, fP, cP, cC)
-    C1 = cells.centre[cP]
-    C2 = cells.centre[cC] - bc.value.transform.distance
-    n = faces.normal[fP]
-    wn = ((faces.centre[fP] - C1)⋅n)/((C2 - C1)⋅n)
-    one(wn) - wn, wn
-end
+# linear interpolation weights of the parent cell and the cell across at the parent face
+@inline _periodic_weights(bc, cells, faces, fP, cP, cC) =
+    face_weights(Linear(), ConnectionFace(faces, cells, fP, cP, cC, bc.value.transform), nothing)
 
 @define_boundary Union{PeriodicParent,Periodic} Laplacian{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)

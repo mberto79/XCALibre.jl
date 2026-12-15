@@ -17,7 +17,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.Discretise
-using XCALibre.Discretise: connection, is_connection, connection_distance
+using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate

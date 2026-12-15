@@ -394,22 +394,23 @@ if TB.name === :cpu
 
     @testset "periodic faces: transpose stress, tensor divergence and viscous work conservative" begin
         # the two faces of a pair take the internal-face flux, so they cancel in the domain integral
-        # uniform cells: viscous_work!'s periodic gD uses each face's own e, not conservative on skewed cells (open)
-        pair = Tuple(assign(region=UQUAD, (U=[Zerogradient(:left), Zerogradient(:right),
-            construct_periodic(UQUAD, CPU(), :bottom, :top)...],)).U[3:4])
-        U = VectorField(UQUAD); initialise!(U, Uwave)
-        gradU = Grad(U; mesh=UQUAD, bcs=Prefilled())
-        foreach(i -> ((x, y, _) = UQUAD.cells[i].centre; gradU.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(UQUAD.cells))
-        nuc = ScalarField(UQUAD); initialise!(nuc, νwave)
-        nuf = FaceScalarField(UQUAD); nuf.values .= [νwave(c...) for c ∈ UQUAD.face_centre]
-        mdotf = face_flux(UQUAD, _ -> SVector(0.0, 1.0, 0.0))
-        V = UQUAD.cells.volume
+        pair = Tuple(assign(region=QUAD, (U=[Zerogradient(:left), Zerogradient(:right),
+            construct_periodic(QUAD, CPU(), :bottom, :top)...],)).U[3:4])
+        U = VectorField(QUAD); initialise!(U, Uwave)
+        gradU = Grad(U; mesh=QUAD, bcs=Prefilled())
+        foreach(i -> ((x, y, _) = QUAD.cells[i].centre; gradU.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(QUAD.cells))
+        nuc = ScalarField(QUAD); initialise!(nuc, νwave)
+        nuf = FaceScalarField(QUAD); nuf.values .= [νwave(c...) for c ∈ QUAD.face_centre]
+        mdotf = face_flux(QUAD, _ -> SVector(0.0, 1.0, 0.0))
+        V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
-        st(bcs) = (s = VectorField(UQUAD); EQ.transpose_stress!(s, nuf, gradU, bcs, 0.0, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing));
-            host_cells(SERIAL, UQUAD, s))
-        dv(bcs) = (s = VectorField(UQUAD); div!(s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, UQUAD, s))
-        wk(bcs) = (w = ScalarField(UQUAD); MP.viscous_work!(w, nuf, nuc, U, FaceVectorField(UQUAD), gradU, mdotf, bcs, 0.0, CFG); w.values)
-        @test conservative(st(pair) - st(())) && conservative(dv(pair) - dv(())) && conservative(wk(pair) - wk(()))
+        st(bcs) = (s = VectorField(QUAD); EQ.transpose_stress!(s, nuf, gradU, bcs, 0.0, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing));
+            host_cells(SERIAL, QUAD, s))
+        dv(bcs) = (s = VectorField(QUAD); div!(s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
+        wk(bcs) = (w = ScalarField(QUAD); MP.viscous_work!(w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0, CFG); w.values)
+        @test conservative(st(pair) - st(()))
+        @test conservative(dv(pair) - dv(()))
+        @test conservative(wk(pair) - wk(()))
     end
 
     # NEW SECTION: Equation and Bindings

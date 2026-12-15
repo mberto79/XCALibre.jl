@@ -558,14 +558,15 @@ end
         fID ∈ IDs_range || continue
         pfID = face_map[fID - first(IDs_range) + 1]
         pcID = faces.ownerCells[pfID][1]
-        area, normal, e = faces.area[fID], faces.normal[fID], faces.e[fID]
+        area, normal = faces.area[fID], faces.normal[fID]
         delta, pdelta = faces.delta[fID], faces.delta[pfID]
         w = pdelta/(delta + pdelta) # share of the owner cell
         Ui, Un = U[cID], U[pcID]
-        gD = area/(abs(normal⋅e)*norm(cells.centre[pcID] + shift - cells.centre[cID]))
+        fP = isparent ? fID : pfID
+        gD = faces.area[fP]/(abs(faces.normal[fP]⋅faces.e[fP])*norm(cells.centre[pcID] + shift - cells.centre[cID]))
         Tt = _face_flux_tensor(nothing, mueffc, fID, w, _cell_coefficient(mueffc, cID, TF),
             _dev2_transpose(gradU[cID], TF), pcID, _dev2_transpose(gradU[pcID], TF))
-        force = mueff[isparent ? fID : pfID]*gD*(Un - Ui) + (Tt*normal)*area
+        force = mueff[fP]*gD*(Un - Ui) + (Tt*normal)*area
         # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
         out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[pfID] > zero(TF)
         Uup = out ? Ui : Un

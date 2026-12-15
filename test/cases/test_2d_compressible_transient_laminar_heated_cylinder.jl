@@ -75,7 +75,7 @@ solvers = (
         solver      = Cg(), # Bicgstab(), Gmres()
         preconditioner = Jacobi(),
         convergence = 1e-7,
-        relax       = 0.8,
+        relax       = 1, # a relaxed PISO corrector with the lagged non-orthogonal correction diverges here
         limit = (1000, 1000000),
         rtol = 1e-4
     ),

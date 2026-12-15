@@ -157,10 +157,11 @@ if TB.name === :mpi
             resumed = run!(Simulation(restart_case(; transient, sst, iterations=N, write_interval=-1)...;
                 restart=transient ? round(K*2e-4; digits=8) : K))
             @test resumed.clock.step == N && resumed.log.p.step == K+1:N
-            # broken since 69e68be4: first_flux! rebuilds the face flux from U on every new binding, over the restart's phi
-            @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N] broken=true
-            @test isequal(region_fields(resumed), region_fields(straight)) broken=true
-            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values broken=true
+            @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
+            # the stored previous-run flux (mdotf, Umdot, pmdot) is a reuse cache, filled by the restart only
+            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf, :Umdot, :pmdot)})
+            @test isequal(solution(resumed), solution(straight))
+            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
         end
     end
 end

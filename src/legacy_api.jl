@@ -132,6 +132,7 @@ function Driver.Simulation(model::Physics, config::Configuration; output=VTK(), 
     sim.output.writer = writer
     if _reads_restart(algorithm)
         restart_flux!(mesh, sim.algorithm.mdotf, restart, config)
+        restart === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
         attach_state!(writer, sim.algorithm.mdotf, runtime.dt) # restart-complete output
     end
     sim

@@ -783,9 +783,9 @@ if TB.name === :cpu
         end
         @test owner == static
         @test_throws Exception MT._each_chunk_task(c -> c == k && error("chunk"), k)
-        @test MT._setup(CPU(), AutoTune(), 0)[2] ≥ 1
+        @test MT._cpu_workgroup(LaunchSettings(cpu=0), 0) ≥ 1
         hits = Int[]
-        MT._xcal_foreach(i -> push!(hits, i), Int[], CPU(), AutoTune())
+        MT.with(() -> foreach_cell(i -> push!(hits, i), Int[]), LAUNCH => LaunchSettings(cpu=0))
         @test isempty(hits)
         # first touch changes where pages live, never values; the backend given builds the fields
         try

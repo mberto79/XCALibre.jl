@@ -111,7 +111,10 @@ _store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SI
 Binds today's case on the driver without running it; `run!(sim)` runs it. The keywords are those of
 `run!(model, config; ...)`.
 """
-function Driver.Simulation(model::Physics, config::Configuration; output=VTK(), progress::Bool=false,
+Driver.Simulation(model::Physics, config::Configuration; kwargs...) =
+    Driver._launched(() -> _legacy_simulation(model, config; kwargs...), config.hardware) # restart reads and writer set-up launch too
+
+function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, outer_loops=nothing, kwargs...)
     (; runtime, hardware) = config
     mesh = model.domain

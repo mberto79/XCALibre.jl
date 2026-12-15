@@ -10,13 +10,11 @@ const CONVENTION_RULES = (
     hardware_argument = "`config`, `backend` or `workgroup` argument: take fields and let `launch!` pick the backend",
     mesh_read = "`x.mesh` or `(; mesh) = x` read: reach the mesh through a bound object or the region",
     hardware_unpack = "`(; backend, workgroup)` unpack: use `launch!`, `foreach_cell` or `foreach_face`",
-    raw_launch = "`_sized`, `_setup`, `_dynamic_setup` or `xcal_foreach` call: use `launch!`, `foreach_cell` or `foreach_face`",
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
 )
 
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
-const _RAW_LAUNCHES = (:_sized, :_setup, :_dynamic_setup, :xcal_foreach)
 
 """
     check_conventions(path) -> Dict(rule => [(file, line), ...])
@@ -29,8 +27,6 @@ function check_conventions(path::AbstractString)
     files = isdir(path) ?
         [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
     for file ∈ sort(files)
-        # the launch layer itself defines the old idioms it replaces
-        launch_layer = occursin(joinpath("src", "Multithread"), file)
         # old call forms and today's user API live here on purpose until 0.8.0
         old_forms = endswith(file, joinpath("src", "deprecations.jl")) || endswith(file, joinpath("src", "legacy_api.jl"))
         ex = Meta.parseall(read(file, String); filename=file)
@@ -41,7 +37,7 @@ function check_conventions(path::AbstractString)
                 call = _signature_call(e.args[1])
                 isnothing(call) || (signatures[call] = nothing)
             end
-            rule = _rule(e, launch_layer)
+            rule = _rule(e)
             isnothing(rule) || old_forms || push!(hits[rule], (file, line))
         end
     end
@@ -57,7 +53,7 @@ function _walk(f, ex, line)
     line
 end
 
-function _rule(e::Expr, launch_layer)
+function _rule(e::Expr)
     e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
     e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
     if e.head ∈ (:function, :(=)) && length(e.args) == 2
@@ -72,7 +68,6 @@ function _rule(e::Expr, launch_layer)
             :mesh ∈ _argnames(lhs.args[1].args) && return :mesh_read
     end
     if e.head === :call
-        !launch_layer && e.args[1] ∈ _RAW_LAUNCHES && return :raw_launch
         e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
     end
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read

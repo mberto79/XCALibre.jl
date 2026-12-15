@@ -12,10 +12,9 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 12,
-    hardware_argument = 407,
-    mesh_read = 180, # from stage 2: no new reads
-    hardware_unpack = 21,
-    raw_launch = 3,
+    hardware_argument = 386,
+    mesh_read = 167, # from stage 2: no new reads
+    hardware_unpack = 17,
     untyped_lookup = 14,
     nested_index = 0,
 )
@@ -56,7 +55,6 @@ CPU_RUN && @testset "coding rules" begin
             f(phi, config) = phi
             function h(phi)
                 (; backend, workgroup) = phi
-                xcal_foreach(i -> i, phi, nothing)
                 Dict{Symbol,Any}()
                 phi.mesh
             end
@@ -64,7 +62,7 @@ CPU_RUN && @testset "coding rules" begin
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))
-        @test hits[:hardware_argument] == [(bad, 5)] && hits[:nested_index] == [(bad, 12)]
+        @test hits[:hardware_argument] == [(bad, 5)] && hits[:nested_index] == [(bad, 11)]
     end
 end
 

@@ -32,8 +32,8 @@ launch_settings(backend::CPU, ::AutoTune) = LaunchSettings(0, LaunchSettings().g
 launch_settings(backend, workgroup::Integer) = LaunchSettings(LaunchSettings().cpu, Int(workgroup), false)
 launch_settings(backend, ::AutoTune) = LaunchSettings()
 
-_launch_backend(::CPU, s::LaunchSettings) = CPU(static=s.static)
-_launch_backend(backend, s::LaunchSettings) = backend
+# the CPU workgroup; 0 (from `AutoTune()`) gives one chunk per thread
+_cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? cld(max(n, 1), Threads.nthreads()) : s.cpu
 
 # NEW SECTION: backend and index space of kernel arguments
 
@@ -56,13 +56,7 @@ _same_backend(b::B, ::B) where B = b
 kernel_index_array(x::AbstractArray) = x
 
 # the config that kernels not yet launched through launch! still take (boundary conditions)
-function launch_config(x)
-    s = LAUNCH[]
-    backend = _launch_backend(kernel_backend(x), s)
-    (; hardware=(; backend, workgroup=_launch_workgroup(backend, s)))
-end
-_launch_workgroup(::CPU, s) = s.cpu == 0 ? AutoTune() : s.cpu
-_launch_workgroup(backend, s) = s.gpu
+launch_config(x) = (; hardware=(; backend=kernel_backend(x)))
 
 # NEW SECTION: capture check
 
@@ -118,21 +112,18 @@ the array and field arguments (an `ArgumentError` if they differ), then synchron
 `KernelView()`, so kernels receive fields without their mesh and `Grad` objects as their result.
 """
 function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
-    s = LAUNCH[]
     kargs = Adapt.adapt(KernelView(), args)
-    backend = _launch_backend(_args_backend(kargs...), s)
+    backend = _args_backend(kargs...)
     check_kernel_args(kargs)
     n == 0 && return nothing
-    _launch!(kernel, backend, s, n, kargs)
+    _launch!(kernel, backend, LAUNCH[], n, kargs)
     KernelAbstractions.synchronize(backend)
     nothing
 end
 
 # one kernel variant on the CPU: a static workgroup beside the dynamic one doubles compiled code
-function _launch!(kernel, backend::CPU, s, n, kargs)
-    workgroupsize = s.cpu == 0 ? cld(max(n, 1), Threads.nthreads()) : s.cpu
-    kernel(backend)(kargs...; workgroupsize, ndrange=n)
-end
+_launch!(kernel, ::CPU, s, n, kargs) =
+    kernel(CPU(static=s.static))(kargs...; workgroupsize=_cpu_workgroup(s, n), ndrange=n)
 _launch!(kernel, backend, s, n, kargs) = kernel(backend, s.gpu)(kargs...; ndrange=n)
 
 """
@@ -147,17 +138,39 @@ foreach_cell(f::F, field) where F = _foreach(f, field)
 foreach_face(f::F, field) where F = _foreach(f, field)
 
 function _foreach(f::F, field) where F
-    s = LAUNCH[]
-    backend = _launch_backend(_args_backend(field), s)
+    backend = _args_backend(field)
     fk = Adapt.adapt(KernelView(), f)
     check_kernel_args((fk,))
     arr = kernel_index_array(field)
     length(arr) == 0 && return nothing
-    _foreach_launch(fk, arr, backend, s)
+    _foreach_launch(fk, arr, backend, LAUNCH[])
     KernelAbstractions.synchronize(backend)
     nothing
 end
 
-_foreach_launch(f, arr, backend::CPU, s) =
-    s.cpu == 0 ? _xcal_foreach(f, arr, backend, AutoTune()) : _xcal_foreach(f, arr, backend, s.cpu)
-_foreach_launch(f, arr, backend, s) = _xcal_foreach(f, arr, backend, s.gpu)
+function _foreach_launch(f::F, arr, ::CPU, s) where F
+    s.static && return _static_foreach(f, length(arr))
+    wg = _cpu_workgroup(s, length(arr))
+    AK.foreachindex(f, arr, min_elems=wg, block_size=wg)
+end
+
+# CPU(static=true): the solver's fixed chunks (chunk c on thread c, as xmul! and first touch), so each
+# thread keeps the cells whose pages sit in its NUMA domain; AcceleratedKernels schedules tasks
+# dynamically and splits most ranges into nthreads - 1 tasks, leaving one thread idle
+@inline function _static_foreach(func::F, n) where F
+    _foreach_chunk(n) do r
+        for i ∈ r
+            @inline func(i)
+        end
+    end
+end
+
+# AcceleratedKernels passes the closure to a callee that is not inlined, so its captured
+# environment is copied to per-thread local memory. A kernel that calls it directly is
+# scalarised instead, which matters because closures here capture whole fields.
+_foreach_launch(f, arr, backend, s) = _foreach_kernel!(backend)(f; workgroupsize=s.gpu, ndrange=length(arr))
+
+@kernel inbounds=true function _foreach_kernel!(func)
+    i = @index(Global)
+    @inline func(i)
+end

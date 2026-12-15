@@ -157,8 +157,7 @@ if TB.name === :cpu
         a, b, rD = ScalarField(M), ScalarField(M), ScalarField(M)
         U, Hv = VectorField(M), VectorField(M)
         ∇p = Grad(a; mesh=M, bcs=nothing)
-        wg = LaunchSettings().cpu
-        bare(a, b) = (av = a.values; bv = b.values; XCALibre.Multithread._xcal_foreach(i -> (bv[i] = av[i]), bv, CPU(), wg))
+        bare(a, b) = (av = a.values; bv = b.values; XCALibre.Multithread._foreach_launch(i -> (bv[i] = av[i]), bv, CPU(), LaunchSettings()))
         new(a, b) = foreach_cell(i -> (b[i] = a[i]), b)
         bc!(U, Hv, rD, ∇p) = (@. U = Hv - rD*∇p; nothing)
         bare(a, b); new(a, b); bc!(U, Hv, rD, ∇p)

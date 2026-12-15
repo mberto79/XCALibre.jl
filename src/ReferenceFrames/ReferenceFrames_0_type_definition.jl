@@ -17,7 +17,7 @@ RotatingFrames3D(; hardware, mesh, frames, polar=false) = begin
         (; x0, x1, radius_inner, radius_outer) = frame
         global_mask = disc_mask!(x0, x1, radius_inner, radius_outer, hardware, mesh; ID=ID, mask=global_mask)
     end
-    RotatingFrames3D(FramesData(hardware.backend, frames), global_mask, polar, Tuple(frames))
+    RotatingFrames3D(FramesData(frames, global_mask), global_mask, polar, Tuple(frames))
 end
 
 struct RotatingFrames2D{Data,Mask,Bool,Z}
@@ -34,7 +34,7 @@ RotatingFrames2D(; hardware, mesh, frames, polar=false) = begin
         (; x0, radius_inner, radius_outer) = frame
         global_mask = radial_mask!(x0, radius_inner, radius_outer, hardware, mesh; ID=ID, mask=global_mask)
     end
-    RotatingFrames2D(FramesData(hardware.backend, frames), global_mask, polar, Tuple(frames))
+    RotatingFrames2D(FramesData(frames, global_mask), global_mask, polar, Tuple(frames))
 end
 
 struct FrameData{O,V}
@@ -44,8 +44,11 @@ struct FrameData{O,V}
 end
 Adapt.@adapt_structure FrameData
 
-FramesData(backend, frames) = FrameData(adapt(backend, [f.omega for f in frames]),
-    adapt(backend, [f.rotaxis for f in frames]), adapt(backend, [f.x0 for f in frames]))
+# frame arrays on the device of the zone mask
+function FramesData(frames, mask)
+    on(x) = adapt(get_backend(mask.values), x)
+    FrameData(on([f.omega for f in frames]), on([f.rotaxis for f in frames]), on([f.x0 for f in frames]))
+end
 
 struct RotatingFrame
     omega::Float64

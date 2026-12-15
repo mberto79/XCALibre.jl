@@ -15,7 +15,7 @@ BK === :mpi && (using MPI, PETSc; MPI.Init())
 
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ["fingerprints.jl"]
 
-const TB = BK === :cuda ? TestBackend(:cuda, CUDABackend()) :
+const TB = BK === :cuda ? TestBackend(:cuda, Hardware(backend=CUDABackend(), workgroup=32)) :
     BK === :mpi ? TestBackend(:mpi; comm=MPI.COMM_WORLD) : TestBackend(:cpu)
 const DEVICE_VERSION = BK === :cuda ? string(CUDA.runtime_version(), " ", CUDA.name(CUDA.device())) : nothing
 BLAS.set_num_threads(BK === :mpi ? 4 : 8)

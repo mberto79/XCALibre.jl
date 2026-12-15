@@ -6,7 +6,7 @@ const CONVENTION_BUDGET = (
     generated = 12,
     hardware_argument = 444,
     mesh_read = 181, # from stage 2: no new reads
-    hardware_unpack = 37,
+    hardware_unpack = 35,
     raw_launch = 3,
     untyped_lookup = 14,
 )

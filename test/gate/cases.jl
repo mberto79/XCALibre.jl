@@ -170,7 +170,7 @@ function periodic_channel(tb; iterations, kw...)
     dmesh = backend_mesh(tb, mesh; periodic_patches=[(:bottom, :top)])
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-5), turbulence=RANS{Laminar}(),
         energy=Energy{Isothermal}(), domain=dmesh)
-    periodic = construct_periodic(is_distributed(tb) ? dmesh : mesh, tb.backend, :bottom, :top) # host mesh on a GPU
+    periodic = construct_periodic(is_distributed(tb) ? dmesh : mesh, tb.hardware.backend, :bottom, :top) # host mesh on a GPU
     bcs = (U=[Dirichlet(:left, [U_IN, 0.1, 0.0]), Extrapolated(:right), periodic...],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), periodic...])
     config = Configuration(solvers=(U=tight(Bicgstab(), 0.7), p=tight(Cg(), 0.3)),
@@ -244,7 +244,7 @@ function film(tb; iterations, periodic=false, kw...)
     model = Physics(momentum=Momentum{EFM}(; σ=0.07, β=1, θm=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
         time=Transient(), fluid=Fluid{Incompressible}(; nu=nu, rho=rho), turbulence=RANS{Laminar}(),
         energy=Energy{Isothermal}(), domain=dmesh)
-    sides = periodic ? construct_periodic(mesh, tb.backend, :bottom, :top) : (Extrapolated(:bottom), Extrapolated(:top))
+    sides = periodic ? construct_periodic(mesh, tb.hardware.backend, :bottom, :top) : (Extrapolated(:bottom), Extrapolated(:top))
     bcs = (U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), Extrapolated(:right), sides...],
         h=[Dirichlet(:left, 1.5hN), Extrapolated(:right), sides...])
     config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), h=tight(Bicgstab(), 1.0)),
@@ -267,7 +267,7 @@ function multiphase(tb; iterations, mixture=false, periodic=false, variant=false
         VOF(sigma=0.072, cAlpha=1.0), phases=phases, gravity=Gravity([0.0, -9.81, 0.0])),
         turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=dmesh)
     w = [0.0, 0.0, 0.0]
-    lr = periodic ? construct_periodic(mesh, tb.backend, :left, :right) : nothing
+    lr = periodic ? construct_periodic(mesh, tb.hardware.backend, :left, :right) : nothing
     bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), Zerogradient(:top)],
         p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), Dirichlet(:top, 0.0)],
         alpha=[(periodic ? lr : zg(:left, :right))..., zg(:bottom, :top)...])

@@ -66,17 +66,16 @@ end
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
         end
 
-        
-        # Call scheme source generated function NEEDS UPDATING!
-        ac, bx1, by1, bz1 = _scheme_source!(terms, cells, i, cIndex, prev, runtime, rho_prev)
-        
+
+        ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, runtime, rho_prev)
+
         nzval0[cIndex] = ac_sum + ac
 
         # Call sources generated function
         bx2, by2, bz2 = _vector_sources!(sources, volume, i)
-        bx[i] = _add_face_source(bx1 + bx2, bf, 1)
-        by[i] = _add_face_source(by1 + by2, bf, 2)
-        bz[i] = _add_face_source(bz1 + bz2, bf, 3)
+        bx[i] = _add_face_source(b1[1] + bx2, bf, 1)
+        by[i] = _add_face_source(b1[2] + by2, bf, 2)
+        bz[i] = _add_face_source(b1[3] + bz2, bf, 3)
     end
 end
 
@@ -182,26 +181,18 @@ end
 @inline _add_face_source(b, bf::AbstractVector, k) = b + bf[k]
 @inline _add_face_source(b, bf::Number, k) = b + bf
 
+# a vector unknown sums SVector sources (a term without one returns a scalar zero)
 @inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev, runtime, rho_prev) where F =
-    _scheme_source_fold(terms, zero(F), zero(F), cells, cID, cIndex, prev, runtime, rho_prev)
+    _scheme_source_fold(terms, zero(F), _zero_source(prev, F), cells, cID, cIndex, prev, runtime, rho_prev)
 @inline _scheme_source_fold(::Tuple{}, AC, B, args...) = (AC, B)
-@inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, B::F, cells, cID, cIndex, prev, runtime, rho_prev) where F
+@inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, B, cells, cID, cIndex, prev, runtime, rho_prev) where F
     ac, b = scheme_source!(first(terms), cells, cID, cIndex, prev, runtime, rho_prev)
-    _scheme_source_fold(Base.tail(terms), AC + F(ac), B + F(b), cells, cID, cIndex, prev, runtime, rho_prev)
+    _scheme_source_fold(Base.tail(terms), AC + F(ac), _add_source(B, b, F), cells, cID, cIndex, prev, runtime, rho_prev)
 end
-
-# vector unknown: one call per component; the diagonal is taken from the z call (equal for all three)
-@inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev::AbstractVectorField, runtime, rho_prev) where F =
-    _scheme_source_fold(terms, zero(F), zero(F), zero(F), zero(F), cells, cID, cIndex, prev, runtime, rho_prev)
-@inline _scheme_source_fold(::Tuple{}, AC, BX, BY, BZ, args...) = (AC, BX, BY, BZ)
-@inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, BX::F, BY::F, BZ::F, cells, cID, cIndex, prev, runtime, rho_prev) where F
-    t = first(terms)
-    ac, bx = scheme_source!(t, cells, cID, cIndex, prev.x, runtime, rho_prev)
-    ac, by = scheme_source!(t, cells, cID, cIndex, prev.y, runtime, rho_prev)
-    ac, bz = scheme_source!(t, cells, cID, cIndex, prev.z, runtime, rho_prev)
-    _scheme_source_fold(Base.tail(terms), AC + F(ac), BX + F(bx), BY + F(by), BZ + F(bz),
-        cells, cID, cIndex, prev, runtime, rho_prev)
-end
+@inline _zero_source(prev, F) = zero(F)
+@inline _zero_source(prev::AbstractVectorField, F) = zero(SVector{3,F})
+@inline _add_source(B::Number, b, F) = B + F(b)
+@inline _add_source(B::SVector, b, F) = B .+ F.(b)
 
 @inline _sources!(sources, volume::F, cID) where F = _sources_fold(sources, zero(F), volume, cID)
 @inline _sources_fold(::Tuple{}, B, volume, cID) = B

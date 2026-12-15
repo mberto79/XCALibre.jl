@@ -30,23 +30,12 @@ end
     0.0, 0.0 # add types if this approach works
 end
 
+# b is an SVector for a vector unknown (prev[cID] of a VectorField)
 @inline scheme_source!(
-    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P<:ScalarField,I} = begin
+    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
         volume = cells.volume[cID]
         vol_rdt = volume/runtime.dt[1]
         rho = term.flux[cID]
-        
-        ac = rho * vol_rdt
-        b = rho_prev[cID]*prev[cID]*vol_rdt
-        return ac, b
-end
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P<:VectorField,I} = begin # Special case for U_eqn (rho)
-        volume = cells.volume[cID]
-        vol_rdt = volume/runtime.dt[1]
-        rho = term.flux[cID]
-        
-        # Increment sparse and b arrays 
         ac = rho * vol_rdt
         b = rho_prev[cID]*prev[cID]*vol_rdt
         return ac, b

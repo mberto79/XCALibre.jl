@@ -6,7 +6,6 @@ include(joinpath(@__DIR__, "common.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils
 const MP = XCALibre.ModelPhysics
-struct NoFaceValueScheme end # a divergence scheme without a face value
 
 cfg(tb) = Configuration(solvers=(;), schemes=(U=Schemes(),), boundaries=nothing, hardware=backend_hardware(tb),
     runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
@@ -302,7 +301,7 @@ if TB.name === :cpu
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind, upwind), (BoundedUpwind, upwind), (Linear, linear), (LUST, f -> 0.75linear(f) + 0.25upwind(f)))
             phif = FaceScalarField(mesh); phif.values .= -1
-            interpolate!(phif, phi, mdotf, Divergence(S()), config)
+            MP.kinetic_face!(phif, phi, phi, nothing, mdotf, S())
             @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
             @test all(f -> phif.values[f] ≈ val(f), internal)
             S === BoundedUpwind && continue
@@ -314,12 +313,9 @@ if TB.name === :cpu
             end
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(phif, phi, mdotf, Divergence(Upwind()), config)
+        MP.kinetic_face!(phif, phi, phi, nothing, mdotf, Upwind())
         interpolate_upwind!(phiu, phi, mdotf, config)
         @test phif.values[internal] == phiu.values[internal]
-        # a scheme without a face value fails loudly, never falls back
-        err = try; interpolate!(phif, phi, mdotf, Divergence(NoFaceValueScheme()), config); nothing; catch e; e; end
-        @test err isa ArgumentError && occursin("NoFaceValueScheme", err.msg) && occursin("kinetic-energy flux", err.msg)
     end
 
     # uniform quads: the face value of a linear K is exact where the upwind cell is interior; with h + K uniform the
@@ -328,37 +324,30 @@ if TB.name === :cpu
         mesh = test_mesh_2d(12, 10)
         (; cells, faces, boundary_cellsID) = mesh
         bcs = assign(region=mesh, (he=[Zerogradient(n) for n ∈ SIDES],))
-        config = Configuration(solvers=(;), schemes=(;), boundaries=bcs, hardware=backend_hardware(SERIAL),
-            runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
         a, x0 = SVector(3.0, -7.0, 0.0), SVector(0.4, 0.6, 0.0)
         mdotf = FaceScalarField(mesh); mdotf.values .= cos.(5.0 .* (1:length(faces)))
         nb = length(boundary_cellsID)
         interior = setdiff(eachindex(cells), boundary_cellsID)
         upwind(f) = mdotf.values[f] > 0 ? faces[f].ownerCells : reverse(faces[f].ownerCells)
         inner = filter(f -> first(upwind(f)) ∈ interior, nb+1:length(faces))
-        function hface(S, h, gh, f)
-            u, d = upwind(f)
-            δ = gh[u]⋅(faces[f].centre - cells.centre[u])
-            S === LinearUpwind ? h[u] + δ : h[u] + XCALibre.Discretise._limit_tvd(δ, gh[u]⋅(cells.centre[d] - cells.centre[u]), h[d] - h[u])
-        end
-        function kface(S, lim, Kfun)
+        hface(s, h, g, f) = face_value(s, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), mdotf.values[f],
+            XCALibre.Discretise.CellPair(h.values, g.h.result, faces[f].ownerCells...))
+        function kface(s, lim, Kfun)
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= 5 .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= -1
-            sch = Schemes(divergence=S(), limiter=lim)
-            cgK = MP.kinetic_convection_gradient(sch, K, mesh, nothing)
-            cg = MP.he_convection_gradient(sch, he, mesh, nothing, bcs.he, cgK)
-            MP.kinetic_face!(Kf, K, cgK, cg, he, mdotf, Divergence(S()), config)
-            Kf, he, cg
+            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.he)
+            MP.kinetic_face!(Kf, K, he, g, mdotf, s)
+            Kf, he, g
         end
-        for S ∈ (LinearUpwind, LimitedLinearUpwind, Upwind)
-            Kf, _, _ = kface(S, NoLimiter(), c -> a⋅c + 2)
+        for s ∈ (LinearUpwind(), LimitedLinearUpwind(), Upwind())
+            Kf, _, _ = kface(s, NoLimiter(), c -> a⋅c + 2)
             @test all(==(-1), Kf.values[1:nb])
-            @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (S !== Upwind)
+            @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (s !== Upwind())
         end
-        for S ∈ (LinearUpwind, LimitedLinearUpwind), lim ∈ (NoLimiter(), CellBased())
-            Kf, he, cg = kface(S, lim, c -> 2 + 100sum(abs2, c - x0))
-            @test maximum(f -> abs(hface(S, he.values, cg.result, f) + Kf.values[f] - 5), inner) < 100eps()
+        for s ∈ (LinearUpwind(), LimitedLinearUpwind(), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
+            Kf, he, g = kface(s, lim, c -> 2 + 100sum(abs2, c - x0))
+            @test maximum(f -> abs(hface(s, he, g, f) + Kf.values[f] - 5), inner) < 100eps()
         end
     end
 
@@ -389,10 +378,6 @@ if TB.name === :cpu
         @test last(r.p) < 1e-6
         @test maximum(model.energy.T.values) > 1.25T # the shock is there
         @test maximum(abs, T0 ./ (T + Umag^2/(2cp)) .- 1) < 1e-4 # upwind K: 3e-2 to 5e-2; h and K limited apart: 5e-3
-        # he has no K reconstruction for other schemes that need a gradient
-        bad = Configuration(; solvers, schemes=merge(schemes, (he=Schemes(divergence=Limited(LUST())),)), boundaries=bcs,
-            hardware=hw, runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-        @test_throws ArgumentError run!(model, bad; progress=false)
     end
 
     # NEW SECTION: film

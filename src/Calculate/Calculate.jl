@@ -17,7 +17,6 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.Discretise
-using XCALibre.Discretise: OrientedFace, CellPair
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate

@@ -85,10 +85,8 @@ face value is corrected explicitly with the gradient of the upwind cell, as in `
 ``\phi_f = \frac{3}{4}\phi_{lin} + \frac{1}{4}\left[\phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)\right]``.
 
 The face value is second order on any mesh and `LUST`'s first-order dissipation is removed. The
-gradient is supplied through the equation's operator, `Divergence{LUSTLU}(flux, phi, grad)`; the
-solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary faces take the
-`LUST` coefficients; periodic patches also get the correction. Without a gradient the scheme
-reduces to `LUST` (as in the film and multiphase solvers). It is not available for `he`.
+cell gradient is required (limited with `Schemes(limiter=...)`); an `Equation` binds it. Boundary
+faces take the `LUST` coefficients; periodic patches also get the correction.
 """
 struct LUSTLU <: ConvectionScheme end
 
@@ -97,10 +95,9 @@ struct LUSTLU <: ConvectionScheme end
 
 Second-order upwind divergence scheme. The matrix holds the upwind coefficients and the face
 value is corrected explicitly (deferred correction) with the gradient of the upwind cell,
-``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``. The gradient is
-supplied through the equation's operator, `Divergence{LinearUpwind}(flux, phi, grad)`; the
-solvers pass the gradient of `U` (limited with `Schemes(limiter=...)`). Boundary faces use
-upwind values. Without a gradient the scheme reduces to `Upwind`.
+``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``. The cell gradient is
+required (limited with `Schemes(limiter=...)`); an `Equation` binds it. Boundary faces use
+upwind values.
 """
 struct LinearUpwind <: ConvectionScheme end
 

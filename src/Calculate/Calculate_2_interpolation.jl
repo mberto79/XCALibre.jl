@@ -252,37 +252,6 @@ end
 end
 
 
-## CONVECTED SCALAR INTERPOLATION
-
-"""
-    interpolate!(phif::FaceScalarField, phi::ScalarField, mdotf::FaceScalarField, scheme::Divergence, config)
-
-Internal face values of `phi` convected by the face flux `mdotf` with the face value of the convection
-scheme of `scheme`, e.g. `Divergence(LUST())`, so that `mdotf*phif` is the face flux the implicit
-operator `Divergence{LUST}(mdotf, phi)` assembles (`face_value`). Boundary face values are left
-unchanged. A scheme whose face value needs the cell gradient throws an `ArgumentError`; the energy
-equation reconstructs K for `LinearUpwind` and `LimitedLinearUpwind` itself, with the gradient of K.
-"""
-function interpolate!(phif::FaceScalarField, phi::ScalarField, mdotf::FaceScalarField, scheme::Divergence, config)
-    s = scheme.scheme
-    # Checked on the host: a throw that names the scheme cannot be compiled into a GPU kernel
-    s isa ConvectionScheme && hasmethod(face_weights, Tuple{typeof(s),Any,Any}) && isempty(requires(s)) ||
-        throw(ArgumentError(
-            "the divergence scheme $(typeof(s)) has no face value without a cell gradient, as the " *
-            "kinetic-energy flux of the energy equation needs: he takes schemes without one, and " *
-            "LinearUpwind and LimitedLinearUpwind (energy! reconstructs K with its gradient)"))
-    (; cells, faces, boundary_cellsID) = phif.mesh
-    nbfaces = length(boundary_cellsID)
-    launch!(_interpolate_convected!, length(faces) - nbfaces, phif.values, phi.values, mdotf.values, s, cells, faces, nbfaces)
-end
-
-@kernel inbounds=true function _interpolate_convected!(fvals, vals, mdotf, scheme, cells, faces, nbfaces)
-    j = @index(Global)
-    i = j + nbfaces
-    owner1, owner2 = faces.ownerCells[i]
-    fvals[i] = face_value(scheme, OrientedFace(faces, cells, i, Int8(1)), mdotf[i], CellPair(vals, nothing, owner1, owner2))
-end
-
 ## UPWIND VECTOR INTERPOLATION
 
 function interpolate_upwind!(phif::FaceVectorField, phi::VectorField, mdotf, config)

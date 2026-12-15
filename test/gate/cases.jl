@@ -201,7 +201,7 @@ function mrf(tb; iterations, kw...)
 end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
-function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, kw...)
+function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, plimiter=NoLimiter(), kw...)
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
@@ -215,7 +215,7 @@ function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, kw.
         omega=[Dirichlet(:left, w_in), Zerogradient(:right), OmegaWallFunction(:bottom), Zerogradient(:top)],
         nut=[Extrapolated(:left), Extrapolated(:right), NutWallFunction(:bottom), Zerogradient(:top)]))
     solvers = (rho=(convergence=1e-15,),)
-    schemes = (U=Schemes(), p=Schemes(), T=Schemes(), flux=HLLC(),
+    schemes = (U=Schemes(), p=Schemes(limiter=plimiter), T=Schemes(), flux=HLLC(),
         reconstruction=rans ? nothing : MUSCL{VanLeer}(), time_stepping=rans ? FEuler() : RK2())
     rans && (solvers = (; solvers..., k=tight(Bicgstab(), 1.0), omega=tight(Bicgstab(), 1.0));
         schemes = (; schemes..., k=Schemes(), omega=Schemes()))

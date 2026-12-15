@@ -98,7 +98,7 @@ The gradient of a ghost cell is taken from its owner on distributed meshes. An o
 ---
 #### Density-based (`SupersonicFlow`) solver
 
-The explicit density-based solver (`godunov!`, selected with `Fluid{SupersonicFlow}`) advances the conservative variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Its inviscid fluxes are set with three entries of the `schemes` tuple, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction.
+The explicit density-based solver (`godunov!`, selected with `Fluid{SupersonicFlow}`) advances the conservative variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Its inviscid fluxes are set with three entries of the `schemes` tuple, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
 
 | **Entry** | **Options** | **Description** |
 |:-------|:------------|:------------|

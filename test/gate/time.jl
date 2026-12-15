@@ -220,6 +220,12 @@ end
     @test all(isfinite, rho) && all(>(0), rho)
 end
 
+# the MUSCL face states read gradients limited as their fields: p, and ρ (no schemes of its own), with the limiter of p
+@testset "godunov! reconstruction gradients take the limiter of p" begin
+    sim = Simulation(godunov(TB; iterations=1, plimiter=MFaceBased())[1:2]...)
+    @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
+end
+
 # NEW SECTION: cpiso! Crank-Nicolson, last (no distributed path; serial results are keyed by call order)
 # acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the density of the time
 # terms that of the state equation at the new time level. U, p and T scaled by their amplitudes

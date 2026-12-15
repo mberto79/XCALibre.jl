@@ -48,22 +48,19 @@ distributed_ready(::Type{<:SIMPLEFamily}) = true
 function incompressible_setup(algorithm, state; source=nothing)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
-    transpose_stress = get(state, :transpose_stress, true)
     (; solvers, schemes, runtime, boundaries) = config
     (; U, p, Uf, pf) = model.momentum
     mesh = model.domain
 
-    bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p))
-    ∇p = bind!(bindings, grad(p; buffer=pf))
+    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf, Uf)
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
-    gradU = bind!(bindings, grad(U; buffer=Uf)) # also feeds the LinearUpwind face reconstruction
 
     U_terms = Time(U) + Divergence(mdotf, U) -
-        viscous_stress(state.region, nueff, U, cell_nueff(model.fluid.nu, model.turbulence), transpose_stress)
+        viscous_stress(state, nueff, U, cell_nueff(model.fluid.nu, model.turbulence))
     U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, petsc_options)
@@ -73,19 +70,19 @@ function incompressible_setup(algorithm, state; source=nothing)
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
-    (; model, config, transpose_stress, U, p, mdotf, nueff, rDf, divHv,
+    (; model, config, U, p, mdotf, nueff, rDf, divHv,
         ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
 end
 
 # what the first iteration reads
 function incompressible_start!(solver, Uface)
-    (; model, config, U, p, mdotf, nueff, ∇p, gradU, transpose_stress) = solver
+    (; model, config, U, p, mdotf, nueff, ∇p, gradU, U_eqn) = solver
     mesh = model.domain
     exchange!(U); exchange!(p) # prime ghosts
     first_flux!(mdotf, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
-    transpose_stress && prime_face_nut!(model, config.boundaries, config)
+    explicit_stress(U_eqn) && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, model.fluid.nu, model.turbulence)
     nothing
 end
@@ -122,15 +119,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
     div!(div_Hv)
 
     solve!(p_eqn; reference=pref)
-
-    # Flux correction must use the unrelaxed pressure solution so that the
-    # pressure equation removes the full predicted continuity error. Pressure
-    # relaxation applies only to the momentum/velocity correction.
-    correct_mass_flux!(mdotf, p_eqn, config)
-
-    relax!(p_eqn)
-    grad!(∇p)
-    correct_velocity!(U, Hv, ∇p, rDt)
+    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())
@@ -141,7 +130,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
     H!(Hv, rD, U_eqn)
-    interpolate_periodic!(rDf, rD, config.boundaries.U, config)
+    interpolate_periodic!(rDf, rD, config.boundaries.U)
     flux!(mdotf, Hvface)
 end
 
@@ -149,7 +138,7 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate_periodic!(rDf, rDt, config.boundaries.U, config)
+    interpolate_periodic!(rDf, rDt, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)
@@ -258,10 +247,10 @@ end
 ### Correct interpolation at periodic boundaries
 
 # face interpolation with the shared value on periodic pairs
-interpolate_periodic!(phif, phi, BCs, config) =
-    (interpolate!(phif, phi); correct_interpolation_periodic(phif, phi, BCs, config))
+interpolate_periodic!(phif, phi, BCs) =
+    (interpolate!(phif, phi); correct_interpolation_periodic(phif, phi, BCs))
 
-function correct_interpolation_periodic(phif, phi, BCs, config)
+function correct_interpolation_periodic(phif, phi, BCs)
     for BC ∈ BCs
         _correct_interpolation_periodic_dispatch(BC, phif, phi)
     end

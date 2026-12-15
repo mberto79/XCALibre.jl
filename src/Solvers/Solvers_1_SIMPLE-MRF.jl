@@ -69,22 +69,14 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     update_mrf_sources!(omegaU, U, refFrames, config)
     solve!(U_eqn, -∇p)
 
-    inverse_diagonal!(rD, U_eqn)
-    interpolate_periodic!(rDf, rD, config.boundaries.U, config)
+    face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
     H!(Hv, U_eqn)
     interpolate!(Hvface)
     flux_mrf!(mdotf, Uf, config, refFrames)
     div!(div_Hv)
 
     solve!(p_eqn; reference=solver.params.pref)
-
-    # Preserve the full pressure correction in the face flux; pressure
-    # relaxation applies only to the cell velocity correction.
-    correct_mass_flux!(mdotf, p_eqn, config)
-
-    relax!(p_eqn)
-    grad!(∇p)
-    correct_velocity!(U, Hv, ∇p, rD)
+    pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config)
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

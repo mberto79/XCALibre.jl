@@ -76,23 +76,20 @@ update_models!(solver::Bound{<:CompressibleFamily}, ::AfterFlow) = _update_turbu
 # fields, equations, energy and turbulence models shared by CSIMPLE and CPISO
 function compressible_setup(algorithm, state; psi=nothing)
     (; model, config) = state
-    transpose_stress = get(state, :transpose_stress, true)
     (; solvers, schemes, runtime, boundaries) = config
     (; U, p, Uf, pf) = model.momentum
     (; rho) = model.fluid
     mesh = model.domain
 
-    bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p))
-    ∇p = bind!(bindings, grad(p; buffer=pf))
+    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf, Uf)
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
     mueff = FaceScalarField(mesh)
     divHv = ScalarField(mesh)
-    gradU = bind!(bindings, grad(U; buffer=Uf)) # also feeds the LinearUpwind face reconstruction
 
     U_eqn = Equation(
-        Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state.region, mueff, U, cell_mueff(rho, model.fluid.nu, model.turbulence), transpose_stress) == 0;
+        Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, model.fluid.nu, model.turbulence)) == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings)
 
@@ -111,7 +108,7 @@ function compressible_setup(algorithm, state; psi=nothing)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
-    (; model, config, transpose_stress, U, p, mdotf, rhorDf, mueff, nueff, divHv, pconv,
+    (; model, config, U, p, mdotf, rhorDf, mueff, nueff, divHv, pconv,
         ∇p, gradU, U_eqn, p_eqn, energyModel, turbulenceModel, Hv, rD, Psif)
 end
 
@@ -155,7 +152,7 @@ end
 
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
-    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uf, transpose_stress) = solver
+    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uf, U_eqn) = solver
     mesh = model.domain
     (; rho, rhof, nuf) = model.fluid
     clock = solver.region.clock
@@ -165,7 +162,7 @@ function compressible_start!(solver)
     @. rhof.values = Psif.values * solver.pf.values
     first_flux!(mdotf, model.momentum, mesh, Uf, rhof)
     update_viscosity!(model.fluid, model.energy, config)
-    transpose_stress && prime_face_nut!(model, config.boundaries, config)
+    explicit_stress(U_eqn) && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
     grad!(gradU) # for the stress term of the first iteration
@@ -191,7 +188,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
-    interpolate_periodic!(rhorDf, rDt, boundaries.U, config)
+    interpolate_periodic!(rhorDf, rDt, boundaries.U)
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)
@@ -219,11 +216,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     grad!(∇p)
     model.fluid isa Compressible &&
         add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
-    correct_mass_flux!(mdotf, p_eqn, config)
-
-    relax!(p_eqn)
-    grad!(∇p)
-    correct_velocity!(U, Hv, ∇p, rDt)
+    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

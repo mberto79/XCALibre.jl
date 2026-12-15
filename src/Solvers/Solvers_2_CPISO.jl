@@ -82,8 +82,7 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, AfterMomentum())
 
     # Pressure correction setup (outside corrector loop)
-    inverse_diagonal!(rD, U_eqn)
-    interpolate_periodic!(rhorDf, rD, boundaries.U, config)
+    face_coefficient!(rhorDf, rD, U_eqn, boundaries.U)
     @. rhorDf.values *= rhof.values
 
     for i ∈ 1:inner_loops
@@ -113,16 +112,12 @@ function iterate!(solver::Bound{<:CPISO})
         grad!(∇p)
         model.fluid isa Compressible &&
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
-        correct_mass_flux!(mdotf, p_eqn, config)
-
-        relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
-        grad!(∇p)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config;
+            factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
 
         # TO-DO: this needs to be exposed to users eventually
         @. rho.values = max.(Psi.values * p.values, 0.001)
         @. rhof.values = max.(Psif.values * pf.values, 0.001)
-
-        correct_velocity!(U, Hv, ∇p, rD)
     end
 
     last_pass(solver) || return nothing

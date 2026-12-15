@@ -26,7 +26,6 @@ end
 
 function setup(algorithm::MULTIPHASE, state)
     (; model, config) = state
-    transpose_stress = get(state, :transpose_stress, true)
     (; solvers, schemes, runtime, hardware, boundaries) = config
     (; backend) = hardware
     (; U, p) = model.momentum
@@ -39,8 +38,8 @@ function setup(algorithm::MULTIPHASE, state)
     TF = value_type(mesh)
     n_cells = length(mesh.cells)
 
-    bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p_rgh))
-    ∇p_rgh = bind!(bindings, grad(p_rgh; buffer=p_rghf))
+    Uf = FaceVectorField(mesh)
+    bindings, ∇p_rgh, gradU = flow_bindings(state, (; U, p_rgh); pf=p_rghf, Uf)
     grad!(∇p_rgh)
 
     mdotf = FaceScalarField(mesh)
@@ -86,12 +85,10 @@ function setup(algorithm::MULTIPHASE, state)
     compute_ghf!(ghf, g, config)
     on_geometry!(state.region, () -> (compute_gh!(gh, g, config); compute_ghf!(ghf, g, config)))
 
-    Uf = FaceVectorField(mesh)
-    gradU = bind!(bindings, grad(U; buffer=Uf))
 
     rho_prev = ScalarField(mesh)
     U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
-        viscous_stress(state.region, mueff, U, cell_mueff(rho, nu, model.turbulence), transpose_stress)
+        viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, rho_old=rho_prev)
@@ -152,7 +149,7 @@ function setup(algorithm::MULTIPHASE, state)
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
-    (; model, config, transpose_stress, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
+    (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_g, phi_gf, mules, gh, ghf, Uf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
         turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
@@ -161,12 +158,12 @@ function setup(algorithm::MULTIPHASE, state)
 end
 
 function start!(solver::Bound{<:MULTIPHASE})
-    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface, transpose_stress) = solver
+    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface, U_eqn) = solver
     mesh = model.domain
     (; rhof, nuf) = model.fluid
     first_flux!(mdotf, model.momentum, mesh, Uface)
     @. rhoPhi.values = mdotf.values * rhof.values
-    transpose_stress && prime_face_nut!(model, config.boundaries, config)
+    explicit_stress(U_eqn) && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
     grad!(gradU) # for the stress term of the first time step
@@ -239,8 +236,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     solve!(U_eqn, -∇p_rgh)
 
-    inverse_diagonal!(rD, U_eqn)
-    interpolate!(rDf, rD)
+    face_coefficient!(rDf, rD, U_eqn, ()) # periodic pairs not shared yet
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)

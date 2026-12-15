@@ -219,7 +219,7 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
     flux!(phi, wf)
-    interpolate_periodic!(rDf, rD, BCs, config)
+    interpolate_periodic!(rDf, rD, BCs)
     r = isnothing(rhof) ? one(dt) : rhof.values
     @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
         (rDf.values*mold.values/dt - phi.values), zero(dt))
@@ -345,6 +345,22 @@ end
         (; volume) = cells[i]
         values[i] = volume / D
     end
+end
+
+# NEW SECTION: pressure correction
+
+# rD = V/a_P and its face value, shared on the periodic pairs of `bcs`
+function face_coefficient!(rDf, rD, U_eqn, bcs)
+    inverse_diagonal!(rD, U_eqn)
+    interpolate_periodic!(rDf, rD, bcs)
+end
+
+# the face flux from the unrelaxed pressure solution, the velocity from the relaxed one
+function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; factor=p_eqn.setup.relax)
+    correct_mass_flux!(mdotf, p_eqn, config)
+    relax!(p_eqn; factor)
+    grad!(∇p)
+    correct_velocity!(U, Hv, ∇p, rD)
 end
 
 ## VELOCITY CORRECTION

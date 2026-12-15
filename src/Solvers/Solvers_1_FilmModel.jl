@@ -148,8 +148,7 @@ function iterate!(solver::Bound{<:FilmModel})
     solve!(U_eqn)
     project_vector_field_to_surface!(U, surfaceNormal, config)
 
-    inverse_diagonal!(rD, U_eqn)
-    interpolate!(rDf, rD)
+    face_coefficient!(rDf, rD, U_eqn, ()) # periodic pairs not shared yet
     remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
 
     H!(Hv, U_eqn)

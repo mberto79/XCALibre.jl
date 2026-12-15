@@ -23,8 +23,18 @@ function prime_face_nut!(model, boundaries, config)
 end
 
 # the stress term with its cell view declared on the region, as the flow model will from stage 7a;
-# `explicit=false` (a solver's transpose_stress=false) leaves out the explicit part
-function viscous_stress(region, mu, U, cell, explicit)
-    cell_view!(region, mu, cell)
-    explicit ? ViscousStress(mu, U) : _viscous_stress(mu, U, nothing, false)
+# the case option transpose_stress=false leaves out the explicit part
+function viscous_stress(state, mu, U, cell)
+    cell_view!(state.region, mu, cell)
+    get(state, :transpose_stress, true) ? ViscousStress(mu, U) : _viscous_stress(mu, U, nothing, false)
+end
+
+explicit_stress(eqn) = !isnothing(eqn.stress) && eqn.stress.explicit
+
+# the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind
+function flow_bindings(state, fields; pf, Uf)
+    (; schemes, boundaries) = state.config
+    U, p = fields
+    bindings = Bindings(; region=state.region, schemes, boundaries, fields)
+    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=Uf))
 end

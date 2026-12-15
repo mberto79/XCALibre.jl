@@ -70,8 +70,7 @@ function iterate!(solver::Bound{<:PISO})
 
     solve!(U_eqn, -∇p)
 
-    inverse_diagonal!(rD, U_eqn)
-    interpolate_periodic!(rDf, rD, boundaries.U, config)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
@@ -80,13 +79,8 @@ function iterate!(solver::Bound{<:PISO})
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)
-
-        # Close continuity before relaxing pressure for the velocity correction.
-        correct_mass_flux!(mdotf, p_eqn, config)
-
-        relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
-        grad!(∇p)
-        correct_velocity!(U, Hv, ∇p, rD)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config;
+            factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
     end
 
     if last_pass(solver)

@@ -17,6 +17,7 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: Abstra
     bcs::B
     setup::SS
     relaxation::R
+    final_relax::F  # relax! factor of the final corrector of a step
     correctors::Int
     grad::G         # gradient refreshed before each corrector pass
     gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
@@ -52,6 +53,7 @@ new one the equation binds and refreshes before each assembly.
 - `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`), `runtime`: the mesh, the boundary conditions,
   schemes and solver settings of the unknown, the run settings.
 - `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
+- `final_relax`: factor of `relax!(eqn; final=true)`, the final corrector of a step (default 1, none).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
   gradient of the unknown refreshed before each pass.
 - `storage`: `nothing` (new storage), `Own()`, or an equation whose matrix storage is shared.
@@ -70,7 +72,7 @@ new one the equation binds and refreshes before each assembly.
 """
 function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
         solver, runtime,
-        relaxation::RelaxationMode=DiagonalDominance(), correctors::Integer=0, grad=nothing,
+        relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
         bounds=nothing, constraint=nothing, limit=nothing, clock=region_clock(region, mesh),
         petsc_options="")
@@ -97,7 +99,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     N = unknown isa AbstractVectorField ? 3 : 1
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
-    e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, Int(correctors), grad,
+    e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, constraint, mesh, clock, runtime,
         something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress, state)
     register!(region, e)

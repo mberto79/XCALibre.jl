@@ -180,7 +180,7 @@ p_eqn = Equation(-Laplacian(rDf, p) == -Source(divHv);
 
 solve!(U_eqn, -∇p)    # assemble, relax the matrix, solve; returns SolveStats per component
 solve!(p_eqn)         # ncorrectors non-orthogonal passes, ∇p refreshed before each
-relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!
+relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!; final=true takes final_relax (default 1)
 ```
 
 - Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `Implicit()` uses ``a_P/\alpha``; `Explicit()` leaves the matrix alone and `relax!` blends the solution instead; `nothing` relaxes neither (an equation solved to convergence each time, such as heat conduction).

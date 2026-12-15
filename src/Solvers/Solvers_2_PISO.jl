@@ -60,7 +60,7 @@ function iterate!(solver::Bound{<:PISO})
     (; pref, inner_loops) = solver.params
     clock = solver.region.clock
     time, dt = clock.time, clock.dt
-    (; boundaries, solvers) = config
+    (; boundaries) = config
 
     if first_pass(solver)
         begin_time_flux!(tflux, mdotf, U, nothing, nothing, dt; pressure=(p, ∇p))
@@ -79,8 +79,7 @@ function iterate!(solver::Bound{<:PISO})
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config;
-            factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
     end
 
     if last_pass(solver)

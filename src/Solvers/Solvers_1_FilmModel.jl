@@ -138,10 +138,9 @@ function iterate!(solver::Bound{<:FilmModel})
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, Pg, dt_control) = solver
     (; inner_loops) = solver.params
-    (; solvers, boundaries) = config
+    (; boundaries) = config
     clock = solver.region.clock
     time = clock.time
-    TF = typeof(time)
 
     copyto!(h_old.values, h.values) # h at the start of the step: the old level of every inner h solve
 
@@ -181,7 +180,7 @@ function iterate!(solver::Bound{<:FilmModel})
         div!(divSurfaceFlux)
 
         solve!(h_eqn)
-        relax!(h_eqn; factor=i == inner_loops ? one(TF) : solvers.h.relax)
+        relax!(h_eqn; final=i == inner_loops)
 
         bound_h_nonnegative!(h, config)
         update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)

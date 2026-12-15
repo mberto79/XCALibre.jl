@@ -356,9 +356,9 @@ function face_coefficient!(rDf, rD, U_eqn, bcs)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one
-function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; factor=p_eqn.setup.relax)
+function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=false)
     correct_mass_flux!(mdotf, p_eqn, config)
-    relax!(p_eqn; factor)
+    relax!(p_eqn; final)
     grad!(∇p)
     correct_velocity!(U, Hv, ∇p, rD)
 end

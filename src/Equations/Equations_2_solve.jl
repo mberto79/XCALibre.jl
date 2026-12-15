@@ -134,19 +134,21 @@ function linsolve!(e::Equation{<:AbstractScalarField})
 end
 
 """
-    relax!(eqn; factor=relax)
+    relax!(eqn; final=false)
 
 Explicit relaxation of the unknown of an `Explicit()` equation towards its copy before the last
-`solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `factor` (default: `relax` of its solver settings); ghost
-cells are exchanged.
+`solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings, or the equation's
+`final_relax` (default 1) for the final corrector of a step (`final=true`); ghost cells are
+exchanged. With `α = 1` the solution is kept as it is.
 """
-function relax!(e::Equation; factor=e.setup.relax)
+function relax!(e::Equation; final=false)
     e.relaxation isa Explicit || throw(ArgumentError(
         "relax!($(e.name)): only an equation bound with relaxation=Explicit() is relaxed explicitly; " *
         "$(nameof(typeof(e.relaxation)))() relaxes its matrix inside solve!"))
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
-    relax!(e.unknown, e.presolve, factor)
+    α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
+    isone(α) || relax!(e.unknown, e.presolve, α)
     e.state.relaxable = false
     nothing
 end

@@ -66,7 +66,7 @@ function iterate!(solver::Bound{<:CPISO})
         Hvface, pface, div_Hv, tflux) = solver
     (; pref, ncorrectors, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
-    (; schemes, solvers, boundaries) = config
+    (; schemes, boundaries) = config
     clock = solver.region.clock
     time, dt = clock.time, clock.dt
 
@@ -112,8 +112,7 @@ function iterate!(solver::Bound{<:CPISO})
         grad!(∇p)
         model.fluid isa Compressible &&
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config;
-            factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
         # TO-DO: this needs to be exposed to users eventually
         @. rho.values = max.(Psi.values * p.values, 0.001)

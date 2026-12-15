@@ -428,6 +428,10 @@ if TB.name === :cpu
         @test maximum(abs, p.values .- x) < 1e-8
         relax!(p_eqn) # from the zero field before the solve, factor 0.5
         @test maximum(abs, p.values .- 0.5 .* x) < 1e-8
+        solve!(p_eqn)
+        solved = copy(p.values)
+        relax!(p_eqn; final=true) # final_relax 1: the solution as solved
+        @test p.values == solved
         @test_throws ArgumentError relax!(p_eqn)
         shown = sprint(show, MIME"text/plain"(), p_eqn)
         @test occursin("Equation for p (scalar)", shown) && occursin("Laplacian", shown) && occursin("Explicit()", shown)

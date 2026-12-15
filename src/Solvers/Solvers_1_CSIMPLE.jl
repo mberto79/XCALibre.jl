@@ -217,7 +217,6 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
 
     last_pass(solver) || return nothing
-    interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
     update_models!(solver, AfterFlow())
     update_viscosity!(model.fluid, model.energy, config)
     update_nueff!(solver.nueff, model.fluid.nuf, model.turbulence)

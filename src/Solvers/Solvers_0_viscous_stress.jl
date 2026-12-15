@@ -29,10 +29,11 @@ function viscous_stress(state, mu, U, cell)
     get(state, :transpose_stress, true) ? ViscousStress(mu, U) : _viscous_stress(mu, U, nothing, false)
 end
 
-# the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind
+# the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind; ∇U's face
+# values are momentum.Uf, so the last ∇U of a step (turbulence update) leaves Uf the step's face velocity
 function flow_bindings(state, fields; pf)
     (; schemes, boundaries) = state.config
     U, p = fields
     bindings = Bindings(; region=state.region, schemes, boundaries, fields)
-    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U))
+    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
 end

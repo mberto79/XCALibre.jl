@@ -257,7 +257,6 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     @. p.values = p_rgh.values + (rho.values * gh.values)
 
-    interpolate!(solver.Uface) # momentum.Uf: the face velocity of the step's corrected U
     update_models!(solver, AfterFlow())
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values * nueff.values

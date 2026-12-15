@@ -166,7 +166,7 @@ function energy!(
     mesh = model.domain
 
     (; rho, nu, Pr) = model.fluid
-    (; U, p, Uf) = model.momentum
+    (; U, p) = model.momentum
     (; he, hef, T, K, Kf, prevP, prevRhoK, S_he, mueff_cell) = model.energy
     (; energy_eqn, state, total_gradient) = energy
     (; solvers, schemes, runtime, boundaries) = config
@@ -185,10 +185,9 @@ function energy!(
     # Enthalpy: solves h_s, needs +div(rho U K)+d(rho K)/dt and dp/dt source.
     # Internal energy: solves e, has NO kinetic-energy terms; pressure work is -p*div(U).
     if model.energy isa SensibleEnthalpy
-        # the viscous work multiplies the stress by the current U: take both from the same field
+        # the viscous work multiplies the stress by the current U: ∇U and its face values Uf from one refresh
         grad!(gradU)
-        interpolate!(Uf, U)
-        correct_boundaries!(Uf, U, boundaries.U, time, config)
+        Uf = gradU.buffer
         @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
         # K takes the face interpolation of the he convection term, so h + K is convected
         # by one discrete operator; boundary faces keep K of the boundary velocity

@@ -30,5 +30,6 @@ for bk ∈ backends
     foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(logfile)))
     @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
 end
-@printf("FAST GATE %s, %.1f min (target 20 min, reported only)\n", isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
+label = isempty(themes) ? "FAST GATE" : "THEMES $(join(themes, " ")) (not the full gate)"
+@printf("%s %s, %.1f min (target 20 min, reported only)\n", label, isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
 isempty(failed) || exit(1)

@@ -261,7 +261,7 @@ if TB.name === :cpu
         gradU = Grad(U; mesh=VWM, bcs=nothing)
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
-        interpolate!(Uf, U, config)
+        interpolate!(Uf, U)
         correct_boundaries!(Uf, U, bcs, 0.0, config)
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ

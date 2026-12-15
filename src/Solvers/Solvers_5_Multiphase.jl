@@ -905,24 +905,14 @@ Anti-diffusive compression face flux:
     phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
 """
 function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
-    mesh  = phirf.mesh
-    faces = mesh.faces
-    TF = value_type(mesh)
-
-    # Phi max limits compression flux for numerical stability, compute it separately:
-    phi_over_S_buf = similar(mdotf.values)
-    launch!(_fill_phi_over_S!, length(faces), phi_over_S_buf, mdotf, faces)
-    phimax = maximum(phi_over_S_buf)
-
+    area = phirf.mesh.faces.area
+    TF = value_type(phirf.mesh)
+    # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
+    phimax = maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)))
     face_term!(phirf, _compression_flux, config.boundaries.alpha, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 
-@kernel inbounds=true function _fill_phi_over_S!(buf, mdotf, faces)
-    i = @index(Global)
-    TF = eltype(buf)
-    area = faces[i].area
-    buf[i] = abs(mdotf[i]) / (area + eps(TF))
-end
+@inline _phi_over_S(phi, area) = abs(phi) / (area + eps(typeof(phi)))
 
 @inline function _compression_flux(fID, c1, c2, delta, faces, ∇alphaf, mdotf, C_alpha, phimax)
     area, normal = faces.area[fID], faces.normal[fID]
@@ -930,7 +920,7 @@ end
     grad_alpha     = ∇alphaf[fID]
     grad_alpha_mag = norm(grad_alpha)
     nhat = grad_alpha_mag > TF(1.0e-8) / delta ? grad_alpha / grad_alpha_mag : zero(grad_alpha)
-    compr_speed = min(C_alpha * (abs(mdotf[fID]) / (area + eps(TF))), phimax)
+    compr_speed = min(C_alpha * _phi_over_S(mdotf[fID], area), phimax)
     compr_speed * (nhat ⋅ (area * normal))
 end
 

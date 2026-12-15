@@ -3,7 +3,7 @@ using Test
 
 # Runs heat_decay.jl of examples/transient_verification and checks the temporal orders it prints,
 # so the shipped examples keep running and match their README. The schemes and the PISO shear wave
-# are tested in unit/Discretise/test_crank_nicolson.jl. The script runs in its own module, keeping Main clean.
+# are tested in test/gate/time.jl. The script runs in its own module, keeping Main clean.
 
 function run_transient_example(file)
     m = Module(Symbol(splitext(file)[1]))

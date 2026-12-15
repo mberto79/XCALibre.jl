@@ -202,7 +202,7 @@ function mrf(tb; iterations, kw...)
 end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
-function godunov(tb; iterations, turbulence=RANS{Laminar}(), kw...)
+function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, kw...)
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
@@ -222,7 +222,7 @@ function godunov(tb; iterations, turbulence=RANS{Laminar}(), kw...)
         schemes = (; schemes..., k=Schemes(), omega=Schemes()))
     schemes = NamedTuple(k => v for (k, v) ∈ pairs(schemes) if v !== nothing)
     config = Configuration(solvers=solvers, schemes=schemes, hardware=backend_hardware(tb),
-        runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1e-6), boundaries=assign(region=dmesh, bcs))
+        runtime=Runtime(iterations=iterations, write_interval=-1, time_step=time_step), boundaries=assign(region=dmesh, bcs))
     initialise!(model.momentum.U, [Uinf, 0.0, 0.0])
     initialise!(model.momentum.p, p0)
     initialise!(model.energy.T, T0)

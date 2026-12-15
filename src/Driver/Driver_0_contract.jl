@@ -153,8 +153,8 @@ max_outer_loops(::Type{<:AbstractAlgorithm}) = typemax(Int)
 
 Whether a transient algorithm accepts the time scheme `scheme` (an instance), checked when the
 simulation is built. Every algorithm accepts `Euler()`; another scheme only where declared, e.g.
-`supports(::Type{<:PISO}, ::CrankNicolson) = true`. A steady run refuses `CrankNicolson` whatever
-the algorithm.
+`supports(::Type{<:PISO}, ::CrankNicolson) = true`. A steady run refuses every scheme but
+`SteadyState`, whatever the algorithm.
 """
 supports(::Type{<:AbstractAlgorithm}, scheme) = false
 supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true

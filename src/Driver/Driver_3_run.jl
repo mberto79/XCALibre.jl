@@ -110,9 +110,11 @@ _instance(t) = t
 
 # the explicit terms are taken at the time level of one scheme, shared by all fields
 function _check_time_schemes(A, schemes, transient)
+    for s ∈ schemes
+        transient || s isa SteadyState || throw(ArgumentError(
+            "$(nameof(typeof(s))) needs a transient run: a steady run has no time levels; use SteadyState"))
+    end
     cn = any(s -> s isa CrankNicolson, schemes)
-    transient || !cn || throw(ArgumentError(
-        "CrankNicolson needs a transient run: a steady run has no time levels; use SteadyState"))
     for s ∈ schemes
         supports(A, s) || throw(ArgumentError(
             "$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))

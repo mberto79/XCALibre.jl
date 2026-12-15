@@ -139,7 +139,7 @@ function turbulence!(
     (; rho, rhof, nu, nuf) = model.fluid
     (; k, kf, nut, nutf, coeffs) = les.turbulence
     (; k_eqn, state) = les
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (; Δ, magS) = les
 
     (; Pk, mueffk, Dkf, divU) = les.work

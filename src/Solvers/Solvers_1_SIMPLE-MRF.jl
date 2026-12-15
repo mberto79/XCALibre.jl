@@ -50,19 +50,19 @@ function setup(algorithm::SIMPLE_MRF, state)
     (; U, gradU) = base
     (; boundaries) = base.config
     (; Uf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    S = StrainRate(gradU, T(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(base.mdotf; mesh, result=base.divHv)
-    (; base..., Uf, omegaU, S, Hv, rD, Uface, Hvface, div_Hv)
+    (; base..., omegaU, S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
 start!(solver::Bound{<:SIMPLE_MRF}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:SIMPLE_MRF})
-    (; model, config, U, Uf, p_eqn, U_eqn, ∇p, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
+    (; model, config, U, p_eqn, U_eqn, ∇p, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
     (; refFrames) = model.fluid
 
     update_models!(solver, BeforeFlow())
@@ -72,7 +72,7 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
     H!(Hv, U_eqn)
     interpolate!(Hvface)
-    flux_mrf!(mdotf, Uf, config, refFrames)
+    flux_mrf!(mdotf, Hvface.result, config, refFrames)
     div!(div_Hv)
 
     solve!(p_eqn; reference=solver.params.pref)

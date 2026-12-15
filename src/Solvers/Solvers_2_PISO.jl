@@ -38,12 +38,11 @@ function setup(algorithm::PISO, state)
     (; U, mdotf, nueff, divHv, gradU, U_eqn, turbulenceModel) = base
     config = base.config
     (; boundaries) = config
-    Uf = FaceVectorField(mesh)
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    S = StrainRate(gradU, T(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
-    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     t_start = state.region.clock.time
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)

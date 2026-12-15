@@ -104,13 +104,15 @@ function set_production!(sums, counts, BC::KWallFunction, model, gradU, config)
     (; fluid, momentum, turbulence) = model
 
     # one work item per boundary cell sums its faces of this patch in face order (deterministic)
+    # the wall velocity is the boundary value of U in the face values of its gradient
     launch!(_set_production!, length(boundary_cells),
-        sums, counts, BC, fluid, momentum, turbulence, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces, gradU)
+        sums, counts, BC, fluid, momentum.U, gradU.buffer, turbulence, faces, boundary_cells,
+        boundary_cell_faces_range, boundary_cell_faces)
 end
 
 @kernel function _set_production!(
-    sums, counts, BC::KWallFunction, fluid, momentum, turbulence, faces,
-    boundary_cells, boundary_cell_faces_range, boundary_cell_faces, gradU)
+    sums, counts, BC::KWallFunction, fluid, U, Uf, turbulence, faces,
+    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
     j = @index(Global)
     cID = boundary_cells[j]
     for kf ∈ boundary_cell_faces_range[j]
@@ -119,7 +121,6 @@ end
 
         (; kappa, beta1, cmu, B, E, yPlusLam) = BC.value
         (; nu, rho) = fluid
-        (; U, Uf) = momentum
         (; k, nut) = turbulence
 
         face = faces[fID]

@@ -1254,7 +1254,7 @@ function setup(::GODUNOV, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
     forces = get(state, :forces, nothing)
-    (; U, p, Uf, pf) = model.momentum
+    (; U, p, pf) = model.momentum
     (; rho, nu) = model.fluid
     mesh = model.domain
     (; hardware, runtime, schemes, boundaries) = config
@@ -1283,10 +1283,8 @@ function setup(::GODUNOV, state)
         nu_eff_cell, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
-    gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    gradUT = T(gradU)
-    Uf_s   = FaceVectorField(mesh)  # separate Uf for StrainRate
-    S      = StrainRate(gradU, gradUT, U, Uf_s)
+    gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U)
+    S      = StrainRate(gradU, T(gradU), U)
 
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)

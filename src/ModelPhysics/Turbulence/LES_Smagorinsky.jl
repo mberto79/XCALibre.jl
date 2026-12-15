@@ -112,7 +112,7 @@ function turbulence!(
 
     (; boundaries) = config
     (; nut, nutf, coeffs) = les.turbulence
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (; Δ) = les
 
     

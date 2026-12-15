@@ -184,7 +184,7 @@ if TB.name === :cpu
     @testset "Qcriterion of solid-body rotation is 1" begin
         U = VectorField(PP_MESH)
         gradU = Grad(U; mesh=PP_MESH, bcs=Prefilled())
-        S = StrainRate(gradU, XCALibre.T(gradU), U, FaceVectorField(PP_MESH))
+        S = StrainRate(gradU, XCALibre.T(gradU), U)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
         q = XCALibre.convert_time_to_iterations(Qcriterion(U), (time=Steady(),), 1, 1)

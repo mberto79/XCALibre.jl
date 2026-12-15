@@ -271,7 +271,7 @@ function turbulence!(
     (; k, omega, kl, nut, y, kf, omegaf, klf, nutf, coeffs, Tu) = rans.turbulence
     (; nu, nuf) = model.fluid
     (; boundary_cellsID) = mesh
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     
     (; k_eqn, ω_eqn, kl_eqn, nueffkLS, nueffkS, nueffωS, nuL, nuts, Ω, γ, ∇k, ∇ω, normU, divU, S2, ReLambda, state, wall_scratch) = rans
     (; solvers, runtime, boundaries) = config
@@ -399,7 +399,7 @@ end
 function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)
     (; y) = model.turbulence
     (; nu) = model.fluid
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (; Ω, normU, divU, S2, ReLambda) = rans
     (; Pk) = rans.work
     kMin = eps()

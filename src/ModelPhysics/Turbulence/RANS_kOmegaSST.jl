@@ -194,7 +194,7 @@ function turbulence!(
     
     (; rho, rhof, nu, nuf) = model.fluid
     (;k, omega, nut, kf, omegaf, nutf, coeffs, gamma1, gamma2, y) = model.turbulence
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (;k_eqn, ω_eqn, state, β, σkf, σωf, γ, CDkω, arg1, F1, F1f, arg2, F2, Ω, ∇k, ∇ω, wall_scratch) = rans
     (; solvers, runtime, boundaries) = config
 
@@ -285,7 +285,7 @@ end
 
 function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
     (; k, omega, nut, nutf, coeffs, y) = model.turbulence
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (; Ω, arg2, F2) = rans
     (; nu) = model.fluid
     scalar = ScalarFloat(model.domain)

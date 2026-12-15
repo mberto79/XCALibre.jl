@@ -30,9 +30,9 @@ function viscous_stress(state, mu, U, cell)
 end
 
 # the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind
-function flow_bindings(state, fields; pf, Uf)
+function flow_bindings(state, fields; pf)
     (; schemes, boundaries) = state.config
     U, p = fields
     bindings = Bindings(; region=state.region, schemes, boundaries, fields)
-    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=Uf))
+    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U))
 end

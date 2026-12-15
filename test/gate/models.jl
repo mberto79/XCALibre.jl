@@ -25,22 +25,25 @@ const WF_K = (50*1e-5/(KWallFunction(:bottom).value.cmu^0.25*
 emptied(bc) = typeof(bc)(bc.ID, bc.value, typeof(bc.IDs_range)(1, 0))
 empty_on(bcs, names) = map(bc -> any(n -> bc.ID == boundary_index(WF.boundaries, n), names) ? emptied(bc) : bc, bcs)
 
-function wf_model(tb; rho=1.0, Uwall=nothing)
+function wf_model(tb; rho=1.0)
     m = backend_mesh(tb, WF)
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-5, rho=rho), turbulence=RANS{KOmega}(),
         energy=Energy{Isothermal}(), domain=m)
     initialise!(model.momentum.U, WF_U)
     initialise!(model.turbulence.k, WF_K)
     initialise!(model.turbulence.nut, WF_K/1000)
-    isnothing(Uwall) || initialise!(model.momentum.Uf, Uwall)
     m, model
 end
 
-function wall_production(tb; walls=(:bottom,), empty=(), kw...)
+# the wall velocity is read from the face values of ∇U
+function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     m, model = wf_model(tb; kw...)
     bcs = assign(region=m, (k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).k
+    Uf = FaceVectorField(m)
+    isnothing(Uwall) || initialise!(Uf, Uwall)
+    gradU = Grad(model.momentum.U; mesh=m, bcs=Prefilled(), buffer=Uf)
     P = ScalarField(m)
-    MP.correct_production!(P, empty_on(bcs, empty), model, nothing, (hardware=backend_hardware(tb),))
+    MP.correct_production!(P, empty_on(bcs, empty), model, gradU, (hardware=backend_hardware(tb),))
     gather_cells(tb, m, P.values)
 end
 
@@ -222,9 +225,9 @@ if TB.name === :cpu
     @testset "KOmegaLKE: diffusivities, production double contraction, ∇ω scheme" begin
         model, rans, config = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
-        (; U, Uf) = model.momentum
-        gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U, buffer=Uf)
-        MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U, Uf), 1, config)
+        (; U) = model.momentum
+        gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U)
+        MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U), 1, config)
         (; nu, k, kl, ω) = LKE
         (; σk, σω, σkL, Cω1) = model.turbulence.coeffs
         γ, y, ωn = rans.γ.values, model.turbulence.y.values, model.turbulence.omega.values
@@ -519,7 +522,7 @@ if TB.name === :cpu
         @test MP.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
 
         gradU = [SMatrix{3,3,Float32}(1:9)]
-        S = StrainRate(gradU, nothing, nothing, nothing)
+        S = StrainRate(gradU, nothing, nothing)
         @test eltype(S[1]) === Float32 && eltype(Vorticity(nothing, gradU)[1]) === Float32 && eltype(Dev(S)[1]) === Float32
     end
 end

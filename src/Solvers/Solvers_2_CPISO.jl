@@ -36,11 +36,10 @@ function setup(algorithm::CPISO, state)
     (; U, p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
     config = base.config
     (; boundaries) = config
-    (; pf) = model.momentum
-    Uf = FaceVectorField(mesh)
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    (; Uf, pf) = model.momentum
+    S = StrainRate(gradU, T(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
@@ -50,19 +49,16 @@ function setup(algorithm::CPISO, state)
         evaluate=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config)
-    (; base..., Uf, pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, lagged, dt_control)
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, lagged, dt_control)
 end
 
 supports(::Type{<:CPISO}, ::CrankNicolson) = true
 step_dt(solver::Bound{<:CPISO}) = time_step(solver.dt_control)
 
-function start!(solver::Bound{<:CPISO})
-    flux!(solver.mdotf, solver.Uface)
-    compressible_start!(solver)
-end
+start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:CPISO})
-    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, Uf, pf,
+    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
         Hvface, pface, div_Hv, tflux) = solver
     (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
@@ -88,18 +84,19 @@ function iterate!(solver::Bound{<:CPISO})
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         interpolate!(Hvface)
+        Hvf = Hvface.result
 
         if model.fluid isa Compressible
-            flux!(pconv, Uf)
+            flux!(pconv, Hvf)
             time_flux!(tflux, pconv, rD, boundaries.U, time, config; rhof=rhof)
             @. pconv.values *= Psif.values
-            flux!(mdotf, Uf)
+            flux!(mdotf, Hvf)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
             @. mdotf.values *= rhof.values
             interpolate!(pface)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
         else
-            flux!(mdotf, Uf)
+            flux!(mdotf, Hvf)
             time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
             @. mdotf.values *= rhof.values
         end

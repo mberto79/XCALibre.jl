@@ -38,8 +38,7 @@ function setup(algorithm::MULTIPHASE, state)
     TF = value_type(mesh)
     n_cells = length(mesh.cells)
 
-    Uf = FaceVectorField(mesh)
-    bindings, ∇p_rgh, gradU = flow_bindings(state, (; U, p_rgh); pf=p_rghf, Uf)
+    bindings, ∇p_rgh, gradU = flow_bindings(state, (; U, p_rgh); pf=p_rghf)
     grad!(∇p_rgh)
 
     mdotf = FaceScalarField(mesh)
@@ -102,7 +101,7 @@ function setup(algorithm::MULTIPHASE, state)
 
     div_Hv = Div(mdotf; mesh, result=divHv)
     nueff = FaceScalarField(mesh) # the solver's own: the one above only seeds mueff
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    S = StrainRate(gradU, T(gradU), U)
 
     # Aux fields for discretisation consistency
     ∇p_rghf_deconstructed = FaceScalarField(mesh)
@@ -127,7 +126,7 @@ function setup(algorithm::MULTIPHASE, state)
         (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
             tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
             Ur=VectorField(mesh), Urf=FaceVectorField(mesh),
-            ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U, buffer=Uf))
+            ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U))
     else
         nothing
     end
@@ -143,14 +142,14 @@ function setup(algorithm::MULTIPHASE, state)
     phirf  = FaceScalarField(mesh)
     Urdotf = FaceScalarField(mesh)
     Hv     = VectorField(mesh)
-    Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     rD     = ScalarField(mesh)
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
-        divHv, phi_g, phi_gf, mules, gh, ghf, Uf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
+        divHv, phi_g, phi_gf, mules, gh, ghf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
         turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Uface, Hvface, rD, tflux,

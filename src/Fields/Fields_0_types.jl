@@ -320,16 +320,15 @@ Base.getindex(S::Vorticity, i::I) where {I<:Integer} = begin
     (gradi - gradi')/2
 end
 
-struct StrainRate{G, GT, TU, TUF} <: AbstractTensorField
+struct StrainRate{G, GT, TU} <: AbstractTensorField
     gradU::G
     gradUT::GT
     U::TU
-    Uf::TUF
 end
 Adapt.@adapt_structure StrainRate
 _mesh(field::StrainRate) = _mesh(field.U)
 
-Base.getindex(S::StrainRate{G, GT, TU, TUF}, i::I) where {G, GT, TU, TUF, I<:Integer} = begin
+Base.getindex(S::StrainRate, i::I) where {I<:Integer} = begin
     gradi = S.gradU[i]
     (gradi + gradi')/2
 end

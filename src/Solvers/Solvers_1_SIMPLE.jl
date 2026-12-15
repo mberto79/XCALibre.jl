@@ -49,10 +49,10 @@ function incompressible_setup(algorithm, state; source=nothing)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
     (; solvers, schemes, runtime, boundaries) = config
-    (; U, p, Uf, pf) = model.momentum
+    (; U, p, pf) = model.momentum
     mesh = model.domain
 
-    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf, Uf)
+    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
     mdotf = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
@@ -95,12 +95,12 @@ function setup(algorithm::SIMPLEFamily, state)
     (; U, p, mdotf, divHv, gradU) = base
     (; boundaries) = base.config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    S = StrainRate(gradU, T(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     div_Hv = Div(mdotf; mesh, result=divHv)
     (; base..., S, Hv, rD, rDt, Uface, Hvface, pface, div_Hv)

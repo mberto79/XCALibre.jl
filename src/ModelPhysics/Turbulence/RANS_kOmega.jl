@@ -141,7 +141,7 @@ function turbulence!(
 
     (; rho, rhof, nu, nuf) = model.fluid
     (;k, omega, nut, nutf, coeffs) = rans.turbulence
-    (; U, Uf, gradU) = S
+    (; U, gradU) = S
     (;k_eqn, ω_eqn, state, wall_scratch) = rans
     (; mueffk, mueffω, Dkf, Dωf, Pk, Pω) = rans.work
     (; solvers, runtime, boundaries) = config

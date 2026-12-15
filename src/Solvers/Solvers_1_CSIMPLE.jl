@@ -77,11 +77,11 @@ update_models!(solver::Bound{<:CompressibleFamily}, ::AfterFlow) = _update_turbu
 function compressible_setup(algorithm, state; psi=nothing)
     (; model, config) = state
     (; solvers, schemes, runtime, boundaries) = config
-    (; U, p, Uf, pf) = model.momentum
+    (; U, p, pf) = model.momentum
     (; rho) = model.fluid
     mesh = model.domain
 
-    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf, Uf)
+    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
     mdotf = FaceScalarField(mesh)
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
@@ -140,19 +140,19 @@ function setup(algorithm::SteadyCompressible, state)
     (; U, p, mdotf, divHv, gradU, rD) = base
     (; boundaries) = base.config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U, Uf)
+    S = StrainRate(gradU, T(gradU), U)
     rDt = algorithm isa CSIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
     Psi = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
+    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    (; base..., Uf, pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface)
+    (; base..., pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface)
 end
 
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
-    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uf) = solver
+    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uface) = solver
     mesh = model.domain
     (; rho, rhof, nuf) = model.fluid
     clock = solver.region.clock
@@ -160,7 +160,8 @@ function compressible_start!(solver)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, clock.time, config)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
-    first_flux!(mdotf, model.momentum, mesh, Uf, rhof)
+    interpolate!(Uface)
+    first_flux!(mdotf, model.momentum, mesh, Uface.result, rhof)
     update_viscosity!(model.fluid, model.energy, config)
     prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
@@ -169,13 +170,10 @@ function compressible_start!(solver)
     nothing
 end
 
-function start!(solver::Bound{<:SteadyCompressible})
-    interpolate!(solver.Uface)
-    compressible_start!(solver)
-end
+start!(solver::Bound{<:SteadyCompressible}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:SteadyCompressible})
-    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rDt, rhorDf, mdotf, pconv, Psif, Uf, pf,
+    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rDt, rhorDf, mdotf, pconv, Psif, pf,
         Hvface, pface, div_Hv) = solver
     (; pref) = solver.params
     (; rhof) = model.fluid
@@ -193,16 +191,17 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     H!(Hv, U_eqn)
     interpolate!(Hvface)
+    Hvf = Hvface.result
 
     if model.fluid isa Compressible
-        flux!(pconv, Uf)
+        flux!(pconv, Hvf)
         @. pconv.values *= Psif.values
-        flux!(mdotf, Uf)
+        flux!(mdotf, Hvf)
         @. mdotf.values *= rhof.values
         interpolate!(pface)
         @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
     else
-        flux!(mdotf, Uf)
+        flux!(mdotf, Hvf)
         @. mdotf.values *= rhof.values
     end
     consistent_faces!(solver.params, solver)

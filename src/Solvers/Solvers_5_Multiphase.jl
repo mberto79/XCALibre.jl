@@ -1,7 +1,11 @@
 export multiphase!
 
-multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
+function multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...)
+    ncorrectors == 0 || throw(ArgumentError("multiphase!: ncorrectors = $ncorrectors is not supported, p_rgh " *
+        "takes no non-orthogonal correction (its gravity and surface-tension face terms are not corrected, " *
+        "so correcting p_rgh alone breaks hydrostatic balance)"))
     run!(model, config; algorithm=MULTIPHASE(; pref, inner_loops), kwargs...)
+end
 
 # two-phase VOF or mixture flow of today's Multiphase fluid: MULES for alpha, then a p_rgh PISO step
 @kwdef struct MULTIPHASE{P} <: AbstractAlgorithm
@@ -79,6 +83,7 @@ function setup(algorithm::MULTIPHASE, state)
     gh = model.fluid.physics_properties.gravity.gh
     ghf = model.fluid.physics_properties.gravity.ghf
     g = model.fluid.physics_properties.gravity.g
+    check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
     compute_gh!(gh, g, config)
     compute_ghf!(ghf, g, config)
     on_geometry!(state.region, () -> (compute_gh!(gh, g, config); compute_ghf!(ghf, g, config)))

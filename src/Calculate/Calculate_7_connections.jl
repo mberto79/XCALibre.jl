@@ -31,6 +31,19 @@ end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
 _zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
+# the shift of every connection in BCs must be perpendicular to `v`, else an ArgumentError naming `what`
+function check_shift_perpendicular(BCs, v, what)
+    for BC ∈ BCs
+        c = connection(BC)
+        isnothing(c) && continue
+        s = c[3].distance
+        abs(s⋅v) <= sqrt(eps(eltype(s)))*norm(s)*norm(v) || throw(ArgumentError(
+            "the periodic patch pair shifted by $(Vector(s)) is not perpendicular to $what $(Vector(v)): " *
+            "both faces of a pair take one value of $what, exact only across a shift perpendicular to it"))
+    end
+    nothing
+end
+
 # NEW SECTION: face terms that difference the two cells of a face
 
 # buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the

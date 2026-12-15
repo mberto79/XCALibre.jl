@@ -257,13 +257,13 @@ end
 
 # water column collapsing in a closed box open at the top; `model` VOF or Mixture
 # `periodic`: left and right periodic; `variant`: second-order momentum convection
-function multiphase(tb; iterations, mixture=false, periodic=false, variant=false,
+function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0],
         mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1), alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, kw...)
     dmesh = backend_mesh(tb, mesh)
     phases = mixture ? (Phase(rho=1000.0, mu=1.0e-3), Phase(rho=2500.0, mu=1.8e-5)) :
         (Phase(rho=1000.0, mu=1.0e-3), Phase(rho=1.2, mu=1.8e-5))
     model = Physics(time=Transient(), fluid=Fluid{Multiphase}(model=mixture ? Mixture(diameter=2.0e-4) :
-        VOF(sigma=0.072, cAlpha=1.0), phases=phases, gravity=Gravity([0.0, -9.81, 0.0])),
+        VOF(sigma=0.072, cAlpha=1.0), phases=phases, gravity=Gravity(gravity)),
         turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=dmesh)
     w = [0.0, 0.0, 0.0]
     lr = periodic ? construct_periodic(mesh, tb.hardware.backend, :left, :right) : nothing

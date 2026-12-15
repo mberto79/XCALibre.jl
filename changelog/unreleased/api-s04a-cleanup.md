@@ -47,3 +47,5 @@
 * fixed: VOF and mixture alpha and drift face values use `TVD(VanLeer())`; the old van Leer ratio lacked the −1 (first order), so their results change.
 * fixed: Interface and film Courant numbers are ½Σ|F_f|/V, equal to |U|/Δx for uniform flow as the convective one; they were twice that, so adaptive steps they limit double.
 * fixed: The kinetic-energy gradient of the second-order h + K energy equation crosses periodic seams as h does; it was zero-gradient there, so ∇(h + K) broke at the seam.
+* changed: `multiphase!` with `ncorrectors > 0` raises an `ArgumentError` instead of ignoring it; correcting p_rgh alone breaks hydrostatic balance, its gravity and surface-tension face terms being uncorrected.
+* changed: A multiphase case whose periodic shift is not perpendicular to gravity is refused at set-up; both faces of a pair take one g·h, exact only for g ⊥ shift.

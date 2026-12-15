@@ -469,10 +469,9 @@ restart_flux!(mesh, mdotf, ::Nothing, config) = nothing
 restart_flux!(mesh, mdotf, restart, config) = restart_fields!(mesh, nothing, restart, config)
 
 # NEW SECTION: run continuation
-# first-iteration flux: a continued run keeps its own; a new run! reuses the previous run!'s
-# conservative flux when U and p are untouched since, otherwise it is built from U
-function first_flux!(mdotf, clock, momentum, mesh, args...)
-    clock.step == 0 || return nothing
+# first-iteration flux of a new binding (a continued run keeps its own): the previous run!'s
+# conservative flux when U and p are untouched since, otherwise built from U
+function first_flux!(mdotf, momentum, mesh, args...)
     flux!(mdotf, args...)
     continue_flux!(mdotf, momentum, mesh)
 end

@@ -24,7 +24,7 @@ end
 Recomputes the mesh geometry of `region` in place from its node coordinates (same topology, new
 points) with `compute_geometry!`, then the data registered with `on_geometry!` during setup.
 Distributed meshes and meshes in device memory raise a `MeshChangeError`. The `Simulation`
-method runs it on the simulation's hardware.
+method runs it on the simulation's hardware; between runs, the next run starts afresh (`start!`).
 """
 function update_geometry!(region::Region)
     m = mesh(region)
@@ -34,7 +34,11 @@ function update_geometry!(region::Region)
     foreach(f -> f(), region.refresh)
     region
 end
-update_geometry!(sim::Simulation) = (_launched(() -> update_geometry!(sim.region), sim); sim)
+function update_geometry!(sim::Simulation)
+    _launched(() -> update_geometry!(sim.region), sim)
+    sim.status === :running || (sim.status = :ready) # the stored flux was computed on the old faces
+    sim
+end
 
 """
     rebind!(sim, domain, map=nothing)

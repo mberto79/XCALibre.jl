@@ -82,5 +82,19 @@ mc_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
         @test_throws MeshChangeError rebind!(Simulation(case()...), mesh)
         sim = Simulation(case()...)
         @test_throws MeshChangeError rebind!(sim, sim.region.domain, identity)
+        cavity(n=3) = XCALibre.Testing.cavity_case(iterations=n)
+        stepped() = (sim = Simulation(cavity()...); start_run!(sim); step!(sim); finish!(sim))
+        # between runs, the next run starts afresh: as a new simulation from the fields after one step
+        fresh = let (model, config) = cavity(2), ref = stepped()
+            foreach((a, b) -> copyto!(a.values, b.values), (model.momentum.U.x, model.momentum.U.y,
+                model.momentum.U.z, model.momentum.p), (ref[:U].x, ref[:U].y, ref[:U].z, ref[:p]))
+            mc_fields(run!(Simulation(model, config)))[(:U, :p)]
+        end
+        @testset "$name between runs" for (name, change!) ∈ (("rebind!", s -> rebind!(s, s.region.domain)),
+                ("update_geometry!", update_geometry!))
+            sim = change!(stepped())
+            @test sim.status === :ready
+            @test isequal(mc_fields(run!(sim))[(:U, :p)], fresh)
+        end
     end
 end

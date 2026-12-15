@@ -81,7 +81,7 @@ function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU, transpose_stress) = solver
     mesh = model.domain
     sync!(U, mesh, config); sync!(p, mesh, config) # prime ghosts (no-op serial)
-    first_flux!(mdotf, solver.region.clock, model.momentum, mesh, Uface)
+    first_flux!(mdotf, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
     transpose_stress && prime_face_nut!(model, config.boundaries, config)

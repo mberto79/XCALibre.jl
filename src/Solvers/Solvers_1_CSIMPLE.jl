@@ -166,7 +166,7 @@ function compressible_start!(solver)
     thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, clock.time, config)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
-    first_flux!(mdotf, clock, model.momentum, mesh, Uf, rhof)
+    first_flux!(mdotf, model.momentum, mesh, Uf, rhof)
     update_viscosity!(model.fluid, model.energy, config)
     transpose_stress && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)

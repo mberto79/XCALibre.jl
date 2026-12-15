@@ -168,7 +168,7 @@ function start!(solver::Bound{<:MULTIPHASE})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface, transpose_stress) = solver
     mesh = model.domain
     (; rhof, nuf) = model.fluid
-    first_flux!(mdotf, solver.region.clock, model.momentum, mesh, Uface)
+    first_flux!(mdotf, model.momentum, mesh, Uface)
     @. rhoPhi.values = mdotf.values * rhof.values
     transpose_stress && prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)

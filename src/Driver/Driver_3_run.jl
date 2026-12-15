@@ -135,7 +135,8 @@ end
 
 Starts a run: computes what the first iteration reads (`start!` of the algorithm, on the first run
 only; a later run continues from the state the last one left), opens the log files and holds Ctrl-C
-until the end of each iteration.
+until the end of each iteration. After fields are changed by hand between runs, `rebind!` makes the
+next run start from them.
 """
 function start_run!(sim::Simulation)
     sim.status === :running && throw(ArgumentError("start_run!: the run has started; call step! or finish!"))

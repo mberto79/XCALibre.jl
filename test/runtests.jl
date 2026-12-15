@@ -38,10 +38,7 @@ const TIERS = [
         "unit/Preprocess/test_setFields.jl",
         "unit/Equations/test_equation.jl",
         "unit/Equations/test_bindings.jl",
-        "unit/Calculate/test_old_forms.jl",
         "unit/Calculate/test_wall_distance.jl",
-        "unit/Calculate/test_least_squares.jl",
-        "unit/Calculate/test_venkat_limiter.jl",
         "unit/Discretise/test_physical_boundary_conditions.jl",
         "unit/Discretise/test_laplace.jl",
         "unit/Discretise/test_neumann_sign.jl",
@@ -132,6 +129,9 @@ const TIERS = [
     ],
     "distributed" => [
         "distributed/gate.jl",
+    ],
+    "gate" => [
+        "gate/tier.jl",
     ],
 ]
 

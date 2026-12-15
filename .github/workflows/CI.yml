@@ -35,6 +35,7 @@ jobs:
           - unit
           - cases
           - distributed
+          - gate
         exclude:
           # MPI gate on the latest Julia release only
           - version: '1.10'
@@ -51,6 +52,8 @@ jobs:
         env:
           # the gate's three-rank files (asymmetric halos, sub-communicator, empty wall-function patch)
           XCALIBRE_TEST_MAX_RANKS: 3
+          # fast gate: MPI on the latest Julia release only
+          XCAL_GATE_BACKENDS: ${{ matrix.version == '1.10' && 'cpu' || 'cpu,mpi' }}
         with:
           test_args: ${{ matrix.tier }}
           # Coverage instrumentation slows the solver loops (~6x on 1.10, ~90x on 1.12+), so it stays off

@@ -13,7 +13,9 @@ if BK === :cuda
 end
 BK === :mpi && (using MPI, PETSc; MPI.Init())
 
-const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ["fingerprints.jl"]
+# theme files in run order; one per theme, each runs on every backend
+const ALL_THEMES = ["gradients.jl", "fingerprints.jl"]
+const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
 const TB = BK === :cuda ? TestBackend(:cuda, Hardware(backend=CUDABackend(), workgroup=32)) :
     BK === :mpi ? TestBackend(:mpi; comm=MPI.COMM_WORLD) : TestBackend(:cpu)
@@ -25,6 +27,15 @@ if BK === :cuda
     @eval count_kernels(f) = count(s -> !startswith(s, "["), CUDA.@profile(trace=false, f()).device.name)
 else
     count_kernels(f) = (f(); nothing)
+end
+
+# passes and failures (errors included) of a test set and its children, on every Julia version
+function tally(ts)
+    p, f = ts.n_passed, 0
+    for r ∈ ts.results
+        r isa Test.DefaultTestSet ? ((a, b) = tally(r); p += a; f += b) : r isa Union{Test.Fail,Test.Error} && (f += 1)
+    end
+    p, f
 end
 
 const RANK = BK === :mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
@@ -41,8 +52,7 @@ results = Tuple{String,Int,Int,Float64}[]
         t = @elapsed ts = @testset "$file" begin
             Base.include(m, isabspath(file) ? file : joinpath(@__DIR__, file))
         end
-        c = Test.get_test_counts(ts)
-        push!(results, (file, c.passes + c.cumulative_passes, c.fails + c.errors + c.cumulative_fails + c.cumulative_errors, t))
+        push!(results, (file, tally(ts)..., t))
         BK === :mpi && MPI.Barrier(MPI.COMM_WORLD)
     end
 end

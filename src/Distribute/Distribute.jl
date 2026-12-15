@@ -22,7 +22,7 @@ import XCALibre.Equations as Equations
 using XCALibre.Solvers
 import XCALibre.Driver as Driver
 import XCALibre.Fields: initialise!
-import XCALibre.Solvers: global_max, _base_mesh
+import XCALibre.Solvers: global_max
 import XCALibre.Solvers
 import XCALibre.Calculate
 import XCALibre.Mesh: _get_float, bounding_box, check_mesh

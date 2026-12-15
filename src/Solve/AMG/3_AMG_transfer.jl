@@ -30,33 +30,23 @@ end
     @inbounds x[i] += y[i]
 end
 
-_launch_amg_kernel!(hierarchy::AbstractAMGHierarchy, kernel, ndrange, args...) =
-    _launch_amg_kernel!(hierarchy.backend, hierarchy.workgroup, kernel, ndrange, args...)
-
-# backend and workgroup are unused: the backend comes from the arrays, the workgroup from LAUNCH
-function _launch_amg_kernel!(backend, workgroup::Integer, kernel, ndrange, args...)
-    ndrange <= 0 && return nothing
-    launch!(kernel, ndrange, args...)
-    return nothing
-end
-
 function _add_amg!(hierarchy::AbstractAMGHierarchy, x, y)
-    _launch_amg_kernel!(hierarchy, _amg_add_kernel!, length(x), x, y)
+    launch!(_amg_add_kernel!, length(x), x, y)
     return x
 end
 
 function _matvec!(hierarchy::AMGHierarchy, y, A::AMGMatrixCSR, x)
-    _launch_amg_kernel!(hierarchy, _amg_csr_matvec_kernel!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
+    launch!(_amg_csr_matvec_kernel!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
     return y
 end
 
 function _matvec!(hierarchy::AbstractAMGHierarchy, y, A::Union{SparseXCSR,SparseMatricesCSR.SparseMatrixCSR}, x)
-    _launch_amg_kernel!(hierarchy, _amg_csr_matvec_kernel!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
+    launch!(_amg_csr_matvec_kernel!, _m(A), y, _rowptr(A), _colval(A), _nzval(A), x)
     return y
 end
 
 function _residual!(hierarchy::AbstractAMGHierarchy, r, A::Union{SparseXCSR,SparseMatricesCSR.SparseMatrixCSR}, x, b)
-    _launch_amg_kernel!(hierarchy, _amg_csr_residual_kernel!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
+    launch!(_amg_csr_residual_kernel!, _m(A), r, _rowptr(A), _colval(A), _nzval(A), x, b)
     return r
 end
 
@@ -66,6 +56,6 @@ function _restrict!(hierarchy::AMGHierarchy, coarse_rhs, R, residual)
 end
 
 function _prolongate_add!(hierarchy::AMGHierarchy, x, P, coarse_x, tmp)
-    _launch_amg_kernel!(hierarchy, _amg_csr_matvec_add_kernel!, _m(P), x, _rowptr(P), _colval(P), _nzval(P), coarse_x)
+    launch!(_amg_csr_matvec_add_kernel!, _m(P), x, _rowptr(P), _colval(P), _nzval(P), coarse_x)
     return x
 end

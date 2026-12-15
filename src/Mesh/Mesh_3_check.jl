@@ -31,9 +31,6 @@ end
 
 _host_mesh(mesh) = mesh.cell_volume isa Array ? mesh : adapt(CPU(), mesh)
 
-_mesh_dim(::Mesh2) = 2
-_mesh_dim(::Mesh3) = 3
-
 # sums and extremes over the local mesh; a distributed method reduces these over ranks
 function _mesh_quality(mesh; ncells=length(mesh.cell_volume), owned=c -> true)
     (; face_ownerCells, face_normal, face_centre, face_area, cell_centre, cell_volume) = mesh

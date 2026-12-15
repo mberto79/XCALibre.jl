@@ -19,18 +19,14 @@ target_courant(::CourantCriterion, mode) = mode.maxCo
 struct ConvectiveCo <: CourantCriterion end
 
 function courant_rate!(rate, ::ConvectiveCo, model, config)
-    mesh = _base_mesh(model.domain)
-    launch!(_convective_rate!, length(rate), rate, model.momentum.U, mesh.cells, _mesh_dim(mesh))
+    mesh = model.domain
+    launch!(_convective_rate!, length(rate), rate, model.momentum.U, mesh.cells, Val(_mesh_dim(mesh)))
 end
 
 @kernel function _convective_rate!(rate, U, cells, dim)
     i = @index(Global)
     @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, dim)
 end
-
-# the mesh dimension as a value a kernel can take
-_mesh_dim(::Mesh2) = Val(2)
-_mesh_dim(::Mesh3) = Val(3)
 
 @inline _cell_length(volume, ::Val{2}) = sqrt(volume)
 @inline _cell_length(volume, ::Val{3}) = volume^(one(volume)/typeof(volume)(3))

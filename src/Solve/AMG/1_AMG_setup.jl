@@ -308,16 +308,16 @@ function _refresh_lambda_device!(hierarchy::AMGHierarchy, level::AMGLevel; iters
     v = level.rhs
     w = level.tmp
     invn = one(T) / sqrt(T(n))
-    _launch_amg_kernel!(hierarchy, _amg_powiter_seed_kernel!, n, v, invn)
+    launch!(_amg_powiter_seed_kernel!, n, v, invn)
     lambda = one(T)
     for _ in 1:iters
         _matvec!(hierarchy, w, A, v)
-        _launch_amg_kernel!(hierarchy, _amg_powiter_scale_kernel!, n, w, invdiag)
+        launch!(_amg_powiter_scale_kernel!, n, w, invdiag)
         lambda = max(norm(w), eps(T))
-        _launch_amg_kernel!(hierarchy, _amg_powiter_normalize_kernel!, n, v, w, lambda)
+        launch!(_amg_powiter_normalize_kernel!, n, v, w, lambda)
     end
     bound = level.direction
-    _launch_amg_kernel!(hierarchy, _amg_gershgorin_kernel!, n, bound, _rowptr(A), _colval(A), _nzval(A), invdiag)
+    launch!(_amg_gershgorin_kernel!, n, bound, _rowptr(A), _colval(A), _nzval(A), invdiag)
     level.lambda_max = max(lambda, maximum(bound), one(T))
     return level
 end
@@ -326,8 +326,7 @@ _refresh_finest_lambda_device!(hierarchy::AMGHierarchy) =
     (_refresh_lambda_device!(hierarchy, hierarchy.levels[1]); hierarchy)
 
 function _refresh_diag_device!(hierarchy::AMGHierarchy, level::AMGLevel)
-    _launch_amg_kernel!(
-        hierarchy, _amg_extract_diagonal_kernel!, length(level.diagonal),
+    launch!(_amg_extract_diagonal_kernel!, length(level.diagonal),
         level.diagonal, level.inv_diagonal, _nzval(level.A), level.diagonal_index
     )
     return level
@@ -714,13 +713,6 @@ function _amg_log_hierarchy(solver::AMG, backend, rows; matrix_free::Bool=false)
     @info "AMG hierarchy" coarsening=coarsening smoother=_smoother_name(solver.smoother) backend=nameof(typeof(backend)) path=path levels=length(rows) rows=join(rows, " -> ")
 end
 
-function _amg_workgroup(backend, workgroup, ndrange)
-    if workgroup isa AutoTune
-        return backend isa CPU ? cld(max(ndrange, 1), Threads.nthreads()) : min(max(ndrange, 1), 256)
-    end
-    return Int(workgroup)
-end
-
 _amg_finalize_device_levels(backend, levels) = levels
 
 function _sync_storage_levels!(hierarchy::AMGHierarchy)
@@ -777,11 +769,7 @@ function _sync_device_levels_numeric!(hierarchy::AMGHierarchy)
     return hierarchy
 end
 
-function setup_hierarchy(A, solver::AMG, backend; log_diagnostics=true)
-    return setup_hierarchy(A, solver, backend, AutoTune(); log_diagnostics=log_diagnostics)
-end
-
-function setup_hierarchy(A, solver::AMG, backend, workgroup; log_diagnostics=true, index_type=eltype(_rowptr(A)))
+function setup_hierarchy(A, solver::AMG, backend; log_diagnostics=true, index_type=eltype(_rowptr(A)))
     _check_smoother_backend(backend, solver.smoother)
     host_levels = nothing
     transfer_csc = Any[]
@@ -849,7 +837,6 @@ function setup_hierarchy(A, solver::AMG, backend, workgroup; log_diagnostics=tru
         host_levels,
         coarse_cpu,
         backend,
-        _amg_workgroup(backend, workgroup, _m(host_levels[1].A)),
         _m(host_levels[1].A),
         length(_nzval(host_levels[1].A)),
         rowptr_pattern,

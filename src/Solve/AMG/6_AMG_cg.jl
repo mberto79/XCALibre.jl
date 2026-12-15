@@ -17,12 +17,12 @@ end
 end
 
 function _xpay_amg!(hierarchy::AbstractAMGHierarchy, y, x, beta)
-    _launch_amg_kernel!(hierarchy, _amg_xpay_kernel!, length(y), y, x, beta)
+    launch!(_amg_xpay_kernel!, length(y), y, x, beta)
     return y
 end
 
 function _cg_step_amg!(hierarchy::AbstractAMGHierarchy, x, r, p, q, alpha)
-    _launch_amg_kernel!(hierarchy, _amg_cg_step_kernel!, length(x), x, r, p, q, alpha)
+    launch!(_amg_cg_step_kernel!, length(x), x, r, p, q, alpha)
     return x
 end
 

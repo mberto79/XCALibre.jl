@@ -238,35 +238,35 @@ function build_refresh_plan(handle)
 end
 
 # warm=true reuses previous eigenvector (fewer iters needed as operator drifts slowly)
-function _lambda_max_device!(lv::MatrixFreeLevel, v, warm::Bool, bk, wg; iters::Int=5, warm_iters::Int=2)
+function _lambda_max_device!(lv::MatrixFreeLevel, v, warm::Bool; iters::Int=5, warm_iters::Int=2)
     A = lv.A; rp, cv, nz = _rowptr(A), _colval(A), _nzval(A); T = eltype(lv.invdiag)
     wraw = lv.tmp; w = lv.r; gb = lv.rhs; n = lv.n
     if !warm
-        _launch_amg_kernel!(bk, wg, _amg_seed_kernel!, n, v)
+        launch!(_amg_seed_kernel!, n, v)
         v ./= sqrt(T(n))
     end
     lambda = one(T)
     for _ in 1:(warm ? warm_iters : iters)
-        _launch_amg_kernel!(bk, wg, _amg_csr_matvec_kernel!, n, wraw, rp, cv, nz, v)
+        launch!(_amg_csr_matvec_kernel!, n, wraw, rp, cv, nz, v)
         w .= wraw .* lv.invdiag
         lambda = max(T(norm(w)), eps(T))
         v .= w ./ lambda
     end
-    _launch_amg_kernel!(bk, wg, _amg_abs_rowsum_kernel!, n, gb, rp, cv, nz, lv.invdiag)
+    launch!(_amg_abs_rowsum_kernel!, n, gb, rp, cv, nz, lv.invdiag)
     return max(lambda, T(maximum(gb)), one(T))
 end
 
-function _lambda_max_matfree!(st::MatrixFreeHierarchy, l::Int, v, warm::Bool, bk, wg; iters::Int=5, warm_iters::Int=2)
+function _lambda_max_matfree!(st::MatrixFreeHierarchy, l::Int, v, warm::Bool; iters::Int=5, warm_iters::Int=2)
     lv = st.levels[l]; T = eltype(lv.invdiag)
     cy = st.levels[1].tmp; cz = st.levels[1].r
     wraw = lv.tmp; w = lv.r; n = lv.n
     if !warm
-        _launch_amg_kernel!(bk, wg, _amg_seed_kernel!, n, v)
+        launch!(_amg_seed_kernel!, n, v)
         v ./= sqrt(T(n))
     end
     lambda = one(T)
     for _ in 1:(warm ? warm_iters : iters)
-        apply_fused_operator!(wraw, st, l, v, cy, cz, bk, wg)
+        apply_fused_operator!(wraw, st, l, v, cy, cz)
         w .= wraw .* lv.invdiag
         lambda = max(T(norm(w)), eps(T))
         v .= w ./ lambda
@@ -279,49 +279,49 @@ end
 
 # coarse=false: light refresh (finest only); staleness is preconditioner-only (outer Krylov reads live A)
 function refresh_matrix_free_hierarchy!(st::MatrixFreeHierarchy, plan::MatrixFreeRefreshPlan, A2; omega_nominal=nothing, coarse::Bool=true)
-    bk = st.backend; wg = 256; M = length(st.levels)
+    bk = st.backend; M = length(st.levels)
     finest_nz = _nzval(st.levels[1].A); T = eltype(finest_nz)
     TC = eltype(st.coarse_rhs)  # coarse-level (>=2) + coarsest storage type (split precision)
     omega_cap = omega_nominal === nothing ? st.omega_nominal : T(omega_nominal)
     fvm = plan.finest_value_map
     nz = _nzval(A2)
     src_nz = (bk isa CPU || !(nz isa Array)) ? nz : Adapt.adapt(bk, nz)
-    _launch_amg_kernel!(bk, wg, _amg_gather_kernel!, length(fvm), finest_nz, src_nz, fvm)
+    launch!(_amg_gather_kernel!, length(fvm), finest_nz, src_nz, fvm)
     if !coarse
         lvf = st.levels[1]
-        _launch_amg_kernel!(bk, wg, _amg_invdiag_kernel!, lvf.n, lvf.invdiag, _nzval(lvf.A), lvf.diag_index)
+        launch!(_amg_invdiag_kernel!, lvf.n, lvf.invdiag, _nzval(lvf.A), lvf.diag_index)
         return st
     end
     ft = st.fused_top
     lv1 = st.levels[1]; A1 = lv1.A
     if ft > 0
-        _launch_amg_kernel!(bk, wg, _amg_compose_init_kernel!, lv1.n, plan.comp_dst, plan.comp_s)
-        _launch_amg_kernel!(bk, wg, _amg_compose_hop_kernel!, lv1.n, plan.comp_dst, plan.comp_s,
+        launch!(_amg_compose_init_kernel!, lv1.n, plan.comp_dst, plan.comp_s)
+        launch!(_amg_compose_hop_kernel!, lv1.n, plan.comp_dst, plan.comp_s,
                             lv1.row_macro, lv1.coarse_pos, lv1.inv_sqrt_w)
         for l in 2:(ft + 1)
             lv = st.levels[l]
             fill!(lv.invdiag, zero(eltype(lv.invdiag)))
             fill!(lv.rhs, zero(eltype(lv.rhs)))
             mptr, members = plan.comp_members[l - 1]
-            _launch_amg_kernel!(bk, wg, _amg_diag_gather_composed_kernel!, lv.n, lv.invdiag,
+            launch!(_amg_diag_gather_composed_kernel!, lv.n, lv.invdiag,
                                 _rowptr(A1), _colval(A1), _nzval(A1), plan.comp_dst, plan.comp_s,
                                 mptr, members)
-            _launch_amg_kernel!(bk, wg, _amg_absrowsum_gather_composed_kernel!, lv.n, lv.rhs,
+            launch!(_amg_absrowsum_gather_composed_kernel!, lv.n, lv.rhs,
                                 _rowptr(A1), _colval(A1), _nzval(A1), plan.comp_dst, plan.comp_s,
                                 mptr, members)
             lv.rhs .+= abs.(lv.invdiag)  # invdiag still holds the raw diagonal here (inverted next)
-            _launch_amg_kernel!(bk, wg, _amg_invert_diag_kernel!, lv.n, lv.invdiag)
-            lambda = _lambda_max_matfree!(st, l, plan.eig[l], plan.eig_warm[l], bk, wg)
+            launch!(_amg_invert_diag_kernel!, lv.n, lv.invdiag)
+            lambda = _lambda_max_matfree!(st, l, plan.eig[l], plan.eig_warm[l])
             lv.omega = min(omega_cap, T(2) - eps(T)) / T(lambda); lv.lambda = lambda
             plan.eig_warm[l] = true
-            _launch_amg_kernel!(bk, wg, _amg_compose_hop_kernel!, lv1.n, plan.comp_dst, plan.comp_s,
+            launch!(_amg_compose_hop_kernel!, lv1.n, plan.comp_dst, plan.comp_s,
                                 lv.row_macro, lv.coarse_pos, lv.inv_sqrt_w)
         end
         tgt = ft + 2 <= M ? st.levels[ft + 2].A : plan.coarsest_csr
         dst_nz = _nzval(tgt)
         fill!(dst_nz, zero(eltype(dst_nz)))
         mptr, members = plan.comp_members[ft + 1]
-        _launch_amg_kernel!(bk, wg, _amg_rap_gather_composed_kernel!, length(mptr) - 1, dst_nz,
+        launch!(_amg_rap_gather_composed_kernel!, length(mptr) - 1, dst_nz,
                             _rowptr(A1), _colval(A1), _nzval(A1), plan.comp_dst, plan.comp_s,
                             mptr, members, _rowptr(tgt), _colval(tgt))
     end
@@ -330,7 +330,7 @@ function refresh_matrix_free_hierarchy!(st::MatrixFreeHierarchy, plan::MatrixFre
         tgt = l < M ? st.levels[l + 1].A : plan.coarsest_csr
         dst_nz = _nzval(tgt)
         fill!(dst_nz, zero(eltype(dst_nz)))
-        _launch_amg_kernel!(bk, wg, _amg_rap_gather_recompute_kernel!, lv.n_coarse, dst_nz,
+        launch!(_amg_rap_gather_recompute_kernel!, lv.n_coarse, dst_nz,
                             _rowptr(src), _colval(src), _nzval(src),
                             lv.row_macro, lv.coarse_pos, lv.inv_sqrt_w, lv.agg_offsets,
                             _rowptr(tgt), _colval(tgt))
@@ -338,14 +338,14 @@ function refresh_matrix_free_hierarchy!(st::MatrixFreeHierarchy, plan::MatrixFre
     for l in 1:M
         is_fused_level(st, l) && continue
         lv = st.levels[l]
-        _launch_amg_kernel!(bk, wg, _amg_invdiag_kernel!, lv.n, lv.invdiag, _nzval(lv.A), lv.diag_index)
-        lambda = _lambda_max_device!(lv, plan.eig[l], plan.eig_warm[l], bk, wg)
+        launch!(_amg_invdiag_kernel!, lv.n, lv.invdiag, _nzval(lv.A), lv.diag_index)
+        lambda = _lambda_max_device!(lv, plan.eig[l], plan.eig_warm[l])
         lv.omega = min(omega_cap, T(2) - eps(T)) / T(lambda); lv.lambda = lambda
         plan.eig_warm[l] = true
     end
     c = st.coarse_inv[]
     # a device smoother or Krylov coarse solve needs no host factorisation
-    c isa Union{_MFSmoothedCoarse,_MFKrylovCoarse} && return (_refresh_mf_coarse!(c, bk); st)
+    c isa Union{_MFSmoothedCoarse,_MFKrylovCoarse} && return (_refresh_mf_coarse!(c); st)
     copyto!(_nzval(plan.coarsest_host), Array(_nzval(plan.coarsest_csr)))
     coarse_csc = _csr_to_csc(plan.coarsest_host)
     st.coarse_fac[] = lu(coarse_csc)

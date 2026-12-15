@@ -453,10 +453,8 @@ end
 
 ## GLOBAL REDUCTION SEAMS
 
-# global_max seam: serial = identity, Distribute = MPI.Allreduce(max). _base_mesh unwraps
-# a DistributedMesh so the Mesh2/Mesh3 courant kernel still dispatches on the concrete geometry.
+# global_max seam: serial = identity, Distribute = MPI.Allreduce(max)
 global_max(v, mesh) = v
-_base_mesh(mesh) = mesh
 
 # NEW SECTION: restart hooks
 

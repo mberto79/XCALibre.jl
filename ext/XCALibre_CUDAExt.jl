@@ -194,7 +194,7 @@ end
 
 import XCALibre.Solve: _matvec!, _residual!, _prolongate_add!, _amg_jacobi!,
     _amg_finalize_device_levels, _amg_finalize_transfer_plans, _refresh_coarse_level!,
-    _level_jacobi_omega, _launch_amg_kernel!,
+    _level_jacobi_omega, 
     _amg_weighted_diagonal_correction_kernel!, AMGHierarchy, AbstractAMGHierarchy, AMGLevel, AMGMatrixCSR, Jacobi,
     AMGRAPPlanCPU, _refresh_coarse_operators!, _refresh_level_device!, _refresh_coarse_cpu!,
     refresh_hierarchy!, _sync_device_levels_numeric!, _build_coarse_inverse!,
@@ -243,8 +243,8 @@ function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel
     omega = _level_jacobi_omega(smoother, level)
     for _ in 1:loops
         _residual!(hierarchy, level.tmp, A, level.x, b)
-        _launch_amg_kernel!(
-            hierarchy, _amg_weighted_diagonal_correction_kernel!,
+        launch!(
+            _amg_weighted_diagonal_correction_kernel!,
             length(level.x), level.x, level.tmp, level.inv_diagonal, omega
         )
     end

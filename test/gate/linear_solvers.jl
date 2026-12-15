@@ -167,7 +167,7 @@ if !is_distributed(TB)
         bk, n = TB.hardware.backend, 10
         mv(x) = adapt(bk, x)
         nz = mv([1.0; repeat([-0.5, 1.0], n - 1)])
-        op = SV._AMGCoarseOp(mv(Int32[1; 2:2:2n]), mv(Int32[1; reduce(vcat, ([i - 1, i] for i ∈ 2:n))]), nz, n, n, bk, 32)
+        op = SV._AMGCoarseOp(mv(Int32[1; 2:2:2n]), mv(Int32[1; reduce(vcat, ([i - 1, i] for i ∈ 2:n))]), nz, n, n)
         b = mv([1.0; zeros(n - 1)])
         ws = SV._workspace(s, b)
         kb = SV.AMGKrylovCoarse(ws, op, Diagonal(mv(ones(n))), 0.0, 1e-12, 1000, nz, 0, 0,

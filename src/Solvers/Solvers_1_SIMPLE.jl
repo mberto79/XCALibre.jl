@@ -231,7 +231,6 @@ correct_mass_periodic(arg...) = nothing
 
 # The face coefficient of the PeriodicParent Laplacian, not the matrix entry: the entry also sums an
 # interior face to the same partner cell and, when compressible, the pressure-convection coefficients
-# backend and workgroup unused: the multiphase solver still passes them
 function correct_mass_periodic(
     BC::PeriodicParent, mdotf, p, pterm, cells, faces)
     (; IDs_range, value) = BC

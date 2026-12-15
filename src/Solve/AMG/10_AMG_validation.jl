@@ -112,17 +112,17 @@ function validate_matrix_free_convergence(A, merge_levels::Integer, backend; pre
                            fused_top::Integer=0, scale_correction::Bool=false)
     h = build_matrix_free_hierarchy(A, merge_levels, backend; pre=pre, post=post, omega_nominal=omega_nominal,
                      max_coarse=max_coarse, fused_top=fused_top, scale_correction=scale_correction)
-    st = h.st; T = h.T; n = st.n; bk = st.backend; wg = 256
+    st = h.st; T = h.T; n = st.n; bk = st.backend
     Afine = st.levels[1].A; rp, cv, nz = _rowptr(Afine), _colval(Afine), _nzval(Afine)
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))  # finest permuted space
-    _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+    launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
     r0 = norm(Array(res)); rn = r0; factors = Float64[]; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
-        _launch_amg_kernel!(bk, wg, _amg_add_kernel!, n, x, dx)
-        _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+        launch!(_amg_add_kernel!, n, x, dx)
+        launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
         rprev = rn; rn = norm(Array(res))
         push!(factors, rn / rprev)
     end
@@ -235,17 +235,17 @@ function validate_refresh_convergence(A1, A2, merge_levels::Integer, backend; pr
                       max_coarse=max_coarse, fused_top=fused_top, coarse_storage=coarse_storage)
     plan = build_refresh_plan(h1)
     refresh_matrix_free_hierarchy!(h1.st, plan, A2; omega_nominal=omega_nominal)
-    st = h1.st; T = h1.T; n = st.n; bk = backend; wg = 256
+    st = h1.st; T = h1.T; n = st.n; bk = backend
     Afine = st.levels[1].A; rp, cv, nz = _rowptr(Afine), _colval(Afine), _nzval(Afine)
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))
-    _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+    launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
     r0 = norm(Array(res)); rn = r0; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
-        _launch_amg_kernel!(bk, wg, _amg_add_kernel!, n, x, dx)
-        _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
+        launch!(_amg_add_kernel!, n, x, dx)
+        launch!(_amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
         rn = norm(Array(res))
     end
     return (converged=(rn <= rtol * r0), iters=it, final_rel=rn / r0, n=n, levels=length(st.levels) + 1)

@@ -1,5 +1,5 @@
 export get_boundaries
-export _get_float, _get_int, _get_backend, _convert_array!
+export _get_float, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -15,6 +15,8 @@ _get_int(mesh) = eltype(mesh.cell_nodes)
 _get_float(mesh) = eltype(mesh.cell_volume)
 value_type(mesh::AbstractMesh) = _get_float(mesh)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
+_mesh_dim(::Mesh2) = 2
+_mesh_dim(::Mesh3) = 3
 
 _index_capacity_error(::Type{TI}, what) where TI = ArgumentError(
     "$what does not fit the mesh integer type $TI; read the mesh with integer_type=Int64")

@@ -575,8 +575,8 @@ function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
             mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
 
-    # a DistributedMesh is not <: Mesh2, and the 3D branch inverts a moment matrix singular in 2D
-    if typeof(_base_mesh(mesh)) <: Mesh2
+    # the 3D branch inverts a moment matrix singular in 2D
+    if _mesh_dim(mesh) == 2
         launch!(_reconstruct_operation_2D!, ndrange, phi, moments)
     else
         launch!(_reconstruct_operation_3D!, ndrange, phi, moments)

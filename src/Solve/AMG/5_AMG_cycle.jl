@@ -28,9 +28,7 @@ function _is_diagonal_matrix(A)
 end
 
 function _coarse_solve_on_device!(hierarchy::AMGHierarchy, level::AMGLevel, b)
-    _launch_amg_kernel!(
-        hierarchy,
-        _amg_coarse_diagonal_solve_kernel!,
+    launch!(_amg_coarse_diagonal_solve_kernel!,
         _m(level.A),
         level.x,
         _rowptr(level.A),
@@ -56,14 +54,12 @@ _apply_coarse_direct!(x, M::AbstractMatrix, b) = (mul!(x, M, b); x)
 
 # NEW SECTION
 
-struct _AMGCoarseOp{RP,CV,NZ,B}
+struct _AMGCoarseOp{RP,CV,NZ}
     rowptr::RP
     colval::CV
     nzval::NZ
     m::Int
     n::Int
-    backend::B
-    workgroup::Int
 end
 
 Base.size(A::_AMGCoarseOp) = (A.m, A.n)
@@ -71,7 +67,7 @@ Base.size(A::_AMGCoarseOp, d::Integer) = d == 1 ? A.m : d == 2 ? A.n : 1
 Base.eltype(::_AMGCoarseOp{RP,CV,NZ}) where {RP,CV,NZ} = eltype(NZ)
 
 function LinearAlgebra.mul!(y, A::_AMGCoarseOp, x)
-    _launch_amg_kernel!(A.backend, A.workgroup, _amg_csr_matvec_kernel!, A.m, y, A.rowptr, A.colval, A.nzval, x)
+    launch!(_amg_csr_matvec_kernel!, A.m, y, A.rowptr, A.colval, A.nzval, x)
     return y
 end
 
@@ -176,7 +172,7 @@ function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Iterative)
         return hierarchy
     end
     solver_choice = cs.solver
-    op = _AMGCoarseOp(_rowptr(level.A), _colval(level.A), _nzval(level.A), n, n, hierarchy.backend, hierarchy.workgroup)
+    op = _AMGCoarseOp(_rowptr(level.A), _colval(level.A), _nzval(level.A), n, n)
     ws = _workspace(solver_choice, level.rhs)
     c = ws isa _ShadowWorkspace ? similar(level.rhs) : nothing
     hierarchy.coarse_inv[] = AMGKrylovCoarse(ws, op, Diagonal(level.inv_diagonal), cs.rtol, cs.atol, cs.itmax, _nzval(level.A), 0, 0, c)

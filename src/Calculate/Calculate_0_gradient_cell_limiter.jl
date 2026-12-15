@@ -61,9 +61,7 @@ end
     s === :h ? getfield(c, :volume)^getfield(c, :power) : getfield(c, s)
 
 # exponent turning the cell measure into a length (2D meshes store the cell area as volume)
-_cell_length_power(::Mesh2) = 1//2
-_cell_length_power(::Mesh3) = 1//3
-_cell_length_power(mesh::AbstractMesh) = _cell_length_power(mesh.mesh) # wrapped meshes (DistributedMesh)
+_cell_length_power(mesh) = 1//_mesh_dim(mesh)
 
 function _limit_cells!(lim, ∇φ, φ::ScalarField)
     mesh = ∇φ.mesh

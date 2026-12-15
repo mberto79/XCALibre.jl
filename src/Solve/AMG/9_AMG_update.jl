@@ -36,9 +36,7 @@ function _refresh_finest_level_device!(hierarchy::AMGHierarchy, A)
     backend = hierarchy.backend
     dev = hierarchy.levels[1]
     _device_copyto!(backend, _nzval(dev.A), _nzval(A))
-    _launch_amg_kernel!(
-        hierarchy,
-        _amg_extract_diagonal_kernel!,
+    launch!(_amg_extract_diagonal_kernel!,
         length(dev.diagonal),
         dev.diagonal,
         dev.inv_diagonal,
@@ -58,7 +56,6 @@ function update!(workspace::AMGWorkspace, A, solver::AMG, config, mesh=nothing)
     (; hardware) = config
     hierarchy = workspace.hierarchy
     hierarchy.backend = hardware.backend
-    hierarchy.workgroup = _amg_workgroup(hardware.backend, hardware.workgroup, max(_m(A), 1))
     return _amg_update!(hierarchy, workspace, A, solver, hardware, mesh)
 end
 
@@ -66,7 +63,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     if isempty(hierarchy.host_levels)
         setup_backend = _amg_setup_backend(hardware.backend)
         setup_matrix = _amg_setup_matrix(A, setup_backend)
-        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend, hardware.workgroup;
+        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend;
             log_diagnostics=true, index_type=eltype(hierarchy.rowptr_pattern))
         return workspace
     end
@@ -74,7 +71,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     if !_pattern_matches(hierarchy, A)
         setup_backend = _amg_setup_backend(hardware.backend)
         setup_matrix = _amg_setup_matrix(A, setup_backend)
-        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend, hardware.workgroup;
+        workspace.hierarchy = setup_hierarchy(setup_matrix, solver, hardware.backend;
             log_diagnostics=false, index_type=eltype(hierarchy.rowptr_pattern))
         return workspace
     end
@@ -185,7 +182,6 @@ function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, 
     st = handle.st
     st.refresh_plan[] = build_refresh_plan(handle)
     st.coarse_inv[] = _mf_coarse_solver(coarse, st, st.refresh_plan[].coarsest_csr, backend)
-    st.workgroup = workspace.hierarchy.workgroup
     _amg_log_hierarchy(solver, backend, vcat([lv.n for lv in st.levels], st.coarse_n); matrix_free=true)
     workspace.hierarchy = st
     return workspace
@@ -205,9 +201,9 @@ end
 # NEW SECTION
 
 function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AMG, r)
-    bk = hierarchy.backend; wg = hierarchy.workgroup; n = hierarchy.nrows
-    _launch_amg_kernel!(bk, wg, _amg_gather_kernel!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
+    n = hierarchy.nrows
+    launch!(_amg_gather_kernel!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
     x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
-    _launch_amg_kernel!(bk, wg, _amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
+    launch!(_amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end

@@ -54,18 +54,18 @@ end
 apply_smoother!(smoother::Nothing, x, A, b, diag_nz, hardware) = nothing
 
 function apply_smoother!(smoother::AbstractSmoother, x, A, b, diag_nz, hardware)
-    (; backend, workgroup) = hardware
+    backend = hardware.backend
 
     nzval = _nzval(A)
     colval = _colval(A)
     rowptr = _rowptr(A)
 
-    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup)
+    _smoother_launch(backend, smoother, x, b, nzval, colval, rowptr, diag_nz)
 end
 
 # CPU implementation
 function _smoother_launch(
-    backend::CPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
+    backend::CPU, smoother, x, b, nzval, colval, rowptr, diag_nz
     )
     _apply_smoother!(smoother, x, b, nzval, colval, rowptr, diag_nz)
 end
@@ -88,7 +88,7 @@ end
 
 # GPU Kernel
 function _smoother_launch(
-    backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz, workgroup
+    backend::GPU, smoother, x, b, nzval, colval, rowptr, diag_nz
     )
     for _ ∈ 1:smoother.loops
         launch!(_apply_smoother_gpu!, length(x), smoother, x, b, nzval, colval, rowptr, diag_nz)

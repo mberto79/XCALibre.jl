@@ -21,13 +21,13 @@ end
 end
 
 _bicg_p!(h, p, r, v, beta, omega) =
-    (_launch_amg_kernel!(h, _amg_bicg_p_kernel!, length(p), p, r, v, beta, omega); p)
+    (launch!(_amg_bicg_p_kernel!, length(p), p, r, v, beta, omega); p)
 
 _bicg_s!(h, s, r, v, alpha) =
-    (_launch_amg_kernel!(h, _amg_bicg_s_kernel!, length(s), s, r, v, alpha); s)
+    (launch!(_amg_bicg_s_kernel!, length(s), s, r, v, alpha); s)
 
 _bicg_update!(h, x, r, y, z, s, t, alpha, omega) =
-    (_launch_amg_kernel!(h, _amg_bicg_update_kernel!, length(x), x, r, y, z, s, t,
+    (launch!(_amg_bicg_update_kernel!, length(x), x, r, y, z, s, t,
                          alpha, omega); x)
 
 # Right-preconditioned: `x` and `r` take the same `y`/`z` that were applied, so `r == b - A*x`

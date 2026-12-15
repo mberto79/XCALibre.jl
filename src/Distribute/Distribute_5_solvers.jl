@@ -141,8 +141,7 @@ Solve.global_cell_index(dm::DistributedMesh, i) = getfield(dm, :orig_cells)[i]
 # global_max seam: Courant dt must be identical on every rank
 Solvers.global_max(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, max, getfield(dm, :comm)))
-# courant kernel dispatches on Mesh2/Mesh3 geometry — unwrap the DistributedMesh
-Solvers._base_mesh(dm::DistributedMesh) = getfield(dm, :mesh)
+Mesh._mesh_dim(dm::DistributedMesh) = _mesh_dim(getfield(dm, :mesh))
 # LES Δ scaling dispatches on Mesh2/Mesh3; the local extent normal to Empty patches is the global
 # one, since every cell of a one-cell-thick mesh touches both Empty planes
 ModelPhysics.delta_scaling(dm::DistributedMesh, BCs) = ModelPhysics.delta_scaling(getfield(dm, :mesh), BCs)

@@ -47,7 +47,7 @@ function setup(::FilmModel, state)
         error("$(typeof(h_divergence)) is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
     end
 
-    U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == -Source(h∇PL) + Source(Ph) + Source(τθw);
+    U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == Source(Ph) + Source(τθw);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
     # h convection stays without the gradient: correct_film_flux2! rebuilds the conservative flux from the face weights
     h_old = ScalarField(mesh)
@@ -144,11 +144,10 @@ function iterate!(solver::Bound{<:FilmModel})
 
     copyto!(h_old.values, h.values) # h at the start of the step: the old level of every inner h solve
 
-    solve!(U_eqn)
+    solve!(U_eqn, -Source(h∇PL)) # H/a_P without the pressure force: the correctors add it
     project_vector_field_to_surface!(U, surfaceNormal, config)
 
     face_coefficient!(rDf, rD, U_eqn, boundaries.U)
-    remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
 
     H!(Hv, U_eqn)
     correct_film_velocity!(
@@ -788,32 +787,6 @@ end
         snGradP = (P_surff[fID] - P_surf[cID]) / delta
         hfi = hf[fID]
         phif[fID] = rDf[fID] * hfi * hfi * wf[fID] * area * snGradP / rho
-    end
-end
-
-function remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    cells = U_eqn.unknown.mesh.cells
-    (; bx, by, bz) = U_eqn.eqn.equation
-
-    grad!(∇P_hydr)
-    grad!(∇P_surf)
-
-    launch!(_remove_film_pressure_source!, length(h),
-        cells, ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
-end
-
-@kernel function _remove_film_pressure_source!(cells,  ∇P_hydr, ∇P_surf, rho, h, surfaceNormal, bx, by, bz)
-    i = @index(Global)
-
-    @inbounds begin
-        (; volume) = cells[i]
-        n = surfaceNormal[i]
-        gradp = ∇P_hydr[i] + ∇P_surf[i]
-        gradp -= (gradp ⋅ n) * n
-        source = h[i] * gradp * volume / rho
-        bx[i] -= source[1]
-        by[i] -= source[2]
-        bz[i] -= source[3]
     end
 end
 

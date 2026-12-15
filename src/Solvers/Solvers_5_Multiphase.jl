@@ -906,7 +906,7 @@ Anti-diffusive compression face flux:
 """
 function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
     area = phirf.mesh.faces.area
-    TF = value_type(phirf.mesh)
+    TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
     phimax = maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)))
     face_term!(phirf, _compression_flux, config.boundaries.alpha, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))

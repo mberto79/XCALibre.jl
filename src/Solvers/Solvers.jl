@@ -30,7 +30,6 @@ using XCALibre.Calculate
 using XCALibre.Equations
 using XCALibre.Equations: _is3d, transpose_stress!, cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelFramework: _viscous_stress
-using XCALibre.Calculate: _div!
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats
 using XCALibre.Postprocess

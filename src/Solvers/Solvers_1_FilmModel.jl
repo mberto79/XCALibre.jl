@@ -75,9 +75,8 @@ function setup(::FilmModel, state)
     ∇P_surf = Grad(P_surff; region=state.region, bcs=Prefilled(), buffer=P_surff)
 
     tempU = VectorField(mesh)
-    Δh = ScalarField(mesh)
     Δhf = FaceScalarField(mesh)
-    ∇hf = FaceVectorField(mesh)
+    Δh = Div(FaceVectorField(mesh); mesh) # the surface Laplacian of h, from its face gradient
 
     w = ScalarField(mesh)
     wf = FaceScalarField(mesh)
@@ -110,7 +109,7 @@ function setup(::FilmModel, state)
     update_capillary_face_wetting!(wcf, w, wf, config)
     Pg = zero(TF) # Test Pg term set to zero, as the gradient is found this value doesn't matter
     update_film_pressure_fields!(
-        Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+        Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
         boundaries.h, rho.values[1], coeffs.σ, gNormalf, time, config)
     update_film_fluxes!(
         phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
@@ -120,7 +119,7 @@ function setup(::FilmModel, state)
 
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
-        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf, ∇hf,
+        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, courant, Pg, dt_control)
 end
@@ -139,7 +138,7 @@ end
 function iterate!(solver::Bound{<:FilmModel})
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
-        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf, ∇hf,
+        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, Pg, dt_control) = solver
     (; inner_loops) = solver.params
@@ -194,7 +193,7 @@ function iterate!(solver::Bound{<:FilmModel})
         update_capillary_face_wetting!(wcf, w, wf, config)
 
         update_film_pressure_fields!(
-            Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+            Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
             boundaries.h, rho.values[1],
             coeffs.σ, gNormalf, time, config
         )
@@ -324,12 +323,12 @@ end
 end
 
 function update_film_pressure_fields!(
-    Δh, ∇hf, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+    Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
     hBCs, rho, σ, gNormalf, time, config
 )
-    surface_gradient!(∇hf, hf, h, hBCs, time, config)
-    _div!(Δh, ∇hf) # no mesh here until the film model is bound
-    interpolate!(Δhf, Δh)
+    surface_gradient!(Δh.flux, hf, h, hBCs, time, config)
+    div!(Δh)
+    interpolate!(Δhf, Δh.result)
 
     launch!(_update_film_pressure_cells!, length(h), P_surf, Δh, σ)
 
@@ -997,44 +996,21 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     apply_film_boundary_flux_policy!(phif, hBCs, config)
 end
 
-film_convection_mode(term::Operator{F,P,I,Divergence{Linear}}) where {F,P,I} = 1
-film_convection_mode(term::Operator{F,P,I,Divergence{Upwind}}) where {F,P,I} = 2
-film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC}}}) where {F,P,I} = 3
-
 function apply_film_convection_flux!(phif, convection_term, h, config)
-    (; mesh) = phif
-    (; faces, boundary_cellsID) = mesh
-
+    (; cells, faces, boundary_cellsID) = phif.mesh
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
-
     n_ifaces == 0 && return nothing
-
     launch!(_apply_film_convection_flux!, n_ifaces,
-        phif, convection_term.flux, h, faces, n_bfaces, film_convection_mode(convection_term))
+        phif, convection_term.flux, h, convection_term.type.scheme, cells, faces, n_bfaces)
 end
 
-@kernel function _apply_film_convection_flux!(phif, filmVelocityFlux, h, faces, n_bfaces, mode)
-    i = @index(Global)
-    fID = i + n_bfaces
-
-    @inbounds begin
-        face = faces[fID]
-        ownerCells = face.ownerCells
-        cID1 = ownerCells[1]
-        cID2 = ownerCells[2]
-        flux = filmVelocityFlux[fID]
-        h1 = h[cID1]
-        h2 = h[cID2]
-        h_linear = face.weight*h1 + (one(face.weight) - face.weight)*h2
-        h_upwind = ifelse(flux >= zero(flux), h1, h2)
-        h_face = ifelse(
-            mode == 1,
-            h_linear,
-            ifelse(mode == 2, h_upwind, 0.75*h_linear + 0.25*h_upwind)
-        )
-        phif[fID] = flux*h_face
-    end
+@kernel inbounds=true function _apply_film_convection_flux!(phif, flux, h, scheme, cells, faces, n_bfaces)
+    j = @index(Global)
+    i = j + n_bfaces
+    P, N = faces.ownerCells[i]
+    F = flux[i]
+    phif[i] = F*face_value(scheme, OrientedFace(faces, cells, i, Int8(1)), F, CellPair(h, nothing, P, N))
 end
 
 @kernel function _add_face_flux!(phif, faceFlux)

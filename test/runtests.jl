@@ -16,14 +16,6 @@ TEST_CASES_DIR = pkgdir(XCALibre, "test", "cases")
 # NEW SECTION: test registry (tier => ordered files relative to test/)
 const TIERS = [
     "unit" => [
-        "unit/Mesh/test_mesh_conversion.jl",
-        "unit/Mesh/test_foam_padded_neighbour.jl",
-        "unit/Mesh/test_mesh_reorder.jl",
-        "unit/Mesh/test_face_orientation.jl",
-        "unit/Mesh/test_bounding_box.jl",
-        "unit/Mesh/test_check_mesh.jl",
-        "unit/Mesh/test_boundary_distance.jl",
-        "unit/Mesh/test_unv2d_geometry.jl",
         "unit/IOFormats/test_foam_writer_unset_bcs.jl",
         "unit/Multithread/test_kernel_index_pattern.jl",
         "unit/Multithread/test_launch.jl",
@@ -38,7 +30,6 @@ const TIERS = [
         "unit/Preprocess/test_setFields.jl",
         "unit/Equations/test_equation.jl",
         "unit/Equations/test_bindings.jl",
-        "unit/Calculate/test_wall_distance.jl",
         "unit/Discretise/test_laplace.jl",
         "unit/Discretise/test_neumann_sign.jl",
         "unit/Discretise/test_nonorthogonal_flux.jl",

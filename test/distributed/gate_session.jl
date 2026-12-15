@@ -7,11 +7,11 @@ MPI.Init()
 comm = MPI.COMM_WORLD
 rank = MPI.Comm_rank(comm)
 
-# test_halo_subcomm: halos on a sub-communicator; test_les_wale: nut on owned and ghost cells; test_godunov: one smoke case
-# (full set: test_godunov_full.jl); test_failure last: errors on all ranks, most likely to hang
+# test_halo_subcomm: halos on a sub-communicator; test_les_wale: nut on owned and ghost cells; test_failure last: errors on
+# all ranks, most likely to hang
 const FILES = !isempty(ARGS) ? ARGS : ["test_partition.jl", "test_halo.jl", "test_halo_subcomm.jl",
-    "test_psimple.jl", "test_perf.jl", "test_forces.jl",
-    "test_bound.jl", "test_godunov.jl", "test_unsupported.jl",
+    "test_perf.jl", "test_forces.jl",
+    "test_bound.jl", "test_unsupported.jl",
     "test_les_wale.jl", "test_integrals.jl", "test_postprocess.jl",
     "test_stops.jl", "test_failure.jl"]
 

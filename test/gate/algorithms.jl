@@ -1,0 +1,170 @@
+# Algorithms: face-flux reconstruction (boundary faces, 2D and 3D) and potential flow (continuity, exact solution, pref
+# on the same global cell) on every backend; periodic face-flux conservation off MPI; Δt-independent steady state
+# (coarse run off the CPU equal to serial), non-orthogonal flux balance and graded-mesh stability on the CPU.
+include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "cases.jl"))
+import Accessors
+
+tight12(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
+patch(mesh, name) = mesh.boundaries[findfirst(b -> b.name === name, mesh.boundaries)].IDs_range
+host_faces(f) = [SVector(c...) for c ∈ zip(Array(f.x.values), Array(f.y.values), Array(f.z.values))]
+
+# largest net cell outflow of a face mass flux relative to the largest face flux; host mesh, face normals out of owner
+function imbalance(mesh, mdot)
+    mdot = Array(mdot)
+    net = zeros(length(mesh.cell_volume))
+    for (fID, (c1, c2)) ∈ enumerate(mesh.face_ownerCells)
+        net[c1] += mdot[fID]
+        c1 == c2 || (net[c2] -= mdot[fID])
+    end
+    maximum(abs, net)/maximum(abs, mdot)
+end
+
+# NEW SECTION: reconstruction of a uniform velocity from its face flux
+# a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
+@testset "reconstruction from the face flux, boundary faces included: $name" for (name, mesh, E) ∈ (
+        ("2D", test_mesh_2d(6, 4; jitter=0.15), SVector(2.0, -1.0, 0.0)),
+        ("3D one cell thick", test_mesh_3d(6, 4, 1; jitter=0.15), SVector(2.0, -1.0, 0.5)))
+    m = backend_mesh(TB, mesh)
+    Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
+    initialise!(Uf, E)
+    flux!(phif, Uf)
+    moments = KernelAbstractions.allocate(TB.hardware.backend, Float64, length(m.cell_volume), 9)
+    XCALibre.Solvers.reconstruct!(U, phif, moments, (hardware=backend_hardware(TB),))
+    @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
+end
+
+# NEW SECTION: potential flow
+# jittered 3D channel, inflow and outflow fixed at [1, 0, 0], periodic bottom-top, slip back-front: U ≡ [1, 0, 0] is exact;
+# the potential is fixed nowhere, so pref pins a reference cell, the same global cell on every rank
+const PF = test_mesh_3d(6, 4, 3; jitter=0.15)
+const PF_U = [1.0, 0.0, 0.0]
+
+function pflow(tb; U0=PF_U, kw...)
+    m = backend_mesh(tb, PF; periodic_patches=[(:bottom, :top)])
+    per = construct_periodic(is_distributed(tb) ? m : PF, tb.hardware.backend, :bottom, :top)
+    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    sides = (Slip(:back), Slip(:front))
+    bcs = (U=[Dirichlet(:left, PF_U), Dirichlet(:right, PF_U), per..., sides...],
+        p=[Zerogradient(:left), Zerogradient(:right), per..., sides...])
+    p = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-10, atol=1e-14)
+    config = Configuration(solvers=(U=p, p=p), schemes=(U=Schemes(), p=Schemes(gradient=Gauss)), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, bcs), runtime=Runtime(iterations=1, time_step=1, write_interval=-1))
+    initialise!(model.momentum.U, U0)
+    r = potential_flow!(model, config; ncorrectors=10, pref=0.0, kw...)
+    m, model, r, host_cells(tb, m, model.momentum.U)
+end
+
+# U and the potential, which depends on the pinned cell
+pflow_state(tb) = ((m, _, r, U) = pflow(tb); [SVector(u..., ϕ) for (u, ϕ) ∈ zip(U, gather_cells(tb, m, r.potential))])
+
+@testset "potential flow from rest: continuity, boundary values, pref" begin
+    U = [SVector(s[1], s[2], s[3]) for s ∈ on_backend(pflow_state; rtol=1e-8)]
+    m, model, r, _ = pflow(TB; U0=[-3.0, 2.0, 5.0])
+    @test r.residual < 1e-5 # before the last corrector's solve
+    @test maxdiff(host_cells(TB, m, model.momentum.U), U) < 1e-8 # from rest: the initial field does not matter
+    # reconstruct! zeroes a cell it finds rank deficient, which the face values and flux cannot show
+    @test all(u -> u[1] != 0, U)
+    @test sum(u -> u[1], U)/length(U) ≈ 1 atol=1e-2
+    if !is_distributed(TB)
+        @test imbalance(PF, r.flux.values) < 1e-9
+        Uf = host_faces(model.momentum.Uf)
+        @test all(≈(SVector(PF_U...)), Uf[patch(PF, :left)])
+        @test all(f -> abs(Uf[f]⋅PF.face_normal[f]) < 1e-12, [patch(PF, :back); patch(PF, :front)])
+    end
+end
+
+@testset "potential flow preserves the exact solution" begin
+    m, model, r, U = pflow(TB; from_rest=false)
+    @test r.residual < 1e-8
+    @test maxdiff(U, Iterators.repeated(SVector(PF_U...))) < 1e-10
+end
+
+# NEW SECTION: periodic face flux (no distributed path: every cell of the strip is in a periodic pair)
+# two cells across: each cell's periodic partner is also its interior neighbour, so the matrix entry of the pair holds
+# both faces; the periodic face correction must use its own face coefficient (the matrix entry missed continuity by 13%)
+if !is_distributed(TB)
+    @testset "periodic face flux, two cells across" begin
+        mesh = test_mesh_2d(2, 16)
+        m = backend_mesh(TB, mesh)
+        per = construct_periodic(mesh, TB.hardware.backend, :left, :right)
+        model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
+            energy=Energy{Isothermal}(), domain=m)
+        w = [0.0, 0.0, 0.0]
+        config = Configuration(solvers=(U=tight12(Bicgstab()), p=tight12(Cg())), schemes=(U=Schemes(time=Euler), p=Schemes()),
+            hardware=backend_hardware(TB), runtime=Runtime(iterations=1, write_interval=-1, time_step=0.01),
+            boundaries=assign(region=m, (U=[per..., Wall(:bottom, w), Wall(:top, w)], p=[per..., Wall(:bottom), Wall(:top)])))
+        initialise!(model.momentum.p, 0.0)
+        initialise!(model.momentum.U, (x, y, z) -> SVector(0.0, x < 0.5 ? 0.1 : -0.1, 0.0)) # needs ∂p/∂x
+        sim = Simulation(model, config; pref=0.0)
+        run!(sim)
+        @test maximum(abs, Array(model.momentum.p.values)) > 1 # the case does exercise the pressure
+        @test imbalance(mesh, sim.algorithm.mdotf.values) < 1e-10
+    end
+end
+
+# NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)
+# lid-driven cavity, steady by t = 8, Δt 100 times apart: the cells' old-time source gives 6.0e-2 of the lid speed (pressure
+# 0.38), the weighted face correction 2.8e-2 (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh)
+const CAV = test_mesh_2d(16, 16)
+
+function cavity(tb, dt; tend=8.0)
+    m = backend_mesh(tb, CAV)
+    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    w = [0.0, 0.0, 0.0]
+    bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])],
+        p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
+    config = Configuration(solvers=(U=tight12(Bicgstab()), p=tight12(Cg())), schemes=(U=Schemes(time=Euler), p=Schemes()),
+        hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
+        runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
+    initialise!(model.momentum.U, w)
+    initialise!(model.momentum.p, 0.0)
+    run!(Simulation(model, config; pref=0.0))
+    [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values), gather_cells(tb, m, model.momentum.p.values))]
+end
+
+@testset "cavity steady state independent of Δt" begin
+    coarse = on_backend(tb -> cavity(tb, 0.2); rtol=1e-8)
+    if TB.name === :cpu
+        fine = cavity(TB, 0.002)
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
+    end
+end
+
+if TB.name === :cpu
+    # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
+    # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps)
+    @testset "Δt-consistent face flux stable on a graded mesh" begin
+        mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
+        model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-5), turbulence=RANS{Laminar}(),
+            energy=Energy{Isothermal}(), domain=mesh)
+        bcs = (U=[Dirichlet(:inlet, [1.0, 0.0, 0.0]), Zerogradient(:outlet), Wall(:wall, [0.0, 0.0, 0.0]), Zerogradient(:top),
+                Empty(:frontAndBack)],
+            p=[Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:wall), Dirichlet(:top, 0.0), Empty(:frontAndBack)])
+        s(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-8, atol=1e-10, relax=1.0)
+        config = Configuration(solvers=(U=s(Bicgstab()), p=s(Cg())),
+            schemes=(U=Schemes(time=Euler, divergence=Linear), p=Schemes(time=Euler)), hardware=backend_hardware(TB),
+            boundaries=assign(region=mesh, bcs), runtime=Runtime(iterations=500, write_interval=-1, time_step=0.003))
+        initialise!(model.momentum.U, [1.0, 0.0, 0.0])
+        initialise!(model.momentum.p, 0.0)
+        run!(Simulation(model, config))
+        @test maximum(abs, model.momentum.U.x.values) < 1.1
+        @test maximum(abs, model.momentum.U.y.values) < 1e-2
+    end
+
+    # NEW SECTION: non-orthogonal correctors
+    # the converged face mass flux balances to round-off, not to the pressure rtol times the non-orthogonal source (an
+    # uncorrected first pressure solve left that: 3e-6 to 4e-6 at rtol 1e-2); ncorrectors=2 runs the first corrector too
+    @testset "non-orthogonal correctors: SIMPLE flux balance with a loose pressure solve" begin
+        model, config, _ = incompressible(TB; iterations=100, laplacian=Corrected)
+        loose = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-15, relax=config.solvers.p.relax,
+            rtol=1e-2, atol=1e-20, itmax=2000)
+        config = Accessors.@set config.solvers = (; config.solvers..., p=loose)
+        sim = Simulation(model, config; ncorrectors=2)
+        run!(sim)
+        @test imbalance(model.domain, sim.algorithm.mdotf.values) < 1e-8
+    end
+end

@@ -1,5 +1,5 @@
 # A new algorithm: copy this file, rename SweptConduction, replace the steps, run it.
-# The whole contract is in `?AbstractAlgorithm`; XCALibre's CI runs this file (test/unit/test_templates.jl).
+# The whole contract is in `?AbstractAlgorithm`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
 import XCALibre.Driver: setup, start!, iterate!, built_on, slots

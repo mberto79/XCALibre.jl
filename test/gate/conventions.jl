@@ -1,0 +1,178 @@
+# Conventions: coding rules on src/ within their budgets (nested @index also on ext/), each rule caught on a bad file;
+# in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
+# user runs them. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
+include(joinpath(@__DIR__, "common.jl"))
+import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
+
+const CPU_RUN = TB.name === :cpu
+const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
+
+# NEW SECTION: coding rules
+# each count may only go down: lower a budget when a change removes hits
+const CONVENTION_BUDGET = (
+    abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    generated = 12,
+    hardware_argument = 444,
+    mesh_read = 181, # from stage 2: no new reads
+    hardware_unpack = 35,
+    raw_launch = 3,
+    untyped_lookup = 14,
+    nested_index = 0,
+)
+
+CPU_RUN && @testset "coding rules" begin
+    hits = check_conventions(pkgdir(XCALibre, "src"))
+    @test keys(CONVENTION_BUDGET) == keys(CONVENTION_RULES)
+    for (rule, budget) ∈ pairs(CONVENTION_BUDGET)
+        n = length(hits[rule])
+        n > budget && @error "$rule: $n hits, budget $budget. $(CONVENTION_RULES[rule])" hits[rule]
+        n < budget && @info "$rule: $n hits, lower the budget from $budget to $n"
+        @test n <= budget
+    end
+    @test isempty(check_conventions(pkgdir(XCALibre, "ext"))[:nested_index])
+    @testset "a clean file passes, each rule is caught" begin
+        dir = mktempdir()
+        clean = joinpath(dir, "clean.jl")
+        write(clean, """
+            struct Coeffs{T<:Real}
+                a::T
+            end
+            update!(nut, k, omega) = foreach_cell(nut) do i
+                nut[i] = k[i]/omega[i]
+            end
+            @kernel function k!(x)
+                i = @index(Global)
+                j, l = @index(Global, NTuple) # trailing comment
+                x[i] = j + l
+            end
+            """)
+        @test all(isempty, values(check_conventions(clean)))
+        bad = joinpath(dir, "bad.jl")
+        write(bad, """
+            struct C{T<:AbstractFloat}
+                a::T
+            end
+            @generated g(x) = :(x)
+            f(phi, config) = phi
+            function h(phi)
+                (; backend, workgroup) = phi
+                xcal_foreach(i -> i, phi, nothing)
+                Dict{Symbol,Any}()
+                phi.mesh
+            end
+            m!(x) = x[@index(Global)]
+            """)
+        hits = check_conventions(bad)
+        @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))
+        @test hits[:hardware_argument] == [(bad, 5)] && hits[:nested_index] == [(bad, 12)]
+    end
+end
+
+# NEW SECTION: in-memory test meshes
+# Σ n·A over the faces of each cell, internal faces signed from the cell, boundary faces outward
+function closure(mesh)
+    s = zeros(eltype(mesh.face_normal), length(mesh.cell_volume))
+    for c ∈ eachindex(s), k ∈ mesh.cell_faces_range[c]
+        f = mesh.cell_faces[k]
+        s[c] += mesh.cell_nsign[k]*mesh.face_normal[f]*mesh.face_area[f]
+    end
+    for (f, c) ∈ enumerate(mesh.boundary_cellsID)
+        s[c] += mesh.face_normal[f]*mesh.face_area[f]
+    end
+    maximum(norm, s)
+end
+
+CPU_RUN && @testset "in-memory test meshes" begin
+    for mesh ∈ (test_mesh_2d(5, 4; lengths=(2.0, 1.0), skew=0.2, jitter=0.15), test_mesh_3d(4, 3, 2; skew=0.1, jitter=0.15))
+        @test sum(mesh.cell_volume) ≈ (mesh isa Mesh2 ? 2.0 : 1.0) && closure(mesh) < 1e-12
+        @test Set(b.name for b ∈ mesh.boundaries) ⊇ Set((:left, :right, :bottom, :top))
+    end
+    @test sum(b -> length(b.IDs_range), test_mesh_3d(2, 2, 2).boundaries) == 24
+    m32 = test_mesh_2d(4, 4; float_type=Float32, integer_type=Int64)
+    @test eltype(m32.face_area) == Float32 && eltype(m32.cell_faces) == Int64
+end
+
+# NEW SECTION: test_scheme contract
+# each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
+CPU_RUN && @testset "built-in schemes pass test_scheme" begin
+    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), LimitedLinearUpwind(),
+             Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())))
+        test_scheme(s)
+    end
+end
+
+# records results without printing or throwing, so failing schemes can be tested
+struct Quiet <: Test.AbstractTestSet
+    results::Vector{Any}
+    Quiet(desc; kw...) = new(Any[])
+end
+Test.record(ts::Quiet, r) = push!(ts.results, r)
+Test.finish(ts::Quiet) = (Test.get_testset_depth() > 0 && Test.record(Test.get_testset(), ts); ts) # nested sets report up
+failures(ts::Quiet) = sum(failures, ts.results; init=0)
+failures(r::Union{Test.Fail,Test.Error}) = 1
+failures(r) = 0
+# Float32 exposes every fault below, Float64Weights only there
+failing(s) = failures(@testset Quiet "bad" begin test_scheme(s; float_types=(Float32,)) end)
+
+struct WeightsOff <: ConvectionScheme end
+face_weights(::WeightsOff, face, flux) = (0.6one(flux), 0.6one(flux))
+struct ConstantOff <: ConvectionScheme end
+face_weights(::ConstantOff, face, flux) = face_weights(Upwind(), face, flux)
+has_correction(::ConstantOff) = true
+face_correction(::ConstantOff, face, flux, c) = one(flux)/100*c.φ_owner
+struct Float64Weights <: ConvectionScheme end
+face_weights(::Float64Weights, face, flux) = (1.0, 0.0)
+struct UndeclaredGradient <: ConvectionScheme end # reads ∇φ without `requires`
+face_weights(::UndeclaredGradient, face, flux) = face_weights(Upwind(), face, flux)
+has_correction(::UndeclaredGradient) = true
+face_correction(::UndeclaredGradient, face, flux, c) = c.∇φ_owner[1]*zero(flux)
+struct NoWeights <: ConvectionScheme end
+unstable_weight = 0.5 # a non-constant global: not inferred, allocates
+struct NotInferred <: ConvectionScheme end
+face_weights(::NotInferred, face, flux) = (unstable_weight*one(flux), (1 - unstable_weight)*one(flux))
+
+CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (WeightsOff(), ConstantOff(), Float64Weights(),
+        UndeclaredGradient(), NoWeights(), NotInferred())
+    @test failing(s) > 0
+end
+
+# NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_scheme/test_algorithm run here)
+scheme_template, algorithm_template = Module(:scheme_template), Module(:algorithm_template)
+CPU_RUN && @testset "scheme template runs" begin
+    Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
+end
+
+# boundary faces of a scheme with no boundary code take upwind values: with upwind weights, QUICK's matrix, boundary
+# rows included, is that of Upwind (whose boundary code is its own)
+CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
+    QUICK = scheme_template.QUICK
+    mesh = test_mesh_2d(6, 5; skew=0.2)
+    config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing, hardware=Hardware(backend=CPU(), workgroup=4),
+        runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+    BCs = assign(region=mesh, (U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+        Zerogradient(:right), Symmetry(:top)],))
+    mdotf = FaceScalarField(mesh)
+    mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
+    U, gradU = VectorField(mesh), TensorField(mesh)
+    U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
+    function matrix(s)
+        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(U, BCs.U)
+        discretise!(eqn, U, config)
+        update_equation!(eqn, config)
+        apply_boundary_conditions!(eqn, BCs.U, XDir(), 0.0, config)
+        copy(get_sparse_fields(eqn.equation.A)[1])
+    end
+    @test matrix(QUICK()) == matrix(Upwind())
+    @test matrix(Bounded(QUICK())) == matrix(BoundedUpwind())
+end
+
+CPU_RUN && @testset "algorithm template runs" begin
+    Base.include(algorithm_template, joinpath(TEMPLATES, "algorithm_template.jl"))
+end
+
+# three solves per pass are logged as one entry per step, with the iterations of all three
+CPU_RUN && @testset "algorithm template logs one entry per step" begin
+    model, config = conduction_case(iterations=2)
+    sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
+    @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+end

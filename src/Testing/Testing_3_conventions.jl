@@ -12,6 +12,7 @@ const CONVENTION_RULES = (
     hardware_unpack = "`(; backend, workgroup)` unpack: use `launch!`, `foreach_cell` or `foreach_face`",
     raw_launch = "`_sized`, `_setup`, `_dynamic_setup` or `xcal_foreach` call: use `launch!`, `foreach_cell` or `foreach_face`",
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
+    nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
 )
 
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
@@ -77,8 +78,13 @@ function _rule(e::Expr, launch_layer)
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read
     e.head === :curly && e.args[1] ∈ (:Dict, :Vector, :Array) && :Any ∈ e.args[2:end] && return :untyped_lookup
     e.head === :ref && e.args[1] === :Any && return :untyped_lookup
+    any(_is_index, e.args) && !_index_bound_alone(e) && return :nested_index
     nothing
 end
+
+_is_index(a) = a isa Expr && a.head === :macrocall && a.args[1] === Symbol("@index")
+_index_bound_alone(e) = e.head === :(=) && _is_index(e.args[2]) &&
+    (e.args[1] isa Symbol || e.args[1] isa Expr && e.args[1].head === :tuple && all(a -> a isa Symbol, e.args[1].args))
 
 # the call inside a definition's left side, or nothing when the left side is not a call
 function _signature_call(lhs)

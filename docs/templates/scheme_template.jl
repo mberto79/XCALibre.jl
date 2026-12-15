@@ -1,5 +1,5 @@
 # A new convection scheme: copy this file, rename QUICK, replace the maths, run it.
-# The whole contract is in `?ConvectionScheme`; XCALibre's CI runs this file (test/unit/test_templates.jl).
+# The whole contract is in `?ConvectionScheme`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
 import XCALibre: face_weights, face_correction, has_correction, requires

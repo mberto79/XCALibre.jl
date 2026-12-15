@@ -138,16 +138,11 @@ if TB.name === :cpu
         @test Ap == -Am && bp == -bm
     end
 
-    @testset "scaled and signed residual kernels" begin
+    @testset "residual kernel: b - Ax and |a_P x|, one pass for the outer residual and the Krylov stop norm" begin
         R, Dx = zeros(2), zeros(2)
         csr = ([1, 3, 5], [1, 2, 1, 2], [4.0, -1.0, 2.0, 3.0])
         x, b = [1.0, 2.0], [3.0, 7.0]
         XCALibre.Solve._scaled_residual!(CPU(), 2)(R, Dx, csr..., x, b; ndrange=2)
-        KernelAbstractions.synchronize(CPU())
-        @test R == [1.0, 1.0] && Dx == [4.0, 6.0]
-        # one pass for the outer residual and the Krylov stop norm: R holds b - Ax
-        fill!(R, 0.0); fill!(Dx, 0.0)
-        XCALibre.Solve._signed_residual!(CPU(), 2)(R, Dx, csr..., x, b; ndrange=2)
         KernelAbstractions.synchronize(CPU())
         @test R == [1.0, -1.0] && Dx == [4.0, 6.0]
     end

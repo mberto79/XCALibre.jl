@@ -39,29 +39,33 @@ function _distributed_solver(::MixedF32, eqn, dmesh, setup, config; kwargs...)
 end
 
 # as Solve.mixed_solve!: corrections until the global residual meets rtol, a single one unless rtol is
-# below what Float32 attains
+# below what Float32 attains; returns the total iterations and whether the target was met
 function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component) where E
     s = deqn.solver
-    values = result.values
-    _inner_rtol(s) == s.rtol && (_correct!(deqn, result, component, nothing); return values)
-    rnorm = _correct!(deqn, result, component, 0.0)
-    iterations = piterations(s.petsc)
+    if _inner_rtol(s) == s.rtol
+        _, its = _correct!(deqn, result, component, nothing)
+        return its, iszero(its) || pconverged(s.petsc)
+    end
+    rnorm, iterations = _correct!(deqn, result, component, 0.0)
     target = Solve._stop_target(s.atol, s.rtol, rnorm)
     for _ ∈ 2:Solve.MAX_REFINEMENTS
-        _correct!(deqn, result, component, target) ≤ target && return values
-        iterations += piterations(s.petsc)
+        rnorm, its = _correct!(deqn, result, component, target)
+        rnorm ≤ target && return iterations, true
+        iterations += its
     end
     # the last correction is checked without solving again
-    rnorm = _correct!(deqn, result, component, target; solve=false)
-    rnorm ≤ target || (s.root && Solve._warn_unconverged(s.name, Solve._refinement_reason(), iterations,
+    rnorm, _ = _correct!(deqn, result, component, target; solve=false)
+    converged = rnorm ≤ target
+    converged || (s.root && Solve._warn_unconverged(s.name, Solve._refinement_reason(), iterations,
         rnorm, "‖D⁻¹(b - Ax)‖₂", s, (:unconverged_solve, s.name)))
-    values
+    iterations, converged
 end
 
 _inner_rtol(s::MixedPETScSolver) = max(s.rtol, Solve._attainable_rtol(MixedF32()))
 
 # one correction unless the global ‖D⁻¹(b - Ax)‖ meets target (`nothing`: the setup's own), stopping
-# where the serial correction does; returns that norm. Ghosts are refreshed first since r = b - Ax reads them
+# where the serial correction does; returns that norm and the iterations of the correction. Ghosts are
+# refreshed first since r = b - Ax reads them
 function _correct!(deqn, result, component, target; solve=true)
     s, eqn = deqn.solver, deqn.eqn
     values = result.values
@@ -70,7 +74,7 @@ function _correct!(deqn, result, component, target; solve=true)
     launch!(Solve._mixed_residual!, s.n_owned,
         s.r, s.w, s.nzval, _rowptr(A), _colval(A), _nzval(A), eqn.equation.diag_nz, values, _b(eqn, component))
     rnorm = sqrt(MPI.Allreduce(Float64(sum(abs2, s.w)), +, _comm(deqn)))
-    (!solve || Solve._skips_correction(rnorm, target, s)) && return rnorm
+    (!solve || Solve._skips_correction(rnorm, target, s)) && return rnorm, 0
     fill!(s.d, zero(eltype(s.d)))
     # PETSc keeps the matrix between corrections of one solve; s.r stays its right-hand side
     (isnothing(target) || iszero(target)) && passemble!(s.petsc, s.nzval, s.r)
@@ -78,5 +82,5 @@ function _correct!(deqn, result, component, target; solve=true)
     pset_tolerances!(s.petsc, atol_c, rtol_c, Solve._stop_target(atol_c, rtol_c, rnorm))
     psolve!(s.petsc, s.d)
     launch!(Solve._add_correction!, s.n_owned, values, s.d, one(eltype(values)))
-    rnorm
+    rnorm, piterations(s.petsc)
 end

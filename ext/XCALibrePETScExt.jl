@@ -3,7 +3,7 @@ module XCALibrePETScExt
 using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
-import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations,
+import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval
 import XCALibre.Multithread: value_type
@@ -824,6 +824,7 @@ function _report_unconverged(s::XPETScSolver)
 end
 
 piterations(s::XPETScSolver) = Int(LibPETSc.KSPGetIterationNumber(s.petsclib, s.ksp))
+pconverged(s::XPETScSolver) = Integer(LibPETSc.KSPGetConvergedReason(s.petsclib, s.ksp)) > 0
 
 _broke_down(s::XPETScSolver) = LibPETSc.KSPGetConvergedReason(s.petsclib, s.ksp) ∈
     (LibPETSc.KSP_DIVERGED_BREAKDOWN, LibPETSc.KSP_DIVERGED_BREAKDOWN_BICG)

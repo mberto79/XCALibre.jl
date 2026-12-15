@@ -4,19 +4,21 @@ export RunLog, LogSeries
     LogSeries
 
 The log of one solved quantity (`p`, `Ux`, `k`): per iteration, `step`, `initial_residual` (the
-value reported and tested for convergence), `final_residual` (of the last solve) and `iterations`
+value reported and tested for convergence), `final_residual` (of the last solve, `nothing` where not
+computed, see `SolveStats`) and `iterations`
 (linear-solver iterations of all its solves); `tolerance`, the `convergence` of its solver
 settings; `solves`, every solve as `(step, SolveStats)`.
 """
 struct LogSeries{F<:Real}
     step::Vector{Int}
     initial_residual::Vector{F}
-    final_residual::Vector{F}
+    final_residual::Vector{Union{F,Nothing}}
     iterations::Vector{Int}
     tolerance::F
     solves::Vector{Tuple{Int,SolveStats{F}}}
 end
-LogSeries{F}(tolerance) where F = LogSeries{F}(Int[], F[], F[], Int[], F(tolerance), Tuple{Int,SolveStats{F}}[])
+LogSeries{F}(tolerance) where F =
+    LogSeries{F}(Int[], F[], Union{F,Nothing}[], Int[], F(tolerance), Tuple{Int,SolveStats{F}}[])
 
 """
     RunLog
@@ -77,7 +79,7 @@ function _record_equation!(log::RunLog{F}, step, e) where F
         for stats ∈ history
             st = stats[k]
             push!(s.solves, (step, st))
-            its += max(st.iterations, 0)
+            its += st.iterations
             if ok && !isfinite(st.initial_residual)
                 ok = false
                 _non_finite!(log, step, name, e.unknown)
@@ -95,7 +97,7 @@ function _record_residuals!(log::RunLog{F}, r::NamedTuple, step) where F
     ok = true
     for (name, v) ∈ pairs(r)
         s = _series!(log, name, zero(F))
-        push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, F(NaN))
+        push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, nothing)
         push!(s.iterations, 0)
         if ok && !isfinite(v)
             ok = false

@@ -126,7 +126,7 @@ function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG
     copyto!(values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
         workspace.iterations, config)
-    return res
+    return res, workspace.iterations, workspace.converged
 end
 
 _amg_reason(workspace, itmax) = workspace.iterations ≥ itmax ?

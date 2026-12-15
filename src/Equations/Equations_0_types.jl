@@ -57,19 +57,24 @@ Adapt.@adapt_structure StressPart
 """
     SolveStats
 
-Statistics of one linear solve (one component of a vector unknown): `initial_residual`, the scaled
-residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve; `final_residual` (`NaN` where the linear solver
-does not report it); `iterations` (`-1` where not reported); `converged`; `seconds`, host time of
-the call (the device may still be working when it returns).
+Statistics of one linear solve (one component of a vector unknown):
+
+- `initial_residual`: the scaled residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve;
+- `final_residual`: `nothing`, as no linear solver reports the residual after the solve in this norm;
+- `iterations`: iterations of the linear solver (0 when `x₀` already met the tolerances or, on a 2D
+  mesh, for the z component, which is not solved);
+- `converged`: whether the linear solver met its tolerances (`atol`, `rtol` of the solver settings);
+- `seconds`: host time of the solve (of the whole `solve!` call for a vector unknown, the same for each
+  component); the device may still be working when it returns.
 """
 struct SolveStats{F<:Real}
     initial_residual::F
-    final_residual::F
+    final_residual::Union{F,Nothing}
     iterations::Int
     converged::Bool
     seconds::Float64
 end
-SolveStats{F}() where F = SolveStats{F}(F(NaN), F(NaN), 0, false, 0.0)
+SolveStats{F}() where F = SolveStats{F}(F(NaN), nothing, 0, false, 0.0)
 
 # run-time state of a bound equation; the only mutable part
 mutable struct EquationState{N,F}

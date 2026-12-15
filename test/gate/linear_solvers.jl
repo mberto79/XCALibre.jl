@@ -56,14 +56,16 @@ function ls_system(m, s; kind=:scaled, petsc_options="")
     e
 end
 
-# outer residual linsolve! returns, solution in the original numbering, "did not converge" warnings of this rank
+# outer residual linsolve! returns, solution in the original numbering, "did not converge" warnings of this rank,
+# the equation and its SolveStats
 function ls_solve(s; kind=:scaled, x0=WARM, tb=TB, petsc_options="")
     m = ls_mesh(tb)
     e = ls_system(m, s; kind, petsc_options)
     copyto!(e.unknown.values, x0[orig_ids(m)])
     logger = Test.TestLogger(min_level=Warn)
-    res = with_logger(() -> linsolve!(e), logger)
-    res, gather_cells(tb, m, e.unknown.values), [string(l.message) for l ∈ logger.logs if occursin("did not converge", string(l.message))], e
+    st = with_logger(() -> linsolve!(e), logger)
+    st.initial_residual, gather_cells(tb, m, e.unknown.values),
+        [string(l.message) for l ∈ logger.logs if occursin("did not converge", string(l.message))], e, st
 end
 
 # the host matrix of each system, for ‖D⁻¹(b - Ax)‖₂ of a gathered solution
@@ -111,7 +113,7 @@ const RES = Dict{Symbol,Float64}()
 @testset "stop rule: $(nameof(typeof(s))) $(nameof(typeof(pc))) $(nameof(typeof(pr)))" for (s, pc, pr, kind, _) ∈
         filter(r -> TB.name ∈ r[5], PATHS)
     ρ, R0 = 1e-3, LS_R0[kind]
-    res, x, w, e = ls_solve(setup(s, pc, pr; rtol=2ρ); kind)
+    res, x, w, e, st = ls_solve(setup(s, pc, pr; rtol=2ρ); kind)
     r = jacobi_res(kind, x)
     # stops at rtol of ‖D⁻¹(b - Ax₀)‖₂, not on a preconditioned norm far below it
     @test 1e-3*2ρ*R0 ≤ r ≤ slack(pr)*2ρ*R0
@@ -122,11 +124,14 @@ const RES = Dict{Symbol,Float64}()
     _, xs, ws = ls_solve(setup(s, pc, pr; rtol=ρ, atol=ρ*R0); kind)
     (TB.name !== :cuda || !(pc isa AMG)) && @test jacobi_res(kind, xs) ≈ r rtol=1e-6
     @test jacobi_res(kind, xs) ≤ slack(pr)*2ρ*R0
-    _, x0, w0 = ls_solve(setup(s, pc, pr; rtol=0.0, atol=10R0); kind)
+    _, x0, w0, _, st0 = ls_solve(setup(s, pc, pr; rtol=0.0, atol=10R0); kind)
     @test x0 == WARM
     @test isempty(w) && isempty(ws) && isempty(w0)
+    # SolveStats from the solve itself: x₀ meeting the target takes no iteration
+    @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0 && isnothing(st.final_residual)
     # one warning, from the reporting rank, with the Jacobi-scaled residual
-    _, _, wu = ls_solve(setup(s, pc, pr; rtol=0.0, atol=1e-14*R0, itmax=2); kind)
+    _, _, wu, _, stu = ls_solve(setup(s, pc, pr; rtol=0.0, atol=1e-14*R0, itmax=2); kind)
+    @test !stu.converged && stu.iterations > 0
     @test length(wu) == (RANK == 0) && all(m -> occursin(Regex("^$(pname(s, pr)) solve.* did not converge in \\d+ " *
         "iterations .*‖D⁻¹\\(b - Ax\\)‖₂ = "), m), wu)
     if !(pr isa FullPrecision) # below Float32's attainable rtol: refined in one solve

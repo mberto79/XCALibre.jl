@@ -6,7 +6,6 @@ using KernelAbstractions
 using LinearAlgebra
 using Printf
 using StaticArrays
-import Krylov
 
 using XCALibre.Multithread
 using XCALibre.Mesh
@@ -15,7 +14,6 @@ using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
 using XCALibre.Discretise
 using XCALibre.Solve
-using XCALibre.Solve: _krylov_converged
 import XCALibre.Solve: relax!
 import XCALibre.ModelFramework: find_term
 import XCALibre.Multithread: nonvalue

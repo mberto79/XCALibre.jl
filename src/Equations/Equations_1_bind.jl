@@ -88,10 +88,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     sources = _with_stress(model.sources, stress)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs), (), ())
-    if !is_distributed_mesh(mesh)
-        P = isnothing(preconditioner) ? set_preconditioner(solver, eqn) : preconditioner.eqn.preconditioner
-        eqn = ModelEquation(eqn.type, eqn.model, eqn.equation, _workspace(solver, eqn, _first_dir(unknown)...), P)
-    end
+    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown)
     seam = wrap_eqn(eqn, mesh, solver, launch_config(unknown); petsc_options, label=String(name))
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
@@ -211,6 +208,13 @@ _first_dir(::AbstractVectorField) = (XDir(),)
 _reference(needed, presolve, correctors, phi::AbstractVectorField) = nothing
 _reference(needed, presolve, correctors, phi) = !needed ? nothing :
     isnothing(presolve) || correctors > 0 ? _like(phi) : presolve
+
+# serial linear-solver workspace and preconditioner (shared with `preconditioner`, an equation); a
+# distributed mesh solves through PETSc, which has its own (method in Distribute)
+function _with_solver(mesh, eqn, solver, preconditioner, unknown)
+    P = isnothing(preconditioner) ? set_preconditioner(solver, eqn) : preconditioner.eqn.preconditioner
+    ModelEquation(eqn.type, eqn.model, eqn.equation, _workspace(solver, eqn, _first_dir(unknown)...), P)
+end
 
 _like(phi::ScalarField) = similar(phi.values)
 _like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector unknown is not supported"))

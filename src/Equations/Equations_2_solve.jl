@@ -16,36 +16,42 @@ constraints, preconditioner, linear solve; then the bounds and limits of the unk
 equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
 each pass. A vector unknown is solved component by component.
 
-`source` is an extra explicit source of this solve only, added at assembly and removed from the
-right-hand side afterwards: `solve!(U_eqn, -∇p)`. `reference` fixes the value of cell 1.
+`source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
+removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` fixes the value of cell 1.
 
-Returns the `SolveStats` of the solve (a tuple of three for a vector unknown).
+Returns the `SolveStats` of the solve: a tuple of three for a vector unknown, those of the last pass for
+a pressure equation with correctors (every pass is kept in the log).
 """
 solve!(e::Equation; reference=nothing) = _solve!(e, (), reference)
-solve!(e::Equation, source::AbstractSourceTerm; reference=nothing) = _solve!(e, (source,), reference)
+solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference=nothing) =
+    _solve!(e, (source,), reference)
 
 function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
-    t0 = time_ns()
-    config = _config(e)
-    phi = e.unknown
     _save_presolve!(e)
-    res = zero(_float(e.state))
-    for pass ∈ 0:e.correctors
-        e.correctors > 0 && _corrector_pass!(e)
-        _assemble!(e, extra)
-        apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
-        setReference!(e.seam, reference, 1, config)
-        e.correctors > 0 && nonorthogonal_face_correction(e.eqn, e.grad,
-            find_term(Laplacian, e).flux, config; correction=e.correction)
-        _relax_matrix!(e, phi, nothing)
-        isnothing(e.constraint) || e.constraint(e.eqn)
-        _update_preconditioner!(e)
-        res = solve_system!(e.seam, e.setup, phi, nothing, config)
+    stats = _pass!(e, extra, reference)
+    for _ ∈ 1:e.correctors
+        stats = _pass!(e, extra, reference)
     end
     _apply_bounds!(e.bounds, e)
-    _limit!(e.limit, phi)
+    _limit!(e.limit, e.unknown)
     e.state.relaxable = e.relaxation isa Explicit
-    stats = _stats(e, res, t0)
+    stats
+end
+
+# one linear solve, kept in the history: a pressure equation with correctors makes several
+function _pass!(e, extra, reference)
+    t0 = time_ns()
+    config = _config(e)
+    e.correctors > 0 && _corrector_pass!(e)
+    _assemble!(e, extra)
+    apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
+    setReference!(e.seam, reference, 1, config)
+    e.correctors > 0 && nonorthogonal_face_correction(e.eqn, e.grad,
+        find_term(Laplacian, e).flux, config; correction=e.correction)
+    _relax_matrix!(e, e.unknown, nothing)
+    isnothing(e.constraint) || e.constraint(e.eqn)
+    _update_preconditioner!(e)
+    stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), t0)
     _keep!(e.state, (stats,))
     stats
 end
@@ -55,29 +61,31 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     U = e.unknown
     _stress!(e.stress, e)
     _assemble!(e, extra)
-    is3d = _is3d(e.mesh)
-    rx = _component!(e, U.x, XDir(), 1)
-    ry = _component!(e, U.y, YDir(), 2)
-    rz = is3d ? _component!(e, U.z, ZDir(), 3) : zero(_float(e.state))
-    rx, ry, rz = _finish_components(e.seam, e, (rx, ry, rz), is3d)
+    rx = _component!(e, U.x, XDir(), true)
+    ry = _component!(e, U.y, YDir(), false)
+    rz = _is3d(e.mesh) ? _component!(e, U.z, ZDir(), false) : _no_component(e.seam, _float(e.state))
+    results = _finish_components(e.seam, e, (rx, ry, rz))
     foreach(s -> _remove_source!(e, s), extra)
-    stats = (_stats(e, rx, t0), _stats(e, ry, t0), _stats(e, rz, t0))
+    stats = map(r -> _stats(r, t0), results)
     _keep!(e.state, stats)
     stats
 end
 
-function _component!(e, φ, dir, k)
+function _component!(e, φ, dir, first)
     config = _config(e)
     update_equation!(e.eqn, config)
     apply_boundary_conditions!(e.eqn, e.bcs, dir, e.clock.time, config)
     _relax_matrix!(e, φ, dir)
-    k == 1 && _update_preconditioner!(e)
-    _component_solve!(e.seam, e, φ, dir, k)
+    first && _update_preconditioner!(e)
+    _component_solve!(e.seam, e, φ, dir)
 end
 
-# distributed seams (extended in Distribute): one exchange and one reduction for all components
-_component_solve!(seam, e, φ, dir, k) = solve_system!(seam, e.setup, φ, dir, _config(e))
-_finish_components(seam, e, res, is3d) = res
+# (residual, iterations, converged) of each component; distributed seams (extended in Distribute)
+# return local residual sums, reduced with one exchange and one all-reduce for all components
+_component_solve!(seam, e, φ, dir) = solve_system!(seam, e.setup, φ, dir, _config(e))
+_finish_components(seam, e, results) = results
+# the z component of a 2D mesh is not solved
+_no_component(seam, F) = (zero(F), 0, true)
 
 _float(::EquationState{N,F}) where {N,F} = F
 
@@ -117,12 +125,12 @@ _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 """
     linsolve!(eqn)
 
-Solves the assembled scalar equation `eqn` with its solver settings and returns the scaled
-residual before the solve.
+Solves the assembled scalar equation `eqn` with its solver settings and returns its `SolveStats`.
 """
 function linsolve!(e::Equation{<:AbstractScalarField})
+    t0 = time_ns()
     _update_preconditioner!(e)
-    solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e))
+    _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e)), t0)
 end
 
 """
@@ -186,9 +194,7 @@ end
 end
 
 _keep!(s::EquationState, stats) = (s.stats = stats; s.logged && push!(s.history, stats); nothing)
-_stats(e::Equation, res, t0) = SolveStats(res, oftype(res, NaN), _linsolve_info(e.eqn.solver)..., (time_ns() - t0)/1e9)
-_linsolve_info(ws::Krylov.KrylovWorkspace) = (Krylov.iteration_count(ws), _krylov_converged(ws))
-_linsolve_info(ws) = (-1, true)
+_stats((res, iterations, converged), t0) = SolveStats(res, nothing, iterations, converged, (time_ns() - t0)/1e9)
 
 # NEW SECTION: bounds
 

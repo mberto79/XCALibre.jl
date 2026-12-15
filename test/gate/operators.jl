@@ -414,7 +414,7 @@ if TB.name === :cpu
     end
 
     # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face
-    @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s)))" for s ∈ (Linear(), Upwind(), VanLeerScheme())
+    @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s)))" for s ∈ (Linear(), Upwind(), TVD(VanLeer()))
         mesh = test_mesh_2d(6, 4)
         bcs = assign(region=mesh, (φ=[construct_periodic(mesh, CPU(), :left, :right)..., Zerogradient(:bottom), Zerogradient(:top)],)).φ
         c, n = mesh.cell_centre, length(mesh.cells)
@@ -463,7 +463,7 @@ if TB.name === :cpu
         φ.values .= sin.(1:length(QUAD.cells)); g.x.values .= cos.(1:length(QUAD.cells))
         interpolate_upwind!(a, φ, mdotf, CFG); interpolate!(b, φ, Upwind(), mdotf, ())
         @test a.values == b.values
-        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(b, φ, VanLeerScheme(), mdotf, (); grad=g)
+        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(b, φ, TVD(VanLeer()), mdotf, (); grad=g)
         @test a.values == b.values
     end
 

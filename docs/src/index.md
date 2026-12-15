@@ -69,6 +69,7 @@ The list of turbulence models available is expected to expand. The following tur
 * Upwind - first order upwind-biased scheme for divergence terms
 * LUST (divergence) - mixed order upwind-biased scheme for divergence terms
 * LinearUpwind (divergence) - second order upwind scheme (deferred correction); `Limited(s)` bounds the face value of any convection scheme
+* TVD(limiter) (divergence) - bounded second order scheme with the `VanLeer()`, `MinMod()` or `Superbee()` limiter
 * Midpoint - skew-corrected scheme for gradient calculations
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * SteadyState - dummy scheme used to dispatch solvers for operation in steady mode

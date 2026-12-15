@@ -278,7 +278,7 @@ is_connection(::AbstractPeriodic) = true
 end
 
 # a face pair seen from the parent cell P (face fID) as an interior face to the cell across N, moved back by
-# `transform`: the properties of `OrientedFace`, with weight, delta and e defined as for an interior face
+# `transform`: the properties of `OrientedFace`, with the weight defined as for an interior face
 struct ConnectionFace{FS,CS,I,C,T}
     faces::FS
     cells::CS
@@ -295,10 +295,7 @@ end
 @inline _pair_property(f, ::Val{:dPN}) = _centre_N(f) - getfield(f, :cells).centre[getfield(f, :P)]
 @inline _pair_property(f, ::Val{:normal}) = getfield(f, :faces).normal[getfield(f, :fID)]
 @inline _pair_property(f, ::Val{:area}) = getfield(f, :faces).area[getfield(f, :fID)]
-@inline _pair_property(f, ::Val{:weight}) = _pair_geometry(f)[1]
-@inline _pair_property(f, ::Val{:delta}) = _pair_geometry(f)[2]
-@inline _pair_property(f, ::Val{:e}) = _pair_geometry(f)[3]
-@inline _pair_geometry(f) = weight_delta_e(f.dP, f.dN, f.dPN, f.normal)
+@inline _pair_property(f, ::Val{:weight}) = weight_delta_e(f.dP, f.dN, f.dPN, f.normal)[1]
 
 # the parent face and cell of the pair, and the cell across, seen from either patch
 @inline function _periodic_pair(bc::AbstractPeriodic, faces, cellID, fID, i)

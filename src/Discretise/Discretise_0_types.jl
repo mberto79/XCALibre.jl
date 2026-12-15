@@ -2,7 +2,8 @@ export AbstractScheme, AbstractBoundary
 export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, VanLeerScheme
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
+export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, BoundedUpwind, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson
@@ -102,17 +103,37 @@ upwind values.
 struct LinearUpwind <: ConvectionScheme end
 
 @doc raw"""
-    VanLeerScheme <: ConvectionScheme
+    FluxLimiter
 
-The upwind value plus the van Leer limited share of the difference to the downwind cell: with the
-upwind and downwind cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``,
-``\phi_f = \phi_U + \frac{1}{2}\psi(r)\Delta``, ``\psi(r) = (r + |r|)/(1 + |r|)`` and
-``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta``, the face value of the VOF
-alpha transport. The face value lies between ``\phi_U`` and ``\phi_D``; with this ratio it is first
-order on smooth fields. The matrix holds the upwind coefficients and the limited part is added
-explicitly, so the cell gradient is required. Not the `VanLeer` slope limiter of `MUSCL`.
+A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD` and
+`MUSCL`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
+`limiter_value(::MyLimiter, r)`; it is TVD when ``0 \le \psi(r) \le \min(2r, 2)``.
 """
-struct VanLeerScheme <: ConvectionScheme end
+abstract type FluxLimiter end
+
+@doc raw"""Van Leer limiter: ``\psi(r) = (r + |r|)/(1 + |r|)``."""
+struct VanLeer <: FluxLimiter end
+
+@doc raw"""MinMod limiter (most diffusive TVD): ``\psi(r) = \max(0, \min(1, r))``."""
+struct MinMod <: FluxLimiter end
+
+@doc raw"""Superbee limiter (least diffusive TVD): ``\psi(r) = \max(0, \min(2r, 1), \min(r, 2))``."""
+struct Superbee <: FluxLimiter end
+
+@doc raw"""
+    TVD(limiter::FluxLimiter)
+
+Total variation diminishing convection scheme, e.g. `TVD(VanLeer())`. With the upwind and downwind
+cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``, the face value is
+``\phi_f = \phi_U + \frac{1}{2}\psi(r)\Delta`` with
+``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``, the ratio of `Limited`.
+It lies between ``\phi_U`` and ``\phi_D`` and is second order on smooth fields away from extrema.
+The matrix holds the upwind coefficients and the limited part is added explicitly, so the cell
+gradient is required.
+"""
+struct TVD{L<:FluxLimiter} <: ConvectionScheme
+    limiter::L
+end
 
 @doc raw"""
     Limited(scheme::ConvectionScheme)

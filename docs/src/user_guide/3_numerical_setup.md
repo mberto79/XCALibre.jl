@@ -62,9 +62,9 @@ where the time derivative of the previous step is kept by the equation's `Time` 
 | LinearUpwind | 2nd order upwind scheme: upwind matrix coefficients with an explicit (deferred) correction of the face value from the upwind-cell gradient |
 | Limited(s) | The face value of scheme `s` limited per face with the downwind value (TVD bound), added explicitly; needs a gradient of the transported field |
 | LimitedLinearUpwind | `Limited(LinearUpwind())` |
-| VanLeerScheme | Upwind value plus the van Leer limited share of the downwind difference (the VOF alpha face value), added explicitly; bounded between the upwind and downwind values, first order; needs a gradient of the transported field |
+| TVD(limiter) | Upwind value plus the share ``\psi(r)/2`` of the downwind difference, with the limiter `VanLeer()`, `MinMod()` or `Superbee()` (also used by `MUSCL`), added explicitly; bounded between the upwind and downwind values, second order on smooth fields; needs a gradient of the transported field |
 
-`Upwind`, `BoundedUpwind`, `LinearUpwind`, `LimitedLinearUpwind`, `VanLeerScheme` and `LUSTDC` keep the matrix diagonally dominant. `Linear` and `LUST` put central-difference coefficients in the matrix, which loses diagonal dominance where convection dominates and allows oscillations across discontinuities. `Limited(s)` keeps the matrix of `s`.
+`Upwind`, `BoundedUpwind`, `LinearUpwind`, `LimitedLinearUpwind`, `TVD` and `LUSTDC` keep the matrix diagonally dominant. `Linear` and `LUST` put central-difference coefficients in the matrix, which loses diagonal dominance where convection dominates and allows oscillations across discontinuities. `Limited(s)` keeps the matrix of `s`.
 
 `LinearUpwind` reconstructs the face value of the upwind cell `U` as ``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``; the reconstruction is exact for linear fields on any mesh, and the gradient limiter set for the field (`Schemes(limiter=...)`) is applied to the gradient used. A gradient limiter reduces over- and undershoots but does not remove them from a steady solution; `LimitedLinearUpwind` also bounds the face value between the upwind and downwind cell values and falls back to upwind at local extrema. Both schemes use upwind values on boundary faces.
 

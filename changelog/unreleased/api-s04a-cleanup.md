@@ -41,5 +41,7 @@
 * fixed: The interface and film Courant numbers and the MULES predictor include the flux through boundary faces; before, they skipped open patches and periodic pairs.
 * added: `check_conventions` rule `periodic`: solver and model code reaches periodic face pairs through `connection_loop!`, `face_term!` and the connected interpolations, not by naming periodic types.
 * changed: Linear face values and coefficients on a periodic pair share the interior-face weight; rD, ∇α and drift used the face-distance weight, equal on planar seams, so results change by round-off.
-* added: `interpolate!(φf, φ, scheme, flux, bcs[, time]; grad)` gives face values of any convection scheme, periodic pairs included. `VanLeerScheme()` is a convection scheme (the VOF van Leer face value).
-* deprecated: `interpolate_upwind!(φf, φ, ṁf, config)` and `interpolate_vanleer!(φf, φ, ∇φ, ṁf, config)`; use `interpolate!(φf, φ, Upwind(), ṁf, ())` and `interpolate!(φf, φ, VanLeerScheme(), ṁf, (); grad=∇φ)`.
+* added: `interpolate!(φf, φ, scheme, flux, bcs[, time]; grad)` gives face values of any convection scheme, periodic pairs included.
+* deprecated: `interpolate_upwind!(φf, φ, ṁf, config)` and `interpolate_vanleer!(φf, φ, ∇φ, ṁf, config)`; use `interpolate!(φf, φ, Upwind(), ṁf, ())` and `interpolate!(φf, φ, TVD(VanLeer()), ṁf, (); grad=∇φ)`.
+* added: Convection scheme `TVD(limiter)`, ``\phi_f = \phi_U + \psi(r)(\phi_D - \phi_U)/2`` with the ratio of `Limited`; the limiters `VanLeer`, `MinMod`, `Superbee` (exported as before, now subtypes of the new `FluxLimiter`) serve `TVD` and `MUSCL`.
+* fixed: VOF and mixture alpha and drift face values use `TVD(VanLeer())`; the old van Leer ratio lacked the −1 (first order), so their results change.

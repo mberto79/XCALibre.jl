@@ -15,4 +15,4 @@ Calculate.div!(phi::ScalarField, psif::Union{FaceScalarField,FaceVectorField}, c
 # exported upwind and van Leer face values of 0.7.2, kept until 0.8.0
 export interpolate_upwind!, interpolate_vanleer!
 interpolate_upwind!(phif, phi, mdotf, config) = interpolate!(phif, phi, Upwind(), mdotf, ())
-interpolate_vanleer!(phif, phi, grad, mdotf, config) = interpolate!(phif, phi, VanLeerScheme(), mdotf, (); grad)
+interpolate_vanleer!(phif, phi, grad, mdotf, config) = interpolate!(phif, phi, TVD(VanLeer()), mdotf, (); grad)

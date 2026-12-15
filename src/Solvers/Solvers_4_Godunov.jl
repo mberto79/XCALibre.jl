@@ -1,4 +1,4 @@
-export godunov!, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL, VanLeer, MinMod, Superbee
+export godunov!, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
 # Outlet backflow a stagnant ghost; viscous Wall heat flux is selected by bc_T (Dirichlet isothermal, Neumann/physical adiabatic).
@@ -14,19 +14,10 @@ struct HLLC end
 # Spatial reconstruction types
 # ============================================================
 
-"""Van Leer smooth limiter: ψ(r) = (r + |r|) / (1 + |r|)"""
-struct VanLeer end
-
-"""MinMod limiter (most diffusive TVD): ψ(r) = max(0, min(1, r))"""
-struct MinMod end
-
-"""Superbee limiter (least diffusive TVD): ψ(r) = max(0, min(2r, 1), min(r, 2))"""
-struct Superbee end
-
 """
     MUSCL{L}()
 
-2nd-order MUSCL reconstruction with slope limiter `L` (VanLeer, MinMod, or Superbee).
+2nd-order MUSCL reconstruction with slope limiter `L` (a `FluxLimiter`: VanLeer, MinMod, or Superbee).
 Set via `reconstruction = MUSCL{VanLeer}()` in the schemes NamedTuple.
 """
 struct MUSCL{L}
@@ -63,14 +54,6 @@ const RK5 = RKJST{5}
 _rk_alpha(::RKJST{3}) = (0.1481, 0.4, 1.0)
 _rk_alpha(::RKJST{4}) = (1/4, 1/3, 1/2, 1.0)
 _rk_alpha(::RKJST{5}) = (1/4, 1/6, 3/8, 1/2, 1.0)
-
-# ============================================================
-# Limiter functions
-# ============================================================
-
-@inline limiter_value(::VanLeer,  r::T) where T = (r + abs(r)) / (one(T) + abs(r))
-@inline limiter_value(::MinMod,   r::T) where T = max(zero(T), min(one(T), r))
-@inline limiter_value(::Superbee, r::T) where T = max(zero(T), min(2*r, one(T)), min(r, 2*one(T)))
 
 # NEW SECTION: MUSCL reconstruction, scalar and vector helpers
 

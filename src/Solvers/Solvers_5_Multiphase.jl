@@ -321,7 +321,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
     interpolate!(alphaf_upwind, alpha, Upwind(), mdotf, boundaries.alpha, time)
-    interpolate!(alphaf_HO, alpha, VanLeerScheme(), mdotf, boundaries.alpha, time; grad=∇alpha)
+    interpolate!(alphaf_HO, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
@@ -343,7 +343,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
-    interpolate!(alphaf, alpha, VanLeerScheme(), mdotf, boundaries.alpha, time; grad=∇alpha)
+    interpolate!(alphaf, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
     return nothing
 end
 
@@ -351,7 +351,7 @@ end
 function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs)
     interpolate!(Urf, Ur, Linear(), nothing, BCs)
     grad!(∇Ur)
-    interpolate!(Urf, Ur, VanLeerScheme(), mdotf, BCs; grad=∇Ur)
+    interpolate!(Urf, Ur, TVD(VanLeer()), mdotf, BCs; grad=∇Ur)
     zero_boundary_faces!(Urf, BCs)
 end
 

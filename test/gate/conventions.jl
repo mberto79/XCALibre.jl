@@ -98,17 +98,10 @@ end
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
     for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), LimitedLinearUpwind(),
-             Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())))
+             Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
+             TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)
     end
-end
-
-# VanLeerScheme keeps the ratio of the VOF solver, r = 2(∇φ)_U⋅d/Δ without the -1: first order, so no order check
-CPU_RUN && @testset "VanLeerScheme contract, consistency and assembly" begin
-    T, mesh = XCALibre.Testing, test_mesh_2d(8, 8; skew=0.2, jitter=0.15)
-    T._contract(VanLeerScheme())
-    T._consistency(VanLeerScheme(), mesh)
-    T._assembly(VanLeerScheme(), mesh)
 end
 
 # records results without printing or throwing, so failing schemes can be tested

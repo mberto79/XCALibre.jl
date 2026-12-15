@@ -62,7 +62,7 @@ end
     interpolate!(φf, φ, scheme, flux, bcs, time; grad=nothing)
 
 Fills `φf` with the face values of the scalar or vector field `φ` given by the convection scheme
-`scheme` (`Linear()`, `Upwind()`, `VanLeerScheme()`, ...) for the face flux `flux` (`nothing` when
+`scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
 the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
 `requires` it. Interior faces and the face pairs of the periodic patches in `bcs` take the
 scheme's value. Boundary faces take the values of `bcs` at `time`; without `time` they take the

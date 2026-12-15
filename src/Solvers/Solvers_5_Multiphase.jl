@@ -131,6 +131,7 @@ function setup(algorithm::MULTIPHASE, state)
         (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
             tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
             Ur, Urf, ∇Ur=Grad(Ur; region=state.region, bcs=Prefilled(), buffer=Urf),
+            Urdotf=FaceScalarField(mesh), alphaf_drift=FaceScalarField(mesh),
             ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U))
     else
         nothing
@@ -145,7 +146,6 @@ function setup(algorithm::MULTIPHASE, state)
     kappaf = mp_model isa VOF ? FaceScalarField(mesh) : ConstantScalar(zero(TF))
 
     phirf  = FaceScalarField(mesh)
-    Urdotf = FaceScalarField(mesh)
     Hv     = VectorField(mesh)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
@@ -157,7 +157,7 @@ function setup(algorithm::MULTIPHASE, state)
         divHv, phi_g, phi_gf, mules, gh, ghf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
         turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Uface, Hvface, rD, tflux,
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD, tflux,
         dt_control)
 end
 
@@ -178,7 +178,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_g, phi_gf, mules, gh,
         ghf, rho_prev, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Urdotf, Hv, Hvface, rD, tflux) = solver
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, tflux) = solver
     (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiHf, phiAf,
        Pplus, Pminus, alpha_star, Rplus, Rminus,
@@ -197,7 +197,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     update_models!(solver, BeforeFlow())
 
     if mp_model isa Mixture
-        (; U_prev, ∇U, DUmDt, Ur, Urf, ∇Ur, g_vec, diameter, tau_d_field, Sc_t) = mixture
+        (; U_prev, ∇U, DUmDt, Ur, Urf, ∇Ur, Urdotf, g_vec, diameter, tau_d_field, Sc_t) = mixture
         @. U_prev.x.values = U.x.values
         @. U_prev.y.values = U.y.values
         @. U_prev.z.values = U.z.values
@@ -214,7 +214,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     # Bounded alpha eqn. transport via MULES
     advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
-                   alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
+                   alpha_prev, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiHf, phiAf,
                    alpha_fluxf, div_alpha, div_mdotf,
                    Pplus, Pminus, alpha_star, Rplus, Rminus,
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
@@ -283,7 +283,7 @@ target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
 @inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
 
 function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
-                        alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,
+                        alpha_prev, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiHf, phiAf,
                         alpha_fluxf, div_alpha, div_mdotf,
                         Pplus, Pminus, alpha_star, Rplus, Rminus,
                         alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
@@ -302,7 +302,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
-    high_order_alpha_flux!(mp_model, phiHf, mdotf, alphaf_HO, alphaf_upwind, phirf, Urdotf)
+    high_order_alpha_flux!(mp_model, phiHf, mdotf, alphaf_HO, phirf, alpha, mixture, boundaries.alpha, time)
 
     @. phiAf.values = phiHf.values - phiLf.values
 
@@ -339,13 +339,17 @@ end
 alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
 
 # This needs to be generalised as part of a more comprehensive high-order scheme implementation
-high_order_alpha_flux!(::VOF, phiHf, mdotf, alphaf_HO, alphaf_upwind, phirf, Urdotf) =
+high_order_alpha_flux!(::VOF, phiHf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time) =
     @. phiHf.values = mdotf.values * alphaf_HO.values +
                         phirf.values * alphaf_HO.values * (1.0 - alphaf_HO.values)
 
-high_order_alpha_flux!(::Mixture, phiHf, mdotf, alphaf_HO, alphaf_upwind, phirf, Urdotf) =
+# drift flux of the dispersed phase 1 - α with α upwind by the drift flux's own sign, as OpenFOAM's driftFlux
+function high_order_alpha_flux!(::Mixture, phiHf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
+    (; Urdotf, alphaf_drift) = mixture
+    interpolate!(alphaf_drift, alpha, Upwind(), Urdotf, BCs, time)
     @. phiHf.values = mdotf.values * alphaf_HO.values -
-                        Urdotf.values * alphaf_upwind.values * (1.0 - alphaf_upwind.values)
+                        Urdotf.values * alphaf_drift.values * (1.0 - alphaf_drift.values)
+end
 
 
 # This needs to be turned into a fused kernel for performance

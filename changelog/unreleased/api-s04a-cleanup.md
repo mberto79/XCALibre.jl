@@ -49,3 +49,4 @@
 * fixed: The kinetic-energy gradient of the second-order h + K energy equation crosses periodic seams as h does; it was zero-gradient there, so ∇(h + K) broke at the seam.
 * changed: `multiphase!` with `ncorrectors > 0` raises an `ArgumentError` instead of ignoring it; correcting p_rgh alone breaks hydrostatic balance, its gravity and surface-tension face terms being uncorrected.
 * changed: A multiphase case whose periodic shift is not perpendicular to gravity is refused at set-up; both faces of a pair take one g·h, exact only for g ⊥ shift.
+* fixed: The mixture drift flux −U_r·S α(1−α) takes α upwind by the drift flux's own sign, as in OpenFOAM's driftFlux, not by the mass flux; mixture results change slightly.

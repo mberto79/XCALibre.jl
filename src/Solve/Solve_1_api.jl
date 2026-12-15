@@ -544,7 +544,7 @@ end
 
     @inbounds begin
         cIndex = diag_nz[cellID]
-        b[cellID] = nzval[cIndex]*pRef
+        b[cellID] += nzval[cIndex]*pRef
         nzval[cIndex] += nzval[cIndex]
     end
 end

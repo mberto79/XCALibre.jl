@@ -433,7 +433,12 @@ if TB.name === :cpu
         relax!(p_eqn; final=true) # final_relax 1: the solution as solved
         @test p.values == solved
         @test_throws ArgumentError relax!(p_eqn)
-        shown = sprint(show, MIME"text/plain"(), p_eqn)
+        # a reference anchors cell 1 at its value and keeps that cell's balance: closed domain, zero-sum source
+        zg = assign(region=mesh, (q = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],)).q
+        s.values .= x .- sum(x)/length(x)
+        solve!(Equation(-Laplacian(one, q) == -Source(s); kw..., name=:q, bcs=zg, relaxation=nothing); reference=0.25)
+        @test abs(q.values[1] - 0.25) < 1e-8
+        shown =sprint(show, MIME"text/plain"(), p_eqn)
         @test occursin("Equation for p (scalar)", shown) && occursin("Laplacian", shown) && occursin("Explicit()", shown)
         @test sprint(show, p_eqn) == "Equation(p)"
         @test_throws ArgumentError relax!(Equation(-Laplacian(one, p) == 0; kw...))

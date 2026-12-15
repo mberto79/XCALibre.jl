@@ -17,7 +17,8 @@ equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing
 each pass. A vector unknown is solved component by component.
 
 `source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
-removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` fixes the value of cell 1.
+removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
+to that value: its diagonal is doubled and diagonal × `reference` added to its right-hand side.
 
 Returns the `SolveStats` of the solve: a tuple of three for a vector unknown, those of the last pass for
 a pressure equation with correctors (every pass is kept in the log).

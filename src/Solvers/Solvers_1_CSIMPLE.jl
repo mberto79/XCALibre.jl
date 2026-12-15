@@ -14,7 +14,7 @@ Compressible variant of the SIMPLE algorithm with a sensible enthalpy transport 
 - `model` reference to a `Physics` model defined by the user.
 - `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
 - `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC. Incompressible solvers only (default = `nothing`)
+- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
 - `ncorrectors` number of non-orthogonality correction loops (default = `0`)
 - `inner_loops` not used by this solver (default = `0`)
 - `transpose_stress` include the explicit viscous stress ∇·(μ_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
@@ -177,7 +177,7 @@ end
 function iterate!(solver::Bound{<:SteadyCompressible})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rDt, rhorDf, mdotf, pconv, Psif, Uf, pf,
         Hvface, pface, div_Hv) = solver
-    (; pref, ncorrectors) = solver.params
+    (; pref) = solver.params
     (; rhof) = model.fluid
     (; schemes, boundaries) = config
 
@@ -209,8 +209,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     div!(div_Hv)
     consistent_cells!(solver.params, solver)
 
-    # the uncorrected solve takes no reference, as before
-    solve!(p_eqn; reference=ncorrectors > 0 ? pref : nothing)
+    solve!(p_eqn; reference=pref)
 
     # Correct pressure-dependent fluxes before under-relaxing cell pressure.
     grad!(∇p)

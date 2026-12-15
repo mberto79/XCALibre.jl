@@ -11,7 +11,7 @@ Compressible and transient variant of the PISO algorithm with a sensible enthalp
 - `model` reference to a `Physics` model defined by the user.
 - `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
 - `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC. Incompressible solvers only (default = `nothing`)
+- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
 - `ncorrectors` number of non-orthogonality correction loops (default = `0`)
 - `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
 - `outer_loops` passes over momentum, energy and pressure per time step, so that the density of
@@ -64,7 +64,7 @@ end
 function iterate!(solver::Bound{<:CPISO})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, Uf, pf,
         Hvface, pface, div_Hv, tflux) = solver
-    (; pref, ncorrectors, inner_loops) = solver.params
+    (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
     (; schemes, boundaries) = config
     clock = solver.region.clock
@@ -105,8 +105,7 @@ function iterate!(solver::Bound{<:CPISO})
         end
         div!(div_Hv)
 
-        # the uncorrected solve takes no reference, as before
-        solve!(p_eqn; reference=ncorrectors > 0 ? pref : nothing)
+        solve!(p_eqn; reference=pref)
 
         # All pressure-dependent fluxes use the unrelaxed pressure solution.
         grad!(∇p)

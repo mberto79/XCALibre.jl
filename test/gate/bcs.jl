@@ -1,0 +1,594 @@
+# Boundary conditions: physical constraints, NeumannFunction, Robin, DirichletFunction face values and
+# flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
+include(joinpath(@__DIR__, "common.jl"))
+
+tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
+    rtol=1e-8, atol=1e-12, itmax=2000, kw...)
+
+const HOST = (hardware=Hardware(backend=CPU(), workgroup=1024),)
+
+# face IDs of patch `name` on a host, GPU or distributed mesh
+patch_faces(mesh, name) = (b = get_boundaries(mesh.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
+
+# f(fID) at the owner cell of each face of patch `name`, zero elsewhere; host, original cell order
+function patch_cells(f, tb, m, name, T)
+    out = zeros(T, length(m.cell_volume))
+    owner = Array(m.boundary_cellsID)
+    for fID ∈ patch_faces(m, name)
+        out[owner[fID]] = f(fID)
+    end
+    gather_cells(tb, m, out)
+end
+
+flow_cells(tb, m, model) = [SVector(u..., p) for (u, p) ∈
+    zip(host_cells(tb, m, model.momentum.U), host_cells(tb, m, model.momentum.p))]
+
+bc_args(term, cID, cells, faces, fID, i, comp) = (term, Int[], Int[], Float64[], cID, cID, cells, faces, fID, i, comp, 0.0)
+
+# NEW SECTION: physical constraints (functor internals, CPU only)
+if TB.name === :cpu
+    @testset "physical vector boundary diffusion coefficients" begin
+        mesh = test_mesh_3d(5, 5, 5; lengths=(1e-4, 1e-4, 1e-4), integer_type=Int64) # old cavity scale: atol 10eps is absolute
+        U = VectorField(mesh)
+        initialise!(U, [2.0, 3.0, 4.0])
+        term = Laplacian{Linear}(ConstantScalar(2.0), U)
+        fID = first(mesh.boundaries[1].IDs_range)
+        cID = mesh.boundary_cellsID[fID]
+        original = mesh.faces[fID]
+        normal = SVector(1.0, 1.0, 0.0)*inv(sqrt(2.0))
+        face = Face3D(original.nodes_range, original.ownerCells, original.centre, normal, original.e,
+            original.area, original.delta, original.weight)
+        faces = copy(mesh.faces)
+        faces[fID] = face
+        wall_value = SVector(0.5, -0.5, 1.0)
+        wall, fixed = Wall(1, wall_value, fID:fID), Dirichlet(1, wall_value, fID:fID)
+        rotating = RotatingWall(1, XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
+            axis=SVector(0.0, 0.0, 1.0), rpm=60.0), fID:fID)
+        slip, symmetry, extrapolated = Slip(1, 0.0, fID:fID), Symmetry(1, 0.0, fID:fID), Extrapolated(1, 0.0, fID:fID)
+        laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta
+        vn = dot(U[cID], normal)*normal
+        for component ∈ (XDir(), YDir(), ZDir())
+            args = bc_args(term, cID, mesh.cells, faces, fID, 1, component)
+            @test wall(args...) == fixed(args...)
+            @test slip(args...) == symmetry(args...)
+            ac, su = slip(args...)
+            @test ac*U[cID][component.value] - su ≈ laplacian_ap*vn[component.value] atol=10eps(Float64)
+        end
+
+        Uf = FaceVectorField(mesh)
+        n = original.normal
+        for bc ∈ (slip, symmetry)
+            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.boundary_cellsID, 0.0, fID)
+            @test Uf[fID] ≈ U[cID] - dot(U[cID], n)*n
+            @test dot(Uf[fID], n) ≈ 0.0 atol=10eps(Float64)
+        end
+
+        phi = ScalarField(mesh)
+        initialise!(phi, 7.0)
+        phif = FaceScalarField(mesh)
+        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.boundary_cellsID, 0.0, fID)
+        @test phif[fID] == phi[cID]
+
+        ex_ap, ex_su = extrapolated(bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing)...)
+        @test ex_ap != 0.0
+        @test ex_ap*phi[cID] - ex_su == 0.0
+
+        previous = copy(phi.values)
+        phi[cID] = 9.0
+        pressure_flux = FaceScalarField(mesh)
+        initialise!(pressure_flux, 2.0)
+        corrected_flux = FaceScalarField(mesh)
+        expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
+        XCALibre.Solvers.correct_extrapolated_mass_flux_dispatch!((Zerogradient(1, 0.0, fID:fID),), extrapolated.ID,
+            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, fID)
+        @test corrected_flux[fID] ≈ expected_correction
+        initialise!(corrected_flux, 0.0)
+        XCALibre.Solvers.correct_extrapolated_mass_flux_dispatch!((Dirichlet(1, wall_value, fID:fID),), extrapolated.ID,
+            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, fID)
+        @test iszero(corrected_flux[fID])
+
+        mdot = FaceScalarField(mesh)
+        for scheme ∈ (Linear, Upwind, LUST, BoundedUpwind), flux ∈ (-3.0, 3.0)
+            mdot[fID] = flux
+            vector_term, scalar_term = Divergence{scheme}(mdot, U), Divergence{scheme}(mdot, phi)
+            for component ∈ (XDir(), YDir(), ZDir())
+                args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1, component)
+                k = component.value
+                coefficients = symmetry(args...)
+                @test coefficients == slip(args...)
+                if scheme === BoundedUpwind
+                    @test wall(args...) == fixed(args...)
+                    wall_ac, wall_su = wall(args...)
+                    @test wall_ac*U[cID][k] - wall_su ≈ flux*(wall_value[k] - U[cID][k])
+                    rot_ac, rot_su = rotating(args...)
+                    @test rot_ac*U[cID][k] - rot_su ≈ flux*(rotating.value(face)[k] - U[cID][k])
+                end
+                ac, su = coefficients
+                vc = U[cID]
+                vp = vc - dot(vc, normal)*normal
+                @test ac*vc[k] - su ≈ (scheme === BoundedUpwind ? flux*(vp[k] - vc[k]) : flux*vp[k])
+            end
+            args = bc_args(scalar_term, cID, mesh.cells, faces, fID, 1, nothing)
+            coefficients = symmetry(args...)
+            @test coefficients == slip(args...)
+            ac, su = coefficients
+            @test ac*phi[cID] - su ≈ (scheme === BoundedUpwind ? 0.0 : flux*phi[cID])
+        end
+    end
+end
+
+# NEW SECTION: NeumannFunction, g = ∇φ⋅n from g(coords, time, index)
+nf_exact(x) = exp(x[1])*sin(x[2]) # harmonic
+nf_dx(x) = exp(x[1])*sin(x[2])
+nf_dy(x) = exp(x[1])*cos(x[2])
+nf_left(x, t, i) = nf_exact(x)
+nf_bottom(x, t, i) = -nf_dy(x)
+nf_top(x, t, i) = 0.5*t*nf_dy(x) # t = 2 gives g
+nf_gs(x, t, i) = t*x[1] + i
+nf_gv(x, t, i) = SVector(t*x[1], -i, 2.0)
+nf_gv_ghost(x, t, i) = SVector(t*x[1], -i, 0.5)
+nf_gv_sn(x, t, i) = SVector(t*x[1], i, 0.0)
+const NF_G, NF_GV = 1.7, SVector(0.4, -1.1, 2.5)
+nf_g(x, t, i) = NF_G
+nf_gvec(x, t, i) = NF_GV
+nf_zero(x, t, i) = 0.0
+nf_zero3(x, t, i) = SVector(0.0, 0.0, 0.0)
+nf_inflow(x, t, i) = SVector(4*x[2]*(1 - x[2]), 0.0, 0.0)
+const NF_SHEAR = 0.5
+nf_couette(x, t, i) = SVector(NF_SHEAR*x[2], 0.0, 0.0)
+nf_shear(x, t, i) = SVector(NF_SHEAR, 0.0, 0.0)
+
+# gradient stored per local face index, to check the `index` argument
+struct NFTable{V} <: XCALibreUserFunctor
+    g::V
+end
+(f::NFTable)(x, t, i) = f.g[i]
+
+# -∇·∇φ = 0 assembled with BCs and solved directly
+function nf_laplace(mesh, BCs; time)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),),
+        schemes=(T=Schemes(laplacian=Linear),), runtime=Runtime(iterations=1, write_interval=-1, time_step=1),
+        hardware=HOST.hardware, boundaries=(T=BCs,))
+    T = ScalarField(mesh)
+    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(T, BCs)
+    discretise!(model, T, config)
+    apply_boundary_conditions!(model, BCs, nothing, time, config)
+    Matrix(model.equation.A.parent) \ copy(model.equation.b)
+end
+
+function nf_laplace_error(n; time=2.0)
+    mesh = test_mesh_2d(n, n; integer_type=Int64)
+    gright = NFTable([nf_dx(mesh.face_centre[f]) for f ∈ patch_faces(mesh, :right)])
+    BCs = assign(region=mesh, (T=[DirichletFunction(:left, nf_left), NeumannFunction(:right, gright),
+        NeumannFunction(:bottom, nf_bottom), NeumannFunction(:top, nf_top)],)).T
+    maximum(abs.(nf_laplace(mesh, BCs; time) .- nf_exact.(mesh.cells.centre)))
+end
+
+const NF_MESH = test_mesh_2d(8, 8)
+
+# steady channel on the unit square: inlet Uin, wall bottom; flow cells (U, p)
+function nf_channel(tb, Uin, Uout, pin, Utop; iterations=40)
+    m = backend_mesh(tb, NF_MESH)
+    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=0.1), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-12, atol=1e-15)
+    bcs = (U=[DirichletFunction(:left, Uin), Uout, Wall(:bottom, [0.0, 0.0, 0.0]), Utop],
+        p=[pin, Dirichlet(:right, 0.0), Wall(:bottom), Zerogradient(:top)])
+    config = Configuration(solvers=(U=s(0.8), p=s(0.3)), schemes=(U=Schemes(divergence=Upwind), p=Schemes()),
+        runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, bcs))
+    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
+    initialise!(model.momentum.p, 0.0)
+    run!(Simulation(model, config))
+    flow_cells(tb, m, model)
+end
+
+@testset "NeumannFunction" begin
+    if TB.name === :cpu
+        @testset "manufactured Laplace solution" begin
+            e1, e2, e3 = nf_laplace_error(8), nf_laplace_error(16), nf_laplace_error(32)
+            @test e3 < e2 < e1
+            @test log2(e2/e3) > 1.8
+            @test nf_laplace_error(16; time=-2.0) > 100*e2 # a wrong sign or time convention must not converge
+        end
+
+        @testset "face values (scalar and vector)" begin
+            mesh = test_mesh_2d(6, 6; integer_type=Int64)
+            (; faces, boundary_cellsID) = mesh
+            top = patch_faces(mesh, :top)
+            T, U = ScalarField(mesh), VectorField(mesh)
+            T.values .= 1:length(T); U.x.values .= 1:length(U); U.y.values .= -2.0; U.z.values .= 0.5
+            for (gs, gv) ∈ ((nf_gs, nf_gv), (NFTable([nf_gs(faces.centre[f], 3.0, i) for (i, f) ∈ enumerate(top)]),
+                    NFTable([nf_gv(faces.centre[f], 3.0, i) for (i, f) ∈ enumerate(top)])))
+                BCs = assign(region=mesh, (
+                    T=[Zerogradient(:left), Zerogradient(:right), Zerogradient(:bottom), NeumannFunction(:top, gs)],
+                    U=[Zerogradient(:left), Zerogradient(:right), Zerogradient(:bottom), NeumannFunction(:top, gv)]))
+                Tf, Uf = FaceScalarField(mesh), FaceVectorField(mesh)
+                Tf.values .= NaN; Uf.x.values .= NaN; Uf.y.values .= NaN; Uf.z.values .= NaN
+                correct_boundaries!(Tf, T, BCs.T, 3.0, HOST)
+                correct_boundaries!(Uf, U, BCs.U, 3.0, HOST)
+                for (i, fID) ∈ enumerate(top)
+                    cID, δ = boundary_cellsID[fID], faces.delta[fID]
+                    @test Tf[fID] ≈ T[cID] + δ*nf_gs(faces.centre[fID], 3.0, i)
+                    @test Uf[fID] ≈ U[cID] + δ*nf_gv(faces.centre[fID], 3.0, i)
+                end
+            end
+        end
+
+        # scalar terms equal Neumann with the constant g, vector terms Neumann per component; g = 0 equals Zerogradient
+        @testset "assembled boundary terms" begin
+            mesh = test_mesh_2d(4, 4; integer_type=Int64)
+            (; faces, cells, boundary_cellsID) = mesh
+            right = patch_faces(mesh, :right)
+            mdotf = FaceScalarField(mesh); mdotf.values .= 0.3
+            phi, U = ScalarField(mesh), VectorField(mesh)
+            nf, nfv, nf0 = NeumannFunction(2, nf_g, right), NeumannFunction(2, nf_gvec, right), NeumannFunction(2, nf_zero, right)
+            zg = Zerogradient(2, 0, right)
+            for sgn ∈ (1, -1)
+                sterms = (Laplacian{Linear}(ConstantScalar(0.8), phi), Divergence{Linear}(mdotf, phi),
+                    Divergence{Upwind}(mdotf, phi), Divergence{LUST}(mdotf, phi), Divergence{BoundedUpwind}(mdotf, phi))
+                vterms = (Laplacian{Linear}(ConstantScalar(0.8), U), Divergence{Linear}(mdotf, U),
+                    Divergence{Upwind}(mdotf, U), Divergence{LUST}(mdotf, U), Divergence{BoundedUpwind}(mdotf, U))
+                for (st0, vt0) ∈ zip(sterms, vterms)
+                    st, vt = sgn > 0 ? (st0, vt0) : (-st0, -vt0)
+                    for (i, fID) ∈ enumerate(right)
+                        cID = boundary_cellsID[fID]
+                        sargs = bc_args(st, cID, cells, faces, fID, i, nothing)
+                        @test nf(sargs...) == Neumann(2, NF_G, right)(sargs...)
+                        @test all(nf0(sargs...) .== zg(sargs...))
+                        for comp ∈ (XDir(), YDir(), ZDir())
+                            @test nfv(bc_args(vt, cID, cells, faces, fID, i, comp)...) == Neumann(2, NF_GV[comp.value], right)(sargs...)
+                        end
+                    end
+                end
+            end
+        end
+
+        # wall-normal velocity gradient of the viscous stress and force post-processing
+        @testset "boundary normal gradient" begin
+            mesh = test_mesh_2d(4, 4; integer_type=Int64)
+            (; faces) = mesh
+            top = patch_faces(mesh, :top)
+            bc = NeumannFunction(4, nf_gv_sn, top)
+            for (i, fID) ∈ enumerate(top)
+                @test XCALibre.Calculate._boundary_sngrad(bc, SVector(1.0, 2.0, 3.0), faces.delta[fID],
+                    faces.normal[fID], faces, fID, 2.0) == nf_gv_sn(faces.centre[fID], 2.0, i)
+            end
+        end
+
+        # density-based solver: ghosts mirror φ_P + g δ (temperature ghost is the face value), heat flux κ g
+        @testset "ghost states and wall heat flux" begin
+            S = XCALibre.Solvers
+            mesh = test_mesh_2d(4, 4; integer_type=Int64)
+            (; faces, boundary_cellsID) = mesh
+            top = patch_faces(mesh, :top)
+            bs, bv = NeumannFunction(4, nf_gs, top), NeumannFunction(4, nf_gv_ghost, top)
+            b0, b0v = NeumannFunction(4, nf_zero, top), NeumannFunction(4, nf_zero3, top)
+            zg = Zerogradient(4, 0, top)
+            T = ScalarField(mesh); T.values .= 300.0
+            UL, pL, TL, n = SVector(1.0, 2.0, 0.0), 1.0e5, 300.0, SVector(0.0, 1.0, 0.0)
+            for (i, fID) ∈ enumerate(top)
+                face, δ, c = faces[fID], faces.delta[fID], faces.centre[fID]
+                @test S.ghost_velocity(bv, face, UL, n, 2.0, i) ≈ UL + 2δ*nf_gv_ghost(c, 2.0, i)
+                @test S.ghost_pressure(bs, face, pL, n, 2.0, i) ≈ pL + 2δ*nf_gs(c, 2.0, i)
+                @test S.ghost_temperature(bs, face, TL, 2.0, i) ≈ TL + δ*nf_gs(c, 2.0, i)
+                @test S.ghost_velocity(b0v, face, UL, n, 2.0, i) == S.ghost_velocity(zg, face, UL, n, 2.0, i)
+                @test S.ghost_pressure(b0, face, pL, n, 2.0, i) == S.ghost_pressure(zg, face, pL, n, 2.0, i)
+                @test S.ghost_temperature(b0, face, TL, 2.0, i) == S.ghost_temperature(zg, face, TL, 2.0, i)
+                cID = boundary_cellsID[fID]
+                @test S.wall_heat_flux(bs, 0.03, nothing, T, faces, n, δ, cID, fID, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
+                @test S.wall_heat_flux(b0, 0.03, nothing, T, faces, n, δ, cID, fID, 2.0) == 0.0
+            end
+        end
+    end
+
+    # zero gradient function reproduces Zerogradient exactly; a top shear gives U = (g y, 0, 0)
+    @testset "SIMPLE: zero function equals Zerogradient, shear-driven layer" begin
+        a = on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left),
+            Wall(:top, [0.0, 0.0, 0.0])); rtol=1e-6)
+        b = on_backend(tb -> nf_channel(tb, nf_inflow, NeumannFunction(:right, nf_zero3), NeumannFunction(:left, nf_zero),
+            Wall(:top, [0.0, 0.0, 0.0])); rtol=1e-6)
+        @test a == b
+        c = on_backend(tb -> nf_channel(tb, nf_couette, DirichletFunction(:right, nf_couette), Zerogradient(:left),
+            NeumannFunction(:top, nf_shear); iterations=300); rtol=1e-6)
+        @test maximum(abs(v[1] - NF_SHEAR*x[2]) for (v, x) ∈ zip(c, NF_MESH.cells.centre)) < 1e-6
+        @test maximum(v -> abs(v[2]), c) < 1e-6
+    end
+end
+
+# NEW SECTION: Robin a φ + b ∇φ⋅n = value
+const ROBIN_LIMITS = (
+    ("Dirichlet, Zerogradient",
+        [Robin(:left, a=1.0, b=0.0, value=50.0), Robin(:right, a=0.0, b=1.0, value=0.0),
+            Robin(:bottom, a=1.0, b=0.0, value=10.0), Robin(:top, a=0.0, b=1.0, value=0.0)],
+        [Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)]),
+    ("Dirichlet, Neumann, Zerogradient",
+        [Robin(:left, a=1.0, b=0.0, value=50.0), Robin(:right, a=0.0, b=1.0, value=2.0),
+            Robin(:bottom, a=1.0, b=0.0, value=10.0), Robin(:top, a=0.0, b=1.0, value=0.0)],
+        [Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)]))
+
+# assembled `terms(T) == 0` with boundary conditions `bcs`
+function robin_equation(mesh, bcs, schemes, terms)
+    bcs = assign(region=mesh, (T=bcs,)).T
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),),
+        schemes=(T=schemes,), runtime=Runtime(iterations=1, write_interval=1, time_step=1), hardware=HOST.hardware,
+        boundaries=(T=bcs,))
+    T = ScalarField(mesh)
+    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(T, bcs)
+    discretise!(eqn, T, config)
+    apply_boundary_conditions!(eqn, bcs, nothing, 0.0, config)
+    eqn.equation
+end
+
+const ROBIN_MESH = test_mesh_2d(8, 8) # orthogonal, as the assembled-matrix rows
+
+# steady conduction with T boundary conditions `bcs`
+function robin_conduction(tb, bcs)
+    m = backend_mesh(tb, ROBIN_MESH)
+    model = Physics(time=Steady(), solid=Solid{Uniform}(k=10.0, cp=500.0, rho=8000.0), energy=Energy{Conduction}(), domain=m)
+    config = Configuration(solvers=tight(Cg(), 1.0), schemes=Schemes(time=SteadyState, laplacian=Linear),
+        runtime=Runtime(iterations=2, write_interval=-1, time_step=1), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, (T=bcs,)))
+    initialise!(model.energy.T, 15.0)
+    run!(Simulation(model, config))
+    host_cells(tb, m, model.energy.T)
+end
+
+@testset "Robin" begin
+    if TB.name === :cpu
+        @testset "assembled matrices" begin
+            mesh = test_mesh_2d(3, 3; integer_type=Int64) # unit square: cell width 1/3, boundary δ = 1/6
+            lap = T -> -Laplacian{Linear}(ConstantScalar(1.0), T)
+            (_, robin, reference), (_, robin_div, reference_div) = ROBIN_LIMITS
+            r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear), lap) for bcs ∈ (robin, reference))
+            @test r.A.parent ≈ d.A.parent
+            @test r.b ≈ d.b
+
+            # a = b = 1 on the left: ap = Γ A a/(a δ + b); cell 1 (left-bottom) adds right and top faces, Γ A/δ = 1
+            mixed = [Robin(:left, a=1.0, b=1.0, value=100.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+            m = robin_equation(mesh, mixed, Schemes(laplacian=Linear), lap)
+            @test m.A.parent[1, 1] ≈ 1.0 + 1.0 + (1/3)/(1/6 + 1.0)
+
+            mdotf = FaceScalarField(mesh)
+            mdotf.values .= [(-1)^i*0.1*i for i ∈ eachindex(mdotf.values)]
+            for scheme ∈ (Linear, Upwind, LUST, BoundedUpwind)
+                r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
+                    T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin_div, reference_div))
+                @test r.A.parent ≈ d.A.parent
+                @test r.b ≈ d.b
+            end
+            for scheme ∈ (SteadyState, Euler)
+                r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, time=scheme),
+                    T -> Time{scheme}(T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin, reference))
+                @test r.A.parent ≈ d.A.parent
+                @test r.b ≈ d.b
+            end
+            @test_throws ArgumentError Robin(:left, a=0.0, b=0.0, value=1.0)
+        end
+    end
+
+    @testset "conduction with Robin limits equals $name" for (name, robin, reference) ∈ ROBIN_LIMITS
+        r = on_backend(tb -> robin_conduction(tb, robin); rtol=1e-6)
+        d = on_backend(tb -> robin_conduction(tb, reference); rtol=1e-6)
+        @test maxdiff(r, d) <= 1e-6*scale(d)
+    end
+end
+
+# NEW SECTION: DirichletFunction sets its boundary faces on every interpolation, whatever its `steady` field holds
+struct DFFInflow{T,S} <: XCALibreUserFunctor
+    U::T
+    steady::S
+end
+(f::DFFInflow)(x, t, i) = SVector(f.U*(1 + x[2]), 0.1*sin(pi*x[2]), 0.0)
+
+struct DFFOutletPressure{T,S} <: XCALibreUserFunctor
+    p::T
+    steady::S
+end
+(f::DFFOutletPressure)(x, t, i) = f.p*x[2]
+
+dff_inflow(x, t, i) = SVector(1 + x[2], 0.1*sin(pi*x[2]), 0.0)
+dff_outlet(x, t, i) = 0.05*x[2]
+
+const DFF_MESH = test_mesh_2d(12, 8; lengths=(2.0, 1.0))
+
+dff_bcs(m, Uin, pout) = assign(region=m, (
+    U=[DirichletFunction(:left, Uin), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0])],
+    p=[Zerogradient(:left), DirichletFunction(:right, pout), Wall(:bottom), Wall(:top)]))
+
+# for two cell states in turn: (U_f, Uin) at the inlet cells and (p_f, pout) at the outlet cells
+function dff_faces(tb, Uin, pout)
+    m = backend_mesh(tb, DFF_MESH)
+    U, p = VectorField(m), ScalarField(m)
+    bcs = dff_bcs(m, Uin, pout)
+    Uf, pf = FaceView(U; mesh=m, bcs=bcs.U), FaceView(p; mesh=m, bcs=bcs.p)
+    fc = Array(m.face_centre)
+    states = map(((0.0, 0.0), (3.0, -2.0))) do (Ux, pc)
+        initialise!(U, [Ux, 0.0, 0.0]); initialise!(p, pc)
+        interpolate!(Uf); interpolate!(pf)
+        ux, uy, uz, pv = Array(Uf.result.x.values), Array(Uf.result.y.values), Array(Uf.result.z.values), Array(pf.result.values)
+        inlet = patch_cells(f -> SVector(ux[f], uy[f], uz[f], Uin(fc[f], 0.0, 0)...), tb, m, :left, SVector{6,Float64})
+        outlet = patch_cells(f -> SVector(pv[f], pout(fc[f], 0.0, 0)), tb, m, :right, SVector{2,Float64})
+        (inlet, outlet)
+    end
+    (states[1]..., states[2]...)
+end
+dff_uerr(v) = norm(SVector(v[1] - v[4], v[2] - v[5], v[3] - v[6]))
+
+# channel run (PISO or SIMPLE): (mass flux, Uin⋅S) at the inlet cells
+function dff_flux(tb, Uin, pout; transient)
+    m = backend_mesh(tb, DFF_MESH)
+    model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=0.05),
+        turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-10, atol=1e-14)
+    ts = transient ? Euler : SteadyState
+    config = Configuration(solvers=(U=s(transient ? 1.0 : 0.7), p=s(transient ? 1.0 : 0.3)),
+        schemes=(U=Schemes(time=ts), p=Schemes(time=ts)), hardware=backend_hardware(tb), boundaries=dff_bcs(m, Uin, pout),
+        runtime=Runtime(iterations=transient ? 5 : 20, write_interval=-1, time_step=transient ? 0.01 : 1))
+    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
+    initialise!(model.momentum.p, 0.0)
+    sim = run!(Simulation(model, config))
+    mdot, fc = Array(sim.algorithm.mdotf.values), Array(m.face_centre)
+    area, normal = Array(m.face_area), Array(m.face_normal)
+    patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
+end
+
+@testset "DirichletFunction" begin
+    @testset "boundary face values (steady = $steady)" for steady ∈ (true, false)
+        r = on_backend(tb -> dff_faces(tb, DFFInflow(1.0, steady), DFFOutletPressure(0.05, steady)); rtol=1e-12)
+        for (inlet, outlet) ∈ (r[1:2], r[3:4])
+            @test count(v -> v[4] != 0, inlet) == count(v -> v[2] != 0, outlet) == 8 # every patch face read
+            @test maximum(dff_uerr, inlet) < 1e-14
+            @test maximum(v -> abs(v[1] - v[2]), outlet) < 1e-14
+        end
+    end
+
+    @testset "boundary mass flux ($(transient ? "PISO" : "SIMPLE"))" for transient ∈ (true, false)
+        for (Uin, pout) ∈ ((DFFInflow(1.0, true), DFFOutletPressure(0.05, true)),
+                (DFFInflow(1.0, false), DFFOutletPressure(0.05, false)), (dff_inflow, dff_outlet))
+            r = on_backend(tb -> dff_flux(tb, Uin, pout; transient); rtol=1e-10)
+            @test count(v -> v[2] != 0, r) == 8 # every inlet face read
+            @test maximum(v -> abs(v[1] - v[2]), r) < 1e-12
+        end
+    end
+end
+
+# NEW SECTION: boundary accumulation per owner cell in face order (no atomics): bitwise for any schedule (CPU only)
+ba_noise(n, s) = [rem(sin(12.9898i + 78.233s)*43758.5453, 1.0) for i ∈ 1:n] # deterministic values in (-1, 1)
+ba_quads() = test_mesh_2d(30, 12; skew=0.2, jitter=0.2)
+const BA_WORKGROUPS = (1, 3, 16, AutoTune())
+
+function ba_steady(workgroup, iterations)
+    mesh = test_mesh_2d(24, 8; lengths=(0.06, 0.02), jitter=0.1)
+    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=mesh)
+    boundaries = assign(region=mesh, (
+        U=[Dirichlet(:left, [0.5, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
+        p=[Extrapolated(:left), Dirichlet(:right, 0.0), Extrapolated(:bottom), Symmetry(:top)]))
+    solvers = (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.8, rtol=1e-1),
+        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.2, rtol=1e-2))
+    config = Configuration(solvers=solvers, schemes=(U=Schemes(divergence=Linear), p=Schemes(gradient=LeastSquares)),
+        boundaries=boundaries, runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1),
+        hardware=Hardware(backend=CPU(), workgroup=workgroup))
+    initialise!(model.momentum.U, [0.5, 0.0, 0.0])
+    initialise!(model.momentum.p, 0.0)
+    sim = run!(Simulation(model, config; ncorrectors=1))
+    (copy(model.momentum.U.x.values), copy(model.momentum.U.y.values), copy(model.momentum.p.values)),
+        [copy(getproperty(sim.log, k).initial_residual) for k ∈ (:Ux, :Uy, :p)]
+end
+
+if TB.name === :cpu
+    @testset "boundary accumulation" begin
+        @testset "boundary faces grouped by owner cell" begin
+            mesh = ba_quads()
+            (; boundary_cellsID, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+            nb = length(boundary_cellsID)
+            @test sort(boundary_cell_faces) == 1:nb # every boundary face once
+            @test issorted(boundary_cells) && allunique(boundary_cells)
+            @test Set(boundary_cells) == Set(boundary_cellsID)
+            @test first(first(boundary_cell_faces_range)) == 1 && last(last(boundary_cell_faces_range)) == nb
+            @test all(zip(boundary_cells, boundary_cell_faces_range)) do (c, r)
+                fs = boundary_cell_faces[r]
+                issorted(fs) && all(boundary_cellsID[f] == c for f ∈ fs)
+            end
+            @test any(length(r) > 1 for r ∈ boundary_cell_faces_range) # corner cells exist (non-vacuous)
+            reorder_mesh!(mesh) # renumbers cells and boundary faces: the grouping follows
+            @test (mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces) ==
+                XCALibre.Mesh.boundary_cell_faces(mesh.boundary_cellsID)
+        end
+
+        @testset "equals a serial face loop: $name" for (name, mesh) ∈ (("skewed quads", ba_quads()),
+                ("triangles", test_mesh_2d(16, 16; jitter=0.2, cells=:tri)))
+            (; cells, faces, cell_faces, cell_nsign, boundary_cellsID) = mesh
+            ncells, nfaces, nb = length(cells), length(faces), length(boundary_cellsID)
+            repeats = 20
+            phif = FaceScalarField(mesh); phif.values .= ba_noise(nfaces, 1)
+            psif = FaceVectorField(mesh)
+            psif.x.values .= ba_noise(nfaces, 2); psif.y.values .= ba_noise(nfaces, 3)
+
+            # kernels' arithmetic: internal faces per cell, then each boundary face added to its owner in face order
+            gx, gy, dv = zeros(ncells), zeros(ncells), zeros(ncells)
+            for i ∈ 1:ncells
+                g = zero(SVector{3,Float64})
+                s = 0.0
+                for k ∈ cells.faces_range[i]
+                    f = cell_faces[k]
+                    g += phif.values[f]*(faces.area[f]*faces.normal[f]*cell_nsign[k])
+                    s += psif[f]⋅(faces.area[f]*faces.normal[f])*cell_nsign[k]
+                end
+                g /= cells.volume[i]
+                gx[i], gy[i], dv[i] = g[1], g[2], s/cells.volume[i]
+            end
+            for f ∈ 1:nb
+                c = boundary_cellsID[f]
+                res = phif.values[f]*(faces.area[f]*faces.normal[f])/cells.volume[c]
+                gx[c] += res[1]; gy[c] += res[2]
+                dv[c] += psif[f]⋅(faces.area[f]*faces.normal[f])/cells.volume[c]
+            end
+
+            # bitwise for every schedule; the hand loop may contract the dot product differently (Julia 1.13): round-off
+            grad = Grad(ScalarField(mesh); mesh, bcs=nothing, buffer=phif)
+            div_psi = Div(psif; mesh)
+            divergence = div_psi.result
+            with_launch(() -> (grad!(grad); div!(div_psi)), Hardware(backend=CPU(), workgroup=1))
+            rx, ry, rd = copy(grad.result.x.values), copy(grad.result.y.values), copy(divergence.values)
+            @test rx ≈ gx rtol=1e-12
+            @test ry ≈ gy rtol=1e-12
+            @test rd ≈ dv rtol=1e-12
+            @test all(1:repeats) do _
+                all(BA_WORKGROUPS) do workgroup
+                    with_launch(() -> (grad!(grad); div!(div_psi)), Hardware(backend=CPU(), workgroup=workgroup))
+                    grad.result.x.values == rx && grad.result.y.values == ry && divergence.values == rd
+                end
+            end
+
+            phi = ScalarField(mesh); phi.values .= ba_noise(ncells, 4)
+            lsq = Grad(phi; mesh, scheme=LeastSquares(), bcs=nothing, buffer=phif)
+            with_launch(() -> grad!(lsq), Hardware(backend=CPU(), workgroup=ncells))
+            lx = copy(lsq.result.x.values)
+            @test all(1:repeats) do _
+                all(BA_WORKGROUPS) do workgroup
+                    with_launch(() -> grad!(lsq), Hardware(backend=CPU(), workgroup=workgroup))
+                    lsq.result.x.values == lx
+                end
+            end
+        end
+
+        # so also run to run, and for any thread count that does not split the Krylov reductions (small meshes)
+        @testset "steady run independent of the schedule" begin
+            fields, residuals = ba_steady(AutoTune(), 80)
+            for workgroup ∈ (AutoTune(), 7, 64)
+                f, r = ba_steady(workgroup, 80)
+                @test f == fields
+                @test r == residuals
+            end
+        end
+    end
+end
+
+# NEW SECTION: periodic patches
+# Couette channel: lid top, wall bottom, left and right periodic (a pair stays on one rank)
+function periodic_couette(tb)
+    mesh = test_mesh_2d(16, 16)
+    m = backend_mesh(tb, mesh; periodic_patches=[(:left, :right)])
+    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    periodic = construct_periodic(is_distributed(tb) ? m : mesh, tb.hardware.backend, :left, :right) # host mesh on a GPU
+    bcs = (U=[periodic..., Wall(:bottom, [0.0, 0.0, 0.0]), Dirichlet(:top, [1.0, 0.0, 0.0])],
+        p=[periodic..., Zerogradient(:bottom), Zerogradient(:top)])
+    config = Configuration(solvers=(U=tight(Bicgstab(), 0.8), p=tight(Cg(), 0.2)),
+        schemes=(U=Schemes(divergence=Linear), p=Schemes()),
+        runtime=Runtime(iterations=300, time_step=1, write_interval=-1), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, bcs))
+    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
+    initialise!(model.momentum.p, 0.0)
+    run!(Simulation(model, config; pref=0.0))
+    flow_cells(tb, m, model)
+end
+
+# the serial run is the reference: nothing to compare on the CPU
+if TB.name !== :cpu
+    @testset "periodic Couette channel equals serial" begin
+        on_backend(periodic_couette; rtol=1e-6)
+    end
+end

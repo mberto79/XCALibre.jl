@@ -7,7 +7,6 @@ radial_mask!(x0, radius_inner, radius_outer, hardware, mesh; ID = 1, mask=nothin
         mask = ScalarField(mesh)
     end
 
-    # mask first: launch! takes the backend from the first array argument, and x0 may be an SVector
     launch!(_radial_mask!, length(cells), mask, x0, radius_inner, radius_outer, cells, ID)
     return mask
 end

@@ -37,15 +37,20 @@ _launch_backend(backend, s::LaunchSettings) = backend
 
 # NEW SECTION: backend and index space of kernel arguments
 
-# extended for fields in Fields; nothing marks an argument that carries no backend
+# extended for fields in Fields; nothing marks an argument that carries no backend (host values, ranges, static arrays)
 kernel_backend(x) = nothing
 kernel_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
+kernel_backend(::Union{AbstractRange,StaticArray}) = nothing
 
-_first_backend() = throw(ArgumentError("a kernel launch needs at least one array or field argument"))
-@inline function _first_backend(a, rest...)
-    b = kernel_backend(a)
-    b === nothing ? _first_backend(rest...) : b
-end
+# the backend every array and field argument shares; folds to a type check for concrete arguments
+@inline _args_backend(args...) = _agreed(nothing, args...)
+@inline _agreed(b) = b === nothing ? throw(ArgumentError("a kernel launch needs at least one array or field argument")) : b
+@inline _agreed(b, a, rest...) = _agreed(_same_backend(b, kernel_backend(a)), rest...)
+_same_backend(::Nothing, ::Nothing) = nothing
+_same_backend(::Nothing, a) = a
+_same_backend(b, ::Nothing) = b
+_same_backend(b::B, ::B) where B = b
+@noinline _same_backend(b, a) = throw(ArgumentError("kernel arguments on different backends: $(typeof(b)) and $(typeof(a))"))
 
 # the array whose indices a pass over a field visits; extended for fields in Fields
 kernel_index_array(x::AbstractArray) = x
@@ -108,14 +113,14 @@ end
 """
     launch!(kernel, n, args...)
 
-Launches the `KernelAbstractions` kernel function `kernel` over `1:n` on the backend of the
-array and field arguments, then synchronises that backend. Every argument is adapted with
+Launches the `KernelAbstractions` kernel function `kernel` over `1:n` on the backend shared by
+the array and field arguments (an `ArgumentError` if they differ), then synchronises that backend. Every argument is adapted with
 `KernelView()`, so kernels receive fields without their mesh and `Grad` objects as their result.
 """
 function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     s = LAUNCH[]
-    backend = _launch_backend(_first_backend(args...), s)
     kargs = Adapt.adapt(KernelView(), args)
+    backend = _launch_backend(_args_backend(kargs...), s)
     check_kernel_args(kargs)
     n == 0 && return nothing
     _launch!(kernel, backend, s, n, kargs)
@@ -143,7 +148,7 @@ foreach_face(f::F, field) where F = _foreach(f, field)
 
 function _foreach(f::F, field) where F
     s = LAUNCH[]
-    backend = _launch_backend(_first_backend(field), s)
+    backend = _launch_backend(_args_backend(field), s)
     fk = Adapt.adapt(KernelView(), f)
     check_kernel_args((fk,))
     arr = kernel_index_array(field)

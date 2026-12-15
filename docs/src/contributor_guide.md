@@ -107,7 +107,7 @@ All fields behave (mostly) like regular arrays and can be indexed using the stan
 Code that loops over cells or faces runs as one kernel on the backend of its arguments. Two calls cover most cases:
 
 * `foreach_cell(f, field)` and `foreach_face(f, field)` call `f(i)` for every cell or face of `field`. Write `f` as a `do i` block; the fields it captures reach the kernel without their mesh.
-* `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n`. Fields passed as arguments are stripped of their mesh, and a `Grad` arrives as its result.
+* `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n` on the backend its array and field arguments share (static arrays and ranges carry none; arguments on different backends are an error). Fields passed as arguments are stripped of their mesh, and a `Grad` arrives as its result.
 
 ```julia
 foreach_cell(nut) do i

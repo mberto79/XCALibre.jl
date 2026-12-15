@@ -18,8 +18,11 @@ Adapt.adapt_structure(a::_KV, t::SymmetricTensorField) = begin
     SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz, ())
 end
 
-kernel_backend(f::AbstractField) = KA.get_backend(f)
-kernel_backend(::Union{ConstantScalar,ConstantVector}) = nothing # carries no array
+# constants and lazy views (Sqr, Dev, ...) carry no array of their own
+kernel_backend(::AbstractField) = nothing
+kernel_backend(f::Union{ScalarField,FaceScalarField}) = KA.get_backend(f.values)
+kernel_backend(f::Union{VectorField,FaceVectorField}) = kernel_backend(f.x)
+kernel_backend(f::Union{TensorField,SymmetricTensorField}) = kernel_backend(f.xx)
 
 kernel_index_array(f::Union{ScalarField,FaceScalarField}) = f.values
 kernel_index_array(v::Union{VectorField,FaceVectorField}) = kernel_index_array(v.x)

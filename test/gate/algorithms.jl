@@ -118,6 +118,21 @@ if !is_distributed(TB)
         @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(model.fluid.alpha.values))
     end
 
+    # the MULES predictor α* takes the low-order flux of every face: water at the open top crosses it (α* missed the boundary
+    # faces: off by 8.5e-7 under the top at step 5)
+    @testset "MULES predictor takes the boundary low-order flux" begin
+        mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
+        model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
+        (; alpha_prev, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
+        for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
+            out[c1] += phiL[f]
+            c1 == c2 || (out[c2] -= phiL[f])
+        end
+        predictor = Array(alpha_prev.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
+        @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
+    end
+
     # gravity, surface tension, alpha transport and the mixture drift act across a periodic pair as across an interior face:
     # on a uniform mesh a water column cut by the seam moves as the same column two cells away from it (seam faces without
     # the forces: U off by 0.83 at step 1; alpha seam faces linear, unlimited and without compression: U off by 0.31 at

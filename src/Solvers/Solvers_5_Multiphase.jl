@@ -743,8 +743,9 @@ Logic:
   3. Ratios: R+- = clamp(Q+-/P+-, 0, 1), Q+- from α* and the bounds.
   4. Per-face apply lambda_f (scales phiAf).
 
-A periodic pair is limited as an interior face, with the cell across the seam; other
-boundary faces carry no anti-diffusive flux.
+The predictor α* takes the low-order flux of every face, boundary faces included. A periodic
+pair is limited as an interior face, with the cell across the seam; other boundary faces carry
+no anti-diffusive flux.
 """
 function mules_limit!(mp_model::AbstractMultiphaseModel,
                       phiAf, alpha_prev, phiLf,
@@ -760,10 +761,12 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
 
     launch!(_mmp_mules_cell_accum!, n_cells, cells, cell_faces, cell_nsign,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
+    launch!(_mmp_mules_boundary!, length(mesh.boundary_cells), cells, mesh.boundary_cells,
+            mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     for BC ∈ BCs
         BC isa Union{PeriodicParent,Periodic} || continue
-        launch!(_mmp_mules_periodic!, length(BC.IDs_range), cells, faces, BC.IDs_range, BC.value.face_map,
-            alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, alphaMaxLocal, alphaMinLocal, dt)
+        launch!(_mmp_mules_periodic_bounds!, length(BC.IDs_range), faces, BC.IDs_range, BC.value.face_map,
+            alpha_prev, alphaMaxLocal, alphaMinLocal)
     end
 
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
@@ -845,20 +848,29 @@ end
     Pminus[i] = sum_A_neg
 end
 
-# a periodic face adds to its own cell as an interior face, and widens the bounds with the cell across
-@kernel inbounds=true function _mmp_mules_periodic!(cells, faces, IDs_range, face_map,
-    alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, alphaMaxLocal, alphaMinLocal, dt)
-    i = @index(Global)
-    fID = IDs_range[i]
-    cID = faces.ownerCells[fID][1]
-    a = alpha_prev[faces.ownerCells[face_map[i]][1]]
-    fA = phiAf[fID]
-    if fA < 0
-        Atomix.@atomic Pplus.values[cID] += -fA
-    else
-        Atomix.@atomic Pminus.values[cID] += fA
+# a boundary cell adds the low-order flux of its boundary faces, and the anti-diffusive flux of its periodic faces
+@kernel inbounds=true function _mmp_mules_boundary!(cells, boundary_cells, ranges, bfaces,
+    phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
+    j = @index(Global)
+    cID = boundary_cells[j]
+    TF = eltype(Pplus.values)
+    sum_L, sum_A_pos, sum_A_neg = zero(TF), zero(TF), zero(TF)
+    for k ∈ ranges[j]
+        fID = bfaces[k]
+        sum_L += phiLf[fID]
+        fA = phiAf[fID]
+        fA < zero(TF) ? (sum_A_pos += -fA) : (sum_A_neg += fA)
     end
-    Atomix.@atomic alpha_star.values[cID] += -dt / cells.volume[cID] * phiLf[fID]
+    alpha_star[cID] -= dt / cells.volume[cID] * sum_L
+    Pplus[cID] += sum_A_pos
+    Pminus[cID] += sum_A_neg
+end
+
+# a periodic face widens its cell's bounds with the cell across
+@kernel inbounds=true function _mmp_mules_periodic_bounds!(faces, IDs_range, face_map, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    i = @index(Global)
+    cID = faces.ownerCells[IDs_range[i]][1]
+    a = alpha_prev[faces.ownerCells[face_map[i]][1]]
     atomic_max!(alphaMaxLocal.values, cID, min(one(a), a))
     atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
 end

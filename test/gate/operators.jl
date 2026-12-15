@@ -449,6 +449,17 @@ if TB.name === :cpu
         @test_throws ArgumentError Equation(-Laplacian(one, p) == 0; kw..., schemes=Schemes(laplacian=Orthogonal()),
             correctors=1, grad=∇p)
         @test Equation(-Laplacian(one, p) == 0; kw..., relaxation=Explicit(), correctors=1, grad=∇p).correctors == 1
+        # Corrected() corrects at correctors = 0 from the gradient of the iterate (it once gave Orthogonal()'s matrix)
+        jm = test_mesh_2d(8, 4; jitter=0.2)
+        jbcs = assign(region=jm, (p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],)).p
+        function lagged(L)
+            φ = ScalarField(jm)
+            e = Equation(-Laplacian(one, φ) == 0; kw..., mesh=jm, bcs=jbcs, schemes=Schemes(laplacian=L), grad=Grad(φ; mesh=jm, bcs=jbcs))
+            foreach(_ -> solve!(e), 1:2)
+            isnothing(e.correction), φ.values
+        end
+        (oc, o), (cc, c) = lagged(Orthogonal()), lagged(Corrected())
+        @test oc && !cc && maximum(abs, c .- o) > 1e-6
         # a convection scheme that needs a gradient gets one; its face correction is never dropped
         c_eqn = Equation(Divergence(FaceScalarField(mesh), p) - Laplacian(one, p) == 0; kw..., schemes=Schemes(divergence=LinearUpwind()))
         @test c_eqn.eqn.model.terms[1].grad isa Grad

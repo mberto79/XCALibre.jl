@@ -179,7 +179,7 @@ p_eqn = Equation(-Laplacian(rDf, p) == -Source(divHv);
     relaxation=Explicit(), correctors=ncorrectors, grad=∇p)
 
 solve!(U_eqn, -∇p)    # assemble, relax the matrix, solve; returns SolveStats per component
-solve!(p_eqn)         # ncorrectors non-orthogonal passes, ∇p refreshed before each
+solve!(p_eqn)         # ncorrectors + 1 passes, each with the Corrected() non-orthogonal correction from ∇p refreshed before it
 relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!; final=true takes final_relax (default 1)
 ```
 

@@ -169,8 +169,9 @@ struct Orthogonal <: DiffusionScheme end
 """
     Corrected()
 
-Laplacian scheme with explicit non-orthogonal correction. Until the correction count is bound to the
-equation, the number of correction passes is set by `ncorrectors` in `run!`.
+Laplacian scheme with explicit non-orthogonal correction. A pressure equation is corrected in every
+solve, from the gradient of the current iterate; `ncorrectors` in `run!` adds passes that converge the
+correction within the solve. Other equations take the orthogonal part only.
 """
 struct Corrected <: DiffusionScheme end
 

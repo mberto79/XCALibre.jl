@@ -13,8 +13,8 @@ Base.:-(g::Grad) = Source(g, -1)
 Assembles and solves the bound equation `eqn` in this order: (pre-solve copies),
 assembly, boundary conditions, reference value, non-orthogonal correction, matrix relaxation, cell
 constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A pressure
-equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
-each pass. A vector unknown is solved component by component.
+equation bound with `correctors = n` runs the sequence `n + 1` times; with a `Corrected()` Laplacian
+each pass adds the non-orthogonal correction from its gradient, refreshed before the pass. A vector unknown is solved component by component.
 
 `source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
 removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
@@ -43,11 +43,11 @@ end
 function _pass!(e, extra, reference)
     t0 = time_ns()
     config = _config(e)
-    e.correctors > 0 && _corrector_pass!(e)
+    _corrector_pass!(e)
     _assemble!(e, extra)
     apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
     setReference!(e.seam, reference, 1, config)
-    e.correctors > 0 && nonorthogonal_face_correction(e.eqn, e.grad,
+    isnothing(e.correction) || nonorthogonal_face_correction(e.eqn, e.grad,
         find_term(Laplacian, e).flux, config; correction=e.correction)
     _relax_matrix!(e, e.unknown, nothing)
     isnothing(e.constraint) || e.constraint(e.eqn)
@@ -162,8 +162,8 @@ function _save_presolve!(e::Equation)
 end
 
 function _corrector_pass!(e::Equation)
-    grad!(e.grad)
-    isnothing(e.reference) || (@. e.reference = e.unknown.values)
+    isnothing(e.correction) || grad!(e.grad)
+    e.correctors > 0 && !isnothing(e.reference) && (@. e.reference = e.unknown.values)
     nothing
 end
 

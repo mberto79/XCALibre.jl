@@ -235,7 +235,7 @@ function Divergence(s::ConvectionScheme, flux, phi)
     Operator(flux, phi, 1, Divergence(s))
 end
 
-# the orthogonal part for both schemes: the correction passes are set by `ncorrectors` in `run!`, and the
+# the orthogonal part for both schemes: the equation adds the correction of `Corrected()`, and the
 # boundary conditions dispatch on `Laplacian{Linear}`
 Laplacian(::DiffusionScheme, flux, phi) = Laplacian{Linear}(flux, phi)
 

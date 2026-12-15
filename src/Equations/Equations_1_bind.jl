@@ -21,7 +21,7 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: Abstra
     correctors::Int
     grad::G         # gradient refreshed before each corrector pass
     gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
-    correction::C   # face store of the non-orthogonal correction (`nothing` without correctors)
+    correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
     presolve::X     # copy of the unknown before the solve (`Explicit()` only)
     reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
     bounds::BD
@@ -55,7 +55,9 @@ new one the equation binds and refreshes before each assembly.
 - `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
 - `final_relax`: factor of `relax!(eqn; final=true)`, the final corrector of a step (default 1, none).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
-  gradient of the unknown refreshed before each pass.
+  gradient of the unknown refreshed before each pass. With `grad` and a `Corrected()` Laplacian every
+  pass adds the explicit non-orthogonal correction, also with `correctors = 0` (one pass);
+  `Orthogonal()` adds none.
 - `storage`: `nothing` (new storage), `Own()`, or an equation whose matrix storage is shared.
 - `preconditioner`: an equation whose preconditioner is shared.
 - `bindings`: the `Bindings` of the solver, whose bound gradients a convection scheme uses
@@ -94,7 +96,9 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     seam = wrap_eqn(eqn, mesh, solver, launch_config(unknown); petsc_options, label=String(name))
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
-    correction = correctors > 0 ? FaceScalarField(mesh) : nothing
+    # a Corrected() Laplacian of an equation with its bound gradient (pressure) is corrected whatever correctors
+    correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, model.terms) ?
+        FaceScalarField(mesh) : nothing
     F = value_type(mesh)
     N = unknown isa AbstractVectorField ? 3 : 1
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
@@ -147,10 +151,10 @@ function _lower(u::Unbound{Divergence}, flux, phi, schemes, common, bcs, binding
     (Divergence(s, flux, phi, g), (g,))
 end
 
-_orthogonal(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Laplacian}}, schemes) =
-    something(t.type.scheme, schemes.laplacian) isa Orthogonal
-_orthogonal(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = schemes.laplacian isa Orthogonal
-_orthogonal(t, schemes) = false
+_diffusion(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Laplacian}}, schemes) = something(t.type.scheme, schemes.laplacian)
+_diffusion(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = schemes.laplacian
+_diffusion(t, schemes) = nothing
+_orthogonal(t, schemes) = _diffusion(t, schemes) isa Orthogonal
 
 _lower(::Unbound{ViscousStress}, flux, phi, schemes, common, bcs, bindings) = (Laplacian(schemes.laplacian, flux, phi), ())
 

@@ -158,12 +158,12 @@ function setup(algorithm::MULTIPHASE, state)
 end
 
 function start!(solver::Bound{<:MULTIPHASE})
-    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface, U_eqn) = solver
+    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
     mesh = model.domain
     (; rhof, nuf) = model.fluid
     first_flux!(mdotf, model.momentum, mesh, Uface)
     @. rhoPhi.values = mdotf.values * rhof.values
-    explicit_stress(U_eqn) && prime_face_nut!(model, config.boundaries, config)
+    prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
     grad!(gradU) # for the stress term of the first time step

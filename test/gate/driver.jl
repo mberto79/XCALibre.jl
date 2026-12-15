@@ -237,6 +237,12 @@ if TB.name === :cpu
         @test occursin("non-finite residual of balance", read(joinpath(dir, "log.txt"), String))
     end
 
+    @testset "the first iteration reads the face ν_t of the initial cells, without the transpose stress too" begin
+        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
+        finish!(start_run!(Simulation(model, config; transpose_stress=false)))
+        @test all(≈(K_IN/W_IN), model.turbulence.nutf.values[length(model.domain.boundary_cellsID)+1:end])
+    end
+
     # NEW SECTION: mesh changes (serial host meshes only)
     quiet(f) = redirect_stdout(f, devnull)
     grid(f...) = joinpath(pkgdir(XCALibre), f...)

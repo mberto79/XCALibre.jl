@@ -152,7 +152,7 @@ end
 
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
-    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uf, U_eqn) = solver
+    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uf) = solver
     mesh = model.domain
     (; rho, rhof, nuf) = model.fluid
     clock = solver.region.clock
@@ -162,7 +162,7 @@ function compressible_start!(solver)
     @. rhof.values = Psif.values * solver.pf.values
     first_flux!(mdotf, model.momentum, mesh, Uf, rhof)
     update_viscosity!(model.fluid, model.energy, config)
-    explicit_stress(U_eqn) && prime_face_nut!(model, config.boundaries, config)
+    prime_face_nut!(model, config.boundaries, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
     grad!(gradU) # for the stress term of the first iteration

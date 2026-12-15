@@ -157,7 +157,7 @@ end
 
 A constraint is one of two kinds, defined next to the solver that needs it:
 
-* `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`).
+* `CourantCriterion`: implements `courant_rate!(rate, criterion, model, config)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.maxCo` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` uses `maxAlphaCo`). A criterion over face fluxes subtypes `FluxCourant` and gives only `face_flux(c, fID)` (≥ 0) and, optionally, `cell_weight(c, cID)`: its rate is ½ w Σ|F_f|/V, which equals the convective rate |U|/Δx for a uniform flow through a uniform cell (`InterfaceCo`, `FilmCo`).
 * `TimeStepLimit`: implements `max_time_step(limit, model, config)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
 
 The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.

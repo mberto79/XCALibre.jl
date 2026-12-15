@@ -288,6 +288,33 @@ end
     phif[pfID] = phifi
 end
 
+# upwind face value with boundary values; a periodic pair takes the cell its parent face flux leaves
+function interpolate_upwind_periodic!(phif, phi, mdotf, BCs, time, config)
+    interpolate_upwind!(phif, phi, mdotf, config)
+    correct_boundaries!(phif, phi, BCs, time, config)
+    for BC ∈ BCs
+        _upwind_periodic!(BC, phif, phi, mdotf)
+    end
+end
+
+_upwind_periodic!(BC, phif, phi, mdotf) = nothing
+
+function _upwind_periodic!(BC::PeriodicParent, phif, phi, mdotf)
+    (; IDs_range, value) = BC
+    launch!(_upwind_periodic, length(IDs_range), phif, phi, mdotf, phi.mesh.faces, IDs_range, value.face_map)
+end
+
+@kernel function _upwind_periodic(phif, phi, mdotf, faces, IDs_range, face_map)
+    i = @index(Global)
+    @inbounds begin
+        fID = IDs_range[i]
+        pfID = face_map[i]
+        cID = mdotf[fID] >= zero(eltype(mdotf.values)) ? faces.ownerCells[fID][1] : faces.ownerCells[pfID][1]
+        phif[fID] = phi[cID]
+        phif[pfID] = phi[cID]
+    end
+end
+
 ### Correct mass flux at pressure boundaries
 
 function correct_boundary_mass_flux!(

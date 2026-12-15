@@ -308,8 +308,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
-    interpolate_upwind!(alphaf_upwind, alpha, mdotf, config)
-    correct_boundaries!(alphaf_upwind, alpha, boundaries.alpha, time, config)
+    interpolate_upwind_periodic!(alphaf_upwind, alpha, mdotf, boundaries.alpha, time, config)
     interpolate_vanleer!(alphaf_HO, alpha, ∇alpha, mdotf, config)
     correct_boundaries!(alphaf_HO, alpha, boundaries.alpha, time, config)
 

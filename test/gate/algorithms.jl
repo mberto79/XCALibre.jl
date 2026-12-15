@@ -110,6 +110,13 @@ if !is_distributed(TB)
         bc = first(b for b ∈ config.boundaries.U if b isa PeriodicParent)
         @test rDf[collect(bc.IDs_range)] == rDf[Array(bc.value.face_map)]
     end
+
+    # the low-order alpha flux of a periodic pair is upwind: water leaving through the seam into air stays ≤ 1
+    @testset "VOF alpha bounded across a periodic seam" begin
+        model, config, kw = multiphase(TB; iterations=5, periodic=true)
+        cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+        @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(model.fluid.alpha.values))
+    end
 end
 
 # NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)

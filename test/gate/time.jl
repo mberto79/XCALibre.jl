@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Solvers: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!,
-    check_steady_runtime, terms_dt!
+    check_steady_runtime, terms_dt!, FilmCo, InterfaceCo
 import XCALibre.Solve: AbstractTimeStepping, initial_time_step
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
@@ -76,6 +76,20 @@ const TS_ROWS = [
         @test (@inferred update_time_step!(ctrl, model, config, it)) === ctrl
         @test (@allocated update_time_step!(ctrl, model, config, it)) < 2_048
     end
+end
+
+# face-flux Courant rates Σ|φf|/V count boundary faces: a uniform flow along x gives 2|U|/Δx in every cell
+@testset "face-flux Courant rate: $name" for name ∈ (:film, :interface)
+    model, config = ts_case(0.01, 2.0)
+    phif, hf, alpha = FaceScalarField(TS_MESH), FaceScalarField(TS_MESH), ScalarField(TS_MESH)
+    (; normal, area) = TS_MESH.faces
+    phif.values .= 2 .* abs.(getindex.(normal, 1)) .* area
+    hf.values .= 1
+    alpha.values .= 0.5
+    c = name === :film ? FilmCo(phif, hf, 1e-6) : InterfaceCo(alpha, phif)
+    rate = similar(alpha.values)
+    courant_rate!(rate, c, model, config)
+    @test all(≈(40.0), gather_cells(TB, TS_MESH, rate))
 end
 
 # the step of the implicit turbulence equations under local time stepping: min, mean or max over all ranks

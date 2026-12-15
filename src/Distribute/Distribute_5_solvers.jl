@@ -81,7 +81,7 @@ function Solve.solve_system!(deqn::DistributedEqn, setup, result, component, con
     res
 end
 
-# all-reduces issued by the solver seams since load; budgeted per iteration in `test_perf.jl`
+# all-reduces issued by the solver seams since load; budgeted per iteration in test/gate/distributed.jl
 const ALLREDUCE_COUNT = Ref(0)
 
 # owned rows only (ghost CSR rows are garbage by design); identical value on every rank

@@ -146,7 +146,7 @@ end
 
 # NEW SECTION: exchange
 
-# exchange rounds since load; `test_perf.jl` budgets them per iteration so a new round is a regression
+# exchange rounds since load; test/gate/distributed.jl budgets them per iteration, so a new round is a regression
 const HALO_COUNT = Ref(0)
 
 # one tag base per width (adjoint uses base+1) so schedules sharing a neighbour never match each other

@@ -33,7 +33,7 @@ struct KOmegaSST{S1,S2,S3,F1,F2,F3,C1,C2,C3,Y} <: AbstractRANSModel
 end
 Adapt.@adapt_structure KOmegaSST
 
-struct KOmegaSSTModel{E1,E2,W,S,S1,F1,F2,S2,S3,S4,S5,S6,F3,S7,S8,V1,V2,WS,L}
+struct KOmegaSSTModel{E1,E2,W,S,S1,F1,F2,S2,S3,S4,S5,S6,F3,S7,S8,V1,V2,G,WS,L}
     k_eqn::E1
     ω_eqn::E2
     work::W # coefficients and sources of the two equations
@@ -51,6 +51,7 @@ struct KOmegaSSTModel{E1,E2,W,S,S1,F1,F2,S2,S3,S4,S5,S6,F3,S7,S8,V1,V2,WS,L}
     Ω::S8
     ∇k::V1
     ∇ω::V2
+    convection::G # gradients of k and ω the convection schemes read, computed with ∇k and ∇ω
     wall_scratch::WS
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
 end
@@ -139,23 +140,24 @@ function initialise(
 
     Ω = ScalarField(mesh)
 
-    # plain gradients for cross-diffusion, limited afterwards for second-order convection
-    ∇k = Grad(k, schemes.k; region, bcs=boundaries.k, limited=false, buffer=turbulence.kf)
-    ∇ω = Grad(omega, schemes.omega; region, bcs=boundaries.omega, limited=false, buffer=turbulence.omegaf)
+    # raw gradients for cross-diffusion; second-order convection reads limited copies of them
+    b = Bindings(; region, schemes, boundaries, fields=(; k, omega))
+    ∇k = bind!(b, grad(k; limited=false, buffer=turbulence.kf))
+    ∇ω = bind!(b, grad(omega; limited=false, buffer=turbulence.omegaf))
+    convection = (is_second_order(schemes.k.divergence) ? bind!(b, grad(k)) : ∇k,
+        is_second_order(schemes.omega.divergence) ? bind!(b, grad(omega)) : ∇ω)
     
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
     wall = wall_scratch(mesh, boundaries, config)
 
-    # convection bound already: ∇k and ∇ω are limited in place after the cross-diffusion term reads them
     k_eqn = Equation(
-        Time(rho, k) + Divergence(schemes.k.divergence, mdotf, k, ∇k.result) - Laplacian(mueffk, k)
-        + Si(Dkf, k) == Production(Pk);
-        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
+        Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k) + Si(Dkf, k) == Production(Pk);
+        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime, bindings=b,
         storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
     ω_eqn = Equation(
-        Time(rho, omega) + Divergence(schemes.omega.divergence, mdotf, omega, ∇ω.result)
+        Time(rho, omega) + Divergence(mdotf, omega)
         - Laplacian(mueffω, omega) + Si(Dωf, omega) + Si(dkdomegadx, omega) == Source(Pω);
-        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
+        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime, bindings=b,
         storage=peqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage(),
         constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
 
@@ -165,7 +167,7 @@ function initialise(
     initial_residual = ((:k, 1.0),(:omega, 1.0))
     work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω, dkdomegadx)
     return KOmegaSSTModel(k_eqn, ω_eqn, work, ModelState(initial_residual, false), β, σkf, σωf, γ, CDkω,
-        arg1, F1, F1f, arg2, F2, Ω, ∇k, ∇ω, wall, levels), new_config
+        arg1, F1, F1f, arg2, F2, Ω, ∇k, ∇ω, convection, wall, levels), new_config
 end
 
 # Model solver call (implementation)
@@ -207,11 +209,9 @@ function turbulence!(
     # @. Ω.values = sqrt(Ω.values) # This is for the proper NASA formulation
     @. Ω.values = sqrt(Pk.values) # gives better comparison with OF
 
-    grad!(∇ω)
-    grad!(∇k)
+    grad!(rans.convection[2])
+    grad!(rans.convection[1])
     inner_product!(dkdomegadx, ∇k, ∇ω, config)
-    is_second_order(config.schemes.k.divergence) && limit!(∇k)
-    is_second_order(config.schemes.omega.divergence) && limit!(∇ω)
 
     @. CDkω.values = max(2*coeffs.σω2*dkdomegadx.values/omega.values, scalar(1e-10))
 

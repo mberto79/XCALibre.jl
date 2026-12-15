@@ -21,11 +21,10 @@ function gradient(tb, mesh, init, bc; scheme=LeastSquares(), limiter=NoLimiter()
     phi = init(0.0, 0.0, 0.0) isa Number ? ScalarField(m) : VectorField(m)
     initialise!(phi, init)
     bcs = assign(region=m, (phi=patch_bcs(mesh, bc),)).phi
-    g = Grad(phi; mesh=m, scheme, limiter, limited=false, bcs)
-    set === nothing ? grad!(g) : initialise!(g.result, set) # set: a gradient given by hand
-    raw = host_cells(tb, m, g.result)
-    limit!(g)
-    raw, host_cells(tb, m, g.result)
+    r = Grad(phi; mesh=m, scheme, bcs)
+    g = Grad(phi; mesh=m, scheme, limiter, bcs, raw=r) # limits a copy of r
+    set === nothing ? grad!(g) : (initialise!(r.result, set); initialise!(g.result, set); limit!(g)) # set: by hand
+    host_cells(tb, m, r.result), host_cells(tb, m, g.result)
 end
 cellerror(mesh, g, exact) = maximum(norm(g[i] - exact(c)) for (i, c) ∈ enumerate(mesh.cells.centre))
 
@@ -189,7 +188,7 @@ if TB.name === :cpu
         interpolate!(phif, phi)
         old = Grad{Gauss}(phif)
         grad!(old, phif, config)
-        new = Grad(phi; mesh, bcs=nothing, buffer=phif)
+        new = Grad(phi; mesh, bcs=Prefilled(), buffer=phif)
         grad!(new)
         @test old.result.x.values == new.result.x.values
         psif = FaceScalarField(mesh)

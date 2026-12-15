@@ -69,7 +69,7 @@ struct EnergyEquationModel{E1,W,State,CG,KG,R}
     energy_eqn::E1
     work::W # coefficient and sources of the energy equation
     state::State
-    convection_gradient::CG # gradient of he for second-order convection schemes (or nothing)
+    convection_gradient::CG # gradient of he limited with that of K by kinetic_face! (or nothing)
     kinetic_gradient::KG # KineticGradient for the same schemes, sensible enthalpy only (or nothing)
     rates::R # dp/dt and d(ρK)/dt under Crank-Nicolson (`nothing`: (q - qⁿ)/Δt)
 end
@@ -133,9 +133,8 @@ function initialise(
     cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh, region) : nothing
     cg = he_convection_gradient(schemes.he, he, mesh, region, boundaries.he, cgK)
 
-    # convection bound already: its gradient is set by kinetic_face! or refreshed in energy!
     energy_eqn = Equation(
-        Time(rho, he) + Divergence(schemes.he.divergence, mdotf, he, _result(cg)) - Laplacian(keff, he)
+        Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, cg) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi);
         name=:he, region, bcs=boundaries.he, schemes=schemes.he, solver=solvers.he, runtime, storage=peqn)
 
@@ -230,8 +229,6 @@ function energy!(
         viscous_dissipation!(Phi, mueff_cell.values, gradU, boundaries.U, config)
     end
 
-    # Set up and solve energy equation (second-order he: gradient set by kinetic_face!)
-    isnothing(kinetic_gradient) && !isnothing(convection_gradient) && grad!(convection_gradient)
     he_res = solve!(energy_eqn).initial_residual
 
     if !isnothing(solvers.he.limit)
@@ -390,14 +387,15 @@ end
 Adapt.@adapt_structure KineticGradient
 
 kinetic_convection_gradient(s::Schemes, K, mesh, region) = is_second_order(s.divergence) ?
-    KineticGradient(Grad(K, s; region, mesh, bcs=nothing, limited=false), ScalarField(mesh)) : nothing
+    KineticGradient(Grad(K, s; region, mesh, bcs=Prefilled()), ScalarField(mesh)) : nothing
 
-# gradient of he for second-order schemes, limited with that of K when the kinetic flux is present
-he_convection_gradient(s::Schemes, he, mesh, region, bcs, cgK) = is_second_order(s.divergence) ?
-    Grad(he, s; region, mesh, bcs, limited=isnothing(cgK)) : nothing
+# raw gradient of he, limited with that of K by kinetic_face!, when the kinetic flux is present
+he_convection_gradient(s::Schemes, he, mesh, region, bcs, ::Nothing) = nothing
+he_convection_gradient(s::Schemes, he, mesh, region, bcs, cgK) = Grad(he; region, mesh, scheme=s.gradient, bcs)
 
-_result(::Nothing) = nothing
-_result(g::Grad) = g.result
+# without the kinetic flux the equation binds and refreshes the gradient of he
+_he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)
+_he_convection(scheme, mdotf, he, cg) = Divergence(scheme, mdotf, he, cg)
 
 # Internal-face K with the face value of the he scheme. Second order: computes ∇h (for the he term) and
 # ∇K (zero-gradient boundary values), limits ∇(h + K) and ∇K, gives h ∇(h + K) - ∇K, and the
@@ -410,7 +408,7 @@ function kinetic_face!(Kf, K, cgK::KineticGradient, cg, he, mdotf, scheme, confi
     nbfaces = length(boundary_cellsID)
     grad!(cg)
     kinetic_gradient!(cgK.grad, cgK.grad.buffer, K, config)
-    limit_total_enthalpy!(cg.limiter, cg, cgK, he, K)
+    limit_total_enthalpy!(cgK.grad.limiter, cg, cgK, he, K)
     launch!(_kinetic_face!, length(faces) - nbfaces,
         Kf, K, cgK.grad.result, he, cg.result, mdotf, scheme, nbfaces, cells, faces)
 end
@@ -425,7 +423,7 @@ function limit_total_enthalpy!(limiter, cg, cgK, he, K)
     @. gh.x.values += gK.x.values
     @. gh.y.values += gK.y.values
     @. gh.z.values += gK.z.values
-    limit!(limiter, cg, H, cg.work)
+    limit!(limiter, cg, H, cgK.grad.work)
     limit!(cgK.grad)
     @. gh.x.values -= gK.x.values
     @. gh.y.values -= gK.y.values

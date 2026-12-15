@@ -181,8 +181,8 @@ function initialise(
     Ω = ScalarField(mesh)
     γ = ScalarField(mesh)
     fv = ScalarField(mesh)
-    ∇k = Grad(k, schemes.k; region, bcs=boundaries.k, limited=false, buffer=kf)
-    ∇ω = Grad(omega, schemes.omega; region, bcs=boundaries.omega, limited=false, buffer=omegaf)
+    ∇k = Grad(k; region, scheme=schemes.k.gradient, bcs=boundaries.k, buffer=kf)
+    ∇ω = Grad(omega; region, scheme=schemes.omega.gradient, bcs=boundaries.omega, buffer=omegaf)
 
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega, kl=kl), mesh)
     wall = wall_scratch(mesh, boundaries, config)

@@ -1,9 +1,5 @@
 export discretise!, update_equation!
 
-# a gradient a term owns (made for its scheme) is refreshed before assembly; a declared one is not
-refresh_gradient!(g) = nothing
-_refresh_gradients!(terms) = (map(t -> refresh_gradient!(t.grad), terms); nothing)
-
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
 _assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
 
@@ -11,7 +7,6 @@ function discretise!(
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
     ) where {T<:VectorModel,M,E,S,P}
     (; runtime) = config
-    _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
     # Retrieve variabels for defition
@@ -85,7 +80,6 @@ function discretise!(
     ) where {T<:ScalarModel,M,E,S,P}
 
     (; runtime) = config
-    _refresh_gradients!(eqn.model.terms)
     prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
 
     # Retrieve variabels for defition

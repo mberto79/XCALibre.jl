@@ -102,7 +102,8 @@ end
 Binds the `grad`, `face` and `div` descriptions of a solver and its models with `bind!`. `fields`
 names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
 name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
-identical when they name the same field, gradient scheme, limiter and `limited` flag. An
+identical when they name the same field, gradient scheme and limiter (`NoLimiter()` for a raw
+gradient). A limited gradient bound after the raw gradient of its field limits a copy of it. An
 `Equation` bound with `bindings=b` reads from `b` the gradients its convection scheme and its
 `ViscousStress` term use. Objects bound with `region=` take its mesh and clock and register their
 geometry refresh with it.
@@ -112,8 +113,8 @@ struct Bindings{K,S,B,N}
     schemes::S
     boundaries::B
     fields::N
-    bound::Vector{Tuple{Type,AbstractField,Tuple,AbstractField}}
+    bound::Dict{Tuple,AbstractField} # keyed by `_key(b, description)`
 end
 Bindings(; region=nothing, mesh=region_mesh(region), schemes, boundaries, fields::NamedTuple,
     clock=region_clock(region, mesh)) =
-    Bindings((; region, mesh, clock), schemes, boundaries, fields, Tuple{Type,AbstractField,Tuple,AbstractField}[])
+    Bindings((; region, mesh, clock), schemes, boundaries, fields, Dict{Tuple,AbstractField}())

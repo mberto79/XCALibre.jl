@@ -1,38 +1,47 @@
-export Grad
+export Grad, Prefilled
 export grad!, source!
 export get_scheme
 
 """
-    Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, limited=true, buffer)
+    Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, buffer, raw=nothing)
     Grad(φ; mesh, clock=Clock(F), kwargs...)
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
-computes it (and limits it unless `limited=false`), `limit!(∇φ)` limits it. `buffer` is the face field the
-boundary values are written to (a new one if not given); with `bcs=nothing` the caller fills it and
-`grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes the region's mesh and
-clock, whose time the time-dependent boundary values read, and its mesh-derived data is refreshed by
-`update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the gradient.
+computes and limits it. A raw gradient has `limiter=NoLimiter()`; a limited gradient bound over the
+raw gradient `raw` of the same field limits a copy of it, so both are computed once. `buffer` is the
+face field the boundary values are written to (a new one if not given); with `bcs=Prefilled()` the
+caller fills it and `grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes
+the region's mesh and clock, whose time the time-dependent boundary values read, and its mesh-derived
+data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
+gradient.
 """
-struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C} <: AbstractField
+struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G} <: AbstractField
     field::F
     result::R
     correctors::I
     mesh::M
     limiter::L
-    limited::Bool
     bcs::B
     buffer::FB
     work::W
     clock::C
+    raw::G
 end
 function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
-    args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), g.limited,
-        a(g.bcs), a(g.buffer), a(g.work), g.clock)
-    Grad{S,map(typeof, args[1:5])...,map(typeof, args[7:10])...}(args...)
+    args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
+        a(g.work), g.clock, a(g.raw))
+    Grad{S,map(typeof, args)...}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
 Base.broadcastable(g::Grad) = g.result
+
+"""
+    Prefilled()
+
+Boundary conditions of a gradient whose face buffer the caller fills: `grad!` uses the buffer as it is.
+"""
+struct Prefilled end
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
@@ -49,47 +58,49 @@ _grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
 _grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 
 function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
-        limiter::GradientLimiter=NoLimiter(), bcs, limited::Bool=true, buffer=_grad_buffer(φ, mesh),
+        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, mesh),
         clock=region_clock(region, mesh))
     S = typeof(scheme)
-    Grad{S}(φ, _grad_result(φ, mesh), _grad_correctors(S, mesh, region), mesh, limiter, limited, bcs, buffer,
-        limiter_work(limiter, mesh), clock)
+    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer, limiter_work(limiter, mesh), clock, raw)
 end
-Grad{S}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock) where S =
-    Grad{S,typeof(φ),typeof(result),typeof(correctors),typeof(mesh),typeof(limiter),typeof(bcs),
-        typeof(buffer),typeof(work),typeof(clock)}(φ, result, correctors, mesh, limiter, limited, bcs, buffer, work, clock)
+Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
+
+_raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
+_raw_buffer(raw, φ, mesh) = raw.buffer
 
 # the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
 Grad(φ, schemes::Schemes; bcs, kw...) =
     Grad(φ; scheme=schemes.gradient, limiter=schemes.limiter, bcs, kw...)
 
-refresh_gradient!(g::Grad) = grad!(g)
-
-# the convection term of φ; a gradient its scheme requires is made here and refreshed by the term
-Divergence(s::Schemes, flux, φ; mesh, bcs) = isempty(requires(s.divergence)) ?
-    Divergence(s.divergence, flux, φ) : Divergence(s.divergence, flux, φ, Grad(φ, s; mesh, bcs))
-
 """
     grad!(∇φ::Grad)
 
-Computes the bound gradient `∇φ` from its field, boundary conditions and clock, then limits it
-(unless bound with `limited=false`). The gradient is exchanged in parallel runs.
+Computes the bound gradient `∇φ` from its field, boundary conditions and clock, then limits it. A
+limited gradient bound over a raw one computes the raw one and limits a copy. The gradient is
+exchanged in parallel runs.
 """
 function grad!(∇φ::Grad)
-    time, config = ∇φ.clock.time, launch_config(∇φ.result)
-    if isnothing(∇φ.bcs)
-        _grad!(∇φ, ∇φ.buffer, ∇φ.field, time, config)
-    else
-        _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.bcs, time, config)
-    end
-    ∇φ.limited && limit!(∇φ)
+    _compute!(∇φ, ∇φ.raw, ∇φ.bcs)
+    limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
     nothing
 end
+
+_compute!(∇φ, ::Nothing, ::Prefilled) =
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time, launch_config(∇φ.result))
+_compute!(∇φ, ::Nothing, bcs) =
+    _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time, launch_config(∇φ.result))
+_compute!(∇φ, raw::Grad, bcs) = (grad!(raw); _copy!(∇φ.result, raw.result))
+
+_copy!(a::VectorField, b::VectorField) = (copyto!(a.x.values, b.x.values); copyto!(a.y.values, b.y.values);
+    copyto!(a.z.values, b.z.values))
+_copy!(a::TensorField, b::TensorField) = foreach(n -> copyto!(getfield(a, n).values, getfield(b, n).values),
+    (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))
 
 """
     limit!(∇φ::Grad)
 
-Limits the bound gradient `∇φ` with its limiter (also when bound with `limited=false`).
+Limits the bound gradient `∇φ` in place with its limiter.
 """
 limit!(∇φ::Grad) = (limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work); nothing)
 

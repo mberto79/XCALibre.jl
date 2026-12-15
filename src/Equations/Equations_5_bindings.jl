@@ -4,8 +4,8 @@ export grad, face, Bindings, bind!
     grad(φ; limited=true, buffer=nothing)
 
 Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns the bound `Grad`
-with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` leaves the
-limiter to the caller. `buffer` is the face field for the boundary values (a new one if not given).
+with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
+gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
 """
 grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ, limited, buffer)
 
@@ -35,46 +35,42 @@ the same object.
 function bind!(b::Bindings, d::GradDescription)
     name = _name(b, d.field)
     s = b.schemes[name]
-    _shared!(b, Grad, d.field, (typeof(s.gradient), s.limiter, d.limited)) do
-        Grad(d.field; b.common..., scheme=s.gradient, limiter=s.limiter, bcs=b.boundaries[name],
-            limited=d.limited, _buffer(d.buffer)...)
+    get!(b.bound, _key(b, d)) do
+        limiter = d.limited ? s.limiter : NoLimiter()
+        raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
+        Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
+            (isnothing(raw) ? _buffer(d.buffer) : (;))...)
     end
 end
 function bind!(b::Bindings, d::FaceDescription)
     bcs = isnothing(d.bcs) ? nothing : b.boundaries[_name(b, d.bcs)]
-    _shared!(b, FaceView, d.field, (d.bcs,)) do
-        FaceView(d.field; b.common..., bcs, _buffer(d.buffer)...)
-    end
+    get!(() -> FaceView(d.field; b.common..., bcs, _buffer(d.buffer)...), b.bound, _key(b, d))
 end
-bind!(b::Bindings, d::DivDescription) = _shared!(b, Div, d.flux, (d.result,)) do
-    Div(d.flux; mesh=b.common[:mesh], _result(d.result)...)
-end
+bind!(b::Bindings, d::DivDescription) =
+    get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 
 _buffer(::Nothing) = (;)
 _buffer(buffer) = (; buffer)
 _result(::Nothing) = (;)
 _result(result) = (; result)
 
+_field_name(b::Bindings, φ) = findfirst(v -> v === φ, b.fields)
 function _name(b::Bindings, φ)
-    for (k, v) ∈ pairs(b.fields)
-        v === φ && return k
-    end
-    throw(ArgumentError("bind!: the field is none of $(join(keys(b.fields), ", ")); " *
+    name = _field_name(b, φ)
+    isnothing(name) && throw(ArgumentError("bind!: the field is none of $(join(keys(b.fields), ", ")); " *
         "bind a work field directly with Grad, FaceView or Div"))
+    name
 end
 
-function _shared!(make, b::Bindings, kind, field, key)
-    obj = _find(b, kind, field, key)
-    isnothing(obj) || return obj
-    obj = make()
-    push!(b.bound, (kind, field, key, obj))
-    obj
+function _key(b::Bindings, d::GradDescription)
+    name = _name(b, d.field)
+    s = b.schemes[name]
+    (Grad, name, typeof(s.gradient), d.limited ? s.limiter : NoLimiter())
 end
+_key(b::Bindings, d::FaceDescription) = (FaceView, objectid(d.field), isnothing(d.bcs) ? nothing : _name(b, d.bcs))
+_key(b::Bindings, d::DivDescription) = (Div, objectid(d.flux), objectid(d.result))
 
-_find(::Nothing, kind, field, key=nothing) = nothing
-function _find(b::Bindings, kind, field, key=nothing)
-    for (k, f, x, obj) ∈ b.bound
-        k === kind && f === field && (isnothing(key) || x === key) && return obj
-    end
-    nothing
-end
+# the object bound for a description, or nothing
+_find(::Nothing, d) = nothing
+_find(b::Bindings, d::GradDescription) =
+    isnothing(_field_name(b, d.field)) ? nothing : get(b.bound, _key(b, d), nothing)

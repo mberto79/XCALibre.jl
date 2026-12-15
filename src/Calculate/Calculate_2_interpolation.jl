@@ -158,7 +158,7 @@ function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, mdotf, co
 
     interpolate!(psif, psi)
 
-    ∇psi = Grad(psi; mesh, scheme=Midpoint(), bcs=nothing, buffer=psif)
+    ∇psi = Grad(psi; mesh, scheme=Midpoint(), bcs=Prefilled(), buffer=psif)
     green_gauss!(∇psi, psif, config)
 
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇psi.result

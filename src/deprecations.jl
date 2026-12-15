@@ -1,8 +1,8 @@
 # user-script gradient, limiter and divergence forms of 0.7.2, kept until 0.8.0
 Calculate.Grad{S}(phi::Union{ScalarField,VectorField}) where S<:GradientScheme =
-    Calculate.Grad(phi; mesh=phi.mesh, scheme=S(), bcs=nothing)
+    Calculate.Grad(phi; mesh=phi.mesh, scheme=S(), bcs=Calculate.Prefilled())
 Calculate.Grad{S}(phif::FaceScalarField) where S<:GradientScheme =
-    Calculate.Grad(phif; mesh=phif.mesh, scheme=S(), bcs=nothing, buffer=phif)
+    Calculate.Grad(phif; mesh=phif.mesh, scheme=S(), bcs=Calculate.Prefilled(), buffer=phif)
 Calculate.grad!(∇::Calculate.Grad, phif, phi, BCs, time, config) = Calculate._grad!(∇, phif, phi, BCs, time, config)
 Calculate.grad!(∇::Calculate.Grad, phif, phi, time, config) = Calculate._grad!(∇, phif, phi, time, config)
 Calculate.grad!(∇::Calculate.Grad{Gauss}, phif, config) =

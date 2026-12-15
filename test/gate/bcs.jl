@@ -527,7 +527,7 @@ if TB.name === :cpu
             end
 
             # bitwise for every schedule; the hand loop may contract the dot product differently (Julia 1.13): round-off
-            grad = Grad(ScalarField(mesh); mesh, bcs=nothing, buffer=phif)
+            grad = Grad(ScalarField(mesh); mesh, bcs=Prefilled(), buffer=phif)
             div_psi = Div(psif; mesh)
             divergence = div_psi.result
             with_launch(() -> (grad!(grad); div!(div_psi)), Hardware(backend=CPU(), workgroup=1))
@@ -543,7 +543,7 @@ if TB.name === :cpu
             end
 
             phi = ScalarField(mesh); phi.values .= ba_noise(ncells, 4)
-            lsq = Grad(phi; mesh, scheme=LeastSquares(), bcs=nothing, buffer=phif)
+            lsq = Grad(phi; mesh, scheme=LeastSquares(), bcs=Prefilled(), buffer=phif)
             with_launch(() -> grad!(lsq), Hardware(backend=CPU(), workgroup=ncells))
             lx = copy(lsq.result.x.values)
             @test all(1:repeats) do _

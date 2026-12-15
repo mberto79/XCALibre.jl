@@ -34,7 +34,7 @@ function launch_layer(tb)
     m = backend_mesh(tb, M)
     p, rD, k = ScalarField(m), ScalarField(m), ScalarField(m)
     U, Hv, W, V = VectorField(m), VectorField(m), VectorField(m), VectorField(m)
-    ∇p = Grad(p; mesh=m, bcs=nothing)
+    ∇p = Grad(p; mesh=m, bcs=Prefilled())
     initialise!(rD, fr); initialise!(Hv, fh); initialise!(∇p.result, fg)
     @. U = Hv - rD*∇p
     foreach_cell(k) do i
@@ -105,7 +105,7 @@ if TB.name === :cpu
         kv(x) = Adapt.adapt(KernelView(), x)
         @test kv(s).mesh === kv(v).mesh === kv(v).x.mesh === kv(t).mesh === kv(fs).mesh === ()
         @test kv(s).values === s.values && kv(t).zz.values === t.zz.values
-        @test kv(Grad(s; mesh=M, bcs=nothing)) isa VectorField{<:Any,<:Any,<:Any,Tuple{}}
+        @test kv(Grad(s; mesh=M, bcs=Prefilled())) isa VectorField{<:Any,<:Any,<:Any,Tuple{}}
     end
 
     @testset "foreach_face, launch settings, argument errors" begin
@@ -156,7 +156,7 @@ if TB.name === :cpu
     @testset "allocations no higher than the bare loop" begin
         a, b, rD = ScalarField(M), ScalarField(M), ScalarField(M)
         U, Hv = VectorField(M), VectorField(M)
-        ∇p = Grad(a; mesh=M, bcs=nothing)
+        ∇p = Grad(a; mesh=M, bcs=Prefilled())
         bare(a, b) = (av = a.values; bv = b.values; XCALibre.Multithread._foreach_launch(i -> (bv[i] = av[i]), bv, CPU(), LaunchSettings()))
         new(a, b) = foreach_cell(i -> (b[i] = a[i]), b)
         bc!(U, Hv, rD, ∇p) = (@. U = Hv - rD*∇p; nothing)

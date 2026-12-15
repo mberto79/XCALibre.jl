@@ -1291,7 +1291,7 @@ function setup(::GODUNOV, state)
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
 
     # MUSCL reconstruction gradients (gradU reused from StrainRate)
-    gradRho = Grad(rho; region=state.region, scheme=schemes.p.gradient, bcs=nothing, buffer=model.fluid.rhof) # rhof set by the caller
+    gradRho = Grad(rho; region=state.region, scheme=schemes.p.gradient, bcs=Prefilled(), buffer=model.fluid.rhof) # rhof set by the caller
     gradP   = Grad(p; region=state.region, scheme=schemes.p.gradient, bcs=boundaries.p, buffer=pf)
 
     nueff     = FaceScalarField(mesh)

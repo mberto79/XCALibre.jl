@@ -301,7 +301,7 @@ if TB.name === :cpu
         TF = eltype(mesh.face_area)
         U = VectorField(mesh)
         initialise!(U, (x, y, z) -> GS*SVector(x, y, z))
-        gradU = Grad(U; mesh, bcs=nothing)
+        gradU = Grad(U; mesh, bcs=Prefilled())
         foreach(i -> gradU.result[i] = GS, eachindex(mesh.cells))
         nu = FaceScalarField(mesh); nu.values .= [1 + c*f[1] for f ∈ mesh.face_centre]
         BCs = assign(region=mesh, (U=bcs,)).U
@@ -404,7 +404,7 @@ if TB.name === :cpu
         pair = Tuple(assign(region=UQUAD, (U=[Zerogradient(:left), Zerogradient(:right),
             construct_periodic(UQUAD, CPU(), :bottom, :top)...],)).U[3:4])
         U = VectorField(UQUAD); initialise!(U, Uwave)
-        gradU = Grad(U; mesh=UQUAD, bcs=nothing)
+        gradU = Grad(U; mesh=UQUAD, bcs=Prefilled())
         foreach(i -> ((x, y, _) = UQUAD.cells[i].centre; gradU.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(UQUAD.cells))
         nuc = ScalarField(UQUAD); initialise!(nuc, νwave)
         nuf = FaceScalarField(UQUAD); nuf.values .= [νwave(c...) for c ∈ UQUAD.face_centre]
@@ -462,7 +462,11 @@ if TB.name === :cpu
         ∇U = bind!(b, grad(U))
         @test ∇U isa Grad && ∇U.bcs === boundaries.U && ∇U.limiter === schemes.U.limiter
         @test bind!(b, grad(U)) === ∇U && bind!(b, grad(U; limited=false)) !== ∇U && bind!(b, grad(p)) !== ∇U
-        @test bind!(b, grad(U; limited=false)) === bind!(b, grad(U; limited=false))
+        @test bind!(b, grad(U; limited=false)) === bind!(b, grad(U; limited=false)) && ∇U.raw === nothing
+        # a limited gradient bound after the raw one limits a copy of it
+        b3 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+        r = bind!(b3, grad(U; limited=false))
+        @test r.limiter isa NoLimiter && bind!(b3, grad(U)).raw === r && bind!(b3, grad(p)).raw === nothing
         # a second solver setup with another limiter for U binds its own gradient
         b2 = Bindings(; mesh, schemes=(; schemes..., U = Schemes(divergence=LinearUpwind())), boundaries, fields=(; U, p))
         @test bind!(b2, grad(U)).limiter !== ∇U.limiter
@@ -479,9 +483,15 @@ if TB.name === :cpu
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
             convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1, write_interval=-1, time_step=1), bindings)
         U_eqn = eq(b)
-        @test U_eqn.stress.grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U.result && U_eqn.stress.cell === nothing
+        @test U_eqn.stress.grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
+        @test U_eqn.stress.cell === nothing
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         @test_throws ArgumentError eq(nothing)
+        # without a declared gradient the equation binds its own and refreshes it
+        c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
+            solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.8),
+            runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+        @test only(c_eqn.gradients) === c_eqn.eqn.model.terms[1].grad
         # bound in a region, the term reads the cell view declared there for its face viscosity
         region = Region(:main, mesh, Clock(), (;), nothing)
         nuc = ConstantScalar(1e-3)

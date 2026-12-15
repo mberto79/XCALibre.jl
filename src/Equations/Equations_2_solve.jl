@@ -92,10 +92,13 @@ _update_preconditioner!(seam, e) = nothing # the distributed solver precondition
     assemble!(eqn)
 
 Assembles the terms and sources of the bound equation `eqn` into its matrix and right-hand side
-(boundary conditions not included).
+(boundary conditions not included), after computing the gradients the equation bound for its terms.
 """
 assemble!(e::Equation) = _assemble!(e, ())
-_assemble!(e, extra) = discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, time=e.clock.time, extra)
+function _assemble!(e, extra)
+    foreach(grad!, e.gradients)
+    discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, time=e.clock.time, extra)
+end
 
 """
     relax_matrix!(eqn)

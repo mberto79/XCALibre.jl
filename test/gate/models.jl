@@ -167,7 +167,7 @@ if TB.name === :cpu
         end
         @test count(ref .!= g0) > n ÷ 10
         phi.values .= BND_PHI
-        g = Grad(phi; mesh=BND, limiter=MFaceBased(), bcs=nothing)
+        g = Grad(phi; mesh=BND, limiter=MFaceBased(), bcs=Prefilled())
         function limited(w)
             foreach(((k, c),) -> getfield(g.result, c).values .= getindex.(g0, k), enumerate((:x, :y, :z)))
             with_launch(() -> limit!(g), Hardware(backend=CPU(), workgroup=w))
@@ -258,7 +258,7 @@ if TB.name === :cpu
         bcs = assign(region=VWM, (U=[Zerogradient(:left), Zerogradient(:right), walls...],)).U
         config = cfg(SERIAL)
         U = VectorField(VWM); initialise!(U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
-        gradU = Grad(U; mesh=VWM, bcs=nothing)
+        gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
         interpolate!(Uf, U)
@@ -439,7 +439,7 @@ if TB.name === :cpu
         end
         U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
         initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
-        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=nothing), 0.01, config)
+        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01, config)
         @test all(isapprox.(DUmDt.y.values, 10; rtol=1e-10))
 
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81

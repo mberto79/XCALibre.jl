@@ -5,7 +5,7 @@ export mesh_info
 # layout: magic, header (Int64 per key), mesh block (raw isbits arrays), partition block (empty
 # when serial); one code path for both kinds, only the format number is checked for layout
 const _XDM_MAGIC = b"XCALMESH"
-const _XDM_FORMAT = 1
+const _XDM_FORMAT = 2
 const _XDM_BOM = 0x0102030405060708
 const _XDM_KEYS = (:bom, :format, :xcalibre_major, :xcalibre_minor, :xcalibre_patch,
     :julia_major, :julia_minor, :julia_patch, :kind, :dim, :TI, :TF,
@@ -84,9 +84,6 @@ function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), ke
         _xdm_write_array(io, mesh.nodes, T.node)
         _xdm_write_array(io, mesh.node_cells, TI)
         _xdm_write_array(io, mesh.boundary_cellsID, TI)
-        # placeholders of the former type tags keep the part format
-        _xdm_write_array(io, [zero(SVector{3,_get_float(mesh)})], SVector{3,_get_float(mesh)})
-        _xdm_write_array(io, [UnitRange{TI}(0, 0)], UnitRange{TI})
         part === nothing && return
         p = getfield(part, :partition)
         procs = getfield(part, :procs)
@@ -143,8 +140,6 @@ function _read_xdm_body(io, h)
     nodes = _xdm_read_array(io, T.node, h.nnodes)
     node_cells = _xdm_read_array(io, TI, h.nnode_cells)
     boundary_cellsID = _xdm_read_array(io, TI, h.nbfaces)
-    # placeholders of the former type tags: read past them to keep the part format
-    _xdm_read_array(io, SVector{3,TF}, 1); _xdm_read_array(io, UnitRange{TI}, 1)
     mesh = T.mesh(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
         boundaries, nodes, node_cells, boundary_cellsID)
     h.kind == 0 && return mesh

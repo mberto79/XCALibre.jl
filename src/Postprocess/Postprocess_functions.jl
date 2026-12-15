@@ -203,14 +203,14 @@ function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
     interpolate!(faceField, field)
     correct_boundaries!(faceField, field, fieldBCs, time, config)
 
-    area = _get_float(mesh)[f.area for f ∈ Array(view(mesh.faces, IDs_range))]
+    area = Array(mesh.faces.area[IDs_range])
     sums = global_sum(vcat(_area_weighted_sums(faceField, IDs_range, area), sum(area)), mesh)
     return _patch_mean(faceField, sums)
 end
 
-_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(view(f.values, r)) .* area)]
+_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(f.values[r]) .* area)]
 _area_weighted_sums(f::FaceVectorField, r, area) =
-    [sum(Array(view(c.values, r)) .* area) for c ∈ (f.x, f.y, f.z)]
+    [sum(Array(c.values[r]) .* area) for c ∈ (f.x, f.y, f.z)]
 _patch_mean(::FaceScalarField, sums) = sums[1]/sums[2]
 _patch_mean(::FaceVectorField, sums) = SVector{3}(sums[1], sums[2], sums[3])/sums[4]
 

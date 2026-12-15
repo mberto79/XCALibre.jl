@@ -1,7 +1,7 @@
 # IO and post-processing: patch integrals (viscous_force with Wall, DirichletFunction and RotatingWall conditions,
 # wall_shear_stress, pressure_force, exact linear shear) on every backend; one transient run feeding FieldAverage,
 # FieldRMS, ReynoldsStress, Qcriterion and two Probes (exact against the recorded samples, windows, probe rows written
-# once) and area-weighted boundary_average off cuda; window conversion over every accumulator, Q of solid-body rotation,
+# once) off cuda; area-weighted boundary_average on every backend; window conversion over every accumulator, Q of solid-body rotation,
 # the hand viscous force and stress_tensor time on the CPU; the OpenFOAM writer (BC-less fields, post-processed fields)
 # on CPU and MPI; written values, gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
@@ -283,8 +283,7 @@ if TB.name !== :cuda
     end
 end
 
-# NEW SECTION: area-weighted boundary_average, off cuda (it indexes device faces from the host); last in the file:
-# a skipped on_backend call would shift later serial keys
+# NEW SECTION: area-weighted boundary_average
 function patch_means(tb)
     m, model, cfg = force_case(tb)
     c = cfg(Wall(:bottom, collect(UW)))
@@ -292,7 +291,7 @@ function patch_means(tb)
         SVector(boundary_average(:left, model.momentum.p, c.boundaries.p, c), 0.0, 0.0)])
 end
 
-TB.name === :cuda || @testset "boundary_average is area weighted" begin
+@testset "boundary_average is area weighted" begin
     # exact for a linear profile on a graded patch, where the face-count mean is not
     ly = [G.faces[f].centre[2] for f ∈ G.boundaries[boundary_index(G.boundaries, :left)].IDs_range]
     @test abs(mean_of(ly) - 0.01) > 1e-3

@@ -263,46 +263,19 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
-# NEW SECTION: interface Courant number Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
+# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
 
-struct InterfaceCo{A,F} <: CourantCriterion
+struct InterfaceCo{A,F} <: FluxCourant
     alpha::A
     mdotf::F
 end
+Adapt.@adapt_structure InterfaceCo
 
 target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
-
-function courant_rate!(rate, c::InterfaceCo, model, config)
-    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
-    launch!(_interface_rate!, length(rate), rate, c.alpha, c.mdotf, cells, cell_faces)
-    launch!(_interface_rate_boundary!, length(boundary_cells), rate, c.alpha, c.mdotf, cells,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel function _interface_rate!(rate, alpha, mdotf, cells, cell_faces)
-    i = @index(Global)
-    @inbounds begin
-        flux = zero(eltype(rate))
-        for k ∈ cells[i].faces_range
-            flux += abs(mdotf[cell_faces[k]])
-        end
-        rate[i] = nearInterface(alpha[i]) * flux / cells[i].volume
-    end
-end
-
-@kernel inbounds=true function _interface_rate_boundary!(rate, alpha, mdotf, cells, boundary_cells, ranges, bfaces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    flux = zero(eltype(rate))
-    for k ∈ ranges[j]
-        flux += abs(mdotf[bfaces[k]])
-    end
-    rate[cID] += nearInterface(alpha[cID]) * flux / cells.volume[cID]
-end
+@inline face_flux(c::InterfaceCo, fID) = abs(c.mdotf[fID])
+@inline cell_weight(c::InterfaceCo, cID) = nearInterface(c.alpha[cID])
 
 @inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
-
-
 
 function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                         alpha_prev, alphaf_upwind, alphaf_HO, phirf, Urdotf, phiLf, phiHf, phiAf,

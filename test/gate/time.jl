@@ -78,7 +78,7 @@ const TS_ROWS = [
     end
 end
 
-# face-flux Courant rates Σ|φf|/V count boundary faces: a uniform flow along x gives 2|U|/Δx in every cell
+# face-flux Courant rates ½Σ|φf|/V count boundary faces: a uniform flow along x gives |U|/Δx in every cell, as ConvectiveCo
 @testset "face-flux Courant rate: $name" for name ∈ (:film, :interface)
     model, config = ts_case(0.01, 2.0)
     phif, hf, alpha = FaceScalarField(TS_MESH), FaceScalarField(TS_MESH), ScalarField(TS_MESH)
@@ -89,7 +89,9 @@ end
     c = name === :film ? FilmCo(phif, hf, 1e-6) : InterfaceCo(alpha, phif)
     rate = similar(alpha.values)
     courant_rate!(rate, c, model, config)
-    @test all(≈(40.0), gather_cells(TB, TS_MESH, rate))
+    @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
+    courant_rate!(rate, ConvectiveCo(), model, config)
+    @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
 end
 
 # the step of the implicit turbulence equations under local time stepping: min, mean or max over all ranks

@@ -808,42 +808,15 @@ end
 
 # NEW SECTION: film time-step constraints
 
-# film Courant number Σ|φf|/(max(|hf|, h_crit) V)
-struct FilmCo{P,H,T} <: CourantCriterion
+# film Courant number ½Σ|φf|/(max(|hf|, h_crit) V)
+struct FilmCo{P,H,T} <: FluxCourant
     phif::P
     hf::H
     h_crit::T
 end
+Adapt.@adapt_structure FilmCo
 
-function courant_rate!(rate, c::FilmCo, model, config)
-    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
-    launch!(_film_rate!, length(rate), rate, c.phif, c.hf, c.h_crit, cells, cell_faces)
-    launch!(_film_rate_boundary!, length(boundary_cells), rate, c.phif, c.hf, c.h_crit, cells,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel function _film_rate!(rate, phif, hf, h_crit, cells, cell_faces)
-    cID = @index(Global)
-    @inbounds begin
-        flux_sum = zero(eltype(rate))
-        for i in cells[cID].faces_range
-            fID = cell_faces[i]
-            flux_sum += abs(phif[fID]) / max(abs(hf[fID]), h_crit)
-        end
-        rate[cID] = flux_sum / cells[cID].volume
-    end
-end
-
-@kernel inbounds=true function _film_rate_boundary!(rate, phif, hf, h_crit, cells, boundary_cells, ranges, bfaces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    flux_sum = zero(eltype(rate))
-    for k ∈ ranges[j]
-        fID = bfaces[k]
-        flux_sum += abs(phif[fID]) / max(abs(hf[fID]), h_crit)
-    end
-    rate[cID] += flux_sum / cells.volume[cID]
-end
+@inline face_flux(c::FilmCo, fID) = abs(c.phif[fID]) / max(abs(c.hf[fID]), c.h_crit)
 
 # shallow-film capillary bound and the user cap coeffs.capillary_dt, both off when σ = 0
 struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit

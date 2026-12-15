@@ -31,6 +31,38 @@ end
 @inline _cell_length(volume, ::Val{2}) = sqrt(volume)
 @inline _cell_length(volume, ::Val{3}) = volume^(one(volume)/typeof(volume)(3))
 
+# NEW SECTION: face-flux Courant number ½ w Σ|F_f|/V, |U|/Δx for a uniform flow through a uniform cell
+
+# a criterion over face fluxes gives face_flux(c, fID) ≥ 0 and may weight cells by cell_weight(c, cID)
+abstract type FluxCourant <: CourantCriterion end
+@inline cell_weight(::FluxCourant, cID) = true
+
+function courant_rate!(rate, c::FluxCourant, model, config)
+    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
+    launch!(_flux_rate!, length(rate), rate, c, cells, cell_faces)
+    launch!(_flux_rate_boundary!, length(boundary_cells), rate, c, cells, boundary_cells,
+        boundary_cell_faces_range, boundary_cell_faces)
+end
+
+@kernel inbounds=true function _flux_rate!(rate, c, cells, cell_faces)
+    i = @index(Global)
+    flux = zero(eltype(rate))
+    for k ∈ cells.faces_range[i]
+        flux += face_flux(c, cell_faces[k])
+    end
+    rate[i] = cell_weight(c, i) * flux / (2 * cells.volume[i])
+end
+
+@kernel inbounds=true function _flux_rate_boundary!(rate, c, cells, boundary_cells, ranges, bfaces)
+    j = @index(Global)
+    cID = boundary_cells[j]
+    flux = zero(eltype(rate))
+    for k ∈ ranges[j]
+        flux += face_flux(c, bfaces[k])
+    end
+    rate[cID] += cell_weight(c, cID) * flux / (2 * cells.volume[cID])
+end
+
 # NEW SECTION: time-step control
 
 # The host copy `dt` is the global time step (the time increment under LocalTimeStepping), so

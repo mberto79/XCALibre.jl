@@ -14,7 +14,7 @@ end
 BK === :mpi && (using MPI, PETSc; MPI.Init())
 
 # theme files in run order; one per theme, each runs on every backend
-const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fingerprints.jl"]
+const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "fingerprints.jl"]
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
 const TB = BK === :cuda ? TestBackend(:cuda, Hardware(backend=CUDABackend(), workgroup=32)) :

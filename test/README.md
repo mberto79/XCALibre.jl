@@ -31,18 +31,16 @@
 
 ## Index (tier -> folder -> file)
 unit/IOFormats: test_foam_writer_unset_bcs
-unit/Multithread: test_kernel_index_pattern (source scan: `@index` bound on its own), test_launch (launch!, foreach_cell, field broadcast, KernelView, capture check, launch settings)
+unit/Multithread: test_kernel_index_pattern (source scan: `@index` bound on its own)
 unit/Simulate: test_clock (Clock, StepData)
-unit/Fields: test_fields (value_type, mesh-free components, initialise! from a function)
 unit: test_conventions (coding rules on src/ with a budget per rule that may only go down; the check is `XCALibre.Testing.check_conventions`), test_testing (in-memory meshes, test_scheme on every built-in scheme and on broken schemes), test_templates (runs docs/templates/*.jl)
-unit/Preprocess: test_setFields (region initialisation)
 unit/Discretise: test_laplace (analytic), test_neumann_sign, test_nonorthogonal_flux (flux continuity), test_linear_upwind, test_lustdc, test_lustlu, test_crank_nicolson (temporal order)
 unit/Solve: test_smoothers, test_DILU, test_amg_freeze, test_AMG, test_AMG_matrices, test_xvector, test_bicgstab_shadow, test_krylov_breakdown, test_solve_warning, test_mixed_precision, test_stop_criterion (one stopping rule on every path), test_residual_parity (same outer residual on every linear-solve path), test_preconditioner_paths (preconditioner per solve path)
 unit/Solvers: test_reconstruct (face fluxes), test_potential_flow, test_run_continuation, test_compressible_mass_flux, test_consistent_coupling (SIMPLEC), test_dt_consistent_flux, test_periodic_mass_flux, test_film_dt_consistency
 unit/ModelPhysics: test_wall_function_* and test_wall_production_density (wall functions), test_viscosity_models, test_parallel_cell_updates, test_lke_diffusion, test_lke_production, test_omega_gradient_scheme, test_les_steady_error, test_transpose_stress, test_viscous_work, test_kinetic_energy_flux, test_thermo_psi_time, test_fluidProperties (NIST), test_turbulence_float_types
 unit/Postprocess: test_boundary_average (area weighting), test_field_average, test_field_rms, test_reynolds_stress, test_qcriterion_window, test_post_process_transient, test_post_process_steady, test_viscous_force_bcs, test_probe
 cases: test_2d_laplace_*, test_transient_verification_examples (runs examples/transient_verification/heat_decay.jl), test_adaptive_dt, test_*incompressible* (pitzdaily_LES: KEquation+Smagorinsky; transient_laminar_BFS: Euler+CrankNicolson), test_2d_taylor_couette_laminar, test_*compressible* (flatplate files hold viscosity/wall-BC variants), test_2d_godunov_supersonic_cylinder (+ _RANS), test_2d_multiphase_*, test_2d_EFM
-gate: bcs (physical constraints, Neumann and Robin conditions, DirichletFunction face values and flux, boundary accumulation, periodic channel), gradients (LeastSquares exactness, boundary values, convergence, limiter bounds and Venkatakrishnan behaviour, float types, 0.7.2 forms), mesh (wall distance, bounding box and LES Empty distance, check_mesh, reordering, readers and OpenFOAM writer, face orientation, boundary distance, UNV2D geometry), fingerprints
+gate: bcs (physical constraints, Neumann and Robin conditions, DirichletFunction face values and flux, boundary accumulation, periodic channel), gradients (LeastSquares exactness, boundary values, convergence, limiter bounds and Venkatakrishnan behaviour, float types, 0.7.2 forms), mesh (wall distance, bounding box and LES Empty distance, check_mesh, reordering, readers and OpenFOAM writer, face orientation, boundary distance, UNV2D geometry), fields_launch (broadcast, foreach_cell, launch!, initialise! from a function, setField regions, volume integrals; KernelView, capture check, allocations, launch settings, value types), fingerprints
 distributed: gate.jl (MPI gate: one 2-rank gate_session.jl including each file in its own module; test_halo, test_halo_subcomm and test_turbulence_sst_wallfn at 3 ranks, skipped unless `XCALIBRE_TEST_MAX_RANKS` >= 3, which CI sets). Other files and rank counts: `runtests_mpi.jl`
 
 ## Not registered (known issues)

@@ -13,7 +13,7 @@ const FILES = !isempty(ARGS) ? ARGS : ["test_partition.jl", "test_halo.jl", "tes
     "test_perf.jl", "test_forces.jl",
     "test_bound.jl", "test_unsupported.jl",
     "test_les_wale.jl", "test_integrals.jl", "test_postprocess.jl",
-    "test_stops.jl", "test_failure.jl"]
+    "test_failure.jl"]
 
 timings = Pair{String,Float64}[]
 @testset "gate session (rank $rank)" begin

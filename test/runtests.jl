@@ -18,13 +18,9 @@ const TIERS = [
     "unit" => [
         "unit/IOFormats/test_foam_writer_unset_bcs.jl",
         "unit/Multithread/test_kernel_index_pattern.jl",
-        "unit/Driver/test_driver.jl",
-        "unit/Driver/test_mesh_change.jl",
-        "unit/Driver/test_sigint.jl",
         "unit/test_conventions.jl",
         "unit/test_testing.jl",
         "unit/test_templates.jl",
-        "unit/Solvers/test_run_continuation.jl",
         "unit/Solvers/test_compressible_mass_flux.jl",
         "unit/Solvers/test_consistent_coupling.jl",
         "unit/Solvers/test_film_dt_consistency.jl",

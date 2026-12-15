@@ -115,7 +115,7 @@ foreach_cell(nut) do i
 end
 ```
 
-Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup.
+Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup. Each call synchronises its backend before returning, so no code calls `synchronize` by hand; framework operations that hand device buffers to MPI synchronise themselves rather than rely on this.
 
 ```@docs; canonical=false
 launch!

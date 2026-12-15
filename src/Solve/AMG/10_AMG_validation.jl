@@ -117,14 +117,12 @@ function validate_matrix_free_convergence(A, merge_levels::Integer, backend; pre
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))  # finest permuted space
     _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
-    KernelAbstractions.synchronize(bk)
     r0 = norm(Array(res)); rn = r0; factors = Float64[]; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
         _launch_amg_kernel!(bk, wg, _amg_add_kernel!, n, x, dx)
         _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
-        KernelAbstractions.synchronize(bk)
         rprev = rn; rn = norm(Array(res))
         push!(factors, rn / rprev)
     end
@@ -242,14 +240,12 @@ function validate_refresh_convergence(A1, A2, merge_levels::Integer, backend; pr
     dev(v) = bk isa CPU ? copy(v) : Adapt.adapt(bk, v)
     b = dev(rand(T, n)); x = dev(zeros(T, n)); res = dev(zeros(T, n))
     _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
-    KernelAbstractions.synchronize(bk)
     r0 = norm(Array(res)); rn = r0; it = 0
     while it < itmax && rn > rtol * r0
         it += 1
         dx = matrix_free_cycle!(st, res)
         _launch_amg_kernel!(bk, wg, _amg_add_kernel!, n, x, dx)
         _launch_amg_kernel!(bk, wg, _amg_csr_residual_kernel!, n, res, rp, cv, nz, x, b)
-        KernelAbstractions.synchronize(bk)
         rn = norm(Array(res))
     end
     return (converged=(rn <= rtol * r0), iters=it, final_rel=rn / r0, n=n, levels=length(st.levels) + 1)

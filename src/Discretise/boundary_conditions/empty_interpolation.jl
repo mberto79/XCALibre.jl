@@ -24,7 +24,6 @@ function adjust_boundary!(b_cpu, BC::Empty, phif::FaceScalarField, phi, boundari
 
     kernel! = adjust_boundary_empty_scalar!(backend, workgroup)
     kernel!(BC, phif, phi, boundaries, boundary_cellsID, time, phif_values, phi_values, ndrange = kernel_range)
-    # # KernelAbstractions.synchronize(backend)
 end
 
 # Neumann
@@ -49,7 +48,6 @@ function adjust_boundary!(b_cpu, BC::Empty, psif::FaceVectorField, psi::VectorFi
 
     kernel! = adjust_boundary_empty_vector!(backend, workgroup)
     kernel!(BC, psif, psi, boundaries, boundary_cellsID, time, x, y, z, ndrange = kernel_range)
-    # # KernelAbstractions.synchronize(backend)
 end
 
 @kernel function adjust_boundary_empty_vector!(BC, psif, psi, boundaries, boundary_cellsID, time, x, y, z)

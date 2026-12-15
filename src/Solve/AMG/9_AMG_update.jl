@@ -207,7 +207,7 @@ end
 function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AMG, r)
     bk = hierarchy.backend; wg = hierarchy.workgroup; n = hierarchy.nrows
     _launch_amg_kernel!(bk, wg, _amg_gather_kernel!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
-    x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)  # synchronizes before returning
+    x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
     _launch_amg_kernel!(bk, wg, _amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end

@@ -13,7 +13,6 @@ function total_volume(mesh, config)
     n       = n_owned_cells(mesh)
     vols    = KA.zeros(backend, F, n)
     launch!(_cell_volumes!, n, vols, cells)
-    KA.synchronize(backend)
     return global_sum(sum(vols), mesh)
 end
 
@@ -59,7 +58,6 @@ function _weighted_sum(phi, weight_func::Func, T, config) where Func
     n        = n_owned_cells(mesh)
     products = KA.zeros(backend, T, n)
     launch!(_weighted_products!, n, products, phi, mesh.cells, weight_func)
-    KA.synchronize(backend)
     return _reduce_sum(sum(products), mesh)
 end
 
@@ -92,7 +90,6 @@ function _volume_average(phi, T, config)
     products = KA.zeros(backend, T, n)
     vols     = KA.zeros(backend, eltype(T), n)
     launch!(_volume_products!, n, products, vols, phi, mesh.cells)
-    KA.synchronize(backend)
     sums = global_sum([sum(products)..., sum(vols)], mesh) # one reduction for both sums
     return T(sums[1:end-1]...)/sums[end]
 end

@@ -1073,8 +1073,6 @@ end
 function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
     # sngrad = FaceScalarField(mesh)
     (; faces, cells, boundary_cellsID) = mdotf.mesh
-    (; hardware) = config
-    (; backend, workgroup) = hardware
 
     p = p_eqn.model.terms[1].phi
 
@@ -1085,12 +1083,10 @@ function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
     pterm = laplacian_term(p_eqn.model.terms)
     launch!(_correct_mass_flux!, n_ifaces,
         mdotf, p, pterm.flux, pterm.sign, mdotf.mesh.face_gDiff, faces, n_bfaces)
-    KernelAbstractions.synchronize(backend)
 
     p_BCs = config.boundaries.p_rgh # this line had to be changed from ".p"
     for BC ∈ p_BCs
-        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces, backend, workgroup)
-        KernelAbstractions.synchronize(backend)
+        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
     end
 
     correct_boundary_mass_flux!(

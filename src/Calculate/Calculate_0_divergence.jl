@@ -162,13 +162,11 @@ distributed mesh must hold current values of `tensor`.
 function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     mesh = phi.mesh
     (; cells, cell_faces, cell_nsign, faces) = mesh
-    (; backend, workgroup) = config.hardware
 
     launch!(_div_tensor_cells!, length(cells), phi, Γf, Γc, tensor, cells, cell_faces, cell_nsign, faces)
-    KernelAbstractions.synchronize(backend)
 
     for BC ∈ BCs
-        _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+        _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
     end
     nothing
 end
@@ -205,23 +203,22 @@ end
     phi[i] = flux_sum/volume
 end
 
-_div_tensor_boundary!(phi, Γf, Γc, tensor, ::Union{Slip,Symmetry,Empty}, mesh, backend, workgroup) =
+_div_tensor_boundary!(phi, Γf, Γc, tensor, ::Union{Slip,Symmetry,Empty}, mesh) =
     nothing
 
 # periodic faces take the internal-face value from the two cells of the pair, so the fluxes of
 # matched faces are equal and opposite
-_div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent}, mesh, backend, workgroup) =
-    div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+_div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent}, mesh) =
+    div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
 
 # boundary faces add their flux to the owner cell (normals point out of the domain); one work item
 # per boundary cell adds its faces of this patch in face order, so the sum is deterministic
-function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_boundary_kernel!, length(boundary_cells), phi, Γf, tensor, IDs_range, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 @kernel inbounds=true function _div_tensor_boundary_kernel!(phi, Γf, tensor, IDs_range, cells, faces,
@@ -241,14 +238,13 @@ end
 # Periodic face: Γ (parent face) times the tensor interpolated between the owner cells of the pair
 # with the weights of `correct_interpolation_periodic`; both faces get the same face tensor, so
 # their fluxes cancel as at an internal face.
-function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh, backend, workgroup)
+function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_periodic_kernel!, length(boundary_cells),
         phi, Γf, Γc, tensor, IDs_range, BC.value.face_map, BC isa PeriodicParent, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)

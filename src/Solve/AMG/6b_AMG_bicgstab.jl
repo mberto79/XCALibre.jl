@@ -104,7 +104,6 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         _bicg_p!(hierarchy, p, r, v, beta, omega)
 
         amg_apply_preconditioner!(y, hierarchy, solver, p)
-        KernelAbstractions.synchronize(hierarchy.backend)
         _matvec!(hierarchy, v, A, y)
 
         rhat_v = dot(rhat, v)
@@ -131,7 +130,6 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
             broke = true
         else
             amg_apply_preconditioner!(z, hierarchy, solver, s)
-            KernelAbstractions.synchronize(hierarchy.backend)
             _matvec!(hierarchy, t, A, z)
             tt = dot(t, t)
             if !isfinite(tt) || tt <= zero(T)

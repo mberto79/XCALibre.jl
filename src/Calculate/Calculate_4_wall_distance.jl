@@ -56,10 +56,8 @@ end
 
 # wall_distance!(::Poisson, ...) solves a bound Equation: it is defined in Equations
 
-function normal_distance!(y, phi, phiGrad, config)
-    (; backend) = config.hardware
+function normal_distance!(y, phi, phiGrad)
     launch!(_normal_distance!, length(phi.values), y, phi, phiGrad)
-    KernelAbstractions.synchronize(backend)
 end
 
 function wall_distance_BCs(mesh, walls, config)

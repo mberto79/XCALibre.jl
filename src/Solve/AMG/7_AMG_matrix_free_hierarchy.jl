@@ -5,8 +5,6 @@
 
 _amg_index_type(n::Integer) = n <= typemax(Int32) ? Int32 : Int64
 
-_fill_device!(::CPU, x, v) = (fill!(x, v); x)
-_fill_device!(backend, x, v) = (fill!(x, v); KernelAbstractions.synchronize(backend); x)
 
 # Group fine cells by aggregate id into contiguous blocks (counting sort); returns permutation
 # (new->old, old->new) and CSR-style aggregate offsets.
@@ -223,7 +221,6 @@ end
 _mf_coarse!(st, coarse_inv::AbstractMatrix) = mul!(st.coarse_x, coarse_inv, st.coarse_rhs)
 
 function _mf_coarse!(st, ::Nothing)
-    KernelAbstractions.synchronize(st.backend)
     copyto!(st.coarse_rhs_hT, st.coarse_rhs)
     st.coarse_rhs_h === st.coarse_rhs_hT || (st.coarse_rhs_h .= st.coarse_rhs_hT)
     ldiv!(st.coarse_x_h, st.coarse_fac[], st.coarse_rhs_h)
@@ -242,7 +239,7 @@ end
 function _mf_coarse!(st, c::_MFSmoothedCoarse)
     lv = c.level; bk = st.backend
     lv.rhs === st.coarse_rhs || (lv.rhs .= st.coarse_rhs)
-    _fill_device!(bk, lv.x, zero(eltype(lv.x)))
+    fill!(lv.x, zero(eltype(lv.x)))
     _mf_coarse_smooth!(c.smoother, lv, c.sweeps, bk)
     lv.x === st.coarse_x || (st.coarse_x .= lv.x)
 end
@@ -300,7 +297,6 @@ end
 _refresh_mf_coarse!(c, backend, warm=true) = nothing
 function _refresh_mf_coarse!(lv::MatrixFreeLevel, backend)
     _launch_amg_kernel!(backend, 256, _amg_invdiag_kernel!, lv.n, lv.invdiag, _nzval(lv.A), lv.diag_index)
-    KernelAbstractions.synchronize(backend)
 end
 function _refresh_mf_coarse!(c::_MFSmoothedCoarse, backend, warm=true)
     lv = c.level; T = eltype(lv.x)
@@ -554,7 +550,7 @@ function matrix_free_cycle!(st::MatrixFreeHierarchy, rhs_dev)
     # down sweep
     for l in 1:M
         lv = st.levels[l]
-        _fill_device!(bk, lv.x, zero(T))
+        fill!(lv.x, zero(T))
         _mf_smooth!(st, l, lv.rhs, _pre_sweeps(st.sweeps, l), cy, cz, bk, wg)
         _mf_residual!(st, l, lv.r, lv.x, lv.rhs, cy, cz, bk, wg)
         child_rhs = l < M ? st.levels[l + 1].rhs : st.coarse_rhs
@@ -583,6 +579,5 @@ function matrix_free_cycle!(st::MatrixFreeHierarchy, rhs_dev)
         end
         _mf_smooth!(st, l, post_rhs, _post_sweeps(st.sweeps, l), cy, cz, bk, wg)
     end
-    KernelAbstractions.synchronize(bk)
     return st.levels[1].x
 end

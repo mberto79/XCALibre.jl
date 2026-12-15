@@ -486,28 +486,24 @@ end
 end
 
 function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, config)
-    (; backend) = config.hardware
-
     mesh = Phi.mesh
     n_cells = length(mesh.cells)
 
     launch!(_viscous_dissipation!, n_cells, Phi.values, mueff_cell, gradU.result)
-    KernelAbstractions.synchronize(backend)
 
     for BC ∈ U_BCs
-        zero_viscous_dissipation!(BC, Phi, mesh, backend)
+        zero_viscous_dissipation!(BC, Phi, mesh)
     end
 end
 
-zero_viscous_dissipation!(BC, Phi, mesh, backend) = nothing
+zero_viscous_dissipation!(BC, Phi, mesh) = nothing
 
 function zero_viscous_dissipation!(
-    BC::Union{Slip,Symmetry}, Phi, mesh, backend)
+    BC::Union{Slip,Symmetry}, Phi, mesh)
     (; IDs_range) = BC
     ndrange = length(IDs_range)
     ndrange == 0 && return nothing
     launch!(_zero_viscous_dissipation!, ndrange, Phi.values, mesh.boundary_cellsID, IDs_range)
-    KernelAbstractions.synchronize(backend)
 end
 
 @kernel function _zero_viscous_dissipation!(Phi, boundary_cellsID, IDs_range)
@@ -536,16 +532,14 @@ end
 # stress), U_f upwinded by the mass flux; boundary faces use `_boundary_sngrad` at `time`, periodic
 # faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
 function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
-    (; backend) = config.hardware
     mesh = Phi.mesh
     (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
     G = gradU.result
     launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, mueff_cell.values, G, U, mdotf.values,
         face_gDiff, cells, cell_faces, cell_nsign, faces)
-    KernelAbstractions.synchronize(backend)
     for BC ∈ U_BCs
         _viscous_work_boundary!(
-            Phi.values, mueff.values, mueff_cell.values, G, U, Uf, mdotf.values, BC, time, mesh, backend)
+            Phi.values, mueff.values, mueff_cell.values, G, U, Uf, mdotf.values, BC, time, mesh)
     end
     nothing
 end
@@ -580,11 +574,11 @@ end
 end
 
 _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh, backend) =
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) =
     nothing
 
 function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh, backend)
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; face_map, transform) = BC.value
@@ -594,7 +588,6 @@ function _viscous_work_boundary!(
     launch!(_viscous_work_periodic_kernel!, length(boundary_cells),
         Phi, mueff, mueffc, gradU, U, mdotf, IDs_range, face_map, shift, BC isa PeriodicParent, cells, faces,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 # Periodic face: internal-face work with the matched face's owner as neighbour (Laplacian coefficient
@@ -628,14 +621,13 @@ end
 
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)
 function _viscous_work_boundary!(
-    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh, backend)
+    Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_viscous_work_boundary_kernel!, length(boundary_cells),
         Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 @kernel inbounds=true function _viscous_work_boundary_kernel!(Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,

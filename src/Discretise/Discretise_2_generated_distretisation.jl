@@ -61,7 +61,6 @@ function discretise!(
     kernel! = _sized(_discretise_vector_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval0,
         diag_nz, face_nz, bx, by, bz, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
-    # # KernelAbstractions.synchronize(backend)
 end
 
 @kernel function _discretise_vector_model!(
@@ -138,7 +137,6 @@ function discretise!(
     kernel! = _sized(_discretise_scalar_model!, backend, workgroup, ndrange)
     kernel!(terms, sources, cells, faces, cell_faces, cell_neighbours, cell_nsign, nzval,
         diag_nz, face_nz, b, _kernel_field(prev), _kernel_runtime(runtime), _kernel_field(rho_prev))
-    # # KernelAbstractions.synchronize(backend)
 end
 
 # the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless a

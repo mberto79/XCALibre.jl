@@ -427,7 +427,6 @@ function initialise!(s::ScalarField, func::Func) where Func<:Function
         @inbounds c = cells[i].centre
         @inbounds s[i] = func(c[1], c[2], c[3])
     end
-    KA.synchronize(KA.get_backend(s))
     nothing
 end
 
@@ -437,6 +436,5 @@ function initialise!(v::VectorField, func::Func) where Func<:Function
         @inbounds c = cells[i].centre
         @inbounds v[i] = func(c[1], c[2], c[3]) # func must return an SVector
     end
-    KA.synchronize(KA.get_backend(v.x))
     nothing
 end

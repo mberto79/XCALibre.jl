@@ -92,7 +92,6 @@ function _smoother_launch(
     )
     for _ ∈ 1:smoother.loops
         launch!(_apply_smoother_gpu!, length(x), smoother, x, b, nzval, colval, rowptr, diag_nz)
-        # KernelAbstractions.synchronize(backend)
         @inbounds x .= smoother.x_temp
     end
 end

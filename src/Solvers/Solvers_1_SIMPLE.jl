@@ -175,9 +175,6 @@ _update_turbulence!(solver) = turbulence!(solver.turbulenceModel, solver.model, 
 
 function correct_mass_flux!(
     mdotf, p_eqn, config; previous, time=nothing, nonorthogonal=nothing)
-    # sngrad = FaceScalarField(mesh)
-    (; backend, workgroup) = config.hardware
-
     p = p_eqn.model.terms[1].phi
     (; faces, cells, boundary_cellsID) = p.mesh
 
@@ -195,8 +192,7 @@ function correct_mass_flux!(
 
     p_BCs = config.boundaries.p
     for BC ∈ p_BCs
-        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces, backend, workgroup)
-        KernelAbstractions.synchronize(backend)
+        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
     end
 
     correct_boundary_mass_flux!(
@@ -237,7 +233,7 @@ correct_mass_periodic(arg...) = nothing
 # interior face to the same partner cell and, when compressible, the pressure-convection coefficients
 # backend and workgroup unused: the multiphase solver still passes them
 function correct_mass_periodic(
-    BC::PeriodicParent, mdotf, p, pterm, cells, faces, backend, workgroup)
+    BC::PeriodicParent, mdotf, p, pterm, cells, faces)
     (; IDs_range, value) = BC
     (; face_map, transform) = value
     launch!(_correct_mass_periodic, length(IDs_range),
@@ -273,11 +269,8 @@ interpolate_periodic!(phif, phi, BCs, config) =
     (interpolate!(phif, phi); correct_interpolation_periodic(phif, phi, BCs, config))
 
 function correct_interpolation_periodic(phif, phi, BCs, config)
-    (; backend) = config.hardware
-
     for BC ∈ BCs
         _correct_interpolation_periodic_dispatch(BC, phif, phi)
-        KernelAbstractions.synchronize(backend)
     end
 
 end

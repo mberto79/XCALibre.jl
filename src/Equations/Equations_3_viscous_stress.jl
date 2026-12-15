@@ -19,9 +19,8 @@ function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff
     tensor = Dev2(T(t))
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)
     div!(source, mueff, tensor, (), config; Γc=cell_mueff) # internal faces
-    (; backend, workgroup) = config.hardware # div_tensor_periodic! still takes them
     for BC ∈ U_BCs
-        _transpose_stress_boundary!(source, mueff, cell_mueff, tensor, t, gradU.field, BC, time, mesh, backend, workgroup)
+        _transpose_stress_boundary!(source, mueff, cell_mueff, tensor, t, gradU.field, BC, time, mesh)
     end
     nothing
 end
@@ -29,22 +28,21 @@ end
 # Boundary faces: owner-cell gradient with the condition's normal derivative (`_boundary_sngrad`,
 # fixed values at `time`); periodic faces are internal faces of the pair (interpolated product, as
 # `div!`); empty faces carry no flux.
-_transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, ::Empty, time, mesh, backend, workgroup) =
+_transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, ::Empty, time, mesh) =
     nothing
 
 function _transpose_stress_boundary!(
-    source, mueff, mueffc, tensor, gradU, U, BC::Union{Periodic,PeriodicParent}, time, mesh, backend, workgroup)
-    div_tensor_periodic!(source, mueff, mueffc, tensor, BC, mesh, backend, workgroup)
+    source, mueff, mueffc, tensor, gradU, U, BC::Union{Periodic,PeriodicParent}, time, mesh)
+    div_tensor_periodic!(source, mueff, mueffc, tensor, BC, mesh)
 end
 
-function _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, BC, time, mesh, backend, workgroup)
+function _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, BC, time, mesh)
     (; IDs_range) = BC
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_transpose_stress_boundary_kernel!, length(boundary_cells),
         source, mueff, gradU, U, BC, IDs_range, cells, faces, time,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    KernelAbstractions.synchronize(backend)
 end
 
 # _boundary_sngrad and _patch_gradient (boundary-face gradient) live in Calculate_0_divergence.jl

@@ -24,7 +24,6 @@ function setField_Box!(; mesh, field, value::F, min_corner::V, max_corner::V, co
     hi      = SVector{3,F}(max_corner[1], max_corner[2], max_corner[3])
     matched = KA.zeros(backend, Int64, ndrange)
     launch!(_setField_Box!, ndrange, field, cells, F(value), lo, hi, matched)
-    KA.synchronize(backend)
     return Int(sum(matched))
 end
 
@@ -60,7 +59,6 @@ function setField_Circle2D!(; mesh, field, value::F, centre::V, radius::F, confi
     c0      = SVector{3,F}(centre[1], centre[2], zero(F))
     matched = KA.zeros(backend, Int64, ndrange)
     launch!(_setField_Sphere!, ndrange, field, cells, F(value), c0, F(radius), matched)
-    KA.synchronize(backend)
     return Int(sum(matched))
 end
 
@@ -82,7 +80,6 @@ function setField_Sphere3D!(; mesh, field, value::F, centre::V, radius::F, confi
     c0      = SVector{3,F}(centre[1], centre[2], centre[3])
     matched = KA.zeros(backend, Int64, ndrange)
     launch!(_setField_Sphere!, ndrange, field, cells, F(value), c0, F(radius), matched)
-    KA.synchronize(backend)
     return Int(sum(matched))
 end
 
@@ -141,7 +138,6 @@ function setField_Expression!(;
     has_vf   = value_false !== nothing
     matched  = KA.zeros(backend, Int64, ndrange)
     launch!(_setField_Expression!, ndrange, field, cells, condition, F(value_true), vf, has_vf, matched)
-    KA.synchronize(backend)
     return Int(sum(matched))
 end
 

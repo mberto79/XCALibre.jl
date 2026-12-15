@@ -200,10 +200,8 @@ end
 
 
 function basic_filter!(phiFiltered, phi, surfaceArea, config)
-    (; backend) = config.hardware
     (; faces, cells, cell_faces, cell_nsign) = phiFiltered.mesh
     launch!(_integrate_surface!, length(phiFiltered), phiFiltered, phi, surfaceArea, faces, cells, cell_faces, cell_nsign)
-    KernelAbstractions.synchronize(backend)
 
 end
 

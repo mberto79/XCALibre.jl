@@ -172,7 +172,6 @@ function halo_exchange!(phi, H::HaloExchange, backend, workgroup)
         idx = H.recv_idx[k]
         launch!(_unpack!, length(idx), phi, H.recv_bufs[k], idx)
     end
-    KernelAbstractions.synchronize(backend)
     MPI.Waitall(H.send_reqs)
     phi
 end
@@ -201,7 +200,6 @@ function halo_exchange_adjoint!(phi, H::HaloExchange, backend, workgroup)
         idx = H.send_idx[k]
         launch!(_unpack_add!, length(idx), phi, H.send_bufs[k], idx)
     end
-    KernelAbstractions.synchronize(backend)
     MPI.Waitall(sreqs)
     phi
 end

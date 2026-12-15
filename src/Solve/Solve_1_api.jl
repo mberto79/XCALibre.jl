@@ -559,7 +559,6 @@ function implicit_relaxation!(
     diag_nz = phiEqn.equation.diag_nz
 
     launch!(implicit_relaxation_kernel!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
-    # KernelAbstractions.synchronize(backend)
 end
 
 @kernel function implicit_relaxation_kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
@@ -587,7 +586,6 @@ function implicit_relaxation_diagdom!(
     diag_nz = phiEqn.equation.diag_nz
 
     launch!(_implicit_relaxation_diagdom!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
-    # KernelAbstractions.synchronize(backend)
 end
 
 @kernel function _implicit_relaxation_diagdom!(colval, rowptr, nzval, diag_nz, b, field, alpha)

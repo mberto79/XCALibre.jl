@@ -55,7 +55,7 @@ const MW_RTOL = TB.name === :mpi ? 0.0 : 1e-12 # distributed MeshWave reads the 
             @test maximum(wall_y(SERIAL, square, (:bottom, :top); method=Poisson())) ≈ 0.5270 atol=1e-3 # exact 0.5; stopping early gave less
             phi, y = ScalarField(square), ScalarField(square)
             initialise!(phi, -1.0); initialise!(y, 1.0)
-            XCALibre.Calculate.normal_distance!(y, phi, Grad(phi; mesh=square, bcs=nothing), wall_config(SERIAL))
+            XCALibre.Calculate.normal_distance!(y, phi, Grad(phi; mesh=square, bcs=nothing))
             @test all(iszero, y.values) # a negative estimate clamps to zero
             @test RANS{KOmegaSST}(walls=(:wall,)).args.wall_distance isa MeshWave
             @test RANS{KOmegaLKE}(Tu=0.01, walls=(:wall,), wall_distance=Poisson()).args.wall_distance isa Poisson

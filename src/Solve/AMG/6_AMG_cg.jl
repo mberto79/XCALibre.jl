@@ -146,7 +146,6 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
     end
 
     amg_apply_preconditioner!(z, hierarchy, solver, r)
-    KernelAbstractions.synchronize(hierarchy.backend)
     _copy_amg!(hierarchy, p, z)
     rz = dot(r, z)
     # No eps(T) floor: pq/rz ~ ||r||^2, so eps floor false-trips for small ||b||
@@ -191,7 +190,6 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
             stall >= stall_limit && break
         end
         amg_apply_preconditioner!(z, hierarchy, solver, r)
-        KernelAbstractions.synchronize(hierarchy.backend)
         rz_new = dot(r, z)
         if !isfinite(rz_new) || rz_new <= zero(T)
             break

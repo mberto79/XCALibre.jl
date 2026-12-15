@@ -109,8 +109,8 @@ end
     launch!(kernel, n, args...)
 
 Launches the `KernelAbstractions` kernel function `kernel` over `1:n` on the backend of the
-array and field arguments. Every argument is adapted with `KernelView()`, so kernels receive
-fields without their mesh and `Grad` objects as their result.
+array and field arguments, then synchronises that backend. Every argument is adapted with
+`KernelView()`, so kernels receive fields without their mesh and `Grad` objects as their result.
 """
 function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     s = LAUNCH[]
@@ -119,6 +119,7 @@ function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
     check_kernel_args(kargs)
     n == 0 && return nothing
     _launch!(kernel, backend, s, n, kargs)
+    KernelAbstractions.synchronize(backend)
     nothing
 end
 
@@ -148,6 +149,7 @@ function _foreach(f::F, field) where F
     arr = kernel_index_array(field)
     length(arr) == 0 && return nothing
     _foreach_launch(fk, arr, backend, s)
+    KernelAbstractions.synchronize(backend)
     nothing
 end
 

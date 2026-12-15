@@ -35,7 +35,6 @@ function pressure_force(patch::Symbol, model, config)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
     launch!(_pressure_force!, n, fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range)
-    KernelAbstractions.synchronize(backend)
 
     Fp = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh) # patch faces are split over the ranks
     @info "Pressure force on $patch: ($(Fp[1]), $(Fp[2]), $(Fp[3]))"
@@ -115,7 +114,6 @@ function viscous_force(patch::Symbol, model, config; time=0)
     fz = KernelAbstractions.zeros(backend, TF, n)
 
     launch!(_viscous_force!, n, fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time))
-    KernelAbstractions.synchronize(backend)
 
     Fv = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh)
     @info "Viscous force on $patch: ($(Fv[1]), $(Fv[2]), $(Fv[3]))"
@@ -256,7 +254,6 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     if !(BC isa Union{Slip,Symmetry}) # mirror conditions carry no shear (as in viscous_force)
         gradU = _velocity_gradient(U, TF(time), config)
         launch!(_wall_shear_stress!, n, tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time))
-        KernelAbstractions.synchronize(backend)
     end
 
     pos = Array(faces.centre[IDs_range])

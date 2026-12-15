@@ -22,12 +22,14 @@ larger than 100 m give warnings with a hint. The mesh is checked on the host. On
 the figures are reduced over ranks (owned cells), `nodes` is `missing`, and rank 0 prints.
 """
 function check_mesh(mesh::AbstractMesh; io::IO=stdout, verbose::Bool=true)
-    m = _host_mesh(mesh)
-    report = _mesh_report(m, _mesh_quality(m))
+    report, prints = _checked_report(mesh)
     _check_mesh_warnings(report)
-    verbose && _print_mesh_report(io, report)
+    verbose && prints && _print_mesh_report(io, report)
     return report
 end
+
+# the figures and whether this process prints them; Distribute reduces them over ranks
+_checked_report(mesh) = (m = _host_mesh(mesh); (_mesh_report(m, _mesh_quality(m)), true))
 
 _host_mesh(mesh) = mesh.cell_volume isa Array ? mesh : adapt(CPU(), mesh)
 

@@ -155,7 +155,7 @@ end
 
 # owned cells only; a face to a ghost counts half on each rank. Node counts are not reduced
 # (nodes have no global ids), so `nodes` is `missing`. Prints on rank 0.
-function check_mesh(dm::DistributedMesh; io::IO=stdout, verbose::Bool=true)
+function Mesh._checked_report(dm::DistributedMesh)
     m = _host_mesh(getfield(dm, :mesh))
     comm, n = getfield(dm, :comm), getfield(dm, :partition).n_owned
     q = _mesh_quality(m; ncells=n, owned=c -> c <= n)
@@ -169,9 +169,7 @@ function check_mesh(dm::DistributedMesh; io::IO=stdout, verbose::Bool=true)
         for b ∈ get_boundaries(m.boundaries)]
     report = _mesh_report(m, q; cells=red(n, +), faces=red(internal, +) ÷ 2 + sum(last, patches; init=0),
         nodes=missing, bbox=bounding_box(dm), patches)
-    _check_mesh_warnings(report)
-    verbose && MPI.Comm_rank(comm) == 0 && _print_mesh_report(io, report)
-    report
+    report, MPI.Comm_rank(comm) == 0
 end
 
 # MeshWave wall distance: a cell touching a wall node needs every wall face through that node,

@@ -358,8 +358,6 @@ end
     ap, bp + _periodic_lustlu_source(bc, term, term.grad, cells, faces, cellID, fID, i, component)
 end
 
-_periodic_lustlu_source(bc, term, grad::Nothing, cells::AbstractVector{<:Cell{TF}}, faces, cellID, fID, i, component) where TF = zero(TF)
-
 @inline function _periodic_lustlu_source(
     bc, term, grad, cells::AbstractVector{<:Cell{TF}}, faces, cellID, fID, i, component) where TF
     pfID = bc.value.face_map[i] # face on the other side

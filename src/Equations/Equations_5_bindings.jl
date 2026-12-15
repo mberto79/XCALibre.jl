@@ -67,8 +67,8 @@ function _key(b::Bindings, d::GradDescription)
     s = b.schemes[name]
     (Grad, name, typeof(s.gradient), d.limited ? s.limiter : NoLimiter())
 end
-_key(b::Bindings, d::FaceDescription) = (FaceView, objectid(d.field), isnothing(d.bcs) ? nothing : _name(b, d.bcs))
-_key(b::Bindings, d::DivDescription) = (Div, objectid(d.flux), objectid(d.result))
+_key(b::Bindings, d::FaceDescription) = (FaceView, d.field, isnothing(d.bcs) ? nothing : _name(b, d.bcs))
+_key(b::Bindings, d::DivDescription) = (Div, d.flux, d.result)
 
 # the object bound for a description, or nothing
 _find(::Nothing, d) = nothing

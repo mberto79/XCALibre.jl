@@ -176,9 +176,6 @@ end
 @inline _cell_property(c, ::Val{:∇φ_owner}) = getfield(c, :∇φ)[getfield(c, :P)]
 @inline _cell_property(c, ::Val{:∇φ_neighbour}) = getfield(c, :∇φ)[getfield(c, :N)]
 
-# the correction runs only when the gradient it requires was given (otherwise the scheme reduces to its weights)
-# (convection schemes are singletons, so the type gives the scheme)
-@inline _corrects(s, ::Type{G}) where G = has_correction(s) && (isempty(requires(s)) || G <: AbstractField)
 
 @inline function scheme!(
     term::Operator{F,P,I,Divergence{S}},
@@ -199,7 +196,7 @@ end
 # for which `has_face_source` holds are visited, all others compile to the original code
 @inline has_face_source(::Type{<:Operator}) = false
 @inline has_face_source(::Type{<:Operator{F,P,I,Divergence{S},G}}) where {F,P,I,S<:ConvectionScheme,G} =
-    _corrects(S(), G)
+    has_correction(S()) # convection schemes are singletons, so the type gives the scheme
 
 @inline function scheme_face_source!(
     term::Operator{F,P,I,Divergence{S}}, cells, faces, cID, nID, ns, fID
@@ -240,7 +237,7 @@ The face value of `scheme` for explicit use: ``w_P \\phi_P + w_N \\phi_N`` plus 
     has_correction(s) ? v + face_correction(s, face, flux, c) : v
 end
 
-Divergence(s::ConvectionScheme, flux, phi, grad) = (check_scheme(s);
+Divergence(s::ConvectionScheme, flux, phi, grad::AbstractField) = (check_scheme(s);
     isempty(requires(s)) ? Divergence(s, flux, phi) : Operator(flux, phi, 1, Divergence(s), grad))
 
 function Divergence(s::ConvectionScheme, flux, phi)

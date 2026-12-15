@@ -113,8 +113,8 @@ struct Bindings{K,S,B,N}
     schemes::S
     boundaries::B
     fields::N
-    bound::Dict{Tuple,AbstractField} # keyed by `_key(b, description)`
+    bound::IdDict{Tuple,AbstractField} # keyed by `_key(b, description)`
 end
 Bindings(; region=nothing, mesh=region_mesh(region), schemes, boundaries, fields::NamedTuple,
     clock=region_clock(region, mesh)) =
-    Bindings((; region, mesh, clock), schemes, boundaries, fields, Dict{Tuple,AbstractField}())
+    Bindings((; region, mesh, clock), schemes, boundaries, fields, IdDict{Tuple,AbstractField}())

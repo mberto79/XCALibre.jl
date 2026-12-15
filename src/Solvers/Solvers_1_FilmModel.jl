@@ -45,6 +45,8 @@ function setup(::FilmModel, state)
     if schemes.h.divergence isa Linear
         @info "Using LUST for film h convection; pure Linear h convection is not checkerboard-safe for this solver"
     end
+    isempty(requires(h_divergence)) || throw(ArgumentError("$(typeof(h_divergence)) is not supported for film h convection: " *
+        "the conservative film flux is rebuilt from the face weights, without a cell gradient; use Upwind, Linear, LUST or LUSTDC"))
     if bounded(h_divergence)
         error("$(typeof(h_divergence)) is not supported for film h convection because the final conservative film flux cannot yet be reconstructed consistently for that scheme.")
     end
@@ -997,7 +999,7 @@ end
 
 film_convection_mode(term::Operator{F,P,I,Divergence{Linear}}) where {F,P,I} = 1
 film_convection_mode(term::Operator{F,P,I,Divergence{Upwind}}) where {F,P,I} = 2
-film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC,LUSTLU}}}) where {F,P,I} = 3
+film_convection_mode(term::Operator{F,P,I,<:Divergence{<:Union{LUST,LUSTDC}}}) where {F,P,I} = 3
 
 function apply_film_convection_flux!(phif, convection_term, h, config)
     (; mesh) = phif

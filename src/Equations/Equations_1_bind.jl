@@ -79,7 +79,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
     common = (; region, mesh, clock)
-    bound_terms = map(t -> _bind_term(t, schemes, common, bcs, bindings), model.terms)
+    bound_terms = map(t -> _bind_term(t, schemes, mesh, common, bcs, bindings), model.terms)
     terms = map(first, bound_terms)
     gradients = (Iterators.flatten(map(last, bound_terms))...,)
     time_term = _time_term(name, terms...)
@@ -126,9 +126,9 @@ _kind(::Si) = :Si
 _kind(x) = nameof(typeof(x))
 
 # a bound term and the gradients the equation binds for it
-_bind_term(t::Operator, schemes, common, bcs, bindings) = (t, ())
-function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, common, bcs, bindings)
-    op, gradients = _lower(t.type, _flux(t.flux, common[:mesh]), t.phi, schemes, common, bcs, bindings)
+_bind_term(t::Operator, schemes, mesh, common, bcs, bindings) = (t, ())
+function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, mesh, common, bcs, bindings)
+    op, gradients = _lower(t.type, _flux(t.flux, mesh), t.phi, schemes, common, bcs, bindings)
     (@set(op.sign = t.sign), gradients)
 end
 

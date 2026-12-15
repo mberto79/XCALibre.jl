@@ -12,3 +12,7 @@ limit_gradient!(lim::GradientLimiter, ∇F, F, config) = limit!(lim, ∇F, F, li
 limit_gradient!(::Nothing, ∇F, F, config) = nothing
 Calculate.div!(phi::ScalarField, psif::Union{FaceScalarField,FaceVectorField}) = Calculate._div!(phi, psif)
 Calculate.div!(phi::ScalarField, psif::Union{FaceScalarField,FaceVectorField}, config) = Calculate._div!(phi, psif)
+# exported upwind and van Leer face values of 0.7.2, kept until 0.8.0
+export interpolate_upwind!, interpolate_vanleer!
+interpolate_upwind!(phif, phi, mdotf, config) = interpolate!(phif, phi, Upwind(), mdotf, ())
+interpolate_vanleer!(phif, phi, grad, mdotf, config) = interpolate!(phif, phi, VanLeerScheme(), mdotf, (); grad)

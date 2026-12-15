@@ -22,31 +22,6 @@ _connection_launch!((IDs_range, face_map, transform), pair, faces, cells, φ, ar
     pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], transform, faces, cells, args...)
 end
 
-# NEW SECTION: face values on interior faces and connections
-
-# linear; other boundary faces keep the cell value
-interpolate_connected!(phif, phi, BCs) =
-    (interpolate!(phif, phi); connection_loop!(_linear_pair!, BCs, phif, phi))
-
-# van Leer; other boundary faces keep the cell value
-interpolate_vanleer_connected!(phif, phi, grad, mdotf, BCs) =
-    (interpolate_vanleer!(phif, phi, grad, mdotf, launch_config(phif));
-    connection_loop!(_vanleer_pair!, BCs, phif, phi, grad, mdotf))
-
-# upwind with the boundary values of `BCs` at `time`; a connection takes the cell its flux leaves
-function interpolate_upwind!(phif, phi, mdotf, BCs, time)
-    interpolate_upwind!(phif, phi, mdotf, launch_config(phif))
-    correct_boundaries!(phif, phi, BCs, time, launch_config(phif))
-    connection_loop!(_upwind_pair!, BCs, phif, phi, mdotf)
-end
-
-# van Leer with the boundary values of `BCs` at `time`
-function interpolate_vanleer!(phif, phi, grad, mdotf, BCs, time)
-    interpolate_vanleer!(phif, phi, grad, mdotf, launch_config(phif))
-    correct_boundaries!(phif, phi, BCs, time, launch_config(phif))
-    connection_loop!(_vanleer_pair!, BCs, phif, phi, grad, mdotf)
-end
-
 # zero on boundary faces; a connection is an interior face
 function zero_boundary_faces!(phif, BCs)
     for BC ∈ BCs
@@ -55,27 +30,6 @@ function zero_boundary_faces!(phif, BCs)
 end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
 _zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
-
-@inline function _linear_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi)
-    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
-    phif[fID] = phif[pfID] = face_value(Linear(), face, nothing, CellPair(phi, nothing, cID, pcID))
-end
-
-@inline function _upwind_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, mdotf)
-    uID = mdotf[fID] >= zero(eltype(mdotf.values)) ? cID : pcID
-    phif[fID] = phi[uID]
-    phif[pfID] = phi[uID]
-end
-
-# projects the upwind gradient on the vector between the pair's cells, as an interior face does
-@inline function _vanleer_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, grad, mdotf)
-    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
-    uID, dID, s = mdotf[fID] >= 0 ? (cID, pcID, 1) : (pcID, cID, -1)
-    phi_U = phi[uID]
-    v = _vanleer_value(phi_U, phi[dID] - phi_U, 2*_project(grad[uID], s*face.e)*face.delta)
-    phif[fID] = v
-    phif[pfID] = v
-end
 
 # NEW SECTION: face terms that difference the two cells of a face
 

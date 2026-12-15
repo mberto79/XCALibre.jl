@@ -413,6 +413,60 @@ if TB.name === :cpu
         @test conservative(wk(pair) - wk(()))
     end
 
+    # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face
+    @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s)))" for s ∈ (Linear(), Upwind(), VanLeerScheme())
+        mesh = test_mesh_2d(6, 4)
+        bcs = assign(region=mesh, (φ=[construct_periodic(mesh, CPU(), :left, :right)..., Zerogradient(:bottom), Zerogradient(:top)],)).φ
+        c, n = mesh.cell_centre, length(mesh.cells)
+        xs = sort(unique(round.(first.(c); digits=10))); dx = xs[2] - xs[1]
+        column(x) = round(Int, (x - xs[1])/dx)
+        moved(i) = argmin(j -> norm(c[j] - SVector(xs[1] + mod(column(c[i][1]) + 1, length(xs))*dx, c[i][2], 0.0)), 1:n)
+        to = moved.(1:n)
+        φ, φs, g, gs = ScalarField(mesh), ScalarField(mesh), VectorField(mesh), VectorField(mesh)
+        φ.values .= sin.(1:n); φs.values[to] .= φ.values
+        g.x.values .= cos.(1:n); gs.x.values[to] .= g.x.values
+        g.y.values .= sin.(2:2:2n); gs.y.values[to] .= g.y.values
+        mdotf = face_flux(mesh, _ -> SVector(1.0, 0.3, 0.0))
+        φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
+        interpolate!(φf, φ, s, mdotf, bcs; grad=g)
+        interpolate!(φsf, φs, s, mdotf, bcs; grad=gs)
+        parent = first(b for b ∈ bcs if b isa PeriodicParent)
+        @test all(enumerate(parent.IDs_range)) do (i, fID)
+            P, N = mesh.faces[fID].ownerCells[1], mesh.faces[parent.value.face_map[i]].ownerCells[1]
+            f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
+            φf[fID] ≈ φsf[f] && φf[parent.value.face_map[i]] == φf[fID]
+        end
+    end
+
+    # on a jittered seam a pair's linear value takes the interior-face weight, from the normal distances to both centres
+    @testset "periodic pair linear weight on a jittered seam" begin
+        (; faces, cells) = QUAD
+        parent = assign(region=QUAD, (φ=[Zerogradient(:left), Zerogradient(:right),
+            construct_periodic(QUAD, CPU(), :bottom, :top)...],)).φ[3]
+        φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
+        φ.values .= sin.(1:length(cells))
+        interpolate!(φf, φ, Linear(), nothing, (parent,))
+        pairs = [(fID, parent.value.face_map[i]) for (i, fID) ∈ enumerate(parent.IDs_range)]
+        cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
+        function normal_weight(fID, pfID)
+            P, N = cellsof(fID, pfID)
+            n, xP, xN = faces[fID].normal, cells[P].centre, cells[N].centre - parent.value.transform.distance
+            ((faces[fID].centre - xP)⋅n)/((xN - xP)⋅n)
+        end
+        linear(fID, pfID, wN) = ((P, N) = cellsof(fID, pfID); (1 - wN)*φ[P] + wN*φ[N])
+        @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
+    end
+
+    @testset "0.7.2 forms interpolate_upwind! and interpolate_vanleer!" begin
+        mdotf = face_flux(QUAD, _ -> SVector(1.0, 0.3, 0.0))
+        φ, g, a, b = ScalarField(QUAD), VectorField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
+        φ.values .= sin.(1:length(QUAD.cells)); g.x.values .= cos.(1:length(QUAD.cells))
+        interpolate_upwind!(a, φ, mdotf, CFG); interpolate!(b, φ, Upwind(), mdotf, ())
+        @test a.values == b.values
+        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(b, φ, VanLeerScheme(), mdotf, (); grad=g)
+        @test a.values == b.values
+    end
+
     # NEW SECTION: Equation and Bindings
     @testset "Equation: bind checks, solve!, relax! and show" begin
         mesh = test_mesh_2d(8, 4)

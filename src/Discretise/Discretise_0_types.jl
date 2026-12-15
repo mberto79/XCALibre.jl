@@ -2,7 +2,7 @@ export AbstractScheme, AbstractBoundary
 export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, VanLeerScheme
 export Bounded, BoundedUpwind, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson
@@ -100,6 +100,19 @@ required (limited with `Schemes(limiter=...)`); an `Equation` binds it. Boundary
 upwind values.
 """
 struct LinearUpwind <: ConvectionScheme end
+
+@doc raw"""
+    VanLeerScheme <: ConvectionScheme
+
+The upwind value plus the van Leer limited share of the difference to the downwind cell: with the
+upwind and downwind cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``,
+``\phi_f = \phi_U + \frac{1}{2}\psi(r)\Delta``, ``\psi(r) = (r + |r|)/(1 + |r|)`` and
+``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta``, the face value of the VOF
+alpha transport. The face value lies between ``\phi_U`` and ``\phi_D``; with this ratio it is first
+order on smooth fields. The matrix holds the upwind coefficients and the limited part is added
+explicitly, so the cell gradient is required. Not the `VanLeer` slope limiter of `MUSCL`.
+"""
+struct VanLeerScheme <: ConvectionScheme end
 
 @doc raw"""
     Limited(scheme::ConvectionScheme)

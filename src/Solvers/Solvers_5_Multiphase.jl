@@ -320,8 +320,8 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
-    interpolate_upwind!(alphaf_upwind, alpha, mdotf, boundaries.alpha, time)
-    interpolate_vanleer!(alphaf_HO, alpha, ∇alpha, mdotf, boundaries.alpha, time)
+    interpolate!(alphaf_upwind, alpha, Upwind(), mdotf, boundaries.alpha, time)
+    interpolate!(alphaf_HO, alpha, VanLeerScheme(), mdotf, boundaries.alpha, time; grad=∇alpha)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
@@ -343,20 +343,20 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
-    interpolate_vanleer!(alphaf, alpha, ∇alpha, mdotf, boundaries.alpha, time)
+    interpolate!(alphaf, alpha, VanLeerScheme(), mdotf, boundaries.alpha, time; grad=∇alpha)
     return nothing
 end
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
 function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs)
-    interpolate_connected!(Urf, Ur, BCs)
+    interpolate!(Urf, Ur, Linear(), nothing, BCs)
     grad!(∇Ur)
-    interpolate_vanleer_connected!(Urf, Ur, ∇Ur, mdotf, BCs)
+    interpolate!(Urf, Ur, VanLeerScheme(), mdotf, BCs; grad=∇Ur)
     zero_boundary_faces!(Urf, BCs)
 end
 
 function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
-    interpolate_connected!(∇alphaf, ∇alpha.result, config.boundaries.alpha)
+    interpolate!(∇alphaf, ∇alpha.result, Linear(), nothing, config.boundaries.alpha)
     compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
 end
 alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
@@ -401,7 +401,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     (; alpha, alphaf) = model.fluid
     (; schemes, boundaries) = config
     grad!(∇alpha)
-    interpolate_connected!(∇alphaf, ∇alpha.result, boundaries.alpha)
+    interpolate!(∇alphaf, ∇alpha.result, Linear(), nothing, boundaries.alpha)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
     div!(Div(nhatf_prep; mesh=model.domain, result=kappa))
     cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)

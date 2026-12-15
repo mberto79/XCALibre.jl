@@ -131,7 +131,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
     H!(Hv, rD, U_eqn)
-    interpolate_connected!(rDf, rD, config.boundaries.U)
+    interpolate!(rDf, rD, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
 end
 
@@ -139,7 +139,7 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate_connected!(rDf, rDt, config.boundaries.U)
+    interpolate!(rDf, rDt, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)

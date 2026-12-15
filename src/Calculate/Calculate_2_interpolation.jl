@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_upwind!, interpolate_harmonic!, interpolate_vanleer!
+export interpolate!, interpolate_harmonic!
 export FaceView
 
 # Temporary functions to extract boundary array
@@ -49,214 +49,60 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
 function interpolate!(v::FaceView)
-    _interpolate!(v.result, v.field, v.mesh)
+    _face_values!(v.result, v.field, v.mesh, Linear(), nothing, nothing)
     isnothing(v.bcs) || correct_boundaries!(v.result, v.field, v.bcs, v.clock.time, launch_config(v.result))
     nothing
 end
 
-## SCALAR INTERPOLATION
+## FACE VALUES OF A CONVECTION SCHEME
 
-interpolate!(phif::FaceScalarField, phi::ScalarField) = _interpolate!(phif, phi, phi.mesh)
+"""
+    interpolate!(φf, φ)
+    interpolate!(φf, φ, scheme, flux, bcs; grad=nothing)
+    interpolate!(φf, φ, scheme, flux, bcs, time; grad=nothing)
 
-function _interpolate!(phif::FaceScalarField, phi::ScalarField, mesh)
-    (; cells, faces) = mesh
-    launch!(interpolate_Scalar!, length(phif), phif.values, phi.values, cells, faces)
+Fills `φf` with the face values of the scalar or vector field `φ` given by the convection scheme
+`scheme` (`Linear()`, `Upwind()`, `VanLeerScheme()`, ...) for the face flux `flux` (`nothing` when
+the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
+`requires` it. Interior faces and the face pairs of the periodic patches in `bcs` take the
+scheme's value. Boundary faces take the values of `bcs` at `time`; without `time` they take the
+cell value. `interpolate!(φf, φ)` is linear, with cell values on boundary faces.
+"""
+interpolate!(phif, phi) = interpolate!(phif, phi, Linear(), nothing, ())
+
+function interpolate!(phif, phi, scheme, flux, bcs; grad=nothing)
+    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
 end
 
-@kernel function interpolate_Scalar!(fvals, vals, cells, faces)
-    # Define index for thread
-    i = @index(Global)
-
-    @inbounds begin
-        # Deconstruct faces to use weight and ownerCells in calculations
-        weight, ownerCells = faces.weight[i], faces.ownerCells[i]
-
-        # Calculate initial values based on index queried from ownerCells
-        owner1 = ownerCells[1]
-        owner2 = ownerCells[2]
-        phi1 = vals[owner1]
-        phi2 = vals[owner2]
-
-        one_minus_weight = one(weight) - weight
-        fvals[i] = weight*phi1 + one_minus_weight*phi2 # check weight is used correctly!
-    end
+# the periodic boundary values are overwritten by the connections' values
+function interpolate!(phif, phi, scheme, flux, bcs, time; grad=nothing)
+    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
+    correct_boundaries!(phif, phi, bcs, time, launch_config(phif))
+    connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
 end
 
-
-@inline function _vanleer_component(phi_U, dphi, gp)
-    if abs(dphi) < eps(typeof(dphi))
-        return phi_U
-    else
-        r = gp / dphi
-        psi = (r + abs(r)) / (one(r) + abs(r))
-        return phi_U + psi / 2 * dphi
-    end
+function _face_values!(phif, phi, mesh, scheme, flux, grad)
+    isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
+        "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
+    (; faces, cells) = mesh
+    launch!(_face_values_kernel!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
 end
 
-@inline function _vanleer_vector(psi_U, dpsi, grad_proj)
-    px = _vanleer_component(psi_U[1], dpsi[1], grad_proj[1])
-    py = _vanleer_component(psi_U[2], dpsi[2], grad_proj[2])
-    pz = _vanleer_component(psi_U[3], dpsi[3], grad_proj[3])
-    return SVector(px, py, pz)
+@kernel inbounds=true function _face_values_kernel!(phif, phi, scheme, flux, grad, faces, cells)
+    fID = @index(Global)
+    c1, c2 = faces.ownerCells[fID]
+    phif[fID] = c1 == c2 ? phi[c1] :
+        face_value(scheme, OrientedFace(faces, cells, fID, 1), _face_flux(flux, fID), CellPair(phi, grad, c1, c2))
 end
 
-## VAN LEER SCALAR INTERPOLATION
-
-function interpolate_vanleer!(phif::FaceScalarField, phi::ScalarField, grad::Grad, mdotf, config)
-    vals = phi.values
-    fvals = phif.values
-
-    mesh = phif.mesh
-    (; faces) = mesh
-
-    launch!(_interpolate_vanleer!, length(faces), fvals, vals, grad, mdotf, faces)
+@inline function _scheme_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, scheme, flux, grad)
+    face = ConnectionFace(faces, cells, fID, cID, pcID, transform)
+    phif[fID] = phif[pfID] = face_value(scheme, face, _face_flux(flux, fID), CellPair(phi, grad, cID, pcID))
 end
 
-@kernel function _interpolate_vanleer!(fvals, vals, grad, mdotf, faces)
-    i = @index(Global)
-
-    @inbounds begin
-        ownerCells, e, delta = faces.ownerCells[i], faces.e[i], faces.delta[i]
-
-        owner1 = ownerCells[1]
-        owner2 = ownerCells[2]
-
-        flux = mdotf[i]
-
-        if owner1 == owner2
-            fvals[i] = vals[owner1]
-        else
-            # Upwind vs downwin based on flux direction
-            if flux >= 0.0
-                uID = owner1
-                dID = owner2
-                grad_U = grad[uID]
-            else
-                uID = owner2
-                dID = owner1
-                grad_U = -grad[uID]  # flip
-            end
-
-            phi_U = vals[uID]
-            phi_D = vals[dID]
-            dphi = phi_D - phi_U
-
-            grad_proj = 2 * (grad_U ⋅ e) * delta
-
-            fvals[i] = _vanleer_component(phi_U, dphi, grad_proj)
-        end
-    end
-end
-
-
-
-## VAN LEER VECTOR INTERPOLATION
-
-function interpolate_vanleer!(psif::FaceVectorField, psi::VectorField, grad::Grad, mdotf, config)
-    (; faces) = psif.mesh
-    launch!(_interpolate_vanleer_vector!, length(faces), psif, psi, grad, mdotf, faces)
-end
-
-@kernel function _interpolate_vanleer_vector!(psif, psi, grad, mdotf, faces)
-    i = @index(Global)
-
-    @inbounds begin
-        ownerCells, e, delta = faces.ownerCells[i], faces.e[i], faces.delta[i]
-        owner1, owner2 = ownerCells
-        if owner1 == owner2
-            psif[i] = psi[owner1]
-        else
-            uID, dID, se = mdotf[i] >= 0.0 ? (owner1, owner2, e) : (owner2, owner1, -e)
-            psi_U = psi[uID]
-            psif[i] = _vanleer_vector(psi_U, psi[dID] - psi_U, 2 * _project(grad[uID], se) * delta)
-        end
-    end
-end
-
-# gradient of a scalar (vector) or of a vector (rows: component gradients) along d
-@inline _project(g::SVector, d) = g ⋅ d
-@inline _project(g::SMatrix{3,3}, d) = SVector(g[1, :] ⋅ d, g[2, :] ⋅ d, g[3, :] ⋅ d)
-
-@inline _vanleer_value(phi_U::Number, dphi, gp) = _vanleer_component(phi_U, dphi, gp)
-@inline _vanleer_value(psi_U::SVector, dpsi, gp) = _vanleer_vector(psi_U, dpsi, gp)
-
-
-
-## UPWIND SCALAR INTERPOLATION
-
-function interpolate_upwind!(phif::FaceScalarField, phi::ScalarField, mdotf, config)
-    # Extract values arrays from scalar fields 
-    vals = phi.values
-    fvals = phif.values
-
-    mesh = phif.mesh
-    (; cells, faces) = mesh
-
-    launch!(_interpolate_upwind!, length(faces), fvals, vals, mdotf, faces)
-end
-
-@kernel function _interpolate_upwind!(fvals, vals, mdotf, faces)
-    i = @index(Global)
-
-    @inbounds begin
-        weight, ownerCells, normal = faces.weight[i], faces.ownerCells[i], faces.normal[i]
-        F = faces.centre[i]
-
-        owner1 = ownerCells[1] # [o]
-        owner2 = ownerCells[2] # [n]
-
-        flux = mdotf[i]
-
-        if owner1 == owner2
-            fvals[i] = vals[owner1]
-        else
-            if flux >= 0.0
-                fvals[i] = vals[owner1]
-            else
-                fvals[i] = vals[owner2]
-            end
-        end
-    end
-end
-
-
-## UPWIND VECTOR INTERPOLATION
-
-function interpolate_upwind!(phif::FaceVectorField, phi::VectorField, mdotf, config)
-    # Extract faces from mesh
-    mesh = phif.mesh
-    (; cells, faces) = mesh
-
-    launch!(_interpolate_upwind_vec!, length(faces), phif, phi, mdotf, faces)
-end
-
-@kernel function _interpolate_upwind_vec!(phif, phi, mdotf, faces)
-    i = @index(Global)
-
-    @inbounds begin
-        weight, ownerCells, normal = faces.weight[i], faces.ownerCells[i], faces.normal[i]
-        # F = faces.centre[i]
-
-        owner1 = ownerCells[1] # [o]
-        owner2 = ownerCells[2] # [n]
-
-        flux = mdotf[i]
-
-        if owner1 == owner2
-            phif[i] = phi[owner1]
-        else
-            if flux >= 0.0
-                phif[i] = phi[owner1]
-            else
-                phif[i] = phi[owner2]
-            end
-        end
-    end
-end
-
-
-
-
+@inline _face_flux(flux, fID) = flux[fID]
+@inline _face_flux(::Nothing, fID) = nothing
 
 ## HARMONIC SCALAR INTERPOLATION
 
@@ -287,37 +133,6 @@ end
         phi2 = vals[owner2]
 
         fvals[i] = 2*((phi1*phi2)/(phi1+phi2))
-    end
-end
-
-# VECTOR INTERPOLATION
-interpolate!(psif::FaceVectorField, psi::VectorField) = _interpolate!(psif, psi, psif.mesh)
-
-_interpolate!(psif::FaceVectorField, psi::VectorField, mesh) =
-    launch!(interpolate_Vector!, length(psif), psi.x, psi.y, psi.z, psif.x, psif.y, psif.z, mesh.faces)
-
-@kernel function interpolate_Vector!(@Const(xv), @Const(yv), @Const(zv), xf, yf, zf, @Const(faces))
-    # Define index for thread
-    i = @index(Global)
-
-    @inbounds begin
-        # Deconstruct faces to use weight and ownerCells in calculations
-        # @synchronize # commented out on 2024/10/24
-        weight, ownerCells = faces.weight[i], faces.ownerCells[i]
-
-        # Define indices for initial x and y values from psi struct
-        cID1 = ownerCells[1]; cID2 = ownerCells[2]
-        x1 = xv[cID1]; x2 = xv[cID2]
-        y1 = yv[cID1]; y2 = yv[cID2]
-        z1 = zv[cID1]; z2 = zv[cID2]
-
-        # Calculate one minus weight
-        one_minus_weight = one(weight) - weight
-
-        # Update psif x and y arrays for interpolation (IMPLEMENT 3D)
-        xf[i] = weight*x1 + one_minus_weight*x2 # check weight is used correctly!
-        yf[i] = weight*y1 + one_minus_weight*y2 # check weight is used correctly!
-        zf[i] = weight*z1 + one_minus_weight*z2 # check weight is used correctly!
     end
 end
 

@@ -28,8 +28,7 @@ using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
-using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, interpolate_connected!,
-    interpolate_vanleer_connected!, zero_boundary_faces!
+using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!
 using XCALibre.Equations
 using XCALibre.Equations: _is3d, transpose_stress!, cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelFramework: _viscous_stress

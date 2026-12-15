@@ -14,8 +14,8 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 12,
-    hardware_argument = 368,
-    mesh_read = 152, # from stage 2: no new reads
+    hardware_argument = 364,
+    mesh_read = 148, # from stage 2: no new reads
     hardware_unpack = 17,
     untyped_lookup = 14,
     nested_index = 0,
@@ -101,6 +101,14 @@ CPU_RUN && @testset "built-in schemes pass test_scheme" begin
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())))
         test_scheme(s)
     end
+end
+
+# VanLeerScheme keeps the ratio of the VOF solver, r = 2(∇φ)_U⋅d/Δ without the -1: first order, so no order check
+CPU_RUN && @testset "VanLeerScheme contract, consistency and assembly" begin
+    T, mesh = XCALibre.Testing, test_mesh_2d(8, 8; skew=0.2, jitter=0.15)
+    T._contract(VanLeerScheme())
+    T._consistency(VanLeerScheme(), mesh)
+    T._assembly(VanLeerScheme(), mesh)
 end
 
 # records results without printing or throwing, so failing schemes can be tested

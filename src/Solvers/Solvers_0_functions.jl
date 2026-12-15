@@ -221,7 +221,7 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
     flux!(phi, wf)
-    interpolate_connected!(rDf, rD, BCs)
+    interpolate!(rDf, rD, Linear(), nothing, BCs)
     r = isnothing(rhof) ? one(dt) : rhof.values
     @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
         (rDf.values*mold.values/dt - phi.values), zero(dt))
@@ -341,7 +341,7 @@ end
 # rD = V/a_P and its face value, shared on the connections of `bcs`
 function face_coefficient!(rDf, rD, U_eqn, bcs)
     inverse_diagonal!(rD, U_eqn)
-    interpolate_connected!(rDf, rD, bcs)
+    interpolate!(rDf, rD, Linear(), nothing, bcs)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one

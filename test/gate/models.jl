@@ -316,7 +316,7 @@ if TB.name === :cpu
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
         MP.kinetic_face!(phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate_upwind!(phiu, phi, mdotf, config)
+        interpolate!(phiu, phi, Upwind(), mdotf, ())
         @test phif.values[internal] == phiu.values[internal]
     end
 

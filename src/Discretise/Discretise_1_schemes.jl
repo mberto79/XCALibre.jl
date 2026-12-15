@@ -97,7 +97,8 @@ Required for every convection scheme. The implicit weights of the cell `P` and i
 in the face value, ``\phi_f = w_P \phi_P + w_N \phi_N``, for the flux `flux` leaving `P`. The matrix
 row of `P` gets ``\dot{m} w_P`` on the diagonal and ``\dot{m} w_N`` in column `N`. `face` is seen from
 `P`: `face.weight` (linear weight of `P`), `face.dP`, `face.dN` (face centre minus cell centre),
-`face.dPN` (``\mathbf{x}_N - \mathbf{x}_P``), `face.normal` (out of `P`), `face.area`.
+`face.dPN` (``\mathbf{x}_N - \mathbf{x}_P``), `face.e` and `face.delta` (its direction and length),
+`face.normal` (out of `P`), `face.area`.
 """
 function face_weights end
 
@@ -150,6 +151,8 @@ end
 @inline _face_property(f, ::Val{:dN}) = _field(f, :faces).centre[_field(f, :fID)] - _field(f, :cells).centre[_other(f)]
 @inline _face_property(f, ::Val{:dPN}) = _field(f, :cells).centre[_other(f)] - _field(f, :cells).centre[_owner(f)]
 @inline _face_property(f, ::Val{:normal}) = _field(f, :ns)*_field(f, :faces).normal[_field(f, :fID)]
+@inline _face_property(f, ::Val{:e}) = (e = _field(f, :faces).e[_field(f, :fID)]; signbit(_field(f, :ns)) ? -e : e)
+@inline _face_property(f, ::Val{:delta}) = _field(f, :faces).delta[_field(f, :fID)]
 @inline _face_property(f, ::Val{:area}) = _field(f, :faces).area[_field(f, :fID)]
 
 # cell values of P (owner) and N (neighbour), loaded when read
@@ -266,6 +269,18 @@ requires(::LinearUpwind) = (CellGradient(),)
 has_correction(::LinearUpwind) = true
 @inline face_correction(::LinearUpwind, face, flux, c) =
     flux >= zero(flux) ? reconstruct(c.∇φ_owner, face.dP) : reconstruct(c.∇φ_neighbour, face.dN)
+
+# VanLeerScheme: upwind matrix, the van Leer share of φD - φU as the correction
+@inline face_weights(::VanLeerScheme, face, flux) = face_weights(Upwind(), face, flux)
+requires(::VanLeerScheme) = (CellGradient(),)
+has_correction(::VanLeerScheme) = true
+@inline function face_correction(::VanLeerScheme, face, flux, c)
+    up = flux >= zero(flux)
+    φU, φD = up ? (c.φ_owner, c.φ_neighbour) : (c.φ_neighbour, c.φ_owner)
+    g = up ? reconstruct(c.∇φ_owner, face.e) : reconstruct(c.∇φ_neighbour, -face.e)
+    _vanleer.(φD - φU, 2*g*face.delta)
+end
+@inline _vanleer(Δ, gp) = abs(Δ) < eps(typeof(Δ)) ? zero(Δ) : (r = gp/Δ; (r + abs(r))/(one(r) + abs(r))/2*Δ)
 
 # Limited: the face value of the wrapped scheme kept in the TVD region of the upwind cell
 requires(l::Limited) = (r = requires(l.scheme); CellGradient() in r ? r : (r..., CellGradient()))

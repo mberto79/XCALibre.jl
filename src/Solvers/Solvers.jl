@@ -19,16 +19,17 @@ using XCALibre.Multithread
 using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
+import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise
-using XCALibre.Discretise: OrientedFace, CellPair
+using XCALibre.Discretise: OrientedFace, CellPair, connection_distance
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
-using XCALibre.Calculate: _vanleer_value, _project, atomic_min!, atomic_max!
+using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, interpolate_connected!,
+    interpolate_vanleer_connected!, zero_boundary_faces!
 using XCALibre.Equations
 using XCALibre.Equations: _is3d, transpose_stress!, cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelFramework: _viscous_stress

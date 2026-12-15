@@ -236,7 +236,7 @@ end
 end
 
 # Periodic face: Γ (parent face) times the tensor interpolated between the owner cells of the pair
-# with the weights of `correct_interpolation_periodic`; both faces get the same face tensor, so
+# with the weights of `interpolate_connected!`; both faces get the same face tensor, so
 # their fluxes cancel as at an internal face.
 function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
     (; IDs_range) = BC

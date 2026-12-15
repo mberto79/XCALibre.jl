@@ -226,6 +226,8 @@ using XCALibre.Testing
 test_algorithm(MyAlgorithm(), () -> cavity_case(transient=true); outer_loops=(1, 2))
 ```
 
+Periodic patches join their faces in pairs (connections): a pair is an interior face whose two cells sit on either side of the seam. Algorithm and model code does not name periodic types (a coding rule): face values with connections come from `interpolate_connected!`, `interpolate_vanleer_connected!` and the boundary-condition forms `interpolate_upwind!(φf, φ, ṁf, bcs, time)` and `interpolate_vanleer!(φf, φ, ∇φ, ṁf, bcs, time)`; face terms that difference the two cells of a face from `face_term!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
+
 Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 
 ## Implementing new models

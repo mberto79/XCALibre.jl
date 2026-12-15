@@ -12,7 +12,12 @@ const CONVENTION_RULES = (
     hardware_unpack = "`(; backend, workgroup)` unpack: use `launch!`, `foreach_cell` or `foreach_face`",
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
+    periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
 )
+
+# rules checked only in files under one of these directories
+const _RULE_DIRS = (periodic = ("Solvers", "ModelPhysics"),)
+_in_scope(rule, file) = !haskey(_RULE_DIRS, rule) || any(∈(splitpath(file)), _RULE_DIRS[rule])
 
 const _HARDWARE_NAMES = (:config, :backend, :workgroup)
 
@@ -38,7 +43,7 @@ function check_conventions(path::AbstractString; exclude=())
                 isnothing(call) || (signatures[call] = nothing)
             end
             rule = _rule(e)
-            isnothing(rule) || push!(hits[rule], (file, line))
+            isnothing(rule) || !_in_scope(rule, file) || push!(hits[rule], (file, line))
         end
     end
     hits
@@ -74,6 +79,7 @@ function _rule(e::Expr)
     e.head === :curly && e.args[1] ∈ (:Dict, :Vector, :Array) && :Any ∈ e.args[2:end] && return :untyped_lookup
     e.head === :ref && e.args[1] === :Any && return :untyped_lookup
     any(_is_index, e.args) && !_index_bound_alone(e) && return :nested_index
+    any(a -> a isa Symbol && occursin("periodic", lowercase(String(a))), e.args) && return :periodic
     nothing
 end
 

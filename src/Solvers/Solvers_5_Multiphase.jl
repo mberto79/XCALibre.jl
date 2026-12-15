@@ -203,7 +203,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
                     phases[main].rho, phases[secondary].rho, phases[main].mu,
                     diameter, tau_d_field, config)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
-        drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, boundaries.U, config)
+        drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, boundaries.U)
         face_dot_Sf!(Urdotf, Urf, config)
     end
 
@@ -320,8 +320,8 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
 
-    interpolate_upwind_periodic!(alphaf_upwind, alpha, mdotf, boundaries.alpha, time, config)
-    interpolate_vanleer_periodic!(alphaf_HO, alpha, ∇alpha, mdotf, boundaries.alpha, time, config)
+    interpolate_upwind!(alphaf_upwind, alpha, mdotf, boundaries.alpha, time)
+    interpolate_vanleer!(alphaf_HO, alpha, ∇alpha, mdotf, boundaries.alpha, time)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
@@ -343,52 +343,20 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
-    interpolate_vanleer_periodic!(alphaf, alpha, ∇alpha, mdotf, boundaries.alpha, time, config)
+    interpolate_vanleer!(alphaf, alpha, ∇alpha, mdotf, boundaries.alpha, time)
     return nothing
 end
 
-# van Leer face value with boundary values; a periodic pair takes the cell across the seam
-function interpolate_vanleer_periodic!(phif, phi, grad, mdotf, BCs, time, config)
-    interpolate_vanleer!(phif, phi, grad, mdotf, config)
-    correct_boundaries!(phif, phi, BCs, time, config)
-    vanleer_periodic!(phif, phi, grad, mdotf, BCs)
-end
-
-# drift face velocity: van Leer, none through a boundary face but a periodic pair (gradient from the pair's value)
-function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs, config)
-    interpolate_periodic!(Urf, Ur, BCs)
+# drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
+function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs)
+    interpolate_connected!(Urf, Ur, BCs)
     grad!(∇Ur)
-    interpolate_vanleer!(Urf, Ur, ∇Ur, mdotf, config)
+    interpolate_vanleer_connected!(Urf, Ur, ∇Ur, mdotf, BCs)
     zero_boundary_faces!(Urf, BCs)
-    vanleer_periodic!(Urf, Ur, ∇Ur, mdotf, BCs)
-end
-
-function vanleer_periodic!(phif, phi, grad, mdotf, BCs)
-    (; faces, cells) = phif.mesh
-    for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        launch!(_vanleer_periodic!, length(BC.IDs_range), phif, phi, grad, mdotf, faces, cells,
-            BC.IDs_range, BC.value.face_map, BC.value.transform.distance)
-    end
-end
-
-# projects the upwind gradient on the vector between the pair's cells, as an interior face does
-@kernel inbounds=true function _vanleer_periodic!(phif, phi, grad, mdotf, faces, cells, IDs_range, face_map, distance)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-    cID = faces.ownerCells[fID][1]
-    pcID = faces.ownerCells[pfID][1]
-    d = (cells.centre[pcID] - distance) - cells.centre[cID]
-    uID, dID, s = mdotf[fID] >= 0 ? (cID, pcID, 1) : (pcID, cID, -1)
-    phi_U = phi[uID]
-    v = _vanleer_value(phi_U, phi[dID] - phi_U, 2*s*_project(grad[uID], d))
-    phif[fID] = v
-    phif[pfID] = v
 end
 
 function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
-    interpolate_periodic!(∇alphaf, ∇alpha.result, config.boundaries.alpha)
+    interpolate_connected!(∇alphaf, ∇alpha.result, config.boundaries.alpha)
     compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
 end
 alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
@@ -433,7 +401,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     (; alpha, alphaf) = model.fluid
     (; schemes, boundaries) = config
     grad!(∇alpha)
-    interpolate_periodic!(∇alphaf, ∇alpha.result, boundaries.alpha)
+    interpolate_connected!(∇alphaf, ∇alpha.result, boundaries.alpha)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
     div!(Div(nhatf_prep; mesh=model.domain, result=kappa))
     cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)
@@ -537,39 +505,6 @@ pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config) =
     (phi_gf[fID] - (face_grad * rDf[fID])) / (rDf[fID] + eps())
 end
 
-# NEW SECTION: face terms that difference the two cells of a face
-
-# buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a periodic pair takes the
-# cell across the seam and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value)
-function face_term!(buf, term, BCs, args...; partner=-)
-    (; faces, cells) = buf.mesh
-    launch!(_face_term!, length(faces), buf, term, faces, args)
-    for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        launch!(_face_term_periodic!, length(BC.IDs_range), buf, term, partner, faces, cells,
-            BC.IDs_range, BC.value.face_map, BC.value.transform.distance, args)
-    end
-    nothing
-end
-
-@kernel inbounds=true function _face_term!(buf, term, faces, args)
-    fID = @index(Global)
-    c1, c2 = faces.ownerCells[fID]
-    buf[fID] = term(fID, c1, c2, faces.delta[fID], faces, args...)
-end
-
-@kernel inbounds=true function _face_term_periodic!(buf, term, partner, faces, cells, IDs_range, face_map, distance, args)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-    cID = faces.ownerCells[fID][1]
-    pcID = faces.ownerCells[pfID][1]
-    _, Δ = periodic_face_distance(faces, cells, fID, cID, pcID, distance)
-    v = term(fID, cID, pcID, Δ, faces, args...)
-    buf[fID] = v
-    buf[pfID] = partner(v)
-end
-
 """
     correct_velocity_rgh!(U, Hv, ∇p, rD, config)
 
@@ -614,7 +549,7 @@ function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
 
     n_boundary_cells = length(mesh.boundary_cells)
     if n_boundary_cells > 0
-        # psif is 0 on non-periodic boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
+        # psif is 0 on boundary faces other than connections for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
         launch!(_reconstruct_boundary_moments!, n_boundary_cells, faces, psif, moments,
             mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
@@ -709,16 +644,6 @@ end
 end
 
 
-# zero on boundary faces; a periodic pair is an interior face
-function zero_boundary_faces!(phif, BCs)
-    for BC ∈ BCs
-        BC isa Union{PeriodicParent,Periodic} || _zero_faces!(phif, BC.IDs_range)
-    end
-end
-_zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
-_zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
-
-
 """
     mules_limit!(mp_model::AbstractMultiphaseModel,
                  phiAf, alpha_prev, phiLf,
@@ -743,16 +668,16 @@ Logic:
   3. Ratios: R+- = clamp(Q+-/P+-, 0, 1), Q+- from α* and the bounds.
   4. Per-face apply lambda_f (scales phiAf).
 
-The predictor α* takes the low-order flux of every face, boundary faces included. A periodic
-pair is limited as an interior face, with the cell across the seam; other boundary faces carry
-no anti-diffusive flux.
+The predictor α* takes the low-order flux of every face, boundary faces included. A connection
+(periodic pair) is limited as an interior face, with the cell across the seam; other boundary faces
+carry no anti-diffusive flux.
 """
 function mules_limit!(mp_model::AbstractMultiphaseModel,
                       phiAf, alpha_prev, phiLf,
                       Pplus, Pminus, alpha_star, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
                       dt, mesh, config)
-    (; cells, cell_nsign, cell_faces, faces) = mesh
+    (; cells, cell_nsign, cell_faces) = mesh
     BCs = config.boundaries.alpha
     n_cells = length(cells)
 
@@ -763,11 +688,7 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     launch!(_mmp_mules_boundary!, length(mesh.boundary_cells), cells, mesh.boundary_cells,
             mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
-    for BC ∈ BCs
-        BC isa Union{PeriodicParent,Periodic} || continue
-        launch!(_mmp_mules_periodic_bounds!, length(BC.IDs_range), faces, BC.IDs_range, BC.value.face_map,
-            alpha_prev, alphaMaxLocal, alphaMinLocal)
-    end
+    connection_loop!(_mules_widen_bounds!, BCs, alpha_prev, alpha_prev, alphaMaxLocal, alphaMinLocal)
 
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
             alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
@@ -848,7 +769,7 @@ end
     Pminus[i] = sum_A_neg
 end
 
-# a boundary cell adds the low-order flux of its boundary faces, and the anti-diffusive flux of its periodic faces
+# a boundary cell adds the low-order flux of its boundary faces, and the anti-diffusive flux of its connections
 @kernel inbounds=true function _mmp_mules_boundary!(cells, boundary_cells, ranges, bfaces,
     phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     j = @index(Global)
@@ -866,11 +787,13 @@ end
     Pminus[cID] += sum_A_neg
 end
 
-# a periodic face widens its cell's bounds with the cell across
-@kernel inbounds=true function _mmp_mules_periodic_bounds!(faces, IDs_range, face_map, alpha_prev, alphaMaxLocal, alphaMinLocal)
-    i = @index(Global)
-    cID = faces.ownerCells[IDs_range[i]][1]
-    a = alpha_prev[faces.ownerCells[face_map[i]][1]]
+# a connection widens the bounds of each of its cells with the cell across
+@inline function _mules_widen_bounds!(fID, pfID, cID, pcID, transform, faces, cells, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    _widen_bounds!(alphaMaxLocal, alphaMinLocal, cID, alpha_prev[pcID])
+    _widen_bounds!(alphaMaxLocal, alphaMinLocal, pcID, alpha_prev[cID])
+end
+
+@inline function _widen_bounds!(alphaMaxLocal, alphaMinLocal, cID, a)
     atomic_max!(alphaMaxLocal.values, cID, min(one(a), a))
     atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
 end
@@ -889,7 +812,7 @@ end
     Rminus[i] = Pm > eps(TF) ? clamp(Qm / Pm, zero(TF), one(TF)) : one(TF)
 end
 
-# boundary faces (c1 = c2) unlimited: only periodic pairs carry anti-diffusive flux there
+# boundary faces (c1 = c2) unlimited: only connections carry anti-diffusive flux there
 @inline function _mules_limited(fID, c1, c2, delta, faces, phiAf, Rplus, Rminus)
     fA = phiAf[fID]
     c1 == c2 && return fA
@@ -989,7 +912,7 @@ CSF surface-tension contribution to the face flux:
 surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config) =
     face_term!(phi_gf, _surface_tension_flux, config.boundaries.p_rgh, phi_gf, rDf, sigma, kappaf, alpha)
 
-# reads only its own face of phi_gf, whose periodic pairs already hold opposite values
+# reads only its own face of phi_gf, whose connections already hold opposite values
 @inline function _surface_tension_flux(fID, c1, c2, delta, faces, phi_gf, rDf, sigma, kappaf, alpha)
     normal = faces.normal[fID]
     ∇alphaf_vec = normal * ((alpha[c2] - alpha[c1]) / delta)

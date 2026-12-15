@@ -223,6 +223,10 @@ abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
+# a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
+connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs
+is_connection(bc) = false # true on both patches of a pair
+
 y_plus_laminar(E, kappa) = begin
     yL = 11.0; for i ∈ 1:10; yL = log(max(yL*E, 1.0))/kappa; end
     yL

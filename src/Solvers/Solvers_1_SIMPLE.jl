@@ -131,7 +131,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
     H!(Hv, rD, U_eqn)
-    interpolate_periodic!(rDf, rD, config.boundaries.U)
+    interpolate_connected!(rDf, rD, config.boundaries.U)
     flux!(mdotf, Hvface)
 end
 
@@ -139,7 +139,7 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate_periodic!(rDf, rDt, config.boundaries.U)
+    interpolate_connected!(rDf, rDt, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)
@@ -220,100 +220,21 @@ function correct_mass_periodic(
     (; IDs_range, value) = BC
     (; face_map, transform) = value
     launch!(_correct_mass_periodic, length(IDs_range),
-        mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform.distance)
+        mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform)
 end
 
 @kernel function _correct_mass_periodic(
-    mdotf, p, rhorDf, psign, cells, faces, IDs_range, face_map, distance)
+    mdotf, p, rhorDf, psign, cells, faces, IDs_range, face_map, transform)
     i = @index(Global)
     fID = IDs_range[i]
     pfID = face_map[i]
 
     cID1 = faces.ownerCells[fID][1]
     cID2 = faces.ownerCells[pfID][1]
-    Ef_mag, Δ = periodic_face_distance(faces, cells, fID, cID1, cID2, distance)
+    Ef_mag, Δ = connection_distance(faces, cells, fID, cID1, cID2, transform)
     aN = psign*(rhorDf[fID]*Ef_mag)/Δ
     mdotf[fID] += aN*(p[cID2] - p[cID1])
     mdotf[pfID] = -mdotf[fID]
-end
-
-# |E_f| and the cell distance Δ of a periodic face pair, as in the PeriodicParent Laplacian
-@inline function periodic_face_distance(faces, cells, fID, cID, pcID, distance)
-    Sf = faces.area[fID]*faces.normal[fID]
-    e = faces.e[fID]
-    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
-    norm(Ef), norm((cells.centre[pcID] - distance) - cells.centre[cID])
-end
-
-### Correct interpolation at periodic boundaries
-
-# face interpolation with the shared value on periodic pairs
-interpolate_periodic!(phif, phi, BCs) =
-    (interpolate!(phif, phi); correct_interpolation_periodic(phif, phi, BCs))
-
-function correct_interpolation_periodic(phif, phi, BCs)
-    for BC ∈ BCs
-        _correct_interpolation_periodic_dispatch(BC, phif, phi)
-    end
-
-end
-
-_correct_interpolation_periodic_dispatch(arg...) = nothing
-
-function _correct_interpolation_periodic_dispatch(BC::PeriodicParent, phif, phi)
-    (; cells, faces) = phi.mesh
-    (; IDs_range, value) = BC
-    (; face_map, transform) = value
-    launch!(_correct_interpolation_periodic, length(IDs_range),
-        phif, phi, cells, faces, IDs_range, face_map, transform)
-end
-
-@kernel function _correct_interpolation_periodic(phif, phi, cells, faces, IDs_range, face_map, transform)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-
-    face = faces[fID]
-    pface = faces[pfID]
-    cID = face.ownerCells[1]
-    pcID = pface.ownerCells[1]
-
-    phi1 = phi[cID]
-    phi2 = phi[pcID]
-
-    w = pface.delta/(face.delta + pface.delta)
-    one_w = one(w) - w
-
-    phifi =  w*phi1 + one_w*phi2
-    phif[fID] = phifi
-    phif[pfID] = phifi
-end
-
-# upwind face value with boundary values; a periodic pair takes the cell its parent face flux leaves
-function interpolate_upwind_periodic!(phif, phi, mdotf, BCs, time, config)
-    interpolate_upwind!(phif, phi, mdotf, config)
-    correct_boundaries!(phif, phi, BCs, time, config)
-    for BC ∈ BCs
-        _upwind_periodic!(BC, phif, phi, mdotf)
-    end
-end
-
-_upwind_periodic!(BC, phif, phi, mdotf) = nothing
-
-function _upwind_periodic!(BC::PeriodicParent, phif, phi, mdotf)
-    (; IDs_range, value) = BC
-    launch!(_upwind_periodic, length(IDs_range), phif, phi, mdotf, phi.mesh.faces, IDs_range, value.face_map)
-end
-
-@kernel function _upwind_periodic(phif, phi, mdotf, faces, IDs_range, face_map)
-    i = @index(Global)
-    @inbounds begin
-        fID = IDs_range[i]
-        pfID = face_map[i]
-        cID = mdotf[fID] >= zero(eltype(mdotf.values)) ? faces.ownerCells[fID][1] : faces.ownerCells[pfID][1]
-        phif[fID] = phi[cID]
-        phif[pfID] = phi[cID]
-    end
 end
 
 ### Correct mass flux at pressure boundaries

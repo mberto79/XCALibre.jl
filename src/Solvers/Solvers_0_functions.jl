@@ -219,7 +219,7 @@ function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, config)
     flux!(phi, wf)
-    interpolate_periodic!(rDf, rD, BCs)
+    interpolate_connected!(rDf, rD, BCs)
     r = isnothing(rhof) ? one(dt) : rhof.values
     @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
         (rDf.values*mold.values/dt - phi.values), zero(dt))
@@ -266,19 +266,13 @@ function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
 end
 
 # phif -= rD_f·(∇p)_f·S with the compact face gradient of the pressure Laplacian, on interior faces
-# and periodic parent faces
+# and the owning face of each connection
 function compact_pressure_flux!(phif, p, rDf, BCs, config)
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
         phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
-    for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        launch!(_compact_pressure_flux_periodic!, length(BC.IDs_range),
-            phif, p, rDf, mesh.faces, mesh.cells, BC.IDs_range, BC.value.face_map,
-            BC.value.transform.distance)
-    end
-    nothing
+    connection_loop!(_compact_pressure_pair!, BCs, phif, phif, p, rDf)
 end
 
 @kernel function _compact_pressure_flux!(phif, p, rDf, face_gDiff, faces, n_bfaces)
@@ -290,17 +284,10 @@ end
     end
 end
 
-# periodic pair: the face coefficient of the PeriodicParent Laplacian
-@kernel function _compact_pressure_flux_periodic!(
-    phif, p, rDf, faces, cells, IDs_range, face_map, distance)
-    i = @index(Global)
-    @inbounds begin
-        fID = IDs_range[i]
-        cID = faces.ownerCells[fID][1]
-        pcID = faces.ownerCells[face_map[i]][1]
-        Ef_mag, Δ = periodic_face_distance(faces, cells, fID, cID, pcID, distance)
-        phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
-    end
+# the face coefficient of the connection's Laplacian
+@inline function _compact_pressure_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, p, rDf)
+    Ef_mag, Δ = connection_distance(faces, cells, fID, cID, pcID, transform)
+    phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
 end
 
 # Carried in full, the face memory evolves the mismatch e = ṁⁿ - (ρU)ⁿ_f·S as e ← (ρ_f·rD_f/Δt)·e,
@@ -349,10 +336,10 @@ end
 
 # NEW SECTION: pressure correction
 
-# rD = V/a_P and its face value, shared on the periodic pairs of `bcs`
+# rD = V/a_P and its face value, shared on the connections of `bcs`
 function face_coefficient!(rDf, rD, U_eqn, bcs)
     inverse_diagonal!(rD, U_eqn)
-    interpolate_periodic!(rDf, rD, bcs)
+    interpolate_connected!(rDf, rD, bcs)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one

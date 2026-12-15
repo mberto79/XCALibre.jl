@@ -264,6 +264,19 @@ function periodic_matrix_connectivity(BC::PeriodicParent, mesh)
     return i, j
 end
 
+# NEW SECTION: connection data
+
+connection(bc::PeriodicParent) = (bc.IDs_range, bc.value.face_map, bc.value.transform)
+is_connection(::AbstractPeriodic) = true
+
+# |E_f| and the cell distance Δ of a face pair, as in the periodic Laplacian
+@inline function connection_distance(faces, cells, fID, cID, pcID, transform)
+    Sf = faces.area[fID]*faces.normal[fID]
+    e = faces.e[fID]
+    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
+    norm(Ef), norm((cells.centre[pcID] - transform.distance) - cells.centre[cID])
+end
+
 # the parent face and cell of the pair, and the cell across, seen from either patch
 @inline function _periodic_pair(bc::AbstractPeriodic, faces, cellID, fID, i)
     pfID = bc.value.face_map[i] # face on the other side

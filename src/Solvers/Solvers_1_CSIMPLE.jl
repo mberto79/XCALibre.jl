@@ -186,7 +186,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
-    interpolate_periodic!(rhorDf, rDt, boundaries.U)
+    interpolate_connected!(rhorDf, rDt, boundaries.U)
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)

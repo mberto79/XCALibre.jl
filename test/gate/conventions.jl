@@ -14,11 +14,12 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 125, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 12,
-    hardware_argument = 371,
-    mesh_read = 154, # from stage 2: no new reads
+    hardware_argument = 368,
+    mesh_read = 152, # from stage 2: no new reads
     hardware_unpack = 17,
     untyped_lookup = 14,
     nested_index = 0,
+    periodic = 12, # stage 12 (connections) removes the rest
 )
 
 CPU_RUN && @testset "coding rules" begin
@@ -48,7 +49,7 @@ CPU_RUN && @testset "coding rules" begin
             end
             """)
         @test all(isempty, values(check_conventions(clean)))
-        bad = joinpath(dir, "bad.jl")
+        bad = joinpath(mkpath(joinpath(dir, "Solvers")), "bad.jl") # periodic: solver and model files only
         write(bad, """
             struct C{T<:AbstractFloat}
                 a::T
@@ -61,6 +62,7 @@ CPU_RUN && @testset "coding rules" begin
                 phi.mesh
             end
             m!(x) = x[@index(Global)]
+            p(bc::PeriodicParent) = bc
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))

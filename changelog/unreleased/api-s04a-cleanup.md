@@ -39,3 +39,4 @@
 * fixed: Multiphase face terms that difference two cells, the interface normal and the face curvature take the cell across a periodic seam; before, gravity and surface tension vanished there.
 * fixed: VOF and mixture alpha transport treats a periodic pair as an interior face (upwind, van Leer, compression, MULES, mixture drift), keeping alpha within [0, 1] across the seam.
 * fixed: The interface and film Courant numbers and the MULES predictor include the flux through boundary faces; before, they skipped open patches and periodic pairs.
+* added: `check_conventions` rule `periodic`: solver and model code reaches periodic face pairs through `connection_loop!`, `face_term!` and the connected interpolations, not by naming periodic types.

@@ -688,7 +688,7 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     launch!(_mmp_mules_boundary!, length(mesh.boundary_cells), cells, mesh.boundary_cells,
             mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
-    connection_loop!(_mules_widen_bounds!, BCs, alpha_prev, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    connection_loop!(_mules_widen_bounds!, BCs, alpha_prev, alphaMaxLocal, alphaMinLocal)
 
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
             alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)

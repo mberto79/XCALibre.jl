@@ -3,18 +3,17 @@
 
 # NEW SECTION: connection loop
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, args...) once per face pair on the mesh of field φ: face fID
-# of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
+# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on the mesh of field φ: face
+# fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
 function connection_loop!(pair, BCs, φ, args...)
     (; faces, cells) = φ.mesh
-    for BC ∈ BCs
-        c = connection(BC)
-        isnothing(c) && continue
-        IDs_range, face_map, transform = c
-        launch!(_connection_loop!, length(IDs_range), pair, faces, cells, IDs_range, face_map, transform, args)
-    end
+    map(BC -> _connection_launch!(connection(BC), pair, faces, cells, φ, args), BCs)
     nothing
 end
+
+_connection_launch!(::Nothing, pair, faces, cells, φ, args) = nothing
+_connection_launch!((IDs_range, face_map, transform), pair, faces, cells, φ, args) = launch!(
+    _connection_loop!, length(IDs_range), pair, faces, cells, IDs_range, face_map, transform, (φ, args...))
 
 @kernel inbounds=true function _connection_loop!(pair, faces, cells, IDs_range, face_map, transform, args)
     i = @index(Global)
@@ -27,25 +26,25 @@ end
 
 # linear; other boundary faces keep the cell value
 interpolate_connected!(phif, phi, BCs) =
-    (interpolate!(phif, phi); connection_loop!(_linear_pair!, BCs, phif, phif, phi))
+    (interpolate!(phif, phi); connection_loop!(_linear_pair!, BCs, phif, phi))
 
 # van Leer; other boundary faces keep the cell value
 interpolate_vanleer_connected!(phif, phi, grad, mdotf, BCs) =
     (interpolate_vanleer!(phif, phi, grad, mdotf, launch_config(phif));
-    connection_loop!(_vanleer_pair!, BCs, phif, phif, phi, grad, mdotf))
+    connection_loop!(_vanleer_pair!, BCs, phif, phi, grad, mdotf))
 
 # upwind with the boundary values of `BCs` at `time`; a connection takes the cell its flux leaves
 function interpolate_upwind!(phif, phi, mdotf, BCs, time)
     interpolate_upwind!(phif, phi, mdotf, launch_config(phif))
     correct_boundaries!(phif, phi, BCs, time, launch_config(phif))
-    connection_loop!(_upwind_pair!, BCs, phif, phif, phi, mdotf)
+    connection_loop!(_upwind_pair!, BCs, phif, phi, mdotf)
 end
 
 # van Leer with the boundary values of `BCs` at `time`
 function interpolate_vanleer!(phif, phi, grad, mdotf, BCs, time)
     interpolate_vanleer!(phif, phi, grad, mdotf, launch_config(phif))
     correct_boundaries!(phif, phi, BCs, time, launch_config(phif))
-    connection_loop!(_vanleer_pair!, BCs, phif, phif, phi, grad, mdotf)
+    connection_loop!(_vanleer_pair!, BCs, phif, phi, grad, mdotf)
 end
 
 # zero on boundary faces; a connection is an interior face
@@ -89,7 +88,7 @@ end
 function face_term!(buf, term, BCs, args...; partner=-)
     faces = buf.mesh.faces
     launch!(_face_term!, length(faces), buf, term, faces, args)
-    connection_loop!(_term_pair!, BCs, buf, buf, term, partner, args)
+    connection_loop!(_term_pair!, BCs, buf, term, partner, args)
 end
 
 @kernel inbounds=true function _face_term!(buf, term, faces, args)

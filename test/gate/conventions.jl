@@ -19,7 +19,7 @@ const CONVENTION_BUDGET = (
     hardware_unpack = 17,
     untyped_lookup = 14,
     nested_index = 0,
-    periodic = 12, # stage 12 (connections) removes the rest
+    periodic = 11, # stage 12 (connections) removes the rest
 )
 
 CPU_RUN && @testset "coding rules" begin

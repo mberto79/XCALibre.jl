@@ -151,8 +151,8 @@ struct TimeFlux{F,V,W,M,P,T,O}
     wf::W
     rDf::F
     phi::F
-    mask::M     # faces corrected: interior and periodic parent faces
-    pairs::P    # (parent, partner) face IDs of periodic patches; the partner takes -correction
+    mask::M     # faces corrected: interior and the owning faces of connections
+    pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
     dt::T       # [Δtⁿ]
     pold::O     # Crank-Nicolson: start-of-step pressure (`nothing` for other schemes)
 end
@@ -181,9 +181,11 @@ function TimeFlux(U_eqn::Equation, mesh, BCs)
     mask[nb+1:end] .= true
     parents, partners = _get_int(mesh)[], _get_int(mesh)[]
     for BC ∈ BCs
-        BC isa PeriodicParent || continue
-        mask[BC.IDs_range] .= true
-        append!(parents, BC.IDs_range); append!(partners, Array(BC.value.face_map))
+        c = connection(BC)
+        isnothing(c) && continue
+        IDs_range, face_map, _ = c
+        mask[IDs_range] .= true
+        append!(parents, IDs_range); append!(partners, Array(face_map))
     end
     backend = _get_backend(mesh)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
@@ -272,7 +274,7 @@ function compact_pressure_flux!(phif, p, rDf, BCs, config)
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
         phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
-    connection_loop!(_compact_pressure_pair!, BCs, phif, phif, p, rDf)
+    connection_loop!(_compact_pressure_pair!, BCs, phif, p, rDf)
 end
 
 @kernel function _compact_pressure_flux!(phif, p, rDf, face_gDiff, faces, n_bfaces)

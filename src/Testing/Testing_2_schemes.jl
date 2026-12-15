@@ -89,13 +89,12 @@ function _assembly(s, mesh)
     φ.values .= _φ.(mesh.cell_centre)
     ∇φ.x.values .= getindex.(_∇φ.(mesh.cell_centre), 1)
     ∇φ.y.values .= getindex.(_∇φ.(mesh.cell_centre), 2)
-    eqn = (Divergence(s, mdotf, φ, ∇φ) == Source(ConstantScalar(zero(TF)))) → ScalarEquation(φ, ())
-    config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing,
-        hardware=Hardware(backend=CPU(), workgroup=4),
+    eqn = Equation(Divergence(s, mdotf, φ, ∇φ) == Source(ConstantScalar(zero(TF))); name=:φ, mesh, bcs=(),
+        schemes=Schemes(), solver=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),
         runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-    discretise!(eqn, φ, config)
-    nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
-    b = eqn.equation.b
+    assemble!(eqn)
+    nzval, colval, rowptr = get_sparse_fields(eqn.eqn.equation.A)
+    b = eqn.eqn.equation.b
     boundary = Set(mesh.boundary_cellsID)
     interior_rows_with_nonzero_sum = interior_rows_not_matching_face_values = 0
     for i ∈ eachindex(φ.values)

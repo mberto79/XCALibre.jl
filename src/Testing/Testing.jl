@@ -20,6 +20,7 @@ using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair
 using XCALibre.Solve
+using XCALibre.Equations
 using XCALibre.Simulate
 using XCALibre.ModelPhysics
 using XCALibre.Driver

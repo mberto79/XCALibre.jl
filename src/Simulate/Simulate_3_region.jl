@@ -76,7 +76,7 @@ on_geometry!(::Nothing, f) = nothing
 region_mesh(r::Region) = mesh(r)
 region_mesh(::Nothing) = throw(ArgumentError("give `region=` or `mesh=`"))
 region_clock(r::Region, mesh) = r.clock
-region_clock(::Nothing, mesh) = Clock(_get_float(mesh))
+region_clock(::Nothing, mesh) = Clock(value_type(mesh))
 # the cell view of the face coefficient `face` declared on `region`, if any
 function declared_view(r::Region, face)
     i = findlast(p -> p.first === face, r.views)

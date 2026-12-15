@@ -69,7 +69,7 @@ _partition(df::DistributedField) = df.field.mesh.partition
 # reductions below cover owned entries only
 pnorm(df::DistributedScalarField) = begin
     n = _partition(df).n_owned
-    s = sum(abs2, view(df.field.values, 1:n); init=zero(eltype(df.field)))
+    s = sum(abs2, view(df.field.values, 1:n); init=zero(value_type(df.field)))
     sqrt(MPI.Allreduce(s, +, df.halo.comm))
 end
 
@@ -81,6 +81,6 @@ end
 
 pmean(df::DistributedScalarField) = begin
     p = _partition(df)
-    s = sum(view(df.field.values, 1:p.n_owned); init=zero(eltype(df.field)))
+    s = sum(view(df.field.values, 1:p.n_owned); init=zero(value_type(df.field)))
     MPI.Allreduce(s, +, df.halo.comm) / MPI.Allreduce(p.n_owned, +, df.halo.comm)
 end

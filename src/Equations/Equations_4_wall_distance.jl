@@ -5,7 +5,7 @@ function Calculate.wall_distance!(method::Poisson, model, walls, config)
     (; y) = model.turbulence
     new_config = wall_distance_config(mesh, walls, config)
     (; solvers, schemes, boundaries, runtime) = new_config
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     clock = Clock(TF) # time 0
 
     phi = ScalarField(mesh)

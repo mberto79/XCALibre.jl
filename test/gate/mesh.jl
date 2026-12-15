@@ -219,7 +219,7 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
 end
 
 # NEW SECTION: readers and OpenFOAM writer (host)
-mesh_types_are(mesh, TI, TF) = _get_int(mesh) === TI && _get_float(mesh) === TF &&
+mesh_types_are(mesh, TI, TF) = _get_int(mesh) === TI && value_type(mesh) === TF &&
     !hasfield(typeof(mesh), :get_float) && !hasfield(typeof(mesh), :get_int) && eltype(mesh.cell_nsign) === Int8 &&
     all(a -> eltype(a) === TI, (mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.face_nodes, mesh.node_cells,
         mesh.boundary_cellsID, mesh.cells[1].nodes_range, mesh.cells[1].faces_range, mesh.faces[1].nodes_range,

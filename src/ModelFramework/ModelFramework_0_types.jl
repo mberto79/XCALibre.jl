@@ -242,7 +242,7 @@ end
 ScalarEquation(phi::ScalarField, BCs) = begin
     mesh = phi.mesh
     nCells = length(mesh.cells)
-    Tf = _get_float(mesh)
+    Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
     i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
     i, j = extend_matrix(mesh, BCs, i, j)
@@ -282,7 +282,7 @@ Adapt.@adapt_structure VectorEquation
 VectorEquation(psi::VectorField, BCs) = begin
     mesh = psi.mesh
     nCells = length(mesh.cells)
-    Tf = _get_float(mesh)
+    Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
     i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
     i, j = extend_matrix(mesh, BCs, i, j)
@@ -319,7 +319,7 @@ function sparse_matrix_connectivity(mesh::AbstractMesh)
     (; cells, cell_neighbours) = mesh
     nCells = length(cells)
     TI = _get_int(mesh)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     i = TI[]
     j = TI[]
     for cID = 1:nCells   

@@ -206,7 +206,7 @@ function initialise(
         constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
     work = (; nueffkL, DkLf, PkL, nueffk, Dkf, Pk, nueffω, Dωf, dkdomegadx, Pω)
 
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     time = zero(TF) # assuming time=0
     grad!(∇ω)
     grad!(∇k)

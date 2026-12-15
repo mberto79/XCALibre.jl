@@ -214,7 +214,7 @@ function correct_interpolation!(grad, phif, phi, config)
     nbfaces = length(mesh.boundary_cellsID)
 
     # Set initial weight using the field storage type.
-    weight = eltype(phif)(0.5)
+    weight = value_type(phif)(0.5)
 
     launch!(correct_interpolation_kernel!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
 end

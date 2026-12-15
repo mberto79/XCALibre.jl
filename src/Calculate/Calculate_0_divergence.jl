@@ -30,7 +30,7 @@ div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 function _div!(phi::ScalarField, psif::FaceVectorField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(div_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
     launch!(div_boundary_faces_contribution_kernel!, length(boundary_cells),
         faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
@@ -91,7 +91,7 @@ end
 function _div!(phi::ScalarField, psif::FaceScalarField, mesh=phi.mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(div_noS_kernel!, length(cells), cells, _get_float(mesh), cell_faces, cell_nsign, faces, phi, psif)
+    launch!(div_noS_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
     launch!(div_noS_boundary_faces_contribution_kernel!, length(boundary_cells),
         faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end

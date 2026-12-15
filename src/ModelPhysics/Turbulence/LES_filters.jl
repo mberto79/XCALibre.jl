@@ -71,7 +71,7 @@ function cell_surface_area(field, fieldBCs, config)
     (; backend) = config.hardware
     (; mesh) = field
 
-    areaSum = _convert_array!(zeros(_get_float(mesh),length(field)), backend)
+    areaSum = _convert_array!(zeros(value_type(mesh),length(field)), backend)
     (; boundaries, faces, cells, cell_faces) = mesh
     launch!(_area_sum!, length(field), areaSum, faces, cells, cell_faces)
 

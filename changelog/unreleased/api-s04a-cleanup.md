@@ -11,3 +11,4 @@
 * changed: `scheme!` methods take the mesh's `face_gDiff` array after `faces`, and `boundary_interpolation!` methods take `faces, cells` before `boundary_cellsID`; equation assembly and boundary face values launch through `launch!`, so terms, fields and gradients reach these kernels without their mesh.
 * changed: Cases run through `run!(model, config)` or `Simulation(model, config)` read restart files and set up output with the launch settings of `config.hardware`; on the CPU `launch!` and `foreach_cell` alone read the workgroup and the static schedule.
 * changed: Partition files (`.xdm`) are format 2, without the two placeholder arrays of the dropped mesh type tags; files of format 1 are refused at load with a message to regenerate them with `partition_mesh`.
+* changed: `value_type` is the one spelling of the float type of a mesh or field: the internal `_get_float(mesh)` and `eltype(field)` on fields are removed.

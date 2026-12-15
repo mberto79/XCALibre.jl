@@ -178,7 +178,7 @@ end
 # it), so each rank sends its wall faces that touch a processor-face node, packed as
 # [n_nodes, centre, node coordinates...], to all ranks.
 function Calculate.remote_wall_faces(dm::DistributedMesh, wall_faces)
-    TF = _get_float(dm)
+    TF = value_type(dm)
     comm = getfield(dm, :comm)
     face_centre = Array(dm.face_centre)
     face_nodes_range = Array(dm.face_nodes_range)

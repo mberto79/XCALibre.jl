@@ -92,7 +92,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = relaxation isa Explicit ? (correctors > 0 ? _like(unknown) : presolve) : nothing
     correction = correctors > 0 ? FaceScalarField(mesh) : nothing
-    F = _get_float(mesh)
+    F = value_type(mesh)
     N = unknown isa AbstractVectorField ? 3 : 1
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])

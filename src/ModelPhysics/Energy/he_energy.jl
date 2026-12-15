@@ -91,7 +91,7 @@ end
 # Functor constructors
 (energy::Energy{EnergyModel, ARG})(mesh, fluid) where {EnergyModel,ARG} = begin
     backend = _get_backend(mesh)
-    float_type = _get_float(mesh)
+    float_type = value_type(mesh)
     n_cells = length(mesh.cells)
     he = ScalarField(mesh)
     T = ScalarField(mesh)

@@ -118,7 +118,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, outer_loops=nothing, kwargs...)
     (; runtime, hardware) = config
     mesh = model.domain
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     _check_keywords(kwargs)
     algorithm = _legacy_algorithm(model; kwargs...)
     transient = model.time isa Transient

@@ -11,7 +11,7 @@ struct ScalarFloat{DTYPE}
     zero::DTYPE 
 end 
 
-ScalarFloat(mesh::AbstractMesh) = ScalarFloat(zero(_get_float(mesh)))
+ScalarFloat(mesh::AbstractMesh) = ScalarFloat(zero(value_type(mesh)))
 @inline (scalar::ScalarFloat{DTYPE})(v::Number) where DTYPE = DTYPE(v)
 
 # ABSTRACT TYPES
@@ -40,9 +40,9 @@ end
 Adapt.@adapt_structure ConstantVector
 Base.getindex(v::ConstantVector, i::Integer) = SVector{3, eltype(v.x)}(v.x, v.y, v.z)
 
-ConstantScalar(mesh::AbstractMesh) = ConstantScalar(zero(_get_float(mesh)))
+ConstantScalar(mesh::AbstractMesh) = ConstantScalar(zero(value_type(mesh)))
 ConstantVector(mesh::AbstractMesh) = begin
-    z = zero(_get_float(mesh))
+    z = zero(value_type(mesh))
     ConstantVector(z, z, z)
 end
 
@@ -66,7 +66,7 @@ end
 Adapt.@adapt_structure ScalarField
 ScalarField(mesh::AbstractMesh) = ScalarField(_zeros(mesh, length(mesh.cells)), mesh)
 
-_zeros(mesh, n) = KernelAbstractions.zeros(_get_backend(mesh), _get_float(mesh), n)
+_zeros(mesh, n) = KernelAbstractions.zeros(_get_backend(mesh), value_type(mesh), n)
 
 # components of vector and tensor fields hold no mesh: adapt would copy it once per component
 _cell_component(mesh) = ScalarField(_zeros(mesh, length(mesh.cells)), ())
@@ -88,7 +88,6 @@ Base.setindex!(s::AbstractScalarField, x, i::I) where I<:Integer = begin
 end
 Base.length(s::AbstractScalarField) = length(s.values)
 Base.eachindex(s::AbstractScalarField) = eachindex(s.values)
-Base.eltype(s::AbstractScalarField) = eltype(s.values)
 KA.get_backend(s::AbstractScalarField) = KA.get_backend(s.values)
 
 # VECTOR FIELD IMPLEMENTATION
@@ -145,7 +144,6 @@ Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= 
 end
 Base.length(v::AbstractVectorField) = length(v.x)
 Base.eachindex(v::AbstractVectorField) = eachindex(v.x)
-Base.eltype(v::AbstractVectorField) = eltype(v.x)
 KA.get_backend(v::AbstractVectorField) = KA.get_backend(v.x)
 
 struct Sqr{N,T<:AbstractVectorField} <: AbstractTensorField

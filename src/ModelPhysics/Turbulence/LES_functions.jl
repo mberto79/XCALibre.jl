@@ -48,7 +48,7 @@ function get_normal(mesh, BC)
     (; faces) = mesh
     backend = _get_backend(mesh)
 
-    n = KernelAbstractions.zeros(backend, _get_float(mesh), 3)
+    n = KernelAbstractions.zeros(backend, value_type(mesh), 3)
 
     launch!(_get_normal!, 1, n, faces, BC)
     return n

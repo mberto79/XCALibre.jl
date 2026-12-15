@@ -1260,7 +1260,7 @@ function setup(::GODUNOV, state)
     (; backend) = hardware
 
     n_cells = length(mesh.cells)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
 
     rhoU     = VectorField(mesh)
     rhoE     = ScalarField(mesh)
@@ -1496,7 +1496,7 @@ function refresh_stage!(
     (; rho) = model.fluid
     (; T, Tf) = model.energy
     (; schemes) = config
-    TF = _get_float(model.domain)
+    TF = value_type(model.domain)
     cp_val = TF(model.fluid.cp.values)
     Pr_val = TF(model.fluid.Pr.values)
 
@@ -1552,7 +1552,7 @@ function godunov_step!(
     (; schemes) = config
     mesh = model.domain
     n_cells = length(mesh.cells)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     cp_val = TF(model.fluid.cp.values)
     Pr_val = TF(model.fluid.Pr.values)
 

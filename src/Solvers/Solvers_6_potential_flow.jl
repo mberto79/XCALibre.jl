@@ -30,7 +30,7 @@ function potential_flow!(
     (; U, Uf) = model.momentum
     (; schemes, solvers, boundaries) = config
     (; backend) = config.hardware
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     time_value = TF(time)
 
     potential_BCs = map(boundaries.p) do bc

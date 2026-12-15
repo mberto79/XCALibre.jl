@@ -1,5 +1,5 @@
 export get_boundaries
-export _get_float, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -12,8 +12,7 @@ export validate_single_precision_mesh
 # export xf, yf, zf # access face centres
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
-_get_float(mesh) = eltype(mesh.cell_volume)
-value_type(mesh::AbstractMesh) = _get_float(mesh)
+value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3
@@ -299,7 +298,7 @@ mesh float type. On a distributed mesh the box encloses the nodes of all ranks.
 """
 function bounding_box(mesh::AbstractMesh)
     (; node_coords) = mesh
-    F = _get_float(mesh)
+    F = value_type(mesh)
     inf = SVector{3,F}(typemax(F), typemax(F), typemax(F))
     pmin = reduce((a, b) -> min.(a, b), node_coords; init=inf)
     pmax = reduce((a, b) -> max.(a, b), node_coords; init=-inf)
@@ -359,9 +358,9 @@ end
 # Convert mesh to float type TF, but only after a cheap representability check.
 # Falls back to the original mesh (with a warning) if narrowing would be unsafe.
 function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:Real}
-    _get_float(mesh) === TF && return mesh
+    value_type(mesh) === TF && return mesh
     if TF === Float32 && !float32_representable(mesh)
-        @warn "Mesh geometry is not reliably representable in Float32; keeping $(_get_float(mesh)) mesh."
+        @warn "Mesh geometry is not reliably representable in Float32; keeping $(value_type(mesh)) mesh."
         return mesh
     end
     return _rebuild_mesh_float(mesh, TF)
@@ -410,7 +409,7 @@ end
 
 # Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
 function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    _get_float(mesh) === Float32 || return mesh
+    value_type(mesh) === Float32 || return mesh
     float32_representable(mesh) && return mesh
     throw(ArgumentError("Single-precision mesh validation failed during $source: " *
         "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *

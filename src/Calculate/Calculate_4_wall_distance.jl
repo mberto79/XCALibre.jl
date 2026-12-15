@@ -147,7 +147,7 @@ function wall_distance!(::MeshWave, model, walls, config)
         copyto!(origin.y.values, origin_new.y.values)
         copyto!(origin.z.values, origin_new.z.values)
     end
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     global_any(any(==(typemax(TF)), y.values), mesh) &&
         error("MeshWave wall distance: some cells are not connected to a wall patch $(Tuple(walls))")
     is_report_rank(mesh) && @info "Wall distance converged in $sweeps sweeps"
@@ -163,7 +163,7 @@ same_values(a::VectorField, b::VectorField) =
 # belong to another rank: `remote_wall_faces` supplies them, so the seed is the same as on the
 # undivided mesh. One pass on the host, copied to the backend.
 function seed_wall_points!(y, origin, mesh, walls)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     boundaries_cpu = get_boundaries(mesh.boundaries)
     cell_centre = Array(mesh.cell_centre)
     face_centre = Array(mesh.face_centre)

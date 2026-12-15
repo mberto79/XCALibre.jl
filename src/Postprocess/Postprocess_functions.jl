@@ -19,7 +19,7 @@ force on the whole patch.
 function pressure_force(patch::Symbol, model, config)
     mesh = model.domain
     p = model.momentum.p
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     # incompressible p is kinematic (p/ρ) so scale by reference density; compressible p is absolute
     rhoref = model.fluid isa AbstractIncompressible ? model.fluid.rho : ConstantScalar(one(TF))
     (; backend) = config.hardware
@@ -92,7 +92,7 @@ function viscous_force(patch::Symbol, model, config; time=0)
     U = model.momentum.U
     nu = model.fluid.nu
     rho = model.fluid.rho
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face nut (wall funcs)
     (; backend) = config.hardware
 
@@ -151,7 +151,7 @@ function _velocity_gradient(U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
     mesh = U.mesh
-    clock = Clock(_get_float(mesh); time)
+    clock = Clock(value_type(mesh); time)
     gradU = hasU ? Grad(U, schemes.U; mesh, bcs=config.boundaries.U, clock) :
         Grad(U; mesh, bcs=config.boundaries.U, clock)
     grad!(gradU)
@@ -234,7 +234,7 @@ vector.
 """
 wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     mesh = model.domain
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face νtf
     (; nu) = model.fluid
     (; U) = model.momentum
@@ -289,7 +289,7 @@ Function to calculate the stress tensor.
 """
 stress_tensor(U, ν, νt, config; time=0) = begin
     mesh = U.mesh
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(TF; time))
     gradUT = T(gradU)
     grad!(gradU)

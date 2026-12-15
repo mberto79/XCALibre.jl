@@ -52,7 +52,7 @@ end
 function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true)
     (; runtime, hardware) = config
     _check_mode(runtime.mode, criteria, limits, explicit)
-    TF = _get_float(model.domain)
+    TF = value_type(model.domain)
     rate = KernelAbstractions.zeros(hardware.backend, TF, length(model.domain.cells))
     dt = TF(Array(runtime.dt)[1]) # the only device-to-host copy of dt
     zs = map(_ -> zero(TF), criteria)

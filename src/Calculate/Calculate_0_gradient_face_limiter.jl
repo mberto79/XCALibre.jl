@@ -12,7 +12,7 @@ Face-based gradient limiter (cf. OpenFOAM faceLimitedGrad), selected with `Schem
 struct FaceBased <: GradientLimiter end
 FaceBased(mesh::AbstractMesh) = FaceBased()
 
-limiter_work(::FaceBased, mesh) = allocate(_get_backend(mesh), _get_float(mesh), length(mesh.cells))
+limiter_work(::FaceBased, mesh) = allocate(_get_backend(mesh), value_type(mesh), length(mesh.cells))
 
 function limit!(lim::FaceBased, ∇φ, φ, limiter)
     (; cells, faces, boundary_cellsID) = ∇φ.mesh

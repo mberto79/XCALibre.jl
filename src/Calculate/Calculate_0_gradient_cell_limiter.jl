@@ -66,7 +66,7 @@ _cell_length_power(mesh) = 1//_mesh_dim(mesh)
 function _limit_cells!(lim, ∇φ, φ::ScalarField)
     mesh = ∇φ.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = _get_float(mesh)(_cell_length_power(mesh))
+    power = value_type(mesh)(_cell_length_power(mesh))
     (; x, y, z) = ∇φ.result
     launch!(_limit_cells_kernel!, length(cells), lim, power, x, y, z, φ, cells, cell_neighbours, cell_faces, faces)
 end
@@ -74,7 +74,7 @@ end
 function _limit_cells!(lim, ∇φ, φ::VectorField)
     mesh = ∇φ.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = _get_float(mesh)(_cell_length_power(mesh))
+    power = value_type(mesh)(_cell_length_power(mesh))
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇φ.result
     n = length(cells)
     launch!(_limit_cells_kernel!, n, lim, power, xx, xy, xz, φ.x, cells, cell_neighbours, cell_faces, faces)

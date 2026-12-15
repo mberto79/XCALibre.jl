@@ -184,7 +184,7 @@ function eddy_viscosity!(les::KEquationModel, model::Physics, S, time, config)
     (; k, nut, nutf, coeffs) = les.turbulence
     Δ = les.Δ
     foreach_cell(nut) do i
-        nut[i] = coeffs.ck*Δ[i]*sqrt(max(k[i], zero(eltype(k))))
+        nut[i] = coeffs.ck*Δ[i]*sqrt(max(k[i], zero(value_type(k))))
     end
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)

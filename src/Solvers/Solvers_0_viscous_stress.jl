@@ -16,7 +16,7 @@ function prime_face_nut!(model, boundaries, config)
         hasproperty(boundaries, :nut) || return nothing
     (; nut, nutf) = turbulence
     interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, zero(_get_float(nut.mesh)), config)
+    correct_boundaries!(nutf, nut, boundaries.nut, zero(value_type(nut.mesh)), config)
     # wall faces take their wall-function value (zero below yPlusLam), not the cell value
     ModelPhysics.correct_eddy_viscosity!(nutf, boundaries.nut, model, config)
     nothing

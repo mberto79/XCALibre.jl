@@ -47,7 +47,7 @@ end
 function magnitude2!(
     magS, S, config; scale_factor=1.0
     )
-    scale = eltype(magS)(scale_factor)
+    scale = value_type(magS)(scale_factor)
     launch!(_magnitude2!, length(magS), magS, S, scale)
 end
 
@@ -92,7 +92,7 @@ end
 end
 
 function square!(psi2, psi, config; scale_factor=1.0)
-    scale = eltype(psi2)(scale_factor)
+    scale = value_type(psi2)(scale_factor)
     launch!(_square!, length(psi2), psi2, psi, scale)
     nothing
 end

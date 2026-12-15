@@ -37,7 +37,7 @@ _key_hash(key) = key === nothing ? 0 : reinterpret(Int64, hash(key))
 _source(h) = (h.source_cells, h.source_nodes, h.source_hash, h.key_hash)
 
 function _xdm_header(mesh, part, source, key)
-    TI, TF = _get_int(mesh), _get_float(mesh)
+    TI, TF = _get_int(mesh), value_type(mesh)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')
     p = part === nothing ? nothing : getfield(part, :partition)
@@ -70,7 +70,7 @@ end
 function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), key=nothing)
     h, names = _xdm_header(mesh, part, source, key)
     TI = _get_int(mesh)
-    T = _xdm_types(h.dim, TI, _get_float(mesh))
+    T = _xdm_types(h.dim, TI, value_type(mesh))
     open(path, "w") do io
         write(io, _XDM_MAGIC)
         write(io, collect(values(h)))

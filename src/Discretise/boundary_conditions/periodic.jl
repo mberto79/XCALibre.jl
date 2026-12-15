@@ -47,7 +47,7 @@ Adapt.Adapt.@adapt_structure LinearTransform
 
 adapt_value(value::PeriodicValue, mesh) = begin
     I = _get_int(mesh)
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; patchID, transform, face_map, isparent)  = value
     (; distance) = transform
     @allowscalar PeriodicValue(
@@ -109,7 +109,7 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
 
     # empty patch pair (distributed rank owning no periodic faces) → no-op BCs
     if nfaces == 0
-        F = _get_float(mesh)
+        F = value_type(mesh)
         transform = LinearTransform(SVector{3,F}(0, 0, 0))
         values1 = PeriodicValue(
             patchID=idx2, transform=transform, face_map=_get_int(mesh)[], isparent=true)

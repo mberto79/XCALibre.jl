@@ -20,7 +20,7 @@ end
 # index and buffer arrays follow the mesh's own arrays, so a mesh fixes its halo type before any exchange
 _halo_index(mesh, n) = similar(mesh.cell_nodes, n)
 _halo_buffer(mesh, n) = similar(mesh.cell_volume, n)
-_halo_type(mesh) = HaloExchange{_get_float(mesh), typeof(_halo_index(mesh, 0)), typeof(_halo_buffer(mesh, 0))}
+_halo_type(mesh) = HaloExchange{value_type(mesh), typeof(_halo_index(mesh, 0)), typeof(_halo_buffer(mesh, 0))}
 
 # cuda_aware=false forces host staging on a GPU mesh (path comparison / non-aware MPI); the
 # CUDA-awareness query is answered only after MPI.Init, so it is made in the body
@@ -28,7 +28,7 @@ function HaloExchange(dmesh::DistributedMesh, width::Integer; comm=getfield(dmes
         cuda_aware::Union{Nothing,Bool}=nothing)
     MPI.Initialized() || MPI.Init()
     cuda_aware = something(cuda_aware, _get_backend(dmesh) isa KernelAbstractions.CPU || MPI.has_cuda())
-    TF = _get_float(dmesh)
+    TF = value_type(dmesh)
     procs = getfield(dmesh, :procs)
     on_mesh(v) = copyto!(_halo_index(dmesh, length(v)), v)
     send_idx = [on_mesh(pp.send_cells) for pp ∈ procs]
@@ -134,12 +134,12 @@ end
 
 @kernel function _zero!(phi::AbstractScalarField, idx)
     i = @index(Global)
-    @inbounds phi[idx[i]] = zero(eltype(phi))
+    @inbounds phi[idx[i]] = zero(value_type(phi))
 end
 
 @kernel function _zero!(U::AbstractVectorField, idx)
     i = @index(Global)
-    @inbounds U[idx[i]] = zero(SVector{3,eltype(U)})
+    @inbounds U[idx[i]] = zero(SVector{3,value_type(U)})
 end
 
 # NEW SECTION: exchange

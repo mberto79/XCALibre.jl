@@ -251,7 +251,7 @@ end
 Adapt.@adapt_structure KWallFunctionValue
 
 adapt_value(value::KWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     KWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -281,7 +281,7 @@ end
 Adapt.@adapt_structure OmegaWallFunctionValue
 
 adapt_value(value::OmegaWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     OmegaWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -315,7 +315,7 @@ end
 Adapt.Adapt.@adapt_structure NutWallFunctionValue
 
 adapt_value(value::NutWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, beta1, cmu, B, E, yPlusLam) = value
     NutWallFunctionValue{F}(
             kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
@@ -342,7 +342,7 @@ end
 Adapt.@adapt_structure NutMixingLengthWallFunctionValue
 
 adapt_value(value::NutMixingLengthWallFunctionValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; kappa, E, yPlusLam) = value
     NutMixingLengthWallFunctionValue{F}(kappa=kappa, E=E, yPlusLam=yPlusLam)
 end

@@ -29,7 +29,7 @@ end
 wall_cell_accumulators(mesh, config) = begin
     (; backend) = config.hardware
     n = length(mesh.cells)
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     KernelAbstractions.zeros(backend, TF, n), KernelAbstractions.zeros(backend, TF, n)
 end
 
@@ -47,7 +47,7 @@ wall_scratch(mesh, boundaries, config) =
 reset_wall_scratch(mesh, config, ::Nothing) = wall_cell_accumulators(mesh, config)
 reset_wall_scratch(mesh, config, scratch) = begin
     s1, s2 = scratch
-    z = zero(eltype(s1))
+    z = zero(value_type(s1))
     foreach_cell(s1) do i
         s1[i] = z
         s2[i] = z

@@ -40,7 +40,7 @@ function setup(algorithm::MULTIPHASE, state)
     main = model.fluid.volume_fraction
     secondary = 3 - main
     mesh = model.domain
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     n_cells = length(mesh.cells)
 
     bindings = Bindings(; region=state.region, schemes, boundaries, fields=(; U, p_rgh))
@@ -689,7 +689,7 @@ function zero_wall_drift_velocity!(Urf, config)
 end
 @kernel inbounds=true function _zero_wall_drift_velocity!(Urf)
     i = @index(Global)
-    TF = eltype(Urf.x)
+    TF = value_type(Urf)
     Urf.x[i] = zero(TF)
     Urf.y[i] = zero(TF)
     Urf.z[i] = zero(TF)
@@ -874,7 +874,7 @@ Anti-diffusive compression face flux:
 function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
     mesh  = phirf.mesh
     faces = mesh.faces
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
 
     # Phi max limits compression flux for numerical stability, compute it separately:
     phi_over_S_buf = similar(mdotf.values)
@@ -1102,7 +1102,7 @@ end
 
 @kernel inbounds=true function _compute_DUmDt!(DUmDt, U, U_prev, gradU_result, dt)
     i = @index(Global)
-    TF = eltype(U.x)
+    TF = value_type(U)
 
     dUdt = (U[i] - U_prev[i]) / dt
 
@@ -1262,7 +1262,7 @@ end
     j = @index(Global)
 
     @inbounds begin
-        TF = eltype(Urf.x)
+        TF = value_type(Urf)
         cID = boundary_cells[j]
         volume = cells.volume[cID]
         for k ∈ boundary_cell_faces_range[j]

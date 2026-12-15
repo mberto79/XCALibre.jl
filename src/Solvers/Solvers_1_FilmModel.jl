@@ -27,7 +27,7 @@ function setup(::FilmModel, state)
     (; U, h, Uf, hf, coeffs) = model.momentum
     (; rho, nu) = model.fluid
     mesh = model.domain
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     backend = config.hardware.backend
 
     phif_U = FaceScalarField(mesh)

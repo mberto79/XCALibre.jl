@@ -30,7 +30,7 @@ function _cn_operator(ψ, phi)
     mesh = phi.mesh
     source = _level_like(phi, mesh)
     arrays() = map(similar, _components(source))
-    F = _get_float(mesh)
+    F = value_type(mesh)
     backend = _get_backend(mesh)
     factor = KernelAbstractions.ones(backend, F, 1)
     state = CNState(F(ψ), arrays(), arrays(), source, factor, HostClock([NaN, NaN, NaN]))

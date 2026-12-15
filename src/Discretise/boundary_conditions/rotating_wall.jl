@@ -34,7 +34,7 @@ end
 end
 
 adapt_value(value::RotatingWallValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     (; centre, axis, rpm) = value 
     @assert length(centre) == 3 "Centre must be provided as a vector e.g. [0,0,0]"
     @assert length(axis) == 3 "axis must be provided as a vector e.g. [1,0,0]"

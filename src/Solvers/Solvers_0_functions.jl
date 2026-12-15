@@ -184,7 +184,7 @@ function TimeFlux(U_eqn, mesh, BCs)
     backend = _get_backend(mesh)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
         FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
-        (adapt(backend, parents), adapt(backend, partners)), [one(_get_float(mesh))],
+        (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
         _old_pressure(unwrap_eqn(U_eqn).model.terms[1].type, mesh))
 end
 

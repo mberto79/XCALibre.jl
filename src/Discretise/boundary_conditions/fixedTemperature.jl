@@ -79,7 +79,7 @@ end
 end
 
 adapt_value(value::FixedTemperatureValue, mesh) = begin
-    F = _get_float(mesh)
+    F = value_type(mesh)
     FixedTemperatureValue(F(value.T), value.energy_model)
 end
 

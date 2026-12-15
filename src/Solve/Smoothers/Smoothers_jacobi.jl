@@ -39,15 +39,15 @@ end
 Adapt.@adapt_structure JacobiSmoother
 
 JacobiSmoother(mesh::AbstractMesh) = begin
-    x = zeros(_get_float(mesh), length(mesh.cells))
+    x = zeros(value_type(mesh), length(mesh.cells))
     backend = _get_backend(mesh)
     JacobiSmoother(5, one(_get_int(mesh)), adapt(backend, x))
 end
 
 JacobiSmoother(; domain, loops, omega=2/3) = begin
-    x = zeros(_get_float(domain), length(domain.cells))
+    x = zeros(value_type(domain), length(domain.cells))
     backend = _get_backend(domain)
-    F = _get_float(domain)
+    F = value_type(domain)
     JacobiSmoother(loops, F(omega), adapt(backend, x))
 end
 

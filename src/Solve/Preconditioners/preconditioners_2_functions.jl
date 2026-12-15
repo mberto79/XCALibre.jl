@@ -10,7 +10,7 @@ set_preconditioner(PT::T, eqn, BCs, config
 begin
     phi = get_phi(eqn)
     mesh = phi.mesh
-    TF = _get_float(mesh)
+    TF = value_type(mesh)
     time = zero(TF) # assumes simulation starts at time = 0 (might need generalising)
 
     if typeof(phi) <: AbstractVectorField

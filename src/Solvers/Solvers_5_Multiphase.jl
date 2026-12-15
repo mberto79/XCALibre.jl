@@ -338,7 +338,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 end
 
 function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
-    interpolate!(∇alphaf, ∇alpha.result)
+    interpolate_periodic!(∇alphaf, ∇alpha.result, config.boundaries.alpha)
     compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
 end
 alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
@@ -383,7 +383,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     (; alpha, alphaf) = model.fluid
     (; schemes, boundaries) = config
     grad!(∇alpha)
-    interpolate!(∇alphaf, ∇alpha.result)
+    interpolate_periodic!(∇alphaf, ∇alpha.result, boundaries.alpha)
     nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
     div!(Div(nhatf_prep; mesh=model.domain, result=kappa))
     cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)
@@ -462,28 +462,11 @@ It is summed into `mdotf` before the pressure solve and reconstructed to
 a cell vector (`phi_g`) for the velocity correction. A face with 
 no density jump (single-phase region) contributes zero.
 """
-function phi_gf!(phi_gf, rho, ghf, rDf, model, config)
-    (; faces, cells, boundary_cellsID) = model.domain
+phi_gf!(phi_gf, rho, ghf, rDf, model, config) =
+    face_term!(phi_gf, _gravity_flux, config.boundaries.p_rgh, rho, ghf, rDf)
 
-    n_bfaces = length(boundary_cellsID)
-
-    launch!(_phi_gf!, length(faces), phi_gf, rho, ghf, rDf, faces, cells, n_bfaces)
-end
-@kernel function _phi_gf!(phi_gf, rho, ghf, rDf, faces, cells, n_bfaces)
-    fID = @index(Global)
-    @inbounds begin
-        face = faces[fID]
-        (; area, normal, ownerCells, delta) = face
-        cID1 = ownerCells[1]
-        cID2 = ownerCells[2]
-        rho1 = rho[cID1]
-        rho2 = rho[cID2]
-
-        face_grad = area * (rho2 - rho1) / delta
-
-        phi_gf[fID] = -ghf[fID] * face_grad * rDf[fID]
-    end
-end
+@inline _gravity_flux(fID, c1, c2, delta, faces, rho, ghf, rDf) =
+    -ghf[fID] * (faces.area[fID] * (rho[c2] - rho[c1]) / delta) * rDf[fID]
 
 """
     pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
@@ -496,23 +479,46 @@ velocity (Rhie-Chow consistent). On each face computes
 The result is a face scalar later reconstructed to a cell vector (`reconstruct!`) 
 and fed to `correct_velocity_rgh!`.
 """
-function pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
-    faces = ∇p_rghf_deconstructed.mesh.faces
-    launch!(_pressure_grad!, length(∇p_rghf_deconstructed),
-        p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
+pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config) =
+    face_term!(∇p_rghf_deconstructed, _pressure_grad_face, config.boundaries.p_rgh, p_rgh, phi_gf, rDf)
+
+@inline function _pressure_grad_face(fID, c1, c2, delta, faces, p_rgh, phi_gf, rDf)
+    face_grad = faces.area[fID] * (p_rgh[c2] - p_rgh[c1]) / delta
+    (phi_gf[fID] - (face_grad * rDf[fID])) / (rDf[fID] + eps())
 end
-@kernel function _pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, faces)
+
+# NEW SECTION: face terms that difference the two cells of a face
+
+# buf = term(fID, c1, c2, delta, faces, args...) on every face (c1 = c2 on a boundary face); a periodic
+# pair takes the cell across the seam and the pair's cell distance, as its Laplacian does, and its
+# partner face `partner` of that value (`-` for a flux, `identity` for a face value)
+function face_term!(buf, term, BCs, args...; partner=-)
+    (; faces, cells) = buf.mesh
+    launch!(_face_term!, length(faces), buf, term, faces, args)
+    for BC ∈ BCs
+        BC isa PeriodicParent || continue
+        launch!(_face_term_periodic!, length(BC.IDs_range), buf, term, partner, faces, cells,
+            BC.IDs_range, BC.value.face_map, BC.value.transform.distance, args)
+    end
+    nothing
+end
+
+@kernel inbounds=true function _face_term!(buf, term, faces, args)
+    fID = @index(Global)
+    c1, c2 = faces.ownerCells[fID]
+    buf[fID] = term(fID, c1, c2, faces.delta[fID], faces, args...)
+end
+
+@kernel inbounds=true function _face_term_periodic!(buf, term, partner, faces, cells, IDs_range, face_map, distance, args)
     i = @index(Global)
-    face = faces[i]
-    (; area, normal, ownerCells, delta) = face
-
-    cID1 = ownerCells[1]
-    cID2 = ownerCells[2]
-    p1 = p_rgh[cID1]
-    p2 = p_rgh[cID2]
-    face_grad = area * (p2 - p1) / delta
-
-    ∇p_rghf_deconstructed[i] = (phi_gf[i] - (face_grad * rDf[i])) / (rDf[i] + eps())
+    fID = IDs_range[i]
+    pfID = face_map[i]
+    cID = faces.ownerCells[fID][1]
+    pcID = faces.ownerCells[pfID][1]
+    _, Δ = periodic_face_distance(faces, cells, fID, cID, pcID, distance)
+    v = term(fID, cID, pcID, Δ, faces, args...)
+    buf[fID] = v
+    buf[pfID] = partner(v)
 end
 
 """
@@ -559,7 +565,7 @@ function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
 
     n_boundary_cells = length(mesh.boundary_cells)
     if n_boundary_cells > 0
-        # psif is 0 on boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
+        # psif is 0 on non-periodic boundary faces for the multiphase callers, which makes this the constraint n_b⋅u = 0; potential_flow! passes a real boundary flux
         launch!(_reconstruct_boundary_moments!, n_boundary_cells, faces, psif, moments,
             mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     end
@@ -930,23 +936,14 @@ it in bulk where kappa is noisy.
 """
 function interpolate_weighted!(phif::FaceScalarField, phi::ScalarField,
                                  weight_field::ScalarField, config)
-    mesh = phif.mesh
-    (; faces) = mesh
-    launch!(_interpolate_weighted!, length(faces), phif, phi, weight_field, faces)
+    face_term!(phif, _weighted_value, config.boundaries.alpha, phi, weight_field; partner=identity)
 end
 
-@kernel inbounds=true function _interpolate_weighted!(phif, phi, w, faces)
-    i = @index(Global)
-    face = faces[i]
-    (; ownerCells) = face
-    c1 = ownerCells[1]
-    c2 = ownerCells[2]
-    TF = eltype(phif.values)
-
+@inline function _weighted_value(fID, c1, c2, delta, faces, phi, w)
     w1 = w.values[c1]
     w2 = w.values[c2]
-    denom = w1 + w2 + eps(TF)
-    phif[i] = (phi.values[c1] * w1 + phi.values[c2] * w2) / denom
+    denom = w1 + w2 + eps(eltype(w.values))
+    (phi.values[c1] * w1 + phi.values[c2] * w2) / denom
 end
 
 """
@@ -954,41 +951,18 @@ end
 
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
-function nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
-    mesh = alpha.mesh
-    faces = mesh.faces
-    nbfaces = length(mesh.boundary_cellsID)
-    nfaces  = length(faces)
+nhat_prep!(nhatf_prep, alpha, ∇alphaf, config) =
+    face_term!(nhatf_prep, _nhat, config.boundaries.alpha, ∇alphaf; partner=identity)
 
-    if nbfaces > 0
-        launch!(_nhat_zero_bfaces!, nbfaces, nhatf_prep)
-    end
-
-    ninternal = nfaces - nbfaces
-    if ninternal > 0
-        launch!(_nhat_normalise_ifaces!, ninternal, nhatf_prep, faces, ∇alphaf, nbfaces)
-    end
-end
-
-@kernel inbounds=true function _nhat_zero_bfaces!(nhatf_prep)
-    i = @index(Global)
-    nhatf_prep[i] = SVector(0.0, 0.0, 0.0)
-end
-
-@kernel inbounds=true function _nhat_normalise_ifaces!(nhatf_prep, faces, ∇alphaf_, nbfaces)
-    i = @index(Global)
-    fID = i + nbfaces
-    face = faces[fID]
-    (; delta) = face
-
-    grad_alpha     = ∇alphaf_[fID]
+# zero on a boundary face (one cell), as on a face of negligible alpha gradient
+@inline function _nhat(fID, c1, c2, delta, faces, ∇alphaf)
+    grad_alpha     = ∇alphaf[fID]
     grad_alpha_mag = norm(grad_alpha)
-
     noise_floor = 1e-8 / delta
-    if grad_alpha_mag < noise_floor
-        nhatf_prep[fID] = SVector(0.0, 0.0, 0.0)
+    if c1 == c2 || grad_alpha_mag < noise_floor
+        SVector(0.0, 0.0, 0.0)
     else
-        nhatf_prep[fID] = grad_alpha / grad_alpha_mag
+        grad_alpha / grad_alpha_mag
     end
 end
 
@@ -998,25 +972,14 @@ end
 CSF surface-tension contribution to the face flux:
 `phi_gf -= σ · κf · (∇αf · Sf) · rDf`.
 """
-function surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
-    faces = phi_gf.mesh.faces
-    launch!(_surface_tension_flux!, length(phi_gf), rDf, sigma, kappaf, alpha, phi_gf, faces)
-end
+surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config) =
+    face_term!(phi_gf, _surface_tension_flux, config.boundaries.p_rgh, phi_gf, rDf, sigma, kappaf, alpha)
 
-@kernel inbounds=true function _surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, faces)
-    i = @index(Global)
-    face = faces[i]
-    (; area, normal, ownerCells, delta) = face
-    Sf = area * normal
-
-    cID1 = ownerCells[1]
-    cID2 = ownerCells[2]
-    alpha1 = alpha[cID1]
-    alpha2 = alpha[cID2]
-
-    ∇alphaf_vec = normal * ((alpha2 - alpha1) / delta)
-
-    phi_gf[i] -= sigma * kappaf[i] * (∇alphaf_vec ⋅ Sf) * rDf[i]
+# reads only its own face of phi_gf, whose periodic pairs already hold opposite values
+@inline function _surface_tension_flux(fID, c1, c2, delta, faces, phi_gf, rDf, sigma, kappaf, alpha)
+    normal = faces.normal[fID]
+    ∇alphaf_vec = normal * ((alpha[c2] - alpha[c1]) / delta)
+    phi_gf[fID] - sigma * kappaf[fID] * (∇alphaf_vec ⋅ (faces.area[fID] * normal)) * rDf[fID]
 end
 
 """
@@ -1035,27 +998,16 @@ function well_balanced_pressure_grad!(
     sigma=zero(eltype(p_rgh.values)),
     kappaf, alpha,
 )
-    faces = mesh.faces
-    launch!(_well_balanced_pressure_face!, length(faces),
-        face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces)
-
+    face_term!(face_buf, _well_balanced_pressure_face, config.boundaries.p_rgh,
+        p_rgh, rho, alpha, ghf, kappaf, sigma)
     reconstruct!(grad_field, face_buf, moments, config)
 end
 
-@kernel inbounds=true function _well_balanced_pressure_face!(
-    face_buf, p_rgh, rho, alpha, ghf, kappaf, sigma, faces
-)
-    i = @index(Global)
-    face = faces[i]
-    (; area, ownerCells, delta) = face
-    c1 = ownerCells[1]
-    c2 = ownerCells[2]
-
+@inline function _well_balanced_pressure_face(fID, c1, c2, delta, faces, p_rgh, rho, alpha, ghf, kappaf, sigma)
     snGrad_p   = (p_rgh[c2] - p_rgh[c1]) / delta
     snGrad_rho = (rho[c2]   - rho[c1])   / delta
     snGrad_a   = (alpha[c2] - alpha[c1]) / delta
-
-    face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho - sigma * kappaf[i] * snGrad_a)
+    faces.area[fID] * (snGrad_p + ghf[fID] * snGrad_rho - sigma * kappaf[fID] * snGrad_a)
 end
 
 

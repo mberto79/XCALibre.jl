@@ -117,6 +117,23 @@ if !is_distributed(TB)
         cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(model.fluid.alpha.values))
     end
+
+    # gravity and surface tension act across a periodic pair as across an interior face: on a uniform mesh a water
+    # column cut by the seam moves as the same column two cells away from it (seam faces without them: U off by 0.83, max 0.089)
+    @testset "VOF column across a periodic seam moves as away from it" begin
+        mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1))
+        function velocity(x0)
+            model, config, kw = multiphase(TB; iterations=1, periodic=true, mesh,
+                alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
+            cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+            host_cells(TB, model.domain, model.momentum.U)
+        end
+        key(c) = round.(Int, (mod(c[1], 0.1), c[2])./0.00625)
+        cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
+        shifted = [cell[key(c.centre - SVector(0.025, 0.0, 0.0))] for c ∈ mesh.cells]
+        Useam, Umid = velocity(0.0), velocity(0.025)
+        @test maxdiff(Umid, Useam[shifted]) < 1e-10*scale(Umid)
+    end
 end
 
 # NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)

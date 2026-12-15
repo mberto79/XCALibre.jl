@@ -236,7 +236,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     solve!(U_eqn, -∇p_rgh)
 
-    face_coefficient!(rDf, rD, U_eqn, ()) # periodic pairs not shared yet
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)

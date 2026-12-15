@@ -102,6 +102,14 @@ if !is_distributed(TB)
         @test maximum(abs, Array(model.momentum.p.values)) > 1 # the case does exercise the pressure
         @test imbalance(mesh, sim.algorithm.mdotf.values) < 1e-10
     end
+
+    # the pressure equation's face coefficient of a periodic pair is one value, as its face flux is
+    @testset "face rD shared on periodic pairs: $name" for (name, case) ∈ (("VOF", multiphase), ("film", film))
+        model, config, kw = case(TB; iterations=1, periodic=true)
+        rDf = Array(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.rDf.values)
+        bc = first(b for b ∈ config.boundaries.U if b isa PeriodicParent)
+        @test rDf[collect(bc.IDs_range)] == rDf[Array(bc.value.face_map)]
+    end
 end
 
 # NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)

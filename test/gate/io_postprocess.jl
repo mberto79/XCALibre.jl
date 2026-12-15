@@ -1,0 +1,301 @@
+# IO and post-processing: patch integrals (viscous_force with Wall, DirichletFunction and RotatingWall conditions,
+# wall_shear_stress, pressure_force, exact linear shear) on every backend; one transient run feeding FieldAverage,
+# FieldRMS, ReynoldsStress, Qcriterion and two Probes (exact against the recorded samples, windows, probe rows written
+# once) and area-weighted boundary_average off cuda; window conversion over every accumulator, Q of solid-body rotation,
+# the hand viscous force and stress_tensor time on the CPU; the OpenFOAM writer (BC-less fields, post-processed fields)
+# on CPU and MPI; written values, gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
+include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "cases.jl"))
+import XCALibre.Distribute as D
+const CL = Base.CoreLogging
+
+quietly(f) = CL.with_logger(f, CL.NullLogger())
+rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
+barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
+shared_dir(tb) = is_distributed(tb) ? D.MPI.bcast(D.MPI.Comm_rank(tb.comm) == 0 ? mktempdir() : "", tb.comm; root=0) :
+    mktempdir()
+close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
+mean_of(xs) = sum(xs)/length(xs)
+const SIDES = (:left, :right, :bottom, :top)
+
+# NEW SECTION: patch integrals on every backend
+# graded towards the bottom wall: a face-count mean of the left patch differs from the area-weighted one
+const G = let m = test_mesh_2d(12, 6; lengths=(0.06, 0.02))
+    m.node_coords .= [SVector(c[1], 0.02*(c[2]/0.02)^2, 0.0) for c ∈ m.node_coords]
+    compute_geometry!(m)
+end
+const UW, ROT_C, ROT_A, RPM = SVector(0.3, -0.05, 0.0), SVector(0.0, -0.01, 0.0), SVector(0.0, 0.0, 1.0), 300.0
+const GAMMA, BETA = 150.0, 80.0
+u_field(x, y, z) = SVector(0.4 + 30x + 200y, -0.1 + 5e4x*y, 0.0)
+p_field(x, y, z) = 1.0 + 3x - 2y
+u_lin(x, y, z) = SVector(GAMMA*y, BETA*x, 0.0)
+lin_bc(c, t, i) = u_lin(c...)
+wall_t(c, t, i) = t*UW
+wall_rot(c, t, i) = -(2π*RPM/60)*(c - ROT_C) × ROT_A
+u_left(c, t, i) = SVector(c[2], 2c[2], 0.0)
+p_left(c, t, i) = c[2]
+
+function force_case(tb)
+    m = backend_mesh(tb, G)
+    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    initialise!(model.momentum.U, u_field)
+    initialise!(model.momentum.p, p_field)
+    cfg(bottom; left=DirichletFunction(:left, u_left), right=Zerogradient(:right), top=Zerogradient(:top)) =
+        Configuration(solvers=(;), schemes=(;), runtime=Runtime(iterations=1, time_step=1, write_interval=-1),
+            hardware=backend_hardware(tb), postprocess=nothing, boundaries=assign(region=m, (U=[left, right, bottom, top],
+            p=[DirichletFunction(:left, p_left), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)])))
+    m, model, cfg
+end
+
+# viscous force on the bottom by condition, ∫ρτw dA, pressure force per patch, exact linear shear
+function forces(tb)
+    m, model, cfg = force_case(tb)
+    (; U, p) = model.momentum
+    wall, wall2, fun = cfg(Wall(:bottom, collect(UW))), cfg(Wall(:bottom, collect(2UW))), cfg(DirichletFunction(:bottom, wall_t))
+    rot = cfg(RotatingWall(:bottom; centre=collect(ROT_C), axis=collect(ROT_A), rpm=RPM))
+    rotf, slip = cfg(DirichletFunction(:bottom, wall_rot)), cfg(Wall(:bottom, collect(UW)); top=Slip(:top))
+    r = get_boundaries(m.boundaries)[boundary_index(model.boundary_info, :bottom)].IDs_range
+    A, ρ = Array(m.faces.area[r]), model.fluid.rho[1]
+    sv(v) = SVector{3}(v...)
+    vf(patch, c; kw...) = sv(viscous_force(patch, model, c; kw...))
+    shear(c; kw...) = (τ = first(wall_shear_stress(:bottom, model, c; kw...));
+        ρ*sv(global_sum([sum(Array(getfield(τ, k).values) .* A) for k ∈ (:x, :y, :z)], m)))
+    quietly() do
+        out = [vf(:bottom, wall), vf(:bottom, wall2), vf(:bottom, fun; time=1.0), vf(:bottom, fun; time=2.0),
+            vf(:bottom, rot), vf(:bottom, rotf), vf(:top, wall), vf(:top, slip), shear(wall), shear(fun; time=2.0),
+            shear(rot), (sv(pressure_force(n, model, wall)) for n ∈ SIDES)...]
+        initialise!(U, u_lin)
+        lin = cfg(DirichletFunction(:bottom, lin_bc); left=DirichletFunction(:left, lin_bc),
+            right=DirichletFunction(:right, lin_bc), top=DirichletFunction(:top, lin_bc))
+        vcat(out, [vf(:bottom, lin), SVector(global_sum(sum(A), m), 0.0, 0.0)])
+    end
+end
+
+@testset "patch integrals: wall conditions, shear stress, pressure force, area-weighted average" begin
+    F = on_backend(forces; rtol=1e-10)
+    ≅(a, b) = norm(a - b) <= 1e-12*norm(b)
+    @test norm(F[1]) > 0 && norm(F[5] - F[1]) > 0
+    # the function is evaluated at the time given; RotatingWall equals its rotation velocity as a function
+    @test F[3] ≅ F[1] && F[4] ≅ F[2] && F[6] ≅ F[5]
+    @test iszero(F[8]) # a mirror patch carries no shear
+    @test F[9] ≅ F[1] && F[10] ≅ F[2] && F[11] ≅ F[5] # wall_shear_stress integrates to viscous_force
+    # pure shear γy is seen directly, βx only through the transposed term: ρν(γ+β)A
+    @test F[16] ≈ [1e-3*(GAMMA + BETA)*F[17][1], 0.0, 0.0] rtol=1e-10 atol=1e-14
+end
+
+# NEW SECTION: post-processing objects in one transient run, off cuda (theme time; the old suite ran them on the CPU only)
+const PP_MESH = channel_mesh()
+const NSTEP, DT = 12, 1/1024
+const WINDOW = (start=3DT, stop=10DT, update_interval=2DT)
+const W_ITERS = 3:2:9
+const PROBE_AT = [0.0231, 0.0123, 0.0]
+pp_inlet(c, t, i) = SVector(U_IN*(1 + 0.5cospi(2t/(NSTEP*DT))), 0.1U_IN*sinpi(2t/(NSTEP*DT)), 0.0)
+
+# host samples of U, p and Q after every step, for exact references
+struct Recorder{B,M,V,S,Q}
+    tb::B
+    mesh::M
+    U::V
+    p::S
+    Q::Q
+    samples::Vector{Any}
+end
+XCALibre.convert_time_to_iterations(r::Recorder, model, dt, iterations) = r
+XCALibre.runtime_postprocessing!(r::Recorder, iter::Integer, n::Integer, S, time, config) = (push!(r.samples,
+    (host_cells(r.tb, r.mesh, r.U), gather_cells(r.tb, r.mesh, r.p), gather_cells(r.tb, r.mesh, r.Q))); nothing)
+
+function pp_run(tb)
+    m = backend_mesh(tb, PP_MESH)
+    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-5), turbulence=RANS{Laminar}(),
+        energy=Energy{Isothermal}(), domain=m)
+    (; U, p) = model.momentum
+    host = tb.name === :cuda ? PP_MESH : m
+    q = Qcriterion(U; WINDOW...)
+    pp = quietly(() -> [FieldAverage(U; name="U_mean"), FieldAverage(p; name="p_mean", WINDOW...),
+        FieldRMS(U; name="U_rms", WINDOW...), ReynoldsStress(U; WINDOW...), q,
+        Probe(U, host; location=PROBE_AT, name="probe_U"), Probe(p, host; location=PROBE_AT, name="probe_p", output=TXT(), WINDOW...),
+        Recorder(tb, m, U, p, q.Q, Any[])])
+    bcs = (U=[DirichletFunction(:left, pp_inlet), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
+        p=[Extrapolated(:left), Dirichlet(:right, 0.0), Wall(:bottom), Symmetry(:top)])
+    config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)),
+        schemes=(U=Schemes(time=Euler, divergence=Upwind), p=Schemes(time=Euler)),
+        runtime=Runtime(iterations=NSTEP, time_step=DT, write_interval=-1), hardware=backend_hardware(tb),
+        boundaries=assign(region=m, bcs), postprocess=pp)
+    initialise!(U, [U_IN, 0.0, 0.0])
+    initialise!(p, 0.0)
+    dir = shared_dir(tb)
+    cd(() -> quietly(() -> run!(model, config; progress=false)), dir)
+    m, pp, dir
+end
+
+# accumulated fields, each scaled by its own size so the small ones are compared too
+function accumulated(tb, m, pp)
+    f = (pp[1].mean.x, pp[1].mean.y, pp[2].mean, pp[3].rms.x, pp[3].rms.y, pp[4].rs.xx, pp[4].rs.xy, pp[4].rs.yy, pp[5].Q)
+    [(v = gather_cells(tb, m, a.values); v ./ maximum(abs, v)) for a ∈ f]
+end
+
+TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe in one run" begin
+    m, pp, dir = pp_run(TB)
+    on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)...); rtol=1e-6)
+    S = pp[end].samples
+    @test length(S) == NSTEP
+    Us, ps, Qs = first.(S), getindex.(S, 2), last.(S)
+    comp(k, it) = [getindex.(Us[i], k) for i ∈ it]
+    cov(j, k) = mean_of([a .* b for (a, b) ∈ zip(comp(j, W_ITERS), comp(k, W_ITERS))]) .-
+        mean_of(comp(j, W_ITERS)) .* mean_of(comp(k, W_ITERS))
+    @test close_to(host_cells(TB, m, pp[1].mean), mean_of(Us); rtol=1e-12)
+    @test close_to(gather_cells(TB, m, pp[2].mean), mean_of(ps[W_ITERS]); rtol=1e-12)
+    g(f) = gather_cells(TB, m, f)
+    @test all(maximum(cov(k, k)) > 1e-6U_IN^2 for k ∈ 1:2) # the inlet oscillates
+    @test close_to(g(pp[3].rms.x).^2, cov(1, 1); rtol=1e-8) && close_to(g(pp[3].rms.y).^2, cov(2, 2); rtol=1e-8)
+    @test close_to(g(pp[4].rs.xx), cov(1, 1); rtol=1e-8) && close_to(g(pp[4].rs.xy), cov(1, 2); rtol=1e-8) &&
+        close_to(g(pp[4].rs.yy), cov(2, 2); rtol=1e-8)
+    # Q is computed on the window only and keeps its last value outside it
+    @test all(iszero, Qs[1]) && [k for k ∈ 2:NSTEP if Qs[k] != Qs[k-1]] == collect(W_ITERS)
+    barrier()
+    if rank() == 0 # one row per sample, written once
+        nearest = argmin(i -> norm(PP_MESH.cells[i].centre - PROBE_AT), eachindex(PP_MESH.cells))
+        rowsU = split.(readlines(joinpath(dir, "probe_U.csv"))[2:end], ',')
+        rowsp = split.(readlines(joinpath(dir, "probe_p.txt")), ' ')
+        @test length(rowsU) == NSTEP && length(rowsp) == length(W_ITERS)
+        @test parse.(Float64, rowsU[end][2:4]) == Us[end][nearest]
+        @test parse(Float64, rowsp[end][2]) == ps[last(W_ITERS)][nearest] && parse(Float64, rowsp[1][1]) ≈ 3DT
+    end
+end
+
+# NEW SECTION: host-only rows
+if TB.name === :cpu
+    @testset "every accumulator converts its window: time when transient, iterations when steady" begin
+        U = VectorField(PP_MESH)
+        window(o) = (o.start, o.stop, o.update_interval)
+        tr, st = (time=Transient(),), (time=Steady(),)
+        conv(o, model, dt) = XCALibre.convert_time_to_iterations(o, model, dt, 20)
+        for make ∈ (kw -> FieldAverage(U; name="a", kw...), kw -> FieldRMS(U; name="r", kw...), kw -> ReynoldsStress(U; kw...),
+                kw -> Qcriterion(U; kw...), kw -> quietly(() -> Probe(U, PP_MESH; location=PROBE_AT, name="p", kw...)))
+            @test window(conv(make((;)), tr, DT)) == (1, 20, 1)
+            @test window(conv(make(WINDOW), tr, DT)) == (3, 10, 2)
+            @test window(conv(make((start=25DT,)), tr, DT)) == (20, 20, 1) # clamped
+            @test window(conv(make((start=2, stop=8, update_interval=3)), st, 1)) == (2, 8, 3)
+            @test_throws ArgumentError conv(make((start=2.5,)), st, 1)
+        end
+    end
+
+    @testset "Qcriterion of solid-body rotation is 1" begin
+        U = VectorField(PP_MESH)
+        gradU = Grad(U; mesh=PP_MESH, bcs=nothing)
+        S = StrainRate(gradU, XCALibre.T(gradU), U, FaceVectorField(PP_MESH))
+        gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
+        gradU.result.yx.values .= -1.0
+        q = XCALibre.convert_time_to_iterations(Qcriterion(U), (time=Steady(),), 1, 1)
+        XCALibre.runtime_postprocessing!(q, 1, 1, S, 1, (hardware=backend_hardware(TB),))
+        @test all(≈(1.0), q.Q.values)
+    end
+
+    @testset "viscous force by hand; stress_tensor and wall_shear_stress positions" begin
+        m, model, cfg = force_case(TB)
+        (; U) = model.momentum
+        wall, fun, wall2 = cfg(Wall(:bottom, collect(UW))), cfg(DirichletFunction(:bottom, wall_t)), cfg(Wall(:bottom, collect(2UW)))
+        # -ρνA(∇U_b + ∇U_bᵀ - ⅔tr(∇U_b)I)⋅n with the normal part of the Gauss cell gradient from the condition
+        function by_hand(patch, Ub, config)
+            gradU = Grad(U; mesh=m, bcs=config.boundaries.U); grad!(gradU)
+            (; faces, boundary_cellsID) = m
+            sum(m.boundaries[boundary_index(m.boundaries, patch)].IDs_range) do f
+                c, n = boundary_cellsID[f], faces.normal[f]
+                M = gradU[c] + ((Ub === nothing ? zero(U[c]) : (Ub - U[c])/faces.delta[f]) - gradU[c]*n)*n'
+                -1e-3*faces.area[f]*((M + M' - (2/3)*tr(M)*I)*n)
+            end
+        end
+        quietly() do
+            @test viscous_force(:bottom, model, wall) ≈ by_hand(:bottom, UW, wall) rtol=1e-12
+            @test viscous_force(:bottom, model, cfg(Dirichlet(:bottom, collect(UW)))) == viscous_force(:bottom, model, wall)
+            @test viscous_force(:top, model, wall) ≈ by_hand(:top, nothing, wall) rtol=1e-12 # zero gradient: transposed term
+            r = m.boundaries[boundary_index(m.boundaries, :bottom)].IDs_range
+            @test last(wall_shear_stress(:bottom, model, wall)) == m.faces.centre[r]
+            R(c; kw...) = stress_tensor(U, 1e-3, ScalarField(m), c; kw...).xy.values
+            @test isapprox(R(fun; time=1.0), R(wall); rtol=1e-12) && isapprox(R(fun; time=2.0), R(wall2); rtol=1e-12)
+            @test !(R(wall2) ≈ R(wall))
+        end
+    end
+end
+
+# NEW SECTION: OpenFOAM writer on CPU and MPI; decomposed reader and migration on MPI
+const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
+const BOX_WALLS = (:bottom, :top, :back, :front)
+box_bcs(m) = assign(region=m, (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), [Wall(w, [0.0, 0.0, 0.0]) for w ∈ BOX_WALLS]...],
+    p=[Extrapolated(:left), Dirichlet(:right, 0.0), [Wall(w) for w ∈ BOX_WALLS]...]))
+box_u(x, y, z) = SVector(x, y, z)
+
+if TB.name !== :cuda
+    @testset "OpenFOAM writer: fields without conditions zero-gradient, post-processed fields" begin
+        m = backend_mesh(TB, BOX)
+        bcs = box_bcs(m)
+        U, p, rho = VectorField(m), ScalarField(m), ScalarField(m)
+        initialise!(U, box_u)
+        initialise!(rho, 1.2)
+        dir = shared_dir(TB)
+        cd(dir) do
+            w = quietly(() -> initialise_writer(OpenFOAM(), m))
+            quietly(() -> write_results(5, 5, m, w, bcs, ("U", U), ("p", p), ("rho", rho)))
+            quietly(() -> save_postprocessing([FieldAverage(U; name="U_mean")], 5, 5, m, w, bcs))
+            t = is_distributed(TB) ? "processor$(rank())/5" : "5"
+            @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean"))
+            txt = read(joinpath(t, "rho"), String)
+            bf = txt[findfirst("boundaryField", txt).stop:end]
+            @test all(occursin(String(n), bf) for n ∈ (:left, :right, BOX_WALLS...)) && count("zeroGradient", bf) == 6
+            @test occursin("type processor", bf) == (is_distributed(TB) && !isempty(m.procs))
+            TB.name === :cpu && @test occursin("[1 -3 0 0 0 0 0]", txt)
+            if is_distributed(TB)
+                n = m.partition.n_owned
+                @test length(D._read_foam_lists(joinpath(t, "U_mean"), SVector{3,Float64})[1]) == n
+                @test D._read_foam_lists(joinpath(t, "U"), SVector{3,Float64})[1] ≈ [c.centre for c ∈ m.cells[1:n]] rtol=1e-14
+            end
+        end
+        if TB.name === :mpi
+            barrier()
+            gU, ux, uz = gather(U, m), gather_cells(TB, m, U.x.values), gather_cells(TB, m, U.z.values) # collective
+            rank() == 0 && @test gU.x == ux && gU.z == uz
+            # the written case reads back per rank with no global mesh
+            dm2 = quietly(() -> distribute(FOAMCase(dir); comm=TB.comm))
+            p1, p2 = m.partition, dm2.partition
+            @test (p2.n_owned, p2.n_ghost, p2.row_start, p2.row_end) == (p1.n_owned, p1.n_ghost, p1.row_start, p1.row_end)
+            @test p2.local_to_global == p1.local_to_global && p2.owner == p1.owner && dm2.orig_cells == m.orig_cells
+            procs(d) = [(q.neighbour, q.send_cells, q.recv_ghosts) for q ∈ d.procs]
+            @test procs(dm2) == procs(m) && [b.name for b ∈ dm2.boundaries] == [b.name for b ∈ m.boundaries]
+            @test maximum(i -> norm(dm2.cells[i].centre - m.cells[i].centre), eachindex(m.cells)) < 1e-12
+            @test maximum(i -> abs(dm2.cells[i].volume/m.cells[i].volume - 1), eachindex(m.cells)) < 1e-10
+            # migrating a FOAMCase part (each side oriented its interface faces itself) must not double any face
+            order = sortperm([c.centre[1] for c ∈ BOX.cells])
+            slabs = zeros(Int, length(order))
+            foreach(((i, c),) -> slabs[c] = (i - 1)*D.MPI.Comm_size(TB.comm) ÷ length(order), enumerate(order))
+            dm3 = quietly(() -> D._migrate(dm2, slabs[dm2.orig_cells[1:dm2.partition.n_owned]]))
+            @test length(dm3.faces) == length(extract_subdomain(BOX, slabs .+ 1, rank() + 1; comm=TB.comm).faces)
+            q = ScalarField(dm3)
+            initialise!(q, p_field)
+            @test check_ghosts(q, dm3, (hardware=backend_hardware(TB),)) == 0
+            # VTK has no decomposed writer: a write must error, never silently skip
+            err = try (write_results(1, 1, m, initialise_writer(VTK(), m), bcs, ("p", p)); nothing) catch e e end
+            @test err isa ErrorException && occursin("no decomposed writer", err.msg)
+            # some rank holds no face of a patch: the integrals above summed an empty range
+            empties = [Int(isempty(b.IDs_range)) for b ∈ get_boundaries(backend_mesh(TB, G).boundaries)]
+            @test any(>(0), D.MPI.Allreduce(empties, +, TB.comm))
+        end
+    end
+end
+
+# NEW SECTION: area-weighted boundary_average, off cuda (it indexes device faces from the host); last in the file:
+# a skipped on_backend call would shift later serial keys
+function patch_means(tb)
+    m, model, cfg = force_case(tb)
+    c = cfg(Wall(:bottom, collect(UW)))
+    quietly(() -> [boundary_average(:left, model.momentum.U, c.boundaries.U, c),
+        SVector(boundary_average(:left, model.momentum.p, c.boundaries.p, c), 0.0, 0.0)])
+end
+
+TB.name === :cuda || @testset "boundary_average is area weighted" begin
+    # exact for a linear profile on a graded patch, where the face-count mean is not
+    ly = [G.faces[f].centre[2] for f ∈ G.boundaries[boundary_index(G.boundaries, :left)].IDs_range]
+    @test abs(mean_of(ly) - 0.01) > 1e-3
+    Ubar, pbar = on_backend(patch_means; rtol=1e-12)
+    @test norm(Ubar - SVector(0.01, 0.02, 0.0)) <= 1e-12*0.02 && isapprox(pbar[1], 0.01; rtol=1e-12)
+end

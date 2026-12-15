@@ -10,8 +10,7 @@ rank = MPI.Comm_rank(comm)
 # test_halo_subcomm: halos on a sub-communicator; test_failure last: errors on
 # all ranks, most likely to hang
 const FILES = !isempty(ARGS) ? ARGS : ["test_partition.jl", "test_halo.jl", "test_halo_subcomm.jl",
-    "test_perf.jl", "test_forces.jl",
-    "test_unsupported.jl", "test_integrals.jl", "test_postprocess.jl",
+    "test_perf.jl", "test_unsupported.jl",
     "test_failure.jl"]
 
 timings = Pair{String,Float64}[]

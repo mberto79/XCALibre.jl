@@ -16,22 +16,12 @@ TEST_CASES_DIR = pkgdir(XCALibre, "test", "cases")
 # NEW SECTION: test registry (tier => ordered files relative to test/)
 const TIERS = [
     "unit" => [
-        "unit/IOFormats/test_foam_writer_unset_bcs.jl",
         "unit/Multithread/test_kernel_index_pattern.jl",
         "unit/test_conventions.jl",
         "unit/test_testing.jl",
         "unit/test_templates.jl",
         "unit/Solvers/test_compressible_mass_flux.jl",
         "unit/Solvers/test_consistent_coupling.jl",
-        "unit/Postprocess/test_boundary_average.jl",
-        "unit/Postprocess/test_field_average.jl",
-        "unit/Postprocess/test_field_rms.jl",
-        "unit/Postprocess/test_reynolds_stress.jl",
-        "unit/Postprocess/test_qcriterion_window.jl",
-        "unit/Postprocess/test_post_process_transient.jl",
-        "unit/Postprocess/test_post_process_steady.jl",
-        "unit/Postprocess/test_viscous_force_bcs.jl",
-        "unit/Postprocess/test_probe.jl",
     ],
     "cases" => [
         "cases/test_2d_laplace_steady.jl",

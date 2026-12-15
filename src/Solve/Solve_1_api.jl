@@ -399,7 +399,6 @@ _component_tag(::ZDir) = "z component"
 
 # ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in R for CG's target and BiCGStab's shadow; GMRES and CGS take it
 # from their own first residual. Without a smoother R holds b - Ax₀ from `residual`, scaled in place
-_stop_norm!(smoother, solver, eqn, x0, b, x, hardware) = nothing
 function _stop_norm!(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, hardware)
     (; A, R, diag_nz) = eqn.equation
     launch!(_jacobi_scale!, length(R), R, _nzval(A), diag_nz)

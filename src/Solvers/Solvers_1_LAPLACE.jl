@@ -21,15 +21,12 @@ struct HeatConduction <: AbstractAlgorithm end
 
 built_on(::Type{<:HeatConduction}) = :energy
 default_algorithm(::Conduction, time) = HeatConduction()
+supports(::Type{HeatConduction}, ::CrankNicolson) = true
+distributed_ready(::Type{HeatConduction}) = true
 
 function setup(::HeatConduction, state)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
-    check_distributed_support(:Laplace, model)
-    model.time isa Steady ?
-        reject_crank_nicolson(config.schemes, "laplace! for a steady model",
-            "a steady solve has no time levels; use SteadyState") :
-        check_time_schemes(config.schemes)
     check_steady_runtime(model, config.runtime)
     (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy

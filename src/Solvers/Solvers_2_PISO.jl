@@ -26,13 +26,13 @@ end
 built_on(::Type{<:PISO}) = :flow
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
+supports(::Type{<:PISO}, ::CrankNicolson) = true
+distributed_ready(::Type{<:PISO}) = true
 step_dt(solver::Bound{<:PISO}) = time_step(solver.dt_control)
 update_models!(solver::Bound{<:PISO}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
-    check_distributed_support(:PISO, model)
-    check_time_schemes(config.schemes)
     base = incompressible_setup(algorithm, state)
     mesh = model.domain
     (; U, mdotf, nueff, divHv, gradU, U_eqn, turbulenceModel) = base

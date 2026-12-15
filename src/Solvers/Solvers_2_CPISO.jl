@@ -30,8 +30,6 @@ cpiso!(model, config; ncorrectors=0, pref=nothing, inner_loops=2, kwargs...) =
 
 function setup(algorithm::CPISO, state)
     (; model, config) = state
-    check_distributed_support(:CPISO, model)
-    check_time_schemes(config.schemes)
     Psi = ScalarField(model.domain)
     base = compressible_setup(algorithm, state; psi=Psi)
     mesh = model.domain
@@ -55,6 +53,7 @@ function setup(algorithm::CPISO, state)
     (; base..., Uf, pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, lagged, dt_control)
 end
 
+supports(::Type{<:CPISO}, ::CrankNicolson) = true
 step_dt(solver::Bound{<:CPISO}) = time_step(solver.dt_control)
 
 function start!(solver::Bound{<:CPISO})

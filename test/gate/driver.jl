@@ -212,6 +212,13 @@ if TB.name === :cpu
         # a built-in algorithm binds from a region with no options
         model, config, _ = incompressible(TB; iterations=1)
         @test Simulation(Region(:main, model.domain, Clock(), (;), config, model), SIMPLE(); runtime=config.runtime) isa Simulation
+        # time schemes checked at bind: Crank-Nicolson only where the algorithm declares it, never in a steady run
+        model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=CrankNicolson)
+        bind(A; transient=true) = Simulation(Region(:main, model.domain, Clock(), (;), config, model), A; runtime=config.runtime, transient)
+        @test XCALibre.Driver.supports(PISO, CrankNicolson()) && !XCALibre.Driver.supports(SIMPLE, CrankNicolson())
+        @test bind(PISO()) isa Simulation
+        @test_throws ArgumentError bind(SIMPLE())
+        @test_throws ArgumentError bind(PISO(); transient=false)
         # residuals of an algorithm that solves no equation are logged and tested by Converged()
         sim = run!(Simulation(region(), Counter(); runtime))
         @test sim.algorithm.n[] == 4 && sim.log.balance.initial_residual == [1.0, 1/2, 1/3, 1/4]

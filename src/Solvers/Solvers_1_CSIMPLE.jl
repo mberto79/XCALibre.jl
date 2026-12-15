@@ -137,9 +137,6 @@ end
 
 function setup(algorithm::SteadyCompressible, state)
     (; model, config) = state
-    check_distributed_support(:CSIMPLE, model)
-    reject_crank_nicolson(config.schemes, "csimple!",
-        "a steady solver has no time levels; use SteadyState")
     check_steady_runtime(model, config.runtime)
     base = compressible_setup(algorithm, state)
     mesh = model.domain

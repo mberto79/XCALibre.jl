@@ -1223,6 +1223,11 @@ default_algorithm(::SupersonicFlow, time) = GODUNOV()
 sets_time(::Bound{<:GODUNOV}) = true
 # each pass is a full explicit update that advances the clock
 max_outer_loops(::Type{<:GODUNOV}) = 1
+distributed_ready(::Type{<:GODUNOV}) = true
+# SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
+distributed_ready(::Type{<:GODUNOV}, ::SupersonicFlow) = true
+distributed_ready(::Type{<:GODUNOV}, ::SensibleEnthalpy) = true
+distributed_ready(::Type{<:GODUNOV}, ::WALE) = false
 residuals(solver::Bound{<:GODUNOV}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
 
 function update_recon_gradients!(recon_scheme, gradRho, gradP)
@@ -1247,10 +1252,6 @@ end
 
 function setup(::GODUNOV, state)
     (; model, config) = state
-    check_distributed_support(:Godunov, model)
-    reject_crank_nicolson(config.schemes, "godunov!",
-        "the turbulence transport is a split step after the explicit flow update, so the time \
-        integration cannot be second order; use Euler")
     _check_godunov_bcs(config.boundaries)
     forces = get(state, :forces, nothing)
     (; U, p, Uf, pf) = model.momentum

@@ -19,10 +19,6 @@ save_fields(solver::Bound{<:FilmModel}, writer, step, time) =
 
 function setup(::FilmModel, state)
     (; model, config) = state
-    check_distributed_support(:FilmModel, model)
-    reject_crank_nicolson(config.schemes, "filmModel!",
-        "the film thickness and velocity are coupled by an explicit first-order step, so the time \
-        integration cannot be second order; use Euler")
     (; solvers, schemes, boundaries, runtime) = config
     (; U, h, Uf, hf, coeffs) = model.momentum
     (; rho, nu) = model.fluid

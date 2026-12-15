@@ -148,6 +148,22 @@ each pass.
 """
 max_outer_loops(::Type{<:AbstractAlgorithm}) = typemax(Int)
 
+"""
+    supports(A::Type{<:AbstractAlgorithm}, scheme)
+
+Whether a transient algorithm accepts the time scheme `scheme` (an instance), checked when the
+simulation is built. Every algorithm accepts `Euler()`; another scheme only where declared, e.g.
+`supports(::Type{<:PISO}, ::CrankNicolson) = true`. A steady run refuses `CrankNicolson` whatever
+the algorithm.
+"""
+supports(::Type{<:AbstractAlgorithm}, scheme) = false
+supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
+
+# Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
+# distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
+distributed_ready(::Type{<:AbstractAlgorithm}) = false
+unready_models(A, models) = ()
+
 # Internal hooks of the driver, overloaded by algorithms that need them until the driver builds the
 # time-step control (stage 7).
 

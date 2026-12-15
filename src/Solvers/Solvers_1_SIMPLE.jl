@@ -41,6 +41,7 @@ const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 built_on(::Type{<:SIMPLEFamily}) = :flow
 slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
+distributed_ready(::Type{<:SIMPLEFamily}) = true
 
 # fields, equations and the turbulence model shared by SIMPLE, PISO and SIMPLE_MRF; `source` is an
 # explicit momentum source (the rotating-frame term)
@@ -91,9 +92,6 @@ end
 
 function setup(algorithm::SIMPLEFamily, state)
     (; model, config) = state
-    check_distributed_support(:SIMPLE, model)
-    reject_crank_nicolson(config.schemes, "simple!",
-        "a steady solver has no time levels; use SteadyState")
     check_steady_runtime(model, config.runtime)
     base = incompressible_setup(algorithm, state)
     mesh = model.domain

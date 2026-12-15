@@ -72,6 +72,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     n = max_outer_loops(typeof(algorithm))
     outer_loops <= n || throw(ArgumentError(
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
+    _check_support(typeof(algorithm), region, transient)
     solver, log = _bind(region, algorithm, options, hardware)
     Simulation(region, solver, runtime, output, monitors, log, hardware, transient, Int(outer_loops),
         _stops(runtime, transient), :ready, progress, String(directory), RunState(), options)
@@ -83,6 +84,42 @@ _stops_of(::Nothing, transient) = transient ? () : (Converged(),)
 function _stops_of(control, transient)
     s = control.stop_when
     s === :default ? _stops_of(nothing, transient) : s === nothing ? () : s isa Tuple ? s : (s,)
+end
+
+# NEW SECTION. Support checked at bind
+
+function _check_support(A, region, transient)
+    is_distributed_mesh(region.domain) && _check_distributed(A, region.models)
+    hasproperty(region.numerics, :schemes) &&
+        _check_time_schemes(A, _time_schemes(region.numerics.schemes), transient)
+    nothing
+end
+
+function _check_distributed(A, models)
+    gaps = (ifelse(distributed_ready(A), (), ("the $(nameof(A)) algorithm",))..., unready_models(A, models)...)
+    isempty(gaps) || throw(ArgumentError("Not supported on a distributed mesh: $(join(gaps, ", ")). " *
+        "Without its distributed linear-solve seam each rank would solve only its own block, and the result " *
+        "would be wrong without any error. Run this case on a single process, or see the distributed section " *
+        "of the documentation."))
+end
+
+_time_schemes(s::Schemes) = (_instance(s.time),)
+_time_schemes(schemes) = Tuple(_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
+_instance(t::Type) = t()
+_instance(t) = t
+
+# the explicit terms are taken at the time level of one scheme, shared by all fields
+function _check_time_schemes(A, schemes, transient)
+    cn = any(s -> s isa CrankNicolson, schemes)
+    transient || !cn || throw(ArgumentError(
+        "CrankNicolson needs a transient run: a steady run has no time levels; use SteadyState"))
+    for s ∈ schemes
+        supports(A, s) || throw(ArgumentError(
+            "$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))
+    end
+    cn && any(s -> s isa Euler, schemes) && throw(ArgumentError(
+        "CrankNicolson and Euler cannot be combined: use the same time scheme for every field"))
+    nothing
 end
 
 # the run log holds the equations bound with `region=` during setup

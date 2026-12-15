@@ -42,9 +42,6 @@ update_models!(solver::Bound{<:SIMPLE_MRF}, ::AfterFlow) = _update_turbulence!(s
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state
-    check_distributed_support(:SIMPLE_MRF, model)
-    reject_crank_nicolson(config.schemes, "simple_MRF!",
-        "a steady solver has no time levels; use SteadyState")
     check_steady_runtime(model, config.runtime)
     mesh = model.domain
     on_geometry!(state.region, () -> zone_masks!(model.fluid.refFrames, mesh, config.hardware))

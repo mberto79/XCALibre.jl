@@ -478,7 +478,7 @@ function store_flux!(momentum::ModelPhysics.regular, mdotf)
 end
 
 # NEW SECTION: distributed support
-# Opt-in: a combination without a distributed solve seam would silently solve per-rank blocks.
+# Opt-in: a model without a distributed solve seam would silently solve per-rank blocks.
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
 distributed_ready(::Incompressible) = true
@@ -489,59 +489,11 @@ distributed_ready(::Laminar) = true
 distributed_ready(::KOmega) = true
 distributed_ready(::KOmegaSST) = true
 distributed_ready(::WALE) = true
+distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 
-# per-solver readiness: the density-based solver only stores T in its energy model (no
-# equation to distribute), and SupersonicFlow is only ever solved by it
-distributed_ready(::Val, m) = distributed_ready(m)
-distributed_ready(::Val{:Godunov}, ::SupersonicFlow) = true
-distributed_ready(::Val{:Godunov}, ::SensibleEnthalpy) = true
-distributed_ready(::Val{:Godunov}, ::WALE) = false
-
-const DISTRIBUTED_SOLVERS = (:SIMPLE, :PISO, :Laplace, :potential_flow, :Godunov)
-
-
-## Time schemes
-
-_time_schemes(s::Schemes) = (s.time,)
-_time_schemes(schemes) = Tuple(s.time for s ∈ values(schemes) if s isa Schemes)
-_is_crank_nicolson(t) = t isa CrankNicolson
-
-# the explicit terms are taken at the time level of one scheme, shared by all fields
-function check_time_schemes(schemes)
-    t = _time_schemes(schemes)
-    any(_is_crank_nicolson, t) && Euler ∈ t && throw(ArgumentError(
-        "CrankNicolson and Euler cannot be combined: use the same time scheme for every field"))
-    nothing
-end
-
-# solvers whose time integration outside the Time terms is explicit and first order (or absent)
-function reject_crank_nicolson(schemes, solver, reason)
-    any(_is_crank_nicolson, _time_schemes(schemes)) && throw(ArgumentError(
-        "CrankNicolson is not available in $solver: $reason"))
-    nothing
-end
-
-# called by every solver entry point, named for itself; a no-op on a serial mesh
-function check_distributed_support(solver::Symbol, model)
-    is_distributed_mesh(model.domain) || return nothing
-    gaps = String[]
-    solver ∈ DISTRIBUTED_SOLVERS || push!(gaps, "the $(solver) solver")
-    for (kind, m) ∈ (("fluid", model.fluid), ("solid", model.solid),
-                     ("turbulence", model.turbulence), ("energy", model.energy))
-        distributed_ready(Val(solver), m) || push!(gaps, "the $(nameof(typeof(m))) $(kind) model")
-    end
-    isempty(gaps) && return nothing
-    error("""
-    Not supported on a distributed mesh: $(join(gaps, ", ")).
-
-    Distributed runs currently support the SIMPLE, PISO and Laplace solvers and `potential_flow!`,
-    with an Incompressible fluid or Uniform solid, Isothermal or Conduction energy, and Laminar,
-    KOmega, KOmegaSST or WALE turbulence, and the density-based solver (`godunov!`, a
-    SupersonicFlow fluid) with Laminar, KOmega or KOmegaSST turbulence. Everything else still needs its distributed linear-solve seam:
-    without one each rank solves its own block and the result is wrong without any error.
-
-    Run this case on a single process, or see the distributed section of the documentation.
-    """)
+function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
+    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
+    Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 
 # Adds pconv_f p_f to mdotf with the face pressure of the scheme that discretises

@@ -165,13 +165,13 @@ end
 # Plain recursion, not @generated: a generator would not see methods of schemes defined after it.
 @inline _face_source_init(terms, z) = _has_face_source(terms) ? z : nothing
 @inline _has_face_source(::Tuple{}) = false
-@inline _has_face_source(terms::Tuple) = has_face_source(typeof(first(terms))) || _has_face_source(Base.tail(terms))
+@inline _has_face_source(terms::Tuple) = has_face_source(first(terms)) || _has_face_source(Base.tail(terms))
 
 @inline _scheme_face_source!(::Tuple{}, bf, cells, faces, cID, nID, ns, fID) = bf
 @inline _scheme_face_source!(terms::Tuple, bf, cells, faces, cID, nID, ns, fID) = _scheme_face_source!(
     Base.tail(terms), _face_source_term(first(terms), bf, cells, faces, cID, nID, ns, fID), cells, faces, cID, nID, ns, fID)
 @inline _face_source_term(t, bf, cells, faces, cID, nID, ns, fID) =
-    has_face_source(typeof(t)) ? bf + scheme_face_source!(t, cells, faces, cID, nID, ns, fID) : bf
+    has_face_source(t) ? bf + scheme_face_source!(t, cells, faces, cID, nID, ns, fID) : bf
 
 @inline _add_face_source(b, ::Nothing, k) = b
 @inline _add_face_source(b, bf::AbstractVector, k) = b + bf[k]

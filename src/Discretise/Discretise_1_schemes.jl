@@ -1,4 +1,4 @@
-export scheme!, scheme_source!, scheme_face_source!, is_second_order
+export scheme!, scheme_source!, scheme_face_source!
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
 #= NOTE:
@@ -194,9 +194,8 @@ end
 
 # explicit contribution of an internal face (fID) of cell cID to the right-hand side; only operators
 # for which `has_face_source` holds are visited, all others compile to the original code
-@inline has_face_source(::Type{<:Operator}) = false
-@inline has_face_source(::Type{<:Operator{F,P,I,Divergence{S},G}}) where {F,P,I,S<:ConvectionScheme,G} =
-    has_correction(S()) # convection schemes are singletons, so the type gives the scheme
+@inline has_face_source(::Operator) = false
+@inline has_face_source(t::Operator{F,P,I,<:Divergence}) where {F,P,I} = has_correction(t.type.scheme)
 
 @inline function scheme_face_source!(
     term::Operator{F,P,I,Divergence{S}}, cells, faces, cID, nID, ns, fID
@@ -252,14 +251,9 @@ end
 Laplacian(::DiffusionScheme, flux, phi) = Laplacian{Linear}(flux, phi)
 
 # boundary faces of the deferred-correction schemes take these schemes' coefficients
-@inline _upwind(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{Upwind}())
-@inline _upwind(term::Operator{F,P,I,Divergence{S}}) where {F,P,I,S<:Bounded} =
-    Operator(term.flux, term.phi, term.sign, Divergence{BoundedUpwind}())
-@inline _lust(term::Operator) = Operator(term.flux, term.phi, term.sign, Divergence{LUST}())
-
-# true for schemes whose face values need the gradient of the transported field
-is_second_order(s::ConvectionScheme) = !isempty(requires(s))
-is_second_order(::Type{S}) where S<:ConvectionScheme = is_second_order(S())
+@inline _with_scheme(term::Operator, s) = Operator(term.flux, term.phi, term.sign, Divergence(s))
+@inline _upwind(term::Operator) = _with_scheme(term, bounded(term.type.scheme) ? Bounded(Upwind()) : Upwind())
+@inline _lust(term::Operator) = _with_scheme(term, LUST())
 
 # keep the correction within the TVD region, 0 ≤ δ/Δ ≤ min(r, 1), r = 2g/Δ - 1, so that the
 # face value lies between the upwind and downwind values and local extrema fall back to upwind

@@ -258,7 +258,7 @@ end
     interpolate!(phif::FaceScalarField, phi::ScalarField, mdotf::FaceScalarField, scheme::Divergence, config)
 
 Internal face values of `phi` convected by the face flux `mdotf` with the face value of the convection
-scheme of `scheme`, e.g. `Divergence{LUST}()`, so that `mdotf*phif` is the face flux the implicit
+scheme of `scheme`, e.g. `Divergence(LUST())`, so that `mdotf*phif` is the face flux the implicit
 operator `Divergence{LUST}(mdotf, phi)` assembles (`face_value`). Boundary face values are left
 unchanged. A scheme whose face value needs the cell gradient throws an `ArgumentError`; the energy
 equation reconstructs K for `LinearUpwind` and `LimitedLinearUpwind` itself, with the gradient of K.

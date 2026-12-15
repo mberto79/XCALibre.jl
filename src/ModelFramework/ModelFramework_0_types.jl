@@ -50,7 +50,6 @@ end
 struct Divergence{T}
     scheme::T
 end
-Divergence{T}() where T = Divergence{T}(T())
 Adapt.adapt_structure(to, d::Divergence) = d
 
 struct Si end

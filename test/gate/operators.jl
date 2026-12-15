@@ -281,14 +281,13 @@ if TB.name === :cpu
         mdotf, φf = face_flux(UQUAD, _ -> U0), ScalarField(UQUAD)
         for s ∈ (Upwind, Linear, LUST, BoundedUpwind, LUSTDC)
             term = Divergence{s}(mdotf, φf)
-            @test D.has_face_source(typeof(term)) == (s === LUSTDC)
+            @test D.has_face_source(term) == (s === LUSTDC)
             s === LUSTDC || @test D._face_source_init((term,), 0.0) === nothing
         end
-        @test D.has_face_source(typeof(Divergence{LinearUpwind}(mdotf, φf, VectorField(UQUAD))))
-        @test D.has_face_source(typeof(Divergence{LUSTLU}(mdotf, φf, VectorField(UQUAD))))
+        @test D.has_face_source(Divergence{LinearUpwind}(mdotf, φf, VectorField(UQUAD)))
+        @test D.has_face_source(Divergence{LUSTLU}(mdotf, φf, VectorField(UQUAD)))
         @test Divergence{LUSTDC}(mdotf, φf).grad === nothing
         @test_throws ArgumentError Divergence{LinearUpwind}(mdotf, φf) # missing gradient: an error, not first order
-        @test D.is_second_order(LUSTLU) && !D.is_second_order(LUST) && !D.is_second_order(LUSTDC)
         @test all(s -> XCALibre.Solvers.film_convection_mode(Divergence{s}(mdotf, φf)) == 3, (LUST, LUSTDC)) # LUST face value
         c = D.CellPair([1.0, 3.0], nothing, 1, 2)
         @test face_value(LUST(), (weight=0.5,), 1.0, c) == 1.75 && face_value(LUSTDC(), (weight=0.5,), 1.0, c) ≈ 1.75

@@ -302,7 +302,7 @@ if TB.name === :cpu
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind, upwind), (BoundedUpwind, upwind), (Linear, linear), (LUST, f -> 0.75linear(f) + 0.25upwind(f)))
             phif = FaceScalarField(mesh); phif.values .= -1
-            interpolate!(phif, phi, mdotf, Divergence{S}(), config)
+            interpolate!(phif, phi, mdotf, Divergence(S()), config)
             @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
             @test all(f -> phif.values[f] ≈ val(f), internal)
             S === BoundedUpwind && continue
@@ -314,11 +314,11 @@ if TB.name === :cpu
             end
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(phif, phi, mdotf, Divergence{Upwind}(), config)
+        interpolate!(phif, phi, mdotf, Divergence(Upwind()), config)
         interpolate_upwind!(phiu, phi, mdotf, config)
         @test phif.values[internal] == phiu.values[internal]
         # a scheme without a face value fails loudly, never falls back
-        err = try; interpolate!(phif, phi, mdotf, Divergence{NoFaceValueScheme}(), config); nothing; catch e; e; end
+        err = try; interpolate!(phif, phi, mdotf, Divergence(NoFaceValueScheme()), config); nothing; catch e; e; end
         @test err isa ArgumentError && occursin("NoFaceValueScheme", err.msg) && occursin("kinetic-energy flux", err.msg)
     end
 
@@ -348,7 +348,7 @@ if TB.name === :cpu
             sch = Schemes(divergence=S(), limiter=lim)
             cgK = MP.kinetic_convection_gradient(sch, K, mesh, nothing)
             cg = MP.he_convection_gradient(sch, he, mesh, nothing, bcs.he, cgK)
-            MP.kinetic_face!(Kf, K, cgK, cg, he, mdotf, Divergence{S}(), config)
+            MP.kinetic_face!(Kf, K, cgK, cg, he, mdotf, Divergence(S()), config)
             Kf, he, cg
         end
         for S ∈ (LinearUpwind, LimitedLinearUpwind, Upwind)

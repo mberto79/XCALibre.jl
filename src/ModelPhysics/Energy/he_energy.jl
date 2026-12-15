@@ -127,7 +127,7 @@ function initialise(
     divK.values == T.values || temperature_to_energy!(model, T, he)
 
     hs = schemes.he.divergence
-    is_second_order(hs) && !(hs isa Union{LinearUpwind,LimitedLinearUpwind}) && throw(ArgumentError(
+    !isempty(requires(hs)) && !(hs isa Union{LinearUpwind,LimitedLinearUpwind}) && throw(ArgumentError(
         "$(typeof(hs)) is not available for he: of the schemes that need a gradient, he takes LinearUpwind and Limited(LinearUpwind())"))
     # the internal-energy equation has no kinetic-energy flux
     cgK = energy isa SensibleEnthalpy ? kinetic_convection_gradient(schemes.he, energy.K, mesh, region) : nothing
@@ -386,7 +386,7 @@ struct KineticGradient{G,S}
 end
 Adapt.@adapt_structure KineticGradient
 
-kinetic_convection_gradient(s::Schemes, K, mesh, region) = is_second_order(s.divergence) ?
+kinetic_convection_gradient(s::Schemes, K, mesh, region) = !isempty(requires(s.divergence)) ?
     KineticGradient(Grad(K, s; region, mesh, bcs=Prefilled()), ScalarField(mesh)) : nothing
 
 # raw gradient of he, limited with that of K by kinetic_face!, when the kinetic flux is present

@@ -120,7 +120,6 @@ part is added explicitly, so the cell gradient is required. `Limited(Bounded(s))
 struct Limited{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
-Limited{S}() where S<:ConvectionScheme = Limited(S())
 
 """
     LimitedLinearUpwind
@@ -128,6 +127,7 @@ Limited{S}() where S<:ConvectionScheme = Limited(S())
 `Limited(LinearUpwind())`: the `LinearUpwind` correction kept between the upwind and downwind values.
 """
 const LimitedLinearUpwind = Limited{LinearUpwind}
+LimitedLinearUpwind() = Limited(LinearUpwind())
 
 @doc raw"""
     Bounded(scheme::ConvectionScheme)
@@ -140,8 +140,8 @@ convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
 struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
-Bounded{S}() where S<:ConvectionScheme = Bounded(S())
 const BoundedUpwind = Bounded{Upwind}
+BoundedUpwind() = Bounded(Upwind())
 Limited(b::Bounded) = Bounded(Limited(b.scheme))
 
 @doc raw"""

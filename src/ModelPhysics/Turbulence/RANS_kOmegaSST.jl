@@ -144,8 +144,8 @@ function initialise(
     b = Bindings(; region, schemes, boundaries, fields=(; k, omega))
     ∇k = bind!(b, grad(k; limited=false, buffer=turbulence.kf))
     ∇ω = bind!(b, grad(omega; limited=false, buffer=turbulence.omegaf))
-    convection = (is_second_order(schemes.k.divergence) ? bind!(b, grad(k)) : ∇k,
-        is_second_order(schemes.omega.divergence) ? bind!(b, grad(omega)) : ∇ω)
+    convection = (isempty(requires(schemes.k.divergence)) ? ∇k : bind!(b, grad(k)),
+        isempty(requires(schemes.omega.divergence)) ? ∇ω : bind!(b, grad(omega)))
     
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
     wall = wall_scratch(mesh, boundaries, config)

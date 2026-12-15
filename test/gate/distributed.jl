@@ -286,9 +286,10 @@ if TB.name === :mpi
         cfg = sim.algorithm.config
         (; U, p) = model.momentum
         @test all(f -> check_ghosts(f) == 0, (U, p, ∇p.result))
-        # ∇U (one width-9 message), U after its solve, rD with Hv, p after its solve, p after relaxation, ∇p;
+        # ∇U (one width-9 message), U after its solve, rD with Hv, ∇p of the Corrected() pass (the equation's own,
+        # the caller may not have primed it), p after its solve, p after relaxation, ∇p;
         # all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
-        @test rounds == (6, 3)
+        @test rounds == (7, 3)
         # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))

@@ -413,8 +413,10 @@ if TB.name === :cpu
         @test conservative(wk(pair) - wk(()))
     end
 
-    # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face
-    @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s)))" for s ∈ (Linear(), Upwind(), TVD(VanLeer()))
+    # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face; with no
+    # flux the pair's parent cell lies across the face from the interior face's owner (φP as upwind: Upwind 1.0 off, TVD 0.10)
+    @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s))), U = $U0" for
+            s ∈ (Linear(), Upwind(), TVD(VanLeer())), U0 ∈ (SVector(1.0, 0.3, 0.0), zero(SVector{3,Float64}))
         mesh = test_mesh_2d(6, 4)
         bcs = assign(region=mesh, (φ=[construct_periodic(mesh, CPU(), :left, :right)..., Zerogradient(:bottom), Zerogradient(:top)],)).φ
         c, n = mesh.cell_centre, length(mesh.cells)
@@ -423,10 +425,11 @@ if TB.name === :cpu
         moved(i) = argmin(j -> norm(c[j] - SVector(xs[1] + mod(column(c[i][1]) + 1, length(xs))*dx, c[i][2], 0.0)), 1:n)
         to = moved.(1:n)
         φ, φs, g, gs = ScalarField(mesh), ScalarField(mesh), VectorField(mesh), VectorField(mesh)
-        φ.values .= sin.(1:n); φs.values[to] .= φ.values
-        g.x.values .= cos.(1:n); gs.x.values[to] .= g.x.values
-        g.y.values .= sin.(2:2:2n); gs.y.values[to] .= g.y.values
-        mdotf = face_flux(mesh, _ -> SVector(1.0, 0.3, 0.0))
+        k = 2π/(length(xs)*dx) # a smooth periodic field, so that the TVD correction acts at the pairs
+        φ.values .= [sin(k*x[1]) + 0.3x[2] for x ∈ c]; φs.values[to] .= φ.values
+        g.x.values .= [k*cos(k*x[1]) for x ∈ c]; gs.x.values[to] .= g.x.values
+        g.y.values .= 0.3; gs.y.values .= 0.3
+        mdotf = face_flux(mesh, _ -> U0)
         φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
         interpolate!(φf, φ, s, mdotf, bcs; grad=g)
         interpolate!(φsf, φs, s, mdotf, bcs; grad=gs)

@@ -217,9 +217,14 @@ end
     face_value(scheme::ConvectionScheme, face, flux, c)
 
 The face value of `scheme` for explicit use: ``w_P \\phi_P + w_N \\phi_N`` plus the correction. The
-`Bounded` diagonal term is not part of it.
+`Bounded` diagonal term is not part of it. With no flux through the face it is the mean of the
+values for a vanishing flux out of and into `P`, so it does not depend on the face orientation.
 """
-@inline function face_value(s::ConvectionScheme, face, flux, c)
+@inline face_value(s::ConvectionScheme, face, flux, c) = iszero(flux) ?
+    (_face_value(s, face, floatmin(flux), c) + _face_value(s, face, -floatmin(flux), c))/2 : _face_value(s, face, flux, c)
+@inline face_value(s::ConvectionScheme, face, flux::Nothing, c) = _face_value(s, face, flux, c)
+
+@inline function _face_value(s, face, flux, c)
     wP, wN = face_weights(s, face, flux)
     v = wP*c.φ_owner + wN*c.φ_neighbour
     has_correction(s) ? v + face_correction(s, face, flux, c) : v

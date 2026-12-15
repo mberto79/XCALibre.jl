@@ -163,7 +163,7 @@ function compressible_start!(solver)
     interpolate!(Uface)
     first_flux!(mdotf, model.momentum, mesh, Uface.result, rhof)
     update_viscosity!(model.fluid, model.energy, config)
-    prime_face_nut!(model, config.boundaries, config)
+    prime_face_nut!(model, config.boundaries, clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
     grad!(gradU) # for the stress term of the first iteration

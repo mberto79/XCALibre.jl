@@ -1317,7 +1317,7 @@ function start!(solver::Bound{<:GODUNOV})
     launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
 
     interpolate_primitive_fields!(model, config.boundaries, rhof, mdotf, solver.region.clock.time, config)
-    prime_face_nut!(model, config.boundaries, config)
+    prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     update_nueff!(nueff, nu, model.turbulence)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
     grad!(gradU)

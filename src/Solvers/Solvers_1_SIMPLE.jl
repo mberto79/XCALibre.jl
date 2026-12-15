@@ -82,7 +82,7 @@ function incompressible_start!(solver, Uface)
     first_flux!(mdotf, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
-    prime_face_nut!(model, config.boundaries, config)
+    prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     update_nueff!(nueff, model.fluid.nu, model.turbulence)
     nothing
 end

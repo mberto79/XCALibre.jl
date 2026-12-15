@@ -245,6 +245,15 @@ if TB.name === :cpu
         @test all(≈(nut), model.turbulence.nutf.values[length(model.domain.boundary_cellsID)+1:end])
     end
 
+    # the face ν_t is primed at the clock time, which a time-dependent ν_t condition reads
+    @testset "face ν_t primed at the clock time" begin
+        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
+        nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
+        bcs = assign(region=model.domain, (; nut))
+        XCALibre.Solvers.prime_face_nut!(model, bcs, 1.5, config)
+        @test all(==(3.0), Array(model.turbulence.nutf.values)[collect(bcs.nut[1].IDs_range)])
+    end
+
     # NEW SECTION: mesh changes (serial host meshes only)
     quiet(f) = redirect_stdout(f, devnull)
     grid(f...) = joinpath(pkgdir(XCALibre), f...)

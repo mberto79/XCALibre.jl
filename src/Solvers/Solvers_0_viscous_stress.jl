@@ -1,5 +1,5 @@
 """
-    prime_face_nut!(model, boundaries, config)
+    prime_face_nut!(model, boundaries, time, config)
 
 Set the face eddy viscosity from the current cell values at the start of every run, as
 `turbulence!` does: interpolated to the faces, boundary values from the conditions, and the
@@ -10,13 +10,13 @@ re-initialised. The face ν_t enters the effective viscosity of the implicit Lap
 explicit transpose stress reads the cell ν_t; a mismatch leaves the first iterations with the
 wrong diffusion and can make the explicit part dominate, which can trigger a divergence.
 """
-function prime_face_nut!(model, boundaries, config)
+function prime_face_nut!(model, boundaries, time, config)
     turbulence = model.turbulence
     hasproperty(turbulence, :nut) && hasproperty(turbulence, :nutf) &&
         hasproperty(boundaries, :nut) || return nothing
     (; nut, nutf) = turbulence
     interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, zero(value_type(nut.mesh)), config)
+    correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     # wall faces take their wall-function value (zero below yPlusLam), not the cell value
     ModelPhysics.correct_eddy_viscosity!(nutf, boundaries.nut, model, config)
     nothing

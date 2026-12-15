@@ -245,8 +245,8 @@ Divergence(s::ConvectionScheme, flux, phi, grad) = (check_scheme(s);
 
 function Divergence(s::ConvectionScheme, flux, phi)
     check_scheme(s)
-    isempty(requires(s)) ||
-        @warn "Divergence{$(typeof(s))} built without the gradient it requires: its face correction is dropped" maxlog=1
+    isempty(requires(s)) || throw(ArgumentError("$(typeof(s)) requires the cell gradient of the convected " *
+        "field: write the term as Divergence(flux, φ) in an Equation, which binds it, or pass the gradient"))
     Operator(flux, phi, 1, Divergence(s))
 end
 

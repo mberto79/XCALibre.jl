@@ -115,7 +115,7 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(les::KEquationModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, S2, prev, time, config
+    turbulence!(les::KEquationModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, S2, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
 Run turbulence model transport equations.
@@ -125,14 +125,13 @@ Run turbulence model transport equations.
 - `model`  -- Physics model defined by user.
 - `S`   -- Strain rate tensor.
 - `S2`  -- Square of the strain rate magnitude.
-- `prev`  -- Previous field.
 - `time`   -- 
 - `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
               hardware structures set.
 
 """
 function turbulence!(
-    les::KEquationModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    les::KEquationModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
     mesh = model.domain

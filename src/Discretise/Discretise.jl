@@ -17,6 +17,7 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
+using XCALibre.ModelFramework: find_term
 import XCALibre.ModelFramework: Divergence, Laplacian
 # # using XCALibre.Energy
 

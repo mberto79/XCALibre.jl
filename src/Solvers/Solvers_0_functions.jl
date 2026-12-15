@@ -1,5 +1,5 @@
 export restart_fields!, restart_flux!
-export flux!, update_nueff!, inverse_diagonal!, remove_pressure_source!, H!, correct_velocity!
+export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!
 
 ## UPDATE EFFECTIVE VISCOSITY
 
@@ -82,10 +82,11 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 
 # SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
-function consistent_inverse_diagonal!(rDt, rD, eqn)
-    nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
+function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
+    (; A, diag_nz) = U_eqn.eqn.equation
+    nzval, colval, rowptr = get_sparse_fields(A)
     launch!(_consistent_inverse_diagonal!, length(rDt),
-        rDt, rD, nzval, rowptr, eqn.equation.diag_nz, rDt.mesh.cells)
+        rDt, rD, nzval, rowptr, diag_nz, rDt.mesh.cells)
     exchange!(rDt)
 end
 
@@ -169,9 +170,12 @@ _old_pressure(term, mesh) = nothing
 _old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh) = OldPressure(term.state,
     ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh))
 
+_transient(::Nothing) = false
+_transient(t) = !(t.type isa Time{SteadyState})
+
 # `nothing` for equations without a time derivative (steady solvers)
-function TimeFlux(U_eqn, mesh, BCs)
-    unwrap_eqn(U_eqn).model.terms[1].type isa Time{SteadyState} && return nothing
+function TimeFlux(U_eqn::Equation, mesh, BCs)
+    _transient(U_eqn.time_term) || return nothing
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
     mask[nb+1:end] .= true
@@ -185,7 +189,7 @@ function TimeFlux(U_eqn, mesh, BCs)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
         FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
-        _old_pressure(unwrap_eqn(U_eqn).model.terms[1].type, mesh))
+        _old_pressure(U_eqn.time_term.type, mesh))
 end
 
 # old levels at the start of a step: face mass flux rhof*mdotf (`rhof` is `nothing` for a mass flux)
@@ -320,11 +324,12 @@ end
 
 `rD = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
 """
-inverse_diagonal!(rD::ScalarField, eqn) = (_inverse_diagonal_owned!(rD, eqn); exchange!(rD); nothing)
+inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal_owned!(rD, eqn); exchange!(rD); nothing)
 
-function _inverse_diagonal_owned!(rD, eqn)
-    nzval, colval, rowptr = get_sparse_fields(eqn.equation.A)
-    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, eqn.equation.diag_nz, rD.mesh.cells)
+function _inverse_diagonal_owned!(rD, eqn::Equation)
+    (; A, diag_nz) = eqn.eqn.equation
+    nzval, colval, rowptr = get_sparse_fields(A)
+    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, diag_nz, rD.mesh.cells)
 end
 
 @kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz, cells)
@@ -365,27 +370,6 @@ correct_velocity!(U, Hv, ∇p, rD) = launch!(_correct_velocity!, length(U), U, H
     end
 end
 
-## PRESSURE CORRECTION AND SOURCE REMOVAL
-
-function remove_pressure_source!(U_eqn, ∇p)
-    (; bx, by, bz) = U_eqn.equation
-    launch!(_remove_pressure_source!, length(bx),
-        get_phi(U_eqn).mesh.cells, get_source_sign(U_eqn, 1), ∇p, bx, by, bz)
-end
-
-@kernel function _remove_pressure_source!(cells, source_sign, ∇p, bx, by, bz) #Extend to 3D
-    i = @index(Global)
-
-
-    @inbounds begin
-        (; volume) = cells[i]
-        calc = source_sign*∇p[i]*volume
-        bx[i] -= calc[1]
-        by[i] -= calc[2]
-        bz[i] -= calc[3]
-    end
-end
-
 """
     H!(Hv, U_eqn)
     H!(Hv, rD, U_eqn)
@@ -394,20 +378,20 @@ end
 source and the current velocity. The three-argument form also sets `rD = V/a_P` and exchanges
 both in one message.
 """
-H!(Hv, U_eqn) = (_H_owned!(Hv, U_eqn); exchange!(Hv); nothing)
-function H!(Hv, rD::ScalarField, U_eqn)
+H!(Hv, U_eqn::Equation) = (_H_owned!(Hv, U_eqn); exchange!(Hv); nothing)
+function H!(Hv, rD::ScalarField, U_eqn::Equation)
     _inverse_diagonal_owned!(rD, U_eqn)
     _H_owned!(Hv, U_eqn)
     exchange!((rD, Hv))
     nothing
 end
 
-function _H_owned!(Hv, U_eqn)
+function _H_owned!(Hv, U_eqn::Equation)
     (; cells, cell_neighbours) = Hv.mesh
-    nzval, colval, rowptr = get_sparse_fields(_A(U_eqn))
-    (; bx, by, bz) = U_eqn.equation
+    (; A, bx, by, bz, diag_nz) = U_eqn.eqn.equation
+    nzval, colval, rowptr = get_sparse_fields(A)
     launch!(_H!, length(cells), cells, cell_neighbours,
-        nzval, rowptr, colval, U_eqn.equation.diag_nz, bx, by, bz, get_phi(U_eqn), Hv)
+        nzval, rowptr, colval, diag_nz, bx, by, bz, U_eqn.unknown, Hv)
 end
 
 # Pressure correction kernel
@@ -520,7 +504,7 @@ const DISTRIBUTED_SOLVERS = (:SIMPLE, :PISO, :Laplace, :potential_flow, :Godunov
 
 _time_schemes(s::Schemes) = (s.time,)
 _time_schemes(schemes) = Tuple(s.time for s ∈ values(schemes) if s isa Schemes)
-_is_crank_nicolson(t) = t === CrankNicolson || t isa CrankNicolson
+_is_crank_nicolson(t) = t isa CrankNicolson
 
 # the explicit terms are taken at the time level of one scheme, shared by all fields
 function check_time_schemes(schemes)

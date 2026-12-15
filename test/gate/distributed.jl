@@ -7,7 +7,6 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Solve: make_symmetric!, unwrap_eqn
 import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!, check_distributed_support
 
 rank() = D.MPI.Comm_rank(TB.comm)
@@ -289,18 +288,18 @@ if TB.name === :mpi
         # ∇U (one width-9 message), U after its solve, rD with Hv, p after its solve, p after relaxation, ∇p;
         # all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
         @test rounds == (6, 3)
-        # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, sym 272, flux 1.6k, Courant 272 bytes);
+        # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
-        pe, prev, np = unwrap_eqn(p_eqn), copy(p.values), max(1, length(m.procs))
+        np = max(1, length(m.procs))
         dtc = TimeStepControl((ConvectiveCo(),), model, cfg)
         a = (halo=alloc(() -> exchange!(U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            sym=alloc(() -> make_symmetric!(pe, cfg)), flux=alloc(() -> correct_mass_flux!(mdotf, pe, cfg; previous=prev, time=1)),
+            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg)),
             courant=alloc(() -> update_time_step!(dtc, model, cfg, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
-        @test a.sym <= 512 && a.flux <= 3_072 && a.courant <= 512
+        @test a.flux <= 3_072 && a.courant <= 512
         @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{3,SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, cfg, 2)) isa TimeStepControl
     end

@@ -105,8 +105,8 @@ function compressible_setup(algorithm, state; psi=nothing)
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
         limit=solvers.p.limit)
 
-    energyModel = initialise(model.energy, model, mdotf, rho, p_eqn.eqn, config; region=state.region)
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config; region=state.region)
+    energyModel = initialise(model.energy, model, mdotf, rho, p_eqn, config; region=state.region)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -192,12 +192,12 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     solve!(U_eqn, -∇p)
     update_models!(solver, AfterMomentum())
 
-    inverse_diagonal!(rD, U_eqn.eqn)
+    inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
     interpolate_periodic!(rhorDf, rDt, boundaries.U, config)
     @. rhorDf.values *= rhof.values
 
-    H!(Hv, U_eqn.eqn)
+    H!(Hv, U_eqn)
     interpolate!(Hvface)
 
     if model.fluid isa Compressible
@@ -222,10 +222,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     grad!(∇p)
     model.fluid isa Compressible &&
         add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
-    correct_mass_flux!(
-        mdotf, p_eqn.eqn, config;
-        previous=boundary_reference(p_eqn), time=solver.region.clock.time,
-        nonorthogonal=p_eqn.correction)
+    correct_mass_flux!(mdotf, p_eqn, config)
 
     relax!(p_eqn)
     grad!(∇p)
@@ -244,7 +241,7 @@ end
 consistent_diagonal!(::CSIMPLE, solver) = nothing
 consistent_faces!(::CSIMPLE, solver) = nothing
 consistent_cells!(::CSIMPLE, solver) = nothing
-consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn.eqn)
+consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn)
 function consistent_faces!(::CSIMPLEC, s)
     (; model, mdotf, rDt, rD, p, pf, pface, config) = s
     model.fluid isa Compressible || interpolate!(pface) # the compressible flux already did

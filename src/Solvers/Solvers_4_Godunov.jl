@@ -1298,7 +1298,6 @@ function setup(::GODUNOV, state)
     mueff     = FaceScalarField(mesh)
     kappa_eff = FaceScalarField(mesh)
     mdotf     = FaceScalarField(mesh)
-    prev      = KernelAbstractions.zeros(backend, TF, n_cells)
 
     # RANS models build their transport equations from a scalar-equation template (peqn.equation); the
     # density-based solver has no pressure equation, so a Laplacian template over p provides it.
@@ -1314,7 +1313,7 @@ function setup(::GODUNOV, state)
     (; schemes) = config
     dt_control = TimeStepControl((AcousticCo(workspace.nu_eff),), model, config; explicit=true, monitor=false)
     (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, prev, forces, force_log=_force_log(forces), dt_control,
+        kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
         recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
         Pr_val=TF(model.fluid.Pr.values), nu_mol=TF(model.fluid.nu.values),
@@ -1400,9 +1399,9 @@ function iterate!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-# the turbulence model of today's Physics after the flow update; no pressure equation, so `prev`
+# the turbulence model of today's Physics after the flow update
 update_models!(solver::Bound{<:GODUNOV}, ::AfterFlow) = turbulence!(solver.turbulenceModel,
-    solver.model, solver.S, solver.prev, solver.region.clock.time, solver.config)
+    solver.model, solver.S, solver.region.clock.time, solver.config)
 
 function compute_residuals!(
     workspace, flux_scheme, recon_scheme, boundaries, model,

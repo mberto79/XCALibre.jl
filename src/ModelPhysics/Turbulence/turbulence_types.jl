@@ -49,7 +49,7 @@ restart_turbulence!(turbulence, model, config, time) = nothing
 
 Sets ν_t (cell and face) from the current fields without advancing any transport equation.
 """
-eddy_viscosity!(m, model, S, time, config) = turbulence!(m, model, S, nothing, time, config)
+eddy_viscosity!(m, model, S, time, config) = turbulence!(m, model, S, time, config)
 
 # fields a solver treats explicitly: ν_t and, under Crank-Nicolson, the lagged copies a
 # transport model takes its coefficients from
@@ -59,11 +59,9 @@ _lag_pairs(m, model) = hasproperty(m, :levels) && !isnothing(m.levels) ?
     Tuple(m.levels.lag[k] => getproperty(model.turbulence, k) for k ∈ keys(m.levels.lag)) : ()
 
 # a transport model's lagged copies and old levels of its fields, for Crank-Nicolson only
-transport_levels(eqn, fields, mesh) = is_crank_nicolson_time(eqn) ?
+scheme_levels(scheme, fields, mesh) = scheme isa CrankNicolson ?
     (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing
-scheme_levels(scheme, fields, mesh) = scheme isa CrankNicolson || scheme === CrankNicolson ?
-    (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing
-is_crank_nicolson_time(eqn) = unwrap_eqn(eqn).model.terms[1].type isa Time{CrankNicolson}
+is_crank_nicolson_time(eqn::Equation) = eqn.time_term isa Operator{<:Any,<:Any,<:Any,<:Time{CrankNicolson}}
 
 # coefficients from the lagged copies (kept positive), old levels kept for the Time terms
 lagged_coefficients!(::Nothing, fields) = nothing

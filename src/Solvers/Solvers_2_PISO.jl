@@ -46,8 +46,8 @@ function setup(algorithm::PISO, state)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
     div_Hv = Div(mdotf; mesh, result=divHv)
     t_start = state.region.clock.time
-    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
-    lagged = LaggedTerms(U_eqn.eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    lagged = LaggedTerms(U_eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
         evaluate=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, t_start, config))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv, tflux, lagged, dt_control)
@@ -70,11 +70,11 @@ function iterate!(solver::Bound{<:PISO})
 
     solve!(U_eqn, -∇p)
 
-    inverse_diagonal!(rD, U_eqn.eqn)
+    inverse_diagonal!(rD, U_eqn)
     interpolate_periodic!(rDf, rD, boundaries.U, config)
 
     for i ∈ 1:inner_loops
-        H!(Hv, U_eqn.eqn)
+        H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
         time_flux!(tflux, mdotf, rD, boundaries.U, time, config)
         div!(div_Hv)
@@ -82,10 +82,7 @@ function iterate!(solver::Bound{<:PISO})
         solve!(p_eqn; reference=pref)
 
         # Close continuity before relaxing pressure for the velocity correction.
-        correct_mass_flux!(
-            mdotf, p_eqn.eqn, config;
-            previous=boundary_reference(p_eqn), time=time,
-            nonorthogonal=p_eqn.correction)
+        correct_mass_flux!(mdotf, p_eqn, config)
 
         relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
         grad!(∇p)

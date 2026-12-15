@@ -36,8 +36,7 @@ function _cn_operator(ψ, phi)
     state = CNState(F(ψ), arrays(), arrays(), source, factor, HostClock([NaN, NaN, NaN]))
     Time{CrankNicolson,typeof(state)}(state)
 end
-ModelFramework.time_operator(T::Type{CrankNicolson}, phi) = _cn_operator(crank_nicolson_coefficient(T), phi)
-ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(crank_nicolson_coefficient(T), phi)
+ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
 
 # kernels read only 1 + c from a Crank-Nicolson Time term
 Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState}) = Time{CrankNicolson,typeof(t.state.factor)}(t.state.factor)

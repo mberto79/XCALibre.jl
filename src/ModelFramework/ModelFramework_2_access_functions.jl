@@ -1,5 +1,4 @@
 export get_phi
-export get_source_sign
 export _A, _A0, _b
 export _nzval, _colval, _rowptr
 export get_sparse_fields
@@ -36,9 +35,11 @@ ZDir() = ZDir(3)
     eqn.model.terms[1].phi
 end
 
-@inline get_source_sign(eqn::ModelEquation{T,M,E,S,P}, ti::Integer) where {T,M,E,S,P} = begin 
-    eqn.model.sources[ti].sign
-end
+# the term of kind K (`Time`, `Laplacian`, `Divergence`, `Si`) in `terms` whatever its position; `nothing` if none
+find_term(::Type{K}, terms::Tuple) where K = _find_term(K, terms...)
+_find_term(::Type{K}) where K = nothing
+_find_term(::Type{K}, t::Operator{<:Any,<:Any,<:Any,<:K}, rest...) where K = t
+_find_term(::Type{K}, t, rest...) where K = _find_term(K, rest...)
 
 ## SPARSE MATRIX ACCESSORS
 

@@ -71,7 +71,7 @@ function incompressible_setup(algorithm, state; source=nothing)
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config; region=state.region)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
     (; model, config, transpose_stress, U, p, mdotf, nueff, rDf, divHv,
         ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
 end
@@ -128,10 +128,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
     # Flux correction must use the unrelaxed pressure solution so that the
     # pressure equation removes the full predicted continuity error. Pressure
     # relaxation applies only to the momentum/velocity correction.
-    correct_mass_flux!(
-        mdotf, p_eqn.eqn, config;
-        previous=boundary_reference(p_eqn), time=solver.region.clock.time,
-        nonorthogonal=p_eqn.correction)
+    correct_mass_flux!(mdotf, p_eqn, config)
 
     relax!(p_eqn)
     grad!(∇p)
@@ -145,15 +142,15 @@ end
 
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
-    H!(Hv, rD, U_eqn.eqn)
+    H!(Hv, rD, U_eqn)
     interpolate_periodic!(rDf, rD, config.boundaries.U, config)
     flux!(mdotf, Hvface)
 end
 
 function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
-    H!(Hv, rD, U_eqn.eqn)
-    consistent_inverse_diagonal!(rDt, rD, U_eqn.eqn)
+    H!(Hv, rD, U_eqn)
+    consistent_inverse_diagonal!(rDt, rD, U_eqn)
     interpolate_periodic!(rDf, rDt, config.boundaries.U, config)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
@@ -168,14 +165,14 @@ save_fields(solver::Bound, writer, step, time) =
 
 # the turbulence model of today's Physics, after the velocity correction
 update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
-_update_turbulence!(solver) = turbulence!(solver.turbulenceModel, solver.model, solver.S,
-    solver.p_eqn.presolve, solver.region.clock.time, solver.config) # pre-solve copy: scratch after relax!
+_update_turbulence!(solver) =
+    turbulence!(solver.turbulenceModel, solver.model, solver.S, solver.region.clock.time, solver.config)
 
 ### TEMP LOCATION FOR PROTOTYPING
 
-function correct_mass_flux!(
-    mdotf, p_eqn, config; previous, time=nothing, nonorthogonal=nothing)
-    p = p_eqn.model.terms[1].phi
+# face flux correction of a pressure equation: Laplacian flux, non-orthogonal correction and boundaries
+function correct_mass_flux!(mdotf, p_eqn::Equation, config)
+    p = p_eqn.unknown
     (; faces, cells, boundary_cellsID) = p.mesh
 
     n_faces = length(faces)
@@ -184,19 +181,18 @@ function correct_mass_flux!(
 
     # The face flux of the Laplacian term only: in the compressible solvers the matrix also
     # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
-    pterm = laplacian_term(p_eqn.model.terms)
+    pterm = find_term(Laplacian, p_eqn)
     launch!(_correct_mass_flux!, n_ifaces,
         mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
 
-    correct_nonorthogonal_mass_flux!(mdotf, nonorthogonal, config)
+    correct_nonorthogonal_mass_flux!(mdotf, p_eqn.correction, config)
 
-    p_BCs = config.boundaries.p
-    for BC ∈ p_BCs
+    for BC ∈ p_eqn.bcs
         correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
     end
 
     correct_boundary_mass_flux!(
-        mdotf, p_eqn, p_BCs, config.boundaries.U, previous, time, config)
+        mdotf, pterm, p_eqn.bcs, config.boundaries.U, p_eqn.reference, p_eqn.clock.time, config)
 end
 
 correct_nonorthogonal_mass_flux!(mdotf, ::Nothing, config) = nothing
@@ -307,15 +303,8 @@ end
 
 ### Correct mass flux at pressure boundaries
 
-# the Laplacian term by type (its face flux rhorDf is needed), whatever the term order
-laplacian_term(terms::Tuple) = _laplacian_term(terms...)
-_laplacian_term(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, rest...) = t
-_laplacian_term(t, rest...) = _laplacian_term(rest...)
-_laplacian_term() = error("correct_mass_flux!: no Laplacian term found in the pressure equation")
-
 function correct_boundary_mass_flux!(
-    mdotf, p_eqn, p_BCs, U_BCs, previous, time, config)
-    pterm = laplacian_term(p_eqn.model.terms)
+    mdotf, pterm, p_BCs, U_BCs, previous, time, config)
     p = pterm.phi
     pflux = pterm.flux
     psign = pterm.sign

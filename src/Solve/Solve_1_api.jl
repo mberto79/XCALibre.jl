@@ -3,11 +3,9 @@ export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export exchange!
 export wrap_eqn
-export unwrap_eqn
 export is_distributed_mesh
 export is_report_rank
 export global_any, global_sum, global_min, n_owned_cells, global_cell_index
-export solve_equation!
 export AdaptiveTimeStepping, LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(time_step=...)`; a number is a fixed time step.
@@ -289,8 +287,8 @@ The discretisation schemes of one field, given per field name in `Configuration(
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
 
-Scheme types (`divergence=Upwind`), `limiter=nothing` and `laplacian=Linear` are still accepted and
-turned into the instances above.
+Scheme types (`divergence=Upwind`, `time=CrankNicolson`), `limiter=nothing` and `laplacian=Linear`
+are still accepted and turned into the instances above.
 """
 struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
     time::T
@@ -300,71 +298,17 @@ struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:G
     limiter::Lim
 end
 Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
-    Schemes(time, _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+    Schemes(_time_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
 
 # old spellings: scheme types, `nothing` for no limiter, `Linear` as the Laplacian scheme
 _scheme(s::AbstractScheme) = s
 _scheme(::Type{S}) where S<:AbstractScheme = S()
 _scheme(::Nothing) = NoLimiter()
+_time_scheme(::Type{CrankNicolson}) = CrankNicolson()
+_time_scheme(t) = t
 _laplacian_scheme(::Type{Linear}) = Corrected()
 _laplacian_scheme(s) = _scheme(s)
 
-
-# eqn.model.terms[1].flux implies that the time term must always be defined first when constructing an equation.
-function solve_equation!(
-    eqn::ModelEquation{T,M,E,S,P}, phi, phiBCs, solversetup, config; rho_prev=eqn.model.terms[1].flux, time=nothing, ref=nothing, irelax=nothing
-    ) where {T<:ScalarModel,M,E,S,P}
-
-    discretise!(eqn, phi, config, rho_prev=rho_prev, time=time)
-    apply_boundary_conditions!(eqn, phiBCs, nothing, time, config)
-    if length(eqn.model.terms) == 1 && typeof(eqn.model.terms[1]) <: Laplacian
-        make_symmetric!(eqn, config) # added this to test stability of periodic boundaries
-    end
-    setReference!(eqn, ref, 1, config)
-    if !isnothing(irelax)
-        implicit_relaxation!(eqn, phi.values, irelax, nothing, config)
-        # implicit_relaxation_diagdom!(eqn, phi.values, irelax, nothing, config)
-    end
-    update_preconditioner!(eqn.preconditioner, phi.mesh, config)
-    res = solve_system!(eqn, solversetup, phi, nothing, config)
-    return res
-end
-
-# psiEqn.model.terms[1].flux implies that the time term must always be defined first when constructing an equation.
-function solve_equation!(
-    psiEqn::ModelEquation{T,M,E,S,P}, psi, psiBCs, solversetup, xdir, ydir, zdir, config; rho_prev=psiEqn.model.terms[1].flux, time=nothing
-    ) where {T<:VectorModel,M,E,S,P}
-
-    mesh = psi.mesh
-
-    discretise!(psiEqn, psi, config, rho_prev=rho_prev, time=time)
-    update_equation!(psiEqn, config)
-    
-    apply_boundary_conditions!(psiEqn, psiBCs, xdir, time, config)
-    # implicit_relaxation!(psiEqn, psi.x.values, solversetup.relax, xdir, config)
-    implicit_relaxation_diagdom!(psiEqn, psi.x.values, solversetup.relax, xdir, config)
-    update_preconditioner!(psiEqn.preconditioner, mesh, config)
-    resx = solve_system!(psiEqn, solversetup, psi.x, xdir, config)
-    
-    update_equation!(psiEqn, config)
-    apply_boundary_conditions!(psiEqn, psiBCs, ydir, time, config)
-    # implicit_relaxation!(psiEqn, psi.y.values, solversetup.relax, ydir, config)
-    implicit_relaxation_diagdom!(psiEqn, psi.y.values, solversetup.relax, ydir, config)
-    # update_preconditioner!(psiEqn.preconditioner, mesh, config)
-    resy = solve_system!(psiEqn, solversetup, psi.y, ydir, config)
-    
-    # Z velocity calculations (3D Mesh only)
-    resz = zero(value_type(mesh))
-    if typeof(mesh) <: Mesh3
-        update_equation!(psiEqn, config)
-        apply_boundary_conditions!(psiEqn, psiBCs, zdir, time, config)
-        # implicit_relaxation!(psiEqn, psi.z.values, solversetup.relax, zdir, config)
-        implicit_relaxation_diagdom!(psiEqn, psi.z.values, solversetup.relax, zdir, config)
-        # update_preconditioner!(psiEqn.preconditioner, mesh, config)
-        resz = solve_system!(psiEqn, solversetup, psi.z, zdir, config)
-    end
-    return resx, resy, resz
-end
 
 solve_system!(phiEqn::ModelEquation, setup, result, component, config) =
     _solve_system!(setup.precision, phiEqn, setup, result, component, config)
@@ -682,14 +626,10 @@ fills a field on owned cells and is followed by a read of neighbour values.
 exchange_mesh(x::AbstractField) = _mesh(x)
 exchange_mesh(x::Tuple) = exchange_mesh(first(x))
 
-# linear-solve seam: setup wraps each eqn so the body calls generic solve_equation!/
-# solve_system!. Serial = identity; Distribute overrides for DistributedMesh (DistributedEqn +
-# PETScSolver). Extra kwargs (petsc_options) are ignored serially.
+# linear-solve seam: an Equation solves through solve_system! on its wrapped eqn. Serial = identity;
+# Distribute overrides for DistributedMesh (DistributedEqn + PETScSolver). Extra kwargs (petsc_options)
+# are ignored serially.
 wrap_eqn(eqn, mesh, setup, config; kwargs...) = eqn
-
-# raw ModelEquation behind a (possibly wrapped) eqn: solver bodies assemble/discretise on the
-# raw eqn but solve through the wrapper. Serial identity; Distribute unwraps DistributedEqn.
-@inline unwrap_eqn(eqn) = eqn
 
 
 # mesh-kind predicate: Distribute overrides for DistributedMesh. mesh is concrete in bodies so
@@ -713,34 +653,3 @@ n_owned_cells(mesh) = length(mesh.cells)
 
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
 global_cell_index(mesh, i) = i
-
-function make_symmetric!(eqn, config)
-    (; b, A) = eqn.equation
-    mesh = get_phi(eqn).mesh
-    (; faces) = mesh
-    nzval = _nzval(A)
-    colval = _colval(A)
-    rowptr = _rowptr(A)
-
-    nbfaces = mesh.boundary_cellsID |> length
-    launch!(_make_symmetric!, length(faces) - nbfaces, colval, rowptr, nzval, faces, nbfaces)
-end
-
-@kernel function _make_symmetric!(colval, rowptr, nzval, faces, nbfaces)
-    i = @index(Global)
-    fID = i + nbfaces
-
-    face = faces[fID]
-    (; ownerCells) = face
-    # canonical row = min owner: on partitioned meshes owner1 may be a ghost whose CSR
-    # row is garbage; coeff is symmetric so serial value is unchanged
-    cID1 = min(ownerCells[1], ownerCells[2])
-    cID2 = max(ownerCells[1], ownerCells[2])
-
-    cIndex1 = spindex(rowptr, colval, cID1, cID2)
-    cIndex2 = spindex(rowptr, colval, cID2, cID1)
-
-    Apn = nzval[cIndex1]
-    nzval[cIndex2] = Apn
-
-end

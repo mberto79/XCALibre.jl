@@ -45,10 +45,10 @@ function setup(algorithm::CPISO, state)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
     clock = state.region.clock
-    lagged = LaggedTerms(U_eqn.eqn, (mdotf, mueff, nueff, gradU.result,
-        explicit_fields(turbulenceModel, model)...); levels=((p_eqn.eqn, p, Psi),),
+    lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
+        explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),
         evaluate=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config)
@@ -83,12 +83,12 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, AfterMomentum())
 
     # Pressure correction setup (outside corrector loop)
-    inverse_diagonal!(rD, U_eqn.eqn)
+    inverse_diagonal!(rD, U_eqn)
     interpolate_periodic!(rhorDf, rD, boundaries.U, config)
     @. rhorDf.values *= rhof.values
 
     for i ∈ 1:inner_loops
-        H!(Hv, U_eqn.eqn)
+        H!(Hv, U_eqn)
         interpolate!(Hvface)
 
         if model.fluid isa Compressible
@@ -114,10 +114,7 @@ function iterate!(solver::Bound{<:CPISO})
         grad!(∇p)
         model.fluid isa Compressible &&
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
-        correct_mass_flux!(
-            mdotf, p_eqn.eqn, config;
-            previous=boundary_reference(p_eqn), time=time,
-            nonorthogonal=p_eqn.correction)
+        correct_mass_flux!(mdotf, p_eqn, config)
 
         relax!(p_eqn; factor=i == inner_loops ? one(solvers.p.relax) : solvers.p.relax)
         grad!(∇p)

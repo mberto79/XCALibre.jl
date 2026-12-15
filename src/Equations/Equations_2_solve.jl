@@ -1,5 +1,5 @@
-export solve!, assemble!, relax_matrix!, linsolve!, relax!, boundary_reference, bound!
-export nonorthogonal_face_correction, nonorthogonal_solves
+export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
+export nonorthogonal_face_correction
 
 # the config the internal assembly and boundary kernels still take
 _config(e::Equation) = (; hardware=launch_config(e.unknown).hardware, runtime=e.runtime)
@@ -10,7 +10,7 @@ Base.:-(g::Grad) = Source(g, -1)
     solve!(eqn; reference=nothing)
     solve!(eqn, source; reference=nothing)
 
-Assembles and solves the bound equation `eqn` in this order: (pre-solve copy for `Explicit()`),
+Assembles and solves the bound equation `eqn` in this order: (pre-solve copies),
 assembly, boundary conditions, reference value, non-orthogonal correction, matrix relaxation, cell
 constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A pressure
 equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
@@ -36,7 +36,7 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
         apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
         setReference!(e.seam, reference, 1, config)
         e.correctors > 0 && nonorthogonal_face_correction(e.eqn, e.grad,
-            _laplacian_flux(e.eqn.model.terms...), config; correction=e.correction)
+            find_term(Laplacian, e).flux, config; correction=e.correction)
         _relax_matrix!(e, phi, nothing)
         isnothing(e.constraint) || e.constraint(e.eqn)
         _update_preconditioner!(e)
@@ -104,7 +104,7 @@ end
     relax_matrix!(eqn)
 
 Applies the matrix relaxation of `eqn` (`DiagonalDominance()` or `Implicit()`) to its assembled
-scalar matrix; `Explicit()` equations are not changed.
+scalar matrix; `Explicit()` equations and those bound with `relaxation=nothing` are not changed.
 """
 relax_matrix!(e::Equation{<:AbstractScalarField}) = _relax_matrix!(e, e.unknown, nothing)
 
@@ -112,7 +112,7 @@ _relax_matrix!(e, φ, dir) = _relax_matrix!(e.relaxation, e, φ, dir)
 _relax_matrix!(::DiagonalDominance, e, φ, dir) =
     implicit_relaxation_diagdom!(e.eqn, φ.values, e.setup.relax, dir, _config(e))
 _relax_matrix!(::Implicit, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.setup.relax, dir, _config(e))
-_relax_matrix!(::Explicit, e, φ, dir) = nothing
+_relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 
 """
     linsolve!(eqn)
@@ -143,19 +143,10 @@ function relax!(e::Equation; factor=e.setup.relax)
     nothing
 end
 
-"""
-    boundary_reference(eqn)
-
-Values of the unknown of an `Explicit()` equation before its last solve pass, read by the face-flux
-correction at pressure-adjustable boundaries.
-"""
-boundary_reference(e::Equation) = e.reference
-
 function _save_presolve!(e::Equation)
-    e.relaxation isa Explicit || return nothing
     x, ref, pv = e.presolve, e.reference, e.unknown.values
-    @. x = pv
-    x === ref || (@. ref = pv)
+    isnothing(x) || (@. x = pv)
+    isnothing(ref) || ref === x || (@. ref = pv)
     nothing
 end
 
@@ -171,9 +162,6 @@ function _stress!(s::StressPart, e)
     s.explicit && e.clock.pass == 1 || return nothing
     transpose_stress!(s.work, s.mu, s.grad, s.bcs, e.clock.time, _config(e); cell_mueff=s.cell)
 end
-
-_laplacian_flux(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, rest...) = t.flux
-_laplacian_flux(t, rest...) = _laplacian_flux(rest...)
 
 _apply_bounds!(::Nothing, e) = nothing
 _apply_bounds!(::NeighbourAverage, e) = bound!(e.unknown, e.eqn.equation.Fx, _config(e))
@@ -255,10 +243,6 @@ end
 # floor on the projection of dPN onto the face normal: past it the correction is clamped,
 # trading the exact face gradient for a bounded explicit source
 const MIN_PROJECTED_DELTA_RATIO = 0.05
-
-# Number of corrected pressure solves for `ncorrectors` non-orthogonal correctors: none when the
-# correction is off, otherwise ncorrectors + 1, each with the explicit non-orthogonal source.
-nonorthogonal_solves(ncorrectors) = ncorrectors > 0 ? ncorrectors + 1 : 0
 
 @inline store_face_correction!(::Nothing, fID, value) = nothing
 

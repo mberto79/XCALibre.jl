@@ -183,7 +183,7 @@ solve!(p_eqn)         # ncorrectors non-orthogonal passes, ∇p refreshed before
 relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!
 ```
 
-- Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `Implicit()` uses ``a_P/\alpha``; `Explicit()` leaves the matrix alone and `relax!` blends the solution instead.
+- Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `Implicit()` uses ``a_P/\alpha``; `Explicit()` leaves the matrix alone and `relax!` blends the solution instead; `nothing` relaxes neither (an equation solved to convergence each time, such as heat conduction).
 - `ViscousStress(μ, U)` is ``\nabla\cdot(\mu\nabla U) + \nabla\cdot(\mu(\nabla U)^T)``: the first part is implicit, the second an explicit source computed once per time step from the bound gradient of `U`.
 - `Bindings` makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme and limiter; `grad(φ; limited=false)` is the raw gradient (`NoLimiter()`), and a limited gradient bound after it limits a copy of it, so both come from one computation. A convection scheme that needs a gradient uses the bound one, which its owner refreshes, or the equation binds its own and refreshes it before each assembly.
 - Errors are raised at bind: more than one `Time` term, terms on different unknowns, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.

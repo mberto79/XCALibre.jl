@@ -1,5 +1,5 @@
 export AbstractOperator, AbstractSource, AbstractEquation   
-export Operator, Source, Src, Production, AbstractSourceTerm, source_field
+export Operator, Source, Production, AbstractSourceTerm, source_field
 export Time, Laplacian, Divergence, ViscousStress, Si, time_operator, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
@@ -146,8 +146,8 @@ _viscous_stress(mu, U, cell, explicit) = Operator(mu, U, 1, Unbound{ViscousStres
     AbstractSourceTerm
 
 Explicit source on the right-hand side of an equation, `∫ S dV` with `S` read per cell from
-`source_field(t)`. A subtype tags the role of a source (`Production`) so boundary conditions can
-dispatch on it; every subtype is assembled as a `Source` of the same field and sign.
+`source_field(t)`. A subtype tags the role of a source (`Production`); every subtype is assembled
+as a `Source` of the same field and sign.
 """
 abstract type AbstractSourceTerm <: AbstractSource end
 
@@ -166,8 +166,8 @@ Source(f) = Source(f, 1)
 """
     Production(field)
 
-A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation).
-Wall functions dispatch on it; it is assembled exactly as `Source(field)`.
+A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation),
+assembled exactly as `Source(field)`.
 """
 struct Production{F,S} <: AbstractSourceTerm
     field::F
@@ -179,11 +179,6 @@ Production(f) = Production(f, 1)
 source_field(s::AbstractSourceTerm) = s.field
 _flip(s::Source) = Source(s.field, -s.sign)
 _flip(s::Production) = Production(s.field, -s.sign)
-
-# lowered before assembly so every tagged source shares the kernel of `Source`
-_lower_source(s::AbstractSourceTerm) = Source(s.field, s.sign)
-
-const Src = Source
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}

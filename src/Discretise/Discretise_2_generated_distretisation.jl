@@ -1,13 +1,18 @@
 export discretise!, update_equation!
 
+# the coefficient of the Time term at the old level (`nothing` without a Time term)
+_time_flux(eqn) = _flux_of(find_term(Time, eqn.model.terms))
+_flux_of(::Nothing) = nothing
+_flux_of(t) = t.flux
+
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
 _assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
 
 function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), time=nothing, extra=()
     ) where {T<:VectorModel,M,E,S,P}
     (; runtime) = config
-    prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
+    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, time, config)
 
     # Retrieve variabels for defition
     mesh = eqn.model.terms[1].phi.mesh
@@ -76,11 +81,11 @@ end
 end
 
 function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=eqn.model.terms[1].flux, time=nothing, extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), time=nothing, extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
     (; runtime) = config
-    prev = time_level!(eqn.model.terms[1], prev, rho_prev, time, config)
+    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, time, config)
 
     # Retrieve variabels for defition
     mesh = eqn.model.terms[1].phi.mesh

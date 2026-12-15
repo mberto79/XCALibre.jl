@@ -172,7 +172,7 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(rans::KOmegaModel{E1,E2,S1}, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    turbulence!(rans::KOmegaModel{E1,E2,S1}, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:KOmega,E,D,BI,E1,E2,S1}
 
 Run turbulence model transport equations.
@@ -181,14 +181,13 @@ Run turbulence model transport equations.
 - `rans::KOmegaModel{E1,E2,S1}` -- KOmega turbulence model.
 - `model`  -- Physics model defined by user.
 - `S`   -- Strain rate tensor.
-- `prev`  -- Previous field.
 - `time`   -- 
 - `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
               hardware structures set.
 
 """
 function turbulence!(
-    rans::KOmegaSSTModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    rans::KOmegaSSTModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
     mesh = model.domain

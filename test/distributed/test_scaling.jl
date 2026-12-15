@@ -37,10 +37,10 @@ if get(ENV, "XCAL_SCALING_WORKER", "") == "1"
     ncells = MPI.bcast(rank == 0 ? length(gmesh.cells) : 0, comm; root=0)
     dm = distribute(gmesh; comm=comm)
     model, config = laplace_case(dm, fine2d_bcs)
-    deqn = build_deqn(dm, model, config)
+    T_eqn = build_eqn(dm, model, config)
     T = model.energy.T
 
-    solve_iter!() = solve_equation!(deqn, T, config.boundaries.T, config.solvers, config; time=1.0)
+    solve_iter!() = solve!(T_eqn)
     reset!() = initialise!(T, 15.0)
 
     reset!(); solve_iter!(); reset!(); solve_iter!() # warmup

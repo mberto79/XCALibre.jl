@@ -135,7 +135,7 @@ function initialise(
 
     init_residual = (:he, 1.0)
     state = ModelState(init_residual, false)
-    rates = is_crank_nicolson_time(energy_eqn.eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
+    rates = is_crank_nicolson_time(energy_eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
     return EnergyEquationModel(energy_eqn, (; keff, S_he, divK, dKdt, Phi), state, g, rates)
 end
 
@@ -190,10 +190,10 @@ function energy!(
         interpolate!(Uf, U)
         correct_boundaries!(Uf, U, boundaries.U, time, config)
         @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
-        # K takes the face interpolation of the he convection term (term 2), so h + K is convected
+        # K takes the face interpolation of the he convection term, so h + K is convected
         # by one discrete operator; boundary faces keep K of the boundary velocity
         @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
-        kinetic_face!(Kf, K, he, total_gradient, mdotf, energy_eqn.eqn.model.terms[2].type.scheme)
+        kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
         @. Kf.values *= mdotf.values
         div!(Div(Kf; mesh, result=divK))
         if isnothing(energy.rates)

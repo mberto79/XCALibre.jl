@@ -33,7 +33,7 @@ _lagged_arrays(p::Pair) = _lagged_arrays(p.first)
 _copy_arrays(f) = ()
 _copy_arrays(p::Pair) = tuple(zip(_lagged_arrays(p.first), _lagged_arrays(p.second))...)
 
-_extrapolates(eqn) = eqn.model.terms[1].type isa Time{CrankNicolson}
+_extrapolates(eqn) = eqn.time_term isa Operator{<:Any,<:Any,<:Any,<:Time{CrankNicolson}}
 
 function LaggedTerms(eqn, fields; evaluate=nothing, levels=())
     arrays = foldl((a, f) -> (a..., _lagged_arrays(f)...), fields; init=())
@@ -46,7 +46,7 @@ end
 _update_copies!(lagged) = foreach(((c, f),) -> copyto!(c, f), lagged.copies)
 
 _advance_levels!(lagged, time, config) = foreach(lagged.levels) do (eqn, f, rho)
-    time_level!(unwrap_eqn(eqn).model.terms[1], f, rho, time, config)
+    time_level!(eqn.time_term, f, rho, time, config)
 end
 
 # dt: host value of the step's time step (read from runtime.dt when not given)

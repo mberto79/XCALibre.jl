@@ -212,8 +212,6 @@ struct CrankNicolson <: TimeScheme
     ψ::Float64
 end
 CrankNicolson() = CrankNicolson(1.0)
-crank_nicolson_coefficient(::Type{CrankNicolson}) = 1.0
-crank_nicolson_coefficient(c::CrankNicolson) = c.ψ
 
 
 # SUPPORTED BOUNDARY CONDITIONS 

@@ -25,26 +25,12 @@ end
 
 _comm(deqn::DistributedEqn) = getfield(get_phi(deqn.eqn).mesh, :comm)
 
-# seam methods: below-API distributed layer. wrap_eqn builds the DistributedEqn; the
-# solver body assembles/discretises the raw eqn (unwrap_eqn) but solves through the wrapper.
-Solve.unwrap_eqn(deqn::DistributedEqn) = deqn.eqn
-
+# seam method: below-API distributed layer. wrap_eqn builds the DistributedEqn; an Equation
+# assembles its raw eqn but solves through the wrapper
 function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup, config;
         petsc_options="", label="")
     solver = _distributed_solver(setup.precision, eqn, dmesh, setup, config; petsc_options, label)
     DistributedEqn(eqn, solver, getfield(dmesh, :partition))
-end
-
-function Solve.solve_equation!(
-    deqn::DistributedEqn, phi, phiBCs, solversetup, config; time=nothing, ref=nothing, irelax=nothing)
-    eqn = deqn.eqn
-    discretise!(eqn, phi, config, rho_prev=eqn.model.terms[1].flux, time=time)
-    apply_boundary_conditions!(eqn, phiBCs, nothing, time, config)
-    _is_pure_laplacian(eqn) && make_symmetric!(eqn, config)
-    setReference!(deqn, ref, 1, config)
-    isnothing(irelax) || implicit_relaxation!(eqn, phi.values, irelax, nothing, config)
-    # preconditioner update skipped: the PETSc PC owns preconditioning
-    solve_system!(deqn, solversetup, phi, nothing, config)
 end
 
 # bound-equation seams: each component keeps its local residual sums; one exchange of the vector and
@@ -70,8 +56,6 @@ _solve_owned!(deqn, result, component) = begin
     passemble!(deqn.solver, deqn.eqn, deqn.partition; component)
     psolve!(deqn.solver, result.values)
 end
-
-_is_pure_laplacian(eqn) = length(eqn.model.terms) == 1 && eqn.model.terms[1] isa Laplacian
 
 # the residual is taken on x₀, whose ghosts are current (fields are kept synced between solves)
 function Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config)

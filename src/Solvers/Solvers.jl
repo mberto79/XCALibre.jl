@@ -21,6 +21,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
 using XCALibre.ModelFramework
+using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair
 using XCALibre.Solve

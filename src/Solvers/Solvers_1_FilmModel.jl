@@ -152,11 +152,11 @@ function iterate!(solver::Bound{<:FilmModel})
     solve!(U_eqn)
     project_vector_field_to_surface!(U, surfaceNormal, config)
 
-    inverse_diagonal!(rD, U_eqn.eqn)
+    inverse_diagonal!(rD, U_eqn)
     interpolate!(rDf, rD)
-    remove_film_pressure_source!(U_eqn.eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
+    remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho.values[1], h, surfaceNormal, config)
 
-    H!(Hv, U_eqn.eqn)
+    H!(Hv, U_eqn)
     correct_film_velocity!(
         tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
         surfaceNormal, config; include_hydrostatic=false, include_surface=false
@@ -165,7 +165,7 @@ function iterate!(solver::Bound{<:FilmModel})
         # PISO corrector: H is built from the velocity corrected in the previous loop
         # (the predictor in the first loop), so that a converged step satisfies the
         # discrete momentum equation independently of Δt.
-        H!(Hv, U_eqn.eqn)
+        H!(Hv, U_eqn)
 
         correct_film_velocity!(
             tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
@@ -217,7 +217,7 @@ function iterate!(solver::Bound{<:FilmModel})
             P_surf, P_surff, rho.values[1], config
         )
         zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-        correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn.eqn, hf, w, wf, boundaries.h, time, config)
+        correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
     end
 
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
@@ -798,8 +798,8 @@ end
 end
 
 function remove_film_pressure_source!(U_eqn, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rho, h, surfaceNormal, config)
-    cells = get_phi(U_eqn).mesh.cells
-    (; bx, by, bz) = U_eqn.equation
+    cells = U_eqn.unknown.mesh.cells
+    (; bx, by, bz) = U_eqn.eqn.equation
 
     grad!(∇P_hydr)
     grad!(∇P_surf)
@@ -971,8 +971,8 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
 
-    h = h_eqn.model.terms[1].phi
-    convection_term = h_eqn.model.terms[2]
+    h = h_eqn.unknown
+    convection_term = find_term(Divergence, h_eqn)
 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces

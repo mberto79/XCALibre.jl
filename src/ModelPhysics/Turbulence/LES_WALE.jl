@@ -97,7 +97,7 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    turbulence!(les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
 Update the WALE eddy viscosity (algebraic model, no transport equations are solved).
@@ -106,13 +106,12 @@ Update the WALE eddy viscosity (algebraic model, no transport equations are solv
 - `les::WALEModel`: `WALE` LES turbulence model.
 - `model`: Physics model defined by user.
 - `S`: Strain rate tensor.
-- `prev`: Previous field.
 - `time`: current simulation time 
 - `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
 
 """
 function turbulence!(
-    les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    les::WALEModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
 
     mesh = model.domain

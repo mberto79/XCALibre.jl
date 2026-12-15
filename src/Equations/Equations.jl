@@ -12,12 +12,12 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, _terms, _sources
+using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: _krylov_converged
-import XCALibre.Solve: relax!, unwrap_eqn
-import XCALibre.ModelFramework: get_phi
+import XCALibre.Solve: relax!
+import XCALibre.ModelFramework: find_term
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
 import XCALibre.Calculate as Calculate

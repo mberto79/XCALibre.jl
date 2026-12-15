@@ -224,7 +224,7 @@ if TB.name === :cpu
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
         (; U, Uf) = model.momentum
         gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U, buffer=Uf)
-        MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U, Uf), zeros(length(LKEM.cells)), 1, config)
+        MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U, Uf), 1, config)
         (; nu, k, kl, ω) = LKE
         (; σk, σω, σkL, Cω1) = model.turbulence.coeffs
         γ, y, ωn = rans.γ.values, model.turbulence.y.values, model.turbulence.omega.values

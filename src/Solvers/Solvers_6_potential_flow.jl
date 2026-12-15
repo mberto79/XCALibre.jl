@@ -47,7 +47,7 @@ function potential_flow!(
     gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
     Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
         name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p, runtime=config.runtime,
-        relaxation=Explicit(), correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
+        relaxation=nothing, correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
 
     if from_rest # the initial flux comes from the boundary conditions only
         fill!(U.x.values, zero(TF)); fill!(U.y.values, zero(TF)); fill!(U.z.values, zero(TF))
@@ -60,9 +60,7 @@ function potential_flow!(
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
-    correct_mass_flux!(
-        phif, Phi_eqn.eqn, potential_config;
-        previous=boundary_reference(Phi_eqn), time=time_value, nonorthogonal=Phi_eqn.correction)
+    correct_mass_flux!(phif, Phi_eqn, potential_config)
     moments = KernelAbstractions.allocate(backend, TF, length(mesh.cells), 9)
     reconstruct!(U, phif, moments, potential_config)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only

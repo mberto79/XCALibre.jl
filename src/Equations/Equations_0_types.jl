@@ -24,7 +24,7 @@ blends the solution towards it, `φ ← φ₀ + α(φ - φ₀)`. Used by pressur
 """
 struct Explicit end
 
-const RelaxationMode = Union{DiagonalDominance,Implicit,Explicit}
+const RelaxationMode = Union{DiagonalDominance,Implicit,Explicit,Nothing}
 
 """
     NeighbourAverage()
@@ -42,14 +42,6 @@ the other equations of the same kind.
 """
 struct Own end
 
-"""
-    SolveStats
-
-Statistics of one linear solve (one component of a vector unknown): `initial_residual`, the scaled
-residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve; `final_residual` (`NaN` where the linear solver
-does not report it); `iterations` (`-1` where not reported); `converged`; `seconds`, host time of
-the call (the device may still be working when it returns).
-"""
 # explicit part of a ViscousStress term, added to the sources as Source(work, sign)
 struct StressPart{W,M,C,G,B,S}
     work::W
@@ -62,6 +54,14 @@ struct StressPart{W,M,C,G,B,S}
 end
 Adapt.@adapt_structure StressPart
 
+"""
+    SolveStats
+
+Statistics of one linear solve (one component of a vector unknown): `initial_residual`, the scaled
+residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve; `final_residual` (`NaN` where the linear solver
+does not report it); `iterations` (`-1` where not reported); `converged`; `seconds`, host time of
+the call (the device may still be working when it returns).
+"""
 struct SolveStats{F<:Real}
     initial_residual::F
     final_residual::F

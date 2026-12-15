@@ -70,7 +70,7 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F,SO,M,Tu<:Laminar,E,D,BI}
 
 Run turbulence model transport equations.
@@ -79,20 +79,19 @@ Run turbulence model transport equations.
 - `rans::LaminarModel` -- Laminar turbulence model.
 - `model`  -- Physics model defined by user.
 - `S`   -- Strain rate tensor.
-- `prev`  -- Previous field.
 - `time`   -- 
 - `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
               hardware structures set.
 
 """
-function turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time,config
+function turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time,config
     ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
     grad!(S.gradU)
     nothing
 end
 
 function turbulence!(
-    rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, prev, time, config
+    rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
     ) where {T,F<:AbstractCompressible,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
     grad!(S.gradU)
     nothing

@@ -22,7 +22,7 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: Abstra
     gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
     correction::C   # face store of the non-orthogonal correction (`nothing` without correctors)
     presolve::X     # copy of the unknown before the solve (`Explicit()` only)
-    reference::Y    # copy of the unknown before each pass (Extrapolated pressure flux correction)
+    reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
     bounds::BD
     constraint::K   # cell constraints of boundary conditions, called with the assembled equation
     mesh::M
@@ -51,7 +51,7 @@ new one the equation binds and refreshes before each assembly.
 - `name`: name of the unknown, used in messages and `show`.
 - `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`), `runtime`: the mesh, the boundary conditions,
   schemes and solver settings of the unknown, the run settings.
-- `relaxation`: `DiagonalDominance()` (default), `Implicit()` or `Explicit()`.
+- `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
   gradient of the unknown refreshed before each pass.
 - `storage`: `nothing` (new storage), `Own()`, or an equation whose matrix storage is shared.
@@ -94,7 +94,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     end
     seam = wrap_eqn(eqn, mesh, solver, launch_config(unknown); petsc_options, label=String(name))
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
-    reference = relaxation isa Explicit ? (correctors > 0 ? _like(unknown) : presolve) : nothing
+    reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
     correction = correctors > 0 ? FaceScalarField(mesh) : nothing
     F = value_type(mesh)
     N = unknown isa AbstractVectorField ? 3 : 1
@@ -102,7 +102,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, constraint, mesh, clock, runtime,
-        something(old, unknown), something(rho_old, _rho_term(time_term, terms).flux), limit, stress, state)
+        something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress, state)
     register!(region, e)
     e
 end
@@ -177,9 +177,7 @@ end
 _with_stress(sources, ::Nothing) = sources
 _with_stress(sources, s) = (sources..., Source(s.work, s.sign))
 
-# old accessors, for code that still takes the assembled ModelEquation
-get_phi(e::Equation) = e.unknown
-unwrap_eqn(e::Equation) = e.eqn
+find_term(::Type{K}, e::Equation) where K = find_term(K, e.eqn.model.terms)
 
 _is_time(::Operator{<:Any,<:Any,<:Any,<:Time}) = true
 _is_time(_) = false
@@ -190,18 +188,12 @@ function _time_term(name, t, rest...)
     any(_is_time, rest) && throw(ArgumentError("equation $name has more than one Time term"))
     t
 end
-_rho_term(::Nothing, terms) = first(terms)
-_rho_term(t, terms) = t
-
-_laplacian_scheme(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}) = t.type
-_is_laplacian(::Operator{<:Any,<:Any,<:Any,<:Laplacian}) = true
-_is_laplacian(_) = false
 
 function _check_correctors(name, correctors, grad, terms)
     correctors ≥ 0 || throw(ArgumentError("equation $name: correctors must be ≥ 0, got $correctors"))
     correctors == 0 && return nothing
     isnothing(grad) && throw(ArgumentError("equation $name: correctors = $correctors needs the bound gradient of $name (grad=)"))
-    any(_is_laplacian, terms) || throw(ArgumentError("equation $name: correctors = $correctors needs a Laplacian term"))
+    isnothing(find_term(Laplacian, terms)) && throw(ArgumentError("equation $name: correctors = $correctors needs a Laplacian term"))
     nothing
 end
 
@@ -211,10 +203,14 @@ _storage(e::Equation, phi, mesh, bcs) = _storage(e.eqn, phi, mesh, bcs)
 _storage(e::ModelEquation, phi, mesh, bcs) = e.equation
 _storage(e::AbstractEquation, phi, mesh, bcs) = e
 
-_model_kind(::AbstractScalarField) = ScalarModel()
-_model_kind(::AbstractVectorField) = VectorModel()
 _first_dir(::AbstractScalarField) = ()
 _first_dir(::AbstractVectorField) = (XDir(),)
+
+# an Extrapolated patch of a scalar takes the unknown before each pass as its face value, which the
+# face-flux correction reads: the pre-solve copy when there is a single pass
+_reference(needed, presolve, correctors, phi::AbstractVectorField) = nothing
+_reference(needed, presolve, correctors, phi) = !needed ? nothing :
+    isnothing(presolve) || correctors > 0 ? _like(phi) : presolve
 
 _like(phi::ScalarField) = similar(phi.values)
 _like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector unknown is not supported"))
@@ -239,7 +235,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
     end
     println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(bc.ID), ")") for bc ∈ e.bcs), ", "))
     println(io, "  solver     ", nameof(typeof(e.setup.solver)), ", ", nameof(typeof(e.setup.preconditioner)),
-        ", relax ", e.setup.relax, ", ", nameof(typeof(e.relaxation)), "()",
+        ", relax ", e.setup.relax, ", ", _relaxation_string(e.relaxation),
         e.correctors > 0 ? ", correctors $(e.correctors)" : "",
         isnothing(e.bounds) ? "" : ", bounds $(nameof(typeof(e.bounds)))()")
     print(io, "  last solve ", join((@sprintf("residual %.3e", s.initial_residual) for s ∈ e.stats), ", "))
@@ -247,6 +243,8 @@ end
 Base.show(io::IO, e::Equation) = print(io, "Equation(", e.name, ")")
 
 _term_string(kind) = string(kind, "(…)")
+_relaxation_string(::Nothing) = "no relaxation"
+_relaxation_string(r) = string(nameof(typeof(r)), "()")
 # the implicit part of a ViscousStress term is its Laplacian on the stress viscosity
 _shown_kind(t, ::Nothing) = _kind(t)
 _shown_kind(t, s) = t.type isa Laplacian && t.flux === s.mu ? :ViscousStress : _kind(t)

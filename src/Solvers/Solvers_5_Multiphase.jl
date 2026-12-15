@@ -103,9 +103,9 @@ function setup(algorithm::MULTIPHASE, state)
     # p_rgh takes the pressure schemes; it is not under-relaxed
     p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);
         name=:p_rgh, region=state.region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
-        relaxation=Explicit())
+        relaxation=nothing)
 
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn.eqn, config; region=state.region)
+    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
 
     div_Hv = Div(mdotf; mesh, result=divHv)
     nueff = FaceScalarField(mesh) # the solver's own: the one above only seeds mueff
@@ -153,7 +153,7 @@ function setup(algorithm::MULTIPHASE, state)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=Uf) # reuses Uf
     rD     = ScalarField(mesh)
-    tflux = TimeFlux(U_eqn.eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
     (; model, config, transpose_stress, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
@@ -243,11 +243,11 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     solve!(U_eqn, -∇p_rgh)
 
-    inverse_diagonal!(rD, U_eqn.eqn)
+    inverse_diagonal!(rD, U_eqn)
     interpolate!(rDf, rD)
 
     for i ∈ 1:inner_loops
-        H!(Hv, U_eqn.eqn)
+        H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
         time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
         phi_gf!(phi_gf, rho, ghf, rDf, model, config)
@@ -259,8 +259,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
         solve!(p_eqn; reference=pref)
 
         grad!(∇p_rgh)
-        correct_mass_flux_mp!(
-            mdotf, p_eqn.eqn, config; previous=boundary_reference(p_eqn), time=time)
+        correct_mass_flux!(mdotf, p_eqn, config)
         pressure_grad!(p_rgh, ∇p_rghf_deconstructed, phi_gf, rDf, config)
         reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
         correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
@@ -1068,32 +1067,6 @@ end
 
     face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho - sigma * kappaf[i] * snGrad_a)
 end
-
-
-function correct_mass_flux_mp!(mdotf, p_eqn, config; previous, time=nothing)
-    # sngrad = FaceScalarField(mesh)
-    (; faces, cells, boundary_cellsID) = mdotf.mesh
-
-    p = p_eqn.model.terms[1].phi
-
-    n_faces = length(faces)
-    n_bfaces = length(boundary_cellsID)
-    n_ifaces = n_faces - n_bfaces
-
-    pterm = laplacian_term(p_eqn.model.terms)
-    launch!(_correct_mass_flux!, n_ifaces,
-        mdotf, p, pterm.flux, pterm.sign, mdotf.mesh.face_gDiff, faces, n_bfaces)
-
-    p_BCs = config.boundaries.p_rgh # this line had to be changed from ".p"
-    for BC ∈ p_BCs
-        correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
-    end
-
-    correct_boundary_mass_flux!(
-        mdotf, p_eqn, p_BCs, config.boundaries.U, previous, time, config)
-end
-
-
 
 
 function compute_DUmDt!(DUmDt, U, U_prev, gradU, dt, config)

@@ -10,9 +10,8 @@ rank = MPI.Comm_rank(comm)
 # test_halo_subcomm: halos on a sub-communicator; test_mixed_precision: Float32 PETSc corrections
 # for Float64 fields; test_les_wale: nut on owned and ghost cells; test_godunov: one smoke case
 # (full set: test_godunov_full.jl); test_failure last: errors on all ranks, most likely to hang
-const FILES = !isempty(ARGS) ? ARGS : ["test_partition.jl", "test_halo.jl", "test_halo_subcomm.jl", "test_assembly.jl", "test_laplace.jl",
-    "test_psimple.jl", "test_perf.jl", "test_transpose_stress.jl",
-    "test_linear_upwind.jl", "test_forces.jl",
+const FILES = !isempty(ARGS) ? ARGS : ["test_partition.jl", "test_halo.jl", "test_halo_subcomm.jl", "test_assembly.jl",
+    "test_psimple.jl", "test_perf.jl", "test_forces.jl",
     "test_bound.jl", "test_godunov.jl", "test_unsupported.jl", "test_mixed_precision.jl",
     "test_les_wale.jl", "test_integrals.jl", "test_crank_nicolson.jl", "test_postprocess.jl",
     "test_krylov_breakdown.jl", "test_solve_warning.jl", "test_preconditioner_paths.jl", "test_stops.jl", "test_failure.jl"]

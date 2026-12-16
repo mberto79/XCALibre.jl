@@ -197,7 +197,7 @@ end
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
 # of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
 old_pressure_flux!(::Nothing, args...) = nothing
-function old_pressure_flux!(op::Equations.OldPressure, d, rD, rDf, BCs, time)
+function old_pressure_flux!(op, d, rD, rDf, BCs, time)
     iszero(op.state.clock.v[3]) && return nothing
     (; w, wf) = d
     g = op.dgradp
@@ -211,7 +211,7 @@ function old_pressure_flux!(op::Equations.OldPressure, d, rD, rDf, BCs, time)
 end
 
 add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
-function add_old_pressure_flux!(phi, op::Equations.OldPressure, mask)
+function add_old_pressure_flux!(phi, op, mask)
     F = eltype(phi.values)
     c = F(op.state.clock.v[3])
     iszero(c) && return nothing

@@ -13,15 +13,7 @@ struct DdtCorrection{U,R,M,F,V,W,S,K,P,O}
     phi::S
     mask::K     # faces corrected: interior and the owning faces of connections
     pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
-    pold::O     # Crank-Nicolson: change of the old pressure (`nothing` for other schemes)
-end
-
-# Crank-Nicolson: the change of the old pressure and of its cell gradient (as held in ddtⁿ) over the step before
-struct OldPressure{S,C,V,F}
-    state::S    # the Time operator's CNState (its clock holds c of the step)
-    dp::C       # pⁿ - pⁿ⁻¹
-    dgradp::V   # ∇pⁿ - ∇pⁿ⁻¹
-    phi::F      # scratch
+    pold::O     # Crank-Nicolson: change of the old pressure over the step before (`nothing` for other schemes)
 end
 
 _transient(::Nothing) = false
@@ -60,7 +52,8 @@ function _old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, pressure,
     p, ∇p = pressure
     g = ∇p.result
     p0, g0 = old(region, p), old(region, g)
-    op = OldPressure(term.state, ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh))
+    # c of the step on the Time operator's clock; dp = pⁿ - pⁿ⁻¹ and dgradp of the cell gradient (as held in ddtⁿ)
+    op = (; state=term.state, dp=ScalarField(mesh), dgradp=VectorField(mesh), phi=FaceScalarField(mesh))
     # before the shift, while the old levels hold pⁿ⁻¹ and ∇pⁿ⁻¹
     on_step_start!(region, () -> _pressure_change!(op, p, p0, g, g0))
     op

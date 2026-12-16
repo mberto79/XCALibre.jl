@@ -227,8 +227,8 @@ end
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
 # lid-driven cavity, steady by t = 8, Δt 100 times apart; cpiso!: an isothermal closed box at Mach 0.003, p about its mean.
 # Euler: the cells' old-time source gives 6.0e-2 of the lid speed (pressure 0.38), the weighted face correction 2.8e-2
-# (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh). BDF2 corrects ρⁿUⁿ/Δt at weight 1
-# against its diagonal a₀ = 3/2: 5.1e-2 (0.32, cpiso! 0.38) (journal)
+# (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh). BDF2 carries both old fluxes in full
+# (θ_f < 1 only where the spatial a_P < 0): 2.6e-3 (0.017, cpiso! 0.020)
 const CAV = test_mesh_2d(16, 16)
 
 function cavity(tb, dt, scheme, alg; tend=8.0)
@@ -261,15 +261,16 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler, BDF2) i
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
         fine = cavity(TB, 0.002, scheme, alg)
-        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2 broken=scheme === BDF2
-        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25 broken=scheme === BDF2
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
     end
 end
 
 if TB.name === :cpu
     # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
-    # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps)
-    @testset "Δt-consistent face flux stable on a graded mesh" begin
+    # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps);
+    # BDF2 at θ_f = 1 or min(1, Δt/(ρ_f·rD_f)) too (max|Ux| 1e7, 2e6 after 500 steps)
+    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler, BDF2)
         mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
         model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-5), turbulence=RANS{Laminar}(),
             energy=Energy{Isothermal}(), domain=mesh)
@@ -278,7 +279,7 @@ if TB.name === :cpu
             p=[Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:wall), Dirichlet(:top, 0.0), Empty(:frontAndBack)])
         s(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-8, atol=1e-10, relax=1.0)
         config = Configuration(solvers=(U=s(Bicgstab()), p=s(Cg())),
-            schemes=(U=Schemes(time=Euler, divergence=Linear), p=Schemes(time=Euler)), hardware=backend_hardware(TB),
+            schemes=(U=Schemes(time=scheme, divergence=Linear), p=Schemes(time=scheme)), hardware=backend_hardware(TB),
             boundaries=assign(region=mesh, bcs), runtime=Runtime(iterations=500, write_interval=-1, time_step=0.003))
         initialise!(model.momentum.U, [1.0, 0.0, 0.0])
         initialise!(model.momentum.p, 0.0)

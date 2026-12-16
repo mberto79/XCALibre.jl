@@ -23,7 +23,8 @@ import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise
-using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient
+using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
+    ddt_weights, OldSum
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt

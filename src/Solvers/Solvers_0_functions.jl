@@ -142,18 +142,17 @@ function consistent_H!(Hv, rDt, rD, ∇p, config)
 end
 
 ## TIME-CONSISTENT FACE FLUX
-# The face flux interpolates H/a_P, whose old-time source rD·ρⁿUⁿ/Δt is a cell value; on interior
-# and periodic faces it is moved towards rD_f·ṁⁿ/Δt, the face's own old flux (`_time_flux_weight`).
-# BDF2 too, at weight 1 (not its a₀, so its steady state depends on Δt): weight a₀ loses order under c_f (journal).
+# The face flux interpolates H/a_P, whose old-time source rD·Σₖ aₖρᵏUᵏ/Δt is a cell value; on interior
+# and periodic faces it is moved towards rD_f·Σₖ aₖṁᵏ/Δt, the face's own old fluxes (`_time_flux_weight`).
 
 """
     ddt_correction!(flux, rD, rDf, U_eqn)
 
 Corrects the face `flux` of the interpolated `H/a_P` of the momentum equation `U_eqn` (bound with
 `ddt_correction=`) for its old-time source: on interior faces and connections the face value
-`rDf·ṁⁿ/Δt` replaces the interpolated `rD·ρⁿUⁿ/Δt`. Called in each pressure corrector, after
-`face_coefficient!` set `rD` and `rDf` (the face value of `rD` before any density factor). It does
-nothing in a steady run.
+`rDf·Σₖ aₖṁᵏ/Δt` replaces the interpolated `rD·Σₖ aₖρᵏUᵏ/Δt` (`aₖ` of the time scheme). Called in
+each pressure corrector, after `face_coefficient!` set `rD` and `rDf` (the face value of `rD` before any
+density factor). It does nothing in a steady run.
 """
 ddt_correction!(flux, rD, rDf, U_eqn) = _ddt_correction!(U_eqn.ddt, flux, rDf, U_eqn.clock)
 
@@ -162,8 +161,10 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     dt = eltype(flux.values)(clock.dt)
     (; phiw, phi, mask, pairs) = d
     r = isnothing(d.rhof) ? one(dt) : d.rhof.values
-    m = _mass_values(d.m0)
-    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, m, phiw.values, dt)*
+    a0, a = _old_weights(d.scheme, clock, typeof(dt))
+    m = Base.broadcasted(OldSum(a), map(_mass_values, d.m0)...)
+    weight = _flux_weight(d.scheme)
+    @. phi.values = ifelse(mask, weight(rDf.values, r, m, phiw.values, dt, a0)*
         (rDf.values*m/dt - phiw.values), zero(dt))
     add_old_pressure_flux!(phi, d.pold, mask)
     @. flux.values += phi.values
@@ -174,24 +175,33 @@ end
 _mass_values(m::FaceScalarField) = m.values
 _mass_values((rhof, flux)::Tuple) = Base.broadcasted(*, rhof.values, flux.values)
 
-# the parts of the correction that depend on rD alone, once per rD: the face flux of rD·ρⁿUⁿ/Δt and the
+# (a₀, (a₁, ...)) of the old levels in H/a_P; Crank-Nicolson's is Euler's
+_old_weights(s, clock, F) = (one(F), (one(F),))
+function _old_weights(s::BDF2, clock, F)
+    a0, a = ddt_weights(s, StepData(clock))
+    F(a0), map(F, a)
+end
+
+# the parts of the correction that depend on rD alone, once per rD: the face flux of rD·Σₖ aₖρᵏUᵏ/Δt and the
 # Crank-Nicolson old pressure flux
 ddt_coefficients!(::Nothing, rD, rDf, BCs, clock) = nothing
 function ddt_coefficients!(d::Equations.DdtCorrection, rD, rDf, BCs, clock)
     dt = eltype(rDf.values)(clock.dt)
     (; w, wf, phiw) = d
-    _old_momentum!(w, rD, d.rho0, d.U0, dt)
+    a = last(_old_weights(d.scheme, clock, typeof(dt)))
+    r = map(ρ -> ρ.values, d.rho0)
+    _old_momentum!(w.x.values, rD, a, r, map(U -> U.x.values, d.U0), dt)
+    _old_momentum!(w.y.values, rD, a, r, map(U -> U.y.values, d.U0), dt)
+    _old_momentum!(w.z.values, rD, a, r, map(U -> U.z.values, d.U0), dt)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, clock.time, launch_config(wf))
     flux!(phiw, wf)
     old_pressure_flux!(d.pold, d, rD, rDf, BCs, clock.time)
 end
 
-function _old_momentum!(w, rD, rho0, U0, dt)
-    r = rho0.values
-    @. w.x.values = rD.values*(r*U0.x.values)/dt
-    @. w.y.values = rD.values*(r*U0.y.values)/dt
-    @. w.z.values = rD.values*(r*U0.z.values)/dt
+function _old_momentum!(w, rD, a, r, U, dt)
+    ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ, u), r, U)...)
+    @. w = rD.values*ρU/dt
 end
 
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
@@ -252,12 +262,22 @@ end
 # Carried in full, the face memory evolves the mismatch e = ṁⁿ - (ρU)ⁿ_f·S as e ← (ρ_f·rD_f/Δt)·e,
 # which grows where a_P < ρV/Δt (Linear convection on graded meshes). θ_f = min(1, Δt/(ρ_f·rD_f))
 # bounds that gain by one; c_f = 1 - min(|e|/|ṁⁿ|, 1) damps faces whose old and cell fluxes differ.
-@inline function _time_flux_weight(rDf, rhof, m, phi, dt)
+@inline function _time_flux_weight(rDf, rhof, m, phi, dt, a0)
     e = m - phi*dt/rDf
     θ = min(one(dt), dt/(rhof*rDf))
     c = one(dt) - min(abs(e)/(abs(m) + eps(typeof(dt))^2), one(dt))
     θ*c
 end
+_flux_weight(s) = _time_flux_weight
+
+# BDF2: e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt, Schur-stable iff g·a₀ < 1 (a₀ = a₁ - |a₂|); with
+# x = Δt/(a₀ρ_f·rD_f) < 1 only where the spatial a_P < 0, θ_f = x/(2 - x) gives g·a₀ = 1/(2 - x). No c_f: it damps
+# per step, so the steady state would depend on Δt
+@inline function _bdf2_flux_weight(rDf, rhof, m, phi, dt, a0)
+    x = dt/(a0*rhof*rDf)
+    ifelse(x < 1, x/(2 - x), one(x))
+end
+_flux_weight(::BDF2) = _bdf2_flux_weight
 
 # ν_t and ν_eff of the current fields, for time schemes that extrapolate the explicit terms
 explicit_terms(turbulenceModel, model, S, nueff, nu, time, config) = () -> begin

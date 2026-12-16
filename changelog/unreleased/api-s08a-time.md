@@ -6,4 +6,4 @@
 * changed: `discretise!` takes `clock=` in place of `time=`; a standalone `Equation` takes its time step from `runtime`, and a transient term without one is an error.
 * changed: `multiphase!` accepts `outer_loops > 1`: every pass starts MULES from the volume fraction at the step start.
 * added: A time scheme is a type with `ddt_diagonal` and `ddt_source` (and `keeps_rate`); one `Time` operator assembles every scheme. `StepData` carries `history`.
-* added: `BDF2()` time scheme (`Schemes(time=BDF2)`) for `piso!`, `cpiso!` and transient `laplace!`: second order, variable steps, no rate kept; other solvers reject it.
+* added: `BDF2()` time scheme (`Schemes(time=BDF2)`) for `piso!`, `cpiso!` and transient `laplace!`: second order, variable steps, steady state independent of Δt; other solvers reject it.

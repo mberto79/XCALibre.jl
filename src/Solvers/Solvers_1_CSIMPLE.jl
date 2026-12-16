@@ -195,8 +195,8 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     if model.fluid isa Compressible
         flux!(pconv, Hvf)
+        copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
         @. pconv.values *= Psif.values
-        flux!(mdotf, Hvf)
         @. mdotf.values *= rhof.values
         interpolate!(pface)
         @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values

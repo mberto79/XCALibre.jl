@@ -78,7 +78,7 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, AfterMomentum())
 
     # Pressure correction setup (outside corrector loop)
-    face_coefficient!(rhorDf, rD, U_eqn, boundaries.U)
+    face_coefficient!(rhorDf, rD, U_eqn, boundaries.U, tflux)
     @. rhorDf.values *= rhof.values
 
     for i ∈ 1:inner_loops
@@ -88,16 +88,15 @@ function iterate!(solver::Bound{<:CPISO})
 
         if model.fluid isa Compressible
             flux!(pconv, Hvf)
-            time_flux!(tflux, pconv, rD, boundaries.U, time, config; rhof=rhof)
+            time_flux!(tflux, pconv; rhof)
+            copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
             @. pconv.values *= Psif.values
-            flux!(mdotf, Hvf)
-            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
             @. mdotf.values *= rhof.values
             interpolate!(pface)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
         else
             flux!(mdotf, Hvf)
-            time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
+            time_flux!(tflux, mdotf; rhof)
             @. mdotf.values *= rhof.values
         end
         div!(div_Hv)

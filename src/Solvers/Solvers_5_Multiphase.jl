@@ -237,12 +237,12 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     solve!(U_eqn, -∇p_rgh)
 
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U, tflux)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
-        time_flux!(tflux, mdotf, rD, boundaries.U, time, config; rhof=rhof)
+        time_flux!(tflux, mdotf; rhof)
         phi_gf!(phi_gf, rho, ghf, rDf, model, config)
         mp_model isa VOF && surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
         @. mdotf.values += phi_gf.values

@@ -69,12 +69,12 @@ function iterate!(solver::Bound{<:PISO})
 
     solve!(U_eqn, -∇p)
 
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U, tflux)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
-        time_flux!(tflux, mdotf, rD, boundaries.U, time, config)
+        time_flux!(tflux, mdotf)
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)

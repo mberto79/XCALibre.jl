@@ -150,6 +150,7 @@ struct TimeFlux{F,V,W,M,P,T,O}
     w::V        # scratch: rD·ρⁿUⁿ/Δt
     wf::W
     rDf::F
+    phiw::F     # flux of the face-interpolated w
     phi::F
     mask::M     # faces corrected: interior and the owning faces of connections
     pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
@@ -189,7 +190,7 @@ function TimeFlux(U_eqn::Equation, mesh, BCs)
     end
     backend = _get_backend(mesh)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
-        FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
+        FaceScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
         _old_pressure(U_eqn.time_term.type, mesh))
 end
@@ -209,23 +210,32 @@ function begin_time_flux!(tf::TimeFlux, mdotf, U, rho, rhof, dt; pressure=nothin
     nothing
 end
 
-# in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
-# `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
-time_flux!(::Nothing, args...; kwargs...) = nothing
-function time_flux!(tf::TimeFlux, flux, rD, BCs, time, config; rhof=nothing)
-    dt = eltype(flux.values)(tf.dt[1])
-    (; w, wf, uold, rDf, phi, mold, mask, pairs) = tf
+# the parts of the time flux that depend on rD alone, once per rD: the face flux of rD·ρⁿUⁿ/Δt, the face
+# rD_f (a copy of the face coefficient `rDf` before any scaling) and the Crank-Nicolson old pressure flux
+time_flux_coefficients!(::Nothing, rD, rDf, BCs, time) = nothing
+function time_flux_coefficients!(tf::TimeFlux, rD, rDf, BCs, time)
+    dt = eltype(rDf.values)(tf.dt[1])
+    (; w, wf, uold, phiw) = tf
     @. w.x.values = rD.values*uold.x.values/dt
     @. w.y.values = rD.values*uold.y.values/dt
     @. w.z.values = rD.values*uold.z.values/dt
     interpolate!(wf, w)
-    correct_boundaries!(wf, w, BCs, time, config)
-    flux!(phi, wf)
-    interpolate!(rDf, rD, Linear(), nothing, BCs)
+    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
+    flux!(phiw, wf)
+    copyto!(tf.rDf.values, rDf.values)
+    old_pressure_flux!(tf.pold, tf, rD, BCs, time)
+end
+
+# in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
+# `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
+time_flux!(::Nothing, args...; kwargs...) = nothing
+function time_flux!(tf::TimeFlux, flux; rhof=nothing)
+    dt = eltype(flux.values)(tf.dt[1])
+    (; rDf, phiw, phi, mold, mask, pairs) = tf
     r = isnothing(rhof) ? one(dt) : rhof.values
-    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phi.values, dt)*
-        (rDf.values*mold.values/dt - phi.values), zero(dt))
-    old_pressure_flux!(phi, tf.pold, tf, rD, BCs, time, config)
+    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phiw.values, dt)*
+        (rDf.values*mold.values/dt - phiw.values), zero(dt))
+    add_old_pressure_flux!(phi, tf.pold, mask)
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
@@ -249,27 +259,32 @@ end
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
 # of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
-old_pressure_flux!(phi, ::Nothing, args...) = nothing
-function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
-    F = eltype(phi.values)
-    c = F(op.state.clock.v[3])
-    iszero(c) && return nothing
-    (; w, wf, rDf, mask) = tf
+old_pressure_flux!(::Nothing, args...) = nothing
+function old_pressure_flux!(op::OldPressure, tf, rD, BCs, time)
+    iszero(op.state.clock.v[3]) && return nothing
+    (; w, wf, rDf) = tf
     g = op.dgradp
     @. w.x.values = rD.values*g.x.values
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
     interpolate!(wf, w)
-    correct_boundaries!(wf, w, BCs, time, config)
+    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
     flux!(op.phi, wf)
-    compact_pressure_flux!(op.phi, op.dp, rDf, BCs, config)
+    compact_pressure_flux!(op.phi, op.dp, rDf, BCs)
+end
+
+add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
+function add_old_pressure_flux!(phi, op::OldPressure, mask)
+    F = eltype(phi.values)
+    c = F(op.state.clock.v[3])
+    iszero(c) && return nothing
     @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
     nothing
 end
 
 # phif -= rD_f·(∇p)_f·S with the compact face gradient of the pressure Laplacian, on interior faces
 # and the owning face of each connection
-function compact_pressure_flux!(phif, p, rDf, BCs, config)
+function compact_pressure_flux!(phif, p, rDf, BCs)
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
@@ -339,9 +354,10 @@ end
 # NEW SECTION: pressure correction
 
 # rD = V/a_P and its face value, shared on the connections of `bcs`
-function face_coefficient!(rDf, rD, U_eqn, bcs)
+function face_coefficient!(rDf, rD, U_eqn, bcs, tflux=nothing)
     inverse_diagonal!(rD, U_eqn)
     interpolate!(rDf, rD, Linear(), nothing, bcs)
+    time_flux_coefficients!(tflux, rD, rDf, bcs, U_eqn.clock.time)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one

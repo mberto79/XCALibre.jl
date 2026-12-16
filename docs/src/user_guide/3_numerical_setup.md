@@ -26,6 +26,7 @@ print_tree(AbstractScheme) # hide
 | SteadyState | sets the time derivative to zero |
 | Euler | First order implicit Euler scheme (implicit)|
 | CrankNicolson | Second order trapezoidal scheme (implicit); `CrankNicolson(ψ)` with an off-centring coefficient `ψ` |
+| BDF2 | Second order backward differentiation (implicit), damps stiff modes; `piso!`, `cpiso!` and transient `laplace!` |
 
 `CrankNicolson` evaluates every term of an equation at the new time level ``t^{n+1}`` and takes the time derivative as
 
@@ -42,6 +43,14 @@ where the time derivative of the previous step is kept by the equation's `Time` 
 - `relax` below 1 changes the equations solved in each step and lowers the order for either scheme.
 - With `AdaptiveTimeStepping`, let the time step change gradually (`maxGrow` and `minShrink` close to 1).
 - Use one time scheme for every field: combining `CrankNicolson` and `Euler` raises an `ArgumentError`. `CrankNicolson` also raises an `ArgumentError` in `multiphase!` (explicit first-order volume-fraction transport), `filmModel!` (explicit first-order film coupling), `godunov!` (turbulence transport split from the explicit flow update) and the steady solvers.
+
+`BDF2` (`Schemes(time=BDF2)`) also evaluates every term at ``t^{n+1}``, from the two previous levels, with ``r = \Delta t^n/\Delta t^{n-1}``:
+
+```math
+\left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = \frac{1}{\Delta t^n}\left(\frac{1 + 2r}{1 + r}(\rho\phi)^{n+1} - (1 + r)(\rho\phi)^n + \frac{r^2}{1 + r}(\rho\phi)^{n-1}\right).
+```
+
+It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart`, is a backward-Euler step, and a second `run!` continues with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `cpiso!` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: second order needs several `outer_loops` (8 in the tests; 2 suffice for `CrankNicolson`).
 ---
 #### Laplacian schemes
 

@@ -54,7 +54,7 @@ function setup(algorithm::CPISO, state)
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
 end
 
-supports(::Type{<:CPISO}, ::CrankNicolson) = true
+supports(::Type{<:CPISO}, ::Union{CrankNicolson,BDF2}) = true
 step_dt(solver::Bound{<:CPISO}) = time_step(solver.dt_control)
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)

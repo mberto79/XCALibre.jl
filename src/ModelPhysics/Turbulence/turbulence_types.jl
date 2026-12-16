@@ -58,9 +58,9 @@ _eddy_fields(t) = hasproperty(t, :nutf) ? (t.nut, t.nutf) : ()
 _lag_pairs(m, model) = hasproperty(m, :levels) && !isnothing(m.levels) ?
     Tuple(m.levels.lag[k] => getproperty(model.turbulence, k) for k ∈ keys(m.levels.lag)) : ()
 
-# a transport model's lagged copies and old levels of its fields, for Crank-Nicolson only
-scheme_levels(scheme, fields, mesh) = scheme isa CrankNicolson ?
-    (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing
+# a transport model's lagged copies and old levels of its fields, under a scheme that predicts
+scheme_levels(scheme, fields, mesh) = isnothing(Discretise.predictor(ModelFramework._scheme_instance(scheme))) ? nothing :
+    (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields))
 
 # coefficients from the lagged copies (kept positive), old levels kept for the Time terms
 lagged_coefficients!(::Nothing, fields) = nothing

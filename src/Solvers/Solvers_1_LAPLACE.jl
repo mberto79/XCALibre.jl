@@ -21,7 +21,7 @@ struct HeatConduction <: AbstractAlgorithm end
 
 built_on(::Type{<:HeatConduction}) = :energy
 default_algorithm(::Conduction, time) = HeatConduction()
-supports(::Type{HeatConduction}, ::CrankNicolson) = true
+supports(::Type{HeatConduction}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{HeatConduction}) = true
 
 function setup(::HeatConduction, state)

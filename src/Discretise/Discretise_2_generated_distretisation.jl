@@ -193,6 +193,7 @@ end
 end
 @inline _zero_source(prev, F) = zero(F)
 @inline _zero_source(prev::AbstractVectorField, F) = zero(SVector{3,F})
+@inline _zero_source(prev::Tuple, F) = _zero_source(first(prev), F)
 @inline _add_source(B::Number, b, F) = B + F(b)
 @inline _add_source(B::SVector, b, F) = B .+ F.(b)
 

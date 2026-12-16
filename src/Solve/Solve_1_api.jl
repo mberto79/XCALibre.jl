@@ -273,7 +273,7 @@ The discretisation schemes of one field, given per field name in `Configuration(
 
 # Inputs
 
-- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`)
+- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`, `BDF2()`)
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`

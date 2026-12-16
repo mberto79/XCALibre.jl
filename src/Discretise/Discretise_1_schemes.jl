@@ -47,6 +47,28 @@ keeps_rate(scheme) = false
 @inline ddt_diagonal(::Euler, ρ, vol, step) = ρ*(new_volume(vol)/step.dt)
 @inline ddt_source(::Euler, ρφ_olds, rate_old, vol, step) = ρφ_olds[1]*(old_volume(vol, 1)/step.dt)
 
+# ∂ρφ/∂t = (a₀ρφⁿ⁺¹ - Σₖ aₖρφₖ)/Δt for a scheme without a rate: the rates (ddt!) combine old levels with these weights
+@inline ddt_weights(::Euler, step) = (1, (1,))
+@inline function ddt_weights(::BDF2, step)
+    T = typeof(step.dt)
+    step.history < 2 && return (one(T), (one(T), zero(T))) # first step of a run: backward Euler
+    r = step.dt/step.dt_prev
+    ((1 + 2r)/(1 + r), (1 + r, -r^2/(1 + r)))
+end
+
+# Σₖ aₖxₖ, and its elementwise form over arrays of the levels
+@inline old_sum(a::Tuple{Any}, x::Tuple{Any}) = a[1]*x[1]
+@inline old_sum(a::Tuple, x::Tuple) = a[1]*x[1] + old_sum(Base.tail(a), Base.tail(x))
+struct OldSum{A}
+    a::A
+end
+@inline (s::OldSum)(x...) = old_sum(s.a, x)
+
+# grouped as Euler's, so the backward-Euler first step is Euler's to the bit
+@inline ddt_diagonal(s::BDF2, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
+@inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
+    (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
+
 # TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
 @inline function scheme!(
     term::Operator{F,P,I,<:Time},
@@ -69,6 +91,7 @@ end
 
 @inline _ρφ_olds(::Val{0}, prev, rho_prev, cID) = ()
 @inline _ρφ_olds(::Val{1}, prev, rho_prev, cID) = (rho_prev[cID]*prev[cID],)
+@inline _ρφ_olds(::Val{2}, prev, rho_prev, cID) = (rho_prev[1][cID]*prev[1][cID], rho_prev[2][cID]*prev[2][cID])
 
 # LAPLACIAN
 

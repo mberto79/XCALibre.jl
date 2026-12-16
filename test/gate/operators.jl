@@ -146,6 +146,31 @@ if TB.name === :cpu
         @test all(iszero, veqn.equation.bz)
     end
 
+    @testset "BDF2: exact for quadratics in time under unequal steps (scalar, vector); first step backward Euler" begin
+        mesh = test_mesh_2d(4, 3)
+        n = length(mesh.cells)
+        V = [c.volume for c ∈ mesh.cells]
+        a, c = sin.(1:n), cos.(1:n)
+        φ(t) = a .* t^2 .+ c .* t
+        t0, t1, t2 = 0.4, 0.6, 0.9 # Δtⁿ⁻¹ = 0.2, Δtⁿ = 0.3
+        clock = Clock(Float64; time=t2, dt=t2 - t1)
+        clock.dt_prev = t1 - t0
+        level(t) = (s = ScalarField(mesh); s.values .= φ(t); s)
+        vlevel(t) = (v = VectorField(mesh); v.y.values .= φ(t); v)
+        one_ = ConstantScalar(1.0)
+        zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
+        eqn = (Time{BDF2}(one_, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(ScalarField(mesh), assign(region=mesh, (phi=zg,)).phi)
+        U = VectorField(mesh)
+        veqn = (Time{BDF2()}(one_, U) == Source(VectorField(mesh))) → VectorEquation(U, assign(region=mesh, (U=zg,)).U)
+        for (history, rate) ∈ ((2, 2a .* t2 .+ c), (1, (φ(t2) .- φ(t1)) ./ (t2 - t1)))
+            clock.history = history
+            discretise!(eqn, (level(t1), level(t0)), CFG; rho_prev=(one_, one_), clock)
+            @test dense(eqn.equation.A)*φ(t2) .- eqn.equation.b ≈ V .* rate
+            discretise!(veqn, (vlevel(t1), vlevel(t0)), CFG; rho_prev=(one_, one_), clock)
+            @test dense(XCALibre.ModelFramework._A0(veqn))*φ(t2) .- veqn.equation.by ≈ V .* rate && all(iszero, veqn.equation.bx)
+        end
+    end
+
     @testset "Laplacian: assembled A and b against hand values; +Laplacian negates them" begin
         mesh = test_mesh_2d(3, 3) # unit square: internal Γ A/δ = 1, boundary δ = 1/6 gives 2
         bcs = assign(region=mesh, (T=[Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)).T

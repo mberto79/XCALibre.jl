@@ -111,13 +111,13 @@ function _check_time_schemes(A, schemes, transient)
         transient || s isa SteadyState || throw(ArgumentError(
             "$(nameof(typeof(s))) needs a transient run: a steady run has no time levels; use SteadyState"))
     end
-    cn = any(s -> s isa CrankNicolson, schemes)
     for s ∈ schemes
         supports(A, s) || throw(ArgumentError(
             "$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))
     end
-    cn && any(s -> s isa Euler, schemes) && throw(ArgumentError(
-        "CrankNicolson and Euler cannot be combined: use the same time scheme for every field"))
+    kinds = unique(nameof(typeof(s)) for s ∈ schemes if !(s isa SteadyState))
+    length(kinds) > 1 && throw(ArgumentError(
+        "$(join(kinds, " and ")) cannot be combined: use the same time scheme for every field"))
     nothing
 end
 

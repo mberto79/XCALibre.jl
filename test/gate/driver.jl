@@ -211,13 +211,16 @@ if TB.name === :cpu
         # a built-in algorithm binds from a region with no options
         model, config, _ = incompressible(TB; iterations=1)
         @test Simulation(Region(:main, model.domain, Clock(), (;), config, model), SIMPLE(); runtime=config.runtime) isa Simulation
-        # time schemes checked at bind: Crank-Nicolson only where the algorithm declares it; a steady run takes SteadyState only
-        model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=CrankNicolson)
+        # time schemes checked at bind: Crank-Nicolson and BDF2 only where the algorithm declares them; a steady run takes
+        # SteadyState only
         bind(A; transient=true) = Simulation(Region(:main, model.domain, Clock(), (;), config, model), A; runtime=config.runtime, transient)
-        @test XCALibre.Driver.supports(PISO, CrankNicolson()) && !XCALibre.Driver.supports(SIMPLE, CrankNicolson())
-        @test bind(PISO()) isa Simulation
-        @test_throws ArgumentError bind(SIMPLE())
-        @test_throws ArgumentError bind(PISO(); transient=false)
+        for s ∈ (CrankNicolson, BDF2)
+            model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=s)
+            @test XCALibre.Driver.supports(PISO, s()) && !XCALibre.Driver.supports(SIMPLE, s())
+            @test bind(PISO()) isa Simulation
+            @test_throws ArgumentError bind(SIMPLE())
+            @test_throws ArgumentError bind(PISO(); transient=false)
+        end
         model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=Euler)
         @test bind(PISO()).clock.dt == config.runtime.dt[1] # a clock made without a step takes the runtime's
         @test_throws ArgumentError bind(SIMPLE(); transient=false)

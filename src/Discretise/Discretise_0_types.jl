@@ -6,7 +6,7 @@ export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinea
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, BoundedUpwind, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson
+export SteadyState, Euler, CrankNicolson, BDF2
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
@@ -248,6 +248,16 @@ struct CrankNicolson <: TimeScheme
 end
 CrankNicolson() = CrankNicolson(1.0)
 
+"""
+    BDF2()
+
+Second-order backward differentiation, with every term of the equation at tⁿ⁺¹: the Time term is
+((1 + 2r)/(1 + r) xⁿ⁺¹ - (1 + r) xⁿ + r²/(1 + r) xⁿ⁻¹)/Δtⁿ with r = Δtⁿ/Δtⁿ⁻¹. A- and L-stable, it damps
+the stiff modes (acoustics at low Mach, impulsive starts) that Crank-Nicolson leaves undamped. It keeps
+two old levels and no rate; the first time step of a run is a backward-Euler step.
+"""
+struct BDF2 <: TimeScheme end
+
 # xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
 struct LinearExtrapolation end
 @inline predicted(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
@@ -255,9 +265,10 @@ struct LinearExtrapolation end
 
 # what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
 predictor(scheme) = nothing
-predictor(::CrankNicolson) = LinearExtrapolation()
+predictor(::Union{CrankNicolson,BDF2}) = LinearExtrapolation()
 previous_levels(scheme) = 1
 previous_levels(::SteadyState) = 0
+previous_levels(::BDF2) = 2
 
 
 # SUPPORTED BOUNDARY CONDITIONS 

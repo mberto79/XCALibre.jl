@@ -81,7 +81,7 @@ on_geometry!(::Nothing, f) = nothing
 
 Declares fields read explicitly in a step (a face flux, an effective viscosity, a gradient result)
 that the driver predicts at the start of each step when the region's time scheme has a predictor
-(`CrankNicolson`): it keeps their old level and extrapolates them linearly to the new time level,
+(`CrankNicolson`, `BDF2`): it keeps their old level and extrapolates them linearly to the new time level,
 the first step excepted. `lag => field` puts the prediction of `field` into `lag` and leaves
 `field` as it is. `initial()` sets the fields from the initial state before the first step.
 """
@@ -92,12 +92,14 @@ function predict!(r::Region, fields...; initial=nothing)
 end
 
 """
-    old(region, φ)
+    old(region, φ, k=1)
 
-The old level of `φ` in `region`: its value at the start of the current time step, before any
-prediction. Made on the first request and set by the first step; the driver keeps it in a
-transient run. A constant has no level and is returned as it is.
+The old level `k` of `φ` in `region`: its value at the start of the current time step (`k = 1`,
+before any prediction) or `k - 1` steps before. Made on the first request; the driver keeps it in a
+transient run, and the first step of a run sets every level. A constant has no level and is
+returned as it is.
 """
+old(r::Region, φ, k::Integer) = k == 1 ? old(r, φ) : old(r, old(r, φ, k - 1)) # level k is level 1 of level k - 1
 function old(r::Region, φ)
     i = findfirst(p -> p.first === φ, r.old_levels)
     isnothing(i) || return r.old_levels[i].second

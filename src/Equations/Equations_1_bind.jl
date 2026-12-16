@@ -64,7 +64,8 @@ new one the equation binds and refreshes before each assembly.
 - `bindings`: the `Bindings` of the solver, whose bound gradients a convection scheme uses
   instead of making its own; a `ViscousStress` term reads the gradient of the unknown from them.
 - `old`, `rho_old`: the old level of the unknown and of the Time coefficient (default: the unknown
-  and the coefficient of the Time term).
+  and the coefficient of the Time term). A scheme with more than one old level (`BDF2`) reads them
+  all from the region.
 - `bounds`: `NeighbourAverage()` to keep the unknown non-negative after each solve.
 - `constraint`: called as `constraint(eqn)` on the assembled equation (wall functions).
 - `limit`: `(min, max)` clamp of the unknown after each solve.
@@ -110,10 +111,20 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, constraint, mesh, clock,
-        something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress,
+        _old_levels(time_term, region, name, something(old, unknown),
+            isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old)..., limit, stress,
         _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
     register!(region, e)
     e
+end
+
+# the old levels the Time term reads: given (one level), or all from the region's store
+function _old_levels(term, region, name, old, rho_old)
+    N = isnothing(term) ? 1 : previous_levels(Discretise.ddt_scheme(term.type))
+    N < 2 && return (old, rho_old)
+    isnothing(region) && throw(ArgumentError("equation $name: a $(_scheme_string(term.type)) Time term keeps $N old " *
+        "levels, which the driver of a region holds: bind it with `region=`"))
+    (ntuple(k -> Simulate.old(region, term.phi, k), N), ntuple(k -> Simulate.old(region, term.flux, k), N))
 end
 
 _clock(region, mesh, runtime) = region_clock(region, mesh)

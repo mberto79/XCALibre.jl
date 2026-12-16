@@ -133,15 +133,21 @@ end
 # dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
 _energy_rates(term, model, S_he, dKdt, region) = (p=rate(model.momentum.p, term; region, result=S_he),
     K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, model, region))
-_kinetic_levels(::Time{SteadyState}, model, region) = nothing
-_kinetic_levels(t, model, region) = (old(region, model.fluid.rho), old(region, model.momentum.U))
+_kinetic_levels(t::Time, model, region) = _kinetic_levels(Discretise.ddt_scheme(t), model, region)
+_kinetic_levels(::SteadyState, model, region) = nothing
+_kinetic_levels(s, model, region) =
+    ntuple(k -> (old(region, model.fluid.rho, k), old(region, model.momentum.U, k)), Discretise.previous_levels(s))
 
 _kinetic_rate!(r, rho, K, ::Nothing) = nothing
-function _kinetic_rate!(r, rho, K, (rho0, U0))
+function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
+    rho0, U0 = only(levels)
     rhoK0 = r.result.values
     @. rhoK0 = rho0.values*0.5*(U0.x.values^2 + U0.y.values^2 + U0.z.values^2)
     ddt!(r, Base.broadcasted(*, rho.values, K.values), rhoK0)
 end
+_kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.values),
+    map(((ρ, U),) -> Base.broadcasted(_kinetic_energy, ρ.values, U.x.values, U.y.values, U.z.values), levels))
+@inline _kinetic_energy(ρ, x, y, z) = ρ*0.5*(x^2 + y^2 + z^2)
 
 """
     energy!(energy::EnergyEquationModel, model::Physics, mdotf, gradP, gradU, mueff, time, config)

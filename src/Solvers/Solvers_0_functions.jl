@@ -144,6 +144,7 @@ end
 ## TIME-CONSISTENT FACE FLUX
 # The face flux interpolates H/a_P, whose old-time source rD·ρⁿUⁿ/Δt is a cell value; on interior
 # and periodic faces it is moved towards rD_f·ṁⁿ/Δt, the face's own old flux (`_time_flux_weight`).
+# BDF2 too corrects ρⁿUⁿ/Δt alone: its diagonal damps that face memory, its full two-level source would not.
 
 """
     ddt_correction!(flux, rD, rDf, U_eqn)

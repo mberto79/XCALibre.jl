@@ -22,7 +22,7 @@ import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass, old, on_step_start!
-using XCALibre.Discretise: connection
+using XCALibre.Discretise: connection, previous_levels, ddt_weights, OldSum
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")

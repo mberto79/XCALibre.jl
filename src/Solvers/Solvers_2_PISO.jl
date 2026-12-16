@@ -26,7 +26,7 @@ end
 built_on(::Type{<:PISO}) = :flow
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
-supports(::Type{<:PISO}, ::CrankNicolson) = true
+supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
 step_dt(solver::Bound{<:PISO}) = time_step(solver.dt_control)
 update_models!(solver::Bound{<:PISO}, ::AfterFlow) = _update_turbulence!(solver)

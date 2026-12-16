@@ -224,33 +224,45 @@ end
     end
 end
 
-# NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)
-# lid-driven cavity, steady by t = 8, Δt 100 times apart: the cells' old-time source gives 6.0e-2 of the lid speed (pressure
-# 0.38), the weighted face correction 2.8e-2 (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh)
+# NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
+# lid-driven cavity, steady by t = 8, Δt 100 times apart; cpiso!: an isothermal closed box at Mach 0.003, p about its mean.
+# Euler: the cells' old-time source gives 6.0e-2 of the lid speed (pressure 0.38), the weighted face correction 2.8e-2
+# (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh). BDF2 corrects ρⁿUⁿ/Δt at weight 1
+# against its diagonal a₀ = 3/2: 5.1e-2 (0.32, cpiso! 0.38) (journal)
 const CAV = test_mesh_2d(16, 16)
 
-function cavity(tb, dt; tend=8.0)
+function cavity(tb, dt, scheme, alg; tend=8.0)
     m = backend_mesh(tb, CAV)
-    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=m)
+    cpiso = alg === :cpiso
+    model = Physics(time=Transient(), fluid=cpiso ? Fluid{Compressible}(nu=0.05, cp=1005.0, gamma=1.4, Pr=0.7) :
+        Fluid{Incompressible}(nu=0.05), turbulence=RANS{Laminar}(),
+        energy=cpiso ? Energy{SensibleEnthalpy}(Tref=288.15) : Energy{Isothermal}(), domain=m)
     w = [0.0, 0.0, 0.0]
-    bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])],
-        p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
-    config = Configuration(solvers=(U=tight12(Bicgstab()), p=tight12(Cg())), schemes=(U=Schemes(time=Euler), p=Schemes()),
-        hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
+    walls = (:left, :right, :bottom, :top)
+    bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ walls])
+    s = Schemes(time=scheme)
+    solvers, schemes = (U=tight12(Bicgstab()), p=tight12(cpiso ? Bicgstab() : Cg())), (U=s, p=s)
+    if cpiso
+        bcs = (; bcs..., he=[FixedTemperature(n, T=300.0, Enthalpy(cp=1005.0, Tref=288.15)) for n ∈ walls])
+        solvers, schemes = (; solvers..., he=tight12(Bicgstab())), (; schemes..., rho=s, he=s)
+    end
+    config = Configuration(; solvers, schemes, hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
         runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
     initialise!(model.momentum.U, w)
-    initialise!(model.momentum.p, 0.0)
-    run!(Simulation(model, config; pref=0.0))
-    [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values), gather_cells(tb, m, model.momentum.p.values))]
+    initialise!(model.momentum.p, cpiso ? 1e5 : 0.0)
+    cpiso && (initialise!(model.energy.T, 300.0); initialise!(model.fluid.rho, 1e5/(287.0*300.0)))
+    run!(Simulation(model, config; (cpiso ? (;) : (; pref=0.0))...))
+    p = gather_cells(tb, m, model.momentum.p.values)
+    [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-@testset "cavity steady state independent of Δt" begin
-    coarse = on_backend(tb -> cavity(tb, 0.2); rtol=1e-8)
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler, BDF2) if alg === :piso || TB.name !== :mpi]
+@testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
+    coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
-        fine = cavity(TB, 0.002)
-        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
-        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
+        fine = cavity(TB, 0.002, scheme, alg)
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2 broken=scheme === BDF2
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25 broken=scheme === BDF2
     end
 end
 

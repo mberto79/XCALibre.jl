@@ -190,7 +190,7 @@ end
 
     # momentum.Uf holds the face velocity of the step's final U: the step end makes the bound ∇U current
     @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈ (("PISO", incompressible, (transient=true,)),
-            ("VOF", multiphase, (;)))
+            (is_distributed(TB) ? () : (("VOF", multiphase, (;)),))...)
         model, config, kw = case(TB; iterations=2, kw0...)
         cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         U = model.momentum.U

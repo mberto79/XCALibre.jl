@@ -4,3 +4,4 @@
 * changed: Steady CSIMPLE and CSIMPLEC no longer add the per-iteration Δ(ρK)/Δt source to the energy equation; converged solutions are unchanged.
 * changed: Kernels read the time step from `StepData(clock)`; `Runtime` stays on the host, and custom `scheme!`/`scheme_source!` methods receive `step` in place of `runtime`.
 * changed: `discretise!` takes `clock=` in place of `time=`; a standalone `Equation` takes its time step from `runtime`, and a transient term without one is an error.
+* changed: `multiphase!` accepts `outer_loops > 1`: every pass starts MULES from the volume fraction at the step start.

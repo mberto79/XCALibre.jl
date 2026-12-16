@@ -132,14 +132,32 @@ if !is_distributed(TB)
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha_prev, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; alpha0, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        predictor = Array(alpha_prev.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
+        predictor = Array(alpha0.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
+    end
+
+    # every pass of a step starts MULES from the step's old(alpha), so passes do not compound (one pass: fingerprints)
+    @testset "multiphase outer passes start MULES from old(alpha) ($name)" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+        model, config, kw = multiphase(TB; iterations=2, mixture)
+        sim = Simulation(model, config; kw..., outer_loops=2)
+        alpha = model.fluid.alpha
+        cd(mktempdir()) do
+            start_run!(sim)
+            step!(sim)
+            a1 = copy(alpha.values)
+            step!(sim)
+            finish!(sim)
+            (; alpha0, div_alpha, div_mdotf) = sim.algorithm.mules
+            @test alpha0.values == a1 && alpha.values != a1
+            @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(div_alpha.values - a1*div_mdotf.values))) < 1e-15
+            @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
+        end
     end
 
     # the drift flux takes α upwind by its own sign, not the mass flux's (as OpenFOAM's driftFlux)

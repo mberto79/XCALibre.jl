@@ -1,4 +1,4 @@
-export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
+export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, on_step_end!, cell_view!
 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
@@ -22,9 +22,10 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     views::Vector{Pair} # cell views of face coefficients, read when terms are bound
     refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
     equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
+    step_end::Vector{Function} # run after the last pass of each step, registered by on_step_end!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) =
-    Region(name, domain, clock, fields, numerics, models, Pair[], Function[], AbstractBoundEquation[])
+    Region(name, domain, clock, fields, numerics, models, Pair[], Function[], AbstractBoundEquation[], Function[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -71,6 +72,15 @@ zone masks). With `region = nothing` (an object made outside a simulation) it do
 """
 on_geometry!(r::Region, f) = (push!(r.refresh, f); nothing)
 on_geometry!(::Nothing, f) = nothing
+
+"""
+    on_step_end!(region, f)
+
+Registers `f()` with `region`, to run after the last outer pass of each step (the face velocity
+`Uf` is made current there). With `region = nothing` it does nothing.
+"""
+on_step_end!(r::Region, f) = (push!(r.step_end, f); nothing)
+on_step_end!(::Nothing, f) = nothing
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero
 region_mesh(r::Region) = mesh(r)

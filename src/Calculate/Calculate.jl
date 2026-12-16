@@ -21,7 +21,7 @@ using XCALibre.Discretise: connection, is_connection, connection_distance, Conne
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
-using XCALibre.Simulate: region_mesh, region_clock
+using XCALibre.Simulate: region_mesh, region_clock, write_count
 
 
 include("Calculate_0_gradient.jl")

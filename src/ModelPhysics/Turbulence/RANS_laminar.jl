@@ -70,32 +70,11 @@ end
 
 # Model solver call (implementation)
 """
-    turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:Laminar,E,D,BI}
+    turbulence!(rans::LaminarModel, model, S, time, config)
 
-Run turbulence model transport equations.
-
-### Input
-- `rans::LaminarModel` -- Laminar turbulence model.
-- `model`  -- Physics model defined by user.
-- `S`   -- Strain rate tensor.
-- `time`   -- 
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-              hardware structures set.
-
+Nothing to solve for laminar flow.
 """
-function turbulence!(rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time,config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-    grad!(S.gradU)
-    nothing
-end
-
-function turbulence!(
-    rans::LaminarModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-    grad!(S.gradU)
-    nothing
-end
+turbulence!(rans::LaminarModel, model::Physics, S, time, config) = nothing
 
 # Specialise VTK writer
 function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config

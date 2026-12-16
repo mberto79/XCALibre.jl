@@ -160,6 +160,28 @@ if !is_distributed(TB)
     end
 end
 
+# NEW SECTION: bound gradients computed once per change of their field
+@testset "bound gradients refreshed once" begin
+    # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection: each computed once an iteration
+    @testset "SST computes the k and ω gradients once per iteration" begin
+        model, config, kw = incompressible(TB; iterations=3, turbulence=RANS{KOmegaSST}(walls=(:bottom,)), variant=true)
+        rans = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.turbulenceModel
+        @test rans.∇k.stamp.count == rans.∇ω.stamp.count == 3
+        @test rans.convection[1] !== rans.∇k && rans.convection[1].stamp.count == rans.convection[2].stamp.count == 3
+    end
+
+    # momentum.Uf holds the face velocity of the step's final U: the step end makes the bound ∇U current
+    @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈ (("PISO", incompressible, (transient=true,)),
+            ("VOF", multiphase, (;)))
+        model, config, kw = case(TB; iterations=2, kw0...)
+        cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+        U = model.momentum.U
+        fresh = Grad(U; mesh=U.mesh, bcs=config.boundaries.U)
+        grad!(fresh)
+        @test all(c -> Array(getfield(fresh.buffer, c).values) == Array(getfield(model.momentum.Uf, c).values), (:x, :y, :z))
+    end
+end
+
 # NEW SECTION: steady state independent of Δt (Euler, face flux with the weighted old-time correction)
 # lid-driven cavity, steady by t = 8, Δt 100 times apart: the cells' old-time source gives 6.0e-2 of the lid speed (pressure
 # 0.38), the weighted face correction 2.8e-2 (0.18); carrying the face's old flux in full (2.6e-3) is unstable (graded mesh)

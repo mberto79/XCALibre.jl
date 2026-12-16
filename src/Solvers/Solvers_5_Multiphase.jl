@@ -259,6 +259,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
         reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
         correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
     end
+    written!(clock, U)
 
     @. p.values = p_rgh.values + (rho.values * gh.values)
 

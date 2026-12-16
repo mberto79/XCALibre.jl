@@ -1360,15 +1360,17 @@ function iterate!(solver::Bound{<:GODUNOV})
 
     # 5. Recover primitives from W^{n+1}
     recover_primitives!(workspace, model, config)
+    written!(clock, model.momentum.U)
 
     # 6. Face interpolation and mass flux
     interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
 
-    # 7. Gradients (gradU updated by turbulence! below)
+    # 7. Gradients of the new state
+    current!(gradU)
     grad!(gradT)
     update_recon_gradients!(recon_scheme, gradRho, gradP)
 
-    # 8. Turbulence update (recomputes gradU and S internally)
+    # 8. Turbulence update
     update_models!(solver, AfterFlow())
 
     # 9. Effective viscosity and thermal conductivity

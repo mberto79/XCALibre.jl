@@ -35,5 +35,7 @@ function flow_bindings(state, fields; pf)
     (; schemes, boundaries) = state.config
     U, p = fields
     bindings = Bindings(; region=state.region, schemes, boundaries, fields)
-    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
+    ∇U = bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
+    on_step_end!(state.region, () -> current!(∇U)) # Uf: the face velocity of the step's U
+    bindings, bind!(bindings, grad(p; buffer=pf)), ∇U
 end

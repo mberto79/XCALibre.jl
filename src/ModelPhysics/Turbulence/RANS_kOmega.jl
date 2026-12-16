@@ -146,7 +146,7 @@ function turbulence!(
     (; mueffk, mueffω, Dkf, Dωf, Pk, Pω) = rans.work
     (; solvers, runtime, boundaries) = config
 
-    grad!(gradU)
+    current!(gradU)
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
     # One pass over the cells and one over the faces: the strain-rate magnitude feeds both
     # productions, so writing it to Pk and reading it back twice was three passes for one.

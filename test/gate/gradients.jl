@@ -109,6 +109,30 @@ const SLOPE = SVector(0.3e-3, -0.7e-3, 0.0)
 linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors(mesh,
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
+# current! recomputes a bound gradient only when stale: field written, clock moved, geometry changed, raw recomputed
+@testset "current! recomputes only stale gradients" begin
+    m = backend_mesh(TB, QUAD)
+    region = Region(:r, m, Clock(), (;), nothing)
+    phi = ScalarField(m)
+    initialise!(phi, swave)
+    bcs = assign(region=m, (phi=patch_bcs(QUAD, Zerogradient),)).phi
+    raw = Grad(phi; region, bcs)
+    lim = Grad(phi; region, limiter=MFaceBased(), bcs, raw)
+    n() = (raw.stamp.count, lim.stamp.count)
+    grad!(lim)
+    current!(lim); current!(raw)
+    @test n() == (1, 1)
+    written!(region.clock, phi); current!(lim)
+    @test n() == (2, 2)
+    region.clock.time += 1; current!(raw); current!(lim) # the limited one copies the current raw one
+    @test n() == (3, 3)
+    foreach(f -> f(), region.refresh); current!(lim)
+    @test n() == (4, 4)
+    grad!(raw); current!(lim)
+    @test n() == (5, 5)
+    @test Grad(phi; mesh=m, bcs).stamp === nothing && Grad(phi; region, bcs=Prefilled()).stamp === nothing
+end
+
 @testset "limiters" begin
     if TB.name === :cpu
         @testset "Venkatakrishnan constructor" begin

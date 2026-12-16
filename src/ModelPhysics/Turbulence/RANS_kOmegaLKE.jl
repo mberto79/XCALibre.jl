@@ -403,7 +403,7 @@ function _lke_flow_quantities!(rans::KOmegaLKEModel, model, S, time, config)
     (; Ω, normU, divU, S2, ReLambda) = rans
     (; Pk) = rans.work
     kMin = eps()
-    grad!(gradU)
+    current!(gradU)
     foreach_cell(model.turbulence.k) do i
         g = gradU[i]
 

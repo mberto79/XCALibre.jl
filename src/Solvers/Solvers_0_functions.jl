@@ -348,8 +348,9 @@ end
 function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=false)
     correct_mass_flux!(mdotf, p_eqn, config)
     relax!(p_eqn; final)
-    grad!(∇p)
+    current!(∇p)
     correct_velocity!(U, Hv, ∇p, rD)
+    written!(p_eqn.clock, U)
 end
 
 ## VELOCITY CORRECTION

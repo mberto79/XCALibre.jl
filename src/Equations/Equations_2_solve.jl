@@ -35,6 +35,7 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     end
     _apply_bounds!(e.bounds, e)
     _limit!(e.limit, e.unknown)
+    written!(e.clock, e.unknown)
     e.state.relaxable = e.relaxation isa Explicit
     stats
 end
@@ -53,6 +54,7 @@ function _pass!(e, extra, reference)
     isnothing(e.constraint) || e.constraint(e.eqn)
     _update_preconditioner!(e)
     stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), t0)
+    written!(e.clock, e.unknown)
     _keep!(e.state, (stats,))
     stats
 end
@@ -66,6 +68,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     ry = _component!(e, U.y, YDir(), false)
     rz = _is3d(e.mesh) ? _component!(e, U.z, ZDir(), false) : _no_component(e.seam, _float(e.state))
     results = _finish_components(e.seam, e, (rx, ry, rz))
+    written!(e.clock, U)
     foreach(s -> _remove_source!(e, s), extra)
     stats = map(r -> _stats(r, t0), results)
     _keep!(e.state, stats)
@@ -101,11 +104,11 @@ _update_preconditioner!(seam, e) = nothing # the distributed solver precondition
     assemble!(eqn)
 
 Assembles the terms and sources of the bound equation `eqn` into its matrix and right-hand side
-(boundary conditions not included), after computing the gradients the equation bound for its terms.
+(boundary conditions not included), after making current the gradients the equation bound for its terms.
 """
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
-    foreach(grad!, e.gradients)
+    foreach(current!, e.gradients)
     discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, time=e.clock.time, extra)
 end
 
@@ -149,7 +152,7 @@ function relax!(e::Equation; final=false)
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
     α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    isone(α) || relax!(e.unknown, e.presolve, α)
+    isone(α) || (relax!(e.unknown, e.presolve, α); written!(e.clock, e.unknown))
     e.state.relaxable = false
     nothing
 end
@@ -162,7 +165,7 @@ function _save_presolve!(e::Equation)
 end
 
 function _corrector_pass!(e::Equation)
-    isnothing(e.correction) || grad!(e.grad)
+    isnothing(e.correction) || current!(e.grad)
     e.correctors > 0 && !isnothing(e.reference) && (@. e.reference = e.unknown.values)
     nothing
 end

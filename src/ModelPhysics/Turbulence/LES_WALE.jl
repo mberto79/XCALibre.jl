@@ -122,7 +122,7 @@ function turbulence!(
     (; Δ) = les
 
     
-    grad!(gradU) # update gradient (and S)
+    current!(gradU) # update gradient (and S)
     
     gradUr = gradU.result
     foreach_cell(nut) do i

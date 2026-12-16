@@ -266,16 +266,17 @@ function tgv(tb, dt, scheme, steps)
 end
 
 const TG_REF = Dict()
-# CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal)
+# CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
 @testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
         ((CrankNicolson, false), (BDF2, false), (BDF2, true))
     r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
     if TB.name === :cpu
         ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
-        r2 = tgv(TB, 0.02, scheme, steps)
-        # BDF2 U 1.89 at constant steps (1.94 from Δt/2 to Δt/4; 1.92 with the c_f-damped one-level correction)
+        # order from Δt/2 and Δt/4: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
+        # CrankNicolson p falls to 1.66 there, the c_f damping of its ddt_correction! being inconsistent in Δt (stage 8b)
+        r2, r3 = tgv(TB, 0.02, scheme, steps), tgv(TB, 0.01, scheme, steps)
         for k ∈ 1:2 # U, p
-            @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r1, r2)]) > 1.9 broken=k == 1 && scheme === BDF2 && !steps
+            @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r2, r3)]) > 1.9 broken=k == 2 && scheme === CrankNicolson
         end
     end
 end
@@ -358,11 +359,11 @@ const AC = test_mesh_2d(64, 2; lengths=(1.0, 2/64))
 ac_p0(x, y, z) = 101325.0*(1 + 0.01cos(2pi*x))
 const AC_DT, AC_TEND = 2.2e-5, 32*2.2e-5
 
-function acoustic(tb, dt, scheme, outer_loops)
+function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
     m = backend_mesh(tb, AC)
     pp = [construct_periodic(AC, tb.hardware.backend, :left, :right)..., construct_periodic(AC, tb.hardware.backend, :bottom, :top)...]
     model = Physics(time=Transient(), fluid=Fluid{Compressible}(nu=1e-3, cp=1005.0, gamma=1.4, Pr=0.7),
-        turbulence=RANS{Laminar}(), energy=Energy{SensibleEnthalpy}(Tref=0.0), domain=m)
+        turbulence=RANS{Laminar}(), energy=Energy{energy}(Tref=0.0), domain=m)
     s = Schemes(time=scheme)
     config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()), he=cn_tight(Bicgstab())),
         schemes=(U=s, p=s, he=s), hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp, he=pp)),
@@ -376,16 +377,19 @@ function acoustic(tb, dt, scheme, outer_loops)
 end
 
 const AC_REF = Dict()
-# outer_loops = 2, the plan's row, has an O(1) error against outer 8 for either scheme: energy is solved before pressure,
-# so each pass's dp/dt and density lag a pass (journal)
+# SensibleEnthalpy at outer_loops = 2 keeps an O(1) error for either scheme: energy is solved before pressure and each
+# pass cuts the coupling error only by (γ-1)/γ whatever Δt (stage 8b couples them); InternalEnergy has no dp/dt (T
+# lags a pass: 1.7-1.8 at outer_loops = 2)
 if TB.name !== :mpi
-    @testset "$scheme cpiso!: acoustic wave, outer_loops = $outer" for scheme ∈ (CrankNicolson, BDF2), outer ∈ (8, 2)
-        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer); rtol=1e-8)
+    @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for scheme ∈ (CrankNicolson, BDF2),
+            (energy, outer) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))
+        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy); rtol=1e-8)
         if TB.name === :cpu
-            r2, ref = acoustic(TB, AC_DT/2, scheme, outer), get!(() -> acoustic(TB, AC_DT/8, scheme, 8), AC_REF, scheme)
+            r2 = acoustic(TB, AC_DT/2, scheme, outer, energy)
+            ref = get!(() -> acoustic(TB, AC_DT/8, scheme, 8, energy), AC_REF, (scheme, energy))
             for k ∈ 1:3 # U, p, T
                 o = cn_order([maximum(abs(a[k] - b[k]) for (a, b) ∈ zip(r, ref)) for r ∈ (r1, r2)])
-                outer == 8 ? (@test o > 1.9) : (@test_broken o > 1.9)
+                @test o > 1.9 broken=energy === SensibleEnthalpy && outer == 2
             end
         end
     end

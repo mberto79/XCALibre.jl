@@ -41,7 +41,9 @@ is_boundary(face::Union{Face2D,Face3D}) = is_boundary(face.ownerCells)
 # Boundary faces keep area/delta (delta is already the wall distance of the cell centre there),
 # as every @define_boundary Laplacian block does.
 _gDiff(ownerCells, normal, e, area, delta) = begin
-    den = is_boundary(ownerCells) ? delta : abs(normal ⋅ e)*delta
+    # not ⋅: StaticArrays' @simd dot fuses or not by call site and flags (--check-bounds), so a mesh read back differed
+    ne = fma(normal[3], e[3], fma(normal[2], e[2], normal[1]*e[1]))
+    den = is_boundary(ownerCells) ? delta : abs(ne)*delta
     den > zero(den) ? area/den : zero(den)
 end
 

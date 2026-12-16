@@ -52,3 +52,4 @@
 * fixed: The mixture drift flux −U_r·S α(1−α) takes α upwind by the drift flux's own sign, as in OpenFOAM's driftFlux, not by the mass flux; mixture results change slightly.
 * changed: `grad!` of a limited gradient bound over a raw one copies the raw gradient and limits it without computing it; the caller refreshes the raw one first, so SST computes ∇k and ∇ω once per iteration.
 * changed: The solver refreshes the bound ∇U right after the velocity correction, so `momentum.Uf` is the face velocity of the corrected U whatever the turbulence model; turbulence models read ∇U instead of computing it.
+* fixed: A mesh read back from a `.xdm` file, and each part of a decomposed mesh, has the Laplacian face coefficients of the serial mesh bit for bit under any Julia flags (`--check-bounds=yes` included); results may change by round-off.

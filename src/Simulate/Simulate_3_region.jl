@@ -1,4 +1,4 @@
-export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!, predict!, on_step_start!
+export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
@@ -97,6 +97,9 @@ Registers `f()` with `region`, to run at the start of each time step after the c
 before the driver shifts and predicts the old levels: work that needs the finished step.
 """
 on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
+
+# predict! and on_step_start! stay unexported: interim until models declare their fields (8b); predict! would clash
+# with StatsAPI
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero
 region_mesh(r::Region) = mesh(r)

@@ -115,19 +115,11 @@ end
 _compressible_pressure_terms(::WeaklyCompressible, rhorDf, pconv, p) = -Laplacian(rhorDf, p)
 _compressible_pressure_terms(::Compressible, rhorDf, pconv, p) = -Laplacian(rhorDf, p) + Divergence(pconv, p)
 
-# old values of the energy source terms, once per step
-function store_energy_levels!(solver)
-    (; model, U) = solver
-    rho = model.fluid.rho
-    @. model.energy.prevRhoK = rho.values*0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
-    @. model.energy.prevP = solver.p.values
-end
-
 # the energy model of today's Physics and the compressibility it sets, after the momentum predictor
 function update_models!(solver::Bound{<:CompressibleFamily}, ::AfterMomentum)
     (; energyModel, model, mdotf, ∇p, gradU, mueff, Psi, Psif, config) = solver
-    (; time, dt) = solver.region.clock
-    energy!(energyModel, model, mdotf, ∇p, gradU, mueff, time, dt, config)
+    time = solver.region.clock.time
+    energy!(energyModel, model, mdotf, ∇p, gradU, mueff, time, config)
     thermo_Psi!(model, Psi)
     thermo_Psi!(model, Psif, time, config)
 end
@@ -180,7 +172,6 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     (; schemes, boundaries) = config
 
     update_models!(solver, BeforeFlow())
-    first_pass(solver) && store_energy_levels!(solver)
     solve!(U_eqn, -∇p)
     grad!(gradU) # read by the energy model
     update_models!(solver, AfterMomentum())

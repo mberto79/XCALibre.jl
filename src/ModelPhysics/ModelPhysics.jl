@@ -20,6 +20,8 @@ using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
 using XCALibre.Equations
+using XCALibre.Equations: rate, ddt!
+using XCALibre.Simulate: old
 import XCALibre.Equations: bound!
 using XCALibre.Discretise: OrientedFace, CellPair, is_connection
 import XCALibre.Calculate: grad!, _face_flux_tensor, _cell_coefficient, _boundary_sngrad, _patch_gradient

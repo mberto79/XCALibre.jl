@@ -233,6 +233,7 @@ end
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     steady = Simulation(incompressible(TB; iterations=1)[1:2]...)
     @test isempty(steady.levels.levels) && isempty(steady.region.old_levels) && isnothing(steady.algorithm.U_eqn.ddt)
+    @test isempty(Simulation(compressible(TB; iterations=1, transient=false)[1:2]...).region.old_levels) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
     euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
     @test length(euler.levels.levels) == 2 && all(l -> isnothing(l.predictor), euler.levels.levels)

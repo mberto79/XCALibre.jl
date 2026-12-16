@@ -32,5 +32,6 @@ include("Equations_3_viscous_stress.jl")
 include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")
 include("Equations_6_ddt_correction.jl")
+include("Equations_7_rates.jl")
 
 end

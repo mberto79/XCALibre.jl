@@ -18,7 +18,7 @@ Type that represents energy model, coefficients and respective fields.
 - `coeffs`: A tuple of model coefficients.
 
 """
-struct SensibleEnthalpy{S,FS,V,C} <: AbstractEnergyModel
+struct SensibleEnthalpy{S,FS,C} <: AbstractEnergyModel
     he::S
     T::S
     mueff_cell::S
@@ -26,8 +26,6 @@ struct SensibleEnthalpy{S,FS,V,C} <: AbstractEnergyModel
     Tf::FS
     K::S
     Kf::FS
-    prevP::V 
-    prevRhoK::V
     S_he::S
     coeffs::C
 end
@@ -49,7 +47,7 @@ The solved variable is `e = cv*(T - Tref)` where `cv = cp/gamma`.
 - `coeffs`: A tuple of model coefficients.
 
 """
-struct InternalEnergy{S,FS,V,C} <: AbstractEnergyModel
+struct InternalEnergy{S,FS,C} <: AbstractEnergyModel
     he::S
     T::S
     mueff_cell::S
@@ -57,8 +55,6 @@ struct InternalEnergy{S,FS,V,C} <: AbstractEnergyModel
     Tf::FS
     K::S
     Kf::FS
-    prevP::V 
-    prevRhoK::V
     S_he::S
     coeffs::C
 end
@@ -70,7 +66,7 @@ struct EnergyEquationModel{E1,W,State,G,R}
     work::W # coefficient and sources of the energy equation
     state::State
     total_gradient::G # TotalEnthalpyGrad of a second-order he with the kinetic flux (or nothing)
-    rates::R # dp/dt and d(ρK)/dt under Crank-Nicolson (`nothing`: (q - qⁿ)/Δt)
+    rates::R # dp/dt, d(ρK)/dt and the old levels of ρ and U it reads (`nothing`: internal energy)
 end
 Adapt.@adapt_structure EnergyEquationModel
 
@@ -89,9 +85,6 @@ end
 
 # Functor constructors
 (energy::Energy{EnergyModel, ARG})(mesh, fluid) where {EnergyModel,ARG} = begin
-    backend = _get_backend(mesh)
-    float_type = value_type(mesh)
-    n_cells = length(mesh.cells)
     he = ScalarField(mesh)
     T = ScalarField(mesh)
     mueff_cell = ScalarField(mesh)
@@ -99,11 +92,9 @@ end
     Tf = FaceScalarField(mesh)
     K = ScalarField(mesh)
     Kf = FaceScalarField(mesh)
-    prevP = KernelAbstractions.zeros(backend, float_type, n_cells) 
-    prevRhoK = KernelAbstractions.zeros(backend, float_type, n_cells)
     S_he = ScalarField(mesh)
     coeffs = energy.args
-    EnergyModel(he, T, mueff_cell, hef, Tf, K, Kf, prevP, prevRhoK, S_he, coeffs)
+    EnergyModel(he, T, mueff_cell, hef, Tf, K, Kf, S_he, coeffs)
 end
 
 # Unified initialise
@@ -135,40 +126,49 @@ function initialise(
 
     init_residual = (:he, 1.0)
     state = ModelState(init_residual, false)
-    rates = is_crank_nicolson_time(energy_eqn) ? (p=TimeRate(mesh), K=TimeRate(mesh)) : nothing
+    rates = energy isa SensibleEnthalpy ? _energy_rates(energy_eqn.time_term, model, S_he, dKdt, region) : nothing
     return EnergyEquationModel(energy_eqn, (; keff, S_he, divK, dKdt, Phi), state, g, rates)
 end
 
+# dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
+_energy_rates(term, model, S_he, dKdt, region) = (p=rate(model.momentum.p, term; region, result=S_he),
+    K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, model, region))
+_kinetic_levels(::Time{SteadyState}, model, region) = nothing
+_kinetic_levels(t, model, region) = (old(region, model.fluid.rho), old(region, model.momentum.U))
+
+_kinetic_rate!(r, rho, K, ::Nothing) = nothing
+function _kinetic_rate!(r, rho, K, (rho0, U0))
+    rhoK0 = r.result.values
+    @. rhoK0 = rho0.values*0.5*(U0.x.values^2 + U0.y.values^2 + U0.z.values^2)
+    ddt!(r, Base.broadcasted(*, rho.values, K.values), rhoK0)
+end
+
 """
-    energy!(energy::EnergyEquationModel, model::Physics{T1,F,SO,M,Tu,E,D,BI}, prevP, prevRhoK, mdotf, gradP, gradU, rho, mueff, time, config
-    ) where {T1,F,SO,M,Tu,E,D,BI}
+    energy!(energy::EnergyEquationModel, model::Physics, mdotf, gradP, gradU, mueff, time, config)
 
 Run energy transport equations (sensible enthalpy or internal energy).
 
 # Input
 - `energy`: EnergyEquationModel.
 - `model`: Physics model defined by user.
-- `prevP`: Previous pressure cell values.
-- `prevRhoK`: Previous rho*K values.
 - `mdotf`: Face mass flow.
 - `gradP`: Pressure gradient.
 - `gradU`: Velocity gradient.
-- `rho`: Density ScalarField.
 - `mueff`: Effective viscosity FaceScalarField.
 - `time`: Simulation runtime.
 - `config`: Configuration structure defined by user with solvers, schemes, runtime and hardware structures set.
 
 """
 function energy!(
-    energy::EnergyEquationModel, model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, gradP, gradU, mueff, time, dt, config
+    energy::EnergyEquationModel, model::Physics{T1,F,SO,M,Tu,E,D,BI}, mdotf, gradP, gradU, mueff, time, config
     ) where {T1,F,SO,M,Tu,E,D,BI}
 
     mesh = model.domain
 
     (; rho, nu, Pr) = model.fluid
     (; U, p) = model.momentum
-    (; he, hef, T, K, Kf, prevP, prevRhoK, S_he, mueff_cell) = model.energy
-    (; energy_eqn, state, total_gradient) = energy
+    (; he, hef, T, K, Kf, S_he, mueff_cell) = model.energy
+    (; energy_eqn, state, total_gradient, rates) = energy
     (; solvers, schemes, runtime, boundaries) = config
 
     (; keff, S_he, divK, dKdt, Phi) = energy.work
@@ -194,16 +194,9 @@ function energy!(
         kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
         @. Kf.values *= mdotf.values
         div!(Div(Kf; mesh, result=divK))
-        if isnothing(energy.rates)
-            @. dKdt.values = (rho.values*K.values - prevRhoK)/dt
-            @. S_he.values = (p.values - prevP)/dt
-        else # rates with the scheme of the Time term, at the time level of the step
-            term = energy_eqn.time_term
-            time_level!(term, he, rho, time, config) # c and Δt of the step
-            @. dKdt.values = rho.values*K.values
-            rate!(dKdt.values, energy.rates.K, term, dKdt.values, prevRhoK, time)
-            rate!(S_he.values, energy.rates.p, term, p.values, prevP, time)
-        end
+        time_level!(energy_eqn.time_term, he, rho, time, config) # c and Δt of a Crank-Nicolson step
+        _kinetic_rate!(rates.K, rho, K, rates.K0)
+        ddt!(rates.p)
     else
         @. divK.values = 0
         @. dKdt.values = 0

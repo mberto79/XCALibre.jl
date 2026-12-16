@@ -224,6 +224,8 @@ The driver starts each time step (`begin_step!`): it advances the clock, runs wh
 
 `XCALibre.Simulate.old(region, φ)` is the value of `φ` at the start of the step, before prediction: one level per field, made when first asked for and kept by the driver in a transient run. A momentum equation bound with `ddt_correction=(; pressure=(p, ∇p))` (plus `face_density`, `volume_flux` where the corrected flux is a volume flux) has its pressure correctors call `ddt_correction!(flux, rD, rDf, U_eqn)` after `flux!`; the old levels and work arrays it reads belong to the equation, and it does nothing in a steady run.
 
+A model that needs the rate of a quantity it reads explicitly binds it at setup with `XCALibre.Equations.rate`: `dpdt = rate(p, eqn.time_term; region, result)` keeps `old(p)` and `ddt!(dpdt)` fills `result` with the scheme of the Time term; a derived rate, `rate(eqn.time_term; region, result)`, is evaluated by `ddt!(r, q, q0)` from the model's own `q` and `q0` (the energy model forms ρⁿ½|Uⁿ|² from `old(rho)` and `old(U)`). Under Crank–Nicolson the rate the step before ended with is the old level of `result`; in a steady run the rate is zero and nothing is kept.
+
 `docs/templates/algorithm_template.jl` writes a small conduction algorithm this way. Run a case with `run!(model, config; algorithm=MyAlgorithm())`, or bind it with `sim = Simulation(model, config; algorithm=MyAlgorithm())` and read `sim.status` and `sim.log` after `run!(sim)`. Check an algorithm with the conformance tests:
 
 ```julia

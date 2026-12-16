@@ -67,12 +67,11 @@ function iterate!(solver::Bound{<:CPISO})
     (; schemes, boundaries) = config
     clock = solver.region.clock
 
-    first_pass(solver) && store_energy_levels!(solver)
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)
     grad!(gradU) # read by the energy model
-    # energy after the predictor so dp/dt = (p_corrected - prevP)/dt ≠ 0
+    # energy after the predictor: d(ρK)/dt reads the predicted U
     update_models!(solver, AfterMomentum())
 
     # Pressure correction setup (outside corrector loop)

@@ -55,3 +55,4 @@
 * changed: The solver refreshes ∇U after the velocity correction, so `momentum.Uf` is the corrected face velocity with any turbulence model; turbulence models read ∇U instead of computing it.
 * fixed: Laplacian face coefficients of a mesh read from `.xdm`, and of each decomposed part, equal the serial mesh's bit for bit under any Julia flags; results change by round-off.
 * changed: On a 2D mesh a vector unknown is solved and reported for x and y only: two `SolveStats`, no `Uz` log series or column. `run!(model, config)` still returns zero `Uz`.
+* fixed: The Flux inflow docs example launches its boundary kernel with `launch!`, since the configuration passed to a user boundary no longer carries a workgroup.

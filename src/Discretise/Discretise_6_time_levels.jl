@@ -66,9 +66,9 @@ returns its source field; other schemes return `prev`.
 time_level!(term, prev, rho_prev, clock) = (_check_dt(term, clock); prev)
 
 _check_dt(::Nothing, clock) = nothing
-_check_dt(term, clock) = term.type isa Time{SteadyState} || !iszero(clock.dt) || throw(ArgumentError(
-    "a $(nameof(_scheme(term.type))) Time term needs the clock of the step (its dt is zero): bind the equation with `region=` or `clock=`"))
-_scheme(::Time{T}) where T = T
+_check_dt(term, clock) = ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
+    "a $(nameof(typeof(_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the equation with `region=` or `clock=`"))
+_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
 function time_level!(
     term::Operator{F,P,I,<:Time{CrankNicolson,<:CNState}}, prev, rho_prev, clock

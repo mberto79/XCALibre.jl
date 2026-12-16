@@ -17,7 +17,7 @@ struct DdtCorrection{U,R,M,F,V,W,S,K,P,O}
 end
 
 _transient(::Nothing) = false
-_transient(t) = !(t.type isa Time{SteadyState})
+_transient(t) = !(Discretise.ddt_scheme(t.type) isa SteadyState)
 
 _ddt_correction(::Nothing, args...) = nothing
 function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh, bcs)

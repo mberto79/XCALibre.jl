@@ -16,6 +16,7 @@ end
     # finest pair of time steps, against the exact semi-discrete solution
     @test orders["Euler"][end] ≈ 1 atol=0.1
     @test orders["CrankNicolson"][end] ≈ 2 atol=0.1
+    @test orders["BDF2"][end] ≈ 2 atol=0.1
     @test errors["CrankNicolson"][end] < errors["Euler"][end]/10
     @test errors["CrankNicolson"][end] < errors["CrankNicolson(0.9)"][end] < errors["Euler"][end]
 end

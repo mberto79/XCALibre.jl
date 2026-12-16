@@ -50,5 +50,5 @@
 * changed: `ncorrectors > 0` raises an `ArgumentError` for algorithms without non-orthogonal correctors (multiphase, film, Godunov, conduction) instead of being ignored.
 * changed: A multiphase case whose periodic shift is not perpendicular to gravity is refused at set-up; both faces of a pair take one g·h, exact only for g ⊥ shift.
 * fixed: The mixture drift flux −U_r·S α(1−α) takes α upwind by the drift flux's own sign, as in OpenFOAM's driftFlux, not by the mass flux; mixture results change slightly.
-* added: `current!(∇φ)` computes a bound gradient only when its field (`written!`), the time or the geometry changed; assembly and correctors use it, so SST computes ∇k and ∇ω once per iteration.
-* changed: The step end makes the bound ∇U current, so `momentum.Uf` is the face velocity of the step's final U whatever the turbulence model; laminar flow no longer refreshes ∇U itself.
+* changed: `grad!` of a limited gradient bound over a raw one copies the raw gradient and limits it without computing it; the caller refreshes the raw one first, so SST computes ∇k and ∇ω once per iteration.
+* changed: The solver refreshes the bound ∇U right after the velocity correction, so `momentum.Uf` is the face velocity of the corrected U whatever the turbulence model; turbulence models read ∇U instead of computing it.

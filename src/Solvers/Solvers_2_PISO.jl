@@ -55,7 +55,7 @@ end
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:PISO})
-    (; config, model, U, p, p_eqn, U_eqn, ∇p, Hv, rD, rDf, div_Hv, mdotf, Hvface, tflux) = solver
+    (; config, model, U, p, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface, tflux) = solver
     (; pref, inner_loops) = solver.params
     clock = solver.region.clock
     time, dt = clock.time, clock.dt
@@ -80,6 +80,7 @@ function iterate!(solver::Bound{<:PISO})
         solve!(p_eqn; reference=pref)
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
     end
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())

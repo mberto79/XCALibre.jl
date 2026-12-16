@@ -115,9 +115,6 @@ function turbulence!(
     (; U, gradU) = S
     (; Δ) = les
 
-    
-    current!(gradU) # update gradient (and S)
-    
     gradUr = gradU.result
     foreach_cell(nut) do i
         gradUi = gradUr[i]

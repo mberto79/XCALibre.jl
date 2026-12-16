@@ -178,17 +178,17 @@ if !is_distributed(TB)
     end
 end
 
-# NEW SECTION: bound gradients computed once per change of their field
-@testset "bound gradients refreshed once" begin
-    # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection: each computed once an iteration
-    @testset "SST computes the k and ω gradients once per iteration" begin
+# NEW SECTION: shared gradients refreshed by the code that changes their field
+@testset "shared gradients" begin
+    # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
+    @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=RANS{KOmegaSST}(walls=(:bottom,)), variant=true)
         rans = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.turbulenceModel
-        @test rans.∇k.stamp.count == rans.∇ω.stamp.count == 3
-        @test rans.convection[1] !== rans.∇k && rans.convection[1].stamp.count == rans.convection[2].stamp.count == 3
+        @test rans.convection[1] !== rans.∇k && rans.convection[1].raw === rans.∇k && rans.convection[2].raw === rans.∇ω
+        @test rans.k_eqn.gradients === rans.ω_eqn.gradients === () # only turbulence! computes them, once per iteration
     end
 
-    # momentum.Uf holds the face velocity of the step's final U: the step end makes the bound ∇U current
+    # momentum.Uf holds the face velocity of the step's final U: the solver refreshes ∇U after the velocity correction
     @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈ (("PISO", incompressible, (transient=true,)),
             (is_distributed(TB) ? () : (("VOF", multiphase, (;)),))...)
         model, config, kw = case(TB; iterations=2, kw0...)

@@ -144,7 +144,6 @@ function turbulence!(
 
     (; Pk, mueffk, Dkf, divU) = les.work
 
-    current!(gradU)
     lagged_coefficients!(les.levels, (k=k,))
 
     foreach_face(mueffk) do i

@@ -176,7 +176,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, rho_prev, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, tflux) = solver
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, tflux, gradU) = solver
     (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiAf,
        Pplus, Pminus, alpha_star, Rplus, Rminus,
@@ -255,7 +255,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
         reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
         correct_velocity_rgh!(U, Hv, ∇p_rghf_reconstructed, rD, config)
     end
-    written!(clock, U)
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
     grad!(∇p_rgh) # p_rghf: face values of the step's p_rgh
 
     @. p.values = p_rgh.values + (rho.values * gh.values)

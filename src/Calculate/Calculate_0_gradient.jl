@@ -1,5 +1,5 @@
 export Grad, Prefilled
-export grad!, current!, source!
+export grad!, source!
 export get_scheme
 
 """
@@ -8,14 +8,14 @@ export get_scheme
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes and limits it. A raw gradient has `limiter=NoLimiter()`; a limited gradient bound over the
-raw gradient `raw` of the same field limits a copy of it, so both are computed once. `buffer` is the
+raw gradient `raw` of the same field limits a copy of it, so the field's gradient is computed once. `buffer` is the
 face field the boundary values are written to (a new one if not given); with `bcs=Prefilled()` the
 caller fills it and `grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes
 the region's mesh and clock, whose time the time-dependent boundary values read, and its mesh-derived
 data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
-gradient. Inside a region the gradient records when it was computed, so `current!` skips it while current.
+gradient.
 """
-struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G,T} <: AbstractField
+struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G} <: AbstractField
     field::F
     result::R
     correctors::I
@@ -26,12 +26,11 @@ struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G,T} <: AbstractField
     work::W
     clock::C
     raw::G
-    stamp::T
 end
 function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
-        a(g.work), g.clock, a(g.raw), g.stamp)
+        a(g.work), g.clock, a(g.raw))
     Grad{S,map(typeof, args)...}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
@@ -63,8 +62,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
         clock=region_clock(region, mesh))
     S = typeof(scheme)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
-    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer, limiter_work(limiter, mesh), clock, raw,
-        _stamp(region, clock, bcs))
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer, limiter_work(limiter, mesh), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
 
@@ -79,73 +77,12 @@ Grad(φ, schemes::Schemes; bcs, kw...) =
     grad!(∇φ::Grad)
 
 Computes the bound gradient `∇φ` from its field, boundary conditions and clock, then limits it. A
-limited gradient bound over a raw one computes the raw one and limits a copy. The gradient is
-exchanged in parallel runs.
+limited gradient bound over a raw one copies the raw one and limits the copy, without computing the
+raw one: the caller refreshes the raw gradient first. The gradient is exchanged in parallel runs.
 """
 function grad!(∇φ::Grad)
     _compute!(∇φ, ∇φ.raw, ∇φ.bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
-    _stamped!(∇φ.stamp, ∇φ)
-end
-
-"""
-    current!(∇φ)
-
-Computes the bound gradient `∇φ` unless it is current: computed at the clock's time, its field not
-`written!` since, and for a limited gradient its raw gradient not recomputed since; a limited gradient
-whose raw one is current only limits a copy. A gradient bound outside a region or with `Prefilled()`
-boundary values is never current. Other gradient objects are always computed.
-"""
-current!(∇φ) = grad!(∇φ)
-current!(∇φ::Grad) = (is_current(∇φ) || _make_current!(∇φ, ∇φ.raw); nothing)
-
-_make_current!(∇φ, ::Nothing) = grad!(∇φ)
-function _make_current!(∇φ, raw)
-    current!(raw)
-    _copy!(∇φ.result, raw.result)
-    limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
-    _stamped!(∇φ.stamp, ∇φ)
-end
-
-# NEW SECTION: when a bound gradient was computed
-
-# clock time, write count of the field and compute count of the raw gradient at the last computation
-mutable struct GradStamp{T}
-    valid::Bool
-    time::T
-    writes::Int
-    raw::Int
-    count::Int
-end
-
-# outside a region nothing marks writes, and a Prefilled buffer changes with its caller: never current
-_stamp(region, clock, bcs) = nothing
-_stamp(region::Region, clock::Clock, ::Prefilled) = nothing
-function _stamp(region::Region, clock::Clock{T}, bcs) where T
-    s = GradStamp{T}(false, zero(T), 0, 0, 0)
-    on_geometry!(region, () -> (s.valid = false))
-    s
-end
-
-is_current(∇φ::Grad) = _is_current(∇φ.stamp, ∇φ)
-_is_current(::Nothing, ∇φ) = false
-_is_current(s::GradStamp, ∇φ) = s.valid && s.time == ∇φ.clock.time &&
-    s.writes == write_count(∇φ.clock, ∇φ.field) && _raw_unchanged(s, ∇φ.raw)
-_raw_unchanged(s, ::Nothing) = true
-_raw_unchanged(s, raw::Grad) = s.raw == _count(raw.stamp) && is_current(raw)
-
-_count(::Nothing) = 0
-_count(s::GradStamp) = s.count
-_raw_count(::Nothing) = 0
-_raw_count(raw::Grad) = _count(raw.stamp)
-
-_stamped!(::Nothing, ∇φ) = nothing
-function _stamped!(s::GradStamp, ∇φ)
-    s.valid = true
-    s.time = ∇φ.clock.time
-    s.writes = write_count(∇φ.clock, ∇φ.field)
-    s.raw = _raw_count(∇φ.raw)
-    s.count += 1
     nothing
 end
 
@@ -153,7 +90,7 @@ _compute!(∇φ, ::Nothing, ::Prefilled) =
     _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time, launch_config(∇φ.result))
 _compute!(∇φ, ::Nothing, bcs) =
     _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time, launch_config(∇φ.result))
-_compute!(∇φ, raw::Grad, bcs) = (grad!(raw); _copy!(∇φ.result, raw.result))
+_compute!(∇φ, raw::Grad, bcs) = _copy!(∇φ.result, raw.result)
 
 _copy!(a::VectorField, b::VectorField) = (copyto!(a.x.values, b.x.values); copyto!(a.y.values, b.y.values);
     copyto!(a.z.values, b.z.values))

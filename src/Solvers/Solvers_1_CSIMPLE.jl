@@ -173,7 +173,7 @@ end
 start!(solver::Bound{<:SteadyCompressible}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:SteadyCompressible})
-    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rDt, rhorDf, mdotf, pconv, Psif, pf,
+    (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rDt, rhorDf, mdotf, pconv, Psif, pf,
         Hvface, pface, div_Hv) = solver
     (; pref) = solver.params
     (; rhof) = model.fluid
@@ -210,10 +210,11 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     solve!(p_eqn; reference=pref)
 
-    # pressure-dependent fluxes from the unrelaxed pressure, whose face values ∇p writes to pf
-    model.fluid isa Compressible && (current!(∇p);
+    # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
+    model.fluid isa Compressible && (interpolate!(pface);
         add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

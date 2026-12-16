@@ -62,7 +62,7 @@ end
 start!(solver::Bound{<:SIMPLE_MRF}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:SIMPLE_MRF})
-    (; model, config, U, p_eqn, U_eqn, ∇p, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
+    (; model, config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
     (; refFrames) = model.fluid
 
     update_models!(solver, BeforeFlow())
@@ -77,6 +77,7 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
 
     solve!(p_eqn; reference=solver.params.pref)
     pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config)
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

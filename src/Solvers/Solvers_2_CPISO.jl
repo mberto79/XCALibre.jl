@@ -58,7 +58,7 @@ step_dt(solver::Bound{<:CPISO}) = time_step(solver.dt_control)
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:CPISO})
-    (; model, config, U, p, U_eqn, p_eqn, ∇p, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
+    (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
         Hvface, pface, div_Hv, tflux) = solver
     (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
@@ -103,8 +103,8 @@ function iterate!(solver::Bound{<:CPISO})
 
         solve!(p_eqn; reference=pref)
 
-        # pressure-dependent fluxes from the unrelaxed pressure, whose face values ∇p writes to pf
-        model.fluid isa Compressible && (current!(∇p);
+        # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
+        model.fluid isa Compressible && (interpolate!(pface);
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
@@ -112,6 +112,7 @@ function iterate!(solver::Bound{<:CPISO})
         @. rho.values = max.(Psi.values * p.values, 0.001)
         @. rhof.values = max.(Psif.values * pf.values, 0.001)
     end
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

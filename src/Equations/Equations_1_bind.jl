@@ -148,8 +148,11 @@ function _lower(u::Unbound{Divergence}, flux, phi, schemes, common, bcs, binding
     isnothing(declared) || return (Divergence(s, flux, phi, declared), ())
     g = isnothing(bindings) || isnothing(_field_name(bindings, phi)) ?
         Grad(phi; common..., scheme=schemes.gradient, limiter=schemes.limiter, bcs) : bind!(bindings, grad(phi))
-    (Divergence(s, flux, phi, g), (g,))
+    (Divergence(s, flux, phi, g), _with_raw(g, g.raw))
 end
+# a limited copy of a declared raw gradient: the equation refreshes the raw one first
+_with_raw(g, ::Nothing) = (g,)
+_with_raw(g, raw) = (raw, g)
 
 _diffusion(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Laplacian}}, schemes) = something(t.type.scheme, schemes.laplacian)
 _diffusion(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = schemes.laplacian

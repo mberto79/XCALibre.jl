@@ -378,6 +378,7 @@ end
 
 function grad!(g::TotalEnthalpyGrad)
     grad!(g.h)
+    isnothing(g.K.raw) || grad!(g.K.raw)
     grad!(g.K)
     _limit_total!(g.K.limiter, g)
 end

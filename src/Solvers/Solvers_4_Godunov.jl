@@ -1360,13 +1360,12 @@ function iterate!(solver::Bound{<:GODUNOV})
 
     # 5. Recover primitives from W^{n+1}
     recover_primitives!(workspace, model, config)
-    written!(clock, model.momentum.U)
 
     # 6. Face interpolation and mass flux
     interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
 
-    # 7. Gradients of the new state
-    current!(gradU)
+    # 7. Gradients of the new state, read by the turbulence update
+    grad!(gradU)
     grad!(gradT)
     update_recon_gradients!(recon_scheme, gradRho, gradP)
 

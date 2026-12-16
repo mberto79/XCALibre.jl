@@ -201,15 +201,15 @@ function turbulence!(
     (; mueffk, mueffω, Dkf, Dωf, Pk, Pω, dkdomegadx) = rans.work
     scalar = ScalarFloat(mesh)
 
-    current!(gradU)
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
     magnitude2!(Pk, S, config, scale_factor=2.0) # multiplied by 2 (def of Sij)
     magnitude2!(Ω, Vorticity(U, gradU), config, scale_factor=2.0) # 
     # @. Ω.values = sqrt(Ω.values) # This is for the proper NASA formulation
     @. Ω.values = sqrt(Pk.values) # gives better comparison with OF
 
-    grad!(rans.convection[2])
-    grad!(rans.convection[1])
+    grad!(∇ω)
+    grad!(∇k)
+    foreach(g -> g === ∇k || g === ∇ω || grad!(g), rans.convection) # limited copies of ∇k, ∇ω
     inner_product!(dkdomegadx, ∇k, ∇ω, config)
 
     @. CDkω.values = max(2*coeffs.σω2*dkdomegadx.values/omega.values, scalar(1e-10))
@@ -290,7 +290,6 @@ function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
     (; nu) = model.fluid
     scalar = ScalarFloat(model.domain)
     (; Pk) = rans.work
-    current!(gradU)
     magnitude2!(Pk, S, config, scale_factor=2.0)
     @. Ω.values = sqrt(Pk.values)
     @. arg2.values = min(max(

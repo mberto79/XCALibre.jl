@@ -267,9 +267,9 @@ end
 """
     end_step!(sim)
 
-After the last outer pass of a step: runs what the region registered with `on_step_end!`.
+After the last outer pass of a step. Does nothing with the time schemes of this release.
 """
-end_step!(sim::Simulation) = (foreach(f -> f(), getfield(sim, :region).step_end); nothing)
+end_step!(sim::Simulation) = nothing
 
 function _limit_reached(sim)
     c = sim.clock

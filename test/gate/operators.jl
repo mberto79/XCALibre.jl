@@ -557,6 +557,10 @@ if TB.name === :cpu
         U_eqn = eq(b)
         @test U_eqn.stress.grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
         @test U_eqn.stress.cell === nothing
+        # a limited copy of a declared raw gradient, bound by the equation, is refreshed after the raw one
+        b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
+        r4 = bind!(b4, grad(U; limited=false))
+        @test eq(b4).gradients === (r4, bind!(b4, grad(U)))
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         @test_throws ArgumentError eq(nothing)
         # without a declared gradient the equation binds its own and refreshes it

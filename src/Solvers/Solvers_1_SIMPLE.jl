@@ -109,7 +109,7 @@ end
 start!(solver::Bound{<:SIMPLEFamily}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:SIMPLEFamily})
-    (; config, U, p_eqn, U_eqn, ∇p, Hv, rDt, div_Hv, mdotf) = solver
+    (; config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rDt, div_Hv, mdotf) = solver
     (; pref) = solver.params
 
     update_models!(solver, BeforeFlow())
@@ -120,6 +120,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
 
     solve!(p_eqn; reference=pref)
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
+    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())

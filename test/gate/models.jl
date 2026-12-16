@@ -226,6 +226,7 @@ if TB.name === :cpu
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
         (; U) = model.momentum
         gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U)
+        grad!(gradU) # the solver's refresh, which models read
         MP.turbulence!(rans, model, StrainRate(gradU, XCALibre.Calculate.T(gradU), U), 1, config)
         (; nu, k, kl, ω) = LKE
         (; σk, σω, σkL, Cω1) = model.turbulence.coeffs

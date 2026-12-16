@@ -23,7 +23,7 @@ function gradient(tb, mesh, init, bc; scheme=LeastSquares(), limiter=NoLimiter()
     bcs = assign(region=m, (phi=patch_bcs(mesh, bc),)).phi
     r = Grad(phi; mesh=m, scheme, bcs)
     g = Grad(phi; mesh=m, scheme, limiter, bcs, raw=r) # limits a copy of r
-    set === nothing ? grad!(g) : (initialise!(r.result, set); initialise!(g.result, set); limit!(g)) # set: by hand
+    set === nothing ? (grad!(r); grad!(g)) : (initialise!(r.result, set); initialise!(g.result, set); limit!(g)) # set: by hand
     host_cells(tb, m, r.result), host_cells(tb, m, g.result)
 end
 cellerror(mesh, g, exact) = maximum(norm(g[i] - exact(c)) for (i, c) ∈ enumerate(mesh.cells.centre))
@@ -109,28 +109,25 @@ const SLOPE = SVector(0.3e-3, -0.7e-3, 0.0)
 linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors(mesh,
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
-# current! recomputes a bound gradient only when stale: field written, clock moved, geometry changed, raw recomputed
-@testset "current! recomputes only stale gradients" begin
-    m = backend_mesh(TB, QUAD)
-    region = Region(:r, m, Clock(), (;), nothing)
+# grad! of a limited gradient over a raw one limits a copy of the raw one as its caller refreshed it
+@testset "limited copy of a raw gradient" begin
+    m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
-    initialise!(phi, swave)
-    bcs = assign(region=m, (phi=patch_bcs(QUAD, Zerogradient),)).phi
-    raw = Grad(phi; region, bcs)
-    lim = Grad(phi; region, limiter=MFaceBased(), bcs, raw)
-    n() = (raw.stamp.count, lim.stamp.count)
+    initialise!(phi, ramp)
+    bcs = assign(region=m, (phi=patch_bcs(LQUAD, Zerogradient),)).phi
+    raw = Grad(phi; mesh=m, bcs)
+    lim = Grad(phi; mesh=m, limiter=MFaceBased(), bcs, raw)
+    alone = Grad(phi; mesh=m, limiter=MFaceBased(), bcs)
+    host(g) = map(c -> Array(getfield(g.result, c).values), (:x, :y, :z))
+    grad!(raw); grad!(lim); grad!(alone)
+    @test host(lim) == host(alone)
+    @test host(raw) != host(lim)
+    before = host(raw)
+    phi.values .*= 2
     grad!(lim)
-    current!(lim); current!(raw)
-    @test n() == (1, 1)
-    written!(region.clock, phi); current!(lim)
-    @test n() == (2, 2)
-    region.clock.time += 1; current!(raw); current!(lim) # the limited one copies the current raw one
-    @test n() == (3, 3)
-    foreach(f -> f(), region.refresh); current!(lim)
-    @test n() == (4, 4)
-    grad!(raw); current!(lim)
-    @test n() == (5, 5)
-    @test Grad(phi; mesh=m, bcs).stamp === nothing && Grad(phi; region, bcs=Prefilled()).stamp === nothing
+    @test host(raw) == before # not recomputed
+    grad!(raw); grad!(lim); grad!(alone)
+    @test host(lim) == host(alone)
 end
 
 @testset "limiters" begin

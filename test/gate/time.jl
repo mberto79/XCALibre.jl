@@ -272,7 +272,7 @@ const TG_REF = Dict()
     if TB.name === :cpu
         ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
         # order from Δt/2 and Δt/4: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
-        # CrankNicolson p falls to 1.66 there, the c_f damping of its ddt_correction! being inconsistent in Δt (stage 8b)
+        # CrankNicolson p falls to 1.66 there (cause not isolated; the c_f damping that stage 8b removes is the suspect)
         r2, r3 = tgv(TB, 0.02, scheme, steps), tgv(TB, 0.01, scheme, steps)
         for k ∈ 1:2 # U, p
             @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r2, r3)]) > 1.9 broken=k == 2 && scheme === CrankNicolson

@@ -219,7 +219,7 @@ if TB.name === :cpu
         @test_throws ArgumentError bind(SIMPLE())
         @test_throws ArgumentError bind(PISO(); transient=false)
         model, config, _ = incompressible(TB; iterations=1, transient=true, time_scheme=Euler)
-        @test bind(PISO()) isa Simulation
+        @test bind(PISO()).clock.dt == config.runtime.dt[1] # a clock made without a step takes the runtime's
         @test_throws ArgumentError bind(SIMPLE(); transient=false)
         # residuals of an algorithm that solves no equation are logged and tested by Converged()
         sim = run!(Simulation(region(), Counter(); runtime))

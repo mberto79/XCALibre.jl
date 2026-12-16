@@ -74,6 +74,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     outer_loops <= n || throw(ArgumentError(
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
     _check_support(typeof(algorithm), region, transient)
+    transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, hardware)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
         Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options)

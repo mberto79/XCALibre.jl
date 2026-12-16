@@ -50,7 +50,7 @@ where the time derivative of the previous step is kept by the equation's `Time` 
 \left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = \frac{1}{\Delta t^n}\left(\frac{1 + 2r}{1 + r}(\rho\phi)^{n+1} - (1 + r)(\rho\phi)^n + \frac{r^2}{1 + r}(\rho\phi)^{n-1}\right).
 ```
 
-It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart`, is a backward-Euler step, and a second `run!` continues with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `cpiso!` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: second order needs several `outer_loops` (8 in the tests; 2 suffice for `CrankNicolson`).
+It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart`, is a backward-Euler step, and a second `run!` continues with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `cpiso!` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: raise `outer_loops` until the solution no longer changes, for either scheme.
 ---
 #### Laplacian schemes
 

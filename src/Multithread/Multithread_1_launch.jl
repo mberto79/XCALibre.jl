@@ -41,6 +41,7 @@ _cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? cld(max(n, 1), Threads.nthre
 kernel_backend(x) = nothing
 kernel_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
 kernel_backend(::Union{AbstractRange,StaticArray}) = nothing
+kernel_backend(t::Tuple) = foldl((b, a) -> _same_backend(b, kernel_backend(a)), t; init=nothing)
 
 # the backend every array and field argument shares; folds to a type check for concrete arguments
 @inline _args_backend(args...) = _agreed(nothing, args...)

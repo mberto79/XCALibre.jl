@@ -5,7 +5,8 @@ export Clock, StepData
 
 Host-side owner of the step data of a run: `time`, `dt` and `dt_prev`; `step`, the time step
 or the outer iteration of a steady run (it continues after a restart); `taken`, the steps taken
-in this run (0 before the first); `pass`, the outer pass within the step, of `passes`.
+in this run (0 before the first); `history`, the valid old levels the driver keeps (a new run
+continues them); `pass`, the outer pass within the step, of `passes`.
 """
 mutable struct Clock{T<:Real}
     time::T
@@ -13,11 +14,12 @@ mutable struct Clock{T<:Real}
     dt_prev::T
     step::Int
     taken::Int
+    history::Int
     pass::Int
     passes::Int
 end
 Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real =
-    Clock{T}(T(time), T(dt), T(dt), step, 0, 1, 1)
+    Clock{T}(T(time), T(dt), T(dt), step, 0, 0, 1, 1)
 
 """
     first_pass(clock), last_pass(clock)

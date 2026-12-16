@@ -219,6 +219,11 @@ end
         ref = shear_wave(TB, 0.05/16)
         o = cn_order([maxdiff(U, ref) for U ∈ (U1, shear_wave(TB, 0.025))])
         @test o > 1.85
+        # a second run! continues the prediction with the step history of the first (k-omega lag copies included)
+        full = run!(Simulation(sw_case(TB, 0.05; n=8)...; pref=0.0))
+        sim = Simulation(sw_case(TB, 0.05; n=8)...; pref=0.0)
+        start_run!(sim); foreach(_ -> step!(sim), 1:4); finish!(sim)
+        @test run!(sim).clock.history == 1 && sim[:U].x.values == full[:U].x.values && sim[:k].values == full[:k].values
         # all stages share one time level
         @test_throws ArgumentError run!(Simulation(sw_case(TB, 0.01; n=1, ptime=Euler)...; pref=0.0))
     end

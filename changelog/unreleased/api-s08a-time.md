@@ -1,0 +1,1 @@
+* changed: The driver keeps old levels and predicts explicitly read fields at each step start, declared by algorithms with `predict!` and `on_step_start!`; `LaggedTerms` and `extrapolate_lagged!` are removed.

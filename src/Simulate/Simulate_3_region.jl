@@ -1,4 +1,4 @@
-export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
+export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!, predict!, on_step_start!
 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
@@ -22,9 +22,12 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     views::Vector{Pair} # cell views of face coefficients, read when terms are bound
     refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
     equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
+    predicted::Vector{Union{AbstractField,Pair}} # fields and `lag => field` pairs registered by predict!
+    initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
+    step_start::Vector{Function} # registered by on_step_start!
 end
-Region(name, domain, clock, fields, numerics, models=nothing) =
-    Region(name, domain, clock, fields, numerics, models, Pair[], Function[], AbstractBoundEquation[])
+Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields, numerics,
+    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Function[], Function[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -71,6 +74,29 @@ zone masks). With `region = nothing` (an object made outside a simulation) it do
 """
 on_geometry!(r::Region, f) = (push!(r.refresh, f); nothing)
 on_geometry!(::Nothing, f) = nothing
+
+"""
+    predict!(region, fields...; initial=nothing)
+
+Declares fields read explicitly in a step (a face flux, an effective viscosity, a gradient result)
+that the driver predicts at the start of each step when the region's time scheme has a predictor
+(`CrankNicolson`): it keeps their old level and extrapolates them linearly to the new time level,
+the first step excepted. `lag => field` puts the prediction of `field` into `lag` and leaves
+`field` as it is. `initial()` sets the fields from the initial state before the first step.
+"""
+function predict!(r::Region, fields...; initial=nothing)
+    append!(r.predicted, fields)
+    isnothing(initial) || push!(r.initial, initial)
+    nothing
+end
+
+"""
+    on_step_start!(region, f)
+
+Registers `f()` with `region`, to run at the start of each time step after the clock advances and
+before the driver shifts and predicts the old levels: work that needs the finished step.
+"""
+on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero
 region_mesh(r::Region) = mesh(r)

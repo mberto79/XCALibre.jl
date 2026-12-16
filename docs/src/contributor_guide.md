@@ -220,6 +220,8 @@ An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the 
 - `iterate!(solver)`: one outer pass. `solver.params` is the algorithm; the other properties of `solver` are what `setup` returned. Models are updated with `update_models!(solver, slot)` at the slots the algorithm declares with `slots`.
 - `residuals(solver)`, optional: normalised residuals of an algorithm that calls no `solve!`; equations solved with `solve!` are logged without it.
 
+The driver starts each time step (`begin_step!`): it advances the clock, runs what `setup` registered with `on_step_start!(region, f)` (work that needs the finished step), then shifts the old levels of the fields declared with `predict!(region, fields...; initial=f)` and, under a scheme with a predictor (`CrankNicolson`), extrapolates them to the new time level from the second step on. `lag => field` keeps the prediction in `lag`; `initial()` sets the fields from the initial state before the first step. A second `run!(sim)` continues the history; `rebind!` starts it afresh.
+
 `docs/templates/algorithm_template.jl` writes a small conduction algorithm this way. Run a case with `run!(model, config; algorithm=MyAlgorithm())`, or bind it with `sim = Simulation(model, config; algorithm=MyAlgorithm())` and read `sim.status` and `sim.log` after `run!(sim)`. Check an algorithm with the conformance tests:
 
 ```julia

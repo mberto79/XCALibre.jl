@@ -28,9 +28,10 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-mutable struct Simulation{R<:Region,A<:Bound,RT,O,M,L<:RunLog,H}
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H}
     region::R
     algorithm::A
+    levels::TL
     runtime::RT
     output::O
     monitors::M
@@ -74,8 +75,8 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
     _check_support(typeof(algorithm), region, transient)
     solver, log = _bind(region, algorithm, options, hardware)
-    Simulation(region, solver, runtime, output, monitors, log, hardware, transient, Int(outer_loops),
-        _stops(runtime, transient), :ready, progress, String(directory), RunState(), options)
+    Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
+        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options)
 end
 
 # the stops of `Runtime(stop_when=...)`; by default a steady run stops when converged
@@ -102,9 +103,6 @@ function _check_distributed(A, models)
         "would be wrong without any error. Run this case on a single process, or see the distributed section " *
         "of the documentation."))
 end
-
-_time_schemes(s::Schemes) = (_scheme_instance(s.time),)
-_time_schemes(schemes) = Tuple(_scheme_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
 
 # the explicit terms are taken at the time level of one scheme, shared by all fields
 function _check_time_schemes(A, schemes, transient)
@@ -240,7 +238,8 @@ end
 """
     begin_step!(sim)
 
-Advances the clock by one step: the step count, the time step and the time.
+Advances the clock by one step: the step count, the time step and the time. In a transient run it
+then starts the step of the region's old levels (`on_step_start!`, then shift and predict).
 """
 function begin_step!(sim::Simulation, dt=nothing)
     c = sim.clock
@@ -252,10 +251,11 @@ function begin_step!(sim::Simulation, dt=nothing)
     sets_time(solver) && return nothing
     if sim.transient
         new_dt = something(dt, step_dt(solver), c.dt)
-        c.dt_prev = c.taken == 1 ? new_dt : c.dt
+        c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
         sim.runtime.dt .= new_dt # the Time terms read it until they take StepData (stage 8a)
+        start_step!(sim.levels, c)
     else
         c.time = c.step
     end

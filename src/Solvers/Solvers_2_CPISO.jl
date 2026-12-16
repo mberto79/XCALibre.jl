@@ -33,7 +33,7 @@ function setup(algorithm::CPISO, state)
     Psi = ScalarField(model.domain)
     base = compressible_setup(algorithm, state; psi=Psi)
     mesh = model.domain
-    (; U, p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
+    (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
     config = base.config
     (; boundaries) = config
     (; Uf, pf) = model.momentum
@@ -43,13 +43,17 @@ function setup(algorithm::CPISO, state)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     tflux = TimeFlux(U_eqn, mesh, boundaries.U)
-    clock = state.region.clock
-    lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
-        explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),
-        evaluate=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
+    (; region) = state
+    clock = region.clock
+    rho = model.fluid.rho
+    on_step_start!(region, () -> begin_time_flux!(tflux, mdotf, U, rho, nothing, clock.dt; pressure=(p, ∇p)))
+    # the old level of the pressure equation before anything changes rho or Psi
+    on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock.time, config))
+    predict!(region, mdotf, mueff, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
+        initial=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, lagged, dt_control)
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, dt_control)
 end
 
 supports(::Type{<:CPISO}, ::CrankNicolson) = true
@@ -64,13 +68,8 @@ function iterate!(solver::Bound{<:CPISO})
     (; rho, rhof) = model.fluid
     (; schemes, boundaries) = config
     clock = solver.region.clock
-    time, dt = clock.time, clock.dt
 
-    if first_pass(solver)
-        begin_time_flux!(tflux, mdotf, U, rho, nothing, dt; pressure=(p, ∇p))
-        extrapolate_lagged!(solver.lagged, time, dt, config) # explicit terms at the time level of the scheme
-        store_energy_levels!(solver)
-    end
+    first_pass(solver) && store_energy_levels!(solver)
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)

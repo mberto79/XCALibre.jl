@@ -15,10 +15,12 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
+using KernelAbstractions
 
 export run!
 
 include("Driver_0_contract.jl")
+include("Driver_1_levels.jl")
 include("Driver_2_log.jl")
 include("Driver_3_run.jl")
 include("Driver_4_report.jl")

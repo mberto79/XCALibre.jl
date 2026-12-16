@@ -44,8 +44,9 @@ end
     rebind!(sim, domain, map=nothing)
 
 Binds the algorithm of `sim` again on `domain`: the region is rebuilt around the same fields and
-clock, and `setup` runs again with the options `sim` was built with. Only the domain `sim` already
-holds is supported, with no field `map`; a `MeshChangeError` otherwise. Call it between runs.
+clock, `setup` runs again with the options `sim` was built with, and the old levels start afresh.
+Only the domain `sim` already holds is supported, with no field `map`; a `MeshChangeError`
+otherwise. Call it between runs.
 """
 function rebind!(sim::Simulation, domain, map=nothing)
     sim.status === :running && throw(ArgumentError("rebind!: the run has started; call finish! first"))
@@ -55,9 +56,11 @@ function rebind!(sim::Simulation, domain, map=nothing)
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
     solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware)
-    typeof(solver) === typeof(sim.algorithm) && typeof(log) === typeof(sim.log) ||
+    levels = TimeLevels(region, sim.transient)
+    typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
-    sim.region, sim.algorithm, sim.log = region, solver, log
+    sim.region, sim.algorithm, sim.log, sim.levels = region, solver, log, levels
+    sim.clock.history = 0 # new old levels
     sim.status = :ready # new work arrays: the next run calls start! again
     sim
 end

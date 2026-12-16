@@ -1,6 +1,6 @@
 # Time: the dt-mode contract of TimeStepControl on every backend; Crank-Nicolson and BDF2 order 2 (conduction, PISO with
-# k-omega, variable steps and a moving wall, cpiso! acoustics; BDF2 also the advected Taylor-Green vortex and a skewed
-# impulsive cavity) and godunov! local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks
+# k-omega, variable steps and a moving wall, cpiso! acoustics, the advected Taylor-Green vortex; a skewed impulsive cavity
+# bounded) and godunov! local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks
 # and set-up errors on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -281,17 +281,16 @@ const TG_REF = Dict()
 end
 
 # PISO, impulsively started lid-driven cavity on a parallelogram mesh (skew 45°): bounded, and after the cold start the
-# pressure does not alternate from step to step (‖pⁿ⁺¹ - 2pⁿ + pⁿ⁻¹‖ against ‖pⁿ⁺¹ - pⁿ⁻¹‖). BDF2 only: CrankNicolson
-# alternates (12 or more) and blows up here, before this stage too (journal)
+# pressure does not alternate from step to step (‖pⁿ⁺¹ - 2pⁿ + pⁿ⁻¹‖ against ‖pⁿ⁺¹ - pⁿ⁻¹‖)
 const CAVITY = test_mesh_2d(20, 20; skew=1.0)
-function cavity(tb; n=100)
+function cavity(tb, scheme; n=100)
     m = backend_mesh(tb, CAVITY)
     model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
         energy=Energy{Isothermal}(), domain=m)
     walls = (:left, :right, :bottom)
     bcs = (U=[(Wall(w, [0.0, 0, 0]) for w ∈ walls)..., Dirichlet(:top, [1.0, 0, 0])], p=[Wall(w) for w ∈ (walls..., :top)])
     config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-        schemes=(U=Schemes(time=BDF2, divergence=LUST), p=Schemes(time=BDF2)), hardware=backend_hardware(tb),
+        schemes=(U=Schemes(time=scheme, divergence=LUST), p=Schemes(time=scheme)), hardware=backend_hardware(tb),
         boundaries=assign(region=m, bcs), runtime=Runtime(iterations=n, write_interval=-1, time_step=0.01))
     initialise!(model.momentum.U, [0.0, 0, 0])
     initialise!(model.momentum.p, 0.0)
@@ -302,8 +301,9 @@ function cavity(tb; n=100)
     host_cells(tb, m, model.momentum.U), p[end], [alternation]
 end
 
-@testset "BDF2 PISO: skewed impulsive cavity, bounded, no alternating pressure" begin
-    U, p, alternation = on_backend(cavity; rtol=1e-6)
+@testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
+        (BDF2, CrankNicolson(1.0), CrankNicolson(0.9))
+    U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
     @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
 end
 

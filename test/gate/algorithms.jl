@@ -142,6 +142,23 @@ if !is_distributed(TB)
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
     end
 
+    # the drift flux takes α upwind by its own sign, not the mass flux's (as OpenFOAM's driftFlux)
+    @testset "mixture drift flux upwinds alpha by the drift flux" begin
+        mesh = test_mesh_2d(4, 4; lengths=(0.1, 0.1))
+        model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true)
+        (; mixture) = Simulation(model, config; kw...).algorithm
+        αh = [0.1 + 0.8i/length(mesh.cells) for i ∈ eachindex(mesh.cells)]
+        copyto!(model.fluid.alpha.values, αh)
+        mdotf, zf, phiAf = (FaceScalarField(model.domain) for _ ∈ 1:3)
+        fill!(mixture.Urdotf.values, 1.0)
+        fill!(mdotf.values, -1.0)
+        XCALibre.Solvers.antidiffusive_alpha_flux!(model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
+            mixture, config.boundaries.alpha, 0.0)
+        inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
+        αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
+        @test Array(phiAf.values)[inner] ≈ -αo .* (1 .- αo)
+    end
+
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
     # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away
     @testset "$name column across a periodic seam moves as away from it" for (name, mixture) ∈ (("VOF", false), ("mixture", true))

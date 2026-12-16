@@ -273,7 +273,7 @@ const TG_REF = Dict()
     if TB.name === :cpu
         ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
         r2 = tgv(TB, 0.02, scheme, steps)
-        # BDF2 p 1.87 at constant steps: ddt_correction! corrects ρⁿUⁿ/Δt at weight 1, not a₀ (journal)
+        # BDF2 p 1.87 at constant steps, one-level ddt_correction! (weight a₀ 1.88; two levels 1.97, not convergent in cpiso!)
         for k ∈ 1:2 # U, p
             @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r1, r2)]) > 1.9 broken=k == 2 && scheme === BDF2 && !steps
         end

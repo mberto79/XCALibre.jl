@@ -1,4 +1,5 @@
 export scheme!, scheme_source!, scheme_face_source!
+export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
 #= NOTE:
@@ -7,57 +8,67 @@ cID - Index of the cell outer loop. Use to index "b"
 cIndex - Index of the cell based on sparse matrix. Use to index "nzval_array"
 =#
 
-# TIME 
+# NEW SECTION: time scheme contract
 
-# SteadyState
+@doc raw"""
+    ddt_diagonal(scheme::TimeScheme, ρ, vol, step::StepData)
+
+Required for every time scheme. The diagonal coefficient of the `Time` term in the row of a
+cell, from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
+`old_volume(vol, k)`; one value on a fixed mesh) and the step data `step` (`dt`, `dt_prev`, `history`).
+"""
+function ddt_diagonal end
+
+@doc raw"""
+    ddt_source(scheme::TimeScheme, ρφ_olds, rate_old, vol, step::StepData)
+
+Required for every time scheme. The right-hand side of the `Time` term in the row of a cell, from
+the tuple of its previous levels `ρφ_olds = (ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(scheme)` long,
+and the rate of the step before (`rate_old`, read only by a scheme that `keeps_rate`). Values are
+numbers for a scalar unknown and `SVector`s for a vector one.
+"""
+function ddt_source end
+
+"""
+    keeps_rate(scheme::TimeScheme)
+
+`true` when the scheme keeps the rate of the step before: its source is filled once per step and
+the assembly reads it (default `false`).
+"""
+keeps_rate(scheme) = false
+
+# the cell volume at the new level and k levels back; a fixed mesh keeps one
+@inline new_volume(vol::Number) = vol
+@inline old_volume(vol::Number, k) = vol
+
+@inline ddt_diagonal(::SteadyState, ρ, vol, step) = zero(new_volume(vol))
+@inline ddt_source(::SteadyState, ρφ_olds, rate_old, vol, step) = zero(new_volume(vol))
+
+@inline ddt_diagonal(::Euler, ρ, vol, step) = ρ*(new_volume(vol)/step.dt)
+@inline ddt_source(::Euler, ρφ_olds, rate_old, vol, step) = ρφ_olds[1]*(old_volume(vol, 1)/step.dt)
+
+# TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
 @inline function scheme!(
-    term::Operator{F,P,I,<:Time{SteadyState}}, 
+    term::Operator{F,P,I,<:Time},
     nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
-    # nothing
     z = zero(eltype(nzval_array))
     z, z
 end
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{SteadyState}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
-    z = zero(eltype(cells.volume))
-    z, z
+@inline function scheme_source!(
+    term::Operator{F,P,I,<:Time}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I}
+    s = ddt_scheme(term.type)
+    vol = cells.volume[cID]
+    ac = ddt_diagonal(s, term.flux[cID], vol, step)
+    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(Val(previous_levels(s)), prev, rho_prev, cID), nothing, vol, step)
+    ac, b
 end
 
-## Euler
-@inline function scheme!(
-    term::Operator{F,P,I,<:Time{Euler}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
-    0.0, 0.0 # add types if this approach works
-end
+# the scheme a kernel sees; a scheme with step state adapts its Time operator to carry it
+@inline ddt_scheme(::Time{T,Nothing}) where T = ModelFramework._scheme_instance(T)
+@inline ddt_scheme(t::Time) = t.state
 
-# b is an SVector for a vector unknown (prev[cID] of a VectorField)
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
-        volume = cells.volume[cID]
-        vol_rdt = volume/step.dt
-        rho = term.flux[cID]
-        ac = rho * vol_rdt
-        b = rho_prev[cID]*prev[cID]*vol_rdt
-        return ac, b
-end
-
-## Crank-Nicolson: the matrix carries (1 + c)ρV/Δt and the source V·S, with S = (1 + c)ρxⁿ/Δt +
-## c ddtⁿ set by `time_level!` (c = ψ, or 0 on the backward-Euler first step); in a kernel the
-## operator's state is the 1-element array holding 1 + c
-@inline function scheme!(
-    term::Operator{F,P,I,<:Time{CrankNicolson}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
-    z = zero(eltype(nzval_array))
-    z, z
-end
-@inline scheme_source!(
-    term::Operator{F,P,I,<:Time{CrankNicolson}}, cells, cID, cIndex, prev, step, rho_prev
-    )  where {F,P,I} = begin
-        volume = cells.volume[cID]
-        ac = term.type.state[1]*term.flux[cID]*volume/step.dt
-        b = prev[cID]*volume
-        return ac, b
-end
+@inline _ρφ_olds(::Val{0}, prev, rho_prev, cID) = ()
+@inline _ρφ_olds(::Val{1}, prev, rho_prev, cID) = (rho_prev[cID]*prev[cID],)
 
 # LAPLACIAN
 

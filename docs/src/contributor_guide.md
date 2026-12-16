@@ -210,6 +210,15 @@ test_scheme(MyScheme())      # contract, consistency, assembly, order, Float32, 
 
 `XCALibre.Testing` also builds meshes in memory (`test_mesh_2d`, `test_mesh_3d`) and runs the coding rules of the CI on a file or folder (`check_conventions`).
 
+## Implementing new time schemes
+
+The `Time` term of every scheme is assembled by one operator, which calls two functions of the scheme (`XCALibre.Discretise`) per cell:
+
+- `ddt_diagonal(::MyScheme, ρ, vol, step)`: the diagonal coefficient, from `ρ` at the new level, the volume levels `vol` (`new_volume(vol)`, `old_volume(vol, k)`; one value on a fixed mesh) and `step::StepData` (`dt`, `dt_prev`, `history`, the valid old levels).
+- `ddt_source(::MyScheme, ρφ_olds, rate_old, vol, step)`: the right-hand side, from the tuple of previous levels `(ρⁿφⁿ, ...)`, `previous_levels(::MyScheme)` long (default 1; two-level schemes arrive with `BDF2`).
+
+`Euler` is `ρV/Δt` and `ρⁿφⁿV/Δt`. A transient algorithm accepts a scheme other than `Euler` through `supports` (below). A scheme that keeps the rate of the step before (`keeps_rate(scheme) = true`, `CrankNicolson`) also keeps state in its `Time` operator until stage 8b: `time_level!` fills its source per unit volume once per step with `ddt_source`, the assembly reads it, and the operator's kernel view carries the coefficients of the step.
+
 ## Implementing new algorithms
 
 An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the driver, `run!(sim)`, owns the loop, the clock, the run log, stops and output. An algorithm is a struct of options, a subtype of `AbstractAlgorithm`, with these methods (from `XCALibre.Driver`; `?AbstractAlgorithm` has the contract):

@@ -10,18 +10,27 @@ Adapt.adapt_structure(to, l::CNLevels) = l
 # Old time levels of a Crank-Nicolson Time term, ddtⁿ⁺¹ = (1 + c)(ρxⁿ⁺¹ - ρxⁿ)/Δt - c ddtⁿ.
 # The operator advances them at the first assembly of a step, so the solvers need no knowledge of the scheme;
 # Δt and the previous Δt are the clock's, c follows from the levels the term holds.
-struct CNState{F,A,S,V}
+struct CNState{F,A,S}
     ψ::F
     old::A      # ρxⁿ, one array per component
     ddt0::A     # ddtⁿ
     source::S   # S = (1 + c)ρxⁿ/Δt + c ddtⁿ, the source per unit volume (a field, read as `prev`)
-    factor::V   # [1 + c] on the device
     levels::CNLevels
 end
 Adapt.@adapt_structure CNState
 
 # c of the step: ψ once ddtⁿ is valid, 0 on the backward-Euler first step
 cn_coefficient(s::CNState) = s.levels.valid >= 2 ? Float64(s.ψ) : 0.0
+
+# Crank-Nicolson as the time scheme contract sees it: 1 + c and c of the step
+struct CNStep{T}
+    factor::T
+    c::T
+end
+CNStep(c) = CNStep(1 + c, c)
+keeps_rate(::Union{CrankNicolson,CNStep}) = true
+@inline ddt_diagonal(s::CNStep, ρ, vol, step) = s.factor*ρ*new_volume(vol)/step.dt
+@inline ddt_source(s::CNStep, ρφ_olds, rate_old, vol, step) = (s.factor*ρφ_olds[1]/step.dt + s.c*rate_old)*old_volume(vol, 1)
 
 _level_like(phi::ScalarField, mesh) = ScalarField(mesh)
 _level_like(phi::VectorField, mesh) = VectorField(mesh)
@@ -35,15 +44,17 @@ function _cn_operator(ψ, phi)
     source = _level_like(phi, mesh)
     arrays() = map(similar, _components(source))
     F = value_type(mesh)
-    backend = _get_backend(mesh)
-    factor = KernelAbstractions.ones(backend, F, 1)
-    state = CNState(F(ψ), arrays(), arrays(), source, factor, CNLevels(typemin(Int), 0))
+    state = CNState(F(ψ), arrays(), arrays(), source, CNLevels(typemin(Int), 0))
     Time{CrankNicolson,typeof(state)}(state)
 end
 ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
 
-# kernels read only 1 + c from a Crank-Nicolson Time term
-Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState}) = Time{CrankNicolson,typeof(t.state.factor)}(t.state.factor)
+# kernels read the coefficients of the step, in the precision of the mesh
+function Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState})
+    F = typeof(t.state.ψ)
+    s = CNStep(F(1 + cn_coefficient(t.state)), F(cn_coefficient(t.state)))
+    Time{CrankNicolson,typeof(s)}(s)
+end
 
 """
     time_level!(term, prev, rho_prev, clock)
@@ -66,7 +77,6 @@ function time_level!(
     s = term.type.state
     l = s.levels
     l.step == clock.step && return s.source # same step: same old level
-    dt = Float64(clock.dt)
     r = _rho_values(rho_prev)
     if l.valid == 0 # first step of the run: backward Euler
         foreach((o, x) -> (@. o = r*x), s.old, _components(prev))
@@ -80,10 +90,9 @@ function time_level!(
     end
     l.step = clock.step
     l.valid = min(l.valid + 1, 2)
-    c = cn_coefficient(s)
-    fill!(s.factor, 1 + c)
+    cn, step = CNStep(cn_coefficient(s)), StepData(clock)
     foreach(_components(s.source), s.old, s.ddt0) do b, o, d
-        @. b = (1 + c)*o/dt + c*d
+        b .= ddt_source.(Ref(cn), tuple.(o), d, one(eltype(b)), Ref(step))
     end
     s.source
 end

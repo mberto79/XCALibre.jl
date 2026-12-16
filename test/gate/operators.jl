@@ -117,7 +117,35 @@ function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
 end
 
 # NEW SECTION: host matrices, scheme identities, stress exactness, equations
+# a time scheme as a contributor writes one: a type and the two contract functions
+struct ToyTime <: D.TimeScheme end
+D.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*D.new_volume(vol)/step.dt
+D.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*D.old_volume(vol, 1)/step.dt
+
 if TB.name === :cpu
+    @testset "time scheme contract: a type with ddt_diagonal and ddt_source assembles (scalar, vector)" begin
+        mesh = test_mesh_2d(4, 3)
+        n, dt = length(mesh.cells), 0.5
+        V = [c.volume for c ∈ mesh.cells]
+        rho, rho0 = ScalarField(mesh), ScalarField(mesh)
+        rho.values .= 1.5 .+ (1:n) ./ 10
+        rho0.values .= 0.5 .+ (1:n) ./ 7
+        zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
+        clock = Clock(Float64; dt)
+        φ0 = ScalarField(mesh); φ0.values .= sin.(1:n)
+        eqn = (Time{ToyTime}(rho, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(ScalarField(mesh), assign(region=mesh, (phi=zg,)).phi)
+        discretise!(eqn, φ0, CFG; rho_prev=rho0, clock)
+        @test diag(dense(eqn.equation.A)) ≈ 3rho.values .* V ./ dt
+        @test eqn.equation.b ≈ 2rho0.values .* φ0.values .* V ./ dt
+        U0 = VectorField(mesh); U0.x.values .= cos.(1:n); U0.y.values .= sin.(1:n)
+        U = VectorField(mesh)
+        veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(U, assign(region=mesh, (U=zg,)).U)
+        discretise!(veqn, U0, CFG; rho_prev=rho0, clock)
+        @test diag(dense(XCALibre.ModelFramework._A0(veqn))) ≈ 3rho.values .* V ./ dt
+        @test veqn.equation.bx ≈ 2rho0.values .* U0.x.values .* V ./ dt && veqn.equation.by ≈ 2rho0.values .* U0.y.values .* V ./ dt
+        @test all(iszero, veqn.equation.bz)
+    end
+
     @testset "Laplacian: assembled A and b against hand values; +Laplacian negates them" begin
         mesh = test_mesh_2d(3, 3) # unit square: internal Γ A/δ = 1, boundary δ = 1/6 gives 2
         bcs = assign(region=mesh, (T=[Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)).T

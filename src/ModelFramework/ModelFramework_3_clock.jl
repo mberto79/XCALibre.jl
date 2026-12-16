@@ -35,7 +35,8 @@ last_pass(c::Clock) = c.pass == c.passes
     StepData(clock::Clock)
 
 The isbits copy of a `Clock` that kernels receive; `rdt` is `1/dt` (zero when `dt` is zero);
-`t_eval`, the time at which the time scheme solves (tⁿ⁺¹ for every scheme of this release).
+`history`, the valid old levels; `t_eval`, the time at which the time scheme solves (tⁿ⁺¹ for
+every scheme of this release).
 A new time or time step changes values only, so nothing recompiles.
 """
 struct StepData{T<:Real}
@@ -45,7 +46,8 @@ struct StepData{T<:Real}
     dt_prev::T
     step::Int
     taken::Int
+    history::Int
     t_eval::T
 end
 StepData(c::Clock{T}) where T = StepData{T}(c.time, c.dt,
-    iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.taken, c.time)
+    iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.taken, c.history, c.time)

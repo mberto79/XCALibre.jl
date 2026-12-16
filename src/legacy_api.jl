@@ -54,6 +54,8 @@ _with_keywords(a::SIMPLE, kw) = _set(get(kw, :consistent, false) ? SIMPLEC() : a
 _with_keywords(a::CSIMPLE, kw) = _set(get(kw, :consistent, false) ? CSIMPLEC() : a, kw)
 _with_keywords(a, kw) = _set(a, kw)
 function _set(a, kw)
+    get(kw, :ncorrectors, 0) == 0 || hasfield(typeof(a), :ncorrectors) || throw(ArgumentError(
+        "ncorrectors = $(kw[:ncorrectors]): the $(nameof(typeof(a))) algorithm takes no non-orthogonal correctors"))
     names = filter(∈(fieldnames(typeof(a))), keys(kw))
     isempty(names) ? a : typeof(a).name.wrapper(; (n => (n ∈ names ? kw[n] : getfield(a, n)) for n ∈ fieldnames(typeof(a)))...)
 end

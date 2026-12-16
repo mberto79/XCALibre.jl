@@ -47,7 +47,7 @@
 * fixed: VOF and mixture alpha and drift face values use `TVD(VanLeer())`; the old van Leer ratio lacked the −1 (first order), so their results change.
 * fixed: Interface and film Courant numbers are ½Σ|F_f|/V, equal to |U|/Δx for uniform flow as the convective one; they were twice that, so adaptive steps they limit double.
 * fixed: The kinetic-energy gradient of the second-order h + K energy equation crosses periodic seams as h does; it was zero-gradient there, so ∇(h + K) broke at the seam.
-* changed: `multiphase!` with `ncorrectors > 0` raises an `ArgumentError` instead of ignoring it; correcting p_rgh alone breaks hydrostatic balance, its gravity and surface-tension face terms being uncorrected.
+* changed: `ncorrectors > 0` raises an `ArgumentError` for algorithms without non-orthogonal correctors (multiphase, film, Godunov, conduction) instead of being ignored.
 * changed: A multiphase case whose periodic shift is not perpendicular to gravity is refused at set-up; both faces of a pair take one g·h, exact only for g ⊥ shift.
 * fixed: The mixture drift flux −U_r·S α(1−α) takes α upwind by the drift flux's own sign, as in OpenFOAM's driftFlux, not by the mass flux; mixture results change slightly.
 * added: `current!(∇φ)` computes a bound gradient only when its field (`written!`), the time or the geometry changed; assembly and correctors use it, so SST computes ∇k and ∇ω once per iteration.

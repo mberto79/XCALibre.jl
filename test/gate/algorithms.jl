@@ -115,6 +115,7 @@ if !is_distributed(TB)
     @testset "multiphase refuses ncorrectors and gravity along a periodic shift" begin
         model, config, kw = multiphase(TB; iterations=1)
         @test_throws ArgumentError multiphase!(model, config; ncorrectors=1)
+        @test_throws ArgumentError Simulation(model, config; ncorrectors=1)
         model, config, kw = multiphase(TB; iterations=1, periodic=true, gravity=[1.0, -9.81, 0.0])
         @test_throws ArgumentError Simulation(model, config; kw...)
     end

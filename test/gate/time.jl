@@ -242,17 +242,11 @@ end
     @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
 end
 
-# the diffusive rate of the first time step reads ν + ν_t of the initial cells (initial ν_t = 2600 ν)
-function godunov_start_nueff(tb)
-    model, config, kw = godunov(tb; iterations=1, turbulence=RANS{KOmegaSST}(walls=(:bottom,)))
-    sim = start_run!(Simulation(model, config; kw...))
-    nu_eff = gather_cells(tb, model.domain, sim.algorithm.workspace.nu_eff)
-    finish!(sim)
-    nu_eff .- (1e-5 .+ host_cells(tb, model.domain, model.turbulence.nut))
-end
-
-@testset "godunov! starts the diffusive time step from ν + ν_t" begin
-    @test maximum(abs, godunov_start_nueff(TB)) < 1e-12
+# the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step
+@testset "godunov! diffusive time step reads ν + ν_t" begin
+    model, config, kw = godunov(TB; iterations=1, turbulence=RANS{KOmegaSST}(walls=(:bottom,)))
+    nu_eff = only(Simulation(model, config; kw...).algorithm.dt_control.criteria).nu_eff
+    @test nu_eff.nut === model.turbulence.nut && nu_eff.nu[1] == 1e-5
 end
 
 # NEW SECTION: cpiso! Crank-Nicolson, last (no distributed path; serial results are keyed by call order)

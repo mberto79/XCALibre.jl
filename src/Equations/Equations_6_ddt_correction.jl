@@ -52,7 +52,7 @@ function _old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, pressure,
     p, ∇p = pressure
     g = ∇p.result
     p0, g0 = old(region, p), old(region, g)
-    # c of the step on the Time operator's clock; dp = pⁿ - pⁿ⁻¹ and dgradp of the cell gradient (as held in ddtⁿ)
+    # c of the step from the Time operator's levels; dp = pⁿ - pⁿ⁻¹ and dgradp of the cell gradient (as held in ddtⁿ)
     op = (; state=term.state, dp=ScalarField(mesh), dgradp=VectorField(mesh), phi=FaceScalarField(mesh))
     # before the shift, while the old levels hold pⁿ⁻¹ and ∇pⁿ⁻¹
     on_step_start!(region, () -> _pressure_change!(op, p, p0, g, g0))

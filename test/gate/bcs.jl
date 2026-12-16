@@ -315,7 +315,7 @@ function robin_equation(mesh, bcs, schemes, terms)
         boundaries=(T=bcs,))
     T = ScalarField(mesh)
     eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(T, bcs)
-    discretise!(eqn, T, config)
+    discretise!(eqn, T, config; clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(eqn, bcs, nothing, 0.0, config)
     eqn.equation
 end

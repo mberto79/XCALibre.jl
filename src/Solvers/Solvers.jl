@@ -16,14 +16,14 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!
+using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old
 using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise
-using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value
+using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt

@@ -2,7 +2,7 @@ export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
 export nonorthogonal_face_correction
 
 # the config the internal assembly and boundary kernels still take
-_config(e::Equation) = (; hardware=launch_config(e.unknown).hardware, runtime=e.runtime)
+_config(e::Equation) = (; hardware=launch_config(e.unknown).hardware)
 
 Base.:-(g::Grad) = Source(g, -1)
 
@@ -101,7 +101,7 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
     foreach(grad!, e.gradients)
-    discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, time=e.clock.time, extra)
+    discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
 end
 
 """

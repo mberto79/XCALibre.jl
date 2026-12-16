@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Solvers: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!,
-    check_steady_runtime, terms_dt!, FilmCo, InterfaceCo
+    check_steady_runtime, terms_dt, FilmCo, InterfaceCo
 import XCALibre.Solve: AbstractTimeStepping, initial_time_step
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
@@ -23,7 +23,7 @@ struct FixedBound <: TimeStepLimit
 end
 max_time_step(l::FixedBound, model, config) = l.dt
 
-# steps dt/2, dt, 3dt/2, dt/2, ... (mean dt); isbits: the runtime, mode included, goes to GPU kernels
+# steps dt/2, dt, 3dt/2, dt/2, ... (mean dt)
 struct Steps{F} <: AbstractTimeStepping
     dt::F
 end
@@ -70,12 +70,29 @@ const TS_ROWS = [
     @test time_step(ctrl) ≈ dt
     c = cell_time_step(ctrl)
     @test all(≈(dt), c isa Number ? (c,) : gather_cells(TB, TS_MESH, c))
-    terms_dt!(config.runtime, ctrl, model.domain) # the step the Time terms read
-    @test Array(config.runtime.dt)[1] ≈ dt
+    @test terms_dt(ctrl, model.domain) ≈ dt # the step the Time terms read
     if TB.name === :cpu
         @test (@inferred update_time_step!(ctrl, model, config, it)) === ctrl
         @test (@allocated update_time_step!(ctrl, model, config, it)) < 2_048
     end
+end
+
+# a standalone transient equation takes the time step of its runtime, which stays on the host on every backend
+function standalone_heat(tb; runtime=Runtime(iterations=1, write_interval=-1, time_step=0.01))
+    m = backend_mesh(tb, test_mesh_2d(10, 10))
+    T = ScalarField(m)
+    initialise!(T, (x, y, z) -> sin(pi*x))
+    bcs = assign(region=m, (T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)).T
+    eqn = Equation(Time(T) - Laplacian(ConstantScalar(0.1), T) == 0; name=:T, mesh=m, bcs,
+        schemes=Schemes(time=Euler, laplacian=Linear), solver=cn_tight(Cg()), runtime)
+    foreach(_ -> solve!(eqn), 1:3)
+    host_cells(tb, m, T)
+end
+
+@testset "standalone equation: Euler step from its runtime" begin
+    T = on_backend(standalone_heat; rtol=1e-8)
+    @test 0 < maximum(T) < 1 # three steps of decay
+    TB.name === :cpu && @test_throws ArgumentError standalone_heat(TB; runtime=nothing) # no time step: not Inf
 end
 
 # face-flux Courant rates ½Σ|φf|/V count boundary faces: a uniform flow along x gives |U|/Δx in every cell, as ConvectiveCo
@@ -102,8 +119,7 @@ end
     update_time_step!(ctrl, model, config, 5)
     c = gather_cells(TB, TS_MESH, cell_time_step(ctrl))
     @test time_step(ctrl) ≈ minimum(c) && minimum(c) < maximum(c)
-    terms_dt!(config.runtime, ctrl, model.domain)
-    @test Array(config.runtime.dt)[1] ≈ f(c)
+    @test terms_dt(ctrl, model.domain) ≈ f(c)
 end
 
 if TB.name === :cpu

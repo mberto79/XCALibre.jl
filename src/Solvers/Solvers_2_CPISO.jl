@@ -46,11 +46,11 @@ function setup(algorithm::CPISO, state)
     (; region) = state
     clock = region.clock
     # the old level of the pressure equation before anything changes rho or Psi
-    on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock.time, config))
+    on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
     predict!(region, mdotf, mueff, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
         initial=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config)
+    dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
 end
 

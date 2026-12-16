@@ -111,7 +111,7 @@ function setup(::FilmModel, state)
         phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, config, phif_U, profile_factor)
     dt_control = TimeStepControl((ConvectiveCo(), FilmCo(phif, hf, coeffs.h_crit)), model, config;
-        limits=(CapillaryLimit(capillaryDtFaces, hf, wf, rho.values[1], coeffs),))
+        limits=(CapillaryLimit(capillaryDtFaces, hf, wf, rho.values[1], coeffs),), dt=state.region.clock.dt)
 
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,

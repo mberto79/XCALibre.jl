@@ -12,13 +12,13 @@ cIndex - Index of the cell based on sparse matrix. Use to index "nzval_array"
 # SteadyState
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{SteadyState}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
     # nothing
     z = zero(eltype(nzval_array))
     z, z
 end
 @inline scheme_source!(
-    term::Operator{F,P,I,<:Time{SteadyState}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
+    term::Operator{F,P,I,<:Time{SteadyState}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
     z = zero(eltype(cells.volume))
     z, z
 end
@@ -26,15 +26,15 @@ end
 ## Euler
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{Euler}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
     0.0, 0.0 # add types if this approach works
 end
 
 # b is an SVector for a vector unknown (prev[cID] of a VectorField)
 @inline scheme_source!(
-    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
+    term::Operator{F,P,I,<:Time{Euler}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
         volume = cells.volume[cID]
-        vol_rdt = volume/runtime.dt[1]
+        vol_rdt = volume/step.dt
         rho = term.flux[cID]
         ac = rho * vol_rdt
         b = rho_prev[cID]*prev[cID]*vol_rdt
@@ -46,15 +46,15 @@ end
 ## operator's state is the 1-element array holding 1 + c
 @inline function scheme!(
     term::Operator{F,P,I,<:Time{CrankNicolson}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime)  where {F,P,I}
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z
 end
 @inline scheme_source!(
-    term::Operator{F,P,I,<:Time{CrankNicolson}}, cells, cID, cIndex, prev, runtime, rho_prev
+    term::Operator{F,P,I,<:Time{CrankNicolson}}, cells, cID, cIndex, prev, step, rho_prev
     )  where {F,P,I} = begin
         volume = cells.volume[cID]
-        ac = term.type.state[1]*term.flux[cID]*volume/runtime.dt[1]
+        ac = term.type.state[1]*term.flux[cID]*volume/step.dt
         b = prev[cID]*volume
         return ac, b
 end
@@ -63,7 +63,7 @@ end
 
 @inline function scheme!(
     term::Operator{F,P,I,Laplacian{Linear}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     )  where {F,P,I}
 
     ap = term.sign*term.flux[fID]*face_gDiff[fID]
@@ -74,7 +74,7 @@ end
     return ac, an
 end
 @inline scheme_source!(
-    term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
+    term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
     0.0, 0.0
 end
 
@@ -168,7 +168,7 @@ end
 
 @inline function scheme!(
     term::Operator{F,P,I,Divergence{S}},
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     ) where {F,P,I,S<:ConvectionScheme}
     s = term.type.scheme
     flux = term.flux[fID]*ns
@@ -178,7 +178,7 @@ end
 end
 
 @inline scheme_source!(
-    term::Operator{F,P,I,Divergence{S}}, cells, cID, cIndex, prev, runtime, rho_prev
+    term::Operator{F,P,I,Divergence{S}}, cells, cID, cIndex, prev, step, rho_prev
     ) where {F,P,I,S<:ConvectionScheme} = (0.0, 0.0)
 
 # explicit contribution of an internal face (fID) of cell cID to the right-hand side; only operators
@@ -341,13 +341,13 @@ has_correction(b::Bounded) = has_correction(b.scheme)
 # IMPLICIT SOURCE
 @inline function scheme!(
     term::Operator{F,P,I,Si}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, runtime
+    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
     )  where {F,P,I}
     z = zero(eltype(nzval_array))
     z, z
 end
 @inline scheme_source!(
-    term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, runtime, rho_prev)  where {F,P,I} = begin
+    term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
     
     # Retrieve and calculate flux for cell 
     flux = term.sign*term.flux[cID]*cells.volume[cID] # indexed with cID

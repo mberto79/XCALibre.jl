@@ -138,7 +138,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     if _reads_restart(algorithm)
         restart_flux!(mesh, sim.algorithm.mdotf, restart, config)
         restart === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
-        attach_state!(writer, sim.algorithm.mdotf, runtime.dt) # restart-complete output
+        attach_state!(writer, sim.algorithm.mdotf, clock) # restart-complete output
     end
     sim
 end
@@ -153,6 +153,7 @@ function _legacy_restart!(clock, algorithm, model, config, restart, transient)
         throw(ArgumentError("$(nameof(typeof(algorithm))) does not read restart files"))
     clock.step, time = restart_fields!(model.domain, model, restart, config)
     transient && time !== nothing && (clock.time = time)
+    clock.dt = host_dt(config.runtime, typeof(clock.dt)) # the restart's step
     nothing
 end
 

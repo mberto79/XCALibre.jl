@@ -43,7 +43,7 @@ Configuration(; schemes, solvers, runtime, hardware, boundaries, postprocess=not
 Configuration(
     schemes,
     solvers,
-    adapt(hardware.backend, runtime),
+    runtime, # host only: kernels take StepData
     hardware,
     boundaries,
     postprocess

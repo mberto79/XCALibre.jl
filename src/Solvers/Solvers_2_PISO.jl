@@ -48,7 +48,7 @@ function setup(algorithm::PISO, state)
     clock = region.clock
     predict!(region, mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
         initial=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, clock.time, config))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt
+    dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv, dt_control)
 end
 

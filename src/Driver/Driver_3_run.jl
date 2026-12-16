@@ -205,7 +205,7 @@ function step!(sim::Simulation; dt=nothing)
     t0 = time()
     _launched(sim) do
         _held(sim) do
-            begin_step!(sim, dt)
+            begin_step!(sim; dt)
             for pass ∈ 1:sim.outer_loops
                 clock.pass = pass
                 iterate!(solver)
@@ -241,7 +241,7 @@ end
 Advances the clock by one step: the step count, the time step and the time. In a transient run it
 then starts the step of the region's old levels (`on_step_start!`, then shift and predict).
 """
-function begin_step!(sim::Simulation, dt=nothing)
+function begin_step!(sim::Simulation; dt=nothing)
     c = sim.clock
     solver = sim.algorithm
     c.step += 1
@@ -254,7 +254,6 @@ function begin_step!(sim::Simulation, dt=nothing)
         c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
-        sim.runtime.dt .= new_dt # the Time terms read it until they take StepData (stage 8a)
         start_step!(sim.levels, c)
     else
         c.time = c.step

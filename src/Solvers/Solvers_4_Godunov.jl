@@ -1278,7 +1278,8 @@ function setup(::GODUNOV, state)
 
     (; schemes) = config
     nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
-    dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false)
+    dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false,
+        dt=state.region.clock.dt)
     (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
@@ -1332,10 +1333,10 @@ function iterate!(solver::Bound{<:GODUNOV})
     # 3. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
     update_time_step!(dt_control, model, config, clock.step)
     dt = cell_time_step(dt_control)
-    clock.dt_prev = clock.taken == 1 ? time_step(dt_control) : clock.dt
-    clock.dt = time_step(dt_control)
-    clock.time += clock.dt
-    terms_dt!(config.runtime, dt_control, mesh)
+    terms = terms_dt(dt_control, mesh)
+    clock.dt_prev = clock.taken == 1 ? terms : clock.dt
+    clock.dt = terms
+    clock.time += time_step(dt_control)
     time = clock.time
 
     # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)

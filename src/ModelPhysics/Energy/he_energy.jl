@@ -194,7 +194,7 @@ function energy!(
         kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
         @. Kf.values *= mdotf.values
         div!(Div(Kf; mesh, result=divK))
-        time_level!(energy_eqn.time_term, he, rho, time, config) # c and Δt of a Crank-Nicolson step
+        time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
         _kinetic_rate!(rates.K, rho, K, rates.K0)
         ddt!(rates.p)
     else

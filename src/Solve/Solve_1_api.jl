@@ -117,8 +117,6 @@ end
 set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup.precision, setup, eqn, args...)
 _set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
-_set_preconditioner(::AbstractMixedPrecision, setup, eqn, BCs, config) =
-    set_preconditioner(setup.preconditioner, eqn, BCs, config)
 
 struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     dt::F
@@ -127,7 +125,6 @@ struct AdaptiveTimeStepping{F<:Real} <: AbstractTimeStepping
     minShrink::F
     maxGrow::F
 end
-Adapt.@adapt_structure AdaptiveTimeStepping
 
 """
     AdaptiveTimeStepping(; 
@@ -198,7 +195,6 @@ struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: Abs
     ramp::I
     turbulence_dt::R
 end
-Adapt.@adapt_structure LocalTimeStepping
 
 _turbulence_dt_rule(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() : s === :max ? MaxDt() :
     throw(ArgumentError("`turbulence_dt` must be :min, :mean or :max, got :$s"))
@@ -218,10 +214,6 @@ struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, Abstr
     mode::A
     control::C
 end
-Adapt.@adapt_structure Runtime
-# run control (stops, reports) is read on the host only
-Adapt.adapt_structure(to::KernelView, r::Runtime) =
-    Runtime(r.iterations, adapt(to, r.dt), r.write_interval, adapt(to, r.mode), nothing)
 
 """
     Runtime(; iterations::Integer, write_interval::Integer, time_step)
@@ -320,7 +312,7 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     solver = phiEqn.solver
     (; x) = solver
     
-    (; hardware, runtime) = config
+    (; hardware) = config
     (; values, mesh) = result
     
     A = _A(phiEqn)

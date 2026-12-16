@@ -65,8 +65,8 @@ end
 
 # NEW SECTION: time-step control
 
-# The host copy `dt` is the global time step (the time increment under LocalTimeStepping), so
-# solvers never read `runtime.dt` from the device; `rate` holds the cell time steps under LTS.
+# `dt` is the global time step (the time increment under LocalTimeStepping); `rate` holds the cell
+# time steps under LTS.
 mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     const criteria::C
     const limits::L
@@ -80,13 +80,15 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
 end
 
 # explicit=true: dt is never held above the stability limit by minShrink, and LTS is allowed;
-# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported)
-function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true)
+# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported);
+# dt: the current step, the clock's in a simulation (a rebound run continues it)
+function TimeStepControl(criteria::Tuple, model, config; limits::Tuple=(), explicit::Bool=false, monitor::Bool=true,
+        dt=host_dt(config.runtime, value_type(model.domain)))
     (; runtime, hardware) = config
     _check_mode(runtime.mode, criteria, limits, explicit)
     TF = value_type(model.domain)
     rate = KernelAbstractions.zeros(hardware.backend, TF, length(model.domain.cells))
-    dt = TF(Array(runtime.dt)[1]) # the only device-to-host copy of dt
+    dt = TF(dt)
     zs = map(_ -> zero(TF), criteria)
     ctrl = TimeStepControl(criteria, limits, runtime.mode, explicit, monitor, rate, dt, zs, zs)
     _limit_dt!(ctrl, model, config)
@@ -149,12 +151,11 @@ function update_dt!(ctrl, a::LocalTimeStepping, model, config, iteration)
     return nothing
 end
 
-# runtime.dt, read by the Time terms, in a run whose algorithm sets the time itself;
+# the step of the implicit Time terms in a run whose algorithm sets the time itself (the clock's dt);
 # under LocalTimeStepping the turbulence step (min, mean or max of the cell steps)
-terms_dt!(runtime, ctrl, mesh) = terms_dt!(runtime, ctrl, ctrl.mode, mesh)
-terms_dt!(runtime, ctrl, mode, mesh) = (runtime.dt .= ctrl.dt; nothing)
-terms_dt!(runtime, ctrl, a::LocalTimeStepping, mesh) =
-    (runtime.dt .= _reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh); nothing)
+terms_dt(ctrl, mesh) = _terms_dt(ctrl, ctrl.mode, mesh)
+_terms_dt(ctrl, mode, mesh) = ctrl.dt
+_terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
 _reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
@@ -172,10 +173,10 @@ function _limit_dt!(ctrl, limits::Tuple, model, config)
     return nothing
 end
 
-set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing) # runtime.dt is set by begin_step! or terms_dt!
+set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
 
-# host value of runtime.dt for set-up code that runs before a TimeStepControl exists
-host_dt(runtime, TF) = TF(Array(runtime.dt)[1])
+# the first time step of `runtime` (or that of the restart it read)
+host_dt(runtime, TF) = TF(runtime.dt[1])
 
 # NEW SECTION: steady runs
 

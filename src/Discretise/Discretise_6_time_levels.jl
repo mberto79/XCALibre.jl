@@ -1,23 +1,27 @@
 export time_level!
 
+# host: the step the levels were last advanced at and how many are valid (1: ρxⁿ, 2: ρxⁿ and ddtⁿ)
+mutable struct CNLevels
+    step::Int
+    valid::Int
+end
+Adapt.adapt_structure(to, l::CNLevels) = l
+
 # Old time levels of a Crank-Nicolson Time term, ddtⁿ⁺¹ = (1 + c)(ρxⁿ⁺¹ - ρxⁿ)/Δt - c ddtⁿ.
-# The operator advances them itself when the time passed to `discretise!` changes, so the
-# solvers need no knowledge of the scheme.
-struct CNState{F,A,S,V,C}
+# The operator advances them at the first assembly of a step, so the solvers need no knowledge of the scheme;
+# Δt and the previous Δt are the clock's, c follows from the levels the term holds.
+struct CNState{F,A,S,V}
     ψ::F
     old::A      # ρxⁿ, one array per component
     ddt0::A     # ddtⁿ
     source::S   # S = (1 + c)ρxⁿ/Δt + c ddtⁿ, the source per unit volume (a field, read as `prev`)
     factor::V   # [1 + c] on the device
-    clock::C    # host: time and Δt of the current step and its c (NaN before the first step)
+    levels::CNLevels
 end
 Adapt.@adapt_structure CNState
 
-# host-side record of the current step; kernels receive the operator without it
-struct HostClock
-    v::Vector{Float64}
-end
-Adapt.adapt_structure(to, c::HostClock) = c
+# c of the step: ψ once ddtⁿ is valid, 0 on the backward-Euler first step
+cn_coefficient(s::CNState) = s.levels.valid >= 2 ? Float64(s.ψ) : 0.0
 
 _level_like(phi::ScalarField, mesh) = ScalarField(mesh)
 _level_like(phi::VectorField, mesh) = VectorField(mesh)
@@ -33,7 +37,7 @@ function _cn_operator(ψ, phi)
     F = value_type(mesh)
     backend = _get_backend(mesh)
     factor = KernelAbstractions.ones(backend, F, 1)
-    state = CNState(F(ψ), arrays(), arrays(), source, factor, HostClock([NaN, NaN, NaN]))
+    state = CNState(F(ψ), arrays(), arrays(), source, factor, CNLevels(typemin(Int), 0))
     Time{CrankNicolson,typeof(state)}(state)
 end
 ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
@@ -42,36 +46,41 @@ ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
 Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState}) = Time{CrankNicolson,typeof(t.state.factor)}(t.state.factor)
 
 """
-    time_level!(term, prev, rho_prev, time, config)
+    time_level!(term, prev, rho_prev, clock)
 
-Returns the field the Time term reads as its old level when the equation is discretised at
-`time`. A Crank-Nicolson term advances its stored levels on the first call of a new time and
+Returns the field the Time term reads as its old level when the equation is discretised at the
+step of `clock`. A Crank-Nicolson term advances its stored levels on the first call of a step and
 returns its source field; other schemes return `prev`.
 """
-time_level!(term, prev, rho_prev, time, config) = prev
+time_level!(term, prev, rho_prev, clock) = (_check_dt(term, clock); prev)
+
+_check_dt(::Nothing, clock) = nothing
+_check_dt(term, clock) = term.type isa Time{SteadyState} || !iszero(clock.dt) || throw(ArgumentError(
+    "a $(nameof(_scheme(term.type))) Time term needs the clock of the step (its dt is zero): bind the equation with `region=` or `clock=`"))
+_scheme(::Time{T}) where T = T
 
 function time_level!(
-    term::Operator{F,P,I,<:Time{CrankNicolson,<:CNState}}, prev, rho_prev, time, config
+    term::Operator{F,P,I,<:Time{CrankNicolson,<:CNState}}, prev, rho_prev, clock
     ) where {F,P,I}
-    isnothing(time) && throw(ArgumentError("a CrankNicolson Time term needs the time of the step"))
+    _check_dt(term, clock)
     s = term.type.state
-    clock = s.clock.v
-    time == clock[1] && return s.source # same step: same old level
-    dt = Float64(Array(config.runtime.dt)[1]) # once per step
+    l = s.levels
+    l.step == clock.step && return s.source # same step: same old level
+    dt = Float64(clock.dt)
     r = _rho_values(rho_prev)
-    if isnan(clock[1]) # first step of the run: backward Euler
+    if l.valid == 0 # first step of the run: backward Euler
         foreach((o, x) -> (@. o = r*x), s.old, _components(prev))
         foreach(d -> fill!(d, zero(eltype(d))), s.ddt0)
-        c = 0.0
     else # ddtⁿ of the completed step, then ρxⁿ
-        c0, dt0 = clock[3], clock[2]
+        c0, dt0 = cn_coefficient(s), Float64(clock.dt_prev)
         foreach(s.ddt0, s.old, _components(prev)) do d, o, x
             @. d = (1 + c0)*(r*x - o)/dt0 - c0*d
             @. o = r*x
         end
-        c = Float64(s.ψ)
     end
-    clock .= (time, dt, c)
+    l.step = clock.step
+    l.valid = min(l.valid + 1, 2)
+    c = cn_coefficient(s)
     fill!(s.factor, 1 + c)
     foreach(_components(s.source), s.old, s.ddt0) do b, o, d
         @. b = (1 + c)*o/dt + c*d

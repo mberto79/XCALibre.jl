@@ -6,6 +6,6 @@ struct FOAMWriter{H,F}
     footer::F
 end
 
-# solvers hand the loop state that is not a model field (face flux, time step) to the writer; only
+# solvers hand the loop state that is not a model field (face flux, clock) to the writer; only
 # writers that output it (decomposed OpenFOAM) keep it
-attach_state!(writer, flux, dt) = nothing
+attach_state!(writer, flux, clock) = nothing

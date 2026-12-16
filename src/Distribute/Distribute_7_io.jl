@@ -46,7 +46,7 @@ struct PFOAMWriter
     flip::BitVector             # per written face
     n_internal::Int
     flux::Base.RefValue{Any}    # face flux attached by the solver, written as phi
-    dt::Base.RefValue{Any}      # time-step array attached by the solver, written to uniform/time
+    clock::Base.RefValue{Any}   # the run's clock, whose dt is written to uniform/time
 end
 
 _foam_header(class, location, object; binary=true) = """
@@ -190,7 +190,7 @@ function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     PFOAMWriter(dir, order, flip, ni, Ref{Any}(nothing), Ref{Any}(nothing))
 end
 
-attach_state!(w::PFOAMWriter, mdotf, dt) = (w.flux[] = mdotf; w.dt[] = dt; nothing)
+attach_state!(w::PFOAMWriter, mdotf, clock) = (w.flux[] = mdotf; w.clock[] = clock; nothing)
 
 # NEW SECTION: writer dispatch (unified: solver bodies call initialise_writer/save_output)
 
@@ -254,7 +254,7 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     end
     suffix == "" && return nothing # post-processed fields: phi and time were written with the fields
     w.flux[] === nothing || _write_phi(joinpath(timedirpath, "phi"), timedir, dmesh, w, backend)
-    w.dt[] === nothing || _write_uniform_time(timedirpath, timedir, iteration, time, Array(w.dt[])[1])
+    w.clock[] === nothing || _write_uniform_time(timedirpath, timedir, iteration, time, w.clock[].dt)
 end
 
 # runtime post-processing output goes to the processor directories next to the fields, with the

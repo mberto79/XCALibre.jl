@@ -143,12 +143,12 @@ XCALibre.Discretise.@define_boundary
 ## Time-step control
 ---
 
-Every transient solver chooses its time step through one shared `TimeStepControl` (`src/Solvers/Solvers_0_time_step.jl`), so fixed, adaptive (`AdaptiveTimeStepping`) and local (`LocalTimeStepping`) time stepping, MPI reductions and the host copy of `dt` are implemented once. A solver lists its constraints and calls two functions:
+Every transient solver chooses its time step through one shared `TimeStepControl` (`src/Solvers/Solvers_0_time_step.jl`), so fixed, adaptive (`AdaptiveTimeStepping`) and local (`LocalTimeStepping`) time stepping, and MPI reductions are implemented once. A solver lists its constraints and calls two functions:
 
 ```julia
-dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
+dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config; dt=clock.dt)
 for iteration ∈ 1:iterations
-    dt = time_step(dt_control)          # host value: never read runtime.dt on the host
+    dt = time_step(dt_control)          # host value
     ...
     update_time_step!(dt_control, model, config, iteration + 1)   # dt of the next iteration
     courant, alphaCourant = courant_numbers(dt_control)
@@ -161,6 +161,8 @@ A constraint is one of two kinds, defined next to the solver that needs it:
 * `TimeStepLimit`: implements `max_time_step(limit, model, config)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
 
 The time-stepping mode is `runtime.mode`, set from `Runtime(time_step=...)`: `nothing` (a number was given: fixed `dt`), `AdaptiveTimeStepping`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, config, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `dt` field unless specialised. Steady solvers call `check_steady_runtime(model, runtime)`, which rejects a mode and warns on a non-integer `time_step`.
+
+The control starts from the clock's step (`dt=clock.dt`, so a rebound run continues it); the driver advances the clock by `step_dt(solver)` (the solver returns `time_step(dt_control)`); kernels read the step from `StepData(clock)`, an isbits copy of the clock taken by the operation that launches them, never from `runtime`, which stays on the host. An algorithm that sets the time itself (`sets_time`, the density-based solver) writes the clock: `dt` is the step of its implicit terms, `terms_dt(dt_control, mesh)` (under `LocalTimeStepping` the `turbulence_dt` rule over the cell steps), and the time advances by `time_step(dt_control)`.
 
 Under `AdaptiveTimeStepping` the next step is `dt·clamp(min_k(Co_k^target/Co_k), minShrink, maxGrow)`. Explicit solvers pass `explicit=true`: the shrink is not clamped, so `dt` never exceeds the stability limit, and `LocalTimeStepping` is allowed (one criterion, then `cell_time_step(dt_control)` holds the per-cell steps). `monitor=false` skips the Courant numbers under a fixed `dt` when the solver does not report them. The rates are reduced over owned cells with `global_max`, which is the identity on a serial mesh, so the same code runs on solvers that are not yet distributed.
 

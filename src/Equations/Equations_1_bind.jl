@@ -8,7 +8,7 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,DC,N,F} <: AbstractBoundEquation
+struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,O,RO,L,ST,DC,N,F} <: AbstractBoundEquation
     name::Symbol
     unknown::U
     eqn::E          # ModelEquation assembled in place
@@ -28,7 +28,6 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,DC,N,F} <: Abs
     constraint::K   # cell constraints of boundary conditions, called with the assembled equation
     mesh::M
     clock::CL
-    runtime::RT
     old::O          # old level read by the Time term
     rho_old::RO
     limit::L
@@ -51,8 +50,9 @@ new one the equation binds and refreshes before each assembly.
 # Keywords
 
 - `name`: name of the unknown, used in messages and `show`.
-- `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`), `runtime`: the mesh, the boundary conditions,
-  schemes and solver settings of the unknown, the run settings.
+- `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`): the mesh, the boundary conditions, schemes and
+  solver settings of the unknown.
+- `runtime`: the run settings; outside a simulation the default clock takes its time step.
 - `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
 - `final_relax`: factor of `relax!(eqn; final=true)`, the final corrector of a step (default 1, none).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
@@ -70,7 +70,7 @@ new one the equation binds and refreshes before each assembly.
 - `limit`: `(min, max)` clamp of the unknown after each solve.
 - `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
-  a clock at time zero).
+  a clock at time zero with the time step of `runtime`).
 - `petsc_options`: extra PETSc options on a distributed mesh.
 - `ddt_correction`: a momentum equation of a pressure–velocity coupling asks for the old levels and work
   arrays of `ddt_correction!` (made only for a transient Time term), as a `NamedTuple`: `pressure = (p, ∇p)`
@@ -78,10 +78,10 @@ new one the equation binds and refreshes before each assembly.
   old level times that of `face_density` is the old mass flux; default: the flux of the Divergence term).
 """
 function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
-        solver, runtime,
+        solver, runtime=nothing,
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
-        bounds=nothing, constraint=nothing, limit=nothing, clock=region_clock(region, mesh),
+        bounds=nothing, constraint=nothing, limit=nothing, clock=_clock(region, mesh, runtime),
         petsc_options="", ddt_correction=nothing)
     unknown = _unknown(model, name)
     correctors > 0 && any(t -> _orthogonal(t, schemes), model.terms) && throw(ArgumentError(
@@ -109,12 +109,15 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
-        gradients, correction, presolve, reference, bounds, constraint, mesh, clock, runtime,
+        gradients, correction, presolve, reference, bounds, constraint, mesh, clock,
         something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress,
         _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
     register!(region, e)
     e
 end
+
+_clock(region, mesh, runtime) = region_clock(region, mesh)
+_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=runtime.dt[1])
 
 # the unknown is the field of every term
 function _unknown(model, name)

@@ -1,15 +1,5 @@
 # NEW SECTION. Time scheme of a region
 
-# xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
-struct LinearExtrapolation end
-@inline predicted(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
-@inline predicted(::Nothing, x, x0, r) = x
-
-predictor(scheme) = nothing
-predictor(::CrankNicolson) = LinearExtrapolation()
-previous_levels(scheme) = 1
-previous_levels(::SteadyState) = 0
-
 _time_schemes(s::Schemes) = (_scheme_instance(s.time),)
 _time_schemes(schemes) = Tuple(_scheme_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
 

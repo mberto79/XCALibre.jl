@@ -248,6 +248,17 @@ struct CrankNicolson <: TimeScheme
 end
 CrankNicolson() = CrankNicolson(1.0)
 
+# xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
+struct LinearExtrapolation end
+@inline predicted(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
+@inline predicted(::Nothing, x, x0, r) = x
+
+# what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
+predictor(scheme) = nothing
+predictor(::CrankNicolson) = LinearExtrapolation()
+previous_levels(scheme) = 1
+previous_levels(::SteadyState) = 0
+
 
 # SUPPORTED BOUNDARY CONDITIONS 
 

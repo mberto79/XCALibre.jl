@@ -9,7 +9,8 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
-using XCALibre.Discretise: SteadyState, Euler, CrankNicolson
+using XCALibre.Discretise: SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
+    previous_levels
 using XCALibre.Solve
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain

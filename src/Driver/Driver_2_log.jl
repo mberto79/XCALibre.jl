@@ -53,6 +53,7 @@ function _series!(log::RunLog{F}, name::Symbol, tolerance) where F
 end
 
 _component_names(name, ::NTuple{1}) = (name,)
+_component_names(name, ::NTuple{2}) = (Symbol(name, :x), Symbol(name, :y))
 _component_names(name, ::NTuple{3}) = (Symbol(name, :x), Symbol(name, :y), Symbol(name, :z))
 
 # moves the solves of this iteration from the equations into the log; returns false on a non-finite residual

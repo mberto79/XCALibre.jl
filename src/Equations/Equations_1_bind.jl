@@ -100,7 +100,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, model.terms) ?
         FaceScalarField(mesh) : nothing
     F = value_type(mesh)
-    N = unknown isa AbstractVectorField ? 3 : 1
+    N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,

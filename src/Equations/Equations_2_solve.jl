@@ -20,8 +20,9 @@ each pass adds the non-orthogonal correction from its gradient, refreshed before
 removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
 to that value: its diagonal is doubled and diagonal × `reference` added to its right-hand side.
 
-Returns the `SolveStats` of the solve: a tuple of three for a vector unknown, those of the last pass for
-a pressure equation with correctors (every pass is kept in the log).
+Returns the `SolveStats` of the solve: a tuple with one per solved component for a vector unknown (x
+and y on a 2D mesh, whose z component is not solved), those of the last pass for a pressure equation
+with correctors (every pass is kept in the log).
 """
 solve!(e::Equation; reference=nothing) = _solve!(e, (), reference)
 solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference=nothing) =
@@ -62,10 +63,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     U = e.unknown
     _stress!(e.stress, e)
     _assemble!(e, extra)
-    rx = _component!(e, U.x, XDir(), true)
-    ry = _component!(e, U.y, YDir(), false)
-    rz = _mesh_dim(e.mesh) == 3 ? _component!(e, U.z, ZDir(), false) : _no_component(e.seam, _float(e.state))
-    results = _finish_components(e.seam, e, (rx, ry, rz))
+    results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
     foreach(s -> _remove_source!(e, s), extra)
     stats = map(r -> _stats(r, t0), results)
     _keep!(e.state, stats)
@@ -81,14 +79,14 @@ function _component!(e, φ, dir, first)
     _component_solve!(e.seam, e, φ, dir)
 end
 
+# the z component of a 2D mesh is not solved and has no statistics
+_components!(e, U, ::Val{2}) = (_component!(e, U.x, XDir(), true), _component!(e, U.y, YDir(), false))
+_components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.z, ZDir(), false))
+
 # (residual, iterations, converged) of each component; distributed seams (extended in Distribute)
 # return local residual sums, reduced with one exchange and one all-reduce for all components
 _component_solve!(seam, e, φ, dir) = solve_system!(seam, e.setup, φ, dir, _config(e))
 _finish_components(seam, e, results) = results
-# the z component of a 2D mesh is not solved
-_no_component(seam, F) = (zero(F), 0, true)
-
-_float(::EquationState{N,F}) where {N,F} = F
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
 _update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh, _config(e))

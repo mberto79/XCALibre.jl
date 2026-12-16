@@ -299,7 +299,7 @@ if TB.name === :mpi
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
         @test a.flux <= 3_072 && a.courant <= 512
-        @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{3,SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
+        @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(model.domain),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, cfg, 2)) isa TimeStepControl
     end
 

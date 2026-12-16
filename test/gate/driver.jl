@@ -236,6 +236,14 @@ if TB.name === :cpu
         @test occursin("non-finite residual of balance", read(joinpath(dir, "log.txt"), String))
     end
 
+    @testset "a 2D mesh solves and logs no z component; run!(model, config) keeps today's zero" begin
+        model, config, _ = incompressible(TB; iterations=2, transient=true)
+        sim = run!(Simulation(model, config))
+        @test haskey(sim.log, :Uy) && !haskey(sim.log, :Uz)
+        model, config, _ = incompressible(TB; iterations=2, transient=true)
+        @test run!(model, config; progress=false).Uz == zeros(2)
+    end
+
     @testset "the first iteration reads the face ν_t of the initial cells: $name" for (name, case, turbulence, kw) ∈ (
             ("SIMPLE without the transpose stress", incompressible, RANS{KOmega}(), (; transpose_stress=false)),
             ("godunov!", godunov, RANS{KOmegaSST}(walls=(:bottom,)), (;)))

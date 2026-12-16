@@ -180,6 +180,8 @@ function legacy_tuple(sim)
             for (i, step) ∈ enumerate(s.step)
                 step <= n && (v[step] = s.initial_residual[i])
             end
+        elseif name === :Uz && haskey(sim.log, :Ux) # a 2D mesh solves no z component: today's zero
+            foreach(step -> step <= n && (v[step] = zero(TF)), sim.log.series[:Ux].step)
         end
         v
     end

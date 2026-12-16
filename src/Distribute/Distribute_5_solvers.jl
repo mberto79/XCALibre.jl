@@ -10,11 +10,11 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,P<:Partition
     ref_lid::Int
     red::Vector{T}            # local (num, den) per component, all-reduced in one call
 end
-DistributedEqn(eqn, solver, partition) = DistributedEqn(eqn, solver, partition, 1,
-    _ref_local(get_phi(eqn).mesh, 1), zeros(eltype(_nzval(_A(eqn))), 2 * _n_components(eqn)))
+DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, getfield(dmesh, :partition), 1,
+    _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 2 * _n_components(eqn, dmesh)))
 
-_n_components(::ModelEquation{<:VectorModel}) = 3
-_n_components(_) = 1
+_n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
+_n_components(_, dmesh) = 1
 
 # local id of an original global cell id on this rank's owned block, 0 when not owned
 function _ref_local(dm::DistributedMesh, cellID)
@@ -30,7 +30,7 @@ _comm(deqn::DistributedEqn) = getfield(get_phi(deqn.eqn).mesh, :comm)
 function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup, config;
         petsc_options="", label="")
     solver = _distributed_solver(setup.precision, eqn, dmesh, setup, config; petsc_options, label)
-    DistributedEqn(eqn, solver, getfield(dmesh, :partition))
+    DistributedEqn(eqn, solver, dmesh)
 end
 
 # bound-equation seams: PETSc preconditions and keeps its workspace; a vector unknown's components
@@ -39,14 +39,13 @@ Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) 
 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) =
     (_local_residual!(deqn, dir, Equations._config(e)), _solve_owned!(deqn, φ, dir)...)
-Equations._no_component(::DistributedEqn, F) = ((zero(F), zero(F)), 0, true)
 
 function Equations._finish_components(deqn::DistributedEqn, e, results)
     red = deqn.red # scratch of this call
-    foreach(k -> ((red[2k - 1], red[2k]) = results[k][1]), 1:3)
+    foreach(k -> ((red[2k - 1], red[2k]) = results[k][1]), eachindex(results))
     exchange!(e.unknown, e.mesh)
     _allreduce!(deqn)
-    ntuple(k -> (_scaled(red[2k - 1], red[2k]), results[k][2], results[k][3]), 3)
+    ntuple(k -> (_scaled(red[2k - 1], red[2k]), results[k][2], results[k][3]), length(results))
 end
 
 # (iterations, converged) of the solve

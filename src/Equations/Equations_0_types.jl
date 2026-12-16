@@ -61,8 +61,7 @@ Statistics of one linear solve (one component of a vector unknown):
 
 - `initial_residual`: the scaled residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve;
 - `final_residual`: `nothing`, as no linear solver reports the residual after the solve in this norm;
-- `iterations`: iterations of the linear solver (0 when `x₀` already met the tolerances or, on a 2D
-  mesh, for the z component, which is not solved);
+- `iterations`: iterations of the linear solver (0 when `x₀` already met the tolerances);
 - `converged`: whether the linear solver met its tolerances (`atol`, `rtol` of the solver settings);
 - `seconds`: host time of the solve (of the whole `solve!` call for a vector unknown, the same for each
   component); the device may still be working when it returns.

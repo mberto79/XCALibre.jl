@@ -42,18 +42,16 @@ function setup(algorithm::CPISO, state)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    rDf = FaceScalarField(mesh)
     (; region) = state
     clock = region.clock
-    rho = model.fluid.rho
-    on_step_start!(region, () -> begin_time_flux!(tflux, mdotf, U, rho, nothing, clock.dt; pressure=(p, ∇p)))
     # the old level of the pressure equation before anything changes rho or Psi
     on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock.time, config))
     predict!(region, mdotf, mueff, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
         initial=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
             update_effective_viscosity!(model, nueff, mueff, config)))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, tflux, dt_control)
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
 end
 
 supports(::Type{<:CPISO}, ::CrankNicolson) = true
@@ -63,7 +61,7 @@ start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
 function iterate!(solver::Bound{<:CPISO})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
-        Hvface, pface, div_Hv, tflux) = solver
+        Hvface, pface, div_Hv, rDf) = solver
     (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.fluid
     (; schemes, boundaries) = config
@@ -78,8 +76,8 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, AfterMomentum())
 
     # Pressure correction setup (outside corrector loop)
-    face_coefficient!(rhorDf, rD, U_eqn, boundaries.U, tflux)
-    @. rhorDf.values *= rhof.values
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
+    @. rhorDf.values = rDf.values*rhof.values
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
@@ -88,7 +86,7 @@ function iterate!(solver::Bound{<:CPISO})
 
         if model.fluid isa Compressible
             flux!(pconv, Hvf)
-            time_flux!(tflux, pconv; rhof)
+            ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
             @. pconv.values *= Psif.values
             @. mdotf.values *= rhof.values
@@ -96,7 +94,7 @@ function iterate!(solver::Bound{<:CPISO})
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
         else
             flux!(mdotf, Hvf)
-            time_flux!(tflux, mdotf; rhof)
+            ddt_correction!(mdotf, rD, rDf, U_eqn)
             @. mdotf.values *= rhof.values
         end
         div!(div_Hv)

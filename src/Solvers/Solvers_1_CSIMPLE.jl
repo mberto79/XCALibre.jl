@@ -91,7 +91,7 @@ function compressible_setup(algorithm, state; psi=nothing)
     U_eqn = Equation(
         Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, model.fluid.nu, model.turbulence)) == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings)
+        bindings, ddt_correction=(; pressure=(p, ∇p), face_density=model.fluid.rhof))
 
     pconv = model.fluid isa Compressible ? FaceScalarField(mesh) : nothing
     pterms = _compressible_pressure_terms(model.fluid, rhorDf, pconv, p)

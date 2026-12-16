@@ -222,6 +222,8 @@ An algorithm (SIMPLE, PISO, ...) is the numerical content of one iteration; the 
 
 The driver starts each time step (`begin_step!`): it advances the clock, runs what `setup` registered with `XCALibre.Simulate.on_step_start!(region, f)` (work that needs the finished step), then shifts the old levels of the fields declared with `XCALibre.Simulate.predict!(region, fields...; initial=f)` and, under a scheme with a predictor (`CrankNicolson`), extrapolates them to the new time level from the second step on. `lag => field` keeps the prediction in `lag`; `initial()` sets the fields from the initial state before the first step. A second `run!(sim)` continues the history; `rebind!` starts it afresh.
 
+`XCALibre.Simulate.old(region, φ)` is the value of `φ` at the start of the step, before prediction: one level per field, made when first asked for and kept by the driver in a transient run. A momentum equation bound with `ddt_correction=(; pressure=(p, ∇p))` (plus `face_density`, `volume_flux` where the corrected flux is a volume flux) has its pressure correctors call `ddt_correction!(flux, rD, rDf, U_eqn)` after `flux!`; the old levels and work arrays it reads belong to the equation, and it does nothing in a steady run.
+
 `docs/templates/algorithm_template.jl` writes a small conduction algorithm this way. Run a case with `run!(model, config; algorithm=MyAlgorithm())`, or bind it with `sim = Simulation(model, config; algorithm=MyAlgorithm())` and read `sim.status` and `sim.log` after `run!(sim)`. Check an algorithm with the conformance tests:
 
 ```julia

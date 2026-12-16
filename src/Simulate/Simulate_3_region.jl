@@ -23,11 +23,12 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
     equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
     predicted::Vector{Union{AbstractField,Pair}} # fields and `lag => field` pairs registered by predict!
+    old_levels::Vector{Pair} # field => its old level, made by old()
     initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
     step_start::Vector{Function} # registered by on_step_start!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields, numerics,
-    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Function[], Function[])
+    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -91,6 +92,27 @@ function predict!(r::Region, fields...; initial=nothing)
 end
 
 """
+    old(region, φ)
+
+The old level of `φ` in `region`: its value at the start of the current time step, before any
+prediction. Made on the first request, zero until the first step; the driver keeps it in a
+transient run. A constant has no level and is returned as it is.
+"""
+function old(r::Region, φ)
+    i = findfirst(p -> p.first === φ, r.old_levels)
+    isnothing(i) || return r.old_levels[i].second
+    o = _old_like(φ, mesh(r))
+    o === φ || push!(r.old_levels, φ => o)
+    o
+end
+_old_like(::ScalarField, m) = ScalarField(m)
+_old_like(::FaceScalarField, m) = FaceScalarField(m)
+_old_like(::VectorField, m) = VectorField(m)
+_old_like(::FaceVectorField, m) = FaceVectorField(m)
+_old_like(::TensorField, m) = TensorField(m)
+_old_like(f::ConstantScalar, m) = f
+
+"""
     on_step_start!(region, f)
 
 Registers `f()` with `region`, to run at the start of each time step after the clock advances and
@@ -98,7 +120,7 @@ before the driver shifts and predicts the old levels: work that needs the finish
 """
 on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
 
-# predict! and on_step_start! stay unexported: interim until models declare their fields (8b); predict! would clash
+# predict!, old and on_step_start! stay unexported: interim until models declare their fields (8b); predict! would clash
 # with StatsAPI
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero

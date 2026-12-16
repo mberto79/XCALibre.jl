@@ -21,7 +21,8 @@ import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodi
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
-using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass
+using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass, old, on_step_start!
+using XCALibre.Discretise: connection
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")
@@ -30,5 +31,6 @@ include("Equations_2_solve.jl")
 include("Equations_3_viscous_stress.jl")
 include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")
+include("Equations_6_ddt_correction.jl")
 
 end

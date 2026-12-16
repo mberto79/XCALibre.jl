@@ -20,18 +20,23 @@ _components(f::TensorField) = (f.xx.values, f.xy.values, f.xz.values, f.yx.value
     f.yy.values, f.yz.values, f.zx.values, f.zy.values, f.zz.values)
 _components(::ConstantScalar) = ()
 
-# component arrays of a field, their old level and where the value at the step start goes (`src`, or a model's lag copy)
-struct OldLevel{S,O,D}
+# component arrays of a field, its old level, where the value at the step start goes (`src`, or a model's lag copy)
+# and the predictor of the scheme (`nothing` for a field that only keeps its old level)
+struct OldLevel{S,O,D,P}
     src::S
     old::O
     dst::D
+    predictor::P
 end
-OldLevel(src, dst) = OldLevel(src, map(similar, src), dst)
-_old_level(f) = (x = _components(f); OldLevel(x, x))
-_old_level(p::Pair) = OldLevel(_components(p.second), _components(p.first))
+_source(p::Pair) = p.second
+_source(f) = f
+_destination(p::Pair) = p.first
+_destination(f) = f
+OldLevel(region, f, p) = OldLevel(_components(_source(f)), _components(old(region, _source(f))),
+    _components(_destination(f)), p)
 
-# a region's step start, built at bind from predict! and on_step_start!: the step_start functions, then one pass per
-# field with an old level that shifts it and, under a scheme with a predictor, predicts it from the second step on
+# a region's step start, built at bind: the on_step_start! functions, then one pass per field with an old level
+# (old(φ), and predict! under a scheme with a predictor) that shifts it and predicts it from the second step on
 struct TimeLevels{S,P,L,I}
     scheme::S
     step_start::P
@@ -41,19 +46,21 @@ end
 
 function TimeLevels(region::Region, transient::Bool)
     scheme = time_scheme(region.numerics, transient)
-    isnothing(predictor(scheme)) && return TimeLevels(scheme, Tuple(region.step_start), (), ())
-    TimeLevels(scheme, Tuple(region.step_start),
-        Tuple(_old_level(f) for f ∈ region.predicted if !isempty(_components(f isa Pair ? f.second : f))),
-        Tuple(region.initial))
+    steps = Tuple(region.step_start)
+    previous_levels(scheme) == 0 && return TimeLevels(scheme, steps, (), ())
+    p = predictor(scheme)
+    listed = isnothing(p) ? () : Tuple(f for f ∈ region.predicted if !isempty(_components(_source(f))))
+    extrapolated = map(f -> OldLevel(region, f, p), listed)
+    kept = Tuple(OldLevel(region, f, nothing) for (f, _) ∈ region.old_levels if !any(q -> _source(q) === f, listed))
+    TimeLevels(scheme, steps, (extrapolated..., kept...), isnothing(p) ? () : Tuple(region.initial))
 end
 
 function start_step!(tl::TimeLevels, c::Clock)
     foreach(f -> f(), tl.step_start)
     cold = c.history == 0
     cold && foreach(f -> f(), tl.initial)
-    p = cold ? nothing : predictor(tl.scheme)
     r = Float64(c.dt)/Float64(c.dt_prev)
-    foreach(l -> shift!(l, p, r), tl.levels)
+    foreach(l -> shift!(l, cold ? nothing : l.predictor, r), tl.levels)
     c.history = min(c.history + 1, previous_levels(tl.scheme))
     nothing
 end

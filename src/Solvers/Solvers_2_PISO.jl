@@ -46,18 +46,16 @@ function setup(algorithm::PISO, state)
     Hvface = FaceView(Hv; region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     clock = region.clock
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
-    on_step_start!(region, () -> begin_time_flux!(tflux, mdotf, U, nothing, nothing, clock.dt; pressure=(p, ∇p)))
     predict!(region, mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
         initial=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, clock.time, config))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt
-    (; base..., S, Hv, rD, Uface, Hvface, div_Hv, tflux, dt_control)
+    (; base..., S, Hv, rD, Uface, Hvface, div_Hv, dt_control)
 end
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 
 function iterate!(solver::Bound{<:PISO})
-    (; config, model, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface, tflux) = solver
+    (; config, model, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface) = solver
     (; pref, inner_loops) = solver.params
     clock = solver.region.clock
     (; boundaries) = config
@@ -66,12 +64,12 @@ function iterate!(solver::Bound{<:PISO})
 
     solve!(U_eqn, -∇p)
 
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U, tflux)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
-        time_flux!(tflux, mdotf)
+        ddt_correction!(mdotf, rD, rDf, U_eqn)
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)

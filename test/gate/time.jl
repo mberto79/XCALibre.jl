@@ -230,6 +230,17 @@ end
     end
 end
 
+TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
+    steady = Simulation(incompressible(TB; iterations=1)[1:2]...)
+    @test isempty(steady.levels.levels) && isempty(steady.region.old_levels) && isnothing(steady.algorithm.U_eqn.ddt)
+    model, config, kw = incompressible(TB; iterations=1, transient=true)
+    euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
+    @test length(euler.levels.levels) == 2 && all(l -> isnothing(l.predictor), euler.levels.levels)
+    cn = Simulation(sw_case(TB, 0.05; n=1)...; pref=0.0)
+    m0 = cn.algorithm.U_eqn.ddt.m0
+    @test first(only(l.old for l ∈ cn.levels.levels if first(l.src) === cn.algorithm.mdotf.values)) === m0.values
+end
+
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)
 function godunov_lts(tb)
     model, config, kw = godunov(tb; iterations=10, time_step=lts())

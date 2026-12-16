@@ -1,5 +1,5 @@
 export restart_fields!, restart_flux!
-export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!
+export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_correction!
 
 ## UPDATE EFFECTIVE VISCOSITY
 
@@ -144,125 +144,62 @@ end
 ## TIME-CONSISTENT FACE FLUX
 # The face flux interpolates H/a_P, whose old-time source rD·ρⁿUⁿ/Δt is a cell value; on interior
 # and periodic faces it is moved towards rD_f·ṁⁿ/Δt, the face's own old flux (`_time_flux_weight`).
-struct TimeFlux{F,V,W,M,P,T,O}
-    mold::F     # ṁⁿ (mass flux of the time term's quantity)
-    uold::V     # ρⁿUⁿ
-    w::V        # scratch: rD·ρⁿUⁿ/Δt
-    wf::W
-    rDf::F
-    phiw::F     # flux of the face-interpolated w
-    phi::F
-    mask::M     # faces corrected: interior and the owning faces of connections
-    pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
-    dt::T       # [Δtⁿ]
-    pold::O     # Crank-Nicolson: start-of-step pressure (`nothing` for other schemes)
-end
 
-# Crank-Nicolson: pressure of the last step, its cell gradient (as held in ddtⁿ) and their changes
-struct OldPressure{S,C,V,F}
-    state::S    # the Time operator's CNState (its clock holds c of the step)
-    p::C        # pⁿ
-    gradp::V    # ∇pⁿ (cell)
-    dp::C       # pⁿ - pⁿ⁻¹
-    dgradp::V   # ∇pⁿ - ∇pⁿ⁻¹
-    phi::F      # scratch
-end
-_old_pressure(term, mesh) = nothing
-_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh) = OldPressure(term.state,
-    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh))
+"""
+    ddt_correction!(flux, rD, rDf, U_eqn)
 
-_transient(::Nothing) = false
-_transient(t) = !(t.type isa Time{SteadyState})
+Corrects the face `flux` of the interpolated `H/a_P` of the momentum equation `U_eqn` (bound with
+`ddt_correction=`) for its old-time source: on interior faces and connections the face value
+`rDf·ṁⁿ/Δt` replaces the interpolated `rD·ρⁿUⁿ/Δt`. Called in each pressure corrector, after
+`face_coefficient!` set `rD` and `rDf` (the face value of `rD` before any density factor). It does
+nothing in a steady run.
+"""
+ddt_correction!(flux, rD, rDf, U_eqn) = _ddt_correction!(U_eqn.ddt, flux, rDf, U_eqn.clock)
 
-# `nothing` for equations without a time derivative (steady solvers)
-function TimeFlux(U_eqn::Equation, mesh, BCs)
-    _transient(U_eqn.time_term) || return nothing
-    nb = length(mesh.boundary_cellsID)
-    mask = zeros(Bool, length(mesh.faces))
-    mask[nb+1:end] .= true
-    parents, partners = _get_int(mesh)[], _get_int(mesh)[]
-    for BC ∈ BCs
-        c = connection(BC)
-        isnothing(c) && continue
-        IDs_range, face_map, _ = c
-        mask[IDs_range] .= true
-        append!(parents, IDs_range); append!(partners, Array(face_map))
-    end
-    backend = _get_backend(mesh)
-    TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
-        FaceScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
-        (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
-        _old_pressure(U_eqn.time_term.type, mesh))
-end
-
-# old levels at the start of a step: face mass flux rhof*mdotf (`rhof` is `nothing` for a mass flux)
-# and cell rho*U (`rho` is `nothing` for unit density); `pressure = (p, ∇p)` for Crank-Nicolson
-begin_time_flux!(::Nothing, args...; kwargs...) = nothing
-function begin_time_flux!(tf::TimeFlux, mdotf, U, rho, rhof, dt; pressure=nothing)
-    store_old_pressure!(tf.pold, pressure)
-    isnothing(rhof) ? copyto!(tf.mold.values, mdotf.values) :
-        (@. tf.mold.values = rhof.values*mdotf.values)
-    r = isnothing(rho) ? one(eltype(U.x.values)) : rho.values
-    @. tf.uold.x.values = r*U.x.values
-    @. tf.uold.y.values = r*U.y.values
-    @. tf.uold.z.values = r*U.z.values
-    tf.dt[1] = dt
-    nothing
-end
-
-# the parts of the time flux that depend on rD alone, once per rD: the face flux of rD·ρⁿUⁿ/Δt, the face
-# rD_f (a copy of the face coefficient `rDf` before any scaling) and the Crank-Nicolson old pressure flux
-time_flux_coefficients!(::Nothing, rD, rDf, BCs, time) = nothing
-function time_flux_coefficients!(tf::TimeFlux, rD, rDf, BCs, time)
-    dt = eltype(rDf.values)(tf.dt[1])
-    (; w, wf, uold, phiw) = tf
-    @. w.x.values = rD.values*uold.x.values/dt
-    @. w.y.values = rD.values*uold.y.values/dt
-    @. w.z.values = rD.values*uold.z.values/dt
-    interpolate!(wf, w)
-    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
-    flux!(phiw, wf)
-    copyto!(tf.rDf.values, rDf.values)
-    old_pressure_flux!(tf.pold, tf, rD, BCs, time)
-end
-
-# in the face flux of the interpolated H/a_P, the old-time source by its face value rD_f·ṁⁿ/Δt;
-# `rhof`: face density relating this volume flux to the mass flux ṁ (`nothing`: unit density)
-time_flux!(::Nothing, args...; kwargs...) = nothing
-function time_flux!(tf::TimeFlux, flux; rhof=nothing)
-    dt = eltype(flux.values)(tf.dt[1])
-    (; rDf, phiw, phi, mold, mask, pairs) = tf
-    r = isnothing(rhof) ? one(dt) : rhof.values
-    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, mold.values, phiw.values, dt)*
-        (rDf.values*mold.values/dt - phiw.values), zero(dt))
-    add_old_pressure_flux!(phi, tf.pold, mask)
+_ddt_correction!(::Nothing, args...) = nothing
+function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
+    dt = eltype(flux.values)(clock.dt)
+    (; phiw, phi, mask, pairs) = d
+    r = isnothing(d.rhof) ? one(dt) : d.rhof.values
+    m = _mass_values(d.m0)
+    @. phi.values = ifelse(mask, _time_flux_weight(rDf.values, r, m, phiw.values, dt)*
+        (rDf.values*m/dt - phiw.values), zero(dt))
+    add_old_pressure_flux!(phi, d.pold, mask)
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
     nothing
 end
+_mass_values(m::FaceScalarField) = m.values
+_mass_values((rhof, flux)::Tuple) = Base.broadcasted(*, rhof.values, flux.values)
 
-store_old_pressure!(::Nothing, pressure) = nothing
-store_old_pressure!(::OldPressure, ::Nothing) = throw(ArgumentError(
-    "begin_time_flux!: Crank-Nicolson needs the start-of-step pressure, pressure = (p, ∇p)"))
-function store_old_pressure!(op::OldPressure, (p, ∇p))
-    g, g0, dg = ∇p.result, op.gradp, op.dgradp
-    @. op.dp.values = p.values - op.p.values
-    @. dg.x.values = g.x.values - g0.x.values
-    @. dg.y.values = g.y.values - g0.y.values
-    @. dg.z.values = g.z.values - g0.z.values
-    copyto!(op.p.values, p.values)
-    copyto!(g0.x.values, g.x.values); copyto!(g0.y.values, g.y.values); copyto!(g0.z.values, g.z.values)
-    nothing
+# the parts of the correction that depend on rD alone, once per rD: the face flux of rD·ρⁿUⁿ/Δt and the
+# Crank-Nicolson old pressure flux
+ddt_coefficients!(::Nothing, rD, rDf, BCs, clock) = nothing
+function ddt_coefficients!(d::Equations.DdtCorrection, rD, rDf, BCs, clock)
+    dt = eltype(rDf.values)(clock.dt)
+    (; w, wf, phiw) = d
+    _old_momentum!(w, rD, d.rho0, d.U0, dt)
+    interpolate!(wf, w)
+    correct_boundaries!(wf, w, BCs, clock.time, launch_config(wf))
+    flux!(phiw, wf)
+    old_pressure_flux!(d.pold, d, rD, rDf, BCs, clock.time)
+end
+
+function _old_momentum!(w, rD, rho0, U0, dt)
+    r = rho0.values
+    @. w.x.values = rD.values*(r*U0.x.values)/dt
+    @. w.y.values = rD.values*(r*U0.y.values)/dt
+    @. w.z.values = rD.values*(r*U0.z.values)/dt
 end
 
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
 # of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
 old_pressure_flux!(::Nothing, args...) = nothing
-function old_pressure_flux!(op::OldPressure, tf, rD, BCs, time)
+function old_pressure_flux!(op::Equations.OldPressure, d, rD, rDf, BCs, time)
     iszero(op.state.clock.v[3]) && return nothing
-    (; w, wf, rDf) = tf
+    (; w, wf) = d
     g = op.dgradp
     @. w.x.values = rD.values*g.x.values
     @. w.y.values = rD.values*g.y.values
@@ -274,7 +211,7 @@ function old_pressure_flux!(op::OldPressure, tf, rD, BCs, time)
 end
 
 add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
-function add_old_pressure_flux!(phi, op::OldPressure, mask)
+function add_old_pressure_flux!(phi, op::Equations.OldPressure, mask)
     F = eltype(phi.values)
     c = F(op.state.clock.v[3])
     iszero(c) && return nothing
@@ -354,10 +291,10 @@ end
 # NEW SECTION: pressure correction
 
 # rD = V/a_P and its face value, shared on the connections of `bcs`
-function face_coefficient!(rDf, rD, U_eqn, bcs, tflux=nothing)
+function face_coefficient!(rDf, rD, U_eqn, bcs)
     inverse_diagonal!(rD, U_eqn)
     interpolate!(rDf, rD, Linear(), nothing, bcs)
-    time_flux_coefficients!(tflux, rD, rDf, bcs, U_eqn.clock.time)
+    ddt_coefficients!(U_eqn.ddt, rD, rDf, bcs, U_eqn.clock)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one

@@ -13,7 +13,7 @@ using XCALibre.Discretise: SteadyState, Euler, CrankNicolson, LinearExtrapolatio
     previous_levels
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain
+using XCALibre.Simulate: mesh, domain, old
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
 using KernelAbstractions

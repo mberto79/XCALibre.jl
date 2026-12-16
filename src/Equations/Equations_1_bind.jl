@@ -8,7 +8,7 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: AbstractBoundEquation
+struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,DC,N,F} <: AbstractBoundEquation
     name::Symbol
     unknown::U
     eqn::E          # ModelEquation assembled in place
@@ -33,6 +33,7 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,RT,O,RO,L,ST,N,F} <: Abstra
     rho_old::RO
     limit::L
     stress::ST      # explicit part of a ViscousStress term (or nothing)
+    ddt::DC         # what ddt_correction! reads (`nothing` when not asked or not transient)
     state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
@@ -71,13 +72,17 @@ new one the equation binds and refreshes before each assembly.
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
   a clock at time zero).
 - `petsc_options`: extra PETSc options on a distributed mesh.
+- `ddt_correction`: a momentum equation of a pressure–velocity coupling asks for the old levels and work
+  arrays of `ddt_correction!` (made only for a transient Time term), as a `NamedTuple`: `pressure = (p, ∇p)`
+  (Crank–Nicolson), `face_density` (the face density of the corrected volume flux) and `volume_flux` (its
+  old level times that of `face_density` is the old mass flux; default: the flux of the Divergence term).
 """
 function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
         solver, runtime,
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
         bounds=nothing, constraint=nothing, limit=nothing, clock=region_clock(region, mesh),
-        petsc_options="")
+        petsc_options="", ddt_correction=nothing)
     unknown = _unknown(model, name)
     correctors > 0 && any(t -> _orthogonal(t, schemes), model.terms) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
@@ -105,7 +110,8 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, constraint, mesh, clock, runtime,
-        something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress, state)
+        something(old, unknown), isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old, limit, stress,
+        _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
     register!(region, e)
     e
 end

@@ -91,7 +91,7 @@ function setup(algorithm::MULTIPHASE, state)
         viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, rho_old=rho_prev)
+        bindings, rho_old=rho_prev, ddt_correction=(; face_density=rhof, volume_flux=mdotf))
 
     # p_rgh takes the pressure schemes; it is not under-relaxed
     p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);
@@ -146,14 +146,13 @@ function setup(algorithm::MULTIPHASE, state)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     rD     = ScalarField(mesh)
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_gf, mules, gh, ghf, gradU, rho_prev, U_eqn, p_eqn, ∇p_rgh,
         turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD, tflux,
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
         dt_control)
 end
 
@@ -174,7 +173,7 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, rho_prev, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, tflux, gradU) = solver
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU) = solver
     (; alpha_prev, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiAf,
        Pplus, Pminus, alpha_star, Rplus, Rminus,
@@ -189,7 +188,6 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     time, dt = clock.time, clock.dt
 
     @. rho_prev.values = rho.values
-    begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
     update_models!(solver, BeforeFlow())
 
     grad!(∇alpha)
@@ -235,12 +233,12 @@ function iterate!(solver::Bound{<:MULTIPHASE})
 
     solve!(U_eqn, -∇p_rgh)
 
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U, tflux)
+    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
-        time_flux!(tflux, mdotf; rhof)
+        ddt_correction!(mdotf, rD, rDf, U_eqn)
         phi_gf!(phi_gf, rho, ghf, rDf, model, config)
         mp_model isa VOF && surface_tension_flux!(rDf, sigma, kappaf, alpha, phi_gf, config)
         @. mdotf.values += phi_gf.values

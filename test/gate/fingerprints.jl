@@ -60,7 +60,7 @@ function fingerprint(sim)
     fields = Dict{String,Any}(string(k) => _arrays(v) for (k, v) ∈ pairs(sim.region.fields))
     hasproperty(sim.algorithm, :mdotf) && (fields["mdotf"] = _arrays(sim.algorithm.mdotf))
     residuals = Dict{String,Any}(string(k) => (s.step, s.initial_residual) for (k, s) ∈ sim.log.series)
-    solves = Dict{String,Any}(string(k) => (s.final_residual, s.iterations) for (k, s) ∈ sim.log.series)
+    solves = Dict{String,Any}(string(k) => s.iterations for (k, s) ∈ sim.log.series)
     Dict{String,Any}("fields" => fields, "residuals" => residuals, "solves" => solves,
         "clock" => (sim.clock.step, sim.clock.time))
 end

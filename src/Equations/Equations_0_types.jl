@@ -60,7 +60,6 @@ Adapt.@adapt_structure StressPart
 Statistics of one linear solve (one component of a vector unknown):
 
 - `initial_residual`: the scaled residual `Σ|b - Ax₀| / Σ|a_P x₀|` before the solve;
-- `final_residual`: `nothing`, as no linear solver reports the residual after the solve in this norm;
 - `iterations`: iterations of the linear solver (0 when `x₀` already met the tolerances);
 - `converged`: whether the linear solver met its tolerances (`atol`, `rtol` of the solver settings);
 - `seconds`: host time of the solve (of the whole `solve!` call for a vector unknown, the same for each
@@ -68,12 +67,11 @@ Statistics of one linear solve (one component of a vector unknown):
 """
 struct SolveStats{F<:Real}
     initial_residual::F
-    final_residual::Union{F,Nothing}
     iterations::Int
     converged::Bool
     seconds::Float64
 end
-SolveStats{F}() where F = SolveStats{F}(F(NaN), nothing, 0, false, 0.0)
+SolveStats{F}() where F = SolveStats{F}(F(NaN), 0, false, 0.0)
 
 # run-time state of a bound equation; the only mutable part
 mutable struct EquationState{N,F}

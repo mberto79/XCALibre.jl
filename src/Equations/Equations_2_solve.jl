@@ -192,7 +192,7 @@ end
 end
 
 _keep!(s::EquationState, stats) = (s.stats = stats; s.logged && push!(s.history, stats); nothing)
-_stats((res, iterations, converged), t0) = SolveStats(res, nothing, iterations, converged, (time_ns() - t0)/1e9)
+_stats((res, iterations, converged), t0) = SolveStats(res, iterations, converged, (time_ns() - t0)/1e9)
 
 # NEW SECTION: bounds
 

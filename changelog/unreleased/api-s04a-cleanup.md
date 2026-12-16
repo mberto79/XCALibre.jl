@@ -19,7 +19,8 @@
 * changed: `turbulence!` has no `prev` argument. `H!`, `inverse_diagonal!`, `TimeFlux`, `LaggedTerms`, `correct_mass_flux!` and turbulence and `he` `initialise` take the bound `Equation`, whose terms are found by kind.
 * changed: `Equation(...; relaxation=nothing)` relaxes neither matrix nor solution, and `Schemes(time=CrankNicolson)` stores `CrankNicolson()`.
 * removed: `Src` (use `Source`), `solve_equation!`, `remove_pressure_source!`, `boundary_reference`, `nonorthogonal_solves`, `unwrap_eqn` and `get_source_sign`.
-* changed: `SolveStats` reports the iterations and convergence each linear solve measured, per component and on every solver path; `final_residual` is `nothing`, and every non-orthogonal pressure pass is logged.
+* changed: `SolveStats` reports the iterations and convergence each linear solve measured, per component and on every solver path, and every non-orthogonal pressure pass is logged.
+* removed: `final_residual` of `SolveStats` and of the log series (`sim.log.p.final_residual`); it was never measured, and convergence is tested on the initial residual.
 * changed: `linsolve!(eqn)` returns `SolveStats`, and `solve!(eqn, source)` is for vector unknowns.
 * changed: Algorithms declare time-scheme and distributed support as traits (`supports`, `distributed_ready`), checked when the simulation is built; `check_distributed_support`, `reject_crank_nicolson` and `check_time_schemes` are removed.
 * changed: A steady run refuses every time scheme but `SteadyState` with an `ArgumentError` when the simulation is built; before, `Euler` was silently ignored.

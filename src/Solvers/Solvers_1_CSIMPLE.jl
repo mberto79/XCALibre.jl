@@ -210,10 +210,9 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     solve!(p_eqn; reference=pref)
 
-    # Correct pressure-dependent fluxes before under-relaxing cell pressure.
-    grad!(∇p)
-    model.fluid isa Compressible &&
-        add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
+    # pressure-dependent fluxes from the unrelaxed pressure, whose face values ∇p writes to pf
+    model.fluid isa Compressible && (current!(∇p);
+        add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
 
     last_pass(solver) || return nothing

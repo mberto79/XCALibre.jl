@@ -104,10 +104,9 @@ function iterate!(solver::Bound{<:CPISO})
 
         solve!(p_eqn; reference=pref)
 
-        # All pressure-dependent fluxes use the unrelaxed pressure solution.
-        grad!(∇p)
-        model.fluid isa Compressible &&
-            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config)
+        # pressure-dependent fluxes from the unrelaxed pressure, whose face values ∇p writes to pf
+        model.fluid isa Compressible && (current!(∇p);
+            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
         # TO-DO: this needs to be exposed to users eventually

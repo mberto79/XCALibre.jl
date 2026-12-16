@@ -48,12 +48,12 @@ end
 _old_pressure(term, pressure, region, mesh, name) = nothing
 function _old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, pressure, region, mesh, name)
     isnothing(pressure) && throw(ArgumentError(
-        "equation $name: under Crank-Nicolson ddt_correction needs the pressure, `pressure = (p, ∇p)`"))
-    p, ∇p = pressure
+        "equation $name: under Crank-Nicolson ddt_correction needs the pressure, `pressure = (p, ∇p, laplacian)`"))
+    p, ∇p, laplacian = pressure
     g = ∇p.result
     p0, g0 = old(region, p), old(region, g)
     # c of the step from the Time operator's levels; dp = pⁿ - pⁿ⁻¹ and dgradp of the cell gradient (as held in ddtⁿ)
-    op = (; state=term.state, dp=ScalarField(mesh), dgradp=VectorField(mesh), phi=FaceScalarField(mesh))
+    op = (; state=term.state, dp=ScalarField(mesh), dgradp=VectorField(mesh), phi=FaceScalarField(mesh), laplacian)
     # before the shift, while the old levels hold pⁿ⁻¹ and ∇pⁿ⁻¹
     on_step_start!(region, () -> _pressure_change!(op, p, p0, g, g0))
     op

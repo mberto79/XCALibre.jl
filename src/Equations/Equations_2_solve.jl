@@ -64,7 +64,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     _assemble!(e, extra)
     rx = _component!(e, U.x, XDir(), true)
     ry = _component!(e, U.y, YDir(), false)
-    rz = _is3d(e.mesh) ? _component!(e, U.z, ZDir(), false) : _no_component(e.seam, _float(e.state))
+    rz = _mesh_dim(e.mesh) == 3 ? _component!(e, U.z, ZDir(), false) : _no_component(e.seam, _float(e.state))
     results = _finish_components(e.seam, e, (rx, ry, rz))
     foreach(s -> _remove_source!(e, s), extra)
     stats = map(r -> _stats(r, t0), results)
@@ -89,9 +89,6 @@ _finish_components(seam, e, results) = results
 _no_component(seam, F) = (zero(F), 0, true)
 
 _float(::EquationState{N,F}) where {N,F} = F
-
-_is3d(::Mesh2) = false
-_is3d(::Mesh3) = true
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
 _update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh, _config(e))
@@ -168,9 +165,9 @@ function _corrector_pass!(e::Equation)
 end
 
 _stress!(::Nothing, e) = nothing
-# once per step: later outer passes reuse the explicit part
+# once per step (spec 6.1): later outer passes reuse the explicit part
 function _stress!(s::StressPart, e)
-    s.explicit && e.clock.pass == 1 || return nothing
+    s.explicit && first_pass(e.clock) || return nothing
     transpose_stress!(s.work, s.mu, s.grad, s.bcs, e.clock.time, _config(e); cell_mueff=s.cell)
 end
 

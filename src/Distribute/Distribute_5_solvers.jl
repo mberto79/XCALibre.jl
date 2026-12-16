@@ -35,7 +35,6 @@ end
 
 # bound-equation seams: PETSc preconditions and keeps its workspace; a vector unknown's components
 # return their local residual sums, reduced after the last with one exchange and one all-reduce
-Equations._is3d(dm::DistributedMesh) = Equations._is3d(getfield(dm, :mesh))
 Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) = eqn
 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) =

@@ -20,6 +20,16 @@ Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real =
     Clock{T}(T(time), T(dt), T(dt), step, 0, 1, 1)
 
 """
+    first_pass(clock), last_pass(clock)
+    first_pass(solver), last_pass(solver)
+
+Whether the current outer pass is the first or the last of the time step (both with one pass); a
+bound algorithm reads its region's clock.
+"""
+first_pass(c::Clock) = c.pass == 1
+last_pass(c::Clock) = c.pass == c.passes
+
+"""
     StepData(clock::Clock)
 
 The isbits copy of a `Clock` that kernels receive; `rdt` is `1/dt` (zero when `dt` is zero);

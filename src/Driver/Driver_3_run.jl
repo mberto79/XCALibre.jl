@@ -103,10 +103,8 @@ function _check_distributed(A, models)
         "of the documentation."))
 end
 
-_time_schemes(s::Schemes) = (_instance(s.time),)
-_time_schemes(schemes) = Tuple(_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
-_instance(t::Type) = t()
-_instance(t) = t
+_time_schemes(s::Schemes) = (_scheme_instance(s.time),)
+_time_schemes(schemes) = Tuple(_scheme_instance(s.time) for s ∈ values(schemes) if s isa Schemes)
 
 # the explicit terms are taken at the time level of one scheme, shared by all fields
 function _check_time_schemes(A, schemes, transient)

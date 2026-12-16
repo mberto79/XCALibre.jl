@@ -8,10 +8,12 @@ using XCALibre.Multithread
 import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.ModelFramework: _scheme_instance
 using XCALibre.Discretise: SteadyState, Euler, CrankNicolson
 using XCALibre.Solve
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain
+import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
 
 export run!

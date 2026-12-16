@@ -124,13 +124,8 @@ Updates the models whose slot is `slot`. Called by the algorithm at each slot it
 """
 update_models!(solver::Bound, ::AbstractSlot) = nothing
 
-"""
-    first_pass(solver), last_pass(solver)
-
-Whether the current outer pass is the first or the last of the time step (both with one pass).
-"""
-first_pass(solver::Bound) = solver.region.clock.pass == 1
-last_pass(solver::Bound) = solver.region.clock.pass == solver.region.clock.passes
+first_pass(solver::Bound) = first_pass(solver.region.clock)
+last_pass(solver::Bound) = last_pass(solver.region.clock)
 
 """
     default_algorithm(part, time)

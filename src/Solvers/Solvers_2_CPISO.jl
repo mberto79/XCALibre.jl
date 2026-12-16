@@ -74,6 +74,7 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)
+    grad!(gradU) # read by the energy model
     # energy after the predictor so dp/dt = (p_corrected - prevP)/dt ≠ 0
     update_models!(solver, AfterMomentum())
 

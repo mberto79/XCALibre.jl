@@ -182,6 +182,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     update_models!(solver, BeforeFlow())
     first_pass(solver) && store_energy_levels!(solver)
     solve!(U_eqn, -∇p)
+    grad!(gradU) # read by the energy model
     update_models!(solver, AfterMomentum())
 
     inverse_diagonal!(rD, U_eqn)

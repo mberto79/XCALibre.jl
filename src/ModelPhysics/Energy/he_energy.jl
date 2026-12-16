@@ -185,8 +185,7 @@ function energy!(
     # Enthalpy: solves h_s, needs +div(rho U K)+d(rho K)/dt and dp/dt source.
     # Internal energy: solves e, has NO kinetic-energy terms; pressure work is -p*div(U).
     if model.energy isa SensibleEnthalpy
-        # the viscous work multiplies the stress by the current U: ∇U and its face values Uf from one refresh
-        grad!(gradU)
+        # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
         Uf = gradU.buffer
         @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
         # K takes the face interpolation of the he convection term, so h + K is convected
@@ -208,10 +207,6 @@ function energy!(
     else
         @. divK.values = 0
         @. dKdt.values = 0
-        # the pressure work at the time level of the Time term (Crank-Nicolson: of this iterate)
-        if !isnothing(energy.rates)
-            grad!(gradU)
-        end
         _compute_pdivU!(S_he, p, gradU, config)
         @. S_he.values = -S_he.values
     end

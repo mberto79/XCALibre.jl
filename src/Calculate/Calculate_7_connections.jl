@@ -1,7 +1,4 @@
-# Face pairs that join two patches (periodic patches today, their pairs from the BC through `connection`):
-# each pair is an interior face across the seam. Stage 12 moves the pairs to the mesh and this loop into the operators.
-
-# NEW SECTION: connection loop
+# NEW SECTION: connection loop over face pairs joining two patches (periodic today); stage 12 moves the pairs to the mesh
 
 # pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on the mesh of field φ: face
 # fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across

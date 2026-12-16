@@ -273,9 +273,9 @@ const TG_REF = Dict()
     if TB.name === :cpu
         ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
         r2 = tgv(TB, 0.02, scheme, steps)
-        # BDF2 p 1.87 at constant steps: ddt_correction! corrects the last level only (its full BDF2 form fails cpiso!)
-        for (k, order) ∈ ((1, 1.9), (2, scheme === BDF2 && !steps ? 1.85 : 1.9)) # U, p
-            @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r1, r2)]) > order
+        # BDF2 p 1.87 at constant steps: ddt_correction! corrects ρⁿUⁿ/Δt at weight 1, not a₀ (journal)
+        for k ∈ 1:2 # U, p
+            @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r1, r2)]) > 1.9 broken=k == 2 && scheme === BDF2 && !steps
         end
     end
 end
@@ -375,14 +375,17 @@ function acoustic(tb, dt, scheme, outer_loops)
         gather_cells(tb, m, model.momentum.p.values), gather_cells(tb, m, model.energy.T.values))]
 end
 
+const AC_REF = Dict()
+# outer_loops = 2, the plan's row, has an O(1) error against outer 8 for either scheme: energy is solved before pressure,
+# so each pass's dp/dt and density lag a pass (journal)
 if TB.name !== :mpi
-    @testset "$scheme cpiso!: acoustic wave, outer_loops = $outer" for (scheme, outer) ∈ ((CrankNicolson, 8), (BDF2, 8))
+    @testset "$scheme cpiso!: acoustic wave, outer_loops = $outer" for scheme ∈ (CrankNicolson, BDF2), outer ∈ (8, 2)
         r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer); rtol=1e-8)
         if TB.name === :cpu
-            r2, ref = acoustic(TB, AC_DT/2, scheme, outer), acoustic(TB, AC_DT/8, scheme, outer)
+            r2, ref = acoustic(TB, AC_DT/2, scheme, outer), get!(() -> acoustic(TB, AC_DT/8, scheme, 8), AC_REF, scheme)
             for k ∈ 1:3 # U, p, T
                 o = cn_order([maximum(abs(a[k] - b[k]) for (a, b) ∈ zip(r, ref)) for r ∈ (r1, r2)])
-                @test o > 1.9
+                outer == 8 ? (@test o > 1.9) : (@test_broken o > 1.9)
             end
         end
     end

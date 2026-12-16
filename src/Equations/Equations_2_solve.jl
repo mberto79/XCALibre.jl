@@ -1,5 +1,5 @@
 export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
-export nonorthogonal_face_correction
+export nonorthogonal_face_correction, nonorthogonal_flux
 
 # the config the internal assembly and boundary kernels still take
 _config(e::Equation) = (; hardware=launch_config(e.unknown).hardware, runtime=e.runtime)
@@ -248,6 +248,16 @@ end
 # trading the exact face gradient for a bounded explicit source
 const MIN_PROJECTED_DELTA_RATIO = 0.05
 
+# explicit non-orthogonal part of the Laplacian flux of an interior face: coefficient·A·(∇φ)_f⋅(n - e/(n⋅e))
+@inline function nonorthogonal_flux(face, cells, grad, coefficient)
+    (; ownerCells, area, normal, weight) = face
+    cID1, cID2 = ownerCells
+    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
+    dPN = cells[cID2].centre - cells[cID1].centre
+    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
+    coefficient*area*(gradi⋅(normal - dPN/projected_delta))
+end
+
 @inline store_face_correction!(::Nothing, fID, value) = nothing
 
 @inline function store_face_correction!(correction, fID, value)
@@ -275,18 +285,9 @@ end
         for fi ∈ cells.faces_range[i]
             fID = cell_faces[fi]
             face = faces[fID]
-            (; ownerCells, area, normal, weight) = face
-            cID1 = ownerCells[1]
-            cID2 = ownerCells[2]
+            face_correction = nonorthogonal_flux(face, cells, grad, flux[fID])
 
-            gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
-            dPN = cells[cID2].centre - cells[cID1].centre
-            projected_delta = max(
-                dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
-            correction_vector = normal - dPN/projected_delta
-            face_correction = flux[fID]*area*(gradi⋅correction_vector)
-
-            if cID1 == i
+            if face.ownerCells[1] == i
                 store_face_correction!(correction, fID, face_correction)
                 source += face_correction
             else

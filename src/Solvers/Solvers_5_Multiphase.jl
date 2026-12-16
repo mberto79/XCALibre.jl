@@ -146,7 +146,7 @@ function setup(algorithm::MULTIPHASE, state)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     rD     = ScalarField(mesh)
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U, schemes.p.laplacian)
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,

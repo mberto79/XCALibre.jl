@@ -159,23 +159,24 @@ struct TimeFlux{F,V,W,M,P,T,O}
 end
 
 # Crank-Nicolson: pressure of the last step, its cell gradient (as held in ddtⁿ) and their changes
-struct OldPressure{S,C,V,F}
+struct OldPressure{S,C,V,F,L}
     state::S    # the Time operator's CNState (its clock holds c of the step)
     p::C        # pⁿ
     gradp::V    # ∇pⁿ (cell)
     dp::C       # pⁿ - pⁿ⁻¹
     dgradp::V   # ∇pⁿ - ∇pⁿ⁻¹
     phi::F      # scratch
+    laplacian::L # scheme of the pressure Laplacian
 end
-_old_pressure(term, mesh) = nothing
-_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh) = OldPressure(term.state,
-    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh))
+_old_pressure(term, laplacian, mesh) = nothing
+_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, laplacian, mesh) = OldPressure(term.state,
+    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh), laplacian)
 
 _transient(::Nothing) = false
 _transient(t) = !(t.type isa Time{SteadyState})
 
-# `nothing` for equations without a time derivative (steady solvers)
-function TimeFlux(U_eqn::Equation, mesh, BCs)
+# `nothing` for equations without a time derivative (steady solvers); `laplacian`: scheme of the pressure Laplacian
+function TimeFlux(U_eqn::Equation, mesh, BCs, laplacian)
     _transient(U_eqn.time_term) || return nothing
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
@@ -192,7 +193,7 @@ function TimeFlux(U_eqn::Equation, mesh, BCs)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
         FaceScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)), [one(value_type(mesh))],
-        _old_pressure(U_eqn.time_term.type, mesh))
+        _old_pressure(U_eqn.time_term.type, laplacian, mesh))
 end
 
 # old levels at the start of a step: face mass flux rhof*mdotf (`rhof` is `nothing` for a mass flux)
@@ -270,7 +271,7 @@ function old_pressure_flux!(op::OldPressure, tf, rD, BCs, time)
     interpolate!(wf, w)
     correct_boundaries!(wf, w, BCs, time, launch_config(wf))
     flux!(op.phi, wf)
-    compact_pressure_flux!(op.phi, op.dp, rDf, BCs)
+    compact_pressure_flux!(op.phi, op.dp, g, rDf, BCs, op.laplacian)
 end
 
 add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
@@ -282,24 +283,28 @@ function add_old_pressure_flux!(phi, op::OldPressure, mask)
     nothing
 end
 
-# phif -= rD_f·(∇p)_f·S with the compact face gradient of the pressure Laplacian, on interior faces
-# and the owning face of each connection
-function compact_pressure_flux!(phif, p, rDf, BCs)
+# phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose scheme `laplacian` takes the
+# explicit part of a Corrected() one from the cell gradient ∇p; on interior faces and the owning face of each connection
+function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, laplacian)
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
-        phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
+        phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, laplacian)
     connection_loop!(_compact_pressure_pair!, BCs, phif, p, rDf)
 end
 
-@kernel function _compact_pressure_flux!(phif, p, rDf, face_gDiff, faces, n_bfaces)
+@kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, laplacian)
     i = @index(Global)
     fID = i + n_bfaces
     @inbounds begin
         cID1, cID2 = faces.ownerCells[fID]
-        phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1])
+        phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1]) +
+            _nonorthogonal_part(laplacian, faces[fID], cells, ∇p, rDf[fID])
     end
 end
+
+@inline _nonorthogonal_part(::Corrected, face, cells, ∇p, rDf) = nonorthogonal_flux(face, cells, ∇p, rDf)
+@inline _nonorthogonal_part(::Orthogonal, face, cells, ∇p, rDf) = zero(rDf)
 
 # the face coefficient of the connection's Laplacian
 @inline function _compact_pressure_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, p, rDf)

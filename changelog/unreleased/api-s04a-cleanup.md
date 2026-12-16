@@ -33,7 +33,7 @@
 * changed: Momentum face fields have their own buffers, and `momentum.Uf` holds the face velocity of the corrected U at the end of every step, so restarted runs match straight ones.
 * fixed: The k wall function reads the wall velocity from the face values of ∇U; before, it read `momentum.Uf` as last written (zero in multiphase runs).
 * removed: The unused face-velocity argument of `StrainRate(gradU, gradUT, U)`.
-* fixed: A `Corrected()` Laplacian adds the explicit non-orthogonal correction to the pressure equation in every solve, also with `ncorrectors = 0`; `Orthogonal()` adds none.
+* fixed: A `Corrected()` Laplacian adds the explicit non-orthogonal correction to the pressure equation in every solve, also with `ncorrectors = 0`, and to the Crank-Nicolson old pressure flux.
 * changed: Transient PISO and CPISO cases with pressure `relax < 1` on non-orthogonal meshes may need `relax = 1` or `ncorrectors ≥ 1` with the corrected pressure Laplacian.
 * changed: `godunov!` limits the MUSCL reconstruction gradients of p and ρ with the `limiter` of `p`; before, they were never limited.
 * fixed: The enthalpy viscous work at a periodic pair uses the Laplacian coefficient of the parent face on both faces, so the pair is conservative on skewed cells.

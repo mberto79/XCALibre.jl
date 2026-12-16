@@ -45,7 +45,7 @@ function setup(algorithm::PISO, state)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     t_start = state.region.clock.time
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U, config.schemes.p.laplacian)
     lagged = LaggedTerms(U_eqn, (mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...);
         evaluate=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, t_start, config))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config) # after restart, which may set dt

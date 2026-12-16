@@ -42,7 +42,7 @@ function setup(algorithm::CPISO, state)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    tflux = TimeFlux(U_eqn, mesh, boundaries.U)
+    tflux = TimeFlux(U_eqn, mesh, boundaries.U, config.schemes.p.laplacian)
     clock = state.region.clock
     lagged = LaggedTerms(U_eqn, (mdotf, mueff, nueff, gradU.result,
         explicit_fields(turbulenceModel, model)...); levels=((p_eqn, p, Psi),),

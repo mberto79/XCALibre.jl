@@ -1,7 +1,6 @@
-# Time: the dt-mode contract of TimeStepControl on every backend; Crank-Nicolson and BDF2 order 2 (conduction, PISO with
-# k-omega, variable steps and a moving wall, cpiso! acoustics, the advected Taylor-Green vortex; a skewed impulsive cavity
-# bounded) and godunov! local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks
-# and set-up errors on the CPU.
+# Time: dt-mode contract of TimeStepControl on every backend; Crank-Nicolson and BDF2 order 2 (conduction, PISO k-omega,
+# variable steps, moving wall, cpiso! acoustics, advected Taylor-Green vortex; skewed impulsive cavity bounded), godunov!
+# local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Solvers: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
@@ -351,10 +350,9 @@ end
     @test nu_eff.nut === model.turbulence.nut && nu_eff.nu[1] == 1e-5
 end
 
-# NEW SECTION: cpiso! Crank-Nicolson and BDF2 on the CPU and GPU (cpiso! and its Compressible and SensibleEnthalpy
-# models are not distributed_ready, so the simulation is refused on MPI)
-# acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the density of the time
-# terms that of the state equation at the new time level. U, p and T scaled by their amplitudes
+# NEW SECTION: cpiso! Crank-Nicolson and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
+# acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the time terms' density that
+# of the state equation at the new level. U, p and T scaled by their amplitudes
 const AC = test_mesh_2d(64, 2; lengths=(1.0, 2/64))
 ac_p0(x, y, z) = 101325.0*(1 + 0.01cos(2pi*x))
 const AC_DT, AC_TEND = 2.2e-5, 32*2.2e-5

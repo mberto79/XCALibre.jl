@@ -1,8 +1,7 @@
 # NEW SECTION: old levels and work arrays of ddt_correction!
 
-# what ddt_correction! of a momentum equation reads, made when the equation is bound: the old levels of its
-# unknown, of the coefficient of its Time term and of its mass flux (`previous_levels` of the time scheme), work
-# arrays and the faces it corrects
+# what ddt_correction! of a momentum equation reads, made at bind: old levels of its unknown, of its Time-term
+# coefficient and of its mass flux (`previous_levels` of the scheme), work arrays and the faces it corrects
 struct DdtCorrection{T,U,R,M,F,V,W,S,K,P,O}
     scheme::T
     U0::U       # (old(U, 1), ...)

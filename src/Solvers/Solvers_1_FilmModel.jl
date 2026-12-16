@@ -149,11 +149,6 @@ function iterate!(solver::Bound{<:FilmModel})
 
     face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
-    H!(Hv, U_eqn)
-    correct_film_velocity!(
-        tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
-        surfaceNormal, config; include_hydrostatic=false, include_surface=false
-    )
     for i ∈ 1:inner_loops
         # PISO corrector: H is built from the velocity corrected in the previous loop
         # (the predictor in the first loop), so that a converged step satisfies the

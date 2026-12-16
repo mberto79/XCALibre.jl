@@ -95,7 +95,7 @@ end
     old(region, φ)
 
 The old level of `φ` in `region`: its value at the start of the current time step, before any
-prediction. Made on the first request, zero until the first step; the driver keeps it in a
+prediction. Made on the first request and set by the first step; the driver keeps it in a
 transient run. A constant has no level and is returned as it is.
 """
 function old(r::Region, φ)
@@ -105,11 +105,13 @@ function old(r::Region, φ)
     o === φ || push!(r.old_levels, φ => o)
     o
 end
-_old_like(::ScalarField, m) = ScalarField(m)
-_old_like(::FaceScalarField, m) = FaceScalarField(m)
-_old_like(::VectorField, m) = VectorField(m)
-_old_like(::FaceVectorField, m) = FaceVectorField(m)
-_old_like(::TensorField, m) = TensorField(m)
+# uninitialised: the first shift writes it before anything reads it
+_old_like(f::ScalarField, m) = ScalarField(similar(f.values), m)
+_old_like(f::FaceScalarField, m) = FaceScalarField(similar(f.values), m)
+_old_like(f::VectorField, m) = VectorField(_old_like(f.x, ()), _old_like(f.y, ()), _old_like(f.z, ()), m)
+_old_like(f::FaceVectorField, m) = FaceVectorField(_old_like(f.x, ()), _old_like(f.y, ()), _old_like(f.z, ()), m)
+_old_like(f::TensorField, m) = TensorField(map(c -> _old_like(getfield(f, c), ()),
+    (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))..., m)
 _old_like(f::ConstantScalar, m) = f
 
 """

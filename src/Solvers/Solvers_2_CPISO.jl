@@ -109,7 +109,7 @@ function iterate!(solver::Bound{<:CPISO})
             add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
-        # TO-DO: this needs to be exposed to users eventually
+        # density floor 0.001 (not a user setting): a corrector can make ψp non-positive
         @. rho.values = max.(Psi.values * p.values, 0.001)
         @. rhof.values = max.(Psif.values * pf.values, 0.001)
     end

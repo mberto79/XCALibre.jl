@@ -238,8 +238,8 @@ function turbulence!(
     @. σkf.values = coeffs.σk1*F1f.values + (1 - F1f.values)*coeffs.σk2
     @. σωf.values = coeffs.σω1*F1f.values + (1 - F1f.values)*coeffs.σω2
     @. β.values = coeffs.β1*F1.values + (1 - F1.values)*coeffs.β2
-    # Here I'm using hard-coded values - need to revert to proper defs used above
-    @. γ.values = scalar(5/9)*F1.values + (1 - F1.values)*scalar(0.44) # Chris: revert if you want
+    # Menter's (2003) γ1 = 5/9, γ2 = 0.44, not derived from β, β⁺, σω and κ
+    @. γ.values = scalar(5/9)*F1.values + (1 - F1.values)*scalar(0.44)
 
     @. mueffω.values = rhof.values * (nuf.values + σωf.values*nutf.values)
     @. mueffk.values = rhof.values * (nuf.values + σkf.values*nutf.values)

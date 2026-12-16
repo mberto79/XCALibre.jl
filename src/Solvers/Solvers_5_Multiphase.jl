@@ -50,7 +50,7 @@ function setup(algorithm::MULTIPHASE, state)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
-    mueff = FaceScalarField(mesh)
+    mueff = FaceScalarField(mesh) # zero until the first viscosity update
     divHv = ScalarField(mesh)
     phi_gf = FaceScalarField(mesh)
     extra_models = multiphase_extras(mp_model, mesh)
@@ -76,7 +76,6 @@ function setup(algorithm::MULTIPHASE, state)
     blend_properties!(rho, alpha, phases[main].rho[1], phases[secondary].rho[1])
     blend_properties!(rhof, alphaf, phases[main].rho[1], phases[secondary].rho[1])
     blend_properties!(nuf, alphaf, phases[main].mu[1] / phases[main].rho[1], phases[secondary].mu[1] / phases[secondary].rho[1])
-    @. mueff.values = rhof.values * nueff.values
 
     gh = model.fluid.physics_properties.gravity.gh
     ghf = model.fluid.physics_properties.gravity.ghf
@@ -102,7 +101,6 @@ function setup(algorithm::MULTIPHASE, state)
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
 
     div_Hv = Div(mdotf; mesh, result=divHv)
-    nueff = FaceScalarField(mesh) # the solver's own: the one above only seeds mueff
     S = StrainRate(gradU, T(gradU), U)
 
     # Aux fields for discretisation consistency

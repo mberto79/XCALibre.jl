@@ -2,19 +2,6 @@
 export interpolate!, interpolate_harmonic!
 export FaceView
 
-# Temporary functions to extract boundary array
-function to_cpu(boundaries::AbstractArray)
-    return boundaries
-end
-
-# Function to copy from GPU to CPU
-function to_cpu(boundaries::AbstractGPUArray)
-    # Copy boundaries to CPU
-    boundaries_cpu = Array{eltype(boundaries)}(undef, length(boundaries))
-    KernelAbstractions.copyto!(CPU(), boundaries_cpu, boundaries)
-    return boundaries_cpu
-end
-
 ## BOUND FACE VALUES
 
 """

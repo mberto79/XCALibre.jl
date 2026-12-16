@@ -129,7 +129,6 @@ struct GodunovWorkspace{SF<:ScalarField, VF<:VectorField, V<:AbstractVector}
     res_rhoUz::SF   # z-momentum residual accumulator
     res_rhoE::SF    # energy residual accumulator
     Mach::SF        # Mach number field
-    nu_eff::V       # cell-level effective kinematic viscosity (nu + nut) for diffusive CFL
     # RK2 stage storage (W^n saved before stage-1 Euler update)
     rho_0::V        # ρ   at start of time step
     rhoUx_0::V      # ρUx at start of time step
@@ -758,20 +757,6 @@ end
                           cID, F_rho, F_rhoU, F_rhoE)
 end
 
-@kernel function _compute_nu_eff_cell!(nu_eff, nu_mol, nut)
-    i = @index(Global)
-    @inbounds nu_eff[i] = nu_mol + nut.values[i]
-end
-
-# Cell-level ν_eff for diffusive CFL; mirrors update_nueff! dispatch (Laminar has no nut field).
-function update_nu_eff_cell!(nu_eff, nu_mol, turb_model, n_cells)
-    if typeof(turb_model) <: Laminar
-        @. nu_eff = nu_mol
-    else
-        launch!(_compute_nu_eff_cell!, n_cells, nu_eff, nu_mol, turb_model.nut)
-    end
-end
-
 # NEW SECTION: acoustic Courant number
 
 # spectral radius of the cell: convective (|U·n| + a) face sum and diffusive ν_eff Σ A²/V²
@@ -1254,7 +1239,6 @@ function setup(::GODUNOV, state)
     res_rhoUz = ScalarField(mesh)
     res_rhoE = ScalarField(mesh)
     Mach     = ScalarField(mesh)
-    nu_eff_cell  = KernelAbstractions.zeros(backend, TF, n_cells)
     rho_0    = KernelAbstractions.zeros(backend, TF, n_cells)
     rhoUx_0  = KernelAbstractions.zeros(backend, TF, n_cells)
     rhoUy_0  = KernelAbstractions.zeros(backend, TF, n_cells)
@@ -1263,7 +1247,7 @@ function setup(::GODUNOV, state)
 
     workspace = GodunovWorkspace(
         rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, Mach,
-        nu_eff_cell, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
+        rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
     gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U)
@@ -1293,19 +1277,20 @@ function setup(::GODUNOV, state)
     launch!(_init_rho!, n_cells, rho, p, T_field, model.fluid)
 
     (; schemes) = config
-    dt_control = TimeStepControl((AcousticCo(workspace.nu_eff),), model, config; explicit=true, monitor=false)
+    nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
+    dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false)
     (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
         recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
-        Pr_val=TF(model.fluid.Pr.values), nu_mol=TF(model.fluid.nu.values),
+        Pr_val=TF(model.fluid.Pr.values),
         n_global=global_sum(n_owned_cells(mesh), mesh), norms=zeros(TF, 3))
 end
 
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
 function start!(solver::Bound{<:GODUNOV})
     (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
-        recon_scheme, cp_val, Pr_val, nu_mol) = solver
+        recon_scheme, cp_val, Pr_val) = solver
     (; U, p) = model.momentum
     (; rho, nu, R, rhof) = model.fluid
     (; T) = model.energy
@@ -1323,14 +1308,13 @@ function start!(solver::Bound{<:GODUNOV})
     grad!(gradU)
     grad!(gradT)
     update_recon_gradients!(recon_scheme, gradRho, gradP)
-    update_nu_eff_cell!(workspace.nu_eff, nu_mol, model.turbulence, length(mesh.cells))
     nothing
 end
 
 function iterate!(solver::Bound{<:GODUNOV})
     (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
-        cp_val, Pr_val, nu_mol, n_global, norms) = solver
+        cp_val, Pr_val, n_global, norms) = solver
     (; Uf) = model.momentum
     (; nu, rhof) = model.fluid
     (; boundaries) = config
@@ -1375,9 +1359,6 @@ function iterate!(solver::Bound{<:GODUNOV})
     # 9. Effective viscosity and thermal conductivity
     update_nueff!(nueff, nu, model.turbulence)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
-
-    # 10. Cell-level ν_eff for next iteration's diffusive CFL
-    update_nu_eff_cell!(workspace.nu_eff, nu_mol, model.turbulence, length(mesh.cells))
 
     _log_forces!(force_log, forces, clock.step, time, model, config)
     nothing

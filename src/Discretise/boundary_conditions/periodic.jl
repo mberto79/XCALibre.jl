@@ -202,16 +202,6 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
         else
             error("Periodic mismatch at Face $i. \nTarget: $target_pt \nNo match found closer than tolerance $tol")
         end
-        
-        # Map back to Global IDs      
-        orig_local_idx1 = p1_idx[i]
-        orig_local_idx2 = p2_idx[best_match_idx]
-        
-        global_id1 = global_ids1[orig_local_idx1]
-        global_id2 = global_ids2[orig_local_idx2]
-        
-        faceAddress1[orig_local_idx1] = global_id2
-        faceAddress2[orig_local_idx2] = global_id1
     end
 
     # Construct periodic boundaries and adapt to target backend

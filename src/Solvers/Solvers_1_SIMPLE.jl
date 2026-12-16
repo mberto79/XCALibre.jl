@@ -156,7 +156,7 @@ update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!
 _update_turbulence!(solver) =
     turbulence!(solver.turbulenceModel, solver.model, solver.S, solver.region.clock.time, solver.config)
 
-### TEMP LOCATION FOR PROTOTYPING
+# NEW SECTION: face flux corrections
 
 # face flux correction of a pressure equation: Laplacian flux, non-orthogonal correction and boundaries
 function correct_mass_flux!(mdotf, p_eqn::Equation, config)

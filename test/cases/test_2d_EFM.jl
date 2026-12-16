@@ -179,5 +179,5 @@ h = model.momentum.h.values
 @test all(isfinite, h)
 @test all(>=(-1e-12), h)
 @test maximum(h) < 2*inlet_height
-@test mean(h) ≈ 4.58e-6 rtol = 0.02 # film Courant counts boundary-face flux (smaller adaptive dt over the 50 steps)
-@test mean(model.momentum.U.x.values) ≈ 0.0263 rtol = 0.02
+@test mean(h) ≈ 7.26e-6 rtol = 0.02 # film Courant ½Σ|F|/V: twice the adaptive dt over the 50 steps
+@test mean(model.momentum.U.x.values) ≈ 0.0353 rtol = 0.02

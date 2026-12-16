@@ -142,7 +142,7 @@ if !is_distributed(TB)
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
     end
 
-    # every pass of a step starts MULES from the step's old(alpha), so passes do not compound (one pass: fingerprints)
+    # every pass of a step starts MULES from the step's old(alpha) and U from old(U): passes do not compound (one pass: fingerprints)
     @testset "multiphase outer passes start MULES from old(alpha) ($name)" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
         model, config, kw = multiphase(TB; iterations=2, mixture)
         sim = Simulation(model, config; kw..., outer_loops=2)
@@ -158,6 +158,12 @@ if !is_distributed(TB)
             @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(div_alpha.values - a1*div_mdotf.values))) < 1e-15
             @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
         end
+        # U's Time term reads old(U): one step of two passes stays near one step, not two (VOF 0.22, mixture 4e-6)
+        U(n, passes) = (c = multiphase(TB; iterations=n, mixture);
+            cd(() -> run!(Simulation(c[1], c[2]; c[3]..., outer_loops=passes)), mktempdir());
+            host_cells(TB, c[1].domain, c[1].momentum.U))
+        U1 = U(1, 1)
+        @test maxdiff(U(1, 2), U1) < 0.5*maxdiff(U(2, 1), U1)
     end
 
     # the drift flux takes α upwind by its own sign, not the mass flux's (as OpenFOAM's driftFlux)

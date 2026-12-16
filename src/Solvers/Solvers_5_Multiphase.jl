@@ -88,7 +88,7 @@ function setup(algorithm::MULTIPHASE, state)
         viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, rho_old=old(state.region, rho), ddt_correction=(; face_density=rhof, volume_flux=mdotf))
+        bindings, old=old(state.region, U), rho_old=old(state.region, rho), ddt_correction=(; face_density=rhof, volume_flux=mdotf))
 
     # p_rgh takes the pressure schemes; it is not under-relaxed
     p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);

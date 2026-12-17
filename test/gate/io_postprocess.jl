@@ -1,6 +1,7 @@
 # IO and post-processing: patch integrals and boundary_average on every backend; a transient run feeding the averages,
 # Q-criterion and probes off cuda; the monitor contract (schedules, windows, series files, state) on every backend;
-# accumulator windows, Q of solid-body rotation, the hand viscous force and the fields each model writes on the CPU;
+# accumulator windows, Q of solid-body rotation, the hand viscous force, the fields each model writes and test_monitor
+# over today's monitors on the CPU;
 # the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -249,6 +250,15 @@ if TB.name === :cpu
         q = XCALibre.Postprocess.with_strain(Qcriterion(U), S)
         update!(q, Region(:main, PP_MESH, Clock(Float64), (;), (hardware=backend_hardware(TB),)))
         @test all(≈(1.0), q.Q.values)
+    end
+
+    @testset "today's monitors pass test_monitor" begin
+        U, p, every2 = m -> m.momentum.U, m -> m.momentum.p, (update_interval=0.02,)
+        for make ∈ (m -> FieldAverage(U(m); name="U_mean"), m -> FieldRMS(p(m); name="p_rms", every2...),
+                m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); every2...),
+                m -> Probe(U(m), m.domain; location=[0.5, 0.5, 0.0], name="probe_U", every2...))
+            quietly(() -> test_monitor(make, () -> cavity_case(transient=true, iterations=6)))
+        end
     end
 
     # the fields the removed save_output methods wrote (recorded at d354fa40), by model and fluid: incompressible,

@@ -139,8 +139,9 @@ CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (Weight
     @test failing(s) > 0
 end
 
-# NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_scheme/test_algorithm run here)
-scheme_template, algorithm_template = Module(:scheme_template), Module(:algorithm_template)
+# NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
+scheme_template, algorithm_template, monitor_template = Module(:scheme_template), Module(:algorithm_template),
+    Module(:monitor_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -171,6 +172,10 @@ end
 
 CPU_RUN && @testset "algorithm template runs" begin
     Base.include(algorithm_template, joinpath(TEMPLATES, "algorithm_template.jl"))
+end
+
+CPU_RUN && @testset "monitor template runs" begin
+    Base.include(monitor_template, joinpath(TEMPLATES, "monitor_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three

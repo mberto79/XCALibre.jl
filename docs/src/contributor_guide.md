@@ -253,6 +253,26 @@ Data computed once from the mesh geometry and kept between steps (wall distance,
 
 The driver writes the results. A run holds an `Output` (format, `fields`, schedule `every`, `directory`), made from `run!(model, config; output=VTK())` and `Runtime(write_interval=n)`: `n > 0` becomes `every=Iterations(n)`, `0` writes the final state only, `-1` writes nothing. At each write the writer takes the region's output list, the `name => field` pairs registered with `XCALibre.Simulate.output!(region, name, field)` in order, passes it through the algorithm's `output_fields(solver, fields)`, keeps the names the `Output` selects and hands it to the format's `write_results`. Until models declare their fields (stage 7a), `_legacy_output` in `src/legacy_api.jl` registers what each model writes: a new field of a model is written by adding it there. An algorithm adds a work field, or one derived at write time, in `output_fields` (the film's wetting field `w`, the polar velocity of `SIMPLE_MRF`). Schedules (`Iterations`, `TimeInterval`, `AtIteration`, `AtTime`) are kept by the driver as the next iteration or time they are due, tested by one function, `due!`; writers hold no clock.
 
+## Implementing new monitors
+
+A monitor (`FieldAverage`, `Probe`, ...) computes something from a region during a run: a field written with the results, a time series, or both. It is a struct, a subtype of `AbstractMonitor`, with these methods (from `XCALibre.Driver`; `?AbstractMonitor` has the contract):
+
+- `update!(monitor, region)`: required. Called when the monitor's schedule fires; an accumulating monitor (`accumulates(::Type{<:MyMonitor}) = true`) is called every step of its window.
+- `setup(monitor, region)`, optional: resolves fields (`region.fields`) and patches by name and allocates, once when the simulation is built; returns the monitor the driver keeps.
+- `row(monitor, region)`, optional: a `NamedTuple` of numbers, one line of its time series each time the schedule fires.
+- `outputs(monitor)`, optional: `name => field` pairs written with the results.
+- `finish!(monitor, region)`, optional: at the end of each run, before the final write.
+- `checkpoint_state(monitor)` and `restore_state!(monitor, data)`, optional, both or neither: state that is not a field (a sample count), as a `NamedTuple` of numbers and small arrays.
+
+The driver keeps the schedule, read from the monitor's fields `every` (`Iterations(n)`, `TimeInterval(Δt)`; default `Iterations(1)`), `start` and `stop` (`AtIteration(n)`, `AtTime(t)`); `every` counts from `start`. A monitor holds no clock and tests no iteration count. Its series goes to `postProcessing/<name>.csv` (the field `format`: `CSV()`, `TXT()` or `TextTable()`), with a header line and a `time` column, flushed when the results are written and at the end of the run. Every rank calls `update!` and `row`: reduce over ranks with `allreduce(region, op, x)`, and use `is_root(region)` or `broadcast(region, x; root=1)` for host work done on one rank. The same three helpers serve models and sources.
+
+Today's monitors keep their field-object constructors and bare-number windows until 0.8.0: `src/legacy_api.jl` turns the numbers into schedules (flow time in a transient run, converted with the first time step), and binds `Qcriterion` to the strain rate of the flow algorithm. `docs/templates/monitor_template.jl` writes a small monitor this way; check one with
+
+```julia
+using XCALibre.Testing
+test_monitor(MyMonitor(:p; every=Iterations(2)), () -> cavity_case(transient=true))
+```
+
 ## Implementing new models
 ---
 

@@ -1,7 +1,7 @@
 # Fast gate on every backend in turn (one heavy job at a time): per-theme results and wall times in <out>/<backend>.txt.
 #   julia --project=<env> test/gate/gate.jl [--out=dir] [--warm] [backends...] [-- theme files...]
-# Backends default to cpu cuda mpi; the env needs XCALibre, MPI, PETSc and CUDA. --warm sends each backend's run to its
-# persistent session (dev/scripts/jlserver.jl; sockets dev/jl.sock, dev/jl_cuda.sock, dev/jl_mpi.sock) instead of a new process.
+# Backends default to cpu cuda mpi; the env needs XCALibre, MPI, PETSc and CUDA. --warm sends the cpu run to the warm session
+# (dev/scripts/jlserver.jl, socket dev/jl.sock); there each theme file has a budget of 60 s and the cpu run one of 180 s.
 using MPI, Printf, Sockets
 
 args = copy(ARGS)
@@ -23,10 +23,10 @@ runner = joinpath(@__DIR__, "run.jl")
 julia = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no`
 cmd(bk) = bk == "mpi" ? `$(MPI.mpiexec()) -n 2 $julia -t 4 $runner mpi $themes` : `$julia -t 8 $runner $bk $themes`
 
-sock(bk) = joinpath(@__DIR__, "..", "..", "dev", bk == "cpu" ? "jl.sock" : "jl_$bk.sock")
-# one request to a persistent session: the run's output goes to `logfile` (rank 0's), XCAL_* settings go with it
-function warm_run(bk, logfile)
-    s = connect(sock(bk))
+const FILE_BUDGET, CPU_BUDGET = 60.0, 180.0 # s, warm cpu: tests that outgrow them are fixed like failures
+# one request to the warm session: the run's output goes to `logfile`, XCAL_* settings go with it
+function warm_run(logfile)
+    s = connect(joinpath(@__DIR__, "..", "..", "dev", "jl.sock"))
     env = ["$k=$v" for (k, v) ∈ ENV if startswith(k, "XCAL_")]
     write(s, join([abspath(logfile); env; themes], "\n"), "\n\n")
     reply = readline(s); close(s)
@@ -36,13 +36,22 @@ end
 total, failed = 0.0, String[]
 for bk ∈ backends
     logfile = joinpath(out, "$bk.txt")
-    t = @elapsed ok = warm ? warm_run(bk, logfile) :
+    w = warm && bk == "cpu"
+    t = @elapsed ok = w ? warm_run(logfile) :
         open(io -> success(pipeline(cmd(bk); stdout=io, stderr=io)), logfile, "w") # one handle: two would overwrite each other
     global total += t
     ok || push!(failed, bk)
-    foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(logfile)))
+    lines = readlines(logfile)
+    foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), lines))
+    if w
+        for l ∈ filter(startswith("GATE "), lines)
+            f, s = split(l)[3], parse(Float64, split(l)[end-1])
+            s > FILE_BUDGET && @printf("OVER BUDGET %-28s %6.1f s (budget %.0f s warm cpu)\n", f, s, FILE_BUDGET)
+        end
+        t > CPU_BUDGET && @printf("OVER BUDGET cpu run %.1f s (budget %.0f s warm)\n", t, CPU_BUDGET)
+    end
     @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
 end
 label = isempty(themes) ? "FAST GATE" : "THEMES $(join(themes, " ")) (not the full gate)"
-@printf("%s %s, %.1f min (target 20 min, reported only)\n", label, isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
+@printf("%s %s, %.1f min \n", label, isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
 isempty(failed) || exit(1)

@@ -24,6 +24,9 @@
 3. Load grids via `pkgdir(XCALibre, ...)`; `workgroupsize(mesh)` comes from `runtests.jl`
 
 ## Budget and conventions
+- Three tiers by when they run. Developing: the rows you touched, on the CPU, in one long-lived Julia session (Revise), seconds. End of a piece of work: its theme files and the CPU fingerprints, minutes. Before a pull request: the whole gate on every backend (`gate.jl`; `--warm` sends the CPU run to a session listening on `dev/jl.sock`). `XCAL_CELLS=a,b` runs named rows of `fingerprints.jl` and `restart.jl`
+- Gate budgets (warm CPU): a row about 1 s, a theme file 60 s, the CPU run 180 s; `gate.jl --warm` prints `OVER BUDGET`, fixed like a failure
+- Each check has one home: the CPU proves the maths and exactness; CUDA and MPI rows show the device or distributed path matches the CPU (one row per kernel family); fingerprints catch result changes, so theme tests do not rerun cases for numbers. A new row names the property no existing row checks
 - CI, no coverage, one parallel job per tier (unit, cases and gate on Julia 1.10 and the latest release). Job times, 1.10 / latest: unit ~13 / 15 min, cases ~10 / 13 min, gate (CPU and MPI; MPI on the latest release only); the slowest job sets the wall-clock. About 70% of test time is compilation, so cutting steps in a file rarely helps: cut distinct specialisations instead
 - Most unit files take seconds; each case under ~15 s on a desktop CPU
 - Unit: tiny meshes, assert the property (exactness, conservation, sign, types)

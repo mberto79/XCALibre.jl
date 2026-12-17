@@ -4,6 +4,9 @@ const _KV = KernelView
 
 Adapt.adapt_structure(::_KV, f::ScalarField) = ScalarField(f.values, ())
 Adapt.adapt_structure(::_KV, f::FaceScalarField) = FaceScalarField(f.values, ())
+Adapt.adapt_structure(::_KV, f::NodeScalarField) = NodeScalarField(f.values, ())
+Adapt.adapt_structure(a::_KV, v::NodeVectorField) = NodeVectorField(adapt(a, v.x), adapt(a, v.y), adapt(a, v.z), ())
+Adapt.adapt_structure(a::_KV, t::NodeTensorField) = NodeTensorField((adapt(a, getfield(t, i)) for i ∈ 1:9)..., ())
 Adapt.adapt_structure(a::_KV, v::VectorField) =
     VectorField(adapt(a, v.x), adapt(a, v.y), adapt(a, v.z), ())
 Adapt.adapt_structure(a::_KV, v::FaceVectorField) =
@@ -20,10 +23,10 @@ end
 
 # constants and lazy views (Sqr, Dev, ...) carry no array of their own
 kernel_backend(::AbstractField) = nothing
-kernel_backend(f::Union{ScalarField,FaceScalarField}) = KA.get_backend(f.values)
-kernel_backend(f::Union{VectorField,FaceVectorField}) = kernel_backend(f.x)
-kernel_backend(f::Union{TensorField,SymmetricTensorField}) = kernel_backend(f.xx)
+kernel_backend(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = KA.get_backend(f.values)
+kernel_backend(f::Union{VectorField,FaceVectorField,NodeVectorField}) = kernel_backend(f.x)
+kernel_backend(f::Union{TensorField,SymmetricTensorField,NodeTensorField}) = kernel_backend(f.xx)
 
-kernel_index_array(f::Union{ScalarField,FaceScalarField}) = f.values
-kernel_index_array(v::Union{VectorField,FaceVectorField}) = kernel_index_array(v.x)
-kernel_index_array(t::Union{TensorField,SymmetricTensorField}) = kernel_index_array(t.xx)
+kernel_index_array(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = f.values
+kernel_index_array(v::Union{VectorField,FaceVectorField,NodeVectorField}) = kernel_index_array(v.x)
+kernel_index_array(t::Union{TensorField,SymmetricTensorField,NodeTensorField}) = kernel_index_array(t.xx)

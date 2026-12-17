@@ -42,7 +42,7 @@ The Reynolds Stress Tensor can be obtained using the constructor `ReynoldsStress
 ReynoldsStress
 ```
 ## Example: Calculate the Q-criterion
-The Q-criterion can be obtained using the constructor `Qcriterion`, which has to be passed to the `Configuration` object. 
+The Q-criterion can be obtained using the constructor `Qcriterion`, which has to be passed to the `Configuration` object. `Qcriterion(model.momentum.U; location=AtNode())` evaluates it at the mesh nodes, as ParaView does from point data, and writes it as point data (VTK) or a point field (OpenFOAM); cells (`AtCell()`) are the default until 0.8.0, nodes from then on.
 ```@docs; canonical=false
 Qcriterion
 ```

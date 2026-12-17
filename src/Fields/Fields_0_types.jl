@@ -3,6 +3,7 @@ export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
+export NodeScalarField, NodeVectorField, NodeTensorField
 export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr
 export _mesh
 export initialise!
@@ -80,6 +81,15 @@ Adapt.@adapt_structure FaceScalarField
 
 FaceScalarField(mesh::AbstractMesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)), mesh)
 
+# values at the mesh nodes, as made by `node(φ)`
+struct NodeScalarField{VF,M} <: AbstractScalarField
+    values::VF
+    mesh::M
+end
+Adapt.@adapt_structure NodeScalarField
+NodeScalarField(mesh::AbstractMesh) = NodeScalarField(_zeros(mesh, length(mesh.nodes)), mesh)
+_node_component(mesh) = NodeScalarField(_zeros(mesh, length(mesh.nodes)), ())
+
 Base.getindex(s::AbstractScalarField, i::I) where I<:Integer = begin
     s.values[i]
 end
@@ -133,6 +143,15 @@ FaceVectorField(mesh::AbstractMesh) = begin
         _face_component(mesh),
         mesh)
 end
+
+struct NodeVectorField{S1<:NodeScalarField,S2,S3,M} <: AbstractVectorField
+    x::S1
+    y::S2
+    z::S3
+    mesh::M
+end
+Adapt.@adapt_structure NodeVectorField
+NodeVectorField(mesh::AbstractMesh) = NodeVectorField(_node_component(mesh), _node_component(mesh), _node_component(mesh), mesh)
 
 Base.getindex(v::AbstractVectorField, i::Integer) = @inbounds SVector{3}(v.x[i], v.y[i], v.z[i])
 Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= begin
@@ -206,7 +225,22 @@ TensorField(mesh::AbstractMesh) = begin
     )
 end
 
-Base.@propagate_inbounds Base.getindex(T::TensorField, i::Integer) = begin
+struct NodeTensorField{S1<:NodeScalarField,S2,S3,S4,S5,S6,S7,S8,S9,M} <: AbstractTensorField
+    xx::S1
+    xy::S2
+    xz::S3
+    yx::S4
+    yy::S5
+    yz::S6
+    zx::S7
+    zy::S8
+    zz::S9
+    mesh::M
+end
+Adapt.@adapt_structure NodeTensorField
+NodeTensorField(mesh::AbstractMesh) = NodeTensorField(ntuple(_ -> _node_component(mesh), 9)..., mesh)
+
+Base.@propagate_inbounds Base.getindex(T::Union{TensorField,NodeTensorField}, i::Integer) = begin
     Tf = eltype(T.xx.values)
     SMatrix{3,3,Tf,9}(
         T.xx[i],
@@ -221,7 +255,7 @@ Base.@propagate_inbounds Base.getindex(T::TensorField, i::Integer) = begin
         )
 end
 
-Base.@propagate_inbounds Base.setindex!(T::TensorField, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
+Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
     T.xx[i] = t[1,1]
     T.yx[i] = t[2,1]
     T.zx[i] = t[3,1]
@@ -240,9 +274,14 @@ _mesh(field::AbstractField) = field.mesh # catch all accessor to mesh
 
 value_type(f::ConstantScalar) = typeof(f.values)
 value_type(f::ConstantVector) = typeof(f.x)
-value_type(f::Union{ScalarField,FaceScalarField}) = value_type(f.values)
-value_type(f::Union{VectorField,FaceVectorField}) = value_type(f.x)
+value_type(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = value_type(f.values)
+value_type(f::Union{VectorField,FaceVectorField,NodeVectorField}) = value_type(f.x)
 value_type(f::AbstractTensorField) = value_type(f.xx)
+
+# where the values of a field live, read by the writers and describe; face fields have no MeshLocation yet
+location(::AbstractField) = AtCell()
+location(::Union{NodeScalarField,NodeVectorField,NodeTensorField}) = AtNode()
+location(::Union{FaceScalarField,FaceVectorField}) = nothing
 
 #Symmetric tensor 
 struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9,M} <: AbstractTensorField

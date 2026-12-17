@@ -119,7 +119,6 @@ function initialise_writer(format::VTK, mesh::Mesh3)
     # Write footer information
 
     footer = IOBuffer()
-    write(footer,"    </CellData>\n")
     write(footer,"   </Piece>\n")
     write(footer,"  </UnstructuredGrid>\n")
     write(footer," </VTKFile>\n")
@@ -134,70 +133,43 @@ end
 
 function write_results(
     iteration::TI, time, mesh, meshData::VTKWriter3D, BCs, args...; suffix="") where TI
-    name = ""
-    if iteration == time
-        name = @sprintf "iteration_%i" iteration
-    else
-        # name = @sprintf "time_%.8f" iteration
-        name = @sprintf "time_%i" iteration
-    end
-    filename=name*suffix*".vtu"
-
-    # Define backend and variables
-    backend = _get_backend(mesh)
-    format = "ascii"
-    F32 = "Float32"
-
+    filename = _vtk_name(iteration, time)*suffix*".vtu"
+    cells, points = by_location(args)
     open(filename,"w") do io
-
         write(io, meshData.header)
-
-        for arg ∈ args
-            label = arg[1]
-            field = arg[2]
-            field_type=typeof(field)
-            if field_type <: ScalarField
-                write(io,"     <DataArray type=\"$(F32)\" Name=\"$(label)\" format=\"$(format)\">\n")
-                values_cpu = get_data(field.values, backend)
-                for value ∈ values_cpu
-                    println(io,value)
-                end
-                write(io,"     </DataArray>\n")
-            elseif field_type <: VectorField
-                write(io,"     <DataArray type=\"$(F32)\" Name=\"$(label)\" format=\"$(format)\" NumberOfComponents=\"3\">\n")
-                x_cpu = get_data(field.x.values, backend)
-                y_cpu = get_data(field.y.values, backend)
-                z_cpu = get_data(field.z.values, backend)
-                for i ∈ eachindex(x_cpu)
-                    println(io, x_cpu[i]," ",y_cpu[i] ," ",z_cpu[i] )
-                end
-                write(io,"     </DataArray>\n")
-            elseif field_type <: AbstractTensorField
-                write(io,"     <DataArray type=\"$(F32)\" Name=\"$(label)\" format=\"$(format)\" NumberOfComponents=\"9\">\n")
-                xx_cpu = get_data(field.xx.values, backend)
-                xy_cpu = get_data(field.xy.values, backend)
-                xz_cpu = get_data(field.xz.values, backend)
-                yx_cpu = get_data(field.yx.values, backend)
-                yy_cpu = get_data(field.yy.values, backend)
-                yz_cpu = get_data(field.yz.values, backend)
-                zx_cpu = get_data(field.zx.values, backend)
-                zy_cpu = get_data(field.zy.values, backend)
-                zz_cpu = get_data(field.zz.values, backend)
-                for i ∈ eachindex(xx_cpu)
-                    println(io, xx_cpu[i], " ", xy_cpu[i], " ", xz_cpu[i])
-                    println(io, yx_cpu[i], " ", yy_cpu[i], " ", yz_cpu[i])
-                    println(io, zx_cpu[i], " ", zy_cpu[i], " ", zz_cpu[i])
-                end
-                write(io,"     </DataArray>\n")
-            else
-                throw("""
-                Input data should be a ScalarField, VectorField or TensorField e.g. ("U", U)
-                """)
-            end
+        foreach(((label, field),) -> _xml_ascii_array(io, label, field), cells)
+        write(io, "    </CellData>\n")
+        if !isempty(points)
+            write(io, "    <PointData>\n")
+            foreach(((label, field),) -> _xml_ascii_array(io, label, field), points)
+            write(io, "    </PointData>\n")
         end
-
         write(io, meshData.footer)
-
     end
     nothing
 end
+
+function _xml_ascii_array(io, label, field::WrittenScalar)
+    write(io,"     <DataArray type=\"Float32\" Name=\"$(label)\" format=\"ascii\">\n")
+    foreach(v -> println(io, v), adapt(Array, field.values))
+    write(io,"     </DataArray>\n")
+end
+function _xml_ascii_array(io, label, field::WrittenVector)
+    write(io,"     <DataArray type=\"Float32\" Name=\"$(label)\" format=\"ascii\" NumberOfComponents=\"3\">\n")
+    x, y, z = (adapt(Array, c.values) for c ∈ (field.x, field.y, field.z))
+    foreach(i -> println(io, x[i]," ",y[i] ," ",z[i]), eachindex(x))
+    write(io,"     </DataArray>\n")
+end
+function _xml_ascii_array(io, label, field::AbstractTensorField)
+    write(io,"     <DataArray type=\"Float32\" Name=\"$(label)\" format=\"ascii\" NumberOfComponents=\"9\">\n")
+    xx, xy, xz, yx, yy, yz, zx, zy, zz = (adapt(Array, getproperty(field, c).values) for c ∈ (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))
+    for i ∈ eachindex(xx)
+        println(io, xx[i], " ", xy[i], " ", xz[i])
+        println(io, yx[i], " ", yy[i], " ", yz[i])
+        println(io, zx[i], " ", zy[i], " ", zz[i])
+    end
+    write(io,"     </DataArray>\n")
+end
+_xml_ascii_array(io, label, field) = throw("""
+    Input data should be a ScalarField, VectorField or TensorField e.g. ("U", U)
+    """)

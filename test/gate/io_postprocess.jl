@@ -447,7 +447,7 @@ if TB.name === :cpu
     @testset "today's monitors pass test_monitor" begin
         U, p, every2 = m -> m.momentum.U, m -> m.momentum.p, (update_interval=0.02,)
         for make ∈ (m -> FieldAverage(U(m); name="U_mean"), m -> FieldRMS(p(m); name="p_rms", every2...),
-                m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); every2...),
+                m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); every2...), m -> Qcriterion(:U; location=AtNode()),
                 m -> Probe(U(m), m.domain; location=[0.5, 0.5, 0.0], name="probe_U", every2...))
             quietly(() -> test_monitor(make, () -> cavity_case(transient=true, iterations=6)))
         end
@@ -539,9 +539,11 @@ if TB.name !== :cuda
         cd(dir) do
             w = quietly(() -> initialise_writer(OpenFOAM(), m))
             quietly(() -> write_results(5, 5, m, w, bcs, ("U", U), ("p", p), ("rho", rho)))
-            quietly(() -> save_postprocessing(5, 5, m, w, bcs, ("U_mean", VectorField(m))))
+            quietly(() -> save_postprocessing(5, 5, m, w, bcs, ("U_mean", VectorField(m)), ("Q_nodes", NodeScalarField(m))))
             t = is_distributed(TB) ? "processor$(rank())/5" : "5"
-            @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean"))
+            @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean", "Q_nodes"))
+            q = read(joinpath(t, "Q_nodes"), String)
+            @test occursin("pointScalarField", q) && occursin("type processor", q) == (is_distributed(TB) && !isempty(m.procs))
             txt = read(joinpath(t, "rho"), String)
             bf = txt[findfirst("boundaryField", txt).stop:end]
             @test all(occursin(String(n), bf) for n ∈ (:left, :right, BOX_WALLS...)) && count("zeroGradient", bf) == 6
@@ -550,6 +552,8 @@ if TB.name !== :cuda
             if is_distributed(TB)
                 n = m.partition.n_owned
                 @test length(D._read_foam_lists(joinpath(t, "U_mean"), SVector{3,Float64})[1]) == n
+                npts = parse(Int, match(r"nPoints: (\d+)", read(joinpath("processor$(rank())", "constant", "polyMesh", "owner"), String))[1])
+                @test length(D._read_foam_lists(joinpath(t, "Q_nodes"), Float64)[1]) == npts
                 @test D._read_foam_lists(joinpath(t, "U"), SVector{3,Float64})[1] ≈ [c.centre for c ∈ m.cells[1:n]] rtol=1e-14
             end
         end
@@ -662,6 +666,67 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
             @test length(k) >= 2 && all(t -> isapprox(t, w*round(t/w); rtol=1e-12), first.(collection("results.pvd"))[1:end-1])
             shortened = findall(s -> s[2] != s[1], steps)
             @test !isempty(shortened) && all(i -> i ∈ k || i + 1 ∈ k, shortened)
+        end
+    end
+end
+
+# NEW SECTION: Qcriterion at the nodes: periodic seams and point data in each format
+# Q of a velocity gradient marked as a flow algorithm marks it; cell and node values
+function q_of(m, bcs, U0, scheme=Gauss())
+    U = VectorField(m)
+    initialise!(U, U0)
+    g = Grad(U; mesh=m, bcs, scheme)
+    grad!(g)
+    r = Region(:main, m, Clock(Float64), (; U), (hardware=backend_hardware(TB), boundaries=(; U=bcs)))
+    XCALibre.Simulate.restart_data!(r, :gradU, g.result)
+    qc, qn = setup(Qcriterion(:U), r), setup(Qcriterion(:U; location=AtNode()), r)
+    update!(qc, r); update!(qn, r)
+    qc.Q, qn.Q
+end
+u_seam(x, y, z) = SVector(cospi(2x)*y, sinpi(2x) + y^2, 0.0)
+
+TB.name === :cpu && @testset "Qcriterion across a periodic seam: cells and nodes as on the doubled domain, every gradient scheme" begin
+    P, W = test_mesh_2d(6, 4), test_mesh_2d(12, 4; lengths=(2.0, 1.0))
+    pb = assign(region=P, (U=[construct_periodic(P, CPU(), :left, :right)..., Zerogradient(:bottom), Zerogradient(:top)],)).U
+    wb = assign(region=W, (U=[Zerogradient(s) for s ∈ SIDES],)).U
+    near(pts, x) = argmin(i -> norm(pts[i] - x), eachindex(pts))
+    shift(x) = x[1] < 0.5 ? x + SVector(1.0, 0.0, 0.0) : x # the seam is the middle of the doubled domain
+    for scheme ∈ (Gauss(), Midpoint(), LeastSquares())
+        (cp, np), (cw, nw) = quietly(() -> q_of(P, pb, u_seam, scheme)), q_of(W, wb, u_seam, scheme)
+        seam = [i for (i, x) ∈ enumerate(P.cell_centre) if !(1/6 < x[1] < 5/6)]
+        @test maximum(i -> abs(cp[i] - cw[near(W.cell_centre, shift(P.cell_centre[i]))]), seam) < 1e-12*maximum(abs, cw.values)
+        ends = [SVector(a, y, 0.0) for a ∈ (0.0, 1.0) for y ∈ (0.25, 0.5, 0.75)]
+        @test maximum(x -> abs(np[near(P.node_coords, x)] - nw[near(W.node_coords, SVector(1.0, x[2], 0.0))]), ends) <
+            1e-12*maximum(abs, nw.values)
+    end
+end
+
+TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII, binary, legacy 2D) and OpenFOAM point fields" begin
+    for mesh ∈ (BOX, test_mesh_2d(4, 3; cells=:tri))
+        bcs = assign(region=mesh, (U=[Zerogradient(b.name) for b ∈ mesh.boundaries],)).U
+        Qc, Qn = q_of(mesh, bcs, box_u)
+        @test length(Qn) == length(mesh.node_coords) && Qn.mesh === mesh
+        cd(mktempdir()) do
+            quietly(() -> save_postprocessing(1, 1, mesh, initialise_writer(VTK(binary=true), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
+            b = read_vtu("iteration_1_postprocessed.vtu")
+            @test b["Qn"] == Qn.values && b["Qc"] == Qc.values
+            txt = read("iteration_1_postprocessed.vtu", String)
+            @test findfirst("Name=\"Qn\"", txt).start > findfirst("<PointData>", txt).start > findfirst("Name=\"Qc\"", txt).start
+            quietly(() -> save_postprocessing(2, 2, mesh, initialise_writer(VTK(), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
+            if mesh isa Mesh3
+                txt = read("iteration_2_postprocessed.vtu", String)
+                @test ascii_array(txt, "Qn") == Qn.values && occursin("<PointData>", txt)
+                w = quietly(() -> initialise_writer(OpenFOAM(), mesh))
+                quietly(() -> save_postprocessing(3, 3, mesh, w, (; U=bcs), ("Qn", Qn)))
+                f = read(joinpath("3", "Qn"), String)
+                @test occursin("class       pointScalarField", f) && count("type calculated", f) == length(mesh.boundaries)
+                list = split(f[findfirst("List<scalar>", f).stop+1:end], '(')[2]
+                @test parse.(Float64, split(split(list, ')')[1])) == Qn.values
+            else
+                txt = read("iteration_2_postprocessed.vtk", String)
+                tail = txt[findfirst("POINT_DATA $(length(mesh.node_coords))", txt).stop:end]
+                @test parse.(Float64, split(tail, '\n')[4:end-1]) == Qn.values
+            end
         end
     end
 end

@@ -3,12 +3,27 @@ module IOFormats
 using XCALibre.Mesh
 import XCALibre.FoamMesh
 using XCALibre.Fields
+using XCALibre.Fields: location
 using XCALibre.Discretise
 using KernelAbstractions
 using Adapt
 using LinearAlgebra
 using StaticArrays
 using Printf
+
+# ("name", field) pairs of the cells and of the nodes, in their order: cell data and point data
+function by_location(args)
+    for (label, field) ∈ args
+        _location(field) isa MeshLocation || throw(ArgumentError("$label: cell or node values are written, got $(typeof(field))"))
+    end
+    Tuple(a for a ∈ args if _location(last(a)) isa AtCell), Tuple(a for a ∈ args if _location(last(a)) isa AtNode)
+end
+_location(f::AbstractField) = location(f)
+_location(f) = nothing
+
+# the fields a writer takes: values of the cells or the nodes
+const WrittenScalar = Union{ScalarField,NodeScalarField}
+const WrittenVector = Union{VectorField,NodeVectorField}
 
 include("VTK/VTK_types.jl")
 include("VTK/VTK_writer.jl")

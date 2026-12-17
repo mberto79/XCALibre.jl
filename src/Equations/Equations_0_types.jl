@@ -99,12 +99,16 @@ struct DivDescription{F,R}
     flux::F
     result::R
 end
+struct NodeDescription{F,B}
+    field::F
+    buffer::B
+end
 
 """
     Bindings(; region, schemes, boundaries, fields)
     Bindings(; mesh, schemes, boundaries, fields, clock=Clock(F))
 
-Binds the `grad`, `face` and `div` descriptions of a solver and its models with `bind!`. `fields`
+Binds the `grad`, `face`, `node` and `div` descriptions of a solver and its models with `bind!`. `fields`
 names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
 name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
 identical when they name the same field, gradient scheme and limiter (`NoLimiter()` for a raw

@@ -39,5 +39,6 @@ include("Calculate_4_wall_distance.jl")
 include("Calculate_5_surface_normal_gradient.jl")
 include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
+include("Calculate_8_nodes.jl")
 
 end

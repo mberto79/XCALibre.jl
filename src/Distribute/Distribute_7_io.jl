@@ -71,6 +71,15 @@ function _written_faces(dmesh, faces)
     order, flip, length(internal), nb
 end
 
+# points: only nodes referenced by faces (ghost-cell far-side nodes stay unwritten)
+function _written_nodes(faces, face_nodes, n)
+    used = falses(n)
+    for face ∈ faces, j ∈ face.nodes_range
+        used[face_nodes[j]] = true
+    end
+    used
+end
+
 function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     mesh = dmesh.mesh
     mesh isa Mesh3 || error("The OpenFOAM format can only be used for 3D simulations. Use `output=VTK()` instead.")
@@ -89,11 +98,7 @@ function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     order, flip, ni, nb = _written_faces(dmesh, faces)
     internal = view(order, 1:ni)
 
-    # points: only nodes referenced by faces (ghost-cell far-side nodes stay unwritten)
-    used = falses(length(nodes))
-    for face ∈ faces, j ∈ face.nodes_range
-        used[face_nodes[j]] = true
-    end
+    used = _written_nodes(faces, face_nodes, length(nodes))
     n2c = cumsum(used)
     open(joinpath(polyMeshDir, "points"), "w") do io
         write(io, _foam_header("vectorField", "constant/polyMesh", "points"))
@@ -199,7 +204,16 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     backend = _get_backend(mesh)
     boundaries_cpu = get_data(mesh.boundaries, backend)
 
-    for (label, field) ∈ args
+    cells, points = IOFormats.by_location(args)
+    if !isempty(points)
+        used = _written_nodes(get_data(mesh.faces, backend), get_data(mesh.face_nodes, backend), length(mesh.nodes))
+        procs = ["procBoundary$(rank)to$(pp.neighbour)" for pp ∈ dmesh.procs]
+        for (label, field) ∈ points
+            IOFormats.point_field(joinpath(timedirpath, label), label, IOFormats.node_values(field)[used], timedir, first.(args),
+                [b.name for b ∈ boundaries_cpu]; binary=true, processors=procs)
+        end
+    end
+    for (label, field) ∈ cells
         isscalar = field isa ScalarField
         isscalar || field isa VectorField || throw("""
         Input data should be a ScalarField or VectorField e.g. ("U", U)

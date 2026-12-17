@@ -1,6 +1,7 @@
 # Operators and equations: convection sources and the explicit viscous stress on every backend (off the CPU equal to
 # serial at round-off); Laplacian and convection matrices against hand values, second-order scheme identities, stress
-# exactness and boundary-face gradients, Equation and Bindings checks on the CPU.
+# exactness and boundary-face gradients, Equation and Bindings checks on the CPU; node values (cell means) on every backend,
+# exact and periodic on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 const D = XCALibre.Discretise
 const EQ = XCALibre.Equations
@@ -102,6 +103,37 @@ const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; cent
         r = on_backend(tb -> stress(tb, QUAD, ROTATING; periodic); rtol=1e-12)
         @test all(x -> all(v -> all(isfinite, v), x), r) && all(x -> scale(x) > 0, r)
     end
+end
+
+# NEW SECTION: node values on every backend
+# on 2 ranks the top-left quadrant is rank 0's: its inner corner node touches a cell of rank 1 that is no ghost of rank 0
+const NODES = test_mesh_2d(8, 6; jitter=0.15)
+function node_values(tb)
+    m = if is_distributed(tb)
+        parts = [c[1] < 0.5 && c[2] > 0.5 ? 1 : 2 for c ∈ NODES.cell_centre]
+        XCALibre.Distribute.extract_subdomain(NODES, parts, XCALibre.Distribute.MPI.Comm_rank(tb.comm) + 1; comm=tb.comm)
+    else
+        backend_mesh(tb, NODES)
+    end
+    U = VectorField(m)
+    copyto!(U.x.values, [φwave(c...) for c ∈ Array(m.cell_centre)])
+    copyto!(U.y.values, [νwave(c...) for c ∈ Array(m.cell_centre)])
+    v = NodeView(U; mesh=m)
+    interpolate!(v)
+    # (coordinates, value) of each node of an owned cell, over the ranks; every rank holding a node gives one value
+    nodes = unique(Array(m.cell_nodes)[j] for c ∈ Array(m.cell_nodes_range)[1:n_owned_cells(m)] for j ∈ c)
+    x, vx, vy = Array(m.node_coords), Array(v.result.x.values), Array(v.result.y.values)
+    mine = [(x[n], SVector(vx[n], vy[n])) for n ∈ nodes]
+    MPI = XCALibre.Distribute.MPI
+    got = is_distributed(tb) ? reduce(vcat, MPI.bcast(MPI.gather(mine, tb.comm; root=0), tb.comm; root=0)) : mine
+    seen = Dict{SVector{3,Float64},SVector{2,Float64}}()
+    @test all(((k, a),) -> get!(seen, k, a) == a, got)
+    [seen[k] for k ∈ sort!(collect(keys(seen)))]
+end
+
+@testset "node values: one per node across ranks, equal to serial" begin
+    r = on_backend(node_values; rtol=1e-13)
+    @test length(r) == length(NODES.node_coords)
 end
 
 # A and b of Divergence{scheme} on a uniform-flux quad mesh with a gradient of φ (host)
@@ -574,6 +606,40 @@ if TB.name === :cpu
         # a convection scheme that needs a gradient gets one; its face correction is never dropped
         c_eqn = Equation(Divergence(FaceScalarField(mesh), p) - Laplacian(one, p) == 0; kw..., schemes=Schemes(divergence=LinearUpwind()))
         @test c_eqn.eqn.model.terms[1].grad isa Grad
+    end
+
+    @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin
+        φ = ScalarField(QUAD)
+        φ.values .= 2.5
+        v = NodeView(φ; mesh=QUAD)
+        interpolate!(v)
+        @test all(==(2.5), v.result.values)
+        # the cell mean (ParaView's weights) is exact for a linear field where the cells around a node are symmetric
+        m = test_mesh_2d(6, 4)
+        lin(x) = 2x[1] - 3x[2] + 0.5
+        φ = ScalarField(m)
+        φ.values .= lin.(m.cell_centre)
+        v = NodeView(φ; mesh=m)
+        interpolate!(v)
+        inner = [n for n ∈ eachindex(m.node_coords) if length(m.node_cells_range[n]) == 4]
+        @test length(inner) == 15 && all(n -> isapprox(v.result[n], lin(m.node_coords[n]); atol=1e-14), inner)
+        # periodic in x and z: a node takes the cells of every copy (8 around an edge of the box, as inside); a field
+        # periodic by construction gives the node values of the doubled domain
+        per(x) = sinpi(2x[1])*cospi(2x[3]) + x[2]^2
+        node_at(m, x) = argmin(n -> norm(m.node_coords[n] - x), eachindex(m.node_coords))
+        box, big = test_mesh_3d(4, 3, 4), test_mesh_3d(8, 3, 8; lengths=(2.0, 1.0, 2.0))
+        bcs = assign(region=box, (φ=[construct_periodic(box, CPU(), :left, :right)..., construct_periodic(box, CPU(), :back, :front)...,
+            Zerogradient(:bottom), Zerogradient(:top)],)).φ
+        φ, ψ = ScalarField(box), ScalarField(big)
+        φ.values .= per.(box.cell_centre); ψ.values .= per.(big.cell_centre)
+        vb = bind!(Bindings(; mesh=box, schemes=(φ=Schemes(),), boundaries=(; φ=bcs), fields=(; φ)), node(φ))
+        vg = NodeView(ψ; mesh=big)
+        interpolate!(vb); interpolate!(vg)
+        corners = [SVector(a, y, b) for a ∈ (0.0, 1.0) for b ∈ (0.0, 1.0) for y ∈ (1/3, 2/3)]
+        @test all(x -> vb.weights.inv[node_at(box, x)] == 1/8, corners)
+        @test all(x -> isapprox(vb.result[node_at(box, x)], vg.result[node_at(big, SVector(1.0, x[2], 1.0))]; atol=1e-14), corners)
+        @test all(x -> isapprox(vb.result[node_at(box, x)], vg.result[node_at(big, x + SVector(1.0, 0, 0))]; atol=1e-14),
+            [SVector(0.0, y, z) for y ∈ (1/3, 2/3) for z ∈ (0.25, 0.5, 0.75)])
     end
 
     @testset "Bindings: identical requests bind to one object" begin

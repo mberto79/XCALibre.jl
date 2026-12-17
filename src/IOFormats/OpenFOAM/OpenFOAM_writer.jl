@@ -296,7 +296,12 @@ function write_results(
     boundaries_cpu = get_data(mesh.boundaries, backend) # get cpu copy
     labels = first.(args)
 
-    for arg ∈ args
+    cells, points = by_location(args)
+    for (label, field) ∈ points
+        point_field(joinpath(timedirpath, label), label, node_values(field), "$iteration", labels,
+            [b.name for b ∈ boundaries_cpu]; binary=false)
+    end
+    for arg ∈ cells
         label = arg[1]
         field = arg[2]
         filename = joinpath(timedirpath, label)
@@ -372,6 +377,36 @@ function write_results(
             Input data should be a ScalarField or VectorField e.g. ("U", U)
             """)
         end
+    end
+end
+
+# NEW SECTION: point fields
+
+# node values on the host: numbers, or SVectors of a vector field
+node_values(f::NodeScalarField) = Array(f.values)
+node_values(f::NodeVectorField) = [SVector{3}(x, y, z) for (x, y, z) ∈ zip(Array(f.x.values), Array(f.y.values), Array(f.z.values))]
+node_values(f) = throw(ArgumentError("a point field is a NodeScalarField or NodeVectorField, got $(typeof(f))"))
+
+# a pointScalarField or pointVectorField: calculated on each of `patches` (names), processor on each of `processors`
+function point_field(path, label, values, location, labels, patches; binary, processors=())
+    vector = eltype(values) <: SVector
+    open(path, "w") do io
+        write(io, _foam_header(vector ? "pointVectorField" : "pointScalarField", location, label; binary))
+        println(io)
+        write(io, _foam_dimensions(label, labels))
+        write(io, "internalField   nonuniform List<$(vector ? "vector" : "scalar")>")
+        if binary
+            _bin_list(io, vector ? SVector{3,Float64}.(values) : Float64.(values))
+            println(io, ";")
+        else
+            println(io, "\n", length(values), "\n(")
+            foreach(v -> println(io, vector ? "($(v[1]) $(v[2]) $(v[3]))" : v), values)
+            println(io, ");")
+        end
+        println(io, "boundaryField\n{")
+        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype calculated;\n\t}"), patches)
+        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype processor;\n\t}"), processors)
+        println(io, "}")
     end
 end
 

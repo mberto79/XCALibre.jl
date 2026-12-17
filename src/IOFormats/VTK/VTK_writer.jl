@@ -6,14 +6,7 @@ initialise_writer(format::VTK, mesh::Mesh2) =
 
 function write_results(
     iteration::TI, time, mesh, meshData::VTKWriter2D, BCs, args...; suffix="") where TI
-    name = ""
-    if iteration == time
-        name = @sprintf "iteration_%i" iteration
-    else
-        # name = @sprintf "time_%.8f" iteration
-        name = @sprintf "time_%i" iteration
-    end
-    filename = name*suffix*".vtk"
+    filename = _vtk_name(iteration, time)*suffix*".vtk"
 
 
     (; cell_nodes) = mesh
@@ -68,44 +61,36 @@ function write_results(
             println(io, type)
         end
 
+        cells, points = by_location(args)
         write(io, "CELL_DATA $(nCells)\n")
-
-        for arg ∈ args
-            label = arg[1]
-            field = arg[2]
-            field_type = typeof(field)
-            if field_type <: ScalarField
-                write(io, "SCALARS $(label) double 1\n")
-                write(io, "LOOKUP_TABLE CellColors\n")
-                values_cpu = copy_scalarfield_to_cpu(field.values, backend)
-                for value ∈ values_cpu
-                    println(io, value)
-                end
-            elseif field_type <: VectorField
-                write(io, "VECTORS $(label) double\n")
-                x_cpu, y_cpu, z_cpu = copy_to_cpu(field.x.values, field.y.values, field.z.values, backend)
-                for i ∈ eachindex(x_cpu)
-                    println(io, x_cpu[i]," ",y_cpu[i] ," ",z_cpu[i] )
-                end
-            elseif field_type <: AbstractTensorField
-                write(io, "TENSORS $(label) double\n")
-                xx_cpu, xy_cpu, xz_cpu = copy_to_cpu(field.xx.values, field.xy.values, field.xz.values, backend)
-                yx_cpu, yy_cpu, yz_cpu = copy_to_cpu(field.yx.values, field.yy.values, field.yz.values, backend)
-                zx_cpu, zy_cpu, zz_cpu = copy_to_cpu(field.zx.values, field.zy.values, field.zz.values, backend)
-                for i ∈ eachindex(xx_cpu)
-                    println(io, xx_cpu[i], " ", xy_cpu[i], " ", xz_cpu[i])
-                    println(io, yx_cpu[i], " ", yy_cpu[i], " ", yz_cpu[i])
-                    println(io, zx_cpu[i], " ", zy_cpu[i], " ", zz_cpu[i])
-                end
-            else
-                throw("""
-                Input data should be a ScalarField, VectorField or TensorField e.g. ("U", U)
-                """)
-            end
-        end
-        
+        foreach(((label, field),) -> _legacy_array(io, label, field), cells)
+        isempty(points) || write(io, "POINT_DATA $(nPoints)\n")
+        foreach(((label, field),) -> _legacy_array(io, label, field), points)
     end
 end
+
+function _legacy_array(io, label, field::WrittenScalar)
+    write(io, "SCALARS $(label) double 1\n")
+    write(io, "LOOKUP_TABLE CellColors\n")
+    foreach(v -> println(io, v), adapt(Array, field.values))
+end
+function _legacy_array(io, label, field::WrittenVector)
+    write(io, "VECTORS $(label) double\n")
+    x, y, z = (adapt(Array, c.values) for c ∈ (field.x, field.y, field.z))
+    foreach(i -> println(io, x[i]," ",y[i] ," ",z[i]), eachindex(x))
+end
+function _legacy_array(io, label, field::AbstractTensorField)
+    write(io, "TENSORS $(label) double\n")
+    xx, xy, xz, yx, yy, yz, zx, zy, zz = (adapt(Array, getproperty(field, c).values) for c ∈ (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))
+    for i ∈ eachindex(xx)
+        println(io, xx[i], " ", xy[i], " ", xz[i])
+        println(io, yx[i], " ", yy[i], " ", yz[i])
+        println(io, zx[i], " ", zy[i], " ", zz[i])
+    end
+end
+_legacy_array(io, label, field) = throw("""
+    Input data should be a ScalarField, VectorField or TensorField e.g. ("U", U)
+    """)
 
 copy_scalarfield_to_cpu(a, backend::KernelAbstractions.GPU) = adapt(Array, a)
 

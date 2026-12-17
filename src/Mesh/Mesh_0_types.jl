@@ -3,6 +3,7 @@ export Face2D, Face3D
 export Mesh2, Mesh3
 export AbstractDomain, AbstractMesh
 export AbstractWriter, VTK, OpenFOAM
+export MeshLocation, AtCell, AtNode
 
 """
     AbstractDomain
@@ -436,3 +437,27 @@ struct VTK <: AbstractWriter
 end
 VTK(; binary::Bool=false) = VTK(binary)
 struct OpenFOAM <: AbstractWriter end
+
+# NEW SECTION: where a value lives
+
+"""
+    MeshLocation
+
+Where values live on a mesh: [`AtCell`](@ref) or [`AtNode`](@ref), passed as `location=` to a
+component that can compute at more than one place (`Qcriterion(:U; location=AtNode())`).
+"""
+abstract type MeshLocation end
+
+"""
+    AtCell()
+
+Values at cell centres (the cell fields), a [`MeshLocation`](@ref).
+"""
+struct AtCell <: MeshLocation end
+
+"""
+    AtNode()
+
+Values at mesh nodes, a [`MeshLocation`](@ref): written as point data (VTK) or point fields (OpenFOAM).
+"""
+struct AtNode <: MeshLocation end

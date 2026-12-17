@@ -51,16 +51,19 @@ function _polyhedra(mesh::Mesh3, ncells, I)
     (_vtk_array("faces", 1, list), _vtk_array("faceoffsets", 1, offsets))
 end
 
-_cell_arrays(label, f::ScalarField, n) = _vtk_array(label, 1, view(Array(f.values), 1:n))
-_cell_arrays(label, f::VectorField, n) = _vtk_array(label, 3, _interleave((f.x, f.y, f.z), n))
-_cell_arrays(label, f::AbstractTensorField, n) =
+# the first n values of a field (the owned cells, or every node)
+_data_array(label, f::WrittenScalar, n) = _vtk_array(label, 1, view(Array(f.values), 1:n))
+_data_array(label, f::WrittenVector, n) = _vtk_array(label, 3, _interleave((f.x, f.y, f.z), n))
+_data_array(label, f::AbstractTensorField, n) =
     _vtk_array(label, 9, _interleave((f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz), n))
-_cell_arrays(label, f, n) = throw(ArgumentError("$label: a ScalarField, VectorField or TensorField is written, got $(typeof(f))"))
+_data_array(label, f, n) = throw(ArgumentError("$label: a ScalarField, VectorField or TensorField is written, got $(typeof(f))"))
 _interleave(components, n) = vec(permutedims(reduce(hcat, (view(Array(c.values), 1:n) for c ∈ components))))
 
 function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; suffix="")
     name = _vtk_name(iteration, time)*suffix
-    data = [_cell_arrays(label, field, w.ncells) for (label, field) ∈ args]
+    cells, points = by_location(args)
+    data = (cells=[_data_array(label, field, w.ncells) for (label, field) ∈ cells],
+        points=[_data_array(label, field, w.npoints) for (label, field) ∈ points])
     if w.parts == 0
         _write_piece(name*".vtu", w, data)
     else
@@ -85,9 +88,13 @@ function _write_piece(file, w, data)
         print(io, "   </Points>\n   <Cells>\n")
         foreach(a -> tag(io, a), view(w.mesh_arrays, 2:length(w.mesh_arrays)))
         print(io, "   </Cells>\n   <CellData>\n")
-        foreach(a -> tag(io, a), data)
-        print(io, "   </CellData>\n  </Piece>\n </UnstructuredGrid>\n <AppendedData encoding=\"raw\">\n_")
-        for a ∈ (w.mesh_arrays..., data...)
+        foreach(a -> tag(io, a), data.cells)
+        print(io, "   </CellData>\n")
+        isempty(data.points) || print(io, "   <PointData>\n")
+        foreach(a -> tag(io, a), data.points)
+        isempty(data.points) || print(io, "   </PointData>\n")
+        print(io, "  </Piece>\n </UnstructuredGrid>\n <AppendedData encoding=\"raw\">\n_")
+        for a ∈ (w.mesh_arrays..., data.cells..., data.points...)
             write(io, UInt64(length(a.bytes)), a.bytes)
         end
         print(io, "\n </AppendedData>\n</VTKFile>\n")
@@ -99,8 +106,12 @@ function _write_pvtu(name, w, data)
         print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"PUnstructuredGrid\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
             "header_type=\"UInt64\">\n <PUnstructuredGrid GhostLevel=\"0\">\n  <PPoints>\n",
             "   <PDataArray type=\"$(w.mesh_arrays[1].type)\" NumberOfComponents=\"3\"/>\n  </PPoints>\n  <PCellData>\n")
-        foreach(a -> print(io, "   <PDataArray type=\"$(a.type)\" Name=\"$(a.name)\" NumberOfComponents=\"$(a.components)\"/>\n"), data)
+        pdata(a) = print(io, "   <PDataArray type=\"$(a.type)\" Name=\"$(a.name)\" NumberOfComponents=\"$(a.components)\"/>\n")
+        foreach(pdata, data.cells)
         print(io, "  </PCellData>\n")
+        isempty(data.points) || print(io, "  <PPointData>\n")
+        foreach(pdata, data.points)
+        isempty(data.points) || print(io, "  </PPointData>\n")
         foreach(r -> print(io, "  <Piece Source=\"$(name)/$(name)_$(r).vtu\"/>\n"), 0:w.parts-1)
         print(io, " </PUnstructuredGrid>\n</VTKFile>\n")
     end

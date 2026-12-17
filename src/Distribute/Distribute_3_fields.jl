@@ -84,3 +84,16 @@ pmean(df::DistributedScalarField) = begin
     s = sum(view(df.field.values, 1:p.n_owned); init=zero(value_type(df.field)))
     MPI.Allreduce(s, +, df.halo.comm) / MPI.Allreduce(p.n_owned, +, df.halo.comm)
 end
+
+# NEW SECTION: nodes several ranks hold
+
+# every node a rank shares lies on one of its processor faces; ranks match nodes by their coordinates, copied
+# unchanged from the undecomposed mesh
+function Calculate.shared_nodes(dm::DistributedMesh)
+    ranges, face_nodes, coords = Array(dm.face_nodes_range), Array(dm.face_nodes), Array(dm.node_coords)
+    ids = sort!(unique(n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]))
+    comm = getfield(dm, :comm)
+    list = sort!(unique(reduce(vcat, MPI.bcast(MPI.gather(coords[ids], comm; root=0), comm; root=0))))
+    slot = Dict(k => i for (i, k) ∈ enumerate(list))
+    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=[slot[coords[i]] for i ∈ ids], n=length(list))
+end

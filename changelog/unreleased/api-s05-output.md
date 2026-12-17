@@ -22,3 +22,5 @@
 * added: a run with output on writes `case.json` (`describe(sim)`: models, settings, fields, versions, backend); `describe(T)` and `XCALibre.components()` list extension points, kinds and contracts.
 * added: a warning when a new run overwrites another run's `log.txt`/`case.json` (not on a restart or a continued run; `overwrite=true` silences it).
 * changed: `FieldAverage`, `FieldRMS`, `ReynoldsStress`, `Qcriterion`, `Probe` allocate when the simulation is built (results in `sim.monitors`, not the constructed object); fields may be named; `Probe` needs no mesh.
+* added: `node(φ)` (bound `NodeView`, `interpolate!`): node values of a cell field, the cell mean as ParaView, across periodic pairs and ranks; node fields written as VTK point data and OpenFOAM point fields.
+* added: `Qcriterion(U; location=AtNode())` evaluates Q at nodes (`AtCell()` default; nodes become the default in 0.8.0, a planned change of results); `MeshLocation`, `AtCell`, `AtNode` exported.

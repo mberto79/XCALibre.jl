@@ -1,4 +1,4 @@
-export grad, face, Bindings, bind!
+export grad, face, node, Bindings, bind!
 
 """
     grad(φ; limited=true, buffer=nothing)
@@ -19,6 +19,16 @@ the cell value. `buffer` is the face field written (a new one if not given).
 face(φ::AbstractField; bcs=nothing, buffer=nothing) = FaceDescription(φ, bcs, buffer)
 
 """
+    node(φ; buffer=nothing)
+
+Description of the node values of the cell field `φ` (scalar, vector or tensor; a field of the bindings
+or any other, such as a gradient). `bind!` returns the bound `NodeView`, whose `interpolate!` fills
+it: each node the mean of the cells around it, across the periodic pairs of the bindings' boundary
+conditions and the ranks. `buffer` is the node field written (a new one if not given).
+"""
+node(φ::AbstractField; buffer=nothing) = NodeDescription(φ, buffer)
+
+"""
     div(flux; result=nothing)
 
 Description of the divergence of the face field `flux`. `bind!` returns the bound `Div`; `result`
@@ -29,7 +39,7 @@ Base.div(flux::Union{FaceScalarField,FaceVectorField}; result=nothing) = DivDesc
 """
     bind!(b::Bindings, description)
 
-The bound object of a `grad`, `face` or `div` description. An identical earlier request returns
+The bound object of a `grad`, `face`, `node` or `div` description. An identical earlier request returns
 the same object.
 """
 function bind!(b::Bindings, d::GradDescription)
@@ -46,6 +56,8 @@ function bind!(b::Bindings, d::FaceDescription)
     bcs = isnothing(d.bcs) ? nothing : b.boundaries[_name(b, d.bcs)]
     get!(() -> FaceView(d.field; b.common..., bcs, _buffer(d.buffer)...), b.bound, _key(b, d))
 end
+bind!(b::Bindings, d::NodeDescription) =
+    get!(() -> NodeView(d.field; b.common..., bcs=b.boundaries, _buffer(d.buffer)...), b.bound, _key(b, d))
 bind!(b::Bindings, d::DivDescription) =
     get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 
@@ -69,6 +81,7 @@ function _key(b::Bindings, d::GradDescription)
 end
 _key(b::Bindings, d::FaceDescription) = (FaceView, d.field, isnothing(d.bcs) ? nothing : _name(b, d.bcs))
 _key(b::Bindings, d::DivDescription) = (Div, d.flux, d.result)
+_key(b::Bindings, d::NodeDescription) = (NodeView, d.field)
 
 # the object bound for a description, or nothing
 _find(::Nothing, d) = nothing

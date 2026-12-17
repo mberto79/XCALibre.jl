@@ -119,10 +119,11 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     e
 end
 
-# the state of its Time term (until the time levels live in the region, 8b) and of its linear solver
-checkpoint_state(e::Equation) = (; time=checkpoint_state(e.time_term), solver=checkpoint_state(e.eqn.solver))
+# the state of its Time term (until the time levels live in the region, 8b) and of the linear solver it
+# solves through (the seam's: PETSc's on a distributed mesh)
+checkpoint_state(e::Equation) = (; time=checkpoint_state(e.time_term), solver=checkpoint_state(e.seam.solver))
 restore_state!(e::Equation, data::NamedTuple) = (restore_state!(e.time_term, data.time);
-    restore_state!(e.eqn.solver, data.solver))
+    restore_state!(e.seam.solver, data.solver))
 
 # the old levels the Time term reads: given (one level), or all from the region's store
 function _old_levels(term, region, name, old, rho_old)

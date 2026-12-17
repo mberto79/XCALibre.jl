@@ -5,7 +5,7 @@ using PETSc: LibPETSc
 using XCALibre.Distribute
 import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
-import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval
+import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
 import XCALibre.Multithread: value_type
 
 # NEW SECTION: PETSc.jl 0.4/0.5 compatibility
@@ -104,7 +104,7 @@ mutable struct _StopTest
     norm::Ptr{Cvoid}     # VecNorm
 end
 
-struct XPETScSolver{PL,TM,TV,TK,SY,FI} <: Distribute.AbstractDistributedSolver
+struct XPETScSolver{PL,TM,TV,TK,SY,FI,NZ} <: Distribute.AbstractDistributedSolver
     petsclib::PL
     A::TM
     b::TV
@@ -118,6 +118,8 @@ struct XPETScSolver{PL,TM,TV,TK,SY,FI} <: Distribute.AbstractDistributedSolver
     bptr::Base.RefValue{Ptr{Cvoid}} # b's array, set by passemble! and placed by the next solve
     setup_every::Int   # rebuild the PC every N solves (1 = every solve, PETSc default)
     nsolve::Base.RefValue{Int}
+    assembled::Base.RefValue{NZ} # the values passemble! last set
+    pc_nzval::NZ       # the values the PC was last built from (empty when it is built every solve)
     name::String       # equation label and method, for reporting unconverged solves
     tol::NamedTuple{(:atol,:rtol),Tuple{Float64,Float64}}
     report::Bool       # warn on an unconverged solve; false when an outer loop reports instead
@@ -336,7 +338,8 @@ function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
         (isempty(extra) ? "" : " " * join(("$k=$v" for (k, v) ∈ pairs(extra)), " "))
     setup_every = _pc_refresh(pc)
     XPETScSolver(petsclib, Amat, b, x, ksp, n, sync, fill, _petsc_sym(petsclib, vec.place),
-        _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0),
+        _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0), Ref(nzval),
+        similar(nzval, setup_every > 1 ? length(nzval) : 0),
         XCALibre.Solve._solve_name(setup, label), (atol=Float64(atol), rtol=Float64(rtol)), report,
         MPI.Comm_rank(comm) == 0, Ref(0.0), Ref(0), stop)
 end
@@ -691,12 +694,17 @@ passemble!(s::XPETScSolver, eqn, partition; component=nothing) =
     passemble!(s, _nzval(_A(eqn)), _b(eqn, component))
 
 function passemble!(s::XPETScSolver, nzval::AbstractVector, b::AbstractVector)
+    _set_matrix!(s, nzval)
+    s.bptr[] = _raw_ptr(b)
+    s
+end
+
+function _set_matrix!(s::XPETScSolver, nzval)
     _set_values!(s.petsclib, s.A, nzval, s.sync, s.fill)
+    s.assembled[] = nzval
     c = s.stop
     (c.explicit || c.rowscale) && _inverse_abs_diagonal!(s)
     c.rowscale && c.op == C_NULL && _petsc_ok(s, :MatDiagonalScale, s.A.ptr, c.dinv, C_NULL)
-    s.bptr[] = _raw_ptr(b)
-    s
 end
 
 _petsc_ok(s, f, args...) = _petsc_call(_petsc_sym(s.petsclib, f), args...) == 0 || error("PETSc: $f failed")
@@ -750,8 +758,24 @@ end
 function _maybe_freeze_pc!(s::XPETScSolver)
     s.setup_every <= 1 && return
     n = s.nsolve[]; s.nsolve[] = n + 1
-    flag = (n % s.setup_every == 0) ? LibPETSc.PETSC_FALSE : LibPETSc.PETSC_TRUE
-    LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, flag)
+    rebuild = n % s.setup_every == 0
+    rebuild && copyto!(s.pc_nzval, s.assembled[])
+    LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, rebuild ? LibPETSc.PETSC_FALSE : LibPETSc.PETSC_TRUE)
+end
+
+# a frozen PC lags the matrix by up to `setup_every` solves: restored, it is built again from the values it was built from
+checkpoint_state(s::XPETScSolver) = s.setup_every > 1 ? (; nsolve=s.nsolve[], pc_nzval=copy(s.pc_nzval)) : nothing
+function restore_state!(s::XPETScSolver, data::NamedTuple)
+    s.nsolve[] = data.nsolve
+    data.nsolve % s.setup_every == 0 && return nothing # the next solve builds it
+    copyto!(s.pc_nzval, data.pc_nzval)
+    _set_matrix!(s, s.pc_nzval)
+    pc = Ref(C_NULL)
+    _ptr_call(_petsc_sym(s.petsclib, :KSPGetPC), s.ksp.ptr, pc) == 0 || error("PETSc: KSPGetPC failed")
+    LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, LibPETSc.PETSC_FALSE)
+    _sync(s.sync)
+    ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[]) == 0 || error("PETSc: PCSetUp failed")
+    nothing
 end
 
 function psolve!(s::XPETScSolver, x::AbstractVector)

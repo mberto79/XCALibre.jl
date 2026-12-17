@@ -38,6 +38,9 @@ function _distributed_solver(::MixedF32, eqn, dmesh, setup, config; kwargs...)
         MPI.Comm_rank(comm) == 0)
 end
 
+checkpoint_state(s::MixedPETScSolver) = checkpoint_state(s.petsc)
+restore_state!(s::MixedPETScSolver, data::NamedTuple) = restore_state!(s.petsc, data)
+
 # as Solve.mixed_solve!: corrections until the global residual meets rtol, a single one unless rtol is
 # below what Float32 attains; returns the total iterations and whether the target was met
 function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component) where E

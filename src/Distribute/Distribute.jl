@@ -29,7 +29,7 @@ import XCALibre.Solvers
 import XCALibre.Calculate
 import XCALibre.Mesh: bounding_box
 import XCALibre.Mesh: _host_mesh, _mesh_quality, _mesh_report
-import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values
+import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values, checkpoint_state, restore_state!
 import XCALibre.Solve
 import XCALibre.Solve: solve_system!, residual, setReference!
 using XCALibre.IOFormats

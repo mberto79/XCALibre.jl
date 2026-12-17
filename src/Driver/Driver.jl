@@ -10,7 +10,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
 import XCALibre.ModelFramework: checkpoint_state, restore_state!, write_binary, read_binary
-using XCALibre.ModelFramework: BinaryState
+using XCALibre.ModelFramework: BinaryState, History, restore_history!
 using XCALibre.Discretise: SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve

@@ -20,7 +20,7 @@ using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!,
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, BinaryState
+using XCALibre.ModelFramework: find_term, History, restore_history!
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
     ddt_weights, OldSum

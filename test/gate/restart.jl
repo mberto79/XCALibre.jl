@@ -74,6 +74,7 @@ same(a::Plain, b::Plain) = isequal(a, b)
 same(a::AbstractArray, b::AbstractArray) = size(a) == size(b) && typeof(a) == typeof(b) && all(same.(a, b))
 same(a::AbstractDict, b::AbstractDict) = keys(a) == keys(b) && all(k -> same(a[k], b[k]), keys(a))
 same(a::Union{Tuple,NamedTuple}, b::Union{Tuple,NamedTuple}) = typeof(a) == typeof(b) && all(same.(values(a), values(b)))
+same(a::XCALibre.ModelFramework.History, b::XCALibre.ModelFramework.History) = same(a[], b[]) # held by length
 same(a::Pair, b::Pair) = same(a.first, b.first) && same(a.second, b.second)
 # a factorization is its matrix: a restart factorizes again (UMFPACK objects are not written)
 same(a::SparseArrays.UMFPACK.UmfpackLU, b::SparseArrays.UMFPACK.UmfpackLU) = all(f -> same(getfield(a, f), getfield(b, f)), (:colptr, :rowval, :nzval))
@@ -147,6 +148,25 @@ end
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1
         @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
+        # binary state (the log) of another Julia version
+        latest = joinpath("checkpoints", read("checkpoints/latest", String), "uniform", "xcalibre", "manifest.toml")
+        write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
+        @test occursin("binary state written by Julia 1.0.0", msg(() -> restart("simple_orthogonal")))
+    end
+    cd(mktempdir()) do # killed while writing: a directory left behind that `latest` does not name is ignored
+        write1("heat_steady")
+        mkpath("checkpoints/.2.tmp/uniform/xcalibre")
+        write("checkpoints/.2.tmp/T", "partial")
+        @test read("checkpoints/latest", String) == "1" && restart("heat_steady").clock.step == 1
+    end
+    cd(mktempdir()) do # the log is held by length: a snapshot after one restored since cannot serve
+        m, cf, kw = case_on(cells["heat_steady"], 1, nothing)
+        sim = start_run!(Simulation(m, cf; kw...))
+        s1 = snapshot(step!(sim))
+        s2 = snapshot(step!(step!(sim)))
+        restore!(sim, s1)
+        @test occursin("cut back to an earlier snapshot", msg(() -> restore!(sim, s2)))
+        finish!(sim)
     end
     cd(mktempdir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest
         m, cf, kw = case_on(cells["heat_steady"], 1, nothing)

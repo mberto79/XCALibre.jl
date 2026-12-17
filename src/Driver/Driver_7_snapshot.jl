@@ -107,11 +107,11 @@ function checkpoint_state(b::Bound)
 end
 restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))
 
-# the log so far; restored as a copy, so a snapshot serves again
-checkpoint_state(log::RunLog) = (; names=copy(log.names), series=BinaryState(deepcopy(log.series)), log.non_finite,
+# the log so far, held by length: restore! cuts it back
+checkpoint_state(log::RunLog) = (; names=copy(log.names), series=History(getfield(log, :series)), log.non_finite,
     log.seconds)
 function restore_state!(log::RunLog, data)
-    merge!(empty!(getfield(log, :series)), deepcopy(data.series[]))
+    restore_history!(getfield(log, :series), data.series)
     copy!(getfield(log, :names), data.names)
     log.non_finite = data.non_finite
     log.seconds = data.seconds

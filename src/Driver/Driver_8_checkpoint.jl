@@ -144,7 +144,7 @@ end
 
 function _manifest(sim, layout, fields)
     c = sim.clock
-    Dict("version" => _version(), "ranks" => n_ranks(_mesh(sim)), "step" => c.step, "time" => Float64(c.time),
+    Dict("version" => _version(), "julia" => string(VERSION), "ranks" => n_ranks(_mesh(sim)), "step" => c.step, "time" => Float64(c.time),
         "mesh" => _fingerprint(layout.host), "fields" => fields, "numerics" => _numerics(sim))
 end
 
@@ -178,6 +178,10 @@ function _check_manifest(sim, dir, manifest, fields)
     manifest["ranks"] == n_ranks(_mesh(sim)) || throw(ArgumentError("restart: the checkpoint $dir was " *
         "written on $(manifest["ranks"]) rank(s), this run has $(n_ranks(_mesh(sim)))"))
     written = Set(f["name"] for f ∈ manifest["fields"])
+    julia = get(manifest, "julia", "unknown")
+    julia == string(VERSION) || !any(endswith(".bin"), readdir(joinpath(dir, "uniform", "xcalibre"))) ||
+        throw(ArgumentError("restart: the checkpoint $dir holds binary state written by Julia $julia, which " *
+            "Julia $VERSION cannot read (Serialization); restart it with Julia $julia"))
     missing = [String(n) for (n, _) ∈ fields if String(n) ∉ written]
     isempty(missing) || throw(ArgumentError("restart: the checkpoint $dir lacks the field(s) $(join(missing, ", "))"))
     now = _numerics(sim)
@@ -261,6 +265,7 @@ function _toml(x::BinaryState, b)
     open(io -> write_binary(io, x[]), joinpath(b.dir, name), "w")
     name
 end
+_toml(x::History, b) = _toml(BinaryState(x[]), b)
 _toml(x, b) = throw(ArgumentError("checkpoint_state holds a $(typeof(x)), which TOML cannot hold; " *
     "mark it BinaryState(x) to write it through the binary hook"))
 
@@ -275,6 +280,7 @@ function _from(t::Tuple, d, meta)
 end
 _from(t::AbstractVector, d, meta) = convert(typeof(t), [_typed(eltype(t), x) for x ∈ d])
 _from(t::BinaryState, d, meta) = BinaryState(open(io -> read_binary(io, t[]), joinpath(meta, d)))
+_from(t::History, d, meta) = _from(BinaryState(t.value), d, meta)[]
 _from(::Nothing, d, meta) = d isa AbstractDict && isempty(d) ? nothing :
     throw(ArgumentError("restart: the checkpoint holds state ($d) where this simulation has none"))
 _from(t, d, meta) = _typed(typeof(t), d)

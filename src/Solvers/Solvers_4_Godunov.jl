@@ -1570,11 +1570,11 @@ _force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
 checkpoint_state(s::Bound{<:GODUNOV}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
 function restore_state!(s::Bound{<:GODUNOV}, data::NamedTuple)
     restore_state!(s.dt_control, data.dt_control)
-    isnothing(s.force_log) || foreach((h, d) -> foreach(copy!, h, d), s.force_log, data.forces[])
+    isnothing(s.force_log) || restore_history!(s.force_log, data.forces)
     nothing
 end
 _logged(::Nothing) = nothing
-_logged(log) = BinaryState(deepcopy(log))
+_logged(log) = History(log)
 
 _log_forces!(::Nothing, forces, iteration, time, model, config) = nothing
 function _log_forces!(log, forces, iteration, time, model, config)

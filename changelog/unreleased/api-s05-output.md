@@ -8,5 +8,5 @@
 * removed: `runtime_postprocessing!` and `convert_time_to_iterations`; a rerun case now overwrites a probe file instead of appending to it.
 * added: `snapshot(sim)` and `restore!(sim, s)`: an in-memory copy of everything a run carries between steps; the steps after `restore!` repeat those after the snapshot.
 * added: `Checkpoint(every, keep)` and `restart = LatestCheckpoint()` or a checkpoint directory, on `Simulation` and `run!(model, config; ...)`: serial runs resume bitwise from OpenFOAM binary checkpoints.
-* added: checkpoints and `restart` on distributed runs (`checkpoints/processor<rank>/<step>/`, bitwise); `latest` is written once every rank's part is complete.
+* added: checkpoints and `restart` on distributed runs (`checkpoints/processor<rank>/<step>/`); `latest` is written once every rank's part is complete.
 * changed: restart from decomposed `OpenFOAM()` output works for every algorithm and logs that its first step is backward Euler; `restart_fields!`, `restart_flux!` and `restart_turbulence!` removed.

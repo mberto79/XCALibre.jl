@@ -89,7 +89,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     monitors = _launched(() -> _bind_monitors(monitors, region, solver), hardware)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
         Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due,
-        _checkpointing(checkpoint), _check_restart(restart))
+        _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
 end
 
 # the stops of `Runtime(stop_when=...)`; by default a steady run stops when converged
@@ -198,6 +198,7 @@ function start_run!(sim::Simulation)
     sim.checkpoint === nothing || (sim.checkpoint.last_wall = time())
     if sim.status === :ready
         s = _restart_snapshot(sim)
+        sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
         _launched(sim) do
             s === nothing || _put_fields!(sim, s) # start! computes from the restored fields what the checkpoint lacks
             start!(sim.algorithm)

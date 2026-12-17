@@ -39,8 +39,12 @@ _checkpointing(c::Checkpoint) = Checkpointing(c, nothing, -1, time(), false)
 
 _every(c::Checkpoint) = c.every isa WallTime ? nothing : c.every
 
-_check_restart(r::Union{Nothing,LatestCheckpoint,AbstractString}) = r
-_check_restart(r) = throw(ArgumentError(
+function _check_restart(region, checkpoint, r::Union{Nothing,LatestCheckpoint,AbstractString})
+    is_distributed_mesh(region.domain) && (checkpoint !== nothing || r !== nothing) && throw(ArgumentError(
+        "checkpoint= and restart= are not supported on a distributed mesh yet"))
+    r
+end
+_check_restart(region, checkpoint, r) = throw(ArgumentError(
     "restart takes nothing, LatestCheckpoint() or a checkpoint directory (\"checkpoints/<step>\"), got $r"))
 
 _layout(sim) = _layout(sim.checkpoint, sim)
@@ -114,16 +118,17 @@ function write_checkpoint(sim::Simulation)
     if ck !== nothing
         ck.last_step = c.step
         ck.last_wall = time()
-        _prune(root, ck.settings.keep)
+        _prune(root, ck.settings.keep, c.step)
     end
     dest
 end
 
-# the newest `keep` checkpoints stay
-_prune(root, ::Nothing) = nothing
-function _prune(root, keep::Integer)
+# the newest `keep` checkpoints up to `step` stay; later ones are of a run this one restarted before
+_prune(root, ::Nothing, step) = nothing
+function _prune(root, keep::Integer, step)
     steps = sort!(filter(!isnothing, tryparse.(Int, readdir(root))))
-    foreach(s -> rm(joinpath(root, string(s)); recursive=true), steps[1:end-min(keep, end)])
+    kept = filter(<=(step), steps)
+    foreach(s -> rm(joinpath(root, string(s)); recursive=true), [kept[1:end-min(keep, end)]; filter(>(step), steps)])
 end
 
 _on_cells(::Union{FaceScalarField,FaceVectorField}, l) = false
@@ -270,7 +275,8 @@ function _from(t::Tuple, d, meta)
 end
 _from(t::AbstractVector, d, meta) = convert(typeof(t), [_typed(eltype(t), x) for x ∈ d])
 _from(t::BinaryState, d, meta) = BinaryState(open(io -> read_binary(io, t[]), joinpath(meta, d)))
-_from(::Nothing, d, meta) = nothing
+_from(::Nothing, d, meta) = d isa AbstractDict && isempty(d) ? nothing :
+    throw(ArgumentError("restart: the checkpoint holds state ($d) where this simulation has none"))
 _from(t, d, meta) = _typed(typeof(t), d)
 
 _typed(::Type{T}, d) where T<:Number = T(d)

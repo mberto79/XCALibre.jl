@@ -92,8 +92,7 @@ same(a, b) = false
 function case_on(c, K, pp)
     model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
     r = config.runtime
-    wi = is_distributed(TB) ? -1 : 0 # a distributed 2D run has no field writer: no log or series files either
-    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), wi, r.mode, r.control),
+    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
         config.hardware, config.boundaries, pp === nothing ? config.postprocess : pp(TB, model))
     model, config, simkw
 end
@@ -136,7 +135,7 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
             @test is_distributed(TB) && name == "simple_amg" ?
                 all(k -> all(map((a, b) -> isapprox(a, b; rtol=1e-6, nans=true), r.F[k], F0[k])), keys(F0)) : isequal(r.F, F0)
             @test r.latest == K + 2
-            is_distributed(TB) && continue
+            is_distributed(TB) && (D.MPI.Barrier(TB.comm); name == "simple_amg") && continue # rank 0 closed its files; residuals as the fields
             @test series_files(split) == series_files(straight)
             @test report_lines(split) == report_lines(straight)
         end
@@ -157,7 +156,8 @@ end
         write1("simple_laminar")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1
-        is_distributed(TB) || @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
+        is_distributed(TB) && D.MPI.Comm_rank(TB.comm) != 0 ||
+            @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
         # binary state (the log) of another Julia version
         latest = joinpath(part(read("checkpoints/latest", String)), "uniform", "xcalibre", "manifest.toml")
         write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
@@ -200,7 +200,7 @@ end
 end
 
 @testset "restore! in a run cuts the series files back: they end as the straight run's" begin
-    is_distributed(TB) && return
+    is_distributed(TB) && return # rank 0 alone writes and cuts the files, as a serial run
     for (name, (c, K, pp)) ∈ EXTRA
         name ∈ ("piso_monitors", "simple_hex_monitors") || continue
         straight, again = mktempdir(), mktempdir()

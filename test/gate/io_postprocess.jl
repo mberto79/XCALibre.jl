@@ -243,17 +243,17 @@ const W_ITERS = 3:2:9
 const PROBE_AT = [0.0231, 0.0123, 0.0]
 pp_inlet(c, t, i) = SVector(U_IN*(1 + 0.5cospi(2t/(NSTEP*DT))), 0.1U_IN*sinpi(2t/(NSTEP*DT)), 0.0)
 
-# host samples of U, p and Q after every step, for exact references
-struct Recorder{B,M,V,S,Q} <: AbstractMonitor
+# host samples of U, p and Q after every step, for exact references; Q is the bound Qcriterion's, set once the simulation is built
+struct Recorder{B,M,V,S} <: AbstractMonitor
     tb::B
     mesh::M
     U::V
     p::S
-    Q::Q
+    Q::Base.RefValue{Any}
     samples::Vector{Any}
 end
 update!(r::Recorder, region) = (push!(r.samples,
-    (host_cells(r.tb, r.mesh, r.U), gather_cells(r.tb, r.mesh, r.p), gather_cells(r.tb, r.mesh, r.Q))); nothing)
+    (host_cells(r.tb, r.mesh, r.U), gather_cells(r.tb, r.mesh, r.p), gather_cells(r.tb, r.mesh, r.Q[]))); nothing)
 
 function pp_run(tb)
     m = backend_mesh(tb, PP_MESH)
@@ -261,11 +261,11 @@ function pp_run(tb)
         energy=Energy{Isothermal}(), domain=m)
     (; U, p) = model.momentum
     host = tb.name === :cuda ? PP_MESH : m
-    q = Qcriterion(U; WINDOW...)
-    pp = quietly(() -> [FieldAverage(U; name="U_mean"), FieldAverage(p; name="p_mean", WINDOW...),
-        FieldRMS(U; name="U_rms", WINDOW...), ReynoldsStress(U; WINDOW...), q,
-        Probe(U, host; location=PROBE_AT, name="probe_U"), Probe(p, host; location=PROBE_AT, name="probe_p", output=TXT(), WINDOW...),
-        Recorder(tb, m, U, p, q.Q, Any[])])
+    rec = Recorder(tb, m, U, p, Ref{Any}(), Any[])
+    pp = [FieldAverage(U; name="U_mean"), FieldAverage(p; name="p_mean", WINDOW...),
+        FieldRMS(U; name="U_rms", WINDOW...), ReynoldsStress(U; WINDOW...), Qcriterion(U; WINDOW...),
+        Probe(U, host; location=PROBE_AT, name="probe_U"), Probe(:p; location=PROBE_AT, name="probe_p", output=TXT(), WINDOW...),
+        rec]
     bcs = (U=[DirichletFunction(:left, pp_inlet), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), Wall(:bottom), Symmetry(:top)])
     config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)),
@@ -275,8 +275,11 @@ function pp_run(tb)
     initialise!(U, [U_IN, 0.0, 0.0])
     initialise!(p, 0.0)
     dir = shared_dir(tb)
-    cd(() -> quietly(() -> run!(model, config; progress=false)), dir)
-    m, pp, dir
+    sim = cd(() -> quietly(() -> Simulation(model, config)), dir)
+    bound = [s.monitor for s ∈ sim.monitors]
+    rec.Q[] = bound[5].Q
+    cd(() -> quietly(() -> run!(sim)), dir)
+    m, bound, dir
 end
 
 # accumulated fields, each scaled by its own size so the small ones are compared too
@@ -400,7 +403,7 @@ if TB.name === :cpu
         U = VectorField(PP_MESH)
         window(o) = (o.start.n, o.stop.n, o.every.n)
         tr, st = true, false
-        conv(o, transient, dt) = XCALibre._legacy_monitor(o, transient, dt, 20)
+        conv(o, transient, dt) = XCALibre._legacy_monitor(o, transient, dt, 20, (; U))
         for make ∈ (kw -> FieldAverage(U; name="a", kw...), kw -> FieldRMS(U; name="r", kw...), kw -> ReynoldsStress(U; kw...),
                 kw -> Qcriterion(U; kw...), kw -> quietly(() -> Probe(U, PP_MESH; location=PROBE_AT, name="p", kw...)))
             @test window(conv(make((;)), tr, DT)) == (1, 20, 1)
@@ -414,13 +417,31 @@ if TB.name === :cpu
     @testset "Qcriterion of solid-body rotation is 1" begin
         U = VectorField(PP_MESH)
         gradU = Grad(U; mesh=PP_MESH, bcs=Prefilled())
-        S = StrainRate(gradU, transpose(gradU), U)
         @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
-        q = XCALibre.Postprocess.with_strain(Qcriterion(U), S)
-        update!(q, Region(:main, PP_MESH, Clock(Float64), (;), (hardware=backend_hardware(TB),)))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
+        @test_throws "flow case" setup(Qcriterion(:U), region)
+        XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
+        q = setup(Qcriterion(:U), region)
+        update!(q, region)
         @test all(≈(1.0), q.Q.values)
+    end
+
+    @testset "today's monitors allocate in setup: the constructor records names and options" begin
+        U = VectorField(PP_MESH)
+        for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
+                Probe(:U; location=PROBE_AT, name="p"))
+            @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
+        end
+        # today's field-object form holds the caller's field and becomes its name when bound by run!(model, config)
+        a = FieldAverage(U; name="a")
+        @test a.field === U && a.mean === nothing
+        b = XCALibre._legacy_monitor(a, false, 1, 4, (; p=ScalarField(PP_MESH), U))
+        @test b.field === :U && b.start == AtIteration(1) && b.every == Iterations(1)
+        @test_throws "not a field of the model" XCALibre._legacy_monitor(a, false, 1, 4, (; p=ScalarField(PP_MESH)))
+        @test_throws "by name" setup(a, Region(:main, PP_MESH, Clock(Float64), (; U), (;)))
+        @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
     end
 
     @testset "today's monitors pass test_monitor" begin

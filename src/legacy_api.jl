@@ -1,11 +1,10 @@
 # Today's user API (`run!(model::Physics, config; ...)`) on the driver: the case becomes an internal
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
-import XCALibre.Driver: run!, _bind_monitor
+import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
 using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
-using XCALibre.Postprocess: with_strain
 
 # NEW SECTION. Run-time post-processing of today's cases
 
@@ -15,13 +14,20 @@ _legacy_monitors(m, a...) = (_legacy_monitor(m, a...),)
 _legacy_monitors(ms::AbstractVector, a...) = Tuple(_legacy_monitor(m, a...) for m ∈ ms)
 
 # today's bare numbers become schedules: flow time in a transient run, converted with the first time step, iterations
-# in a steady one; the window is start:every:stop
+# in a steady one; the window is start:every:stop. A field object becomes its name among `fields`
 const _WINDOWED = Union{FieldAverage,FieldRMS,ReynoldsStress,Qcriterion,Probe}
-_legacy_monitor(m, transient, dt, iterations) = m
-function _legacy_monitor(m::_WINDOWED, transient, dt, iterations)
+_legacy_monitor(m, transient, dt, iterations, fields=(;)) = m
+function _legacy_monitor(m::_WINDOWED, transient, dt, iterations, fields=(;))
     start, stop, every = transient ? _time_window(m, dt, iterations) : _iteration_window(m, iterations)
-    w = (start=AtIteration(start), stop=AtIteration(stop), every=Iterations(every))
+    w = (start=AtIteration(start), stop=AtIteration(stop), every=Iterations(every), field=_field_name(m.field, fields))
     typeof(m).name.wrapper((get(w, f, getfield(m, f)) for f ∈ fieldnames(typeof(m)))...)
+end
+
+_field_name(name::Symbol, fields) = name
+function _field_name(φ, fields)
+    i = findfirst(f -> f === φ, fields)
+    i === nothing && throw(ArgumentError("a monitor's field is not a field of the model: give a field of the model or its name"))
+    i
 end
 
 function _time_window(m, dt, iterations)
@@ -47,9 +53,6 @@ function _iteration_window(m, iterations)
     stop <= iterations || throw(ArgumentError("stop ($stop) must be ≤ iterations ($iterations)"))
     start, stop, every
 end
-
-# Q on the strain rate of the flow algorithm, as today (interim until models declare their gradients, 7a)
-_bind_monitor(q::Qcriterion, region, solver) = with_strain(q, _monitor_input(solver))
 
 # NEW SECTION. Fields of today's Physics, by name
 
@@ -136,11 +139,6 @@ function _legacy_result(solver::Bound{<:GODUNOV}, r)
     isnothing(solver.forces) ? base : merge(base, (forces=solver.force_log,))
 end
 
-# the strain rate today's Qcriterion reads
-const _FLOW = Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,MULTIPHASE,GODUNOV}
-_monitor_input(solver::Bound) = nothing
-_monitor_input(solver::Bound{<:_FLOW}) = solver.S
-
 # the face flux of the run, kept on the momentum model for a later run!(model, config) on these fields
 _store_flux!(solver::Bound) = nothing
 _store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,MULTIPHASE}}) =
@@ -170,7 +168,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
-    monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
+    monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations, region.fields)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
         output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint, restart,

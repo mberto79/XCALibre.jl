@@ -17,7 +17,7 @@ using XCALibre.Discretise
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: Clock, restart_data!, mesh, patch_values, patch_sum, allreduce_sum, _weights
+using XCALibre.Simulate: Clock, restart_data!, restart_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
 import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file

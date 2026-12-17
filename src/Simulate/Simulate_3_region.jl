@@ -153,6 +153,12 @@ function restart_data!(r::Region, name::Symbol, field)
 end
 restart_data!(::Nothing, name, field) = nothing
 
+# the field marked `name` with restart_data! (the face flux `phi`, a gradient `gradU`), or nothing
+function restart_field(r::Region, name::Symbol)
+    i = findfirst(p -> p.first === name, r.restart)
+    isnothing(i) ? nothing : r.restart[i].second
+end
+
 # NEW SECTION. Fields carried from step to step
 
 _carried(::Union{ScalarField,VectorField,TensorField,FaceScalarField,FaceVectorField}) = true

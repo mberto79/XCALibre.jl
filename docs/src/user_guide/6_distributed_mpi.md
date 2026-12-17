@@ -380,8 +380,8 @@ Runtime post-processing (`postprocess` in the `Configuration`) runs on distribut
 serial. `FieldAverage`, `FieldRMS`, `ReynoldsStress` and `Qcriterion` update each rank's own cells,
 and with `output=OpenFOAM()` their fields are written to the processor directories next to `U` and
 `p`. A `Probe` is sampled by the rank that owns the cell nearest to its location (the same cell as
-in serial) and rank 0 writes the probe file. Create it with the distributed mesh,
-`Probe(model.momentum.U, mesh_dist; location=..., name=...)`, on every rank.
+in serial) and rank 0 writes the probe file; the cell is found when the simulation is built, so
+`Probe(model.momentum.U; location=..., name=...)` needs no mesh (a mesh argument is accepted and unused).
 The patch force integrals [`pressure_force`](@ref) and [`viscous_force`](@ref) are distributed and
 collective: every rank must call them (after or between `run!` calls), each rank integrates the faces
 of the patch it holds and every rank returns the sum over ranks. Calling them on one rank only hangs.

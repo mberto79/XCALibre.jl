@@ -1,15 +1,16 @@
 export ReynoldsStress
 
-struct ReynoldsStress{T<:AbstractField,T2<:AbstractField,S<:AbstractString} <: AbstractAccumulator
-    field::T
-    name::S
+struct ReynoldsStress{F,T,T2,S,N} <: AbstractAccumulator
+    field::F
+    name::String
     mean::T
     mean_sq::T2
     rs::T2
     start
     stop
     every
-    samples::Base.RefValue{Int}
+    samples::N
+    source::S
 end
 
 """
@@ -21,26 +22,31 @@ end
     start::Union{Real,Nothing},
     stop::Union{Real,Nothing},
     update_interval::Union{Real,Nothing})
-Constructor to allocate memory to store the Reynolds Stress Tensor over the calculation window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`
+Reynolds Stress Tensor over the calculation window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
-- `field`, must be `model.momentum.U`
+- `field`, must be `model.momentum.U` (or `:U`)
 
 # Optional arguments
 - `start::Union{Real,Nothing}` optional keyword which specifies the start of the Reynolds Stress Tensor calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
 - `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the Reynolds Stress Tensor calculation window. Default value is the last iteration/timestep. 
 - `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the Reynolds Stress Tensor is updated and stored (default value is 1 i.e Reynolds Stress Tensor updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
 """
-function ReynoldsStress(field; name::String="Reynolds_Stress", start::Union{Real,Nothing}=nothing,
+function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Union{Real,Nothing}=nothing,
         stop::Union{Real,Nothing}=nothing, update_interval::Union{Real,Nothing}=nothing)
-    field isa VectorField || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    ReynoldsStress(field, name, VectorField(field.mesh), SymmetricTensorField(field.mesh),
-        SymmetricTensorField(field.mesh), start, stop, update_interval, Ref(0))
+    field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
+    ReynoldsStress(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
+end
+
+function _bound(m::ReynoldsStress, φ)
+    U = _vector_field(m, φ)
+    ReynoldsStress(m.field, m.name, VectorField(U.mesh), SymmetricTensorField(U.mesh), SymmetricTensorField(U.mesh),
+        m.start, m.stop, m.every, Ref(0), U)
 end
 
 function update!(RS::ReynoldsStress, region)
     n = _next_sample!(RS)
-    current_field = RS.field
+    current_field = RS.source
     _update_running_mean!(RS.mean.x.values, current_field.x.values, n)
     _update_running_mean!(RS.mean.y.values, current_field.y.values, n)
     _update_running_mean!(RS.mean.z.values, current_field.z.values, n)

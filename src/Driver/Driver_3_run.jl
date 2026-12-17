@@ -90,7 +90,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
         checkpoint=due_from(_every(checkpoint), c))
-    monitors = _launched(() -> _bind_monitors(monitors, region, solver), hardware)
+    monitors = _launched(() -> _bind_monitors(monitors, region), hardware)
     stops = _stops(runtime, transient)
     _watch!(monitors, stops)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,

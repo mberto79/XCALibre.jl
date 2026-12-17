@@ -272,7 +272,7 @@ A monitor (`FieldAverage`, `Probe`, ...) computes something from a region during
 
 The driver keeps the schedule, read from the monitor's fields `every` (`Iterations(n)`, `TimeInterval(Δt)`; default `Iterations(1)`), `start` and `stop` (`AtIteration(n)`, `AtTime(t)`); `every` counts from `start`. A monitor holds no clock and tests no iteration count. Its series goes to `postProcessing/<name>.csv` (the field `format`: `CSV()`, `TXT()` or `TextTable()`), with a header line and a `time` column, each line flushed when written. Every rank calls `update!` and `row`: reduce over ranks with `allreduce(region, op, x)`, and use `is_root(region)` or `broadcast(region, x; root=1)` for host work done on one rank. The same three helpers serve models and sources.
 
-Today's monitors keep their field-object constructors and bare-number windows until 0.8.0: `src/legacy_api.jl` turns the numbers into schedules (flow time in a transient run, converted with the first time step), and binds `Qcriterion` to the strain rate of the flow algorithm. `docs/templates/monitor_template.jl` writes a small monitor this way; check one with
+A constructor records names and options and allocates nothing: `setup` finds the fields by name in `region.fields` (or the data an algorithm marks with `restart_data!`, as `Qcriterion` reads `gradU`) and allocates. Today's monitors keep their field-object constructors and bare-number windows until 0.8.0: `src/legacy_api.jl` turns the field into its name and the numbers into schedules (flow time in a transient run, converted with the first time step). `docs/templates/monitor_template.jl` writes a small monitor this way; check one with
 
 ```julia
 using XCALibre.Testing

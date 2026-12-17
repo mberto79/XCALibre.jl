@@ -153,11 +153,10 @@ mutable struct Scheduled{M,D<:Due,A,B,F}
     keep::Bool
 end
 
-_bind_monitors(::Nothing, region, solver) = ()
-_bind_monitors(ms, region, solver) = map(m -> _scheduled(_bind_monitor(m, region, solver), region), Tuple(ms))
+_bind_monitors(::Nothing, region) = ()
+_bind_monitors(ms, region) = map(m -> _scheduled(_bind_monitor(m, region), region), Tuple(ms))
 
-# the adapter binds today's Qcriterion to the strain rate of its algorithm
-function _bind_monitor(m, region, solver)
+function _bind_monitor(m, region)
     m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
     bound = setup(m, region)
     bound isa AbstractMonitor || throw(ArgumentError(

@@ -81,9 +81,9 @@ end
 
 _weights(::Area, r) = mesh(r).faces.area
 function _weights(::MassFlux, r)
-    i = findfirst(p -> p.first === :phi, r.restart)
-    i === nothing && throw(ArgumentError("weight=MassFlux(): the algorithm of this region has no face flux"))
-    r.restart[i].second.values
+    phi = restart_field(r, :phi)
+    phi === nothing && throw(ArgumentError("weight=MassFlux(): the algorithm of this region has no face flux"))
+    phi.values
 end
 
 # g(face) for each of `faces`, by kernel on the backend of `like`

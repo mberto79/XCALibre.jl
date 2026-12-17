@@ -1,15 +1,16 @@
 export FieldRMS
 
-struct FieldRMS{T<:AbstractField,S<:AbstractString} <: AbstractAccumulator
-    field::T
-    name::S
+struct FieldRMS{F,T,S,N} <: AbstractAccumulator
+    field::F
+    name::String
     mean::T
     mean_sq::T
     rms::T
     start
     stop
     every
-    samples::Base.RefValue{Int}
+    samples::N
+    source::S
 end
 
 """
@@ -22,10 +23,10 @@ end
     start::Union{Real,Nothing},
     stop::Union{Real,Nothing},
     update_interval::Union{Real,Nothing})
-Constructor to allocate memory to store the root mean square of the fluctuations of a field over the averaging window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`
+Root mean square of the fluctuations of a field over the averaging window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
-- `field` the `VectorField` or `ScalarField`, e.g , `model.momentum.U`.
+- `field` the `VectorField` or `ScalarField`, e.g , `model.momentum.U`, or its name, e.g. `:U`.
 - `name::String` the name/label of the field, e.g "U_rms", this is used only when exporting to .vtk format
 
 
@@ -36,11 +37,13 @@ Constructor to allocate memory to store the root mean square of the fluctuations
 """
 FieldRMS(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,
     update_interval::Union{Real,Nothing}=nothing) =
-    FieldRMS(field, name, _like(field), _like(field), _like(field), start, stop, update_interval, Ref(0))
+    FieldRMS(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
+
+_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0), φ)
 
 function update!(RMS::FieldRMS, region)
     n = _next_sample!(RMS)
-    for (m, s, r, f) ∈ zip(_components(RMS.mean), _components(RMS.mean_sq), _components(RMS.rms), _components(RMS.field))
+    for (m, s, r, f) ∈ zip(_components(RMS.mean), _components(RMS.mean_sq), _components(RMS.rms), _components(RMS.source))
         _update_running_mean!(m.values, f.values, n)
         _update_running_mean!(s.values, f.values .^ 2, n)
         z = zero(eltype(r.values))

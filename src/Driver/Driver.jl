@@ -9,7 +9,8 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
-import XCALibre.ModelFramework: checkpoint_state, restore_state!
+import XCALibre.ModelFramework: checkpoint_state, restore_state!, write_binary, read_binary
+using XCALibre.ModelFramework: BinaryState
 using XCALibre.Discretise: SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve
@@ -17,7 +18,9 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, state_fields
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
-using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing
+using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, FoamLayout, write_foam_field,
+    read_foam_field, write_foam_mesh
+import TOML
 using KernelAbstractions
 
 export run!
@@ -30,5 +33,6 @@ include("Driver_4_report.jl")
 include("Driver_5_mesh_change.jl")
 include("Driver_6_monitors.jl")
 include("Driver_7_snapshot.jl")
+include("Driver_8_checkpoint.jl")
 
 end

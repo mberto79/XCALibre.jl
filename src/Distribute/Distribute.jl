@@ -33,7 +33,8 @@ import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_v
 import XCALibre.Solve
 import XCALibre.Solve: solve_system!, residual, setReference!
 using XCALibre.IOFormats
-import XCALibre.IOFormats: initialise_writer, attach_state!, write_results, copy_to_cpu, copy_scalarfield_to_cpu, get_data, _sync_polyMesh_order
+import XCALibre.IOFormats: initialise_writer, attach_state!, write_results, copy_to_cpu, copy_scalarfield_to_cpu, get_data, _sync_polyMesh_order,
+    _foam_header, _bin_list, _read_foam_lists
 import XCALibre.Mesh: _get_backend
 import XCALibre.Multithread: kernel_backend
 

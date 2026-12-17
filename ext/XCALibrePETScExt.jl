@@ -6,6 +6,7 @@ using XCALibre.Distribute
 import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
+using XCALibre.ModelFramework: BinaryState
 import XCALibre.Multithread: value_type
 
 # NEW SECTION: PETSc.jl 0.4/0.5 compatibility
@@ -764,11 +765,11 @@ function _maybe_freeze_pc!(s::XPETScSolver)
 end
 
 # a frozen PC lags the matrix by up to `setup_every` solves: restored, it is built again from the values it was built from
-checkpoint_state(s::XPETScSolver) = s.setup_every > 1 ? (; nsolve=s.nsolve[], pc_nzval=copy(s.pc_nzval)) : nothing
+checkpoint_state(s::XPETScSolver) = s.setup_every > 1 ? (; nsolve=s.nsolve[], pc_nzval=BinaryState(copy(s.pc_nzval))) : nothing
 function restore_state!(s::XPETScSolver, data::NamedTuple)
     s.nsolve[] = data.nsolve
     data.nsolve % s.setup_every == 0 && return nothing # the next solve builds it
-    copyto!(s.pc_nzval, data.pc_nzval)
+    copyto!(s.pc_nzval, data.pc_nzval[])
     _set_matrix!(s, s.pc_nzval)
     pc = Ref(C_NULL)
     _ptr_call(_petsc_sym(s.petsclib, :KSPGetPC), s.ksp.ptr, pc) == 0 || error("PETSc: KSPGetPC failed")

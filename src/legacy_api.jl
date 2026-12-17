@@ -158,7 +158,7 @@ Driver.Simulation(model::Physics, config::Configuration; kwargs...) =
     Driver._launched(() -> _legacy_simulation(model, config; kwargs...), config.hardware) # restart reads and writer set-up launch too
 
 function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
-        petsc_options="", restart=nothing, outer_loops=nothing, kwargs...)
+        petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, kwargs...)
     (; runtime, hardware) = config
     mesh = model.domain
     TF = value_type(mesh)
@@ -166,17 +166,19 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     algorithm = _legacy_algorithm(model; kwargs...)
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
-    _legacy_restart!(clock, algorithm, model, config, restart, transient)
+    legacy = _legacy_source(mesh, restart)
+    _legacy_restart!(clock, algorithm, model, config, legacy, transient)
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     signbit(runtime.write_interval) || foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=_legacy_writer(output, runtime.write_interval), monitors)
+        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint,
+        restart=legacy === nothing ? restart : nothing)
     if _reads_restart(algorithm)
-        restart_flux!(mesh, sim.algorithm.mdotf, restart, config)
-        restart === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
+        restart_flux!(mesh, sim.algorithm.mdotf, legacy, config)
+        legacy === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
         sim.output === nothing || attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # restart-complete output
     end
     sim
@@ -185,8 +187,10 @@ end
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
 
-# today's restart (distributed incompressible runs): fields and clock before the bind, which
-# reads them, and the face flux after it
+# today's restart (distributed incompressible runs from decomposed output, a time or its directory name): fields
+# and clock before the bind, which reads them, and the face flux after it
+_legacy_source(mesh, restart::Union{Real,AbstractString}) = is_distributed_mesh(mesh) ? restart : nothing
+_legacy_source(mesh, restart) = nothing
 _reads_restart(::AbstractAlgorithm) = false
 _reads_restart(::Union{SIMPLE,SIMPLEC,PISO}) = true
 _legacy_restart!(clock, algorithm, model, config, ::Nothing, transient) = nothing
@@ -207,7 +211,7 @@ const SOLVER_KEYWORDS = (:algorithm, :ncorrectors, :pref, :inner_loops, :consist
 function _check_keywords(kwargs)
     for k ∈ keys(kwargs)
         k ∈ SOLVER_KEYWORDS || throw(ArgumentError("run!: unknown keyword `$k`; the keywords are " *
-            join(("output", "progress", "petsc_options", "restart", "outer_loops", SOLVER_KEYWORDS...), ", ")))
+            join(("output", "progress", "petsc_options", "restart", "checkpoint", "outer_loops", SOLVER_KEYWORDS...), ", ")))
     end
 end
 

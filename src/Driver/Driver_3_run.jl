@@ -14,8 +14,9 @@ mutable struct RunState
     logio::Union{Nothing,IOStream}
     csvio::Union{Nothing,IOStream}
     csv_names::Vector{Symbol}
+    notes::Vector{String}   # lines for the log after its header (a restart)
 end
-RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[])
+RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[], String[])
 
 """
     Simulation
@@ -27,7 +28,7 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,DU<:NamedTuple}
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,DU<:NamedTuple,CK}
     region::R
     algorithm::A
     levels::TL
@@ -44,7 +45,9 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,D
     directory::String
     state::RunState
     options::NamedTuple # keywords of the case for setup (petsc_options, transpose_stress, forces)
-    due::DU # the schedules of the run (output, report) as their next due point
+    due::DU # the schedules of the run (output, report, checkpoint) as their next due point
+    checkpoint::CK
+    restart::Any # nothing, LatestCheckpoint() or a checkpoint directory: read when the first run starts
 end
 
 function Base.getproperty(sim::Simulation, s::Symbol)
@@ -61,17 +64,18 @@ Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.
 
 """
     Simulation(region, algorithm; runtime, options=(;), transient=false, outer_loops=1, output=nothing,
-        monitors=nothing, hardware=nothing, progress=false, directory=pwd())
+        monitors=nothing, hardware=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing)
 
 Binds `algorithm` on `region`: calls `setup(algorithm, state)`, where `state` holds the region, its
 models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound
 with `region=` during it. `outer_loops` passes of the algorithm per step. `monitors`, a collection
 of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
-schedules.
+schedules. `checkpoint`, a `Checkpoint`, writes checkpoints; `restart` (`LatestCheckpoint()` or a
+checkpoint directory) continues the run from one when it starts.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
         transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
-        progress::Bool=false, directory::AbstractString=pwd())
+        progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing)
     n = max_outer_loops(typeof(algorithm))
     outer_loops <= n || throw(ArgumentError(
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
@@ -80,10 +84,12 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     solver, log = _bind(region, algorithm, options, hardware)
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
-    due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c))
+    due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
+        checkpoint=due_from(_every(checkpoint), c))
     monitors = _launched(() -> _bind_monitors(monitors, region, solver), hardware)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
-        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due)
+        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due,
+        _checkpointing(checkpoint), _check_restart(restart))
 end
 
 # the stops of `Runtime(stop_when=...)`; by default a steady run stops when converged
@@ -176,10 +182,11 @@ end
 """
     start_run!(sim)
 
-Starts a run: computes what the first iteration reads (`start!` of the algorithm, on the first run
-only; a later run continues from the state the last one left), opens the log files and holds Ctrl-C
-until the end of each iteration. After fields are changed by hand between runs, `rebind!` makes the
-next run start from them.
+Starts a run: on the first run only, reads the checkpoint `restart` names, then computes what the
+first iteration reads (`start!` of the algorithm), and puts the checkpoint's state back over it; a
+later run continues from the state the last one left. Then opens the log files and holds Ctrl-C until
+the end of each iteration. After fields are changed by hand between runs, `rebind!` makes the next run
+start from them.
 """
 function start_run!(sim::Simulation)
     sim.status === :running && throw(ArgumentError("start_run!: the run has started; call step! or finish!"))
@@ -188,8 +195,14 @@ function start_run!(sim::Simulation)
     st.last_write_step = -1
     st.interrupt = false
     sim.clock.taken = 0
-    sim.status === :ready && _launched(sim) do
-        start!(sim.algorithm)
+    sim.checkpoint === nothing || (sim.checkpoint.last_wall = time())
+    if sim.status === :ready
+        s = _restart_snapshot(sim)
+        _launched(sim) do
+            s === nothing || _put_fields!(sim, s) # start! computes from the restored fields what the checkpoint lacks
+            start!(sim.algorithm)
+        end
+        s === nothing || restore!(sim, s)
     end
     Base.exit_on_sigint(false)
     st.sigint = true
@@ -227,6 +240,7 @@ function step!(sim::Simulation; dt=nothing)
         _update_monitors!(sim)
         flags = poll_stops(sim)
         finite && _write!(sim, flags) # a non-finite step is written to failed/ at finish
+        finite && _checkpoint!(sim, flags)
         sim.status = _status(sim, flags, finite)
     end
     sim
@@ -306,6 +320,7 @@ function finish!(sim::Simulation)
     sim.status === :running && (sim.status = :stopped)
     try
         _launched(sim) do
+            _final_checkpoint!(sim)
             _finish_monitors!(sim)
             if _output_on(sim) && sim.clock.taken > 0
                 if sim.status === :non_finite
@@ -343,7 +358,7 @@ function poll_stops(sim::Simulation)
     st = sim.state
     mask = st.interrupt ? STOP_INTERRUPT : 0x00
     if _report_rank(sim)
-        mask |= _wall_time_flag(sim, _control(sim).stop_at)
+        mask |= _wall_time_flag(sim, _control(sim).stop_at) | _wall_checkpoint_flag(sim.checkpoint)
         now = time()
         if now - st.last_poll >= 2.0
             st.last_poll = now

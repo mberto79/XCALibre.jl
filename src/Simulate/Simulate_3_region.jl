@@ -146,8 +146,8 @@ Until models declare their fields (stage 7a) the algorithm that allocates such a
 """
 function restart_data!(r::Region, name::Symbol, field)
     i = findfirst(p -> p.first === name, r.restart)
-    isnothing(i) || r.restart[i].second === field || throw(ArgumentError(
-        "restart data $name is registered for another field; give this one another name"))
+    taken = !isnothing(i) && r.restart[i].second !== field || haskey(r.fields, name) && r.fields[name] !== field
+    taken && throw(ArgumentError("restart data $name: the region has another field of that name; give this one another name"))
     isnothing(i) && push!(r.restart, name => field)
     nothing
 end

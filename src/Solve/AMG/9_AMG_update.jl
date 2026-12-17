@@ -209,9 +209,18 @@ function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AM
 end
 
 # the coarse levels lag the matrix by up to `refresh` solves: the next solves read them as they are
-ModelFramework.checkpoint_state(w::AMGWorkspace) = (; w.refresh_count, w.hierarchy)
+ModelFramework.checkpoint_state(w::AMGWorkspace) = (; w.refresh_count, hierarchy=ModelFramework.BinaryState(_copy(w.hierarchy)))
 function ModelFramework.restore_state!(w::AMGWorkspace, data)
     w.refresh_count = data.refresh_count
-    w.hierarchy = deepcopy(data.hierarchy)
+    w.hierarchy = _copy(data.hierarchy[])
     nothing
+end
+
+# a deep copy sharing the coarse LU's UMFPACK objects, which a refresh replaces and never changes: copies of them would
+# hold pointers that the finalizer of the originals frees
+function _copy(h)
+    seen = IdDict{Any,Any}()
+    F = hasproperty(h, :coarse_fac) ? h.coarse_fac[] : nothing
+    F isa SparseArrays.UMFPACK.UmfpackLU && (seen[F.symbolic] = F.symbolic; seen[F.numeric] = F.numeric)
+    Base.deepcopy_internal(h, seen)
 end

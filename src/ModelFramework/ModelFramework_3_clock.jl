@@ -71,3 +71,33 @@ Puts back the state `checkpoint_state(x)` returned. Required with `checkpoint_st
 restore_state!(x, ::Nothing) = nothing
 restore_state!(x, data) = throw(ArgumentError(
     "$(nameof(typeof(x))) has state (`checkpoint_state`) but no `restore_state!` method to put it back"))
+
+"""
+    BinaryState(x)
+
+Marks `x`, an entry of what `checkpoint_state` returns, as state a file checkpoint writes through
+the binary hook rather than as TOML: a history, an AMG hierarchy, a matrix-sized array. `b[]` is `x`,
+a copy that the component does not change afterwards (a snapshot does not copy it again).
+A snapshot keeps it in memory; a checkpoint writes it with `write_binary(io, x)` and reads it back
+with `read_binary(io, x)`, where `x` is the value of a newly bound component.
+"""
+struct BinaryState{T}
+    value::T
+end
+Base.getindex(b::BinaryState) = b.value
+Base.deepcopy_internal(b::BinaryState, ::IdDict) = b # checkpoint_state made it a copy
+
+"""
+    write_binary(io, x)
+
+Writes `x`, state marked with `BinaryState`, to the checkpoint file `io`. The default uses the
+`Serialization` standard library, whose files are read by the same Julia version.
+"""
+write_binary(io::IO, x) = serialize(io, x)
+
+"""
+    read_binary(io, like)
+
+Reads the state `write_binary` wrote; `like` is the value of a newly bound component (its device).
+"""
+read_binary(io::IO, like) = deserialize(io)

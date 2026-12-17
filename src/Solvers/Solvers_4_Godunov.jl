@@ -1566,15 +1566,15 @@ _force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
     (iteration=Int[], pressure=Vector{Vector{Float64}}(), viscous=Vector{Vector{Float64}}())
     for _ ∈ forces.patches))
 
-# the time-step control and the length of the force history
+# the time-step control and the force history
 checkpoint_state(s::Bound{<:GODUNOV}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
 function restore_state!(s::Bound{<:GODUNOV}, data::NamedTuple)
     restore_state!(s.dt_control, data.dt_control)
-    isnothing(s.force_log) || foreach((h, n) -> foreach(v -> resize!(v, n), h), s.force_log, data.forces)
+    isnothing(s.force_log) || foreach((h, d) -> foreach(copy!, h, d), s.force_log, data.forces[])
     nothing
 end
 _logged(::Nothing) = nothing
-_logged(log) = map(h -> length(h.iteration), log)
+_logged(log) = BinaryState(deepcopy(log))
 
 _log_forces!(::Nothing, forces, iteration, time, model, config) = nothing
 function _log_forces!(log, forces, iteration, time, model, config)

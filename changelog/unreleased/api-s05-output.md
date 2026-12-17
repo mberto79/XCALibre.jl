@@ -7,3 +7,4 @@
 * changed: `FieldAverage`, `FieldRMS`, `ReynoldsStress`, `Qcriterion` and `Probe` are monitors; results and files unchanged. `save_postprocessing` takes `(name, field)` pairs.
 * removed: `runtime_postprocessing!` and `convert_time_to_iterations`; a rerun case now overwrites a probe file instead of appending to it.
 * added: `snapshot(sim)` and `restore!(sim, s)`: an in-memory copy of everything a run carries between steps; the steps after `restore!` repeat those after the snapshot.
+* added: `Checkpoint(every, keep)` and `restart = LatestCheckpoint()` or a checkpoint directory, on `Simulation` and `run!(model, config; ...)`: serial runs resume bitwise from OpenFOAM binary checkpoints.

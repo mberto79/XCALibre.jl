@@ -12,6 +12,7 @@ using SparseMatricesCSR
 using Krylov
 import KrylovPreconditioners as KP
 using KernelAbstractions
+using Serialization: serialize, deserialize
 
 using XCALibre.Multithread
 using XCALibre.Multithread: first_touch, _active_backend

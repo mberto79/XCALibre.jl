@@ -49,26 +49,6 @@ struct PFOAMWriter
     clock::Base.RefValue{Any}   # the run's clock, whose dt is written to uniform/time
 end
 
-_foam_header(class, location, object; binary=true) = """
-FoamFile
-{
-    version     2.0;
-    format      $(binary ? "binary" : "ascii");$(binary ? "\n    arch        \"LSB;label=32;scalar=64\";" : "")
-    class       $class;
-    location    "$location";
-    object      $object;
-}
-"""
-
-# OpenFOAM's binary list: count, then the raw little-endian values between parentheses
-function _bin_list(io, v::AbstractVector)
-    println(io)
-    println(io, length(v))
-    write(io, '(')
-    write(io, v)
-    write(io, ')')
-end
-
 _label(x) = x <= typemax(Int32) ? Int32(x) : error("OpenFOAM binary output uses 32-bit labels; $x does not fit")
 
 function _pface_order(dmesh, nfaces)
@@ -299,27 +279,6 @@ function _write_phi(path, timedir, dmesh, w, backend)
         end
         println(io, "}")
     end
-end
-
-# every `nonuniform List<...>` of an OpenFOAM binary file, in file order
-function _read_foam_lists(path, ::Type{T}) where T
-    b = read(path)
-    tag = Vector{UInt8}("nonuniform List<")
-    out = Vector{T}[]
-    i = 1
-    while (r = findnext(tag, b, i)) !== nothing
-        j = findnext(==(UInt8('>')), b, last(r)) + 1
-        while isspace(Char(b[j])); j += 1; end
-        k = j
-        while isdigit(Char(b[k])); k += 1; end
-        n = parse(Int, String(b[j:k-1]))
-        while b[k] != UInt8('('); k += 1; end
-        v = Vector{T}(undef, n)
-        copyto!(reinterpret(UInt8, v), 1, b, k + 1, n * sizeof(T))
-        push!(out, v)
-        i = k + 1 + n * sizeof(T)
-    end
-    out
 end
 
 # NEW SECTION: restart from written results

@@ -1,11 +1,13 @@
 # Restart: after k steps snapshot(sim), 10 steps, restore!(sim, s), the same 10 steps: fields (old levels and face flux
 # included), residual series and monitor state repeat bitwise, for every fingerprint cell and the schemes, time-step
-# modes, solvers and monitors the cells do not reach. XCAL_CELLS=a,b runs those rows.
+# modes, solvers and monitors the cells do not reach; the same rows split by a checkpoint on disk into two simulations
+# (serial) end as the straight run. XCAL_CELLS=a,b runs those rows.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver as DR
 import XCALibre.Simulate as SI
 import XCALibre.Distribute as D
+using SparseArrays
 
 # name => (cell, k, monitors)
 const K0 = 3
@@ -59,6 +61,130 @@ shared_dir() = is_distributed(TB) ? D.MPI.bcast(D.MPI.Comm_rank(TB.comm) == 0 ? 
         end
         @testset "$name" begin
             @test isequal(F1, F2)
+        end
+    end
+end
+
+# NEW SECTION: checkpoints on disk
+
+# structural equality, bitwise for numbers: snapshots hold copies (histories, an AMG hierarchy)
+same(a::Number, b::Number) = isequal(a, b) && typeof(a) == typeof(b)
+const Plain = Union{Symbol,AbstractString,Nothing,Function,Type,Module}
+same(a::Plain, b::Plain) = isequal(a, b)
+same(a::AbstractArray, b::AbstractArray) = size(a) == size(b) && typeof(a) == typeof(b) && all(same.(a, b))
+same(a::AbstractDict, b::AbstractDict) = keys(a) == keys(b) && all(k -> same(a[k], b[k]), keys(a))
+same(a::Union{Tuple,NamedTuple}, b::Union{Tuple,NamedTuple}) = typeof(a) == typeof(b) && all(same.(values(a), values(b)))
+same(a::Pair, b::Pair) = same(a.first, b.first) && same(a.second, b.second)
+# a factorization is its matrix: a restart factorizes again (UMFPACK objects are not written)
+same(a::SparseArrays.UMFPACK.UmfpackLU, b::SparseArrays.UMFPACK.UmfpackLU) = all(f -> same(getfield(a, f), getfield(b, f)), (:colptr, :rowval, :nzval))
+same(a::T, b::T) where T = all(i -> isdefined(a, i) == isdefined(b, i) && (!isdefined(a, i) || same(getfield(a, i), getfield(b, i))), 1:nfields(a))
+same(a, b) = false
+
+# today's case with output on (log.txt, residuals.csv, the final fields) and its monitors
+function case_on(c, K, pp)
+    model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
+    r = config.runtime
+    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
+        config.hardware, config.boundaries, pp === nothing ? config.postprocess : pp(TB, model))
+    model, config, simkw
+end
+state_arrays(sim) = Dict(n => map(Array, DR._components(f)) for (n, f) ∈ SI.state_fields(sim.region))
+series_files(dir) = Dict(f => read(joinpath(dir, f)) for f ∈ ["residuals.csv"; joinpath.("postProcessing",
+    isdir(joinpath(dir, "postProcessing")) ? readdir(joinpath(dir, "postProcessing")) : String[])] if isfile(joinpath(dir, f)))
+report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l ∈ eachline(joinpath(dir, "log.txt")) if occursin(r"^\s*\d+\s", l)]
+
+@testset "checkpoint at k, 2 steps more, a new Simulation restarts at k: its snapshot is the old one; it ends as the straight run" begin
+    is_distributed(TB) && return
+    for (name, (c, K, pp)) ∈ ROWS
+        !isempty(ONLY) && name ∉ ONLY && continue
+        straight = mktempdir()
+        F0 = cd(straight) do
+            model, config, simkw = case_on(c, K, pp)
+            sim = run!(Simulation(model, config; simkw...))
+            state_arrays(sim)
+        end
+        split = mktempdir()
+        r = cd(split) do
+            model, config, simkw = case_on(c, K, pp)
+            sim = start_run!(Simulation(model, config; simkw..., checkpoint=Checkpoint(every=Iterations(K))))
+            for _ ∈ 1:K; step!(sim); end
+            s1 = snapshot(sim)
+            for _ ∈ 1:2; step!(sim); end
+            finish!(sim)
+            model, config, simkw = case_on(c, K, pp)
+            latest = finish!(start_run!(Simulation(model, config; simkw..., restart=LatestCheckpoint()))).clock.step
+            model, config, simkw = case_on(c, K, pp)
+            sim2 = start_run!(Simulation(model, config; simkw..., checkpoint=Checkpoint(every=Iterations(K)),
+                restart="checkpoints/$K"))
+            s2 = snapshot(sim2)
+            while sim2.status === :running; step!(sim2); end
+            finish!(sim2)
+            (; s1, s2, F=state_arrays(sim2), latest)
+        end
+        @testset "$name" begin
+            @test same(r.s1.fields, r.s2.fields)
+            @test same(Base.structdiff(r.s1.state, (; files=0)), Base.structdiff(r.s2.state, (; files=0))) # run 2 logs its header
+            @test isequal(r.F, F0)
+            @test series_files(split) == series_files(straight)
+            @test report_lines(split) == report_lines(straight)
+            @test r.latest == K + 2
+        end
+    end
+end
+
+@testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged" begin
+    is_distributed(TB) && return
+    cells = Dict(CELLS)
+    write1(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
+        finish!(step!(start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=Iterations(1)))))))
+    restart(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
+        finish!(start_run!(Simulation(m, cf; kw..., restart=LatestCheckpoint()))))
+    msg(f) = try f(); "" catch e; sprint(showerror, e) end
+    cd(mktempdir()) do
+        write1("heat_steady")
+        @test occursin("another mesh (cells: 72 there, 144 here)", msg(() -> restart("heat_transient_tri")))
+        write1("simple_laminar")
+        @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
+        @test restart("simple_orthogonal").clock.step == 1
+        @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
+    end
+    cd(mktempdir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest
+        m, cf, kw = case_on(cells["heat_steady"], 1, nothing)
+        sim = start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=WallTime(seconds=0), keep=1)))
+        finish!(step!(step!(sim)))
+        @test filter(d -> !isnothing(tryparse(Int, d)), readdir("checkpoints")) == ["2"]
+        @test read("checkpoints/latest", String) == "2"
+    end
+end
+
+@testset "checkpoint state through TOML comes back in its types" begin
+    x = (a=Int32(3), b=0.1f0, c=:running, d=nothing, e=(1.5, Inf, NaN), f=[(1, 2), (3, 4)], g=typemax(Int), h=(),
+        i=(j=Float16(2), k=[:p, :U]), l=XCALibre.ModelFramework.BinaryState(Dict(:x => [1.0f0])), m=-Inf32, n=true)
+    dir = mktempdir()
+    io = IOBuffer()
+    DR.TOML.print(io, DR._toml(x, (; dir, n=Ref(0))))
+    y = DR._from(x, DR.TOML.parse(String(take!(io))), dir)
+    @test same(Base.structdiff(y, (; l=0)), Base.structdiff(x, (; l=0))) && same(y.l[], x.l[])
+end
+
+@testset "restore! in a run cuts the series files back: they end as the straight run's" begin
+    is_distributed(TB) && return
+    for (name, (c, K, pp)) ∈ EXTRA
+        name ∈ ("piso_monitors", "simple_hex_monitors") || continue
+        straight, again = mktempdir(), mktempdir()
+        cd(() -> run!(Simulation(case_on(c, K, pp)[1:2]...)), straight)
+        cd(again) do
+            sim = start_run!(Simulation(case_on(c, K, pp)[1:2]...))
+            for _ ∈ 1:K; step!(sim); end
+            s = snapshot(sim)
+            for _ ∈ 1:3; step!(sim); end
+            restore!(sim, s)
+            while sim.status === :running; step!(sim); end
+            finish!(sim)
+        end
+        @testset "$name" begin
+            @test series_files(again) == series_files(straight)
+            @test report_lines(again) == report_lines(straight)
         end
     end
 end

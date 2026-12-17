@@ -34,11 +34,13 @@ function _open_files!(sim)
         st.logio = open(joinpath(sim.directory, "log.txt"), mode)
         st.csvio = open(joinpath(sim.directory, "residuals.csv"), mode)
         print(st.logio, header)
+        foreach(n -> println(st.logio, n), st.notes)
         flush(st.logio)
     end
     show_bar = sim.progress && n_ranks(_mesh(sim)) == 1
     st.bar = show_bar ? ProgressMeter.Progress(_iterations(sim); dt=1.0, showspeed=true) : nothing
-    show_bar || print(header)
+    show_bar || (print(header); foreach(println, st.notes))
+    empty!(st.notes)
 end
 
 function _close_files!(sim)

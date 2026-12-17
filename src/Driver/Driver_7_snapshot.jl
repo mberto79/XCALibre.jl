@@ -25,14 +25,15 @@ _components(t::Tuple) = t
     run_state(sim)
 
 What `sim` carries from one step to the next besides its fields, one entry per component: the clock,
-the schedules, the monitors, the algorithm and the equations (`checkpoint_state` of each) and the log.
+the schedules, the monitors, the algorithm and the equations (`checkpoint_state` of each), the log and
+the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
 """
 function run_state(sim::Simulation)
     c = sim.clock
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor)), sim.monitors),
         algorithm=checkpoint_state(sim.algorithm), equations=_equations_state(sim.region.equations),
-        log=checkpoint_state(sim.log))
+        log=checkpoint_state(sim.log), files=_file_sizes(sim))
 end
 _next(d::Due) = d.next
 _next(::Nothing) = nothing
@@ -57,17 +58,16 @@ end
     restore!(sim, s::Snapshot)
 
 Returns `sim` to the state of the snapshot `s` (taken of `sim` with `snapshot`): fields, clock,
-schedules, monitors, log. A run continues from it without starting afresh: the next step reads the
-restored face flux and old levels. Called between steps, in a run or between runs.
+schedules, monitors, log; the series files (`log.txt`, `residuals.csv`, monitor files) are cut back to
+their length then. A run continues from it without starting afresh: the next step reads the restored
+face flux and old levels. Called between steps, in a run or between runs.
 """
 function restore!(sim::Simulation, s::Snapshot)
     fields = state_fields(sim.region)
     first.(fields) == first.(s.fields) || throw(ArgumentError(
         "restore!: the snapshot holds the fields $(join(first.(s.fields), ", ")), this simulation carries " *
         join(first.(fields), ", ")))
-    _launched(sim) do
-        foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), fields, s.fields)
-    end
+    _put_fields!(sim, s)
     st = s.state
     c = sim.clock
     c.time, c.dt, c.dt_prev, c.step, c.history = st.clock
@@ -76,8 +76,13 @@ function restore!(sim::Simulation, s::Snapshot)
     restore_state!(sim.algorithm, st.algorithm)
     foreach(restore_state!, sim.region.equations, st.equations)
     restore_state!(sim.log, st.log)
+    _cut_back!(sim, st.files)
     _restore_status!(sim, st.status)
     sim
+end
+
+_put_fields!(sim, s) = _launched(sim) do
+    foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), state_fields(sim.region), s.fields)
 end
 
 # a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,
@@ -102,18 +107,12 @@ function checkpoint_state(b::Bound)
 end
 restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))
 
-# the log as long as it was: entries of later steps are dropped
-checkpoint_state(log::RunLog) = (; names=copy(log.names), lengths=map(n -> (length(log.series[n].step),
-    length(log.series[n].solves)), log.names), log.non_finite, log.seconds)
+# the log so far; restored as a copy, so a snapshot serves again
+checkpoint_state(log::RunLog) = (; names=copy(log.names), series=BinaryState(deepcopy(log.series)), log.non_finite,
+    log.seconds)
 function restore_state!(log::RunLog, data)
-    series = getfield(log, :series)
-    foreach(n -> n ∈ data.names || delete!(series, n), log.names)
+    merge!(empty!(getfield(log, :series)), deepcopy(data.series[]))
     copy!(getfield(log, :names), data.names)
-    for (n, (steps, solves)) ∈ zip(data.names, data.lengths)
-        s = series[n]
-        foreach(v -> resize!(v, steps), (s.step, s.initial_residual, s.final_residual, s.iterations))
-        resize!(s.solves, solves)
-    end
     log.non_finite = data.non_finite
     log.seconds = data.seconds
     nothing

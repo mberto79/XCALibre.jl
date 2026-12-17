@@ -10,7 +10,7 @@ if BK === :cuda
     using CUDA
     CUDA.functional() || error("CUDA not functional")
 end
-BK === :mpi && (using MPI, PETSc; MPI.Init())
+BK === :mpi && (using MPI, PETSc; MPI.Initialized() || MPI.Init()) # a persistent mpi session has initialised it
 
 # theme files in run order; one per theme, each runs on every backend
 const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "restart.jl", "conventions.jl", "distributed.jl", "fingerprints.jl"]

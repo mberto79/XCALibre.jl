@@ -1,4 +1,4 @@
-# Fast gate on one backend, one process, each theme file in its own module; env: XCALibre, Test, MPI, PETSc (CUDA for cuda).
+# Fast gate on one backend, one process, each theme file in its own module (also run in a module by dev's persistent session); env: XCALibre, Test, MPI, PETSc (CUDA for cuda).
 #   julia -t 8 --project=<env> test/gate/run.jl cpu|cuda [theme files...]
 #   mpiexec -n 2 julia -t 4 --project=<env> test/gate/run.jl mpi [theme files...]
 using XCALibre, KernelAbstractions, Test, LinearAlgebra, Printf
@@ -45,7 +45,7 @@ results = Tuple{String,Int,Int,Float64}[]
         Core.eval(m, quote
             using XCALibre, KernelAbstractions, Test, LinearAlgebra, StaticArrays
             using XCALibre.Testing
-            import Main: TB, DEVICE_VERSION, count_kernels
+            const TB, DEVICE_VERSION, count_kernels = $TB, $DEVICE_VERSION, $count_kernels
             include(p) = Base.include($m, p)
         end)
         t = @elapsed ts = @testset "$file" begin

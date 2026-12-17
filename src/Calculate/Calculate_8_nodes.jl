@@ -10,7 +10,7 @@ The node values of the cell field `φ` (scalar, vector or tensor): `interpolate!
 (a `NodeScalarField`, `NodeVectorField` or `NodeTensorField`), each node the mean of the cells around it,
 as ParaView's cell-to-point filter. Nodes of the periodic pairs in `bcs` (a tuple of boundary conditions or
 the region's `boundaries`) take the cells on both sides; on a distributed mesh a node takes the cells of
-every rank holding it, so `interpolate!` is collective there. A node has one value whichever side or rank
+every rank holding it, so `interpolate!` is collective there (with periodic pairs: an error until 0.8.0). A node has one value whichever side or rank
 computes it. `buffer` is the node field written (a new one if not given).
 """
 struct NodeView{F,R,W,M} <: AbstractField
@@ -105,8 +105,13 @@ end
 
 function NodeWeights(mesh, bcs)
     backend = _get_backend(mesh)
+    shared = shared_nodes(mesh)
+    # a rank may hold a periodic node without its partner's cells: wrong values with no sign until stage 12 connections;
+    # decided from the BCs alone, so every rank refuses before the first collective
+    isnothing(shared) || all(isnothing ∘ connection, _bc_list(bcs)) || throw(ArgumentError(
+        "node values on a distributed mesh with periodic pairs are not supported yet: run in serial"))
     groups = _periodic_groups(mesh, _bc_list(bcs))
-    w = NodeWeights(nothing, groups, shared_nodes(mesh))
+    w = NodeWeights(nothing, groups, shared)
     count = KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.nodes))
     unit = fill!(KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.cells)), 1)
     _node_sums!(count, unit, mesh, nothing)

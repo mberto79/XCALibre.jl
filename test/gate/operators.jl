@@ -136,6 +136,11 @@ end
     @test length(r) == length(NODES.node_coords)
 end
 
+is_distributed(TB) && @testset "node values with periodic pairs on ranks: refused" begin
+    m = backend_mesh(TB, QUAD; periodic_patches=[(:bottom, :top)])
+    @test_throws ArgumentError NodeView(ScalarField(m); mesh=m, bcs=construct_periodic(m, TB.hardware.backend, :bottom, :top))
+end
+
 # A and b of Divergence{scheme} on a uniform-flux quad mesh with a gradient of φ (host)
 const STEP = test_mesh_2d(16, 16)
 function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())

@@ -219,6 +219,19 @@ if TB.name === :cpu
         @test_throws ArgumentError Iterations(0)
     end
 
+    @testset "Output writes the marked fields it names, on its schedule" begin
+        model, config, _ = incompressible(TB; iterations=2)
+        region = Region(:main, model.domain, Clock(), (;), config, model)
+        XCALibre.Simulate.output!(region, :U, model.momentum.U)
+        XCALibre.Simulate.output!(region, :p, model.momentum.p)
+        cd(mktempdir()) do
+            output = XCALibre.Driver.Output(fields=(:p,), every=Iterations(1))
+            run!(Simulation(region, SIMPLE(); runtime=config.runtime, output))
+            txt = read("iteration_1.vtk", String)
+            @test isfile("iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
+        end
+    end
+
     @testset "diverged on request" begin
         log = XCALibre.Driver.RunLog{Float64}(())
         append!(XCALibre.Driver._series!(log, :p, 1e-6).initial_residual, [1e-3, 1e-2, 2.0])

@@ -707,6 +707,12 @@ end
         restarted = overwrites(() -> run!(case(; restart=LatestCheckpoint())))
         m, c = incompressible(TB; iterations=2)
         legacy = [overwrites(() -> run!(m, with_output(c); progress=false)) for _ ∈ 1:2] # the second continues the first
+        initialise!(m.momentum.U, [0.0, 0.0, 0.0])
+        initialise!(m.momentum.p, 0.0)
+        push!(legacy, overwrites(() -> run!(m, with_output(c); progress=false))) # changed fields: a new run
+        m, c = incompressible(TB; iterations=2)
+        initialise!(m.momentum.U, [0.0, 0.0, 0.0])
+        push!(legacy, overwrites(() -> run!(m, with_output(c); progress=false))) # at rest: no stored flux to continue
         barrier()
         if rank() == 0
             d = read_json(read("case.json", String))
@@ -720,5 +726,5 @@ end
         end
         (fresh, again, continued, restarted, legacy)
     end
-    @test n == (rank() == 0 ? (0, 1, 0, 0, [1, 0]) : (0, 0, 0, 0, [0, 0]))
+    @test n == (rank() == 0 ? (0, 1, 0, 0, [1, 0, 1, 1]) : (0, 0, 0, 0, [0, 0, 0, 0]))
 end

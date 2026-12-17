@@ -24,7 +24,7 @@ function describe(sim::Simulation)
     m = _mesh(sim)
     n = r.numerics
     written = Set(first.(r.output))
-    (; xcalibre=(version=_version(), commit=_commit()), julia=string(VERSION),
+    (; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
         threads=Threads.nthreads(), ranks=n_ranks(m),
         mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),

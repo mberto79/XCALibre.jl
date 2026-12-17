@@ -191,6 +191,7 @@ end
 # subtypes walks the loaded modules too: it is the oracle for the leaves of each extension point
 leaves(T) = isabstracttype(Base.unwrap_unionall(T)) ? reduce(vcat, leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
 own(T) = Base.moduleroot(parentmodule(T)) === XCALibre
+struct BareMonitor <: AbstractMonitor end
 
 CPU_RUN && @testset "components() lists the kinds of every extension point; every built-in kind defines its required contract" begin
     c = XCALibre.components()
@@ -212,4 +213,6 @@ CPU_RUN && @testset "components() lists the kinds of every extension point; ever
     @test [r.name for r ∈ describe(ConvectiveCo).contract.required if r.defined] == [:courant_rate!]
     d = describe(algorithm_template.SweptConduction) # a kind outside the package
     @test all(r -> r.defined, d.contract.required) && :sweeps ∈ d.keywords
+    defined(T, f) = only(r.defined for r ∈ Iterators.flatten(describe(T).contract) if r.name === f)
+    @test !defined(BareMonitor, :update!) && !defined(Upwind, :has_correction) && defined(LinearUpwind, :has_correction)
 end

@@ -192,7 +192,7 @@ end
 
 attach_state!(w::PFOAMWriter, mdotf, clock) = (w.flux[] = mdotf; w.clock[] = clock; nothing)
 
-# NEW SECTION: writer dispatch (unified: solver bodies call initialise_writer/save_output)
+# NEW SECTION: writer dispatch (the driver's Output calls initialise_writer/write_results)
 
 # VTK has no decomposed writer: the sentinel lets write_interval=-1 runs proceed and makes any write
 # an error rather than silence (the solver bodies only skip a `nothing` writer)

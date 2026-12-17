@@ -188,25 +188,3 @@ function eddy_viscosity!(les::KEquationModel, model::Physics, S, time, config)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, les.wall_scratch)
 end
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:KEquation,E,D,BI}
-    if typeof(model.fluid)<:AbstractCompressible
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("k", model.turbulence.k),
-            ("nut", model.turbulence.nut),
-            ("T", model.energy.T)
-        )
-    else
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("k", model.turbulence.k),
-            ("nut", model.turbulence.nut)
-        )
-    end
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end

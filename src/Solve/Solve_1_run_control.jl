@@ -1,4 +1,4 @@
-export WallTime, Converged, Diverged, Iterations, TimeInterval
+export WallTime, Converged, Diverged, AbstractSchedule, AtIteration, AtTime, Iterations, TimeInterval
 
 """
     WallTime(; hours=0, minutes=0, seconds=0)
@@ -33,21 +33,49 @@ end
 Diverged(; growth=1e3, window=50) = Diverged(growth, window)
 
 """
+    AbstractSchedule
+
+Supertype of schedules, kept by the driver as the next iteration or time they are due. Points:
+`AtIteration(n)`, `AtTime(t)`; periods: `Iterations(n)`, `TimeInterval(t)`.
+"""
+abstract type AbstractSchedule end
+
+"""
+    AtIteration(n)
+
+A schedule: once, at iteration `n` (time step `n` in a transient run).
+"""
+struct AtIteration <: AbstractSchedule
+    n::Int
+end
+
+"""
+    AtTime(t)
+
+A schedule: once, at simulated time `t`.
+"""
+struct AtTime{T<:Real} <: AbstractSchedule
+    t::T
+end
+
+"""
     Iterations(n)
 
-A schedule: every `n` iterations (time steps in a transient run).
+A schedule: every `n` iterations (time steps in a transient run), counted from iteration 0.
 """
-struct Iterations
+struct Iterations <: AbstractSchedule
     n::Int
+    Iterations(n::Integer) = n >= 1 ? new(n) : throw(ArgumentError("Iterations(n) needs n >= 1, got $n"))
 end
 
 """
     TimeInterval(t)
 
-A schedule: every `t` of simulated time.
+A schedule: every `t` of simulated time, counted from time 0.
 """
-struct TimeInterval{T<:Real}
+struct TimeInterval{T<:Real} <: AbstractSchedule
     t::T
+    TimeInterval(t::T) where T<:Real = t > 0 ? new{T}(t) : throw(ArgumentError("TimeInterval(t) needs t > 0, got $t"))
 end
 
 # driver settings carried by Runtime until Simulation takes them as keywords

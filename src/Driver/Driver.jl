@@ -16,6 +16,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
+using XCALibre.IOFormats: initialise_writer, write_results
 using KernelAbstractions
 
 export run!

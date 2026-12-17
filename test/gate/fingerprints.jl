@@ -191,8 +191,10 @@ end
                 continue
             end
             t0 = time()
-            sim, counts, _ = cd(() -> run_cell(case, n, kw), mktempdir()) # compiles
+            dir = mktempdir()
+            sim, counts, _ = cd(() -> run_cell(case, n, kw), dir) # compiles
             t_first = time() - t0
+            @test isempty(readdir(dir)) # write_interval=-1 writes nothing
             fp = fingerprint(sim)
             sim2, counts2, st = cd(() -> run_cell(case, n, kw), mktempdir())
             repeats = isequal(fingerprint(sim2), fp)

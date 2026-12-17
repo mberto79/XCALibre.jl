@@ -14,9 +14,8 @@ mutable struct RunState
     logio::Union{Nothing,IOStream}
     csvio::Union{Nothing,IOStream}
     csv_names::Vector{Symbol}
-    report_time::Float64    # last simulated time reported (TimeInterval)
 end
-RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[], -Inf)
+RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[])
 
 """
     Simulation
@@ -28,7 +27,7 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H}
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,DU<:NamedTuple}
     region::R
     algorithm::A
     levels::TL
@@ -45,6 +44,7 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H}
     directory::String
     state::RunState
     options::NamedTuple # keywords of the case for setup (petsc_options, transpose_stress, forces)
+    due::DU # the schedules of the run (output, report) as their next due point
 end
 
 function Base.getproperty(sim::Simulation, s::Symbol)
@@ -76,8 +76,11 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, hardware)
+    output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
+    c = region.clock
+    due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c))
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
-        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options)
+        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due)
 end
 
 # the stops of `Runtime(stop_when=...)`; by default a steady run stops when converged
@@ -136,9 +139,9 @@ _launched(f, sim::Simulation) = _launched(f, sim.hardware)
 # NEW SECTION. Run settings
 
 _iterations(sim) = sim.runtime.iterations
-_write_interval(sim) = sim.runtime.write_interval
 _control(sim) = sim.runtime.control
-_output_on(sim) = !signbit(_write_interval(sim))
+_report_schedule(runtime) = hasproperty(runtime, :control) ? runtime.control.report : Iterations(10)
+_output_on(sim) = sim.output !== nothing
 _mesh(sim) = mesh(sim.region)
 _report_rank(sim) = is_report_rank(_mesh(sim))
 _device_time(sim) = device_time(_get_backend(_mesh(sim)))
@@ -362,14 +365,92 @@ combine_flags(mesh, mask::UInt8) = mask
 # test hook: a Ctrl-C as the driver sees it
 _interrupt!(sim::Simulation) = (sim.state.interrupt = true; sim)
 
+# NEW SECTION. Schedules
+
+# a schedule as the driver keeps it: the next iteration (Int) or time (float) it is due
+mutable struct Due{S<:AbstractSchedule,T<:Real}
+    schedule::S
+    next::T
+end
+# kept from `clock` on
+due_from(::Nothing, clock) = nothing
+due_from(s::Union{Iterations,TimeInterval}, clock) = Due(s, _after(s, clock))
+due_from(s::AtIteration, clock) = Due(s, s.n)
+due_from(s::AtTime, clock) = Due(s, float(s.t))
+
+# round-off of the summed time steps does not delay a time schedule by a step
+_position(::Union{Iterations,AtIteration}, c) = c.step
+_position(::Union{TimeInterval,AtTime}, c) = c.time + 1e-6*abs(c.dt)
+_period(s::Iterations) = s.n
+_period(s::TimeInterval) = s.t
+# the first point after the clock: the next multiple of a period; a point is due once
+_after(s::Union{Iterations,TimeInterval}, c) = (fld(_position(s, c), _period(s)) + 1)*_period(s)
+_after(::AtIteration, c) = typemax(Int)
+_after(::AtTime, c) = Inf
+
+"""
+    due!(d, clock)
+
+Whether the schedule kept as `d` is due at `clock`; when it is, `d` moves on to its next point.
+`nothing` is never due.
+"""
+function due!(d::Due, c)
+    _position(d.schedule, c) >= d.next || return false
+    d.next = _after(d.schedule, c)
+    true
+end
+due!(::Nothing, c) = false
+
 # NEW SECTION. Output
+
+# The fields of the region marked with `output!`, written by `format`'s writer every `every`
+# (a schedule, or `nothing`: the final state and `WRITE` requests only) into `directory`, relative to
+# the case directory; `fields` (names) keeps those only. Internal until `Simulation` takes it (0.8.0).
+struct Output{F,L,S,W}
+    format::F
+    fields::L
+    every::S
+    directory::String
+    writer::W # made when the simulation is bound
+end
+Output(; format=VTK(), fields=:default, every, directory=".") =
+    Output(format, fields === :default ? fields : Tuple(fields), every, String(directory), nothing)
+
+_every(o::Output) = o.every
+_every(o) = nothing
+_directory(o::Output) = o.directory
+_directory(o) = "."
+
+# the writer of the bound output, made in its directory (writers set up files there)
+_open(o, region, case) = o
+function _open(o::Output, region, case)
+    w = cd(() -> initialise_writer(o.format, domain(region)), mkpath(joinpath(case, o.directory)))
+    Output(o.format, o.fields, o.every, o.directory, w)
+end
+
+_marked(::Symbol, fields) = fields
+_marked(names::Tuple, fields) = filter(f -> first(f) ∈ names, fields)
 
 """
     write_output!(output, sim)
 
-Writes the fields of `sim` now. `nothing` writes nothing.
+Writes the fields of `sim` now, in the current directory. `nothing` writes nothing.
 """
 write_output!(::Nothing, sim) = nothing
+function write_output!(o::Output, sim)
+    r = sim.region
+    c = r.clock
+    fields = output_fields(sim.algorithm, _marked(o.fields, r.output))
+    write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f) for (n, f) ∈ fields)...)
+    write_monitors!(sim.monitors, o.writer, sim)
+end
+
+"""
+    write_monitors!(monitors, writer, sim)
+
+Writes the fields of the run-time post-processing with the results, through the output's `writer`.
+"""
+write_monitors!(::Nothing, writer, sim) = nothing
 
 """
     update_monitors!(monitors, sim)
@@ -378,16 +459,16 @@ Updates the run-time post-processing at the end of a step.
 """
 update_monitors!(::Nothing, sim) = nothing
 
+# a WRITE request leaves the schedule as it is
 function _write!(sim, flags)
     _output_on(sim) || return
-    wi = _write_interval(sim)
-    due = (wi > 0 && sim.clock.step % wi == 0) || flags & WRITE_REQUESTED != 0
-    due && _write_now!(sim)
+    due = due!(sim.due.output, sim.clock)
+    (due || flags & WRITE_REQUESTED != 0) && _write_now!(sim)
 end
 
 function _write_now!(sim)
     t = _device_time(sim)
-    write_output!(sim.output, sim)
+    cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

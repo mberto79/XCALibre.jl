@@ -1,4 +1,4 @@
-export write_results #, save_output
+export write_results
 export copy_to_cpu
 
 initialise_writer(format::VTK, mesh::Mesh2) = VTKWriter2D(nothing, nothing)

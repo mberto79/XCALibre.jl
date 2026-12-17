@@ -249,6 +249,10 @@ Periodic patches join their faces in pairs (connections): a pair is an interior 
 
 Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 
+## Field output
+
+The driver writes the results. A run holds an `Output` (format, `fields`, schedule `every`, `directory`), made from `run!(model, config; output=VTK())` and `Runtime(write_interval=n)`: `n > 0` becomes `every=Iterations(n)`, `0` writes the final state only, `-1` writes nothing. At each write the writer takes the region's output list, the `name => field` pairs registered with `XCALibre.Simulate.output!(region, name, field)` in order, passes it through the algorithm's `output_fields(solver, fields)` and hands it to the format's `write_results`. Until models declare their fields (stage 7a), `_legacy_output` in `src/legacy_api.jl` registers what each model writes: a new field of a model is written by adding it there. An algorithm adds a work field, or one derived at write time, in `output_fields` (the film's wetting field `w`, the polar velocity of `SIMPLE_MRF`). Schedules (`Iterations`, `TimeInterval`, `AtIteration`, `AtTime`) are kept by the driver as the next iteration or time they are due, tested by one function, `due!`; writers hold no clock.
+
 ## Implementing new models
 ---
 

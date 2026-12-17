@@ -147,10 +147,6 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     consistent_H!(Hv, rDt, rD, ∇p, config)
 end
 
-# today's output of the solver's fields
-save_fields(solver::Bound, writer, step, time) =
-    save_output(solver.model, writer, step, time, solver.config)
-
 # the turbulence model, after the velocity correction
 update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
 _update_turbulence!(solver) =

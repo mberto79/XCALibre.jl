@@ -53,12 +53,3 @@ function iterate!(solver::Bound{<:HeatConduction})
         energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
     end
 end
-
-function ModelPhysics.save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu,E<:Conduction,D,BI}
-    
-    args = (
-        ("T", model.energy.T),
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end

@@ -199,28 +199,3 @@ function eddy_viscosity!(rans::KOmegaModel, model::Physics, S, time, config)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)
 end
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:KOmega,E,D,BI}
-    if typeof(model.fluid)<:AbstractCompressible
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("rho", model.fluid.rho),
-            ("T", model.energy.T),
-            ("k", model.turbulence.k),
-            ("omega", model.turbulence.omega),
-            ("nut", model.turbulence.nut)
-        )
-    else
-        args = (
-            ("U", model.momentum.U), 
-            ("p", model.momentum.p),
-            ("k", model.turbulence.k),
-            ("omega", model.turbulence.omega),
-            ("nut", model.turbulence.nut)
-        )
-    end
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end

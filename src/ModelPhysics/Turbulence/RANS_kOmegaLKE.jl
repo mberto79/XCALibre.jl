@@ -469,18 +469,3 @@ function eddy_viscosity!(rans::KOmegaLKEModel, model::Physics, S, time, config)
     _lke_flow_quantities!(rans, model, S, time, config)
     _lke_eddy_viscosity!(rans, model, time, config)
 end
-
-# Specialise VTK writer
-function save_output(model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config
-    ) where {T,F,SO,M,Tu<:KOmegaLKE,E,D,BI}
-    args = (
-        ("U", model.momentum.U), 
-        ("p", model.momentum.p),
-        ("k", model.turbulence.k),
-        ("omega", model.turbulence.omega),
-        ("kl", model.turbulence.kl),
-        ("nut", model.turbulence.nut),
-        ("y", model.turbulence.y)
-    )
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end

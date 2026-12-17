@@ -1,6 +1,6 @@
 # Driver: step!/run! equivalence, step!(sim; dt), continuation and stops (every rank on one iteration) on every backend;
 # run!(model, config) twice and re-initialised fields (CPU, MPI); restart (MPI); region, divergence, contract, log
-# files, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
+# files, WRITE, schedules, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
@@ -109,6 +109,18 @@ end
         if TB.name === :cpu
             run!(Simulation(heat(TB; iterations=3, write_interval=10)...; output=VTK()))
             @test occursin("status max_iterations", read("log.txt", String)) && countlines("residuals.csv") == 4
+            # WRITE writes now and leaves the schedule (every 4 steps); the final state follows
+            cd(mktempdir()) do
+                sim = start_run!(Simulation(heat(TB; iterations=6, write_interval=4)...; output=VTK()))
+                step!(sim)
+                touch("WRITE")
+                sim.state.last_poll = -Inf # polled at most every 2 s
+                while sim.status === :running
+                    step!(sim)
+                end
+                finish!(sim)
+                @test !isfile("WRITE") && filter(endswith(".vtk"), readdir()) == ["time_2.vtk", "time_4.vtk", "time_6.vtk"]
+            end
         end
     end
 end
@@ -193,6 +205,18 @@ if TB.name === :cpu
         @test_throws NotAMeshError XCALibre.Driver.mesh(r)
         mesh = test_mesh_2d(4, 4)
         @test XCALibre.Driver.mesh(Region(:main, mesh, Clock(), (;), nothing)) === mesh
+    end
+
+    @testset "schedules: the next due iteration or time" begin
+        function fired(s, steps; dt=1.0, from=0)
+            c = Clock(step=from)
+            d = XCALibre.Driver.due_from(s, c)
+            [k for k ∈ from+1:steps if (c.step = k; c.time = k*dt; c.dt = dt; XCALibre.Driver.due!(d, c))]
+        end
+        @test fired(Iterations(3), 10) == [3, 6, 9] && fired(Iterations(3), 10; from=4) == [6, 9]
+        @test fired(TimeInterval(0.25), 10; dt=0.1) == [3, 5, 8, 10]
+        @test fired(AtIteration(4), 10) == [4] && fired(AtTime(0.3), 10; dt=0.1) == [3]
+        @test_throws ArgumentError Iterations(0)
     end
 
     @testset "diverged on request" begin

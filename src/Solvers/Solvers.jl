@@ -44,7 +44,7 @@ import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
 import XCALibre.Driver: run!, setup, start!, iterate!, built_on, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
-    unready_models
+    unready_models, output_fields
 using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")

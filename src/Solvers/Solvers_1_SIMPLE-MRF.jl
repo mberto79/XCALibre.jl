@@ -82,13 +82,32 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
 end
 
-# fields in the rotating frame when the case asks for polar output
-function save_fields(solver::Bound{<:SIMPLE_MRF}, writer, step, time)
-    (; model, config) = solver
-    (; refFrames) = model.fluid
-    refFrames.polar || return save_output(model, writer, step, time, config)
-    save_output_polar(model, writer, step, time, config, refFrames.zones[1].x0,
-        refFrames.zones[1].rotaxis, mask=refFrames.global_mask)
+# polar output: the velocity in the cylindrical frame of the first zone after U, the zone mask last
+function output_fields(solver::Bound{<:SIMPLE_MRF}, fields)
+    (; refFrames) = solver.model.fluid
+    refFrames.polar || return fields
+    (; x0, rotaxis) = refFrames.zones[1]
+    U = solver.model.momentum.U
+    mesh = solver.model.domain
+    Up = VectorField(mesh)
+    launch!(_polar_velocity!, length(mesh.cells), Up, U, mesh.cells, x0, rotaxis)
+    out = Pair{Symbol,Any}[]
+    for f ∈ fields
+        push!(out, f)
+        first(f) === :U && push!(out, :Up => Up)
+    end
+    isnothing(refFrames.global_mask) || push!(out, :mask => refFrames.global_mask)
+    out
+end
+
+@kernel function _polar_velocity!(Up, U, cells, x0, rotaxis)
+    i = @index(Global)
+    r = cells[i].centre - x0
+    r_norm = r ./ norm(r)
+    tang = r_norm × rotaxis
+    Up.x[i] = U[i] ⋅ r_norm
+    Up.y[i] = -(U[i] ⋅ tang)
+    Up.z[i] = U.z[i]
 end
 
 # MRF functions

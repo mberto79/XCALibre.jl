@@ -1,5 +1,6 @@
 # IO and post-processing: patch integrals and boundary_average on every backend; a transient run feeding the averages,
-# Q-criterion and probes off cuda; accumulator windows, Q of solid-body rotation and the hand viscous force on the CPU;
+# Q-criterion and probes off cuda; accumulator windows, Q of solid-body rotation, the hand viscous force and the fields
+# each model writes on the CPU;
 # the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -134,7 +135,7 @@ end
 
 TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe in one run" begin
     m, pp, dir = pp_run(TB)
-    on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)...); rtol=1e-6)
+    on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)[1:2]...); rtol=1e-6)
     S = pp[end].samples
     @test length(S) == NSTEP
     Us, ps, Qs = first.(S), getindex.(S, 2), last.(S)
@@ -187,6 +188,30 @@ if TB.name === :cpu
         q = XCALibre.convert_time_to_iterations(Qcriterion(U), (time=Steady(),), 1, 1)
         XCALibre.runtime_postprocessing!(q, 1, 1, S, 1, (hardware=backend_hardware(TB),))
         @test all(≈(1.0), q.Q.values)
+    end
+
+    # the fields the removed save_output methods wrote (recorded at d354fa40), by model and fluid: incompressible,
+    # weakly compressible, compressible, supersonic; the fingerprint files check the rest byte for byte
+    @testset "fields of today's cases written, in order" begin
+        written = (RANS{Laminar}() => ("U p", "U p rho T", "U p rho T", "U p rho T"),
+            RANS{KOmega}() => ("U p k omega nut", ("U p rho T k omega nut" for _ ∈ 1:3)...),
+            RANS{KOmegaSST}(walls=(:bottom,)) => ("U p k omega nut y", ("U p rho T k omega nut y" for _ ∈ 1:3)...),
+            RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)) => Tuple("U p k omega kl nut y" for _ ∈ 1:4),
+            LES{Smagorinsky}() => ("U p nut", "U p nut he rho", "U p nut he rho", "U p nut T rho"),
+            LES{WALE}() => ("U p nut", "U p nut he rho", "U p nut he rho", "U p nut T rho"),
+            LES{KEquation}() => ("U p k nut", ("U p k nut T" for _ ∈ 1:3)...))
+        part = Dict("U" => :momentum, "p" => :momentum, "rho" => :fluid, "T" => :energy, "he" => :energy)
+        mesh = test_mesh_3d(3, 3, 3)
+        fluid(F) = F === Incompressible ? Fluid{F}(nu=1e-5) : Fluid{F}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7)
+        energy(F) = F === Incompressible ? Energy{Isothermal}() : Energy{SensibleEnthalpy}(Tref=288.15)
+        for (turbulence, names) ∈ written, (F, expected) ∈ zip((Incompressible, WeaklyCompressible, Compressible, SupersonicFlow), names)
+            model = quietly(() -> Physics(; time=Transient(), fluid=fluid(F), turbulence, energy=energy(F), domain=mesh))
+            out = XCALibre._legacy_output(model)
+            @test join(String.(first.(out)), " ") == expected
+            # `he` is the temperature, as today
+            source(n) = getproperty(getproperty(model, get(part, n, :turbulence)), n == "he" ? :T : Symbol(n))
+            @test all(last(o) === source(String(first(o))) for o ∈ out)
+        end
     end
 
     @testset "viscous force by hand; stress_tensor and wall_shear_stress positions" begin

@@ -1,25 +1,12 @@
 # Today's user API (`run!(model::Physics, config; ...)`) on the driver: the case becomes an internal
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
-import XCALibre.Driver: write_output!, update_monitors!, run!
-using XCALibre.Solvers: host_dt, save_fields, store_flux!, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
-using XCALibre.Driver: default_algorithm
+import XCALibre.Driver: write_monitors!, update_monitors!, run!
+using XCALibre.Solvers: host_dt, store_flux!, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
+using XCALibre.Driver: default_algorithm, Output
+using XCALibre.Simulate: output!
 
-# NEW SECTION. Output and run-time post-processing of today's cases
-
-# the writer is made after the bind, so a case rejected by `setup` writes nothing
-mutable struct LegacyOutput{M,C,P}
-    writer::Any
-    model::M
-    config::C
-    postprocess::P
-end
-
-function write_output!(o::LegacyOutput, sim)
-    c = sim.clock
-    o.writer === nothing || save_fields(sim.algorithm, o.writer, c.step, c.time)
-    save_postprocessing(o.postprocess, c.step, c.time, o.model.domain, o.writer, o.config.boundaries)
-end
+# NEW SECTION. Run-time post-processing of today's cases
 
 struct LegacyMonitors{P,C}
     postprocess::P
@@ -28,6 +15,8 @@ end
 
 update_monitors!(m::LegacyMonitors, sim) = runtime_postprocessing!(m.postprocess, sim.clock.step,
     sim.runtime.iterations, _monitor_input(sim.algorithm), sim.clock.time, m.config)
+write_monitors!(m::LegacyMonitors, writer, sim) = save_postprocessing(m.postprocess, sim.clock.step, sim.clock.time,
+    sim.region.domain, writer, m.config.boundaries)
 
 # NEW SECTION. Fields of today's Physics, by name
 
@@ -38,6 +27,25 @@ function _part_fields(part)
     names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
     NamedTuple{names}(map(n -> getproperty(part, n), names))
 end
+
+# NEW SECTION. Fields of today's Physics written with the results
+
+# what the removed save_output methods wrote, in their order, until models declare their output (7a)
+function _legacy_output(m::Physics)
+    m.energy isa Conduction && return (:T => m.energy.T,)
+    m.momentum isa EFM && return (:U => m.momentum.U, :h => m.momentum.h) # the film algorithm adds w
+    (:U => m.momentum.U, :p => m.momentum.p, _legacy_output(m.turbulence, m)...)
+end
+_thermo(m) = m.fluid isa AbstractCompressible ? (:rho => m.fluid.rho, :T => m.energy.T) : ()
+_legacy_output(::Laminar, m) = m.energy !== nothing ? _thermo(m) :
+    m.fluid isa Multiphase ? (:alpha => m.fluid.alpha, :rho => m.fluid.rho, :p_rgh => m.fluid.p_rgh) : ()
+_legacy_output(t::KOmega, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut)
+_legacy_output(t::KOmegaSST, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut, :y => t.y)
+_legacy_output(t::KOmegaLKE, m) = (:k => t.k, :omega => t.omega, :kl => t.kl, :nut => t.nut, :y => t.y)
+_legacy_output(t::KEquation, m) = (:k => t.k, :nut => t.nut, (m.fluid isa AbstractCompressible ? (:T => m.energy.T,) : ())...)
+# today's LES output names the temperature `he` outside supersonic flow
+_legacy_output(t::Union{Smagorinsky,WALE}, m) = (:nut => t.nut, (m.fluid isa Incompressible ? () :
+    ((m.fluid isa SupersonicFlow ? :T : :he) => m.energy.T, :rho => m.fluid.rho))...)
 
 # NEW SECTION. Algorithm of today's dispatch
 
@@ -128,20 +136,21 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     _legacy_restart!(clock, algorithm, model, config, restart, transient)
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
+    foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     postprocess = convert_time_to_iterations(config.postprocess, model, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=LegacyOutput(nothing, model, config, postprocess),
-        monitors=LegacyMonitors(postprocess, config))
-    writer = signbit(runtime.write_interval) ? nothing : initialise_writer(output, mesh)
-    sim.output.writer = writer
+        output=_legacy_writer(output, runtime.write_interval), monitors=LegacyMonitors(postprocess, config))
     if _reads_restart(algorithm)
         restart_flux!(mesh, sim.algorithm.mdotf, restart, config)
         restart === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
-        attach_state!(writer, sim.algorithm.mdotf, clock) # restart-complete output
+        sim.output === nothing || attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # restart-complete output
     end
     sim
 end
+
+# today's write_interval: -1 writes nothing, 0 the final state only
+_legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
 
 # today's restart (distributed incompressible runs): fields and clock before the bind, which
 # reads them, and the face flux after it

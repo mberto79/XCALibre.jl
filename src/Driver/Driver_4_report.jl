@@ -27,7 +27,6 @@ _dims(m) = m isa Mesh3 ? 3 : 2
 function _open_files!(sim)
     st = sim.state
     empty!(st.csv_names)
-    st.report_time = -Inf
     header = _header(sim) # collective on a distributed mesh
     _report_rank(sim) || return
     if _output_on(sim)
@@ -91,17 +90,10 @@ function _report!(sim)
         append!(sv, ((n, string(v)) for (n, v) ∈ vals))
         ProgressMeter.next!(st.bar; showvalues=sv)
     end
-    _report_due(sim, _control(sim).report) || return
+    (c.step == 1) | due!(sim.due.report, c) || return
     line = _report_line(sim, vals)
     st.logio === nothing || (println(st.logio, line); flush(st.logio))
     st.bar === nothing && println(line)
-end
-
-_report_due(sim, r::Iterations) = sim.clock.step % r.n == 0 || sim.clock.step == 1
-function _report_due(sim, r::TimeInterval)
-    due = sim.clock.time - sim.state.report_time >= r.t
-    due && (sim.state.report_time = sim.clock.time)
-    due
 end
 
 function _report_line(sim, vals)

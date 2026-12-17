@@ -154,6 +154,15 @@ simulation is built. Every algorithm accepts `Euler()`; another scheme only wher
 supports(::Type{<:AbstractAlgorithm}, scheme) = false
 supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
 
+"""
+    output_fields(solver, fields)
+
+The fields written with the results: `fields`, the `name => field` pairs marked on the region, in
+order, by default. An algorithm adds work fields or fields derived at write time (the polar
+velocity of `SIMPLE_MRF`). Optional.
+"""
+output_fields(solver::Bound, fields) = fields
+
 # Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false

@@ -26,9 +26,11 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     old_levels::Vector{Pair} # field => its old level, made by old()
     initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
     step_start::Vector{Function} # registered by on_step_start!
+    output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields, numerics,
-    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[])
+    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
+    Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -124,7 +126,16 @@ before the driver shifts and predicts the old levels: work that needs the finish
 """
 on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
 
-# predict!, old and on_step_start! stay unexported: interim until models declare their fields (8b); predict! would clash
+"""
+    output!(region, name, field)
+
+Marks `field` for output: the writer writes it with the results under `name`, after the fields marked
+before it. Until models declare their fields (stage 7a) the adapter marks what today's cases write;
+an algorithm adds its work fields at write time (`output_fields`).
+"""
+output!(r::Region, name::Symbol, field) = (push!(r.output, name => field); nothing)
+
+# predict!, old, on_step_start! and output! stay unexported: interim until models declare their fields (8b); predict! would clash
 # with StatsAPI
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero

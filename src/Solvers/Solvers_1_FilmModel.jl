@@ -14,8 +14,8 @@ default_algorithm(::EFM, ::Transient) = FilmModel()
 max_outer_loops(::Type{<:FilmModel}) = 1
 slots(::Type{<:FilmModel}) = ()
 step_dt(solver::Bound{<:FilmModel}) = time_step(solver.dt_control)
-save_fields(solver::Bound{<:FilmModel}, writer, step, time) =
-    save_output(solver.model, writer, step, time, solver.config, solver.w)
+# the wetting field is written after the film's fields
+output_fields(solver::Bound{<:FilmModel}, fields) = [fields; :w => solver.w]
 
 function setup(::FilmModel, state)
     (; model, config) = state
@@ -601,18 +601,6 @@ end
 end
 
 
-function ModelPhysics.save_output(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, outputWriter, iteration, time, config, w
-    ) where {T,F,SO,M<:EFM,Tu,E,D,BI}
-    args = (
-            ("U", model.momentum.U), 
-            ("h", model.momentum.h),
-            ("w", w)
-        )
-    
-    write_results(iteration, time, model.domain, outputWriter, config.boundaries, args...)
-end
-
 function getDf!(Df, rDf, hf, wf, gNormalf, config)
     launch!(_getDf!, length(hf), Df, rDf, hf, wf, gNormalf)
 end
@@ -1006,4 +994,3 @@ end
         phif[fID] -= Df[fID] * area * snGrad
     end
 end
-

@@ -57,6 +57,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
     append!(region.output, r.output)
     solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware)
+    foreach(p -> any(q -> q.first === p.first, region.restart) || push!(region.restart, p), r.restart) # the monitors'
     levels = TimeLevels(region, sim.transient)
     typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))

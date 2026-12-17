@@ -64,3 +64,4 @@ function update!(RS::ReynoldsStress, region)
 end
 
 outputs(RS::ReynoldsStress) = (RS.name => RS.rs,)
+accumulated_fields(m::ReynoldsStress) = (Symbol(m.name) => m.rs, Symbol(m.name, :_mean) => m.mean, Symbol(m.name, :_mean_sq) => m.mean_sq)

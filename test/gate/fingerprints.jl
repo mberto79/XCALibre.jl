@@ -8,49 +8,6 @@ import XCALibre.Distribute as D
 
 include(joinpath(@__DIR__, "cases.jl"))
 
-# name => (case, iterations, keywords, distributed); a cell without a distributed path must refuse a
-# distributed mesh with an error
-cell(case, n, kw=(;); distributed=true) = (; case, n, kw, distributed)
-const CELLS = [
-    "heat_steady" => cell(conduction, 6),
-    "heat_transient_tri" => cell(conduction, 6, (transient=true, mesh=channel_mesh(cells=:tri))),
-    "heat_tet_orthogonal" => cell(conduction, 4, (mesh=test_mesh_3d(4, 3, 3; jitter=0.15, cells=:tet), laplacian=Orthogonal)),
-    "heat_corrected" => cell(conduction, 4, (laplacian=Corrected,)),
-    "simple_laminar" => cell(incompressible, 8),
-    "simple_laminar_tri" => cell(incompressible, 8, (mesh=channel_mesh(cells=:tri),)),
-    "simple_orthogonal" => cell(incompressible, 8, (laplacian=Orthogonal,)),
-    "simple_corrected" => cell(incompressible, 8, (laplacian=Corrected,)),
-    "simple_komega_variant" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), variant=true)),
-    "simple_komega_ts0" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), transpose_stress=false)),
-    "simplec_sst_wallfn" => cell(incompressible, 8, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)), wallfn=true, consistent=true)),
-    "simple_lke_variant" => cell(incompressible, 8, (turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true); distributed=false),
-    "simple_periodic" => cell(periodic_channel, 8),
-    "simple_hex" => cell(channel_3d, 6),
-    "simple_tet" => cell(channel_3d, 6, (cells=:tet,)),
-    "piso_laminar_variant" => cell(incompressible, 6, (transient=true, variant=true)),
-    "piso_komega" => cell(incompressible, 6, (turbulence=RANS{KOmega}(), transient=true)),
-    "piso_outer2_relax" => cell(incompressible, 6, (transient=true, outer_loops=2, relax=(0.7, 0.9, 0.8))),
-    "piso_cn" => cell(incompressible, 6, (transient=true, time_scheme=CrankNicolson)),
-    "les_smagorinsky_nc0" => cell(les, 4; distributed=false),
-    "les_wale" => cell(les, 4, (turbulence=LES{WALE}(),)),
-    "les_kequation_variant" => cell(les, 4, (turbulence=LES{KEquation}(), variant=true); distributed=false),
-    "csimple_he_variant" => cell(compressible, 8, (fluid=Compressible, transient=false, variant=true); distributed=false),
-    "csimple_internal_nc0_pref" => cell(compressible, 8, (fluid=Compressible, transient=false, energy=InternalEnergy,
-        ncorrectors=0, pref=100000.0); distributed=false),
-    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=RANS{KOmega}(), consistent=true); distributed=false),
-    "cpiso_he" => cell(compressible, 6; distributed=false),
-    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, ncorrectors=1, relax=0.8); distributed=false),
-    "cpiso_nc0_pref" => cell(compressible, 6, (pref=100000.0,); distributed=false),
-    "mrf" => cell(mrf, 8; distributed=false),
-    "godunov_laminar" => cell(godunov, 10),
-    "godunov_sst" => cell(godunov, 10, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)),)),
-    "film" => cell(film, 6; distributed=false),
-    "film_periodic" => cell(film, 6, (periodic=true,); distributed=false),
-    "vof" => cell(multiphase, 6; distributed=false),
-    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true); distributed=false),
-    "mixture" => cell(multiphase, 6, (mixture=true,); distributed=false),
-]
-
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant
 _arrays(f::AbstractScalarField) = (_host(f.values),)
@@ -129,14 +86,7 @@ const FILES_MAKE = get(ENV, "XCAL_FILES_MAKE", "0") == "1"
 const WRITE_EVERY = 3
 const CL = Base.CoreLogging
 
-# run-time post-processing written with the fields; PP_CELLS run in the file check only
-function pp_2d(tb, model)
-    (; U, p) = model.momentum
-    host = tb.name === :cuda ? channel_mesh() : model.domain
-    [FieldAverage(U; name="U_mean"), FieldRMS(p; name="p_rms", start=2e-4), ReynoldsStress(U), Qcriterion(U),
-        Probe(U, host; location=[0.03, 0.01, 0.0], name="probe_U")]
-end
-pp_3d(tb, model) = [FieldAverage(model.momentum.U; name="U_mean"), FieldRMS(model.momentum.p; name="p_rms", start=2)]
+# PP_CELLS run in the file check only
 const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,); distributed=false), pp_2d),
     "pp_simple_hex" => (cell(channel_3d, 6), pp_3d)]
 

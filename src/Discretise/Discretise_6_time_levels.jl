@@ -56,6 +56,18 @@ function Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState})
     Time{CrankNicolson,typeof(s)}(s)
 end
 
+const CNTerm = Operator{<:Any,<:Any,<:Any,<:Time{CrankNicolson,<:CNState}}
+
+# the levels a Crank-Nicolson term holds until 8b: arrays (restart data of its region) and the step they are at
+time_state_arrays(term) = ()
+time_state_arrays(t::CNTerm) = (:cn_old => t.type.state.old, :cn_ddt0 => t.type.state.ddt0)
+checkpoint_state(t::CNTerm) = (; t.type.state.levels.step, t.type.state.levels.valid)
+function restore_state!(t::CNTerm, data::NamedTuple)
+    l = t.type.state.levels
+    l.step, l.valid = data.step, data.valid
+    nothing
+end
+
 """
     time_level!(term, prev, rho_prev, clock)
 

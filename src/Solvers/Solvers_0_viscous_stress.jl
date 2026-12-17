@@ -26,6 +26,7 @@ end
 # the case option transpose_stress=false leaves out the explicit part
 function viscous_stress(state, mu, U, cell)
     cell_view!(state.region, mu, cell)
+    restart_data!(state.region, :stress_viscosity, mu) # the end of a step updates it for the next
     get(state, :transpose_stress, true) ? ViscousStress(mu, U) : _viscous_stress(mu, U, nothing, false)
 end
 
@@ -37,3 +38,7 @@ function flow_bindings(state, fields; pf)
     bindings = Bindings(; region=state.region, schemes, boundaries, fields)
     bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
 end
+
+# read by the next iteration before it rewrites them (the flow model declares them from 7a)
+flow_restart_data!(region, mdotf, ∇p, gradU) =
+    foreach(((n, f),) -> restart_data!(region, n, f), (:mdotf => mdotf, :gradU => gradU.result, :gradp => ∇p.result))

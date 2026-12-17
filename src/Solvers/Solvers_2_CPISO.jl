@@ -32,6 +32,7 @@ function setup(algorithm::CPISO, state)
     (; model, config) = state
     Psi = ScalarField(model.domain)
     base = compressible_setup(algorithm, state; psi=Psi)
+    restart_data!(state.region, :Psi, Psi) # the Crank–Nicolson old level reads it at the step start
     mesh = model.domain
     (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
     config = base.config

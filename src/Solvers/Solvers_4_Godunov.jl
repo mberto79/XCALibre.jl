@@ -1280,6 +1280,14 @@ function setup(::GODUNOV, state)
     nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
     dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false,
         dt=state.region.clock.dt)
+    # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
+    restart_data!(state.region, :rhoU, workspace.rhoU)
+    restart_data!(state.region, :rhoE, workspace.rhoE)
+    # the end of a step computes them for the next
+    foreach(((n, f),) -> restart_data!(state.region, n, f),
+        (:gradU => gradU.result, :gradT => gradT.result, :gradRho => gradRho.result, :gradP => gradP.result,
+        :mueff => mueff,
+        :kappa_eff => kappa_eff))
     (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
@@ -1557,6 +1565,16 @@ _force_log(::Nothing) = nothing
 _force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
     (iteration=Int[], pressure=Vector{Vector{Float64}}(), viscous=Vector{Vector{Float64}}())
     for _ ∈ forces.patches))
+
+# the time-step control and the length of the force history
+checkpoint_state(s::Bound{<:GODUNOV}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
+function restore_state!(s::Bound{<:GODUNOV}, data::NamedTuple)
+    restore_state!(s.dt_control, data.dt_control)
+    isnothing(s.force_log) || foreach((h, n) -> foreach(v -> resize!(v, n), h), s.force_log, data.forces)
+    nothing
+end
+_logged(::Nothing) = nothing
+_logged(log) = map(h -> length(h.iteration), log)
 
 _log_forces!(::Nothing, forces, iteration, time, model, config) = nothing
 function _log_forces!(log, forces, iteration, time, model, config)

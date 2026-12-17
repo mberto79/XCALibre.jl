@@ -70,6 +70,7 @@ function incompressible_setup(algorithm, state; source=nothing)
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
+    flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,
         ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
 end

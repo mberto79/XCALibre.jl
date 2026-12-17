@@ -115,8 +115,14 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
             isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old)..., limit, stress,
         _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
     register!(region, e)
+    foreach(((k, a),) -> restart_data!(region, Symbol(name, :_, k), a), Discretise.time_state_arrays(time_term))
     e
 end
+
+# the state of its Time term (until the time levels live in the region, 8b) and of its linear solver
+checkpoint_state(e::Equation) = (; time=checkpoint_state(e.time_term), solver=checkpoint_state(e.eqn.solver))
+restore_state!(e::Equation, data::NamedTuple) = (restore_state!(e.time_term, data.time);
+    restore_state!(e.eqn.solver, data.solver))
 
 # the old levels the Time term reads: given (one level), or all from the region's store
 function _old_levels(term, region, name, old, rho_old)

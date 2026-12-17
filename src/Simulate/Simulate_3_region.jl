@@ -27,10 +27,11 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
     step_start::Vector{Function} # registered by on_step_start!
     output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
+    restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields, numerics,
     models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
-    Pair{Symbol,Any}[])
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -135,7 +136,48 @@ an algorithm adds its work fields at write time (`output_fields`).
 """
 output!(r::Region, name::Symbol, field) = (push!(r.output, name => field); nothing)
 
-# predict!, old, on_step_start! and output! stay unexported: interim until models declare their fields (8b); predict! would clash
+"""
+    restart_data!(region, name, field)
+
+Marks `field` (or a tuple of arrays) as state `region` carries from one step to the next, under `name`:
+`snapshot` copies it and `restore!` puts it back. The cell and face fields of the region are restart
+data already; a component marks what else it cannot rebuild (a face flux, the running mean of a monitor).
+Until models declare their fields (stage 7a) the algorithm that allocates such a field marks it.
+"""
+function restart_data!(r::Region, name::Symbol, field)
+    i = findfirst(p -> p.first === name, r.restart)
+    isnothing(i) || r.restart[i].second === field || throw(ArgumentError(
+        "restart data $name is registered for another field; give this one another name"))
+    isnothing(i) && push!(r.restart, name => field)
+    nothing
+end
+restart_data!(::Nothing, name, field) = nothing
+
+# NEW SECTION. Fields carried from step to step
+
+_carried(::Union{ScalarField,VectorField,TensorField,FaceScalarField,FaceVectorField}) = true
+_carried(_) = false
+
+"""
+    state_fields(region)
+
+`name => field` pairs of every field `region` carries from one step to the next: its cell and face fields, the
+restart data marked with `restart_data!`, then each field the driver keeps old levels of and those
+levels (`<name>_0`, `<name>_0_0`). A field without a name takes `level<i>`, its place in the list.
+"""
+function state_fields(r::Region)
+    list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
+    known(f) = findfirst(p -> p.second === f, list)
+    add!(name, f) = (isnothing(known(f)) && push!(list, name => f); list[known(f)].first)
+    foreach(((n, f),) -> add!(n, f), r.restart)
+    for (f, o) ∈ r.old_levels
+        name = add!(Symbol(:level, length(list) + 1), f)
+        add!(Symbol(name, :_0), o)
+    end
+    list
+end
+
+# predict!, old, on_step_start!, output! and restart_data! stay unexported: interim until models declare their fields (8b); predict! would clash
 # with StatsAPI
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero

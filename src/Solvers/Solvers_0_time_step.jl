@@ -103,6 +103,13 @@ function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
     return nothing
 end
 
+# the step and the Courant numbers it was set from are carried to the next step
+checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant)
+function restore_state!(c::TimeStepControl, data::NamedTuple)
+    c.dt, c.max_rate, c.courant = data.dt, data.max_rate, data.courant
+    nothing
+end
+
 time_step(ctrl::TimeStepControl) = ctrl.dt
 courant_numbers(ctrl::TimeStepControl) = ctrl.courant
 

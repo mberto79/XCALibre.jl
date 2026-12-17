@@ -273,6 +273,15 @@ using XCALibre.Testing
 test_monitor(MyMonitor(:p; every=Iterations(2)), () -> cavity_case(transient=true))
 ```
 
+## State carried between steps
+
+`snapshot(sim)` copies, and `restore!(sim, s)` puts back, everything a run carries from one step to the next; the checkpoint writer reads the same list. It has two parts, and a component is restart-complete when what it reads before writing in a step is in one of them:
+
+- fields, `XCALibre.Simulate.state_fields(region)`: the cell and face fields of `region.fields`, the old levels the driver keeps, and what a component marks with `XCALibre.Simulate.restart_data!(region, name, field)` where it allocates it (a face flux, gradients an iteration starts from, the running mean of a monitor). Mark only what cannot be rebuilt from the other fields.
+- other state, `checkpoint_state(x)` and `restore_state!(x, data)` (from `XCALibre.ModelFramework`, both or neither): a `NamedTuple` of numbers and small arrays (a time-step control, a sample count, the step stamp of a Crank–Nicolson term). The driver asks the algorithm (each part `setup` returned), the equations of the region and the monitors.
+
+The clock, schedules and run log are the driver's. `restore!` does not run `start!` again: a restored run continues from its face flux and old levels. `test/gate/restart.jl` checks every algorithm, model and time scheme: a snapshot, ten steps, `restore!` and the same ten steps repeat bitwise. Series files are not cut back by `restore!`.
+
 ## Implementing new models
 ---
 

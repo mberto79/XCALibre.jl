@@ -51,3 +51,23 @@ struct StepData{T<:Real}
 end
 StepData(c::Clock{T}) where T = StepData{T}(c.time, c.dt,
     iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.taken, c.history, c.time)
+
+# NEW SECTION. State a component carries from one step to the next, besides its fields
+
+"""
+    checkpoint_state(x)
+
+State of `x` that is not a field, as a `NamedTuple` of numbers and small arrays, put back by
+`restore_state!(x, data)`; `nothing` (the default) when `x` has none. A snapshot and a checkpoint hold
+it; field-sized state is registered as restart data of the region instead.
+"""
+checkpoint_state(x) = nothing
+
+"""
+    restore_state!(x, data)
+
+Puts back the state `checkpoint_state(x)` returned. Required with `checkpoint_state`.
+"""
+restore_state!(x, ::Nothing) = nothing
+restore_state!(x, data) = throw(ArgumentError(
+    "$(nameof(typeof(x))) has state (`checkpoint_state`) but no `restore_state!` method to put it back"))

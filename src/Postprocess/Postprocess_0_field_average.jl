@@ -5,7 +5,12 @@ export FieldAverage
 # a monitor that averages samples: FieldAverage, FieldRMS, ReynoldsStress
 abstract type AbstractAccumulator <: AbstractMonitor end
 
-setup(m::AbstractAccumulator, region) = (m.samples[] = 0; m) # a new simulation starts a new average
+# a new simulation starts a new average; its arrays are carried from step to step
+function setup(m::AbstractAccumulator, region)
+    m.samples[] = 0
+    foreach(((n, f),) -> restart_data!(region, n, f), accumulated_fields(m))
+    m
+end
 checkpoint_state(m::AbstractAccumulator) = (samples=m.samples[],)
 restore_state!(m::AbstractAccumulator, data) = (m.samples[] = data.samples; nothing)
 _next_sample!(m::AbstractAccumulator) = (m.samples[] += 1)
@@ -66,3 +71,4 @@ function update!(avg::FieldAverage, region)
 end
 
 outputs(avg::FieldAverage) = (avg.name => avg.mean,)
+accumulated_fields(avg::FieldAverage) = (Symbol(avg.name) => avg.mean,)

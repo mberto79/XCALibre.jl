@@ -18,6 +18,7 @@ _components(f::Union{ScalarField,FaceScalarField}) = (f.values,)
 _components(f::Union{VectorField,FaceVectorField}) = (f.x.values, f.y.values, f.z.values)
 _components(f::TensorField) = (f.xx.values, f.xy.values, f.xz.values, f.yx.values,
     f.yy.values, f.yz.values, f.zx.values, f.zy.values, f.zz.values)
+_components(f::SymmetricTensorField) = (f.xx.values, f.xy.values, f.xz.values, f.yy.values, f.yz.values, f.zz.values)
 _components(::ConstantScalar) = ()
 
 # component arrays of a field, of its old levels (per component, the tuple of levels: old(φ), old(φ, 2), ...), where

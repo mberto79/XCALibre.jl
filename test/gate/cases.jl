@@ -3,7 +3,7 @@
 
 using XCALibre.Testing
 
-tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
+tight(solver, relax; preconditioner=Jacobi(), kw...) = SolverSetup(; solver, preconditioner, convergence=1e-15, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
 const U_IN, K_IN, W_IN = 0.5, 0.01, 100.0
@@ -33,7 +33,7 @@ per field.
 """
 function incompressible(tb; iterations, turbulence=RANS{Laminar}(), transient=false, dt=2e-4,
         time_scheme=transient ? Euler : SteadyState, mesh=channel_mesh(), dmesh=backend_mesh(tb, mesh), variant=false,
-        laplacian=Linear, wallfn=false, relax=nothing, kw...)
+        laplacian=Linear, wallfn=false, relax=nothing, p_preconditioner=Jacobi(), kw...)
     model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=1e-5),
         turbulence=turbulence, energy=Energy{Isothermal}(), domain=dmesh)
     rans = turbulence isa RANS && !(turbulence isa RANS{Laminar})
@@ -43,7 +43,7 @@ function incompressible(tb; iterations, turbulence=RANS{Laminar}(), transient=fa
     lim = (U=MFaceBased(), p=CellBased(), k=Venkatakrishnan(5.0), omega=FaceBased())
     sch(n; d=true) = variant ? Schemes(time=ts, divergence=d ? div(n) : Linear, laplacian=laplacian, limiter=get(lim, n, nothing)) :
         Schemes(time=ts, divergence=d ? Upwind : Linear, laplacian=laplacian)
-    solvers = (U=tight(Bicgstab(), rU), p=tight(Cg(), rp))
+    solvers = (U=tight(Bicgstab(), rU), p=tight(Cg(), rp; preconditioner=p_preconditioner))
     schemes = (U=sch(:U), p=sch(:p; d=false))
     if rans
         solvers = (; solvers..., k=tight(Bicgstab(), rt), omega=tight(Bicgstab(), rt))
@@ -91,7 +91,8 @@ end
 
 # weakly compressible or compressible channel with a heated wall
 function compressible(tb; iterations, fluid=WeaklyCompressible, transient=true, dt=1e-4,
-        energy=SensibleEnthalpy, turbulence=RANS{Laminar}(), mesh=channel_mesh(), variant=false, relax=nothing, kw...)
+        energy=SensibleEnthalpy, turbulence=RANS{Laminar}(), mesh=channel_mesh(), variant=false, relax=nothing,
+        time_scheme=transient ? Euler : SteadyState, kw...)
     cp, Tref, p0, T0 = 1005.0, 288.15, 100000.0, 300.0
     dmesh = backend_mesh(tb, mesh)
     model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{fluid}(nu=1e-4, cp=cp, gamma=1.4, Pr=0.7),
@@ -101,7 +102,7 @@ function compressible(tb; iterations, fluid=WeaklyCompressible, transient=true, 
         p=[Extrapolated(:left), Dirichlet(:right, p0), Wall(:bottom), Symmetry(:top)],
         he=[FixedTemperature(:left, T=T0, Enthalpy(cp=cp, Tref=Tref)), Extrapolated(:right),
             FixedTemperature(:bottom, T=330.0, Enthalpy(cp=cp, Tref=Tref)), Symmetry(:top)])
-    ts = transient ? Euler : SteadyState
+    ts = time_scheme
     r = something(relax, transient ? 1.0 : 0.7)
     solvers = (U=tight(Bicgstab(), r), p=tight(Cg(), transient ? 1.0 : 0.3), he=tight(Bicgstab(), r))
     d2(lim) = variant ? Schemes(divergence=LinearUpwind(), limiter=lim, time=ts) : Schemes(divergence=Upwind, time=ts)
@@ -130,14 +131,15 @@ function compressible(tb; iterations, fluid=WeaklyCompressible, transient=true, 
 end
 
 # heat conduction in a solid, `T` fixed on left and bottom
-function conduction(tb; iterations, transient=false, mesh=channel_mesh(), laplacian=Linear, kw...)
+function conduction(tb; iterations, transient=false, mesh=channel_mesh(), laplacian=Linear,
+        time_scheme=transient ? Euler : SteadyState, kw...)
     dmesh = backend_mesh(tb, mesh)
     model = Physics(time=transient ? Transient() : Steady(), solid=Solid{Uniform}(k=10.0, cp=500.0, rho=8000.0),
         energy=Energy{Conduction}(), domain=dmesh)
     names = boundary_names(mesh)
     T = [n === :left ? Dirichlet(n, 10.0) : n === :bottom ? Dirichlet(n, 20.0) : Zerogradient(n) for n ∈ names]
     runtime = Runtime(iterations=iterations, write_interval=-1, time_step=transient ? 0.1 : 1)
-    config = Configuration(solvers=tight(Cg(), 1.0), schemes=Schemes(time=transient ? Euler : SteadyState, laplacian=laplacian),
+    config = Configuration(solvers=tight(Cg(), 1.0), schemes=Schemes(time=time_scheme, laplacian=laplacian),
         runtime=runtime, hardware=backend_hardware(tb), boundaries=assign(region=dmesh, (; T)))
     initialise!(model.energy.T, 15.0)
     model, config, (; kw...)
@@ -281,3 +283,57 @@ function multiphase(tb; iterations, mixture=false, periodic=false, variant=false
     initialise!(model.fluid.alpha, alpha)
     model, config, (; kw...)
 end
+
+# NEW SECTION: the fingerprint cells
+
+# name => (case, iterations, keywords, distributed); a cell without a distributed path must refuse a
+# distributed mesh with an error
+cell(case, n, kw=(;); distributed=true) = (; case, n, kw, distributed)
+const CELLS = [
+    "heat_steady" => cell(conduction, 6),
+    "heat_transient_tri" => cell(conduction, 6, (transient=true, mesh=channel_mesh(cells=:tri))),
+    "heat_tet_orthogonal" => cell(conduction, 4, (mesh=test_mesh_3d(4, 3, 3; jitter=0.15, cells=:tet), laplacian=Orthogonal)),
+    "heat_corrected" => cell(conduction, 4, (laplacian=Corrected,)),
+    "simple_laminar" => cell(incompressible, 8),
+    "simple_laminar_tri" => cell(incompressible, 8, (mesh=channel_mesh(cells=:tri),)),
+    "simple_orthogonal" => cell(incompressible, 8, (laplacian=Orthogonal,)),
+    "simple_corrected" => cell(incompressible, 8, (laplacian=Corrected,)),
+    "simple_komega_variant" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), variant=true)),
+    "simple_komega_ts0" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), transpose_stress=false)),
+    "simplec_sst_wallfn" => cell(incompressible, 8, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)), wallfn=true, consistent=true)),
+    "simple_lke_variant" => cell(incompressible, 8, (turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true); distributed=false),
+    "simple_periodic" => cell(periodic_channel, 8),
+    "simple_hex" => cell(channel_3d, 6),
+    "simple_tet" => cell(channel_3d, 6, (cells=:tet,)),
+    "piso_laminar_variant" => cell(incompressible, 6, (transient=true, variant=true)),
+    "piso_komega" => cell(incompressible, 6, (turbulence=RANS{KOmega}(), transient=true)),
+    "piso_outer2_relax" => cell(incompressible, 6, (transient=true, outer_loops=2, relax=(0.7, 0.9, 0.8))),
+    "piso_cn" => cell(incompressible, 6, (transient=true, time_scheme=CrankNicolson)),
+    "les_smagorinsky_nc0" => cell(les, 4; distributed=false),
+    "les_wale" => cell(les, 4, (turbulence=LES{WALE}(),)),
+    "les_kequation_variant" => cell(les, 4, (turbulence=LES{KEquation}(), variant=true); distributed=false),
+    "csimple_he_variant" => cell(compressible, 8, (fluid=Compressible, transient=false, variant=true); distributed=false),
+    "csimple_internal_nc0_pref" => cell(compressible, 8, (fluid=Compressible, transient=false, energy=InternalEnergy,
+        ncorrectors=0, pref=100000.0); distributed=false),
+    "csimplec_komega" => cell(compressible, 8, (transient=false, turbulence=RANS{KOmega}(), consistent=true); distributed=false),
+    "cpiso_he" => cell(compressible, 6; distributed=false),
+    "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, ncorrectors=1, relax=0.8); distributed=false),
+    "cpiso_nc0_pref" => cell(compressible, 6, (pref=100000.0,); distributed=false),
+    "mrf" => cell(mrf, 8; distributed=false),
+    "godunov_laminar" => cell(godunov, 10),
+    "godunov_sst" => cell(godunov, 10, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)),)),
+    "film" => cell(film, 6; distributed=false),
+    "film_periodic" => cell(film, 6, (periodic=true,); distributed=false),
+    "vof" => cell(multiphase, 6; distributed=false),
+    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true); distributed=false),
+    "mixture" => cell(multiphase, 6, (mixture=true,); distributed=false),
+]
+
+# run-time post-processing of the fingerprint cells
+function pp_2d(tb, model)
+    (; U, p) = model.momentum
+    host = tb.name === :cuda ? channel_mesh() : model.domain
+    [FieldAverage(U; name="U_mean"), FieldRMS(p; name="p_rms", start=2e-4), ReynoldsStress(U), Qcriterion(U),
+        Probe(U, host; location=[0.03, 0.01, 0.0], name="probe_U")]
+end
+pp_3d(tb, model) = [FieldAverage(model.momentum.U; name="U_mean"), FieldRMS(model.momentum.p; name="p_rms", start=2)]

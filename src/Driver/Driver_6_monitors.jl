@@ -60,19 +60,6 @@ outputs(m::AbstractMonitor) = ()
 
 finish!(m::AbstractMonitor, region) = nothing
 
-"""
-    checkpoint_state(x)
-
-State of `x` that is not a field, as a `NamedTuple` of numbers and small arrays, put back by
-`restore_state!(x, data)`; `nothing` (the default) when `x` has none.
-"""
-checkpoint_state(m::AbstractMonitor) = nothing
-
-"""
-    restore_state!(x, data)
-
-Puts back the state `checkpoint_state(x)` returned. Required with `checkpoint_state`.
-"""
 restore_state!(m::AbstractMonitor, ::Nothing) = nothing
 restore_state!(m::AbstractMonitor, data) = throw(MissingMethodError(:restore_state!, typeof(m),
     "It has state (`checkpoint_state`): define `restore_state!(monitor::$(nameof(typeof(m))), data)` to put it back."))

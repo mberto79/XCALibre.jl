@@ -49,3 +49,4 @@ function update!(RMS::FieldRMS, region)
 end
 
 outputs(RMS::FieldRMS) = (RMS.name => RMS.rms,)
+accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_mean) => m.mean, Symbol(m.name, :_mean_sq) => m.mean_sq)

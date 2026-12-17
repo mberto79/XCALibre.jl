@@ -1,0 +1,120 @@
+export snapshot, restore!
+
+# NEW SECTION. State carried from step to step
+
+"""
+    Snapshot
+
+The state of a `Simulation` between two steps, held in memory (on the device of its fields): made by
+`snapshot(sim)`, put back by `restore!(sim, s)`. `fields`: `name => copies of the component arrays` of
+every field the region carries (`state_fields`); `state`: what is not a field, per component.
+"""
+struct Snapshot{S<:NamedTuple}
+    fields::Vector{Pair{Symbol,Tuple}}
+    state::S
+end
+
+Base.show(io::IO, s::Snapshot) = print(io, "Snapshot(step=", s.state.clock.step, ", time=", s.state.clock.time,
+    ", ", length(s.fields), " fields)")
+
+# component arrays of a field or of a tuple of arrays (state kept outside the registry until 8b)
+_components(a::AbstractArray) = (a,)
+_components(t::Tuple) = t
+
+"""
+    run_state(sim)
+
+What `sim` carries from one step to the next besides its fields, one entry per component: the clock,
+the schedules, the monitors, the algorithm and the equations (`checkpoint_state` of each) and the log.
+"""
+function run_state(sim::Simulation)
+    c = sim.clock
+    (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
+        monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor)), sim.monitors),
+        algorithm=checkpoint_state(sim.algorithm), equations=_equations_state(sim.region.equations),
+        log=checkpoint_state(sim.log))
+end
+_next(d::Due) = d.next
+_next(::Nothing) = nothing
+
+_equations_state(equations) = Tuple(checkpoint_state(e) for e ∈ equations)
+
+"""
+    snapshot(sim)
+
+A copy, in memory, of the state `sim` carries from one step to the next: fields and their old levels,
+the face flux and what else components carry (time-step control, monitor accumulators), the clock, the
+schedules and the log. Taken between steps (before `start_run!`, between `step!`s or after `finish!`);
+`restore!(sim, s)` returns `sim` to it, and the steps that follow repeat those taken after it. Files
+written in between are not changed.
+"""
+snapshot(sim::Simulation) = _launched(sim) do
+    Snapshot(Pair{Symbol,Tuple}[n => map(copy, _components(f)) for (n, f) ∈ state_fields(sim.region)],
+        deepcopy(run_state(sim)))
+end
+
+"""
+    restore!(sim, s::Snapshot)
+
+Returns `sim` to the state of the snapshot `s` (taken of `sim` with `snapshot`): fields, clock,
+schedules, monitors, log. A run continues from it without starting afresh: the next step reads the
+restored face flux and old levels. Called between steps, in a run or between runs.
+"""
+function restore!(sim::Simulation, s::Snapshot)
+    fields = state_fields(sim.region)
+    first.(fields) == first.(s.fields) || throw(ArgumentError(
+        "restore!: the snapshot holds the fields $(join(first.(s.fields), ", ")), this simulation carries " *
+        join(first.(fields), ", ")))
+    _launched(sim) do
+        foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), fields, s.fields)
+    end
+    st = s.state
+    c = sim.clock
+    c.time, c.dt, c.dt_prev, c.step, c.history = st.clock
+    foreach((d, n) -> d === nothing || (d.next = n), sim.due, st.due)
+    foreach((m, d) -> (m.due.next = d.due; restore_state!(m.monitor, d.state)), sim.monitors, st.monitors)
+    restore_state!(sim.algorithm, st.algorithm)
+    foreach(restore_state!, sim.region.equations, st.equations)
+    restore_state!(sim.log, st.log)
+    _restore_status!(sim, st.status)
+    sim
+end
+
+# a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,
+# not yet finished, whatever stop its last step met) or at the next
+function _restore_status!(sim, status)
+    in_run = sim.state.sigint
+    if status === :ready
+        in_run ? (_launched(() -> start!(sim.algorithm), sim); sim.status = :running) : (sim.status = :ready)
+    else
+        sim.status = in_run ? :running : status === :running ? :stopped : status
+    end
+    nothing
+end
+
+# NEW SECTION. State of the algorithm and of the log
+
+# the state of each part `setup` returned (a time-step control); equations are kept by the region
+function checkpoint_state(b::Bound)
+    parts = getfield(b, :parts)
+    names = Tuple(k for k ∈ keys(parts) if !(parts[k] isa AbstractBoundEquation) && checkpoint_state(parts[k]) !== nothing)
+    isempty(names) ? nothing : NamedTuple{names}(map(k -> checkpoint_state(parts[k]), names))
+end
+restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))
+
+# the log as long as it was: entries of later steps are dropped
+checkpoint_state(log::RunLog) = (; names=copy(log.names), lengths=map(n -> (length(log.series[n].step),
+    length(log.series[n].solves)), log.names), log.non_finite, log.seconds)
+function restore_state!(log::RunLog, data)
+    series = getfield(log, :series)
+    foreach(n -> n ∈ data.names || delete!(series, n), log.names)
+    copy!(getfield(log, :names), data.names)
+    for (n, (steps, solves)) ∈ zip(data.names, data.lengths)
+        s = series[n]
+        foreach(v -> resize!(v, steps), (s.step, s.initial_residual, s.final_residual, s.iterations))
+        resize!(s.solves, solves)
+    end
+    log.non_finite = data.non_finite
+    log.seconds = data.seconds
+    nothing
+end

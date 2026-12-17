@@ -108,6 +108,7 @@ function compressible_setup(algorithm, state; psi=nothing)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
+    flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, rhorDf, mueff, nueff, divHv, pconv,
         ∇p, gradU, U_eqn, p_eqn, energyModel, turbulenceModel, Hv, rD, Psif)
 end

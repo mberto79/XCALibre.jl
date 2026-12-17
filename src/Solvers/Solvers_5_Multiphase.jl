@@ -44,6 +44,7 @@ function setup(algorithm::MULTIPHASE, state)
     grad!(∇p_rgh)
 
     mdotf = FaceScalarField(mesh)
+    flow_restart_data!(state.region, mdotf, ∇p_rgh, gradU)
     rhoPhi = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
@@ -121,6 +122,7 @@ function setup(algorithm::MULTIPHASE, state)
         diameter = mp_model.diameter
         tau_d = (rho2_val * diameter^2) / (18.0 * mu1_val + eps()) # assumes constant values for now
         Ur, Urf = VectorField(mesh), FaceVectorField(mesh)
+        restart_data!(state.region, :Ur, Ur) # the drift velocity of the step before
         (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
             tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
             Ur, Urf, ∇Ur=Grad(Ur; region=state.region, bcs=Prefilled(), buffer=Urf),

@@ -207,3 +207,11 @@ function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AM
     launch!(_amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end
+
+# the coarse levels lag the matrix by up to `refresh` solves: the next solves read them as they are
+ModelFramework.checkpoint_state(w::AMGWorkspace) = (; w.refresh_count, w.hierarchy)
+function ModelFramework.restore_state!(w::AMGWorkspace, data)
+    w.refresh_count = data.refresh_count
+    w.hierarchy = deepcopy(data.hierarchy)
+    nothing
+end

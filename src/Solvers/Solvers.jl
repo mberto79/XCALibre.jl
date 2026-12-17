@@ -16,7 +16,7 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old
+using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old, restart_data!
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
@@ -43,7 +43,7 @@ import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
 import XCALibre.Driver: run!, setup, start!, iterate!, built_on, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
-    unready_models, output_fields
+    unready_models, output_fields, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")

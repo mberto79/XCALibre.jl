@@ -15,14 +15,15 @@ using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
 using XCALibre.Discretise
 using XCALibre.Solve
 import XCALibre.Solve: relax!
-import XCALibre.ModelFramework: find_term
+import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate: div_tensor_periodic!
 using XCALibre.Calculate: boundary_gradient
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
-using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass, old, on_step_start!
+using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass, old, on_step_start!,
+    restart_data!
 using XCALibre.Discretise: connection, previous_levels, ddt_weights, OldSum
 using XCALibre.Calculate
 

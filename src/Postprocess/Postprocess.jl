@@ -17,7 +17,7 @@ using XCALibre.Discretise
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: Clock
+using XCALibre.Simulate: Clock, restart_data!
 using XCALibre.Driver
 import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file
 

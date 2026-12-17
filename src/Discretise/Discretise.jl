@@ -19,7 +19,7 @@ using XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
-import XCALibre.ModelFramework: Divergence, Laplacian
+import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!
 # # using XCALibre.Energy
 
 

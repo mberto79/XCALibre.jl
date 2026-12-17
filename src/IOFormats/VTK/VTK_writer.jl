@@ -1,7 +1,8 @@
 export write_results
 export copy_to_cpu
 
-initialise_writer(format::VTK, mesh::Mesh2) = VTKWriter2D(nothing, nothing)
+initialise_writer(format::VTK, mesh::Mesh2) =
+    format.binary ? VTKBinaryWriter(mesh) : VTKWriter2D(nothing, nothing, Collection(".vtk"))
 
 function write_results(
     iteration::TI, time, mesh, meshData::VTKWriter2D, BCs, args...; suffix="") where TI

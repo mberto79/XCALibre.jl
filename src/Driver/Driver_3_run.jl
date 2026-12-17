@@ -274,6 +274,7 @@ function begin_step!(sim::Simulation; dt=nothing)
     c.taken += 1
     c.pass = 1
     c.passes = sim.outer_loops
+    c.land = _next_time(sim.due.output)
     sets_time(solver) && return nothing
     if sim.transient
         new_dt = something(dt, step_dt(solver), c.dt)
@@ -413,6 +414,9 @@ _period(s::TimeInterval) = s.t
 _after(s::Union{Iterations,TimeInterval}, c, origin) =
     origin + (max(fld(_position(s, c) - origin, _period(s)), -1) + 1)*_period(s)
 _after(::AtIteration, c, origin) = typemax(Int)
+# the time an adaptive step lands on: the next point of a time schedule
+_next_time(d::Due{<:Union{TimeInterval,AtTime}}) = d.next
+_next_time(d) = Inf
 _after(::AtTime, c, origin) = Inf
 
 """
@@ -482,6 +486,7 @@ end
 function _write_now!(sim)
     t = _device_time(sim)
     cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
+    add_to_collection!(sim.output.writer, sim.clock.step, sim.clock.time)
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

@@ -16,7 +16,7 @@ end
 built_on(::Type{<:MULTIPHASE}) = :flow
 slots(::Type{<:MULTIPHASE}) = (BeforeFlow(), AfterPhase(), AfterFlow())
 default_algorithm(::Multiphase, ::Transient) = MULTIPHASE()
-step_dt(solver::Bound{<:MULTIPHASE}) = time_step(solver.dt_control)
+step_dt(solver::Bound{<:MULTIPHASE}) = landed_step(solver.dt_control, solver.region.clock)
 update_models!(solver::Bound{<:MULTIPHASE}, ::AfterFlow) = _update_turbulence!(solver)
 
 multiphase_extras(::VOF, mesh) = ()

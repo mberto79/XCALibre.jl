@@ -168,7 +168,8 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
-    signbit(runtime.write_interval) || foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
+    (output isa Output || !signbit(runtime.write_interval)) &&
+        foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
@@ -180,6 +181,7 @@ end
 
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
+_legacy_writer(o::Output, wi) = o # internal until Simulation takes Output (0.8.0)
 
 _writes_flux(solver::Bound) = false
 _writes_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = true

@@ -6,7 +6,8 @@ export Clock, StepData
 Host-side owner of the step data of a run: `time`, `dt` and `dt_prev`; `step`, the time step
 or the outer iteration of a steady run (it continues after a restart); `taken`, the steps taken
 in this run (0 before the first); `history`, the valid old levels the driver keeps (a new run
-continues them); `pass`, the outer pass within the step, of `passes`.
+continues them); `pass`, the outer pass within the step, of `passes`; `land`, a time an adaptive step lands
+on (the next write time, `Inf` for none), set by the driver before each step.
 """
 mutable struct Clock{T<:Real}
     time::T
@@ -17,9 +18,19 @@ mutable struct Clock{T<:Real}
     history::Int
     pass::Int
     passes::Int
+    land::T
 end
 Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real =
-    Clock{T}(T(time), T(dt), T(dt), step, 0, 0, 1, 1)
+    Clock{T}(T(time), T(dt), T(dt), step, 0, 0, 1, 1, T(Inf))
+
+# the step `dt` from clock.time shortened to land on clock.land: the rest of the way when `dt` reaches it, half of
+# it when two steps would (no sliver step); a per-cell array of steps is kept
+function landed(dt::Real, c::Clock)
+    r = c.land - c.time
+    r > 0 || return dt
+    r <= dt*(1 + sqrt(eps(typeof(dt)))) ? oftype(dt, r) : r < 2dt ? oftype(dt, r/2) : dt
+end
+landed(dt::AbstractArray, c::Clock) = dt
 
 """
     first_pass(clock), last_pass(clock)

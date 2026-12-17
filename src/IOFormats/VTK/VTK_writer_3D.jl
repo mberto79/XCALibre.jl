@@ -8,6 +8,7 @@ get_data(arr, backend::KernelAbstractions.CPU) = begin
 end
 
 function initialise_writer(format::VTK, mesh::Mesh3)
+    format.binary && return VTKBinaryWriter(mesh)
     @info "Initialise writer (Store mesh in host memory)"
     # Extract mesh information (copy to CPU if mesh in GPU format)
     backend = _get_backend(mesh)
@@ -125,7 +126,8 @@ function initialise_writer(format::VTK, mesh::Mesh3)
 
     return VTKWriter3D(
         String(take!(header)), 
-        String(take!(footer))
+        String(take!(footer)),
+        Collection(".vtu")
         )
 end
 

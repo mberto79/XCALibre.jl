@@ -108,7 +108,9 @@ function written_files(case, n, kw, format, pp)
     dir
 end
 
-files_in(dir) = Dict(relpath(joinpath(r, f), dir) => read(joinpath(r, f)) for (r, _, fs) ∈ walkdir(dir) for f ∈ fs if f != "log.txt")
+# the collections (results.pvd, results.vtk.series) postdate the references: io_postprocess.jl checks them
+listed(f) = f != "log.txt" && !startswith(f, "results.")
+files_in(dir) = Dict(relpath(joinpath(r, f), dir) => read(joinpath(r, f)) for (r, _, fs) ∈ walkdir(dir) for f ∈ fs if listed(f))
 
 function check_files(name, (; case, n, kw, distributed); pp=nothing)
     isempty(FILES_DIR) && return

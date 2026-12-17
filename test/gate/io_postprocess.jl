@@ -3,7 +3,8 @@
 # Q-criterion and probes off cuda; the monitor contract (schedules, windows, series files, state) on every backend;
 # accumulator windows, Q of solid-body rotation, the hand viscous force, the fields each model writes and test_monitor
 # over today's and the new monitors on the CPU;
-# the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
+# the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and VTK pieces + .pvtu on MPI;
+# binary .vtu against ASCII, the collection of written steps and adaptive steps landing on write times on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
@@ -486,6 +487,18 @@ if TB.name === :cpu
     end
 end
 
+# a binary .vtu read back: its DataArrays by name (points under "points"), flat
+function read_vtu(file)
+    s = read(file)
+    i = findfirst(b"<AppendedData encoding=\"raw\">", s).stop
+    base = findnext(==(UInt8('_')), s, i) + 1
+    T = Dict("Float64" => Float64, "Float32" => Float32, "Int64" => Int64, "Int32" => Int32, "UInt8" => UInt8)
+    tags = eachmatch(r"<DataArray type=\"(\w+)\"(?: Name=\"(\w+)\")? NumberOfComponents=\"\d+\" format=\"appended\" offset=\"(\d+)\"/>",
+        String(s[1:i]))
+    Dict(something(t[2], "points") => (o = base + parse(Int, t[3]); n = Int(reinterpret(UInt64, s[o:o+7])[1]);
+        collect(reinterpret(T[t[1]], s[o+8:o+7+n]))) for t ∈ tags)
+end
+
 # NEW SECTION: OpenFOAM writer on CPU and MPI; decomposed reader and migration on MPI
 const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
 const BOX_WALLS = (:bottom, :top, :back, :front)
@@ -540,9 +553,18 @@ if TB.name !== :cuda
             q = ScalarField(dm3)
             initialise!(q, p_field)
             @test check_ghosts(q) == 0
-            # VTK has no decomposed writer: a write must error, never silently skip
-            err = try (write_results(1, 1, m, initialise_writer(VTK(), m), bcs, ("p", p)); nothing) catch e e end
-            @test err isa ErrorException && occursin("no decomposed writer", err.msg)
+            # VTK pieces of the owned cells and a .pvtu: every cell once (a field holding the global cell id)
+            id = ScalarField(m)
+            id.values .= dm2.orig_cells
+            cd(dir) do
+                write_results(1, 1, m, initialise_writer(VTK(), m), bcs, ("id", id))
+                barrier()
+                if rank() == 0
+                    pieces = [read_vtu(joinpath("iteration_1", "iteration_1_$r.vtu")) for r ∈ 0:D.MPI.Comm_size(TB.comm)-1]
+                    @test sort!(reduce(vcat, [pc["id"] for pc ∈ pieces])) == 1:length(BOX.cells)
+                    @test count("<Piece Source", read("iteration_1.pvtu", String)) == length(pieces)
+                end
+            end
             # some rank holds no face of a patch: the integrals above summed an empty range
             empties = [Int(isempty(b.IDs_range)) for b ∈ get_boundaries(backend_mesh(TB, G).boundaries)]
             @test any(>(0), D.MPI.Allreduce(empties, +, TB.comm))
@@ -564,4 +586,60 @@ end
     @test abs(mean_of(ly) - 0.01) > 1e-3
     Ubar, pbar = on_backend(patch_means; rtol=1e-12)
     @test norm(Ubar - SVector(0.01, 0.02, 0.0)) <= 1e-12*0.02 && isapprox(pbar[1], 0.01; rtol=1e-12)
+end
+
+# NEW SECTION: output files: binary VTK, the collection of written steps, adaptive steps landing on write times
+ascii_array(txt, name) = parse.(Float64, split(match(Regex("Name=\"$name\"[^>]*>([^<]*)<"), txt)[1]))
+interleaved(fs...) = vec(permutedims(reduce(hcat, (Array(f.values) for f ∈ fs))))
+collection(file) = XCALibre.IOFormats._read_collection(file)
+channel_output(; iterations, output, kw...) = (c = incompressible(TB; iterations, transient=true, kw...);
+    Simulation(c[1], c[2]; output))
+
+TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.series list the written steps; adaptive steps land" begin
+    for mesh ∈ (test_mesh_3d(3, 2, 2; jitter=0.1), test_mesh_2d(4, 3; cells=:tri), test_mesh_2d(3, 2; float_type=Float32, integer_type=Int64))
+        U, p = VectorField(mesh), ScalarField(mesh)
+        initialise!(U, box_u)
+        initialise!(p, p_field)
+        cd(mktempdir()) do
+            write_results(2, 2, mesh, quietly(() -> initialise_writer(VTK(binary=true), mesh)), nothing, ("U", U), ("p", p))
+            b = read_vtu("iteration_2.vtu")
+            @test b["p"] == Array(p.values) && b["U"] == interleaved(U.x, U.y, U.z)
+            @test eltype(b["points"]) == eltype(p.values) && eltype(b["connectivity"]) == eltype(mesh.cell_nodes)
+            if mesh isa Mesh3
+                write_results(3, 3, mesh, quietly(() -> initialise_writer(VTK(), mesh)), nothing, ("U", U), ("p", p))
+                txt = read("iteration_3.vtu", String)
+                @test all(n -> b[n] == ascii_array(txt, n), ("connectivity", "offsets", "faces", "faceoffsets", "U", "p"))
+            else
+                @test b["types"] == UInt8[length(c.nodes_range) == 3 ? 5 : 9 for c ∈ mesh.cells]
+            end
+        end
+    end
+    # every 2 steps and the final state; ASCII 2D files are legacy .vtk, which a .pvd cannot list
+    dt = 2e-4
+    for (format, file, ext) ∈ ((VTK(binary=true), "results.pvd", "vtu"), (VTK(), "results.vtk.series", "vtk"))
+        cd(mktempdir()) do
+            quietly(() -> run!(channel_output(; iterations=5, dt, output=XCALibre.Driver.Output(; format, every=Iterations(2)))))
+            @test [f for (_, f) ∈ collection(file)] == ["time_$k.$ext" for k ∈ (2, 4, 5)]
+            @test first.(collection(file)) ≈ [2dt, 4dt, 5dt] rtol=1e-12
+        end
+    end
+    # the controller's step except the step or two before a write time, which land on it
+    cd(mktempdir()) do
+        w = 1e-3
+        sim = channel_output(; iterations=14, dt=AdaptiveTimeStepping(dt=2e-4, maxCo=0.3),
+            output=XCALibre.Driver.Output(; format=VTK(binary=true), every=TimeInterval(w)))
+        quietly() do
+            start_run!(sim)
+            steps = map(1:14) do _
+                proposed = sim.algorithm.dt_control.dt
+                step!(sim)
+                (proposed, sim.clock.dt, sim.clock.time)
+            end
+            finish!(sim)
+            k = findall(s -> abs(s[3]/w - round(s[3]/w)) < 1e-9, steps)
+            @test length(k) >= 2 && all(t -> isapprox(t, w*round(t/w); rtol=1e-12), first.(collection("results.pvd"))[1:end-1])
+            shortened = findall(s -> s[2] != s[1], steps)
+            @test !isempty(shortened) && all(i -> i ∈ k || i + 1 ∈ k, shortened)
+        end
+    end
 end

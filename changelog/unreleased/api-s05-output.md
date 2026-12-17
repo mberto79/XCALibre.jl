@@ -16,3 +16,6 @@
 * changed: `pressure_force`, `viscous_force` and `boundary_average` are computed by `forces` and `surface_average`; results unchanged.
 * added: monitors `ForceCoefficients`, `YPlus`, `Courant`, `FlowRate`, `MassBalance`, `MomentumFlux`, `FieldMinMax` and `VolumeAverage`, by field and patch name.
 * added: `stop_when` on a monitor's series: `Converged(monitor, column; window, rtol)` and `Below(monitor, column; tol)`; a tuple stops when every criterion is met (any `Diverged`); the window survives a restart.
+* added: `VTK(binary=true)` writes binary `.vtu`; distributed runs write VTK as one binary piece per rank and a `.pvtu` (2D included).
+* added: VTK output lists its written steps with their times in `results.pvd` (2D ASCII `.vtk`: `results.vtk.series`), so ParaView animates in physical time.
+* added: with adaptive time steps and output every `TimeInterval(dt)`, the step or two before each write time is shortened to land on it.

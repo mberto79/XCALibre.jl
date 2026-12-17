@@ -1340,11 +1340,11 @@ function iterate!(solver::Bound{<:GODUNOV})
 
     # 3. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
     update_time_step!(dt_control, model, config, clock.step)
-    dt = cell_time_step(dt_control)
-    terms = terms_dt(dt_control, mesh)
+    dt = landed_step(dt_control, clock, cell_time_step(dt_control))
+    terms = landed_step(dt_control, clock, terms_dt(dt_control, mesh))
     clock.dt_prev = clock.taken == 1 ? terms : clock.dt
     clock.dt = terms
-    clock.time += time_step(dt_control)
+    clock.time += landed_step(dt_control, clock)
     time = clock.time
 
     # 4. Advance W^n → W^{n+1} (FEuler: single update; RK2: two-stage SSP)

@@ -18,7 +18,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, state_fields, rank_broadcast
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
-using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, FoamLayout, write_foam_field,
+using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
     read_foam_field, write_foam_mesh, _foam_header, _bin_list
 import TOML
 using KernelAbstractions

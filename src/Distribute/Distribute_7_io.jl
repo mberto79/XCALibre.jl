@@ -174,12 +174,9 @@ attach_state!(w::PFOAMWriter, mdotf, clock) = (w.flux[] = mdotf; w.clock[] = clo
 
 # NEW SECTION: writer dispatch (the driver's Output calls initialise_writer/write_results)
 
-# VTK has no decomposed writer: the sentinel lets write_interval=-1 runs proceed and makes any write
-# an error rather than silence (the solver bodies only skip a `nothing` writer)
-struct NoDistributedWriter end
-initialise_writer(::VTK, ::DistributedMesh) = NoDistributedWriter()
-write_results(iteration, time, ::DistributedMesh, ::NoDistributedWriter, args...; kwargs...) =
-    error("VTK has no decomposed writer; use output=OpenFOAM() (3D meshes) or write_interval=-1")
+# VTK in a distributed run: binary pieces of the owned cells and a .pvtu, whatever `binary` says
+initialise_writer(::VTK, dm::DistributedMesh) =
+    VTKBinaryWriter(dm.mesh, dm.partition.n_owned; rank=dm.partition.rank, parts=dm.partition.nranks)
 
 # NEW SECTION: field output
 

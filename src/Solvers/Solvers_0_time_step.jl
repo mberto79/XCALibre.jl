@@ -111,6 +111,12 @@ function restore_state!(c::TimeStepControl, data::NamedTuple)
 end
 
 time_step(ctrl::TimeStepControl) = ctrl.dt
+
+# the step `dt` (the controller's by default) taken from the clock's time: an adaptive step lands on the clock's
+# landing time; ctrl.dt stays the controller's, so the steps after it are not held back by maxGrow
+landed_step(ctrl::TimeStepControl, clock, dt=ctrl.dt) = _landed_step(ctrl.mode, dt, clock)
+_landed_step(::AdaptiveTimeStepping, dt, clock) = landed(dt, clock)
+_landed_step(mode, dt, clock) = dt
 courant_numbers(ctrl::TimeStepControl) = ctrl.courant
 
 # step of the explicit update: per cell under LocalTimeStepping, else the global dt

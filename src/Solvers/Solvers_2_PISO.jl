@@ -28,7 +28,7 @@ slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
-step_dt(solver::Bound{<:PISO}) = time_step(solver.dt_control)
+step_dt(solver::Bound{<:PISO}) = landed_step(solver.dt_control, solver.region.clock)
 update_models!(solver::Bound{<:PISO}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::PISO, state)

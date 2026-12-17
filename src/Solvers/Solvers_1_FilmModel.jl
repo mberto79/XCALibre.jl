@@ -13,7 +13,7 @@ default_algorithm(::EFM, ::Transient) = FilmModel()
 # each pass copies h to its old level and sets the time step
 max_outer_loops(::Type{<:FilmModel}) = 1
 slots(::Type{<:FilmModel}) = ()
-step_dt(solver::Bound{<:FilmModel}) = time_step(solver.dt_control)
+step_dt(solver::Bound{<:FilmModel}) = landed_step(solver.dt_control, solver.region.clock)
 # the wetting field is written after the film's fields
 output_fields(solver::Bound{<:FilmModel}, fields) = [fields; :w => solver.w]
 

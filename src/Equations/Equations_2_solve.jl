@@ -84,8 +84,8 @@ end
 _components!(e, U, ::Val{2}) = (_component!(e, U.x, XDir(), true), _component!(e, U.y, YDir(), false))
 _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.z, ZDir(), false))
 
-# (residual, iterations, converged) of each component; distributed seams (extended in Distribute)
-# return local residual sums, reduced with one exchange and one all-reduce for all components
+# (initial, final residual, iterations, converged) of each component; distributed seams (extended in
+# Distribute) return local residual sums, reduced with one all-reduce for all components
 _component_solve!(seam, e, φ, dir) = solve_system!(seam, e.setup, φ, dir, _config(e))
 _finish_components(seam, e, results) = results
 

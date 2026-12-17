@@ -8,10 +8,10 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,P<:Partition
     partition::P
     ref_cell::Int
     ref_lid::Int
-    red::Vector{T}            # local (num, den) per component, all-reduced in one call
+    red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
 end
 DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, getfield(dmesh, :partition), 1,
-    _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 2 * _n_components(eqn, dmesh)))
+    _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4 * _n_components(eqn, dmesh)))
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
 _n_components(_, dmesh) = 1
@@ -33,19 +33,33 @@ function Solve.wrap_eqn(eqn, dmesh::DistributedMesh, setup, config;
     DistributedEqn(eqn, solver, dmesh)
 end
 
-# bound-equation seams: PETSc preconditions and keeps its workspace; a vector unknown's components
-# return their local residual sums, reduced after the last with one exchange and one all-reduce
+# bound-equation seams: PETSc preconditions and keeps its workspace; each solve returns its local residual
+# sums, reduced after the last component with one all-reduce
 Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) = eqn
 
-Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) =
-    (_local_residual!(deqn, dir, Equations._config(e)), _solve_owned!(deqn, φ, dir)...)
+Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
+Equations._finish_components(deqn::DistributedEqn, e, results) = _reduce_residuals!(deqn, results)
 
-function Equations._finish_components(deqn::DistributedEqn, e, results)
+Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config) =
+    only(_reduce_residuals!(deqn, (_solve_local!(deqn, result, component),)))
+
+# the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves);
+# the final one needs the solution's ghosts, and this component's matrix, which the next one overwrites
+function _solve_local!(deqn, φ, component)
+    r0 = _local_residual!(deqn, component)
+    iterations, converged = _solve_owned!(deqn, φ, component)
+    exchange!(φ, get_phi(deqn.eqn).mesh)
+    r0, _local_residual!(deqn, component), iterations, converged
+end
+
+function _reduce_residuals!(deqn, results)
     red = deqn.red # scratch of this call
-    foreach(k -> ((red[2k - 1], red[2k]) = results[k][1]), eachindex(results))
-    exchange!(e.unknown, e.mesh)
+    for k ∈ eachindex(results)
+        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], results[k][2]
+    end
     _allreduce!(deqn)
-    ntuple(k -> (_scaled(red[2k - 1], red[2k]), results[k][2], results[k][3]), length(results))
+    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]), results[k][3], results[k][4]),
+        length(results))
 end
 
 # (iterations, converged) of the solve
@@ -55,14 +69,6 @@ _solve_owned!(deqn, result, component) = begin
     piterations(deqn.solver), pconverged(deqn.solver)
 end
 
-# the residual is taken on x₀, whose ghosts are current (fields are kept synced between solves)
-function Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config)
-    res = residual(deqn, component, config)
-    iterations, converged = _solve_owned!(deqn, result, component)
-    exchange!(result, get_phi(deqn.eqn).mesh)
-    res, iterations, converged
-end
-
 # all-reduces issued by the solver seams since load; budgeted per iteration in test/gate/distributed.jl
 const ALLREDUCE_COUNT = Ref(0)
 
@@ -70,12 +76,12 @@ const ALLREDUCE_COUNT = Ref(0)
 function Solve.residual(deqn::DistributedEqn, component, config)
     red = deqn.red
     fill!(red, zero(eltype(red)))
-    red[1], red[2] = _local_residual!(deqn, component, config)
+    red[1], red[2] = _local_residual!(deqn, component)
     _allreduce!(deqn)
-    _scaled(red[1], red[2])
+    Solve._scaled_residual(red[1], red[2])
 end
 
-function _local_residual!(deqn::DistributedEqn, component, config)
+function _local_residual!(deqn::DistributedEqn, component)
     eqn = deqn.eqn
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
@@ -88,8 +94,6 @@ end
 _local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; (sum(abs, view(R, 1:n)), sum(view(Fx, 1:n))))
 
 _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(deqn)); nothing)
-
-_scaled(num, den) = num / ifelse(den > eps(den), den, one(den))
 
 # `cellID` is an original global cell id; only the owning rank edits its row
 function Solve.setReference!(deqn::DistributedEqn, pRef, cellID, config)

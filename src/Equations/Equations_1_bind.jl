@@ -271,7 +271,8 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
         ", relax ", e.setup.relax, ", ", _relaxation_string(e.relaxation),
         e.correctors > 0 ? ", correctors $(e.correctors)" : "",
         isnothing(e.bounds) ? "" : ", bounds $(nameof(typeof(e.bounds)))()")
-    print(io, "  last solve ", join((@sprintf("residual %.3e", s.initial_residual) for s ∈ e.stats), ", "))
+    print(io, "  last solve ", join((@sprintf("residual %.3e -> %.3e", s.initial_residual, s.final_residual)
+        for s ∈ e.stats), ", "))
 end
 Base.show(io::IO, e::Equation) = print(io, "Equation(", e.name, ")")
 

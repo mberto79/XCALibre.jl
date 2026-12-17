@@ -128,6 +128,10 @@ const RES = Dict{Symbol,Float64}()
     @test isempty(w) && isempty(ws) && isempty(w0)
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
+    # final_residual: the outer residual of the solution, as `residual` evaluates it
+    fres = SV.residual(e.seam, nothing, XCALibre.Equations._config(e))
+    TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
+    @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
     _, _, wu, _, stu = ls_solve(setup(s, pc, pr; rtol=0.0, atol=1e-14*R0, itmax=2); kind)
     @test !stu.converged && stu.iterations > 0

@@ -103,14 +103,14 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     return workspace
 end
 
-function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG}, result, component, config) where {F,I,S1,S2}
+_solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
+
+function _solve_system!(solver::AMG, phiEqn, setup, result, component, config)
     (; itmax, atol, rtol) = setup
-    solver = setup.preconditioner
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     update!(workspace, A, solver, config, get_phi(phiEqn).mesh)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     x = workspace.solution
@@ -126,7 +126,7 @@ function solve_system!(phiEqn::ModelEquation, setup::SolverSetup{F,I,S1,S2,<:AMG
     copyto!(values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
         workspace.iterations, config)
-    return res, workspace.iterations, workspace.converged
+    return workspace.iterations, workspace.converged
 end
 
 _amg_reason(workspace, itmax) = workspace.iterations ≥ itmax ?

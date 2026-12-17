@@ -234,7 +234,8 @@ if TB.name === :mpi
     const N = 4
     const REF = let sim = run!(Simulation(incompressible(SERIAL; iterations=N)[1:2]...)), m = sim.region.domain
         (U=host_cells(SERIAL, m, sim[:U]), p=host_cells(SERIAL, m, sim[:p]),
-            residuals=Dict(k => s.initial_residual for (k, s) ∈ sim.log.series))
+            residuals=Dict(k => s.initial_residual for (k, s) ∈ sim.log.series),
+            final=Dict(k => s.final_residual for (k, s) ∈ sim.log.series))
     end
     flow_close(m, model; rtol=1e-6) = maxdiff(host_cells(TB, m, model.momentum.U), REF.U) <= rtol*scale(REF.U) &&
         maxdiff(host_cells(TB, m, model.momentum.p), REF.p) <= rtol*scale(REF.p)
@@ -278,15 +279,18 @@ if TB.name === :mpi
         finish!(sim)
         # Jacobi is partition-invariant: the residual histories are the serial ones
         @test all(k -> isapprox(sim.log.series[k].initial_residual, REF.residuals[k]; rtol=1e-6), keys(REF.residuals))
+        # final residuals too, taken with each component's own matrix and its solution's ghosts: round-off sized after
+        # these tight solves (1e-14 to 1e-9, serial to 1e-3); stale ghosts gave 1e-4 to 1e-1
+        @test all(k -> isapprox(sim.log.series[k].final_residual, REF.final[k]; rtol=1e-2), keys(REF.final))
         @test flow_close(m, model)
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
         cfg = sim.algorithm.config
         (; U, p) = model.momentum
         @test all(f -> check_ghosts(f) == 0, (U, p, ∇p.result))
-        # ∇U (one width-9 message), U after its solve, rD with Hv, ∇p of the Corrected() pass (the equation's own,
-        # the caller may not have primed it), p after its solve, p after relaxation, ∇p;
-        # all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
-        @test rounds == (7, 3)
+        # ∇U (one width-9 message), Ux and Uy after their solves (each final residual reads its ghosts), rD with Hv,
+        # ∇p of the Corrected() pass (the equation's own, the caller may not have primed it), p after its solve, p after
+        # relaxation, ∇p; all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
+        @test rounds == (8, 3)
         # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))

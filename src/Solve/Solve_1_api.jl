@@ -302,8 +302,16 @@ _laplacian_scheme(::Type{Linear}) = Corrected()
 _laplacian_scheme(s) = _scheme(s)
 
 
-solve_system!(phiEqn::ModelEquation, setup, result, component, config) =
-    _solve_system!(setup.precision, phiEqn, setup, result, component, config)
+# (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
+# initial one of x₀ independent of the solve
+function solve_system!(phiEqn::ModelEquation, setup, result, component, config)
+    res = residual(phiEqn, component, config)
+    iterations, converged = _solve_system!(_solve_path(setup), phiEqn, setup, result, component, config)
+    res, residual(phiEqn, component, config), iterations, converged
+end
+
+# AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
+_solve_path(setup) = setup.precision
 
 function _solve_system!(::FullPrecision, phiEqn, setup, result, component, config)
 
@@ -319,13 +327,12 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     opA = A
     b = _b(phiEqn, component)
 
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x, hardware)
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
     # x₀ already meets the target: Krylov.jl's iterate would be stale
-    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return res, 0, true
+    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
     # R and Fx are scratch once `residual` has summed them
     scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
@@ -345,18 +352,17 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
 
     converged = _krylov_converged(solver)
     converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, config)
-    return res, iterations, converged
+    return iterations, converged
 end
 
 function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, component, config)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
-    res = residual(phiEqn, component, config) # outer residual of x₀: independent of the solve
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
-    return res, iterations, converged
+    return iterations, converged
 end
 
 # NEW SECTION: reporting linear solves that stop without meeting atol/rtol

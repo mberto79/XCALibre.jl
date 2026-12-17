@@ -302,9 +302,3 @@ function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
     correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)
 end
 
-function restart_turbulence!(turbulence::KOmegaSST, model, config, time)
-    (; nut, nutf) = turbulence
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config)
-end

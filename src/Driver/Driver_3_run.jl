@@ -197,13 +197,13 @@ function start_run!(sim::Simulation)
     sim.clock.taken = 0
     sim.checkpoint === nothing || (sim.checkpoint.last_wall = time())
     if sim.status === :ready
-        s = _restart_snapshot(sim)
+        s = _restart_source(sim)
         sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
         _launched(sim) do
-            s === nothing || _put_fields!(sim, s) # start! computes from the restored fields what the checkpoint lacks
+            _put_fields!(sim, s) # start! computes from the restored fields what the restart source lacks
             start!(sim.algorithm)
         end
-        s === nothing || restore!(sim, s)
+        _resume!(sim, s)
     end
     Base.exit_on_sigint(false)
     st.sigint = true

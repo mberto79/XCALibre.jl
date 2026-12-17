@@ -404,12 +404,13 @@ where the run should stop:
 residuals = run!(model, config; output=OpenFOAM(), restart=500)   # resumes after iteration 500
 ```
 
-The resumed run reads the velocity, pressure, face flux and turbulence fields (and the time and
-time step of a transient run) that were written, and continues from the next iteration exactly as
-the uninterrupted run would have: with Jacobi-preconditioned solves the residuals and fields match
-bit for bit. The residual vectors it returns keep their initial fill for the iterations that were
-not run. Restart is available for incompressible SIMPLE and PISO runs with `Laminar` and `KOmegaSST`
-on a distributed mesh; a serial run started with `restart` stops with an error.
+The resumed run reads every field of the run that was written (velocity, pressure, turbulence
+fields, the face flux, and the time and time step of a transient run) and continues from the next
+iteration. Written results hold no time history, so the first step is backward Euler (the log
+says so); a steady or Euler run continues exactly as the uninterrupted one. The residual vectors it
+returns keep their initial fill for the iterations that were not run. Serial `OpenFOAM()` output is
+not a restart source. For an exact restart of any run, serial or distributed, use checkpoints
+(`checkpoint=Checkpoint(...)`, `restart=LatestCheckpoint()`, see [Restarting simulations](@ref)).
 
 ## Launching
 

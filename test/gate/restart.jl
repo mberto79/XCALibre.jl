@@ -1,7 +1,8 @@
 # Restart: after k steps snapshot(sim), 10 steps, restore!(sim, s), the same 10 steps: fields (old levels and face flux
 # included), residual series and monitor state repeat bitwise, for every fingerprint cell and the schemes, time-step
 # modes, solvers and monitors the cells do not reach; the same rows split by a checkpoint on disk into two simulations
-# (serial) end as the straight run. XCAL_CELLS=a,b runs those rows.
+# end as the straight run; restart from decomposed OpenFOAM output retraces the straight run (MPI). XCAL_CELLS=a,b runs
+# those rows.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver as DR
@@ -44,6 +45,9 @@ end
 steps!(sim, n, K) = (for _ ∈ 1:n; step!(sim); end; after(sim, K))
 shared_dir() = is_distributed(TB) ? D.MPI.bcast(D.MPI.Comm_rank(TB.comm) == 0 ? mktempdir() : "", TB.comm; root=0) :
     mktempdir()
+# this rank's part of checkpoint `p`
+part(p) = is_distributed(TB) ? joinpath("checkpoints", "processor$(D.MPI.Comm_rank(TB.comm))", p) : joinpath("checkpoints", p)
+region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
 @testset "snapshot, 10 steps, restore!, the same 10 steps: bitwise" begin
     for (name, (c, K, pp)) ∈ ROWS
@@ -85,7 +89,8 @@ same(a, b) = false
 function case_on(c, K, pp)
     model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
     r = config.runtime
-    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
+    wi = is_distributed(TB) ? -1 : 0 # a distributed 2D run has no field writer: no log or series files either
+    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), wi, r.mode, r.control),
         config.hardware, config.boundaries, pp === nothing ? config.postprocess : pp(TB, model))
     model, config, simkw
 end
@@ -95,16 +100,15 @@ series_files(dir) = Dict(f => read(joinpath(dir, f)) for f ∈ ["residuals.csv";
 report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l ∈ eachline(joinpath(dir, "log.txt")) if occursin(r"^\s*\d+\s", l)]
 
 @testset "checkpoint at k, 2 steps more, a new Simulation restarts at k: its snapshot is the old one; it ends as the straight run" begin
-    is_distributed(TB) && return
     for (name, (c, K, pp)) ∈ ROWS
-        !isempty(ONLY) && name ∉ ONLY && continue
-        straight = mktempdir()
+        (is_distributed(TB) && !c.distributed || !isempty(ONLY) && name ∉ ONLY) && continue
+        straight = shared_dir()
         F0 = cd(straight) do
             model, config, simkw = case_on(c, K, pp)
             sim = run!(Simulation(model, config; simkw...))
             state_arrays(sim)
         end
-        split = mktempdir()
+        split = shared_dir()
         r = cd(split) do
             model, config, simkw = case_on(c, K, pp)
             sim = start_run!(Simulation(model, config; simkw..., checkpoint=Checkpoint(every=Iterations(K))))
@@ -125,38 +129,41 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
         @testset "$name" begin
             @test same(r.s1.fields, r.s2.fields)
             @test same(Base.structdiff(r.s1.state, (; files=0)), Base.structdiff(r.s2.state, (; files=0))) # run 2 logs its header
-            @test isequal(r.F, F0)
+            # a PETSc GAMG preconditioner rebuilt by a new solver continues to round-off (1e-11)
+            @test is_distributed(TB) && name == "simple_amg" ?
+                all(k -> all(map((a, b) -> isapprox(a, b; rtol=1e-8, nans=true), r.F[k], F0[k])), keys(F0)) : isequal(r.F, F0)
+            @test r.latest == K + 2
+            is_distributed(TB) && continue
             @test series_files(split) == series_files(straight)
             @test report_lines(split) == report_lines(straight)
-            @test r.latest == K + 2
         end
     end
 end
 
 @testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged" begin
-    is_distributed(TB) && return
     cells = Dict(CELLS)
     write1(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
         finish!(step!(start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=Iterations(1)))))))
     restart(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
         finish!(start_run!(Simulation(m, cf; kw..., restart=LatestCheckpoint()))))
     msg(f) = try f(); "" catch e; sprint(showerror, e) end
-    cd(mktempdir()) do
+    cd(shared_dir()) do
         write1("heat_steady")
-        @test occursin("another mesh (cells: 72 there, 144 here)", msg(() -> restart("heat_transient_tri")))
+        @test occursin(is_distributed(TB) ? "another mesh (cells:" : "another mesh (cells: 72 there, 144 here)",
+            msg(() -> restart("heat_transient_tri")))
         write1("simple_laminar")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1
-        @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
+        is_distributed(TB) || @test any(contains("restart: changed numerical settings: schemes.U, schemes.p"), eachline("log.txt"))
         # binary state (the log) of another Julia version
-        latest = joinpath("checkpoints", read("checkpoints/latest", String), "uniform", "xcalibre", "manifest.toml")
+        latest = joinpath(part(read("checkpoints/latest", String)), "uniform", "xcalibre", "manifest.toml")
         write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
         @test occursin("binary state written by Julia 1.0.0", msg(() -> restart("simple_orthogonal")))
     end
-    cd(mktempdir()) do # killed while writing: a directory left behind that `latest` does not name is ignored
+    cd(shared_dir()) do # killed while writing: a directory left behind that `latest` does not name is ignored
         write1("heat_steady")
-        mkpath("checkpoints/.2.tmp/uniform/xcalibre")
-        write("checkpoints/.2.tmp/T", "partial")
+        mkpath(part(".2.tmp/uniform/xcalibre"))
+        write(part(".2.tmp/T"), "partial")
         @test read("checkpoints/latest", String) == "1" && restart("heat_steady").clock.step == 1
     end
     cd(mktempdir()) do # the log is held by length: a snapshot after one restored since cannot serve
@@ -168,11 +175,11 @@ end
         @test occursin("cut back to an earlier snapshot", msg(() -> restore!(sim, s2)))
         finish!(sim)
     end
-    cd(mktempdir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest
+    cd(shared_dir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest
         m, cf, kw = case_on(cells["heat_steady"], 1, nothing)
         sim = start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=WallTime(seconds=0), keep=1)))
         finish!(step!(step!(sim)))
-        @test filter(d -> !isnothing(tryparse(Int, d)), readdir("checkpoints")) == ["2"]
+        @test filter(d -> !isnothing(tryparse(Int, d)), readdir(part(""))) == ["2"]
         @test read("checkpoints/latest", String) == "2"
     end
 end
@@ -208,3 +215,57 @@ end
         end
     end
 end
+
+# NEW SECTION: restart from decomposed OpenFOAM output (distributed, 3D only), no time history: one Euler step, logged
+# resumed at K, the run retraces the straight run's last K steps: the time path (PISO) and turbulence fields (SST);
+# the resumed run never ran steps 1:K
+const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
+const BOX_WALLS = (:bottom, :top, :back, :front)
+
+function restart_case(; transient, sst, iterations, write_interval)
+    m = backend_mesh(TB, BOX)
+    model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=1e-5),
+        turbulence=sst ? RANS{KOmegaSST}(walls=BOX_WALLS) : RANS{Laminar}(), energy=Energy{Isothermal}(), domain=m)
+    walls(v) = [Dirichlet(w, v) for w ∈ BOX_WALLS]
+    bcs = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), [Wall(w, [0.0, 0.0, 0.0]) for w ∈ BOX_WALLS]...],
+        p=[Extrapolated(:left), Dirichlet(:right, 0.0), [Wall(w) for w ∈ BOX_WALLS]...])
+    r, ts = transient ? (1.0, Euler) : (0.7, SteadyState)
+    solvers, schemes = (U=tight(Bicgstab(), r), p=tight(Cg(), transient ? 1.0 : 0.3)), (U=Schemes(time=ts, divergence=Upwind), p=Schemes())
+    if sst
+        bcs = (; bcs..., k=[Dirichlet(:left, K_IN), Zerogradient(:right), walls(1e-12)...],
+            omega=[Dirichlet(:left, W_IN), Zerogradient(:right), walls(W_IN)...],
+            nut=[Dirichlet(:left, K_IN/W_IN), Extrapolated(:right), walls(0.0)...])
+        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6), y=tight(Cg(), 1.0))
+        schemes = (; schemes..., k=Schemes(divergence=Upwind), omega=Schemes(divergence=Upwind), y=Schemes())
+    end
+    config = Configuration(; solvers, schemes, hardware=backend_hardware(TB), boundaries=assign(region=m, bcs),
+        runtime=Runtime(; iterations, write_interval, time_step=transient ? 2e-4 : 1))
+    initialise!(model.momentum.U, [U_IN, 0.0, 0.0])
+    initialise!(model.momentum.p, 0.0)
+    if sst
+        initialise!(model.turbulence.k, K_IN)
+        initialise!(model.turbulence.omega, W_IN)
+        initialise!(model.turbulence.nut, K_IN/W_IN)
+    end
+    model, config
+end
+
+if is_distributed(TB)
+    @testset "restart retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
+            ("SIMPLE k-omega SST", false, true))
+        K, N = 4, 8
+        cd(shared_dir()) do
+            straight = run!(Simulation(restart_case(; transient, sst, iterations=N, write_interval=K)...; output=OpenFOAM()))
+            resumed = run!(Simulation(restart_case(; transient, sst, iterations=N, write_interval=0)...;
+                output=OpenFOAM(), restart=transient ? round(K*2e-4; digits=8) : K)) # today's restart=<time>
+            @test resumed.clock.step == N && resumed.log.p.step == K+1:N
+            @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
+            # the stored previous-run flux (mdotf, Umdot, pmdot) is a reuse cache, filled by the restart only
+            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf, :Umdot, :pmdot)})
+            @test isequal(solution(resumed), solution(straight))
+            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
+            D.MPI.Comm_rank(TB.comm) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
+        end
+    end
+end
+

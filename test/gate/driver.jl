@@ -1,5 +1,5 @@
 # Driver: step!/run! equivalence, step!(sim; dt), continuation and stops (every rank on one iteration) on every backend;
-# run!(model, config) twice and re-initialised fields (CPU, MPI); restart (MPI); region, divergence, contract, log
+# run!(model, config) twice and re-initialised fields (CPU, MPI); region, divergence, contract, log
 # files, WRITE, schedules, mesh changes and SIGINT on the CPU. Fingerprints check continuation for every cell.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -121,58 +121,6 @@ end
                 finish!(sim)
                 @test !isfile("WRITE") && filter(endswith(".vtk"), readdir()) == ["time_2.vtk", "time_4.vtk", "time_6.vtk"]
             end
-        end
-    end
-end
-
-# NEW SECTION: restart from decomposed output (distributed, 3D only)
-# resumed at K, the run retraces the straight run's last K steps: the time path (PISO) and turbulence fields (SST);
-# the resumed run never ran steps 1:K
-const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
-const BOX_WALLS = (:bottom, :top, :back, :front)
-
-function restart_case(; transient, sst, iterations, write_interval)
-    m = backend_mesh(TB, BOX)
-    model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=1e-5),
-        turbulence=sst ? RANS{KOmegaSST}(walls=BOX_WALLS) : RANS{Laminar}(), energy=Energy{Isothermal}(), domain=m)
-    walls(v) = [Dirichlet(w, v) for w ∈ BOX_WALLS]
-    bcs = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), [Wall(w, [0.0, 0.0, 0.0]) for w ∈ BOX_WALLS]...],
-        p=[Extrapolated(:left), Dirichlet(:right, 0.0), [Wall(w) for w ∈ BOX_WALLS]...])
-    r, ts = transient ? (1.0, Euler) : (0.7, SteadyState)
-    solvers, schemes = (U=tight(Bicgstab(), r), p=tight(Cg(), transient ? 1.0 : 0.3)), (U=Schemes(time=ts, divergence=Upwind), p=Schemes())
-    if sst
-        bcs = (; bcs..., k=[Dirichlet(:left, K_IN), Zerogradient(:right), walls(1e-12)...],
-            omega=[Dirichlet(:left, W_IN), Zerogradient(:right), walls(W_IN)...],
-            nut=[Dirichlet(:left, K_IN/W_IN), Extrapolated(:right), walls(0.0)...])
-        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6), y=tight(Cg(), 1.0))
-        schemes = (; schemes..., k=Schemes(divergence=Upwind), omega=Schemes(divergence=Upwind), y=Schemes())
-    end
-    config = Configuration(; solvers, schemes, hardware=backend_hardware(TB), boundaries=assign(region=m, bcs),
-        runtime=Runtime(; iterations, write_interval, time_step=transient ? 2e-4 : 1))
-    initialise!(model.momentum.U, [U_IN, 0.0, 0.0])
-    initialise!(model.momentum.p, 0.0)
-    if sst
-        initialise!(model.turbulence.k, K_IN)
-        initialise!(model.turbulence.omega, W_IN)
-        initialise!(model.turbulence.nut, K_IN/W_IN)
-    end
-    model, config
-end
-
-if TB.name === :mpi
-    @testset "restart retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
-            ("SIMPLE k-omega SST", false, true))
-        K, N = 4, 8
-        cd(shared_dir()) do
-            straight = run!(Simulation(restart_case(; transient, sst, iterations=N, write_interval=K)...; output=OpenFOAM()))
-            resumed = run!(Simulation(restart_case(; transient, sst, iterations=N, write_interval=-1)...;
-                restart=transient ? round(K*2e-4; digits=8) : K))
-            @test resumed.clock.step == N && resumed.log.p.step == K+1:N
-            @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
-            # the stored previous-run flux (mdotf, Umdot, pmdot) is a reuse cache, filled by the restart only
-            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf, :Umdot, :pmdot)})
-            @test isequal(solution(resumed), solution(straight))
-            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
         end
     end
 end

@@ -166,42 +166,23 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     algorithm = _legacy_algorithm(model; kwargs...)
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
-    legacy = _legacy_source(mesh, restart)
-    _legacy_restart!(clock, algorithm, model, config, legacy, transient)
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     signbit(runtime.write_interval) || foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint,
-        restart=legacy === nothing ? restart : nothing)
-    if _reads_restart(algorithm)
-        restart_flux!(mesh, sim.algorithm.mdotf, legacy, config)
-        legacy === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own
-        sim.output === nothing || attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # restart-complete output
-    end
+        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint, restart)
+    _writes_flux(sim.algorithm) && sim.output !== nothing &&
+        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # output that is a restart source
     sim
 end
 
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
 
-# today's restart (distributed incompressible runs from decomposed output, a time or its directory name): fields
-# and clock before the bind, which reads them, and the face flux after it
-_legacy_source(mesh, restart::Union{Real,AbstractString}) = is_distributed_mesh(mesh) ? restart : nothing
-_legacy_source(mesh, restart) = nothing
-_reads_restart(::AbstractAlgorithm) = false
-_reads_restart(::Union{SIMPLE,SIMPLEC,PISO}) = true
-_legacy_restart!(clock, algorithm, model, config, ::Nothing, transient) = nothing
-function _legacy_restart!(clock, algorithm, model, config, restart, transient)
-    _reads_restart(algorithm) ||
-        throw(ArgumentError("$(nameof(typeof(algorithm))) does not read restart files"))
-    clock.step, time = restart_fields!(model.domain, model, restart, config)
-    transient && time !== nothing && (clock.time = time)
-    clock.dt = host_dt(config.runtime, typeof(clock.dt)) # the restart's step
-    nothing
-end
+_writes_flux(solver::Bound) = false
+_writes_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = true
 
 # keywords of today's solver functions, beyond those of `Simulation`
 # keywords setup reads; the others select or configure the algorithm

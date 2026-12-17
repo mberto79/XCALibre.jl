@@ -39,13 +39,9 @@ _checkpointing(c::Checkpoint) = Checkpointing(c, nothing, -1, time(), false)
 
 _every(c::Checkpoint) = c.every isa WallTime ? nothing : c.every
 
-function _check_restart(region, checkpoint, r::Union{Nothing,LatestCheckpoint,AbstractString})
-    is_distributed_mesh(region.domain) && (checkpoint !== nothing || r !== nothing) && throw(ArgumentError(
-        "checkpoint= and restart= are not supported on a distributed mesh yet"))
-    r
-end
-_check_restart(region, checkpoint, r) = throw(ArgumentError(
-    "restart takes nothing, LatestCheckpoint() or a checkpoint directory (\"checkpoints/<step>\"), got $r"))
+_check_restart(region, checkpoint, r::Union{Nothing,LatestCheckpoint,AbstractString,Real}) = r
+_check_restart(region, checkpoint, r) = throw(ArgumentError("restart takes nothing, LatestCheckpoint(), a " *
+    "checkpoint directory (\"checkpoints/<step>\") or an OpenFOAM output time (its directory or its time), got $r"))
 
 _layout(sim) = _layout(sim.checkpoint, sim)
 _layout(::Nothing, sim) = FoamLayout(_mesh(sim))
@@ -80,47 +76,101 @@ end
 """
     write_checkpoint(sim)
 
-Writes the state of `sim` now as `checkpoints/<step>/` of its case directory and names it in
-`checkpoints/latest`: every field of `state_fields` as an OpenFOAM binary file, `run_state(sim)` in
-`uniform/xcalibre/state.toml` (state marked `BinaryState` beside it) and a manifest of the mesh, the
-fields and the numerical settings. The directory is renamed into place once complete.
+Writes the state of `sim` now as `checkpoints/<step>/` of its case directory (`checkpoints/processor<r>/<step>/`
+per rank on a distributed mesh) and names it in `checkpoints/latest`: every field of `state_fields` as an
+OpenFOAM binary file, `run_state(sim)` in `uniform/xcalibre/state.toml` (state marked `BinaryState` beside it)
+and a manifest of the mesh, the fields and the numerical settings. Each rank writes into a temporary
+directory; once all have, the first renames them into place and updates `latest`.
 """
 function write_checkpoint(sim::Simulation)
     ck = sim.checkpoint
     c = sim.clock
-    root = mkpath(joinpath(sim.directory, "checkpoints"))
+    mine, parts = checkpoint_parts(_mesh(sim))
+    root = joinpath(sim.directory, "checkpoints")
     name = string(c.step)
-    tmp = joinpath(root, ".$name.tmp")
-    rm(tmp; force=true, recursive=true)
-    meta = mkpath(joinpath(tmp, "uniform", "xcalibre"))
-    layout = _layout(sim)
-    fields = state_fields(sim.region)
-    info = map(fields) do (n, f)
-        comps = map(Array, _components(f))
-        cell = _on_cells(f, layout)
-        write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name)
-        Dict("name" => String(n), "components" => length(comps), "type" => string(eltype(first(comps))),
-            "location" => cell ? "cell" : "face")
+    _on_ranks(sim, "writing checkpoint $name") do
+        base = mkpath(joinpath(root, mine))
+        tmp = joinpath(base, ".$name.tmp")
+        rm(tmp; force=true, recursive=true)
+        meta = mkpath(joinpath(tmp, "uniform", "xcalibre"))
+        layout = _layout(sim)
+        info = map(state_fields(sim.region)) do (n, f)
+            comps = map(Array, _components(f))
+            cell = _on_cells(f, layout)
+            write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name)
+            Dict("name" => String(n), "components" => length(comps), "type" => string(eltype(first(comps))),
+                "location" => cell ? "cell" : "face")
+        end
+        bins = (dir=meta, n=Ref(0))
+        open(io -> TOML.print(io, _toml(run_state(sim), bins)), joinpath(meta, "state.toml"), "w")
+        open(io -> TOML.print(io, _manifest(sim, layout, info)), joinpath(meta, "manifest.toml"), "w")
+        if ck === nothing || !ck.mesh_written
+            write_foam_mesh(base, layout)
+            _write_global_numbers(joinpath(base, "constant", "polyMesh"), global_numbers(_mesh(sim)), layout)
+            ck === nothing || (ck.mesh_written = true)
+        end
     end
-    bins = (dir=meta, n=Ref(0))
-    open(io -> TOML.print(io, _toml(run_state(sim), bins)), joinpath(meta, "state.toml"), "w")
-    open(io -> TOML.print(io, _manifest(sim, layout, info)), joinpath(meta, "manifest.toml"), "w")
-    if ck === nothing || !ck.mesh_written
-        write_foam_mesh(root, layout)
-        touch(joinpath(root, "XCALibre.foam"))
-        ck === nothing || (ck.mesh_written = true)
-    end
-    dest = joinpath(root, name)
-    rm(dest; force=true, recursive=true)
-    mv(tmp, dest)
-    write(joinpath(root, ".latest.tmp"), name)
-    mv(joinpath(root, ".latest.tmp"), joinpath(root, "latest"); force=true)
+    keep = ck === nothing ? nothing : ck.settings.keep
+    _on_ranks(() -> _report_rank(sim) && _commit(root, parts, name, keep, c.step), sim, "committing checkpoint $name")
     if ck !== nothing
         ck.last_step = c.step
         ck.last_wall = time()
-        _prune(root, ck.settings.keep, c.step)
     end
-    dest
+    joinpath(root, mine, name)
+end
+
+# every part complete: renamed into place, then named in `latest`; a directory `latest` does not name is ignored
+function _commit(root, parts, name, keep, step)
+    for p ∈ parts
+        dest = joinpath(root, p, name)
+        rm(dest; force=true, recursive=true)
+        mv(joinpath(root, p, ".$name.tmp"), dest)
+    end
+    touch(joinpath(root, "XCALibre.foam"))
+    write(joinpath(root, ".latest.tmp"), name)
+    mv(joinpath(root, ".latest.tmp"), joinpath(root, "latest"); force=true)
+    foreach(p -> _prune(joinpath(root, p), keep, step), parts)
+end
+
+# NEW SECTION. Ranks: each writes and reads its part of a checkpoint
+
+"""
+    checkpoint_parts(mesh)
+
+The directory of this rank's part of a checkpoint under `checkpoints/`, and those of all ranks: `""` on
+one rank; `processor<r>` on a distributed mesh (OpenFOAM's decomposed case).
+"""
+checkpoint_parts(mesh) = ("", [""])
+
+"""
+    global_numbers(mesh)
+
+`(; cells, faces)`, the global number of each cell and face of this rank's part (host vectors), which a
+checkpoint records; `nothing` on one rank.
+"""
+global_numbers(mesh) = nothing
+
+_write_global_numbers(dir, ::Nothing, layout) = nothing
+function _write_global_numbers(dir, g, layout)
+    for (file, v) ∈ (("cellProcAddressing", g.cells), ("faceProcAddressing", g.faces))
+        open(joinpath(dir, file), "w") do io
+            write(io, _foam_header("labelList", "constant/polyMesh", file; label=64))
+            _bin_list(io, Int64.(v) .- 1)
+        end
+    end
+end
+
+# `f()` on every rank: an error on one is an error on all, so no rank waits for one that failed
+function _on_ranks(f, sim, what)
+    res, err = try
+        f(), nothing
+    catch e
+        nothing, e
+    end
+    failed = combine_flags(_mesh(sim), UInt8(err !== nothing)) != 0
+    err === nothing || throw(err)
+    failed && error("$what failed on another rank")
+    res
 end
 
 # the newest `keep` checkpoints up to `step` stay; later ones are of a run this one restarted before
@@ -145,16 +195,24 @@ end
 function _manifest(sim, layout, fields)
     c = sim.clock
     Dict("version" => _version(), "julia" => string(VERSION), "ranks" => n_ranks(_mesh(sim)), "step" => c.step, "time" => Float64(c.time),
-        "mesh" => _fingerprint(layout.host), "fields" => fields, "numerics" => _numerics(sim))
+        "mesh" => _fingerprint(layout.host, global_numbers(_mesh(sim))), "fields" => fields, "numerics" => _numerics(sim))
 end
 
-function _fingerprint(m)
-    h = 0xcbf29ce484222325 # FNV-1a over the face connectivity: the same on every Julia version
-    for x ∈ Iterators.flatten((Iterators.flatten(m.face_ownerCells), m.face_nodes))
+function _fingerprint(m, global_numbers)
+    d = Dict("cells" => length(m.cell_volume), "faces" => length(m.face_area),
+        "boundary_faces" => length(m.boundary_cellsID),
+        "connectivity" => _hash(Iterators.flatten((Iterators.flatten(m.face_ownerCells), m.face_nodes))))
+    global_numbers === nothing || (d["global_numbers"] = _hash(Iterators.flatten(global_numbers)))
+    d
+end
+
+# FNV-1a: the same on every Julia version
+function _hash(itr)
+    h = 0xcbf29ce484222325
+    for x ∈ itr
         h = (h ⊻ UInt64(x)) * 0x00000100000001b3
     end
-    Dict("cells" => length(m.cell_volume), "faces" => length(m.face_area),
-        "boundary_faces" => length(m.boundary_cellsID), "connectivity" => string(h; base=16))
+    string(h; base=16)
 end
 
 # the numerical settings a restart may change, as text
@@ -170,13 +228,13 @@ function _numerics(sim)
 end
 
 function _check_manifest(sim, dir, manifest, fields)
-    mesh = _fingerprint(_layout(sim).host)
-    for k ∈ ("cells", "faces", "boundary_faces", "connectivity")
-        manifest["mesh"][k] == mesh[k] || throw(ArgumentError("restart: the checkpoint $dir was written on " *
-            "another mesh ($k: $(manifest["mesh"][k]) there, $(mesh[k]) here)"))
-    end
     manifest["ranks"] == n_ranks(_mesh(sim)) || throw(ArgumentError("restart: the checkpoint $dir was " *
         "written on $(manifest["ranks"]) rank(s), this run has $(n_ranks(_mesh(sim)))"))
+    mesh = _fingerprint(_layout(sim).host, global_numbers(_mesh(sim)))
+    for k ∈ sort!(collect(keys(mesh)))
+        get(manifest["mesh"], k, nothing) == mesh[k] || throw(ArgumentError("restart: the checkpoint $dir was " *
+            "written on another mesh ($k: $(get(manifest["mesh"], k, "none")) there, $(mesh[k]) here)"))
+    end
     written = Set(f["name"] for f ∈ manifest["fields"])
     julia = get(manifest, "julia", "unknown")
     julia == string(VERSION) || !any(endswith(".bin"), readdir(joinpath(dir, "uniform", "xcalibre"))) ||
@@ -194,10 +252,38 @@ end
 
 # NEW SECTION. Restart: a checkpoint read into the restore path of snapshots
 
-# the checkpoint `restart` names, as a Snapshot of `sim`; nothing without one
-function _restart_snapshot(sim)
-    dir = _restart_dir(sim.restart, sim)
-    dir === nothing && return nothing
+# what `restart` names: a Snapshot of `sim` (a checkpoint), an OutputRestart (OpenFOAM output) or nothing
+function _restart_source(sim)
+    sim.restart === nothing && return nothing
+    mine, _ = checkpoint_parts(_mesh(sim))
+    name = _on_ranks(() -> _report_rank(sim) ? _restart_name(sim.restart, sim, mine) : nothing, sim, "restart")
+    name = rank_broadcast(_mesh(sim), name, 1) # rank 0 alone reads `latest` and lists directories
+    name === nothing && return nothing
+    dir = joinpath(sim.directory, first(name), mine, last(name))
+    _on_ranks(sim, "restart") do
+        if isfile(joinpath(dir, "uniform", "xcalibre", "manifest.toml"))
+            _checkpoint_snapshot(sim, dir)
+        elseif isfile(joinpath(dir, "uniform", "time"))
+            OutputRestart(dir)
+        else
+            throw(ArgumentError("restart: $dir is neither a checkpoint (uniform/xcalibre/manifest.toml) nor " *
+                "OpenFOAM output with uniform/time"))
+        end
+    end
+end
+
+# (directory, name) under the case directory; a rank's part goes between them
+_restart_name(::LatestCheckpoint, sim, mine) = (latest = joinpath(sim.directory, "checkpoints", "latest");
+    isfile(latest) ? ("checkpoints", String(strip(read(latest, String)))) : nothing)
+_restart_name(dir::AbstractString, sim, mine) = (d = rstrip(normpath(dir), '/'); (dirname(d), basename(d)))
+function _restart_name(t::Real, sim, mine)
+    part = joinpath(sim.directory, mine)
+    names = filter(d -> tryparse(Float64, d) == Float64(t), isdir(part) ? readdir(part) : String[])
+    isempty(names) && throw(ArgumentError("restart: no output time $t in $part"))
+    ("", first(names))
+end
+
+function _checkpoint_snapshot(sim, dir)
     meta = joinpath(dir, "uniform", "xcalibre")
     manifest = TOML.parsefile(joinpath(meta, "manifest.toml"))
     fields = state_fields(sim.region)
@@ -208,18 +294,43 @@ function _restart_snapshot(sim)
     Snapshot(data, _state(sim, TOML.parsefile(joinpath(meta, "state.toml")), meta))
 end
 
-_restart_dir(::Nothing, sim) = nothing
-function _restart_dir(::LatestCheckpoint, sim)
-    root = joinpath(sim.directory, "checkpoints")
-    latest = joinpath(root, "latest")
-    isfile(latest) ? joinpath(root, strip(read(latest, String))) : nothing
+# NEW SECTION. Restart from OpenFOAM output: fields and loop position, no other state
+
+# a time directory of Output(format=OpenFOAM()) output
+struct OutputRestart
+    dir::String
 end
-function _restart_dir(dir::AbstractString, sim)
-    d = joinpath(sim.directory, dir)
-    isfile(joinpath(d, "uniform", "xcalibre", "manifest.toml")) || throw(ArgumentError(
-        "restart: $d is not a checkpoint (it has no uniform/xcalibre/manifest.toml)"))
-    d
+
+"""
+    read_output!(mesh, dir, fields; cell)
+
+Reads, of `fields` (`name => field` pairs of `state_fields`), those the OpenFOAM output time directory
+`dir` holds: cell fields (`cell=true`, ghost values exchanged) or face fields. Returns `(; step, time, dt)`
+of its `uniform/time`. Implemented for the decomposed output of a distributed mesh.
+"""
+read_output!(mesh, dir, fields; cell) = throw(ArgumentError(
+    "restart: $dir is OpenFOAM output, a restart source of a distributed run only (decomposed, binary)"))
+
+# before start!: the cell fields and the clock, without time history
+function _put_fields!(sim, r::OutputRestart)
+    t = read_output!(_mesh(sim), r.dir, state_fields(sim.region); cell=true)
+    c = sim.clock
+    c.step = t.step
+    sim.transient && ((c.time, c.dt) = (t.time, t.dt))
+    c.history = 0
+    push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
+        (sim.transient ? "; no time history, the first step is backward Euler" : ""))
+    nothing
 end
+
+# after start!: the written face flux replaces the one start! built; schedules continue from the clock
+function _resume!(sim, r::OutputRestart)
+    _launched(() -> read_output!(_mesh(sim), r.dir, state_fields(sim.region); cell=false), sim)
+    foreach(d -> d === nothing || (d.next = _due_after(d, sim.clock)), sim.due)
+    foreach(s -> s.due.next = _due_after(s.due, sim.clock), sim.monitors)
+end
+_resume!(sim, s::Snapshot) = restore!(sim, s)
+_resume!(sim, ::Nothing) = nothing
 
 const _FLOATS = Dict("Float64" => Float64, "Float32" => Float32, "Float16" => Float16)
 function _read_field(path, info, f, layout)

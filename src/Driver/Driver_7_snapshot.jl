@@ -81,7 +81,8 @@ function restore!(sim::Simulation, s::Snapshot)
     sim
 end
 
-_put_fields!(sim, s) = _launched(sim) do
+_put_fields!(sim, ::Nothing) = nothing
+_put_fields!(sim, s::Snapshot) = _launched(sim) do
     foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), state_fields(sim.region), s.fields)
 end
 

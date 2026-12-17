@@ -141,6 +141,7 @@ _control(sim) = sim.runtime.control
 _output_on(sim) = !signbit(_write_interval(sim))
 _mesh(sim) = mesh(sim.region)
 _report_rank(sim) = is_report_rank(_mesh(sim))
+_device_time(sim) = device_time(_get_backend(_mesh(sim)))
 
 
 # NEW SECTION. The loop
@@ -177,7 +178,7 @@ next run start from them.
 function start_run!(sim::Simulation)
     sim.status === :running && throw(ArgumentError("start_run!: the run has started; call step! or finish!"))
     st = sim.state
-    st.wall0 = time()
+    st.wall0 = _device_time(sim)
     st.last_write_step = -1
     st.interrupt = false
     sim.clock.taken = 0
@@ -203,7 +204,7 @@ function step!(sim::Simulation; dt=nothing)
         "step!: $(nameof(typeof(sim.algorithm.params))) sets its own time step; `dt` is not accepted"))
     solver = sim.algorithm
     clock = sim.clock
-    t0 = time()
+    t0 = _device_time(sim)
     _launched(sim) do
         _held(sim) do
             begin_step!(sim; dt)
@@ -214,7 +215,7 @@ function step!(sim::Simulation; dt=nothing)
             end_step!(sim)
         end
         finite = record!(sim.log, solver, clock.step)
-        sim.state.step_wall = time() - t0
+        sim.state.step_wall = _device_time(sim) - t0
         _report!(sim)
         update_monitors!(sim.monitors, sim)
         flags = poll_stops(sim)
@@ -385,9 +386,9 @@ function _write!(sim, flags)
 end
 
 function _write_now!(sim)
-    t = time()
+    t = _device_time(sim)
     write_output!(sim.output, sim)
-    sim.state.write_seconds = time() - t
+    sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end
 

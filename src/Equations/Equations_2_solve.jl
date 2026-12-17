@@ -42,7 +42,7 @@ end
 
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     config = _config(e)
     _corrector_pass!(e)
     _assemble!(e, extra)
@@ -53,19 +53,20 @@ function _pass!(e, extra, reference)
     _relax_matrix!(e, e.unknown, nothing)
     isnothing(e.constraint) || e.constraint(e.eqn)
     _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), t0)
+    stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
 
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     U = e.unknown
     _stress!(e.stress, e)
     _assemble!(e, extra)
     results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
     foreach(s -> _remove_source!(e, s), extra)
-    stats = map(r -> _stats(r, t0), results)
+    seconds = device_time(U) - t0
+    stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
     stats
 end
@@ -124,9 +125,9 @@ _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 Solves the assembled scalar equation `eqn` with its solver settings and returns its `SolveStats`.
 """
 function linsolve!(e::Equation{<:AbstractScalarField})
-    t0 = time_ns()
+    t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e)), t0)
+    _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e)), e, t0)
 end
 
 """
@@ -192,7 +193,7 @@ end
 end
 
 _keep!(s::EquationState, stats) = (s.stats = stats; s.logged && push!(s.history, stats); nothing)
-_stats((res, iterations, converged), t0) = SolveStats(res, iterations, converged, (time_ns() - t0)/1e9)
+_stats(result, e, t0) = SolveStats(result..., device_time(e.unknown) - t0)
 
 # NEW SECTION: bounds
 

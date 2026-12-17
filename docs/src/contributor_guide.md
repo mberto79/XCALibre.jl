@@ -115,11 +115,12 @@ foreach_cell(nut) do i
 end
 ```
 
-Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup. Each call synchronises its backend before returning, so no code calls `synchronize` by hand; framework operations that hand device buffers to MPI synchronise themselves rather than rely on this.
+Both reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it; the check is resolved from the types, so it costs nothing per launch. The workgroup size comes from the `Hardware` of the run, so neither call takes a backend or a workgroup. On a GPU both return before the kernel ends: work on one backend runs in launch order, and a copy to the host or a reduction (`sum`, `norm`) waits for it, so solver and model code never synchronises. Code that hands device memory to MPI or a raw pointer (PETSc), uses it from another task (CUDA streams are per task), or reads a wall-clock timer, calls `wait_device(x)` first, or times with `device_time(x)`.
 
 ```@docs; canonical=false
 launch!
 foreach_cell
+wait_device
 ```
 
 On a distributed mesh, framework operations (`solve!`, `grad!`, `relax!`, `H!`, `inverse_diagonal!`, `bound!`) exchange the ghost cells of their results themselves. A hand-written kernel that fills a field on owned cells only, and is followed by a read of neighbour values, calls `exchange!(field)` (a field, or a `(scalar, vector)` tuple sent as one message); it does nothing on a serial mesh.

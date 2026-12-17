@@ -6,19 +6,20 @@ using LinearAlgebra
 using SparseMatricesCSR
 using GPUArrays
 using KernelAbstractions
-# using ThreadedSparseCSR
 
 using Adapt
 using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Calculate
+using XCALibre.Calculate: boundary_gradient
 using XCALibre.Discretise
 using XCALibre.ModelPhysics
 using XCALibre.Solve
+using XCALibre.Simulate
 using XCALibre.Simulate: Clock
-using XCALibre.Calculate: boundary_gradient
-# using XCALibre.Turbulence
+using XCALibre.Driver
+import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")

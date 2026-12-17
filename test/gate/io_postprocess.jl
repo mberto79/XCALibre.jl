@@ -1,10 +1,11 @@
 # IO and post-processing: patch integrals and boundary_average on every backend; a transient run feeding the averages,
-# Q-criterion and probes off cuda; accumulator windows, Q of solid-body rotation, the hand viscous force and the fields
-# each model writes on the CPU;
+# Q-criterion and probes off cuda; the monitor contract (schedules, windows, series files, state) on every backend;
+# accumulator windows, Q of solid-body rotation, the hand viscous force and the fields each model writes on the CPU;
 # the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
+import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup
 const CL = Base.CoreLogging
 
 quietly(f) = CL.with_logger(f, CL.NullLogger())
@@ -91,7 +92,7 @@ const PROBE_AT = [0.0231, 0.0123, 0.0]
 pp_inlet(c, t, i) = SVector(U_IN*(1 + 0.5cospi(2t/(NSTEP*DT))), 0.1U_IN*sinpi(2t/(NSTEP*DT)), 0.0)
 
 # host samples of U, p and Q after every step, for exact references
-struct Recorder{B,M,V,S,Q}
+struct Recorder{B,M,V,S,Q} <: AbstractMonitor
     tb::B
     mesh::M
     U::V
@@ -99,8 +100,7 @@ struct Recorder{B,M,V,S,Q}
     Q::Q
     samples::Vector{Any}
 end
-XCALibre.convert_time_to_iterations(r::Recorder, model, dt, iterations) = r
-XCALibre.runtime_postprocessing!(r::Recorder, iter::Integer, n::Integer, S, time, config) = (push!(r.samples,
+update!(r::Recorder, region) = (push!(r.samples,
     (host_cells(r.tb, r.mesh, r.U), gather_cells(r.tb, r.mesh, r.p), gather_cells(r.tb, r.mesh, r.Q))); nothing)
 
 function pp_run(tb)
@@ -162,13 +162,74 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
     end
 end
 
+# NEW SECTION: the monitor contract on every backend
+# samples taken (state) and the sum of p over the cells; A: updated every step of the window
+struct PSum{A,E,S1,S2,F} <: AbstractMonitor
+    name::String
+    every::E
+    start::S1
+    stop::S2
+    format::F
+    n::Base.RefValue{Int}
+end
+PSum(name; accumulate=false, every=Iterations(1), start=nothing, stop=nothing, format=CSV()) =
+    PSum{accumulate,typeof(every),typeof(start),typeof(stop),typeof(format)}(name, every, start, stop, format, Ref(0))
+accumulates(::Type{<:PSum{true}}) = true
+setup(m::PSum, region) = (m.n[] = 0; m)
+update!(m::PSum, region) = (m.n[] += 1; nothing)
+row(m::PSum, region) = (n=m.n[], total=allreduce(region, +, sum(Array(region.fields.p.values)[1:n_owned_cells(region.domain)])))
+checkpoint_state(m::PSum) = (n=m.n[],)
+restore_state!(m::PSum, data) = (m.n[] = data.n; nothing)
+struct Bare <: AbstractMonitor end
+struct HalfState <: AbstractMonitor end
+checkpoint_state(::HalfState) = (n=1,)
+
+with_monitors(config, ms) = (c = config; Configuration(c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, ms))
+read_series(dir, file, delim; header=true) =
+    [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
+
+@testset "monitor contract: schedules, windows, series files, state" begin
+    model, config = incompressible(TB; iterations=10)
+    sampled = PSum("sampled"; every=Iterations(2), start=AtIteration(3), stop=AtIteration(9))
+    summed = PSum("summed"; accumulate=true, every=Iterations(3), start=AtIteration(2), stop=AtIteration(8), format=TextTable())
+    plain = PSum("plain"; format=TXT())
+    dir = shared_dir(TB)
+    sim = cd(() -> quietly(() -> run!(Simulation(model, with_monitors(config, [sampled, summed, plain])))), dir)
+    @test sim.clock.step == 10
+    # one entry per due step, with the samples taken so far; restored state replaces an update's
+    @test checkpoint_state(sampled) == (n=4,) && checkpoint_state(summed) == (n=7,) && checkpoint_state(plain) == (n=10,)
+    update!(sampled, sim.region)
+    restore_state!(sampled, (n=4,))
+    @test checkpoint_state(sampled) == (n=4,)
+    p_total = sum(gather_cells(TB, model.domain, model.momentum.p))
+    barrier()
+    if rank() == 0
+        @test readlines(joinpath(dir, "postProcessing", "sampled.csv"))[1] == "time,n,total"
+        @test split(readlines(joinpath(dir, "postProcessing", "summed.dat"))[1]) == ["time", "n", "total"]
+        a, b = read_series(dir, "postProcessing/sampled.csv", ','), read_series(dir, "postProcessing/summed.dat", ' ')
+        c = read_series(dir, "postProcessing/plain.txt", ' '; header=false)
+        @test first.(a) == [3, 5, 7, 9] && getindex.(a, 2) == [1, 2, 3, 4] # every 2 from the start, to the stop
+        @test first.(b) == [2, 5, 8] && getindex.(b, 2) == [1, 4, 7] # updated every step, written every 3
+        @test first.(c) == 1:10 && getindex.(c, 2) == 1:10
+        @test isapprox(c[end][3], p_total; rtol=1e-12) # reduced over the ranks
+        @test !isfile(joinpath(dir, "residuals.csv")) # no output: only the series
+    end
+    # named errors: a required method missing, a state without restore, a bare number for a schedule
+    m2, c2 = incompressible(TB; iterations=1)
+    err = try cd(() -> quietly(() -> run!(Simulation(m2, with_monitors(c2, [Bare()])))), shared_dir(TB)); nothing catch e e end
+    @test err isa XCALibre.Driver.MissingMethodError && err.f === :update!
+    @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
+    m3, c3 = incompressible(TB; iterations=1)
+    @test_throws "Iterations(n) or TimeInterval" Simulation(m3, with_monitors(c3, [PSum("x"; every=2)]))
+end
+
 # NEW SECTION: host-only rows
 if TB.name === :cpu
     @testset "every accumulator converts its window: time when transient, iterations when steady" begin
         U = VectorField(PP_MESH)
-        window(o) = (o.start, o.stop, o.update_interval)
-        tr, st = (time=Transient(),), (time=Steady(),)
-        conv(o, model, dt) = XCALibre.convert_time_to_iterations(o, model, dt, 20)
+        window(o) = (o.start.n, o.stop.n, o.every.n)
+        tr, st = true, false
+        conv(o, transient, dt) = XCALibre._legacy_monitor(o, transient, dt, 20)
         for make ∈ (kw -> FieldAverage(U; name="a", kw...), kw -> FieldRMS(U; name="r", kw...), kw -> ReynoldsStress(U; kw...),
                 kw -> Qcriterion(U; kw...), kw -> quietly(() -> Probe(U, PP_MESH; location=PROBE_AT, name="p", kw...)))
             @test window(conv(make((;)), tr, DT)) == (1, 20, 1)
@@ -185,8 +246,8 @@ if TB.name === :cpu
         S = StrainRate(gradU, XCALibre.T(gradU), U)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
-        q = XCALibre.convert_time_to_iterations(Qcriterion(U), (time=Steady(),), 1, 1)
-        XCALibre.runtime_postprocessing!(q, 1, 1, S, 1, (hardware=backend_hardware(TB),))
+        q = XCALibre.Postprocess.with_strain(Qcriterion(U), S)
+        update!(q, Region(:main, PP_MESH, Clock(Float64), (;), (hardware=backend_hardware(TB),)))
         @test all(≈(1.0), q.Q.values)
     end
 
@@ -259,7 +320,7 @@ if TB.name !== :cuda
         cd(dir) do
             w = quietly(() -> initialise_writer(OpenFOAM(), m))
             quietly(() -> write_results(5, 5, m, w, bcs, ("U", U), ("p", p), ("rho", rho)))
-            quietly(() -> save_postprocessing([FieldAverage(U; name="U_mean")], 5, 5, m, w, bcs))
+            quietly(() -> save_postprocessing(5, 5, m, w, bcs, ("U_mean", VectorField(m))))
             t = is_distributed(TB) ? "processor$(rank())/5" : "5"
             @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean"))
             txt = read(joinpath(t, "rho"), String)

@@ -61,7 +61,8 @@ end
 """
     Iterations(n)
 
-A schedule: every `n` iterations (time steps in a transient run), counted from iteration 0.
+A schedule: every `n` iterations (time steps in a transient run), counted from iteration 0 (from
+a monitor's `start`).
 """
 struct Iterations <: AbstractSchedule
     n::Int
@@ -71,7 +72,7 @@ end
 """
     TimeInterval(t)
 
-A schedule: every `t` of simulated time, counted from time 0.
+A schedule: every `t` of simulated time, counted from time 0 (from a monitor's `start`).
 """
 struct TimeInterval{T<:Real} <: AbstractSchedule
     t::T

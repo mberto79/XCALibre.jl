@@ -21,6 +21,8 @@ using XCALibre.Equations
 import XCALibre.Equations as Equations
 using XCALibre.Solvers
 import XCALibre.Driver as Driver
+import XCALibre.Simulate
+using XCALibre.Simulate: is_root
 import XCALibre.Fields: initialise!
 import XCALibre.Solvers: global_max
 import XCALibre.Solvers

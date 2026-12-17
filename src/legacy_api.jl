@@ -1,22 +1,55 @@
 # Today's user API (`run!(model::Physics, config; ...)`) on the driver: the case becomes an internal
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
-import XCALibre.Driver: write_monitors!, update_monitors!, run!
+import XCALibre.Driver: run!, _bind_monitor
 using XCALibre.Solvers: host_dt, store_flux!, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
 using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
+using XCALibre.Postprocess: with_strain
 
 # NEW SECTION. Run-time post-processing of today's cases
 
-struct LegacyMonitors{P,C}
-    postprocess::P
-    config::C
+# today's `postprocess`: nothing, one object or a vector
+_legacy_monitors(::Nothing, a...) = ()
+_legacy_monitors(m, a...) = (_legacy_monitor(m, a...),)
+_legacy_monitors(ms::AbstractVector, a...) = Tuple(_legacy_monitor(m, a...) for m ∈ ms)
+
+# today's bare numbers become schedules: flow time in a transient run, converted with the first time step, iterations
+# in a steady one; the window is start:every:stop
+const _WINDOWED = Union{FieldAverage,FieldRMS,ReynoldsStress,Qcriterion,Probe}
+_legacy_monitor(m, transient, dt, iterations) = m
+function _legacy_monitor(m::_WINDOWED, transient, dt, iterations)
+    start, stop, every = transient ? _time_window(m, dt, iterations) : _iteration_window(m, iterations)
+    w = (start=AtIteration(start), stop=AtIteration(stop), every=Iterations(every))
+    typeof(m).name.wrapper((get(w, f, getfield(m, f)) for f ∈ fieldnames(typeof(m)))...)
 end
 
-update_monitors!(m::LegacyMonitors, sim) = runtime_postprocessing!(m.postprocess, sim.clock.step,
-    sim.runtime.iterations, _monitor_input(sim.algorithm), sim.clock.time, m.config)
-write_monitors!(m::LegacyMonitors, writer, sim) = save_postprocessing(m.postprocess, sim.clock.step, sim.clock.time,
-    sim.region.domain, writer, m.config.boundaries)
+function _time_window(m, dt, iterations)
+    m.start === nothing || m.start >= 0 || throw(ArgumentError("Start must be a value ≥ 0 (got $(m.start))"))
+    m.stop === nothing || m.stop >= 0 || throw(ArgumentError("stop must be ≥ 0 (got $(m.stop))"))
+    m.every === nothing || m.every > 0 || throw(ArgumentError("update interval must be > 0 (got $(m.every))"))
+    start = m.start === nothing ? 1 : clamp(ceil(Int, m.start/dt), 1, iterations)
+    stop = m.stop === nothing ? iterations : clamp(floor(Int, m.stop/dt), 1, iterations)
+    every = m.every === nothing ? 1 : max(1, floor(Int, m.every/dt))
+    stop >= start || throw(ArgumentError("After conversion with dt=$dt the averaging window is empty (start = $start, stop = $stop)"))
+    start, stop, every
+end
+
+function _iteration_window(m, iterations)
+    for (f, what) ∈ ((:start, "start"), (:stop, "stop"), (:every, "update_interval"))
+        v = getfield(m, f)
+        v === nothing || v isa Integer || throw(ArgumentError(
+            "For steady runs, $what must be specified in iterations and therefore be an integer (got $v)"))
+        v === nothing || v >= 1 || throw(ArgumentError("$what must be ≥1 (got $v)"))
+    end
+    start, stop, every = something(m.start, 1), something(m.stop, iterations), something(m.every, 1)
+    stop >= start || throw(ArgumentError("stop iteration needs to be ≥ start  (got start = $start, stop = $stop)"))
+    stop <= iterations || throw(ArgumentError("stop ($stop) must be ≤ iterations ($iterations)"))
+    start, stop, every
+end
+
+# Q on the strain rate of the flow algorithm, as today (interim until models declare their gradients, 7a)
+_bind_monitor(q::Qcriterion, region, solver) = with_strain(q, _monitor_input(solver))
 
 # NEW SECTION. Fields of today's Physics, by name
 
@@ -103,7 +136,7 @@ function _legacy_result(solver::Bound{<:GODUNOV}, r)
     isnothing(solver.forces) ? base : merge(base, (forces=solver.force_log,))
 end
 
-# the strain rate today's run-time post-processing receives
+# the strain rate today's Qcriterion reads
 const _FLOW = Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,MULTIPHASE,GODUNOV}
 _monitor_input(solver::Bound) = nothing
 _monitor_input(solver::Bound{<:_FLOW}) = solver.S
@@ -137,10 +170,10 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     signbit(runtime.write_interval) || foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
-    postprocess = convert_time_to_iterations(config.postprocess, model, clock.dt, runtime.iterations)
+    monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=_legacy_writer(output, runtime.write_interval), monitors=LegacyMonitors(postprocess, config))
+        output=_legacy_writer(output, runtime.write_interval), monitors)
     if _reads_restart(algorithm)
         restart_flux!(mesh, sim.algorithm.mdotf, restart, config)
         restart === nothing || _store_flux!(sim.algorithm) # the first run reuses the read flux, as a continued run its own

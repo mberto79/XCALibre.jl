@@ -2,3 +2,7 @@
 * added: `SolveStats.final_residual` and `sim.log.<name>.final_residual`: the scaled residual after each linear solve, normalised as `initial_residual`, on every solver path.
 * added: schedules `AtIteration(n)` and `AtTime(t)` beside `Iterations(n)` and `TimeInterval(t)`; `Runtime(report=TimeInterval(t))` now reports at multiples of `t`.
 * removed: `save_output` and `save_output_polar`: the driver writes the fields each case marks for output; written files are unchanged.
+* added: `AbstractMonitor` contract (`setup`, `update!`, `row`, `outputs`, `finish!`, `checkpoint_state`/`restore_state!`) with driver-kept schedules, series files `postProcessing/<name>.csv` and `XCALibre.Testing.test_monitor`.
+* added: `allreduce(region, op, x)`, `broadcast(region, x; root=1)` and `is_root(region)`, reductions over ranks for monitors, models and sources.
+* changed: `FieldAverage`, `FieldRMS`, `ReynoldsStress`, `Qcriterion` and `Probe` are monitors; results and files unchanged. `save_postprocessing` takes `(name, field)` pairs.
+* removed: `runtime_postprocessing!` and `convert_time_to_iterations`; a rerun case now overwrites a probe file instead of appending to it.

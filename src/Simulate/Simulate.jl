@@ -14,9 +14,11 @@ using SparseMatricesCSR
 using XCALibre.Multithread
 import XCALibre.Multithread: launch_settings, nonvalue
 import ScopedValues
+using XCALibre.Solve: is_report_rank
 
 include("Simulate_0_types.jl")
 include("Simulate_1_launch.jl")
 include("Simulate_3_region.jl")
+include("Simulate_4_ranks.jl")
 
 end

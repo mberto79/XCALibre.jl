@@ -65,7 +65,9 @@ Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.
 
 Binds `algorithm` on `region`: calls `setup(algorithm, state)`, where `state` holds the region, its
 models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound
-with `region=` during it. `outer_loops` passes of the algorithm per step.
+with `region=` during it. `outer_loops` passes of the algorithm per step. `monitors`, a collection
+of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
+schedules.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
         transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
@@ -79,6 +81,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c))
+    monitors = _launched(() -> _bind_monitors(monitors, region, solver), hardware)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
         Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due)
 end
@@ -191,6 +194,7 @@ function start_run!(sim::Simulation)
     Base.exit_on_sigint(false)
     st.sigint = true
     _open_files!(sim)
+    _start_series!(sim)
     sim.status = _limit_reached(sim) ? :max_iterations : :running
     sim
 end
@@ -220,7 +224,7 @@ function step!(sim::Simulation; dt=nothing)
         finite = record!(sim.log, solver, clock.step)
         sim.state.step_wall = _device_time(sim) - t0
         _report!(sim)
-        update_monitors!(sim.monitors, sim)
+        _update_monitors!(sim)
         flags = poll_stops(sim)
         finite && _write!(sim, flags) # a non-finite step is written to failed/ at finish
         sim.status = _status(sim, flags, finite)
@@ -302,6 +306,7 @@ function finish!(sim::Simulation)
     sim.status === :running && (sim.status = :stopped)
     try
         _launched(sim) do
+            _finish_monitors!(sim)
             if _output_on(sim) && sim.clock.taken > 0
                 if sim.status === :non_finite
                     _write_failed!(sim)
@@ -311,6 +316,7 @@ function finish!(sim::Simulation)
             end
         end
     finally
+        _close_series(sim)
         _close_files!(sim)
         _report_rank(sim) && isfile(joinpath(sim.directory, "STOP")) && rm(joinpath(sim.directory, "STOP"); force=true)
         if st.sigint
@@ -367,26 +373,30 @@ _interrupt!(sim::Simulation) = (sim.state.interrupt = true; sim)
 
 # NEW SECTION. Schedules
 
-# a schedule as the driver keeps it: the next iteration (Int) or time (float) it is due
-mutable struct Due{S<:AbstractSchedule,T<:Real}
+# a schedule as the driver keeps it: the next iteration (Int) or time (float) it is due; a period
+# counts from `origin`
+mutable struct Due{S<:AbstractSchedule,T<:Real,O<:Real}
     schedule::S
     next::T
+    origin::O
 end
 # kept from `clock` on
-due_from(::Nothing, clock) = nothing
-due_from(s::Union{Iterations,TimeInterval}, clock) = Due(s, _after(s, clock))
-due_from(s::AtIteration, clock) = Due(s, s.n)
-due_from(s::AtTime, clock) = Due(s, float(s.t))
+due_from(::Nothing, clock, origin=0) = nothing
+due_from(s::Union{Iterations,TimeInterval}, clock, origin=zero(_period(s))) = Due(s, _after(s, clock, origin), origin)
+due_from(s::AtIteration, clock, origin=0) = Due(s, s.n, origin)
+due_from(s::AtTime, clock, origin=0) = Due(s, float(s.t), origin)
 
 # round-off of the summed time steps does not delay a time schedule by a step
 _position(::Union{Iterations,AtIteration}, c) = c.step
 _position(::Union{TimeInterval,AtTime}, c) = c.time + 1e-6*abs(c.dt)
 _period(s::Iterations) = s.n
 _period(s::TimeInterval) = s.t
-# the first point after the clock: the next multiple of a period; a point is due once
-_after(s::Union{Iterations,TimeInterval}, c) = (fld(_position(s, c), _period(s)) + 1)*_period(s)
-_after(::AtIteration, c) = typemax(Int)
-_after(::AtTime, c) = Inf
+# the first point after the clock: origin plus the next multiple of a period, origin itself before it; a
+# point is due once
+_after(s::Union{Iterations,TimeInterval}, c, origin) =
+    origin + (max(fld(_position(s, c) - origin, _period(s)), -1) + 1)*_period(s)
+_after(::AtIteration, c, origin) = typemax(Int)
+_after(::AtTime, c, origin) = Inf
 
 """
     due!(d, clock)
@@ -396,7 +406,7 @@ Whether the schedule kept as `d` is due at `clock`; when it is, `d` moves on to 
 """
 function due!(d::Due, c)
     _position(d.schedule, c) >= d.next || return false
-    d.next = _after(d.schedule, c)
+    d.next = _after(d.schedule, c, d.origin)
     true
 end
 due!(::Nothing, c) = false
@@ -442,22 +452,8 @@ function write_output!(o::Output, sim)
     c = r.clock
     fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
     write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f) for (n, f) ∈ fields)...)
-    write_monitors!(sim.monitors, o.writer, sim)
+    _write_monitor_outputs(sim, o.writer)
 end
-
-"""
-    write_monitors!(monitors, writer, sim)
-
-Writes the fields of the run-time post-processing with the results, through the output's `writer`.
-"""
-write_monitors!(::Nothing, writer, sim) = nothing
-
-"""
-    update_monitors!(monitors, sim)
-
-Updates the run-time post-processing at the end of a step.
-"""
-update_monitors!(::Nothing, sim) = nothing
 
 # a WRITE request leaves the schedule as it is
 function _write!(sim, flags)
@@ -469,6 +465,7 @@ end
 function _write_now!(sim)
     t = _device_time(sim)
     cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
+    _flush_series(sim)
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

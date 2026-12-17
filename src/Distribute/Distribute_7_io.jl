@@ -257,11 +257,9 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     w.clock[] === nothing || _write_uniform_time(timedirpath, timedir, iteration, time, w.clock[].dt)
 end
 
-# runtime post-processing output goes to the processor directories next to the fields, with the
-# patch types the serial OpenFOAM writer gives it
-IOFormats.save_postprocessing(postprocess, iteration, time, dmesh::DistributedMesh, w::PFOAMWriter, BCs) =
-    postprocess === nothing ? nothing :
-    write_results(iteration, time, dmesh, w, BCs, IOFormats.build_args(postprocess)...; suffix="")
+# monitor fields go to the processor directories next to the fields, with the patch types the serial
+# OpenFOAM writer gives them
+IOFormats.postprocess_suffix(::PFOAMWriter) = ""
 
 # the loop position a restart resumes from, in OpenFOAM's own uniform/time dictionary
 function _write_uniform_time(timedirpath, timedir, iteration, time, dt)

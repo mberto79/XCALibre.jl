@@ -16,7 +16,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
-using XCALibre.IOFormats: initialise_writer, write_results
+using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing
 using KernelAbstractions
 
 export run!
@@ -27,5 +27,6 @@ include("Driver_2_log.jl")
 include("Driver_3_run.jl")
 include("Driver_4_report.jl")
 include("Driver_5_mesh_change.jl")
+include("Driver_6_monitors.jl")
 
 end

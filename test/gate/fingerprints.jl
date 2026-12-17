@@ -1,6 +1,7 @@
 # Fingerprint matrix: each cell runs a few iterations; fields, face flux, run log and exact counts (halo exchanges,
 # all-reduces, GPU launches) must equal the previous stage's reference bit for bit; time and allocations are reported.
 # XCAL_FINGERPRINTS=<dir> compares (XCAL_FINGERPRINT_MAKE=1 writes); unset, cells must repeat bitwise. XCAL_CELLS=a,b.
+# XCAL_FILES=<dir> also compares the files each cell writes (section below).
 
 using Serialization, Printf
 import XCALibre.Distribute as D
@@ -119,6 +120,68 @@ const MAKE = get(ENV, "XCAL_FINGERPRINT_MAKE", "0") == "1"
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell names, for a partial run
 const REPORT = Dict{Symbol,Any}[]
 
+# NEW SECTION: written files
+# XCAL_FILES=<dir>: each cell runs again writing every WRITE_EVERY steps (and its final write) in every format this
+# backend writes; all files but log.txt (wall times) must equal <dir>/<backend>/<cell>/<format>/ byte for byte
+const FILES_DIR = get(ENV, "XCAL_FILES", "")
+const WRITE_EVERY = 3
+const CL = Base.CoreLogging
+
+# run-time post-processing written with the fields; PP_CELLS run in the file check only
+function pp_2d(tb, model)
+    (; U, p) = model.momentum
+    host = tb.name === :cuda ? channel_mesh() : model.domain
+    [FieldAverage(U; name="U_mean"), FieldRMS(p; name="p_rms", start=2e-4), ReynoldsStress(U), Qcriterion(U),
+        Probe(U, host; location=[0.03, 0.01, 0.0], name="probe_U")]
+end
+pp_3d(tb, model) = [FieldAverage(model.momentum.U; name="U_mean"), FieldRMS(model.momentum.p; name="p_rms", start=2)]
+const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,); distributed=false), pp_2d),
+    "pp_simple_hex" => (cell(channel_3d, 6), pp_3d)]
+
+_is3d(m) = m isa Mesh3 || (m isa D.DistributedMesh && m.mesh isa Mesh3)
+# VTK has no decomposed writer; OpenFOAM is 3D only
+file_formats(model) = ((is_distributed(TB) ? () : (VTK(),))..., (_is3d(model.domain) ? (OpenFOAM(),) : ())...)
+shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
+
+function written_files(case, n, kw, format, pp)
+    model, config, simkw = case(TB; iterations=n, kw...)
+    r = config.runtime
+    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, r.dt, WRITE_EVERY, r.mode, r.control),
+        config.hardware, config.boundaries, pp === nothing ? nothing : pp(TB, model))
+    dir = shared_dir()
+    CL.with_logger(CL.NullLogger()) do
+        cd(() -> run!(Simulation(model, config; simkw..., output=format)), dir)
+    end
+    is_distributed(TB) && D.MPI.Barrier(TB.comm)
+    dir
+end
+
+files_in(dir) = Dict(relpath(joinpath(r, f), dir) => read(joinpath(r, f)) for (r, _, fs) ∈ walkdir(dir) for f ∈ fs if f != "log.txt")
+
+function check_files(name, (; case, n, kw, distributed); pp=nothing)
+    isempty(FILES_DIR) && return
+    is_distributed(TB) && !distributed && return
+    for format ∈ file_formats(case(TB; iterations=n, kw...)[1])
+        dir = written_files(case, n, kw, format, pp)
+        _rank() == 0 || continue
+        ref = joinpath(FILES_DIR, string(TB.name), name, lowercase(string(nameof(typeof(format)))))
+        got = files_in(dir)
+        if MAKE
+            rm(ref; force=true, recursive=true)
+            for (p, bytes) ∈ got
+                f = joinpath(ref, p)
+                mkpath(dirname(f))
+                write(f, bytes)
+            end
+            continue
+        end
+        want = isdir(ref) ? files_in(ref) : Dict{String,Vector{UInt8}}()
+        diff = sort!([p for p ∈ union(keys(got), keys(want)) if get(got, p, nothing) != get(want, p, nothing)])
+        foreach(p -> println("FILE $name $(basename(ref)) $p ", haskey(got, p) ? (haskey(want, p) ? "differs" : "extra") : "missing"), diff)
+        @test !isempty(want) && isempty(diff)
+    end
+end
+
 @testset "fingerprints" begin
     for (name, (; case, n, kw, distributed)) ∈ CELLS
         isempty(ONLY) || String(name) ∈ ONLY || continue
@@ -145,6 +208,7 @@ const REPORT = Dict{Symbol,Any}[]
             kernels = count_kernels(() -> cd(() -> run_cell(case, n, kw), mktempdir()))
             c = Dict{String,Any}("halo" => counts2.halo, "allreduce" => counts2.allreduce, "kernels" => kernels)
             push!(REPORT, Dict(:name => name, :first => t_first, :s => st.time/n, :bytes => st.bytes/n, :ref_s => NaN, :c => c))
+            check_files(name, (; case, n, kw, distributed))
             isempty(REF_DIR) && continue
             path = _ref_path(name)
             if MAKE
@@ -170,6 +234,10 @@ const REPORT = Dict{Symbol,Any}[]
             end
             REPORT[end][:ref_s] = ref["seconds_per_iteration"]
         end
+    end
+    for (name, (c, pp)) ∈ PP_CELLS
+        (isempty(FILES_DIR) || !(isempty(ONLY) || String(name) ∈ ONLY)) && continue
+        @testset "$name files" check_files(name, c; pp)
     end
 end
 

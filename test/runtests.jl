@@ -74,7 +74,7 @@ timings = Tuple{String,Float64,Float64}[]
             for file in files
                 @testset "$file" begin
                     c0 = Base.cumulative_compile_time_ns()[1]
-                    t = @elapsed include(joinpath(@__DIR__, file))
+                    t = @elapsed cd(() -> include(joinpath(@__DIR__, file)), mktempdir()) # cases write output to the working directory
                     tc = (Base.cumulative_compile_time_ns()[1] - c0) / 1e9
                     push!(timings, (file, t, tc))
                     println("[$tier] $file: $(round(t, digits=1)) s ($(round(tc, digits=1)) s compiling)")
@@ -82,11 +82,6 @@ timings = Tuple{String,Float64,Float64}[]
             end
         end
     end
-
-    foreach(rm, filter(endswith(".vtk"), readdir(pwd(), join=true)))
-    foreach(rm, filter(endswith(".vtu"), readdir(pwd(), join=true)))
-    foreach(x->rm(x, recursive=true), filter(contains("0."), readdir(pwd(), join=true)))
-    foreach(x->rm(x, recursive=true), filter(contains("constant"), readdir(pwd(), join=true)))
 end
 
 # NEW SECTION: timing summary

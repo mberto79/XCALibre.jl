@@ -131,19 +131,20 @@ end
 restore_history!(x, data) = (_fill!(x, data); nothing)
 
 # vectors, nested in tuples, dictionaries and structs, of which only the length changes
-_lengths(v::AbstractVector) = length(v)
+# the last entry tells a restore whether the vector was cut back and appended to since
+_lengths(v::AbstractVector) = (length(v), isempty(v) ? nothing : deepcopy(last(v)))
 _lengths(t::Union{Tuple,NamedTuple}) = map(_lengths, t)
 _lengths(d::AbstractDict) = Dict(k => _lengths(v) for (k, v) ∈ d)
 _lengths(x) = ntuple(i -> _lengths(getfield(x, i)), nfields(x))
 
-_head(v::AbstractVector, n) = v[1:n]
+_head(v::AbstractVector, (n, _)) = v[1:n]
 _head(t::Union{Tuple,NamedTuple}, n) = map(_head, t, n)
 _head(d::AbstractDict, n) = typeof(d)(k => _head(d[k], m) for (k, m) ∈ n)
 _head(x, n) = nfields(x) == 0 ? x : typeof(x)((_head(getfield(x, i), n[i]) for i ∈ 1:nfields(x))...)
 
-function _cut!(v::AbstractVector, n)
-    length(v) >= n || throw(ArgumentError("restore: the history holds $(length(v)) entries, the snapshot " *
-        "$n; it was cut back to an earlier snapshot since"))
+function _cut!(v::AbstractVector, (n, e))
+    length(v) >= n && (n == 0 || isequal(v[n], e)) || throw(ArgumentError("restore: the history no longer " *
+        "holds the snapshot's $n entries; it was cut back to an earlier snapshot since"))
     resize!(v, n)
     nothing
 end

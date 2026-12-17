@@ -173,6 +173,8 @@ end
         s2 = snapshot(step!(step!(sim)))
         restore!(sim, s1)
         @test occursin("cut back to an earlier snapshot", msg(() -> restore!(sim, s2)))
+        step!(step!(step!(sim))) # ran on past s2's length: its entries are another run's
+        @test occursin("cut back to an earlier snapshot", msg(() -> restore!(sim, s2)))
         finish!(sim)
     end
     cd(shared_dir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest

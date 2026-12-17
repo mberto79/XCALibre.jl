@@ -17,7 +17,8 @@ using XCALibre.Solve
 import XCALibre.Solve: relax!
 import XCALibre.ModelFramework: find_term
 import XCALibre.Multithread: nonvalue
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient, div_tensor_periodic!
+import XCALibre.Calculate: div_tensor_periodic!
+using XCALibre.Calculate: boundary_gradient
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate

@@ -295,3 +295,14 @@ end
 
 @inline _patch_gradient(Mc, ::Nothing, normal) = Mc
 @inline _patch_gradient(Mc, sngrad, normal) = Mc + (sngrad - Mc*normal)*normal'
+
+"""
+    boundary_gradient(BC, Uc, Mc, faces, fID, time)
+
+Velocity gradient on boundary face `fID` (`M[i,j] = ∂U_i/∂x_j`): the owner-cell gradient `Mc` with
+its normal component replaced by the normal gradient of the velocity condition `BC` at `time`
+(`(U_b - U_c)/δ` for a fixed value, the prescribed gradient, zero, or the mirror's); `Mc` itself
+where the condition gives none. Interim: stage 6 takes it from the boundary law.
+"""
+@inline boundary_gradient(BC, Uc, Mc, faces, fID, time) = (normal = faces.normal[fID];
+    _patch_gradient(Mc, _boundary_sngrad(BC, Uc, faces.delta[fID], normal, faces, fID, time), normal))

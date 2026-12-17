@@ -24,7 +24,7 @@ function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff
     nothing
 end
 
-# Boundary faces: owner-cell gradient with the condition's normal derivative (`_boundary_sngrad`,
+# Boundary faces: owner-cell gradient with the condition's normal derivative (`boundary_gradient`,
 # fixed values at `time`); periodic faces are internal faces of the pair (interpolated product, as
 # `div!`); empty faces carry no flux.
 _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, ::Empty, time, mesh) =
@@ -44,8 +44,6 @@ function _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, BC
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
-# _boundary_sngrad and _patch_gradient (boundary-face gradient) live in Calculate_0_divergence.jl
-
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)
 @kernel inbounds=true function _transpose_stress_boundary_kernel!(
     source, mueff, gradU, U, BC, IDs_range, cells, faces, time,
@@ -55,10 +53,9 @@ end
     for k ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[k]
         fID ∈ IDs_range || continue
-        normal, area, delta = faces.normal[fID], faces.area[fID], faces.delta[fID]
+        normal, area = faces.normal[fID], faces.area[fID]
         TF = typeof(area)
-        Mc = gradU[cID] # Mc[i,j] = ∂U_i/∂x_j
-        Mb = _patch_gradient(Mc, _boundary_sngrad(BC, U[cID], delta, normal, faces, fID, time), normal)
+        Mb = boundary_gradient(BC, U[cID], gradU[cID], faces, fID, time)
         Tb = Mb' - TF(2)/3*tr(Mb)*I
         flux = mueff[fID]*(Tb*normal)*(area/cells.volume[cID])
         source.x[cID] += flux[1]

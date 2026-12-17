@@ -478,7 +478,7 @@ end
 
 
 # Viscous work ∇·(τ·U) as Σ_f U_f·F_f, F_f the momentum viscous face force (Laplacian plus transpose
-# stress), U_f upwinded by the mass flux; boundary faces use `_boundary_sngrad` at `time`, periodic
+# stress), U_f upwinded by the mass flux; boundary faces use `boundary_gradient` at `time`, periodic
 # faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
 function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
     mesh = Phi.mesh
@@ -587,8 +587,8 @@ end
     for k ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[k]
         fID ∈ IDs_range || continue
-        normal, area, delta = faces.normal[fID], faces.area[fID], faces.delta[fID]
-        Mb = _patch_gradient(gradU[cID], _boundary_sngrad(BC, U[cID], delta, normal, faces, fID, time), normal)
+        normal, area = faces.normal[fID], faces.area[fID]
+        Mb = boundary_gradient(BC, U[cID], gradU[cID], faces, fID, time)
         τb = mueff[fID]*_stress(Mb, typeof(area))
         Phi[cID] += (Uf[fID]⋅(τb*normal))*(area/cells.volume[cID])
     end

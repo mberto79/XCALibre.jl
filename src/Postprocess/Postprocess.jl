@@ -17,7 +17,7 @@ using XCALibre.Discretise
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate: Clock
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
+using XCALibre.Calculate: boundary_gradient
 # using XCALibre.Turbulence
 
 include("Postprocess_functions.jl")

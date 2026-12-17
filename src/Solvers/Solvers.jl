@@ -19,7 +19,6 @@ using XCALibre.Multithread
 using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!, on_step_start!, old
 using XCALibre.Mesh
 using XCALibre.Fields
-import XCALibre.Calculate: _boundary_sngrad, _patch_gradient
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
 using XCALibre.Discretise

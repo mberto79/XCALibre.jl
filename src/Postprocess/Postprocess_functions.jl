@@ -136,10 +136,10 @@ end
 
 # Kinematic force per area on face fID, -ν_eff (∇U_b + ∇U_bᵀ - ⅔ tr(∇U_b) I)⋅n: the momentum boundary
 # stress (Laplacian plus `_transpose_stress_boundary_kernel!`), ∇U_b being the cell gradient Mc with
-# the normal gradient of the velocity condition (`_boundary_sngrad` at `time`) as normal component
+# the normal gradient of the velocity condition (`boundary_gradient` at `time`) as normal component
 @inline function _wall_traction(BC, Uc, Mc, nueff, faces, fID, time)
     normal = faces.normal[fID]
-    Mb = _patch_gradient(Mc, _boundary_sngrad(BC, Uc, faces.delta[fID], normal, faces, fID, time), normal)
+    Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time)
     TF = typeof(nueff)
     return -nueff*((Mb + Mb' - (TF(2)/3)*tr(Mb)*I)*normal)
 end

@@ -37,6 +37,8 @@ the assembly reads it (default `false`).
 """
 keeps_rate(scheme) = false
 
+contract(::Type{<:TimeScheme}) = (required=(ddt_diagonal, ddt_source), optional=(keeps_rate, previous_levels))
+
 # the cell volume at the new level and k levels back; a fixed mesh keeps one
 @inline new_volume(vol::Number) = vol
 @inline old_volume(vol::Number, k) = vol
@@ -158,6 +160,8 @@ has_correction(::ConvectionScheme) = false
 Tuple of the data the scheme reads beyond the cell values, e.g. `(CellGradient(),)` (default `()`).
 """
 requires(::ConvectionScheme) = ()
+
+contract(::Type{<:ConvectionScheme}) = (required=(face_weights,), optional=(face_correction, has_correction, requires))
 
 """
     reconstruct(∇φ, d)

@@ -4,7 +4,8 @@
 # accumulator windows, Q of solid-body rotation, the hand viscous force, the fields each model writes and test_monitor
 # over today's and the new monitors on the CPU;
 # the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and VTK pieces + .pvtu on MPI;
-# binary .vtu against ASCII, the collection of written steps and adaptive steps landing on write times on the CPU.
+# binary .vtu against ASCII, the collection of written steps and adaptive steps landing on write times on the CPU;
+# case.json read back and the warning before another run's files are overwritten on every backend.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
@@ -642,4 +643,82 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
             @test !isempty(shortened) && all(i -> i ∈ k || i + 1 ∈ k, shortened)
         end
     end
+end
+
+# NEW SECTION: case.json, the warning before the files of another run are overwritten
+# a strict JSON reader: the test environment has no JSON package
+function read_json(s)
+    c, i = collect(s), Ref(1)
+    next() = (while c[i[]] ∈ " \n\t\r"; i[] += 1 end; c[i[]])
+    eat(x) = next() == x && (i[] += 1; true)
+    items(f, close) = eat(close) || while true
+        f()
+        eat(close) && break
+        eat(',') || error("JSON: , or $close expected at $(i[])")
+    end
+    function str()
+        eat('"') || error("JSON: string expected at $(i[])")
+        b = IOBuffer()
+        while (ch = c[i[]]; i[] += 1; ch != '"')
+            ch < ' ' && error("JSON: control character in a string")
+            ch == '\\' || (print(b, ch); continue)
+            e = c[i[]]
+            i[] += 1
+            e == 'u' ? (print(b, Char(parse(UInt16, String(c[i[]:i[]+3]); base=16))); i[] += 4) :
+                print(b, Dict('n' => '\n', 't' => '\t', '"' => '"', '\\' => '\\', '/' => '/')[e])
+        end
+        String(take!(b))
+    end
+    function value()
+        ch = next()
+        ch == '{' && (i[] += 1; d = Dict{String,Any}(); items(() -> (k = str(); eat(':') || error("JSON: : expected"); d[k] = value()), '}'); return d)
+        ch == '[' && (i[] += 1; v = Any[]; items(() -> push!(v, value()), ']'); return v)
+        ch == '"' && return str()
+        for (w, x) ∈ ("true" => true, "false" => false, "null" => nothing)
+            String(c[i[]:min(end, i[]+length(w)-1)]) == w && (i[] += length(w); return x)
+        end
+        m = match(r"^-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?", String(c[i[]:min(end, i[]+40)]))
+        m === nothing && error("JSON: value expected at $(i[])")
+        i[] += length(m.match)
+        m[2] === nothing && m[3] === nothing ? parse(Int, m.match) : parse(Float64, m.match)
+    end
+    x = value()
+    all(isspace, c[i[]:end]) || error("JSON: text after the value")
+    x
+end
+overwrites(f) = (l = Test.TestLogger(min_level=CL.Warn); CL.with_logger(f, l);
+    count(r -> occursin("files of another run", string(r.message)), l.logs))
+with_output(c) = (r = c.runtime; Configuration(c.schemes, c.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
+    c.hardware, c.boundaries, c.postprocess))
+
+TB.name === :cpu && @testset "JSON writer: escapes, non-finite numbers as null, Float32, keys in order" begin
+    s = sprint(XCALibre.IOFormats.write_json, (b="q\"\\\n\t\u01é", a=(1.5f-5, NaN, Inf, nothing, true, -3), d=Dict(:z => 1, :y => [])))
+    @test read_json(s) == Dict("b" => "q\"\\\n\t\u01é", "a" => Any[1.5e-5, nothing, nothing, nothing, true, -3], "d" => Dict("z" => 1, "y" => Any[]))
+    @test findfirst("\"b\"", s) < findfirst("\"a\"", s) && findfirst("\"y\"", s) < findfirst("\"z\"", s)
+end
+
+@testset "case.json is describe(sim); a fresh run over another run's files warns, a continued or restarted run does not" begin
+    case(; kw...) = (c = incompressible(TB; iterations=2); Simulation(c[1], with_output(c[2]); progress=false, kw...))
+    n = cd(shared_dir(TB)) do
+        fresh = overwrites(() -> run!(case()))
+        sim = nothing
+        again = overwrites(() -> (sim = case(; checkpoint=Checkpoint(every=Iterations(1))); run!(sim)))
+        continued = overwrites(() -> run!(sim))
+        restarted = overwrites(() -> run!(case(; restart=LatestCheckpoint())))
+        m, c = incompressible(TB; iterations=2)
+        legacy = [overwrites(() -> run!(m, with_output(c); progress=false)) for _ ∈ 1:2] # the second continues the first
+        barrier()
+        if rank() == 0
+            d = read_json(read("case.json", String))
+            @test d["xcalibre"]["version"] == string(pkgversion(XCALibre)) && d["julia"] == string(VERSION)
+            @test d["ranks"] == (is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1) && d["mesh"]["cells"] == length(channel_mesh().cells)
+            @test d["models"]["type"] == "Physics" && d["algorithm"]["type"] == "SIMPLE" && d["models"]["fluid"]["nu"] == 1e-5
+            @test all(k -> haskey(d["schemes"], k) && haskey(d["solvers"], k) && haskey(d["boundaries"], k), ("U", "p"))
+            f = Dict(x["name"] => x for x ∈ d["fields"])
+            @test f["U"]["written"] && length(f["U"]["min"]) == 3 && f["U"]["min"][1] <= f["U"]["max"][1] && f["p"]["min"] <= f["p"]["max"]
+            @test d["run"]["runtime"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
+        end
+        (fresh, again, continued, restarted, legacy)
+    end
+    @test n == (rank() == 0 ? (0, 1, 0, 0, [1, 0]) : (0, 0, 0, 0, [0, 0]))
 end

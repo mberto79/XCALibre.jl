@@ -75,7 +75,7 @@ function _footer(sim)
     eq = sim.log.seconds
     wall > 0 && println(io, "time   equations ", round(Int, 100min(eq/wall, 1)), "% · other ",
         round(Int, 100max(1 - eq/wall, 0)), "%")
-    _output_on(sim) && println(io, "files  log.txt · residuals.csv")
+    _output_on(sim) && println(io, "files  log.txt · residuals.csv · case.json")
     String(take!(io))
 end
 

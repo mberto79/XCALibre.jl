@@ -429,15 +429,16 @@ function first_flux!(mdotf, momentum, mesh, args...)
     flux!(mdotf, args...)
     continue_flux!(mdotf, momentum, mesh)
 end
-continue_flux!(mdotf, momentum, mesh) = nothing
-function continue_flux!(mdotf, momentum::ModelPhysics.regular, mesh)
+continue_flux!(mdotf, momentum, mesh) = (continues_run(momentum, mesh) && copyto!(mdotf.values, momentum.mdotf.values); nothing)
+
+# a run!(model, config) continuing the last one on these fields: U and p untouched since (collective)
+continues_run(momentum, mesh) = false
+function continues_run(momentum::ModelPhysics.regular, mesh)
     (; U, p, Umdot, pmdot) = momentum
     fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
         U.z.values == Umdot.z.values && p.values == pmdot.values &&
         all(isfinite, momentum.mdotf.values)
-    global_any(!fresh, mesh) && return nothing # all ranks rebuild if any rank cannot reuse
-    copyto!(mdotf.values, momentum.mdotf.values)
-    nothing
+    !global_any(!fresh, mesh) # all ranks rebuild if any rank cannot reuse
 end
 
 store_flux!(momentum, mdotf) = nothing

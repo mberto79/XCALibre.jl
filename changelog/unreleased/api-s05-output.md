@@ -19,3 +19,5 @@
 * added: `VTK(binary=true)` writes binary `.vtu`; distributed runs write VTK as one binary piece per rank and a `.pvtu` (2D included).
 * added: VTK output lists its written steps with their times in `results.pvd` (2D ASCII `.vtk`: `results.vtk.series`), so ParaView animates in physical time.
 * added: with adaptive time steps and output every `TimeInterval(dt)`, the step or two before each write time is shortened to land on it.
+* added: a run with output on writes `case.json` (`describe(sim)`: models, settings, fields, versions, backend); `describe(T)` and `XCALibre.components()` list extension points, kinds and contracts.
+* added: a warning when a new run overwrites another run's `log.txt`/`case.json` (not on a restart or a continued run; `overwrite=true` silences it).

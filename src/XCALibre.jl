@@ -57,6 +57,7 @@ using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperat
 using ProgressMeter, Printf, Adapt
 
 include("legacy_api.jl")
+include("components.jl")
 include("deprecations.jl")
 include("precompile.jl")
 

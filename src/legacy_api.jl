@@ -2,7 +2,7 @@
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
 import XCALibre.Driver: run!, _bind_monitor
-using XCALibre.Solvers: host_dt, store_flux!, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
+using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
 using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
 using XCALibre.Postprocess: with_strain
@@ -173,7 +173,8 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint, restart)
+        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint, restart,
+        overwrite=continues_run(model.momentum, mesh))
     _writes_flux(sim.algorithm) && sim.output !== nothing &&
         attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # output that is a restart source
     sim

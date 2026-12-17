@@ -1,8 +1,10 @@
 # Conventions: coding rules on src/ within their budgets (nested @index also on ext/), each rule caught on a bad file;
 # in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
-# user runs them. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
+# user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
+import XCALibre.Solvers: ConvectiveCo
+import InteractiveUtils
 
 const CPU_RUN = TB.name === :cpu
 const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
@@ -183,4 +185,31 @@ CPU_RUN && @testset "algorithm template logs one entry per step" begin
     model, config = conduction_case(iterations=2)
     sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
     @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+end
+
+# NEW SECTION: components() and describe(T)
+# subtypes walks the loaded modules too: it is the oracle for the leaves of each extension point
+leaves(T) = isabstracttype(Base.unwrap_unionall(T)) ? reduce(vcat, leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
+own(T) = Base.moduleroot(parentmodule(T)) === XCALibre
+
+CPU_RUN && @testset "components() lists the kinds of every extension point; every built-in kind defines its required contract" begin
+    c = XCALibre.components()
+    points = merge(XCALibre.EXTENSION_POINTS, XCALibre.PHYSICS_KEYWORDS)
+    for (name, root) ∈ pairs(points)
+        kinds = name ∈ keys(XCALibre.PHYSICS_KEYWORDS) ? c.physics[name] : c[name]
+        @test Set(leaves(root)) ⊆ Set(kinds) && all(T -> T <: root && !isabstracttype(Base.unwrap_unionall(T)), kinds)
+        @test !isempty(kinds)
+        for T ∈ filter(own, kinds)
+            d = describe(T)
+            @test d.extension_point === name || points[d.extension_point] <: root
+            @test first.(d.fields) == collect(fieldnames(Base.unwrap_unionall(T)))
+            # CrankNicolson assembles through CNStep, the coefficients of its step
+            d.contract === nothing || T === CrankNicolson || @test all(r -> r.defined, d.contract.required)
+        end
+    end
+    @test describe(AbstractAlgorithm).contract.required == [:setup, :iterate!, :built_on]
+    @test SIMPLE ∈ describe(AbstractAlgorithm).kinds && describe(SIMPLE).defaults.ncorrectors == SIMPLE().ncorrectors
+    @test [r.name for r ∈ describe(ConvectiveCo).contract.required if r.defined] == [:courant_rate!]
+    d = describe(algorithm_template.SweptConduction) # a kind outside the package
+    @test all(r -> r.defined, d.contract.required) && :sweeps ∈ d.keywords
 end

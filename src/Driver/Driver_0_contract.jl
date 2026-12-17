@@ -166,6 +166,8 @@ output_fields(solver::Bound, fields) = fields
 # Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false
+contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
+    slots, update_models!, max_outer_loops, supports, output_fields, distributed_ready))
 unready_models(A, models) = ()
 
 # Internal hooks of the driver, overloaded by algorithms that need them until the driver builds the

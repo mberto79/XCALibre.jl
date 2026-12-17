@@ -21,6 +21,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, landed
+import XCALibre.ModelFramework: contract
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
     ddt_weights, OldSum

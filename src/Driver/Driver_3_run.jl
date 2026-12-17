@@ -64,24 +64,28 @@ Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.
 
 """
     Simulation(region, algorithm; runtime, options=(;), transient=false, outer_loops=1, output=nothing,
-        monitors=nothing, hardware=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing)
+        monitors=nothing, hardware=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing,
+        overwrite=false)
 
 Binds `algorithm` on `region`: calls `setup(algorithm, state)`, where `state` holds the region, its
 models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound
 with `region=` during it. `outer_loops` passes of the algorithm per step. `monitors`, a collection
 of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
 schedules. `checkpoint`, a `Checkpoint`, writes checkpoints; `restart` (`LatestCheckpoint()` or a
-checkpoint directory) continues the run from one when it starts.
+checkpoint directory) continues the run from one when it starts. With output on, a `directory` holding
+the files of another run (`log.txt`, `case.json`) gives a warning unless the run restarts or
+`overwrite=true`; from 0.8.0 it is an error.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
         transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
-        progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing)
+        progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing, overwrite::Bool=false)
     n = max_outer_loops(typeof(algorithm))
     outer_loops <= n || throw(ArgumentError(
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, hardware)
+    _warn_overwrite(region, output, directory, restart, overwrite)
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
@@ -206,6 +210,7 @@ function start_run!(sim::Simulation)
             start!(sim.algorithm)
         end
         _resume!(sim, s)
+        _write_case!(sim)
     end
     Base.exit_on_sigint(false)
     st.sigint = true

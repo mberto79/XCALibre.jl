@@ -58,6 +58,9 @@ row(m::AbstractMonitor, region) = nothing
 """
 outputs(m::AbstractMonitor) = ()
 
+contract(::Type{<:AbstractMonitor}) = (required=(update!,),
+    optional=(setup, row, outputs, finish!, checkpoint_state, restore_state!, accumulates))
+
 finish!(m::AbstractMonitor, region) = nothing
 
 restore_state!(m::AbstractMonitor, ::Nothing) = nothing

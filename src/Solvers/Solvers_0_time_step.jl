@@ -11,6 +11,9 @@ abstract type TimeStepLimit end
 # Courant number a criterion is held to under AdaptiveTimeStepping
 target_courant(::CourantCriterion, mode) = mode.maxCo
 
+contract(::Type{<:CourantCriterion}) = (required=(courant_rate!,), optional=(target_courant,))
+contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
+
 # Mode (runtime.mode): update_dt!(ctrl, mode, model, config, iteration) sets, with
 # set_time_step!, the dt of `iteration` from the Courant numbers of ctrl
 

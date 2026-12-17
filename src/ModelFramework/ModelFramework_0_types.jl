@@ -396,3 +396,15 @@ struct ModelEquation{T,M,E,S,P}
 end
 Adapt.@adapt_structure ModelEquation
 nonvalue(@nospecialize(T::Type{<:ModelEquation})) = true
+
+# NEW SECTION: extension point contracts
+
+"""
+    contract(T::Type)
+
+The functions an extension point (`AbstractAlgorithm`, `AbstractMonitor`, `ConvectionScheme`, ...)
+asks of its kinds, `(required=(f, ...), optional=(g, ...))`, declared next to the abstract type;
+an optional one has a default. `nothing` for a type without a declared contract. `describe(T)`
+shows it with the functions a kind defines itself.
+"""
+contract(::Type) = nothing

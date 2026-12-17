@@ -8,6 +8,7 @@ export Clock, StepData # defined with the Time terms that read them
 using XCALibre.Discretise
 using Adapt
 using KernelAbstractions
+using StaticArrays
 
 using LinearAlgebra
 using SparseMatricesCSR

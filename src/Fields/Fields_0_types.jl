@@ -292,6 +292,8 @@ struct T{F<:AbstractField} # Needs to be abstractTensor type
     parent::F
 end
 Adapt.@adapt_structure T
+# `transpose(gradU)` frees `T` for temperature at 0.8.0 (B11)
+Base.transpose(t::AbstractTensorField) = T(t)
 Base.@propagate_inbounds Base.getindex(t::T{F}, i::Integer) where F<:TensorField = begin # type calls need sorting
     T = t.parent
     Tf = eltype(T.xx.values)
@@ -345,7 +347,7 @@ end
 
 _mesh(field::Dev) = _mesh(field.parent)
 
-# A - (2/3) tr(A) I of any cell tensor `parent` (e.g. `T(gradU)`), evaluated on access
+# A - (2/3) tr(A) I of any cell tensor `parent` (e.g. `transpose(gradU)`), evaluated on access
 struct Dev2{T}
     parent::T
 end

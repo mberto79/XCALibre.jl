@@ -1251,7 +1251,7 @@ function setup(::GODUNOV, state)
     )
 
     gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U)
-    S      = StrainRate(gradU, T(gradU), U)
+    S      = StrainRate(gradU, transpose(gradU), U)
 
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)

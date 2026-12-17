@@ -133,7 +133,7 @@ function setup(algorithm::SteadyCompressible, state)
     (; U, p, mdotf, divHv, gradU, rD) = base
     (; boundaries) = base.config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     rDt = algorithm isa CSIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
     Psi = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)

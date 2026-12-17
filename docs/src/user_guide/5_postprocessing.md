@@ -81,7 +81,41 @@ In this example, a function is shown that can be used to calculate the average o
 boundary_average
 ```
 
-To calculate pressure and viscous forces, the following functions are available:
+### Forces and patch averages
+
+Forces and patch averages are monitors, written while the run goes (`postProcessing/<name>.csv`), and
+queries on the simulation after it, with the same numbers. They name fields and patches, so they can be
+listed before the model exists:
+
+```julia
+postprocess = [Forces((:wing, :flap); p_ref=101325.0, point=[0.25, 0.0, 0.0], every=Iterations(10)),
+    SurfaceAverage(:p, :outlet), SurfaceAverage(:U, :outlet; weight=MassFlux())]
+sim = Simulation(model, Configuration(...; postprocess))
+run!(sim)
+F = forces(sim, :wing)            # F.pressure, F.viscous, F.moment, F.patch, F.time
+surface_average(sim, :p, :outlet)
+volume_average(sim, :p)
+```
+
+```@docs; canonical=false
+Forces
+forces
+SurfaceAverage
+surface_average
+```
+
+Models, sources, boundary conditions and monitors reduce over a patch with `surface_integral`, and keep
+the values on a patch with `PatchField`:
+
+```@docs; canonical=false
+surface_integral
+Area
+MassFlux
+patch_faces
+PatchField
+```
+
+The functions of earlier releases give the same numbers as `forces`:
 
 ```@docs; canonical=false
 pressure_force

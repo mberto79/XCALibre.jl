@@ -90,10 +90,13 @@ _bare(m, f, v, fix) = throw(ArgumentError("$(nameof(typeof(m))): $f = $v is not 
 function monitor_name(m)
     name = _field_or(m, :name, nothing)
     name === nothing || return String(name)
-    parts = (lowercase(String(nameof(typeof(m)))), (String(getproperty(m, f)) for f ∈ (:field, :patch)
-        if hasproperty(m, f) && getproperty(m, f) isa Symbol)...)
+    parts = (lowercase(String(nameof(typeof(m)))), (_name_part(getproperty(m, f)) for f ∈ (:field, :patch)
+        if hasproperty(m, f) && _named_by(getproperty(m, f)))...)
     join(parts, '_')
 end
+_named_by(x) = x isa Symbol || x isa Tuple{Vararg{Symbol}}
+_name_part(x::Symbol) = String(x)
+_name_part(x::Tuple) = join(x, '_')
 
 """
     CSV()

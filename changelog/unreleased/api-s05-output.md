@@ -10,3 +10,7 @@
 * added: `Checkpoint(every, keep)` and `restart = LatestCheckpoint()` or a checkpoint directory, on `Simulation` and `run!(model, config; ...)`: serial runs resume bitwise from OpenFOAM binary checkpoints.
 * added: checkpoints and `restart` on distributed runs (`checkpoints/processor<rank>/<step>/`); `latest` is written once every rank's part is complete.
 * changed: restart from decomposed `OpenFOAM()` output works for every algorithm and logs that its first step is backward Euler; `restart_fields!`, `restart_flux!` and `restart_turbulence!` removed.
+* added: `Forces` (several patches, `p_ref`, moment about `point`) and `SurfaceAverage(field, patch; weight=Area()|MassFlux())` monitors; queries `forces(sim, patch)`, `surface_average(sim, field, patch)`, `volume_average(sim, field)`.
+* added: `surface_integral(region, patch, f; weight)`, `patch_faces` and `PatchField`: patch reductions on the device and over ranks, for models, sources, boundary conditions and monitors.
+* added: `transpose(gradU)`, the same lazy transpose as `T(gradU)` (kept until 0.8.0).
+* changed: `pressure_force`, `viscous_force` and `boundary_average` are computed by `forces` and `surface_average`; results unchanged.

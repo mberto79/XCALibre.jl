@@ -38,7 +38,7 @@ function setup(algorithm::CPISO, state)
     config = base.config
     (; boundaries) = config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)

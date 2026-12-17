@@ -48,7 +48,7 @@ function setup(algorithm::SIMPLE_MRF, state)
     (; U, gradU) = base
     (; boundaries) = base.config
     (; Uf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)

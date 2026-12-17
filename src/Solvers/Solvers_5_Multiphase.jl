@@ -99,7 +99,7 @@ function setup(algorithm::MULTIPHASE, state)
     turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
 
     div_Hv = Div(mdotf; mesh, result=divHv)
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
 
     # Aux fields for discretisation consistency
     ∇p_rghf_deconstructed = FaceScalarField(mesh)

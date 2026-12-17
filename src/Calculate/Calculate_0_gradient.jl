@@ -34,6 +34,7 @@ function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     Grad{S,map(typeof, args)...}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
+Base.transpose(g::Grad) = T(g)
 Base.broadcastable(g::Grad) = g.result
 
 """

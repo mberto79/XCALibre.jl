@@ -17,41 +17,9 @@ On a distributed mesh the call is collective: every rank must make it, and all r
 force on the whole patch.
 """
 function pressure_force(patch::Symbol, model, config)
-    mesh = model.domain
-    p = model.momentum.p
-    TF = value_type(mesh)
-    # incompressible p is kinematic (p/ρ) so scale by reference density; compressible p is absolute
-    rhoref = model.fluid isa AbstractIncompressible ? model.fluid.rho : ConstantScalar(one(TF))
-    (; backend) = config.hardware
-
-    ID = boundary_index(model.boundary_info, patch)
-    @info "calculating pressure force on patch: $patch at index $ID"
-    IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
-    (; faces, boundary_cellsID) = mesh
-
-    n = length(IDs_range)
-    fx = KernelAbstractions.zeros(backend, TF, n)
-    fy = KernelAbstractions.zeros(backend, TF, n)
-    fz = KernelAbstractions.zeros(backend, TF, n)
-
-    launch!(_pressure_force!, n, fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range)
-
-    Fp = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh) # patch faces are split over the ranks
+    Fp = forces(Region(:main, model.domain, Clock(value_type(model.domain)), (;), config, model), patch).pressure
     @info "Pressure force on $patch: ($(Fp[1]), $(Fp[2]), $(Fp[3]))"
-    return Fp
-end
-
-@kernel function _pressure_force!(fx, fy, fz, p, rhoref, faces, boundary_cellsID, IDs_range)
-    i = @index(Global)
-    @inbounds begin
-        fID = IDs_range[i]
-        cID = boundary_cellsID[fID]
-        (; area, normal) = faces[fID]
-        flux = rhoref[cID]*p[cID]*(area*normal)
-        fx[i] = flux[1]
-        fy[i] = flux[2]
-        fz[i] = flux[3]
-    end
+    return Vector(Fp)
 end
 
 """
@@ -88,50 +56,10 @@ On a distributed mesh the call is collective: every rank must make it, and all r
 force on the whole patch.
 """
 function viscous_force(patch::Symbol, model, config; time=0)
-    mesh = model.domain
-    U = model.momentum.U
-    nu = model.fluid.nu
-    rho = model.fluid.rho
-    TF = value_type(mesh)
-    nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face nut (wall funcs)
-    (; backend) = config.hardware
-
-    ID = boundary_index(model.boundary_info, patch)
-    @info "calculating viscous force on patch: $patch at index $ID"
-    BC = _shear_patch_bc(config.boundaries.U, ID, patch)
-    if BC isa Union{Slip,Symmetry}
-        @info "Viscous force on $patch: (0, 0, 0) (Slip/Symmetry patch carries no shear)"
-        return zeros(TF, 3)
-    end
-    IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
-    (; faces, boundary_cellsID) = mesh
-
-    gradU = _velocity_gradient(U, TF(time), config)
-
-    n = length(IDs_range)
-    fx = KernelAbstractions.zeros(backend, TF, n)
-    fy = KernelAbstractions.zeros(backend, TF, n)
-    fz = KernelAbstractions.zeros(backend, TF, n)
-
-    launch!(_viscous_force!, n, fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, TF(time))
-
-    Fv = global_sum(TF[sum(fx), sum(fy), sum(fz)], mesh)
+    _shear_patch_bc(config.boundaries.U, boundary_index(model.boundary_info, patch), patch)
+    Fv = forces(Region(:main, model.domain, Clock(value_type(model.domain); time), (;), config, model), patch).viscous
     @info "Viscous force on $patch: ($(Fv[1]), $(Fv[2]), $(Fv[3]))"
-    return Fv
-end
-
-@kernel function _viscous_force!(
-    fx, fy, fz, U, gradU, BC, nu, nut, rho, faces, boundary_cellsID, IDs_range, time)
-    i = @index(Global)
-    @inbounds begin
-        fID = IDs_range[i]
-        cID = boundary_cellsID[fID]
-        nueff = nu[cID] + nut[fID] # nut is wall-face value νtf (wall funcs)
-        F = rho[cID]*faces.area[fID]*_wall_traction(BC, U[cID], gradU[cID], nueff, faces, fID, time)
-        fx[i] = F[1]
-        fy[i] = F[2]
-        fz[i] = F[3]
-    end
+    return Vector(Fv)
 end
 
 # Kinematic force per area on face fID, -ν_eff (∇U_b + ∇U_bᵀ - ⅔ tr(∇U_b) I)⋅n: the momentum boundary
@@ -193,24 +121,10 @@ On a distributed mesh the call is collective and every rank returns the mean ove
 """
 function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
     mesh = field.mesh
-    ID = boundary_index(mesh.boundaries, patch)
-    @info "calculating average on patch: $patch at index $ID"
-    (; IDs_range) = get_boundaries(mesh.boundaries)[ID]
-
     faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
-    interpolate!(faceField, field)
-    correct_boundaries!(faceField, field, fieldBCs, time, config)
-
-    area = Array(mesh.faces.area[IDs_range])
-    sums = global_sum(vcat(_area_weighted_sums(faceField, IDs_range, area), sum(area)), mesh)
-    return _patch_mean(faceField, sums)
+    region = Region(:main, mesh, Clock(value_type(mesh); time), (;), config, nothing)
+    _surface_average((; φ=field, φf=faceField, bcs=fieldBCs), region, patch, Area())
 end
-
-_area_weighted_sums(f::FaceScalarField, r, area) = [sum(Array(f.values[r]) .* area)]
-_area_weighted_sums(f::FaceVectorField, r, area) =
-    [sum(Array(c.values[r]) .* area) for c ∈ (f.x, f.y, f.z)]
-_patch_mean(::FaceScalarField, sums) = sums[1]/sums[2]
-_patch_mean(::FaceVectorField, sums) = SVector{3}(sums[1], sums[2], sums[3])/sums[4]
 
 """
     wall_shear_stress(patch::Symbol, model, config; time=0)
@@ -291,7 +205,7 @@ stress_tensor(U, ν, νt, config; time=0) = begin
     mesh = U.mesh
     TF = value_type(mesh)
     gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(TF; time))
-    gradUT = T(gradU)
+    gradUT = transpose(gradU)
     grad!(gradU)
     nueff = ScalarField(U.mesh) # temp variable
     nueff.values .= ν .+ νt.values

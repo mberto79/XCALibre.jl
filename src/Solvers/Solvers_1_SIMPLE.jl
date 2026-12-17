@@ -96,7 +96,7 @@ function setup(algorithm::SIMPLEFamily, state)
     (; U, p, mdotf, divHv, gradU) = base
     (; boundaries) = base.config
     (; Uf, pf) = model.momentum
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient

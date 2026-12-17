@@ -39,7 +39,7 @@ function setup(algorithm::PISO, state)
     config = base.config
     (; boundaries) = config
     (; region) = state
-    S = StrainRate(gradU, T(gradU), U)
+    S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.momentum.Uf)

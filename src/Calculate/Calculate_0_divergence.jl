@@ -145,7 +145,7 @@ end
     div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
 
 Cell values of ∇·(Γ tensor): `phi[i] = (1/V_i) Σ_f Γf[f] (tensor_f ⋅ S_f)`, where `tensor` is any
-cell tensor field indexed as `tensor[i]` (including lazy forms such as `Dev2(T(gradU))`) and
+cell tensor field indexed as `tensor[i]` (including lazy forms such as `Dev2(transpose(gradU))`) and
 `S_f` is the outward face area vector. At internal faces `tensor_f` is the linear interpolation
 of the two cell values with the mesh weights; at boundary faces it is the owner-cell value.
 With a cell coefficient `Γc` (any cell-indexable value, e.g. ν + ν_t) internal faces take the

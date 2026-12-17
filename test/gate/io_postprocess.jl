@@ -17,6 +17,9 @@ shared_dir(tb) = is_distributed(tb) ? D.MPI.bcast(D.MPI.Comm_rank(tb.comm) == 0 
 close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
 mean_of(xs) = sum(xs)/length(xs)
 const SIDES = (:left, :right, :bottom, :top)
+with_monitors(config, ms) = (c = config; Configuration(c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, ms))
+read_series(dir, file, delim; header=true) =
+    [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
 
 # NEW SECTION: patch integrals on every backend
 # graded towards the bottom wall: a face-count mean of the left patch differs from the area-weighted one
@@ -49,7 +52,7 @@ function force_case(tb)
 end
 
 # viscous force on the bottom by condition, ∫ρτw dA, pressure force per patch, exact linear shear
-function forces(tb)
+function patch_forces(tb)
     m, model, cfg = force_case(tb)
     (; U, p) = model.momentum
     wall, wall2, fun = cfg(Wall(:bottom, collect(UW))), cfg(Wall(:bottom, collect(2UW))), cfg(DirichletFunction(:bottom, wall_t))
@@ -73,7 +76,7 @@ function forces(tb)
 end
 
 @testset "patch integrals: wall conditions, shear stress, pressure force, area-weighted average" begin
-    F = on_backend(forces; rtol=1e-10)
+    F = on_backend(patch_forces; rtol=1e-10)
     ≅(a, b) = norm(a - b) <= 1e-12*norm(b)
     @test norm(F[1]) > 0 && norm(F[5] - F[1]) > 0
     # the function is evaluated at the time given; RotatingWall equals its rotation velocity as a function
@@ -82,6 +85,68 @@ end
     @test F[9] ≅ F[1] && F[10] ≅ F[2] && F[11] ≅ F[5] # wall_shear_stress integrates to viscous_force
     # pure shear γy is seen directly, βx only through the transposed term: ρν(γ+β)A
     @test F[16] ≈ [1e-3*(GAMMA + BETA)*F[17][1], 0.0, 0.0] rtol=1e-10 atol=1e-14
+end
+
+# NEW SECTION: patch reductions, Forces and SurfaceAverage on every backend
+# p_ref, several patches, the moment point; :left lies on one rank of two, so the other adds zero
+function reductions(tb)
+    m, model, cfg = force_case(tb)
+    wall = cfg(Wall(:bottom, collect(UW)))
+    r = Region(:main, m, Clock(Float64), XCALibre._legacy_fields(model), wall, model)
+    x0 = SVector(0.01, 0.005, 0.0)
+    F, Fx0 = forces(r, :bottom), forces(r, :bottom; point=x0)
+    closed, closed7 = forces(r, SIDES), forces(r, SIDES; p_ref=7.0)
+    open7 = forces(r, :left; p_ref=7.0).pressure - forces(r, :left).pressure
+    A_left = surface_integral(r, :left, (f, d) -> 1.0)
+    pf = PatchField(r, :left, (f, d) -> d.faces.centre[f][2])
+    [F.pressure, F.viscous, F.moment, Fx0.moment - (F.moment - x0 × (F.pressure + F.viscous)),
+        closed7.pressure - closed.pressure, open7 - SVector(7.0*1.0*A_left, 0.0, 0.0), SVector(A_left, 0.0, 0.0),
+        surface_integral(r, :left, (f, d) -> d.faces.normal[f]), SVector(surface_integral(r, :right, (f, d) -> 2.0), 0.0, 0.0),
+        surface_average(r, :U, :left), SVector(surface_average(r, :p, :left), sum(pf), surface_integral(pf)),
+        SVector(surface_average(pf), volume_average(r, :p), 0.0), SVector{3}(volume_average(r, :U))]
+end
+function left_faces_min(tb)
+    m, model, cfg = force_case(tb)
+    r = Region(:main, m, Clock(Float64), (;), cfg(Wall(:bottom)), model)
+    allreduce(r, min, length(patch_faces(r, :left)))
+end
+
+@testset "surface_integral, Forces (p_ref, several patches, moment), SurfaceAverage, PatchField" begin
+    R = on_backend(reductions; rtol=1e-10)
+    @test norm(R[1]) > 0 && norm(R[2]) > 0 && norm(R[3]) > 0
+    @test norm(R[4]) <= 1e-12*norm(R[3]) # moment about x0 = moment about 0 - x0 × F
+    @test norm(R[5]) <= 1e-12*norm(R[5] .+ 1) # uniform p_ref: no force on the closed boundary
+    @test norm(R[6]) <= 1e-12*7*R[7][1] # open patch: ρ p_ref A along +x (outward normal -x)
+    @test R[8] ≈ SVector(-R[7][1], 0.0, 0.0) rtol=1e-12
+    @test R[11][1] ≈ R[12][1] rtol=1e-12 # p = y on :left: its mean is that of the face centres' y
+    @test R[11][3] ≈ R[12][1]*R[7][1] rtol=1e-12 # area integral = mean × area
+    is_distributed(TB) && @test left_faces_min(TB) == 0 # a rank owns no face of :left, yet joins every reduction
+    # monitors write what the queries give at the end of a run; a tuple of patches names the series
+    model, config = incompressible(TB; iterations=6)
+    ms = [Forces(:bottom; p_ref=0.5), Forces((:bottom, :top)), SurfaceAverage(:p, :left), SurfaceAverage(:U, :right; weight=MassFlux())]
+    dir = shared_dir(TB)
+    sim = cd(() -> Simulation(model, with_monitors(config, ms)), dir)
+    cd(() -> quietly(() -> run!(sim)), dir)
+    F = forces(sim, :bottom; p_ref=0.5)
+    Ft = forces(sim, (:bottom, :top))
+    pl, Ur = surface_average(sim, :p, :left), surface_average(sim, :U, :right; weight=MassFlux())
+    barrier()
+    if rank() == 0
+        last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))
+        @test last_row("forces_bottom.csv")[2:end] ≈ vcat(F.pressure, F.viscous, F.moment) rtol=1e-12
+        @test last_row("forces_bottom_top.csv")[2:7] ≈ vcat(Ft.pressure, Ft.viscous) rtol=1e-12
+        @test last_row("surfaceaverage_p_left.csv")[2] ≈ pl rtol=1e-12
+        @test last_row("surfaceaverage_U_right.csv")[2:4] ≈ Ur rtol=1e-12
+        @test length(read_series(dir, "postProcessing/forces_bottom.csv", ',')) == 6
+    end
+    # mass-weighted: Σ U ṁ / Σ ṁ by hand on the host
+    if TB.name === :cpu
+        r = get_boundaries(model.domain.boundaries)[boundary_index(model.boundary_info, :right)].IDs_range
+        phi = only(last(p) for p ∈ sim.region.restart if first(p) === :phi).values
+        Uf = XCALibre.Postprocess._boundary_values(sim.region, :U)
+        XCALibre.Postprocess._surface_average(Uf, sim.region, :right, Area())
+        @test Ur ≈ sum(Uf.φf[f]*phi[f] for f ∈ r)/sum(phi[f] for f ∈ r) rtol=1e-12
+    end
 end
 
 # NEW SECTION: post-processing objects in one transient run, off cuda (theme time; the old suite ran them on the CPU only)
@@ -185,10 +250,6 @@ struct Bare <: AbstractMonitor end
 struct HalfState <: AbstractMonitor end
 checkpoint_state(::HalfState) = (n=1,)
 
-with_monitors(config, ms) = (c = config; Configuration(c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, ms))
-read_series(dir, file, delim; header=true) =
-    [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
-
 @testset "monitor contract: schedules, windows, series files, state" begin
     model, config = incompressible(TB; iterations=10)
     sampled = PSum("sampled"; every=Iterations(2), start=AtIteration(3), stop=AtIteration(9))
@@ -267,7 +328,8 @@ if TB.name === :cpu
     @testset "Qcriterion of solid-body rotation is 1" begin
         U = VectorField(PP_MESH)
         gradU = Grad(U; mesh=PP_MESH, bcs=Prefilled())
-        S = StrainRate(gradU, XCALibre.T(gradU), U)
+        S = StrainRate(gradU, transpose(gradU), U)
+        @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
         q = XCALibre.Postprocess.with_strain(Qcriterion(U), S)
@@ -281,6 +343,9 @@ if TB.name === :cpu
                 m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); every2...),
                 m -> Probe(U(m), m.domain; location=[0.5, 0.5, 0.0], name="probe_U", every2...))
             quietly(() -> test_monitor(make, () -> cavity_case(transient=true, iterations=6)))
+        end
+        for m ∈ (Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top))
+            quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end
 

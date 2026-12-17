@@ -123,7 +123,9 @@ const REPORT = Dict{Symbol,Any}[]
 # NEW SECTION: written files
 # XCAL_FILES=<dir>: each cell runs again writing every WRITE_EVERY steps (and its final write) in every format this
 # backend writes; all files but log.txt (wall times) must equal <dir>/<backend>/<cell>/<format>/ byte for byte
+# (XCAL_FILES_MAKE=1 writes them)
 const FILES_DIR = get(ENV, "XCAL_FILES", "")
+const FILES_MAKE = get(ENV, "XCAL_FILES_MAKE", "0") == "1"
 const WRITE_EVERY = 3
 const CL = Base.CoreLogging
 
@@ -166,7 +168,7 @@ function check_files(name, (; case, n, kw, distributed); pp=nothing)
         _rank() == 0 || continue
         ref = joinpath(FILES_DIR, string(TB.name), name, lowercase(string(nameof(typeof(format)))))
         got = files_in(dir)
-        if MAKE
+        if FILES_MAKE
             rm(ref; force=true, recursive=true)
             for (p, bytes) ∈ got
                 f = joinpath(ref, p)

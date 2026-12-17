@@ -405,7 +405,7 @@ due!(::Nothing, c) = false
 
 # The fields of the region marked with `output!`, written by `format`'s writer every `every`
 # (a schedule, or `nothing`: the final state and `WRITE` requests only) into `directory`, relative to
-# the case directory; `fields` (names) keeps those only. Internal until `Simulation` takes it (0.8.0).
+# the case directory; `fields` (names) keeps those only, after the algorithm's `output_fields`. Internal until `Simulation` takes it (0.8.0).
 struct Output{F,L,S,W}
     format::F
     fields::L
@@ -440,7 +440,7 @@ write_output!(::Nothing, sim) = nothing
 function write_output!(o::Output, sim)
     r = sim.region
     c = r.clock
-    fields = output_fields(sim.algorithm, _marked(o.fields, r.output))
+    fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
     write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f) for (n, f) ∈ fields)...)
     write_monitors!(sim.monitors, o.writer, sim)
 end

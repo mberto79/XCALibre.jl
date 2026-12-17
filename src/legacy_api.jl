@@ -136,7 +136,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     _legacy_restart!(clock, algorithm, model, config, restart, transient)
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
-    foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
+    signbit(runtime.write_interval) || foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     postprocess = convert_time_to_iterations(config.postprocess, model, clock.dt, runtime.iterations)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,

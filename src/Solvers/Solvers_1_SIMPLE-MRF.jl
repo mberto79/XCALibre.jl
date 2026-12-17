@@ -82,22 +82,17 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
 end
 
-# polar output: the velocity in the cylindrical frame of the first zone after U, the zone mask last
+# polar output replaces the fields: U, the velocity in the cylindrical frame of the first zone, p and the zone mask
 function output_fields(solver::Bound{<:SIMPLE_MRF}, fields)
     (; refFrames) = solver.model.fluid
     refFrames.polar || return fields
     (; x0, rotaxis) = refFrames.zones[1]
-    U = solver.model.momentum.U
+    (; U, p) = solver.model.momentum
     mesh = solver.model.domain
     Up = VectorField(mesh)
     launch!(_polar_velocity!, length(mesh.cells), Up, U, mesh.cells, x0, rotaxis)
-    out = Pair{Symbol,Any}[]
-    for f ∈ fields
-        push!(out, f)
-        first(f) === :U && push!(out, :Up => Up)
-    end
-    isnothing(refFrames.global_mask) || push!(out, :mask => refFrames.global_mask)
-    out
+    mask = refFrames.global_mask
+    Pair{Symbol,Any}[:U => U, :Up => Up, :p => p, (isnothing(mask) ? () : (:mask => mask,))...]
 end
 
 @kernel function _polar_velocity!(Up, U, cells, x0, rotaxis)

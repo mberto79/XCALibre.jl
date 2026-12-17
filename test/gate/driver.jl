@@ -230,6 +230,11 @@ if TB.name === :cpu
             txt = read("iteration_1.vtk", String)
             @test isfile("iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
         end
+        # polar SIMPLE_MRF output replaces the marked fields, as before 0.7.4
+        model, config, kw = mrf(TB; iterations=1)
+        sim = Simulation(model, config; kw...)
+        extra = [sim.region.output; :k => model.momentum.p]
+        @test first.(XCALibre.Driver.output_fields(sim.algorithm, extra)) == [:U, :Up, :p, :mask]
     end
 
     @testset "diverged on request" begin

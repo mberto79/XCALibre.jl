@@ -43,7 +43,7 @@ end
 
 # NEW SECTION: describe(T)
 
-function Driver.describe(T::Type)
+function Driver.describe(T::Type{<:Union{EXTENSION_POINTS..., PHYSICS_KEYWORDS...}})
     U = Base.unwrap_unionall(T)
     point = _extension_point(T)
     c = ModelFramework.contract(T)

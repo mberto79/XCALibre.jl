@@ -799,14 +799,19 @@ end
         m, c = incompressible(TB; iterations=2)
         initialise!(m.momentum.U, [0.0, 0.0, 0.0])
         push!(legacy, overwrites(() -> run!(m, with_output(c); progress=false))) # at rest: no stored flux to continue
+        desc = describe(sim) # collective
+        shown = sprint(show, MIME"text/plain"(), desc)
         barrier()
         if rank() == 0
+            @test occursin(r"U +cell +U +- +yes", shown) && desc.run.directory == "."
             d = read_json(read("case.json", String))
             @test d["xcalibre"]["version"] == string(pkgversion(XCALibre)) && d["julia"] == string(VERSION)
             @test d["ranks"] == (is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1) && d["mesh"]["cells"] == length(channel_mesh().cells)
             @test d["models"]["type"] == "Physics" && d["algorithm"]["type"] == "SIMPLE" && d["models"]["fluid"]["nu"] == 1e-5
             @test all(k -> haskey(d["schemes"], k) && haskey(d["solvers"], k) && haskey(d["boundaries"], k), ("U", "p"))
             f = Dict(x["name"] => x for x ∈ d["fields"])
+            @test (f["U"]["location"], f["U"]["solved"], f["p"]["solved"], d["run"]["directory"]) == ("cell", "U", "p", ".")
+            @test all(x -> x["solved"] === nothing, (x for x ∈ d["fields"] if x["name"] ∉ ("U", "p")))
             @test f["U"]["written"] && length(f["U"]["min"]) == 3 && f["U"]["min"][1] <= f["U"]["max"][1] && f["p"]["min"] <= f["p"]["max"]
             @test d["run"]["runtime"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
         end

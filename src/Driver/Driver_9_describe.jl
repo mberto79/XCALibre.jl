@@ -5,13 +5,15 @@ export describe
 """
     describe(sim::Simulation)
 
-`sim` as plain data (a `NamedTuple` of numbers, strings, tuples and vectors): package version and
-commit, Julia version, backend, threads and ranks; the mesh; the models, algorithm, schemes, solvers
-and boundary conditions with their parameters; each cell field with its type, whether it is written,
-and its smallest and largest value now; the bound equations, the monitors and the run settings
-(runtime, stops, output, checkpoints, restart, directory). Works before `run!`. A run with output on
-writes it at its start as `case.json` in the case directory. Collective on a distributed mesh: call
-it on every rank.
+`sim` as plain data (fields of numbers, strings, tuples and vectors, read as from a `NamedTuple`;
+`show` prints it as a summary): package version and commit, Julia version, backend, threads and
+ranks; the mesh; the models, algorithm, schemes, solvers and boundary conditions with their
+parameters; each field with its type, location (`"cell"`, `"node"`, `"face"` or `"uniform"`), the equation that
+solves it (`solved`, `nothing` for a derived field), the bounds that equation keeps, whether it is
+written, and its smallest and largest value now; the bound equations, the monitors and the run
+settings (runtime, stops, output, checkpoints, restart, the case directory relative to the working
+directory). Works before `run!`. A run with output on writes it at its start as `case.json` in the
+case directory. Collective on a distributed mesh: call it on every rank.
 
     describe(T::Type)
 
@@ -24,29 +26,44 @@ function describe(sim::Simulation)
     m = _mesh(sim)
     n = r.numerics
     written = Set(first.(r.output))
-    (; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
+    Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
         threads=Threads.nthreads(), ranks=n_ranks(m),
         mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
         models=_data(r.models), algorithm=_data(sim.algorithm.params), transient=sim.transient,
         outer_loops=sim.outer_loops,
         (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
-        fields=[_describe_field(name, f, name ∈ written, m) for (name, f) ∈ pairs(r.fields)],
+        fields=[_describe_field(name, f, name ∈ written, m, r.equations) for (name, f) ∈ pairs(r.fields)],
         equations=[e.name for e ∈ r.equations], monitors=[_data(s.monitor) for s ∈ sim.monitors],
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
-            checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=sim.directory,
-            step=sim.clock.step, time=sim.clock.time))
+            checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
+            step=sim.clock.step, time=sim.clock.time)))
 end
 
-function _describe_field(name, f, written, m)
+function _describe_field(name, f, written, m, equations)
     cs = _cell_arrays(f)
     own = n_owned_cells(m)
     lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
     hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]
     single(x) = isempty(x) ? nothing : length(x) == 1 ? only(x) : x
-    (; name, type=string(nameof(typeof(f))), written, min=single(lo), max=single(hi))
+    (; _field_role(name, f, written, equations)..., min=single(lo), max=single(hi))
 end
-_describe_field(name, f::ConstantScalar, written, m) = (; name, type="ConstantScalar", written, min=f.values, max=f.values)
+_describe_field(name, f::ConstantScalar, written, m, equations) =
+    (; _field_role(name, f, written, equations)..., min=f.values, max=f.values)
+
+# the type, location, solving equation and its bounds of a field
+function _field_role(name, f, written, equations)
+    i = findfirst(e -> hasproperty(e, :unknown) && e.unknown === f, equations)
+    e = isnothing(i) ? nothing : equations[i]
+    (; name, type=string(nameof(typeof(f))), location=_location_name(f), solved=isnothing(e) ? nothing : e.name,
+        bounds=_bounds_name(e), written)
+end
+_bounds_name(e) = !hasproperty(e, :bounds) || e.bounds === nothing ? nothing : string(nameof(typeof(e.bounds)))
+_location_name(f) = _location_name(Fields.location(f))
+_location_name(::ConstantScalar) = "uniform"
+_location_name(::AtCell) = "cell"
+_location_name(::AtNode) = "node"
+_location_name(::Nothing) = "face"
 _cell_arrays(f::ScalarField) = (f.values,)
 _cell_arrays(f::VectorField) = (f.x.values, f.y.values, f.z.values)
 _cell_arrays(f) = ()
@@ -68,7 +85,7 @@ _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
 _data(x::AbstractRange, d) = string(x)
 _data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_data(o.fields, d + 1), every=_data(o.every, d + 1),
-    directory=o.directory)
+    directory=o.directory === nothing ? nothing : relpath(o.directory))
 _data(x::AbstractDict, d) = Dict(string(k) => _data(v, d + 1) for (k, v) ∈ x)
 _data(x::Pair, d) = (_data(x.first, d + 1), _data(x.second, d + 1))
 _data(x::AbstractArray, d) = length(x) <= 8 ? [_data(v, d + 1) for v ∈ Array(x)] : summary(x)
@@ -78,12 +95,55 @@ function _data(x::T, d) where T
     merge((; type=name), NamedTuple(f => isdefined(x, f) ? _data(getfield(x, f), d + 1) : nothing for f ∈ fieldnames(T)))
 end
 
+# NEW SECTION. The description of a simulation: data read as a NamedTuple, shown as a summary
+
+struct Description{T<:NamedTuple}
+    data::T
+end
+Base.getproperty(d::Description, s::Symbol) = getproperty(getfield(d, :data), s)
+Base.propertynames(d::Description) = propertynames(getfield(d, :data))
+Base.keys(d::Description) = keys(getfield(d, :data))
+Base.getindex(d::Description, s::Symbol) = getfield(d, :data)[s]
+Base.haskey(d::Description, s::Symbol) = haskey(getfield(d, :data), s)
+Base.NamedTuple(d::Description) = getfield(d, :data)
+
+function Base.show(io::IO, ::MIME"text/plain", d::Description)
+    x = NamedTuple(d)
+    row(k, v) = println(io, rpad(k, 11), v)
+    row("XCALibre", "$(x.xcalibre.version)$(x.xcalibre.commit === nothing ? "" : " ($(first(x.xcalibre.commit, 8)))") · " *
+        "Julia $(x.julia) · $(x.backend), $(x.threads) threads · $(x.ranks) rank(s)")
+    (; dimensions, cells, patches) = x[:mesh]
+    row("mesh", "$(dimensions)D, $cells cells, patches $(join(patches, ", "))")
+    models = x.models isa NamedTuple ? join(("$k $(_kind(v))" for (k, v) ∈ pairs(x.models) if k ∉ (:type, :domain, :boundary_info) &&
+        _kind(v) !== nothing), " · ") : string(x.models)
+    row("models", models)
+    row("algorithm", "$(_kind(x.algorithm))$(x.transient ? ", transient" : ", steady")")
+    row("equations", join(x.equations, ", "))
+    println(io, "fields")
+    cols = [("name", f -> string(f.name)), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
+        ("bounds", f -> something(f.bounds, "-")), ("written", f -> f.written ? "yes" : "no"),
+        ("min", f -> _range(f.min)), ("max", f -> _range(f.max))]
+    cells = [[string(c(f)) for (_, c) ∈ cols] for f ∈ x.fields]
+    widths = [maximum(length, (h, (r[i] for r ∈ cells)...)) for (i, (h, _)) ∈ enumerate(cols)]
+    line(r) = println(io, rstrip("  " * join(rpad.(r, widths), "  ")))
+    line(first.(cols))
+    foreach(line, cells)
+    row("monitors", isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", "))
+    print(io, rpad("run", 11), "step $(x.run.step), time $(x.run.time), directory $(x.run.directory)")
+end
+Base.show(io::IO, d::Description) = print(io, "Description of a simulation (", length(NamedTuple(d).fields), " fields)")
+_kind(v::NamedTuple) = haskey(v, :type) ? v.type : nothing
+_kind(v) = v === nothing ? nothing : string(v)
+_range(v::Number) = @sprintf("%.4g", v)
+_range(v::AbstractVector) = "(" * join(_range.(v), ", ") * ")"
+_range(::Nothing) = "-"
+
 # NEW SECTION. case.json
 
 # written at the start of the first run when output is on (every rank builds it: reductions)
 function _write_case!(sim)
     _output_on(sim) || return
-    data = describe(sim)
+    data = NamedTuple(describe(sim))
     _report_rank(sim) && open(io -> write_json(io, data), joinpath(sim.directory, "case.json"), "w")
 end
 

@@ -215,4 +215,5 @@ CPU_RUN && @testset "components() lists the kinds of every extension point; ever
     @test all(r -> r.defined, d.contract.required) && :sweeps ∈ d.keywords
     defined(T, f) = only(r.defined for r ∈ Iterators.flatten(describe(T).contract) if r.name === f)
     @test !defined(BareMonitor, :update!) && !defined(Upwind, :has_correction) && defined(LinearUpwind, :has_correction)
+    @test nameof(parentmodule(describe)) === :DataAPI && !hasmethod(describe, Tuple{Type{Int}}) # DataFrames' describe, no piracy
 end

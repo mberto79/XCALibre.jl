@@ -151,10 +151,14 @@ function _boundary_values(region, name::Symbol)
         bcs=getproperty(region.numerics.boundaries, name))
 end
 
-function _surface_average(s, region, patch, weight)
-    (; φ, φf, bcs) = s
+function _set_boundary_values!((; φ, φf, bcs), region)
     interpolate!(φf, φ)
     correct_boundaries!(φf, φ, bcs, region.clock.time, region.numerics)
+end
+
+function _surface_average(s, region, patch, weight)
+    _set_boundary_values!(s, region)
+    φf = s.φf
     w = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight)
     surface_integral(region, patch, (fID, d) -> φf[fID]; weight)/w
 end

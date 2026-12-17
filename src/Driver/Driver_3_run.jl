@@ -87,8 +87,10 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
         checkpoint=due_from(_every(checkpoint), c))
     monitors = _launched(() -> _bind_monitors(monitors, region, solver), hardware)
+    stops = _stops(runtime, transient)
+    _watch!(monitors, stops)
     Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
-        Int(outer_loops), _stops(runtime, transient), :ready, progress, String(directory), RunState(), options, due,
+        Int(outer_loops), stops, :ready, progress, String(directory), RunState(), options, due,
         _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
 end
 
@@ -303,10 +305,9 @@ function _status(sim, flags, finite)
     finite || return :non_finite
     flags & STOP_INTERRUPT != 0 && return :interrupted
     flags & STOP_REQUESTED != 0 && return :stopped
-    for s ∈ sim.stop_when
-        s isa Converged && converged(sim.log) && return :converged
-        s isa Diverged && diverged(sim.log, s) && return :diverged
-    end
+    any(s -> s isa Diverged && diverged(sim.log, s), sim.stop_when) && return :diverged
+    stops = filter(s -> !(s isa Diverged), sim.stop_when)
+    !isempty(stops) && all(s -> met(s, sim), stops) && return :converged
     _limit_reached(sim) ? :max_iterations : :running
 end
 

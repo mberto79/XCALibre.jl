@@ -17,7 +17,7 @@ using XCALibre.Discretise
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: Clock, restart_data!, mesh, patch_values, patch_sum, allreduce_sum
+using XCALibre.Simulate: Clock, restart_data!, mesh, patch_values, patch_sum, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
 import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file
@@ -29,4 +29,5 @@ include("Postprocess_2_reynolds_stress_tensor.jl")
 include("Postprocess_3_Q-criterion.jl")
 include("Postprocess_4_probe.jl")
 include("Postprocess_5_forces.jl")
+include("Postprocess_6_monitors.jl")
 end

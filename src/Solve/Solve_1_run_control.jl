@@ -1,4 +1,4 @@
-export WallTime, Converged, Diverged, AbstractSchedule, AtIteration, AtTime, Iterations, TimeInterval
+export WallTime, Converged, Below, Diverged, AbstractSchedule, AtIteration, AtTime, Iterations, TimeInterval
 
 """
     WallTime(; hours=0, minutes=0, seconds=0)
@@ -13,11 +13,41 @@ WallTime(; hours=0, minutes=0, seconds=0) = WallTime(3600hours + 60minutes + sec
 
 """
     Converged()
+    Converged(monitor, column; window, rtol)
 
 `Runtime(stop_when=Converged())`: the run stops when the residual of every solved equation is at or
 below the `convergence` of its solver settings. The default of steady runs.
+
+`Converged(monitor, column; window, rtol)`: a monitored value has settled: over the last `window` entries of
+`column` in the series of the monitor named `monitor` (its file name, e.g. `:coefficients_cylinder`), the
+spread `max - min` is at most `rtol` times the magnitude of their mean. A value that settles at a large
+error passes this test: see [`Below`](@ref). In a tuple, the run stops when every `Converged` and `Below` is met.
 """
-struct Converged end
+struct Converged{N}
+    monitor::N # nothing: the residuals
+    column::Symbol
+    window::Int
+    rtol::Float64
+end
+Converged() = Converged(nothing, :residuals, 0, 0.0)
+function Converged(monitor, column; window::Integer, rtol::Real)
+    window >= 1 || throw(ArgumentError("Converged: window must be at least 1, got $window"))
+    Converged(Symbol(monitor), Symbol(column), Int(window), Float64(rtol))
+end
+
+"""
+    Below(monitor, column; tol)
+
+`Runtime(stop_when=Below(...))`: the run stops when the magnitude of the latest entry of `column` in the
+series of the monitor named `monitor` is below `tol` (an imbalance small enough). In a tuple, the run stops
+when every `Converged` and `Below` is met.
+"""
+struct Below
+    monitor::Symbol
+    column::Symbol
+    tol::Float64
+end
+Below(monitor, column; tol::Real) = Below(Symbol(monitor), Symbol(column), Float64(tol))
 
 """
     Diverged(; growth=1e3, window=50)

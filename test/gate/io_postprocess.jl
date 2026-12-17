@@ -1,7 +1,8 @@
-# IO and post-processing: patch integrals and boundary_average on every backend; a transient run feeding the averages,
+# IO and post-processing: patch integrals, boundary_average, surface_integral, Forces, SurfaceAverage, the monitors by
+# name (checked against hand values) and stop_when on every backend; a transient run feeding the averages,
 # Q-criterion and probes off cuda; the monitor contract (schedules, windows, series files, state) on every backend;
 # accumulator windows, Q of solid-body rotation, the hand viscous force, the fields each model writes and test_monitor
-# over today's monitors on the CPU;
+# over today's and the new monitors on the CPU;
 # the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and the VTK refusal on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -147,6 +148,89 @@ end
         XCALibre.Postprocess._surface_average(Uf, sim.region, :right, Area())
         @test Ur ≈ sum(Uf.φf[f]*phi[f] for f ∈ r)/sum(phi[f] for f ∈ r) rtol=1e-12
     end
+end
+
+# NEW SECTION: monitors by name and stop_when on every backend
+host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name === patch, get_boundaries(m.boundaries))].IDs_range
+@testset "FlowRate, MassBalance, MomentumFlux, YPlus, Courant, FieldMinMax, VolumeAverage, ForceCoefficients" begin
+    model, config = incompressible(TB; iterations=5, transient=true)
+    ms = [FlowRate(:left), MassBalance(), MomentumFlux(:left; p_ref=0.1), YPlus(:bottom), Courant(),
+        FieldMinMax(:p, :U), VolumeAverage(:p, :U), ForceCoefficients(:bottom; Uref=U_IN, Aref=0.06, lref=0.02),
+        Forces(:bottom)]
+    dir = shared_dir(TB)
+    sim = cd(() -> Simulation(model, with_monitors(config, ms)), dir)
+    cd(() -> quietly(() -> run!(sim)), dir)
+    r = sim.region
+    last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))[2:end]
+    # inflow U_in ⋅ ΣS on the Dirichlet inlet (a straight, tilted line); walls and symmetry carry none
+    A_left = surface_integral(r, :left, (f, d) -> 1.0)
+    n_left = surface_integral(r, :left, (f, d) -> d.faces.normal[f])/A_left
+    Q = U_IN*n_left[1]*A_left
+    pl = surface_average(sim, :p, :left)
+    U, p = model.momentum.U, model.momentum.p
+    Uc, pc = host_cells(TB, model.domain, U), host_cells(TB, model.domain, p)
+    hm = TB.name === :cpu ? model.domain : channel_mesh()
+    V = [c.volume for c ∈ hm.cells]
+    ρ = model.fluid.rho[1]
+    F = forces(sim, :bottom)
+    if rank() == 0
+        @test last_row("flowrate_left.csv")[1] ≈ Q rtol=1e-12
+        mb = last_row("massbalance.csv")
+        @test readlines(joinpath(dir, "postProcessing/massbalance.csv"))[1] == "time,left,right,bottom,top,total"
+        @test mb[1] ≈ Q rtol=1e-12
+        @test mb[3] == 0 && mb[4] == 0
+        @test mb[5] ≈ sum(mb[1:4]) rtol=1e-12
+        # stream thrust through the inlet: ρ(Q U_in x̂ + (p̄ - p_ref) n A), n uniform on the straight inlet
+        @test last_row("momentumflux_left.csv") ≈ ρ*(Q*SVector(U_IN, 0.0, 0.0) + (pl - 0.1)*A_left*n_left) rtol=1e-10
+        @test last_row("courant.csv") ≈ [maximum(norm.(Uc)*sim.clock.dt ./ sqrt.(V)),
+            sum(norm.(Uc)*sim.clock.dt ./ sqrt.(V) .* V)/sum(V)] rtol=1e-12
+        @test last_row("fieldminmax_p_U.csv") ≈ [minimum(pc), maximum(pc), minimum(norm.(Uc)), maximum(norm.(Uc))] rtol=1e-12
+        @test last_row("volumeaverage_p_U.csv") ≈ vcat(sum(pc .* V), sum(Uc .* V))/sum(V) rtol=1e-12
+        Fb = F.pressure + F.viscous
+        q = ρ*U_IN^2*0.06/2
+        @test last_row("coefficients_bottom.csv") ≈ [Fb[1]/q, Fb[2]/q, F.moment[3]/(q*0.02)] rtol=1e-12
+    end
+    # y⁺ by hand from the wall shear stress of today's function
+    if TB.name === :cpu
+        m = model.domain
+        τ, _ = quietly(() -> wall_shear_stress(:bottom, model, config; time=sim.clock.time))
+        rb = host_faces(TB, m, :bottom)
+        yp = [(t = SVector(τ.x[k], τ.y[k], τ.z[k]); n = m.faces.normal[f]; m.faces.delta[f]*sqrt(norm(t - (t ⋅ n)*n))/1e-5)
+            for (k, f) ∈ enumerate(rb)]
+        A = m.faces.area[rb]
+        @test last_row("yplus_bottom.csv") ≈ [minimum(yp), sum(yp .* A)/sum(A), maximum(yp)] rtol=1e-10
+    end
+end
+
+# a settled inflow stops the run when its window is full; Below tests the size, so a stalled value never stops it
+function stop_run(tb, stop; iterations=10, every=Iterations(1), checkpoint=nothing, restart=nothing, dir=shared_dir(tb))
+    model, config = incompressible(tb; iterations)
+    rt = Runtime(iterations=iterations, time_step=1, write_interval=-1, stop_when=stop)
+    c = config
+    cfg = Configuration(c.schemes, c.solvers, rt, c.hardware, c.boundaries, [FlowRate(:left; every), MassBalance()])
+    sim = cd(() -> Simulation(model, cfg; checkpoint, restart), dir)
+    cd(() -> quietly(() -> run!(sim)), dir)
+    sim
+end
+
+@testset "stop_when: Converged and Below on a monitor's series, combined, restart-safe" begin
+    settled = Converged(:flowrate_left, :flow; window=3, rtol=1e-12)
+    s = stop_run(TB, settled)
+    @test s.status === :converged && s.clock.step == 3
+    @test stop_run(TB, Converged(:flowrate_left, :flow; window=3, rtol=1e-12); every=Iterations(2)).clock.step == 6
+    s = stop_run(TB, Below(:flowrate_left, :flow; tol=1e-20)) # settled but not small
+    @test s.status === :max_iterations && s.clock.step == 10
+    @test stop_run(TB, Below(:flowrate_left, :flow; tol=1.0)).clock.step == 1
+    s = stop_run(TB, (Converged(), settled)) # every criterion met: residuals are not converged in 10
+    @test s.status === :max_iterations
+    @test stop_run(TB, (settled, Below(:flowrate_left, :flow; tol=1.0))).clock.step == 3
+    @test_throws "no monitor named nope" stop_run(TB, Below(:nope, :flow; tol=1.0))
+    @test_throws "no column" stop_run(TB, Below(:massbalance, :flow; tol=1.0))
+    # the window continues from the checkpointed series: a restart after 2 steps stops at 3, as the straight run
+    dir = shared_dir(TB)
+    stop_run(TB, settled; iterations=2, checkpoint=Checkpoint(every=Iterations(2)), dir)
+    s = stop_run(TB, settled; restart=LatestCheckpoint(), dir)
+    @test s.status === :converged && s.clock.step == 3
 end
 
 # NEW SECTION: post-processing objects in one transient run, off cuda (theme time; the old suite ran them on the CPU only)
@@ -344,7 +428,9 @@ if TB.name === :cpu
                 m -> Probe(U(m), m.domain; location=[0.5, 0.5, 0.0], name="probe_U", every2...))
             quietly(() -> test_monitor(make, () -> cavity_case(transient=true, iterations=6)))
         end
-        for m ∈ (Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top))
+        for m ∈ (Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
+                ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
+                MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end

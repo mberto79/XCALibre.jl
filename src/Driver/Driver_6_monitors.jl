@@ -135,7 +135,8 @@ _series_line(io, ::TextTable, t, vals) = println(io, join(lpad.(string.((t, vals
 
 # NEW SECTION. Monitors as the driver keeps them
 
-# a bound monitor, its schedule (the next due point and its window) and its time series (rank 0 writes)
+# a bound monitor, its schedule (the next due point and its window) and its time series (rank 0 writes);
+# the rows of a monitor `stop_when` reads are kept on every rank too
 mutable struct Scheduled{M,D<:Due,A,B,F}
     monitor::M
     due::D
@@ -145,6 +146,8 @@ mutable struct Scheduled{M,D<:Due,A,B,F}
     format::F
     io::Union{Nothing,IOStream}
     append::Bool
+    series::Vector{NamedTuple}
+    keep::Bool
 end
 
 _bind_monitors(::Nothing, region, solver) = ()
@@ -164,7 +167,7 @@ end
 function _scheduled(m, region)
     (; every, start, stop) = monitor_schedule(m)
     Scheduled(m, due_from(every, region.clock, _origin(every, start)), start, stop, series_file(m), series_format(m),
-        nothing, false)
+        nothing, false, NamedTuple[], false)
 end
 # a period counts from the start of its window when both are in iterations or both in time
 _origin(::Iterations, s::AtIteration) = s.n
@@ -195,6 +198,7 @@ end
 
 function _row!(s, r, sim)
     vals = row(s.monitor, r)
+    vals !== nothing && s.keep && push!(s.series, vals)
     (vals === nothing || !is_root(r)) && return
     io = _series_io!(s, sim, keys(vals))
     _series_line(io, s.format, r.clock.time, values(vals))
@@ -223,4 +227,36 @@ function _write_monitor_outputs(sim, writer)
     r = sim.region
     c = r.clock
     save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f) for (n, f) ∈ fields)...)
+end
+
+# NEW SECTION. Stops on monitored values
+
+# the monitors a stop reads keep their rows; a stop naming no monitor is refused when the simulation is built
+function _watch!(monitors, stops)
+    for c ∈ stops
+        c isa Union{Converged{Symbol},Below} || continue
+        i = findfirst(s -> monitor_name(s.monitor) == String(c.monitor), monitors)
+        i === nothing && throw(ArgumentError("stop_when: no monitor named $(c.monitor); the monitors are " *
+            join((monitor_name(s.monitor) for s ∈ monitors), ", ")))
+        monitors[i].keep = true
+    end
+    nothing
+end
+
+# whether a stop is met: the residuals (Converged()) or the series of a monitor
+met(::Converged{Nothing}, sim) = converged(sim.log)
+function met(c::Converged{Symbol}, sim)
+    v = _column(sim, c)
+    length(v) >= c.window || return false
+    w = @view v[end-c.window+1:end]
+    maximum(w) - minimum(w) <= c.rtol*abs(sum(w)/c.window)
+end
+met(c::Below, sim) = (v = _column(sim, c); !isempty(v) && abs(last(v)) < c.tol)
+
+function _column(sim, c)
+    s = sim.monitors[findfirst(s -> monitor_name(s.monitor) == String(c.monitor), sim.monitors)]
+    isempty(s.series) && return Float64[]
+    haskey(first(s.series), c.column) || throw(ArgumentError("stop_when: monitor $(c.monitor) has no column " *
+        "$(c.column); its columns are $(join(keys(first(s.series)), ", "))"))
+    [Float64(getproperty(r, c.column)) for r ∈ s.series]
 end

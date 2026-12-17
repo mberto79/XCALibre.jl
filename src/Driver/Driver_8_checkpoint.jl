@@ -349,8 +349,8 @@ function _state(sim, raw, meta)
     ms = _entry(raw, :monitors)
     length(ms) == length(sim.monitors) || throw(ArgumentError(
         "restart: the checkpoint has $(length(ms)) monitor(s), this simulation $(length(sim.monitors))"))
-    monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta)),
-        sim.monitors, Tuple(ms), t.monitors)
+    monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta),
+        series=_from(m.series, _entry(r, :series), meta)), sim.monitors, Tuple(ms), t.monitors)
     vals = (; (k => _from(t[k], _entry(raw, k), meta) for k ∈ keys(t) if k ∉ (:clock, :due, :monitors))...,
         clock, due, monitors)
     NamedTuple{keys(t)}(map(k -> vals[k], keys(t)))

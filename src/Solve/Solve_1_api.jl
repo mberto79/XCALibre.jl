@@ -232,8 +232,10 @@ This is a convenience function to set the top-level runtime information. The inp
 - `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
 - `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
 - `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
-- `stop_when`: `Converged()` (the default of steady runs), `Diverged(growth=1e3, window=50)` (opt-in),
-  a tuple of both, or `nothing`. Transient runs do not stop on residuals unless asked.
+- `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
+  `Below(monitor, column; tol)` on the series of a monitor, `Diverged(growth=1e3, window=50)` (opt-in), a
+  tuple of them (stops when every `Converged` and `Below` is met, or any `Diverged`), or `nothing`.
+  Transient runs do not stop on residuals unless asked.
 - `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
 
 A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
@@ -257,9 +259,10 @@ function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing
     Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
 end
 
-_stop_when(s::Union{Symbol,Nothing,Converged,Diverged}) = s
+_stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)
-_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Diverged(...) or a tuple of them, got $s"))
+_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Converged(monitor, column; ...), Below(...), " *
+    "Diverged(...) or a tuple of them, got $s"))
 
 _first_dt(dt::Real) = float(dt)
 _first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))

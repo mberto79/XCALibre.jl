@@ -104,6 +104,33 @@ SurfaceAverage
 surface_average
 ```
 
+Other monitors by name:
+
+```@docs; canonical=false
+ForceCoefficients
+YPlus
+Courant
+FlowRate
+MassBalance
+MomentumFlux
+FieldMinMax
+VolumeAverage
+```
+
+A run can stop on a monitored value, by the name of its series: `Converged` when it has settled, `Below`
+when it is small enough. A tuple stops when all its criteria are met:
+
+```julia
+runtime = Runtime(iterations=5000, time_step=1, write_interval=500,
+    stop_when=(Converged(), Converged(:coefficients_cylinder, :Cd; window=200, rtol=1e-4)))
+postprocess = [ForceCoefficients(:cylinder; Uref=1.0, Aref=0.1), MassBalance()]
+```
+
+```@docs; canonical=false
+Converged
+Below
+```
+
 Models, sources, boundary conditions and monitors reduce over a patch with `surface_integral`, and keep
 the values on a patch with `PatchField`:
 

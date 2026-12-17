@@ -14,3 +14,5 @@
 * added: `surface_integral(region, patch, f; weight)`, `patch_faces` and `PatchField`: patch reductions on the device and over ranks, for models, sources, boundary conditions and monitors.
 * added: `transpose(gradU)`, the same lazy transpose as `T(gradU)` (kept until 0.8.0).
 * changed: `pressure_force`, `viscous_force` and `boundary_average` are computed by `forces` and `surface_average`; results unchanged.
+* added: monitors `ForceCoefficients`, `YPlus`, `Courant`, `FlowRate`, `MassBalance`, `MomentumFlux`, `FieldMinMax` and `VolumeAverage`, by field and patch name.
+* added: `stop_when` on a monitor's series: `Converged(monitor, column; window, rtol)` and `Below(monitor, column; tol)`; a tuple stops when every criterion is met (any `Diverged`); the window survives a restart.

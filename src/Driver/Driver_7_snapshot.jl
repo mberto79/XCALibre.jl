@@ -31,7 +31,7 @@ the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
 function run_state(sim::Simulation)
     c = sim.clock
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
-        monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor)), sim.monitors),
+        monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
         algorithm=checkpoint_state(sim.algorithm), equations=_equations_state(sim.region.equations),
         log=checkpoint_state(sim.log), files=_file_sizes(sim))
 end
@@ -72,7 +72,8 @@ function restore!(sim::Simulation, s::Snapshot)
     c = sim.clock
     c.time, c.dt, c.dt_prev, c.step, c.history = st.clock
     foreach((d, n) -> d === nothing || (d.next = n), sim.due, st.due)
-    foreach((m, d) -> (m.due.next = d.due; restore_state!(m.monitor, d.state)), sim.monitors, st.monitors)
+    foreach((m, d) -> (m.due.next = d.due; restore_state!(m.monitor, d.state); restore_history!(m.series, d.series)),
+        sim.monitors, st.monitors)
     restore_state!(sim.algorithm, st.algorithm)
     foreach(restore_state!, sim.region.equations, st.equations)
     restore_state!(sim.log, st.log)

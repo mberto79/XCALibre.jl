@@ -194,8 +194,13 @@ read_series(dir, file, delim; header=true) =
     sampled = PSum("sampled"; every=Iterations(2), start=AtIteration(3), stop=AtIteration(9))
     summed = PSum("summed"; accumulate=true, every=Iterations(3), start=AtIteration(2), stop=AtIteration(8), format=TextTable())
     plain = PSum("plain"; format=TXT())
+    probe = quietly(() -> Probe(model.momentum.p, TB.name === :cuda ? channel_mesh() : model.domain; location=PROBE_AT, name="probe"))
     dir = shared_dir(TB)
-    sim = cd(() -> quietly(() -> run!(Simulation(model, with_monitors(config, [sampled, summed, plain])))), dir)
+    sim = cd(() -> Simulation(model, with_monitors(config, [sampled, summed, plain, probe])), dir)
+    # 4 steps, then a second run of the same simulation: series continue, each row on disk when written
+    cd(() -> quietly(() -> (start_run!(sim); foreach(_ -> step!(sim), 1:4))), dir)
+    rank() == 0 && @test length(readlines(joinpath(dir, "postProcessing", "plain.txt"))) == 4
+    cd(() -> quietly(() -> (finish!(sim); run!(sim))), dir)
     @test sim.clock.step == 10
     # one entry per due step, with the samples taken so far; restored state replaces an update's
     @test checkpoint_state(sampled) == (n=4,) && checkpoint_state(summed) == (n=7,) && checkpoint_state(plain) == (n=10,)
@@ -212,6 +217,7 @@ read_series(dir, file, delim; header=true) =
         @test first.(a) == [3, 5, 7, 9] && getindex.(a, 2) == [1, 2, 3, 4] # every 2 from the start, to the stop
         @test first.(b) == [2, 5, 8] && getindex.(b, 2) == [1, 4, 7] # updated every step, written every 3
         @test first.(c) == 1:10 && getindex.(c, 2) == 1:10
+        @test first.(read_series(dir, "probe.csv", ',')) == 1:10 # appended, one header
         @test isapprox(c[end][3], p_total; rtol=1e-12) # reduced over the ranks
         @test !isfile(joinpath(dir, "residuals.csv")) # no output: only the series
     end

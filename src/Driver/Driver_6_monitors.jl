@@ -29,7 +29,7 @@ default `Iterations(1)`), `start` and `stop` (`AtIteration(n)`, `AtTime(t)` or `
 counts from `start`. The time series goes to `postProcessing/<name>.csv`, with a header line, a
 `time` column and one column per entry of the row; `name` is the field `name`, or the kind and
 the `field` or `patch` it names; the field `format` selects `CSV()` (default), `TXT()` or
-`TextTable()`. Series are flushed when the results are written and at the end of the run.
+`TextTable()`. Each line is flushed when written.
 `XCALibre.Testing.test_monitor` checks a monitor; `docs/templates/monitor_template.jl` is one.
 """
 abstract type AbstractMonitor end
@@ -208,6 +208,7 @@ function _row!(s, r, sim)
     (vals === nothing || !is_root(r)) && return
     io = _series_io!(s, sim, keys(vals))
     _series_line(io, s.format, r.clock.time, values(vals))
+    flush(io) # a run that stops early keeps every row, as residuals.csv
 end
 
 # opened at the first row of a run: a new series on a new simulation, appended to on a continued or restarted one
@@ -222,7 +223,6 @@ function _series_io!(s, sim, names)
 end
 
 _start_series!(sim) = foreach(s -> s.append |= sim.clock.step > 0, sim.monitors)
-_flush_series(sim) = foreach(s -> s.io === nothing || flush(s.io), sim.monitors)
 _close_series(sim) = foreach(s -> s.io === nothing || (close(s.io); s.io = nothing), sim.monitors)
 _finish_monitors!(sim) = foreach(s -> finish!(s.monitor, sim.region), sim.monitors)
 

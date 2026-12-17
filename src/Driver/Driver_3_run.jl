@@ -465,7 +465,6 @@ end
 function _write_now!(sim)
     t = _device_time(sim)
     cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
-    _flush_series(sim)
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

@@ -29,7 +29,10 @@ const EXTRA = [
     "piso_monitors" => (cell(incompressible, 0, (transient=true,); distributed=false), K0, pp_2d),
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
-const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS]; EXTRA]
+# cuda and mpi time here is device and halo work of tiny cases, not compile: one cell per algorithm and model kind there
+const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
+    "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
+const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if TB.name === :cpu || name ∈ DEVICE_CELLS]; EXTRA]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run
 
 _host(x::AbstractArray) = Array(x)

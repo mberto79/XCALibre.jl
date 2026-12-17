@@ -116,7 +116,7 @@ Solve.global_sum(v, dm::DistributedMesh) =
 Solve.global_min(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, min, getfield(dm, :comm)))
 Simulate.allreduce(dm::DistributedMesh, op, x) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(x, op, getfield(dm, :comm)))
-Simulate.rank_broadcast(dm::DistributedMesh, x, root) = MPI.bcast(x, root - 1, getfield(dm, :comm))
+Simulate.rank_broadcast(dm::DistributedMesh, x, root) = MPI.bcast(x, getfield(dm, :comm); root=root - 1)
 Solve.n_owned_cells(dm::DistributedMesh) = getfield(dm, :partition).n_owned
 
 # the driver's stop flags: one all-reduce per step, so every rank takes the same branch

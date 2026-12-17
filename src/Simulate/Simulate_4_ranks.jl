@@ -19,6 +19,9 @@ allreduce(domain, op, x) = x
 one rank (an external code, a file read). On one rank it returns `x`. Every rank must call it.
 """
 Base.broadcast(r::Region, x; root::Integer=1) = rank_broadcast(domain(r), x, root)
+# Base has methods for numbers and tuples: these keep the call unambiguous
+Base.broadcast(r::Region, x::Number; root::Integer=1) = rank_broadcast(domain(r), x, root)
+Base.broadcast(r::Region, x::NTuple{N,Any}; root::Integer=1) where N = rank_broadcast(domain(r), x, root)
 rank_broadcast(domain, x, root) = x
 
 """

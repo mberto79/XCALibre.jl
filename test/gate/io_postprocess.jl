@@ -215,13 +215,30 @@ read_series(dir, file, delim; header=true) =
         @test isapprox(c[end][3], p_total; rtol=1e-12) # reduced over the ranks
         @test !isfile(joinpath(dir, "residuals.csv")) # no output: only the series
     end
-    # named errors: a required method missing, a state without restore, a bare number for a schedule
+    # the root's value on every rank
+    @test broadcast(sim.region, 10rank() + 1) == 1 && broadcast(sim.region, 10rank() + 1; root=is_distributed(TB) ? 2 : 1) ==
+        (is_distributed(TB) ? 11 : 1)
+    @test broadcast(sim.region, (rank(), [1.0])) == (0, [1.0])
+    @test is_root(sim.region) == (rank() == 0)
+    # named errors when the simulation is built: a required method missing, a bare number for a schedule; a state
+    # without restore
     m2, c2 = incompressible(TB; iterations=1)
-    err = try cd(() -> quietly(() -> run!(Simulation(m2, with_monitors(c2, [Bare()])))), shared_dir(TB)); nothing catch e e end
+    err = try Simulation(m2, with_monitors(c2, [Bare()])); nothing catch e e end
     @test err isa XCALibre.Driver.MissingMethodError && err.f === :update!
+    @test_throws "Iterations(n) or TimeInterval" Simulation(m2, with_monitors(c2, [PSum("x"; every=2)]))
     @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
-    m3, c3 = incompressible(TB; iterations=1)
-    @test_throws "Iterations(n) or TimeInterval" Simulation(m3, with_monitors(c3, [PSum("x"; every=2)]))
+end
+
+@testset "monitor contract: a time schedule fires on flow time" begin
+    model, config = incompressible(TB; iterations=10, transient=true) # dt 2e-4
+    timed = PSum("timed"; every=TimeInterval(4e-4), start=AtTime(6e-4), stop=AtTime(1.6e-3))
+    dir = shared_dir(TB)
+    cd(() -> quietly(() -> run!(Simulation(model, with_monitors(config, [timed])))), dir)
+    barrier()
+    if rank() == 0
+        a = read_series(dir, "postProcessing/timed.csv", ',')
+        @test isapprox(first.(a), [6e-4, 1e-3, 1.4e-3]; rtol=1e-9) && getindex.(a, 2) == [1, 2, 3]
+    end
 end
 
 # NEW SECTION: host-only rows

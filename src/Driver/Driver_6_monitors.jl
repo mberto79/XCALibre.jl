@@ -37,10 +37,9 @@ abstract type AbstractMonitor end
 """
     update!(monitor, region)
 
-Updates `monitor` from `region` when its schedule fires. Required.
+Updates `monitor` from `region` when its schedule fires. Required: a simulation refuses a monitor without it.
 """
-update!(m::AbstractMonitor, region) = throw(MissingMethodError(:update!, typeof(m),
-    "Define `update!(monitor::$(nameof(typeof(m))), region)`; it may do nothing when the monitor only has a `row`."))
+function update! end
 
 setup(m::AbstractMonitor, region) = m
 
@@ -167,6 +166,8 @@ function _bind_monitor(m, region, solver)
     bound = setup(m, region)
     bound isa AbstractMonitor || throw(ArgumentError(
         "setup(::$(nameof(typeof(m))), region) must return the monitor to keep, got $(typeof(bound))"))
+    hasmethod(update!, Tuple{typeof(bound),typeof(region)}) || throw(MissingMethodError(:update!, typeof(bound),
+        "Define `update!(monitor::$(nameof(typeof(bound))), region)`; it may do nothing when the monitor only has a `row`."))
     bound
 end
 

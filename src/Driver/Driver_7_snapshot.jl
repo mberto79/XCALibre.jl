@@ -9,9 +9,9 @@ The state of a `Simulation` between two steps, held in memory (on the device of 
 `snapshot(sim)`, put back by `restore!(sim, s)`. `fields`: `name => copies of the component arrays` of
 every field the region carries (`state_fields`); `state`: what is not a field, per component.
 """
-struct Snapshot{S<:NamedTuple}
+struct Snapshot
     fields::Vector{Pair{Symbol,Tuple}}
-    state::S
+    state::NamedTuple
 end
 
 Base.show(io::IO, s::Snapshot) = print(io, "Snapshot(step=", s.state.clock.step, ", time=", s.state.clock.time,
@@ -28,7 +28,7 @@ What `sim` carries from one step to the next besides its fields, one entry per c
 the schedules, the monitors, the algorithm and the equations (`checkpoint_state` of each), the log and
 the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
 """
-function run_state(sim::Simulation)
+function run_state(@nospecialize(sim::Simulation))
     c = sim.clock
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
@@ -51,7 +51,7 @@ schedules and the log. Taken between steps (before `start_run!`, between `step!`
 `restore!(sim, s)` returns `sim` to it, and the steps that follow repeat those taken after it. Files
 written in between are not changed.
 """
-snapshot(sim::Simulation) = _launched(sim) do
+snapshot(@nospecialize(sim::Simulation)) = _launched(sim) do
     Snapshot(Pair{Symbol,Tuple}[n => map(copy, _components(f)) for (n, f) ∈ state_fields(sim.region)],
         deepcopy(run_state(sim)))
 end
@@ -64,7 +64,7 @@ schedules, monitors, log; the series files (`log.txt`, `residuals.csv`, monitor 
 their length then. A run continues from it without starting afresh: the next step reads the restored
 face flux and old levels. Called between steps, in a run or between runs.
 """
-function restore!(sim::Simulation, s::Snapshot)
+function restore!(@nospecialize(sim::Simulation), s::Snapshot)
     fields = state_fields(sim.region)
     first.(fields) == first.(s.fields) || throw(ArgumentError(
         "restore!: the snapshot holds the fields $(join(first.(s.fields), ", ")), this simulation carries " *
@@ -86,7 +86,7 @@ function restore!(sim::Simulation, s::Snapshot)
 end
 
 _put_fields!(sim, ::Nothing) = nothing
-_put_fields!(sim, s::Snapshot) = _launched(sim) do
+_put_fields!(@nospecialize(sim), s::Snapshot) = _launched(sim) do
     foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), state_fields(sim.region), s.fields)
 end
 

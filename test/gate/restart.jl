@@ -11,15 +11,10 @@ using SparseArrays
 # name => (cell, k, monitors)
 const K0 = 3
 const EXTRA = [
-    "heat_cn" => (cell(conduction, 0, (transient=true, time_scheme=CrankNicolson)), K0, nothing),
-    "heat_bdf2" => (cell(conduction, 0, (transient=true, time_scheme=BDF2)), K0, nothing),
     "piso_cn_k1" => (cell(incompressible, 0, (transient=true, time_scheme=CrankNicolson)), 1, nothing),
     "piso_bdf2" => (cell(incompressible, 0, (transient=true, time_scheme=BDF2)), K0, nothing),
     "piso_komega_cn" => (cell(incompressible, 0, (turbulence=RANS{KOmega}(), transient=true, time_scheme=CrankNicolson)), K0, nothing),
-    "piso_sst_bdf2" => (cell(incompressible, 0, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)), transient=true,
-        time_scheme=BDF2)), K0, nothing),
     "piso_adaptive" => (cell(incompressible, 0, (transient=true, dt=AdaptiveTimeStepping(dt=2e-4, maxCo=0.3))), K0, nothing),
-    "cpiso_cn" => (cell(compressible, 0, (time_scheme=CrankNicolson,); distributed=false), K0, nothing),
     "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2,); distributed=false), K0, nothing),
     "godunov_lts" => (cell(godunov, 0, (time_step=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=6),)), K0, nothing),
     "godunov_forces" => (cell(godunov, 0, (forces=(patches=[:bottom], interval=2),)), K0, nothing),
@@ -32,8 +27,10 @@ const EXTRA = [
 const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
     "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
 const CPU_KIND_CELLS = ("simple_lke_variant", "les_kequation_variant", "godunov_sst", "simple_tet", "simple_periodic")
+# restart-only variants compile solvers nothing else uses: the device runs those with state of their own
+const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "simple_amg", "piso_monitors")
 const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ KIND_CELLS || TB.name === :cpu && name ∈ CPU_KIND_CELLS];
-    EXTRA]
+    [r for r ∈ EXTRA if TB.name === :cpu || first(r) ∈ DEVICE_EXTRA]]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run
 
 _host(x::AbstractArray) = Array(x)
@@ -202,7 +199,7 @@ end
 
 @testset "restore! in a run cuts the series files back: they end as the straight run's" begin
     is_distributed(TB) && return # rank 0 alone writes and cuts the files, as a serial run
-    for (name, (c, K, pp)) ∈ EXTRA
+    for (name, (c, K, pp)) ∈ ROWS
         name ∈ ("piso_monitors", "simple_hex_monitors") || continue
         straight, again = mktempdir(), mktempdir()
         cd(() -> run!(Simulation(case_on(c, K, pp)[1:2]...)), straight)

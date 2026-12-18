@@ -158,7 +158,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
-    region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
+    region = Region(:main, mesh, clock, _legacy_fields(model), _region_numerics(config), model)
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, runtime.iterations, region.fields)
@@ -170,6 +170,12 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # output that is a restart source
     sim
 end
+
+# the region's numerics leave out what the driver alone reads (monitors, stop rules): changing them reuses the
+# compiled solver
+_region_numerics(c::Configuration) =
+    Configuration(c.schemes, c.solvers, _region_numerics(c.runtime), c.hardware, c.boundaries, nothing)
+_region_numerics(r::Runtime) = Runtime(r.iterations, r.dt, r.write_interval, r.mode, nothing)
 
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)

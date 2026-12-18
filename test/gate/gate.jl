@@ -1,4 +1,5 @@
-# Fast gate on each backend in turn (default cpu cuda mpi; env with XCALibre, MPI, PETSc, CUDA); results in <out>/<backend>.txt.
+# Fast gate: cpu, then the other backends together (default cpu cuda mpi; env with XCALibre, MPI, PETSc, CUDA); results in
+# <out>/<backend>.txt.
 #   julia --project=<env> test/gate/gate.jl [--out=dir] [--warm] [backends...] [-- theme files...]
 # --warm sends the cpu run to the warm session (dev/jl.sock): budgets 60 s per theme file, 180 s per run.
 using MPI, Printf, Sockets
@@ -32,14 +33,12 @@ function warm_run(logfile)
     startswith(reply, "OK")
 end
 
-total, failed = 0.0, String[]
-for bk ∈ backends
+# cpu first (its serial results are the later backends' references), then cuda and mpi together
+function run_backend(bk)
     logfile = joinpath(out, "$bk.txt")
     w = warm && bk == "cpu"
     t = @elapsed ok = w ? warm_run(logfile) :
         open(io -> success(pipeline(cmd(bk); stdout=io, stderr=io)), logfile, "w") # one handle: two would overwrite each other
-    global total += t
-    ok || push!(failed, bk)
     lines = readlines(logfile)
     foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), lines))
     if w
@@ -50,7 +49,29 @@ for bk ∈ backends
         t > CPU_BUDGET && @printf("OVER BUDGET cpu run %.1f s (budget %.0f s warm)\n", t, CPU_BUDGET)
     end
     @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
+    ok
 end
+
+available_gb() = Sys.islinux() ?
+    parse(Int, split(only(filter(startswith("MemAvailable"), readlines("/proc/meminfo"))))[2])/2^20 : Sys.free_memory()/2^30
+
+failed = String[]
+t0 = time()
+others = filter(!=("cpu"), backends)
+# package images for the other backends' processes, built while the warm cpu run compiles in its own session
+pre = isempty(others) ? nothing : run(pipeline(`$julia -e "using XCALibre, MPI, PETSc; $("cuda" ∈ others ? "using CUDA" : "")"`;
+    stdout=devnull, stderr=joinpath(out, "precompile.txt")); wait=false)
+"cpu" ∈ backends && (run_backend("cpu") || push!(failed, "cpu"))
+isnothing(pre) || wait(pre)
+low = Ref(Inf) # least available memory while the backends run together
+sampler = @async while low[] >= 0
+    low[] = min(low[], available_gb()); sleep(2)
+end
+tasks = [bk => (@async run_backend(bk)) for bk ∈ others]
+foreach(((bk, t),) -> fetch(t) || push!(failed, bk), tasks)
+isempty(others) || @printf("MEMORY least available %.1f GB with %s together\n", low[], join(others, " and "))
+low[] = -1
+total = time() - t0
 label = isempty(themes) ? "FAST GATE" : "THEMES $(join(themes, " ")) (not the full gate)"
 @printf("%s %s, %.1f min \n", label, isempty(failed) ? "passed" : "FAILED on $(join(failed, ", "))", total/60)
 isempty(failed) || exit(1)

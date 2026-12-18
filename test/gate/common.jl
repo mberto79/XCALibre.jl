@@ -36,5 +36,9 @@ function on_backend(f; rtol)
     r
 end
 
+# the rows a test runs on this backend: all on the cpu (it proves the maths), those at `keep` elsewhere (one per kernel
+# family shows the device or distributed path matches)
+on_device(rows, keep) = TB.name === :cpu ? rows : [rows[i] for i ∈ keep]
+
 # one boundary condition per patch of the host mesh, made by bc(patch name)
 patch_bcs(mesh, bc) = [bc(b.name) for b ∈ mesh.boundaries]

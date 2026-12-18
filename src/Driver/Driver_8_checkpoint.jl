@@ -82,7 +82,7 @@ OpenFOAM binary file, `run_state(sim)` in `uniform/xcalibre/state.toml` (state m
 and a manifest of the mesh, the fields and the numerical settings. Each rank writes into a temporary
 directory; once all have, the first renames them into place and updates `latest`.
 """
-function write_checkpoint(sim::Simulation)
+function write_checkpoint(@nospecialize(sim::Simulation))
     ck = sim.checkpoint
     c = sim.clock
     mine, parts = checkpoint_parts(_mesh(sim))
@@ -192,7 +192,7 @@ end
 
 # NEW SECTION. Manifest: what the checkpoint was written on
 
-function _manifest(sim, layout, fields)
+function _manifest(@nospecialize(sim), layout, fields)
     c = sim.clock
     Dict("version" => _version(), "julia" => string(VERSION), "ranks" => n_ranks(_mesh(sim)), "step" => c.step, "time" => Float64(c.time),
         "mesh" => _fingerprint(layout.host, global_numbers(_mesh(sim))), "fields" => fields, "numerics" => _numerics(sim))
@@ -216,7 +216,7 @@ function _hash(itr)
 end
 
 # the numerical settings a restart may change, as text
-function _numerics(sim)
+function _numerics(@nospecialize(sim))
     n = sim.region.numerics
     d = Dict{String,String}("algorithm" => repr(sim.algorithm.params))
     for part ∈ (:schemes, :solvers)
@@ -283,7 +283,7 @@ function _restart_name(t::Real, sim, mine)
     ("", first(names))
 end
 
-function _checkpoint_snapshot(sim, dir)
+function _checkpoint_snapshot(@nospecialize(sim), dir)
     meta = joinpath(dir, "uniform", "xcalibre")
     manifest = TOML.parsefile(joinpath(meta, "manifest.toml"))
     fields = state_fields(sim.region)
@@ -342,7 +342,7 @@ function _read_field(path, info, f, layout)
 end
 
 # run_state as written, in the types of this simulation's; schedules continue from the restored clock
-function _state(sim, raw, meta)
+function _state(@nospecialize(sim), raw, meta)
     t = run_state(sim)
     clock = _from(t.clock, _entry(raw, :clock), meta)
     due = map(d -> _due_after(d, clock), sim.due)
@@ -364,8 +364,8 @@ _due_after(d::Due{<:Union{AtIteration,AtTime}}, clock) =
 
 # NEW SECTION. State as TOML, in the types it had
 
-_toml(x::NamedTuple, b) = Dict(String(k) => _toml(v, b) for (k, v) ∈ pairs(x))
-_toml(x::Union{Tuple,AbstractVector}, b) = [_toml(v, b) for v ∈ x]
+_toml(@nospecialize(x::NamedTuple), b) = Dict(String(k) => _toml(v, b) for (k, v) ∈ pairs(x))
+_toml(@nospecialize(x::Union{Tuple,AbstractVector}), b) = [_toml(v, b) for v ∈ x]
 _toml(::Nothing, b) = Dict{String,Nothing}() # TOML has no null: an empty table
 _toml(x::Union{Symbol,AbstractString}, b) = String(x)
 _toml(x::Bool, b) = x
@@ -384,8 +384,8 @@ _entry(d::AbstractDict, k::Symbol) = haskey(d, String(k)) ? d[String(k)] :
     throw(ArgumentError("restart: the checkpoint state has no entry $k"))
 
 # `t`, the value of this simulation, gives the type of each entry
-_from(t::NamedTuple, d, meta) = NamedTuple{keys(t)}(map(k -> _from(t[k], _entry(d, k), meta), keys(t)))
-function _from(t::Tuple, d, meta)
+_from(@nospecialize(t::NamedTuple), d, meta) = NamedTuple{keys(t)}(map(k -> _from(t[k], _entry(d, k), meta), keys(t)))
+function _from(@nospecialize(t::Tuple), d, meta)
     length(d) == length(t) || throw(ArgumentError("restart: the checkpoint state has $(length(d)) entries where this simulation has $(length(t))"))
     map((x, y) -> _from(x, y, meta), t, Tuple(d))
 end

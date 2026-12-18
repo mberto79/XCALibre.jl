@@ -229,7 +229,7 @@ function shear_wave(tb, dt, scheme)
     host_cells(tb, model.domain, model.momentum.U)
 end
 
-@testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ ((CrankNicolson, 1.85), (BDF2, 1.9))
+@testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ on_device(((CrankNicolson, 1.85), (BDF2, 1.9)), 1)
     U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
         ref = shear_wave(TB, 0.05/16, scheme)
@@ -267,7 +267,7 @@ end
 const TG_REF = Dict()
 # CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
 @testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
-        ((CrankNicolson, false), (BDF2, false), (BDF2, true))
+        on_device(((CrankNicolson, false), (BDF2, false), (BDF2, true)), 3)
     r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
     if TB.name === :cpu
         ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
@@ -302,7 +302,7 @@ function cavity(tb, scheme; n=100)
 end
 
 @testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
-        (BDF2, CrankNicolson(1.0), CrankNicolson(0.9))
+        on_device((BDF2, CrankNicolson(1.0), CrankNicolson(0.9)), ())
     U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
     @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
 end
@@ -379,8 +379,8 @@ const AC_REF = Dict()
 # pass cuts the coupling error only by (γ-1)/γ whatever Δt (stage 8b couples them); InternalEnergy has no dp/dt (T
 # lags a pass: 1.7-1.8 at outer_loops = 2)
 if TB.name !== :mpi
-    @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for scheme ∈ (CrankNicolson, BDF2),
-            (energy, outer) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))
+    @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for (scheme, energy, outer) ∈
+            on_device([(s, e, o) for s ∈ (CrankNicolson, BDF2) for (e, o) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))], 2)
         r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy); rtol=1e-8)
         if TB.name === :cpu
             r2 = acoustic(TB, AC_DT/2, scheme, outer, energy)

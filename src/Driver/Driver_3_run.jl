@@ -28,14 +28,15 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-# output, schedules and checkpointing are not type parameters: turning them on reuses the compiled driver loop
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,M,L<:RunLog,H}
+# what only the driver reads (run settings, output, monitors, schedules, checkpointing) is not a type parameter:
+# changing it reuses the compiled driver loop
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
     region::R
     algorithm::A
     levels::TL
-    runtime::RT
+    runtime::Any
     output::Any
-    monitors::M
+    monitors::Any
     log::L
     hardware::H
     transient::Bool

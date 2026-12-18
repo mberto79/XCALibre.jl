@@ -382,11 +382,13 @@ end
         b = on_backend(tb -> nf_channel(tb, nf_inflow, NeumannFunction(:right, nf_zero3), NeumannFunction(:left, nf_zero),
             Wall(:top, [0.0, 0.0, 0.0])); rtol=1e-6)
         @test a == b
-        @test on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6) == a
-        c = on_backend(tb -> nf_channel(tb, nf_couette, DirichletFunction(:right, nf_couette), Zerogradient(:left),
-            NeumannFunction(:top, nf_shear); iterations=300); rtol=1e-6)
-        @test maximum(abs(v[1] - NF_SHEAR*x[2]) for (v, x) ∈ zip(c, NF_MESH.cells.centre)) < 1e-6
-        @test maximum(v -> abs(v[2]), c) < 1e-6
+        if TB.name === :cpu # the device shows the function conditions match with a and b
+            @test on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6) == a
+            c = on_backend(tb -> nf_channel(tb, nf_couette, DirichletFunction(:right, nf_couette), Zerogradient(:left),
+                NeumannFunction(:top, nf_shear); iterations=300); rtol=1e-6)
+            @test maximum(abs(v[1] - NF_SHEAR*x[2]) for (v, x) ∈ zip(c, NF_MESH.cells.centre)) < 1e-6
+            @test maximum(v -> abs(v[2]), c) < 1e-6
+        end
     end
 end
 
@@ -585,8 +587,8 @@ end
     end
 
     @testset "boundary mass flux ($(transient ? "PISO" : "SIMPLE"))" for transient ∈ (true, false)
-        for (Uin, pout) ∈ ((DFFInflow(1.0, true), DFFOutletPressure(0.05, true)),
-                (DFFInflow(1.0, false), DFFOutletPressure(0.05, false)), (dff_inflow, dff_outlet))
+        for (Uin, pout) ∈ on_device(((DFFInflow(1.0, true), DFFOutletPressure(0.05, true)),
+                (DFFInflow(1.0, false), DFFOutletPressure(0.05, false)), (dff_inflow, dff_outlet)), 1)
             r = on_backend(tb -> dff_flux(tb, Uin, pout; transient); rtol=1e-10)
             @test count(v -> v[2] != 0, r) == 8 # every inlet face read
             @test maximum(v -> abs(v[1] - v[2]), r) < 1e-12

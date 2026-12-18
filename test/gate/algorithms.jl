@@ -102,7 +102,10 @@ if !is_distributed(TB)
         @test maximum(abs, Array(model.momentum.p.values)) > 1 # the case does exercise the pressure
         @test imbalance(mesh, sim.algorithm.mdotf.values) < 1e-10
     end
+end
 
+# multiphase and film properties are maths: cpu only (the vof, mixture and film fingerprints show the device matches)
+if TB.name === :cpu
     # the pressure equation's face coefficient of a periodic pair is one value, as its face flux is
     @testset "face rD shared on periodic pairs: $name" for (name, case) ∈ (("VOF", multiphase), ("film", film))
         model, config, kw = case(TB; iterations=1, periodic=true)

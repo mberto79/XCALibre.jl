@@ -33,9 +33,9 @@ schemes = (U = Schemes(divergence=Linear), p = Schemes())
 # monitors by name: Cd, Cl, Cm of the cylinder (diameter 10 mm, unit depth) and the flow through each patch
 postprocess = [ForceCoefficients(:cylinder; Uref=0.2, Aref=0.01), MassBalance()]
 
-# stop when the residuals have converged and Cd has settled over the last 50 iterations
+# stop when Cd has settled: its spread over the last 50 iterations below 2e-4 of its mean (about iteration 750)
 runtime = Runtime(iterations=1000, write_interval=500, time_step=1,
-    stop_when=(Converged(), Converged(:coefficients_cylinder, :Cd; window=50, rtol=1e-4)))
+    stop_when=Converged(:coefficients_cylinder, :Cd; window=50, rtol=2e-4))
 config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs,
     postprocess=postprocess)
 

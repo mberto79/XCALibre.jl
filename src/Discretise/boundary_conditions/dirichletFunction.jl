@@ -4,14 +4,13 @@ export DirichletFunction
 abstract type XCALibreUserFunctor end
 
 """
-    DirichletFunction(ID, value) <: AbstractDirichlet
+    DirichletFunction(patch, value) <: AbstractDirichlet
 
 Dirichlet boundary condition defined with user-provided function.
 
 # Input
-- `ID` Name of the boundary given as a symbol (e.g. :inlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` Custom function or struct (<:XCALibreUserFunctor) for Dirichlet boundary condition
-- `IDs_range` Range of indices to access boundary patch faces
 
 # Function requirements
 
@@ -25,10 +24,9 @@ For a vector-value field, or:
 
 for a scalar field. In both cases, `coords` is the coordinate vector of the face, `time` is the current time (or iteration counter in steady simulations), and `index` is the local face index from `1` to `N`, where `N` is the number of faces on the boundary. The function must return either a three-component `SVector` (StaticArrays.jl) or a plain numeric value, depending on whether the boundary condition represents a vector or scalar field.
 """
-struct DirichletFunction{I,V,R<:UnitRange} <: AbstractDirichlet
-    ID::I 
+struct DirichletFunction{P,V} <: AbstractDirichlet
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure DirichletFunction
 

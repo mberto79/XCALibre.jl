@@ -1,6 +1,7 @@
 export AbstractScheme, AbstractBoundary
 export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
+export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
 export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
 export FluxLimiter, VanLeer, MinMod, Superbee
@@ -279,6 +280,24 @@ abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
+# the patch of a bound BC, in place of the user's patch name
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange}
+    index::I
+    faces::R
+end
+_bound(bc, p::BoundPatch) = p
+_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh; pass it through `assign`"))
+
+"""
+    patch_index(bc)
+    patch_faces(bc)
+
+The index of the mesh patch of a bound boundary condition, and the range of its faces.
+"""
+patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
+patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
+@doc (@doc patch_index) patch_faces
+
 # a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
 connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs
 is_connection(bc) = false # true on both patches of a pair
@@ -289,10 +308,9 @@ y_plus_laminar(E, kappa) = begin
 end
 
 # Kwall function structure and constructor
-struct KWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I 
+struct KWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure KWallFunction
 
@@ -319,10 +337,9 @@ KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = b
         kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
 end
 # Omega wall function structure and constructor
-struct OmegaWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I 
+struct OmegaWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure OmegaWallFunction
 
@@ -353,10 +370,9 @@ OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8)
 end
 
 # Nut wall function structure and constructor
-struct NutWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction 
-    ID::I 
+struct NutWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure NutWallFunction
 
@@ -383,10 +399,9 @@ NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) =
     NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
 end
 # Nut mixing-length wall function (LES wall model, no TKE required)
-struct NutMixingLengthWallFunction{I,V,R<:UnitRange} <: AbstractWallFunction
-    ID::I
+struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure NutMixingLengthWallFunction
 

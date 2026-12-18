@@ -214,7 +214,7 @@ correct_mass_periodic(arg...) = nothing
 # interior face to the same partner cell and, when compressible, the pressure-convection coefficients
 function correct_mass_periodic(
     BC::PeriodicParent, mdotf, p, pterm, cells, faces)
-    (; IDs_range, value) = BC
+    IDs_range, value = patch_faces(BC), BC.value
     (; face_map, transform) = value
     launch!(_correct_mass_periodic, length(IDs_range),
         mdotf, p, pterm.flux, pterm.sign, cells, faces, IDs_range, face_map, transform)
@@ -261,7 +261,7 @@ end
 @inline function _boundary_mass_flux!(p_BCs::Tuple, U_BCs, mdotf, p, previous, pflux, psign, faces,
     boundary_cellsID, time, fID)
     BC = first(p_BCs)
-    (; start, stop) = BC.IDs_range
+    (; start, stop) = patch_faces(BC)
     if start <= fID <= stop
         @inbounds begin
             cID = boundary_cellsID[fID]
@@ -280,4 +280,4 @@ end
 # fixes_value of the velocity condition on face fID; true where there is none
 @inline _fixes_value(::Tuple{}, fID) = true
 @inline _fixes_value(BCs::Tuple, fID) =
-    first(BCs).IDs_range.start <= fID <= first(BCs).IDs_range.stop ? fixes_value(first(BCs)) : _fixes_value(Base.tail(BCs), fID)
+    patch_faces(first(BCs)).start <= fID <= patch_faces(first(BCs)).stop ? fixes_value(first(BCs)) : _fixes_value(Base.tail(BCs), fID)

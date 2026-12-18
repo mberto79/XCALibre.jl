@@ -7,28 +7,26 @@ abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
 
 
 """
-    struct Periodic{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-        ID::I
+    struct Periodic{P,V} <: AbstractPhysicalConstraint
+        patch::P
         value::V
     end
 
 Implicit implementation of `Periodic` boundary condition. Note that to apply this condition two periodic patch pairs need to be constructed using the function `construct_periodic`. The implementation currently requires conformant patch pairs.
 
 ### Fields
-- `ID` is the name of the boundary given as a symbol (e.g. :inlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` tuple containing information needed to apply this boundary
 """
-struct Periodic{I,V,R<:UnitRange} <: AbstractPeriodic
-    ID::I 
+struct Periodic{P,V} <: AbstractPeriodic
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Periodic
 
-struct PeriodicParent{I,V,R<:UnitRange} <: AbstractPeriodic
-    ID::I 
+struct PeriodicParent{P,V} <: AbstractPeriodic
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure PeriodicParent
 
@@ -79,7 +77,7 @@ Function for construction of periodic boundary conditions.
 ### Output
 - periodic::Tuple - tuple containing boundary definitions for `patch1` and `patch2` i.e. (periodic1, periodic2). The fields of `periodic1` and `periodic2` are 
 
-    - `ID` -- Index to access boundary information in mesh object
+    - `patch` -- the patch name
     - `value` represents a `PeriodicValue` struct with the following fields:
         - patchID -- boundary/patch ID
         - transform -- stores information to apply the patch pair matching e.g. LinearTransform.
@@ -229,7 +227,7 @@ function periodic_matrix_connectivity(BC::PeriodicParent, mesh)
     BC_cpu = adapt(CPU(), BC)
     faces_cpu = adapt(CPU(), faces)
     boundaries_cpu = adapt(CPU(), boundaries)
-    BC1 = boundaries_cpu[BC.ID].IDs_range
+    BC1 = boundaries_cpu[patch_index(BC)].IDs_range
 
     fmap1 = BC_cpu.value.face_map
     i = zeros(_get_int(mesh), 2*length(fmap1))
@@ -256,7 +254,7 @@ end
 
 # NEW SECTION: connection data
 
-connection(bc::PeriodicParent) = (bc.IDs_range, bc.value.face_map, bc.value.transform)
+connection(bc::PeriodicParent) = (patch_faces(bc), bc.value.face_map, bc.value.transform)
 is_connection(::AbstractPeriodic) = true
 
 # |E_f| and the cell distance Δ of a face pair, as in the periodic Laplacian

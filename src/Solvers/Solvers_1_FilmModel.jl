@@ -543,11 +543,11 @@ apply_film_boundary_flux_policy!(faceFlux, hBC::Neumann, config) =
     error("Neumann h BC is not implemented for the film solver; use Dirichlet, Extrapolated, Zerogradient, Wall, or Symmetry.")
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC::Union{Wall,Symmetry}, config)
-    launch!(_apply_film_noflux_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(patch_faces(hBC)), faceFlux, patch_faces(hBC))
 end
 
 function apply_film_boundary_flux_policy!(faceFlux, hBC, config)
-    launch!(_apply_film_outflow_boundary_flux_policy!, length(hBC.IDs_range), faceFlux, hBC.IDs_range)
+    launch!(_apply_film_outflow_boundary_flux_policy!, length(patch_faces(hBC)), faceFlux, patch_faces(hBC))
 end
 
 @kernel function _apply_film_noflux_boundary_flux_policy!(faceFlux, IDs_range)
@@ -655,8 +655,8 @@ end
 limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    launch!(_limit_dirichlet_correction_flux!, length(hBC.IDs_range),
-        correctionFlux, referenceFlux, hBC.IDs_range)
+    launch!(_limit_dirichlet_correction_flux!, length(patch_faces(hBC)),
+        correctionFlux, referenceFlux, patch_faces(hBC))
 end
 
 @kernel function _limit_dirichlet_correction_flux!(correctionFlux, referenceFlux, IDs_range)
@@ -683,8 +683,8 @@ end
 limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC, config) = nothing
 
 function limit_dirichlet_total_flux!(totalFlux, referenceFlux, hBC::AbstractDirichlet, config)
-    launch!(_limit_dirichlet_total_flux!, length(hBC.IDs_range),
-        totalFlux, referenceFlux, hBC.IDs_range)
+    launch!(_limit_dirichlet_total_flux!, length(patch_faces(hBC)),
+        totalFlux, referenceFlux, patch_faces(hBC))
 end
 
 @kernel function _limit_dirichlet_total_flux!(totalFlux, referenceFlux, IDs_range)
@@ -716,7 +716,7 @@ zero_film_correction_flux!(faceFlux, UBC, config) = nothing
 function zero_film_correction_flux!(
     faceFlux, UBC::Union{AbstractDirichlet,Wall,RotatingWall,Slip,Symmetry}, config
 )
-    launch!(_apply_film_noflux_boundary_flux_policy!, length(UBC.IDs_range), faceFlux, UBC.IDs_range)
+    launch!(_apply_film_noflux_boundary_flux_policy!, length(patch_faces(UBC)), faceFlux, patch_faces(UBC))
 end
 
 @kernel function _zero_face_flux!(faceFlux)
@@ -980,8 +980,8 @@ correct_film_flux_boundary!(phif, hf, h, Df, hBC, time, config) = nothing
 function correct_film_flux_boundary!(phif, hf, h, Df, hBC::AbstractDirichlet, time, config)
     (; mesh) = phif
     (; faces, boundary_cellsID) = mesh
-    launch!(_correct_film_flux_dirichlet_boundary!, length(hBC.IDs_range),
-        phif, hf, h, Df, faces, boundary_cellsID, hBC.IDs_range)
+    launch!(_correct_film_flux_dirichlet_boundary!, length(patch_faces(hBC)),
+        phif, hf, h, Df, faces, boundary_cellsID, patch_faces(hBC))
 end
 
 @kernel function _correct_film_flux_dirichlet_boundary!(

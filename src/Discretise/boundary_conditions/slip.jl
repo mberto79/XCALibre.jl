@@ -10,16 +10,14 @@ zero-normal-gradient condition. Use `Wall` instead when the patch should apply
 no-slip.
 
 # Input
-- `ID` is the boundary name (for example, `:plate`). It is replaced by the
-  boundary index during boundary assignment.
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 
 # Example
     Slip(:plate)
 """
-struct Slip{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-    ID::I 
+struct Slip{P,V} <: AbstractPhysicalConstraint
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Slip
 

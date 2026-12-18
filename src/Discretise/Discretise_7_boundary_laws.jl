@@ -217,7 +217,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 @inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         cID = boundary_cellsID[fID]
-        face = BoundaryFace(faces, fID, cID, fID - BC.IDs_range.start + 1)
+        face = BoundaryFace(faces, fID, cID, fID - patch_faces(BC).start + 1)
         phif[fID] = face_value(BC, boundary_law(BC, face, nothing, (; time)), phi[cID], face)
     end
     nothing

@@ -1,15 +1,8 @@
 export assign
 
-(::Type{T})(name::Symbol, value) where T<:AbstractBoundary = T(name,value,0:0)
-
 function assign(args; region)
-    BCs = []
     names = propertynames(args)
-    for arg ∈ args
-        updatedBCs = assign_patches(arg, region)
-        push!(BCs, updatedBCs)
-    end
-    assignedBCs = NamedTuple{names}(Tuple.(BCs))
+    assignedBCs = NamedTuple{names}(map(bcs -> Tuple(bind_patches(bcs, region)), Tuple(args)))
     boundaries = get_boundaries(region.boundaries)
     for (name, assignedBC) ∈ zip(names, assignedBCs)
         validate_boundary_coverage(name, assignedBC, boundaries)
@@ -20,7 +13,7 @@ end
 function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     counts = zeros(Int, length(boundaries))
     for bc in assigned_bcs
-        counts[Int(bc.ID)] += 1
+        counts[Int(patch_index(bc))] += 1
     end
 
     unassigned = [boundaries[id].name for id in eachindex(boundaries) if counts[id] == 0]
@@ -35,31 +28,22 @@ function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     ))
 end
 
-function assign_patches(BCs, region)
-    newBCs = []
-    for (i, BC) ∈ enumerate(BCs)
-        ID, IDs_range = patch_and_faces_IDs(BC, region)
-        value = adapt_value(BC.value, region)
-        push!(newBCs, typeof(BC).name.wrapper(ID, value, IDs_range))
-    end
-    # Tuple(newBCs)
-    newBCs
-end
+# each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh float type
+bind_patches(BCs, mesh) = Any[bind_patch(bc, mesh) for bc ∈ BCs]
 
-function patch_and_faces_IDs(BC, mesh)
-    # (; boundaries) = mesh # needs to be a copy
-    boundaries_cpu = get_boundaries(mesh.boundaries)
-    intType = _get_int(mesh)
-    for (ID, boundary) ∈ enumerate(boundaries_cpu)
-        if BC.ID == boundary.name
-            return intType(ID), boundary.IDs_range
-        end
-    end
-    error(""""$(BC.ID)" is not a recognised boundary name""")
+function bind_patch(bc, mesh)
+    boundaries = get_boundaries(mesh.boundaries)
+    name = _patch_name(bc.patch, boundaries)
+    i = findfirst(b -> b.name == name, boundaries)
+    i === nothing && error(""""$name" is not a recognised boundary name""")
+    bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
+    @set bc.value = adapt_value(bc.value, mesh)
 end
+_patch_name(name::Symbol, boundaries) = name
+_patch_name(p::BoundPatch, boundaries) = boundaries[p.index].name
 
 adapt_value(value::Number, mesh) = value_type(mesh)(value)
-adapt_value(value::Vector, mesh) = begin
+adapt_value(value::AbstractVector, mesh) = begin
     F = value_type(mesh)
     @assert length(value) == 3 "Vectors must have 3 components"
     SVector{3,F}(value)

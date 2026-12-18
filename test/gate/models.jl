@@ -21,8 +21,8 @@ const WF = test_mesh_2d(12, 6; lengths=(0.06, 0.02), jitter=0.1)
 const WF_U = [10.0, 0.0, 0.0]
 const WF_K = (50*1e-5/(KWallFunction(:bottom).value.cmu^0.25*
     minimum(WF.faces[f].delta for n ∈ (:bottom, :right) for f ∈ patch(WF, n))))^2
-emptied(bc) = typeof(bc)(bc.ID, bc.value, typeof(bc.IDs_range)(1, 0))
-empty_on(bcs, names) = map(bc -> any(n -> bc.ID == boundary_index(WF.boundaries, n), names) ? emptied(bc) : bc, bcs)
+emptied(bc) = typeof(bc).name.wrapper(XCALibre.Discretise.BoundPatch(patch_index(bc), typeof(patch_faces(bc))(1, 0)), bc.value)
+empty_on(bcs, names) = map(bc -> any(n -> patch_index(bc) == boundary_index(WF.boundaries, n), names) ? emptied(bc) : bc, bcs)
 
 function wf_model(tb; rho=1.0)
     m = backend_mesh(tb, WF)

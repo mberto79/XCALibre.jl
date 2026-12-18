@@ -218,7 +218,7 @@ end
 function _lsq_empty_faces!(phif, phi, BCs, config)
     for BC ∈ BCs
         BC isa Empty || continue
-        range = BC.IDs_range
+        range = patch_faces(BC)
         launch!(_lsq_empty_faces_kernel!, length(range), phif, phi, first(range) - 1, phi.mesh.boundary_cellsID)
     end
     return nothing

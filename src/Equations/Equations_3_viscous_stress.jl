@@ -36,7 +36,7 @@ function _transpose_stress_boundary!(
 end
 
 function _transpose_stress_boundary!(source, mueff, mueffc, tensor, gradU, U, BC, time, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_transpose_stress_boundary_kernel!, length(boundary_cells),

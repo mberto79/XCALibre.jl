@@ -5,6 +5,7 @@ import XCALibre.FoamMesh
 using XCALibre.Fields
 using XCALibre.Fields: location
 using XCALibre.Discretise
+using XCALibre.Discretise: BoundPatch
 using KernelAbstractions
 using Adapt
 using LinearAlgebra

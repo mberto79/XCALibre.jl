@@ -108,7 +108,7 @@ if !is_distributed(TB)
         model, config, kw = case(TB; iterations=1, periodic=true)
         rDf = Array(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.rDf.values)
         bc = first(b for b ∈ config.boundaries.U if b isa PeriodicParent)
-        @test rDf[collect(bc.IDs_range)] == rDf[Array(bc.value.face_map)]
+        @test rDf[collect(patch_faces(bc))] == rDf[Array(bc.value.face_map)]
     end
 
     # p_rgh takes no non-orthogonal correction; both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift

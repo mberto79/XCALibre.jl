@@ -26,7 +26,7 @@ function _apply_boundary_conditions!(
     diag_nz = eqn.equation.diag_nz
 
     for BC ∈ BCs
-        facesID_range = BC.IDs_range
+        facesID_range = patch_faces(BC)
         # start_ID = facesID_range[1]
 
         # update user defined boundary storage (if needed)
@@ -60,7 +60,7 @@ end
 @inline function _patch_rows!(BCs::Tuple, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
     component, time, fID)
     BC = first(BCs)
-    (; start, stop) = BC.IDs_range
+    (; start, stop) = patch_faces(BC)
     if start <= fID <= stop
         @inbounds begin
             cellID = boundary_cellsID[fID]

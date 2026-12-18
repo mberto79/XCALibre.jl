@@ -5,16 +5,17 @@ include(joinpath(@__DIR__, "common.jl"))
 tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
+const BP = XCALibre.Discretise.BoundPatch
 const HOST = (hardware=Hardware(backend=CPU(), workgroup=1024),)
 
 # face IDs of patch `name` on a host, GPU or distributed mesh
-patch_faces(mesh, name) = (b = get_boundaries(mesh.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
+mesh_patch_faces(mesh, name) = (b = get_boundaries(mesh.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
 
 # f(fID) at the owner cell of each face of patch `name`, zero elsewhere; host, original cell order
 function patch_cells(f, tb, m, name, T)
     out = zeros(T, length(m.cell_volume))
     owner = Array(m.boundary_cellsID)
-    for fID ∈ patch_faces(m, name)
+    for fID ∈ mesh_patch_faces(m, name)
         out[owner[fID]] = f(fID)
     end
     gather_cells(tb, m, out)
@@ -43,10 +44,10 @@ if TB.name === :cpu
         faces = copy(mesh.faces)
         faces[fID] = face
         wall_value = SVector(0.5, -0.5, 1.0)
-        wall, fixed = Wall(1, wall_value, fID:fID), Dirichlet(1, wall_value, fID:fID)
-        rotating = RotatingWall(1, XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
-            axis=SVector(0.0, 0.0, 1.0), rpm=60.0), fID:fID)
-        slip, symmetry, extrapolated = Slip(1, 0.0, fID:fID), Symmetry(1, 0.0, fID:fID), Extrapolated(1, 0.0, fID:fID)
+        wall, fixed = Wall(BP(1, fID:fID), wall_value), Dirichlet(BP(1, fID:fID), wall_value)
+        rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
+            axis=SVector(0.0, 0.0, 1.0), rpm=60.0))
+        slip, symmetry, extrapolated = Slip(BP(1, fID:fID), 0.0), Symmetry(BP(1, fID:fID), 0.0), Extrapolated(BP(1, fID:fID), 0.0)
         laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta
         vn = dot(U[cID], normal)*normal
         for component ∈ (XDir(), YDir(), ZDir())
@@ -81,11 +82,11 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Zerogradient(1, 0.0, fID:fID),),
+        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Zerogradient(BP(1, fID:fID), 0.0),),
             corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test corrected_flux[fID] ≈ expected_correction
         initialise!(corrected_flux, 0.0)
-        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Dirichlet(1, wall_value, fID:fID),),
+        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Dirichlet(BP(1, fID:fID), wall_value),),
             corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test iszero(corrected_flux[fID])
 
@@ -160,7 +161,7 @@ end
 
 function nf_laplace_error(n; time=2.0)
     mesh = test_mesh_2d(n, n; integer_type=Int64)
-    gright = NFTable([nf_dx(mesh.face_centre[f]) for f ∈ patch_faces(mesh, :right)])
+    gright = NFTable([nf_dx(mesh.face_centre[f]) for f ∈ mesh_patch_faces(mesh, :right)])
     BCs = assign(region=mesh, (T=[DirichletFunction(:left, nf_left), NeumannFunction(:right, gright),
         NeumannFunction(:bottom, nf_bottom), NeumannFunction(:top, nf_top)],)).T
     maximum(abs.(nf_laplace(mesh, BCs; time) .- nf_exact.(mesh.cells.centre)))
@@ -197,7 +198,7 @@ end
         @testset "face values (scalar and vector)" begin
             mesh = test_mesh_2d(6, 6; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
-            top = patch_faces(mesh, :top)
+            top = mesh_patch_faces(mesh, :top)
             T, U = ScalarField(mesh), VectorField(mesh)
             T.values .= 1:length(T); U.x.values .= 1:length(U); U.y.values .= -2.0; U.z.values .= 0.5
             for (gs, gv) ∈ ((nf_gs, nf_gv), (NFTable([nf_gs(faces.centre[f], 3.0, i) for (i, f) ∈ enumerate(top)]),
@@ -221,11 +222,11 @@ end
         @testset "assembled boundary terms" begin
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, cells, boundary_cellsID) = mesh
-            right = patch_faces(mesh, :right)
+            right = mesh_patch_faces(mesh, :right)
             mdotf = FaceScalarField(mesh); mdotf.values .= 0.3
             phi, U = ScalarField(mesh), VectorField(mesh)
-            nf, nfv, nf0 = NeumannFunction(2, nf_g, right), NeumannFunction(2, nf_gvec, right), NeumannFunction(2, nf_zero, right)
-            zg = Zerogradient(2, 0, right)
+            nf, nfv, nf0 = NeumannFunction(BP(2, right), nf_g), NeumannFunction(BP(2, right), nf_gvec), NeumannFunction(BP(2, right), nf_zero)
+            zg = Zerogradient(BP(2, right), 0)
             for sgn ∈ (1, -1)
                 sterms = (Laplacian{Linear}(ConstantScalar(0.8), phi), Divergence{Linear}(mdotf, phi),
                     Divergence{Upwind}(mdotf, phi), Divergence{LUST}(mdotf, phi), Divergence{BoundedUpwind}(mdotf, phi))
@@ -236,10 +237,10 @@ end
                     for (i, fID) ∈ enumerate(right)
                         cID = boundary_cellsID[fID]
                         sargs = bc_args(st, cID, cells, faces, fID, i, nothing)
-                        @test coef(nf, sargs) == coef(Neumann(2, NF_G, right), sargs)
+                        @test coef(nf, sargs) == coef(Neumann(BP(2, right), NF_G), sargs)
                         @test all(coef(nf0, sargs) .== coef(zg, sargs))
                         for comp ∈ (XDir(), YDir(), ZDir())
-                            @test coef(nfv, bc_args(vt, cID, cells, faces, fID, i, comp)) == coef(Neumann(2, NF_GV[comp.value], right), sargs)
+                            @test coef(nfv, bc_args(vt, cID, cells, faces, fID, i, comp)) == coef(Neumann(BP(2, right), NF_GV[comp.value]), sargs)
                         end
                     end
                 end
@@ -250,8 +251,8 @@ end
         @testset "boundary normal gradient" begin
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
-            top = patch_faces(mesh, :top)
-            bc = NeumannFunction(4, nf_gv_sn, top)
+            top = mesh_patch_faces(mesh, :top)
+            bc = NeumannFunction(BP(4, top), nf_gv_sn)
             for (i, fID) ∈ enumerate(top)
                 face = XCALibre.Discretise.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
                 @test normal_gradient(bc, boundary_law(bc, face, nothing, (; time=2.0)), SVector(1.0, 2.0, 3.0), face) ==
@@ -264,10 +265,10 @@ end
             S = XCALibre.Solvers
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
-            top = patch_faces(mesh, :top)
-            bs, bv = NeumannFunction(4, nf_gs, top), NeumannFunction(4, nf_gv_ghost, top)
-            b0, b0v = NeumannFunction(4, nf_zero, top), NeumannFunction(4, nf_zero3, top)
-            zg = Zerogradient(4, 0, top)
+            top = mesh_patch_faces(mesh, :top)
+            bs, bv = NeumannFunction(BP(4, top), nf_gs), NeumannFunction(BP(4, top), nf_gv_ghost)
+            b0, b0v = NeumannFunction(BP(4, top), nf_zero), NeumannFunction(BP(4, top), nf_zero3)
+            zg = Zerogradient(BP(4, top), 0)
             T = ScalarField(mesh); T.values .= 300.0
             UL, pL, TL, n = SVector(1.0, 2.0, 0.0), 1.0e5, 300.0, SVector(0.0, 1.0, 0.0)
             for (i, fID) ∈ enumerate(top)

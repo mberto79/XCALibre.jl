@@ -90,7 +90,7 @@ end
 # periodic and empty patches have no wall, so no wall shear
 _patch_bc(BCs, ID) = begin
     for bc ∈ BCs
-        bc.ID == ID && return bc
+        patch_index(bc) == ID && return bc
     end
     error("No boundary condition found for boundary index $ID")
 end

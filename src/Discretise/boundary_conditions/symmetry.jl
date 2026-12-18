@@ -8,16 +8,14 @@ zero-normal-gradient condition. Vectors remove the face-normal component while
 retaining both tangential components.
 
 # Input
-- `ID` is the boundary name (for example, `:freestream`). It is replaced by the
-  boundary index during boundary assignment.
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 
 # Example
     Symmetry(:freestream)
 """
-struct Symmetry{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-    ID::I
+struct Symmetry{P,V} <: AbstractPhysicalConstraint
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Symmetry
 

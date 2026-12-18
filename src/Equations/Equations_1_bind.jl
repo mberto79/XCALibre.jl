@@ -273,7 +273,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
     for t ∈ e.eqn.model.terms
         println(io, "  ", rpad(_shown_kind(t, e.stress), 11), _scheme_string(t.type))
     end
-    println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(bc.ID), ")") for bc ∈ e.bcs), ", "))
+    println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
     println(io, "  solver     ", nameof(typeof(e.setup.solver)), ", ", nameof(typeof(e.setup.preconditioner)),
         ", relax ", e.setup.relax, ", ", _relaxation_string(e.relaxation),
         e.correctors > 0 ? ", correctors $(e.correctors)" : "",

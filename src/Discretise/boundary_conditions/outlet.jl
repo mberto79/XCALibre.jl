@@ -17,10 +17,9 @@ For **pressure-based solvers** (SIMPLE/PISO), this behaves identically to
 # Example
     Outlet(:outlet)
 """
-struct Outlet{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I
+struct Outlet{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Outlet
 

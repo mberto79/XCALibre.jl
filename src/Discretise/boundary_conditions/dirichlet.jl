@@ -6,13 +6,12 @@ export Dirichlet
 Dirichlet boundary condition model.
 
 # Inputs
-- `ID` Name of the boundary given as a symbol (e.g. :inlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` Scalar or Vector value for Dirichlet boundary condition
 """
-struct Dirichlet{I,V,R<:UnitRange} <: AbstractDirichlet
-    ID::I 
+struct Dirichlet{P,V} <: AbstractDirichlet
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Dirichlet
 

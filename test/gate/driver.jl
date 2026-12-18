@@ -252,7 +252,7 @@ if TB.name === :cpu
         nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
         bcs = assign(region=model.domain, (; nut))
         XCALibre.Solvers.prime_face_nut!(model, bcs, 1.5, config)
-        @test all(==(3.0), Array(model.turbulence.nutf.values)[collect(bcs.nut[1].IDs_range)])
+        @test all(==(3.0), Array(model.turbulence.nutf.values)[collect(patch_faces(bcs.nut[1]))])
     end
 
     # NEW SECTION: mesh changes (serial host meshes only)

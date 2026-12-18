@@ -16,10 +16,9 @@ temperature that can be translated to the energy specific model, such as sensibl
 # Example
     FixedTemperature(:inlet, T=300.0, Enthalpy(cp=cp, Tref=288.15))
 """
-struct FixedTemperature{I,V,R<:UnitRange} <: AbstractDirichlet
-    ID::I 
+struct FixedTemperature{P,V} <: AbstractDirichlet
+    patch::P
     value::V
-    IDs_range::R 
 end
 Adapt.@adapt_structure FixedTemperature
 

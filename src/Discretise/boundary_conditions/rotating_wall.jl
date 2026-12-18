@@ -13,10 +13,9 @@ RotatingWall boundary condition model for no-slip  for rotating RotatingWalls (r
 # Example
     RotatingWall(:inner_wall, rpm=100, centre=[0,0,0], axis=[0,0,1])
 """
-struct RotatingWall{I,V,R<:UnitRange} <: AbstractPhysicalConstraint
-    ID::I 
+struct RotatingWall{P,V} <: AbstractPhysicalConstraint
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure RotatingWall
 

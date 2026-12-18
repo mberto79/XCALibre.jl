@@ -22,7 +22,7 @@ end
 # zero on boundary faces; a connection is an interior face
 function zero_boundary_faces!(phif, BCs)
     for BC ∈ BCs
-        is_connection(BC) || _zero_faces!(phif, BC.IDs_range)
+        is_connection(BC) || _zero_faces!(phif, patch_faces(BC))
     end
 end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)

@@ -476,7 +476,7 @@ end
             bc_U_i = U_BCs[$i]
             bc_p_i = p_BCs[$i]
             bc_T_i = T_BCs[$i]
-            (; start, stop) = bc_U_i.IDs_range
+            (; start, stop) = patch_faces(bc_U_i)
             if start <= fID <= stop
                 _apply_inviscid_bc!(
                     flux_scheme, bc_U_i, bc_p_i, bc_T_i,
@@ -538,7 +538,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -582,7 +582,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -632,7 +632,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -692,7 +692,7 @@ end
     face = faces[fID]
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
-    i   = fID - bc_U.IDs_range.start + 1
+    i   = fID - patch_faces(bc_U).start + 1
 
     TF    = eltype(rho.values)
     gamma = TF(fluid.gamma.values)
@@ -739,7 +739,7 @@ end
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
 
-    i    = fID - bc_U.IDs_range.start + 1
+    i    = fID - patch_faces(bc_U).start + 1
     pfID = bc_U.value.face_map[i]   # partner face ID
     pcID = faces[pfID].ownerCells[1] # partner cell ID
 
@@ -961,7 +961,7 @@ end
     bc_T::NeumannFunction, kf, gradT, T, faces, normal, delta, cID, fID, time
 )
     face_centre = faces.centre[fID]
-    i = fID - bc_T.IDs_range.start + 1
+    i = fID - patch_faces(bc_T).start + 1
     kf * typeof(kf)(bc_T.value(face_centre, time, i))
 end
 
@@ -1016,7 +1016,7 @@ end
         ex = quote
             bc_U_i = U_BCs[$i]
             bc_T_i = T_BCs[$i]
-            (; start, stop) = bc_U_i.IDs_range
+            (; start, stop) = patch_faces(bc_U_i)
             if start <= fID <= stop
                 _apply_viscous_bc!(
                     bc_U_i, bc_T_i,
@@ -1119,7 +1119,7 @@ end
     (; area, normal, ownerCells) = face
     cID = ownerCells[1]
 
-    i    = fID - bc_U.IDs_range.start + 1
+    i    = fID - patch_faces(bc_U).start + 1
     pfID = bc_U.value.face_map[i]    # partner face ID
     pcID = faces[pfID].ownerCells[1] # partner cell ID
 

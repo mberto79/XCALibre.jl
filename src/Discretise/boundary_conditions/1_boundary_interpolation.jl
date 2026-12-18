@@ -16,7 +16,7 @@ end
     for bci ∈ 1:length(BCs.parameters)
         unpack = quote
             BC = BCs[$bci]
-            (; start, stop) = BC.IDs_range
+            (; start, stop) = patch_faces(BC)
                 if start <= fID <= stop
                     boundary_interpolation!(
                         BC, phif, phi, faces, cells, boundary_cellsID, time, fID)

@@ -89,7 +89,7 @@ wall_avg = boundary_average(:inner_wall, model.momentum.U, BCs.U, config)
 
 # Check that the mean of the magnitude is similar to the analytical expression
 wall_mean_mag = 0.0
-wall_faces_range = BCs.U[1].IDs_range
+wall_faces_range = patch_faces(BCs.U[1])
 for fID ∈ wall_faces_range
     global wall_mean_mag += norm(model.momentum.Uf[fID])
 end

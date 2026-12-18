@@ -214,7 +214,7 @@ _div_tensor_boundary!(phi, Γf, Γc, tensor, BC::Union{Periodic,PeriodicParent},
 # boundary faces add their flux to the owner cell (normals point out of the domain); one work item
 # per boundary cell adds its faces of this patch in face order, so the sum is deterministic
 function _div_tensor_boundary!(phi, Γf, Γc, tensor, BC, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_boundary_kernel!, length(boundary_cells), phi, Γf, tensor, IDs_range, cells, faces,
@@ -238,7 +238,7 @@ end
 # Periodic face: Γ (parent face) times the tensor interpolated between the owner cells of the pair
 # with face-distance weights; both faces get the same face tensor, so their fluxes cancel as at an internal face.
 function div_tensor_periodic!(phi, Γf, Γc, tensor, BC, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_div_tensor_periodic_kernel!, length(boundary_cells),
@@ -278,6 +278,6 @@ its normal component replaced by the normal gradient of the velocity condition `
 from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
 """
 @inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
-    @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - BC.IDs_range.start + 1)
+    @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
     _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, nothing, (; time)), Uc, face), face.normal)
 end

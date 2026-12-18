@@ -9,10 +9,9 @@ This boundary condition extrapolates the face value using the interior cell valu
 # Example
     Extrapolated(:outlet)
 """
-struct Extrapolated{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I 
+struct Extrapolated{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure Extrapolated
 

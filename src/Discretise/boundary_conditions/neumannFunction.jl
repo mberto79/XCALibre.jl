@@ -1,12 +1,12 @@
 export NeumannFunction
 
 """
-    NeumannFunction(ID, value) <: AbstractNeumann
+    NeumannFunction(patch, value) <: AbstractNeumann
 
 Neumann boundary condition with a face-normal gradient given by a user-provided function.
 
 # Input
-- `ID` Name of the boundary given as a symbol (e.g. :outlet). Internally it gets replaced with the boundary index ID
+- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `value` Function, or struct subtyping `XCALibreUserFunctor`, that gives the face-normal gradient
 
 # Function requirements
@@ -32,10 +32,9 @@ same results as `Neumann(ID, g)`.
     # vector: prescribed normal derivative of each velocity component
     U_bc = NeumannFunction(:top, (x, t, i) -> SVector(0.1, 0.0, 0.0))
 """
-struct NeumannFunction{I,V,R<:UnitRange} <: AbstractNeumann
-    ID::I
+struct NeumannFunction{P,V} <: AbstractNeumann
+    patch::P
     value::V
-    IDs_range::R
 end
 Adapt.@adapt_structure NeumannFunction
 

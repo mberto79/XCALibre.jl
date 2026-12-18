@@ -411,9 +411,9 @@ function point_field(path, label, values, location, labels, patches; binary, pro
 end
 
 # A field without boundary conditions of its own (density, MeshWave wall distance) is written
-# zero-gradient on every mesh patch: a bare (; ID) takes the catch-all _foam_boundary_entry
+# zero-gradient on every mesh patch
 _field_bcs(BCs, label, boundaries) = hasproperty(BCs, Symbol(label)) ?
-    getproperty(BCs, Symbol(label)) : ((; ID) for ID ∈ eachindex(boundaries))
+    getproperty(BCs, Symbol(label)) : (Zerogradient(BoundPatch(i, b.IDs_range), 0) for (i, b) ∈ enumerate(boundaries))
 
 # post-processed fields (suffix "") take the patch types of p (scalars) or U (vectors); cases
 # without that field write them zero-gradient
@@ -424,7 +424,7 @@ end
 
 function _write_patch_entries(io, fieldBCs, boundaries_cpu)
     for BC ∈ fieldBCs
-        println(io, "\t", boundaries_cpu[BC.ID].name)
+        println(io, "\t", boundaries_cpu[patch_index(BC)].name)
         println(io, _foam_boundary_entry(BC))
     end
 end

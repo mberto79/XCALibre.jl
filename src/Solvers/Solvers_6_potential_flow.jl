@@ -1,10 +1,9 @@
 export potential_flow!
 
-_potential_boundary(bc::AbstractDirichlet, value) =
-    Dirichlet(bc.ID, value, bc.IDs_range)
+_potential_boundary(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
 _potential_boundary(bc::Periodic, value) = bc
 _potential_boundary(bc::PeriodicParent, value) = bc
-_potential_boundary(bc, value) = Zerogradient(bc.ID, value, bc.IDs_range)
+_potential_boundary(bc, value) = Zerogradient(bc.patch, value)
 
 """
     potential_flow!(model, config; ncorrectors=0, pref=nothing, time=0, petsc_options="", from_rest=true)

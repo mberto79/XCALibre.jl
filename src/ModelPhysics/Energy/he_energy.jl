@@ -449,7 +449,7 @@ zero_viscous_dissipation!(BC, Phi, mesh) = nothing
 
 function zero_viscous_dissipation!(
     BC::Union{Slip,Symmetry}, Phi, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     ndrange = length(IDs_range)
     ndrange == 0 && return nothing
     launch!(_zero_viscous_dissipation!, ndrange, Phi.values, mesh.boundary_cellsID, IDs_range)
@@ -528,7 +528,7 @@ _viscous_work_boundary!(
 
 function _viscous_work_boundary!(
     Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; face_map, transform) = BC.value
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
@@ -572,7 +572,7 @@ end
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)
 function _viscous_work_boundary!(
     Phi, mueff, mueffc, gradU, U, Uf, mdotf, BC, time, mesh)
-    (; IDs_range) = BC
+    IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_viscous_work_boundary_kernel!, length(boundary_cells),

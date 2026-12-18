@@ -1,4 +1,4 @@
-export allreduce, is_root, surface_integral, patch_faces, Area, MassFlux
+export allreduce, is_root, surface_integral, Area, MassFlux
 
 # NEW SECTION. Reductions over ranks, public to monitors, models, sources and boundary conditions
 

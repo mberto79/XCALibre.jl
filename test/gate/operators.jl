@@ -523,7 +523,7 @@ if TB.name === :cpu
         interpolate!(φf, φ, s, mdotf, bcs; grad=g)
         interpolate!(φsf, φs, s, mdotf, bcs; grad=gs)
         parent = first(b for b ∈ bcs if b isa PeriodicParent)
-        @test all(enumerate(parent.IDs_range)) do (i, fID)
+        @test all(enumerate(patch_faces(parent))) do (i, fID)
             P, N = mesh.faces[fID].ownerCells[1], mesh.faces[parent.value.face_map[i]].ownerCells[1]
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
             φf[fID] ≈ φsf[f] && φf[parent.value.face_map[i]] == φf[fID]
@@ -538,7 +538,7 @@ if TB.name === :cpu
         φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
         interpolate!(φf, φ, Linear(), nothing, (parent,))
-        pairs = [(fID, parent.value.face_map[i]) for (i, fID) ∈ enumerate(parent.IDs_range)]
+        pairs = [(fID, parent.value.face_map[i]) for (i, fID) ∈ enumerate(patch_faces(parent))]
         cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
         function normal_weight(fID, pfID)
             P, N = cellsof(fID, pfID)

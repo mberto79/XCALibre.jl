@@ -91,7 +91,7 @@ function empty_boundary_names(boundaries_cpu, boundaries)
     for field_BCs ∈ boundaries
         for BC ∈ field_BCs
             if typeof(BC) <: Empty
-                push!(empty_names, boundaries_cpu[BC.ID].name)
+                push!(empty_names, boundaries_cpu[patch_index(BC)].name)
             end
         end
     end
@@ -104,7 +104,7 @@ function warn_omitted_velocity_walls(boundaries_cpu, boundaries, wall_names)
     omitted = Symbol[]
     for BC ∈ boundaries.U
         if iswall(BC)
-            name = boundaries_cpu[BC.ID].name
+            name = boundaries_cpu[patch_index(BC)].name
             name ∈ wall_names || push!(omitted, name)
         end
     end

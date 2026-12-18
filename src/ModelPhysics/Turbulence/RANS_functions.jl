@@ -35,7 +35,7 @@ end
 
 # Wall functions launch one kernel per patch, unlike the shared boundary kernel, so a rank
 # owning no face of a patch must skip the launch instead of indexing an empty range.
-no_wall_faces(BC) = isempty(BC.IDs_range)
+no_wall_faces(BC) = isempty(patch_faces(BC))
 
 # Built once by every turbulence model's `initialise`, so the three wall function passes below
 # do not allocate and zero two cell-sized arrays on every outer iteration. `nothing` when no
@@ -65,7 +65,7 @@ function average_wall_cells!(
     sums, counts, model, config)
     no_wall_faces(BC) && return nothing
     boundary_cellsID = model.domain.boundary_cellsID
-    launch!(_average_wall_cells!, length(BC.IDs_range), values, sums, counts, boundary_cellsID, BC.IDs_range[1])
+    launch!(_average_wall_cells!, length(patch_faces(BC)), values, sums, counts, boundary_cellsID, patch_faces(BC)[1])
 end
 
 @kernel function _average_wall_cells!(values, sums, counts, boundary_cellsID, start_ID)
@@ -117,7 +117,7 @@ end
     cID = boundary_cells[j]
     for kf ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[kf]
-        fID ∈ BC.IDs_range || continue
+        fID ∈ patch_faces(BC) || continue
 
         (; kappa, beta1, cmu, B, E, yPlusLam) = BC.value
         (; nu, rho) = fluid
@@ -172,8 +172,8 @@ function correct_nut_wall!(νtf, BC::NutWallFunction, sums, counts, model, confi
 
     # facesID_range = get_boundaries(BC, boundaries)
     # boundaries_cpu = get_boundaries(boundaries)
-    # facesID_range = boundaries_cpu[BC.ID].IDs_range
-    facesID_range = BC.IDs_range
+    # facesID_range = boundaries_cpu[patch_index(BC)].IDs_range
+    facesID_range = patch_faces(BC)
     start_ID = facesID_range[1]
 
     # Execute apply boundary conditions kernel
@@ -223,7 +223,7 @@ end
     cID = boundary_cells[j]
     for kf ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[kf]
-        fID ∈ BC.IDs_range || continue
+        fID ∈ patch_faces(BC) || continue
 
         (; kappa, E, yPlusLam) = BC.value
         (; nu) = fluid
@@ -288,8 +288,8 @@ function fix_wall_row!(eqn, BC::OmegaWallFunction, model, config)
     A = _A(eqn)
     b = _b(eqn, nothing)
     boundary_cellsID = model.domain.boundary_cellsID
-    launch!(_fix_wall_row!, length(BC.IDs_range),
-        _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, boundary_cellsID, BC.IDs_range[1])
+    launch!(_fix_wall_row!, length(patch_faces(BC)),
+        _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, boundary_cellsID, patch_faces(BC)[1])
 end
 
 @kernel function _fix_wall_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start_ID)
@@ -337,7 +337,7 @@ end
         cID = boundary_cells[j]
         for kf ∈ boundary_cell_faces_range[j]
             fID = boundary_cell_faces[kf]
-            fID ∈ BC.IDs_range || continue
+            fID ∈ patch_faces(BC) || continue
             face = faces[fID]
             y = wall_normal_distance(face)
             ωvis = ω_vis(nu[cID], y, beta1)

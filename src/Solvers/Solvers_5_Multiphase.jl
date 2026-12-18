@@ -1,19 +1,20 @@
 export multiphase!
 
 multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=MULTIPHASE(; pref, inner_loops, ncorrectors), kwargs...)
+    run!(model, config; algorithm=VOFPISO(; pref, inner_loops, ncorrectors), kwargs...)
 
 # two-phase VOF or mixture flow of today's Multiphase fluid: MULES for alpha, then a p_rgh PISO step
-@kwdef struct MULTIPHASE{P} <: AbstractAlgorithm
+@kwdef struct VOFPISO{P} <: AbstractAlgorithm
     pref::P = nothing
     inner_loops::Int = 3
     ncorrectors::Int = 0
 end
 
-built_on(::Type{<:MULTIPHASE}) = :flow
-slots(::Type{<:MULTIPHASE}) = (BeforeFlow(), AfterPhase(), AfterFlow())
-default_algorithm(::Multiphase, ::Transient) = MULTIPHASE()
-step_dt(solver::Bound{<:MULTIPHASE}) = landed_step(solver.dt_control, solver.region.clock)
+built_on(::Type{<:VOFPISO}) = :flow
+writes(::Type{<:VOFPISO}) = (:rho, :rhof, :nu, :nuf) # the mixture properties (stage 9: TwoPhaseMixture)
+slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
+default_algorithm(::Multiphase, ::Transient) = VOFPISO()
+step_dt(solver::Bound{<:VOFPISO}) = landed_step(solver.dt_control, solver.region.clock)
 
 multiphase_extras(::VOF, mesh) = ()
 
@@ -22,7 +23,7 @@ function multiphase_extras(::Mixture, mesh)
     return (div_slip_momentum,)
 end
 
-function setup(algorithm::MULTIPHASE, state)
+function setup(algorithm::VOFPISO, state)
     (; model, config) = state
     (; solvers, schemes, runtime, hardware, boundaries) = config
     (; backend) = hardware
@@ -155,7 +156,7 @@ function setup(algorithm::MULTIPHASE, state)
         dt_control, p_jump, body_jump, balanced, correction)
 end
 
-function start!(solver::Bound{<:MULTIPHASE})
+function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
     mesh = model.domain
     (; rhof, nuf) = model.fluid
@@ -168,7 +169,7 @@ function start!(solver::Bound{<:MULTIPHASE})
     nothing
 end
 
-function iterate!(solver::Bound{<:MULTIPHASE})
+function iterate!(solver::Bound{<:VOFPISO})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,

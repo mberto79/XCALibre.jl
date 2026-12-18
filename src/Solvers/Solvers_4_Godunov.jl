@@ -1157,24 +1157,25 @@ This function returns a `NamedTuple` for accessing the residuals (e.g. `residual
 
 - `rho` Vector of density residuals for each time step.
 """
-godunov!(model, config; kwargs...) = run!(model, config; algorithm=GODUNOV(), kwargs...)
+godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kwargs...)
 
 # explicit density-based flow of today's SupersonicFlow fluid; flux, reconstruction and time
 # stepping are read from the schemes
-struct GODUNOV <: AbstractAlgorithm end
+struct Godunov <: AbstractAlgorithm end
 
-built_on(::Type{<:GODUNOV}) = :flow
-slots(::Type{<:GODUNOV}) = (AfterFlow(),)
-default_algorithm(::SupersonicFlow, time) = GODUNOV()
-sets_time(::Bound{<:GODUNOV}) = true
+built_on(::Type{<:Godunov}) = :flow
+writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
+slots(::Type{<:Godunov}) = (AfterFlow(),)
+default_algorithm(::SupersonicFlow, time) = Godunov()
+sets_time(::Bound{<:Godunov}) = true
 # each pass is a full explicit update that advances the clock
-max_outer_loops(::Type{<:GODUNOV}) = 1
-distributed_ready(::Type{<:GODUNOV}) = true
+max_outer_loops(::Type{<:Godunov}) = 1
+distributed_ready(::Type{<:Godunov}) = true
 # SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
-distributed_ready(::Type{<:GODUNOV}, ::SupersonicFlow) = true
-distributed_ready(::Type{<:GODUNOV}, ::SensibleEnthalpy) = true
-distributed_ready(::Type{<:GODUNOV}, ::WALE) = false
-residuals(solver::Bound{<:GODUNOV}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
+distributed_ready(::Type{<:Godunov}, ::SupersonicFlow) = true
+distributed_ready(::Type{<:Godunov}, ::TotalEnergy) = true
+distributed_ready(::Type{<:Godunov}, ::WALE) = false
+residuals(solver::Bound{<:Godunov}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
 
 function update_recon_gradients!(recon_scheme, gradRho, gradP)
     recon_scheme isa Upwind && return
@@ -1198,7 +1199,7 @@ function _check_godunov_bcs(boundaries)
     end
 end
 
-function setup(::GODUNOV, state)
+function setup(::Godunov, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
     forces = get(state, :forces, nothing)
@@ -1212,7 +1213,7 @@ function setup(::GODUNOV, state)
     TF = value_type(mesh)
 
     rhoU     = VectorField(mesh)
-    rhoE     = ScalarField(mesh)
+    rhoE     = model.energy.rhoE
     res_rho  = ScalarField(mesh)
     res_rhoUx = ScalarField(mesh)
     res_rhoUy = ScalarField(mesh)
@@ -1268,7 +1269,7 @@ function setup(::GODUNOV, state)
 end
 
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
-function start!(solver::Bound{<:GODUNOV})
+function start!(solver::Bound{<:Godunov})
     (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
         recon_scheme, cp_val, Pr_val) = solver
     (; U, p) = model.momentum
@@ -1291,7 +1292,7 @@ function start!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-function iterate!(solver::Bound{<:GODUNOV})
+function iterate!(solver::Bound{<:Godunov})
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
         cp_val, Pr_val, n_global, norms) = solver
@@ -1535,8 +1536,8 @@ _force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
     for _ ∈ forces.patches))
 
 # the time-step control and the force history
-checkpoint_state(s::Bound{<:GODUNOV}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
-function restore_state!(s::Bound{<:GODUNOV}, data::NamedTuple)
+checkpoint_state(s::Bound{<:Godunov}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
+function restore_state!(s::Bound{<:Godunov}, data::NamedTuple)
     restore_state!(s.dt_control, data.dt_control)
     isnothing(s.force_log) || restore_history!(s.force_log, data.forces)
     nothing

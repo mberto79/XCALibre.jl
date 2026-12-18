@@ -72,6 +72,7 @@ function iterate!(solver::Bound{<:CPISO})
     grad!(gradU) # read by the energy model
     # energy after the predictor: d(ρK)/dt reads the predicted U
     update_models!(solver, AfterMomentum())
+    compressibility!(solver)
 
     # Pressure correction setup (outside corrector loop)
     face_coefficient!(rDf, rD, U_eqn, boundaries.U)

@@ -155,7 +155,7 @@ end
 # a registry entry by name: a field of the region or state marked with restart_data!
 function registered(region, name, model)
     haskey(region.fields, name) && return region.fields[name]
-    f = restart_field(region, name)
+    f = something(shared_field(region, name), restart_field(region, name), Some(nothing))
     isnothing(f) || return f
     throw(ArgumentError("$(nameof(typeof(model))) reads `$name`, which the region lacks; it has " *
         join(keys(region.fields), ", ")))

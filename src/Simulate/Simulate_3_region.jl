@@ -31,11 +31,12 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
     declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
     lagged::Vector{NamedTuple{(:field, :lag, :old)}} # (field, lag, old) of the solved model fields whose coefficients take the predicted value
+    shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
-    NamedTuple{(:field, :lag, :old)}[])
+    NamedTuple{(:field, :lag, :old)}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
@@ -170,6 +171,15 @@ function restart_field(r::Region, name::Symbol)
     i = findfirst(p -> p.first === name, r.restart)
     isnothing(i) ? nothing : r.restart[i].second
 end
+
+"""
+    share!(region, name, field)
+
+Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the models of `region` under
+`name`: a model lists `name` in its `dependencies`. Interim until the flow model owns these fields.
+"""
+share!(r::Region, name::Symbol, field) = (push!(r.shared, name => field); field)
+shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.shared); isnothing(i) ? nothing : r.shared[i].second)
 
 # NEW SECTION. Fields carried from step to step
 

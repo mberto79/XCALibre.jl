@@ -30,26 +30,20 @@ function setup(::HeatConduction, state)
     check_steady_runtime(model, config.runtime)
     (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy
-    (; k, kf, cp, rho, rhocp, rDf) = model.solid
-    mesh = model.domain
-    source_field = ScalarField(mesh)
+    (; rhocp, rDf) = model.solid
+    source_field = ScalarField(model.domain)
     T_eqn = Equation(
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
         name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing,
         petsc_options)
-    energyModel = initialise(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config; region=state.region)
     interpolate!(Tf, T)
-    (; T_eqn, energyModel, model, config)
+    (; T_eqn, model)
 end
 
-start!(solver::Bound{<:HeatConduction}) = exchange!(solver.model.energy.T)
+slots(::Type{HeatConduction}) = (AfterFlow(),)
+start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.model.energy.T); foreach(derived!, solver.models))
 
 function iterate!(solver::Bound{<:HeatConduction})
-    (; T_eqn, energyModel, model, config) = solver
-    solve!(T_eqn)
-    if model.solid isa NonUniform
-        (; T) = model.energy
-        (; k, kf, cp, rho, rhocp, rDf) = model.solid
-        energy!(model.energy, model, T, rDf, rhocp, k, kf, cp, rho, config)
-    end
+    solve!(solver.T_eqn)
+    update_models!(solver, AfterFlow())
 end

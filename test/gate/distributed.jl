@@ -4,7 +4,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!, SIMPLE_MRF, MULTIPHASE, FilmModel, GODUNOV
+import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!, SIMPLE_MRF, VOFPISO, FilmPISO, Godunov
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -217,17 +217,17 @@ if TB.name === :mpi
         gd(turbulence; domain=dm) = phys(Fluid{SupersonicFlow}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7), turbulence, Energy{SensibleEnthalpy}(Tref=0.0); domain)
         # the check of Simulation(region, algorithm), before setup
         check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(GODUNOV, gd(RANS{Laminar}())),
-            check(GODUNOV, gd(RANS{KOmegaSST}(walls=(:bottom,))))))
-        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (SIMPLE_MRF, inc), (MULTIPHASE, inc), (FilmModel, inc),
-                (PISO, les), (SIMPLE, wc), (GODUNOV, gd(LES{Smagorinsky}())), (GODUNOV, gd(LES{WALE}())), (CSIMPLE, gd(RANS{Laminar}())))
+        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(RANS{Laminar}())),
+            check(Godunov, gd(RANS{KOmegaSST}(walls=(:bottom,))))))
+        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (SIMPLE_MRF, inc), (VOFPISO, inc), (FilmPISO, inc),
+                (PISO, les), (SIMPLE, wc), (Godunov, gd(LES{Smagorinsky}())), (Godunov, gd(LES{WALE}())), (CSIMPLE, gd(RANS{Laminar}())))
             @test_throws ArgumentError check(A, m)
         end
         # the message names what is missing
         @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, les))), ("CSIMPLE", "Smagorinsky"))
         @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, wc))), ("WeaklyCompressible", "SensibleEnthalpy"))
         serial = phys(Fluid{Incompressible}(nu=1e-3), RANS{Laminar}(), Energy{Isothermal}(); domain=M, time=Steady())
-        @test check(CSIMPLE, serial) === nothing && check(GODUNOV, serial) === nothing
+        @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
 
     # NEW SECTION: SIMPLE on the ranks against the serial run

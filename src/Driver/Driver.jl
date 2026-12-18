@@ -16,7 +16,7 @@ using XCALibre.Discretise: _named, begin_boundaries_step!, boundary_states, rest
     previous_levels
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
+using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, shared_field, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,

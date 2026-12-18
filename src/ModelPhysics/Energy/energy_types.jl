@@ -1,25 +1,21 @@
 export AbstractEnergyModel, Energy
 export Isothermal
 
-abstract type AbstractEnergyModel end
+abstract type AbstractEnergyModel <: AbstractModel end
 
-# Models
-
+# today's wrapper: `Energy{SensibleEnthalpy}(Tref=...)` holds the parameter struct until 0.8.0
 struct Energy{T,ARG}
     args::ARG
 end
+(energy::Energy)(mesh, part) = Declared(_energy(energy.args, part), mesh)
+_energy(m, part) = m
 
-# Isothermal
+"""
+    Isothermal()
 
-struct Isothermal <: AbstractEnergyModel end 
-Adapt.Adapt.@adapt_structure Isothermal
+No energy equation: the temperature is uniform and plays no part.
+"""
+struct Isothermal <: AbstractEnergyModel end
 
-Energy{Isothermal}() = begin
-    args = nothing
-    ARGS = typeof(args)
-    Energy{Isothermal,ARGS}(args)
-end
-
-(energy::Energy{EnergyModel, ARG})(mesh, fluid) where {EnergyModel<:Isothermal,ARG} = begin
-    nothing
-end 
+Energy{Isothermal}() = Energy{Isothermal,Nothing}(nothing)
+(energy::Energy{Isothermal})(mesh, part) = nothing

@@ -68,6 +68,7 @@ const CompressibleFamily = Union{SteadyCompressible,CPISO}
 const PressureBased = Union{WeaklyCompressible,Compressible}
 
 built_on(::Type{<:CompressibleFamily}) = :flow
+writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # from the equation of state
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
@@ -84,7 +85,7 @@ function compressible_setup(algorithm, state; psi=nothing)
     mdotf = model.momentum.mdotf
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
-    mueff = FaceScalarField(mesh)
+    mueff = share!(state.region, :mueff, FaceScalarField(mesh)) # read by the energy model
     divHv = ScalarField(mesh)
 
     U_eqn = Equation(
@@ -101,26 +102,23 @@ function compressible_setup(algorithm, state; psi=nothing)
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
         limit=solvers.p.limit)
 
-    energyModel = initialise(model.energy, model, mdotf, rho, p_eqn, config; region=state.region)
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, rhorDf, mueff, nueff, divHv, pconv,
-        ∇p, gradU, U_eqn, p_eqn, energyModel, Hv, rD, Psif)
+        ∇p, gradU, U_eqn, p_eqn, Hv, rD, Psif)
 end
 
 _compressible_pressure_terms(::WeaklyCompressible, rhorDf, pconv, p) = -Laplacian(rhorDf, p)
 _compressible_pressure_terms(::Compressible, rhorDf, pconv, p) = -Laplacian(rhorDf, p) + Divergence(pconv, p)
 
-# the energy model of today's Physics and the compressibility it sets, after the momentum predictor
-function update_models!(solver::Bound{<:CompressibleFamily}, ::AfterMomentum)
-    (; energyModel, model, mdotf, ∇p, gradU, mueff, Psi, Psif, config) = solver
-    time = solver.region.clock.time
-    energy!(energyModel, model, mdotf, ∇p, gradU, mueff, time, config)
+# the compressibility ψ = ρ/p of the energy model's state, cells and faces
+function compressibility!(solver)
+    (; model, Psi, Psif, config) = solver
     thermo_Psi!(model, Psi)
-    thermo_Psi!(model, Psif, time, config)
+    thermo_Psi!(model, Psif, solver.region.clock.time, config)
 end
 
 function setup(algorithm::SteadyCompressible, state)
@@ -148,7 +146,7 @@ function compressible_start!(solver)
     (; rho, rhof, nuf) = model.fluid
     clock = solver.region.clock
     grad!(∇p)
-    thermo_Psi!(model, Psi); thermo_Psi!(model, Psif, clock.time, config)
+    compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
     interpolate!(Uface)
@@ -174,6 +172,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     solve!(U_eqn, -∇p)
     grad!(gradU) # read by the energy model
     update_models!(solver, AfterMomentum())
+    compressibility!(solver)
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)

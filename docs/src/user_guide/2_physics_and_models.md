@@ -120,7 +120,7 @@ Physics(
 )
 ```
 
-For a density-based compressible simulation (dispatches to the GODUNOV solver)
+For a density-based compressible simulation (dispatches to the Godunov solver)
 ```julia
 Physics(
     time = Transient(),

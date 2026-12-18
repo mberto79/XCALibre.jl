@@ -245,10 +245,6 @@ Base.show(io::IO, model::Physics) = begin
     print(io, String(take!(modelDefinition)))
 end
 
-mutable struct ModelState{T1}
-    residuals::T1
-    converged::Bool
-end
 
 # the fields of the parts of `model`, by name (what a Region of today's case holds)
 physics_fields(model::Physics) = merge(map(_part_fields,

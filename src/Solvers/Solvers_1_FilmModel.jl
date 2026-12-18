@@ -1,23 +1,23 @@
 export filmModel!
 
 filmModel!(model, config; inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=FilmModel(; inner_loops), kwargs...)
+    run!(model, config; algorithm=FilmPISO(; inner_loops), kwargs...)
 
 # film thickness and velocity of today's EFM momentum, coupled by `inner_loops` correctors per step
-@kwdef struct FilmModel <: AbstractAlgorithm
+@kwdef struct FilmPISO <: AbstractAlgorithm
     inner_loops::Int = 2
 end
 
-built_on(::Type{<:FilmModel}) = :flow
-default_algorithm(::EFM, ::Transient) = FilmModel()
+built_on(::Type{<:FilmPISO}) = :flow
+default_algorithm(::EFM, ::Transient) = FilmPISO()
 # each pass copies h to its old level and sets the time step
-max_outer_loops(::Type{<:FilmModel}) = 1
-slots(::Type{<:FilmModel}) = ()
-step_dt(solver::Bound{<:FilmModel}) = landed_step(solver.dt_control, solver.region.clock)
+max_outer_loops(::Type{<:FilmPISO}) = 1
+slots(::Type{<:FilmPISO}) = ()
+step_dt(solver::Bound{<:FilmPISO}) = landed_step(solver.dt_control, solver.region.clock)
 # the wetting field is written after the film's fields
-output_fields(solver::Bound{<:FilmModel}, fields) = [fields; :w => solver.w]
+output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
 
-function setup(::FilmModel, state)
+function setup(::FilmPISO, state)
     (; model, config) = state
     (; solvers, schemes, boundaries, runtime) = config
     (; U, h, Uf, hf, coeffs) = model.momentum
@@ -122,7 +122,7 @@ function setup(::FilmModel, state)
         wetting_mode, courant, Pg, dt_control)
 end
 
-function start!(solver::Bound{<:FilmModel})
+function start!(solver::Bound{<:FilmPISO})
     (; config, nu_h, nu, h, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
         gravityTangent, rho) = solver
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
@@ -133,7 +133,7 @@ function start!(solver::Bound{<:FilmModel})
         Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho.values[1], config)
 end
 
-function iterate!(solver::Bound{<:FilmModel})
+function iterate!(solver::Bound{<:FilmPISO})
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,

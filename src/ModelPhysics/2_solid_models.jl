@@ -102,3 +102,17 @@ end
 
     NonUniform(k, kf, cp, rho, k_coeffs, cp_coeffs, rhocp, rDf)
 end
+
+# k and cₚ of the solid at the temperature T, with the face conductance and ρcₚ the conduction equation reads
+thermal_properties!(solid, T, config) = nothing
+function thermal_properties!(solid::NonUniform, T, config)
+    (; k, kf, cp, rho, rhocp, rDf, k_coeffs, cp_coeffs) = solid
+    @. k.values = k_coeffs(T.values)
+    @. cp.values = cp_coeffs(T.values)
+    interpolate_harmonic!(kf, k, config)
+    initialise!(rDf, 1.0)
+    @. rDf.values *= (1.0/kf.values)
+    @. rhocp.values = rho.values
+    @. rhocp.values *= cp.values
+    nothing
+end

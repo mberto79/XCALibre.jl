@@ -111,10 +111,18 @@ end
 # NEW SECTION. Support checked at bind
 
 function _check_support(A, region, transient)
+    _check_writes(A, region)
     is_distributed_mesh(region.domain) && _check_distributed(A, region.models)
     hasproperty(region.numerics, :schemes) &&
         _check_time_schemes(A, _time_schemes(region.numerics.schemes), transient)
     nothing
+end
+
+function _check_writes(A, region)
+    for n ∈ writes(A)
+        haskey(region.fields, n) || throw(ArgumentError("$(nameof(A)) writes `$n`, which no part of the region " *
+            "declares: give the part that owns it (the region has $(join(keys(region.fields), ", ")))"))
+    end
 end
 
 function _check_distributed(A, models)

@@ -2,7 +2,7 @@
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
 import XCALibre.Driver: run!
-using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
+using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
 using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
 using XCALibre.ModelFramework: Declared
@@ -13,6 +13,8 @@ Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulen
 _declared(d::Declared) = (d.params,)
 _declared(m::AbstractMaterial) = (m,)
 _declared(_) = ()
+_part(d::Declared) = d.params
+_part(p) = p
 _material(m::Physics) = something(ModelPhysics.material(m.fluid), ModelPhysics.material(m.solid), Some(nothing))
 
 # NEW SECTION. Run-time post-processing of today's cases
@@ -70,7 +72,7 @@ _legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 
 # what the removed save_output methods wrote, in their order, until models declare their output (7a)
 function _legacy_output(m::Physics)
-    m.energy isa Conduction && return (:T => m.energy.T,)
+    m.energy isa Declared{<:Conduction} && return (:T => m.energy.T,)
     m.momentum isa EFM && return (:U => m.momentum.U, :h => m.momentum.h) # the film algorithm adds w
     (:U => m.momentum.U, :p => m.momentum.p, _legacy_output(m.turbulence, m)...)
 end
@@ -91,7 +93,7 @@ _legacy_output(::Union{Smagorinsky,WALE}, t, m) = (:nut => t.nut, (m.fluid isa I
 # the default algorithm of the case (energy, then momentum, then fluid), with today's keywords
 function _legacy_algorithm(model::Physics; algorithm=nothing, kwargs...)
     algorithm === nothing || return algorithm
-    a = something(default_algorithm(model.energy, model.time), default_algorithm(model.momentum, model.time),
+    a = something(default_algorithm(_part(model.energy), model.time), default_algorithm(model.momentum, model.time),
         default_algorithm(model.fluid, model.time), Some(nothing))
     a === nothing && throw(ArgumentError("no algorithm on the driver for a " *
         "$(nameof(typeof(model.fluid))) $(nameof(typeof(model.time))) case"))
@@ -112,21 +114,21 @@ end
 # today's residual NamedTuple: names and the value of untouched entries
 _legacy_residuals(::Bound) = ((), 0)
 _legacy_residuals(::Bound{<:Union{SIMPLE,SIMPLEC,SIMPLE_MRF}}) = ((:Ux, :Uy, :Uz, :p), 0)
-_legacy_residuals(::Bound{<:FilmModel}) = ((:Ux, :Uy, :Uz, :h), 0)
+_legacy_residuals(::Bound{<:FilmPISO}) = ((:Ux, :Uy, :Uz, :h), 0)
 _legacy_residuals(::Bound{<:Union{PISO,CPISO}}) = ((:Ux, :Uy, :Uz, :p), 1)
 _legacy_residuals(::Bound{<:Union{CSIMPLE,CSIMPLEC}}) = ((:Ux, :Uy, :Uz, :p, :e), 1)
 _legacy_residuals(::Bound{<:HeatConduction}) = ((:T,), 1)
-_legacy_residuals(::Bound{<:MULTIPHASE}) = ((:Ux, :Uy, :Uz, :p_rgh), 1)
-_legacy_residuals(::Bound{<:GODUNOV}) = ((:rho, :rhoU, :rhoE), 1)
+_legacy_residuals(::Bound{<:VOFPISO}) = ((:Ux, :Uy, :Uz, :p_rgh), 1)
+_legacy_residuals(::Bound{<:Godunov}) = ((:rho, :rhoU, :rhoE), 1)
 
 _legacy_result(solver::Bound, r) = r
-_legacy_result(solver::Bound{<:FilmModel}, r) = (U=max.(r.Ux, r.Uy, r.Uz), h=r.h, courant=solver.courant)
+_legacy_result(solver::Bound{<:FilmPISO}, r) = (U=max.(r.Ux, r.Uy, r.Uz), h=r.h, courant=solver.courant)
 # alpha has no equation: today's entry is zero for each step run
-_legacy_result(solver::Bound{<:MULTIPHASE}, r) = (Ux=r.Ux, Uy=r.Uy, Uz=r.Uz, p=r.p_rgh,
+_legacy_result(solver::Bound{<:VOFPISO}, r) = (Ux=r.Ux, Uy=r.Uy, Uz=r.Uz, p=r.p_rgh,
     alpha=[i <= solver.region.clock.step ? zero(eltype(r.Ux)) : one(eltype(r.Ux)) for i ∈ eachindex(r.Ux)])
 # today's tuple: NaN from the first non-finite step on, the residuals relative to the end of the
 # Courant ramp (first iteration without local time stepping) and the force history
-function _legacy_result(solver::Bound{<:GODUNOV}, r)
+function _legacy_result(solver::Bound{<:Godunov}, r)
     runtime = solver.config.runtime
     iterations = runtime.iterations
     i = findfirst(k -> !all(isfinite(v[k]) for v ∈ r), eachindex(r.rho))
@@ -144,7 +146,7 @@ end
 
 # the face flux of the run, kept on the momentum model for a later run!(model, config) on these fields
 _store_flux!(solver::Bound) = nothing
-_store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,MULTIPHASE}}) =
+_store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,VOFPISO}}) =
     store_flux!(solver.model.momentum, solver.mdotf)
 
 # NEW SECTION. Simulation of today's case

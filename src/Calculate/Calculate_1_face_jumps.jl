@@ -43,10 +43,12 @@ _terms(J::JumpSum) = J.jumps
 _terms(J::AbstractJump) = (J,)
 
 @inline jump(J::FaceJump, fID, P, N) = J.field[N] - J.field[P]
-@inline jump(J::ScaledJump, fID, P, N) = J.factor*_coefficient(J.coefficient, fID)*jump(J.jump, fID, P, N)
+@inline jump(J::ScaledJump, fID, P, N) = _scale(J, fID, jump(J.jump, fID, P, N))
 @inline jump(J::JumpSum, fID, P, N) = _sum(jump, J.jumps, fID, P, N)
 @inline jump(J::FaceJump, fID, P) = J.boundary[fID] - J.field[P]
-@inline jump(J::ScaledJump, fID, P) = J.factor*_coefficient(J.coefficient, fID)*jump(J.jump, fID, P)
+@inline jump(J::ScaledJump, fID, P) = _scale(J, fID, jump(J.jump, fID, P))
+# in the precision of the field: a Float64 factor (σ, Δρ) must not promote a Float32 jump
+@inline _scale(J::ScaledJump, fID, v) = oftype(v, J.factor*_coefficient(J.coefficient, fID))*v
 @inline jump(J::JumpSum, fID, P) = _sum(jump, J.jumps, fID, P)
 
 @inline _coefficient(::Nothing, fID) = true

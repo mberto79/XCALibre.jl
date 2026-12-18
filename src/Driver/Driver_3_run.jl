@@ -28,12 +28,13 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,DU<:NamedTuple,CK}
+# output, schedules and checkpointing are not type parameters: turning them on reuses the compiled driver loop
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,M,L<:RunLog,H}
     region::R
     algorithm::A
     levels::TL
     runtime::RT
-    output::O
+    output::Any
     monitors::M
     log::L
     hardware::H
@@ -45,8 +46,8 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,RT,O,M,L<:RunLog,H,D
     directory::String
     state::RunState
     options::NamedTuple # keywords of the case for setup (petsc_options, transpose_stress, forces)
-    due::DU # the schedules of the run (output, report, checkpoint) as their next due point
-    checkpoint::CK
+    due::NamedTuple # the schedules of the run (output, report, checkpoint) as their next due point
+    checkpoint::Any
     restart::Any # nothing, LatestCheckpoint() or a checkpoint directory: read when the first run starts
 end
 

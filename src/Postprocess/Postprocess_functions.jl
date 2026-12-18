@@ -63,7 +63,7 @@ function viscous_force(patch::Symbol, model, config; time=0)
 end
 
 # Kinematic force per area on face fID, -ν_eff (∇U_b + ∇U_bᵀ - ⅔ tr(∇U_b) I)⋅n: the momentum boundary
-# stress (Laplacian plus `_transpose_stress_boundary_kernel!`), ∇U_b being the cell gradient Mc with
+# stress (Laplacian plus the boundary `explicit_flux` of `TransposeStress`), ∇U_b being the cell gradient Mc with
 # the normal gradient of the velocity condition (`boundary_gradient` at `time`) as normal component
 @inline function _wall_traction(BC, Uc, Mc, nueff, faces, fID, time)
     normal = faces.normal[fID]

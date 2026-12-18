@@ -124,7 +124,7 @@ function setup(algorithm::MULTIPHASE, state)
     ∇alpha  = Grad(alpha, schemes.alpha; region=state.region, bcs=boundaries.alpha, buffer=alphaf)
     ∇alphaf = FaceVectorField(mesh)
     balanced = isnothing(p_eqn.correction) ? p_jump + body_jump : corrected(Ψ)
-    correction = something(p_eqn.correction, ConstantScalar(zero(TF)))
+    correction = something(p_eqn.correction, zero(TF))
 
     mixture = if mp_model isa Mixture
         diameter = mp_model.diameter
@@ -230,7 +230,8 @@ function iterate!(solver::Bound{<:MULTIPHASE})
     update_models!(solver, AfterPhase())
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
-    well_balanced_pressure_grad!(∇p_rgh.result, pressure_force_face, balanced, moments, config)
+    face_term!(pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
+    reconstruct!(∇p_rgh.result, pressure_force_face, moments, config)
 
     solve!(U_eqn, -∇p_rgh)
 
@@ -240,14 +241,16 @@ function iterate!(solver::Bound{<:MULTIPHASE})
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
         ddt_correction!(mdotf, rD, rDf, U_eqn)
-        phi_gf!(phi_gf, body_jump, rDf, config)
+        face_term!(phi_gf, jump_flux, boundaries.p_rgh, body_jump) # body-force flux -rD_f A_f ∂J/∂n
+        @. phi_gf = -phi_gf*rDf
         @. mdotf.values += phi_gf.values
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)
 
         correct_mass_flux!(mdotf, p_eqn, config)
-        pressure_grad!(∇p_rghf_deconstructed, p_jump, phi_gf, rDf, correction, config)
+        face_term!(∇p_rghf_deconstructed, jump_flux, boundaries.p_rgh, p_jump) # Rhie-Chow face pressure gradient
+        @. ∇p_rghf_deconstructed = (phi_gf - (∇p_rghf_deconstructed*rDf + correction))/(rDf + eps(eltype(rDf.values)))
         reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
         @. U = Hv + rD*∇p_rghf_reconstructed
     end
@@ -433,30 +436,6 @@ end
 end
 
 
-
-"""
-    phi_gf!(phi_gf, body_jump, rDf, config)
-
-The body-force (gravity and surface tension) part of the face mass flux, `phi_gf = -rD_f A_f ∂J/∂n` of the face
-jump `J = gh_f Δρ + σκ_f Δα` over `n⋅d`, as the p_rgh Laplacian differences p_rgh. It is summed into `mdotf`
-before the pressure solve and enters the velocity correction through `pressure_grad!`.
-"""
-phi_gf!(phi_gf, body_jump, rDf, config) = face_term!(phi_gf, _body_force_flux, config.boundaries.p_rgh, body_jump, rDf)
-
-@inline _body_force_flux(fID, c1, c2, delta, faces, J, rDf) = -jump_flux(fID, c1, c2, delta, faces, J)*rDf[fID]
-
-"""
-    pressure_grad!(∇p_rghf_deconstructed, p_jump, phi_gf, rDf, correction, config)
-
-The face pressure gradient that corrects the cell velocity (Rhie-Chow consistent):
-`(phi_gf - rD_f A_f ∂p_rgh/∂n - correction)/rD_f`, the normal gradient over `n⋅d` and `correction` the
-non-orthogonal flux the last p_rgh pass assembled. Reconstructed to the cells with `reconstruct!`.
-"""
-pressure_grad!(∇p_rghf_deconstructed, p_jump, phi_gf, rDf, correction, config) =
-    face_term!(∇p_rghf_deconstructed, _pressure_grad_face, config.boundaries.p_rgh, p_jump, phi_gf, rDf, correction)
-
-@inline _pressure_grad_face(fID, c1, c2, delta, faces, J, phi_gf, rDf, correction) =
-    (phi_gf[fID] - (jump_flux(fID, c1, c2, delta, faces, J)*rDf[fID] + correction[fID]))/(rDf[fID] + eps())
 
 """
     reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
@@ -828,18 +807,6 @@ nhat_prep!(nhatf_prep, alpha, ∇alphaf, config) =
     else
         grad_alpha / grad_alpha_mag
     end
-end
-
-"""
-    well_balanced_pressure_grad!(grad_field, face_buf, jump, moments, config)
-
-The cell body force of the momentum predictor, reconstructed from the face flux `A_f ∂J/∂n` of the face jump
-`J = Δp_rgh + gh_f Δρ + σκ_f Δα` (with its non-orthogonal correction when `jump` is `corrected`), so that it
-balances as the pressure equation does.
-"""
-function well_balanced_pressure_grad!(grad_field, face_buf, jump, moments, config)
-    face_term!(face_buf, jump_flux, config.boundaries.p_rgh, jump)
-    reconstruct!(grad_field, face_buf, moments, config)
 end
 
 function compute_DUmDt!(DUmDt, U, U_prev, gradU, dt, config)

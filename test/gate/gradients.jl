@@ -89,7 +89,7 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
 
     # the gradient of a jump is linear in its jumps; a corrected jump_flux is A ∂φ/∂n exactly for a linear field
     @testset "LeastSquares of face jumps: linear in the jumps; corrected jump_flux exact on skewed faces" begin
-        function jumps(tb)
+        function jumps(tb; fluxes=false)
             m = backend_mesh(tb, QUAD)
             a, b, gh = ScalarField(m), ScalarField(m), FaceScalarField(m)
             initialise!(a, lin2d); initialise!(b, wave); fill!(gh.values, 0.3)
@@ -99,14 +99,13 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
             Ψ = Grad(FaceJump(∇a) + 2.0*(gh*FaceJump(∇b)); mesh=m, scheme=LeastSquares(), bcs=())
             grad!(Ψ) # refreshes the face values of ∇a and ∇b
             grad!(∇a); grad!(∇b)
-            fc, fo = FaceScalarField(m), FaceScalarField(m)
-            XCALibre.Calculate.face_term!(fc, jump_flux, (), corrected(∇a))
-            XCALibre.Calculate.face_term!(fo, jump_flux, (), FaceJump(∇a))
-            host_cells(tb, m, Ψ.result), host_cells(tb, m, ∇a.result) .+ 0.6 .* host_cells(tb, m, ∇b.result),
-                Array(fc.values), Array(fo.values)
+            fluxes && return map(J -> (f = FaceScalarField(m); XCALibre.Calculate.face_term!(f, jump_flux, (), J); Array(f.values)),
+                (corrected(∇a), FaceJump(∇a)))
+            host_cells(tb, m, Ψ.result), host_cells(tb, m, ∇a.result) .+ 0.6 .* host_cells(tb, m, ∇b.result)
         end
-        Ψ, combo, fc, fo = on_backend(jumps; rtol=1e-10)
+        Ψ, combo = on_backend(jumps; rtol=1e-10)
         @test maxdiff(Ψ, combo) < 1e-12*scale(combo)
+        fc, fo = jumps(SERIAL; fluxes=true) # exactness is CPU maths, on the whole mesh
         inner = length(QUAD.boundary_cellsID)+1:length(QUAD.faces)
         exact = [QUAD.faces.area[f]*(SVector(2.0, -0.7, 0.0)⋅QUAD.faces.normal[f]) for f ∈ inner]
         @test maximum(abs, fc[inner] .- exact) < 1e-10*maximum(abs, exact)

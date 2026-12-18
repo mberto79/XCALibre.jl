@@ -1,6 +1,6 @@
-# Restart: snapshot, 10 steps, restore!, the same 10 steps repeat fields, residuals and monitor state bitwise for every
-# cell and the kinds the cells miss; the rows split by a checkpoint into two runs end as the straight run; restart from
-# decomposed OpenFOAM output (MPI). XCAL_CELLS=a,b runs those rows.
+# Restart: snapshot, 10 steps, restore!, the same 10 steps repeat fields, residuals and monitor state bitwise for one
+# cell per algorithm and model kind and the kinds the cells miss; the rows split by a checkpoint into two runs end as the
+# straight run; restart from decomposed OpenFOAM output (MPI). XCAL_CELLS=a,b runs those rows.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver as DR
@@ -27,10 +27,13 @@ const EXTRA = [
     "piso_monitors" => (cell(incompressible, 0, (transient=true,); distributed=false), K0, pp_2d),
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
-# cuda and mpi time here is device and halo work of tiny cases, not compile: one cell per algorithm and model kind there
-const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
+# one cell per algorithm and model kind: restart is a property of the state a kind carries, and each kind costs its
+# own compile (cpu) or device and halo work (cuda, mpi); the cpu adds the state and mesh kinds the device rows leave out
+const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
     "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
-const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if TB.name === :cpu || name ∈ DEVICE_CELLS]; EXTRA]
+const CPU_KIND_CELLS = ("simple_lke_variant", "les_kequation_variant", "godunov_sst", "simple_tet", "simple_periodic")
+const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ KIND_CELLS || TB.name === :cpu && name ∈ CPU_KIND_CELLS];
+    EXTRA]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run
 
 _host(x::AbstractArray) = Array(x)

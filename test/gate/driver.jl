@@ -151,6 +151,16 @@ struct PrepareCount{P} <: AbstractBoundary
 end
 XCALibre.Discretise.setup(::PrepareCount, patch) = (; n=face_array(patch))
 XCALibre.Discretise.prepare!(::PrepareCount, patch, data, clock) = (data.n .+= 1; nothing)
+XCALibre.Discretise.boundary_law(::PrepareCount, face, data, step) = Gradient(0)
+# a BC with state of its own: steps begun, kept by checkpoint_state and restore_state!
+struct StepCount{P} <: AbstractBoundary
+    patch::P
+end
+XCALibre.Discretise.setup(::StepCount, patch) = (; n=face_array(patch))
+XCALibre.Discretise.boundary_law(::StepCount, face, data, step) = Gradient(0)
+XCALibre.Discretise.begin_step!(bc::StepCount, clock) = (patch_data(bc).n .+= 1; nothing)
+XCALibre.Driver.checkpoint_state(bc::StepCount) = copy(patch_data(bc).n)
+XCALibre.Driver.restore_state!(bc::StepCount, n) = (copyto!(patch_data(bc).n, n); nothing)
 
 if TB.name === :cpu
     @testset "domain of a region" begin
@@ -204,6 +214,22 @@ if TB.name === :cpu
             boundaries=merge(c.boundaries, probe))
         sim = run!(Simulation(model, config; outer_loops=2))
         @test all(bc -> all(==(1 + 3*2), bc.patch.data.n), sim.region.numerics.boundaries.probe)
+    end
+
+    @testset "BC begin_step! and its state through a snapshot" begin
+        model, c, _ = incompressible(TB; iterations=4, transient=true)
+        probe = assign(region=model.domain, (probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)],))
+        config = Configuration(solvers=c.solvers, schemes=c.schemes, runtime=c.runtime, hardware=c.hardware,
+            boundaries=merge(c.boundaries, probe))
+        sim = start_run!(Simulation(model, config))
+        steps() = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
+        step!(step!(sim))
+        s = snapshot(sim)
+        step!(sim)
+        @test steps() == [3]
+        restore!(sim, s)
+        @test steps() == [2]
+        finish!(sim)
     end
 
     @testset "algorithm contract" begin

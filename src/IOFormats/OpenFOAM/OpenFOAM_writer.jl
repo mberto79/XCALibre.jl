@@ -439,71 +439,10 @@ function _foam_dimensions(label, labels)
     "dimensions      [$d $(label == "T" ? "1" : "0") 0 0 0];\n"
 end
 
-_foam_boundary_entry(BC) = begin # catch all method
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Neumann) = begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Symmetry)  =  begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Dirichlet{ID,Value}) where {ID,Value<:Number} =  begin
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform $(BC.value);
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Dirichlet{ID,Value}) where {ID,Value<:SVector} =  begin
-    value = BC.value
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform ($(value[1]) $(value[2]) $(value[3]));
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Wall{ID,Value}) where {ID,Value<:Number} =  begin
-    """
-    \t{
-    \t\ttype zeroGradient;
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Wall{ID,Value}) where {ID,Value<:SVector} =  begin
-    value = BC.value; ux = value[1]; uy = value[2]; uz = value[3]
-    """
-    \t{
-    \t\ttype fixedValue;
-    \t\tvalue uniform ($ux $uy $uz);
-    \t}
-    """
-end
-
-_foam_boundary_entry(BC::Empty) =  begin
-    """
-    \t{
-    \t\ttype empty;
-    \t}
-    """
-end
+# the patch entry of a field, from the BC's OpenFOAM patch type
+_foam_boundary_entry(BC) = (t = foam_patch_type(BC); "\t{\n\t\ttype $t;\n" * _foam_values(Val(t), BC) * "\t}\n")
+_foam_values(::Val{:fixedValue}, BC) = "\t\tvalue uniform $(_foam_value(BC.value));\n"
+_foam_values(::Val{:inletOutlet}, BC) = (v = _foam_value(BC.value); "\t\tinletValue uniform $v;\n\t\tvalue uniform $v;\n")
+_foam_values(type, BC) = ""
+_foam_value(v::Number) = string(v)
+_foam_value(v::SVector) = "($(v[1]) $(v[2]) $(v[3]))"

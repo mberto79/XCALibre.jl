@@ -28,3 +28,6 @@ dependencies(::Type{<:InletOutlet}) = (U=:U,)
     inflow = (@inbounds data.U[face.cell]) ⋅ face.normal < zero(T)
     inflow ? Mixed(one(T), zero(T), bc.value) : Mixed(zero(T), one(T), zero(bc.value))
 end
+
+fixes_value(::InletOutlet) = false
+foam_patch_type(::InletOutlet) = :inletOutlet

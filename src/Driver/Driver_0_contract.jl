@@ -53,13 +53,6 @@ Base.propertynames(b::Bound) = (:params, :region, keys(getfield(b, :parts))...)
 Base.show(io::IO, b::Bound) = print(io, "Bound{", nameof(typeof(b.params)), "}(",
     join(keys(getfield(b, :parts)), ", "), ")")
 
-struct MissingMethodError <: Exception
-    f::Symbol
-    T::Type
-    hint::String
-end
-Base.showerror(io::IO, e::MissingMethodError) =
-    print(io, "MissingMethodError: $(nameof(e.T)) does not implement `$(e.f)`. ", e.hint)
 
 """
     setup(algorithm, state)

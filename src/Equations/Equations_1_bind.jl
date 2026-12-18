@@ -84,6 +84,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         petsc_options="", ddt_correction=nothing)
     unknown = _unknown(model, name)
     bcs = specialise(bcs, unknown, mesh, name)
+    check_cell_sources(bcs, model.sources, mesh, name)
     correctors > 0 && any(t -> _orthogonal(t, schemes), model.terms) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))

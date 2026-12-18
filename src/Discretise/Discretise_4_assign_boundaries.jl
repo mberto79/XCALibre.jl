@@ -32,6 +32,7 @@ end
 bind_patches(BCs, mesh) = Any[bind_patch(bc, mesh) for bc ∈ BCs]
 
 function bind_patch(bc, mesh)
+    check_bc(bc)
     boundaries = get_boundaries(mesh.boundaries)
     name = _patch_name(bc.patch, boundaries)
     i = findfirst(b -> b.name == name, boundaries)
@@ -74,7 +75,8 @@ convert_value(::Type{E}, x::SVector) where E<:Number = throw(BoundaryValueError(
 convert_value(E, x) = x
 
 # the BCs of field `name` specialised to its element type; a mismatch names the BC, the field and the patch
-specialise(bcs::Tuple, φ, mesh, name=:field) = _specialise(bcs, field_element(φ), mesh, name)
+specialise(bcs::Tuple, φ, mesh, name=:field) =
+    (foreach(bc -> check_bound(bc, mesh, name), bcs); _specialise(bcs, field_element(φ), mesh, name))
 specialise(bcs, φ, mesh, name=:field) = bcs
 specialise(bcs::NamedTuple, fields::NamedTuple, mesh) =
     NamedTuple{keys(bcs)}(map(k -> haskey(fields, k) ? specialise(bcs[k], fields[k], mesh, k) : bcs[k], keys(bcs)))

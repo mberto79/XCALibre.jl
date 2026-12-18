@@ -10,7 +10,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
 import XCALibre.ModelFramework: checkpoint_state, restore_state!, write_binary, read_binary, contract
-using XCALibre.ModelFramework: BinaryState, History, restore_history!
+using XCALibre.ModelFramework: BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.Discretise: begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve

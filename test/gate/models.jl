@@ -215,8 +215,9 @@ if TB.name === :cpu
         turbulence isa RANS{KOmegaLKE} && initialise!(model.turbulence.kl, kl)
         rDf = FaceScalarField(LKEM); initialise!(rDf, 1.0)
         p_eqn = (-Laplacian{Linear}(rDf, p) == -Source(ScalarField(LKEM))) → ScalarEquation(p, bcs.p)
-        rans, config = MP.initialise(model.turbulence, model, FaceScalarField(LKEM), p_eqn, config;
-            region=Region(:main, LKEM, Clock(), (;), config))
+        # the region binds the wall functions' fields by name
+        region = Region(:main, LKEM, Clock(), XCALibre._legacy_fields(model), config)
+        rans, config = MP.initialise(model.turbulence, model, FaceScalarField(LKEM), p_eqn, region.numerics; region)
         model, rans, config
     end
 

@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, carries_shear
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, carries_shear, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -91,9 +91,9 @@ _float(face::BoundaryFace) = eltype(getfield(face, :faces).area)
 
 The law of boundary condition `bc` at boundary face `face` (`face.index`, `face.cell`,
 `face.patch_index`, `face.area`, `face.normal`, `face.centre`, `face.delta`); `step.time` is the
-time. A condition without a law returns `nothing` and keeps its own matrix bodies.
+time. Required for every boundary condition (`check_bc`).
 """
-@inline boundary_law(bc, face, data, step) = nothing
+function boundary_law end
 
 """
     impermeable(bc)
@@ -233,6 +233,7 @@ the owner-cell value; `nothing` where the response gives none, so the owner-cell
 """
 @inline normal_gradient(r::Value, φP, face) = (convert(typeof(φP), r.value) - φP)/face.delta
 @inline normal_gradient(r::Gradient, φP, face) = convert(typeof(φP), expand(r.g, φP))
+@inline normal_gradient(r::Mixed, φP, face) = (face_value(r, φP, face) - φP)/face.delta
 @inline normal_gradient(::LaggedValue, φP, face) = zero(φP)
 @inline normal_gradient(::Tangential, φP::Number, face) = zero(φP)
 @inline normal_gradient(::Tangential, UP::SVector, face) = (n = face.normal; -(UP⋅n)*n/face.delta)
@@ -253,6 +254,14 @@ iswall(bc) = false
 `false` for a condition whose faces carry no wall shear (mirror, periodic and empty patches).
 """
 carries_shear(bc) = true
+
+"""
+    foam_patch_type(bc)
+
+The OpenFOAM patch type of a field with condition `bc` in written cases (`:fixedValue` writes its value).
+Default `:zeroGradient`.
+"""
+foam_patch_type(bc) = :zeroGradient
 
 """
     fixes_value(bc)

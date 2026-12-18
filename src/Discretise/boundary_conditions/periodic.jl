@@ -1,7 +1,7 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
 export construct_periodic
 export LinearTransform
-import XCALibre.ModelFramework._extend_matrix
+import XCALibre.ModelFramework: _extend_matrix, couples_cells
 
 abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
 
@@ -213,6 +213,10 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
     return (periodic1, periodic2)
 end
 
+# keeps its own matrix bodies until stage 12 gives periodic pairs connections
+@inline boundary_law(::AbstractPeriodic, face, data, step) = nothing
+
+couples_cells(::PeriodicParent) = true
 _extend_matrix(BC::PeriodicParent, mesh,  i, j) = begin
     i_ext, j_ext = periodic_matrix_connectivity(BC, mesh)
     return [i; i_ext], [j; j_ext]

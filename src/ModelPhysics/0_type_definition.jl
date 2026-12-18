@@ -249,3 +249,12 @@ mutable struct ModelState{T1}
     residuals::T1
     converged::Bool
 end
+
+# the fields of the parts of `model`, by name (what a Region of today's case holds)
+physics_fields(model::Physics) = merge(map(_part_fields,
+    (model.fluid, model.solid, model.momentum, model.turbulence, model.energy))...)
+_part_fields(::Nothing) = (;)
+function _part_fields(part)
+    names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
+    NamedTuple{names}(map(n -> getproperty(part, n), names))
+end

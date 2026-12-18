@@ -5,3 +5,7 @@
 * added: `dependencies(bc)` names the fields a boundary condition reads, `setup` and `prepare!` give it patch storage filled at start-up and on every outer pass (a neural-network inlet needs no kernel), and `cell_source`, `cell_constraint`, `cell_value` let it set values in its wall cells.
 * changed: wall functions are boundary conditions with cell hooks; turbulence models no longer call them, and `Equation` has no `constraint` keyword.
 * added: `InletOutlet(patch, value)`, zero gradient on outflow and `value` on inflow, from the direction of the cell velocity.
+* changed: `boundary_law` is required; a condition without one, or without a field `patch`, fails when bound with an error that names the missing piece. `contract(AbstractBoundary)` lists the optional functions.
+* added: `test_bc(bc)` in `XCALibre.Testing` checks a new boundary condition (contract, law inferred and allocation-free, every lowering, constant solution, Float32); `docs/templates/bc_template.jl` is a worked example.
+* added: `foam_patch_type(bc)` gives the OpenFOAM patch type written for a field (`InletOutlet` writes `inletOutlet`); `couples_cells(bc)` marks conditions that add matrix entries between cells.
+* fixed: the k equation of `KOmegaLKE` reads production from the wall functions again (`Production(Pk)`); an equation whose boundary conditions add production but has no `Production` source is an error at bind.

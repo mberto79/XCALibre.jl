@@ -15,7 +15,7 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
-    generated = 2,
+    generated = 0,
     hardware_argument = 293,
     mesh_read = 127, # from stage 2: no new reads
     hardware_unpack = 12,
@@ -142,8 +142,8 @@ CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (Weight
 end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
-scheme_template, algorithm_template, monitor_template = Module(:scheme_template), Module(:algorithm_template),
-    Module(:monitor_template)
+scheme_template, algorithm_template, monitor_template, bc_template = Module(:scheme_template), Module(:algorithm_template),
+    Module(:monitor_template), Module(:bc_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -178,6 +178,10 @@ end
 
 CPU_RUN && @testset "monitor template runs" begin
     Base.include(monitor_template, joinpath(TEMPLATES, "monitor_template.jl"))
+end
+
+CPU_RUN && @testset "boundary condition template runs" begin
+    Base.include(bc_template, joinpath(TEMPLATES, "bc_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three

@@ -74,6 +74,8 @@ function _defines(f, T, point)
     forms = (S -> S, S -> Type{<:S}, S -> Driver.Bound{<:S})
     any(methods(f)) do m
         params = Base.unwrap_unionall(m.sig).parameters[2:end]
-        any(P -> !Base.isvarargtype(P) && (P = Base.rewrap_unionall(P, m.sig); any(A -> A(T) <: P && !(A(root) <: P), forms)), params)
+        # a method on part of T's family (Wall{<:Any,<:SVector}) counts
+        any(P -> !Base.isvarargtype(P) && (P = Base.rewrap_unionall(P, m.sig);
+            any(A -> typeintersect(A(T), P) !== Union{} && !(A(root) <: P), forms)), params)
     end
 end

@@ -464,35 +464,24 @@ end
     end
 end
 
-@generated function _inviscid_bc_dispatch!(
-    flux_scheme, U_BCs, p_BCs, T_BCs,
+# the patch of face fID among the zipped U, p and T conditions, by recursion over the tuples
+@inline _inviscid_bc_dispatch!(flux_scheme, ::Tuple{}, ::Tuple{}, ::Tuple{}, r1, r2, r3, r4, r5, rho, U, p, T, faces, fluid, fID, time) = nothing
+@inline function _inviscid_bc_dispatch!(
+    flux_scheme, U_BCs::Tuple, p_BCs::Tuple, T_BCs::Tuple,
     res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
     rho, U, p, T, faces, fluid, fID, time
 )
-    n = length(U_BCs.parameters)
-    exprs = []
-    for i ∈ 1:n
-        ex = quote
-            bc_U_i = U_BCs[$i]
-            bc_p_i = p_BCs[$i]
-            bc_T_i = T_BCs[$i]
-            (; start, stop) = patch_faces(bc_U_i)
-            if start <= fID <= stop
-                _apply_inviscid_bc!(
-                    flux_scheme, bc_U_i, bc_p_i, bc_T_i,
-                    res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    rho, U, p, T, faces, fluid, fID, time
-                )
-            end
-        end
-        push!(exprs, ex)
+    bc_U = first(U_BCs)
+    (; start, stop) = patch_faces(bc_U)
+    if start <= fID <= stop
+        _apply_inviscid_bc!(
+            flux_scheme, bc_U, first(p_BCs), first(T_BCs),
+            res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
+            rho, U, p, T, faces, fluid, fID, time
+        )
     end
-    quote
-        @inbounds begin
-            $(exprs...)
-        end
-        nothing
-    end
+    _inviscid_bc_dispatch!(flux_scheme, Base.tail(U_BCs), Base.tail(p_BCs), Base.tail(T_BCs),
+        res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, rho, U, p, T, faces, fluid, fID, time)
 end
 
 # ── Impermeable wall BCs (Wall, Slip, Symmetry): exact Euler wall flux, U·n=0 → F=(0, p*n*A, 0) ──
@@ -1005,34 +994,23 @@ end
     end
 end
 
-@generated function _viscous_bc_dispatch!(
-    U_BCs, T_BCs,
+@inline _viscous_bc_dispatch!(::Tuple{}, ::Tuple{}, r2, r3, r4, r5, U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time) = nothing
+@inline function _viscous_bc_dispatch!(
+    U_BCs::Tuple, T_BCs::Tuple,
     res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
     U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
 )
-    n = length(U_BCs.parameters)
-    exprs = []
-    for i ∈ 1:n
-        ex = quote
-            bc_U_i = U_BCs[$i]
-            bc_T_i = T_BCs[$i]
-            (; start, stop) = patch_faces(bc_U_i)
-            if start <= fID <= stop
-                _apply_viscous_bc!(
-                    bc_U_i, bc_T_i,
-                    res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-                    U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
-                )
-            end
-        end
-        push!(exprs, ex)
+    bc_U = first(U_BCs)
+    (; start, stop) = patch_faces(bc_U)
+    if start <= fID <= stop
+        _apply_viscous_bc!(
+            bc_U, first(T_BCs),
+            res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
+            U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time
+        )
     end
-    quote
-        @inbounds begin
-            $(exprs...)
-        end
-        nothing
-    end
+    _viscous_bc_dispatch!(Base.tail(U_BCs), Base.tail(T_BCs),
+        res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, U, Uf, gradU, gradT, T, mueff, kappa_eff, faces, fID, time)
 end
 
 # Generic viscous BC: cell-centred gradient (two-point 1/δ correction removed — amplifies
@@ -1209,12 +1187,14 @@ function update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
     @. kappa_eff.values = mueff.values * cp_val / Pr_val
 end
 
-# Robin has no ghost-state/heat-flux method here; the generic fallbacks would silently treat it as zero-gradient
+# Robin and InletOutlet have no ghost-state/heat-flux method here; the generic fallbacks would silently treat them as zero-gradient
 function _check_godunov_bcs(boundaries)
     for name ∈ (:U, :p, :T)
         haskey(boundaries, name) || continue
-        any(bc -> bc isa Robin, boundaries[name]) && throw(ArgumentError(
-            "Robin boundary conditions on `$name` are not supported by the density-based (Godunov) solver"))
+        for bc ∈ boundaries[name]
+            bc isa Union{Robin,InletOutlet} && throw(ArgumentError(
+                "$(nameof(typeof(bc))) boundary conditions on `$name` are not supported by the density-based (Godunov) solver"))
+        end
     end
 end
 

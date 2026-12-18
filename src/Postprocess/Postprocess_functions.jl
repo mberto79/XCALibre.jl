@@ -17,7 +17,7 @@ On a distributed mesh the call is collective: every rank must make it, and all r
 force on the whole patch.
 """
 function pressure_force(patch::Symbol, model, config)
-    Fp = forces(Region(:main, model.domain, Clock(value_type(model.domain)), (;), config, model), patch).pressure
+    Fp = forces(Region(:main, model.domain, Clock(value_type(model.domain)), ModelPhysics.physics_fields(model), config, model), patch).pressure
     @info "Pressure force on $patch: ($(Fp[1]), $(Fp[2]), $(Fp[3]))"
     return Vector(Fp)
 end
@@ -57,7 +57,7 @@ force on the whole patch.
 """
 function viscous_force(patch::Symbol, model, config; time=0)
     _shear_patch_bc(config.boundaries.U, boundary_index(model.boundary_info, patch), patch)
-    Fv = forces(Region(:main, model.domain, Clock(value_type(model.domain); time), (;), config, model), patch).viscous
+    Fv = forces(Region(:main, model.domain, Clock(value_type(model.domain); time), ModelPhysics.physics_fields(model), config, model), patch).viscous
     @info "Viscous force on $patch: ($(Fv[1]), $(Fv[2]), $(Fv[3]))"
     return Vector(Fv)
 end
@@ -157,7 +157,8 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     ID = boundary_index(model.boundary_info, patch)
     IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
     @info "calculating wall shear stress on patch: $patch at index $ID"
-    BC = _shear_patch_bc(specialise(config.boundaries.U, U, mesh, :U), ID, patch)
+    bcs = bind_data((; config.boundaries.U), ModelPhysics.physics_fields(model), mesh).U
+    BC = _shear_patch_bc(specialise(bcs, U, mesh, :U), ID, patch)
 
     n = length(IDs_range)
     x = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)

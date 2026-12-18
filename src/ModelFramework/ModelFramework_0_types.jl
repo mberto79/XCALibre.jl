@@ -219,19 +219,32 @@ end
 Adapt.@adapt_structure ScalarEquation
 
 # Catch all function for fields that do not extend matrix
-extend_matrix(mesh, BCs, i, j) = begin
-    # mesh = field.mesh
+# a required contract function a component does not define
+struct MissingMethodError <: Exception
+    f::Symbol
+    T::Type
+    hint::String
+end
+Base.showerror(io::IO, e::MissingMethodError) =
+    print(io, "MissingMethodError: $(nameof(e.T)) does not implement `$(e.f)`. ", e.hint)
+
+"""
+    couples_cells(bc)
+
+Optional trait of a boundary condition: `true` when it couples its cells to cells that are not their face
+neighbours (a periodic pair); it then defines `_extend_matrix(bc, mesh, i, j)`, returning the row and column
+indices with its entries added. Default `false`.
+"""
+couples_cells(bc) = false
+
+function extend_matrix(mesh, BCs, i, j)
     for BC ∈ BCs
-        i, j = _extend_matrix(BC, mesh, i, j) # implemented in module Discretise for each BC
+        couples_cells(BC) && ((i, j) = _extend_matrix(BC, mesh, i, j))
     end
     return i, j
 end
 
-# Catch all method for all non-constraint boundary conditions i.e. do not modify matrix
-# Constraint-type BC that extend the sparse matrix should extend this method
-_extend_matrix(BC, mesh, i, j) = begin
-    return i, j
-end
+function _extend_matrix end
 
 ScalarEquation(phi::ScalarField, BCs) = begin
     mesh = phi.mesh

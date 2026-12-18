@@ -193,7 +193,7 @@ function initialise(
         old=old_level(levels, :kl, kl), common...)
     k_eqn = Equation(
         Time(k) + Divergence(mdotf, k) - Laplacian(nueffk, k)
-        + Si(Dkf, k) == Source(Pk);
+        + Si(Dkf, k) == Production(Pk);
         name=:k, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k,
         old=old_level(levels, :k, k), common...)
     ω_eqn = Equation(

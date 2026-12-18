@@ -128,14 +128,23 @@ On a distributed mesh, framework operations (`solve!`, `grad!`, `relax!`, `H!`, 
 ## Boundary conditions
 ---
 
-To implement a new boundary condition the following elements are required (see source code for [`Dirichlet`](@ref), for example):
+A boundary condition is a type with a field `patch` (the patch name; binding swaps it for the patch) and, usually, `value`, and one required method, its law: `boundary_law(bc, face, data, step)` returns one response per boundary face, `Value(v)`, `Gradient(g)`, `Mixed(w, g, v)`, `DiffusiveFlux(q)`, `Tangential(v)` or `LaggedValue()`. The framework lowers the response for every term and convection scheme, and takes face values (`face_value`), normal gradients (`normal_gradient`) and boundary mass fluxes (`boundary_flux`) from it; `face` gives `index`, `cell`, `patch_index`, `area`, `normal`, `centre` and `delta`, and `step.time` the time.
 
-* type definition: a structure containing the fields `:ID` and `:value`
-- `fixedValue` function: used to check that user provided information is suitable for this boundary being implemented
-* Implementation of the boundary face value: functor defining the boundary condition implementation, facilitated by a macro (see details below)
-* Scalar and vector face value interpolation: kernels to specify how to transfer cell information to the boundary. 
+The optional functions have defaults (`contract(AbstractBoundary)`, `?check_bc`):
 
-Developers and contributors are encouraged to explore the source code for examples on existing implementations of boundary conditions. To ease their implementation the [`XCALibre.Discretise.@define_boundary`](@ref) is provided.
+- `dependencies(::Type{<:MyBC}) = (U=:U,)`: the fields the law reads, bound by name at the region and passed in `data`; `setup(bc, patch)` adds per-patch storage that `prepare!(bc, patch, data, clock)` fills at the start of every outer pass; `begin_step!`, `checkpoint_state` and `restore_state!` keep state across steps and restarts.
+- `cell_source`, `cell_constraint` and `cell_value` act on the cells next to the patch (wall functions: production, a fixed cell value, a cell average); the framework gathers and averages them over cells shared by several faces.
+- Traits: `impermeable`, `iswall`, `carries_shear`, `fixes_value`, `upwind_biased`, `foam_patch_type` (the OpenFOAM patch type written for the field).
+- `specialise(bc, E)` converts the value to the element type of the field; `kernel_view(bc)` gives the device form of what the law reads.
+
+`docs/templates/bc_template.jl` writes a total-pressure inlet this way. Check a condition with the conformance tests:
+
+```julia
+using XCALibre.Testing
+test_bc(MyBC(:inlet, 1.0))   # contract, law inferred and allocation-free, every lowering, constant solution, Float32
+```
+
+Periodic patches keep their own matrix bodies, written with [`XCALibre.Discretise.@define_boundary`](@ref), until periodic pairs become connections.
 
 ```@docs; canonical=false
 XCALibre.Discretise.@define_boundary

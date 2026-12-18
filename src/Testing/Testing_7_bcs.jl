@@ -1,0 +1,129 @@
+const BC_PATCHES = (:left, :right, :bottom, :top)
+
+"""
+    test_bc(bc; vector, fields=(;), schemes=(Upwind(),), float_types=(Float64, Float32))
+
+Conformance tests for a boundary condition, run as a `@testset` (returned). `bc` sits on its patch of
+`test_mesh_2d` (`:left`, `:right`, `:bottom` or `:top`), the other patches `Zerogradient`, on a vector field when
+`vector` (default: its value is a vector). Its dependencies resolve by name on `fields` merged over fields made
+on the mesh (`U`, `Uf`, `k`, `omega`, `nut`, `nu`, `rho`), as a Region binds them.
+- contract: `check_bc`; bind, `specialise` and the dependencies resolve;
+- law: `boundary_law` inferred and allocation-free, a response at every face; face values and normal gradients
+  finite; cell hooks inferred;
+- lowerings: `Time`, `Divergence` (each of `schemes`), `Laplacian` and `Si` assemble finite rows;
+- constant solution kept: a uniform field the law gives its own value and a zero normal gradient at every face
+  leaves the assembled rows without residual.
+"""
+function test_bc(bc::AbstractBoundary; vector::Bool=_vector_valued(bc), fields=(;), schemes=(Upwind(),),
+        float_types=(Float64, Float32))
+    @testset "test_bc($(nameof(typeof(bc))))" begin
+        @testset "contract" begin
+            @test check_bc(bc) === nothing
+            @test bc.patch ∈ BC_PATCHES
+        end
+        for TF ∈ float_types
+            @testset "$TF" begin
+                _bc_checks(bc, vector, fields, schemes, TF)
+            end
+        end
+    end
+end
+
+_vector_valued(bc) = hasproperty(bc, :value) && bc.value isa AbstractVector
+
+function _bc_fields(mesh, TF)
+    U = VectorField(mesh)
+    U.x.values .= TF(0.7); U.y.values .= TF(0.3)
+    scalar(v) = (f = ScalarField(mesh); f.values .= TF(v); f)
+    (; U, Uf=FaceVectorField(mesh), k=scalar(0.05), omega=scalar(100), nut=scalar(1e-4),
+        nu=ConstantScalar(TF(1e-5)), rho=ConstantScalar(one(TF)))
+end
+
+_finite(x::Number) = isfinite(x)
+_finite(x::AbstractArray) = all(isfinite, x)
+_finite(::Nothing) = true
+
+function _bc_checks(bc, vector, user, schemes, TF)
+    mesh = test_mesh_2d(4, 4; skew=0.2, float_type=TF)
+    φ = vector ? VectorField(mesh) : ScalarField(mesh)
+    raw = assign(region=mesh, (φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],))
+    bcs = specialise(bind_data(raw, merge(_bc_fields(mesh, TF), user), mesh).φ, φ, mesh, :φ)
+    b = bcs[findfirst(==(bc.patch), BC_PATCHES)]
+    data, step = patch_data(b), (; time=zero(TF))
+    face(fID) = BoundaryFace(mesh.faces, fID, mesh.boundary_cellsID[fID], fID - first(patch_faces(b)) + 1)
+    f1 = face(first(patch_faces(b)))
+    φP = vector ? SVector{3,TF}(1, -0.5, 0.25) : TF(1.5)
+    @testset "law" begin
+        @test (@inferred boundary_law(b, f1, data, step)) isa BoundaryResponse
+        @test _allocations(boundary_law, b, f1, data, step) == 0
+        rs = [(face(f), boundary_law(b, face(f), data, step)) for f ∈ patch_faces(b)]
+        @test all(((f, r),) -> _finite(face_value(b, r, φP, f)) && _finite(normal_gradient(b, r, φP, f)), rs)
+        has_cell_source(b) && @test (@inferred cell_source(b, Production(ScalarField(mesh)), f1, data)) isa TF
+        has_cell_constraint(b) && @test (@inferred cell_constraint(b, f1, data)) isa TF
+        has_cell_value(b) && @test cell_value(b, f1, data) isa Union{TF,Nothing}
+    end
+    mdotf, sp = FaceScalarField(mesh), ScalarField(mesh)
+    clock = Clock(TF; dt=one(TF))
+    @testset "lowerings ($s)" for s ∈ schemes
+        mdotf.values .= [TF(0.7)*n[1]*a + TF(0.3)*n[2]*a for (n, a) ∈ zip(mesh.faces.normal, mesh.faces.area)]
+        sp.values .= TF(0.5)
+        _fill!(φ, φP)
+        @test all(_finite, _assembled(s, mdotf, sp, φ, bcs, clock))
+    end
+    c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], data, step)
+    c === nothing || @testset "constant solution kept" begin
+        mdotf.values .= zero(TF)
+        sp.values .= zero(TF)
+        _fill!(φ, c)
+        scale = maximum(abs, c)*maximum(mesh.faces.area)/minimum(mesh.faces.delta)
+        @test all(r -> maximum(abs, r) <= 1000eps(TF)*scale, _residuals(first(schemes), mdotf, sp, φ, bcs, clock))
+    end
+end
+
+_fill!(φ::ScalarField, c) = (φ.values .= c; φ)
+_fill!(U::VectorField, c) = (U.x.values .= c[1]; U.y.values .= c[2]; U.z.values .= c[3]; U)
+
+# a uniform value the law keeps at every face with no normal gradient (from φP, or from the law's face value)
+function _kept_constant(b, φP, faces, data, step)
+    kept(c) = all(faces) do f
+        r = boundary_law(b, f, data, step)
+        g = normal_gradient(b, r, c, f)
+        g !== nothing && all(abs.(g) .<= 100eps(eltype(c))*max(1, maximum(abs, c))) &&
+            isapprox(face_value(b, r, c, f), c; atol=100eps(eltype(c))*max(1, maximum(abs, c)))
+    end
+    kept(φP) && return φP
+    c = face_value(b, boundary_law(b, first(faces), data, step), φP, first(faces))
+    kept(c) ? c : nothing
+end
+
+_terms(s, mdotf, sp, φ) = Time{Euler}(φ) + Divergence(s, mdotf, φ) - Laplacian{Linear}(ConstantScalar(eltype(sp.values)(0.1)), φ) + Si(sp, φ)
+
+const BC_HOST = (; hardware=Hardware(backend=CPU(), workgroup=64))
+
+# matrix values and right-hand sides of the assembled equation with its boundary rows
+_assembled(s, mdotf, sp, φ, bcs, clock) = reduce(vcat, ([nz; b] for (nz, b, _) ∈ _assemble(s, mdotf, sp, φ, bcs, clock)))
+_residuals(s, mdotf, sp, φ, bcs, clock) = [r for (_, _, r) ∈ _assemble(s, mdotf, sp, φ, bcs, clock)]
+
+# matrix values, right-hand side and A v - b for the values v of the unknown
+function _rows(A, b, v)
+    rowptr, colval, nzval = _rowptr(A), _colval(A), _nzval(A)
+    r = [sum(nzval[k]*v[colval[k]] for k ∈ rowptr[i]:rowptr[i+1]-1; init=zero(eltype(b))) - b[i] for i ∈ eachindex(b)]
+    copy(nzval), copy(b), r
+end
+
+function _assemble(s, mdotf, sp, φ::ScalarField, bcs, clock)
+    eqn = (_terms(s, mdotf, sp, φ) == Source(ConstantScalar(zero(eltype(φ.values))))) → ScalarEquation(φ, bcs)
+    discretise!(eqn, φ, BC_HOST; clock)
+    apply_boundary_conditions!(eqn, bcs, nothing, clock.time, BC_HOST)
+    [_rows(_A(eqn), eqn.equation.b, φ.values)]
+end
+
+function _assemble(s, mdotf, sp, U::VectorField, bcs, clock)
+    eqn = (_terms(s, mdotf, sp, U) == Source(VectorField(_mesh(U)))) → VectorEquation(U, bcs)
+    discretise!(eqn, U, BC_HOST; clock)
+    map(((XDir(), :bx, U.x), (YDir(), :by, U.y), (ZDir(), :bz, U.z))) do (dir, b, c)
+        update_equation!(eqn, BC_HOST)
+        apply_boundary_conditions!(eqn, bcs, dir, clock.time, BC_HOST)
+        _rows(_A(eqn), getproperty(eqn.equation, b), c.values)
+    end
+end

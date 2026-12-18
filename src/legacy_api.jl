@@ -55,13 +55,7 @@ end
 
 # NEW SECTION. Fields of today's Physics, by name
 
-_legacy_fields(model::Physics) = merge(map(_part_fields,
-    (model.fluid, model.solid, model.momentum, model.turbulence, model.energy))...)
-_part_fields(::Nothing) = (;)
-function _part_fields(part)
-    names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
-    NamedTuple{names}(map(n -> getproperty(part, n), names))
-end
+_legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 
 # NEW SECTION. Fields of today's Physics written with the results
 

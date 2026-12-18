@@ -1,6 +1,7 @@
-# Boundary conditions: physical constraints, NeumannFunction, Robin, DirichletFunction face values and
-# flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
+# Boundary conditions: the contract (test_bc over every kind), physical constraints, NeumannFunction, Robin,
+# InletOutlet, a BC with host data, DirichletFunction face values and flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
 include(joinpath(@__DIR__, "common.jl"))
+using InteractiveUtils
 
 tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
@@ -10,6 +11,75 @@ const HOST = (hardware=Hardware(backend=CPU(), workgroup=1024),)
 
 # face IDs of patch `name` on a host, GPU or distributed mesh
 mesh_patch_faces(mesh, name) = (b = get_boundaries(mesh.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
+
+# NEW SECTION: the contract of a boundary condition (CPU only)
+const CT_MESH = test_mesh_2d(4, 4)
+struct DummyBC <: AbstractBoundary end
+struct NoLawBC{P,V} <: AbstractBoundary
+    patch::P
+    value::V
+end
+cf_scalar(x, t, i) = 0.2*x[2] + t
+cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
+
+# every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
+const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
+    FixedTemperature(:left, Enthalpy(cp=1005.0, Tref=288.15); T=300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
+    Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
+    RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
+    Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
+    NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
+    Robin(:left; a=2.0, b=0.5, value=1.5))
+const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry)
+_vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
+    (hasproperty(bc, :value) && bc.value isa AbstractVector)
+bc_leaves(T) = isabstracttype(T) ? reduce(vcat, bc_leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
+
+TB.name === :cpu && @testset "boundary condition contract" begin
+    @test_throws "has no field `patch`" check_bc(DummyBC())
+    @test_throws XCALibre.ModelFramework.MissingMethodError check_bc(NoLawBC(:left, 0.0))
+    @test_throws XCALibre.ModelFramework.MissingMethodError assign(region=CT_MESH, (p=[NoLawBC(:left, 0.0),
+        Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],))
+    @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
+        if Base.moduleroot(parentmodule(T)) === XCALibre && !(T <: XCALibre.Discretise.AbstractPeriodic))
+    for bc ∈ BC_KINDS
+        test_bc(bc; vector=_vector_kind(bc), float_types=(Float64,))
+    end
+    test_bc(Symmetry(:left); vector=false, float_types=(Float32,))
+    test_bc(InletOutlet(:left, [1.0, 0.0, 0.0]); float_types=(Float32,))
+    # a BC that reads fields, used outside a Region without bind_data; a cell source without a Production source
+    bcs = assign(region=CT_MESH, (U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Zerogradient(:bottom),
+        Zerogradient(:top)], k=[KWallFunction(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]))
+    @test_throws "bind_data" Grad(VectorField(CT_MESH); mesh=CT_MESH, bcs=bcs.U)
+    @test_throws "Production(Pk)" XCALibre.Discretise.check_cell_sources(bcs.k, (Source(ScalarField(CT_MESH)),), CT_MESH, :k)
+    @test isempty(filter(a -> first(a).name ∈ (:lower, :lower_bounded), Test.detect_ambiguities(XCALibre.Discretise)))
+end
+
+# the boundary rows of a face: inferred and allocation-free, through the shared and a dependent launch
+all_patch_rows!(bcs, args, fIDs) = foreach(fID -> XCALibre.Discretise._patch_rows!(bcs, args..., fID), fIDs)
+all_face_rows!(bc, args, fIDs, start) = foreach(fID -> XCALibre.Discretise._face_rows!(bc, args..., fID, start), fIDs)
+TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" begin
+    m = CT_MESH
+    U = VectorField(m); U.x.values .= 0.7
+    bcs = specialise(bind_data(assign(region=m, (U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
+        Symmetry(:bottom), Zerogradient(:top)],)), (; U), m).U, U, m, :U)
+    mdotf = FaceScalarField(m)
+    eqn = (Divergence{Upwind}(mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
+        VectorEquation(U, bcs)
+    A = XCALibre.ModelFramework._A(eqn)
+    args = (eqn.model.terms, m.faces, m.cells, m.boundary_cellsID, XCALibre.ModelFramework._colval(A),
+        XCALibre.ModelFramework._rowptr(A), XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz, eqn.equation.bx, XDir(), 0.0)
+    D = XCALibre.Discretise
+    shared, io = D.shared(bcs), only(D.dependent(bcs))
+    nb = length(m.boundary_cellsID)
+    @inferred D._patch_rows!(shared, args..., nb)
+    all_patch_rows!(shared, args, 1:nb)
+    @test (@allocated all_patch_rows!(shared, args, 1:nb)) == 0
+    start = first(patch_faces(io))
+    @inferred D._face_rows!(io, args..., start, start)
+    all_face_rows!(io, args, patch_faces(io), start)
+    @test (@allocated all_face_rows!(io, args, patch_faces(io), start)) == 0
+end
 
 # f(fID) at the owner cell of each face of patch `name`, zero elsewhere; host, original cell order
 function patch_cells(f, tb, m, name, T)
@@ -416,16 +486,16 @@ end
             @test_throws ArgumentError Robin(:left, a=0.0, b=0.0, value=1.0)
         end
 
-        @testset "InletOutlet equals Dirichlet on inflow and Zerogradient on outflow" begin
+        @testset "InletOutlet equals Dirichlet on inflow and Outlet on outflow" begin
             mesh = test_mesh_2d(3, 3; integer_type=Int64)
             mdotf = FaceScalarField(mesh)
-            mdotf.values .= [(-1)^i*0.1*i for i ∈ eachindex(mdotf.values)]
             U = VectorField(mesh)
             io = [InletOutlet(n, 5.0) for n ∈ (:left, :right, :bottom, :top)]
             # U along x enters at the left; tangential faces count as outflow
             for (Ux, inlet) ∈ ((1.0, :left), (-1.0, :right))
                 initialise!(U, [Ux, 0.0, 0.0])
-                ref = [n === inlet ? Dirichlet(n, 5.0) : Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)]
+                mdotf.values .= [Ux*n[1]*a for (n, a) ∈ zip(mesh.faces.normal, mesh.faces.area)]
+                ref = [n === inlet ? Dirichlet(n, 5.0) : Outlet(n) for n ∈ (:left, :right, :bottom, :top)]
                 for scheme ∈ (Linear, Upwind)
                     r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
                         T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U))

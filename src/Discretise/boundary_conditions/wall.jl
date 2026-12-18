@@ -29,3 +29,5 @@ impermeable(::Wall) = true
 specialise(bc::Wall{<:Any,<:Number}, E::Type{<:Number}) = iszero(bc.value) ? (@set bc.value = zero(E)) :
     throw(BoundaryValueError(bc.value, E))
 iswall(::Wall) = true
+
+foam_patch_type(::Wall{<:Any,<:SVector}) = :fixedValue

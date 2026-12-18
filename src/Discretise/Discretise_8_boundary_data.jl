@@ -1,4 +1,31 @@
-export dependencies, prepare!, face_array, patch_data, cell_source, cell_constraint, cell_value
+export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value
+
+# NEW SECTION: the contract of a boundary condition
+
+"""
+    check_bc(bc)
+
+Checks the required part of the boundary-condition contract, as bind does: a field `patch` (the patch name,
+swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`. Optional, with documented
+defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `setup`,
+`prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
+`kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
+`carries_shear`, `fixes_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
+"""
+function check_bc(bc::AbstractBoundary)
+    B = typeof(bc)
+    hasfield(B, :patch) || throw(ArgumentError("$(nameof(B)) has no field `patch`: a boundary condition is " *
+        "`struct $(nameof(B)){P,V} <: AbstractBoundary; patch::P; value::V; end` (docs/templates/bc_template.jl)"))
+    # a law may dispatch on the value type, which specialise sets after bind
+    isempty(methods(boundary_law, Tuple{Base.typename(B).wrapper,Any,Any,Any})) && throw(MissingMethodError(:boundary_law, B,
+        "Define `boundary_law(bc::$(nameof(B)), face, data, step)` returning a response (`Value`, `Gradient`, " *
+        "`Mixed`, `DiffusiveFlux`, `Tangential` or `LaggedValue`); see docs/templates/bc_template.jl."))
+    nothing
+end
+
+contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
+    checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
+    normal_gradient, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
 
 # NEW SECTION: dependencies and hooks of a boundary condition
 
@@ -138,10 +165,26 @@ end
 _named(d::NamedTuple) = d
 _named(d::Tuple) = NamedTuple{d}(d)
 
+# a BC that reads data must have been through bind_data (a Region does it); checked when an equation,
+# gradient or face view binds its BCs
+function check_bound(bc, mesh, name)
+    p = bc.patch
+    p isa BoundPatch && p.data === nothing && _needs_data(bc) || return nothing
+    reads = isempty(dependencies(bc)) ? "storage from `setup`" : join(("`$f`" for f ∈ values(_named(dependencies(bc)))), ", ")
+    throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name` " *
+        "reads $reads, which a Region (a Simulation) binds by field name; bind the BCs with `bind_data(bcs, fields, mesh)` outside one"))
+end
+_needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
+    which(setup, Tuple{typeof(bc),Any}) !== which(setup, Tuple{AbstractBoundary,Any})
+
 # a BC with data is applied in launches of its own; the others share one kernel
 depends(bc) = !(patch_data(bc) isa Nothing)
 shared(::Tuple{}) = ()
-shared(t::Tuple) = (_if(!depends(first(t)), first(t))..., shared(Base.tail(t))...)
+shared(t::Tuple) = (_shared(first(t))..., shared(Base.tail(t))...)
+@inline _shared(bc) = depends(bc) ? () : (_unbound(bc),)
+# the type-level part of check_bound, at every launch: free for a BC without dependencies
+@inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(
+    "$(nameof(typeof(bc))) on patch $(patch_index(bc)) reads fields it was not bound to; see `bind_data`"))
 dependent(::Tuple{}) = ()
 dependent(t::Tuple) = (_if(depends(first(t)), first(t))..., dependent(Base.tail(t))...)
 @inline _if(c, x) = c ? (x,) : ()
@@ -238,6 +281,17 @@ end
         count > zero(count) && (values[cID] = sums[cID]/count)
     end
 end
+
+# a BC with a cell source needs that source in the equation of its field, checked when the equation binds
+function check_cell_sources(bcs::Tuple, sources, mesh, name)
+    any(s -> s isa Production, sources) && return nothing
+    for bc ∈ bcs
+        has_cell_source(bc) && throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(bc.patch, get_boundaries(mesh.boundaries)))) " *
+            "sets the production of `$name` in its wall cells, but the equation of `$name` has no Production source. " *
+            "Fix: write `== Production(Pk)` in place of `== Source(Pk)`"))
+    end
+end
+check_cell_sources(bcs, sources, mesh, name) = nothing
 
 # the source fields of `sources` that BCs set in their cells, before assembly
 cell_sources!(sources::Tuple, BCs, mesh) = _each(s -> _cell_source!(s, BCs, mesh), sources)

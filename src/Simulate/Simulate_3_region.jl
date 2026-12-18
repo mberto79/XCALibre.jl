@@ -35,7 +35,7 @@ Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, dom
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
-    (@set numerics.boundaries = _bound_data(specialise(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
+    (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
 # a region without fields (today's force and wall-shear queries) binds no boundary data
 _bound_data(bcs, fields, mesh) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh)
 

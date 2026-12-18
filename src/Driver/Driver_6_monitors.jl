@@ -19,7 +19,7 @@ driver updates on their region, each on its own schedule. A monitor implements (
 - `outputs(monitor)`: optional. `name => field` pairs written with the results; default `()`.
 - `finish!(monitor, region)`: optional. At the end of each run, before the final write.
 - `checkpoint_state(monitor)` and `restore_state!(monitor, data)`: optional, both or neither. State
-  that is not a field (a sample count), as a `NamedTuple` of numbers and small arrays; default
+  that is not a field (the accumulated weight of an average), as a `NamedTuple` of numbers and small arrays; default
   `nothing`, no state.
 - `accumulates(::Type{<:MyMonitor})`: optional. `true` for a monitor updated every step of its window
   and written on its schedule (an average); default `false`.

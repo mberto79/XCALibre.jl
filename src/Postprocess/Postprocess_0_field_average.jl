@@ -21,7 +21,7 @@ restore_state!(m::AbstractAccumulator, data) = (m.weight[] = data.weight; nothin
 # each sample weighs the step it closes (one per iteration of a steady run); W accumulates on the host in Float64
 function update!(m::AbstractAccumulator, region)
     w = Float64(region.clock.dt)
-    w > 0 || return nothing # a sample without weight changes nothing
+    w > 0 || return nothing # a clock without a step (dt 0) would divide 0 by 0
     W = m.weight[] += w
     _accumulate!(m, eltype(first(_components(m.mean)).values)(w/W))
     nothing

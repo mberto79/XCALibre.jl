@@ -13,8 +13,7 @@ _legacy_monitors(::Nothing, a...) = ()
 _legacy_monitors(m, a...) = (_legacy_monitor(m, a...),)
 _legacy_monitors(ms::AbstractVector, a...) = Tuple(_legacy_monitor(m, a...) for m ∈ ms)
 
-# today's bare numbers become schedules: flow time in a transient run, checked against the clock each step, iterations
-# in a steady one; schedules given as such are kept. A field object becomes its name among `fields`
+# today's bare numbers mean flow time when transient, iterations when steady; a field object becomes its name
 const _WINDOWED = Union{FieldAverage,FieldRMS,ReynoldsStress,Qcriterion,Probe}
 _legacy_monitor(m, transient, iterations, fields=(;)) = m
 function _legacy_monitor(m::_WINDOWED, transient, iterations, fields=(;))

@@ -23,7 +23,9 @@ end
 flow_cells(tb, m, model) = [SVector(u..., p) for (u, p) ∈
     zip(host_cells(tb, m, model.momentum.U), host_cells(tb, m, model.momentum.p))]
 
-bc_args(term, cID, cells, faces, fID, i, comp) = (term, Int[], Int[], Float64[], cID, cID, cells, faces, fID, i, comp, 0.0)
+bc_args(term, cID, cells, faces, fID, i, comp) = (; term, face=XCALibre.Discretise.BoundaryFace(faces, fID, cID, i), comp)
+# (diagonal, right-hand side) of condition `bc` for one term at one face, from its law
+coef(bc, a) = XCALibre.Discretise.lower(a.term, bc, boundary_law(bc, a.face, nothing, (; time=0.0)), a.face, a.comp)
 
 # NEW SECTION: physical constraints (functor internals, CPU only)
 if TB.name === :cpu
@@ -49,9 +51,9 @@ if TB.name === :cpu
         vn = dot(U[cID], normal)*normal
         for component ∈ (XDir(), YDir(), ZDir())
             args = bc_args(term, cID, mesh.cells, faces, fID, 1, component)
-            @test wall(args...) == fixed(args...)
-            @test slip(args...) == symmetry(args...)
-            ac, su = slip(args...)
+            @test coef(wall, args) == coef(fixed, args)
+            @test coef(slip, args) == coef(symmetry, args)
+            ac, su = coef(slip, args)
             @test ac*U[cID][component.value] - su ≈ laplacian_ap*vn[component.value] atol=10eps(Float64)
         end
 
@@ -69,7 +71,7 @@ if TB.name === :cpu
         XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.cells, mesh.boundary_cellsID, 0.0, fID)
         @test phif[fID] == phi[cID]
 
-        ex_ap, ex_su = extrapolated(bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing)...)
+        ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing))
         @test ex_ap != 0.0
         @test ex_ap*phi[cID] - ex_su == 0.0
 
@@ -94,13 +96,13 @@ if TB.name === :cpu
             for component ∈ (XDir(), YDir(), ZDir())
                 args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1, component)
                 k = component.value
-                coefficients = symmetry(args...)
-                @test coefficients == slip(args...)
+                coefficients = coef(symmetry, args)
+                @test coefficients == coef(slip, args)
                 if scheme === BoundedUpwind
-                    @test wall(args...) == fixed(args...)
-                    wall_ac, wall_su = wall(args...)
+                    @test coef(wall, args) == coef(fixed, args)
+                    wall_ac, wall_su = coef(wall, args)
                     @test wall_ac*U[cID][k] - wall_su ≈ flux*(wall_value[k] - U[cID][k])
-                    rot_ac, rot_su = rotating(args...)
+                    rot_ac, rot_su = coef(rotating, args)
                     @test rot_ac*U[cID][k] - rot_su ≈ flux*(rotating.value(face)[k] - U[cID][k])
                 end
                 ac, su = coefficients
@@ -109,8 +111,8 @@ if TB.name === :cpu
                 @test ac*vc[k] - su ≈ (scheme === BoundedUpwind ? flux*(vp[k] - vc[k]) : flux*vp[k])
             end
             args = bc_args(scalar_term, cID, mesh.cells, faces, fID, 1, nothing)
-            coefficients = symmetry(args...)
-            @test coefficients == slip(args...)
+            coefficients = coef(symmetry, args)
+            @test coefficients == coef(slip, args)
             ac, su = coefficients
             @test ac*phi[cID] - su ≈ (scheme === BoundedUpwind ? 0.0 : flux*phi[cID])
         end
@@ -234,10 +236,10 @@ end
                     for (i, fID) ∈ enumerate(right)
                         cID = boundary_cellsID[fID]
                         sargs = bc_args(st, cID, cells, faces, fID, i, nothing)
-                        @test nf(sargs...) == Neumann(2, NF_G, right)(sargs...)
-                        @test all(nf0(sargs...) .== zg(sargs...))
+                        @test coef(nf, sargs) == coef(Neumann(2, NF_G, right), sargs)
+                        @test all(coef(nf0, sargs) .== coef(zg, sargs))
                         for comp ∈ (XDir(), YDir(), ZDir())
-                            @test nfv(bc_args(vt, cID, cells, faces, fID, i, comp)...) == Neumann(2, NF_GV[comp.value], right)(sargs...)
+                            @test coef(nfv, bc_args(vt, cID, cells, faces, fID, i, comp)) == coef(Neumann(2, NF_GV[comp.value], right), sargs)
                         end
                     end
                 end

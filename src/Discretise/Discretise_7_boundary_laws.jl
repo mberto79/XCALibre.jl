@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, impermeable
+export boundary_law, face_value, impermeable, upwind_biased
 
 # NEW SECTION: responses
 
@@ -28,6 +28,18 @@ The normal gradient at the face is `g`; `Gradient(0)` is zero gradient.
 """
 struct Gradient{G} <: BoundaryResponse
     g::G
+end
+
+"""
+    Mixed(a, b, v)
+
+Robin condition at the face, ``a φ_f + b ∂φ/∂n = v``: `Mixed(1, 0, v)` is a `Value`, `Mixed(0, 1, g)` a
+`Gradient`. `v` may be a vector on a vector field.
+"""
+struct Mixed{T,V} <: BoundaryResponse
+    a::T
+    b::T
+    v::V
 end
 
 """
@@ -91,10 +103,20 @@ on the velocity).
 """
 impermeable(bc) = false
 
+"""
+    upwind_biased(scheme)
+
+`true` for a convection scheme whose boundary faces take upwind values; `Linear` is the exception.
+"""
+upwind_biased(scheme) = true
+upwind_biased(::Linear) = false
+
 # component i of a boundary value; a number stands for every component
 @inline pick(x::Number, i) = x
 @inline pick(x::SVector, i) = x[i.value]
 @inline pick(x::SVector, ::Nothing) = x
+@inline expand(x::Number, φP::SVector) = zero(φP) .+ x
+@inline expand(x, φP) = x
 
 # NEW SECTION: lowering into the owner row
 # Each method returns (diagonal, right-hand side) of the owner cell's row. The operation order of
@@ -147,6 +169,10 @@ end
     ap = σ*(-(Γ*face.area/face.delta))
     ap, ap*owner(φ, face, i)
 end
+@inline function lower(::Laplacian, r::Mixed, face, σ, Γ, φ, i)
+    coeff = Γ*face.area/(r.a*face.delta + r.b)
+    σ*(-coeff*r.a), σ*(-coeff*pick(r.v, i))
+end
 @inline lower(::Laplacian, ::Tangential, face, σ, Γ, φ::AbstractScalarField, i) = (zero(Γ), zero(Γ))
 # full coefficient on the diagonal for dominance; the deferred tangential value cancels at convergence
 @inline function lower(::Laplacian, r::Tangential, face, σ, Γ, U::AbstractVectorField, i)
@@ -157,6 +183,10 @@ end
 # response level: implicit convection, ϕ the face flux times the term's sign
 @inline lower(::Divergence, r::Value, face, ϕ, φ, i) = (zero(ϕ), -ϕ*pick(r.value, i))
 @inline lower(::Divergence, r::Gradient, face, ϕ, φ, i) = (ϕ, -pick(r.g, i)*ϕ*face.delta)
+@inline function lower(::Divergence, r::Mixed, face, ϕ, φ, i)
+    ap = ϕ/(r.a*face.delta + r.b)
+    ap*r.b, -ap*pick(r.v, i)*face.delta
+end
 @inline lower(::Divergence, ::Union{DiffusiveFlux,LaggedValue}, face, ϕ, φ, i) = (ϕ, zero(ϕ))
 @inline function lower(::Divergence, ::Tangential, face, ϕ, φ::AbstractScalarField, i)
     z = zero(ϕ)
@@ -174,17 +204,21 @@ end
 The boundary face value of response `r`, with `φP` the owner-cell value.
 """
 @inline face_value(r::Value, φP, face) = r.value
-@inline face_value(r::Gradient, φP, face) = φP + face.delta*r.g
+@inline face_value(r::Gradient, φP, face) = φP + face.delta*expand(r.g, φP)
+@inline face_value(r::Mixed, φP, face) = (d = face.delta; (r.v*d + r.b*φP)/(r.a*d + r.b))
 @inline face_value(::Union{DiffusiveFlux,LaggedValue}, φP, face) = φP
 @inline face_value(::Tangential, φP::Number, face) = φP
 @inline face_value(::Tangential, UP::SVector, face) = (n = face.normal; UP - (UP⋅n)*n)
+
+# a condition may override the face value of its response
+@inline face_value(bc, r, φP, face) = face_value(r, φP, face)
 
 # conditions with a law: the face value of their response
 @inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, faces, cells, boundary_cellsID, time, fID)
     @inbounds begin
         cID = boundary_cellsID[fID]
         face = BoundaryFace(faces, fID, cID, fID - BC.IDs_range.start + 1)
-        phif[fID] = face_value(boundary_law(BC, face, nothing, (; time)), phi[cID], face)
+        phif[fID] = face_value(BC, boundary_law(BC, face, nothing, (; time)), phi[cID], face)
     end
     nothing
 end

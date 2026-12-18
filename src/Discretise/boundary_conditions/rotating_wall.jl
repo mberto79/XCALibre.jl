@@ -47,34 +47,5 @@ RotatingWall(name::Symbol; centre, axis, rpm) = begin
     RotatingWall(name, RotatingWallValue(centre, axis, rpm))
 end
 
-@define_boundary RotatingWall Laplacian{Linear} VectorField begin
-    area, delta = faces.area[fID], faces.delta[fID]
-    J = term.flux[fID]
-    flux = J*area/delta
-    ap = term.sign[1]*(-flux)
-    vb = bc.value(face)
-    ap, ap*vb[component.value]
-end
-
-@define_boundary RotatingWall Laplacian{Linear} ScalarField begin
-    0.0, 0.0
-end
-
-@define_boundary RotatingWall Divergence{Linear} VectorField begin
-    0.0, 0.0
-end
-
-@define_boundary RotatingWall Divergence{Upwind} VectorField begin
-    0.0, 0.0
-end
-
-@define_boundary RotatingWall Divergence{LUST} VectorField begin
-    0.0, 0.0
-end
-
-# Bounded = upwind boundary with -Sp(div phi): subtract ap from the diagonal
-@define_boundary RotatingWall Divergence{BoundedUpwind} VectorField begin
-    ap = term.sign*(term.flux[fID])
-    vb = bc.value(face)
-    -ap, -ap*vb[component.value]
-end
+@inline boundary_law(bc::RotatingWall, face, data, step) = Value(bc.value(face))
+impermeable(::RotatingWall) = true

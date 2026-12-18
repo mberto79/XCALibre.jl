@@ -85,46 +85,4 @@ end
 
 # DEFINITION OF BOUNDARY CONDITIONS FOR AVAILABLE SCHEMES
 
-@define_boundary FixedTemperature Divergence{Linear} begin
-    (; T, energy_model) = bc.value
-    flux = term.flux[fID]
-    ap = term.sign*(-flux)
-    h = energy_model(T) # To do: find nicer way to accomplish this
-    0.0, ap*h
-end
-
-
-@define_boundary FixedTemperature Divergence{Upwind} begin
-    (; T, energy_model) = bc.value
-    flux = term.flux[fID]
-    h = energy_model(T)
-    ap = term.sign*(flux)
-    0.0, -ap*h
-end
-
-@define_boundary FixedTemperature Divergence{LUST} begin
-    (; T, energy_model) = bc.value
-    flux = term.flux[fID]
-    h = energy_model(T)
-    ap = term.sign*(flux)
-    0.0, -ap*h
-end
-
-
-# Bounded = upwind boundary with -Sp(div phi): subtract ap from the diagonal
-@define_boundary FixedTemperature Divergence{BoundedUpwind} begin
-    (; T, energy_model) = bc.value
-    ap = term.sign*(term.flux[fID])
-    h = energy_model(T)
-    -ap, -ap*h
-end
-
-@define_boundary FixedTemperature Laplacian{Linear} begin
-    J = term.flux[fID]
-    area, delta = faces.area[fID], faces.delta[fID]
-    (; T, energy_model) = bc.value
-    flux = J*area/delta
-    ap = term.sign[1]*(-flux)
-    h = energy_model(T)
-    ap, ap*h
-end
+@inline boundary_law(bc::FixedTemperature, face, data, step) = Value(bc.value.energy_model(bc.value.T))

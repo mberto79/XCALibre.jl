@@ -21,47 +21,4 @@ Adapt.@adapt_structure Zerogradient
 
 Zerogradient(name::Symbol) = Zerogradient(name , 0)
 
-
-@define_boundary Zerogradient Laplacian{Linear} begin
-    # For now this is hard-coded as zero-gradient. To-do extension to any input gradient
-    0.0, 0.0 # try this
-end
-
-@define_boundary Zerogradient Divergence{Linear} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-@define_boundary Zerogradient Divergence{Upwind} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-@define_boundary Zerogradient Divergence{LUST} begin
-    flux = term.flux[fID]
-    ap = term.sign*(flux) 
-    ap, 0.0 # original
-
-    # phi = term.phi 
-    # values = get_values(phi, component)
-    # 0.0, -ap*values[cellID] # try this
-end
-
-# Bounded: upwind (ap,0) minus ap on diagonal -> (0,0)
-@define_boundary Zerogradient Divergence{BoundedUpwind} begin
-    0.0, 0.0
-end
-
-@define_boundary Zerogradient Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::Zerogradient, face, data, step) = Gradient(0)

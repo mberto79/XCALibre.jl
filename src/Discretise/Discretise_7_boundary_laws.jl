@@ -119,8 +119,7 @@ upwind_biased(::Linear) = false
 @inline expand(x, φP) = x
 
 # NEW SECTION: lowering into the owner row
-# Each method returns (diagonal, right-hand side) of the owner cell's row. The operation order of
-# each method is that of the condition bodies it replaces, so the matrices are bitwise today's.
+# (diagonal, right-hand side) of the owner row, in the operation order of the replaced bodies (bitwise)
 
 # term level: Time and implicit sources take nothing at a boundary face
 @inline function lower(t::Operator, bc, r, face, i)

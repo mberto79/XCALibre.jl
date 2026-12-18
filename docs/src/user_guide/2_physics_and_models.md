@@ -473,6 +473,14 @@ See [`XCALibre.Discretise.NeumannFunction`](@ref) for the full contract.
 Robin
 ```
 
+### `InletOutlet` condition
+
+`InletOutlet` is a zero gradient where the flow leaves the domain and a fixed value where it enters, for outlets with backflow and far fields with entrainment.
+
+```@docs; canonical=false
+InletOutlet
+```
+
 ### `AbstractPhysicalConstraint` conditions
 
 `Wall` boundary conditions can be used to provide a boundary with a wall constraint. This boundary type, at present, can only be used to define vectors. For scalar quantities in wall regions a `Extrapolated` (zero gradient) should be imposed.

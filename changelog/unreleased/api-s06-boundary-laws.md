@@ -1,11 +1,11 @@
-* changed: every boundary condition is a two-field struct `{P,V}(patch, value)`; `assign` swaps the patch name for the patch's index and faces. Use `patch_index(bc)` and `patch_faces(bc)`; `bc.ID` and `bc.IDs_range` work until 0.8.0.
-* changed: each boundary value is converted to the element type of its field when the run binds: `Wall(:wall)` on `U` is a no-slip wall, a number other than zero on a vector field and a vector on a scalar field are errors that name the condition, the field and the patch.
-* added: `boundary_law(bc, face, data, step)` defines a boundary condition by one response (`Value`, `Gradient`, `Mixed`, `DiffusiveFlux`, `Tangential`, `LaggedValue`); the framework derives matrix rows for every scheme, face values, normal gradients and boundary fluxes from it.
-* added: `specialise(bc, E)` and `kernel_view(bc)` for boundary conditions whose value has another name or that hold data kernels do not read.
-* added: `dependencies(bc)` names the fields a boundary condition reads, `setup` and `prepare!` give it patch storage filled at start-up and on every outer pass (a neural-network inlet needs no kernel), and `cell_source`, `cell_constraint`, `cell_value` let it set values in its wall cells.
+* changed: every boundary condition is a struct `{P,V}(patch, value)`; read its patch with `patch_index(bc)` and `patch_faces(bc)`. `bc.ID` and `bc.IDs_range` work until 0.8.0.
+* changed: boundary values take the element type of their field when the run binds; `Wall(:wall)` on `U` is no-slip, and a value of the wrong kind is a named error.
+* added: `boundary_law(bc, face, data, step)` defines a boundary condition by one response (`Value`, `Gradient`, `Mixed`, `DiffusiveFlux`, `Tangential`, `LaggedValue`); matrix rows, face values and fluxes follow from it.
+* added: `specialise(bc, E)` and `kernel_view(bc)` for conditions whose value needs converting or holds data kernels do not read.
+* added: `dependencies(bc)`, `setup` and `prepare!` give a condition fields by name and patch storage refreshed every outer pass; `cell_source`, `cell_constraint`, `cell_value` act on its wall cells.
 * changed: wall functions are boundary conditions with cell hooks; turbulence models no longer call them, and `Equation` has no `constraint` keyword.
-* added: `InletOutlet(patch, value)`, zero gradient on outflow and `value` on inflow, from the direction of the cell velocity.
-* changed: `boundary_law` is required; a condition without one, or without a field `patch`, fails when bound with an error that names the missing piece. `contract(AbstractBoundary)` lists the optional functions.
-* added: `test_bc(bc)` in `XCALibre.Testing` checks a new boundary condition (contract, law inferred and allocation-free, every lowering, constant solution, Float32); `docs/templates/bc_template.jl` is a worked example.
-* added: `foam_patch_type(bc)` gives the OpenFOAM patch type written for a field (`InletOutlet` writes `inletOutlet`); `couples_cells(bc)` marks conditions that add matrix entries between cells.
-* changed: an equation whose boundary conditions add production (`KWallFunction`) and that writes it as `Source(Pk)` is an error at bind; write `Production(Pk)`.
+* added: `InletOutlet(patch, value)`: zero gradient on outflow, `value` on inflow.
+* changed: a boundary condition without `boundary_law` or a `patch` field is an error when bound; `contract(AbstractBoundary)` lists the optional functions.
+* added: `test_bc(bc)` in `XCALibre.Testing` checks a new boundary condition; `docs/templates/bc_template.jl` is a worked example.
+* added: `foam_patch_type(bc)` sets the OpenFOAM patch type written for a field; `couples_cells(bc)` marks conditions that couple cells.
+* changed: `Source(Pk)` in an equation whose boundary conditions add production is an error at bind; write `Production(Pk)`.

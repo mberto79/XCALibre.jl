@@ -170,9 +170,9 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations, region.fields)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
+    writer = _legacy_writer(output, runtime.write_interval)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=_legacy_writer(output, runtime.write_interval), monitors, checkpoint, restart,
-        overwrite=continues_run(model.momentum, mesh))
+        output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.momentum, mesh))
     _writes_flux(sim.algorithm) && sim.output !== nothing &&
         attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # output that is a restart source
     sim

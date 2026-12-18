@@ -6,13 +6,8 @@ _vtk_array(name, components, v::AbstractVector{T}) where T =
 
 const _BYTE_ORDER = ENDIAN_BOM == 0x04030201 ? "LittleEndian" : "BigEndian"
 
-"""
-    VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0)
-
-Writer of binary `.vtu` files holding the first `ncells` cells of `mesh`. In a distributed run
-(`parts` ranks) each rank writes its piece to `<name>/<name>_<rank>.vtu` and rank 0 lists the pieces in
-`<name>.pvtu`. Labels and offsets take the mesh integer type, points the mesh float type.
-"""
+# binary .vtu of the first `ncells` cells; distributed (`parts` ranks): <name>/<name>_<rank>.vtu listed in <name>.pvtu by
+# rank 0; labels in the mesh integer type, points in its float type
 function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0)
     nodes, cells, cell_nodes = (get_data(a, _get_backend(mesh)) for a ∈ (mesh.nodes, mesh.cells, mesh.cell_nodes))
     I = eltype(cell_nodes)

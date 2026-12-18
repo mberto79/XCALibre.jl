@@ -43,13 +43,8 @@ end
 
 # NEW SECTION. Checkpoint files: a mesh in its own face order, fields as their component arrays
 
-"""
-    FoamLayout(mesh)
-
-How the cells and faces of `mesh` are written as an OpenFOAM case: internal faces, then each
-patch, in the mesh's own order and orientation (so face values need no reordering); a 2D mesh is
-written one cell thick, with a `frontAndBack` patch of type `empty`.
-"""
+# a mesh as an OpenFOAM case in its own face order and orientation (face values need no reordering): internal faces,
+# then each patch; 2D written one cell thick with an empty frontAndBack patch
 struct FoamLayout{M}
     host::M        # the mesh, a host copy
     n_cells::Int
@@ -75,13 +70,7 @@ _element(n) = n == 1 ? "scalar" : n == 3 ? "vector" : n == 6 ? "symmTensor" : "t
 # interleaved per element, as OpenFOAM stores vectors and tensors
 _interleaved(comps, idx) = vec(permutedims(reduce(hcat, [c[idx] for c ∈ comps])))
 
-"""
-    write_foam_field(path, comps, layout; cell=true, location)
-
-Writes the component arrays `comps` (host vectors of one element type) of a cell field
-(`cell=true`) or a face field as an OpenFOAM binary field file of the time directory `location`; read
-back by `read_foam_field`.
-"""
+# component arrays `comps` (host, one element type) of a cell or face field as a binary field file of time `location`
 function write_foam_field(path, comps, l::FoamLayout; cell=true, location)
     T = eltype(first(comps))
     n = length(comps)
@@ -108,11 +97,7 @@ function write_foam_field(path, comps, l::FoamLayout; cell=true, location)
     nothing
 end
 
-"""
-    read_foam_field(path, ::Type{T}, n, layout; cell=true)
-
-The `n` component arrays (element type `T`, the type written) of a field written by `write_foam_field`.
-"""
+# the `n` component arrays (element type `T`, as written) of a field written by write_foam_field
 function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true) where T
     lists = _read_foam_lists(path, T)
     vals = reduce(vcat, lists; init=T[])
@@ -126,11 +111,7 @@ function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true) where T
     comps
 end
 
-"""
-    write_foam_mesh(dir, layout)
-
-Writes `constant/polyMesh` of `layout` under `dir`, OpenFOAM binary, labels of the mesh integer type.
-"""
+# constant/polyMesh of `layout` under `dir`, binary, labels of the mesh integer type
 function write_foam_mesh(dir, l::FoamLayout)
     m = l.host
     I = _get_int(m)

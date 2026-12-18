@@ -1,12 +1,7 @@
 export save_postprocessing
 
-"""
-    save_postprocessing(iteration, time, mesh, writer, BCs, ("name", field)...)
-
-Writes fields of the monitors with the results of `iteration`: in VTK a file of their own
-(`<results>_postprocessed`), in OpenFOAM the time directory of the fields, with the patch types of
-`p` (scalars) or `U` (vectors).
-"""
+# monitor fields with the results of `iteration`: VTK in <results>_postprocessed, OpenFOAM in the fields' time directory
+# with the patch types of p (scalars) or U (vectors)
 save_postprocessing(iteration, time, mesh, writer, BCs, args...) =
     write_results(iteration, time, mesh, writer, BCs, args...; suffix=postprocess_suffix(writer))
 

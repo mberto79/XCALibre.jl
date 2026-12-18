@@ -16,6 +16,12 @@ test/[0-9]*/
 *.unv
 *.vtk
 *.vtu
+*.pvtu
+*.pvd
+*.vtk.series
+case.json
+postProcessing/
+checkpoints/
 *.pb.gz
 *.foam
 processor*/

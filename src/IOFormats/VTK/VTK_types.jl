@@ -24,13 +24,8 @@ _read_collection(file) = [parse(Float64, m[1]) => String(m[2]) for m ∈ eachmat
 
 _vtk_name(iteration, time) = iteration == time ? (@sprintf "iteration_%i" iteration) : (@sprintf "time_%i" iteration)
 
-"""
-    add_to_collection!(writer, iteration, time)
-
-Lists the files written for `iteration` at `time` in the writer's collection (`results.pvd`, or
-`results.vtk.series` for legacy `.vtk` files); entries at or after `time` from an earlier run are dropped.
-Writers without a collection do nothing.
-"""
+# lists the files of `iteration` at `time` in the writer's collection (results.pvd or results.vtk.series), dropping
+# entries of an earlier run at or after `time`; writers without a collection do nothing
 add_to_collection!(writer, iteration, time) = nothing
 
 function add_to_collection!(c::Collection, iteration, time)

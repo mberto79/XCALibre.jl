@@ -42,17 +42,6 @@ function interpolate!(v::FaceView)
 end
 
 """
-    interpolate!(φf, φ, region)
-
-Fills `φf` with the linear face values of the field `φ` of `region`, boundary faces from the boundary
-conditions of `φ` in `region` at its clock's time.
-"""
-function interpolate!(phif, phi, r::Region)
-    _face_values!(phif, phi, region_mesh(r), Linear(), nothing, nothing)
-    correct_boundaries!(phif, phi, r)
-end
-
-"""
     correct_boundaries!(φf, φ, region)
 
 Sets the boundary faces of `φf` from the boundary conditions of the field `φ` of `region` at its clock's time.

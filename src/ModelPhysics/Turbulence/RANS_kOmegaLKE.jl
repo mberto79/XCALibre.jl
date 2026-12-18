@@ -50,7 +50,7 @@ fields(::KOmegaLKE) = (
 dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :mdotf)
 
 function setup(model::KOmegaLKE, state)
-    (; k, omega, kl, kf, omegaf, y, mdotf, U, region) = state
+    (; k, omega, kl, kf, omegaf, nut, nutf, y, mdotf, U, region) = state
     @info "Initialising k-ω LKE model..."
     m = mesh(region)
     Pk, Pω, PkL, Dk, Dω, DkL, CD, νkS, νωS, νkLS = ntuple(_ -> ScalarField(m), 10)
@@ -65,12 +65,10 @@ function setup(model::KOmegaLKE, state)
         region, relaxation=Implicit())
     ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω, omega) + Si(Dω, omega) - Si(CD, omega)
         == Source(Pω); region, relaxation=Implicit())
-    distance!() = wall_distance!(model.wall_distance, y, m, model.walls, region.numerics)
-    distance!()
-    on_geometry!(region, distance!)
+    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, model.walls, region.numerics))
     η = model.C1*tanh(model.C2*model.Tu^model.C3 + model.C4)
     (; kl_eqn, k_eqn, ω_eqn, Pk, Pω, PkL, Dk, Dω, DkL, CD, νkS, νωS, νkLS, νk, νω, νkL, Ω, γ, normU, divU, S2,
-        ReLambda, η, ∇k, ∇ω, ∇U=bind!(region, grad(U)))
+        ReLambda, η, ∇k, ∇ω, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KOmegaLKE})
@@ -181,5 +179,5 @@ function eddy_viscosity!(model::Bound{<:KOmegaLKE})
         fSS = exp(-(CSS * nu_i * Ω[i] / max(k[i], 1e-15))^2)
         nut[i] = fSS * (max(k[i], 1e-15) / max(omega[i], 1e-15)) + nuL
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(model.nutface)
 end

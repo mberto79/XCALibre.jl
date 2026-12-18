@@ -76,8 +76,6 @@ function setup(algorithm::MULTIPHASE, state)
     ghf = model.fluid.physics_properties.gravity.ghf
     g = model.fluid.physics_properties.gravity.g
     check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
-    compute_gh!(gh, g, config)
-    compute_ghf!(ghf, g, config)
     on_geometry!(state.region, () -> (compute_gh!(gh, g, config); compute_ghf!(ghf, g, config)))
 
 

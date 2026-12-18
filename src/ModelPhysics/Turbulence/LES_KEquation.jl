@@ -4,7 +4,7 @@ export KEquation
     KEquation(; ck=0.094, ce=1.048)
 
 One-equation LES model: a transport equation for the subgrid kinetic energy `k`, `nut = ck Δ √k`. Owns `k`
-(solved), `kf`, `nut` and `nutf`. Until 0.8.0 a case gives it as `LES{KEquation}(ck=0.094, ce=1.048)`.
+(solved), `nut` and `nutf`. Until 0.8.0 a case gives it as `LES{KEquation}(ck=0.094, ce=1.048)`.
 """
 @kwdef struct KEquation{T} <: AbstractLESModel
     ck::T = 0.094
@@ -17,20 +17,18 @@ fields(::KEquation) = (
     nut = FieldSpec(ScalarField; solved=false),
     nutf = FieldSpec(FaceScalarField; solved=false),
     k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    kf = FieldSpec(FaceScalarField; solved=false),
 )
 
 dependencies(::Type{<:KEquation}) = (:U, :rho, :rhof, :nuf, :mdotf)
 
 function setup(model::KEquation, state)
-    (; k, rho, mdotf, U, region) = state
+    (; k, nut, nutf, rho, mdotf, U, region) = state
     m = mesh(region)
     Δ, Pk, Dk, divU = ntuple(_ -> ScalarField(m), 4)
     μk = FaceScalarField(m)
-    delta!(Δ, m, region.numerics)
     on_geometry!(region, () -> delta!(Δ, m, region.numerics))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
-    (; k_eqn, Δ, Pk, Dk, divU, μk, ∇U=bind!(region, grad(U)))
+    (; k_eqn, Δ, Pk, Dk, divU, μk, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KEquation})
@@ -58,5 +56,5 @@ function derived!(model::Bound{<:KEquation})
     foreach_cell(nut) do i
         nut[i] = ck*Δ[i]*sqrt(max(k[i], zero(eltype(nut.values))))
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(model.nutface)
 end

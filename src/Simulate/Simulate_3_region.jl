@@ -84,12 +84,12 @@ cell_view!(r::Region, face, cell) = (push!(r.views, face => cell); r)
 """
     on_geometry!(region, f)
 
-Registers `f()` with `region`, to run after `update_geometry!` recomputes its mesh geometry: `f`
-recomputes data derived from the geometry and kept between steps (wall distance, gravity height,
-zone masks). With `region = nothing` (an object made outside a simulation) it does nothing.
+Runs `f()` and registers it with `region`, to run again after `update_geometry!` recomputes its mesh
+geometry: `f` computes data derived from the geometry and kept between steps (wall distance, gravity
+height, zone masks). With `region = nothing` (an object made outside a simulation) it only runs `f()`.
 """
-on_geometry!(r::Region, f) = (push!(r.refresh, f); nothing)
-on_geometry!(::Nothing, f) = nothing
+on_geometry!(r::Region, f) = (f(); push!(r.refresh, f); nothing)
+on_geometry!(::Nothing, f) = (f(); nothing)
 
 """
     predict!(region, fields...; initial=nothing)

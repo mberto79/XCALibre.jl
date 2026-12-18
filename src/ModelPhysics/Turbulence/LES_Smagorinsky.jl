@@ -17,12 +17,10 @@ fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; solved=false), nutf = Fiel
 dependencies(::Type{<:Smagorinsky}) = (:U,)
 
 function setup(model::Smagorinsky, state)
-    (; U, region) = state
+    (; U, nut, nutf, region) = state
     Δ = ScalarField(mesh(region))
-    scaled_delta!() = (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2; nothing)
-    scaled_delta!()
-    on_geometry!(region, scaled_delta!)
-    (; Δ, ∇U=bind!(region, grad(U)))
+    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2))
+    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 update!(model::Bound{<:Smagorinsky}) = derived!(model)
@@ -34,5 +32,5 @@ function derived!(model::Bound{<:Smagorinsky})
         S = symm(∇Ur[i])
         nut[i] = Δ[i]*sqrt(2*S⋅S) # Δ is (CΔ)²
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(model.nutface)
 end

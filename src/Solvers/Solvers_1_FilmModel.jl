@@ -85,7 +85,6 @@ function setup(::FilmModel, state)
     gravityTangent = VectorField(mesh)
     gNormalf = FaceScalarField(mesh)
 
-    initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config)
     on_geometry!(state.region, () -> initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config))
 
     mesh_boundaries = get_boundaries(mesh.boundaries)

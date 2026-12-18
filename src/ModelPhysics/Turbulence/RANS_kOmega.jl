@@ -28,12 +28,12 @@ fields(::KOmega) = (
 dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)
 
 function setup(model::KOmega, state)
-    (; k, omega, rho, mdotf, U, region) = state
+    (; k, omega, nut, nutf, rho, mdotf, U, region) = state
     Pk, Pω, Dk, Dω = ntuple(_ -> ScalarField(mesh(region)), 4)
     μk, μω = FaceScalarField(mesh(region)), FaceScalarField(mesh(region))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, μk, μω, ∇U=bind!(region, grad(U)))
+    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, μk, μω, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KOmega})
@@ -62,9 +62,9 @@ function update!(model::Bound{<:KOmega})
 end
 
 function derived!(model::Bound{<:KOmega})
-    (; k, omega, nut, nutf, region) = model
+    (; k, omega, nut, nutface) = model
     foreach_cell(nut) do i
         @inbounds nut[i] = k[i]/omega[i]
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(nutface)
 end

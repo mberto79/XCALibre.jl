@@ -17,12 +17,10 @@ fields(::WALE) = (nut = FieldSpec(ScalarField; solved=false), nutf = FieldSpec(F
 dependencies(::Type{<:WALE}) = (:U,)
 
 function setup(model::WALE, state)
-    (; U, region) = state
+    (; U, nut, nutf, region) = state
     Δ = ScalarField(mesh(region))
-    scaled_delta!() = (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2.0; nothing)
-    scaled_delta!()
-    on_geometry!(region, scaled_delta!)
-    (; Δ, ∇U=bind!(region, grad(U)))
+    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2.0))
+    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 update!(model::Bound{<:WALE}) = derived!(model)
@@ -41,5 +39,5 @@ function derived!(model::Bound{<:WALE})
         den = SS^Tf(2.5) + SdSd^Tf(1.25)
         nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (CΔ)²; den = 0 where ∇U = 0
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(model.nutface)
 end

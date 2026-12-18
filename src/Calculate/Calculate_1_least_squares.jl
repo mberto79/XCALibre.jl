@@ -31,7 +31,7 @@ function _lsq_geometry(mesh)
     backend = get_backend(mesh.cells.volume)
     n = length(mesh.cells)
     G = ntuple(_ -> KernelAbstractions.zeros(backend, TF, n), 6)
-    return LSQGeometry(_lsq_geometry!(G, mesh))
+    return LSQGeometry(G)
 end
 
 function _lsq_geometry!(G, mesh)

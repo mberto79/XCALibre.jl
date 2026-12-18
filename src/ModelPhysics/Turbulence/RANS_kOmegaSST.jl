@@ -41,7 +41,7 @@ fields(::KOmegaSST) = (
 dependencies(::Type{<:KOmegaSST}) = (:U, :rho, :rhof, :nu, :nuf, :mdotf)
 
 function setup(model::KOmegaSST, state)
-    (; k, omega, kf, omegaf, y, rho, mdotf, U, region) = state
+    (; k, omega, kf, omegaf, nut, nutf, y, rho, mdotf, U, region) = state
     Pk, Pω, Dk, Dω, CD, F1, F2, Ω = ntuple(_ -> ScalarField(mesh(region)), 8)
     μk, μω, F1f = ntuple(_ -> FaceScalarField(mesh(region)), 3)
     # raw gradients for the cross-diffusion, bound first: the convection's limited copies read them
@@ -50,10 +50,9 @@ function setup(model::KOmegaSST, state)
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
-    distance!() = wall_distance!(model.wall_distance, y, mesh(region), model.walls, region.numerics)
-    distance!()
-    on_geometry!(region, distance!)
-    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, CD, F1, F2, Ω, μk, μω, F1f, ∇k, ∇ω, ∇U=bind!(region, grad(U)))
+    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, mesh(region), model.walls, region.numerics))
+    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, CD, F1, F2, Ω, μk, μω, F1f, ∇k, ∇ω, ∇U=bind!(region, grad(U)),
+        nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KOmegaSST})
@@ -118,10 +117,10 @@ function derived!(model::Bound{<:KOmegaSST})
 end
 
 function eddy_viscosity!(model::Bound{<:KOmegaSST})
-    (; k, omega, nut, nutf, F2, Ω, region) = model
+    (; k, omega, nut, nutface, F2, Ω) = model
     (; alpha1) = model.params
     foreach_cell(nut) do i
         @inbounds nut[i] = alpha1*k[i]/max(alpha1*omega[i], F2[i]*Ω[i])
     end
-    interpolate!(nutf, nut, region)
+    interpolate!(nutface)
 end

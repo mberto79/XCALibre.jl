@@ -15,7 +15,7 @@ conditions, including `DirichletFunction`, take their face value at `time`.
 function transpose_stress!(source, mueff, gradU, U_BCs, time, config; cell_mueff=nothing)
     mesh = source.mesh
     t = gradU.result # ghost values current: grad! exchanges its result
-    tensor = Dev2(T(t))
+    tensor = Dev2(transpose(t))
     isnothing(cell_mueff) && return div!(source, mueff, tensor, U_BCs, config)
     div!(source, mueff, tensor, (), config; Γc=cell_mueff) # internal faces
     for BC ∈ U_BCs

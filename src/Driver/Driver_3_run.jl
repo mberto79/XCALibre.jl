@@ -439,9 +439,8 @@ due!(::Nothing, c) = false
 
 # NEW SECTION. Output
 
-# The fields of the region marked with `output!`, written by `format`'s writer every `every`
-# (a schedule, or `nothing`: the final state and `WRITE` requests only) into `directory`, relative to
-# the case directory; `fields` (names) keeps those only, after the algorithm's `output_fields`. Internal until `Simulation` takes it (0.8.0).
+# fields marked with `output!`, written every `every` (`nothing`: final state and `WRITE` only) into `directory`
+# under the case directory; `fields` filters them after `output_fields`. Internal until 0.8.0.
 struct Output{F,L,S,W}
     format::F
     fields::L

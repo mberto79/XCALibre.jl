@@ -23,5 +23,5 @@
 * changed: `describe` extends `DataAPI.describe` (no clash with DataFrames); `describe(sim)` adds each field's location, solving equation and bounds, prints a summary; `case.json` stores directories relative.
 * added: a warning when a new run overwrites another run's `log.txt`/`case.json` (not on a restart or a continued run; `overwrite=true` silences it).
 * changed: `FieldAverage`, `FieldRMS`, `ReynoldsStress`, `Qcriterion`, `Probe` allocate when the simulation is built (results in `sim.monitors`, not the constructed object); fields may be named; `Probe` needs no mesh.
-* added: `node(φ)` (bound `NodeView`, `interpolate!`): node values of a cell field, the cell mean as ParaView, across periodic pairs (serial) and ranks (periodic on ranks refused until 0.8.0); node fields written as VTK point data and OpenFOAM point fields.
+* added: `node(φ)` (bound `NodeView`, `interpolate!`): node values of a cell field, the mean of its cells, across periodic pairs and ranks; written as VTK point data and OpenFOAM point fields.
 * added: `Qcriterion(U; location=AtNode())` evaluates Q at nodes (`AtCell()` default; nodes become the default in 0.8.0, a planned change of results); `MeshLocation`, `AtCell`, `AtNode` exported.

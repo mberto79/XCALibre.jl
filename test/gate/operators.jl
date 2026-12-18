@@ -1,7 +1,6 @@
-# Operators and equations: convection sources and the explicit viscous stress on every backend (off the CPU equal to
-# serial at round-off); Laplacian and convection matrices against hand values, second-order scheme identities, stress
-# exactness and boundary-face gradients, Equation and Bindings checks on the CPU; node values (cell means) on every backend,
-# exact and periodic on the CPU.
+# Operators and equations: convection sources, viscous stress and node values on every backend (equal to serial at
+# round-off); matrices against hand values, scheme identities, stress exactness, boundary gradients, Equation and
+# Bindings checks, exact and periodic node values on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 const D = XCALibre.Discretise
 const EQ = XCALibre.Equations

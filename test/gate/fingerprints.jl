@@ -1,7 +1,6 @@
-# Fingerprint matrix: each cell runs a few iterations; fields, face flux, run log and exact counts (halo exchanges,
-# all-reduces, GPU launches) must equal the previous stage's reference bit for bit; time and allocations are reported.
-# XCAL_FINGERPRINTS=<dir> compares (XCAL_FINGERPRINT_MAKE=1 writes); unset, cells must repeat bitwise. XCAL_CELLS=a,b.
-# XCAL_FILES=<dir> also compares the files each cell writes (section below).
+# Fingerprints: fields, flux, run log and counts (halo, all-reduce, GPU launches) of each cell equal the reference bitwise.
+# XCAL_FINGERPRINTS=<dir> compares (XCAL_FINGERPRINT_MAKE=1 writes), unset cells must repeat; XCAL_CELLS=a,b;
+# XCAL_FILES=<dir> also compares the written files (section below).
 
 using Serialization, Printf
 import XCALibre.Distribute as D
@@ -78,9 +77,8 @@ const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell name
 const REPORT = Dict{Symbol,Any}[]
 
 # NEW SECTION: written files
-# XCAL_FILES=<dir>: each cell runs again writing every WRITE_EVERY steps (and its final write) in every format this
-# backend writes; all files but log.txt (wall times) must equal <dir>/<backend>/<cell>/<format>/ byte for byte
-# (XCAL_FILES_MAKE=1 writes them)
+# XCAL_FILES=<dir>: each cell reruns writing every WRITE_EVERY steps in each format of this backend; every file but
+# log.txt (wall times) equals <dir>/<backend>/<cell>/<format>/ byte for byte (XCAL_FILES_MAKE=1 writes them)
 const FILES_DIR = get(ENV, "XCAL_FILES", "")
 const FILES_MAKE = get(ENV, "XCAL_FILES_MAKE", "0") == "1"
 const WRITE_EVERY = 3

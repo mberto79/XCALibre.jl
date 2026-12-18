@@ -1,11 +1,6 @@
-# IO and post-processing: patch integrals, boundary_average, surface_integral, Forces, SurfaceAverage, the monitors by
-# name (checked against hand values) and stop_when on every backend; a transient run feeding the averages,
-# Q-criterion and probes off cuda; the monitor contract (schedules, windows, series files, state) on every backend;
-# accumulator windows, Q of solid-body rotation, the hand viscous force, the fields each model writes and test_monitor
-# over today's and the new monitors on the CPU;
-# the OpenFOAM writer on CPU and MPI; gather, FOAMCase read-back, migration, empty patches and VTK pieces + .pvtu on MPI;
-# binary .vtu against ASCII, the collection of written steps and adaptive steps landing on write times on the CPU;
-# case.json read back and the warning before another run's files are overwritten on every backend.
+# IO and post-processing: patch integrals, forces, monitors against hand values, stop_when, the monitor contract,
+# case.json and the overwrite warning on every backend; exact checks, test_monitor, binary VTK, collections and
+# landing steps on the CPU; the OpenFOAM writer, gather, read-back and VTK pieces + .pvtu on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D

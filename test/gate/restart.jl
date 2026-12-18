@@ -1,8 +1,6 @@
-# Restart: after k steps snapshot(sim), 10 steps, restore!(sim, s), the same 10 steps: fields (old levels and face flux
-# included), residual series and monitor state repeat bitwise, for every fingerprint cell and the schemes, time-step
-# modes, solvers and monitors the cells do not reach; the same rows split by a checkpoint on disk into two simulations
-# end as the straight run; restart from decomposed OpenFOAM output retraces the straight run (MPI). XCAL_CELLS=a,b runs
-# those rows.
+# Restart: snapshot, 10 steps, restore!, the same 10 steps repeat fields, residuals and monitor state bitwise for every
+# cell and the kinds the cells miss; the rows split by a checkpoint into two runs end as the straight run; restart from
+# decomposed OpenFOAM output (MPI). XCAL_CELLS=a,b runs those rows.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver as DR

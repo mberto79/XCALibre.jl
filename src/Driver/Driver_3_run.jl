@@ -289,6 +289,7 @@ function begin_step!(sim::Simulation; dt=nothing)
         start_step!(sim.levels, c)
     else
         c.time = c.step
+        c.dt = one(c.dt) # an iteration weighs one in time averages
     end
     nothing
 end

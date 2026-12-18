@@ -2,30 +2,10 @@ export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_corre
 
 ## UPDATE EFFECTIVE VISCOSITY
 
-# a turbulence model with face values of ν_t adds them; Laminar has none
-function update_nueff!(nueff, nu, turbulence)
-    if hasproperty(turbulence, :nutf)
-        launch!(update_nueff_turbulent!, length(nueff), nu, turbulence.nutf, nueff)
-    else
-        launch!(update_nueff_laminar!, length(nueff), nu, nueff)
-    end
-end
-
-@kernel function update_nueff_laminar!(nu, nueff)
-    i = @index(Global)
-
-    @inbounds begin
-        nueff[i] = nu[i]
-    end
-end
-
-@kernel function update_nueff_turbulent!(nu, νtf, nueff)
-    i = @index(Global)
-
-    @inbounds begin
-        nueff[i] = nu[i] + νtf[i]
-    end
-end
+# ν_eff = ν + ν_t on faces; without a turbulence model ν_t = 0
+update_nueff!(nueff, nu, turbulence) = (nutf = _nutf(turbulence); @. nueff.values = nu.values + nutf.values; nothing)
+_nutf(turbulence) = turbulence.nutf
+_nutf(::Nothing) = ConstantScalar(false)
 
 
 ## FLUX CALCULATION
@@ -462,8 +442,7 @@ distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence isa Declared ? model.turbulence.params :
-        model.turbulence, energy=model.energy)
+    parts = map(params, (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy))
     Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 

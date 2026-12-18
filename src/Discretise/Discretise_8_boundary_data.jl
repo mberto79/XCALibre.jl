@@ -147,7 +147,7 @@ _bind_data(bcs, fields, mesh, name) = bcs
 function _bind_data(bc, fields, mesh, name, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
-    deps = _named(dependencies(bc))
+    deps = reads(bc)
     storage = setup(bc, PatchView(mesh, bc))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
@@ -161,17 +161,15 @@ function _bind_data(bc, fields, mesh, name, gather)
     data = merge(map(f -> fields[f], deps), storage, hooks)
     @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces))
 end
-_named(d::NamedTuple) = d
-_named(d::Tuple) = NamedTuple{d}(d)
 
 # a BC that reads data must have been through bind_data (a Region does it); checked when an equation,
 # gradient or face view binds its BCs
 function check_bound(bc, mesh, name)
     p = bc.patch
     p isa BoundPatch && p.data === nothing && _needs_data(bc) || return nothing
-    reads = isempty(dependencies(bc)) ? "storage from `setup`" : join(("`$f`" for f ∈ values(_named(dependencies(bc)))), ", ")
+    what = isempty(dependencies(bc)) ? "storage from `setup`" : join(("`$f`" for f ∈ values(reads(bc))), ", ")
     throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name` " *
-        "reads $reads, which a Region (a Simulation) binds by field name; bind the BCs with `bind_data(bcs, fields, mesh)` outside one"))
+        "reads $what, which a Region (a Simulation) binds by field name; bind the BCs with `bind_data(bcs, fields, mesh)` outside one"))
 end
 _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
     which(setup, Tuple{typeof(bc),Any}) !== which(setup, Tuple{AbstractBoundary,Any})

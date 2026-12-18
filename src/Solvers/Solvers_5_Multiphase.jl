@@ -1,4 +1,4 @@
-export multiphase!
+export multiphase!, VOFPISO
 
 multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
     run!(model, config; algorithm=VOFPISO(; pref, inner_loops, ncorrectors), kwargs...)
@@ -11,6 +11,7 @@ multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...
 end
 
 built_on(::Type{<:VOFPISO}) = :flow
+accepts(::Type{<:VOFPISO}, fluid) = fluid isa Multiphase
 writes(::Type{<:VOFPISO}) = (:rho, :rhof, :nu, :nuf) # the mixture properties (stage 9: TwoPhaseMixture)
 slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
 default_algorithm(::Multiphase, ::Transient) = VOFPISO()
@@ -871,12 +872,9 @@ end
     Ur[i] = U_dm / alpha_c
 end
 
-function turbulent_dispersion!(Ur, alpha, ∇alpha, turbulence, Sc_t, config)
-    hasproperty(turbulence, :nutf) || return nothing # laminar
-
-    nut = turbulence.nut
-    launch!(_turbulent_dispersion!, length(Ur), Ur, alpha, ∇alpha.result, nut, Sc_t)
-end
+turbulent_dispersion!(Ur, alpha, ∇alpha, turbulence, Sc_t, config) =
+    launch!(_turbulent_dispersion!, length(Ur), Ur, alpha, ∇alpha.result, turbulence.nut, Sc_t)
+turbulent_dispersion!(Ur, alpha, ∇alpha, ::Union{Nothing,Declared{<:Laminar}}, Sc_t, config) = nothing
 
 @kernel inbounds=true function _turbulent_dispersion!(Ur, alpha, gradA, nut, Sc_t)
     i = @index(Global)

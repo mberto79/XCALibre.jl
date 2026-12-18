@@ -24,6 +24,7 @@ equation; `pref`: pressure reference value for cases with no fixed-pressure boun
 end
 
 built_on(::Type{<:PISO}) = :flow
+accepts(::Type{<:PISO}, fluid) = fluid isa AbstractIncompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true

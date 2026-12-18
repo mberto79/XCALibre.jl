@@ -104,7 +104,7 @@ end
 
 ## HARMONIC SCALAR INTERPOLATION
 
-function interpolate_harmonic!(phif::FaceScalarField, phi::ScalarField, config)
+function interpolate_harmonic!(phif::FaceScalarField, phi::ScalarField)
     # Extract values arrays from scalar fields 
     vals = phi.values
     fvals = phif.values

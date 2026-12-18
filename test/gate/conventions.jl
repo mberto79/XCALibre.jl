@@ -16,19 +16,19 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 262,
+    hardware_argument = 254,
     mesh_read = 125, # from stage 2: no new reads
     hardware_unpack = 12,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 9, # stage 12 (connections) removes the rest
-    solver_kernel = 201, # from stage 6: solvers and models as maths, zero after stage 9b
+    solver_kernel = 197, # from stage 6: solvers and models as maths, zero after stage 9b
     mesh_traversal = 74,
     case_name = 160, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
     io_leak = 34,
     geometry_leak = 1,
-    duplicate_definition = 8,
+    duplicate_definition = 4,
 )
 
 CPU_RUN && @testset "coding rules" begin

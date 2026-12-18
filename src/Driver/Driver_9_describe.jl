@@ -30,7 +30,8 @@ function describe(sim::Simulation)
         backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
         threads=Threads.nthreads(), ranks=n_ranks(m),
         mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
-        models=_data(r.models), algorithm=_data(sim.algorithm.params), transient=sim.transient,
+        models=_data(r.models), algorithm=_data(sim.algorithm.params), update_order=_update_order(sim.algorithm),
+        transient=sim.transient,
         outer_loops=sim.outer_loops,
         (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
         fields=[_describe_field(name, f, name ∈ written, m, r.equations) for (name, f) ∈ pairs(r.fields)],
@@ -39,6 +40,11 @@ function describe(sim::Simulation)
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
 end
+
+# the models in update order, with their slot and each read marked "this pass" or "previous pass"
+_update_order(solver) = [(model=string(nameof(typeof(m.params))), slot=string(nameof(typeof(slot(solver.params, m.params)))),
+    reads=[(name=registry_name(d), pass=behind(solver.params, solver.models, i, d) ? "previous pass" : "this pass")
+        for d ∈ values(reads(m.params))]) for (i, m) ∈ enumerate(solver.models)]
 
 function _describe_field(name, f, written, m, equations)
     cs = _cell_arrays(f)

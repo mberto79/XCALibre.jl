@@ -34,6 +34,7 @@ simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...
 end
 
 built_on(::Type{<:SIMPLE_MRF}) = :flow
+accepts(::Type{<:SIMPLE_MRF}, fluid) = fluid isa Incompressible_MRF
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
 

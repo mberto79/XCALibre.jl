@@ -61,17 +61,21 @@ function setup(m::HeEnergy, state)
     # keep he when it already yields T (a continued run); rebuild it from a changed T
     energy_to_temperature!(phys, he, divK) # divK as scratch, set in update! before use
     divK.values == T.values || temperature_to_energy!(phys, T, he)
-    # the internal-energy equation has no kinetic-energy flux
-    g = m isa SensibleEnthalpy ? total_enthalpy_grad(schemes.he, he, K, msh, region, boundaries.he) : nothing
+    g = _total_gradient(m, schemes.he, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
-    rates = m isa SensibleEnthalpy ? _energy_rates(energy_eqn.time_term, phys, S_he, dKdt, region) : nothing
+    rates = _energy_rates(m, energy_eqn.time_term, phys, S_he, dKdt, region)
     (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU=bind!(region, grad(state.U)))
 end
 
+# the internal-energy equation has no kinetic-energy flux
+_total_gradient(::SensibleEnthalpy, args...) = total_enthalpy_grad(args...)
+_total_gradient(::InternalEnergy, args...) = nothing
+
 # dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
-_energy_rates(term, model, S_he, dKdt, region) = (p=rate(model.momentum.p, term; region, result=S_he),
+_energy_rates(::InternalEnergy, args...) = nothing
+_energy_rates(::SensibleEnthalpy, term, model, S_he, dKdt, region) = (p=rate(model.momentum.p, term; region, result=S_he),
     K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, model, region))
 _kinetic_levels(t::Time, model, region) = _kinetic_levels(Discretise.ddt_scheme(t), model, region)
 _kinetic_levels(::SteadyState, model, region) = nothing
@@ -91,44 +95,45 @@ _kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.va
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
-    (; U, p, rho, mdotf, mueff, Pr, gamma, he, T, K, Kf, S_he, mueff_cell, region) = m
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient, rates, gradU) = m
-    (; solvers, boundaries) = region.numerics
-    phys = region.models
-    time = region.clock.time
-    config = region.numerics
-    msh = mesh(region)
-    sensible = m.params isa SensibleEnthalpy
-    if sensible
-        @. keff.values = mueff.values / Pr.values
-    else # keff/cv = mueff γ/Pr
-        @. keff.values = mueff.values * gamma.values / Pr.values
-    end
-    # h + K form: kinetic-energy transport and dp/dt; the e form: pressure work -p ∇·U, no kinetic terms
-    if sensible
-        # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
-        Uf = gradU.buffer
-        @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
-        # K takes the face interpolation of the he convection term, so h + K is convected
-        # by one discrete operator; boundary faces keep K of the boundary velocity
-        @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
-        kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
-        @. Kf.values *= mdotf.values
-        div!(Div(Kf; mesh=msh, result=divK))
-        time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
-        _kinetic_rate!(rates.K, rho, K, rates.K0)
-        ddt!(rates.p)
-        viscous_work!(Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, boundaries.U, time, config)
-    else
-        @. divK.values = 0
-        @. dKdt.values = 0
-        _compute_pdivU!(S_he, p, gradU, config)
-        @. S_he.values = -S_he.values
-        viscous_dissipation!(Phi, mueff_cell.values, gradU, boundaries.U, config)
-    end
-    solve!(energy_eqn)
-    isnothing(solvers.he.limit) || energy_clamp!(phys, he, solvers.he.limit...)
-    energy_to_temperature!(phys, he, T)
+    (; he, T, region) = m
+    _conductivity!(m.params, m)
+    _sources!(m.params, m)
+    solve!(m.energy_eqn)
+    limit = region.numerics.solvers.he.limit
+    isnothing(limit) || energy_clamp!(region.models, he, limit...)
+    energy_to_temperature!(region.models, he, T)
+end
+
+_conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
+_conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamma.values / m.Pr.values # keff/cv = mueff γ/Pr
+
+# h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
+function _sources!(::SensibleEnthalpy, m)
+    (; U, rho, mdotf, mueff, he, K, Kf, mueff_cell, region, energy_eqn, divK, Phi, total_gradient, rates, gradU) = m
+    # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
+    Uf = gradU.buffer
+    @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
+    # K takes the face interpolation of the he convection term, so h + K is convected
+    # by one discrete operator; boundary faces keep K of the boundary velocity
+    @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
+    kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
+    @. Kf.values *= mdotf.values
+    div!(Div(Kf; mesh=mesh(region), result=divK))
+    time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
+    _kinetic_rate!(rates.K, rho, K, rates.K0)
+    ddt!(rates.p)
+    viscous_work!(Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time,
+        region.numerics)
+end
+
+# e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms
+function _sources!(::InternalEnergy, m)
+    (; p, S_he, mueff_cell, divK, dKdt, Phi, gradU, region) = m
+    @. divK.values = 0
+    @. dKdt.values = 0
+    _compute_pdivU!(S_he, p, gradU, region.numerics)
+    @. S_he.values = -S_he.values
+    viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, region.numerics)
 end
 
 # Thermodynamic dispatch functions — SensibleEnthalpy

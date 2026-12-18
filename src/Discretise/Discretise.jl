@@ -19,7 +19,7 @@ using XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, MissingMethodError
-import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, setup,
+import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, reads, setup,
     begin_step!
 # # using XCALibre.Energy
 

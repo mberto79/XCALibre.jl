@@ -77,8 +77,9 @@ function _duplicate!(hits, bodies, call, e, file, line)
     first = get!(bodies, key, call.args[1])
     first === call.args[1] || push!(hits[:duplicate_definition], (file, line))
 end
-_strip_lines(e::Expr) = (b = filter(a -> !(a isa LineNumberNode), map(_strip_lines, e.args));
-    e.head === :block && length(b) == 1 ? b[1] : Expr(e.head, b...))
+# a macro call keeps its line slot (as `nothing`): without it, it prints as the bare macro name
+_strip_lines(e::Expr) = e.head === :macrocall ? Expr(:macrocall, e.args[1], nothing, map(_strip_lines, e.args[3:end])...) :
+    (b = filter(a -> !(a isa LineNumberNode), map(_strip_lines, e.args)); e.head === :block && length(b) == 1 ? b[1] : Expr(e.head, b...))
 _strip_lines(x) = x
 _size(e::Expr) = 1 + sum(_size, e.args; init=0)
 _size(x) = 1

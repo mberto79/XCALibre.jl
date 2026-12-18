@@ -13,15 +13,15 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     @testset "test_material $(nameof(typeof(m)))" begin
         specs = ModelFramework.fields(m)
         @test specs isa NamedTuple && all(s -> s isa FieldSpec && !s.solved, specs)
-        deps = keys(Discretise._named(ModelFramework.dependencies(m)))
+        deps = keys(ModelFramework.reads(m))
         if !isempty(deps)
             mesh = test_mesh_2d(2, 2)
             own = map(s -> ModelFramework.allocate(s, mesh), specs)
             for t ∈ T
                 read = NamedTuple{deps}(map(_ -> (f = ScalarField(mesh); f.values .= t; f), deps))
-                haskey(own, :rho) && own.rho isa ScalarField && (own.rho.values .= 1)
+                foreach(f -> f isa Union{ScalarField,FaceScalarField} && (f.values .= 1), own) # a property the law does not set stays valid
                 ModelFramework.update!(Bound(m, merge(own, read), nothing))
-                @test all(f -> !(f isa ScalarField) || all(v -> isfinite(v) && v > 0, f.values), own)
+                @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
         end
         for t ∈ T

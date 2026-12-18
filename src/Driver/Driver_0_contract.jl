@@ -1,5 +1,5 @@
 # the contract functions stay unexported: generic names (`setup`, `residuals`) would clash in case scripts
-export AbstractAlgorithm
+export AbstractAlgorithm, ModelLoop
 
 """
     AbstractAlgorithm
@@ -54,6 +54,15 @@ built_on(T::Type{<:AbstractAlgorithm}) = throw(MissingMethodError(:built_on, T,
     "Define `built_on(::Type{<:$(nameof(T))}) = :flow` (or `:energy`, `:structure`, `nothing`)."))
 
 """
+    accepts(::Type{<:AbstractAlgorithm}, part)
+
+Whether an algorithm solves `part`, the part of `Physics` it is built on (`built_on`): `accepts(::Type{<:SIMPLE},
+flow) = !compressible(flow)`. Checked when the simulation is built; the error lists the algorithms that do.
+Default: yes.
+"""
+accepts(::Type{<:AbstractAlgorithm}, part) = true
+
+"""
     writes(::Type{<:AbstractAlgorithm})
 
 Names of fields owned by another part of `Physics` that the algorithm writes. Default `()`.
@@ -72,7 +81,20 @@ slots(::Type{<:AbstractAlgorithm}) = ()
 
 Updates the models whose slot is `slot`, in declared order. Called by the algorithm at each slot it supports.
 """
-update_models!(solver::Bound, s::AbstractSlot) = _update!(s, solver.params, solver.models, solver.model_lags)
+function update_models!(solver::Bound, s::AbstractSlot)
+    _update!(s, solver.params, solver.models, solver.model_lags)
+    s === prepare_after(typeof(solver.params)) && prepare_boundaries!(solver.region)
+    nothing
+end
+
+"""
+    prepare_after(::Type{<:AbstractAlgorithm})
+
+The slot after which the boundary data is prepared (`prepare!` of every BC), on every outer pass, so that
+it follows the models updated before it: `BeforeFlow()` when the algorithm calls it. `nothing`: the driver
+prepares it at the start of each pass.
+"""
+prepare_after(A::Type{<:AbstractAlgorithm}) = BeforeFlow() ∈ slots(A) ? BeforeFlow() : nothing
 
 _update!(s, algorithm, ::Tuple{}, ::Tuple{}) = nothing
 function _update!(s, algorithm, models::Tuple, lags::Tuple)
@@ -124,8 +146,27 @@ output_fields(solver::Bound, fields) = fields
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
-    slots, update_models!, max_outer_loops, supports, output_fields, distributed_ready))
+    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, distributed_ready))
 unready_models(A, models) = ()
+
+# NEW SECTION: ModelLoop
+
+"""
+    ModelLoop()
+
+The algorithm of a region whose physics is all in models (a standalone PDE, a passive scalar on a
+given velocity): each pass updates every model at its slot, in slot order and then in declared order,
+`AfterFlow()` included on every outer pass. The default when no part of `Physics` proposes an algorithm.
+"""
+struct ModelLoop <: AbstractAlgorithm end
+
+const _SLOT_ORDER = (BeforeFlow(), AfterPhase(), AfterMomentum(), AfterFlow())
+built_on(::Type{ModelLoop}) = nothing
+slots(::Type{ModelLoop}) = _SLOT_ORDER
+setup(::ModelLoop, state) = (;)
+iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
+supports(::Type{ModelLoop}, ::Union{CrankNicolson,BDF2}) = true
+distributed_ready(::Type{ModelLoop}) = true
 
 # NEW SECTION: binding models
 
@@ -138,7 +179,7 @@ function bind_model(model, region)
     own = fields(model)
     foreach(((n, spec),) -> region.declarations[n] = spec, pairs(own))
     mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
-    deps = map(n -> registered(region, n, model), _named(dependencies(model)))
+    deps = map(n -> registered(region, registry_name(n), model), reads(model))
     lags = _lags!(region, own, mine)
     parts = setup(model, (; region, mine..., deps...))
     parts isa NamedTuple || throw(ArgumentError(
@@ -150,6 +191,27 @@ function bind_model(model, region)
     m = Bound(model, merge(named, parts), region)
     predict!(region, (mine[n] for n ∈ keys(own) if _predicted(own[n]) && !own[n].solved)..., (l.lag => l.field for l ∈ lags)...)
     m, lags
+end
+
+
+# a read of a field solved later in the same pass (a later slot, or later in declared order) sees the previous pass
+_position(algorithm, models, i) = (something(findfirst(==(slot(algorithm, models[i].params)), _SLOT_ORDER), 0), i)
+function _later_solver(algorithm, models, i, name)
+    solves(j) = (s = get(fields(models[j].params), name, nothing); s isa FieldSpec && s.solved)
+    j = findfirst(j -> solves(j) && _position(algorithm, models, j) > _position(algorithm, models, i), 1:length(models))
+    isnothing(j) ? nothing : models[j]
+end
+behind(algorithm, models, i, d) = d isa Lagged || !isnothing(_later_solver(algorithm, models, i, d))
+
+function warn_lagged_reads(algorithm, models)
+    for (i, m) ∈ enumerate(models), d ∈ values(reads(m.params))
+        d isa Lagged && continue
+        o = _later_solver(algorithm, models, i, d)
+        a, b = nameof(typeof(m.params)), isnothing(o) ? nothing : nameof(typeof(o.params))
+        isnothing(o) || @warn "$a reads `$d`, which $b solves later in the same pass: it sees the value of the " *
+            "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
+            "`lagged(:$d)` in the dependencies of $a." maxlog=1
+    end
 end
 
 # a registry entry by name: a field of the region or state marked with restart_data!

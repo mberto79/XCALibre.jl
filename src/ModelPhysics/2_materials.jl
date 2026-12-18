@@ -33,7 +33,7 @@ Sutherland's law of the dynamic viscosity, μ = μ_ref (T/T_ref)^(3/2) (T_ref + 
 end
 Sutherland(x::Real...) = Sutherland{promote_type(map(typeof, x)...)}(x...)
 Adapt.@adapt_structure Sutherland
-(law::Sutherland)(T) = law.mu_ref*(T/law.T_ref)^(3/2)*(law.T_ref + law.S)/(T + law.S)
+(law::Sutherland)(T) = law.mu_ref*(T/law.T_ref)^oftype(T, 3/2)*(law.T_ref + law.S)/(T + law.S)
 
 # NEW SECTION: materials
 
@@ -46,6 +46,7 @@ A Newtonian fluid of constant kinematic viscosity `nu` and density `rho`.
     nu::T
     rho::T = 1.0
 end
+Newtonian(nu::Real, rho::Real) = Newtonian{promote_type(typeof(nu), typeof(rho))}(nu, rho)
 
 """
     IdealGas(; cp, gamma, Pr, nu)
@@ -59,6 +60,7 @@ dynamic viscosity (`Sutherland(...)`), which the material updates from `T`.
     Pr::T
     nu::V
 end
+IdealGas(cp::Real, gamma::Real, Pr::Real, nu) = IdealGas{promote_type(map(typeof, (cp, gamma, Pr))...),typeof(nu)}(cp, gamma, Pr, nu)
 
 """
     ConductingSolid(; rho, cp, kappa)
@@ -70,6 +72,7 @@ A solid of constant density, heat capacity and conductivity.
     cp::T
     kappa::T
 end
+ConductingSolid(x::Real...) = ConductingSolid{promote_type(map(typeof, x)...)}(x...)
 
 const _PROPERTY = (solved=false, output=false, predicted=false)
 fields(::Newtonian) = (nu=FieldSpec(ConstantScalar; _PROPERTY...), nuf=FieldSpec(ConstantScalar; _PROPERTY...),

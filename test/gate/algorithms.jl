@@ -308,3 +308,72 @@ if TB.name === :cpu
         @test imbalance(model.domain, sim.algorithm.mdotf.values) < 1e-8
     end
 end
+
+# NEW SECTION: a standalone PDE on ModelLoop (no flow, no material)
+struct DiffusionDecay{T} <: AbstractModel
+    D::T
+    k::T
+end
+XCALibre.ModelFramework.fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
+XCALibre.ModelFramework.setup(m::DiffusionDecay, state) =
+    (; eqn=Equation(Time(state.phi) - Laplacian(ConstantScalar(m.D), state.phi) + Si(ConstantScalar(m.k), state.phi)
+        == Source(ConstantScalar(0.0)); state.region))
+XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
+
+@testset "steady diffusion with decay on ModelLoop against cosh(m(L-x))/cosh(mL)" begin
+    host = test_mesh_2d(40, 1; lengths=(1.0, 0.1))
+    mesh = backend_mesh(TB, host)
+    model = Physics(time=Steady(), domain=mesh, models=(DiffusionDecay(1.0, 100.0),))
+    bcs = assign(region=mesh, (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],))
+    config = Configuration(solvers=(phi=tight12(Cg()),), schemes=(phi=Schemes(time=SteadyState),), boundaries=bcs,
+        runtime=Runtime(iterations=2, write_interval=-1, time_step=1), hardware=backend_hardware(TB))
+    sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+    @test sim.algorithm.params isa ModelLoop
+    x = [c.centre[1] for c ∈ host.cells]
+    φ = gather_cells(TB, mesh, model.models[1].phi)
+    @test maximum(abs, φ .- cosh.(10 .* (1 .- x)) ./ cosh(10)) < 2e-2
+end
+
+# reads `src` (`:phi`, or `lagged(:phi)`) as the source of its own diffusion equation
+struct Follower{R} <: AbstractModel
+    reads::R
+end
+XCALibre.ModelFramework.fields(::Follower) = (psi=FieldSpec(ScalarField),)
+XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
+XCALibre.ModelFramework.setup(::Follower, state) =
+    (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
+XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
+struct Counter <: AbstractModel end
+XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
+XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
+
+if TB.name === :cpu
+    @testset "update order: lag warning, lagged, describe, Every" begin
+        mesh = test_mesh_2d(4, 1)
+        bc(n) = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+        case(models) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=(phi=tight12(Cg()), psi=tight12(Cg())),
+            schemes=(phi=Schemes(time=SteadyState), psi=Schemes(time=SteadyState)), boundaries=assign(region=mesh, (phi=bc(:phi), psi=bc(:psi))),
+            runtime=Runtime(iterations=6, write_interval=-1, time_step=1), hardware=backend_hardware(TB)))
+        wrong = case((Follower(:phi), DiffusionDecay(1.0, 1.0), Every(3, Counter())))
+        sim = @test_logs (:warn, r"Follower reads `phi`, which DiffusionDecay solves later") match_mode=:any Simulation(wrong...)
+        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        @test describe(sim).update_order[2].model == "DiffusionDecay"
+        cd(() -> run!(sim), mktempdir())
+        @test sim.clock.step ≥ 3 && all(==(sim.clock.step ÷ 3), sim.region.models.models[3].count.values)
+        sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((Follower(lagged(:phi)), DiffusionDecay(1.0, 1.0)))...)
+        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((DiffusionDecay(1.0, 1.0), Follower(:phi)))...)
+        @test describe(sim).update_order[2].reads[1].pass == "this pass"
+    end
+
+    @testset "Physics bind checks name the valid choices" begin
+        refusal(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "" end
+        mesh = test_mesh_2d(4, 1)
+        model, config, _ = incompressible(TB; iterations=1)
+        @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, config; algorithm=CSIMPLE())))
+        bind(; kw...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, kw...), config))
+        @test occursin("needs a fluid", bind(turbulence=RANS{KOmega}()))
+        @test occursin("Energy{SensibleEnthalpy}", bind(fluid=Fluid{WeaklyCompressible}(nu=1e-4, cp=1005.0, gamma=1.4, Pr=0.7)))
+        @test occursin("needs a solid", bind(energy=Energy{Conduction}()))
+    end
+end

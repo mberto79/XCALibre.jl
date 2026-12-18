@@ -1,4 +1,4 @@
-export godunov!, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
+export godunov!, Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
 # Outlet backflow a stagnant ghost; viscous Wall heat flux is selected by bc_T (Dirichlet isothermal, Neumann/physical adiabatic).
@@ -1164,6 +1164,7 @@ godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kw
 struct Godunov <: AbstractAlgorithm end
 
 built_on(::Type{<:Godunov}) = :flow
+accepts(::Type{<:Godunov}, fluid) = fluid isa SupersonicFlow
 writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
 slots(::Type{<:Godunov}) = (AfterFlow(),)
 default_algorithm(::SupersonicFlow, time) = Godunov()
@@ -1254,7 +1255,6 @@ function setup(::Godunov, state)
         dt=state.region.clock.dt)
     # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
     restart_data!(state.region, :rhoU, workspace.rhoU)
-    restart_data!(state.region, :rhoE, workspace.rhoE)
     # the end of a step computes them for the next
     foreach(((n, f),) -> restart_data!(state.region, n, f),
         (:gradU => gradU.result, :gradT => gradT.result, :gradRho => gradRho.result, :gradP => gradP.result,

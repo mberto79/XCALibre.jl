@@ -1,5 +1,5 @@
 export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound
-export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow
+export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, lagged
 
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
@@ -186,7 +186,10 @@ function params(model, ::Type{T}) where T
     typeof(model).name.wrapper((_convert(T, getfield(model, f)) for f ∈ fieldnames(typeof(model)))...)
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
-_convert(::Type{T}, x) where T = x
+_convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
+_convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
+_coefficients(x) = isbits(x) && !(x isa Function) && fieldcount(typeof(x)) > 0 &&
+    all(f -> getfield(x, f) isa AbstractFloat, fieldnames(typeof(x)))
 
 # a model's parameters with the fields it declares allocated on a mesh: what `Physics(...)` holds until 0.8.0, so a
 # case script initialises them before a simulation exists; the simulation adopts them
@@ -195,6 +198,9 @@ struct Declared{M,F<:NamedTuple}
     fields::F
 end
 Adapt.@adapt_structure Declared
+# the parameter struct of a model a case declared through `Physics(...)`
+params(d::Declared) = d.params
+params(m) = m
 Declared(model, mesh) = (m = params(model, value_type(mesh)); Declared(m, map(s -> allocate(s, mesh), fields(m))))
 Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
 Base.hasproperty(d::Declared, s::Symbol) = s === :params || haskey(getfield(d, :fields), s)
@@ -224,3 +230,43 @@ to `AfterFlow()`.
 """
 slot(model) = AfterFlow()
 slot(algorithm, model) = slot(model)
+
+# NEW SECTION: lagged reads and updates less often
+
+struct Lagged
+    name::Symbol
+end
+
+"""
+    lagged(name)
+
+A read in `dependencies` that is one pass behind on purpose (`(T = lagged(:T),)`): the model reads the
+same field, and bind does not warn that a model updated later in the pass solves it.
+"""
+lagged(name::Symbol) = Lagged(name)
+registry_name(n::Symbol) = n
+registry_name(l::Lagged) = l.name
+
+# the dependencies of a component as `local name = registry name`
+reads(component) = _pairs(dependencies(component))
+_pairs(d::NamedTuple) = d
+_pairs(d::Tuple) = NamedTuple{map(registry_name, d)}(d)
+
+"""
+    Every(n, model)
+
+Updates `model` on every `n`-th outer iteration of a steady run, or every `n`-th time step of a
+transient run (on every pass of that step); the count comes from the clock, so a restart keeps it.
+"""
+struct Every{M} <: AbstractModel
+    n::Int
+    model::M
+end
+fields(e::Every) = fields(e.model)
+dependencies(e::Every) = dependencies(e.model)
+setup(e::Every, state) = setup(e.model, state)
+slot(e::Every) = slot(e.model)
+slot(algorithm, e::Every) = slot(algorithm, e.model)
+_inner(b::Bound{<:Every}) = Bound(b.params.model, getfield(b, :parts), b.region)
+derived!(b::Bound{<:Every}) = derived!(_inner(b))
+update!(b::Bound{<:Every}) = b.region.clock.step % b.params.n == 0 ? update!(_inner(b)) : nothing

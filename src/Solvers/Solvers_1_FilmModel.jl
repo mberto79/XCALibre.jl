@@ -1,4 +1,4 @@
-export filmModel!
+export filmModel!, FilmPISO
 
 filmModel!(model, config; inner_loops=2, kwargs...) =
     run!(model, config; algorithm=FilmPISO(; inner_loops), kwargs...)
@@ -9,6 +9,7 @@ filmModel!(model, config; inner_loops=2, kwargs...) =
 end
 
 built_on(::Type{<:FilmPISO}) = :flow
+accepts(::Type{<:FilmPISO}, flow) = flow isa EFM
 default_algorithm(::EFM, ::Transient) = FilmPISO()
 # each pass copies h to its old level and sets the time step
 max_outer_loops(::Type{<:FilmPISO}) = 1

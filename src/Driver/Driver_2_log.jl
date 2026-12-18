@@ -59,7 +59,7 @@ _component_names(name, ::NTuple{3}) = (Symbol(name, :x), Symbol(name, :y), Symbo
 # moves the solves of this iteration from the equations into the log; returns false on a non-finite residual
 function record!(log::RunLog, solver, step::Int)
     finite = _record_equations!(log, step, log.equations...)
-    _record_residuals!(log, residuals(solver), step) && finite
+    _record_residuals!(log, merge(residuals(solver), map(residuals, solver.models)...), step) && finite
 end
 
 _record_equations!(log, step) = true

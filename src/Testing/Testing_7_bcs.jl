@@ -35,7 +35,9 @@ function _bc_fields(mesh, TF)
     U = VectorField(mesh)
     U.x.values .= TF(0.7); U.y.values .= TF(0.3)
     scalar(v) = (f = ScalarField(mesh); f.values .= TF(v); f)
-    (; U, Uf=FaceVectorField(mesh), k=scalar(0.05), omega=scalar(100), nut=scalar(1e-4),
+    mdotf = FaceScalarField(mesh)
+    mdotf.values .= TF(0.1)
+    (; U, Uf=FaceVectorField(mesh), mdotf, k=scalar(0.05), omega=scalar(100), nut=scalar(1e-4),
         nu=ConstantScalar(TF(1e-5)), rho=ConstantScalar(one(TF)))
 end
 

@@ -61,9 +61,9 @@ all_face_rows!(bc, args, fIDs, start) = foreach(fID -> XCALibre.Discretise._face
 TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" begin
     m = CT_MESH
     U = VectorField(m); U.x.values .= 0.7
-    bcs = specialise(bind_data(assign(region=m, (U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
-        Symmetry(:bottom), Zerogradient(:top)],)), (; U), m).U, U, m, :U)
     mdotf = FaceScalarField(m)
+    bcs = specialise(bind_data(assign(region=m, (U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
+        Symmetry(:bottom), Zerogradient(:top)],)), (; U, mdotf), m).U, U, m, :U)
     eqn = (Divergence{Upwind}(mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
         VectorEquation(U, bcs)
     A = XCALibre.ModelFramework._A(eqn)

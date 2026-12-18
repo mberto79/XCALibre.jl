@@ -111,7 +111,6 @@ end
 # NEW SECTION. Support checked at bind
 
 function _check_support(A, region, transient)
-    _check_writes(A, region)
     is_distributed_mesh(region.domain) && _check_distributed(A, region.models)
     hasproperty(region.numerics, :schemes) &&
         _check_time_schemes(A, _time_schemes(region.numerics.schemes), transient)
@@ -151,12 +150,14 @@ end
 
 # the run log holds the equations bound with `region=` during setup
 function _bind(region, algorithm, options, hardware)
+    _check_writes(typeof(algorithm), region)
     state = (; region, model=region.models, config=region.numerics, options...)
     parts = _launched(() -> setup(algorithm, state), hardware)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
     bound = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
     models = map(first, bound)
+    warn_lagged_reads(algorithm, models)
     prepend!(region.initial, [() -> derived!(m) for m ∈ models]) # the algorithm's explicit terms read the derived fields
     Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region),
         RunLog{typeof(region.clock.time)}((region.equations...,))
@@ -253,8 +254,7 @@ function step!(sim::Simulation; dt=nothing)
             begin_step!(sim; dt)
             for pass ∈ 1:sim.outer_loops
                 clock.pass = pass
-                # no model updates at BeforeFlow() in this release, so the pass start is right after that slot
-                prepare_boundaries!(sim.region)
+                isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(sim.region)
                 iterate!(solver)
             end
             end_step!(sim)
@@ -287,7 +287,8 @@ end
     begin_step!(sim)
 
 Advances the clock by one step: the step count, the time step and the time. In a transient run it
-then starts the step of the region's old levels (`on_step_start!`, then shift and predict).
+then starts the step of the region's old levels (`on_step_start!`, then shift and predict). Then
+`begin_step!` of each model.
 """
 function begin_step!(sim::Simulation; dt=nothing)
     c = sim.clock
@@ -299,6 +300,7 @@ function begin_step!(sim::Simulation; dt=nothing)
     c.land = _next_time(sim.due.output)
     sets_time(solver) || _advance_time!(sim, c, dt)
     begin_boundaries_step!(region_boundaries(sim.region), c)
+    foreach(begin_step!, solver.models)
     nothing
 end
 

@@ -3,18 +3,17 @@
 
 import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
-using XCALibre.Driver: default_algorithm, Output
+using XCALibre.Driver: default_algorithm, Output, accepts, built_on
 using XCALibre.Simulate: output!
-using XCALibre.ModelFramework: Declared
+using XCALibre.ModelFramework: Declared, fields, params
 
 # the models of today's Physics, energy first: its equation comes before the turbulence ones; the material last, as
 # its properties are updated after the turbulence model
-Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)..., _declared(_material(m))...)
+Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)..., _declared(params(_material(m), value_type(m.domain)))...,
+    map(d -> d.params, m.models)...)
 _declared(d::Declared) = (d.params,)
 _declared(m::AbstractMaterial) = (m,)
 _declared(_) = ()
-_part(d::Declared) = d.params
-_part(p) = p
 _material(m::Physics) = something(ModelPhysics.material(m.fluid), ModelPhysics.material(m.solid), Some(nothing))
 
 # NEW SECTION. Run-time post-processing of today's cases
@@ -71,7 +70,10 @@ _legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 # NEW SECTION. Fields of today's Physics written with the results
 
 # what the removed save_output methods wrote, in their order, until models declare their output (7a)
-function _legacy_output(m::Physics)
+_legacy_output(m::Physics) = (_part_output(m)..., Iterators.flatten(map(_declared_output, m.models))...)
+_declared_output(d::Declared) = (n => getproperty(d, n) for (n, s) ∈ pairs(fields(d.params)) if s isa FieldSpec && s.output)
+function _part_output(m::Physics)
+    m.fluid === nothing && m.solid === nothing && return ()
     m.energy isa Declared{<:Conduction} && return (:T => m.energy.T,)
     m.momentum isa EFM && return (:U => m.momentum.U, :h => m.momentum.h) # the film algorithm adds w
     (:U => m.momentum.U, :p => m.momentum.p, _legacy_output(m.turbulence, m)...)
@@ -90,11 +92,12 @@ _legacy_output(::Union{Smagorinsky,WALE}, t, m) = (:nut => t.nut, (m.fluid isa I
 
 # NEW SECTION. Algorithm of today's dispatch
 
-# the default algorithm of the case (energy, then momentum, then fluid), with today's keywords
+# the default algorithm of the case, asked of the parts in order (flow: today's momentum then fluid; energy;
+# then ModelLoop for models), with today's keywords
 function _legacy_algorithm(model::Physics; algorithm=nothing, kwargs...)
     algorithm === nothing || return algorithm
-    a = something(default_algorithm(_part(model.energy), model.time), default_algorithm(model.momentum, model.time),
-        default_algorithm(model.fluid, model.time), Some(nothing))
+    a = something(default_algorithm(model.momentum, model.time), default_algorithm(model.fluid, model.time),
+        default_algorithm(params(model.energy), model.time), isempty(model.models) ? nothing : ModelLoop(), Some(nothing))
     a === nothing && throw(ArgumentError("no algorithm on the driver for a " *
         "$(nameof(typeof(model.fluid))) $(nameof(typeof(model.time))) case"))
     _with_keywords(a, values(kwargs))
@@ -108,6 +111,30 @@ function _set(a, kw)
     names = filter(∈(fieldnames(typeof(a))), keys(kw))
     isempty(names) ? a : typeof(a).name.wrapper(; (n => (n ∈ names ? kw[n] : getfield(a, n)) for n ∈ fieldnames(typeof(a)))...)
 end
+
+# NEW SECTION. Bind checks of today's Physics parts (section 12.1), each error listing the valid choices
+
+const _HE = "Energy{SensibleEnthalpy}(Tref=...) or Energy{InternalEnergy}(Tref=...)"
+function _check_parts(m::Physics)
+    e = params(m.energy)
+    m.turbulence === nothing || m.fluid !== nothing || _refuse("a turbulence model needs a fluid: give `fluid=Fluid{...}(...)`")
+    ModelPhysics.compressible(m.fluid) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
+        _refuse("a $(nameof(typeof(m.fluid))) flow needs an energy model that gives T: $_HE")
+    e isa Conduction && m.solid === nothing &&
+        _refuse("Energy{Conduction}() needs a solid for rho, cp and k: give `solid=Solid{Uniform}(...)` or `Solid{NonUniform}(...)`")
+    nothing
+end
+function _check_algorithm(m::Physics, algorithm)
+    A = typeof(algorithm)
+    part = _algorithm_part(m, Val(built_on(A)))
+    accepts(A, part) || _refuse("$(nameof(A)) does not solve the $(nameof(typeof(part))) $(built_on(A)) part: use " *
+        join(("$(nameof(B))()" for B ∈ XCALibre.components().algorithms if built_on(B) === built_on(A) && accepts(B, part)), " or "))
+    nothing
+end
+_refuse(msg) = throw(ArgumentError(msg))
+_algorithm_part(m, ::Val{:flow}) = m.momentum isa EFM ? m.momentum : m.fluid
+_algorithm_part(m, ::Val{:energy}) = params(m.energy)
+_algorithm_part(m, _) = nothing
 
 # NEW SECTION. Today's results and post-processing input
 
@@ -166,7 +193,9 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     mesh = model.domain
     TF = value_type(mesh)
     _check_keywords(kwargs)
+    _check_parts(model)
     algorithm = _legacy_algorithm(model; kwargs...)
+    _check_algorithm(model, algorithm)
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword

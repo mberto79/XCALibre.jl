@@ -115,12 +115,9 @@ end
 end
 
 # NEW SECTION: explicit face fluxes of a Laplacian
-# A bound Laplacian is implicit over n⋅d (face_gDiff); its `grad` slot holds a tuple of explicit parts whose face
-# fluxes (out of the owner cell) go to the right-hand side: interior faces in the assembly face loop, boundary
-# faces in the lowering of each boundary law.
+# `grad` of a bound Laplacian: explicit parts whose face fluxes go to the right-hand side (assembly loop, boundary laws)
 
-# floor on the projection of dPN onto the face normal: past it the correction is clamped,
-# trading the exact face gradient for a bounded explicit source
+# floor on dPN⋅n/|dPN|: past it the correction is clamped, a bounded explicit source in place of the exact gradient
 const MIN_PROJECTED_DELTA_RATIO = 0.05
 
 """
@@ -178,7 +175,8 @@ end
 
 # the explicit flux of a Laplacian's parts at a face (`nothing`: none); interior and boundary faces by arity
 @inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
-@inline _explicit_sum(parts::Tuple, args...) = _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
+@inline _explicit_sum(parts::Tuple, args...) =
+    _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
 @inline _add_flux(a, b) = a + b
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b

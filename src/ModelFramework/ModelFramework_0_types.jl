@@ -15,8 +15,7 @@ abstract type AbstractEquation end
 
 # Base Operator
 
-# `grad` holds what the term's explicit face flux reads: the cell gradient of `phi` for a convection scheme with a
-# correction, the tuple of explicit parts of a Laplacian (`nothing` otherwise)
+# `grad`: what the explicit face flux reads (∇phi of corrected convection, explicit parts of a Laplacian, or nothing)
 struct Operator{F,P,S,T,G} <: AbstractOperator
     flux::F
     phi::P 

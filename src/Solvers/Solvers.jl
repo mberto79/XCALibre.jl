@@ -20,7 +20,7 @@ using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, predict!,
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared
+using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, derived!
 import XCALibre.ModelFramework: contract
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,

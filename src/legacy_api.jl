@@ -7,10 +7,13 @@ using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
 using XCALibre.ModelFramework: Declared
 
-# the models of today's Physics, energy first: its equation comes before the turbulence ones
-Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)...)
+# the models of today's Physics, energy first: its equation comes before the turbulence ones; the material last, as
+# its properties are updated after the turbulence model
+Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)..., _declared(_material(m))...)
 _declared(d::Declared) = (d.params,)
+_declared(m::AbstractMaterial) = (m,)
 _declared(_) = ()
+_material(m::Physics) = something(ModelPhysics.material(m.fluid), ModelPhysics.material(m.solid), Some(nothing))
 
 # NEW SECTION. Run-time post-processing of today's cases
 

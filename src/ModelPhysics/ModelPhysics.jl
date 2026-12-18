@@ -39,6 +39,7 @@ include("3_physics_API.jl")
 include("Energy/Energy.jl")
 
 include("2_solid_models.jl")
+include("2_materials.jl")
 
 include("Turbulence/Turbulence.jl")
 

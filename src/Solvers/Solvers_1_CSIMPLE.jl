@@ -153,7 +153,7 @@ function compressible_start!(solver)
     @. rhof.values = Psif.values * solver.pf.values
     interpolate!(Uface)
     first_flux!(mdotf, model.momentum, mesh, Uface.result, rhof)
-    update_viscosity!(model.fluid, model.energy, config)
+    derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = nueff.values * rhof.values
@@ -209,7 +209,6 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_viscosity!(model.fluid, model.energy, config)
     update_nueff!(solver.nueff, model.fluid.nuf, model.turbulence)
     update_density!(solver)
     dynamic_viscosity!(model, solver.nueff, solver.mueff)

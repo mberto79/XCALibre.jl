@@ -216,7 +216,7 @@ end
     # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
     @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=RANS{KOmegaSST}(walls=(:bottom,)), variant=true)
-        rans = only(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
+        rans = first(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
         gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients) # the model refreshes the raw ones
         @test gk !== rans.∇k && gk.raw === rans.∇k && gω.raw === rans.∇ω
     end

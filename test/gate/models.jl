@@ -133,18 +133,22 @@ if !is_distributed(TB)
         end
     end
 
-    @testset "Sutherland viscosity" begin
+    @testset "Sutherland viscosity; test_material" begin
         m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
         model = Physics(time=Steady(), fluid=Fluid{WeaklyCompressible}(nu=Viscosity{SutherlandViscosity}(mu_ref=mu,
             T_ref=Tr, S=S), cp=1000.0, gamma=1.4, Pr=0.7), turbulence=RANS{Laminar}(),
             energy=Energy{SensibleEnthalpy}(Tref=Tr), domain=m)
         initialise!(model.fluid.rho, 2.0)
+        (; nu, nuf, rho) = model.fluid
+        gas = XCALibre.ModelFramework.Bound(MP.material(model.fluid), (; nu, nuf, rho, model.energy.T), nothing)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
-            update_viscosity!(model.fluid, model.energy, cfg(TB))
+            XCALibre.ModelFramework.update!(gas)
             @test all(Array(model.fluid.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
+        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (MP.material(model.fluid),
+            MP.Newtonian(1e-3, 1.0), MP.ConductingSolid(8000.0, 500.0, 16.0)))
     end
 end
 

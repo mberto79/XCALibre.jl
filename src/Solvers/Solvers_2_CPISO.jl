@@ -48,7 +48,7 @@ function setup(algorithm::CPISO, state)
     clock = region.clock
     # the old level of the pressure equation before anything changes rho or Psi
     on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
-    predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff, config))
+    predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
 end
@@ -112,13 +112,12 @@ function iterate!(solver::Bound{<:CPISO})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_effective_viscosity!(model, solver.nueff, solver.mueff, config)
+    update_effective_viscosity!(model, solver.nueff, solver.mueff)
     update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # molecular, effective and dynamic viscosities from the current fields
-function update_effective_viscosity!(model, nueff, mueff, config)
-    update_viscosity!(model.fluid, model.energy, config)
+function update_effective_viscosity!(model, nueff, mueff)
     update_nueff!(nueff, model.fluid.nuf, model.turbulence)
     dynamic_viscosity!(model, nueff, mueff)
 end

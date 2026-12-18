@@ -1,10 +1,12 @@
 export FieldAverage
 
-# NEW SECTION. Accumulators: running means of the samples taken in their window, with weights 1/n
+# NEW SECTION. Accumulators: running means of the samples taken in their window, weighted by time
 
 # a monitor that averages samples: FieldAverage, FieldRMS, ReynoldsStress; the constructor records the field's name
 # and the window, setup allocates (fields `nothing` until then)
 abstract type AbstractAccumulator <: AbstractMonitor end
+
+accumulates(::Type{<:AbstractAccumulator}) = true
 
 # a new simulation starts a new average; its arrays are carried from step to step
 function setup(m::AbstractAccumulator, region)
@@ -13,9 +15,17 @@ function setup(m::AbstractAccumulator, region)
     foreach(((n, f),) -> restart_data!(region, n, f), accumulated_fields(b))
     b
 end
-checkpoint_state(m::AbstractAccumulator) = (samples=m.samples[],)
-restore_state!(m::AbstractAccumulator, data) = (m.samples[] = data.samples; nothing)
-_next_sample!(m::AbstractAccumulator) = (m.samples[] += 1)
+checkpoint_state(m::AbstractAccumulator) = (weight=m.weight[],)
+restore_state!(m::AbstractAccumulator, data) = (m.weight[] = data.weight; nothing)
+
+# each sample weighs the step it closes (one per iteration of a steady run); W accumulates on the host in Float64
+function update!(m::AbstractAccumulator, region)
+    w = Float64(region.clock.dt)
+    w > 0 || return nothing # a sample without weight changes nothing
+    W = m.weight[] += w
+    _accumulate!(m, eltype(first(_components(m.mean)).values)(w/W))
+    nothing
+end
 
 # the cell field a monitor names; the field-object form reaches setup only outside run!(model, config)
 function _monitor_field(region, m)
@@ -31,13 +41,6 @@ _like(f::ScalarField) = ScalarField(f.mesh)
 _like(f::VectorField) = VectorField(f.mesh)
 _like(f) = throw(ArgumentError("Unsupported field type: $(typeof(f))"))
 
-function _update_running_mean!(stored_field_vals, current_vals, n)
-    a = 1.0 / n
-    b = 1.0 - a
-    @. stored_field_vals = b * stored_field_vals + a * current_vals
-    return nothing
-end
-
 # NEW SECTION. Field average
 
 struct FieldAverage{F,T,S,N} <: AbstractAccumulator
@@ -47,7 +50,7 @@ struct FieldAverage{F,T,S,N} <: AbstractAccumulator
     start
     stop
     every
-    samples::N
+    weight::N
     source::S
 end
 
@@ -62,7 +65,7 @@ end
     stop::Union{Real,Nothing},
     update_interval::Union{Real,Nothing})
 
-Time average of a field. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates the average when it is built.
+Time average of a field, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates the average when it is built.
 
 # Input arguments 
 - `field` the `VectorField` or `ScalarField` to be averaged, e.g , `model.momentum.U`, or its name, e.g. `:U`.
@@ -71,17 +74,15 @@ Time average of a field. Once created, should be passed to the `Configuration` o
 # Optional arguments
 - `start::Union{Real,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
 - `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the time average of the field is updated and stored (default value is 1 i.e average updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
+- `update_interval::Union{Real,Nothing}` has no effect on the result: the average takes every time step (iteration) of its window, each weighted by its time step (by one in steady runs). The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
 FieldAverage(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,
     update_interval::Union{Real,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
 
-_bound(m::FieldAverage, φ) = FieldAverage(m.field, m.name, _like(φ), m.start, m.stop, m.every, Ref(0), φ)
+_bound(m::FieldAverage, φ) = FieldAverage(m.field, m.name, _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
 
-function update!(avg::FieldAverage, region)
-    n = _next_sample!(avg)
-    foreach((m, f) -> _update_running_mean!(m.values, f.values, n), _components(avg.mean), _components(avg.source))
-end
+_accumulate!(avg::FieldAverage, α) =
+    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), _components(avg.mean), _components(avg.source))
 
 outputs(avg::FieldAverage) = (avg.name => avg.mean,)
 accumulated_fields(avg::FieldAverage) = (Symbol(avg.name) => avg.mean,)

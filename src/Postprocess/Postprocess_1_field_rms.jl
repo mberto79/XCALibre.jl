@@ -4,12 +4,11 @@ struct FieldRMS{F,T,S,N} <: AbstractAccumulator
     field::F
     name::String
     mean::T
-    mean_sq::T
     rms::T
     start
     stop
     every
-    samples::N
+    weight::N
     source::S
 end
 
@@ -23,7 +22,7 @@ end
     start::Union{Real,Nothing},
     stop::Union{Real,Nothing},
     update_interval::Union{Real,Nothing})
-Root mean square of the fluctuations of a field over the averaging window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
+Root mean square of the fluctuations of a field over the averaging window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
 - `field` the `VectorField` or `ScalarField`, e.g , `model.momentum.U`, or its name, e.g. `:U`.
@@ -33,23 +32,26 @@ Root mean square of the fluctuations of a field over the averaging window. Once 
 # Optional arguments
 - `start::Union{Real,Nothing}` optional keyword which specifies the start of the RMS calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
 - `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the RMS calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the RMS of the field is updated and stored (default value is 1 i.e RMS updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
+- `update_interval::Union{Real,Nothing}` has no effect on the result: the RMS takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
 FieldRMS(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,
     update_interval::Union{Real,Nothing}=nothing) =
-    FieldRMS(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
+    FieldRMS(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
 
-_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0), φ)
+_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
 
-function update!(RMS::FieldRMS, region)
-    n = _next_sample!(RMS)
-    for (m, s, r, f) ∈ zip(_components(RMS.mean), _components(RMS.mean_sq), _components(RMS.rms), _components(RMS.source))
-        _update_running_mean!(m.values, f.values, n)
-        _update_running_mean!(s.values, f.values .^ 2, n)
-        z = zero(eltype(r.values))
-        @. r.values = sqrt(max(s.values - m.values^2, z))
+_accumulate!(r::FieldRMS, α) = foreach((m, s, x) -> _rms!(m, s, x, α), _components(r.mean), _components(r.rms), _components(r.source))
+
+# weighted Welford update of the variance, kept as its root: var' = (1 - α)(var + α d²), d from the old mean
+function _rms!(m, s, x, α)
+    foreach_cell(m) do i
+        @inbounds begin
+            d = x[i] - m[i]
+            m[i] += α*d
+            s[i] = sqrt((1 - α)*(s[i]^2 + α*d^2))
+        end
     end
 end
 
 outputs(RMS::FieldRMS) = (RMS.name => RMS.rms,)
-accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_mean) => m.mean, Symbol(m.name, :_mean_sq) => m.mean_sq)
+accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_mean) => m.mean)

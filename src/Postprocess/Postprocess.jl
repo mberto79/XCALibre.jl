@@ -20,7 +20,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: Clock, restart_data!, restart_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
-import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file
+import XCALibre.Driver: setup, update!, row, outputs, checkpoint_state, restore_state!, series_file, accumulates
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")

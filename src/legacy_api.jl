@@ -13,13 +13,13 @@ _legacy_monitors(::Nothing, a...) = ()
 _legacy_monitors(m, a...) = (_legacy_monitor(m, a...),)
 _legacy_monitors(ms::AbstractVector, a...) = Tuple(_legacy_monitor(m, a...) for m ∈ ms)
 
-# today's bare numbers become schedules: flow time in a transient run, converted with the first time step, iterations
-# in a steady one; the window is start:every:stop. A field object becomes its name among `fields`
+# today's bare numbers become schedules: flow time in a transient run, checked against the clock each step, iterations
+# in a steady one. A field object becomes its name among `fields`
 const _WINDOWED = Union{FieldAverage,FieldRMS,ReynoldsStress,Qcriterion,Probe}
-_legacy_monitor(m, transient, dt, iterations, fields=(;)) = m
-function _legacy_monitor(m::_WINDOWED, transient, dt, iterations, fields=(;))
-    start, stop, every = transient ? _time_window(m, dt, iterations) : _iteration_window(m, iterations)
-    w = (start=AtIteration(start), stop=AtIteration(stop), every=Iterations(every), field=_field_name(m.field, fields))
+_legacy_monitor(m, transient, iterations, fields=(;)) = m
+function _legacy_monitor(m::_WINDOWED, transient, iterations, fields=(;))
+    start, stop, every = transient ? _time_window(m) : _iteration_window(m, iterations)
+    w = (; start, stop, every, field=_field_name(m.field, fields))
     typeof(m).name.wrapper((get(w, f, getfield(m, f)) for f ∈ fieldnames(typeof(m)))...)
 end
 
@@ -30,16 +30,15 @@ function _field_name(φ, fields)
     i
 end
 
-function _time_window(m, dt, iterations)
+function _time_window(m)
     m.start === nothing || m.start >= 0 || throw(ArgumentError("Start must be a value ≥ 0 (got $(m.start))"))
     m.stop === nothing || m.stop >= 0 || throw(ArgumentError("stop must be ≥ 0 (got $(m.stop))"))
     m.every === nothing || m.every > 0 || throw(ArgumentError("update interval must be > 0 (got $(m.every))"))
-    start = m.start === nothing ? 1 : clamp(ceil(Int, m.start/dt), 1, iterations)
-    stop = m.stop === nothing ? iterations : clamp(floor(Int, m.stop/dt), 1, iterations)
-    every = m.every === nothing ? 1 : max(1, floor(Int, m.every/dt))
-    stop >= start || throw(ArgumentError("After conversion with dt=$dt the averaging window is empty (start = $start, stop = $stop)"))
-    start, stop, every
+    m.start === nothing || m.stop === nothing || m.stop >= m.start ||
+        throw(ArgumentError("stop ($(m.stop)) must be ≥ start ($(m.start))"))
+    _maybe(AtTime, m.start), _maybe(AtTime, m.stop), m.every === nothing ? Iterations(1) : TimeInterval(m.every)
 end
+_maybe(T, x) = x === nothing ? nothing : T(x)
 
 function _iteration_window(m, iterations)
     for (f, what) ∈ ((:start, "start"), (:stop, "stop"), (:every, "update_interval"))
@@ -51,7 +50,7 @@ function _iteration_window(m, iterations)
     start, stop, every = something(m.start, 1), something(m.stop, iterations), something(m.every, 1)
     stop >= start || throw(ArgumentError("stop iteration needs to be ≥ start  (got start = $start, stop = $stop)"))
     stop <= iterations || throw(ArgumentError("stop ($stop) must be ≤ iterations ($iterations)"))
-    start, stop, every
+    AtIteration(start), AtIteration(stop), Iterations(every)
 end
 
 # NEW SECTION. Fields of today's Physics, by name
@@ -168,7 +167,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
-    monitors = _legacy_monitors(config.postprocess, transient, clock.dt, runtime.iterations, region.fields)
+    monitors = _legacy_monitors(config.postprocess, transient, runtime.iterations, region.fields)
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     writer = _legacy_writer(output, runtime.write_interval)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,

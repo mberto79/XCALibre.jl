@@ -4,12 +4,11 @@ struct ReynoldsStress{F,T,T2,S,N} <: AbstractAccumulator
     field::F
     name::String
     mean::T
-    mean_sq::T2
     rs::T2
     start
     stop
     every
-    samples::N
+    weight::N
     source::S
 end
 
@@ -22,7 +21,7 @@ end
     start::Union{Real,Nothing},
     stop::Union{Real,Nothing},
     update_interval::Union{Real,Nothing})
-Reynolds Stress Tensor over the calculation window. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
+Reynolds Stress Tensor over the calculation window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
 - `field`, must be `model.momentum.U` (or `:U`)
@@ -30,44 +29,37 @@ Reynolds Stress Tensor over the calculation window. Once created, should be pass
 # Optional arguments
 - `start::Union{Real,Nothing}` optional keyword which specifies the start of the Reynolds Stress Tensor calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
 - `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the Reynolds Stress Tensor calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the Reynolds Stress Tensor is updated and stored (default value is 1 i.e Reynolds Stress Tensor updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
+- `update_interval::Union{Real,Nothing}` has no effect on the result: the tensor takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
 function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Union{Real,Nothing}=nothing,
         stop::Union{Real,Nothing}=nothing, update_interval::Union{Real,Nothing}=nothing)
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    ReynoldsStress(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
+    ReynoldsStress(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
 end
 
 function _bound(m::ReynoldsStress, φ)
     U = _vector_field(m, φ)
-    ReynoldsStress(m.field, m.name, VectorField(U.mesh), SymmetricTensorField(U.mesh), SymmetricTensorField(U.mesh),
-        m.start, m.stop, m.every, Ref(0), U)
+    ReynoldsStress(m.field, m.name, VectorField(U.mesh), SymmetricTensorField(U.mesh), m.start, m.stop, m.every, Ref(0.0), U)
 end
 
-function update!(RS::ReynoldsStress, region)
-    n = _next_sample!(RS)
-    current_field = RS.source
-    _update_running_mean!(RS.mean.x.values, current_field.x.values, n)
-    _update_running_mean!(RS.mean.y.values, current_field.y.values, n)
-    _update_running_mean!(RS.mean.z.values, current_field.z.values, n)
-
-    _update_running_mean!(RS.mean_sq.xx.values, current_field.x.values .^2,n)
-    _update_running_mean!(RS.mean_sq.xy.values, current_field.x.values .* current_field.y.values,n)
-    _update_running_mean!(RS.mean_sq.xz.values, current_field.x.values .* current_field.z.values,n)
-    _update_running_mean!(RS.mean_sq.yy.values, current_field.y.values .^2,n)
-    _update_running_mean!(RS.mean_sq.yz.values, current_field.y.values .* current_field.z.values,n)
-    _update_running_mean!(RS.mean_sq.zz.values, current_field.z.values .^2,n)
-
-    @. RS.rs.xx.values = RS.mean_sq.xx.values - RS.mean.x.values^2
-    @. RS.rs.xy.values = RS.mean_sq.xy.values - RS.mean.x.values * RS.mean.y.values
-    @. RS.rs.xz.values = RS.mean_sq.xz.values - RS.mean.x.values * RS.mean.z.values
-
-    @. RS.rs.yy.values = RS.mean_sq.yy.values - RS.mean.y.values^2
-    @. RS.rs.yz.values = RS.mean_sq.yz.values - RS.mean.y.values * RS.mean.z.values
-
-    @. RS.rs.zz.values = RS.mean_sq.zz.values - RS.mean.z.values^2
-    return nothing
+# weighted Welford update of the co-moments in one pass: rs' = (1 - α)(rs + α d dᵀ), d from the old mean
+function _accumulate!(RS::ReynoldsStress, α)
+    (; mean, rs, source) = RS
+    b = 1 - α
+    foreach_cell(mean.x) do i
+        @inbounds begin
+            d = source[i] - mean[i]
+            m = mean[i] + α*d
+            mean.x[i], mean.y[i], mean.z[i] = m[1], m[2], m[3]
+            rs.xx[i] = b*(rs.xx[i] + α*d[1]*d[1])
+            rs.xy[i] = b*(rs.xy[i] + α*d[1]*d[2])
+            rs.xz[i] = b*(rs.xz[i] + α*d[1]*d[3])
+            rs.yy[i] = b*(rs.yy[i] + α*d[2]*d[2])
+            rs.yz[i] = b*(rs.yz[i] + α*d[2]*d[3])
+            rs.zz[i] = b*(rs.zz[i] + α*d[3]*d[3])
+        end
+    end
 end
 
 outputs(RS::ReynoldsStress) = (RS.name => RS.rs,)
-accumulated_fields(m::ReynoldsStress) = (Symbol(m.name) => m.rs, Symbol(m.name, :_mean) => m.mean, Symbol(m.name, :_mean_sq) => m.mean_sq)
+accumulated_fields(m::ReynoldsStress) = (Symbol(m.name) => m.rs, Symbol(m.name, :_mean) => m.mean)

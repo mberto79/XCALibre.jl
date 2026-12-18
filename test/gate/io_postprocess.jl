@@ -234,7 +234,8 @@ end
 const PP_MESH = channel_mesh()
 const NSTEP, DT = 12, 1/1024
 const WINDOW = (start=3DT, stop=10DT, update_interval=2DT)
-const W_ITERS = 3:2:9
+const W_ITERS = 3:2:9 # rows of Qcriterion and Probe; the accumulators take every step of the window
+const A_ITERS = 3:10
 const PROBE_AT = [0.0231, 0.0123, 0.0]
 pp_inlet(c, t, i) = SVector(U_IN*(1 + 0.5cospi(2t/(NSTEP*DT))), 0.1U_IN*sinpi(2t/(NSTEP*DT)), 0.0)
 
@@ -290,10 +291,10 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
     @test length(S) == NSTEP
     Us, ps, Qs = first.(S), getindex.(S, 2), last.(S)
     comp(k, it) = [getindex.(Us[i], k) for i ∈ it]
-    cov(j, k) = mean_of([a .* b for (a, b) ∈ zip(comp(j, W_ITERS), comp(k, W_ITERS))]) .-
-        mean_of(comp(j, W_ITERS)) .* mean_of(comp(k, W_ITERS))
+    cov(j, k) = mean_of([a .* b for (a, b) ∈ zip(comp(j, A_ITERS), comp(k, A_ITERS))]) .-
+        mean_of(comp(j, A_ITERS)) .* mean_of(comp(k, A_ITERS))
     @test close_to(host_cells(TB, m, pp[1].mean), mean_of(Us); rtol=1e-12)
-    @test close_to(gather_cells(TB, m, pp[2].mean), mean_of(ps[W_ITERS]); rtol=1e-12)
+    @test close_to(gather_cells(TB, m, pp[2].mean), mean_of(ps[A_ITERS]); rtol=1e-12)
     g(f) = gather_cells(TB, m, f)
     @test all(maximum(cov(k, k)) > 1e-6U_IN^2 for k ∈ 1:2) # the inlet oscillates
     @test close_to(g(pp[3].rms.x).^2, cov(1, 1); rtol=1e-8) && close_to(g(pp[3].rms.y).^2, cov(2, 2); rtol=1e-8)
@@ -310,6 +311,69 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
         @test parse.(Float64, rowsU[end][2:4]) == Us[end][nearest]
         @test parse(Float64, rowsp[end][2]) == ps[last(W_ITERS)][nearest] && parse(Float64, rowsp[1][1]) ≈ 3DT
     end
+end
+
+# NEW SECTION: accumulators weighted by the time step
+# a mean of 10 with fluctuations of 0.01: mean_sq - mean^2 loses most digits in Float32
+const ACC_DT = (0.5, 0.25, 1.0, 0.125, 0.75, 0.375)
+acc_x(id, k) = 10 + 0.01sinpi(0.3k + 0.1id)
+acc_U(id, k) = SVector(acc_x(id, k), -2 + 0.02cospi(0.7k + 0.05id), 0.005sinpi(0.9k + 0.2id))
+cell_ids(tb, m) = is_distributed(tb) ? Array(m.orig_cells) : collect(eachindex(m.cells))
+set_cells!(f::ScalarField, v) = copyto!(f.values, v)
+set_cells!(f::VectorField, v) = foreach((c, k) -> copyto!(c.values, getindex.(v, k)), (f.x, f.y, f.z), 1:3)
+weighted(w, xs) = sum(w .* xs)/sum(w)
+
+@testset "FieldAverage, FieldRMS, ReynoldsStress weight samples by their step: Float64 and Float32" begin
+    for (F, rtol) ∈ ((Float64, 1e-12), (Float32, 1e-3))
+        m = backend_mesh(TB, convert_mesh_float(PP_MESH, F))
+        U, p, ids = VectorField(m), ScalarField(m), cell_ids(TB, m)
+        region = Region(:main, m, Clock(F), (; U, p), (hardware=backend_hardware(TB),))
+        a, r, rs = setup.((FieldAverage(:U; name="a"), FieldRMS(:p; name="r"), ReynoldsStress(:U)), Ref(region))
+        for (k, dt) ∈ enumerate(ACC_DT)
+            region.clock.dt = dt
+            set_cells!(p, F[acc_x(i, k) for i ∈ ids])
+            set_cells!(U, [F.(acc_U(i, k)) for i ∈ ids])
+            update!.((a, r, rs), Ref(region))
+        end
+        @test checkpoint_state(a).weight == sum(Float64.(F.(ACC_DT)))
+        w = Float64.(F.(ACC_DT))
+        n = length(PP_MESH.cells)
+        xs = [Float64.(F.(acc_x.(1:n, k))) for k ∈ eachindex(ACC_DT)]
+        Us = [[Float64.(F.(acc_U(i, k))) for i ∈ 1:n] for k ∈ eachindex(ACC_DT)]
+        Um, xm = weighted(w, Us), weighted(w, xs)
+        @test close_to(host_cells(TB, m, a.mean), Um; rtol=rtol/10)
+        @test close_to(gather_cells(TB, m, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol)
+        @test close_to(host_cells(TB, m, rs.rs), weighted(w, [[(u - um)*(u - um)' for (u, um) ∈ zip(v, Um)] for v ∈ Us]); rtol)
+    end
+end
+
+# p after every step, with the step it closes
+struct Sampler{B,M,S} <: AbstractMonitor
+    tb::B
+    mesh::M
+    p::S
+    samples::Vector{Any}
+end
+update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock.dt, gather_cells(r.tb, r.mesh, r.p))); nothing)
+
+@testset "accumulators over uneven steps: a window in flow time, the first sample weighted by its whole step" begin
+    model, config = incompressible(TB; iterations=8, transient=true)
+    dts = 2e-4 .* (1, 0.5, 2, 0.25, 1.5, 3, 0.75, 1)
+    rec = Sampler(TB, model.domain, model.momentum.p, Any[])
+    (; p) = model.momentum
+    window = (start=4e-4, stop=1.7e-3) # opens in the third step, closes after the sixth
+    ms = [FieldAverage(p; name="p_mean", window...), FieldRMS(p; name="p_rms", window..., update_interval=6e-4), rec]
+    dir = shared_dir(TB)
+    sim = cd(() -> quietly(() -> Simulation(model, with_monitors(config, ms))), dir)
+    cd(() -> quietly(() -> (start_run!(sim); foreach(dt -> step!(sim; dt), dts); finish!(sim))), dir)
+    a, r = sim.monitors[1].monitor, sim.monitors[2].monitor
+    S = filter(s -> s[1] + 1e-6s[2] >= window.start && s[1] - 1e-6s[2] <= window.stop, rec.samples)
+    @test length(S) == 4 && S[1][2] == 4e-4
+    w, xs = [s[2] for s ∈ S], [s[3] for s ∈ S]
+    xm = weighted(w, xs)
+    @test checkpoint_state(a).weight ≈ sum(w) && checkpoint_state(r).weight ≈ sum(w)
+    @test close_to(gather_cells(TB, model.domain, a.mean), xm; rtol=1e-12)
+    @test close_to(gather_cells(TB, model.domain, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol=1e-8)
 end
 
 # NEW SECTION: the monitor contract on every backend
@@ -394,18 +458,17 @@ end
 
 # NEW SECTION: host-only rows
 if TB.name === :cpu
-    @testset "every accumulator converts its window: time when transient, iterations when steady" begin
+    @testset "today's windows: flow time when transient, iterations when steady" begin
         U = VectorField(PP_MESH)
-        window(o) = (o.start.n, o.stop.n, o.every.n)
-        tr, st = true, false
-        conv(o, transient, dt) = XCALibre._legacy_monitor(o, transient, dt, 20, (; U))
+        window(o) = (o.start, o.stop, o.every)
+        conv(o, transient) = XCALibre._legacy_monitor(o, transient, 20, (; U))
         for make ∈ (kw -> FieldAverage(U; name="a", kw...), kw -> FieldRMS(U; name="r", kw...), kw -> ReynoldsStress(U; kw...),
                 kw -> Qcriterion(U; kw...), kw -> quietly(() -> Probe(U, PP_MESH; location=PROBE_AT, name="p", kw...)))
-            @test window(conv(make((;)), tr, DT)) == (1, 20, 1)
-            @test window(conv(make(WINDOW), tr, DT)) == (3, 10, 2)
-            @test window(conv(make((start=25DT,)), tr, DT)) == (20, 20, 1) # clamped
-            @test window(conv(make((start=2, stop=8, update_interval=3)), st, 1)) == (2, 8, 3)
-            @test_throws ArgumentError conv(make((start=2.5,)), st, 1)
+            @test window(conv(make((;)), true)) == (nothing, nothing, Iterations(1))
+            @test window(conv(make(WINDOW), true)) == (AtTime(3DT), AtTime(10DT), TimeInterval(2DT))
+            @test_throws "must be ≥ start" conv(make((start=2DT, stop=DT)), true)
+            @test window(conv(make((start=2, stop=8, update_interval=3)), false)) == (AtIteration(2), AtIteration(8), Iterations(3))
+            @test_throws ArgumentError conv(make((start=2.5,)), false)
         end
     end
 
@@ -432,9 +495,9 @@ if TB.name === :cpu
         # today's field-object form holds the caller's field and becomes its name when bound by run!(model, config)
         a = FieldAverage(U; name="a")
         @test a.field === U && a.mean === nothing
-        b = XCALibre._legacy_monitor(a, false, 1, 4, (; p=ScalarField(PP_MESH), U))
+        b = XCALibre._legacy_monitor(a, false, 4, (; p=ScalarField(PP_MESH), U))
         @test b.field === :U && b.start == AtIteration(1) && b.every == Iterations(1)
-        @test_throws "not a field of the model" XCALibre._legacy_monitor(a, false, 1, 4, (; p=ScalarField(PP_MESH)))
+        @test_throws "not a field of the model" XCALibre._legacy_monitor(a, false, 4, (; p=ScalarField(PP_MESH)))
         @test_throws "by name" setup(a, Region(:main, PP_MESH, Clock(Float64), (; U), (;)))
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
     end

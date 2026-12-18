@@ -16,7 +16,7 @@ XCALibre.jl can output simulation results to either `VTK` compliant formats or `
 
 Although [ParaView](https://www.paraview.org/) offers considerable flexibility for postprocessing results, users may also wish to carry out more advanced or different analyses on their CFD results. At present XCALibre.jl offers a limited set of built-in runtime postprocessing functions, currently these include time averaging a scalar or vector field over a specified range of iterations, and also the root mean square (RMS) of the fluctuations of a field. 
 ### Example: Calculate runtime averaged field 
-As an example, to average any Scalar or Vector field an instance of `FieldAverage` must be created. For transient simulations this is a time average and for steady simulations it is an average over iterations. 
+As an example, to average any Scalar or Vector field an instance of `FieldAverage` must be created. For transient simulations this is a time average, each time step weighted by its length, and for steady simulations it is an average over iterations. 
 ```@docs; canonical=false
 FieldAverage
 ```

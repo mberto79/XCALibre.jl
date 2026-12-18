@@ -23,9 +23,9 @@ end
 
     #optional keyword arguments
     output
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
 Probes an internal field during runtime and writes it out to a .csv file. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`. The nearest cell centre is found when the simulation is built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 
 # Input arguments 
@@ -38,12 +38,12 @@ Probes an internal field during runtime and writes it out to a .csv file. Once c
 
 # Optional arguments
 - `output` the format of the probe's file `<name>.csv`, `<name>.txt` or `<name>.dat` in the case directory: `CSV()` (default), `TXT()` or `TextTable()`
-- `start::Union{Real,Nothing}` optional keyword which specifies the start of the probe output window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the probe output window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the probe's field is output to file (default value is 1 i.e probe writes field value every iteration/timestep). 
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the probe output window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the probe output window. Default value is the last iteration/timestep. 
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` optional keyword which specifies how often the probe's field is output to file (default value is 1 i.e probe writes field value every iteration/timestep). 
 """
 function Probe(field, mesh_cpu=nothing; location::AbstractVector, name::AbstractString, output=CSV(),
-        start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing, update_interval::Union{Real,Nothing}=nothing)
+        start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing, update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing)
     length(location) == 3 || throw(ArgumentError("location must be a 3 element vector "))
     Probe(field, SVector{3,Float64}(location...), String(name), output, start, stop, update_interval, nothing, nothing)
 end

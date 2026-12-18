@@ -362,7 +362,8 @@ update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock
     rec = Sampler(TB, model.domain, model.momentum.p, Any[])
     (; p) = model.momentum
     window = (start=4e-4, stop=1.7e-3) # opens in the third step, closes after the sixth
-    ms = [FieldAverage(p; name="p_mean", window...), FieldRMS(p; name="p_rms", window..., update_interval=6e-4), rec]
+    ms = [FieldAverage(p; name="p_mean", window...), # today's bare flow times and the schedules they become
+        FieldRMS(p; name="p_rms", start=AtTime(window.start), stop=AtTime(window.stop), update_interval=TimeInterval(6e-4)), rec]
     dir = shared_dir(TB)
     sim = cd(() -> quietly(() -> Simulation(model, with_monitors(config, ms))), dir)
     cd(() -> quietly(() -> (start_run!(sim); foreach(dt -> step!(sim; dt), dts); finish!(sim))), dir)
@@ -469,6 +470,7 @@ if TB.name === :cpu
             @test_throws "must be ≥ start" conv(make((start=2DT, stop=DT)), true)
             @test window(conv(make((start=2, stop=8, update_interval=3)), false)) == (AtIteration(2), AtIteration(8), Iterations(3))
             @test_throws ArgumentError conv(make((start=2.5,)), false)
+            @test window(conv(make((start=AtTime(0.5), update_interval=Iterations(2))), true)) == (AtTime(0.5), nothing, Iterations(2))
         end
     end
 

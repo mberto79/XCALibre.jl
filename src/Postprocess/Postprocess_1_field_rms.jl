@@ -19,9 +19,9 @@ end
     name::String,
 
     #optional keyword arguments
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
 Root mean square of the fluctuations of a field over the averaging window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
@@ -30,12 +30,12 @@ Root mean square of the fluctuations of a field over the averaging window, each 
 
 
 # Optional arguments
-- `start::Union{Real,Nothing}` optional keyword which specifies the start of the RMS calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the RMS calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` has no effect on the result: the RMS takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the RMS calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the RMS calculation window. Default value is the last iteration/timestep. 
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the RMS takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
-FieldRMS(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,
-    update_interval::Union{Real,Nothing}=nothing) =
+FieldRMS(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) =
     FieldRMS(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
 
 _bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)

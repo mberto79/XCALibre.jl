@@ -61,9 +61,9 @@ end
     name::String,
 
     #optional keyword arguments
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
 
 Time average of a field, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates the average when it is built.
 
@@ -72,12 +72,12 @@ Time average of a field, each time step weighted by its length (each iteration b
 - `name::String` the name of the field to be averaged, e.g "U_mean", this is used only when exporting to .vtk format
 
 # Optional arguments
-- `start::Union{Real,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` has no effect on the result: the average takes every time step (iteration) of its window, each weighted by its time step (by one in steady runs). The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the average takes every time step (iteration) of its window, each weighted by its time step (by one in steady runs). The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
-FieldAverage(field; name::AbstractString, start::Union{Real,Nothing}=nothing, stop::Union{Real,Nothing}=nothing,
-    update_interval::Union{Real,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
+FieldAverage(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
 
 _bound(m::FieldAverage, φ) = FieldAverage(m.field, m.name, _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
 

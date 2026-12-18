@@ -18,21 +18,21 @@ end
     model.momentum.U; 
 
     #optional keyword arguments
-    start::Union{Real,Nothing},
-    stop::Union{Real,Nothing},
-    update_interval::Union{Real,Nothing})
+    start::Union{Real,AtIteration,AtTime,Nothing},
+    stop::Union{Real,AtIteration,AtTime,Nothing},
+    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
 Reynolds Stress Tensor over the calculation window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
 
 # Input arguments 
 - `field`, must be `model.momentum.U` (or `:U`)
 
 # Optional arguments
-- `start::Union{Real,Nothing}` optional keyword which specifies the start of the Reynolds Stress Tensor calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the Reynolds Stress Tensor calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Nothing}` has no effect on the result: the tensor takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the Reynolds Stress Tensor calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
+- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the Reynolds Stress Tensor calculation window. Default value is the last iteration/timestep. 
+- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the tensor takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
 """
-function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Union{Real,Nothing}=nothing,
-        stop::Union{Real,Nothing}=nothing, update_interval::Union{Real,Nothing}=nothing)
+function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Union{Real,AtIteration,AtTime,Nothing}=nothing,
+        stop::Union{Real,AtIteration,AtTime,Nothing}=nothing, update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing)
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
     ReynoldsStress(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
 end

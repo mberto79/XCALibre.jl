@@ -1,5 +1,4 @@
 export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
-export nonorthogonal_face_correction, nonorthogonal_flux
 
 # the config the internal assembly and boundary kernels still take
 _config(e::Equation) = (; hardware=launch_config(e.unknown).hardware)
@@ -11,10 +10,10 @@ Base.:-(g::Grad) = Source(g, -1)
     solve!(eqn, source; reference=nothing)
 
 Assembles and solves the bound equation `eqn` in this order: (pre-solve copies),
-assembly, boundary conditions, reference value, non-orthogonal correction, matrix relaxation, cell
-constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A pressure
-equation bound with `correctors = n` runs the sequence `n + 1` times; with a `Corrected()` Laplacian
-each pass adds the non-orthogonal correction from its gradient, refreshed before the pass. A vector unknown is solved component by component.
+assembly (with the explicit face fluxes of its terms), boundary conditions, reference value, matrix
+relaxation, cell constraints, preconditioner, linear solve; then the bounds and limits of the unknown. A
+pressure equation bound with `correctors = n` runs the sequence `n + 1` times, refreshing its gradient before
+each pass. A vector unknown is solved component by component.
 
 `source` is an extra explicit source of this solve of a vector unknown only, added at assembly and
 removed from the right-hand side after the last component: `solve!(U_eqn, -∇p)`. `reference` anchors cell 1
@@ -48,8 +47,6 @@ function _pass!(e, extra, reference)
     _assemble!(e, extra)
     apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
     setReference!(e.seam, reference, 1, config)
-    isnothing(e.correction) || nonorthogonal_face_correction(e.eqn, e.grad,
-        find_term(Laplacian, e).flux, config; correction=e.correction)
     _relax_matrix!(e, e.unknown, nothing)
     cell_constraints!(e.eqn, e.bcs, _mesh(e.unknown))
     _update_preconditioner!(e)
@@ -61,7 +58,6 @@ end
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
     U = e.unknown
-    _stress!(e.stress, e)
     _assemble!(e, extra)
     results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
     foreach(s -> _remove_source!(e, s), extra)
@@ -164,13 +160,6 @@ function _corrector_pass!(e::Equation)
     nothing
 end
 
-_stress!(::Nothing, e) = nothing
-# once per step (spec 6.1): later outer passes reuse the explicit part
-function _stress!(s::StressPart, e)
-    s.explicit && first_pass(e.clock) || return nothing
-    transpose_stress!(s.work, s.mu, s.grad, s.bcs, e.clock.time, _config(e); cell_mueff=s.cell)
-end
-
 _apply_bounds!(::Nothing, e) = nothing
 _apply_bounds!(::NeighbourAverage, e) = bound!(e.unknown, e.eqn.equation.Fx, _config(e))
 
@@ -241,61 +230,5 @@ end
             ),
             mzero
         )
-    end
-end
-
-# NEW SECTION: non-orthogonal correction
-
-# floor on the projection of dPN onto the face normal: past it the correction is clamped,
-# trading the exact face gradient for a bounded explicit source
-const MIN_PROJECTED_DELTA_RATIO = 0.05
-
-# explicit non-orthogonal part of the Laplacian flux of an interior face: coefficient·A·(∇φ)_f⋅(n - e/(n⋅e))
-@inline function nonorthogonal_flux(face, cells, grad, coefficient)
-    (; ownerCells, area, normal, weight) = face
-    cID1, cID2 = ownerCells
-    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
-    dPN = cells[cID2].centre - cells[cID1].centre
-    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
-    coefficient*area*(gradi⋅(normal - dPN/projected_delta))
-end
-
-@inline store_face_correction!(::Nothing, fID, value) = nothing
-
-@inline function store_face_correction!(correction, fID, value)
-    @inbounds correction[fID] = value
-    nothing
-end
-
-function nonorthogonal_face_correction(eqn, grad, flux, config; correction=nothing)
-    mesh = grad.mesh
-    (; faces, cells, cell_faces, cell_nsign) = mesh
-
-    (; b) = eqn.equation
-
-    # each cell sums the corrections of its internal faces (no atomics): the sum is the same
-    # whatever the thread count, and each face's correction is evaluated alike from both cells
-    launch!(_nonorthogonal_face_correction, length(cells),
-        b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-end
-
-@kernel function _nonorthogonal_face_correction(
-    b, correction, grad, flux, faces, cells, cell_faces, cell_nsign)
-    i = @index(Global)
-    @inbounds begin
-        source = zero(eltype(b))
-        for fi ∈ cells.faces_range[i]
-            fID = cell_faces[fi]
-            face = faces[fID]
-            face_correction = nonorthogonal_flux(face, cells, grad, flux[fID])
-
-            if face.ownerCells[1] == i
-                store_face_correction!(correction, fID, face_correction)
-                source += face_correction
-            else
-                source -= face_correction
-            end
-        end
-        b[i] += source
     end
 end

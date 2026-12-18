@@ -1,4 +1,4 @@
-export scheme!, scheme_source!, scheme_face_source!
+export scheme!, scheme_source!, scheme_face_source!, nonorthogonal_flux
 export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
@@ -113,6 +113,82 @@ end
     term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
     0.0, 0.0
 end
+
+# NEW SECTION: explicit face fluxes of a Laplacian
+# A bound Laplacian is implicit over n⋅d (face_gDiff); its `grad` slot holds a tuple of explicit parts whose face
+# fluxes (out of the owner cell) go to the right-hand side: interior faces in the assembly face loop, boundary
+# faces in the lowering of each boundary law.
+
+# floor on the projection of dPN onto the face normal: past it the correction is clamped,
+# trading the exact face gradient for a bounded explicit source
+const MIN_PROJECTED_DELTA_RATIO = 0.05
+
+"""
+    nonorthogonal_flux(face, cells, grad, coefficient)
+
+Explicit non-orthogonal part of the Laplacian flux of an interior face out of its owner cell,
+`coefficient·A·(∇φ)_f⋅(n - d/(n⋅d))`, with `(∇φ)_f` the linear interpolation of the cell gradient `grad`.
+"""
+@inline function nonorthogonal_flux(face, cells, grad, coefficient)
+    (; ownerCells, area, normal, weight) = face
+    cID1, cID2 = ownerCells
+    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
+    dPN = cells[cID2].centre - cells[cID1].centre
+    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
+    coefficient*area*reconstruct(gradi, normal - dPN/projected_delta)
+end
+
+# the non-orthogonal correction of a Corrected() Laplacian from the cell gradient `grad` of the unknown; `store`
+# (a face field or nothing) keeps it per face for the flux correction of a pressure equation
+struct NonOrthogonal{G,S}
+    grad::G
+    store::S
+end
+Adapt.@adapt_structure NonOrthogonal
+
+# ∇·(μ dev2((∇U)ᵀ)), the explicit rest of a ViscousStress term; `cell` the cell view of μ (nothing: face values)
+struct TransposeStress{G,C}
+    grad::G
+    cell::C
+end
+Adapt.@adapt_structure TransposeStress
+
+@inline dev2_transpose(G, ::Type{TF}) where TF = G' - (TF(2)/3)*tr(G)*I
+
+@inline function explicit_flux(p::NonOrthogonal, t, cells, faces, fID, ns)
+    v = nonorthogonal_flux(faces[fID], cells, p.grad, t.flux[fID])
+    ns > 0 && store_face_correction!(p.store, fID, v)
+    v
+end
+
+# the interpolated product of the cell view and the tensor: a large neighbour viscosity must not multiply the
+# steep gradient of a thin near-wall cell
+@inline function explicit_flux(p::TransposeStress, t, cells, faces, fID, ns)
+    o, n = faces.ownerCells[fID]
+    w = faces.weight[fID]
+    TF = typeof(w)
+    μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2_transpose(p.grad[o], TF), dev2_transpose(p.grad[n], TF))
+    (μT*faces.normal[fID])*faces.area[fID]
+end
+@inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
+@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
+
+@inline store_face_correction!(::Nothing, fID, value) = nothing
+@inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
+
+# the explicit flux of a Laplacian's parts at a face (`nothing`: none); interior and boundary faces by arity
+@inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
+@inline _explicit_sum(parts::Tuple, args...) = _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
+@inline _add_flux(a, b) = a + b
+@inline _add_flux(a, ::Nothing) = a
+@inline _add_flux(::Nothing, b) = b
+@inline _add_flux(::Nothing, ::Nothing) = nothing
+
+@inline has_face_source(::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}) where {F,P,I} = true
+
+# fluxes are evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
+@inline scheme_face_source!(term::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}, cells, faces, cID, nID, ns, fID
+    ) where {F,P,I} = -term.sign*(ns*_explicit_sum(term.grad, term, cells, faces, fID, ns))
 
 # DIVERGENCE
 

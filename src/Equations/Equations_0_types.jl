@@ -42,18 +42,6 @@ the other equations of the same kind.
 """
 struct Own end
 
-# explicit part of a ViscousStress term, added to the sources as Source(work, sign)
-struct StressPart{W,M,C,G,B,S}
-    work::W
-    mu::M
-    cell::C
-    grad::G
-    bcs::B
-    explicit::Bool
-    sign::S
-end
-Adapt.@adapt_structure StressPart
-
 """
     SolveStats
 

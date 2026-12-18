@@ -96,47 +96,57 @@ end
 
 # SCALAR FIELD -> VECTOR GRADIENT ------------------------------------------------------------
 
-function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, config) where {F,R<:VectorField,I<:LSQGeometry,M}
+least_squares!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, config) where {F,R<:VectorField,I<:LSQGeometry,M} =
+    _least_squares!(grad, FaceJump(phi, phif))
+
+# Σ w d J_f over a cell's faces but the `skip` face ranges, then G⁻¹ times it: the gradient whose face
+# differences fit the jumps J
+function _least_squares!(grad, J, skip=())
     (; x, y, z) = grad.result
-    (; mesh) = phi
+    (; mesh) = grad
     n = length(x)
     nbcells = length(mesh.boundary_cells)
 
-    launch!(_lsq_internal_scalar!, n, x, y, z, phi, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
+    launch!(_lsq_internal_scalar!, n, x, y, z, J, mesh.cells, mesh.cell_faces, mesh.cell_neighbours)
     launch!(_lsq_boundary_scalar!, nbcells,
-        x, y, z, phif, phi, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
+        x, y, z, J, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces,
+        skip)
     launch!(_lsq_solve_scalar!, n, x, y, z, grad.correctors.Ginv...)
     exchange!(grad.result)
     return nothing
 end
 
 @kernel inbounds=true function _lsq_internal_scalar!(
-    dx, dy, dz, phi, cells, cell_faces, cell_neighbours)
+    dx, dy, dz, J, cells, cell_faces, cell_neighbours)
     i = @index(Global)
     xP = cells.centre[i]
-    phiP = phi[i]
     TF = typeof(cells.volume[i])
     b = zero(SVector{3,TF})
     for fi ∈ cells.faces_range[i]
         nID = cell_neighbours[fi]
         d, w = _lsq_internal(cells, cell_neighbours, fi, xP)
-        b += w*(phi[nID] - phiP)*d
+        b += w*jump(J, cell_faces[fi], i, nID)*d
     end
     dx.values[i] = b[1]; dy.values[i] = b[2]; dz.values[i] = b[3]
 end
 
-@kernel inbounds=true function _lsq_boundary_scalar!(dx, dy, dz, phif, phi, cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+@kernel inbounds=true function _lsq_boundary_scalar!(dx, dy, dz, J, cells, faces, boundary_cells, boundary_cell_faces_range,
+    boundary_cell_faces, skip)
     j = @index(Global)
     cID = boundary_cells[j]
     for k ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[k]
+        _in(fID, skip) && continue
         d, w = _lsq_boundary(cells, faces, fID, cID)
-        b = w*(phif[fID] - phi[cID])*d
+        b = w*jump(J, fID, cID)*d
         dx.values[cID] += b[1]
         dy.values[cID] += b[2]
         dz.values[cID] += b[3]
     end
 end
+
+@inline _in(fID, ::Tuple{}) = false
+@inline _in(fID, ranges::Tuple) = fID ∈ first(ranges) || _in(fID, Base.tail(ranges))
 
 @kernel inbounds=true function _lsq_solve_scalar!(dx, dy, dz, gxx, gyy, gzz, gxy, gxz, gyz)
     i = @index(Global)

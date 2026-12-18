@@ -204,9 +204,9 @@ struct Orthogonal <: DiffusionScheme end
 """
     Corrected()
 
-Laplacian scheme with explicit non-orthogonal correction. A pressure equation is corrected in every
-solve, from the gradient of the current iterate; `ncorrectors` in `run!` adds passes that converge the
-correction within the solve. Other equations take the orthogonal part only.
+Laplacian scheme with explicit non-orthogonal correction, `Γ_f (∇φ)_f⋅k_f A_f` on interior faces (`k_f` the
+part of the face normal not along the cell-centre vector), added at every assembly from the cell gradient of the
+unknown. `ncorrectors` in `run!` adds pressure passes that converge the correction within the solve.
 """
 struct Corrected <: DiffusionScheme end
 

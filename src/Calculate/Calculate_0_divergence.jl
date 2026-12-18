@@ -266,18 +266,3 @@ end
         phi.z[cID] += flux[3]
     end
 end
-
-@inline _patch_gradient(Mc, ::Nothing, normal) = Mc
-@inline _patch_gradient(Mc, sngrad, normal) = Mc + (sngrad - Mc*normal)*normal'
-
-"""
-    boundary_gradient(BC, Uc, Mc, faces, fID, time)
-
-Velocity gradient on boundary face `fID` (`M[i,j] = ∂U_i/∂x_j`): the owner-cell gradient `Mc` with
-its normal component replaced by the normal gradient of the velocity condition `BC` at `time`
-from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
-"""
-@inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
-    @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
-    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
-end

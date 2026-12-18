@@ -128,8 +128,22 @@ upwind_biased(::Linear) = false
     T(a), T(b)
 end
 @inline lower_term(::Union{Time,Si}, t, bc, r, face, i) = (z = zero(_float(face)); (z, z))
-@inline lower_term(op::Laplacian, t, bc, r, face, i) =
-    lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi, i)
+@inline function lower_term(op::Laplacian, t, bc, r, face, i)
+    a, b = lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi, i)
+    a, _explicit_rhs(b, _explicit_sum(t.grad, t, bc, r, face), t.sign, i)
+end
+
+@inline _explicit_rhs(b, ::Nothing, σ, i) = b
+@inline _explicit_rhs(b, flux, σ, i) = b - σ*pick(flux, i)
+
+# the non-orthogonal correction stops at the boundary, as OpenFOAM's on uncoupled patches
+@inline explicit_flux(::NonOrthogonal, t, bc, r, face) = nothing
+@inline function explicit_flux(p::TransposeStress, t, bc, r, face)
+    c = face.cell
+    n = face.normal
+    Mb = _patch_gradient((@inbounds p.grad[c]), normal_gradient(bc, r, (@inbounds t.phi[c]), face), n)
+    ((@inbounds t.flux[face.index])*(dev2_transpose(Mb, _float(face))*n))*face.area
+end
 @inline function lower_term(op::Divergence, t, bc, r, face, i)
     ϕ = t.sign*(@inbounds t.flux[face.index])
     bounded(op.scheme) ? lower_bounded(bc, r, face, ϕ, t.phi, i) :
@@ -239,6 +253,21 @@ the owner-cell value; `nothing` where the response gives none, so the owner-cell
 @inline normal_gradient(r, φP, face) = nothing
 # a condition may override it, as for its face value
 @inline normal_gradient(bc, r, φP, face) = normal_gradient(r, φP, face)
+
+@inline _patch_gradient(Mc, ::Nothing, normal) = Mc
+@inline _patch_gradient(Mc, sngrad, normal) = Mc + (sngrad - Mc*normal)*normal'
+
+"""
+    boundary_gradient(BC, Uc, Mc, faces, fID, time)
+
+Velocity gradient on boundary face `fID` (`M[i,j] = ∂U_i/∂x_j`): the owner-cell gradient `Mc` with
+its normal component replaced by the normal gradient of the velocity condition `BC` at `time`
+from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
+"""
+@inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
+    @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
+    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
+end
 
 """
     iswall(bc)

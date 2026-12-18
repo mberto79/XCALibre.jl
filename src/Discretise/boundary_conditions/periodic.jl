@@ -333,6 +333,31 @@ end
     _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, gamma, -gamma)
 end
 
+# explicit fluxes at a pair: the transpose stress of the pair's interior face; no non-orthogonal correction
+# until connections (stage 12)
+@inline function (bc::Union{PeriodicParent,Periodic})(
+    term::Operator{F,P,I,Laplacian{Linear},<:Tuple{Any,Vararg}}, colval, rowptr, nzval, cellID, zcellID,
+    cells::AbstractVector{<:Cell{TF}}, faces, fID, i, component, time
+    ) where {F,P,I,TF}
+    implicit = Operator(term.flux, term.phi, term.sign, term.type)
+    ap, bp = bc(implicit, colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
+    ap, _explicit_rhs(bp, _explicit_sum(term.grad, term, bc, cells, faces, cellID, fID, i), term.sign, component)
+end
+
+@inline explicit_flux(::NonOrthogonal, t, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) = nothing
+
+# Γ of the parent face, the product interpolated with face-distance weights: both faces take the same face tensor
+@inline function explicit_flux(
+    p::TransposeStress, t, bc::Union{PeriodicParent,Periodic}, cells::AbstractVector{<:Cell{TF}}, faces, cID, fID, i) where TF
+    pfID = bc.value.face_map[i]
+    pcID = faces.ownerCells[pfID][1]
+    delta, pdelta = faces.delta[fID], faces.delta[pfID]
+    w = pdelta/(delta + pdelta) # share of the owner cell
+    fP = bc isa PeriodicParent ? fID : pfID
+    μT = _stress_product(p.cell, t.flux, fP, cID, pcID, w, dev2_transpose(p.grad[cID], TF), dev2_transpose(p.grad[pcID], TF))
+    (μT*faces.normal[fID])*faces.area[fID]
+end
+
 @define_boundary Union{PeriodicParent,Periodic} Divergence{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
     w, wn = _periodic_weights(bc, cells, faces, fP, cP, cC)

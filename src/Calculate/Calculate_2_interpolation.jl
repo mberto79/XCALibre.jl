@@ -153,3 +153,18 @@ function interpolate!(
         z[fID] = grad_corr[3]
     end
 end
+
+function weight(::Type{Linear}, cells, faces, fi)
+    ownerCells, centre = faces.ownerCells[fi], faces.centre[fi]
+    cID1 = ownerCells[1]
+    cID2 = ownerCells[2]
+    c1 = cells.centre[cID1]
+    c2 = cells.centre[cID2]
+    c1_f = centre - c1
+    c1_c2 = c2 - c1
+    q = (c1_f⋅c1_c2)/(c1_c2⋅c1_c2)
+    f_prime = c1 - q*(c1 - c2)
+    w = norm(c2 - f_prime)/norm(c2 - c1)
+    df = centre - f_prime
+    return w, df
+end

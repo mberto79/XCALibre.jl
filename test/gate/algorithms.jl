@@ -111,11 +111,17 @@ if !is_distributed(TB)
         @test rDf[collect(patch_faces(bc))] == rDf[Array(bc.value.face_map)]
     end
 
-    # p_rgh takes no non-orthogonal correction; both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
-    @testset "multiphase refuses ncorrectors and gravity along a periodic shift" begin
-        model, config, kw = multiphase(TB; iterations=1)
-        @test_throws ArgumentError multiphase!(model, config; ncorrectors=1)
-        @test_throws ArgumentError Simulation(model, config; ncorrectors=1)
+    # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
+    @testset "flat interface at rest on a sheared mesh with ncorrectors" begin
+        mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), skew=0.5)
+        model, config, kw = multiphase(TB; iterations=5, mesh, sigma=0.0, alpha=(x, y, z) -> y < 0.05 ? 1.0 : 0.0)
+        initialise!(model.fluid.p_rgh, (x, y, z) -> y < 0.05 ? 9.81*0.05*(1000 - 1.2) : 0.0)
+        cd(() -> run!(Simulation(model, config; ncorrectors=2)), mktempdir())
+        @test maximum(norm, host_cells(TB, model.domain, model.momentum.U)) < 1e-12
+    end
+
+    # both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
+    @testset "multiphase refuses gravity along a periodic shift" begin
         model, config, kw = multiphase(TB; iterations=1, periodic=true, gravity=[1.0, -9.81, 0.0])
         @test_throws ArgumentError Simulation(model, config; kw...)
     end

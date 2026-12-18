@@ -17,14 +17,12 @@ using XCALibre.Solve
 import XCALibre.Solve: relax!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
 import XCALibre.Multithread: nonvalue
-import XCALibre.Calculate: div_tensor_periodic!
-using XCALibre.Calculate: boundary_gradient
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
-using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, first_pass, old, on_step_start!,
+using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, on_step_start!,
     restart_data!
-using XCALibre.Discretise: connection, previous_levels, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources
+using XCALibre.Discretise: connection, previous_levels, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")

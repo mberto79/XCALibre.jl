@@ -77,6 +77,26 @@ end
 inflow(x, t, i) = SVector{3}((1 + t)*4x[2]*(1 - x[2]), 0.1*t*x[2], 0.0)
 zero_wall(x, t, i) = SVector{3}(0.0, 0.0, 0.0)
 
+# ∇·(μ dev2((∇U)ᵀ)) per cell from the explicit face fluxes of a ViscousStress term: the right-hand side of the bound
+# -Laplacian(μ, U) with and without its TransposeStress part, boundary conditions applied, over the cell volume
+function stress_source(mu, gradU, BCs, t, config; cell=nothing)
+    U = gradU.field
+    m = U.mesh
+    rhs(parts) = begin
+        eqn = (Operator(mu, U, -1, Laplacian{Linear}(), parts) == Source(VectorField(m))) → VectorEquation(U, BCs)
+        discretise!(eqn, U, config)
+        map(((XDir(), :bx), (YDir(), :by), (ZDir(), :bz))) do (dir, b)
+            update_equation!(eqn, config)
+            apply_boundary_conditions!(eqn, BCs, dir, t, config)
+            copy(getproperty(eqn.equation, b))
+        end
+    end
+    with, without = rhs((D.TransposeStress(gradU, cell),)), rhs(())
+    s = VectorField(m)
+    foreach((c, a, b) -> (c.values .= (a .- b)./m.cells.volume), (s.x, s.y, s.z), with, without)
+    s
+end
+
 # ∇·(ν dev2((∇U)ᵀ)) with face and cell viscosity, and the viscous work; ∇U from grad! (ghost gradients exchanged)
 function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), outlet=Outlet(:right), periodic=false)
     m = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:bottom, :top)] : ())
@@ -89,9 +109,9 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     mdotf = face_flux(m, c -> SVector(1.0, 1.0, 0.0))
     Uf = FaceVectorField(m)
     gradU = Grad(U; mesh=m, bcs=BCs, buffer=Uf, clock=Clock(Float64; time=t)); grad!(gradU)
-    s, sc, w = VectorField(m), VectorField(m), ScalarField(m)
-    EQ.transpose_stress!(s, nuf, gradU, BCs, t, config)
-    EQ.transpose_stress!(sc, nuf, gradU, BCs, t, config; cell_mueff=EQ.cell_nueff(nuc, nothing))
+    s = stress_source(nuf, gradU, BCs, t, config)
+    sc = stress_source(nuf, gradU, BCs, t, config; cell=EQ.cell_nueff(nuc, nothing))
+    w = ScalarField(m)
     MP.viscous_work!(w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t, config)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
@@ -225,6 +245,27 @@ if TB.name === :cpu
         Ap, bp = system(1)
         @test maximum(abs, Am - A) < 1e-12 && maximum(abs, bm - b) < 1e-12
         @test Ap == -Am && bp == -bm
+    end
+
+    # φ = sin πx' sin πy, x' = x - s y, vanishes on the sheared square: its tangential gradient there is zero
+    @testset "Laplacian on a sheared mesh: Corrected() second order, Orthogonal() inconsistent" begin
+        s = 0.5
+        φe(c) = sin(π*(c[1] - s*c[2]))*sin(π*c[2])
+        ∇²φ(c) = -π^2*((2 + s^2)*φe(c) + 2s*cos(π*(c[1] - s*c[2]))*cos(π*c[2]))
+        function err(L, n)
+            mesh = test_mesh_2d(n, n; skew=s)
+            bcs = assign(region=mesh, (φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],)).φ
+            φ, q = ScalarField(mesh), ScalarField(mesh)
+            q.values .= ∇²φ.(mesh.cells.centre)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
+            e = Equation(-Laplacian(ConstantScalar(1.0), φ) == -Source(q); name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=L),
+                runtime=Runtime(iterations=1, write_interval=-1, time_step=1), grad=Grad(φ; mesh, bcs))
+            foreach(_ -> solve!(e), 1:30)
+            maximum(abs, φ.values .- φe.(mesh.cells.centre))
+        end
+        order(L) = log2(err(L, 8)/err(L, 16)), log2(err(L, 16)/err(L, 32))
+        @test all(>(1.9), order(Corrected())) # 2.03, 2.01
+        @test all(<(0.2), order(Orthogonal())) # 0.14, 0.02
     end
 
     @testset "residual kernel: b - Ax and |a_P x|, one pass for the outer residual and the Krylov stop norm" begin
@@ -388,20 +429,22 @@ if TB.name === :cpu
         foreach(i -> gradU.result[i] = GS, eachindex(mesh.cells))
         nu = FaceScalarField(mesh); nu.values .= [1 + c*f[1] for f ∈ mesh.face_centre]
         BCs = assign(region=mesh, (U=bcs,)).U
-        s = VectorField(mesh)
-        EQ.transpose_stress!(s, nu, gradU, BCs, zero(TF), CFG)
+        s = stress_source(nu, gradU, BCs, zero(TF), CFG)
         s, U, gradU, nu, BCs
     end
+    # boundary cells take the law's normal gradient, not G
+    inner(mesh) = setdiff(eachindex(mesh.cells), mesh.boundary_cellsID)
 
-    @testset "transpose stress exact for a linear field (Float64, Float32), zero for constant ν" begin
+    @testset "transpose stress exact for a linear field away from the boundary (Float64, Float32), zero for constant ν" begin
         for (mesh, tol) ∈ ((QUAD, 1e-9), (test_mesh_2d(12, 10; jitter=0.15, float_type=Float32), 2e-3))
             s = linear_stress(mesh, 2.5)[1]
+            i = inner(mesh)
             @test eltype(s.x.values) === eltype(mesh.face_area)
-            @test maximum(abs, s.x.values .- 2.5GS[1, 1]) < tol && maximum(abs, s.y.values .- 2.5GS[1, 2]) < tol &&
+            @test maximum(abs, s.x.values[i] .- 2.5GS[1, 1]) < tol && maximum(abs, s.y.values[i] .- 2.5GS[1, 2]) < tol &&
                 maximum(abs, s.z.values) < tol
         end
         s = linear_stress(QUAD, 0.0)[1]
-        @test maximum(abs, s.x.values) < 1e-9 && maximum(abs, s.y.values) < 1e-9
+        @test maximum(abs, s.x.values[inner(QUAD)]) < 1e-9 && maximum(abs, s.y.values[inner(QUAD)]) < 1e-9
     end
 
     @testset "tensor divergence: face and cell coefficient against direct face sums; slip and symmetry faces left out" begin
@@ -466,9 +509,8 @@ if TB.name === :cpu
         sheared = linear_stress(QUAD, 2.5; bcs=[DirichletFunction(:left, inflow), WALLS[2:end]...])
         _, U, gradU, nu, fixed = linear_stress(QUAD, 2.5; bcs=[Dirichlet(:left, [0.0, 0.0, 0.0]), WALLS[2:end]...])
         nuc = ScalarField(QUAD); nuc.values .= 1
-        s1, s0 = VectorField(QUAD), VectorField(QUAD)
-        EQ.transpose_stress!(s1, nu, gradU, sheared[5], t, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing))
-        EQ.transpose_stress!(s0, nu, gradU, fixed, t, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing))
+        s1 = stress_source(nu, gradU, sheared[5], t, CFG; cell=EQ.cell_nueff(nuc, nothing))
+        s0 = stress_source(nu, gradU, fixed, t, CFG; cell=EQ.cell_nueff(nuc, nothing))
         expected = zeros(SVector{3,Float64}, length(QUAD.cells))
         for (k, fID) ∈ enumerate(QUAD.boundaries[1].IDs_range)
             f = QUAD.faces[fID]; cID = f.ownerCells[1]
@@ -493,8 +535,7 @@ if TB.name === :cpu
         mdotf = face_flux(QUAD, _ -> SVector(0.0, 1.0, 0.0))
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
-        st(bcs) = (s = VectorField(QUAD); EQ.transpose_stress!(s, nuf, gradU, bcs, 0.0, CFG; cell_mueff=EQ.cell_nueff(nuc, nothing));
-            host_cells(SERIAL, QUAD, s))
+        st(bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, gradU, bcs, 0.0, CFG; cell=EQ.cell_nueff(nuc, nothing)))
         dv(bcs) = (s = VectorField(QUAD); div!(s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
         wk(bcs) = (w = ScalarField(QUAD); MP.viscous_work!(w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0, CFG); w.values)
         @test conservative(st(pair) - st(()))
@@ -672,20 +713,22 @@ if TB.name === :cpu
         d = bind!(b, div(mdotf))
         @test d isa Div && bind!(b, div(mdotf)) === d && bind!(b, div(mdotf; result=p)).result === p
         @test_throws ArgumentError bind!(b, grad(Hv))
-        # an equation reads the declared gradient; its ViscousStress term needs one
+        # an equation reads the declared gradient; its ViscousStress term binds one when none is declared
         nu = FaceScalarField(mesh)
+        stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
         eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
             convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1, write_interval=-1, time_step=1), bindings)
         U_eqn = eq(b)
-        @test U_eqn.stress.grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
-        @test U_eqn.stress.cell === nothing
+        @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
+        @test stress_part(U_eqn).cell === nothing
         # a limited copy of a declared raw gradient, bound by the equation, is refreshed after the raw one
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
         @test eq(b4).gradients === (r4, bind!(b4, grad(U)))
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
-        @test_throws ArgumentError eq(nothing)
+        own = eq(nothing)
+        @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad
         # without a declared gradient the equation binds its own and refreshes it
         c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
             solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.8),
@@ -696,6 +739,6 @@ if TB.name === :cpu
         nuc = ConstantScalar(1e-3)
         cell_view!(region, nu, nuc)
         U_eqn = eq(b; region)
-        @test U_eqn.stress.cell === nuc && region.equations == [U_eqn]
+        @test stress_part(U_eqn).cell === nuc && region.equations == [U_eqn]
     end
 end

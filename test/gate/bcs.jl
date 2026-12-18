@@ -412,8 +412,9 @@ XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Uma
 
 @testset "a BC with setup, prepare! and a host network equals the same profile as a DirichletFunction" begin
     a = on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6)
-    @test on_backend(tb -> nf_channel(tb, NNInlet(:left, Parabola([4.0]), 1.0, 1.0), Zerogradient(:right),
-        Zerogradient(:left), Wall(:top)); rtol=1e-6) == a
+    # the inlet's own launch sums a corner cell's boundary rows in another order (zero-gradient faces carry the stress)
+    @test maxdiff(on_backend(tb -> nf_channel(tb, NNInlet(:left, Parabola([4.0]), 1.0, 1.0), Zerogradient(:right),
+        Zerogradient(:left), Wall(:top)); rtol=1e-6), a) < 1e-12*maximum(norm, a)
 end
 
 # NEW SECTION: Robin a φ + b ∇φ⋅n = value

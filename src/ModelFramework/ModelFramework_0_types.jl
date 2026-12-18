@@ -15,7 +15,8 @@ abstract type AbstractEquation end
 
 # Base Operator
 
-# `grad` holds the cell gradient of `phi` for schemes that reconstruct face values (`nothing` otherwise)
+# `grad` holds what the term's explicit face flux reads: the cell gradient of `phi` for a convection scheme with a
+# correction, the tuple of explicit parts of a Laplacian (`nothing` otherwise)
 struct Operator{F,P,S,T,G} <: AbstractOperator
     flux::F
     phi::P 
@@ -131,9 +132,9 @@ Divergence(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Divergenc
     ViscousStress(μ, U)
 
 Viscous stress `∇·[μ(∇U + ∇Uᵀ - ⅔(∇·U)I)]` of the velocity `U` with face viscosity `μ` (`ν_eff` or
-`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`,
-computed on the first outer pass of each step from the declared gradient of `U` (the `gradients`
-of `Equation`) and added after the other sources.
+`μ_eff`). It is bound as an implicit `Laplacian(μ, U)` plus the explicit rest `∇·(μ dev2(∇Uᵀ))`, a face
+flux evaluated at every assembly from the cell gradient of `U` (on boundary faces with the normal gradient of
+each boundary law).
 """
 struct ViscousStress end
 ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)

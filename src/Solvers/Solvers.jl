@@ -32,7 +32,7 @@ using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
 using XCALibre.Equations
-using XCALibre.Equations: transpose_stress!, cell_nueff, cell_mueff, CellViscosity
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelFramework: _viscous_stress
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats

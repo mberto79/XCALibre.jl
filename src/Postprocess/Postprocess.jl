@@ -12,8 +12,8 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Calculate
-using XCALibre.Calculate: boundary_gradient
 using XCALibre.Discretise
+using XCALibre.Discretise: boundary_gradient
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate

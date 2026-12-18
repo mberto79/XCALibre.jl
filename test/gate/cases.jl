@@ -259,21 +259,23 @@ end
 
 # water column collapsing in a closed box open at the top; `model` VOF or Mixture
 # `periodic`: left and right periodic; `variant`: second-order momentum convection
-function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0],
+function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
+        laplacian=Corrected(),
         mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1), alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, kw...)
     dmesh = backend_mesh(tb, mesh)
     phases = mixture ? (Phase(rho=1000.0, mu=1.0e-3), Phase(rho=2500.0, mu=1.8e-5)) :
         (Phase(rho=1000.0, mu=1.0e-3), Phase(rho=1.2, mu=1.8e-5))
     model = Physics(time=Transient(), fluid=Fluid{Multiphase}(model=mixture ? Mixture(diameter=2.0e-4) :
-        VOF(sigma=0.072, cAlpha=1.0), phases=phases, gravity=Gravity(gravity)),
+        VOF(; sigma, cAlpha=1.0), phases=phases, gravity=Gravity(gravity)),
         turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=dmesh)
     w = [0.0, 0.0, 0.0]
     lr = periodic ? construct_periodic(mesh, tb.hardware.backend, :left, :right) : nothing
     bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), Zerogradient(:top)],
         p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), Dirichlet(:top, 0.0)],
         alpha=[(periodic ? lr : zg(:left, :right))..., zg(:bottom, :top)...])
-    Usch = variant ? Schemes(time=Euler, divergence=LinearUpwind(), limiter=MFaceBased()) : Schemes(time=Euler, divergence=Upwind)
-    schemes = (U=Usch, p=Schemes(time=Euler), p_rgh=Schemes(time=Euler),
+    Usch = variant ? Schemes(time=Euler, divergence=LinearUpwind(), limiter=MFaceBased(), laplacian=laplacian) :
+        Schemes(time=Euler, divergence=Upwind, laplacian=laplacian)
+    schemes = (U=Usch, p=Schemes(time=Euler, laplacian=laplacian), p_rgh=Schemes(time=Euler, laplacian=laplacian),
         alpha=Schemes(time=Euler, divergence=Upwind))
     config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p_rgh=tight(Cg(), 1.0), alpha=tight(Bicgstab(), 1.0)),
         schemes=schemes, runtime=Runtime(iterations=iterations, time_step=1e-4, write_interval=-1),

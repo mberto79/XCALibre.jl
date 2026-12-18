@@ -14,10 +14,12 @@ using SparseMatricesCSR
 
 using XCALibre.Multithread
 using XCALibre.Mesh
+using XCALibre.Mesh: orthogonal_coefficient
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches
+import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
@@ -32,9 +34,9 @@ include("Calculate_0_gradient_mface_limiter.jl")
 include("Calculate_0_divergence.jl")
 include("Calculate_0_laplacian.jl")
 include("Calculate_1_green_gauss.jl")
+include("Calculate_1_face_jumps.jl")
 include("Calculate_1_least_squares.jl")
 include("Calculate_2_interpolation.jl")
-include("Calculate_3_orthogonality_correction.jl")
 include("Calculate_4_wall_distance.jl")
 include("Calculate_5_surface_normal_gradient.jl")
 include("Calculate_6_integrals.jl")

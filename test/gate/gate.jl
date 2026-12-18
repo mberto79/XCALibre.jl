@@ -1,7 +1,6 @@
-# Fast gate: cpu, then the other backends together (default cpu cuda mpi; env with XCALibre, MPI, PETSc, CUDA); results in
-# <out>/<backend>.txt.
+# Fast gate: cpu, then the other backends together (default cpu cuda mpi); results in <out>/<backend>.txt.
 #   julia --project=<env> test/gate/gate.jl [--out=dir] [--warm] [backends...] [-- theme files...]
-# --warm sends the cpu run to the warm session (dev/jl.sock): budgets 60 s per theme file, 180 s per run.
+# --warm sends the cpu run to the warm session (dev/jl.sock); budgets 60 s per theme file, 180 s per run.
 using MPI, Printf, Sockets
 
 args = copy(ARGS)

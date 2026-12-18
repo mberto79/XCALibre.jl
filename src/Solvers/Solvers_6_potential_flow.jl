@@ -27,7 +27,8 @@ function potential_flow!(
 
     mesh = model.domain
     (; U, Uf) = model.momentum
-    (; schemes, solvers, boundaries) = config
+    (; schemes, solvers) = config
+    boundaries = specialise(config.boundaries, (; model.momentum.U), model.domain)
     (; backend) = config.hardware
     TF = value_type(mesh)
     time_value = TF(time)

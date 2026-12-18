@@ -306,12 +306,13 @@ end
     end
 
     # zero gradient function reproduces Zerogradient exactly; a top shear gives U = (g y, 0, 0)
-    @testset "SIMPLE: zero function equals Zerogradient, shear-driven layer" begin
+    @testset "SIMPLE: zero function equals Zerogradient, Wall(:top) on U is no-slip, shear-driven layer" begin
         a = on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left),
             Wall(:top, [0.0, 0.0, 0.0])); rtol=1e-6)
         b = on_backend(tb -> nf_channel(tb, nf_inflow, NeumannFunction(:right, nf_zero3), NeumannFunction(:left, nf_zero),
             Wall(:top, [0.0, 0.0, 0.0])); rtol=1e-6)
         @test a == b
+        @test on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6) == a
         c = on_backend(tb -> nf_channel(tb, nf_couette, DirichletFunction(:right, nf_couette), Zerogradient(:left),
             NeumannFunction(:top, nf_shear); iterations=300); rtol=1e-6)
         @test maximum(abs(v[1] - NF_SHEAR*x[2]) for (v, x) ∈ zip(c, NF_MESH.cells.centre)) < 1e-6

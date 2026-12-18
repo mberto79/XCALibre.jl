@@ -29,10 +29,13 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
 end
-Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields, numerics,
-    models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
+Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
+    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
+# each field's boundary conditions in its element type, the field found by name
+_specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
+    (@set numerics.boundaries = specialise(numerics.boundaries, fields, mesh)) : numerics
 
 """
     NotAMeshError(domain)

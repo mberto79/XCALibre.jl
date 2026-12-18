@@ -46,8 +46,7 @@ wall_distance!(model, walls, config; method::AbstractWallDistance=MeshWave()) =
 function wall_distance_config(mesh, walls, config)
     (; solvers, schemes, runtime, hardware, postprocess) = config
     BCs = wall_distance_BCs(mesh, walls, config)
-    wallBCs = assign(region=mesh, (y = [BCs...],))
-    updated_boundaries = (; config.boundaries..., y = wallBCs.y)
+    updated_boundaries = (; config.boundaries..., y = Tuple(bind_patches(BCs, mesh)))
     Configuration(
         schemes=schemes, solvers=solvers, runtime=runtime,
         hardware=hardware, postprocess=postprocess, boundaries=updated_boundaries

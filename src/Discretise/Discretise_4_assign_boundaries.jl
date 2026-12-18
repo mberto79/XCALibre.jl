@@ -76,6 +76,8 @@ convert_value(E, x) = x
 # the BCs of field `name` specialised to its element type; a mismatch names the BC, the field and the patch
 specialise(bcs::Tuple, φ, mesh, name=:field) = _specialise(bcs, field_element(φ), mesh, name)
 specialise(bcs, φ, mesh, name=:field) = bcs
+specialise(bcs::NamedTuple, fields::NamedTuple, mesh) =
+    NamedTuple{keys(bcs)}(map(k -> haskey(fields, k) ? specialise(bcs[k], fields[k], mesh, k) : bcs[k], keys(bcs)))
 _specialise(bcs, ::Nothing, mesh, name) = bcs
 _specialise(bcs, E, mesh, name) = map(bcs) do bc
     try

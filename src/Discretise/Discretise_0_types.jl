@@ -297,6 +297,9 @@ The index of the mesh patch of a bound boundary condition, and the range of its 
 patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
 patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 @doc (@doc patch_index) patch_faces
+# bc.ID and bc.IDs_range of today's scripts, until 0.8.0
+Base.getproperty(bc::AbstractBoundary, s::Symbol) =
+    s === :IDs_range ? patch_faces(bc) : s === :ID ? patch_index(bc) : getfield(bc, s)
 
 # a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
 connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs

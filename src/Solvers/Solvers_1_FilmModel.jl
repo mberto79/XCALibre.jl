@@ -93,7 +93,7 @@ function setup(::FilmModel, state)
         hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : Zerogradient(boundary.name)
         for (hBC, boundary) in zip(boundaries.h, mesh_boundaries)
     ]
-    internal_BCs = assign(region=mesh, (w = wetting_BCs,))
+    internal_BCs = (w = Tuple(bind_patches(wetting_BCs, mesh)),)
     ∇w = Grad(w; region=state.region, scheme=schemes.h.gradient, bcs=internal_BCs.w, buffer=wf)
     wetting_mode = hasproperty(coeffs, :wetting_mode) ? efm_wetting_mode(coeffs.wetting_mode) : efm_wetting_mode()
     courant = zeros(TF, runtime.iterations)

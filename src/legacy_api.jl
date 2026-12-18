@@ -1,7 +1,6 @@
 # Today's user API (`run!(model::Physics, config; ...)`) on the driver: the case becomes an internal
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
-using Accessors: @set
 import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
 using XCALibre.Driver: default_algorithm, Output
@@ -63,11 +62,6 @@ function _part_fields(part)
     names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
     NamedTuple{names}(map(n -> getproperty(part, n), names))
 end
-
-# each field's BCs specialised to its element type, until bind pairs BCs with declared fields (7a)
-_specialised(config, fields, mesh) = config.boundaries isa NamedTuple ?
-    (@set config.boundaries = map(k -> haskey(fields, k) ? specialise(config.boundaries[k], fields[k], mesh, k) :
-        config.boundaries[k], NamedTuple{keys(config.boundaries)}(keys(config.boundaries)))) : config
 
 # NEW SECTION. Fields of today's Physics written with the results
 
@@ -170,8 +164,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
-    fields = _legacy_fields(model)
-    region = Region(:main, mesh, clock, fields, _specialised(config, fields, mesh), model)
+    region = Region(:main, mesh, clock, _legacy_fields(model), config, model)
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, runtime.iterations, region.fields)

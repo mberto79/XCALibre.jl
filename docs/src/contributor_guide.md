@@ -137,7 +137,7 @@ The optional functions have defaults (`contract(AbstractBoundary)`, `?check_bc`)
 - Traits: `impermeable`, `iswall`, `carries_shear`, `fixes_value`, `upwind_biased`, `foam_patch_type` (the OpenFOAM patch type written for the field).
 - `specialise(bc, E)` converts the value to the element type of the field; `kernel_view(bc)` gives the device form of what the law reads.
 
-`docs/templates/bc_template.jl` writes a total-pressure inlet this way. Check a condition with the conformance tests:
+Define these as methods of the framework's functions (`import XCALibre.Discretise: boundary_law, dependencies, setup, prepare!`); a function of the same name in your module is not called. `docs/templates/bc_template.jl` writes a total-pressure inlet this way. Check a condition with the conformance tests:
 
 ```julia
 using XCALibre.Testing

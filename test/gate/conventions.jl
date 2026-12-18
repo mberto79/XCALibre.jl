@@ -15,10 +15,10 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
-    generated = 8,
-    hardware_argument = 311,
+    generated = 2,
+    hardware_argument = 293,
     mesh_read = 127, # from stage 2: no new reads
-    hardware_unpack = 13,
+    hardware_unpack = 12,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 11, # stage 12 (connections) removes the rest

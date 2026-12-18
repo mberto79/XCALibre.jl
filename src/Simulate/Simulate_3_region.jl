@@ -33,9 +33,14 @@ Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, dom
     _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
-# each field's boundary conditions in its element type, the field found by name
+# each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
-    (@set numerics.boundaries = specialise(numerics.boundaries, fields, mesh)) : numerics
+    (@set numerics.boundaries = _bound_data(specialise(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
+# a region without fields (today's force and wall-shear queries) binds no boundary data
+_bound_data(bcs, fields, mesh) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh)
+
+region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
+prepare_boundaries!(r::Region) = prepare_boundaries!(region_boundaries(r), r.domain, r.clock)
 
 """
     NotAMeshError(domain)

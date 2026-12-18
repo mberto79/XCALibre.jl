@@ -207,6 +207,7 @@ function start_run!(sim::Simulation)
         sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
         _launched(sim) do
             _put_fields!(sim, s) # start! computes from the restored fields what the restart source lacks
+            prepare_boundaries!(sim.region)
             start!(sim.algorithm)
         end
         _resume!(sim, s)
@@ -238,6 +239,8 @@ function step!(sim::Simulation; dt=nothing)
             begin_step!(sim; dt)
             for pass ∈ 1:sim.outer_loops
                 clock.pass = pass
+                # no model updates at BeforeFlow() in this release, so the pass start is right after that slot
+                prepare_boundaries!(sim.region)
                 iterate!(solver)
             end
             end_step!(sim)
@@ -280,9 +283,14 @@ function begin_step!(sim::Simulation; dt=nothing)
     c.pass = 1
     c.passes = sim.outer_loops
     c.land = _next_time(sim.due.output)
-    sets_time(solver) && return nothing
+    sets_time(solver) || _advance_time!(sim, c, dt)
+    begin_boundaries_step!(region_boundaries(sim.region), c)
+    nothing
+end
+
+function _advance_time!(sim, c, dt)
     if sim.transient
-        new_dt = something(dt, step_dt(solver), c.dt)
+        new_dt = something(dt, step_dt(sim.algorithm), c.dt)
         c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
@@ -291,7 +299,6 @@ function begin_step!(sim::Simulation; dt=nothing)
         c.time = c.step
         c.dt = one(c.dt) # an iteration weighs one in time averages
     end
-    nothing
 end
 
 """

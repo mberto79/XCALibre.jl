@@ -27,7 +27,3 @@ _upwind_boundary(::Union{Upwind,Bounded{Upwind}}, bc, term, args...) = throw(Met
     cells, faces, fID, i, component, time
     ) where {F,P,I} = bc(
         _lust(term), colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time)
-
-# wall functions: the model sets production (k), the wall-cell value (omega) and the wall nut
-@inline boundary_law(bc::Union{KWallFunction,NutWallFunction,NutMixingLengthWallFunction}, face, data, step) = Gradient(0)
-@inline boundary_law(bc::OmegaWallFunction, face, data, step) = LaggedValue()

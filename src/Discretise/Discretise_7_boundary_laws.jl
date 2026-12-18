@@ -218,7 +218,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
     @inbounds begin
         cID = boundary_cellsID[fID]
         face = BoundaryFace(faces, fID, cID, fID - patch_faces(BC).start + 1)
-        phif[fID] = face_value(BC, boundary_law(BC, face, nothing, (; time)), phi[cID], face)
+        phif[fID] = face_value(BC, boundary_law(BC, face, patch_data(BC), (; time)), phi[cID], face)
     end
     nothing
 end

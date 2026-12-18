@@ -476,3 +476,21 @@ function initialise!(v::VectorField, func::Func) where Func<:Function
     end
     nothing
 end
+
+# NEW SECTION: ghost exchange
+
+export exchange!
+
+"""
+    exchange!(φ)
+
+Fills the ghost cells of `φ` with their owners' values on a distributed mesh; does nothing on a
+serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one message. Framework
+operations exchange their results themselves; call it only after a hand-written kernel that
+fills a field on owned cells and is followed by a read of neighbour values.
+"""
+@inline exchange!(x) = (exchange!(x, exchange_mesh(x)); nothing)
+@inline exchange!(x, ::Union{Mesh2,Mesh3}) = nothing
+
+exchange_mesh(x::AbstractField) = _mesh(x)
+exchange_mesh(x::Tuple) = exchange_mesh(first(x))

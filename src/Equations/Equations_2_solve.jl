@@ -51,7 +51,7 @@ function _pass!(e, extra, reference)
     isnothing(e.correction) || nonorthogonal_face_correction(e.eqn, e.grad,
         find_term(Laplacian, e).flux, config; correction=e.correction)
     _relax_matrix!(e, e.unknown, nothing)
-    isnothing(e.constraint) || e.constraint(e.eqn)
+    cell_constraints!(e.eqn, e.bcs, _mesh(e.unknown))
     _update_preconditioner!(e)
     stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), e, t0)
     _keep!(e.state, (stats,))
@@ -102,6 +102,7 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
     foreach(grad!, e.gradients)
+    cell_sources!(e.eqn.model.sources, e.bcs, _mesh(e.unknown))
     discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
 end
 

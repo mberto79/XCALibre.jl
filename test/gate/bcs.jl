@@ -194,7 +194,7 @@ function nf_channel(tb, Uin, Uout, pin, Utop; iterations=40)
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=0.1), turbulence=RANS{Laminar}(),
         energy=Energy{Isothermal}(), domain=m)
     s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-12, atol=1e-15)
-    bcs = (U=[DirichletFunction(:left, Uin), Uout, Wall(:bottom, [0.0, 0.0, 0.0]), Utop],
+    bcs = (U=[Uin isa AbstractBoundary ? Uin : DirichletFunction(:left, Uin), Uout, Wall(:bottom, [0.0, 0.0, 0.0]), Utop],
         p=[pin, Dirichlet(:right, 0.0), Wall(:bottom), Zerogradient(:top)])
     config = Configuration(solvers=(U=s(0.8), p=s(0.3)), schemes=(U=Schemes(divergence=Upwind), p=Schemes()),
         runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1), hardware=backend_hardware(tb),
@@ -320,6 +320,32 @@ end
     end
 end
 
+# NEW SECTION: a BC with host data: setup, prepare! and kernel_view (the neural-network inlet)
+struct NNInlet{P,N,T} <: AbstractBoundary
+    patch::P
+    network::N
+    Umax::T
+    H::T
+end
+struct Parabola # host-only parameters, as a network's
+    w::Vector{Float64}
+end
+(n::Parabola)(h) = n.w[1] .* h .* (1 .- h)
+XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
+    H = bc.H
+    map!(c -> c[2]/H, vec(data.height), patch.centres)
+    data.Ux .= bc.Umax .* vec(bc.network(data.height))
+end
+XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
+@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+
+@testset "a BC with setup, prepare! and a host network equals the same profile as a DirichletFunction" begin
+    a = on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6)
+    @test on_backend(tb -> nf_channel(tb, NNInlet(:left, Parabola([4.0]), 1.0, 1.0), Zerogradient(:right),
+        Zerogradient(:left), Wall(:top)); rtol=1e-6) == a
+end
+
 # NEW SECTION: Robin a φ + b ∇φ⋅n = value
 const ROBIN_LIMITS = (
     ("Dirichlet, Zerogradient",
@@ -332,8 +358,8 @@ const ROBIN_LIMITS = (
         [Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)]))
 
 # assembled `terms(T) == 0` with boundary conditions `bcs`
-function robin_equation(mesh, bcs, schemes, terms)
-    bcs = assign(region=mesh, (T=bcs,)).T
+function robin_equation(mesh, bcs, schemes, terms; fields=(;))
+    bcs = XCALibre.Discretise.bind_data(assign(region=mesh, (T=bcs,)), fields, mesh).T
     config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),),
         schemes=(T=schemes,), runtime=Runtime(iterations=1, write_interval=1, time_step=1), hardware=HOST.hardware,
         boundaries=(T=bcs,))
@@ -388,6 +414,26 @@ end
                 @test r.b ≈ d.b
             end
             @test_throws ArgumentError Robin(:left, a=0.0, b=0.0, value=1.0)
+        end
+
+        @testset "InletOutlet equals Dirichlet on inflow and Zerogradient on outflow" begin
+            mesh = test_mesh_2d(3, 3; integer_type=Int64)
+            mdotf = FaceScalarField(mesh)
+            mdotf.values .= [(-1)^i*0.1*i for i ∈ eachindex(mdotf.values)]
+            U = VectorField(mesh)
+            io = [InletOutlet(n, 5.0) for n ∈ (:left, :right, :bottom, :top)]
+            # U along x enters at the left; tangential faces count as outflow
+            for (Ux, inlet) ∈ ((1.0, :left), (-1.0, :right))
+                initialise!(U, [Ux, 0.0, 0.0])
+                ref = [n === inlet ? Dirichlet(n, 5.0) : Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)]
+                for scheme ∈ (Linear, Upwind)
+                    r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
+                        T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U))
+                        for bcs ∈ (io, ref))
+                    @test r.A.parent ≈ d.A.parent
+                    @test r.b ≈ d.b
+                end
+            end
         end
     end
 

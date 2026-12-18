@@ -11,11 +11,11 @@ using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
 import XCALibre.ModelFramework: checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: BinaryState, History, restore_history!
-using XCALibre.Discretise: SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
+using XCALibre.Discretise: begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, state_fields, rank_broadcast
+using XCALibre.Simulate: mesh, domain, old, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,

@@ -8,7 +8,7 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,O,RO,L,ST,DC,N,F} <: AbstractBoundEquation
+struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,ST,DC,N,F} <: AbstractBoundEquation
     name::Symbol
     unknown::U
     eqn::E          # ModelEquation assembled in place
@@ -25,7 +25,6 @@ struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,K,M,CL,O,RO,L,ST,DC,N,F} <: Abstra
     presolve::X     # copy of the unknown before the solve (`Explicit()` only)
     reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
     bounds::BD
-    constraint::K   # cell constraints of boundary conditions, called with the assembled equation
     mesh::M
     clock::CL
     old::O          # old level read by the Time term
@@ -67,7 +66,6 @@ new one the equation binds and refreshes before each assembly.
   and the coefficient of the Time term). A scheme with more than one old level (`BDF2`) reads them
   all from the region.
 - `bounds`: `NeighbourAverage()` to keep the unknown non-negative after each solve.
-- `constraint`: called as `constraint(eqn)` on the assembled equation (wall functions).
 - `limit`: `(min, max)` clamp of the unknown after each solve.
 - `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
@@ -82,7 +80,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
         solver, runtime=nothing,
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
-        bounds=nothing, constraint=nothing, limit=nothing, clock=_clock(region, mesh, runtime),
+        bounds=nothing, limit=nothing, clock=_clock(region, mesh, runtime),
         petsc_options="", ddt_correction=nothing)
     unknown = _unknown(model, name)
     bcs = specialise(bcs, unknown, mesh, name)
@@ -111,7 +109,7 @@ function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(r
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
-        gradients, correction, presolve, reference, bounds, constraint, mesh, clock,
+        gradients, correction, presolve, reference, bounds, mesh, clock,
         _old_levels(time_term, region, name, something(old, unknown),
             isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old)..., limit, stress,
         _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)

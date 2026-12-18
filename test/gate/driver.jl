@@ -146,6 +146,12 @@ struct Recorder
 end
 XCALibre.Driver.write_output!(o::Recorder, sim) = push!(o.dirs, pwd())
 
+struct PrepareCount{P} <: AbstractBoundary
+    patch::P
+end
+XCALibre.Discretise.setup(::PrepareCount, patch) = (; n=face_array(patch))
+XCALibre.Discretise.prepare!(::PrepareCount, patch, data, clock) = (data.n .+= 1; nothing)
+
 if TB.name === :cpu
     @testset "domain of a region" begin
         r = Region(:main, PointCloud(), Clock(), (;), nothing)
@@ -191,6 +197,15 @@ if TB.name === :cpu
         @test XCALibre.Driver.diverged(log, Diverged(growth=1e3, window=2))
         @test !XCALibre.Driver.diverged(log, Diverged(growth=1e4, window=2))
     end
+    @testset "BC prepare! at start-up and on every outer pass" begin
+        model, c, _ = incompressible(TB; iterations=3, transient=true)
+        probe = assign(region=model.domain, (probe=[PrepareCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)],))
+        config = Configuration(solvers=c.solvers, schemes=c.schemes, runtime=c.runtime, hardware=c.hardware,
+            boundaries=merge(c.boundaries, probe))
+        sim = run!(Simulation(model, config; outer_loops=2))
+        @test all(bc -> all(==(1 + 3*2), bc.patch.data.n), sim.region.numerics.boundaries.probe)
+    end
+
     @testset "algorithm contract" begin
         mesh = test_mesh_2d(4, 4)
         region() = Region(:main, mesh, Clock(), (;), nothing)

@@ -1,7 +1,7 @@
 export DistributedScalarField, DistributedVectorField
 export pnorm, pdot, pmean
 
-import XCALibre.Solve: exchange!
+import XCALibre.Fields: exchange!
 
 # ScalarField on a DistributedMesh paired with its own HaloExchange (on `comm`, which may differ from the mesh's)
 struct DistributedScalarField{F<:ScalarField,H<:HaloExchange}

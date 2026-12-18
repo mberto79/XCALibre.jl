@@ -19,11 +19,10 @@ struct Smagorinsky{S1,S2,C} <: AbstractLESModel
 end
 Adapt.@adapt_structure Smagorinsky
 
-struct SmagorinskyModel{T,D,S1,WS}
+struct SmagorinskyModel{T,D,S1}
     turbulence::T
     Δ::D 
     state::S1
-    wall_scratch::WS
 end
 Adapt.@adapt_structure SmagorinskyModel
 
@@ -83,8 +82,7 @@ function initialise(
     return SmagorinskyModel(
         turbulence, 
         Δ, 
-        ModelState((), false),
-        wall_scratch(mesh, boundaries, config)
+        ModelState((), false)
     ), config
 end
 
@@ -125,5 +123,4 @@ function turbulence!(
 
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 end

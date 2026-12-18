@@ -37,7 +37,7 @@ function bind_patch(bc, mesh)
     i = findfirst(b -> b.name == name, boundaries)
     i === nothing && error(""""$name" is not a recognised boundary name""")
     bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
-    @set bc.value = adapt_value(bc.value, mesh)
+    hasproperty(bc, :value) ? (@set bc.value = adapt_value(bc.value, mesh)) : bc
 end
 _patch_name(name::Symbol, boundaries) = name
 _patch_name(p::BoundPatch, boundaries) = boundaries[p.index].name

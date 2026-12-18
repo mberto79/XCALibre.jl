@@ -279,5 +279,5 @@ from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
 """
 @inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
     @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
-    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, nothing, (; time)), Uc, face), face.normal)
+    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
 end

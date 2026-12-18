@@ -21,14 +21,13 @@ struct KEquation{S,SF,C} <: AbstractLESModel
 end
 Adapt.@adapt_structure KEquation
 
-struct KEquationModel{T,D,S1,S2,E1,W,WS,L}
+struct KEquationModel{T,D,S1,S2,E1,W,L}
     turbulence::T
     Δ::D
     magS::S1
     k_eqn::E1
     work::W # coefficients and sources of the k equation
     state::S2
-    wall_scratch::WS
     levels::L   # lagged copy and old level of k under Crank-Nicolson (`nothing` otherwise)
 end
 Adapt.@adapt_structure KEquationModel
@@ -108,7 +107,6 @@ function initialise(
         k_eqn,
         (; Pk, mueffk, Dkf, divU),
         ModelState(initial_residual, false),
-        wall_scratch(mesh, config.boundaries, config),
         levels
     ), config
 end
@@ -170,7 +168,6 @@ function turbulence!(
 
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 
     # update solver state
     state.residuals = ((:k , k_res),)
@@ -186,5 +183,4 @@ function eddy_viscosity!(les::KEquationModel, model::Physics, S, time, config)
     end
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, les.wall_scratch)
 end

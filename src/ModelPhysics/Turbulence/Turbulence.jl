@@ -18,7 +18,6 @@ using XCALibre.IOFormats
 include("turbulence_types.jl")
 
 # RANS models
-include("RANS_functions.jl")
 include("RANS_tensor_algebra.jl")
 include("RANS_laminar.jl")
 include("RANS_kOmega.jl")

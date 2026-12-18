@@ -266,7 +266,7 @@ end
         @inbounds begin
             cID = boundary_cellsID[fID]
             face = BoundaryFace(faces, fID, cID, fID - start + 1)
-            r = boundary_law(BC, face, nothing, (; time))
+            r = boundary_law(BC, face, patch_data(BC), (; time))
             adjustable = !_fixes_value(U_BCs, fID)
             _add_flux!(mdotf, fID, boundary_flux(r, face, psign, pflux[fID], p[cID], previous, adjustable))
         end

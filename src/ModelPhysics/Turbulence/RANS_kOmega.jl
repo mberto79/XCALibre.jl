@@ -26,13 +26,12 @@ struct KOmega{S1,S2,S3,F3,C} <: AbstractRANSModel
 end
 Adapt.@adapt_structure KOmega
 
-struct KOmegaModel{T,E1,E2,W,S1,WS,L}
+struct KOmegaModel{T,E1,E2,W,S1,L}
     turbulence::T
     k_eqn::E1
     ω_eqn::E2
     work::W # coefficients and sources of the two equations
     state::S1
-    wall_scratch::WS
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
 end
 Adapt.@adapt_structure KOmegaModel
@@ -101,7 +100,6 @@ function initialise(
     Pk = ScalarField(mesh)
     Pω = ScalarField(mesh)
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
-    wall = wall_scratch(mesh, boundaries, config)
 
     # k and ω share the pressure matrix storage and k's preconditioner
     k_eqn = Equation(
@@ -111,12 +109,11 @@ function initialise(
     ω_eqn = Equation(
         Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(mueffω, omega) + Si(Dωf, omega) == Source(Pω);
         name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
-        storage=peqn, preconditioner=k_eqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage(),
-        constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
+        storage=peqn, preconditioner=k_eqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage())
 
     initial_residual = ((:k, 1.0),(:omega, 1.0))
     work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω)
-    return KOmegaModel(turbulence, k_eqn, ω_eqn, work, ModelState(initial_residual, false), wall, levels), config
+    return KOmegaModel(turbulence, k_eqn, ω_eqn, work, ModelState(initial_residual, false), levels), config
 end
 
 # Model solver call (implementation)
@@ -142,7 +139,7 @@ function turbulence!(
     (; rho, rhof, nu, nuf) = model.fluid
     (;k, omega, nut, nutf, coeffs) = rans.turbulence
     (; U, gradU) = S
-    (;k_eqn, ω_eqn, state, wall_scratch) = rans
+    (;k_eqn, ω_eqn, state) = rans
     (; mueffk, mueffω, Dkf, Dωf, Pk, Pω) = rans.work
     (; solvers, runtime, boundaries) = config
 
@@ -163,7 +160,6 @@ function turbulence!(
             Dkf[i] = rhoi*coeffs.β⁺*omegai
         end
     end
-    correct_production!(Pk, boundaries.k, model, S.gradU, config, wall_scratch) # Must be after previous line
     foreach_face(mueffk) do i
         @inbounds begin
             rhofi = rhof[i]
@@ -183,7 +179,6 @@ function turbulence!(
 
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 
     state.residuals = ((:k , k_res),(:omega, ω_res))
     state.converged = k_res < solvers.k.convergence && ω_res < solvers.omega.convergence
@@ -197,5 +192,4 @@ function eddy_viscosity!(rans::KOmegaModel, model::Physics, S, time, config)
     end
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, config.boundaries.nut, model, config, rans.wall_scratch)
 end

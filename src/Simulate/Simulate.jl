@@ -7,6 +7,8 @@ using XCALibre.ModelFramework: first_pass, last_pass
 export Clock, StepData # defined with the Time terms that read them
 using XCALibre.Discretise
 import XCALibre.Discretise: patch_faces
+using XCALibre.Discretise: bind_data
+import XCALibre.Discretise: prepare_boundaries!
 using Accessors: @set
 using Adapt
 using KernelAbstractions

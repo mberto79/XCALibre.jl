@@ -5,6 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils
 const MP = XCALibre.ModelPhysics
+const D = XCALibre.Discretise
 
 cfg(tb) = Configuration(solvers=(;), schemes=(U=Schemes(),), boundaries=nothing, hardware=backend_hardware(tb),
     runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
@@ -34,15 +35,17 @@ function wf_model(tb; rho=1.0)
     m, model
 end
 
-# the wall velocity is read from the face values of ∇U
+wf_data(m, model, bcs; Uf=FaceVectorField(m)) = D.bind_data(bcs, (; model.fluid.rho, model.fluid.nu,
+    model.momentum.U, Uf, model.turbulence.k), m)
+
+# the wall velocity is read from the face values of U
 function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     m, model = wf_model(tb; kw...)
     bcs = assign(region=m, (k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).k
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
-    gradU = Grad(model.momentum.U; mesh=m, bcs=Prefilled(), buffer=Uf)
     P = ScalarField(m)
-    MP.correct_production!(P, empty_on(bcs, empty), model, gradU, (hardware=backend_hardware(tb),))
+    D.cell_sources!((Production(P),), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
     gather_cells(tb, m, P.values)
 end
 
@@ -62,16 +65,17 @@ end
     @test all(iszero, wall_production(TB; Uwall=WF_U)[bottom]) # wall moving with the fluid: no shear
 
     m, model = wf_model(TB)
+    nut = model.turbulence.nut
+    bottom_nut(bcs) = (nutf = FaceScalarField(m);
+        correct_boundaries!(nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0, cfg(TB));
+        Array(nutf.values)[patch_faces(bcs[boundary_index(WF.boundaries, :bottom)])])
     nbcs = assign(region=m, (nut=[n === :bottom ? NutWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
-    nutf = FaceScalarField(m)
-    MP.correct_eddy_viscosity!(nutf, empty_on(nbcs, (:bottom,)), model, (hardware=backend_hardware(TB),))
-    @test all(iszero, Array(nutf.values))
-    MP.correct_eddy_viscosity!(nutf, nbcs, model, (hardware=backend_hardware(TB),))
-    @test any(>(0), Array(nutf.values)) || isempty(nbcs[boundary_index(WF.boundaries, :bottom)].IDs_range)
+    @test isempty(bottom_nut(empty_on(nbcs, (:bottom,))))
+    @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = assign(region=m, (nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
-    MP.correct_eddy_viscosity!(nutf, mbcs, model, (hardware=backend_hardware(TB),))
-    is_distributed(TB) && @test check_ghosts(model.turbulence.nut) == 0
+    bottom_nut(mbcs)
+    is_distributed(TB) && @test check_ghosts(nut) == 0
 end
 
 # NEW SECTION: bound! on every backend
@@ -528,10 +532,10 @@ if TB.name === :cpu
         @test eltype(phi.values) === Float32 && phi.values == ref(Float32)
 
         k, nu, y, cmu, kappa, E = 1f-2, 1f-5, 1f-3, 9f-2, 41f-2, 98f-1
-        @test (@inferred MP.y_plus(k, nu, y, cmu)) isa Float32
-        @test (@inferred MP.ω_log(k, y, cmu, kappa)) isa Float32
-        @test (@inferred MP.nut_wall(nu, 30f0, kappa, E)) isa Float32
-        @test MP.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
+        @test (@inferred D.y_plus(k, nu, y, cmu)) isa Float32
+        @test (@inferred D.ω_log(k, y, cmu, kappa)) isa Float32
+        @test (@inferred D.nut_wall(nu, 30f0, kappa, E)) isa Float32
+        @test D.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
 
         gradU = [SMatrix{3,3,Float32}(1:9)]
         S = StrainRate(gradU, nothing, nothing)

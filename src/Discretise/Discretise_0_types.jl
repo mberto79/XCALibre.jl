@@ -280,11 +280,16 @@ abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
-# the patch of a bound BC, in place of the user's patch name
-struct BoundPatch{I<:Integer,R<:AbstractUnitRange}
+# the patch of a bound BC, in place of the user's patch name: its index, faces, the data of a BC with
+# dependencies or storage, and the patch's boundary cells with their faces (for its own launches)
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C}
     index::I
     faces::R
+    data::D
+    cells::C
 end
+BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
+Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
 _bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh; pass it through `assign`"))
 
@@ -296,6 +301,8 @@ The index of the mesh patch of a bound boundary condition, and the range of its 
 """
 patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
 patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
+# the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
+patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
 # bc.ID and bc.IDs_range of today's scripts, until 0.8.0
 Base.getproperty(bc::AbstractBoundary, s::Symbol) =

@@ -37,7 +37,7 @@ Adapt.@adapt_structure KOmegaLKE
 
 # Model type definition (hold equation definitions and internal data)
 struct KOmegaLKEModel{
-    T,E1,E2,E3,W,F1,F2,F3,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,V1,V2,State,WS,L}
+    T,E1,E2,E3,W,F1,F2,F3,S1,S2,S3,S4,S5,S6,S7,S8,S9,S10,V1,V2,State,L}
     turbulence::T
     k_eqn::E1
     ω_eqn::E2
@@ -59,7 +59,6 @@ struct KOmegaLKEModel{
     ∇k::V1
     ∇ω::V2
     state::State
-    wall_scratch::WS
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
 end 
 Adapt.@adapt_structure KOmegaLKEModel
@@ -185,7 +184,6 @@ function initialise(
     ∇ω = Grad(omega; region, scheme=schemes.omega.gradient, bcs=boundaries.omega, buffer=omegaf)
 
     levels = scheme_levels(schemes.k.time, (k=k, omega=omega, kl=kl), mesh)
-    wall = wall_scratch(mesh, boundaries, config)
     common = (; region, runtime, storage=peqn, relaxation=Implicit(), bounds=NeighbourAverage())
 
     kl_eqn = Equation(
@@ -202,8 +200,7 @@ function initialise(
         Time(omega) + Divergence(mdotf, omega) - Laplacian(nueffω, omega)
         + Si(Dωf, omega) - Si(dkdomegadx, omega) == Source(Pω);
         name=:omega, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega,
-        old=old_level(levels, :omega, omega), common...,
-        constraint=eqn -> constrain_equation!(eqn, boundaries.omega, model, config, wall))
+        old=old_level(levels, :omega, omega), common...)
     work = (; nueffkL, DkLf, PkL, nueffk, Dkf, Pk, nueffω, Dωf, dkdomegadx, Pω)
 
     TF = value_type(mesh)
@@ -242,7 +239,6 @@ function initialise(
         ∇k,
         ∇ω,
         state,
-        wall,
         levels
     ), new_config
 end
@@ -273,7 +269,7 @@ function turbulence!(
     (; boundary_cellsID) = mesh
     (; U, gradU) = S
     
-    (; k_eqn, ω_eqn, kl_eqn, nueffkLS, nueffkS, nueffωS, nuL, nuts, Ω, γ, ∇k, ∇ω, normU, divU, S2, ReLambda, state, wall_scratch) = rans
+    (; k_eqn, ω_eqn, kl_eqn, nueffkLS, nueffkS, nueffωS, nuL, nuts, Ω, γ, ∇k, ∇ω, normU, divU, S2, ReLambda, state) = rans
     (; solvers, runtime, boundaries) = config
 
     (; nueffkL, DkLf, PkL, nueffk, Dkf, Pk, nueffω, Dωf, dkdomegadx, Pω) = rans.work
@@ -377,7 +373,6 @@ function turbulence!(
         cID = boundary_cellsID[fID]
         nueffk[fID] = nuf[fID] + coeffs.σk * γ[cID] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
     end
-    correct_production!(Pk, boundaries.k, model, S.gradU, config, wall_scratch)
 
     k_res = solve!(k_eqn).initial_residual
 
@@ -430,7 +425,7 @@ end
 function _lke_eddy_viscosity!(rans::KOmegaLKEModel, model, time, config)
     (; k, omega, kl, nut, y, nutf, coeffs) = model.turbulence
     (; nu) = model.fluid
-    (; nuL, nuts, Ω, normU, S2, ReLambda, wall_scratch) = rans
+    (; nuL, nuts, Ω, normU, S2, ReLambda) = rans
     boundaries = config.boundaries
     η = coeffs.η
     foreach_cell(nut) do i
@@ -462,7 +457,6 @@ function _lke_eddy_viscosity!(rans::KOmegaLKEModel, model, time, config)
 
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 end
 
 function eddy_viscosity!(rans::KOmegaLKEModel, model::Physics, S, time, config)

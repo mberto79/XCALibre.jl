@@ -33,10 +33,12 @@ function run_state(sim::Simulation)
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
         algorithm=checkpoint_state(sim.algorithm), equations=_equations_state(sim.region.equations),
-        log=checkpoint_state(sim.log), files=_file_sizes(sim))
+        log=checkpoint_state(sim.log), files=_file_sizes(sim), _boundaries_state(boundary_states(region_boundaries(sim.region)))...)
 end
 _next(d::Due) = d.next
 _next(::Nothing) = nothing
+_boundaries_state(::Nothing) = (;)
+_boundaries_state(s) = (; boundaries=s)
 
 _equations_state(equations) = Tuple(checkpoint_state(e) for e ∈ equations)
 
@@ -77,6 +79,7 @@ function restore!(sim::Simulation, s::Snapshot)
     restore_state!(sim.algorithm, st.algorithm)
     foreach(restore_state!, sim.region.equations, st.equations)
     restore_state!(sim.log, st.log)
+    haskey(st, :boundaries) && restore_boundary_states!(region_boundaries(sim.region), st.boundaries)
     _cut_back!(sim, st.files)
     _restore_status!(sim, st.status)
     sim

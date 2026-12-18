@@ -17,8 +17,6 @@ function prime_face_nut!(model, boundaries, time, config)
     (; nut, nutf) = turbulence
     interpolate!(nutf, nut)
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-    # wall faces take their wall-function value (zero below yPlusLam), not the cell value
-    ModelPhysics.correct_eddy_viscosity!(nutf, boundaries.nut, model, config)
     nothing
 end
 

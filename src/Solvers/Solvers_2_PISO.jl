@@ -29,13 +29,12 @@ default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
 step_dt(solver::Bound{<:PISO}) = landed_step(solver.dt_control, solver.region.clock)
-update_models!(solver::Bound{<:PISO}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
     base = incompressible_setup(algorithm, state)
     mesh = model.domain
-    (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn, turbulenceModel) = base
+    (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn) = base
     config = base.config
     (; boundaries) = config
     (; region) = state
@@ -46,8 +45,7 @@ function setup(algorithm::PISO, state)
     Hvface = FaceView(Hv; region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     clock = region.clock
-    predict!(region, mdotf, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
-        initial=explicit_terms(turbulenceModel, model, S, nueff, model.fluid.nu, clock.time, config))
+    predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.fluid.nu, model.turbulence))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv, dt_control)
 end

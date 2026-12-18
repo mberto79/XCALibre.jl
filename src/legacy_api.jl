@@ -5,6 +5,12 @@ import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmModel, MULTIPHASE, GODUNOV
 using XCALibre.Driver: default_algorithm, Output
 using XCALibre.Simulate: output!
+using XCALibre.ModelFramework: Declared
+
+# the models of today's Physics, energy first: its equation comes before the turbulence ones
+Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)...)
+_declared(d::Declared) = (d.params,)
+_declared(_) = ()
 
 # NEW SECTION. Run-time post-processing of today's cases
 
@@ -66,14 +72,15 @@ function _legacy_output(m::Physics)
     (:U => m.momentum.U, :p => m.momentum.p, _legacy_output(m.turbulence, m)...)
 end
 _thermo(m) = m.fluid isa AbstractCompressible ? (:rho => m.fluid.rho, :T => m.energy.T) : ()
-_legacy_output(::Laminar, m) = m.energy !== nothing ? _thermo(m) :
+_legacy_output(t::Declared, m) = _legacy_output(t.params, t, m)
+_legacy_output(::Laminar, t, m) = m.energy !== nothing ? _thermo(m) :
     m.fluid isa Multiphase ? (:alpha => m.fluid.alpha, :rho => m.fluid.rho, :p_rgh => m.fluid.p_rgh) : ()
-_legacy_output(t::KOmega, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut)
-_legacy_output(t::KOmegaSST, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut, :y => t.y)
-_legacy_output(t::KOmegaLKE, m) = (:k => t.k, :omega => t.omega, :kl => t.kl, :nut => t.nut, :y => t.y)
-_legacy_output(t::KEquation, m) = (:k => t.k, :nut => t.nut, (m.fluid isa AbstractCompressible ? (:T => m.energy.T,) : ())...)
+_legacy_output(::KOmega, t, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut)
+_legacy_output(::KOmegaSST, t, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut, :y => t.y)
+_legacy_output(::KOmegaLKE, t, m) = (:k => t.k, :omega => t.omega, :kl => t.kl, :nut => t.nut, :y => t.y)
+_legacy_output(::KEquation, t, m) = (:k => t.k, :nut => t.nut, (m.fluid isa AbstractCompressible ? (:T => m.energy.T,) : ())...)
 # today's LES output names the temperature `he` outside supersonic flow
-_legacy_output(t::Union{Smagorinsky,WALE}, m) = (:nut => t.nut, (m.fluid isa Incompressible ? () :
+_legacy_output(::Union{Smagorinsky,WALE}, t, m) = (:nut => t.nut, (m.fluid isa Incompressible ? () :
     ((m.fluid isa SupersonicFlow ? :T : :he) => m.energy.T, :rho => m.fluid.rho))...)
 
 # NEW SECTION. Algorithm of today's dispatch

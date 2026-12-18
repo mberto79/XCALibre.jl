@@ -1,5 +1,5 @@
 # the contract functions stay unexported: generic names (`setup`, `residuals`) would clash in case scripts
-export AbstractAlgorithm, Bound, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow
+export AbstractAlgorithm
 
 """
     AbstractAlgorithm
@@ -18,41 +18,6 @@ its options and implements:
 returned. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
 """
 abstract type AbstractAlgorithm end
-
-"""
-    AbstractSlot
-
-A point of an iteration where models are updated: `BeforeFlow()`, `AfterPhase()`,
-`AfterMomentum()`, `AfterFlow()`. An algorithm calls `update_models!(solver, slot)` at each.
-"""
-abstract type AbstractSlot end
-struct BeforeFlow <: AbstractSlot end
-struct AfterPhase <: AbstractSlot end
-struct AfterMomentum <: AbstractSlot end
-struct AfterFlow <: AbstractSlot end
-
-"""
-    Bound{A}
-
-A bound algorithm or model: `.params` (the parameter struct), `.region` (mesh, clock), and every
-object its `setup` returned, as properties.
-"""
-struct Bound{A,N<:NamedTuple,R}
-    params::A
-    parts::N
-    region::R
-end
-nonvalue(@nospecialize(T::Type{<:Bound})) = true
-
-@inline function Base.getproperty(b::Bound, s::Symbol)
-    s === :params && return getfield(b, :params)
-    s === :region && return getfield(b, :region)
-    getproperty(getfield(b, :parts), s)
-end
-Base.propertynames(b::Bound) = (:params, :region, keys(getfield(b, :parts))...)
-Base.show(io::IO, b::Bound) = print(io, "Bound{", nameof(typeof(b.params)), "}(",
-    join(keys(getfield(b, :parts)), ", "), ")")
-
 
 """
     setup(algorithm, state)
@@ -96,14 +61,6 @@ Names of fields owned by another part of `Physics` that the algorithm writes. De
 writes(::Type{<:AbstractAlgorithm}) = ()
 
 """
-    residuals(solver)
-
-Normalised residuals, as a `NamedTuple`, of an algorithm or model that solves no `Equation`. They
-are logged and tested by `Converged()` with the solved equations. Default `()`.
-"""
-residuals(solver) = (;)
-
-"""
     slots(::Type{<:AbstractAlgorithm})
 
 The slots an algorithm calls `update_models!` at. Default: none.
@@ -113,9 +70,16 @@ slots(::Type{<:AbstractAlgorithm}) = ()
 """
     update_models!(solver, slot)
 
-Updates the models whose slot is `slot`. Called by the algorithm at each slot it supports.
+Updates the models whose slot is `slot`, in declared order. Called by the algorithm at each slot it supports.
 """
-update_models!(solver::Bound, ::AbstractSlot) = nothing
+update_models!(solver::Bound, s::AbstractSlot) = _update!(s, solver.params, solver.models, solver.model_lags)
+
+_update!(s, algorithm, ::Tuple{}, ::Tuple{}) = nothing
+function _update!(s, algorithm, models::Tuple, lags::Tuple)
+    m = first(models)
+    slot(algorithm, m.params) === s && (lag!(first(lags)); update!(m))
+    _update!(s, algorithm, Base.tail(models), Base.tail(lags))
+end
 
 first_pass(solver::Bound) = first_pass(solver.region.clock)
 last_pass(solver::Bound) = last_pass(solver.region.clock)
@@ -162,6 +126,60 @@ distributed_ready(::Type{<:AbstractAlgorithm}) = false
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
     slots, update_models!, max_outer_loops, supports, output_fields, distributed_ready))
 unready_models(A, models) = ()
+
+# NEW SECTION: binding models
+
+# the models of a region (today's Physics: its turbulence and energy models)
+region_models(::Nothing) = ()
+
+# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, the old levels and predictions its fields
+# take under the time scheme, then what its setup returns
+function bind_model(model, region)
+    own = fields(model)
+    foreach(((n, spec),) -> region.declarations[n] = spec, pairs(own))
+    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
+    deps = map(n -> registered(region, n, model), _named(dependencies(model)))
+    lags = _lags!(region, own, mine)
+    parts = setup(model, (; region, mine..., deps...))
+    parts isa NamedTuple || throw(ArgumentError(
+        "setup(::$(nameof(typeof(model))), state) must return a NamedTuple, got $(typeof(parts))"))
+    named = merge(mine, deps)
+    clash = filter(n -> haskey(named, n) && parts[n] !== named[n], keys(parts))
+    isempty(clash) || throw(ArgumentError("setup(::$(nameof(typeof(model))), state) returns $(join(clash, ", ")), " *
+        "also names of its fields or dependencies: give them other names"))
+    m = Bound(model, merge(named, parts), region)
+    predict!(region, (mine[n] for n ∈ keys(own) if _predicted(own[n]) && !own[n].solved)..., (l.lag => l.field for l ∈ lags)...)
+    m, lags
+end
+
+# a registry entry by name: a field of the region or state marked with restart_data!
+function registered(region, name, model)
+    haskey(region.fields, name) && return region.fields[name]
+    f = restart_field(region, name)
+    isnothing(f) || return f
+    throw(ArgumentError("$(nameof(typeof(model))) reads `$name`, which the region lacks; it has " *
+        join(keys(region.fields), ", ")))
+end
+
+# under a time scheme with a predictor, a solved field's coefficients take its prediction (the lag) and its Time term
+# the value at the step start (old)
+function _lags!(region, specs, fields)
+    p = predictor(time_scheme(region.numerics, true))
+    lags = isnothing(p) ? () : Tuple((field=fields[n], lag=_like(fields[n], mesh(region)), old=_like(fields[n], mesh(region)))
+        for n ∈ keys(specs) if _predicted(specs[n]) && specs[n].solved)
+    append!(region.lagged, lags)
+    lags
+end
+_like(::ScalarField, m) = ScalarField(m) # zero: no prediction before the second step
+_predicted(s::FieldSpec) = s.predicted
+_predicted(s) = false
+
+function lag!(lags)
+    foreach(lags) do l
+        copyto!(l.old.values, l.field.values)
+        @. l.field.values = ifelse(l.lag.values > 0, l.lag.values, l.old.values)
+    end
+end
 
 # Internal hooks of the driver, overloaded by algorithms that need them until the driver builds the
 # time-step control (stage 7).

@@ -53,7 +53,7 @@ function incompressible_setup(algorithm, state; source=nothing)
     mesh = model.domain
 
     bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
-    mdotf = FaceScalarField(mesh)
+    mdotf = model.momentum.mdotf
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
@@ -69,10 +69,9 @@ function incompressible_setup(algorithm, state; source=nothing)
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,
-        ∇p, gradU, U_eqn, p_eqn, turbulenceModel)
+        ∇p, gradU, U_eqn, p_eqn)
 end
 
 # what the first iteration reads
@@ -149,9 +148,6 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
 end
 
 # the turbulence model, after the velocity correction
-update_models!(solver::Bound{<:SIMPLEFamily}, ::AfterFlow) = _update_turbulence!(solver)
-_update_turbulence!(solver) =
-    turbulence!(solver.turbulenceModel, solver.model, solver.S, solver.region.clock.time, solver.config)
 
 # NEW SECTION: face flux corrections
 

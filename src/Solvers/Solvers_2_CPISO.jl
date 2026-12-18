@@ -34,7 +34,7 @@ function setup(algorithm::CPISO, state)
     base = compressible_setup(algorithm, state; psi=Psi)
     restart_data!(state.region, :Psi, Psi) # the Crank–Nicolson old level reads it at the step start
     mesh = model.domain
-    (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn, turbulenceModel) = base
+    (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
     (; boundaries) = config
     (; Uf, pf) = model.momentum
@@ -48,9 +48,7 @@ function setup(algorithm::CPISO, state)
     clock = region.clock
     # the old level of the pressure equation before anything changes rho or Psi
     on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
-    predict!(region, mdotf, mueff, nueff, gradU.result, explicit_fields(turbulenceModel, model)...;
-        initial=() -> (eddy_viscosity!(turbulenceModel, model, S, clock.time, config);
-            update_effective_viscosity!(model, nueff, mueff, config)))
+    predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff, config))
     dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
 end

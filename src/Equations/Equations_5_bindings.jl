@@ -61,6 +61,8 @@ bind!(b::Bindings, d::NodeDescription) =
 bind!(b::Bindings, d::DivDescription) =
     get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 
+bind!(r::Region, d) = bind!(Bindings(r), d)
+
 _buffer(::Nothing) = (;)
 _buffer(buffer) = (; buffer)
 _result(::Nothing) = (;)

@@ -147,7 +147,11 @@ function _bind(region, algorithm, options, hardware)
     parts = _launched(() -> setup(algorithm, state), hardware)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
-    Bound(algorithm, parts, region), RunLog{typeof(region.clock.time)}((region.equations...,))
+    bound = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
+    models = map(first, bound)
+    prepend!(region.initial, [() -> derived!(m) for m ∈ models]) # the algorithm's explicit terms read the derived fields
+    Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region),
+        RunLog{typeof(region.clock.time)}((region.equations...,))
 end
 
 _launched(f, hardware) = hardware === nothing ? f() : with_launch(f, hardware)

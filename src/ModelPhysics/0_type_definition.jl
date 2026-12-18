@@ -218,7 +218,7 @@ time, fluid=nothing, solid=nothing, turbulence=nothing, energy, domain, momentum
     if turbulence !== nothing
         check_time_model(time, turbulence)
         wall_info = hasproperty(turbulence.args, :walls) ? (walls=turbulence.args.walls,
-            method=get(turbulence.args, :wall_distance, MeshWave())) : nothing
+            method=turbulence.args.wall_distance) : nothing
         turbulence = turbulence(domain)
     end
     boundary_info = boundary_map(domain)

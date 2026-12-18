@@ -60,7 +60,7 @@ function _force_inputs(region, rho; bound=false)
     kinematic = model.fluid isa AbstractIncompressible
     rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.fluid.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
-    nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face νt
+    nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
     # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
     at = bound ? (; region) : (; mesh=mesh(region), clock=Clock(TF; time=region.clock.time))
     schemes = config.schemes

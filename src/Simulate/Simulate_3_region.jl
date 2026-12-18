@@ -28,10 +28,14 @@ struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     step_start::Vector{Function} # registered by on_step_start!
     output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
+    bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
+    declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
+    lagged::Vector{NamedTuple{(:field, :lag, :old)}} # (field, lag, old) of the solved model fields whose coefficients take the predicted value
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
-    Pair{Symbol,Any}[], Pair{Symbol,Any}[])
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
+    NamedTuple{(:field, :lag, :old)}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
@@ -183,7 +187,8 @@ function state_fields(r::Region)
     list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
     known(f) = findfirst(p -> p.second === f, list)
     add!(name, f) = (isnothing(known(f)) && push!(list, name => f); list[known(f)].first)
-    foreach(((n, f),) -> add!(n, f), r.restart)
+    # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
+    foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), r.restart)
     for (f, o) ∈ r.old_levels
         name = add!(Symbol(:level, length(list) + 1), f)
         add!(Symbol(name, :_0), o)

@@ -1230,7 +1230,7 @@ function setup(::GODUNOV, state)
         rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0
     )
 
-    gradU  = Grad(U, schemes.U; region=state.region, bcs=boundaries.U)
+    gradU  = bind!(state.region, grad(U)) # the turbulence model's ∇U
     S      = StrainRate(gradU, transpose(gradU), U)
 
     T_field = model.energy.T
@@ -1243,16 +1243,7 @@ function setup(::GODUNOV, state)
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
     kappa_eff = FaceScalarField(mesh)
-    mdotf     = FaceScalarField(mesh)
-
-    # RANS models build their transport equations from a scalar-equation template (peqn.equation); the
-    # density-based solver has no pressure equation, so a Laplacian template over p provides it.
-    rhorDf = FaceScalarField(mesh)
-    initialise!(rhorDf, 1.0)
-    template_eqn = (
-        - Laplacian(schemes.p.laplacian, rhorDf, p) == - Source(ScalarField(mesh))
-    ) → ScalarEquation(p, boundaries.p)
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, template_eqn, config; region=state.region)
+    mdotf     = model.momentum.mdotf
 
     launch!(_init_rho!, n_cells, rho, p, T_field, model.fluid)
 
@@ -1268,7 +1259,7 @@ function setup(::GODUNOV, state)
         (:gradU => gradU.result, :gradT => gradT.result, :gradRho => gradRho.result, :gradP => gradP.result,
         :mueff => mueff,
         :kappa_eff => kappa_eff))
-    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+    (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
         recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
@@ -1301,7 +1292,7 @@ function start!(solver::Bound{<:GODUNOV})
 end
 
 function iterate!(solver::Bound{<:GODUNOV})
-    (; model, config, workspace, turbulenceModel, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+    (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
         cp_val, Pr_val, n_global, norms) = solver
     (; Uf) = model.momentum
@@ -1353,9 +1344,6 @@ function iterate!(solver::Bound{<:GODUNOV})
     nothing
 end
 
-# the turbulence model, after the flow update
-update_models!(solver::Bound{<:GODUNOV}, ::AfterFlow) = turbulence!(solver.turbulenceModel,
-    solver.model, solver.S, solver.region.clock.time, solver.config)
 
 function compute_residuals!(
     workspace, flux_scheme, recon_scheme, boundaries, model,

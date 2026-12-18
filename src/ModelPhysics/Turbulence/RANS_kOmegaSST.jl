@@ -1,298 +1,127 @@
 export KOmegaSST
 
-# Reference:
-# Wilcox, D. C., Turbulence Modeling for CFD, 2nd edition, DCW Industries, Inc., La Canada CA, 1998
-
-# Model type definition
-"""
-    KOmega <: AbstractTurbulenceModel
-
-kOmega model containing all kOmega field parameters.
-
-### Fields
-- 'k' -- Turbulent kinetic energy ScalarField.
-- 'omega' -- Specific dissipation rate ScalarField.
-- 'nut' -- Eddy viscosity ScalarField.
-- 'kf' -- Turbulent kinetic energy FaceScalarField.
-- 'omegaf' -- Specific dissipation rate FaceScalarField.
-- 'nutf' -- Eddy viscosity FaceScalarField.
-- 'coeffs' -- Model coefficients.
+# Menter, F. R., Kuntz, M. and Langtry, R., Ten years of industrial experience with the SST turbulence model, 2003
 
 """
-struct KOmegaSST{S1,S2,S3,F1,F2,F3,C1,C2,C3,Y} <: AbstractRANSModel
-    k::S1
-    omega::S2
-    nut::S3
-    kf::F1
-    omegaf::F2
-    nutf::F3
-    coeffs::C1
-    gamma1::C2
-    gamma2::C3
-    y::Y
-end
-Adapt.@adapt_structure KOmegaSST
+    KOmegaSST(; beta_plus=0.09, alpha1=0.31, sigma_k1=0.85, sigma_k2=1.0, sigma_omega1=0.5, sigma_omega2=0.856,
+        beta1=0.075, beta2=0.0828, kappa=0.41, walls, wall_distance=MeshWave())
 
-struct KOmegaSSTModel{E1,E2,W,S,S1,F1,F2,S2,S3,S4,S5,S6,F3,S7,S8,V1,V2,G,L}
-    k_eqn::E1
-    ω_eqn::E2
-    work::W # coefficients and sources of the two equations
-    state::S
-    β::S1
-    σkf::F1
-    σωf::F2
-    γ::S2
-    CDkω::S3
-    arg1::S4
-    F1::S5
-    F1f::F3
-    arg2::S6
-    F2::S7
-    Ω::S8
-    ∇k::V1
-    ∇ω::V2
-    convection::G # gradients of k and ω the convection schemes read, computed with ∇k and ∇ω
-    levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
+Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall distance `y` to the patches `walls`
+(`wall_distance`: `MeshWave()` or `Poisson()`). Until 0.8.0 a case gives it as
+`RANS{KOmegaSST}(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ, walls, wall_distance)` with those keywords.
+"""
+@kwdef struct KOmegaSST{T,W,D} <: AbstractRANSModel
+    beta_plus::T = 0.09
+    alpha1::T = 0.31
+    sigma_k1::T = 0.85
+    sigma_k2::T = 1.0
+    sigma_omega1::T = 0.5
+    sigma_omega2::T = 0.856
+    beta1::T = 0.075
+    beta2::T = 0.0828
+    kappa::T = 0.41
+    walls::W
+    wall_distance::D = MeshWave()
 end
-Adapt.@adapt_structure KOmegaSSTModel
 
-# Model API constructor (pass user input as keyword arguments and process as needed)
-# `wall_distance`: `MeshWave()` (default) or `Poisson()`, see `AbstractWallDistance`
 RANS{KOmegaSST}(; β⁺=0.09, α1=0.31, σk1=0.85, σk2=1.0, σω1=0.5, σω2=0.856, β1=0.075, β2=0.0828, κ=0.41, walls,
-    wall_distance::AbstractWallDistance=MeshWave()) = begin
-    coeffs = (β⁺=β⁺, α1=α1, σk1=σk1, σk2=σk2, σω1=σω1, σω2=σω2, β1=β1, β2=β2, κ=κ, walls=walls,
-        wall_distance=wall_distance)
-    ARG = typeof(coeffs)
-    RANS{KOmegaSST,ARG}(coeffs)
+    wall_distance::AbstractWallDistance=MeshWave()) =
+    RANS{KOmegaSST}(KOmegaSST(promote(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ)..., walls, wall_distance))
+
+fields(::KOmegaSST) = (
+    k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; solved=false),
+    kf = FieldSpec(FaceScalarField; solved=false, output=false, predicted=false),
+    omegaf = FieldSpec(FaceScalarField; solved=false, output=false, predicted=false),
+    nutf = FieldSpec(FaceScalarField; solved=false, output=false),
+    y = FieldSpec(ScalarField; solved=false, predicted=false),
+)
+
+dependencies(::Type{<:KOmegaSST}) = (:U, :rho, :rhof, :nu, :nuf, :mdotf)
+
+function setup(model::KOmegaSST, state)
+    (; k, omega, kf, omegaf, y, rho, mdotf, U, region) = state
+    Pk, Pω, Dk, Dω, CD, F1, F2, Ω = ntuple(_ -> ScalarField(mesh(region)), 8)
+    μk, μω, F1f = ntuple(_ -> FaceScalarField(mesh(region)), 3)
+    # raw gradients for the cross-diffusion, bound first: the convection's limited copies read them
+    ∇k = bind!(region, grad(k; limited=false, buffer=kf))
+    ∇ω = bind!(region, grad(omega; limited=false, buffer=omegaf))
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
+        == Source(Pω); region)
+    distance!() = wall_distance!(model.wall_distance, y, mesh(region), model.walls, region.numerics)
+    distance!()
+    on_geometry!(region, distance!)
+    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, CD, F1, F2, Ω, μk, μω, F1f, ∇k, ∇ω, ∇U=bind!(region, grad(U)))
 end
 
-# Functor as constructor (internally called by Physics API): Returns fields and user data
-(rans::RANS{KOmegaSST, ARG})(mesh) where ARG = begin
-    k = ScalarField(mesh)
-    omega = ScalarField(mesh)
-    nut = ScalarField(mesh)
-    kf = FaceScalarField(mesh)
-    omegaf = FaceScalarField(mesh)
-    nutf = FaceScalarField(mesh)
-    (; β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ) = rans.args
-    coeffs = map(ScalarFloat(mesh),
-        (β⁺=β⁺, α1=α1, σk1=σk1, σk2=σk2, σω1=σω1, σω2=σω2, β1=β1, β2=β2, κ=κ))
-    gamma1 = (coeffs.β1/coeffs.β⁺) - coeffs.σω1*coeffs.κ^2/sqrt(coeffs.β⁺)
-    gamma2 = (coeffs.β2/coeffs.β⁺) - coeffs.σω2*coeffs.κ^2/sqrt(coeffs.β⁺)
-
-    # Allocate wall distance "y"
-    y = ScalarField(mesh)
-
-    KOmegaSST(k, omega, nut, kf, omegaf, nutf, coeffs, gamma1, gamma2, y)
-end
-
-# Model initialisation
-"""
-    initialise(turbulence::KOmega, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
-Initialisation of turbulent transport equations.
-
-### Input
-- `turbulence` -- turbulence model.
-- `model`  -- Physics model defined by user.
-- `mdtof`  -- Face mass flow.
-- `peqn`   -- Pressure equation.
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-          hardware structures set.
-
-### Output
-- `KOmegaModel(k_eqn, ω_eqn)`  -- Turbulence model structure.
-
-"""
-function initialise(
-    turbulence::KOmegaSST, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
-    (; solvers, schemes, runtime, boundaries) = config
-    (; k, omega, nut) = turbulence
-    
-
-    (; rho) = model.fluid
-    mesh = model.domain
-
-    mueffk = FaceScalarField(mesh)
-    mueffω = FaceScalarField(mesh)
-    Dkf = ScalarField(mesh)
-    Dωf = ScalarField(mesh)
-    Pk = ScalarField(mesh)
-    Pω = ScalarField(mesh)
-    dkdomegadx = ScalarField(mesh)
-
-    CDkω = ScalarField(mesh)
-    arg1 = ScalarField(mesh)
-    F1 = ScalarField(mesh)
-    F1f = FaceScalarField(mesh)
-
-    arg2 = ScalarField(mesh)
-    F2 = ScalarField(mesh)
-
-    β = ScalarField(mesh)
-    σkf = FaceScalarField(mesh)
-    σωf = FaceScalarField(mesh)
-    γ = ScalarField(mesh)
-
-    Ω = ScalarField(mesh)
-
-    # raw gradients for cross-diffusion; second-order convection reads limited copies of them
-    b = Bindings(; region, schemes, boundaries, fields=(; k, omega))
-    ∇k = bind!(b, grad(k; limited=false, buffer=turbulence.kf))
-    ∇ω = bind!(b, grad(omega; limited=false, buffer=turbulence.omegaf))
-    convection = (isempty(requires(schemes.k.divergence)) ? ∇k : bind!(b, grad(k)),
-        isempty(requires(schemes.omega.divergence)) ? ∇ω : bind!(b, grad(omega)))
-    
-    levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
-
-    k_eqn = Equation(
-        Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k) + Si(Dkf, k) == Production(Pk);
-        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime, bindings=b,
-        storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
-    ω_eqn = Equation(
-        Time(rho, omega) + Divergence(mdotf, omega)
-        - Laplacian(mueffω, omega) + Si(Dωf, omega) + Si(dkdomegadx, omega) == Source(Pω);
-        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime, bindings=b,
-        storage=peqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage())
-
-    new_config = wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method)
-    on_geometry!(region, () -> wall_distance!(model, model.wall_info.walls, config; method=model.wall_info.method))
-
-    initial_residual = ((:k, 1.0),(:omega, 1.0))
-    work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω, dkdomegadx)
-    return KOmegaSSTModel(k_eqn, ω_eqn, work, ModelState(initial_residual, false), β, σkf, σωf, γ, CDkω,
-        arg1, F1, F1f, arg2, F2, Ω, ∇k, ∇ω, convection, levels), new_config
-end
-
-# Model solver call (implementation)
-"""
-    turbulence!(rans::KOmegaModel{E1,E2,S1}, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:KOmega,E,D,BI,E1,E2,S1}
-
-Run turbulence model transport equations.
-
-### Input
-- `rans::KOmegaModel{E1,E2,S1}` -- KOmega turbulence model.
-- `model`  -- Physics model defined by user.
-- `S`   -- Strain rate tensor.
-- `time`   -- 
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-              hardware structures set.
-
-"""
-function turbulence!(
-    rans::KOmegaSSTModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-
-    mesh = model.domain
-    
-    (; rho, rhof, nu, nuf) = model.fluid
-    (;k, omega, nut, kf, omegaf, nutf, coeffs, gamma1, gamma2, y) = model.turbulence
-    (; U, gradU) = S
-    (;k_eqn, ω_eqn, state, β, σkf, σωf, γ, CDkω, arg1, F1, F1f, arg2, F2, Ω, ∇k, ∇ω) = rans
-    (; solvers, runtime, boundaries) = config
-
-    (; mueffk, mueffω, Dkf, Dωf, Pk, Pω, dkdomegadx) = rans.work
-    scalar = ScalarFloat(mesh)
-
-    lagged_coefficients!(rans.levels, (k=k, omega=omega))
-    magnitude2!(Pk, S, config, scale_factor=2.0) # multiplied by 2 (def of Sij)
-    magnitude2!(Ω, Vorticity(U, gradU), config, scale_factor=2.0) # 
-    # @. Ω.values = sqrt(Ω.values) # This is for the proper NASA formulation
-    @. Ω.values = sqrt(Pk.values) # gives better comparison with OF
-
+function update!(model::Bound{<:KOmegaSST})
+    (; k, omega, nut, y, rho, rhof, nu, nuf, nutf, k_eqn, ω_eqn, ∇U, ∇k, ∇ω) = model
+    (; Pk, Pω, Dk, Dω, CD, F1, F2, Ω, μk, μω, F1f) = model
+    (; beta_plus, alpha1, sigma_k1, sigma_k2, sigma_omega1, sigma_omega2, beta1, beta2) = model.params
     grad!(∇ω)
     grad!(∇k)
-    foreach(g -> g === ∇k || g === ∇ω || grad!(g), rans.convection) # limited copies of ∇k, ∇ω
-    inner_product!(dkdomegadx, ∇k, ∇ω, config)
-
-    @. CDkω.values = max(2*coeffs.σω2*dkdomegadx.values/omega.values, scalar(1e-10))
-
-    @. arg1.values = min( min(
-            max(
-                sqrt(max(k.values, scalar(eps())))/(coeffs.β⁺*omega.values*y.values), 
-                500*nu.values/(omega.values*y.values^2)
-                ),
-            4*coeffs.σω2*k.values/(CDkω.values*y.values^2)),
-         scalar(10)
-             )
-    
-
-    @. arg2.values = min(max(
-            2*sqrt(max(k.values, scalar(eps())))/(coeffs.β⁺*omega.values*y.values), 
-            500*nu.values/(y.values^2*omega.values)) ,
-        scalar(100)
-        )
-
-    @. F2.values = tanh(arg2.values^2)
-    @. F1.values = tanh(arg1.values^4)
-    interpolate!(F1f, F1)
-
-
-    @. σkf.values = coeffs.σk1*F1f.values + (1 - F1f.values)*coeffs.σk2
-    @. σωf.values = coeffs.σω1*F1f.values + (1 - F1f.values)*coeffs.σω2
-    @. β.values = coeffs.β1*F1.values + (1 - F1.values)*coeffs.β2
-    # Menter's (2003) γ1 = 5/9, γ2 = 0.44, not derived from β, β⁺, σω and κ
-    @. γ.values = scalar(5/9)*F1.values + (1 - F1.values)*scalar(0.44)
-
-    @. mueffω.values = rhof.values * (nuf.values + σωf.values*nutf.values)
-    @. mueffk.values = rhof.values * (nuf.values + σkf.values*nutf.values)
-
-    @. Dωf.values = rho.values*β.values*omega.values
-    @. Dkf.values = rho.values*coeffs.β⁺*omega.values
-
-    # Production limiter
-    @. Pω.values = rho.values*γ.values*min(
-        Pk.values,
-        (10/coeffs.α1)*coeffs.β⁺*omega.values*max(
-            coeffs.α1*omega.values, F2.values*Ω.values)
-    )
-    @. Pk.values = rho.values*min(
-        Pk.values*nut.values,
-        10*coeffs.β⁺*k.values*omega.values
-    )
-
-    @. dkdomegadx.values = begin
-        # 2*(F1.values - 1)*rho.values*coeffs.σω2*dkdomegadx.values/omega.values # explicit 
-        2*(F1.values - 1)*rho.values*coeffs.σω2*dkdomegadx.values/omega.values/omega.values
+    ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
+    TF = eltype(k.values)
+    foreach_cell(k) do i
+        @inbounds begin
+            S2 = 2*magsqr(symm(∇Ur[i]))
+            Ω[i] = sqrt(S2) # not the vorticity: compares better with OpenFOAM
+            dkdω = ∇kr[i]⋅∇ωr[i]
+            CDkω = max(2*sigma_omega2*dkdω/omega[i], TF(1e-10))
+            arg1 = min(min(max(sqrt(max(k[i], TF(eps())))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
+                4*sigma_omega2*k[i]/(CDkω*y[i]^2)), TF(10))
+            arg2 = min(max(2*sqrt(max(k[i], TF(eps())))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(y[i]^2*omega[i])),
+                TF(100))
+            F2[i] = tanh(arg2^2)
+            F1[i] = tanh(arg1^4)
+            β = beta1*F1[i] + (1 - F1[i])*beta2
+            # Menter's (2003) γ1 = 5/9, γ2 = 0.44, not derived from β, β⁺, σω and κ
+            γ = TF(5/9)*F1[i] + (1 - F1[i])*TF(0.44)
+            Dω[i] = rho[i]*β*omega[i]
+            Dk[i] = rho[i]*beta_plus*omega[i]
+            Pω[i] = rho[i]*γ*min(S2, (10/alpha1)*beta_plus*omega[i]*max(alpha1*omega[i], F2[i]*Ω[i])) # production limiter
+            Pk[i] = rho[i]*min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
+            CD[i] = 2*(F1[i] - 1)*rho[i]*sigma_omega2*dkdω/omega[i]/omega[i]
+        end
     end
-    
-
-    ω_res = solve!(ω_eqn).initial_residual
-    k_res = solve!(k_eqn).initial_residual
-
-    @. nut.values = coeffs.α1*k.values/max(
-        coeffs.α1*omega.values,
-        # F2.values*sqrt(Ω.values)
-        F2.values*Ω.values
-        )
-
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-
-    state.residuals = ((:k , k_res),(:omega, ω_res))
-    state.converged = k_res < solvers.k.convergence && ω_res < solvers.omega.convergence
-    return nothing
+    interpolate!(F1f, F1)
+    foreach_face(μk) do i
+        @inbounds begin
+            σkf = sigma_k1*F1f[i] + (1 - F1f[i])*sigma_k2
+            σωf = sigma_omega1*F1f[i] + (1 - F1f[i])*sigma_omega2
+            μω[i] = rhof[i]*(nuf[i] + σωf*nutf[i])
+            μk[i] = rhof[i]*(nuf[i] + σkf*nutf[i])
+        end
+    end
+    solve!(ω_eqn)
+    solve!(k_eqn)
+    eddy_viscosity!(model)
 end
 
-function eddy_viscosity!(rans::KOmegaSSTModel, model::Physics, S, time, config)
-    (; k, omega, nut, nutf, coeffs, y) = model.turbulence
-    (; U, gradU) = S
-    (; Ω, arg2, F2) = rans
-    (; nu) = model.fluid
-    scalar = ScalarFloat(model.domain)
-    (; Pk) = rans.work
-    magnitude2!(Pk, S, config, scale_factor=2.0)
-    @. Ω.values = sqrt(Pk.values)
-    @. arg2.values = min(max(
-            2*sqrt(max(k.values, scalar(eps())))/(coeffs.β⁺*omega.values*y.values),
-            500*nu.values/(y.values^2*omega.values)), scalar(100))
-    @. F2.values = tanh(arg2.values^2)
-    @. nut.values = coeffs.α1*k.values/max(coeffs.α1*omega.values, F2.values*Ω.values)
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
+# at start-up the blending F2 and Ω from the initial fields
+function derived!(model::Bound{<:KOmegaSST})
+    (; k, omega, y, nu, ∇U, F2, Ω) = model
+    (; beta_plus) = model.params
+    ∇Ur = ∇U.result
+    TF = eltype(k.values)
+    foreach_cell(k) do i
+        @inbounds begin
+            Ω[i] = sqrt(2*magsqr(symm(∇Ur[i])))
+            arg2 = min(max(2*sqrt(max(k[i], TF(eps())))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(y[i]^2*omega[i])),
+                TF(100))
+            F2[i] = tanh(arg2^2)
+        end
+    end
+    eddy_viscosity!(model)
 end
 
+function eddy_viscosity!(model::Bound{<:KOmegaSST})
+    (; k, omega, nut, nutf, F2, Ω, region) = model
+    (; alpha1) = model.params
+    foreach_cell(nut) do i
+        @inbounds nut[i] = alpha1*k[i]/max(alpha1*omega[i], F2[i]*Ω[i])
+    end
+    interpolate!(nutf, nut, region)
+end

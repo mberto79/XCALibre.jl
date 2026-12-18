@@ -1,8 +1,6 @@
-function Calculate.wall_distance!(method::Poisson, model, walls, config)
+function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     (; iterations) = method
-    mesh = model.domain
     is_report_rank(mesh) && @info "Calculating wall distance (Poisson)..."
-    (; y) = model.turbulence
     new_config = wall_distance_config(mesh, walls, config)
     (; solvers, schemes, boundaries, runtime) = new_config
     TF = value_type(mesh)

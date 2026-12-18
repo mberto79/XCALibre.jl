@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
 export NodeScalarField, NodeVectorField, NodeTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, dev, dev2
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, dev, dev2, symm, magsqr
 export _mesh
 export initialise!
 
@@ -369,10 +369,7 @@ end
 Adapt.@adapt_structure StrainRate
 _mesh(field::StrainRate) = _mesh(field.U)
 
-Base.getindex(S::StrainRate, i::I) where {I<:Integer} = begin
-    gradi = S.gradU[i]
-    (gradi + gradi')/2
-end
+Base.getindex(S::StrainRate, i::I) where {I<:Integer} = symm(S.gradU[i])
 
 struct Dev{T<:AbstractTensorField} <: AbstractTensorField
     parent::T 
@@ -400,6 +397,15 @@ precision of `A`.
 """
 @inline dev(A) = A - eltype(A)(1/3)*tr(A)*I
 @inline dev2(A) = A - eltype(A)(2)/3*tr(A)*I
+
+"""
+    symm(A)
+    magsqr(A)
+
+Symmetric part of a tensor, `(A + Aᵀ)/2`, and its squared magnitude `A:A`, in the precision of `A`.
+"""
+@inline symm(A) = (A + A')/2
+@inline magsqr(A) = sum(A .* A)
 
 # Initialise Scalar and Vector fields
 """

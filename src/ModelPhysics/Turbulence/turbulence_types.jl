@@ -5,7 +5,7 @@ export AbstractLESModel, LES
 export AbstractDummyTurbulenceModel
 
 abstract type AbstractModelContainer end
-abstract type AbstractTurbulenceModel end
+abstract type AbstractTurbulenceModel <: AbstractModel end
 abstract type AbstractRANSModel <: AbstractTurbulenceModel end
 abstract type AbstractLESModel <: AbstractTurbulenceModel end
 abstract type AbstractDummyTurbulenceModel <: AbstractTurbulenceModel end
@@ -24,6 +24,7 @@ Abstract RANS model type for consturcting RANS models.
 struct RANS{T,ARG} <:AbstractModelContainer 
     args::ARG
 end
+RANS{T}(model::AbstractTurbulenceModel) where T = RANS{T,typeof(model)}(model)
 
 """
     LES <: AbstractLESModel
@@ -36,36 +37,11 @@ Abstract LES model type for constructing LES models.
 struct LES{T,ARG} <:AbstractModelContainer 
     args::ARG
 end
+LES{T}(model::AbstractTurbulenceModel) where T = LES{T,typeof(model)}(model)
+
+# the model's declared fields on the mesh of today's Physics (until 0.8.0)
+(c::Union{RANS{<:Any,<:AbstractTurbulenceModel},LES{<:Any,<:AbstractTurbulenceModel}})(mesh) = Declared(c.args, mesh)
 
 check_time_model(time, turbulence) = nothing
 check_time_model(::Steady, ::LES{T}) where T = throw(ArgumentError(
     "LES{$(nameof(T))} needs time = Transient(): an LES model resolves unsteady eddies, so a steady run is not defined"))
-
-"""
-    eddy_viscosity!(turbulenceModel, model, S, time, config)
-
-Sets ν_t (cell and face) from the current fields without advancing any transport equation.
-"""
-eddy_viscosity!(m, model, S, time, config) = turbulence!(m, model, S, time, config)
-
-# fields a solver treats explicitly: ν_t and, under Crank-Nicolson, the lagged copies a
-# transport model takes its coefficients from
-explicit_fields(m, model) = (_eddy_fields(model.turbulence)..., _lag_pairs(m, model)...)
-_eddy_fields(t) = hasproperty(t, :nutf) ? (t.nut, t.nutf) : ()
-_lag_pairs(m, model) = hasproperty(m, :levels) && !isnothing(m.levels) ?
-    Tuple(m.levels.lag[k] => getproperty(model.turbulence, k) for k ∈ keys(m.levels.lag)) : ()
-
-# a transport model's lagged copies and old levels of its fields, under a scheme that predicts
-scheme_levels(scheme, fields, mesh) = isnothing(Discretise.predictor(ModelFramework._scheme_instance(scheme))) ? nothing :
-    (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields))
-
-# coefficients from the lagged copies (kept positive), old levels kept for the Time terms
-lagged_coefficients!(::Nothing, fields) = nothing
-function lagged_coefficients!(levels, fields)
-    foreach(levels.old, fields, levels.lag) do o, f, l
-        copyto!(o.values, f.values)
-        @. f.values = ifelse(l.values > 0, l.values, o.values)
-    end
-end
-old_level(::Nothing, name, f) = f
-old_level(levels, name, f) = levels.old[name]

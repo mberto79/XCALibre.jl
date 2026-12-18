@@ -30,10 +30,10 @@ end
 
 # the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind; ∇U's face
 # values are momentum.Uf, so the last ∇U of a step (turbulence update) leaves Uf the step's face velocity
+# bound on the region, so the models' grad(U) is this one
 function flow_bindings(state, fields; pf)
-    (; schemes, boundaries) = state.config
     U, p = fields
-    bindings = Bindings(; region=state.region, schemes, boundaries, fields)
+    bindings = Bindings(state.region, merge(state.region.fields, fields))
     bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
 end
 

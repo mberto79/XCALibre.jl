@@ -149,7 +149,7 @@ vector.
 wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     mesh = model.domain
     TF = value_type(mesh)
-    nut = model.turbulence isa Laminar ? ConstantScalar(zero(TF)) : model.turbulence.nutf # wall-face νtf
+    nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νtf
     (; nu) = model.fluid
     (; U) = model.momentum
     (; backend) = config.hardware

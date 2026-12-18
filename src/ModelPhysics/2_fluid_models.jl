@@ -2,7 +2,7 @@ export AbstractFluid, AbstractIncompressible, AbstractCompressible
 export Fluid
 export Incompressible, Incompressible_MRF, WeaklyCompressible, Compressible
 export Phase, Fluid, Multiphase
-export AbstractModel, AbstractEosModel, AbstractViscosityModel
+export AbstractEosModel, AbstractViscosityModel
 export AbstractMultiphaseModel, VOF, Mixture
 export Incompressible, WeaklyCompressible, Compressible, SupersonicFlow
 
@@ -12,7 +12,6 @@ abstract type AbstractCompressible <: AbstractFluid end
 abstract type AbstractMultiphase <: AbstractFluid end
 
 abstract type AbstractPhase <: AbstractMultiphase end
-abstract type AbstractModel end
 abstract type AbstractEosModel <: AbstractModel end
 abstract type AbstractViscosityModel <: AbstractModel end
 abstract type AbstractMultiphaseModel end

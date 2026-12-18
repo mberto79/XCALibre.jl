@@ -213,33 +213,30 @@ if TB.name === :cpu
         initialise!(model.turbulence.omega, ω)
         initialise!(model.turbulence.nut, k/ω)
         turbulence isa RANS{KOmegaLKE} && initialise!(model.turbulence.kl, kl)
-        rDf = FaceScalarField(LKEM); initialise!(rDf, 1.0)
-        p_eqn = (-Laplacian{Linear}(rDf, p) == -Source(ScalarField(LKEM))) → ScalarEquation(p, bcs.p)
+        fill!(model.momentum.mdotf.values, 0)
         # the region binds the wall functions' fields by name
         region = Region(:main, LKEM, Clock(), XCALibre._legacy_fields(model), config)
-        rans, config = MP.initialise(model.turbulence, model, FaceScalarField(LKEM), p_eqn, region.numerics; region)
-        model, rans, config
+        model, first(XCALibre.Driver.bind_model(model.turbulence.params, region))
     end
 
     @testset "∇ω uses the omega gradient scheme: KOmegaSST" begin
-        _, rans, _ = lke_setup(RANS{KOmegaSST}(walls=(:bottom,)))
+        _, rans = lke_setup(RANS{KOmegaSST}(walls=(:bottom,)))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
     end
 
     @testset "KOmegaLKE: diffusivities, production double contraction, ∇ω scheme" begin
-        model, rans, config = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
+        model, rans = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
-        (; U) = model.momentum
-        gradU = Grad(U; mesh=LKEM, bcs=config.boundaries.U)
+        gradU = rans.∇U
         grad!(gradU) # the solver's refresh, which models read
-        MP.turbulence!(rans, model, StrainRate(gradU, transpose(gradU), U), 1, config)
+        XCALibre.ModelFramework.update!(rans)
         (; nu, k, kl, ω) = LKE
-        (; σk, σω, σkL, Cω1) = model.turbulence.coeffs
-        γ, y, ωn = rans.γ.values, model.turbulence.y.values, model.turbulence.omega.values
+        (σk, σω, σkL, Cω1) = (rans.params.sigma_k, rans.params.sigma_omega, rans.params.sigma_kl, rans.params.Comega1)
+        γ, y, ωn = rans.γ.values, rans.y.values, rans.omega.values
         @test count(<(0.99), γ) > length(γ) ÷ 50
-        @test rans.nueffωS.values ≈ nu .+ σω .* γ .* k ./ ω rtol=1e-12
-        @test rans.nueffkS.values ≈ nu .+ σk .* γ .* k ./ max.(ωn, 1e-15) rtol=1e-12 # ω after its solve
-        (; nueffkL, nueffk, nueffω) = rans.work
+        @test rans.νωS.values ≈ nu .+ σω .* γ .* k ./ ω rtol=1e-12
+        @test rans.νkS.values ≈ nu .+ σk .* γ .* k ./ max.(ωn, 1e-15) rtol=1e-12 # ω after its solve
+        (nueffkL, nueffk, nueffω) = (rans.νkL, rans.νk, rans.νω)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
         @test all(f -> nueffkL.values[f] ≈ nu && nueffk.values[f] ≈ nu && nueffω.values[f] ≈ nu, wall) # k = kl = 0
         c = LKEM.boundary_cellsID[inlet]
@@ -247,7 +244,7 @@ if TB.name === :cpu
         @test nueffω.values[inlet] ≈ nu .+ σω .* γ[c] .* k ./ ω rtol=1e-12
         @test nueffkL.values[inlet] ≈ nu .+ σkL .* sqrt(kl) .* y[c] rtol=1e-12
         # Pω = Cω1 Pk - (2/3) Cω1 divU ω with ω = ω0 when the source is built
-        Pk = rans.work.Pω.values ./ Cω1 .+ (2/3) .* rans.divU.values .* ω
+        Pk = rans.Pω.values ./ Cω1 .+ (2/3) .* rans.divU.values .* ω
         Sd(g) = 0.5*(g + g') - tr(g)/3*I
         contraction = [2*sum(gradU[i] .* Sd(gradU[i])) for i ∈ eachindex(Pk)]
         product = [sum((2*gradU[i])*Sd(gradU[i])) for i ∈ eachindex(Pk)]
@@ -510,12 +507,8 @@ if TB.name === :cpu
         mesh32 = test_mesh_2d(10, 8; jitter=0.15, float_type=Float32)
         for m ∈ MODELS
             @testset "$(model_name(m)) coefficients" begin
-                # open: KOmegaLKE and WALE keep Float64/Int coefficients on a Float32 mesh
-                if model_name(m) ∈ (:KOmegaLKE, :WALE)
-                    @test_broken all(c -> c isa Float32, values(m(mesh32).coeffs))
-                else
-                    @test all(c -> c isa Float32, values(m(mesh32).coeffs))
-                end
+                p = m(mesh32).params
+                @test all(f -> !(getfield(p, f) isa AbstractFloat) || getfield(p, f) isa Float32, fieldnames(typeof(p)))
             end
         end
 

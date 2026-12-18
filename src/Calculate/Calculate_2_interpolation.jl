@@ -41,6 +41,28 @@ function interpolate!(v::FaceView)
     nothing
 end
 
+"""
+    interpolate!(φf, φ, region)
+
+Fills `φf` with the linear face values of the field `φ` of `region`, boundary faces from the boundary
+conditions of `φ` in `region` at its clock's time.
+"""
+function interpolate!(phif, phi, r::Region)
+    _face_values!(phif, phi, region_mesh(r), Linear(), nothing, nothing)
+    correct_boundaries!(phif, phi, r)
+end
+
+"""
+    correct_boundaries!(φf, φ, region)
+
+Sets the boundary faces of `φf` from the boundary conditions of the field `φ` of `region` at its clock's time.
+"""
+function Discretise.correct_boundaries!(phif, phi, r::Region)
+    name = findfirst(f -> f === phi, r.fields)
+    isnothing(name) && throw(ArgumentError("correct_boundaries!: the field is none of the region's fields"))
+    correct_boundaries!(phif, phi, region_boundaries(r)[name], r.clock.time, launch_config(phif))
+end
+
 ## FACE VALUES OF A CONVECTION SCHEME
 
 """

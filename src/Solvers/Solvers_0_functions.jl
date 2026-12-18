@@ -2,11 +2,12 @@ export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_corre
 
 ## UPDATE EFFECTIVE VISCOSITY
 
-function update_nueff!(nueff, nu, turb_model)
-    if typeof(turb_model) <: Laminar
-        launch!(update_nueff_laminar!, length(nueff), nu, nueff)
+# a turbulence model with face values of ν_t adds them; Laminar has none
+function update_nueff!(nueff, nu, turbulence)
+    if hasproperty(turbulence, :nutf)
+        launch!(update_nueff_turbulent!, length(nueff), nu, turbulence.nutf, nueff)
     else
-        launch!(update_nueff_turbulent!, length(nueff), nu, turb_model.nutf, nueff)
+        launch!(update_nueff_laminar!, length(nueff), nu, nueff)
     end
 end
 
@@ -278,11 +279,6 @@ _flux_weight(s) = _time_flux_weight
 end
 _flux_weight(::BDF2) = _bdf2_flux_weight
 
-# ν_t and ν_eff of the current fields, for time schemes that extrapolate the explicit terms
-explicit_terms(turbulenceModel, model, S, nueff, nu, time, config) = () -> begin
-    eddy_viscosity!(turbulenceModel, model, S, time, config)
-    update_nueff!(nueff, nu, model.turbulence)
-end
 
 """
     inverse_diagonal!(rD, eqn)
@@ -425,11 +421,11 @@ global_max(v, mesh) = v
 # NEW SECTION: run continuation
 # first-iteration flux of a new binding (a continued run keeps its own): the previous run!'s
 # conservative flux when U and p are untouched since, otherwise built from U
+# conservative flux when U and p are untouched since, otherwise built from U; the live flux is momentum.mdotf
 function first_flux!(mdotf, momentum, mesh, args...)
-    flux!(mdotf, args...)
-    continue_flux!(mdotf, momentum, mesh)
+    continues_run(momentum, mesh) || flux!(mdotf, args...)
+    nothing
 end
-continue_flux!(mdotf, momentum, mesh) = (continues_run(momentum, mesh) && copyto!(mdotf.values, momentum.mdotf.values); nothing)
 
 # a run!(model, config) continuing the last one on these fields: U and p untouched since (collective)
 continues_run(momentum, mesh) = false
@@ -463,9 +459,11 @@ distributed_ready(::KOmega) = true
 distributed_ready(::KOmegaSST) = true
 distributed_ready(::WALE) = true
 distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
+distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
+    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence isa Declared ? model.turbulence.params :
+        model.turbulence, energy=model.energy)
     Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 

@@ -1,195 +1,70 @@
 export KOmega
 
-# Reference:
 # Wilcox, D. C., Turbulence Modeling for CFD, 2nd edition, DCW Industries, Inc., La Canada CA, 1998
 
-# Model type definition
 """
-    KOmega <: AbstractTurbulenceModel
+    KOmega(; beta_plus=0.09, alpha1=0.52, beta1=0.072, sigma_k=0.5, sigma_omega=0.5)
 
-kOmega model containing all kOmega field parameters.
-
-### Fields
-- `k` -- Turbulent kinetic energy ScalarField.
-- `omega` -- Specific dissipation rate ScalarField.
-- `nut` -- Eddy viscosity ScalarField.
-- `nutf` -- Eddy viscosity FaceScalarField.
-- `coeffs` -- Model coefficients.
-
+Wilcox's k-ω model. Owns `k`, `omega` (solved), `nut` and its face values `nutf` (derived).
+Until 0.8.0 a case gives it as `RANS{KOmega}(β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5)`.
 """
-struct KOmega{S1,S2,S3,F3,C} <: AbstractRANSModel
-    k::S1
-    omega::S2
-    nut::S3
-    nutf::F3
-    coeffs::C
-end
-Adapt.@adapt_structure KOmega
-
-struct KOmegaModel{T,E1,E2,W,S1,L}
-    turbulence::T
-    k_eqn::E1
-    ω_eqn::E2
-    work::W # coefficients and sources of the two equations
-    state::S1
-    levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
-end
-Adapt.@adapt_structure KOmegaModel
-
-# Model API constructor (pass user input as keyword arguments and process as needed)
-RANS{KOmega}(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) = begin 
-    coeffs = (β⁺=β⁺, α1=α1, β1=β1, σk=σk, σω=σω)
-    ARG = typeof(coeffs)
-    RANS{KOmega,ARG}(coeffs)
+@kwdef struct KOmega{T} <: AbstractRANSModel
+    beta_plus::T = 0.09
+    alpha1::T = 0.52
+    beta1::T = 0.072
+    sigma_k::T = 0.5
+    sigma_omega::T = 0.5
 end
 
-# Functor as constructor (internally called by Physics API): Returns fields and user data
-(rans::RANS{KOmega, ARG})(mesh) where ARG = begin
-    k = ScalarField(mesh)
-    omega = ScalarField(mesh)
-    nut = ScalarField(mesh)
-    nutf = FaceScalarField(mesh)
-    scalar = ScalarFloat(mesh)
-    coeffs = (
-        β⁺=scalar(rans.args.β⁺),
-        α1=scalar(rans.args.α1),
-        β1=scalar(rans.args.β1),
-        σk=scalar(rans.args.σk),
-        σω=scalar(rans.args.σω),
-    )
-    KOmega(k, omega, nut, nutf, coeffs)
+RANS{KOmega}(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) = RANS{KOmega}(KOmega(promote(β⁺, α1, β1, σk, σω)...))
+
+fields(::KOmega) = (
+    k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; solved=false),
+    nutf = FieldSpec(FaceScalarField; solved=false),
+)
+
+dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)
+
+function setup(model::KOmega, state)
+    (; k, omega, rho, mdotf, U, region) = state
+    Pk, Pω, Dk, Dω = ntuple(_ -> ScalarField(mesh(region)), 4)
+    μk, μω = FaceScalarField(mesh(region)), FaceScalarField(mesh(region))
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
+    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, μk, μω, ∇U=bind!(region, grad(U)))
 end
 
-# Model initialisation
-"""
-    initialise(turbulence::KOmega, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
-Initialisation of turbulent transport equations.
-
-### Input
-- `turbulence` -- turbulence model.
-- `model`  -- Physics model defined by user.
-- `mdtof`  -- Face mass flow.
-- `peqn`   -- Pressure equation.
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-          hardware structures set.
-
-### Output
-- `KOmegaModel(
-        turbulence,
-        k_eqn, 
-        ω_eqn,
-        state
-        )`  -- Turbulence model structure.
-
-"""
-function initialise(
-    turbulence::KOmega, model::Physics{T,F,SO,M,Tu,E,D,BI}, mdotf, peqn, config; region
-    ) where {T,F,SO,M,Tu,E,D,BI}
-
-    (; k, omega, nut) = turbulence
-    (; rho) = model.fluid
-    (; solvers, schemes, runtime, boundaries) = config
-    mesh = model.domain
-
-    mueffk = FaceScalarField(mesh)
-    mueffω = FaceScalarField(mesh)
-    Dkf = ScalarField(mesh)
-    Dωf = ScalarField(mesh)
-    Pk = ScalarField(mesh)
-    Pω = ScalarField(mesh)
-    levels = scheme_levels(schemes.k.time, (k=k, omega=omega), mesh)
-
-    # k and ω share the pressure matrix storage and k's preconditioner
-    k_eqn = Equation(
-        Time(rho, k) + Divergence(mdotf, k) - Laplacian(mueffk, k) + Si(Dkf, k) == Production(Pk);
-        name=:k, region, bcs=boundaries.k, schemes=schemes.k, solver=solvers.k, runtime,
-        storage=peqn, old=old_level(levels, :k, k), bounds=NeighbourAverage())
-    ω_eqn = Equation(
-        Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(mueffω, omega) + Si(Dωf, omega) == Source(Pω);
-        name=:omega, region, bcs=boundaries.omega, schemes=schemes.omega, solver=solvers.omega, runtime,
-        storage=peqn, preconditioner=k_eqn, old=old_level(levels, :omega, omega), bounds=NeighbourAverage())
-
-    initial_residual = ((:k, 1.0),(:omega, 1.0))
-    work = (; mueffk, mueffω, Dkf, Dωf, Pk, Pω)
-    return KOmegaModel(turbulence, k_eqn, ω_eqn, work, ModelState(initial_residual, false), levels), config
-end
-
-# Model solver call (implementation)
-"""
-    turbulence!(rans::KOmegaModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-
-Run turbulence model transport equations.
-
-### Input
-- `rans::KOmegaModel` -- KOmega turbulence model.
-- `model`  -- Physics model defined by user.
-- `S`   -- Strain rate tensor.
-- `time`   -- 
-- `config` -- Configuration structure defined by user with solvers, schemes, runtime and 
-              hardware structures set.
-
-"""
-function turbulence!(
-    rans::KOmegaModel, model::Physics{T,F,SO,M,Tu,E,D,BI}, S, time, config
-    ) where {T,F,SO,M,Tu<:AbstractTurbulenceModel,E,D,BI}
-
-    (; rho, rhof, nu, nuf) = model.fluid
-    (;k, omega, nut, nutf, coeffs) = rans.turbulence
-    (; U, gradU) = S
-    (;k_eqn, ω_eqn, state) = rans
-    (; mueffk, mueffω, Dkf, Dωf, Pk, Pω) = rans.work
-    (; solvers, runtime, boundaries) = config
-
-    lagged_coefficients!(rans.levels, (k=k, omega=omega))
-    # One pass over the cells and one over the faces: the strain-rate magnitude feeds both
-    # productions, so writing it to Pk and reading it back twice was three passes for one.
-    gradUr = gradU.result
+function update!(model::Bound{<:KOmega})
+    (; omega, nut, rho, rhof, nuf, nutf, k_eqn, ω_eqn, ∇U, Pk, Pω, Dk, Dω, μk, μω) = model
+    (; beta_plus, alpha1, beta1, sigma_k, sigma_omega) = model.params
+    ∇Ur = ∇U.result
+    # the strain-rate magnitude feeds both productions: one pass over the cells
     foreach_cell(Pk) do i
         @inbounds begin
-            gradi = gradUr[i]
-            Sij = (gradi + gradi')/2
-            GbyNu = 2*sum(Sij .* Sij)
-            rhoi = rho[i]
-            omegai = omega[i]
-            Pω[i] = rhoi*coeffs.α1*GbyNu
-            Pk[i] = rhoi*nut[i]*GbyNu
-            Dωf[i] = rhoi*coeffs.β1*omegai
-            Dkf[i] = rhoi*coeffs.β⁺*omegai
+            S2 = 2*magsqr(symm(∇Ur[i]))
+            Pω[i] = rho[i]*alpha1*S2
+            Pk[i] = rho[i]*nut[i]*S2
+            Dω[i] = rho[i]*beta1*omega[i]
+            Dk[i] = rho[i]*beta_plus*omega[i]
         end
     end
-    foreach_face(mueffk) do i
+    foreach_face(μk) do i
         @inbounds begin
-            rhofi = rhof[i]
-            nufi = nuf[i]
-            nutfi = nutf[i]
-            mueffω[i] = rhofi*(nufi + coeffs.σω*nutfi)
-            mueffk[i] = rhofi*(nufi + coeffs.σk*nutfi)
+            μω[i] = rhof[i]*(nuf[i] + sigma_omega*nutf[i])
+            μk[i] = rhof[i]*(nuf[i] + sigma_k*nutf[i])
         end
     end
-
-    ω_res = solve!(ω_eqn).initial_residual
-    k_res = solve!(k_eqn).initial_residual
-
-    foreach_cell(nut) do i
-        nut[i] = k[i]/omega[i]
-    end
-
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, boundaries.nut, time, config)
-
-    state.residuals = ((:k , k_res),(:omega, ω_res))
-    state.converged = k_res < solvers.k.convergence && ω_res < solvers.omega.convergence
-    return nothing
+    solve!(ω_eqn)
+    solve!(k_eqn)
+    derived!(model)
 end
 
-function eddy_viscosity!(rans::KOmegaModel, model::Physics, S, time, config)
-    (; k, omega, nut, nutf) = rans.turbulence
+function derived!(model::Bound{<:KOmega})
+    (; k, omega, nut, nutf, region) = model
     foreach_cell(nut) do i
-        nut[i] = k[i]/omega[i]
+        @inbounds nut[i] = k[i]/omega[i]
     end
-    interpolate!(nutf, nut)
-    correct_boundaries!(nutf, nut, config.boundaries.nut, time, config)
+    interpolate!(nutf, nut, region)
 end

@@ -319,7 +319,7 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
     bdf = Simulation(sw_case(TB, 0.05, BDF2; n=1)...; pref=0.0)
     k, old = bdf[:k], XCALibre.Simulate.old
-    @test bdf.algorithm.turbulenceModel.k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
+    @test only(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end

@@ -40,7 +40,7 @@ Compute the wall distance `model.turbulence.y` to the patches named in `walls` w
 conditions of `y`.
 """
 wall_distance!(model, walls, config; method::AbstractWallDistance=MeshWave()) =
-    wall_distance!(method, model, walls, config)
+    wall_distance!(method, model.turbulence.y, model.domain, walls, config)
 
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)
 function wall_distance_config(mesh, walls, config)
@@ -53,7 +53,7 @@ function wall_distance_config(mesh, walls, config)
         )
 end
 
-# wall_distance!(::Poisson, ...) solves a bound Equation: it is defined in Equations
+# wall_distance!(::Poisson, y, mesh, ...) solves a bound Equation: it is defined in Equations
 
 function normal_distance!(y, phi, phiGrad)
     launch!(_normal_distance!, length(phi.values), y, phi, phiGrad)
@@ -122,10 +122,8 @@ end
     y.values[i] = max(-gradMag + sqrt(radicand), zero(gradMag))
 end
 
-function wall_distance!(::MeshWave, model, walls, config)
-    mesh = model.domain
+function wall_distance!(::MeshWave, y, mesh, walls, config)
     is_report_rank(mesh) && @info "Calculating wall distance (MeshWave)..."
-    (; y) = model.turbulence
     new_config = wall_distance_config(mesh, walls, config)
 
     origin = VectorField(mesh)

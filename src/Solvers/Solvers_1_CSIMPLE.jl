@@ -71,7 +71,6 @@ built_on(::Type{<:CompressibleFamily}) = :flow
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
-update_models!(solver::Bound{<:CompressibleFamily}, ::AfterFlow) = _update_turbulence!(solver)
 
 # fields, equations, energy and turbulence models shared by CSIMPLE and CPISO
 function compressible_setup(algorithm, state; psi=nothing)
@@ -82,7 +81,7 @@ function compressible_setup(algorithm, state; psi=nothing)
     mesh = model.domain
 
     bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
-    mdotf = FaceScalarField(mesh)
+    mdotf = model.momentum.mdotf
     rhorDf = FaceScalarField(mesh)
     initialise!(rhorDf, 1.0)
     mueff = FaceScalarField(mesh)
@@ -103,14 +102,13 @@ function compressible_setup(algorithm, state; psi=nothing)
         limit=solvers.p.limit)
 
     energyModel = initialise(model.energy, model, mdotf, rho, p_eqn, config; region=state.region)
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Psif = FaceScalarField(mesh)
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, rhorDf, mueff, nueff, divHv, pconv,
-        ∇p, gradU, U_eqn, p_eqn, energyModel, turbulenceModel, Hv, rD, Psif)
+        ∇p, gradU, U_eqn, p_eqn, energyModel, Hv, rD, Psif)
 end
 
 _compressible_pressure_terms(::WeaklyCompressible, rhorDf, pconv, p) = -Laplacian(rhorDf, p)
@@ -247,9 +245,9 @@ end
 function dynamic_viscosity!(model, nueff, mueff)
     (; rho, rhof, nu) = model.fluid
     @. mueff.values = rhof.values*nueff.values
-    if model.turbulence isa Laminar
-        @. model.energy.mueff_cell.values = rho.values*nu.values
-    else
+    if hasproperty(model.turbulence, :nutf)
         @. model.energy.mueff_cell.values = rho.values*(nu.values + model.turbulence.nut.values)
+    else
+        @. model.energy.mueff_cell.values = rho.values*nu.values
     end
 end

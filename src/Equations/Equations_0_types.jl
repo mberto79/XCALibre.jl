@@ -116,3 +116,6 @@ end
 Bindings(; region=nothing, mesh=region_mesh(region), schemes, boundaries, fields::NamedTuple,
     clock=region_clock(region, mesh)) =
     Bindings((; region, mesh, clock), schemes, boundaries, fields, IdDict{Tuple,AbstractField}())
+# the bindings of a region: its fields, schemes and boundary conditions, one store shared by its algorithm and models
+Bindings(r::Region, fields=r.fields) = Bindings((; region=r, mesh=region_mesh(r), clock=r.clock), r.numerics.schemes,
+    r.numerics.boundaries, fields, r.bound)

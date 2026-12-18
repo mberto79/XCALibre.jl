@@ -38,9 +38,12 @@ nonvalue(@nospecialize(T::Type{<:Equation})) = true
 Base.getproperty(e::Equation, s::Symbol) = s === :stats ? getfield(e, :state).stats : getfield(e, s)
 
 """
+    Equation(description; region, kwargs...)
     Equation(description; name, region, bcs, schemes, solver, runtime, kwargs...)
 
-Binds an equation description. Each term without a scheme takes the one of `schemes` (the
+Binds an equation description. Without `name` the unknown is found among the fields of `region` and its
+name gives the schemes, boundary conditions, solver settings and declared bounds, and the scalar equations
+of the region share one matrix storage. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown). The cell gradient of the unknown that its terms read (a convection scheme that
 requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one bound in
 `bindings` when there is one (same field, gradient scheme and limiter), which its owner refreshes, otherwise
@@ -76,7 +79,34 @@ a new one the equation binds and refreshes before each assembly.
   (Crank–Nicolson; `laplacian` the scheme of the pressure Laplacian), `face_density` (the face density of the corrected volume flux) and `volume_flux` (its
   old level times that of `face_density` is the old mass flux; default: the flux of the Divergence term).
 """
-function Equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
+function Equation(model::Model; name=nothing, region=nothing, kwargs...)
+    isnothing(name) || return _equation(model; name, region, kwargs...)
+    _equation(model; merge(_from_region(region, _unknown(model, :equation)), values(kwargs))...)
+end
+
+# the settings of an unknown found by its name in the region: its schemes, boundary conditions, solver and declared
+# bounds, the old level its model's lagged coefficients leave, the matrix storage the region's scalar equations share
+# and the gradients bound on the region
+function _from_region(r::Region, phi)
+    name = findfirst(f -> f === phi, r.fields)
+    isnothing(name) && throw(ArgumentError(
+        "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
+    n = r.numerics
+    i = findfirst(l -> l.field === phi, r.lagged)
+    spec = get(r.declarations, name, nothing)
+    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=n.solvers[name], runtime=n.runtime,
+        bounds=isnothing(spec) ? nothing : spec.bounds, old=isnothing(i) ? phi : r.lagged[i].old, storage=_shared(r, phi),
+        bindings=Bindings(r))
+end
+_from_region(::Nothing, phi) = throw(ArgumentError(
+    "Equation: give `name`, `bcs`, `schemes` and `solver`, or `region` to take them from the name of its unknown"))
+_shared(r, phi) = nothing
+function _shared(r, phi::AbstractScalarField)
+    i = findfirst(e -> e isa Equation && e.unknown isa AbstractScalarField, r.equations)
+    isnothing(i) ? nothing : r.equations[i]
+end
+
+function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
         solver, runtime=nothing,
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
@@ -201,13 +231,11 @@ function _unknown_gradient(phi, pass_grad, schemes, common, bcs, bindings)
     isnothing(pass_grad) || return (pass_grad, ())
     declared = _find(bindings, grad(phi))
     isnothing(declared) || return (declared, ())
+    # a limited copy of a raw gradient declared in `bindings` reads it, refreshed by its owner
     g = isnothing(bindings) || isnothing(_field_name(bindings, phi)) ?
         Grad(phi; common..., scheme=schemes.gradient, limiter=schemes.limiter, bcs) : bind!(bindings, grad(phi))
-    (g, _with_raw(g, g.raw))
+    (g, (g,))
 end
-# a limited copy of a declared raw gradient: the equation refreshes the raw one first
-_with_raw(g, ::Nothing) = (g,)
-_with_raw(g, raw) = (raw, g)
 
 _is_stress(::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}) = true
 _is_stress(_) = false

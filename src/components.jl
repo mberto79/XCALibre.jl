@@ -76,6 +76,11 @@ function _defines(f, T, point)
         params = Base.unwrap_unionall(m.sig).parameters[2:end]
         # a method on part of T's family (Wall{<:Any,<:SVector}) counts
         any(P -> !Base.isvarargtype(P) && (P = Base.rewrap_unionall(P, m.sig);
-            any(A -> typeintersect(A(T), P) !== Union{} && !(A(root) <: P), forms)), params)
+            any(A -> _meets(A(T), P) && !(A(root) <: P), forms)), params)
     end
+end
+# Bound{<:KOmega} and Bound{<:BareMonitor} meet only in Bound{Union{}}, which binds nothing
+function _meets(A, P)
+    I = Base.unwrap_unionall(typeintersect(A, P))
+    I !== Union{} && !(I isa DataType && I <: Driver.Bound && I.parameters[1] === Union{})
 end

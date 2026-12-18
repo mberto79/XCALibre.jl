@@ -14,14 +14,15 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term
+using XCALibre.ModelFramework: find_term, Declared
+import XCALibre.ModelFramework: fields, dependencies, setup, update!, derived!, slot, begin_step!, residuals
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
 using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!
-using XCALibre.Simulate: old
+using XCALibre.Simulate: old, mesh
 import XCALibre.Equations: bound!
 using XCALibre.Discretise: OrientedFace, CellPair, is_connection, boundary_gradient
 import XCALibre.Calculate: grad!, _face_flux_tensor, _cell_coefficient

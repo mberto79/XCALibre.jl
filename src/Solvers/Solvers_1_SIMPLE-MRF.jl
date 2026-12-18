@@ -36,7 +36,6 @@ end
 built_on(::Type{<:SIMPLE_MRF}) = :flow
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
-update_models!(solver::Bound{<:SIMPLE_MRF}, ::AfterFlow) = _update_turbulence!(solver)
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state

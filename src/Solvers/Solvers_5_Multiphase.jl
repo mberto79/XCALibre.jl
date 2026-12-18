@@ -14,7 +14,6 @@ built_on(::Type{<:MULTIPHASE}) = :flow
 slots(::Type{<:MULTIPHASE}) = (BeforeFlow(), AfterPhase(), AfterFlow())
 default_algorithm(::Multiphase, ::Transient) = MULTIPHASE()
 step_dt(solver::Bound{<:MULTIPHASE}) = landed_step(solver.dt_control, solver.region.clock)
-update_models!(solver::Bound{<:MULTIPHASE}, ::AfterFlow) = _update_turbulence!(solver)
 
 multiphase_extras(::VOF, mesh) = ()
 
@@ -40,7 +39,7 @@ function setup(algorithm::MULTIPHASE, state)
     bindings, ∇p_rgh, gradU = flow_bindings(state, (; U, p_rgh); pf=p_rghf)
     grad!(∇p_rgh)
 
-    mdotf = FaceScalarField(mesh)
+    mdotf = model.momentum.mdotf
     flow_restart_data!(state.region, mdotf, ∇p_rgh, gradU)
     rhoPhi = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
@@ -102,8 +101,6 @@ function setup(algorithm::MULTIPHASE, state)
         name=:p_rgh, region=state.region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
         relaxation=nothing, correctors=algorithm.ncorrectors, grad=Ψ)
 
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config; region=state.region)
-
     div_Hv = Div(mdotf; mesh, result=divHv)
     S = StrainRate(gradU, transpose(gradU), U)
 
@@ -154,7 +151,7 @@ function setup(algorithm::MULTIPHASE, state)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_gf, mules, gh, ghf, gradU, U_eqn, p_eqn, ∇p_rgh,
-        turbulenceModel, div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
+        div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
         dt_control, p_jump, body_jump, balanced, correction)
@@ -875,13 +872,8 @@ end
     Ur[i] = U_dm / alpha_c
 end
 
-turbulent_dispersion!(Ur, alpha, ∇alpha, turbulence::Laminar, Sc_t, config) = nothing
-
 function turbulent_dispersion!(Ur, alpha, ∇alpha, turbulence, Sc_t, config)
-
-    if !hasproperty(turbulence, :nut)
-        return nothing
-    end
+    hasproperty(turbulence, :nutf) || return nothing # laminar
 
     nut = turbulence.nut
     launch!(_turbulent_dispersion!, length(Ur), Ur, alpha, ∇alpha.result, nut, Sc_t)

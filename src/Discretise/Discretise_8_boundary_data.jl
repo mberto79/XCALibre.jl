@@ -36,7 +36,6 @@ The fields the law and hooks of `bc` read, as `(name = :field, ...)` or `(:field
 by field name into the `data` that `boundary_law`, `prepare!` and the cell hooks receive. Define it on the
 type (or the instance); default none. A BC with dependencies is applied in launches of its own.
 """
-dependencies(bc::AbstractBoundary) = dependencies(typeof(bc))
 dependencies(::Type{<:AbstractBoundary}) = ()
 
 # per-patch storage of `bc`, made once at bind (`face_array(patch)`) and added to its data

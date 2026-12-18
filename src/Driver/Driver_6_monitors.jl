@@ -39,7 +39,7 @@ abstract type AbstractMonitor end
 
 Updates `monitor` from `region` when its schedule fires. Required: a simulation refuses a monitor without it.
 """
-function update! end
+update!(monitor::AbstractMonitor, region)
 
 setup(m::AbstractMonitor, region) = m
 

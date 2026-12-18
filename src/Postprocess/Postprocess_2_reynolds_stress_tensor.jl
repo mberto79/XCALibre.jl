@@ -42,7 +42,7 @@ function _bound(m::ReynoldsStress, φ)
     ReynoldsStress(m.field, m.name, VectorField(U.mesh), SymmetricTensorField(U.mesh), m.start, m.stop, m.every, Ref(0.0), U)
 end
 
-# weighted Welford update of the co-moments in one pass: rs' = (1 - α)(rs + α d dᵀ), d from the old mean
+# weighted Welford update in one pass: rs' = rs + α((1 - α) d dᵀ - rs), d from the old mean
 function _accumulate!(RS::ReynoldsStress, α)
     (; mean, rs, source) = RS
     b = 1 - α
@@ -51,12 +51,12 @@ function _accumulate!(RS::ReynoldsStress, α)
             d = source[i] - mean[i]
             m = mean[i] + α*d
             mean.x[i], mean.y[i], mean.z[i] = m[1], m[2], m[3]
-            rs.xx[i] = b*(rs.xx[i] + α*d[1]*d[1])
-            rs.xy[i] = b*(rs.xy[i] + α*d[1]*d[2])
-            rs.xz[i] = b*(rs.xz[i] + α*d[1]*d[3])
-            rs.yy[i] = b*(rs.yy[i] + α*d[2]*d[2])
-            rs.yz[i] = b*(rs.yz[i] + α*d[2]*d[3])
-            rs.zz[i] = b*(rs.zz[i] + α*d[3]*d[3])
+            rs.xx[i] += α*(b*d[1]*d[1] - rs.xx[i])
+            rs.xy[i] += α*(b*d[1]*d[2] - rs.xy[i])
+            rs.xz[i] += α*(b*d[1]*d[3] - rs.xz[i])
+            rs.yy[i] += α*(b*d[2]*d[2] - rs.yy[i])
+            rs.yz[i] += α*(b*d[2]*d[3] - rs.yz[i])
+            rs.zz[i] += α*(b*d[3]*d[3] - rs.zz[i])
         end
     end
 end

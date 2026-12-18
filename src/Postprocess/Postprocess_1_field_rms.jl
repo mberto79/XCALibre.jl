@@ -4,6 +4,7 @@ struct FieldRMS{F,T,S,N} <: AbstractAccumulator
     field::F
     name::String
     mean::T
+    var::T
     rms::T
     start
     stop
@@ -36,22 +37,24 @@ Root mean square of the fluctuations of a field over the averaging window, each 
 """
 FieldRMS(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
     update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) =
-    FieldRMS(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
+    FieldRMS(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
 
-_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
+_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
 
-_accumulate!(r::FieldRMS, α) = foreach((m, s, x) -> _rms!(m, s, x, α), _components(r.mean), _components(r.rms), _components(r.source))
+_accumulate!(r::FieldRMS, α) =
+    foreach((m, v, s, x) -> _rms!(m, v, s, x, α), _components(r.mean), _components(r.var), _components(r.rms), _components(r.source))
 
-# weighted Welford update of the variance, kept as its root: var' = (1 - α)(var + α d²), d from the old mean
-function _rms!(m, s, x, α)
+# weighted Welford update, d from the old mean; the incremental form keeps Float32 accurate over 1e6 samples
+function _rms!(m, v, s, x, α)
     foreach_cell(m) do i
         @inbounds begin
             d = x[i] - m[i]
             m[i] += α*d
-            s[i] = sqrt((1 - α)*(s[i]^2 + α*d^2))
+            v[i] += α*((1 - α)*d^2 - v[i])
+            s[i] = sqrt(v[i])
         end
     end
 end
 
 outputs(RMS::FieldRMS) = (RMS.name => RMS.rms,)
-accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_mean) => m.mean)
+accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_var) => m.var, Symbol(m.name, :_mean) => m.mean)

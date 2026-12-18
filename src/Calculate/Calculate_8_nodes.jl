@@ -7,8 +7,8 @@ export NodeView
     NodeView(φ; mesh, bcs=(), buffer)
 
 The node values of the cell field `φ` (scalar, vector or tensor): `interpolate!(φn)` fills `φn.result`
-(a `NodeScalarField`, `NodeVectorField` or `NodeTensorField`), each node the mean of the cells around it,
-as ParaView's cell-to-point filter. Nodes of the periodic pairs in `bcs` (a tuple of boundary conditions or
+(a `NodeScalarField`, `NodeVectorField` or `NodeTensorField`), each node the mean of the cells around it
+(equal weights). Nodes of the periodic pairs in `bcs` (a tuple of boundary conditions or
 the region's `boundaries`) take the cells on both sides; on a distributed mesh a node takes the cells of
 every rank holding it, so `interpolate!` is collective there (with periodic pairs: an error until 0.8.0). A node has one value whichever side or rank
 computes it. `buffer` is the node field written (a new one if not given).
@@ -96,7 +96,7 @@ end
 # NEW SECTION: node weights
 
 # 1/(cells around a node, over periodic partners and ranks), 0 at a node with none; the periodic groups and the
-# nodes shared with other ranks. ParaView's equal weights: the counts are all a kernel needs
+# nodes shared with other ranks; with equal weights the counts are all a kernel needs
 struct NodeWeights{V,G,S}
     inv::V
     groups::G

@@ -39,7 +39,7 @@ function flow_bindings(state, fields; pf)
     bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
 end
 
-# read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux under OpenFOAM's
-# name, as region.fields.mdotf is the flux kept for a later run!(model, config)
+# read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux named phi,
+# as region.fields.mdotf is the flux kept for a later run!(model, config)
 flow_restart_data!(region, mdotf, ∇p, gradU) =
     foreach(((n, f),) -> restart_data!(region, n, f), (:phi => mdotf, :gradU => gradU.result, :gradp => ∇p.result))

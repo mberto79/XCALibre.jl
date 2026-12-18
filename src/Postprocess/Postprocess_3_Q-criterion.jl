@@ -29,7 +29,7 @@ Q-criterion `½(|Ω|² - |S|²)` of the velocity gradient the flow algorithm com
 # Optional arguments
 - `start::Union{Real,Nothing}` optional keyword which specifies the start of the Q-criterion calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
 - `stop::Union{Real,Nothing}` optional keyword which specifies the end iteration/time of the Q-criterion calculation window. Default value is the last iteration/timestep. 
-- `location` `AtCell()` (default) evaluates Q in the cells; `AtNode()` evaluates it at the nodes from the node values of the velocity gradient (each node the mean of the cells around it, as ParaView's cell-to-point filter), written as point data (VTK) or a point field (OpenFOAM). Nodes become the default in 0.8.0.
+- `location` `AtCell()` (default) evaluates Q in the cells; `AtNode()` evaluates it at the nodes from the node values of the velocity gradient (each node the mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM). Nodes become the default in 0.8.0.
 - `update_interval::Union{Real,Nothing}` optional keyword which specifies how often the Q-criterion is updated and stored (default value is 1 i.e Q-criterion updates every timestep/iteration). Note that the frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`. 
 
 Q is only computed inside the window. Outside it the stored field keeps its last computed value (zero before `start`), and that value is what the post-processed output files contain.

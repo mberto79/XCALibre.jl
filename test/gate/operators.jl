@@ -618,7 +618,7 @@ if TB.name === :cpu
         v = NodeView(φ; mesh=QUAD)
         interpolate!(v)
         @test all(==(2.5), v.result.values)
-        # the cell mean (ParaView's weights) is exact for a linear field where the cells around a node are symmetric
+        # the equal-weight cell mean is exact for a linear field where the cells around a node are symmetric
         m = test_mesh_2d(6, 4)
         lin(x) = 2x[1] - 3x[2] + 0.5
         φ = ScalarField(m)

@@ -493,16 +493,15 @@ function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf,
     nothing
 end
 
-# stress per unit viscosity, τ/μ_eff, and its transpose part dev2((∇U)ᵀ), from G[i,j] = ∂U_i/∂x_j
+# stress per unit viscosity, τ/μ_eff, from G[i,j] = ∂U_i/∂x_j
 @inline _stress(G, ::Type{TF}) where TF = G + G' - (TF(2)/3)*tr(G)*I
-@inline _dev2_transpose(G, ::Type{TF}) where TF = G' - (TF(2)/3)*tr(G)*I
 
 @kernel inbounds=true function _viscous_work_cells!(
     Phi, mueff, mueffc, gradU, U, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
     ) where {TF,SV,UR}
     i = @index(Global)
     volume, faces_range = cells.volume[i], cells.faces_range[i]
-    Ti = _dev2_transpose(gradU[i], TF)
+    Ti = dev2(gradU[i]')
     μi = _cell_coefficient(mueffc, i, TF)
     Ui = U[i]
     work = zero(TF)
@@ -514,7 +513,7 @@ end
         wi = owner ? weight : one(TF) - weight
         nID = owner ? ownerCells[2] : ownerCells[1]
         Un = U[nID]
-        Tt = _face_flux_tensor(nothing, mueffc, fID, wi, μi, Ti, nID, _dev2_transpose(gradU[nID], TF))
+        Tt = _face_flux_tensor(nothing, mueffc, fID, wi, μi, Ti, nID, dev2(gradU[nID]'))
         force = mueff[fID]*gDiff[fID]*(Un - Ui) + (Tt*normal)*(area*nsign)
         Uup = mdotf[fID] >= zero(TF) ? U[ownerCells[1]] : U[ownerCells[2]]
         work += Uup⋅force
@@ -560,7 +559,7 @@ end
         fP = isparent ? fID : pfID
         gD = faces.area[fP]/(abs(faces.normal[fP]⋅faces.e[fP])*norm(cells.centre[pcID] + shift - cells.centre[cID]))
         Tt = _face_flux_tensor(nothing, mueffc, fID, w, _cell_coefficient(mueffc, cID, TF),
-            _dev2_transpose(gradU[cID], TF), pcID, _dev2_transpose(gradU[pcID], TF))
+            dev2(gradU[cID]'), pcID, dev2(gradU[pcID]'))
         force = mueff[fP]*gD*(Un - Ui) + (Tt*normal)*area
         # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
         out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[pfID] > zero(TF)

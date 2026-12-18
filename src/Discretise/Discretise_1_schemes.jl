@@ -150,7 +150,6 @@ struct TransposeStress{G,C}
 end
 Adapt.@adapt_structure TransposeStress
 
-@inline dev2_transpose(G, ::Type{TF}) where TF = G' - (TF(2)/3)*tr(G)*I
 
 @inline function explicit_flux(p::NonOrthogonal, t, cells, faces, fID, ns)
     v = nonorthogonal_flux(faces[fID], cells, p.grad, t.flux[fID])
@@ -164,7 +163,7 @@ end
     o, n = faces.ownerCells[fID]
     w = faces.weight[fID]
     TF = typeof(w)
-    μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2_transpose(p.grad[o], TF), dev2_transpose(p.grad[n], TF))
+    μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2(p.grad[o]'), dev2(p.grad[n]'))
     (μT*faces.normal[fID])*faces.area[fID]
 end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)

@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
 export NodeScalarField, NodeVectorField, NodeTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, dev, dev2
 export _mesh
 export initialise!
 
@@ -379,23 +379,27 @@ struct Dev{T<:AbstractTensorField} <: AbstractTensorField
 end
 Adapt.@adapt_structure Dev 
 
-Base.getindex(T::Dev{Tensor}, i::Idx) where {Tensor<:AbstractTensorField,Idx<:Integer} = begin
-    Ti = T.parent[i]
-    Ti - eltype(Ti)(1/3)*tr(Ti)*I
-end
+Base.getindex(T::Dev{Tensor}, i::Idx) where {Tensor<:AbstractTensorField,Idx<:Integer} = dev(T.parent[i])
 
 _mesh(field::Dev) = _mesh(field.parent)
 
-# A - (2/3) tr(A) I of any cell tensor `parent` (e.g. `transpose(gradU)`), evaluated on access
+# dev2 of any cell tensor `parent` (e.g. `transpose(gradU)`), evaluated on access
 struct Dev2{T}
     parent::T
 end
 Adapt.@adapt_structure Dev2
 
-@inline Base.getindex(T::Dev2, i::Integer) = begin
-    Ti = T.parent[i]
-    Ti - eltype(Ti)(2)/3*tr(Ti)*I
-end
+@inline Base.getindex(T::Dev2, i::Integer) = dev2(T.parent[i])
+
+"""
+    dev(A)
+    dev2(A)
+
+Deviatoric part of a tensor, `A - ⅓ tr(A) I`, and its compressible-stress form `A - ⅔ tr(A) I`, in the
+precision of `A`.
+"""
+@inline dev(A) = A - eltype(A)(1/3)*tr(A)*I
+@inline dev2(A) = A - eltype(A)(2)/3*tr(A)*I
 
 # Initialise Scalar and Vector fields
 """

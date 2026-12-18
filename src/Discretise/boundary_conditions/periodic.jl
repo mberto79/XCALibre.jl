@@ -354,7 +354,7 @@ end
     delta, pdelta = faces.delta[fID], faces.delta[pfID]
     w = pdelta/(delta + pdelta) # share of the owner cell
     fP = bc isa PeriodicParent ? fID : pfID
-    μT = _stress_product(p.cell, t.flux, fP, cID, pcID, w, dev2_transpose(p.grad[cID], TF), dev2_transpose(p.grad[pcID], TF))
+    μT = _stress_product(p.cell, t.flux, fP, cID, pcID, w, dev2(p.grad[cID]'), dev2(p.grad[pcID]'))
     (μT*faces.normal[fID])*faces.area[fID]
 end
 

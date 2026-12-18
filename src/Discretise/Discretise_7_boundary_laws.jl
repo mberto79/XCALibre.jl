@@ -142,7 +142,7 @@ end
     c = face.cell
     n = face.normal
     Mb = _patch_gradient((@inbounds p.grad[c]), normal_gradient(bc, r, (@inbounds t.phi[c]), face), n)
-    ((@inbounds t.flux[face.index])*(dev2_transpose(Mb, _float(face))*n))*face.area
+    ((@inbounds t.flux[face.index])*(dev2(Mb')*n))*face.area
 end
 @inline function lower_term(op::Divergence, t, bc, r, face, i)
     ϕ = t.sign*(@inbounds t.flux[face.index])

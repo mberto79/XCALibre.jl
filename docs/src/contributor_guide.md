@@ -21,6 +21,13 @@ To help use keep the codebase consistent and allow us to merge future Pull Reque
 * For internal variables feel free to use Unicode symbols, or camel case identifiers. However, please refrain from doing this for any top-level or user-facing API variables.
 * Although Julia allows some impressive one-liners, please avoid. These can be hard to reason sometimes, aim to strike a balance between succinctness and clarity. 
 
+### Code that reads like the maths
+
+* Every layer, the framework included, is written as the maths it implements: a function is one concept, named as the maths names it, and composes the generic operations of the layer below.
+* Each concern has one home that offers its operations: geometry (`Mesh`), field and tensor algebra (`Fields`, e.g. `dev`, `dev2`), launching and reductions (`Multithread`), matrices and linear algebra (`Solve`), discretisation (`Discretise`), gradients, interpolation and face operations (`Calculate`), file and format IO (`IOFormats`), run control (`Driver`). Other code composes them; a missing operation is added to its home, with its contract test.
+* A name that joins two concepts is written as their composition (`dev2(G')`, not a `dev2_transpose`); a formula lives in one place; a name that spells out a case (`_internal`, `_boundary_kernel!`) asks for one generic operation that dispatches on the kind. Solver and model code writes equations, field broadcasts and `foreach_cell`/`foreach_face` bodies, not kernels.
+* `check_conventions` (run by the CI) counts kernels and mesh connectivity in solver and model code, case names, concern leaks and duplicated one-line formulas; each count has a budget that only goes down.
+
 ### Code contribution
 * Please open a PR for any code contributions against our `main` branch if your are contributing top level functionality that builds on existing code e.g. a new turbulence model or a new boundary condition (these contributions will typically be included inside one of the existing sub modules)
 * For contributions that may require code reorganisation please do get in touch to ensure this aligns with any planned changes (open an issue). PRs will likely be requested against the current `dev` branch

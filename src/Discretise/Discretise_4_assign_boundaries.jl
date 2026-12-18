@@ -1,4 +1,4 @@
-export assign
+export assign, specialise, kernel_view
 
 function assign(args; region)
     names = propertynames(args)
@@ -49,3 +49,56 @@ adapt_value(value::AbstractVector, mesh) = begin
     SVector{3,F}(value)
 end
 adapt_value(value::Function, mesh) = value
+
+# NEW SECTION: field element type and kernel view
+
+"""
+    specialise(bc, E)
+
+`bc` for a field of element type `E` (`T` on a scalar field, `SVector{3,T}` on a vector field): the
+default converts the boundary value, the field `value`; `0` on a vector field becomes the zero vector.
+A value of the wrong kind throws `BoundaryValueError`. A BC whose value has another name defines it.
+"""
+specialise(bc::AbstractBoundary, E) = hasproperty(bc, :value) ? (@set bc.value = convert_value(E, bc.value)) : bc
+
+# a boundary value that does not fit a field of element type E, such as a non-zero number on a vector field
+struct BoundaryValueError <: Exception
+    value
+    E::Type
+end
+
+convert_value(::Type{E}, x::Number) where E<:Number = convert(E, x)
+convert_value(::Type{E}, x::Number) where E<:SVector = iszero(x) ? zero(E) : throw(BoundaryValueError(x, E))
+convert_value(::Type{E}, x::SVector) where E<:SVector = convert(E, x)
+convert_value(::Type{E}, x::SVector) where E<:Number = throw(BoundaryValueError(x, E))
+convert_value(E, x) = x
+
+# the BCs of field `name` specialised to its element type; a mismatch names the BC, the field and the patch
+specialise(bcs::Tuple, φ, mesh, name=:field) = _specialise(bcs, field_element(φ), mesh, name)
+specialise(bcs, φ, mesh, name=:field) = bcs
+_specialise(bcs, ::Nothing, mesh, name) = bcs
+_specialise(bcs, E, mesh, name) = map(bcs) do bc
+    try
+        specialise(bc, E)
+    catch e
+        e isa BoundaryValueError || rethrow()
+        patch = _patch_name(bc.patch, get_boundaries(mesh.boundaries))
+        throw(ArgumentError("$(nameof(typeof(bc)))(:$patch) on field `$name`: a value $(e.value) does not fit a field of $(e.E)"))
+    end
+end
+
+field_element(φ::Union{ScalarField,FaceScalarField}) = eltype(φ.values)
+field_element(φ::Union{VectorField,FaceVectorField}) = SVector{3,eltype(φ.x.values)}
+field_element(φ) = nothing
+
+"""
+    kernel_view(bc)
+
+What kernels receive of `bc`; a BC with data only read outside kernels (a network) leaves it out here.
+"""
+kernel_view(bc::AbstractBoundary) = bc
+
+# every BC adapts field by field, as Adapt.@adapt_structure does; kernels receive its kernel_view
+Adapt.adapt_structure(to, bc::AbstractBoundary) = _adapt_fields(to, bc)
+Adapt.adapt_structure(to::KernelView, bc::AbstractBoundary) = _adapt_fields(to, kernel_view(bc))
+_adapt_fields(to, bc::B) where B = Base.typename(B).wrapper(ntuple(i -> adapt(to, getfield(bc, i)), Val(fieldcount(B)))...)

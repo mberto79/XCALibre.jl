@@ -63,7 +63,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
         clock=region_clock(region, mesh))
     S = typeof(scheme)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
-    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer, limiter_work(limiter, mesh), clock, raw)
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer, limiter_work(limiter, mesh), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
 

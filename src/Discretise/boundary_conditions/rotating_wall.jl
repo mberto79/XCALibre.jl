@@ -17,7 +17,6 @@ struct RotatingWall{P,V} <: AbstractPhysicalConstraint
     patch::P
     value::V
 end
-Adapt.@adapt_structure RotatingWall
 
 @kwdef struct RotatingWallValue{V,F}
     centre::V 

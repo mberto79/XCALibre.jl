@@ -20,7 +20,6 @@ struct FixedTemperature{P,V} <: AbstractDirichlet
     patch::P
     value::V
 end
-Adapt.@adapt_structure FixedTemperature
 
 @kwdef struct FixedTemperatureValue{F,M}
     T::F

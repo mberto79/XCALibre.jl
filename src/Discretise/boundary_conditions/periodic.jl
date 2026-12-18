@@ -22,13 +22,11 @@ struct Periodic{P,V} <: AbstractPeriodic
     patch::P
     value::V
 end
-Adapt.@adapt_structure Periodic
 
 struct PeriodicParent{P,V} <: AbstractPeriodic
     patch::P
     value::V
 end
-Adapt.@adapt_structure PeriodicParent
 
 @kwdef struct PeriodicValue{I<:Integer,T,VI,B}
     patchID::I

@@ -36,7 +36,6 @@ struct NeumannFunction{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure NeumannFunction
 
 # face-normal gradient g of patch face `fID` (local index `i`) at `time`
 

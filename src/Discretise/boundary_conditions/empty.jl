@@ -19,7 +19,6 @@ struct Empty{P,V} <: AbstractPhysicalConstraint
     patch::P
     value::V
 end
-Adapt.@adapt_structure Empty
 
 Empty(patch::Symbol) = Empty(patch, 0)
 

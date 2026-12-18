@@ -157,7 +157,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     ID = boundary_index(model.boundary_info, patch)
     IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
     @info "calculating wall shear stress on patch: $patch at index $ID"
-    BC = _shear_patch_bc(config.boundaries.U, ID, patch)
+    BC = _shear_patch_bc(specialise(config.boundaries.U, U, mesh, :U), ID, patch)
 
     n = length(IDs_range)
     x = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)

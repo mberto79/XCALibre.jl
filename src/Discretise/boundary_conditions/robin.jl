@@ -25,7 +25,6 @@ struct Robin{P,V} <: AbstractBoundary
     patch::P
     value::V
 end
-Adapt.@adapt_structure Robin
 
 Robin(name::Symbol; a=1.0, b=0.0, value=0.0) = begin
     iszero(a) && iszero(b) && throw(ArgumentError("Robin(:$name): `a` and `b` cannot both be zero"))

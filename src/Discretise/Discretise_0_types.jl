@@ -312,7 +312,6 @@ struct KWallFunction{P,V} <: AbstractWallFunction
     patch::P
     value::V
 end
-Adapt.@adapt_structure KWallFunction
 
 @kwdef struct KWallFunctionValue{F<:Real}
     kappa::F
@@ -341,7 +340,6 @@ struct OmegaWallFunction{P,V} <: AbstractWallFunction
     patch::P
     value::V
 end
-Adapt.@adapt_structure OmegaWallFunction
 
 @kwdef struct OmegaWallFunctionValue{F<:Real}
     kappa::F
@@ -374,7 +372,6 @@ struct NutWallFunction{P,V} <: AbstractWallFunction
     patch::P
     value::V
 end
-Adapt.@adapt_structure NutWallFunction
 
 @kwdef struct NutWallFunctionValue{F<:Real}
     kappa::F
@@ -403,7 +400,6 @@ struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
     patch::P
     value::V
 end
-Adapt.@adapt_structure NutMixingLengthWallFunction
 
 @kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
     kappa::F

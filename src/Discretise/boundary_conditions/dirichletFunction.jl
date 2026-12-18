@@ -28,7 +28,6 @@ struct DirichletFunction{P,V} <: AbstractDirichlet
     patch::P
     value::V
 end
-Adapt.@adapt_structure DirichletFunction
 
 adapt_value(value::XCALibreUserFunctor, mesh) = begin
     value

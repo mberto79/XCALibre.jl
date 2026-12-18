@@ -23,7 +23,7 @@ struct FaceView{F,R,B,M,C} <: AbstractField
     clock::C
 end
 FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
-    clock=region_clock(region, mesh)) = FaceView(φ, buffer, bcs, mesh, clock)
+    clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock)
 _face_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)

@@ -16,7 +16,6 @@ struct Zerogradient{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure Zerogradient
 
 Zerogradient(name::Symbol) = Zerogradient(name , 0)
 

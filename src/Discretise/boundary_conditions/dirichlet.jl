@@ -13,6 +13,5 @@ struct Dirichlet{P,V} <: AbstractDirichlet
     patch::P
     value::V
 end
-Adapt.@adapt_structure Dirichlet
 
 @inline boundary_law(bc::Dirichlet, face, data, step) = Value(bc.value)

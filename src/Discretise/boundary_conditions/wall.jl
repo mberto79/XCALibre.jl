@@ -18,7 +18,6 @@ struct Wall{P,V} <: AbstractPhysicalConstraint
     patch::P
     value::V
 end
-Adapt.@adapt_structure Wall
 
 Wall(name::Symbol) = Wall(name, 0)
 
@@ -26,4 +25,7 @@ Wall(name::Symbol) = Wall(name, 0)
 @inline boundary_law(bc::Wall{<:Any,<:SVector}, face, data, step) = Value(bc.value)
 @inline boundary_law(bc::Wall{<:Any,<:Number}, face, data, step) = Gradient(0)
 impermeable(::Wall) = true
+# Wall(:wall) is zero gradient on a scalar field; a non-zero value there has no meaning
+specialise(bc::Wall{<:Any,<:Number}, E::Type{<:Number}) = iszero(bc.value) ? (@set bc.value = zero(E)) :
+    throw(BoundaryValueError(bc.value, E))
 iswall(::Wall) = true

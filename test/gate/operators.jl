@@ -655,7 +655,7 @@ if TB.name === :cpu
         schemes = (U = Schemes(divergence=LinearUpwind(), limiter=MFaceBased(mesh)), p = Schemes())
         b = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         ∇U = bind!(b, grad(U))
-        @test ∇U isa Grad && ∇U.bcs === boundaries.U && ∇U.limiter === schemes.U.limiter
+        @test ∇U isa Grad && ∇U.bcs === specialise(boundaries.U, U, mesh) && ∇U.limiter === schemes.U.limiter
         @test bind!(b, grad(U)) === ∇U && bind!(b, grad(U; limited=false)) !== ∇U && bind!(b, grad(p)) !== ∇U
         @test bind!(b, grad(U; limited=false)) === bind!(b, grad(U; limited=false)) && ∇U.raw === nothing
         # a limited gradient bound after the raw one limits a copy of it
@@ -666,7 +666,7 @@ if TB.name === :cpu
         b2 = Bindings(; mesh, schemes=(; schemes..., U = Schemes(divergence=LinearUpwind())), boundaries, fields=(; U, p))
         @test bind!(b2, grad(U)).limiter !== ∇U.limiter
         Hvf = bind!(b, face(Hv; bcs=U))
-        @test Hvf isa FaceView && Hvf.bcs === boundaries.U && bind!(b, face(Hv; bcs=U)) === Hvf
+        @test Hvf isa FaceView && Hvf.bcs === specialise(boundaries.U, Hv, mesh) && bind!(b, face(Hv; bcs=U)) === Hvf
         @test bind!(b, face(Hv)) !== Hvf && bind!(b, face(Hv)).bcs === nothing
         mdotf = FaceScalarField(mesh)
         d = bind!(b, div(mdotf))

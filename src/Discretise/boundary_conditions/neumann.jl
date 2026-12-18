@@ -17,6 +17,5 @@ struct Neumann{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure Neumann
 
 @inline boundary_law(bc::Neumann, face, data, step) = Gradient(bc.value)

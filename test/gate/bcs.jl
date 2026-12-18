@@ -120,6 +120,25 @@ if TB.name === :cpu
     end
 end
 
+# NEW SECTION: bind, the boundary value in the element type of its field
+if TB.name === :cpu
+    @testset "specialise to the field element type" begin
+        m = test_mesh_2d(2, 2)
+        U, p = VectorField(m), ScalarField(m)
+        bound(bcs) = Tuple(XCALibre.Discretise.bind_patches(bcs, m))
+        su = specialise(bound([Wall(:left), Wall(:right, [1, 0, 0]), Dirichlet(:bottom, 0), Zerogradient(:top)]), U, m, :U)
+        @test su[1].value === SVector(0.0, 0.0, 0.0) && su[2].value === SVector(1.0, 0.0, 0.0) && su[3].value === SVector(0.0, 0.0, 0.0)
+        @test boundary_law(su[1], nothing, nothing, nothing) isa Value
+        @test specialise(su, U, m, :U) === su
+        sp = specialise(bound([Wall(:left), Dirichlet(:bottom, 1)]), p, m, :p)
+        @test sp[1].value === 0.0 && sp[2].value === 1.0 && boundary_law(sp[1], nothing, nothing, nothing) isa Gradient
+        message(bcs, φ, name) = try specialise(bound(bcs), φ, m, name); "" catch e; e isa ArgumentError ? e.msg : "" end
+        @test occursin("Dirichlet(:bottom) on field `U`", message([Dirichlet(:bottom, 5.0)], U, :U))
+        @test occursin("Dirichlet(:left) on field `p`", message([Dirichlet(:left, [1, 0, 0])], p, :p))
+        @test occursin("Wall(:top) on field `p`", message([Wall(:top, 1.0)], p, :p))
+    end
+end
+
 # NEW SECTION: NeumannFunction, g = ∇φ⋅n from g(coords, time, index)
 nf_exact(x) = exp(x[1])*sin(x[2]) # harmonic
 nf_dx(x) = exp(x[1])*sin(x[2])

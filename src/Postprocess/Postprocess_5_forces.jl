@@ -64,9 +64,9 @@ function _force_inputs(region, rho; bound=false)
     # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
     at = bound ? (; region) : (; mesh=mesh(region), clock=Clock(TF; time=region.clock.time))
     schemes = config.schemes
-    gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs=config.boundaries.U, at...) :
-        Grad(U; bcs=config.boundaries.U, at...)
-    (; U, p, gradU, rhop, rhov, nu=model.fluid.nu, nut, bcs=config.boundaries.U, boundary_info=model.boundary_info)
+    bcs = specialise(config.boundaries.U, U, mesh(region), :U)
+    gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
+    (; U, p, gradU, rhop, rhov, nu=model.fluid.nu, nut, bcs, boundary_info=model.boundary_info)
 end
 
 # pressure and viscous force and moment, summed over the patches

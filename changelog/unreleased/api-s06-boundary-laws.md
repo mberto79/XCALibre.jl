@@ -1,0 +1,4 @@
+* changed: every boundary condition is a two-field struct `{P,V}(patch, value)`; `assign` swaps the patch name for the patch's index and faces. `bc.ID` and `bc.IDs_range` are gone: use `patch_index(bc)` and `patch_faces(bc)`.
+* changed: each boundary value is converted to the element type of its field when the run binds: `Wall(:wall)` on `U` is a no-slip wall, a number other than zero on a vector field and a vector on a scalar field are errors that name the condition, the field and the patch.
+* added: `boundary_law(bc, face, data, step)` defines a boundary condition by one response (`Value`, `Gradient`, `Mixed`, `DiffusiveFlux`, `Tangential`, `LaggedValue`); the framework derives matrix rows for every scheme, face values, normal gradients and boundary fluxes from it.
+* added: `specialise(bc, E)` and `kernel_view(bc)` for boundary conditions whose value has another name or that hold data kernels do not read.

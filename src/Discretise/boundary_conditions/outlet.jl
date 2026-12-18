@@ -21,7 +21,6 @@ struct Outlet{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure Outlet
 
 Outlet(name::Symbol) = Outlet(name, 0)
 

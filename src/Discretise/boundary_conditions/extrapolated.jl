@@ -13,7 +13,6 @@ struct Extrapolated{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure Extrapolated
 
 Extrapolated(name::Symbol) = Extrapolated(name , 0)
 

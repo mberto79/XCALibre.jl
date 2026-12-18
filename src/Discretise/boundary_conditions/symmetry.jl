@@ -17,7 +17,6 @@ struct Symmetry{P,V} <: AbstractPhysicalConstraint
     patch::P
     value::V
 end
-Adapt.@adapt_structure Symmetry
 
 Symmetry(patch::Symbol) = Symmetry(patch, 0)
 

@@ -33,6 +33,5 @@ struct FixedHeatFlux{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
-Adapt.@adapt_structure FixedHeatFlux
 
 @inline boundary_law(bc::FixedHeatFlux, face, data, step) = DiffusiveFlux(bc.value)

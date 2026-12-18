@@ -328,6 +328,13 @@ if TB.name === :cpu
             end
         end
 
+        @testset "OpenFOAM patch entries follow foam_patch_type" begin
+            entry = XCALibre.IOFormats._foam_boundary_entry
+            @test entry(InletOutlet(:x, 1.5)) == "\t{\n\t\ttype inletOutlet;\n\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n\t}\n"
+            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == "\t{\n\t\ttype fixedValue;\n\t\tvalue uniform (1.0 0.0 2.0);\n\t}\n"
+            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == "\t{\n\t\ttype zeroGradient;\n\t}\n"
+        end
+
         @testset "OpenFOAM writer rewrites a mismatched mesh" begin
             mktempdir() do dir
                 cd(dir) do

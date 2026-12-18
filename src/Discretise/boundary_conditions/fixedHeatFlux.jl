@@ -37,33 +37,4 @@ struct FixedHeatFlux{I,V,R<:UnitRange} <: AbstractNeumann
 end
 Adapt.@adapt_structure FixedHeatFlux
 
-
-
-@define_boundary FixedHeatFlux Laplacian{Linear} begin
-    area = faces.area[fID]
-    0.0, -term.sign*bc.value*area
-end
-
-@define_boundary FixedHeatFlux Divergence{Linear} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-@define_boundary FixedHeatFlux Divergence{Upwind} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-@define_boundary FixedHeatFlux Divergence{LUST} begin
-    ap = term.sign*(term.flux[fID])
-    ap, 0.0
-end
-
-# Bounded: upwind (ap, 0) minus ap on the diagonal -> (0, 0)
-@define_boundary FixedHeatFlux Divergence{BoundedUpwind} begin
-    0.0, 0.0
-end
-
-@define_boundary FixedHeatFlux Si begin
-    0.0, 0.0
-end
+@inline boundary_law(bc::FixedHeatFlux, face, data, step) = DiffusiveFlux(bc.value)

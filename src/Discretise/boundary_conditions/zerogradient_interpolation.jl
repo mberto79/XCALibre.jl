@@ -1,4 +1,4 @@
-const ZEROGRADIENT = Union{Zerogradient, Extrapolated, KWallFunction, NutWallFunction, OmegaWallFunction, NutMixingLengthWallFunction}
+const ZEROGRADIENT = Union{Zerogradient, NutWallFunction, OmegaWallFunction, NutMixingLengthWallFunction}
 
 @inline function boundary_interpolation!(
     BC::ZEROGRADIENT, phif::FaceScalarField, phi, faces, cells, boundary_cellsID, time, fID)

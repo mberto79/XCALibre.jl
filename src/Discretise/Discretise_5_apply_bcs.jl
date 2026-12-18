@@ -45,114 +45,46 @@ end
 update_user_boundary!(
     BC::AbstractBoundary, faces, cells, facesID_range, time, config) = nothing
 
-# Apply boundary conditions kernel definition
-# Experimental implementation 
-
 @kernel function apply_boundary_conditions_kernel!(
-    model::Model{TN,SN,T,S}, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
-    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time
-    ) where {TN,SN,T,S}
+    model, BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
+    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
     j = @index(Global)
-
     @inbounds for k ∈ boundary_cell_faces_range[j]
-        calculate_coefficients(
-            BCs, model, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component,
+        _patch_rows!(BCs, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component,
             time, boundary_cell_faces[k])
     end
 end
 
-@generated function calculate_coefficients(
-    BCs, model, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component, time, fID)
-    N = length(BCs.parameters)
-    unroll = Expr(:block)
-    for bci ∈ 1:N
-        BC_checks = quote
-            @inbounds begin
-                BC = BCs[$bci] 
-                (; start, stop) = BC.IDs_range
-                if start <= fID <= stop
-                    i = fID - start + 1
-                    cellID = boundary_cellsID[fID]
-
-                    zcellID = diag_nz[cellID]
-                    AP, BP = apply!(
-                        model, BC, terms, 
-                        colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time
-                        )
-                    nzval[zcellID] += AP
-                    b[cellID] += BP
-                    return nothing
-                end
-            end
+# the patch of face fID, found by recursion over the conditions; its terms are summed, then written to the row
+@inline _patch_rows!(::Tuple{}, args...) = nothing
+@inline function _patch_rows!(BCs::Tuple, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
+    component, time, fID)
+    BC = first(BCs)
+    (; start, stop) = BC.IDs_range
+    if start <= fID <= stop
+        @inbounds begin
+            cellID = boundary_cellsID[fID]
+            zcellID = diag_nz[cellID]
+            face = BoundaryFace(faces, fID, cellID, fID - start + 1)
+            r = boundary_law(BC, face, nothing, (; time))
+            z = zero(eltype(nzval))
+            AP, BP = _sum_terms(z, z, BC, r, terms, face, (; colval, rowptr, nzval, zcellID, cells, time), component)
+            nzval[zcellID] += AP
+            b[cellID] += BP
         end
-        push!(unroll.args, BC_checks)
+        return nothing
     end
-    return unroll
+    _patch_rows!(Base.tail(BCs), terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
+        component, time, fID)
 end
 
-@generated function get_BC(BCs, index)
-    N = length(BCs.parameters)
-    exprs = Expr(:block)
-    for i ∈ 1:N
-        ex = quote
-            if index == $i
-                @inbounds BC = BCs[$i]
-                (; start, stop) = BC.IDs_range
-                return BC, start, stop
-            end
-        end
-        push!(exprs.args, ex)
-    end
-    return exprs
+@inline _sum_terms(AP, BP, BC, r, ::Tuple{}, face, old, component) = (AP, BP)
+@inline function _sum_terms(AP, BP, BC, r, terms::Tuple, face, old, component)
+    ap, bp = _term_coefficients(BC, r, first(terms), face, old, component)
+    _sum_terms(AP + oftype(AP, ap), BP + oftype(BP, bp), BC, r, Base.tail(terms), face, old, component)
 end
 
-
-
-# Apply generated function definition
-@generated function apply!(
-    model::Model{TN,SN,T,S}, BC, terms, colval, rowptr, nzval::AbstractArray{F},
-    cellID, zcellID, cells, faces, fID, i, component, time
-    ) where {TN,SN,T,S,F}
-
-    # Definition of main assignment loop (one per patch)
-    func_calls = Expr[]
-    for t ∈ 1:TN 
-        call = quote
-            ap, bp = BC(
-                terms[$t], 
-                colval, rowptr, nzval, cellID, zcellID, cells, faces, fID, i, component, time
-                )
-            AP += F(ap)
-            BP += F(bp)
-        end
-        push!(func_calls, call)
-    end
-    quote
-        z = zero(F)
-        AP = z
-        BP = z
-        $(func_calls...)
-        return AP, BP
-    end
-end
-
-# Boundary indices generated function definition
-@generated function boundary_indices(mesh::M, BCs::B) where {M<:AbstractMesh,B}
-
-    # Definition of main boundary indices loop (one per patch)
-    unpacked_BCs = []
-    for i ∈ 1:length(BCs.parameters)
-        unpack = quote
-            name = BCs[$i].name
-            index = boundary_index(boundaries, name)
-            BC_indices = (BC_indices..., index)
-        end
-        push!(unpacked_BCs, unpack)
-    end
-    quote
-        boundaries = mesh.boundaries
-        BC_indices = ()
-        $(unpacked_BCs...)
-        return BC_indices
-    end
-end
+# a condition without a law (`nothing`) keeps its functor bodies
+@inline _term_coefficients(BC, ::Nothing, term, face, old, component) = BC(term, old.colval, old.rowptr, old.nzval,
+    face.cell, old.zcellID, old.cells, getfield(face, :faces), face.index, face.patch_index, component, old.time)
+@inline _term_coefficients(BC, r, term, face, old, component) = lower(term, BC, r, face, component)

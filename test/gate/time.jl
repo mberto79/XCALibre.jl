@@ -10,6 +10,8 @@ import XCALibre.Solve: AbstractTimeStepping, initial_time_step
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
 cn_order(e) = log2(e[1]/e[2])
+# observed order from three levels Δt, Δt/2, Δt/4 (Richardson): no reference solution needed
+self_order(u1, u2, u4) = cn_order([maxdiff(u1, u2), maxdiff(u2, u4)])
 
 # criterion with a uniform rate and its own Courant target, a fixed dt bound, prescribed steps: the extension points
 struct UniformRate <: CourantCriterion
@@ -232,8 +234,7 @@ end
 @testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ on_device(((CrankNicolson, 1.85), (BDF2, 1.9)), 1)
     U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
-        ref = shear_wave(TB, 0.05/16, scheme)
-        @test cn_order([maxdiff(U, ref) for U ∈ (U1, shear_wave(TB, 0.025, scheme))]) > order
+        @test self_order(U1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme)) > order
         # a second run! continues the prediction with the step history of the first (k-omega lag copies included)
         full = run!(Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0))
         sim = Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0)
@@ -264,18 +265,16 @@ function tgv(tb, dt, scheme, steps)
     host_cells(tb, m, model.momentum.U), host_cells(tb, m, model.momentum.p)
 end
 
-const TG_REF = Dict()
 # CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
 @testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
         on_device(((CrankNicolson, false), (BDF2, false), (BDF2, true)), 3)
     r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
     if TB.name === :cpu
-        ref = get!(() -> tgv(TB, 0.04/64, scheme, false), TG_REF, scheme)
-        # order from Δt/2 and Δt/4: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
+        # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
         # CrankNicolson p falls to 1.66 there (cause not isolated; the c_f damping that stage 8b removes is the suspect)
-        r2, r3 = tgv(TB, 0.02, scheme, steps), tgv(TB, 0.01, scheme, steps)
+        r = [tgv(TB, dt, scheme, steps) for dt ∈ (0.02, 0.01, 0.005)]
         for k ∈ 1:2 # U, p
-            @test cn_order([maxdiff(r[k], ref[k]) for r ∈ (r2, r3)]) > 1.9 broken=k == 2 && scheme === CrankNicolson
+            @test self_order((x[k] for x ∈ r)...) > 1.9 broken=k == 2 && scheme === CrankNicolson
         end
     end
 end
@@ -374,20 +373,24 @@ function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
         gather_cells(tb, m, model.momentum.p.values), gather_cells(tb, m, model.energy.T.values))]
 end
 
-const AC_REF = Dict()
 # SensibleEnthalpy at outer_loops = 2 keeps an O(1) error for either scheme: energy is solved before pressure and each
-# pass cuts the coupling error only by (γ-1)/γ whatever Δt (stage 8b couples them); InternalEnergy has no dp/dt (T
-# lags a pass: 1.7-1.8 at outer_loops = 2)
+# pass cuts the coupling error only by (γ-1)/γ whatever Δt (stage 8b couples them), so it is measured against the coupled
+# Δt/4 run of outer_loops = 8 (self-convergence cannot see it); InternalEnergy has no dp/dt (T lags a pass: 1.7-1.8 at
+# outer_loops = 2)
+const AC_COUPLED = Dict()
 if TB.name !== :mpi
     @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for (scheme, energy, outer) ∈
             on_device([(s, e, o) for s ∈ (CrankNicolson, BDF2) for (e, o) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))], 2)
         r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy); rtol=1e-8)
         if TB.name === :cpu
+            lagging = energy === SensibleEnthalpy && outer == 2
             r2 = acoustic(TB, AC_DT/2, scheme, outer, energy)
-            ref = get!(() -> acoustic(TB, AC_DT/8, scheme, 8, energy), AC_REF, (scheme, energy))
+            r4 = lagging ? AC_COUPLED[(scheme, energy)] : acoustic(TB, AC_DT/4, scheme, outer, energy)
+            outer == 8 && (AC_COUPLED[(scheme, energy)] = r4)
             for k ∈ 1:3 # U, p, T
-                o = cn_order([maximum(abs(a[k] - b[k]) for (a, b) ∈ zip(r, ref)) for r ∈ (r1, r2)])
-                @test o > 1.9 broken=energy === SensibleEnthalpy && outer == 2
+                u1, u2, u4 = (map(x -> x[k], r) for r ∈ (r1, r2, r4))
+                o = lagging ? cn_order([maxdiff(u1, u4), maxdiff(u2, u4)]) : self_order(u1, u2, u4)
+                @test o > 1.9 broken=lagging
             end
         end
     end

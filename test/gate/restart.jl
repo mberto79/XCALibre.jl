@@ -23,10 +23,10 @@ const EXTRA = [
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
 # one cell per algorithm and model kind: restart is a property of the state a kind carries, and each kind costs its
-# own compile (cpu) or device and halo work (cuda, mpi); the cpu adds the state and mesh kinds the device rows leave out
+# own compile (cpu) or device and halo work (cuda, mpi); the cpu adds LKE, the one model state the device rows leave out
 const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
     "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
-const CPU_KIND_CELLS = ("simple_lke_variant", "les_kequation_variant", "godunov_sst", "simple_tet", "simple_periodic")
+const CPU_KIND_CELLS = ("simple_lke_variant",)
 # restart-only variants compile solvers nothing else uses: the device runs those with state of their own
 const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "simple_amg", "piso_monitors")
 const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ KIND_CELLS || TB.name === :cpu && name ∈ CPU_KIND_CELLS];

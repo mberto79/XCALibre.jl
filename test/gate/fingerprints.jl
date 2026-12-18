@@ -75,6 +75,10 @@ const REF_DIR = get(ENV, "XCAL_FINGERPRINTS", "")
 const MAKE = get(ENV, "XCAL_FINGERPRINT_MAKE", "0") == "1"
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # cell names, for a partial run
 const REPORT = Dict{Symbol,Any}[]
+# off the CPU one cell per kernel family (algorithm, model, energy form, mesh kind): the device and halo paths
+const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_lke_variant",
+    "simple_periodic", "simple_hex", "piso_komega", "piso_cn", "les_smagorinsky_nc0", "les_wale", "les_kequation_variant",
+    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture")
 
 # NEW SECTION: written files
 # XCAL_FILES=<dir>: each cell reruns writing every WRITE_EVERY steps in each format of this backend; every file but
@@ -137,6 +141,7 @@ end
 @testset "fingerprints" begin
     for (name, (; case, n, kw, distributed)) ∈ CELLS
         isempty(ONLY) || String(name) ∈ ONLY || continue
+        TB.name === :cpu || name ∈ DEVICE_CELLS || continue
         @testset "$name" begin
             if is_distributed(TB) && !distributed
                 @test_throws "Not supported on a distributed mesh" cd(() -> run_cell(case, n, kw), mktempdir())

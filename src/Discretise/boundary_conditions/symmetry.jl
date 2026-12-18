@@ -24,3 +24,4 @@ Adapt.@adapt_structure Symmetry
 Symmetry(patch::Symbol) = Symmetry(patch, 0)
 
 @inline boundary_law(bc::Symmetry, face, data, step) = Tangential()
+carries_shear(::Symmetry) = false

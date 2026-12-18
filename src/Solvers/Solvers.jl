@@ -24,7 +24,7 @@ using XCALibre.ModelFramework: find_term, History, restore_history!, landed
 import XCALibre.ModelFramework: contract
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
-    ddt_weights, OldSum
+    ddt_weights, OldSum, BoundaryFace, boundary_flux
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Solve: MinDt, MeanDt, MaxDt

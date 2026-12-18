@@ -26,3 +26,4 @@ Adapt.@adapt_structure Slip
 Slip(name::Symbol) = Slip(name, 0)
 
 @inline boundary_law(bc::Slip, face, data, step) = Tangential()
+carries_shear(::Slip) = false

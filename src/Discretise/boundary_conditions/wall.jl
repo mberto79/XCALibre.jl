@@ -27,3 +27,4 @@ Wall(name::Symbol) = Wall(name, 0)
 @inline boundary_law(bc::Wall{<:Any,<:SVector}, face, data, step) = Value(bc.value)
 @inline boundary_law(bc::Wall{<:Any,<:Number}, face, data, step) = Gradient(0)
 impermeable(::Wall) = true
+iswall(::Wall) = true

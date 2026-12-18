@@ -399,3 +399,4 @@ end
 @define_boundary Union{PeriodicParent,Periodic} Si begin
     0.0, 0.0
 end
+carries_shear(::AbstractPeriodic) = false

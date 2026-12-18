@@ -165,7 +165,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     z = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)
     tauw = FaceVectorField(x, y, z, mesh)
 
-    if !(BC isa Union{Slip,Symmetry}) # mirror conditions carry no shear (as in viscous_force)
+    if carries_shear(BC)
         gradU = _velocity_gradient(U, TF(time), config)
         launch!(_wall_shear_stress!, n, tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time))
     end

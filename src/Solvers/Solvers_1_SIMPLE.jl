@@ -252,131 +252,32 @@ end
     p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
     faces, boundary_cellsID, time)
     fID = @index(Global)
+    @inbounds _boundary_mass_flux!(p_BCs, U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
+end
 
-    @inbounds begin
-        correct_boundary_mass_flux_dispatch!(
-            p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-            faces, boundary_cellsID, time, fID)
+# the pressure condition of face fID changes its flux by its law's boundary_flux; a lagged pressure value
+# only where the velocity condition of the patch leaves the normal velocity free
+@inline _boundary_mass_flux!(::Tuple{}, args...) = nothing
+@inline function _boundary_mass_flux!(p_BCs::Tuple, U_BCs, mdotf, p, previous, pflux, psign, faces,
+    boundary_cellsID, time, fID)
+    BC = first(p_BCs)
+    (; start, stop) = BC.IDs_range
+    if start <= fID <= stop
+        @inbounds begin
+            cID = boundary_cellsID[fID]
+            face = BoundaryFace(faces, fID, cID, fID - start + 1)
+            r = boundary_law(BC, face, nothing, (; time))
+            adjustable = !_fixes_value(U_BCs, fID)
+            _add_flux!(mdotf, fID, boundary_flux(r, face, psign, pflux[fID], p[cID], previous, adjustable))
+        end
+        return nothing
     end
+    _boundary_mass_flux!(Base.tail(p_BCs), U_BCs, mdotf, p, previous, pflux, psign, faces, boundary_cellsID, time, fID)
 end
+@inline _add_flux!(mdotf, fID, ::Nothing) = nothing
+@inline _add_flux!(mdotf, fID, x) = (@inbounds mdotf[fID] += x; nothing)
 
-@generated function correct_boundary_mass_flux_dispatch!(
-    p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-    faces, boundary_cellsID, time, fID)
-
-    calls = Expr(:block)
-    for bci ∈ 1:length(p_BCs.parameters)
-        push!(calls.args, quote
-            BC = p_BCs[$bci]
-            (; start, stop) = BC.IDs_range
-            if start <= fID <= stop
-                i = fID - start + 1
-                correct_boundary_mass_flux_bc!(
-                    BC, U_BCs, mdotf, p, previous, pflux, psign, faces,
-                    boundary_cellsID, time, i, fID)
-                return nothing
-            end
-        end)
-    end
-
-    return calls
-end
-
-@inline correct_boundary_mass_flux_bc!(
-    BC, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID) = nothing
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Dirichlet, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        (; area, delta) = face
-        flux = pflux[fID] * area / delta
-        ap = psign * (-flux)
-        mdotf[fID] += ap * (p[cID] - BC.value)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::DirichletFunction, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        (; area, delta, centre) = face
-        flux = pflux[fID] * area / delta
-        ap = psign * (-flux)
-        value = BC.value(centre, time, i)
-        mdotf[fID] += ap * (p[cID] - value)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Neumann, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        mdotf[fID] -= pflux[fID] * face.area * BC.value
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::NeumannFunction, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    @inbounds begin
-        face = faces[fID]
-        mdotf[fID] -= pflux[fID] * face.area * BC.value(face.centre, time, i)
-    end
-    nothing
-end
-
-@inline function correct_boundary_mass_flux_bc!(
-    BC::Extrapolated, U_BCs, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, time, i, fID)
-    correct_extrapolated_mass_flux_dispatch!(
-        U_BCs, BC.ID, mdotf, p, previous, pflux, psign, faces,
-        boundary_cellsID, fID)
-end
-
-# Only pressure-adjustable velocity patches receive the deferred flux correction.
-@generated function correct_extrapolated_mass_flux_dispatch!(
-    U_BCs, patch_ID, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID)
-
-    calls = Expr(:block)
-    for bci ∈ 1:length(U_BCs.parameters)
-        push!(calls.args, quote
-            U_BC = U_BCs[$bci]
-            if U_BC.ID == patch_ID
-                correct_extrapolated_mass_flux_bc!(
-                    U_BC, mdotf, p, previous, pflux, psign,
-                    faces, boundary_cellsID, fID)
-                return nothing
-            end
-        end)
-    end
-    push!(calls.args, :(return nothing))
-    return calls
-end
-
-@inline correct_extrapolated_mass_flux_bc!(
-    U_BC, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID) = nothing
-
-@inline function correct_extrapolated_mass_flux_bc!(
-    U_BC::AbstractNeumann, mdotf, p, previous, pflux, psign, faces,
-    boundary_cellsID, fID)
-    @inbounds begin
-        face = faces[fID]
-        cID = boundary_cellsID[fID]
-        flux = pflux[fID] * face.area / face.delta
-        ap = psign * (-flux)
-        mdotf[fID] += ap * (p[cID] - previous[cID])
-    end
-    nothing
-end
+# fixes_value of the velocity condition on face fID; true where there is none
+@inline _fixes_value(::Tuple{}, fID) = true
+@inline _fixes_value(BCs::Tuple, fID) =
+    first(BCs).IDs_range.start <= fID <= first(BCs).IDs_range.stop ? fixes_value(first(BCs)) : _fixes_value(Base.tail(BCs), fID)

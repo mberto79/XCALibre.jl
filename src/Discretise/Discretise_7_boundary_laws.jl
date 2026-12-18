@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, impermeable, upwind_biased
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, carries_shear
 
 # NEW SECTION: responses
 
@@ -222,3 +222,57 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
     end
     nothing
 end
+
+# NEW SECTION: normal gradient and boundary flux
+
+"""
+    normal_gradient(r::BoundaryResponse, φP, face)
+
+The normal gradient of the field at the face (velocity: wall shear, viscous stress, forces), with `φP`
+the owner-cell value; `nothing` where the response gives none, so the owner-cell gradient is kept.
+"""
+@inline normal_gradient(r::Value, φP, face) = (convert(typeof(φP), r.value) - φP)/face.delta
+@inline normal_gradient(r::Gradient, φP, face) = convert(typeof(φP), expand(r.g, φP))
+@inline normal_gradient(::LaggedValue, φP, face) = zero(φP)
+@inline normal_gradient(::Tangential, φP::Number, face) = zero(φP)
+@inline normal_gradient(::Tangential, UP::SVector, face) = (n = face.normal; -(UP⋅n)*n/face.delta)
+@inline normal_gradient(r, φP, face) = nothing
+# a condition may override it, as for its face value
+@inline normal_gradient(bc, r, φP, face) = normal_gradient(r, φP, face)
+
+"""
+    iswall(bc)
+
+`true` for a wall: wall distance and wall functions take its patches.
+"""
+iswall(bc) = false
+
+"""
+    carries_shear(bc)
+
+`false` for a condition whose faces carry no wall shear (mirror, periodic and empty patches).
+"""
+carries_shear(bc) = true
+
+"""
+    fixes_value(bc)
+
+`true` for a condition that fixes the velocity normal to its faces; on a patch whose velocity condition
+does not, a lagged pressure value adjusts the boundary mass flux.
+"""
+fixes_value(bc) = true
+fixes_value(::AbstractNeumann) = false
+
+# change of the face flux of an assembled Laplacian (σ, face diffusivity Γ) after its solve, φ_prev the
+# cell values before it (kept only where a lagged value needs them); `nothing`: none
+@inline function boundary_flux(r::Value, face, σ, Γ, φP, φ_prev, adjustable)
+    ap = σ*(-(Γ*face.area/face.delta))
+    ap*(φP - r.value)
+end
+@inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = -(Γ*face.area*r.g)
+@inline function boundary_flux(::LaggedValue, face, σ, Γ, φP, φ_prev, adjustable)
+    adjustable || return nothing
+    ap = σ*(-(Γ*face.area/face.delta))
+    ap*(φP - (@inbounds φ_prev[face.cell]))
+end
+@inline boundary_flux(r, face, σ, Γ, φP, φ_prev, adjustable) = nothing

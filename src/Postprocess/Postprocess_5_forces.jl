@@ -99,9 +99,8 @@ function _patch_force(region, patch, s, bc, p_ref, x0, t)
     allreduce_sum(region, F)
 end
 
-# no shear on mirror patches; periodic and empty patches have no wall
-_viscous_traction(BC, Uc, Mc, nueff, faces, fID, time) = _wall_traction(BC, Uc, Mc, nueff, faces, fID, time)
-_viscous_traction(::Union{Slip,Symmetry,Periodic,PeriodicParent,Empty}, Uc, Mc, nueff, faces, fID, time) = zero(Uc)
+_viscous_traction(BC, Uc, Mc, nueff, faces, fID, time) =
+    carries_shear(BC) ? _wall_traction(BC, Uc, Mc, nueff, faces, fID, time) : zero(Uc)
 
 # NEW SECTION. Averages on patches and volumes
 

@@ -267,32 +267,6 @@ end
     end
 end
 
-# Boundary-face velocity gradient shared by the momentum transpose stress and the enthalpy viscous
-# work: face-normal gradient of U at face fID and `time`, or nothing to keep the owner-cell one.
-# Fixed-value conditions: (U_b - U_c)/delta with the boundary value U_b of the face
-@inline _boundary_sngrad(BC::Union{Wall,Dirichlet}, Uc, delta, normal, faces, fID, time) =
-    (SVector{3}(BC.value[1], BC.value[2], BC.value[3]) - Uc)/delta
-# user function f(coords, time, index), evaluated as by the boundary assembly and interpolation
-@inline function _boundary_sngrad(BC::DirichletFunction, Uc, delta, normal, faces, fID, time)
-    i = fID - BC.IDs_range.start + 1
-    (convert(typeof(Uc), BC.value(faces.centre[fID], time, i)) - Uc)/delta
-end
-@inline _boundary_sngrad(BC::RotatingWall, Uc, delta, normal, faces, fID, time) =
-    (convert(typeof(Uc), BC.value(faces[fID])) - Uc)/delta
-# prescribed normal gradient: the user function g(coords, time, index) of the face
-@inline function _boundary_sngrad(BC::NeumannFunction, Uc, delta, normal, faces, fID, time)
-    i = fID - BC.IDs_range.start + 1
-    convert(typeof(Uc), BC.value(faces.centre[fID], time, i))
-end
-# zero-gradient conditions (Outlet is zero gradient for velocity)
-@inline _boundary_sngrad(::Union{Zerogradient,Extrapolated,Outlet}, Uc, delta, normal, faces, fID, time) =
-    zero(Uc)
-# mirror condition: face value U_c - (U_c·n)n, normal gradient -(U_c·n)n/delta
-@inline _boundary_sngrad(::Union{Slip,Symmetry}, Uc, delta, normal, faces, fID, time) = -(Uc⋅normal)*normal/delta
-# conditions that do not apply to velocity (scalar-only ones, vector Neumann is not implemented);
-# periodic faces are handled as internal faces by the callers
-@inline _boundary_sngrad(BC, Uc, delta, normal, faces, fID, time) = nothing
-
 @inline _patch_gradient(Mc, ::Nothing, normal) = Mc
 @inline _patch_gradient(Mc, sngrad, normal) = Mc + (sngrad - Mc*normal)*normal'
 
@@ -301,8 +275,9 @@ end
 
 Velocity gradient on boundary face `fID` (`M[i,j] = ∂U_i/∂x_j`): the owner-cell gradient `Mc` with
 its normal component replaced by the normal gradient of the velocity condition `BC` at `time`
-(`(U_b - U_c)/δ` for a fixed value, the prescribed gradient, zero, or the mirror's); `Mc` itself
-where the condition gives none. Interim: stage 6 takes it from the boundary law.
+from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
 """
-@inline boundary_gradient(BC, Uc, Mc, faces, fID, time) = (normal = faces.normal[fID];
-    _patch_gradient(Mc, _boundary_sngrad(BC, Uc, faces.delta[fID], normal, faces, fID, time), normal))
+@inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
+    @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - BC.IDs_range.start + 1)
+    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, nothing, (; time)), Uc, face), face.normal)
+end

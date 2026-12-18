@@ -103,7 +103,7 @@ function warn_omitted_velocity_walls(boundaries_cpu, boundaries, wall_names)
 
     omitted = Symbol[]
     for BC ∈ boundaries.U
-        if typeof(BC) <: Union{Wall,RotatingWall}
+        if iswall(BC)
             name = boundaries_cpu[BC.ID].name
             name ∈ wall_names || push!(omitted, name)
         end

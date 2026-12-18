@@ -29,3 +29,5 @@ Empty(patch::Symbol) = Empty(patch, 0)
 @inline lower(::Divergence, scheme, ::Empty, r, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
 @inline lower_bounded(::Empty, ::Gradient, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
 @inline face_value(::Empty, r, φP, face) = zero(φP)
+@inline normal_gradient(::Empty, r, φP, face) = nothing
+carries_shear(::Empty) = false

@@ -49,3 +49,4 @@ end
 
 @inline boundary_law(bc::RotatingWall, face, data, step) = Value(bc.value(face))
 impermeable(::RotatingWall) = true
+iswall(::RotatingWall) = true

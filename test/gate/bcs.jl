@@ -81,12 +81,12 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        XCALibre.Solvers.correct_extrapolated_mass_flux_dispatch!((Zerogradient(1, 0.0, fID:fID),), extrapolated.ID,
-            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, fID)
+        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Zerogradient(1, 0.0, fID:fID),),
+            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test corrected_flux[fID] ≈ expected_correction
         initialise!(corrected_flux, 0.0)
-        XCALibre.Solvers.correct_extrapolated_mass_flux_dispatch!((Dirichlet(1, wall_value, fID:fID),), extrapolated.ID,
-            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, fID)
+        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Dirichlet(1, wall_value, fID:fID),),
+            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test iszero(corrected_flux[fID])
 
         mdot = FaceScalarField(mesh)
@@ -249,12 +249,13 @@ end
         # wall-normal velocity gradient of the viscous stress and force post-processing
         @testset "boundary normal gradient" begin
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
-            (; faces) = mesh
+            (; faces, boundary_cellsID) = mesh
             top = patch_faces(mesh, :top)
             bc = NeumannFunction(4, nf_gv_sn, top)
             for (i, fID) ∈ enumerate(top)
-                @test XCALibre.Calculate._boundary_sngrad(bc, SVector(1.0, 2.0, 3.0), faces.delta[fID],
-                    faces.normal[fID], faces, fID, 2.0) == nf_gv_sn(faces.centre[fID], 2.0, i)
+                face = XCALibre.Discretise.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
+                @test normal_gradient(bc, boundary_law(bc, face, nothing, (; time=2.0)), SVector(1.0, 2.0, 3.0), face) ==
+                    nf_gv_sn(faces.centre[fID], 2.0, i)
             end
         end
 

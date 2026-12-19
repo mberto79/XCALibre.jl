@@ -209,11 +209,15 @@ CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
 end
 
-# three solves per pass are logged as one entry per step, with the iterations of all three
+# three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the
+# initial residual of its first solve and the final residual of its last
 CPU_RUN && @testset "algorithm template logs one entry per step" begin
     model, config = conduction_case(iterations=2)
     sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
-    @test length(sim.log.T.solves) == 6 && sim.log.T.step == [1, 2]
+    T = sim.log.T
+    @test length(T.solves) == 6 && T.step == [1, 2]
+    @test T.initial_residual == [last(T.solves[k]).initial_residual for k ∈ (1, 4)] &&
+        T.final_residual == [last(T.solves[k]).final_residual for k ∈ (3, 6)] && T.initial_residual[1] > T.final_residual[1]
 end
 
 # NEW SECTION: components() and describe(T)

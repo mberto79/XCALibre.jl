@@ -6,7 +6,7 @@ export RunLog, LogSeries
 The log of one solved quantity (`p`, `Ux`, `k`): per iteration, `step`, `initial_residual` (the
 value reported and tested for convergence), `final_residual` (after the solve, `NaN` for a residual
 an algorithm reports without a linear solve) and `iterations` (linear-solver iterations of all its
-solves), the residuals being those of its last solve; `tolerance`, the `convergence` of its solver
+solves); the initial residual is that of the iteration's first solve, the final one that of its last; `tolerance`, the `convergence` of its solver
 settings; `solves`, every solve as `(step, SolveStats)`.
 """
 struct LogSeries{F<:Real}
@@ -89,9 +89,9 @@ function _record_equation!(log::RunLog{F}, step, e) where F
                 _non_finite!(log, step, name, e.unknown)
             end
         end
-        last = history[end][k]
-        push!(s.step, step); push!(s.initial_residual, last.initial_residual)
-        push!(s.final_residual, last.final_residual); push!(s.iterations, its)
+        # the first solve's initial residual is the iteration's (OpenFOAM's residualControl), the last's final
+        push!(s.step, step); push!(s.initial_residual, history[1][k].initial_residual)
+        push!(s.final_residual, history[end][k].final_residual); push!(s.iterations, its)
     end
     empty!(history)
     ok

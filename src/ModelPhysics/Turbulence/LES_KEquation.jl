@@ -24,29 +24,22 @@ dependencies(::Type{<:KEquation}) = (:U, :rho, :rhof, :nuf, :mdotf)
 function setup(model::KEquation, state)
     (; k, nut, nutf, rho, mdotf, U, region) = state
     m = mesh(region)
-    Δ, Pk, Dk, divU = ntuple(_ -> ScalarField(m), 4)
-    μk = FaceScalarField(m)
+    (; ce) = model
+    (; rhof, nuf) = state
+    Δ = ScalarField(m)
+    G = bind!(region, grad(U))
+    twoThirds = eltype(Δ.values)(2/3)
+    Pk = Pointwise((νt, ρ, g) -> 2*νt*ρ*(g⋅dev(symm(g))), nut, rho, G.result)
+    Dk = Pointwise((ρ, k, d) -> ce*ρ*sqrt(k)/d, rho, k, Δ)
+    divU = Pointwise((ρ, g) -> twoThirds*ρ*tr(g), rho, G.result)
+    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
     on_geometry!(region, () -> delta!(Δ, m, region.numerics))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
-    (; k_eqn, Δ, Pk, Dk, divU, μk, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KEquation})
-    (; k, nut, rho, rhof, nuf, nutf, k_eqn, Δ, Pk, Dk, divU, μk, ∇U) = model
-    (; ce) = model.params
-    foreach_face(μk) do i
-        μk[i] = rhof[i]*(nuf[i] + nutf[i])
-    end
-    twoThirds = eltype(Δ.values)(2/3)
-    ∇Ur = ∇U.result
-    foreach_cell(Pk) do i
-        G = ∇Ur[i]
-        ρ = rho[i]
-        Pk[i] = 2*nut[i]*ρ*(G⋅dev(symm(G)))
-        Dk[i] = ce*ρ*sqrt(k[i])/Δ[i]
-        divU[i] = twoThirds*ρ*tr(G)
-    end
-    solve!(k_eqn)
+    solve!(model.k_eqn)
     derived!(model)
 end
 

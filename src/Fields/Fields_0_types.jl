@@ -209,8 +209,10 @@ end
 Adapt.@adapt_structure Pointwise
 Pointwise(f, fields...) = Pointwise(f, fields)
 Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
-Base.length(p::Pointwise) = length(first(p.fields))
-_mesh(p::Pointwise) = _mesh(first(p.fields))
+Base.length(p::Pointwise) = length(_carrier(p))
+_mesh(p::Pointwise) = _mesh(_carrier(p))
+# the first operand with a value per index (a constant has one)
+_carrier(p::Pointwise) = p.fields[findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields)]
 
 # TENSORFIELD IMPLEMENTATION
 

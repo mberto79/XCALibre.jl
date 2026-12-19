@@ -29,31 +29,30 @@ dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)
 
 function setup(model::KOmega, state)
     (; k, omega, nut, nutf, rho, mdotf, U, region) = state
-    Pk, Pω, Dk, Dω = ntuple(_ -> ScalarField(mesh(region)), 4)
-    μk, μω = FaceScalarField(mesh(region)), FaceScalarField(mesh(region))
+    (; beta1, alpha1, sigma_k, sigma_omega) = model
+    (; rhof, nuf) = state
+    Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region)) # stored: wall functions set Pk; Dk reads ω before its solve
+    ∇U = bind!(region, grad(U))
+    Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
+    Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
+    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
+    μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, Pk, Pω, Dk, Dω, μk, μω, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
+# 2S:S, the square of the strain-rate magnitude S of the velocity gradient G
+@inline _S2(G) = 2*magsqr(symm(G))
+
 function update!(model::Bound{<:KOmega})
-    (; omega, nut, rho, rhof, nuf, nutf, k_eqn, ω_eqn, ∇U, Pk, Pω, Dk, Dω, μk, μω) = model
-    (; beta_plus, alpha1, beta1, sigma_k, sigma_omega) = model.params
+    (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
+    (; beta_plus) = model.params
     ∇Ur = ∇U.result
-    # the strain-rate magnitude feeds both productions: one pass over the cells
     foreach_cell(Pk) do i
         @inbounds begin
-            S2 = 2*magsqr(symm(∇Ur[i]))
-            Pω[i] = rho[i]*alpha1*S2
-            Pk[i] = rho[i]*nut[i]*S2
-            Dω[i] = rho[i]*beta1*omega[i]
+            Pk[i] = rho[i]*nut[i]*_S2(∇Ur[i])
             Dk[i] = rho[i]*beta_plus*omega[i]
-        end
-    end
-    foreach_face(μk) do i
-        @inbounds begin
-            μω[i] = rhof[i]*(nuf[i] + sigma_omega*nutf[i])
-            μk[i] = rhof[i]*(nuf[i] + sigma_k*nutf[i])
         end
     end
     solve!(ω_eqn)

@@ -67,12 +67,10 @@ end
 
 # the SST blending of two coefficients by F
 @inline _blend(F, a, b) = a*F + (1 - F)*b
-# 2S:S, the square of the strain-rate magnitude S of the velocity gradient G
-@inline _S2(G) = 2*magsqr(symm(G))
 # F2 S, the strain-rate limiter of the eddy viscosity (Menter 2003): νt = a1 k / max(a1 ω, F2 S)
 @inline function _SF2(S2, k, ω, y, ν, β⁺)
     TF = typeof(k)
-    arg2 = min(max(2*sqrt(max(k, TF(eps())))/(β⁺*ω*y), 500*ν/(y^2*ω)), TF(100))
+    arg2 = min(max(2*sqrt(max(k, eps(TF)))/(β⁺*ω*y), 500*ν/(y^2*ω)), TF(100))
     tanh(arg2^2)*sqrt(S2)
 end
 
@@ -88,7 +86,7 @@ function update!(model::Bound{<:KOmegaSST})
             S2 = _S2(∇Ur[i])
             SF2[i] = _SF2(S2, k[i], omega[i], y[i], nu[i], beta_plus)
             CDkω = max(2*sigma_omega2*(∇kr[i]⋅∇ωr[i])/omega[i], TF(1e-10))
-            arg1 = min(min(max(sqrt(max(k[i], TF(eps())))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
+            arg1 = min(min(max(sqrt(max(k[i], eps(TF)))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
                 4*sigma_omega2*k[i]/(CDkω*y[i]^2)), TF(10))
             F1[i] = tanh(arg1^4)
             Dk[i] = rho[i]*beta_plus*omega[i]

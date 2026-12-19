@@ -12,26 +12,27 @@ the fields by name, the numerics (schemes, solver settings, boundary conditions)
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
-struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
-    name::Symbol
-    domain::D
-    clock::C
-    fields::F
-    numerics::N
-    models::M
-    views::Vector{Pair} # cell views of face coefficients, read when terms are bound
-    refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
-    equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
-    predicted::Vector{Union{AbstractField,Pair}} # fields and `lag => field` pairs registered by predict!
-    old_levels::Vector{Pair} # field => its old level, made by old()
-    initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
-    step_start::Vector{Function} # registered by on_step_start!
-    output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
-    restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
-    bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
-    declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
-    lagged::Vector{NamedTuple{(:field, :lag, :old)}} # (field, lag, old) of the solved model fields whose coefficients take the predicted value
-    shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
+# mutable: passed by reference, like Bound (inline copies slow native compilation)
+mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
+    const name::Symbol
+    const domain::D
+    const clock::C
+    const fields::F
+    const numerics::N
+    const models::M
+    const views::Vector{Pair} # cell views of face coefficients, read when terms are bound
+    const refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
+    const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
+    const predicted::Vector{Union{AbstractField,Pair}} # fields and `lag => field` pairs registered by predict!
+    const old_levels::Vector{Pair} # field => its old level, made by old()
+    const initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
+    const step_start::Vector{Function} # registered by on_step_start!
+    const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
+    const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
+    const bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
+    const declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
+    const lagged::Vector{NamedTuple{(:field, :lag, :old)}} # (field, lag, old) of the solved model fields whose coefficients take the predicted value
+    const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],

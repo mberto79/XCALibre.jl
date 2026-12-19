@@ -8,30 +8,31 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
-    name::Symbol
-    unknown::U
-    eqn::E          # ModelEquation assembled in place
-    seam::D         # the same equation (serial) or its DistributedEqn (distributed mesh)
-    time_term::TT
-    bcs::B
-    setup::SS
-    relaxation::R
-    final_relax::F  # relax! factor of the final corrector of a step
-    correctors::Int
-    grad::G         # gradient refreshed before each corrector pass
-    gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
-    correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
-    presolve::X     # copy of the unknown before the solve (`Explicit()` only)
-    reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
-    bounds::BD
-    mesh::M
-    clock::CL
-    old::O          # old level read by the Time term
-    rho_old::RO
-    limit::L
-    ddt::DC         # what ddt_correction! reads (`nothing` when not asked or not transient)
-    state::EquationState{N,F}
+# mutable: passed by reference, like Bound (inline copies slow native compilation)
+mutable struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
+    const name::Symbol
+    const unknown::U
+    const eqn::E          # ModelEquation assembled in place
+    const seam::D         # the same equation (serial) or its DistributedEqn (distributed mesh)
+    const time_term::TT
+    const bcs::B
+    const setup::SS
+    const relaxation::R
+    const final_relax::F  # relax! factor of the final corrector of a step
+    const correctors::Int
+    const grad::G         # gradient refreshed before each corrector pass
+    const gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
+    const correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
+    const presolve::X     # copy of the unknown before the solve (`Explicit()` only)
+    const reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
+    const bounds::BD
+    const mesh::M
+    const clock::CL
+    const old::O          # old level read by the Time term
+    const rho_old::RO
+    const limit::L
+    const ddt::DC         # what ddt_correction! reads (`nothing` when not asked or not transient)
+    const state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
 

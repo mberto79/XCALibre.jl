@@ -101,31 +101,32 @@ function TwoPhaseMixture(; sigma=0.0, phases...)
     TwoPhaseMixture(NamedTuple(phases), float(sigma))
 end
 
-const _PROPERTY = (solved=false, output=false, predicted=false)
-_property(F, u) = FieldSpec(F; units=u, _PROPERTY...)
-fields(::Newtonian) = (nu=_property(ConstantScalar, SI.kinematic_viscosity), nuf=_property(ConstantScalar, SI.kinematic_viscosity),
-    rho=_property(ConstantScalar, SI.density), rhof=_property(ConstantScalar, SI.density))
+# a property given as a constant is a ConstantScalar; a law of the temperature, a field
+_law_type(::Real, F) = ConstantScalar
+_law_type(law, F) = F
+fields(::Newtonian) = (nu=work_field(ConstantScalar; units=SI.kinematic_viscosity),
+    nuf=work_field(ConstantScalar; units=SI.kinematic_viscosity),
+    rho=work_field(ConstantScalar; units=SI.density), rhof=work_field(ConstantScalar; units=SI.density))
 constants(m::Newtonian) = (nu=m.nu, nuf=m.nu, rho=m.rho, rhof=m.rho)
-fields(m::IdealGas) = (nu=_property(_viscosity_type(m.viscosity, ScalarField), SI.kinematic_viscosity),
-    nuf=_property(_viscosity_type(m.viscosity, FaceScalarField), SI.kinematic_viscosity),
-    rho=_property(ScalarField, SI.density), rhof=_property(FaceScalarField, SI.density),
-    cp=_property(ConstantScalar, SI.specific_heat), gamma=_property(ConstantScalar, nothing),
-    Pr=_property(ConstantScalar, nothing), R=_property(ConstantScalar, SI.specific_heat))
+fields(m::IdealGas) = (nu=work_field(_law_type(m.viscosity, ScalarField); units=SI.kinematic_viscosity),
+    nuf=work_field(_law_type(m.viscosity, FaceScalarField); units=SI.kinematic_viscosity),
+    rho=work_field(ScalarField; units=SI.density), rhof=work_field(FaceScalarField; units=SI.density),
+    cp=work_field(ConstantScalar; units=SI.specific_heat), gamma=work_field(ConstantScalar),
+    Pr=work_field(ConstantScalar), R=work_field(ConstantScalar; units=SI.specific_heat))
 constants(m::IdealGas) = (_constant_viscosity(m.viscosity)..., cp=m.cp, gamma=m.gamma, Pr=m.kappa.Pr, R=_R(m))
 _constant_viscosity(nu::Real) = (nu=nu, nuf=nu)
 _constant_viscosity(law) = (;)
-_viscosity_type(::Sutherland, F) = F
-_viscosity_type(nu, F) = ConstantScalar
-_law_type(::Real, F) = ConstantScalar
-_law_type(law, F) = F
-fields(m::ConductingSolid) = (k=_property(_law_type(m.kappa, ScalarField), SI.conductivity),
-    kf=_property(_law_type(m.kappa, FaceScalarField), SI.conductivity), cp=_property(_law_type(m.cp, ScalarField), SI.specific_heat),
-    rho=_property(ConstantScalar, SI.density), rhocp=_property(_law_type(m.cp, ScalarField), nothing),
-    rDf=_property(_law_type(m.kappa, FaceScalarField), nothing))
-constants(m::ConductingSolid{<:Any,<:Real,<:Real}) = (k=m.kappa, kf=m.kappa, cp=m.cp, rho=m.rho, rhocp=m.rho*m.cp, rDf=1/m.kappa)
-constants(m::ConductingSolid) = (rho=m.rho,)
-fields(::TwoPhaseMixture) = (rho=_property(ScalarField, SI.density), rhof=_property(FaceScalarField, SI.density),
-    nu=_property(ScalarField, SI.kinematic_viscosity), nuf=_property(FaceScalarField, SI.kinematic_viscosity))
+fields(m::ConductingSolid) = (k=work_field(_law_type(m.kappa, ScalarField); units=SI.conductivity),
+    kf=work_field(_law_type(m.kappa, FaceScalarField); units=SI.conductivity),
+    cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat), rho=work_field(ConstantScalar; units=SI.density),
+    rhocp=work_field(_law_type(m.cp, ScalarField)), rDf=work_field(_law_type(m.kappa, FaceScalarField)))
+constants(m::ConductingSolid) = (rho=m.rho, _conduction_constants(m.kappa)..., _capacity_constants(m.rho, m.cp)...)
+_conduction_constants(kappa::Real) = (k=kappa, kf=kappa, rDf=1/kappa)
+_conduction_constants(law) = (;)
+_capacity_constants(rho, cp::Real) = (cp=cp, rhocp=rho*cp)
+_capacity_constants(rho, law) = (;)
+fields(::TwoPhaseMixture) = (rho=work_field(ScalarField; units=SI.density), rhof=work_field(FaceScalarField; units=SI.density),
+    nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density)
 units(::Type{<:IdealGas}) = (cp=SI.specific_heat, viscosity=SI.kinematic_viscosity)
 units(::Type{<:IdealGas{<:Any,<:Sutherland}}) = (cp=SI.specific_heat,)
@@ -148,20 +149,21 @@ function derived!(m::Bound{<:IdealGas{<:Any,<:Sutherland}})
     interpolate!(mesh(m.region), nuf, nu)
 end
 
-# k and cₚ of the solid at T, with the face conductance and ρcₚ the conduction equation reads
-function derived!(m::Bound{<:ConductingSolid})
-    (; k, kf, cp, rho, rhocp, rDf, T) = m
-    (; kappa) = m.params
-    law = m.params.cp
+# the properties of the solid given as laws of T, with the face conductance and ρcₚ the conduction equation reads
+derived!(m::Bound{<:ConductingSolid}) = (_conduction!(m.params.kappa, m); _capacity!(m.params.cp, m); nothing)
+_conduction!(::Real, m) = nothing
+function _conduction!(kappa, m)
+    (; k, kf, rDf, T) = m
     @. k.values = kappa(T.values)
-    @. cp.values = law(T.values)
     interpolate_harmonic!(mesh(m.region), kf, k)
     @. rDf.values = inv(kf.values)
-    @. rhocp.values = rho.values
-    @. rhocp.values *= cp.values
-    nothing
 end
-derived!(::Bound{<:ConductingSolid{<:Any,<:Real,<:Real}}) = nothing
+_capacity!(::Real, m) = nothing
+function _capacity!(law, m)
+    (; cp, rho, rhocp, T) = m
+    @. cp.values = law(T.values)
+    @. rhocp.values = rho.values * cp.values
+end
 
 # NEW SECTION: pointwise answers
 
@@ -174,7 +176,9 @@ specific_heat(m::IdealGas, T) = m.cp
 sound_speed(m::IdealGas, p, T) = sqrt(m.gamma*_R(m)*T)
 enthalpy(m::ConductingSolid, T) = m.cp*T
 temperature(m::ConductingSolid, h) = h/m.cp
-specific_heat(m::ConductingSolid, T) = m.cp
+specific_heat(m::ConductingSolid, T) = _at(m.cp, T)
+_at(c::Real, T) = c
+_at(law, T) = law(T)
 
 # the bound material of an algorithm, whose properties its start reads
 material(solver::Bound) = _material(solver.models...)

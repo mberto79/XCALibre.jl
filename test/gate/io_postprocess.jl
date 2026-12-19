@@ -15,7 +15,7 @@ shared_dir(tb) = is_distributed(tb) ? D.MPI.bcast(D.MPI.Comm_rank(tb.comm) == 0 
 close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
 mean_of(xs) = sum(xs)/length(xs)
 const SIDES = (:left, :right, :bottom, :top)
-with_monitors(config, ms) = (c = config; Configuration(c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, ms))
+with_monitors(config, ms) = (c = config; Configuration(; schemes=c.schemes, solvers=c.solvers, runtime=c.runtime, hardware=c.hardware, boundaries=c.boundaries, postprocess=ms))
 read_series(dir, file, delim; header=true) =
     [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
 
@@ -90,7 +90,7 @@ end
 function reductions(tb)
     m, model, cfg = force_case(tb)
     wall = cfg(Wall(:bottom, collect(UW)))
-    r = Region(:main, m, Clock(Float64), XCALibre._legacy_fields(model), wall, model)
+    r = Region(:main, m, Clock(Float64), XCALibre.ModelPhysics.physics_fields(model), wall, model)
     x0 = SVector(0.01, 0.005, 0.0)
     F, Fx0 = forces(r, :bottom), forces(r, :bottom; point=x0)
     closed, closed7 = forces(r, SIDES), forces(r, SIDES; p_ref=7.0)
@@ -204,7 +204,7 @@ function stop_run(tb, stop; iterations=10, every=Iterations(1), checkpoint=nothi
     model, config = incompressible(tb; iterations)
     rt = Runtime(iterations=iterations, time_step=1, write_interval=-1, stop_when=stop)
     c = config
-    cfg = Configuration(c.schemes, c.solvers, rt, c.hardware, c.boundaries, [FlowRate(:left; every), MassBalance()])
+    cfg = Configuration(; schemes=c.schemes, solvers=c.solvers, runtime=rt, hardware=c.hardware, boundaries=c.boundaries, postprocess=[FlowRate(:left; every), MassBalance()])
     sim = cd(() -> Simulation(model, cfg; checkpoint, restart), dir)
     cd(() -> quietly(() -> run!(sim)), dir)
     sim
@@ -836,8 +836,7 @@ function read_json(s)
 end
 overwrites(f) = (l = Test.TestLogger(min_level=CL.Warn); CL.with_logger(f, l);
     count(r -> occursin("files of another run", string(r.message)), l.logs))
-with_output(c) = (r = c.runtime; Configuration(c.schemes, c.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
-    c.hardware, c.boundaries, c.postprocess))
+with_output(c) = (r = c.runtime; Configuration(; schemes=c.schemes, solvers=c.solvers, runtime=Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control), hardware=c.hardware, boundaries=c.boundaries, postprocess=c.postprocess))
 
 TB.name === :cpu && @testset "JSON writer: escapes, non-finite numbers as null, Float32, keys in order" begin
     s = sprint(XCALibre.IOFormats.write_json, (b="q\"\\\n\t\u01é", a=(1.5f-5, NaN, Inf, nothing, true, -3), d=Dict(:z => 1, :y => [])))

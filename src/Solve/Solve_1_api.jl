@@ -1,4 +1,4 @@
-export SolverSetup, Runtime, Schemes
+export SolverSetup, Runtime, Schemes, Adaptive
 export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn
@@ -215,27 +215,22 @@ struct Runtime{I<:Integer,F<:Real, V<:AbstractVector{F}, A<:Union{Nothing, Abstr
 end
 
 """
-    Runtime(; iterations::Integer, write_interval::Integer, time_step)
+    Runtime(; iterations, dt=nothing, end_time=nothing, outer_loops=1, stop_at=nothing, stop_when=:default,
+        report=Iterations(10))
 
-This is a convenience function to set the top-level runtime information. The inputs are all keyword arguments and provide basic information to flow solvers just before running a simulation.
+How long and how a simulation runs, given to `Simulation(model, config; runtime=...)`.
 
-# Input arguments
-
-- `iterations::Integer`: specifies the number of iterations in a simulation run.
-- `write_interval::Integer`: defines how often simulation results are written to file (on the current working directory). The interval is currently based on number of iterations. Set to `-1` to run without writing results to file.
-- `time_step`: how the simulation advances in time:
-  - an `Integer` for steady simulations, where it is simply an iteration counter (use `1`);
-  - a number for a fixed time step in transient simulations;
-  - `AdaptiveTimeStepping(dt=..., maxCo=...)` to adjust the time step from the Courant number in transient simulations;
-  - `LocalTimeStepping(...)` for local pseudo-time stepping with the density-based solver (`Fluid{SupersonicFlow}`).
-- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged (default `1`).
+- `iterations`: the number of iterations (steady) or time steps (transient).
+- `dt`: the time step of a transient run: a number, `Adaptive(initial=..., max_courant=...)` to follow the
+  Courant number, or `LocalTimeStepping(...)` for the density-based solver. A steady run takes none.
 - `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
+- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged.
 - `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
 - `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
   `Below(monitor, column; tol)` on the series of a monitor, `Diverged(growth=1e3, window=50)` (opt-in), a
   tuple of them (stops when every `Converged` and `Below` is met, or any `Diverged`), or `nothing`.
   Transient runs do not stop on residuals unless asked.
-- `report`: how often a progress line is written to `log.txt` (and printed without a progress bar), `Iterations(n)` or `TimeInterval(t)`.
+- `report`: how often a progress line is written to `log.txt`, `Iterations(n)` or `TimeInterval(t)`.
 
 A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
 and continues. Ctrl-C ends the run at the end of the current iteration.
@@ -243,20 +238,31 @@ and continues. Ctrl-C ends the run at the end of the current iteration.
 # Examples
 
 ```julia
-runtime = Runtime(iterations=2000, time_step=1, write_interval=2000)       # steady
-runtime = Runtime(iterations=1000, time_step=1e-3, write_interval=100)     # fixed time step
-runtime = Runtime(iterations=1000, write_interval=100,
-    time_step=AdaptiveTimeStepping(dt=1e-4, maxCo=0.75))                   # adaptive time step
+runtime = Runtime(iterations=2000)                                          # steady
+runtime = Runtime(iterations=1000, dt=1e-3)                                 # fixed time step
+runtime = Runtime(iterations=1000, dt=Adaptive(initial=1e-4, max_courant=0.75), end_time=0.5)
 ```
 """
-function Runtime(; iterations::I, write_interval::I, time_step, adaptive=nothing,
-    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10)) where I<:Integer
+function Runtime(; iterations::Integer, dt=nothing, write_interval=nothing, time_step=nothing, adaptive=nothing,
+    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10))
     isnothing(adaptive) || throw(ArgumentError(
-        "`Runtime(adaptive=...)` was removed: pass the mode as `time_step`, e.g. `time_step=AdaptiveTimeStepping(dt=1e-3, maxCo=0.5)`"))
+        "`Runtime(adaptive=...)` was removed: give `dt=Adaptive(initial=..., max_courant=...)`"))
+    time_step === nothing || dt === nothing || throw(ArgumentError("give `dt` only (`time_step` is its 0.7 name)"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
     control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
-    Runtime(iterations, [_first_dt(time_step)], write_interval, _mode(time_step), control)
+    step = something(time_step, dt, 1) # a steady run counts iterations
+    Runtime(iterations, [_first_dt(step)], typeof(iterations)(something(write_interval, -1)), _mode(step), control)
 end
+
+"""
+    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
+
+A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
+`max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
+"""
+Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
+    AdaptiveTimeStepping(; dt=initial, maxCo=max_courant, maxAlphaCo=max_alpha_courant, minShrink=min_shrink,
+        maxGrow=max_grow)
 
 _stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)

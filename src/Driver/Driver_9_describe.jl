@@ -91,6 +91,7 @@ _data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? stri
 _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
 _data(x::Declared, d) = _data(x.params, d) # the description, not its fields
+_data(::Val{x}, d) where x = string(x)
 _data(x::AbstractRange, d) = string(x)
 _data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_data(o.fields, d + 1), every=_data(o.every, d + 1),
     directory=o.directory === nothing ? nothing : relpath(o.directory))

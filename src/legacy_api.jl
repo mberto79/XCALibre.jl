@@ -4,7 +4,7 @@
 import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
 using XCALibre.Driver: default_algorithm, Output, accepts, built_on, writes
-using XCALibre.Simulate: output!, field_units
+using XCALibre.Simulate: output!, field_units, Region, Clock
 using XCALibre.ModelFramework: Declared, fields, params
 
 # NEW SECTION. Today's Physics keywords as flow, material and parts
@@ -125,10 +125,6 @@ function _iteration_window(m, iterations)
     AtIteration(start), AtIteration(stop), Iterations(every)
 end
 
-# NEW SECTION. Fields of today's Physics, by name
-
-_legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
-
 # NEW SECTION. Meshes of today's fields, for the calls of 0.7.x that take no mesh
 
 # keyed by the identity of each values array of a field (a component too): a WeakKeyDict would hash and compare
@@ -183,7 +179,6 @@ end
 
 # what the removed save_output methods wrote, in their order, until models declare their output (7a)
 _legacy_output(m::Physics) = (_part_output(m)..., Iterators.flatten(map(_declared_output, m.models))...)
-_declared_output(d::Declared) = (n => getproperty(d, n) for (n, s) ∈ pairs(fields(d.params)) if s isa FieldSpec && s.output)
 function _part_output(m::Physics)
     m.flow === nothing && m.material === nothing && return ()
     m.energy isa Declared{<:Conduction} && return (:T => m.energy.T,)
@@ -212,9 +207,7 @@ function _legacy_algorithm(model::Physics; algorithm=nothing, kwargs...)
         return VOFPISO(; algorithm.pref, algorithm.inner_loops, algorithm.ncorrectors, _legacy_algorithm_of(model).cAlpha)
     algorithm === nothing || return algorithm
     a = something(_legacy_algorithm_of(model), default_algorithm(model), Some(nothing))
-    a === nothing && throw(ArgumentError("no algorithm on the driver for a " *
-        "$(nameof(typeof(params(model.flow)))) $(nameof(typeof(model.time))) case"))
-    _with_keywords(a, values(kwargs))
+    a === nothing ? nothing : _with_keywords(a, values(kwargs)) # none: the bind checks name what is missing
 end
 _with_keywords(a::SIMPLE, kw) = _set(get(kw, :consistent, false) ? SIMPLEC() : a, kw)
 _with_keywords(a::CSIMPLE, kw) = _set(get(kw, :consistent, false) ? CSIMPLEC() : a, kw)
@@ -268,56 +261,29 @@ _store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SI
 
 # NEW SECTION. Simulation of today's case
 
-"""
-    Simulation(model::Physics, config::Configuration; output=VTK(), progress=false, kwargs...)
-
-Binds today's case on the driver without running it; `run!(sim)` runs it. The keywords are those of
-`run!(model, config; ...)`.
-"""
-Driver.Simulation(model::Physics, config::Configuration; kwargs...) =
+_launched_legacy(model, config; kwargs...) =
     Driver._launched(() -> _legacy_simulation(model, config; kwargs...), config.hardware) # restart reads and writer set-up launch too
 
+# today's case through the Simulation of 0.8: the algorithm from today's keywords, `postprocess` as monitors,
+# `write_interval` as the output schedule
 function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, kwargs...)
     (; runtime, hardware) = config
-    model = declare(model)
-    mesh = model.domain
-    TF = value_type(mesh)
     _check_keywords(kwargs)
-    check_physics(model)
+    model = declare(model)
     algorithm = _legacy_algorithm(model; kwargs...)
-    check_algorithm(model, algorithm)
-    transient = model.time isa Transient
-    clock = Clock(TF; dt=host_dt(runtime, TF))
-    passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
-    region = Region(:main, mesh, clock, _legacy_fields(model), _region_numerics(config), model)
-    model.flow === nothing || for (n, spec) ∈ pairs(fields(params(model.flow))) # the flow is no region model yet
-        region.declarations[n] = spec
-    end
-    (output isa Output || !signbit(runtime.write_interval)) &&
-        foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
-    monitors = _legacy_monitors(config.postprocess, transient, runtime.iterations, region.fields)
-    options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
-    writer = _legacy_writer(output, runtime.write_interval)
-    sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.flow, mesh))
-    _writes_flux(sim.algorithm) && sim.output !== nothing &&
-        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock; units=field_units(region, :mdotf)) # output that is a restart source
-    sim
+    monitors = _legacy_monitors(config.postprocess, model.time isa Transient, runtime.iterations,
+        ModelPhysics.physics_fields(model))
+    writer = output isa Output || !signbit(runtime.write_interval) ? _legacy_writer(output, runtime.write_interval) : nothing
+    case = Configuration(; algorithm, config.schemes, config.solvers, config.boundaries, config.initial)
+    case_simulation(model, case; runtime, hardware, output=writer, monitors, checkpoint, restart, progress,
+        options=(; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...), outer_loops,
+        overwrite=writer !== nothing && continues_run(model.flow, model.domain), written=_legacy_output(model))
 end
-
-# the region's numerics leave out what the driver alone reads (monitors, stop rules): changing them reuses the
-# compiled solver
-_region_numerics(c::Configuration) =
-    Configuration(c.schemes, c.solvers, _region_numerics(c.runtime), c.hardware, c.boundaries, nothing)
-_region_numerics(r::Runtime) = Runtime(r.iterations, r.dt, r.write_interval, r.mode, nothing)
 
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
-_legacy_writer(o::Output, wi) = o # internal until Simulation takes Output (0.8.0)
-
-_writes_flux(solver::Bound) = false
-_writes_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = true
+_legacy_writer(o::Output, wi) = o
 
 # keywords of today's solver functions, beyond those of `Simulation`
 # keywords setup reads; the others select or configure the algorithm

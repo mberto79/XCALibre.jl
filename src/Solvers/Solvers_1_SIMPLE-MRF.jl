@@ -36,6 +36,7 @@ end
 built_on(::Type{<:SIMPLE_MRF}) = :flow
 accepts(::Type{<:SIMPLE_MRF}, flow) = flow isa Incompressible
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
+default_algorithm(::Tuple{RotatingZone,Vararg{RotatingZone}}, ::Steady) = SIMPLE_MRF()
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state

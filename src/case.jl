@@ -10,11 +10,11 @@ lists the valid choices.
 """
 function check_physics(m::Physics)
     flow, mat, e = params(m.flow), params(m.material), params(m.energy)
+    ModelPhysics.check_time_model(m.time, params(m.turbulence))
     m.turbulence === nothing || params(m.turbulence) isa Laminar || flow !== nothing ||
         _refuse("a turbulence model needs a flow: give `flow = Incompressible()` or another flow")
     flow !== nothing && mat === nothing &&
-        _refuse("$(nameof(typeof(flow)))() reads the viscosity and density of a material: give `material = Newtonian(...)`" *
-            (flow isa AbstractCompressible ? " or `IdealGas(...)`" : ""))
+        _refuse("$(nameof(typeof(flow))) reads the properties of a material: give `material = $(_material_hint(flow))`")
     flow isa AbstractCompressible && !(mat isa IdealGas) &&
         _refuse("a $(nameof(typeof(flow)))() flow needs a material with an equation of state: give `material = IdealGas(...)`")
     flow isa AbstractMultiphase && !(mat isa TwoPhaseMixture) &&
@@ -49,6 +49,131 @@ function check_algorithm(m::Physics, algorithm)
         (isempty(valid) ? "no algorithm on the driver does" : "use " * join(valid, " or ")))
 end
 _refuse(msg) = throw(ArgumentError(msg))
-_algorithm_part(m, ::Val{:flow}) = params(m.flow)
-_algorithm_part(m, ::Val{:energy}) = params(m.energy)
-_algorithm_part(m, _) = nothing
+_algorithm_part(m, ::Val{part}) where part = part ∈ (:flow, :energy) ? params(getfield(m, part)) : nothing
+_material_hint(::AbstractCompressible) = "IdealGas(...)"
+_material_hint(::AbstractMultiphase) = "TwoPhaseMixture(...)"
+_material_hint(flow) = "Newtonian(...)"
+
+# NEW SECTION: the Simulation of a Physics
+
+"""
+    Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
+        restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false)
+
+Binds the case: creates the fields of every part of `model` on its mesh, applies `config.initial`, binds the
+boundary conditions and sets up the algorithm (`config.algorithm`, or `default_algorithm(model)`); `run!(sim)`
+runs it, `sim[:U]` reads a field. `runtime` is a `Runtime`; `output` an `Output` or `nothing`; `monitors` a
+collection of monitors; `checkpoint` a `Checkpoint`; `restart` `LatestCheckpoint()` or a checkpoint directory.
+The backend is the mesh's: `backend=CPU(static=true)` and `workgroup` override it.
+"""
+function Driver.Simulation(model::Physics, config::Configuration; kwargs...)
+    config.runtime === nothing || return _launched_legacy(model, config; kwargs...)
+    _native_simulation(model, config; kwargs...)
+end
+
+function _native_simulation(model, config; runtime, output=Output(), monitors=(), checkpoint=nothing, restart=nothing,
+        directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false, petsc_options="")
+    mesh = model.domain
+    hardware = Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
+    time = something(config.time, model.time isa Transient ? Euler() : SteadyState())
+    Driver._launched(hardware) do
+        case_simulation(model, Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries,
+            config.initial, time); runtime, hardware, output, monitors=Tuple(monitors), checkpoint,
+            restart, directory, progress, overwrite, options=(; petsc_options))
+    end
+end
+
+# the simulation of a case: the parts declared and bound, its initial values applied, its algorithm set up
+function case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory=pwd(),
+        progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing)
+    model = _bind_sources(declare(model))
+    check_physics(model)
+    algorithm = something(case.algorithm, default_algorithm(model), Some(nothing))
+    algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
+        "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
+    check_algorithm(model, algorithm)
+    mesh = model.domain
+    TF = value_type(mesh)
+    transient = model.time isa Transient
+    numerics = Configuration(; algorithm, schemes=_time_schemes(case.schemes, case.time), case.solvers,
+        boundaries=_bind_boundaries(case.boundaries, mesh), case.initial, case.time,
+        runtime=_region_runtime(runtime), hardware)
+    fields = ModelPhysics.physics_fields(model)
+    region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)
+    model.flow === nothing || for (n, spec) ∈ pairs(ModelFramework.fields(params(model.flow))) # the flow is no region model yet
+        region.declarations[n] = spec
+    end
+    _initial!(region, case.initial)
+    output === nothing || foreach(((n, f),) -> output!(region, n, f), something(written, _written(model)))
+    sim = Simulation(region, algorithm; runtime, options, transient, hardware, progress, output, monitors, checkpoint,
+        restart, overwrite, directory, outer_loops=something(outer_loops, runtime.control.outer_loops))
+    _writes_flux(sim.algorithm) && sim.output !== nothing && # output that is a restart source
+        attach_state!(sim.output.writer, sim.algorithm.mdotf, region.clock; units=field_units(region, :mdotf))
+    sim
+end
+
+# the run settings the region's numerics hold: the stop rules stay with the driver, so changing them reuses the
+# compiled solver
+_region_runtime(r::Runtime) = Runtime(r.iterations, r.dt, r.write_interval, r.mode, nothing)
+
+_writes_flux(solver::Bound) = false
+_writes_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = true
+
+# the fields each part marks for output
+_written(m::Physics) = Iterators.flatten(map(_declared_output, (m.flow, m.material, m.turbulence, m.energy, m.models...)))
+_declared_output(::Nothing) = ()
+_declared_output(d::Declared) =
+    (n => getproperty(d, n) for (n, s) ∈ pairs(ModelFramework.fields(d.params)) if s isa FieldSpec && s.output)
+_declared_output(m) = ()
+
+# NEW SECTION: numerics bound to the mesh
+
+# `Configuration(time=...)` gives every field its time scheme; `nothing` keeps those of the 0.7 `Schemes(time=...)`
+_time_schemes(schemes, ::Nothing) = schemes
+_time_schemes(schemes, time) = map(s -> Schemes(time, s.divergence, s.laplacian, s.gradient, s.limiter), schemes)
+
+# the conditions of each field on the patches of `mesh`, periodic pairs made into their two coupled patches
+function _bind_boundaries(boundaries, mesh)
+    pairs = Dict{PeriodicPair,Tuple}()
+    expand(p::PeriodicPair) = get!(() -> periodic_pair(p, mesh), pairs, p)
+    expand(bc) = (bc,)
+    assign(map(bcs -> _expanded(expand, bcs), boundaries); region=mesh)
+end
+_expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
+_expanded(expand, bcs::Tuple) = bcs # bound already (0.7 `assign`)
+
+# the sources of each field bound to the mesh: rotating zones become the frames of the MRF algorithm
+_bind_sources(m::Physics) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy,
+    map(s -> _bind_source(s, m.domain), m.sources), m.models, m.domain)
+_bind_source(zones::Tuple{RotatingZone,Vararg{RotatingZone}}, mesh) = (rotating_frames(zones, mesh),)
+_bind_source(s, mesh) = s
+
+# NEW SECTION: initial values
+
+function _initial!(region, initial)
+    for n ∈ keys(initial)
+        haskey(region.fields, n) || throw(ArgumentError("initial value of `$n`, which the case does not have: it has " *
+            join(keys(region.fields), ", ")))
+    end
+    haskey(initial, :he) && throw(ArgumentError("give the initial temperature, `initial = (T = ...,)`: the energy " *
+        "model fills `he` from it"))
+    foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
+    foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
+end
+_initial_value!(n, v, region) = Preprocess.initial_value!(Simulate.region_mesh(region), region.fields[n], v)
+_initial_value!(n, ::PotentialFlow, region) = nothing
+
+function _potential_flow!(n, v, region)
+    n === :U || throw(ArgumentError("PotentialFlow() is an initial velocity: give it as `initial = (U = PotentialFlow(),)`"))
+    potential_flow!(region.models, region.numerics; v.ncorrectors, v.from_rest)
+    nothing
+end
+
+"""
+    initialise!(sim::Simulation, name, value)
+
+Sets field `name` of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
+`x -> ...` (`x::SVector{3}`), `Box(...)` or `Sphere(...)`.
+"""
+Fields.initialise!(sim::Simulation, name::Symbol, value) =
+    (Preprocess.initial_value!(Simulate.region_mesh(sim.region), sim[name], value); sim)

@@ -2,56 +2,47 @@ export Configuration
 export Hardware
 
 """
-    struct Configuration{SC,SL,RT,HW,PP}
-        schemes::SC
-        solvers::SL
-        runtime::RT
-        hardware::HW
-        postprocess::PP
-    end
+    Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing)
 
-The `Configuration` type is passed to all flow solvers and provides all the relevant information to run a simulation. 
+The numerics of a case: what the `Simulation` binds the `Physics` with.
 
-# Inputs 
+- `algorithm`: `SIMPLE()`, `PISO()`, `CSIMPLE()`, ...; omitted, `default_algorithm(physics)` picks it.
+- `schemes`: per field, `U = Schemes(divergence=Upwind(), ...)`.
+- `solvers`: per solved field, `p = SolverSetup(...)`.
+- `boundaries`: per field, the conditions of every patch, `U = [Dirichlet(:inlet, v), Zerogradient(:outlet), ...]`;
+  `Periodic(:top, :bottom)` couples a pair of patches.
+- `initial`: per field, its value at the start: a number or vector, a function of the position `x -> ...`
+  (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or `PotentialFlow()`; unlisted fields start at zero.
+- `time`: the time scheme of every field, `Euler()`, `CrankNicolson()` or `BDF2()`; `Euler()` for a
+  transient `Physics`, `SteadyState()` for a steady one.
 
-- `schemes::NamedTuple` this keyword argument is used to pass distretisation scheme information to flow solvers. See [Numerical setup](@ref) for details.
-- `solvers::NamedTuple` this keyword argument is used to pass the configurations for the linear solvers for each field information to flow solvers. See [Runtime and solvers](@ref) for details.
-- `runtime::NamedTuple` this keyword argument is used to pass runtime information to the flow solvers. See [Runtime and solvers](@ref) for details.
-- `hardware::NamedTuple` this keyword argument is used to pass the hardware configuration and backend settings to the flow solvers. See [Pre-processing](@ref) for details.
-
-# Optional keywords
-
-- `postprocess` this keyword argument is used to pass any fields that need to be post-processed. See [Post-processing](@ref) for details.
 # Example
 
 ```julia
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    schemes = (U = Schemes(divergence=Upwind()), p = Schemes()),
+    solvers = (U = SolverSetup(...), p = SolverSetup(...)),
+    boundaries = (U = [Dirichlet(:inlet, [1.0, 0, 0]), Zerogradient(:outlet), Wall(:wall)], p = [...]),
+    initial = (U = [1.0, 0, 0],),
+)
 ```
 """
-struct Configuration{SC,SL,RT,HW,BC,PP}
+struct Configuration{A,SC,SL,BC,I,TM,RT,HW,PP}
+    algorithm::A
     schemes::SC
     solvers::SL
-    runtime::RT
-    hardware::HW
     boundaries::BC
+    initial::I
+    time::TM
+    runtime::RT # the 0.7 form, and the run settings the region's numerics hold
+    hardware::HW
     postprocess::PP
 end
 Adapt.@adapt_structure Configuration
 
-Configuration(; schemes, solvers, runtime, hardware, boundaries, postprocess=nothing) = begin
-Configuration(
-    schemes,
-    solvers,
-    runtime, # host only: kernels take StepData
-    hardware,
-    boundaries,
-    postprocess
-)
-end
-
-
-
+Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing, runtime=nothing, hardware=nothing,
+    postprocess=nothing) =
+    Configuration(algorithm, schemes, solvers, boundaries, initial, time, runtime, hardware, postprocess)
 
 """
     hardware = Hardware(backend, workgroup)

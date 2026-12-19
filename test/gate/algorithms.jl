@@ -59,6 +59,27 @@ end
 # U and the potential, which depends on the pinned cell
 pflow_state(tb) = ((m, _, r, U) = pflow(tb); [SVector(u..., ϕ) for (u, ϕ) ∈ zip(U, gather_cells(tb, m, r.potential))])
 
+# the 0.8 form of a case builds the same simulation as the 0.7 form
+@testset "Simulation(physics, Configuration(...); runtime) is the 0.7 case, bitwise" begin
+    hw = backend_hardware(TB)
+    for (transient, turbulence, rans) ∈ ((false, KOmega(), RANS{KOmega}()), (true, nothing, RANS{Laminar}()))
+        model, config, _ = incompressible(TB; iterations=3, transient, turbulence=rans)
+        old = cd(() -> run!(Simulation(model, config; output=nothing)), mktempdir())
+        bcs = channel_bcs(rans)
+        initial = (U = x -> SVector(U_IN, 0.0, 0.0), p = 0.0,
+            (turbulence === nothing ? (;) : (k = K_IN, omega = W_IN, nut = K_IN/W_IN))...)
+        physics = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5),
+            turbulence=turbulence, domain=model.domain)
+        schemes = map(s -> Schemes(SteadyState(), s.divergence, s.laplacian, s.gradient, s.limiter), config.schemes)
+        new = Configuration(; schemes, config.solvers, boundaries=bcs, initial)
+        sim = Simulation(physics, new; runtime=Runtime(iterations=3, dt=transient ? 2e-4 : nothing), output=nothing,
+            backend=hw.backend, workgroup=hw.workgroup)
+        cd(() -> run!(sim), mktempdir())
+        @test all(n -> host_cells(TB, model.domain, sim[n]) == host_cells(TB, model.domain, old[n]), keys(bcs))
+        @test sim.log.series[:p].initial_residual == old.log.series[:p].initial_residual
+    end
+end
+
 @testset "potential flow from rest: continuity, boundary values, pref" begin
     U = [SVector(s[1], s[2], s[3]) for s ∈ on_backend(pflow_state; rtol=1e-8)]
     m, model, r, _ = pflow(TB; U0=[-3.0, 2.0, 5.0])

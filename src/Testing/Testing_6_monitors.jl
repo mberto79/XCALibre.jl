@@ -19,7 +19,7 @@ function test_monitor(monitor, case)
             model, config = case()
             m = monitor isa AbstractMonitor ? monitor : monitor(model)
             c = config
-            sim = Simulation(model, Configuration(c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, [m]))
+            sim = Simulation(model, Configuration(; c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, postprocess=[m]))
             @test length(sim.monitors) == 1
             s = only(sim.monitors)
             b, region = s.monitor, sim.region

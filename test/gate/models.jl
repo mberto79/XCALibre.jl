@@ -250,7 +250,7 @@ if TB.name === :cpu
         turbulence isa RANS{KOmegaLKE} && initialise!(model.turbulence.kl, kl)
         fill!(model.momentum.mdotf.values, 0)
         # the region binds the wall functions' fields by name
-        region = Region(:main, LKEM, Clock(), XCALibre._legacy_fields(model), config)
+        region = Region(:main, LKEM, Clock(), XCALibre.ModelPhysics.physics_fields(model), config)
         model, first(XCALibre.Driver.bind_model(model.turbulence.params, region))
     end
 

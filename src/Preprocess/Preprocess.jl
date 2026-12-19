@@ -18,5 +18,6 @@ using XCALibre.ModelPhysics
 # using XCALibre.Turbulence
 
 include("setFields.jl")
+include("initial.jl")
 
 end

@@ -19,6 +19,10 @@ default_algorithm(::AbstractMultiphase, ::Transient) = VOFPISO()
 
 multiphase_extras(::VOF, mesh) = ()
 
+# the MULES compression of the interface: a VOF flow's, none across a drift-flux mixture
+interface_compression(::VOF, algorithm) = algorithm.cAlpha
+interface_compression(::DriftFlux, algorithm) = 0
+
 function multiphase_extras(::DriftFlux, mesh)
     div_slip_momentum = VectorField(mesh)
     return (div_slip_momentum,)
@@ -72,7 +76,7 @@ function setup(algorithm::VOFPISO, state)
 
     blend_properties!(rho, alpha, phases[main].rho, phases[secondary].rho)
     blend_properties!(rhof, alphaf, phases[main].rho, phases[secondary].rho)
-    blend_properties!(nuf, alphaf, phases[main].mu / phases[main].rho, phases[secondary].mu / phases[secondary].rho)
+    blend_properties!(nuf, alphaf, phases[main].nu, phases[secondary].nu)
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
@@ -135,7 +139,7 @@ function setup(algorithm::VOFPISO, state)
     else
         nothing
     end
-    C_alpha = mp_model isa VOF ? algorithm.cAlpha : 0.0
+    C_alpha = TF(interface_compression(mp_model, algorithm))
     vof = if mp_model isa VOF
         (; nhatf_prep=FaceVectorField(mesh), kappa=ScalarField(mesh), grad_alpha_mag=ScalarField(mesh))
     else
@@ -586,7 +590,7 @@ function mules_limit!(mp_model::AbstractMultiphase,
     n_cells = length(cells)
 
     # Required to prevent isolated alpha=1 cells
-    mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
+    mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config.boundaries.alpha)
 
     launch!(_mmp_mules_cell_accum!, n_cells, cells, cell_faces, cell_nsign,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
@@ -599,15 +603,15 @@ function mules_limit!(mp_model::AbstractMultiphase,
     face_term!(mesh, phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
 end
 
-function mules_set_bounds!(::DriftFlux, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
+function mules_set_bounds!(::DriftFlux, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, alpha_bcs)
     launch!(_mmp_mules_hard_bounds!, length(mesh.cells), alphaMaxLocal, alphaMinLocal)
 end
 
-function mules_set_bounds!(::VOF, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
+function mules_set_bounds!(::VOF, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, alpha_bcs)
     (; cells, cell_faces, faces) = mesh
     launch!(_mmp_mules_stencil_bounds!, length(cells),
         cells, cell_faces, faces, alpha_prev, alphaMaxLocal, alphaMinLocal)
-    connection_loop!(_mules_widen_bounds!, mesh, config.boundaries.alpha, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    connection_loop!(_mules_widen_bounds!, mesh, alpha_bcs, alpha_prev, alphaMaxLocal, alphaMinLocal)
 end
 
 @kernel inbounds=true function _mmp_mules_hard_bounds!(alphaMaxLocal, alphaMinLocal)

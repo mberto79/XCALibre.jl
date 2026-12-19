@@ -100,8 +100,7 @@ shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "",
 function written_files(case, n, kw, format, pp)
     model, config, simkw = case(TB; iterations=n, kw...)
     r = config.runtime
-    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, r.dt, WRITE_EVERY, r.mode, r.control),
-        config.hardware, config.boundaries, pp === nothing ? nothing : pp(TB, model))
+    config = Configuration(; schemes=config.schemes, solvers=config.solvers, runtime=Runtime(r.iterations, r.dt, WRITE_EVERY, r.mode, r.control), hardware=config.hardware, boundaries=config.boundaries, postprocess=pp === nothing ? nothing : pp(TB, model))
     dir = shared_dir()
     CL.with_logger(CL.NullLogger()) do
         cd(() -> run!(Simulation(model, config; simkw..., output=format)), dir)

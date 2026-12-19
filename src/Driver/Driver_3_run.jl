@@ -1,4 +1,4 @@
-export Simulation, start_run!, step!, finish!, run_summary
+export Simulation, Output, start_run!, step!, finish!, run_summary
 
 # NEW SECTION. Simulation
 
@@ -473,8 +473,14 @@ due!(::Nothing, c) = false
 
 # NEW SECTION. Output
 
-# fields marked with `output!`, written every `every` (`nothing`: final state and `WRITE` only) into `directory`
-# under the case directory; `fields` filters them after `output_fields`. Internal until 0.8.0.
+"""
+    Output(; format=VTK(), every=nothing, fields=:default, directory=".")
+
+The field files of a simulation, `Simulation(model, config; output=Output(...))`: the fields of the parts
+in `format` (`VTK()` or `OpenFOAM()`), every `every` (`Iterations(n)`, `TimeInterval(t)`; `nothing` writes the
+final state only, and on a `WRITE` file), in `directory` under the case directory. `fields` picks some by name.
+`output=nothing` writes no field files.
+"""
 struct Output{F,L,S,W}
     format::F
     fields::L
@@ -482,7 +488,7 @@ struct Output{F,L,S,W}
     directory::String
     writer::W # made when the simulation is bound
 end
-Output(; format=VTK(), fields=:default, every, directory=".") =
+Output(; format=VTK(), fields=:default, every=nothing, directory=".") =
     Output(format, fields === :default ? fields : Tuple(fields), every, String(directory), nothing)
 
 _every(o::Output) = o.every

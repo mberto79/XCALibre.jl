@@ -27,7 +27,6 @@ end
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
 units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
-const _WORK = (solved=false, output=false, predicted=false)
 
 Energy{E}(; kwargs...) where E<:HeEnergy = (m = E(; kwargs...); Energy{E,typeof(m)}(m))
 
@@ -41,14 +40,14 @@ face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(
 struct TotalEnergy <: AbstractEnergyModel end
 Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 
-fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
-    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
+fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature))
 update!(::Bound{<:TotalEnergy}) = nothing
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
-    mueff_cell=FieldSpec(ScalarField; units=SI.dynamic_viscosity, _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
-    Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...), K=FieldSpec(ScalarField; units=SI.specific_energy, _WORK...), Kf=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
-    S_he=FieldSpec(ScalarField; units=SI.pressure*SI.frequency, _WORK...))
+    mueff_cell=work_field(ScalarField; units=SI.dynamic_viscosity), hef=work_field(FaceScalarField; units=SI.specific_energy),
+    Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
+    S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 

@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound, SI, Like
+export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -65,6 +65,14 @@ struct FieldSpec{F,B,U}
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=true, predicted::Bool=true, units=nothing) =
     FieldSpec{F,typeof(bounds),typeof(units)}(solved, bounds, output, predicted, units)
+
+"""
+    work_field(F; units=nothing)
+
+A field a component computes and reads itself (a property, a face value, a work array): not solved, not
+written, not predicted.
+"""
+work_field(F::Type; units=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false)
 
 """
     Like{name}
@@ -270,7 +278,8 @@ params(m) = m
 Declared(model, mesh) = (m = params(model, value_type(mesh)); c = constants(m);
     Declared(m, NamedTuple{keys(fields(m))}(map((n, s) -> _allocate(s, mesh, c, n), keys(fields(m)), values(fields(m))))))
 _allocate(s, mesh, c, n) = allocate(s, mesh)
-_allocate(::FieldSpec{ConstantScalar}, mesh, c, n) = haskey(c, n) ? ConstantScalar(c[n]) : allocate(FieldSpec(ConstantScalar), mesh)
+_allocate(::FieldSpec{ConstantScalar}, mesh, c, n) =
+    haskey(c, n) ? ConstantScalar(value_type(mesh)(c[n])) : allocate(FieldSpec(ConstantScalar), mesh)
 
 """
     constants(component)
@@ -279,7 +288,7 @@ The values of the constant fields (`FieldSpec(ConstantScalar)`) a component decl
 `nu = 1e-5`. A constant it does not list is zero. Default none.
 """
 constants(component) = (;)
-Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
+@inline Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
 Base.hasproperty(d::Declared, s::Symbol) = s === :params || haskey(getfield(d, :fields), s)
 Base.propertynames(d::Declared) = (:params, keys(getfield(d, :fields))...)
 Base.show(io::IO, d::Declared) = show(io, d.params)

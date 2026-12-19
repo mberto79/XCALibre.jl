@@ -54,8 +54,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     for (name, (c, K, pp)) ∈ ROWS
         (is_distributed(TB) && !c.distributed || !isempty(ONLY) && name ∉ ONLY) && continue
         model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
-        pp === nothing || (config = Configuration(config.schemes, config.solvers, config.runtime, config.hardware,
-            config.boundaries, pp(TB, model)))
+        pp === nothing || (config = Configuration(; schemes=config.schemes, solvers=config.solvers, runtime=config.runtime, hardware=config.hardware, boundaries=config.boundaries, postprocess=pp(TB, model)))
         F1, F2 = cd(shared_dir()) do
             sim = start_run!(Simulation(model, config; simkw...))
             for _ ∈ 1:K; step!(sim); end
@@ -90,8 +89,7 @@ same(a, b) = false
 function case_on(c, K, pp)
     model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
     r = config.runtime
-    config = Configuration(config.schemes, config.solvers, Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control),
-        config.hardware, config.boundaries, pp === nothing ? config.postprocess : pp(TB, model))
+    config = Configuration(; schemes=config.schemes, solvers=config.solvers, runtime=Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control), hardware=config.hardware, boundaries=config.boundaries, postprocess=pp === nothing ? config.postprocess : pp(TB, model))
     model, config, simkw
 end
 state_arrays(sim) = Dict(n => map(Array, DR._components(f)) for (n, f) ∈ SI.state_fields(sim.region))

@@ -32,8 +32,8 @@ fields(::KOmegaSST) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
     omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
     nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
-    kf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
-    omegaf = FieldSpec(FaceScalarField; units=SI.frequency, solved=false, output=false, predicted=false),
+    kf = work_field(FaceScalarField; units=SI.specific_energy),
+    omegaf = work_field(FaceScalarField; units=SI.frequency),
     nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false, output=false),
     y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )

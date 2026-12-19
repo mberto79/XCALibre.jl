@@ -1,5 +1,5 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
-export construct_periodic
+export construct_periodic, PeriodicPair, periodic_pair
 export LinearTransform
 import XCALibre.ModelFramework: _extend_matrix, couples_cells
 
@@ -7,21 +7,25 @@ abstract type AbstractPeriodic <: AbstractPhysicalConstraint end
 
 
 """
-    struct Periodic{P,V} <: AbstractPhysicalConstraint
-        patch::P
-        value::V
-    end
+    Periodic(patch1, patch2; tol=1e-7)
 
-Implicit implementation of `Periodic` boundary condition. Note that to apply this condition two periodic patch pairs need to be constructed using the function `construct_periodic`. The implementation currently requires conformant patch pairs.
-
-### Fields
-- `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
-- `value` tuple containing information needed to apply this boundary
+Couples two conformal patches, given in the conditions of every field,
+`boundaries = (U = [Periodic(:top, :bottom), ...], ...)`: the faces of `patch1` translated onto those of
+`patch2` (matched to `tol`) take the values of the cells across the pair.
 """
 struct Periodic{P,V} <: AbstractPeriodic
     patch::P
     value::V
 end
+Periodic(patch1::Symbol, patch2::Symbol; tol=1e-7) = PeriodicPair(patch1, patch2, tol)
+
+# a pair as given; bind replaces it with the two coupled patch conditions (`periodic_pair`)
+struct PeriodicPair{T}
+    patch1::Symbol
+    patch2::Symbol
+    tol::T
+end
+periodic_pair(p::PeriodicPair, mesh) = construct_periodic(mesh, _get_backend(mesh), p.patch1, p.patch2; p.tol)
 
 struct PeriodicParent{P,V} <: AbstractPeriodic
     patch::P

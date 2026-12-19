@@ -1,3 +1,4 @@
+export RotatingZone, rotating_frames
 export RotatingFrames3D
 export RotatingFrames2D
 export RotatingFrame
@@ -87,3 +88,27 @@ RotatingFrame(; omega, rotaxis=nothing, x0=nothing, x1=nothing, radius_inner::Fl
     RotatingFrame(omega, SVector{3,Float64}(rotaxis), SVector{3,Float64}(x0), SVector{3,Float64}(x1),
         radius_inner, radius_outer)
 end
+"""
+    RotatingZone(name; omega, axis, origin=(0, 0, 0), radius_outer, radius_inner=0.0)
+
+A zone rotating at `omega` (rad/s) about `axis` through `origin`, given as a source of the momentum
+equation, `Physics(sources = (U = (RotatingZone(:fan; ...),),))`: its cells are those between
+`radius_inner` and `radius_outer` of the axis. The flow is solved in the rotating frame there (MRF).
+"""
+struct RotatingZone{T,V}
+    name::Symbol
+    omega::T
+    axis::V
+    origin::V
+    radius_inner::T
+    radius_outer::T
+end
+RotatingZone(name::Symbol; omega, axis, origin=(0, 0, 0), radius_outer, radius_inner=0.0) = RotatingZone(name,
+    Float64(omega), SVector{3,Float64}(axis), SVector{3,Float64}(origin), Float64(radius_inner), Float64(radius_outer))
+
+# the zones of one field's sources, as the frames the MRF algorithm reads
+rotating_frames(zones, mesh) = (hardware = (backend=_get_backend(mesh), workgroup=AutoTune());
+    _frames(mesh, hardware, [RotatingFrame(; z.omega, rotaxis=z.axis, x0=z.origin, z.radius_inner, z.radius_outer, hardware,
+        mesh) for z ∈ zones]))
+_frames(mesh::Mesh2, hardware, frames) = RotatingFrames2D(; hardware, mesh, frames)
+_frames(mesh, hardware, frames) = RotatingFrames3D(; hardware, mesh, frames)

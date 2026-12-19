@@ -70,6 +70,10 @@ function regions(tb)
         setField_Circle2D!(; mesh=m, field=c, value=1.0, centre=[1.0, 1.0], radius=0.23, config),
         setField_Sphere3D!(; mesh=m, field=s, value=1.0, centre=[1.0, 1.0, 0.1], radius=0.25, config))
     is_distributed(tb) || @test n == (4, 3, 3) # counts are rank-local on a distributed mesh
+    shapes = (Box([0.75, 0.75, -1.0], [1.0, 1.0, 1.0]; inside=1.0), Sphere([1.0, 1.0], 0.23; inside=1.0),
+        Sphere([1.0, 1.0, 0.1], 0.25; inside=1.0))
+    @test all(((f, x),) -> (g = ScalarField(m); XCALibre.Preprocess.initial_value!(m, g, x);
+        host_cells(tb, m, g) == host_cells(tb, m, f)), zip((b, c, s), shapes)) # the initialisers of Configuration(initial=)
     map(f -> host_cells(tb, m, f), (b, c, s))
 end
 

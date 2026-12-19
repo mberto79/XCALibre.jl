@@ -43,7 +43,7 @@ end
 
 # NEW SECTION: describe(T)
 
-function Driver.describe(T::Type{<:Union{EXTENSION_POINTS..., PHYSICS_KEYWORDS...}})
+Base.@nospecializeinfer function Driver.describe(@nospecialize(T::Type{<:Union{EXTENSION_POINTS..., PHYSICS_KEYWORDS...}}))
     U = Base.unwrap_unionall(T)
     point = _extension_point(T)
     c = ModelFramework.contract(T)
@@ -62,25 +62,30 @@ function Driver.describe(T::Type{<:Union{EXTENSION_POINTS..., PHYSICS_KEYWORDS..
 end
 
 # the most specific extension point of T (a key of EXTENSION_POINTS or PHYSICS_KEYWORDS), or nothing
-function _extension_point(T)
+Base.@nospecializeinfer function _extension_point(@nospecialize(T))
     points = [p for p ∈ pairs(merge(EXTENSION_POINTS, PHYSICS_KEYWORDS)) if T <: last(p)]
     isempty(points) ? nothing : first(points[argmin([count(q -> last(q) <: last(p), points) for p ∈ points])])
 end
 
 # a method of f taking T (`f(..., kind, ...)`, `f(::Type{<:Kind})` or `f(::Bound{<:Kind})`) that is not
 # the extension point's default
-function _defines(f, T, point)
+Base.@nospecializeinfer function _defines(@nospecialize(f), @nospecialize(T), point)
     root = point === nothing ? Any : merge(EXTENSION_POINTS, PHYSICS_KEYWORDS)[point]
-    forms = (S -> S, S -> Type{<:S}, S -> Driver.Bound{<:S})
-    any(methods(f)) do m
-        params = Base.unwrap_unionall(m.sig).parameters[2:end]
+    # loops, not closures: a closure capturing T would be compiled for every kind
+    forms = (T, Type{<:T}, Driver.Bound{<:T})
+    defaults = (root, Type{<:root}, Driver.Bound{<:root})
+    for m ∈ methods(f), P ∈ Base.unwrap_unionall(m.sig).parameters[2:end]
+        Base.isvarargtype(P) && continue
+        P = Base.rewrap_unionall(P, m.sig)
         # a method on part of T's family (Wall{<:Any,<:SVector}) counts
-        any(P -> !Base.isvarargtype(P) && (P = Base.rewrap_unionall(P, m.sig);
-            any(A -> _meets(A(T), P) && !(A(root) <: P), forms)), params)
+        for k ∈ 1:3
+            _meets(forms[k], P) && !(defaults[k] <: P) && return true
+        end
     end
+    false
 end
 # Bound{<:KOmega} and Bound{<:BareMonitor} meet only in Bound{Union{}}, which binds nothing
-function _meets(A, P)
+Base.@nospecializeinfer function _meets(@nospecialize(A), @nospecialize(P))
     I = Base.unwrap_unionall(typeintersect(A, P))
     I !== Union{} && !(I isa DataType && I <: Driver.Bound && I.parameters[1] === Union{})
 end

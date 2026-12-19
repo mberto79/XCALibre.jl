@@ -98,7 +98,9 @@ _data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_dat
 _data(x::AbstractDict, d) = Dict(string(k) => _data(v, d + 1) for (k, v) ∈ x)
 _data(x::Pair, d) = (_data(x.first, d + 1), _data(x.second, d + 1))
 _data(x::AbstractArray, d) = length(x) <= 8 ? [_data(v, d + 1) for v ∈ Array(x)] : summary(x)
-function _data(x::T, d) where T
+# compiled once, not per type: describe walks every kind of the package
+Base.@nospecializeinfer function _data(@nospecialize(x), d)
+    T = typeof(x)
     name = string(nameof(T))
     (nfields(x) == 0 || d >= 4) && return name
     merge((; type=name), NamedTuple(f => isdefined(x, f) ? _data(getfield(x, f), d + 1) : nothing for f ∈ fieldnames(T)))

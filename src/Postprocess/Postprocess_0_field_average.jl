@@ -35,6 +35,10 @@ _vector_field(m, φ) = φ isa VectorField ? φ :
 _components(f::ScalarField) = (f,)
 _components(f::VectorField) = (f.x, f.y, f.z)
 # the name of the field a monitor reads, which its declared fields take the type of
+# the field a monitor writes: its name, or the field's name and the suffix of its kind
+_default_name(name, field, suffix) = String(name)
+_default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
+_default_name(::Nothing, field, suffix) = throw(ArgumentError("give the field by name, e.g. :U"))
 _source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
 
 # NEW SECTION. Field average
@@ -51,29 +55,16 @@ struct FieldAverage{F,T,S,N} <: AbstractAccumulator
 end
 
 """
-    FieldAverage(
-    #required arguments
-    field;
-    name::String,
+    FieldAverage(field::Symbol; name="<field>_mean", start=nothing, stop=nothing, every=Iterations(1))
 
-    #optional keyword arguments
-    start::Union{Real,AtIteration,AtTime,Nothing},
-    stop::Union{Real,AtIteration,AtTime,Nothing},
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
-
-Time average of a field, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates the average when it is built.
-
-# Input arguments 
-- `field` the `VectorField` or `ScalarField` to be averaged, e.g , `model.momentum.U`, or its name, e.g. `:U`.
-- `name::String` the name of the field to be averaged, e.g "U_mean", this is used only when exporting to .vtk format
-
-# Optional arguments
-- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start time/iteration of the averaging window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the averaging window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the average takes every time step (iteration) of its window, each weighted by its time step (by one in steady runs). The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+Time average of the field `field` (e.g. `:U`), each time step weighted by its length (each iteration by one in
+steady runs), over the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`). It is written with
+the results as the field `name`; `every` sets when it is updated outside the results, and has no effect on
+the average, which takes every step of its window. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldAverage(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
+FieldAverage(field; name=nothing, start=nothing, stop=nothing, every=nothing, update_interval=nothing) =
+    FieldAverage(field, _default_name(name, field, "_mean"), nothing, start, stop, something(every, update_interval, Some(nothing)),
+        nothing, nothing)
 
 fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))
 _bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)

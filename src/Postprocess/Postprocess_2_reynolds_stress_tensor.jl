@@ -13,28 +13,16 @@ struct ReynoldsStress{F,T,T2,S,N} <: AbstractAccumulator
 end
 
 """
-    ReynoldsStress(
-    #required arguments
-    model.momentum.U; 
+    ReynoldsStress(field::Symbol=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=Iterations(1))
 
-    #optional keyword arguments
-    start::Union{Real,AtIteration,AtTime,Nothing},
-    stop::Union{Real,AtIteration,AtTime,Nothing},
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
-Reynolds Stress Tensor over the calculation window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
-
-# Input arguments 
-- `field`, must be `model.momentum.U` (or `:U`)
-
-# Optional arguments
-- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the Reynolds Stress Tensor calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the Reynolds Stress Tensor calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the tensor takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+Reynolds stress tensor of the velocity `field` over the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)`
+or `nothing`), each time step weighted by its length (each iteration by one in steady runs). It is written with
+the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Union{Real,AtIteration,AtTime,Nothing}=nothing,
-        stop::Union{Real,AtIteration,AtTime,Nothing}=nothing, update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing)
+function ReynoldsStress(field=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=nothing, update_interval=nothing)
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    ReynoldsStress(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
+    ReynoldsStress(field, String(name), nothing, nothing, start, stop, something(every, update_interval, Some(nothing)),
+        nothing, nothing)
 end
 
 fields(m::ReynoldsStress) = NamedTuple{(Symbol(m.name), Symbol(m.name, :_mean))}(

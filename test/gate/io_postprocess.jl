@@ -502,6 +502,11 @@ if TB.name === :cpu
         @test_throws "not a field of the model" XCALibre._legacy_monitor(a, false, 4, (; p=ScalarField(PP_MESH)))
         @test_throws "by name" setup(a, Region(:main, PP_MESH, Clock(Float64), (; U), (;)))
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
+        # 0.8 forms: default names, the probe point positional; a constant has no cell values to average
+        @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && Probe(:p, PROBE_AT).point == PROBE_AT
+        @test XCALibre.Driver.series_file(Probe(:p, PROBE_AT; every=Iterations(2))) == joinpath("postProcessing", "probe_p.csv")
+        @test_throws "a constant" bind(FieldAverage(:nu),
+            Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0)), (;)))
     end
 
     @testset "today's monitors pass test_monitor" begin

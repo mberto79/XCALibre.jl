@@ -3,7 +3,7 @@ export Probe
 struct Probe{F,O,I,S} <: AbstractMonitor
     field::F
     point::SVector{3,Float64}
-    name::String
+    name::Union{Nothing,String}
     format::O
     start
     stop
@@ -12,40 +12,21 @@ struct Probe{F,O,I,S} <: AbstractMonitor
     source::S
 end
 """
-    Probe(
-    #required arguments
-    field,
-    mesh_cpu; 
+    Probe(field::Symbol, point; name="probe_<field>", format=CSV(), start=nothing, stop=nothing, every=Iterations(1))
 
-    #required keyword arguments
-    location::AbstractVector
-    name::AbstractString
-
-    #optional keyword arguments
-    output
-    start::Union{Real,AtIteration,AtTime,Nothing},
-    stop::Union{Real,AtIteration,AtTime,Nothing},
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
-Probes an internal field during runtime and writes it out to a .csv file. Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`. The nearest cell centre is found when the simulation is built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
-
-# Input arguments 
-- `field`, the field you want to probe, such as `model.momentum.U`, or its name, e.g. `:U`
-- `mesh_cpu`, optional and unused (until 0.8.0): the cell is found on the simulation's mesh
-
-# Input Keyword arguments
-- `location`, e.g `location = [1.0, 2.0, 0.0]` and must be a vector ∈ ℝ³ even for 2D simulations
-- `name`, the name of the output file e.g `"Velocity probe at [1.0, 2.0, 3.0]"`
-
-# Optional arguments
-- `output` the format of the probe's file `<name>.csv`, `<name>.txt` or `<name>.dat` in the case directory: `CSV()` (default), `TXT()` or `TextTable()`
-- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the probe output window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the probe output window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` optional keyword which specifies how often the probe's field is output to file (default value is 1 i.e probe writes field value every iteration/timestep). 
+The value of the field `field` (e.g. `:p`) in the cell whose centre is nearest `point` (3 coordinates, also in
+2D), every `every` within the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written to
+`postProcessing/<name>.csv` (`format`: `CSV()`, `TXT()` or `TextTable()`). The cell is found when the simulation is
+built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 """
+function Probe(field, point::AbstractVector; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
+    length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
+    Probe(field, SVector{3,Float64}(point...), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
+end
+# the 0.7 form, until the migration
 function Probe(field, mesh_cpu=nothing; location::AbstractVector, name::AbstractString, output=CSV(),
-        start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing, update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing)
-    length(location) == 3 || throw(ArgumentError("location must be a 3 element vector "))
-    Probe(field, SVector{3,Float64}(location...), String(name), output, start, stop, update_interval, nothing, nothing)
+        start=nothing, stop=nothing, update_interval=nothing)
+    Probe(field, location; name, format=output, start, stop, every=update_interval)
 end
 
 function setup(prb::Probe, region)
@@ -74,8 +55,9 @@ function row(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I}
     (f=allreduce(region, +, index > 0 ? @allowscalar(field.values[index]) : zero(eltype(field.values))),)
 end
 
-# the file named by the probe, in the case directory, until 0.8.0
-series_file(prb::Probe) = String(prb.name) * Driver._extension(prb.format)
+# a named probe writes in the case directory, until 0.8.0
+series_file(prb::Probe) = prb.name === nothing ? joinpath("postProcessing", Driver.monitor_name(prb) * Driver._extension(prb.format)) :
+    prb.name * Driver._extension(prb.format)
 
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.

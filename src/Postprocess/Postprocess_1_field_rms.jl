@@ -14,30 +14,15 @@ struct FieldRMS{F,T,S,N} <: AbstractAccumulator
 end
 
 """
-    FieldRMS(
-    #required arguments
-    field;
-    name::String,
+    FieldRMS(field::Symbol; name="<field>_rms", start=nothing, stop=nothing, every=Iterations(1))
 
-    #optional keyword arguments
-    start::Union{Real,AtIteration,AtTime,Nothing},
-    stop::Union{Real,AtIteration,AtTime,Nothing},
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing})
-Root mean square of the fluctuations of a field over the averaging window, each time step weighted by its length (each iteration by one in steady runs). Once created, should be passed to the `Configuration` object as an argument with keyword `postprocess`; the simulation allocates its fields when it is built.
-
-# Input arguments 
-- `field` the `VectorField` or `ScalarField`, e.g , `model.momentum.U`, or its name, e.g. `:U`.
-- `name::String` the name/label of the field, e.g "U_rms", this is used only when exporting to .vtk format
-
-
-# Optional arguments
-- `start::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the start of the RMS calculation window, for **steady** simulations, this is in **iterations**, for **transient** simulations it is in **flow time**.   
-- `stop::Union{Real,AtIteration,AtTime,Nothing}` optional keyword which specifies the end iteration/time of the RMS calculation window. Default value is the last iteration/timestep. 
-- `update_interval::Union{Real,Iterations,TimeInterval,Nothing}` has no effect on the result: the RMS takes every time step (iteration) of its window. The frequency of writing the post-processed fields is specified by the `write_interval` in `Configuration`.
+Root mean square of the fluctuations of the field `field` (e.g. `:U`) over the window `start` to `stop`
+(`AtIteration(n)`, `AtTime(t)` or `nothing`), each time step weighted by its length (each iteration by one in
+steady runs). It is written with the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldRMS(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
-    update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) =
-    FieldRMS(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
+FieldRMS(field; name=nothing, start=nothing, stop=nothing, every=nothing, update_interval=nothing) =
+    FieldRMS(field, _default_name(name, field, "_rms"), nothing, nothing, nothing, start, stop,
+        something(every, update_interval, Some(nothing)), nothing, nothing)
 
 fields(m::FieldRMS) = (s = _source(m); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(
     (FieldSpec(Like{s}), FieldSpec(Like{s}; output=false), FieldSpec(Like{s}; output=false))))

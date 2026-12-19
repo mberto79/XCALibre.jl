@@ -22,3 +22,5 @@
 * changed: the driver sets the next time step after each step (`end_step!`); `ModelLoop` recomputes model `max_dt` limits every step.
 * added: `Every(n, model)` is refused at bind when the model's equations have a time derivative.
 * breaking: the film solver no longer returns a `courant` history; the Courant numbers are reported by the run log.
+* changed: monitors take the field by name and `every=`: `FieldAverage(:U)` (name `U_mean`), `FieldRMS(:p)` (`p_rms`), `ReynoldsStress()`, `Qcriterion()`, `Probe(:p, [x, y, z])`.
+* fixed: a monitor of a constant (`FieldAverage(:nu)`) says the field is constant instead of raising a MethodError.

@@ -181,7 +181,10 @@ function _declare!(region, n, spec, m)
     share!(region, n, f)
 end
 _allocate(spec, region, m) = allocate(spec, mesh(region))
-_allocate(::FieldSpec{Like{n}}, region, m) where n = zero(registered(region, n, m))
+_allocate(::FieldSpec{Like{n}}, region, m) where n = _like(registered(region, n, m), n, m)
+_like(f, n, m) = zero(f)
+_like(::Union{ConstantScalar,ConstantVector}, n, m) = throw(ArgumentError(
+    "$(model_name(m)) reads cell values of `$n`, a constant in this case: give a field that varies in space"))
 _resolved(spec, f, region) = spec
 _resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
     s.predicted, units=something(s.units, field_units(region, n), Some(nothing)))

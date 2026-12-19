@@ -252,7 +252,7 @@ function _legacy_result(solver::Bound{<:Godunov}, r)
     end
     base = (rho=R.rho, rhoU=R.rhoU, rhoE=R.rhoE,
             rho_rel=rel(R.rho), rhoU_rel=rel(R.rhoU), rhoE_rel=rel(R.rhoE))
-    isnothing(solver.forces) ? base : merge(base, (forces=solver.force_log,))
+    base
 end
 
 # the face flux of the run, kept on the momentum model for a later run!(model, config) on these fields
@@ -271,25 +271,30 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, overwrite::Bool=false, kwargs...)
     (; runtime, hardware) = config
     _check_keywords(kwargs)
-    model = declare(model)
+    model = declare(_in_si(model))
     algorithm = _legacy_algorithm(model; kwargs...)
+    algorithm isa Godunov && (algorithm = Godunov(; (k => config.schemes[k] for k ∈ (:flux, :reconstruction, :time_stepping)
+        if haskey(config.schemes, k))...))
     monitors = _legacy_monitors(config.postprocess, model.time isa Transient, runtime.iterations,
         ModelPhysics.physics_fields(model))
     writer = output isa Output || !signbit(runtime.write_interval) ? _legacy_writer(output, runtime.write_interval) : nothing
-    case = Configuration(; algorithm, config.schemes, config.solvers, config.boundaries, config.initial)
+    case = Configuration(; algorithm, schemes=_of_T(config.schemes), solvers=_of_T(config.solvers), config.boundaries,
+        config.initial)
     case_simulation(model, case; runtime, hardware, output=writer, monitors, checkpoint, restart, progress,
-        options=(; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...), outer_loops,
+        options=(; petsc_options), outer_loops,
         overwrite=overwrite || writer !== nothing && continues_run(model.flow, model.domain), written=_legacy_output(model))
 end
+
+# today's conduction cases give one schemes and solver, of T
+_of_T(s::Union{Schemes,SolverSetup}) = (T=s,)
+_of_T(s) = s
 
 # today's write_interval: -1 writes nothing, 0 the final state only
 _legacy_writer(format, wi) = signbit(wi) ? nothing : Output(; format, every=wi > 0 ? Iterations(wi) : nothing)
 _legacy_writer(o::Output, wi) = o
 
-# keywords of today's solver functions, beyond those of `Simulation`
-# keywords setup reads; the others select or configure the algorithm
-const SETUP_KEYWORDS = (:forces,)
-const SOLVER_KEYWORDS = (:algorithm, :ncorrectors, :pref, :inner_loops, :consistent, :forces)
+# keywords of today's solver functions, beyond those of `Simulation`: they select or configure the algorithm
+const SOLVER_KEYWORDS = (:algorithm, :ncorrectors, :pref, :inner_loops, :consistent)
 
 function _check_keywords(kwargs)
     for k ∈ keys(kwargs)

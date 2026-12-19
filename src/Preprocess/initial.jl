@@ -6,9 +6,9 @@ export Box, Sphere, PotentialFlow
 An initial value, `Configuration(initial=(alpha = Box(...),))`: `inside` at the cells whose centre lies in
 the axis-aligned box from corner `lo` to corner `hi` (bounds included), `outside` elsewhere.
 """
-struct Box{V,I,O}
-    lo::V
-    hi::V
+struct Box{L,H,I,O}
+    lo::L
+    hi::H
     inside::I
     outside::O
 end

@@ -48,6 +48,9 @@ struct Difference
     dimension::Dimension
 end
 const temperature_difference = Difference(temperature)
+# the dimension a value is measured in, also of a difference
+dimension(d) = d
+dimension(d::Difference) = d.dimension
 
 # the dimension of field `name` (of the field a boundary or initial value is given for when `nothing`) times `factor`
 struct OfField
@@ -97,7 +100,7 @@ to_si(x, d, name) = _walk(x, d, name)
 function to_si(x::Real, d, name)
     absolute = d == SI.temperature
     absolute && log_temperature(name, false)
-    D = d isa SI.Difference ? d.dimension : d
+    D = SI.dimension(d)
     # zero is zero in any unit but an absolute temperature
     UNIT_BIND[].strict && D isa SI.Dimension && D != SI.dimensionless && (!iszero(x) || absolute) &&
         throw(ArgumentError("strict_units: give $name with units, in $D (e.g. `$x*u\"$D\"`)"))
@@ -150,12 +153,12 @@ units(::Type) = (;)
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
 """
-    FieldSpec(F; solved=true, bounds=nothing, output=true, predicted=true, units=nothing)
+    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing)
 
 Declares a field a model or algorithm owns, in `fields(model)`: `F` is its type (`ScalarField`,
 `VectorField`, `FaceScalarField`, ...), and so its location; `solved=false` for a field derived from
-the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output=false` keeps it out of the
-results; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
+the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output` whether it is written with the
+results, by default a field of cell or node values but not a constant or a face field; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
 buffer); `units`, the SI dimensions written with it. The simulation allocates the field at bind.
 """
 struct FieldSpec{F,B,U}
@@ -165,8 +168,11 @@ struct FieldSpec{F,B,U}
     predicted::Bool
     units::U
 end
-FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=true, predicted::Bool=true, units=nothing) =
+FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing) =
     FieldSpec{F,typeof(bounds),typeof(units)}(solved, bounds, output, predicted, units)
+# written with the results by default: the fields of cell or node values; a constant or a face field is not
+writable(F::Type) = true
+writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
 
 """
     work_field(F; units=nothing)

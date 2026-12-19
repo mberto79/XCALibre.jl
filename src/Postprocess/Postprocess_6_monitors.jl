@@ -30,13 +30,13 @@ function ForceCoefficients(patch; Uref, Aref, lref=InSI(1.0), rho=nothing, p_ref
         name=nothing, format=CSV())
     f = Forces(patch; rho, p_ref, point)
     n = something(name, "coefficients_" * join(_patches_of(f.patch), '_'))
-    ForceCoefficients(f, Uref, Aref, lref, rho, SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
+    ForceCoefficients(f, Uref, Aref, lref, nothing, SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
 end
 
-units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance, rho=SI.density)
+units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance)
 
 function setup(m::ForceCoefficients, region)
-    rho = something(m.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
+    rho = something(m.forces.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
         throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a compressible run")))
     ForceCoefficients(setup(m.forces, region), m.Uref, m.Aref, m.lref, rho, m.drag, m.lift, m.every, m.start, m.stop,
         m.name, m.format)

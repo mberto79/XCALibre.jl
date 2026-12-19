@@ -101,12 +101,12 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
     with(UNIT_BIND => UnitBind(strict_units)) do
         model = declare(_in_si(model))
         merge!(UNIT_BIND[].fields, _field_units(model))
-        runtime, output, monitors, checkpoint = map((runtime, output, monitors, checkpoint),
-            ("`runtime`", "`output`", "the monitors", "`checkpoint`")) do x, n
+        runtime, output, monitors, checkpoint, algorithm = map((runtime, output, monitors, checkpoint, case.algorithm),
+            ("`runtime`", "`output`", "the monitors", "`checkpoint`", "the algorithm")) do x, n
             to_si(x, nothing, n)
         end
         check_physics(model)
-        algorithm = something(case.algorithm, default_algorithm(model), Some(nothing))
+        algorithm = something(algorithm, default_algorithm(model), Some(nothing))
         model = _bind_sources(model)
         algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
             "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
@@ -200,7 +200,9 @@ function _initial!(region, initial)
     end
     haskey(initial, :he) && throw(ArgumentError("give the initial temperature, `initial = (T = ...,)`: the energy " *
         "model fills `he` from it"))
-    initial = map(n -> to_si(initial[n], field_units(region, n), "the initial value of `$n`"), NamedTuple{keys(initial)}(keys(initial)))
+    # the bind knows every part's fields; after it, the region does
+    initial = map(n -> to_si(initial[n], get(UNIT_BIND[].fields, n, field_units(region, n)), "the initial value of `$n`"),
+        NamedTuple{keys(initial)}(keys(initial)))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end

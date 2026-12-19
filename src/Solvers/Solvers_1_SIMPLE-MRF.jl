@@ -1,4 +1,4 @@
-export simple_MRF!
+export simple_MRF!, SIMPLE_MRF
 
 """
     simple_MRF!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true)

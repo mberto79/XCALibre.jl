@@ -18,7 +18,7 @@ struct HLLC end
     MUSCL{L}()
 
 2nd-order MUSCL reconstruction with slope limiter `L` (a `FluxLimiter`: VanLeer, MinMod, or Superbee).
-Set via `reconstruction = MUSCL{VanLeer}()` in the schemes NamedTuple.
+Set via `Godunov(reconstruction=MUSCL{VanLeer}())`.
 """
 struct MUSCL{L}
     MUSCL{L}() where L = new{L}()
@@ -1150,9 +1150,20 @@ This function returns a `NamedTuple` for accessing the residuals (e.g. `residual
 """
 godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kwargs...)
 
-# explicit density-based flow of today's SupersonicFlow fluid; flux, reconstruction and time
-# stepping are read from the schemes
-struct Godunov <: AbstractAlgorithm end
+"""
+    Godunov(; flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())
+
+The explicit density-based algorithm of a `Compressible()` flow with `TotalEnergy()`, for supersonic flows with
+shocks: advances [ρ, ρU, ρE] with the Riemann solver `flux` (`Rusanov()`, `HLLC()`), the face reconstruction
+`reconstruction` (`Upwind()`, or `MUSCL{L}()` with the slope limiter `L` `VanLeer`, `MinMod` or `Superbee`) and the
+explicit integration `time_stepping` (`FEuler()`, `RK2()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
+`Runtime(dt=LocalTimeStepping(...))` steps each cell with its own time step (steady problems).
+"""
+@kwdef struct Godunov{F,R,T} <: AbstractAlgorithm
+    flux::F = Rusanov()
+    reconstruction::R = Upwind()
+    time_stepping::T = FEuler()
+end
 
 built_on(::Type{<:Godunov}) = :flow
 accepts(::Type{<:Godunov}, flow) = flow isa Compressible
@@ -1192,10 +1203,9 @@ function _check_godunov_bcs(boundaries)
     end
 end
 
-function setup(::Godunov, state)
+function setup(algorithm::Godunov, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
-    forces = get(state, :forces, nothing)
     (; U, p, pf) = model.flow
     (; rho, nu) = model.material
     mesh = model.domain
@@ -1251,9 +1261,8 @@ function setup(::Godunov, state)
         :mueff => mueff,
         :kappa_eff => kappa_eff))
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, forces, force_log=_force_log(forces), nu_eff,
-        flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
-        recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.material.cp.values),
+        kappa_eff, mdotf, nu_eff, flux_scheme=algorithm.flux, time_scheme=algorithm.time_stepping,
+        recon_scheme=algorithm.reconstruction, cp_val=TF(model.material.cp.values),
         Pr_val=TF(model.material.Pr.values),
         n_global=global_sum(n_owned_cells(mesh), mesh), norms=zeros(TF, 3))
 end
@@ -1284,7 +1293,7 @@ end
 
 function iterate!(solver::Bound{<:Godunov})
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
+        kappa_eff, mdotf, dt_control, flux_scheme, time_scheme, recon_scheme,
         cp_val, Pr_val, n_global, norms) = solver
     (; Uf) = model.flow
     (; nu, rhof) = model.material
@@ -1330,8 +1339,6 @@ function iterate!(solver::Bound{<:Godunov})
     # 9. Effective viscosity and thermal conductivity
     update_nueff!(nueff, nu, model.turbulence)
     update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
-
-    _log_forces!(force_log, forces, clock.step, time, model, config)
     nothing
 end
 
@@ -1519,31 +1526,6 @@ function _residual_norms(workspace, mesh, n_global)
     return sqrt(s[1] / TF(n_global)), sqrt(s[2] / TF(n_global)), sqrt(s[3] / TF(n_global))
 end
 
-# Optional force history: `forces=(patches=[:wing], interval=10)`; the result holds, per patch,
-# the iterations and the pressure and viscous force vectors (absolute p, as `pressure_force`).
-_force_log(::Nothing) = nothing
-_force_log(forces) = NamedTuple{Tuple(forces.patches)}(Tuple(
-    (iteration=Int[], pressure=Vector{Vector{Float64}}(), viscous=Vector{Vector{Float64}}())
-    for _ ∈ forces.patches))
-
-# the time-step control and the force history
-checkpoint_state(s::Bound{<:Godunov}) = (; dt_control=checkpoint_state(s.dt_control), forces=_logged(s.force_log))
-function restore_state!(s::Bound{<:Godunov}, data::NamedTuple)
-    restore_state!(s.dt_control, data.dt_control)
-    isnothing(s.force_log) || restore_history!(s.force_log, data.forces)
-    nothing
-end
-_logged(::Nothing) = nothing
-_logged(log) = History(log)
-
-_log_forces!(::Nothing, forces, iteration, time, model, config) = nothing
-function _log_forces!(log, forces, iteration, time, model, config)
-    iteration % forces.interval == 0 || return nothing
-    for patch ∈ forces.patches
-        h = log[patch]
-        push!(h.iteration, iteration)
-        push!(h.pressure, Float64.(pressure_force(patch, model, config)))
-        push!(h.viscous,  Float64.(viscous_force(patch, model, config; time=time)))
-    end
-    return nothing
-end
+# the time-step control
+checkpoint_state(s::Bound{<:Godunov}) = (; dt_control=checkpoint_state(s.dt_control))
+restore_state!(s::Bound{<:Godunov}, data::NamedTuple) = (restore_state!(s.dt_control, data.dt_control); nothing)

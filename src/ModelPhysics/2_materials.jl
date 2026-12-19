@@ -22,7 +22,7 @@ struct Sutherland{M,T,S}
     T_ref::T
     S::S
 end
-Sutherland(; mu_ref, T_ref, S) = Sutherland(mu_ref, T_ref, S)
+Sutherland(; mu_ref, T_ref, S) = Sutherland(_float(mu_ref), _float(T_ref), _float(S))
 Adapt.@adapt_structure Sutherland
 (law::Sutherland)(T) = law.mu_ref*(T/law.T_ref)^oftype(T, 3/2)*(law.T_ref + law.S)/(T + law.S)
 
@@ -41,8 +41,10 @@ struct Newtonian{N,M,R} <: AbstractMaterial
 end
 function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0))
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("Newtonian takes one of `nu` and `mu`"))
-    Newtonian(nu, mu, rho)
+    Newtonian(_float(nu), _float(mu), _float(rho))
 end
+_float(x::Real) = float(x) # a quantity converts exactly at bind
+_float(x) = x
 kinematic_viscosity(m::Newtonian) = m.nu === nothing ? m.mu/m.rho : m.nu
 dynamic_viscosity(m::Newtonian) = m.mu === nothing ? m.nu*m.rho : m.mu
 
@@ -102,6 +104,8 @@ function TwoPhaseMixture(; sigma=0.0, phases...)
     TwoPhaseMixture(NamedTuple(phases), sigma)
 end
 
+# a density that varies is written with the results
+_variable_density() = FieldSpec(ScalarField; units=SI.density, solved=false, predicted=false)
 # a property given as a constant is a ConstantScalar; a law of the temperature, a field
 _law_type(::Real, F) = ConstantScalar
 _law_type(law, F) = F
@@ -111,7 +115,7 @@ fields(::Newtonian) = (nu=work_field(ConstantScalar; units=SI.kinematic_viscosit
 constants(m::Newtonian) = (nu=kinematic_viscosity(m), nuf=kinematic_viscosity(m), rho=m.rho, rhof=m.rho)
 fields(m::IdealGas) = (nu=work_field(_law_type(m.viscosity, ScalarField); units=SI.kinematic_viscosity),
     nuf=work_field(_law_type(m.viscosity, FaceScalarField); units=SI.kinematic_viscosity),
-    rho=work_field(ScalarField; units=SI.density), rhof=work_field(FaceScalarField; units=SI.density),
+    rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     cp=work_field(ConstantScalar; units=SI.specific_heat), gamma=work_field(ConstantScalar),
     Pr=work_field(ConstantScalar), R=work_field(ConstantScalar; units=SI.specific_heat))
 constants(m::IdealGas) = (_constant_viscosity(m.viscosity)..., cp=m.cp, gamma=m.gamma, Pr=m.kappa.Pr, R=_R(m))
@@ -126,10 +130,10 @@ _conduction_constants(kappa::Real) = (k=kappa, kf=kappa, rDf=1/kappa)
 _conduction_constants(law) = (;)
 _capacity_constants(rho, cp::Real) = (cp=cp, rhocp=rho*cp)
 _capacity_constants(rho, law) = (;)
-fields(::TwoPhaseMixture) = (rho=work_field(ScalarField; units=SI.density), rhof=work_field(FaceScalarField; units=SI.density),
+fields(::TwoPhaseMixture) = (rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density)
-units(::Type{<:IdealGas}) = (cp=SI.specific_heat, nu=SI.kinematic_viscosity, gamma=SI.dimensionless, kappa=SI.conductivity)
+units(::Type{<:IdealGas}) = (cp=SI.specific_heat, viscosity=SI.kinematic_viscosity, gamma=SI.dimensionless, kappa=SI.conductivity)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
 units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature_difference)
 units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)

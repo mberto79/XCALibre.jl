@@ -34,3 +34,7 @@
 * added: units with `using Unitful`: every input with a dimension (materials, flows, energy, sources, boundary and initial values, `Runtime` times, schedules, monitor references) is converted to SI when `Simulation` binds, and mesh `unit=u"mm"` when the mesh is read; a wrong dimension names the input. Bare numbers stay SI; temperatures given both ways warn.
 * added: `Simulation(...; strict_units=true)` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute temperature).
 * added: `RotatingWall(patch; omega, centre, axis)` takes the angular velocity in rad/s (or `100u"rpm"`); `rpm=` stays, a number.
+* breaking: `Godunov(; flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())` holds its schemes (0.7 `schemes=(flux=..., ...)`); `forces=` goes: use a `Forces` monitor.
+* changed: every declared field is written but constants and face fields; `he` and a variable `rho` are now in the output files.
+* breaking: `SIMPLE_MRF` no longer writes the polar velocity `Up` and the zone `mask`.
+* breaking: `HeatConduction` takes per-field `schemes=(T=...,)` and `solvers=(T=...,)` like the other algorithms.

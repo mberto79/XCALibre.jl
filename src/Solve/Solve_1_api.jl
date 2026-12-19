@@ -204,7 +204,7 @@ function LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:mi
 end
 
 # pseudo-time: every iteration sets dt from the cell steps before it is used
-initial_time_step(::LocalTimeStepping) = 1.0
+initial_time_step(::LocalTimeStepping) = InSI(1.0)
 
 struct Runtime{I<:Integer,F,V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
     iterations::I
@@ -277,7 +277,7 @@ _stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Converged(mo
 
 _first_dt(dt::Number) = float(dt)
 _first_dt(dt::InSI) = dt
-_first_dt(mode::AbstractTimeStepping) = float(initial_time_step(mode))
+_first_dt(mode::AbstractTimeStepping) = _first_dt(initial_time_step(mode))
 _mode(::Union{Number,InSI}) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 

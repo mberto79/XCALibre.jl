@@ -21,7 +21,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, derived!, max_dt, step_limits, params
-import XCALibre.ModelFramework: contract
+import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, cn_coefficient,
     ddt_weights, OldSum, BoundaryFace, boundary_flux
@@ -63,5 +63,9 @@ include("Solvers_5_Multiphase.jl")
 include("Solvers_6_potential_flow.jl")
 include("Solvers_3_solver_dispatch.jl")
 include("Solvers_1_FilmModel.jl")
+
+# the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
+units(::Type{<:Union{SIMPLE,SIMPLEC,SIMPLE_MRF,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
+units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
 
 end

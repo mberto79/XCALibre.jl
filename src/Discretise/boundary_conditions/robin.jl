@@ -6,11 +6,12 @@ struct RobinValue{A,B,V}
     value::V
 end
 units(::Type{<:RobinValue}) = (a=SI.dimensionless, b=SI.distance, value=SI.of_field)
-# `a` may carry a dimension (a heat transfer coefficient), which `b` and `value` then share
+# `a` may carry a dimension (a heat transfer coefficient), which `b` and `value` then share; `value` is no absolute
+# value, so no affine units
 function to_si(r::RobinValue, field, name)
     Da = something(si_dimension(r.a), SI.dimensionless)
     RobinValue(to_si(r.a, Da, "$name `a`"), to_si(r.b, Da*SI.distance, "$name `b`"),
-        to_si(r.value, field === nothing ? nothing : Da*field, "$name `value`"))
+        to_si(r.value, field === nothing ? nothing : SI.Difference(Da*field), "$name `value`"))
 end
 Adapt.@adapt_structure RobinValue
 

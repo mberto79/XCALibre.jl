@@ -35,7 +35,7 @@ function setup(::HeatConduction, state)
     source_field = ScalarField(model.domain)
     T_eqn = Equation(
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
-        name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing,
+        name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, runtime, relaxation=nothing,
         petsc_options)
     interpolate!(model.domain, Tf, T)
     (; T_eqn, model)

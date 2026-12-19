@@ -25,7 +25,7 @@ end
 
 function to_si(q::Unitful.AbstractQuantity, d, name)
     has_units(q) || return to_si(ustrip(q), d, name)
-    D = d isa SI.Difference ? d.dimension : d
+    D = SI.dimension(d)
     D isa SI.Dimension || throw(ArgumentError("$name takes no units: give it as a bare number in SI"))
     dimension(q) == dimension_of(D) || throw(ArgumentError("$name is given in $(unit(q)), which is not a unit of " *
         "$D$(_hint(q, D))"))
@@ -50,7 +50,7 @@ function returns_si(f, name)
     f
 end
 to_si(f::Function, d, name) = returns_si(f, name)
-to_si(f::XCALibreUserFunctor, d, name) = (returns_si(f, name); invoke(to_si, Tuple{Any,Any,Any}, f, d, name))
+to_si(f::XCALibreUserFunctor, d, name) = returns_si(invoke(to_si, Tuple{Any,Any,Any}, f, d, name), name)
 
 function length_scale(u::Unitful.Units, scale)
     dimension(u) == Unitful.𝐋 || throw(ArgumentError("the mesh `unit=$u` is not a length"))

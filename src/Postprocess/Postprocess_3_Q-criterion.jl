@@ -12,16 +12,16 @@ struct Qcriterion{F,L<:MeshLocation,T,W} <: AbstractMonitor
 end
 
 """
-    Qcriterion(field::Symbol=:U; name="Q-criterion", location=AtCell(), start=nothing, stop=nothing, every=Iterations(1))
+    Qcriterion(field::Symbol=:U; name="Q-criterion", location=AtNode(), start=nothing, stop=nothing, every=Iterations(1))
 
 Q-criterion `½(|Ω|² - |S|²)` of the velocity gradient the flow algorithm computes, every `every` within the
 window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written with the results as the field
-`name`. `location=AtCell()` evaluates Q in the cells; `AtNode()` at the nodes from the node values of the velocity
-gradient (each node the mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM).
+`name`. `location=AtNode()` evaluates Q at the nodes from the node values of the velocity gradient (each node the
+mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM); `AtCell()` in the cells.
 Outside the window the field keeps its last value (zero before `start`). Given to `Simulation(model, config; monitors=...)`.
 """
 function Qcriterion(field=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing, update_interval=nothing,
-        location::MeshLocation=AtCell())
+        location::MeshLocation=AtNode())
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
     Qcriterion(field, String(name), location, start, stop, something(every, update_interval, Some(nothing)), nothing, nothing)
 end

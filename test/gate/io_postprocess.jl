@@ -259,7 +259,7 @@ function pp_run(tb)
     host = tb.name === :cuda ? PP_MESH : m
     rec = Recorder(tb, m, U, p, Ref{Any}(), Any[])
     pp = [FieldAverage(U; name="U_mean"), FieldAverage(p; name="p_mean", WINDOW...),
-        FieldRMS(U; name="U_rms", WINDOW...), ReynoldsStress(U; WINDOW...), Qcriterion(U; WINDOW...),
+        FieldRMS(U; name="U_rms", WINDOW...), ReynoldsStress(U; WINDOW...), Qcriterion(U; location=AtCell(), WINDOW...),
         Probe(U, host; location=PROBE_AT, name="probe_U"), Probe(:p; location=PROBE_AT, name="probe_p", output=TXT(), WINDOW...),
         rec]
     bcs = (U=[DirichletFunction(:left, pp_inlet), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],

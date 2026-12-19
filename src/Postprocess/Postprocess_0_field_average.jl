@@ -28,17 +28,17 @@ function update!(m::AbstractAccumulator, region)
 end
 
 # the cell field a monitor names; the field-object form reaches setup only outside run!(model, config)
-_monitor_field(region, m) = _region_field(region, _source(m))
+_monitor_field(region, m) = Driver.cell_field(m, _source(m), _region_field(region, _source(m)))
 _vector_field(m, φ) = φ isa VectorField ? φ :
     throw(ArgumentError("$(nameof(typeof(m))) reads a vector field; $(m.field) is a $(nameof(typeof(φ)))"))
 
 _components(f::ScalarField) = (f,)
 _components(f::VectorField) = (f.x, f.y, f.z)
-# the name of the field a monitor reads, which its declared fields take the type of
 # the field a monitor writes: its name, or the field's name and the suffix of its kind
 _default_name(name, field, suffix) = String(name)
 _default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
 _default_name(::Nothing, field, suffix) = throw(ArgumentError("give the field by name, e.g. :U"))
+# the name of the field a monitor reads, which its declared fields take the type of
 _source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
 
 # NEW SECTION. Field average

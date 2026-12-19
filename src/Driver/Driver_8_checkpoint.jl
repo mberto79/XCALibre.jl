@@ -280,7 +280,7 @@ _restart_name(dir::AbstractString, sim, mine) = (d = rstrip(normpath(dir), '/');
 function _restart_name(t::Real, sim, mine)
     results = _directory(something(sim.output, Output()))
     part = joinpath(sim.directory, results, mine)
-    names = filter(d -> tryparse(Float64, d) == Float64(t), isdir(part) ? readdir(part) : String[])
+    names = filter(d -> isapprox(something(tryparse(Float64, d), NaN), t; rtol=1e-6), isdir(part) ? readdir(part) : String[])
     isempty(names) && throw(ArgumentError("restart: no output time $t in $part"))
     (results, first(names))
 end

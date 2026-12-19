@@ -505,14 +505,20 @@ if TB.name === :cpu
         # 0.8 forms: default names, the probe point positional; a constant has no cell values to average
         @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && Probe(:p, PROBE_AT).point == PROBE_AT
         @test XCALibre.Driver.series_file(Probe(:p, PROBE_AT; every=Iterations(2))) == joinpath("postProcessing", "probe_p.csv")
-        @test_throws "a constant" bind(FieldAverage(:nu),
-            Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0)), (;)))
+        # a monitor reads cell values: a constant or node field is refused by name, also by a probe
+        r = Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0), Q=NodeScalarField(PP_MESH)), (;))
+        @test_throws "cell scalar or vector" bind(FieldAverage(:nu), r)
+        @test_throws "cell values of `Q`" bind(Probe(:Q, (0.5, 0.5, 0.0)), r)
+        # two monitors of one name would share a file
+        @test_throws "two monitors are named probe_p" XCALibre.Driver._bind_monitors((Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)), r)
+        # transient files by time in the time's own precision
+        @test XCALibre.IOFormats._vtk_name(4, 4*2f-4) == "time_0.0008" && XCALibre.IOFormats._vtk_name(3, 0.1 + 0.2) == "time_0.3"
     end
 
     @testset "today's monitors pass test_monitor" begin
         U, p, every2 = m -> m.momentum.U, m -> m.momentum.p, (update_interval=0.02,)
         for make ∈ (m -> FieldAverage(U(m); name="U_mean"), m -> FieldRMS(p(m); name="p_rms", every2...),
-                m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); every2...), m -> Qcriterion(:U; location=AtNode()),
+                m -> ReynoldsStress(U(m); start=0.02), m -> Qcriterion(U(m); location=AtCell(), every2...), m -> Qcriterion(:U),
                 m -> Probe(U(m), m.domain; location=[0.5, 0.5, 0.0], name="probe_U", every2...))
             quietly(() -> test_monitor(make, () -> cavity_case(transient=true, iterations=6)))
         end
@@ -854,6 +860,11 @@ end
     n = cd(shared_dir(TB)) do
         fresh = refused(() -> run!(case()))
         again = refused(() -> case(; checkpoint=Checkpoint(every=Iterations(1))))
+        rank() == 0 && (mv("log.txt", "log.old"); mv("case.json", "case.old")) # a results/ directory alone is another run's
+        barrier()
+        again += refused(() -> case(; restart=LatestCheckpoint())) # no checkpoint yet: a new run
+        barrier()
+        rank() == 0 && (mv("log.old", "log.txt"); mv("case.old", "case.json"))
         sim = case(; checkpoint=Checkpoint(every=Iterations(1)), overwrite=true)
         run!(sim)
         continued = refused(() -> run!(sim))
@@ -886,5 +897,5 @@ end
         end
         (fresh, again, continued, restarted, legacy)
     end
-    @test n == (0, 1, 0, 0, [0, 0, 1, 1])
+    @test n == (0, 2, 0, 0, [0, 0, 1, 1])
 end

@@ -158,10 +158,16 @@ end
 
 # a fresh binding over the files of another run is refused unless overwrite=true or it restarts from them
 function _check_overwrite(region, output, directory, restart, overwrite)
-    (output === nothing || restart !== nothing || overwrite) && return
-    m = mesh(region)
-    found = is_report_rank(m) ? filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"]) : String[]
-    found = rank_broadcast(m, found, 1) # every rank stops
+    (output === nothing || _restarts(restart, directory) || overwrite) && return
+    found = is_root(region) ? _run_files(directory, _directory(output)) : String[]
+    found = broadcast(region, found) # every rank stops
     isempty(found) || throw(ArgumentError("$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
         "give another directory, overwrite=true to replace them, or restart= to continue that run"))
 end
+
+_run_files(directory, results) = [filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"]);
+    (d = joinpath(directory, results); results != "." && isdir(d) && !isempty(readdir(d)) ? [results * "/"] : String[])]
+# LatestCheckpoint() starts a new run when there is no checkpoint yet
+_restarts(::Nothing, directory) = false
+_restarts(::LatestCheckpoint, directory) = isfile(joinpath(directory, "checkpoints", "latest"))
+_restarts(restart, directory) = true

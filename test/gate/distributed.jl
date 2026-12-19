@@ -339,7 +339,7 @@ if TB.name === :mpi
             model, config, _ = channel_3d(TB; iterations=2)
             run!(Simulation(model, with_runtime(config; iterations=2, write_interval=2); output=OpenFOAM()))
             barrier()
-            proc = joinpath(pwd(), "processor$last")
+            proc = joinpath(pwd(), "results", "processor$last")
             rank() == last && rm(joinpath(proc, "2", "U"))
             barrier()
             @test fails_everywhere(() -> run!(Simulation(channel_3d(TB; iterations=3)[1:2]...; restart=2)))
@@ -353,10 +353,10 @@ if TB.name === :mpi
                 end
             end
             barrier()
-            @test fails_everywhere(() -> distribute(FOAMCase(pwd()); comm))
+            @test fails_everywhere(() -> distribute(FOAMCase(joinpath(pwd(), "results")); comm))
             rank() == last && (mv(addr * ".orig", addr; force=true); rm(joinpath(poly, "faces")))
             barrier()
-            @test fails_everywhere(() -> distribute(FOAMCase(pwd()); comm))
+            @test fails_everywhere(() -> distribute(FOAMCase(joinpath(pwd(), "results")); comm))
         end
     end
 end

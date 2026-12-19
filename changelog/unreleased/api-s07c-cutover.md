@@ -30,3 +30,4 @@
 * breaking: a probe writes `postProcessing/<name>.csv` like the other monitors.
 * breaking: binding over the `log.txt` or `case.json` of another run is an error unless `overwrite=true` or `restart=` continues it.
 * breaking: the residual reported for an iteration (`sim.log`, `residuals.csv`, convergence) is the initial residual of its first solve, not its last (PISO correctors, outer loops); a steady run may stop at another iteration.
+* added: two monitors of one name are refused at bind; a monitor of a constant, node or face field gives an error naming it.

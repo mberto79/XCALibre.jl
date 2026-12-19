@@ -19,7 +19,7 @@ The value of the field `field` (e.g. `:p`) in the cell whose centre is nearest `
 `postProcessing/<name>.csv` (`format`: `CSV()`, `TXT()` or `TextTable()`). The cell is found when the simulation is
 built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 """
-function Probe(field, point::AbstractVector; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
+function Probe(field, point::Union{AbstractVector,Tuple}; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
     length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
     Probe(field, SVector{3,Float64}(point...), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
 end

@@ -31,9 +31,10 @@ import XCALibre.ModelFramework as ModelFramework
 import XCALibre.ModelPhysics as ModelPhysics
 import XCALibre.Distribute as Distribute
 using Adapt: adapt
+using Accessors: @set
 
 export test_mesh_2d, test_mesh_3d, test_scheme, check_conventions, CONVENTION_RULES
-export test_algorithm, conduction_case, cavity_case, test_monitor, test_bc, test_material, test_model, model_case
+export test_algorithm, conduction_case, cavity_case, bound, test_monitor, test_bc, test_material, test_model, model_case
 export TestBackend, backend_mesh, backend_hardware, gather_cells, is_distributed
 
 include("Testing_1_meshes.jl")

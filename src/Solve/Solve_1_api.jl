@@ -174,7 +174,7 @@ struct MaxDt end
     LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
 
 Local (per-cell) pseudo-time stepping for the explicit density-based solver
-(`Fluid{SupersonicFlow}`, `godunov!`). Pass it to `Runtime` as `time_step` to converge
+(`Godunov()`). Pass it to `Runtime` as `dt` to converge
 steady problems faster: every cell advances with its own time step
 `dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, so the result of a
 converged run does not depend on `dt` and the iterations are not a time history. It combines with

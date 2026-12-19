@@ -15,8 +15,6 @@ function heat(tb; transient=true, every=nothing, runtime...)
     model, config, (runtime=Runtime(; iterations=20, dt=transient ? 0.1 : nothing, runtime...),
         output=every === nothing ? nothing : Output(format=VTK(), every=Iterations(every)))
 end
-# the simulation of a case (model, config, keywords)
-bound(case; kw...) = Simulation(case[1], case[2]; case[3]..., kw...)
 with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...),
     c.initial, c.time)
 
@@ -338,8 +336,8 @@ if TB.name === :cpu
     Sys.iswindows() || @testset "SIGINT ends the run cleanly" begin
         child = """
         using XCALibre
-        model, config = XCALibre.Testing.conduction_case(iterations=10^8)
-        sim = start_run!(Simulation(model, config))
+        model, config, kw = XCALibre.Testing.conduction_case(iterations=10^8)
+        sim = start_run!(Simulation(model, config; kw...))
         step!(sim)
         touch("ready")
         try

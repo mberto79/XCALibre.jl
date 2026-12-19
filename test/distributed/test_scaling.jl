@@ -19,10 +19,10 @@ if get(ENV, "XCAL_SCALING_WORKER", "") == "1"
         ncells = MPI.bcast(rank == 0 ? length(gmesh.cells) : 0, comm; root=0)
         dm = distribute(gmesh; comm=comm)
         run_iters(k) = begin
-            model, config = incompressible_case(dm, bfs_bcs; iterations=k)
+            sim = bound(incompressible_case(dm, bfs_bcs; iterations=k))
             MPI.Barrier(comm)
             t0 = MPI.Wtime()
-            run!(model, config)
+            run!(sim)
             MPI.Barrier(comm)
             MPI.Wtime() - t0
         end
@@ -36,9 +36,8 @@ if get(ENV, "XCAL_SCALING_WORKER", "") == "1"
     gmesh = rank == 0 ? fine2d_mesh() : nothing
     ncells = MPI.bcast(rank == 0 ? length(gmesh.cells) : 0, comm; root=0)
     dm = distribute(gmesh; comm=comm)
-    model, config = laplace_case(dm, fine2d_bcs)
-    T_eqn = build_eqn(dm, model, config)
-    T = model.energy.T
+    sim = start_run!(bound(laplace_case(dm, fine2d_bcs)))
+    T_eqn, T = sim.algorithm.T_eqn, sim[:T]
 
     solve_iter!() = solve!(T_eqn)
     reset!() = initialise!(T, 15.0)

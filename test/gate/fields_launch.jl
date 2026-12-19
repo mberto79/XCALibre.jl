@@ -1,5 +1,5 @@
 # Fields and the launch layer: broadcast, foreach_cell, launch! and initialise! from a function run on every backend,
-# setField regions and volume integrals on cpu and mpi, against host values; KernelView, capture check, allocations,
+# initial-value regions (Box, Sphere) and volume integrals on cpu and mpi, against host values; KernelView, capture check, allocations,
 # launch settings and value types are host properties; Float32 fields are the gradients theme's.
 include(joinpath(@__DIR__, "common.jl"))
 using XCALibre.Multithread: _bad_type, with, Adapt
@@ -60,21 +60,13 @@ end
     @test near(V, [fr(c...)*fg(c...) for c ∈ C]) && near(p, [2fr(c...) + 1 for c ∈ C])
 end
 
-# NEW SECTION: setField regions and volume integrals
+# NEW SECTION: initial-value regions and volume integrals
 # cell centres at (i - 1/2)/8; around corner (1, 1): distances 0.088, 0.198 (x2), 0.265
 function regions(tb)
     m = backend_mesh(tb, M)
-    config = (hardware=backend_hardware(tb),)
-    b, c, s = ScalarField(m), ScalarField(m), ScalarField(m)
-    n = (setField_Box!(; mesh=m, field=b, value=1.0, min_corner=[0.75, 0.75, -1.0], max_corner=[1.0, 1.0, 1.0], config),
-        setField_Circle2D!(; mesh=m, field=c, value=1.0, centre=[1.0, 1.0], radius=0.23, config),
-        setField_Sphere3D!(; mesh=m, field=s, value=1.0, centre=[1.0, 1.0, 0.1], radius=0.25, config))
-    is_distributed(tb) || @test n == (4, 3, 3) # counts are rank-local on a distributed mesh
     shapes = (Box([0.75, 0.75, -1.0], [1.0, 1.0, 1.0]; inside=1.0), Sphere([1.0, 1.0], 0.23; inside=1.0),
         Sphere([1.0, 1.0, 0.1], 0.25; inside=1.0))
-    @test all(((f, x),) -> (g = ScalarField(m); XCALibre.Preprocess.initial_value!(m, g, x);
-        host_cells(tb, m, g) == host_cells(tb, m, f)), zip((b, c, s), shapes)) # the initialisers of Configuration(initial=)
-    map(f -> host_cells(tb, m, f), (b, c, s))
+    map(x -> (g = ScalarField(m); XCALibre.Preprocess.initial_value!(m, g, x); host_cells(tb, m, g)), shapes)
 end
 
 function integrals(tb)
@@ -87,7 +79,7 @@ function integrals(tb)
 end
 
 # not on cuda (time); last in the file: skipped on_backend calls would shift later serial keys
-TB.name === :cuda || @testset "setField and volume integrals" begin
+TB.name === :cuda || @testset "initial-value regions and volume integrals" begin
     for (f, n) ∈ zip(on_backend(regions; rtol=0.0), (4, 3, 3))
         @test count(==(1.0), f) == n && count(iszero, f) == NC - n && f[end] == 1.0
     end

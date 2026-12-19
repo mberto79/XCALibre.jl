@@ -1,7 +1,7 @@
 export correct_boundaries!
 
 # face values of every patch, then the cell values BCs set in their cells (averaged over a cell's faces)
-function correct_boundaries!(mesh, phif, phi, BCs, time, config)
+function correct_boundaries!(mesh, phif, phi, BCs, time)
     (; faces, cells, boundary_cellsID) = mesh
     launch!(_correct_boundaries!, length(boundary_cellsID), shared(BCs), phif, phi, faces, cells, boundary_cellsID, time)
     _dependent_faces!(dependent(BCs), phif, phi, faces, cells, boundary_cellsID, time)

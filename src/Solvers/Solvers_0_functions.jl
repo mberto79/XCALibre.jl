@@ -177,7 +177,7 @@ function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock
     _old_momentum!(w.y.values, rD, a, r, map(U -> U.y.values, d.U0), dt)
     _old_momentum!(w.z.values, rD, a, r, map(U -> U.z.values, d.U0), dt)
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, BCs, clock.time, launch_config(wf))
+    correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
     old_pressure_flux!(mesh, d.pold, d, rD, rDf, BCs, clock.time)
 end
@@ -199,7 +199,7 @@ function old_pressure_flux!(mesh, op, d, rD, rDf, BCs, time)
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, BCs, time, launch_config(wf))
+    correct_boundaries!(mesh, wf, w, BCs, time)
     flux!(mesh, op.phi, wf)
     compact_pressure_flux!(mesh, op.phi, op.dp, g, rDf, BCs, op.laplacian)
 end

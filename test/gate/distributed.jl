@@ -211,35 +211,36 @@ if TB.name === :mpi
     @testset "unsupported distributed combinations error; serial meshes are not refused" begin
         M = channel_mesh()
         dm = backend_mesh(TB, M)
-        phys(fluid, turbulence, energy; domain=dm, time=Transient()) = Physics(; time, fluid, turbulence, energy, domain)
-        inc = phys(Fluid{Incompressible}(nu=1e-3), RANS{Laminar}(), Energy{Isothermal}(); time=Steady())
-        les = phys(Fluid{Incompressible}(nu=1e-3), LES{Smagorinsky}(), Energy{Isothermal}())
-        wc = phys(Fluid{WeaklyCompressible}(nu=1e-3, cp=1005.0, gamma=1.4, Pr=0.7), RANS{Laminar}(), Energy{SensibleEnthalpy}(Tref=288.15); time=Steady())
-        gd(turbulence; domain=dm) = phys(Fluid{SupersonicFlow}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7), turbulence, Energy{SensibleEnthalpy}(Tref=0.0); domain)
+        phys(flow, material; domain=dm, time=Transient(), kw...) = declare(Physics(; time, flow, material, domain, kw...))
+        inc = phys(Incompressible(), Newtonian(nu=1e-3); time=Steady())
+        les = phys(Incompressible(), Newtonian(nu=1e-3); turbulence=Smagorinsky())
+        gas(nu) = IdealGas(nu=nu, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7))
+        wc = phys(WeaklyCompressible(), gas(1e-3); energy=SensibleEnthalpy(Tref=288.15), time=Steady())
+        gd(turbulence; domain=dm) = phys(Compressible(), gas(1e-5); turbulence, energy=TotalEnergy(), domain)
         # the check of Simulation(region, algorithm), before setup
         check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(RANS{Laminar}())),
-            check(Godunov, gd(RANS{KOmegaSST}(walls=(:bottom,))))))
+        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(nothing)),
+            check(Godunov, gd(KOmegaSST()))))
         @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (SIMPLE_MRF, inc), (VOFPISO, inc), (FilmPISO, inc),
-                (PISO, les), (SIMPLE, wc), (Godunov, gd(LES{Smagorinsky}())), (Godunov, gd(LES{WALE}())), (CSIMPLE, gd(RANS{Laminar}())))
+                (PISO, les), (SIMPLE, wc), (Godunov, gd(Smagorinsky())), (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
             @test_throws ArgumentError check(A, m)
         end
         # the message names what is missing
         @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, les))), ("CSIMPLE", "Smagorinsky"))
         @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, wc))), ("WeaklyCompressible", "SensibleEnthalpy"))
-        serial = phys(Fluid{Incompressible}(nu=1e-3), RANS{Laminar}(), Energy{Isothermal}(); domain=M, time=Steady())
+        serial = phys(Incompressible(), Newtonian(nu=1e-3); domain=M, time=Steady())
         @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
 
     # NEW SECTION: SIMPLE on the ranks against the serial run
     const N = 4
-    const REF = let sim = run!(Simulation(incompressible(SERIAL; iterations=N)[1:2]...)), m = sim.region.domain
+    const REF = let sim = run!(bound(incompressible(SERIAL; iterations=N))), m = sim.region.domain
         (U=host_cells(SERIAL, m, sim[:U]), p=host_cells(SERIAL, m, sim[:p]),
             residuals=Dict(k => s.initial_residual for (k, s) ∈ sim.log.series),
             final=Dict(k => s.final_residual for (k, s) ∈ sim.log.series))
     end
-    flow_close(m, model; rtol=1e-6) = maxdiff(host_cells(TB, m, model.momentum.U), REF.U) <= rtol*scale(REF.U) &&
-        maxdiff(host_cells(TB, m, model.momentum.p), REF.p) <= rtol*scale(REF.p)
+    flow_close(m, sim; rtol=1e-6) = maxdiff(host_cells(TB, m, sim[:U]), REF.U) <= rtol*scale(REF.U) &&
+        maxdiff(host_cells(TB, m, sim[:p]), REF.p) <= rtol*scale(REF.p)
 
     @testset "migration equals extraction and solves like serial; repartition balances or names its build need" begin
         M = channel_mesh()
@@ -256,9 +257,8 @@ if TB.name === :mpi
         @test length(dm.faces) == length(ref.faces) && length(dm.nodes) <= length(ref.nodes) &&
             sort([f.area for f ∈ dm.faces]) == sort([f.area for f ∈ ref.faces]) &&
             sort(dm.orig_cells[dm.boundary_cellsID]) == sort(ref.orig_cells[ref.boundary_cellsID])
-        model, config, _ = incompressible(TB; iterations=N, dmesh=dm)
-        run!(Simulation(model, config))
-        @test flow_close(dm, model) && check_ghosts(dm, model.momentum.p) == 0
+        sim = run!(bound(incompressible(TB; iterations=N, dmesh=dm)))
+        @test flow_close(dm, sim) && check_ghosts(dm, sim[:p]) == 0
         r = try repartition(dm0) catch e e end
         @test r isa Exception ? r isa ErrorException && occursin("ptscotch", r.msg) :
             D.MPI.Allreduce(r.partition.n_owned, +, TB.comm) == length(M.cells) &&
@@ -270,9 +270,8 @@ if TB.name === :mpi
         (Int(L.KSPGetConvergedReason(s.petsclib, s.ksp)), Int(L.KSPGetIterationNumber(s.petsclib, s.ksp))))
 
     @testset "SIMPLE: residuals rank-invariant, ghosts, exchange rounds, hot-path allocations and inference" begin
-        model, config, _ = incompressible(TB; iterations=N)
-        m = model.domain
-        sim = start_run!(Simulation(model, config))
+        sim = start_run!(bound(incompressible(TB; iterations=N)))
+        m, model, cfg = sim.region.domain, sim.region.models, sim.region.numerics
         step!(sim)
         h0, a0 = D.HALO_COUNT[], D.ALLREDUCE_COUNT[]
         foreach(_ -> step!(sim), 2:N)
@@ -283,10 +282,9 @@ if TB.name === :mpi
         # final residuals too, taken with each component's own matrix and its solution's ghosts: round-off sized after
         # these tight solves (1e-14 to 1e-9, serial to 1e-3); stale ghosts gave 1e-4 to 1e-1
         @test all(k -> isapprox(sim.log.series[k].final_residual, REF.final[k]; rtol=1e-2), keys(REF.final))
-        @test flow_close(m, model)
+        @test flow_close(m, sim)
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
-        cfg = sim.algorithm.config
-        (; U, p) = model.momentum
+        U, p = sim[:U], sim[:p]
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
         # ∇U (one width-9 message), Ux and Uy after their solves (each final residual reads its ghosts), rD with Hv,
         # ∇p of the Corrected() pass (the equation's own, the caller may not have primed it), p after its solve, p after
@@ -304,27 +302,25 @@ if TB.name === :mpi
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
         @test a.flux <= 3_072 && a.courant <= 512
-        @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(model.domain),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
+        @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(m),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, cfg, 2)) isa TimeStepControl
     end
 
     # NEW SECTION: Float32 mesh (Float32 PETSc library)
     @testset "Float32 mesh: ghosts exact, SIMPLE close to Float64 serial" begin
-        model, config, _ = incompressible(TB; iterations=N, mesh=channel_mesh(float_type=Float32))
-        m = model.domain
+        case = incompressible(TB; iterations=N, mesh=channel_mesh(float_type=Float32))
+        m = case[1].domain
         q = ScalarField(m)
         q.values[owned(m)] .= Float32.(m.orig_cells[owned(m)])
         q.values[m.partition.n_owned+1:end] .= NaN32
         exchange!(m, q)
         @test eltype(q.values) === Float32 && q.values == Float32.(m.orig_cells)
-        run!(Simulation(model, config))
-        @test eltype(model.momentum.U.x.values) === Float32 && flow_close(m, model; rtol=5e-3)
+        sim = run!(bound(case))
+        @test eltype(sim[:U].x.values) === Float32 && flow_close(m, sim; rtol=5e-3)
     end
 
     # NEW SECTION: failures (last: a rank left in a collective hangs the file)
     fails_everywhere(f) = (t = try (f(); false) catch; true end; barrier(); t)
-    with_runtime(c; kw...) = Configuration(solvers=c.solvers, schemes=c.schemes, hardware=c.hardware, boundaries=c.boundaries,
-        runtime=Runtime(; time_step=1, kw...))
 
     @testset "a failure on some ranks errors on every rank" begin
         comm, last = TB.comm, nranks() - 1
@@ -336,20 +332,20 @@ if TB.name === :mpi
         barrier()
         @test fails_everywhere(() -> distribute(dir; comm))
         cd(shared_dir()) do
-            model, config, _ = channel_3d(TB; iterations=2)
-            run!(Simulation(model, with_runtime(config; iterations=2, write_interval=2); output=OpenFOAM()))
+            case = channel_3d(TB; iterations=2)
+            run!(bound(case; output=Output(format=OpenFOAM(), every=Iterations(2))))
             barrier()
             proc = joinpath(pwd(), "results", "processor$last")
             rank() == last && rm(joinpath(proc, "2", "U"))
             barrier()
-            @test fails_everywhere(() -> run!(Simulation(channel_3d(TB; iterations=3)[1:2]...; restart=2)))
+            @test fails_everywhere(() -> run!(bound(channel_3d(TB; iterations=3); restart=2)))
             poly = joinpath(proc, "constant", "polyMesh")
             addr = joinpath(poly, "cellProcAddressing")
             if rank() == last
                 mv(addr, addr * ".orig")
                 open(addr, "w") do io # one cell short of the mesh it sits beside
                     write(io, D._foam_header("labelList", "constant/polyMesh", "cellProcAddressing"))
-                    D._bin_list(io, Int32.(0:model.domain.partition.n_owned-2))
+                    D._bin_list(io, Int32.(0:case[1].domain.partition.n_owned-2))
                 end
             end
             barrier()

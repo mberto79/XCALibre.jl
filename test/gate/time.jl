@@ -38,29 +38,29 @@ update_dt!(ctrl, s::Steps, model, config, iteration) = set_time_step!(ctrl, s.dt
 const TS_MESH = backend_mesh(TB, test_mesh_2d(10, 10))
 
 function ts_case(mode, U; time=Transient())
-    model = Physics(time=time, fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=TS_MESH)
-    initialise!(model.momentum.U, U isa Number ? [U, 0.0, 0.0] : U)
+    model = declare(Physics(time=time, flow=Incompressible(), material=Newtonian(nu=1e-3), domain=TS_MESH))
+    U isa Function ? initialise!(TS_MESH, model.flow.U, U) : initialise!(model.flow.U, U isa Number ? [U, 0.0, 0.0] : U)
+    # the numerics a region holds
     config = Configuration(solvers=(;), schemes=(;), boundaries=(;), hardware=backend_hardware(TB),
-        runtime=Runtime(iterations=1, write_interval=-1, time_step=mode))
+        runtime=Runtime(; iterations=1, dt=mode))
     model, config
 end
 
-adaptive(; kw...) = AdaptiveTimeStepping(; dt=0.01, maxCo=1.0, kw...)
+adaptive(; kw...) = Adaptive(; initial=0.01, max_courant=1.0, kw...)
 lts(rule=:min) = LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=4, turbulence_dt=rule)
 const CO = (ConvectiveCo(),)
 
 # mode, criteria, keywords, |U|, iteration, then the expected dt and Courant numbers (at the dt before the update)
 const TS_ROWS = [
     ("fixed", 0.01, CO, (;), 2.0, 2, 0.01, (0.2,)),
-    ("adaptive: growth clamped", adaptive(minShrink=0.5), CO, (;), 2.0, 2, 0.012, (0.2,)),
-    ("adaptive: shrink clamped", adaptive(minShrink=0.5), CO, (;), 200.0, 2, 0.005, (20.0,)),
-    ("adaptive, explicit: never above the stability limit", adaptive(minShrink=0.5), CO, (explicit=true,), 200.0, 2,
+    ("adaptive: growth clamped", adaptive(min_shrink=0.5), CO, (;), 2.0, 2, 0.012, (0.2,)),
+    ("adaptive: shrink clamped", adaptive(min_shrink=0.5), CO, (;), 200.0, 2, 0.005, (20.0,)),
+    ("adaptive, explicit: never above the stability limit", adaptive(min_shrink=0.5), CO, (explicit=true,), 200.0, 2,
         1/2000, (20.0,)),
-    ("adaptive: most restrictive criterion, each at its target", adaptive(maxAlphaCo=0.1, maxGrow=10.0),
+    ("adaptive: most restrictive criterion, each at its target", adaptive(max_alpha_courant=0.1, max_grow=10.0),
         (ConvectiveCo(), UniformRate(5.0)), (;), 2.0, 2, 0.02, (0.2, 0.05)),
     ("fixed with a limit", 0.01, CO, (limits=(FixedBound(0.004),),), 2.0, 2, 0.004, (0.08,)),
-    ("adaptive with a limit", adaptive(maxGrow=10.0), CO, (limits=(FixedBound(0.03),),), 2.0, 2, 0.03, (0.2,)),
+    ("adaptive with a limit", adaptive(max_grow=10.0), CO, (limits=(FixedBound(0.03),),), 2.0, 2, 0.03, (0.2,)),
     ("user mode", Steps(0.01), CO, (;), 2.0, 3, 0.015, (0.1,)),
     ("local, Courant ramp", lts(), CO, (explicit=true,), 2.0, 3, 0.3/20, (20.0,)), # Co = 0.1 + 0.4·2/4
 ]
@@ -81,13 +81,13 @@ const TS_ROWS = [
 end
 
 # a standalone transient equation takes the time step of its runtime, which stays on the host on every backend
-function standalone_heat(tb; runtime=Runtime(iterations=1, write_interval=-1, time_step=0.01))
+function standalone_heat(tb; runtime=Runtime(iterations=1, dt=0.01))
     m = backend_mesh(tb, test_mesh_2d(10, 10))
     T = ScalarField(m)
     initialise!(m, T, (x, y, z) -> sin(pi*x))
-    bcs = assign(region=m, (T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)).T
+    bcs = bind_patches((T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],), m).T
     eqn = Equation(Time(T) - Laplacian(ConstantScalar(0.1), T) == 0; name=:T, mesh=m, bcs,
-        schemes=Schemes(time=Euler, laplacian=Linear), solver=cn_tight(Cg()), runtime)
+        schemes=Schemes(time=Euler(), laplacian=Corrected()), solver=cn_tight(Cg()), runtime)
     foreach(_ -> solve!(eqn), 1:3)
     host_cells(tb, m, T)
 end
@@ -134,11 +134,8 @@ if TB.name === :cpu
         model, config = ts_case(lts(), 2.0)
         @test_throws ArgumentError TimeStepControl(CO, model, config) # implicit
         @test_throws ArgumentError TimeStepControl((ConvectiveCo(), UniformRate(1.0)), model, config; explicit=true)
-        @test Runtime(iterations=1, write_interval=-1, time_step=1).dt[1] === 1.0
-        @test isnothing(Runtime(iterations=1, write_interval=-1, time_step=1e-3).mode)
-        @test_throws UndefKeywordError AdaptiveTimeStepping(maxCo=0.5)
-        @test_throws ArgumentError Runtime(iterations=1, write_interval=-1, time_step=1e-3,
-            adaptive=AdaptiveTimeStepping(dt=1e-3))
+        @test isnothing(Runtime(iterations=1, dt=1e-3).mode)
+        @test_throws UndefKeywordError Adaptive(max_courant=0.5)
         # steady runs: an integer counter, no mode
         steady(mode) = ((m, c) = ts_case(mode, 2.0; time=Steady()); check_steady_runtime(m, c.runtime))
         @test_logs steady(1)
@@ -155,8 +152,8 @@ if TB.name === :cpu
         # a bound gradient evaluates time-dependent boundary values at the region clock
         mesh = test_mesh_2d(6, 6)
         phi = ScalarField(mesh)
-        bcs = assign(region=mesh, (phi=[DirichletFunction(:left, (x, t, i) -> 3t), Zerogradient(:right),
-            Zerogradient(:bottom), Zerogradient(:top)],)).phi
+        bcs = bind_patches((phi=[DirichletFunction(:left, (x, t, i) -> 3t), Zerogradient(:right),
+            Zerogradient(:bottom), Zerogradient(:top)],), mesh).phi
         left = mesh.boundaries[boundary_index(mesh.boundaries, :left)].IDs_range
         region = Region(:main, mesh, Clock(), (; phi), nothing)
         g = Grad(phi; region, bcs)
@@ -178,13 +175,11 @@ heat0(x, y, z) = 1 + cos(pi*x)
 
 function heat(tb, dt, scheme; tend=0.05)
     m = backend_mesh(tb, HEAT)
-    model = Physics(time=Transient(), solid=Solid{Uniform}(k=1.0, rho=1.0, cp=1.0), energy=Energy{Conduction}(), domain=m)
-    config = Configuration(solvers=cn_tight(Cg()), schemes=Schemes(time=scheme), hardware=backend_hardware(tb),
-        boundaries=assign(region=m, (T=patch_bcs(HEAT, Zerogradient),)),
-        runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
-    initialise!(model.energy.T, heat0)
-    run!(Simulation(model, config))
-    host_cells(tb, m, model.energy.T)
+    model = Physics(time=Transient(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=cn_tight(Cg()),), schemes=(T=Schemes(),), time=scheme(),
+        boundaries=(T=patch_bcs(HEAT, Zerogradient),), initial=(T=x -> heat0(x...),))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
+    host_cells(tb, m, sim[:T])
 end
 
 @testset "$scheme conduction: decay rate and order" for scheme ∈ (CrankNicolson, BDF2)
@@ -208,43 +203,32 @@ sw_k0(x, y, z) = 1e-2*(1 + 0.5cos(2pi*y))
 sw_w0(x, y, z) = 5.0*(1 + 0.3sin(2pi*y))
 sw_wall(x, t, i) = SVector(sin(2pi*t), 0.0, 0.0)
 
-function sw_case(tb, dt, scheme; n=round(Int, 1.2/dt), ptime=scheme)
+function sw_case(tb, dt, scheme; n=round(Int, 1.2/dt))
     m = backend_mesh(tb, SW)
-    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{KOmega}(),
-        energy=Energy{Isothermal}(), domain=m)
+    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-3), turbulence=KOmega(), domain=m)
     zg = patch_bcs(SW, Zerogradient)
-    bcs = (U=[Zerogradient(:left), Zerogradient(:right), DirichletFunction(:bottom, sw_wall), Dirichlet(:top, [0.0, 0.0, 0.0])],
+    boundaries = (U=[Zerogradient(:left), Zerogradient(:right), DirichletFunction(:bottom, sw_wall), Dirichlet(:top, [0.0, 0.0, 0.0])],
         p=zg, k=zg, omega=zg, nut=zg)
-    s = Schemes(time=scheme)
-    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg()), k=cn_tight(Bicgstab()), omega=cn_tight(Bicgstab())),
-        schemes=(U=s, p=Schemes(time=ptime), k=s, omega=s), hardware=backend_hardware(tb), boundaries=assign(region=m, bcs),
-        runtime=Runtime(iterations=n, write_interval=-1, time_step=Steps(dt)))
-    initialise!(model.momentum.U, sw_u0)
-    initialise!(model.momentum.p, 0.0)
-    initialise!(model.turbulence.k, sw_k0)
-    initialise!(model.turbulence.omega, sw_w0)
-    model, config
+    config = Configuration(; algorithm=PISO(pref=0.0), time=scheme(), boundaries,
+        solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg()), k=cn_tight(Bicgstab()), omega=cn_tight(Bicgstab())),
+        schemes=(U=Schemes(), p=Schemes(), k=Schemes(), omega=Schemes()),
+        initial=(U=x -> sw_u0(x...), p=0.0, k=x -> sw_k0(x...), omega=x -> sw_w0(x...)))
+    model, config, (runtime=Runtime(iterations=n, dt=Steps(dt)), output=nothing)
 end
 
-function shear_wave(tb, dt, scheme)
-    model, config = sw_case(tb, dt, scheme)
-    run!(Simulation(model, config; pref=0.0)) # from nut = 0
-    host_cells(tb, model.domain, model.momentum.U)
-end
+shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); host_cells(tb, sim.region.domain, sim[:U])) # from nut = 0
 
 @testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ on_device(((CrankNicolson, 1.85), (BDF2, 1.9)), 1)
     U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
         @test self_order(U1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme)) > order
         # a second run! continues the prediction with the step history of the first (k-omega lag copies included)
-        full = run!(Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0))
-        sim = Simulation(sw_case(TB, 0.05, scheme; n=8)...; pref=0.0)
+        full = run!(bound(sw_case(TB, 0.05, scheme; n=8)))
+        sim = bound(sw_case(TB, 0.05, scheme; n=8))
         start_run!(sim); foreach(_ -> step!(sim), 1:4); finish!(sim)
         @test run!(sim).clock.history == XCALibre.Discretise.previous_levels(scheme())
         @test sim[:U].x.values == full[:U].x.values && sim[:k].values == full[:k].values
         @test rebind!(sim, sim.region.domain).clock.history == 0
-        # all stages share one time level
-        @test_throws ArgumentError run!(Simulation(sw_case(TB, 0.01, scheme; n=1, ptime=Euler)...; pref=0.0))
     end
 end
 
@@ -254,16 +238,14 @@ const TG = test_mesh_2d(24, 24)
 function tgv(tb, dt, scheme, steps)
     pairs = [(:left, :right), (:bottom, :top)]
     m = backend_mesh(tb, TG; periodic_patches=pairs)
-    pp = [p for (a, b) ∈ pairs for p ∈ construct_periodic(is_distributed(tb) ? m : TG, tb.hardware.backend, a, b)]
-    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=0.01), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=m)
-    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())), schemes=(U=Schemes(time=scheme), p=Schemes(time=scheme)),
-        hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp)),
-        runtime=Runtime(iterations=round(Int, 0.24/dt), write_interval=-1, time_step=steps ? Steps(dt) : dt))
-    initialise!(model.momentum.U, (x, y, z) -> SVector(1 - cos(2pi*x)*sin(2pi*y), 0.5 + sin(2pi*x)*cos(2pi*y), 0.0))
-    initialise!(model.momentum.p, 0.0)
-    run!(Simulation(model, config; pref=0.0))
-    host_cells(tb, m, model.momentum.U), host_cells(tb, m, model.momentum.p)
+    pp = [Periodic(a, b) for (a, b) ∈ pairs]
+    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=0.01), domain=m)
+    config = Configuration(algorithm=PISO(pref=0.0), time=scheme(), solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
+        schemes=(U=Schemes(), p=Schemes()), boundaries=(U=pp, p=pp),
+        initial=(U=x -> SVector(1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0), p=0.0))
+    sim = run!(Simulation(model, config; runtime=Runtime(iterations=round(Int, 0.24/dt), dt=steps ? Steps(dt) : dt),
+        output=nothing))
+    host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])
 end
 
 # CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
@@ -285,40 +267,36 @@ end
 const CAVITY = test_mesh_2d(20, 20; skew=1.0)
 function cavity(tb, scheme; n=100)
     m = backend_mesh(tb, CAVITY)
-    model = Physics(time=Transient(), fluid=Fluid{Incompressible}(nu=1e-3), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=m)
+    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
     walls = (:left, :right, :bottom)
-    bcs = (U=[(Wall(w, [0.0, 0, 0]) for w ∈ walls)..., Dirichlet(:top, [1.0, 0, 0])], p=[Wall(w) for w ∈ (walls..., :top)])
-    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-        schemes=(U=Schemes(time=scheme, divergence=LUST), p=Schemes(time=scheme)), hardware=backend_hardware(tb),
-        boundaries=assign(region=m, bcs), runtime=Runtime(iterations=n, write_interval=-1, time_step=0.01))
-    initialise!(model.momentum.U, [0.0, 0, 0])
-    initialise!(model.momentum.p, 0.0)
-    sim = start_run!(Simulation(model, config; pref=0.0))
-    p = [begin step!(sim); host_cells(tb, m, model.momentum.p) end for _ ∈ 1:n]
+    boundaries = (U=[(Wall(w, [0.0, 0, 0]) for w ∈ walls)..., Dirichlet(:top, [1.0, 0, 0])], p=[Wall(w) for w ∈ (walls..., :top)])
+    config = Configuration(; algorithm=PISO(pref=0.0), time=scheme, solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
+        schemes=(U=Schemes(divergence=LUST()), p=Schemes()), boundaries, initial=(U=[0.0, 0, 0], p=0.0))
+    sim = start_run!(Simulation(model, config; runtime=Runtime(iterations=n, dt=0.01), output=nothing))
+    p = [begin step!(sim); host_cells(tb, m, sim[:p]) end for _ ∈ 1:n]
     finish!(sim)
     alternation = maximum(norm(p[i+1] - 2p[i] + p[i-1])/norm(p[i+1] - p[i-1]) for i ∈ 10:n-1)
-    host_cells(tb, m, model.momentum.U), p[end], [alternation]
+    host_cells(tb, m, sim[:U]), p[end], [alternation]
 end
 
 @testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
-        on_device((BDF2, CrankNicolson()), ())
+        on_device((BDF2(), CrankNicolson()), ())
     U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
     @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
 end
 
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
-    steady = Simulation(incompressible(TB; iterations=1)[1:2]...)
+    steady = bound(incompressible(TB; iterations=1))
     @test isempty(steady.levels.levels) && isempty(steady.region.old_levels) && isnothing(steady.algorithm.U_eqn.ddt)
-    @test isempty(Simulation(compressible(TB; iterations=1, transient=false)[1:2]...).region.old_levels) # energy rates
+    @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.old_levels) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
     euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
     @test length(euler.levels.levels) == 2 && all(l -> isnothing(l.predictor), euler.levels.levels)
-    cn = Simulation(sw_case(TB, 0.05, CrankNicolson; n=1)...; pref=0.0)
+    cn = bound(sw_case(TB, 0.05, CrankNicolson; n=1))
     m0 = cn.algorithm.U_eqn.ddt.m0
     @test only(first(only(l.old for l ∈ cn.levels.levels if first(l.src) === cn.algorithm.mdotf.values))) === only(m0).values
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
-    bdf = Simulation(sw_case(TB, 0.05, BDF2; n=1)...; pref=0.0)
+    bdf = bound(sw_case(TB, 0.05, BDF2; n=1))
     k, old = bdf[:k], XCALibre.Simulate.old
     @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
@@ -326,11 +304,7 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
 end
 
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)
-function godunov_lts(tb)
-    model, config, kw = godunov(tb; iterations=10, time_step=lts())
-    run!(Simulation(model, config; kw...))
-    host_cells(tb, model.domain, model.fluid.rho)
-end
+godunov_lts(tb) = (sim = run!(bound(godunov(tb; iterations=10, dt=lts()))); host_cells(tb, sim.region.domain, sim[:rho]))
 
 @testset "godunov! local time stepping" begin
     rho = on_backend(godunov_lts; rtol=1e-8)
@@ -339,15 +313,15 @@ end
 
 # the MUSCL face states read gradients limited as their fields: p, and ρ (no schemes of its own), with the limiter of p
 @testset "godunov! reconstruction gradients take the limiter of p" begin
-    sim = Simulation(godunov(TB; iterations=1, plimiter=MFaceBased())[1:2]...)
+    sim = bound(godunov(TB; iterations=1, plimiter=MFaceBased()))
     @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
 end
 
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step
 @testset "godunov! diffusive time step reads ν + ν_t" begin
-    model, config, kw = godunov(TB; iterations=1, turbulence=RANS{KOmegaSST}(walls=(:bottom,)))
-    nu_eff = only(Simulation(model, config; kw...).algorithm.dt_control.criteria).nu_eff
-    @test nu_eff.nut === model.turbulence.nut && nu_eff.nu[1] == 1e-5
+    sim = bound(godunov(TB; iterations=1, turbulence=KOmegaSST()))
+    nu_eff = only(sim.algorithm.dt_control.criteria).nu_eff
+    @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
 end
 
 # NEW SECTION: cpiso! Crank-Nicolson and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
@@ -359,19 +333,15 @@ const AC_DT, AC_TEND = 2.2e-5, 32*2.2e-5
 
 function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
     m = backend_mesh(tb, AC)
-    pp = [construct_periodic(AC, tb.hardware.backend, :left, :right)..., construct_periodic(AC, tb.hardware.backend, :bottom, :top)...]
-    model = Physics(time=Transient(), fluid=Fluid{Compressible}(nu=1e-3, cp=1005.0, gamma=1.4, Pr=0.7),
-        turbulence=RANS{Laminar}(), energy=Energy{energy}(Tref=0.0), domain=m)
-    s = Schemes(time=scheme)
-    config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()), he=cn_tight(Bicgstab())),
-        schemes=(U=s, p=s, he=s), hardware=backend_hardware(tb), boundaries=assign(region=m, (U=pp, p=pp, he=pp)),
-        runtime=Runtime(iterations=round(Int, AC_TEND/dt), write_interval=-1, time_step=dt))
-    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
-    initialise!(model.momentum.p, ac_p0)
-    initialise!(model.energy.T, 300.0)
-    run!(Simulation(model, config; outer_loops))
-    [SVector(u/2.5, (p - 101325.0)/1013.25, (T - 300.0)/0.86) for (u, p, T) ∈ zip(gather_cells(tb, m, model.momentum.U.x.values),
-        gather_cells(tb, m, model.momentum.p.values), gather_cells(tb, m, model.energy.T.values))]
+    pp = [Periodic(:left, :right), Periodic(:bottom, :top)]
+    model = Physics(time=Transient(), flow=Compressible(), material=IdealGas(nu=1e-3, cp=1005.0, gamma=1.4),
+        energy=energy(Tref=0.0), domain=m)
+    config = Configuration(time=scheme(), solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()), he=cn_tight(Bicgstab())),
+        schemes=(U=Schemes(), p=Schemes(), he=Schemes()), boundaries=(U=pp, p=pp, he=pp),
+        initial=(U=[0.0, 0.0, 0.0], p=x -> ac_p0(x...), T=300.0))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, AC_TEND/dt), dt, outer_loops), output=nothing))
+    [SVector(u/2.5, (p - 101325.0)/1013.25, (T - 300.0)/0.86) for (u, p, T) ∈ zip(gather_cells(tb, m, sim[:U].x.values),
+        gather_cells(tb, m, sim[:p].values), gather_cells(tb, m, sim[:T].values))]
 end
 
 # energy before pressure leaves an O(1) coupling error at outer_loops = 2 (each pass cuts it by (γ-1)/γ), so the order

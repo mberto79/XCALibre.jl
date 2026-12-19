@@ -9,8 +9,9 @@ export Forces, forces, SurfaceAverage, surface_average, PatchField
 Monitor of the force on `patch`, or on the sum of a tuple of patches: pressure force `Fp`, viscous force `Fv`
 and the moment `M` of their sum about `point`, columns `Fpx … Mz`. The pressure force integrates
 `ρ (p - p_ref)` with the owner-cell pressure; `rho` scales a kinematic pressure (incompressible runs,
-default the fluid's density) and is not applied where `p` is absolute. The viscous force is that of
-[`viscous_force`](@ref). Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
+default the fluid's density) and is not applied where `p` is absolute. The viscous force integrates `ρ` times the
+traction of [`wall_shear_stress`](@ref): the stress the momentum equation applies at the face, the owner-cell
+gradient of `U` with the normal gradient of its condition. Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
 numbers after the run.
 """
 struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
@@ -156,7 +157,7 @@ end
 
 function _set_boundary_values!((; φ, φf, bcs), region)
     interpolate!(mesh(region), φf, φ)
-    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time, region.numerics)
+    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time)
 end
 
 function _surface_average(s, region, patch, weight)

@@ -16,7 +16,7 @@ function prime_face_nut!(model, boundaries, time, config)
         hasproperty(boundaries, :nut) || return nothing
     (; nut, nutf) = turbulence
     interpolate!(model.domain, nutf, nut)
-    correct_boundaries!(model.domain, nutf, nut, boundaries.nut, time, config)
+    correct_boundaries!(model.domain, nutf, nut, boundaries.nut, time)
     nothing
 end
 

@@ -16,9 +16,9 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 121, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 210,
+    hardware_argument = 201,
     mesh_read = 83, # from stage 2: no new reads
-    hardware_unpack = 6,
+    hardware_unpack = 5,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 6, # stage 12 (connections) removes the rest
@@ -171,9 +171,9 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     QUICK = scheme_template.QUICK
     mesh = test_mesh_2d(6, 5; skew=0.2)
     config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing, hardware=Hardware(backend=CPU(), workgroup=4),
-        runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-    BCs = assign(region=mesh, (U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
-        Zerogradient(:right), Symmetry(:top)],))
+        runtime=Runtime(iterations=1))
+    BCs = bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+        Zerogradient(:right), Symmetry(:top)],), mesh)
     mdotf = FaceScalarField(mesh)
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U, gradU = VectorField(mesh), TensorField(mesh)
@@ -212,8 +212,9 @@ end
 # three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the
 # initial residual of its first solve and the final residual of its last
 CPU_RUN && @testset "algorithm template logs one entry per step" begin
-    model, config = conduction_case(iterations=2)
-    sim = run!(Simulation(model, config; algorithm=algorithm_template.SweptConduction(sweeps=3)))
+    model, config, kw = conduction_case(iterations=2)
+    sim = run!(Simulation(model, Configuration(; algorithm=algorithm_template.SweptConduction(sweeps=3), config.schemes,
+        config.solvers, config.boundaries); kw...))
     T = sim.log.T
     @test length(T.solves) == 6 && T.step == [1, 2]
     @test T.initial_residual == [last(T.solves[k]).initial_residual for k ∈ (1, 4)] &&

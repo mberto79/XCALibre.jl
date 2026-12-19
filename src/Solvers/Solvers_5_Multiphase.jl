@@ -201,10 +201,10 @@ function iterate!(solver::Bound{<:VOFPISO})
         @. U_prev.y.values = U.y.values
         @. U_prev.z.values = U.z.values
         grad!(∇U)
-        compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
+        compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt)
         compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
                     ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(dynamic_viscosity(phases[main])),
-                    diameter, tau_d_field, config)
+                    diameter, tau_d_field)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
         drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, boundaries.U)
         face_dot_Sf!(mesh, Urdotf, Urf)
@@ -805,7 +805,7 @@ nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nha
     end
 end
 
-function compute_DUmDt!(DUmDt, U, U_prev, gradU, dt, config)
+function compute_DUmDt!(DUmDt, U, U_prev, gradU, dt)
     launch!(_compute_DUmDt!, length(DUmDt), DUmDt, U, U_prev, gradU.result, dt)
 end
 
@@ -838,7 +838,7 @@ end
     DUmDt[i] = dUdt + @SVector [conv_x, conv_y, conv_z]
 end
 
-function compute_Ur!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d, config)
+function compute_Ur!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
     launch!(_compute_Ur!, length(Ur), Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
 end
 

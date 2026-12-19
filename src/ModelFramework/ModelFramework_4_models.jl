@@ -38,7 +38,7 @@ const acceleration = Dimension(0, 1, -2)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
-Base.:/(a::Dimension, b::Dimension) = a*b^-1
+Base.:/(a::Dimension, b::Dimension) = Dimension(a.exponents .- b.exponents)
 const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
 Base.show(io::IO, d::Dimension) = print(io, d == dimensionless ? "-" :
     join((e == 1 ? s : "$s^$e" for (s, e) ∈ zip(symbols, d.exponents) if e != 0), "*"))
@@ -80,6 +80,9 @@ log_temperature(name, with_units) = (b = UNIT_BIND[]; b === UNIT_BIND.default ||
 struct InSI{T}
     value::T
 end
+# a number wherever one is read before bind (an equation's runtime, a condition bound to a mesh)
+(::Type{T})(x::InSI) where T<:Real = T(x.value)
+Base.convert(::Type{T}, x::InSI) where T<:Number = convert(T, x.value)
 
 # true for a Unitful quantity with units (XCALibreUnitfulExt)
 has_units(x) = false
@@ -380,6 +383,7 @@ struct Declared{M,F<:NamedTuple}
     fields::F
 end
 Adapt.adapt_structure(to, d::Declared) = Declared(adapt(to, getfield(d, :params)), adapt(to, getfield(d, :fields)))
+to_si(d::Declared, D, name) = d # allocated from SI parameters
 # the parameter struct of a model a case declared through `Physics(...)`
 params(d::Declared) = d.params
 params(m) = m

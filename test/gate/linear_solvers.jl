@@ -16,7 +16,7 @@ struct FakeGPU <: KernelAbstractions.GPU end
 const LS_HOST = test_mesh_2d(20, 20; jitter=0.15)
 const LS_N = length(LS_HOST.cells)
 const LS_MESH = backend_mesh(TB, LS_HOST)
-const LS_RUNTIME = Runtime(iterations=1, write_interval=-1, time_step=1)
+const LS_RUNTIME = Runtime(iterations=1)
 const RANK = TB.name === :mpi ? Main.RANK : 0
 const LS_D = [10.0^(2sin(i)) for i ∈ 1:LS_N] # row and column scaling over four orders of magnitude
 const WARM = [20 + 10cos(3i) for i ∈ 1:LS_N]
@@ -25,7 +25,7 @@ ls_mesh(tb) = tb.name === TB.name ? LS_MESH : backend_mesh(tb, LS_HOST)
 orig_ids(m) = m isa XCALibre.Distribute.DistributedMesh ? Array(m.orig_cells) : collect(1:LS_N)
 # an Equation takes the runtime on the device of its mesh, as Configuration holds it
 ls_runtime(m) = m isa XCALibre.Distribute.DistributedMesh ? LS_RUNTIME : adapt(XCALibre._get_backend(m), LS_RUNTIME)
-ls_bcs(m) = assign(region=m, (T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)).T
+ls_bcs(m) = bind_patches((T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],), m).T
 setup(s, pc, pr=FullPrecision(); rtol=1e-8, atol=0.0, itmax=1000, kw...) =
     SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, rtol, atol, itmax, kw...)
 
@@ -661,8 +661,8 @@ if TB.name === :cpu
     @testset "AMG on a vector equation, per component" begin
         function U(pc)
             V = VectorField(LS_HOST)
-            bcs = assign(region=LS_HOST, (U=[Dirichlet(:left, [1.0, 0.5, 0.0]), Zerogradient(:right), Dirichlet(:bottom, [0.0, 0.0, 0.0]),
-                Zerogradient(:top)],)).U
+            bcs = bind_patches((U=[Dirichlet(:left, [1.0, 0.5, 0.0]), Zerogradient(:right), Dirichlet(:bottom, [0.0, 0.0, 0.0]),
+                Zerogradient(:top)],), LS_HOST).U
             e = Equation(-Laplacian(ConstantScalar(1.0), V) == -Source(VectorField(LS_HOST)); name=:U, mesh=LS_HOST, bcs,
                 schemes=Schemes(), solver=setup(Bicgstab(), pc; rtol=1e-10), runtime=LS_RUNTIME)
             solve!(e)

@@ -99,7 +99,7 @@ default_time(::Steady) = SteadyState()
 function case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory=pwd(),
         progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing, strict_units=false)
     with(UNIT_BIND => UnitBind(strict_units)) do
-        model = declare(_in_si(model))
+        model = declare(model)
         merge!(UNIT_BIND[].fields, _field_units(model))
         runtime, output, monitors, checkpoint, algorithm = map((runtime, output, monitors, checkpoint, case.algorithm),
             ("`runtime`", "`output`", "the monitors", "`checkpoint`", "the algorithm")) do x, n
@@ -164,8 +164,8 @@ function _bind_boundaries(boundaries, m::Physics)
     dims = UNIT_BIND[].fields
     in_si(n, bcs::AbstractVector) = [to_si(bc, get(dims, n, nothing), "the condition of `$n`$(_on(bc))") for bc ∈ bcs]
     in_si(n, bcs::Tuple) = bcs
-    bcs = assign(map(bcs -> _expanded(expand, bcs), NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries), values(boundaries))));
-        region=m.domain)
+    bcs = Discretise.bind_patches(map(bcs -> _expanded(expand, bcs), NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries),
+        values(boundaries)))), m.domain)
     NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
 end
 bind_parts(bc, name, m) = bc
@@ -178,12 +178,6 @@ _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 # the dimension of each field the parts of a declared model own, by name
 _field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m.turbulence, m.energy, m.models...)
     if part isa Declared for (n, s) ∈ pairs(ModelFramework.fields(part.params)) if s isa FieldSpec && s.units isa SI.Dimension)
-
-# the parts of a model in SI; the mesh is in SI already
-_in_si(m::Physics) = Physics(m.time, map((m.flow, m.material, m.turbulence, m.energy, m.sources, m.models),
-    ("flow", "material", "turbulence", "energy", "sources", "models")) do part, n
-    to_si(part, nothing, "the $n")
-end..., m.domain)
 
 # the sources of each field bound to the mesh: rotating zones become the frames of the MRF algorithm
 _bind_sources(m::Physics) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy,

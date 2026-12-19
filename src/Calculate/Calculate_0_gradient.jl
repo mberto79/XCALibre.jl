@@ -140,7 +140,7 @@ end
 
 function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
     interpolate!(grad.mesh, phif, phi)
-    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time)
     green_gauss!(grad, phif, config)
     exchange!(grad.mesh, grad.result)
 end
@@ -149,7 +149,7 @@ end
 
 function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
     interpolate!(grad.mesh, psif, psi)
-    correct_boundaries!(grad.mesh, psif, psi, BCs, time, config)
+    correct_boundaries!(grad.mesh, psif, psi, BCs, time)
     green_gauss!(grad, psif, config)
     exchange!(grad.mesh, grad.result)
 end
@@ -274,7 +274,7 @@ end
 
 function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate_midpoint!(grad.mesh, phif, phi)
-    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time)
     green_gauss!(grad, phif, config)
 
     # Loop to run correction and green-gauss required number of times over all dimensions
@@ -300,7 +300,7 @@ end
 
 function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate!(grad.mesh, phif, phi)
-    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time)
     _lsq_empty_faces!(grad.mesh, phif, phi, BCs)
     least_squares!(grad, phif, phi, config)
 end

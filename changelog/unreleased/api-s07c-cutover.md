@@ -38,3 +38,5 @@
 * changed: every declared field is written but constants and face fields; `he` and a variable `rho` are now in the output files.
 * breaking: `SIMPLE_MRF` no longer writes the polar velocity `Up` and the zone `mask`.
 * breaking: `HeatConduction` takes per-field `schemes=(T=...,)` and `solvers=(T=...,)` like the other algorithms.
+* breaking: `wall_shear_stress(sim, patch)` gives the wall traction on the patch faces (a `PatchField`); `pressure_force`, `viscous_force` and `wall_shear_stress(patch, model, config)` go: use `forces(sim, patch)` and a `Forces` monitor.
+* breaking: `XCALibre.Testing` cases (`conduction_case`, `cavity_case`, `model_case`) return `(model, config, keywords)`; `bound(case; kw...)` makes their `Simulation`.

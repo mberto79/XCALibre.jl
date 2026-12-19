@@ -348,7 +348,7 @@ function update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, 
     scaledFlux, scale
 )
     interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, UBCs, time, config)
+    correct_boundaries!(mesh, Uf, U, UBCs, time)
     flux!(mesh, mdotf, Uf)
     apply_film_boundary_flux_policy!(mdotf, hBCs, config)
     apply_wetted_velocity_flux!(mesh, filmVelocityFlux, mdotf, w, wf, config)
@@ -428,7 +428,7 @@ function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, wetting_mode, time
     end
 
     interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, wBCs, time, config)
+    correct_boundaries!(mesh, wf, w, wBCs, time)
     clamp_face_wetting!(wf, config)
 end
 

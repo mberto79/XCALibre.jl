@@ -1,14 +1,12 @@
 export assign, specialise, kernel_view
 
-function assign(args; region)
-    names = propertynames(args)
-    assignedBCs = NamedTuple{names}(map(bcs -> Tuple(bind_patches(bcs, region)), Tuple(args)))
-    boundaries = get_boundaries(region.boundaries)
-    for (name, assignedBC) ∈ zip(names, assignedBCs)
-        validate_boundary_coverage(name, assignedBC, boundaries)
-    end
-    return assignedBCs
+# the conditions of each field bound to the patches of `mesh`; every patch takes one per field
+function bind_patches(boundaries::NamedTuple, mesh)
+    bound = map(bcs -> Tuple(bind_patches(bcs, mesh)), boundaries)
+    foreach((n, bcs) -> validate_boundary_coverage(n, bcs, get_boundaries(mesh.boundaries)), keys(bound), values(bound))
+    bound
 end
+assign(args; region) = bind_patches(args, region)
 
 function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     counts = zeros(Int, length(boundaries))

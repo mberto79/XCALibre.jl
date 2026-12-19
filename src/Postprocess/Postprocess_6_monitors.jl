@@ -57,7 +57,7 @@ end
 
 Monitor of the minimum, area-weighted mean and maximum `y⁺ = δ u_τ / ν` on the wall `patch`: `δ` the distance
 from the wall face to its cell centre, `u_τ = √|τ_w|` from the tangential part of the viscous stress of
-[`viscous_force`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
+[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
 """
 struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
@@ -74,17 +74,10 @@ setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.for
 update!(::YPlus, region) = nothing
 function row(m::YPlus, region)
     s = m.state
-    grad!(s.gradU)
-    (; U, nu, nut) = s
-    gradU = s.gradU.result
-    bc = _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch))
-    t = value_type(mesh(region))(region.clock.time)
-    yplus = PatchField(region, m.patch, (fID, d) -> begin
-        cID = d.owner[fID]
-        n = d.faces.normal[fID]
-        τ = _viscous_traction(bc, U[cID], gradU[cID], nu[cID] + nut[fID], d.faces, fID, t)
-        d.faces.delta[fID]*sqrt(norm(τ - (τ ⋅ n)*n))/nu[cID]
-    end)
+    τ = _traction(s, region, m.patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch)))
+    τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
+    yplus = PatchField(region, m.patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
+        d.faces.delta[fID]*sqrt(norm(t - (t ⋅ n)*n))/nu[d.owner[fID]]))
     (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
 end
 

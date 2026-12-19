@@ -167,7 +167,7 @@ function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
     (; cp, gamma, R) = model.material
     interpolate!(model.domain, hef, he)
-    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time, config)
+    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time)
     Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
 end
 

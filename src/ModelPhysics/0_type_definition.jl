@@ -75,11 +75,21 @@ Adapt.@adapt_structure Steady
 """
     declare(physics)
 
-The physics with each part's declared fields allocated on its domain (`Declared`); what a region holds.
+The physics with each part's declared fields allocated on its domain (`Declared`), its inputs in SI; what a
+region holds.
 """
-declare(m::Physics) = Physics(m.time, _declare(m.flow, m.domain), _declare(m.material, m.domain),
-    _declare(_turbulence(m.turbulence, m.flow), m.domain), _declare(m.energy, m.domain), m.sources,
-    map(x -> _declare(x, m.domain), m.models), m.domain)
+function declare(physics::Physics)
+    m = in_si(physics)
+    Physics(m.time, _declare(m.flow, m.domain), _declare(m.material, m.domain),
+        _declare(_turbulence(m.turbulence, m.flow), m.domain), _declare(m.energy, m.domain), m.sources,
+        map(x -> _declare(x, m.domain), m.models), m.domain)
+end
+
+# the parts of a description in SI; the mesh is in SI already
+in_si(m::Physics) = Physics(m.time, map((m.flow, m.material, m.turbulence, m.energy, m.sources, m.models),
+    ("flow", "material", "turbulence", "energy", "sources", "models")) do part, n
+    to_si(part, nothing, "the $n")
+end..., m.domain)
 _declare(::Nothing, mesh) = nothing
 _declare(d::Declared, mesh) = d
 _declare(x, mesh) = Declared(x, mesh)

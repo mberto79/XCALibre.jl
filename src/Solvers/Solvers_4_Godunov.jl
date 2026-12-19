@@ -1401,11 +1401,11 @@ function interpolate_primitive_fields!(
     mesh = model.domain
 
     interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, boundaries.U, time, config)
+    correct_boundaries!(mesh, Uf, U, boundaries.U, time)
     interpolate!(mesh, pf, p)
-    correct_boundaries!(mesh, pf, p, boundaries.p, time, config)
+    correct_boundaries!(mesh, pf, p, boundaries.p, time)
     interpolate!(mesh, Tf, T)
-    correct_boundaries!(mesh, Tf, T, boundaries.T, time, config)
+    correct_boundaries!(mesh, Tf, T, boundaries.T, time)
 
     interpolate!(mesh, rhof, rho)
 

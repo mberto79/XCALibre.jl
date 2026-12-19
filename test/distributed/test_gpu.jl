@@ -23,10 +23,9 @@ iterations = 300
 
 gmesh = rank == 0 ? cavity_mesh() : nothing
 ref = if rank == 0
-    model_s, config_s = incompressible_case(gmesh, cavity_bcs; iterations)
-    res = simple!(model_s, config_s; pref=0.0)
-    (collect(model_s.momentum.U.x.values), collect(model_s.momentum.U.y.values),
-     collect(model_s.momentum.p.values), res.p[1:6], res.Ux[1:6])
+    sim = run!(bound(incompressible_case(gmesh, cavity_bcs; iterations, pref=0.0)))
+    (collect(sim[:U].x.values), collect(sim[:U].y.values), collect(sim[:p].values),
+     sim.log.series[:p].initial_residual[1:6], sim.log.series[:Ux].initial_residual[1:6])
 else
     nothing
 end
@@ -56,12 +55,13 @@ end
 
 # NEW SECTION: device solve, or the no-host-fallback error without a CUDA PETSc
 
-model, config = incompressible_case(dm_dev, cavity_bcs; iterations, backend)
+case = incompressible_case(dm_dev, cavity_bcs; iterations, pref=0.0)
 if petsc_cuda
-    residuals = run!(model, config; pref=0.0)
+    sim = run!(bound(case))
+    residuals = map(k -> sim.log.series[k].initial_residual, (p=:p, Ux=:Ux))
 
-    dux, duy, dp = field_errors(dm_dev, model, Us_x, Us_y, ps)
-    px = Array(model.momentum.U.x.values)
+    dux, duy, dp = field_errors(dm_dev, sim, Us_x, Us_y, ps)
+    px = Array(sim[:U].x.values)
 
     @testset "psimple GPU cavity (rank $rank)" begin
         @test dux < 1e-5
@@ -78,19 +78,19 @@ if petsc_cuda
     ext = Base.get_extension(XCALibre, :XCALibrePETScExt)
     hypre_dev = ext._hypre_on_device(petsclib)
     rank == 0 && println("hypre on device: $hypre_dev")
-    model_b, config_b = incompressible_case(dm_dev, cavity_bcs; iterations=5, backend, p_precon=BoomerAMG())
+    case_b = incompressible_case(dm_dev, cavity_bcs; iterations=5, pref=0.0, p_precon=BoomerAMG())
     @testset "BoomerAMG device guard (rank $rank)" begin
         if hypre_dev
-            @test run!(model_b, config_b; pref=0.0) !== nothing
+            @test run!(bound(case_b)) !== nothing
         else
-            err = try (run!(model_b, config_b; pref=0.0); nothing) catch e e end
+            err = try (run!(bound(case_b)); nothing) catch e e end
             @test err isa ErrorException
             @test occursin("BoomerAMG(device=true)", err.msg)
         end
     end
 else
     @testset "GPU fields + non-CUDA PETSc errors (rank $rank)" begin
-        err = try (run!(model, config; pref=0.0); nothing) catch e e end
+        err = try (run!(bound(case)); nothing) catch e e end
         @test err isa ErrorException
         @test occursin("not supported on a host-only PETSc", err.msg)
     end

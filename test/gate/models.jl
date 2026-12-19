@@ -8,14 +8,11 @@ using DelimitedFiles, InteractiveUtils
 const MP = XCALibre.ModelPhysics
 const D = XCALibre.Discretise
 
-cfg(tb) = Configuration(solvers=(;), schemes=(U=Schemes(),), boundaries=nothing, hardware=backend_hardware(tb),
-    runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
 patch(mesh, name) = mesh.boundaries[findfirst(b -> b.name === name, mesh.boundaries)].IDs_range
 const SIDES = (:left, :right, :bottom, :top)
 
 # every registered turbulence model (contract loops below check the table is complete)
-const MODELS = (RANS{KOmega}(), RANS{KOmegaSST}(walls=(:bottom,)), RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)),
-    LES{Smagorinsky}(), LES{WALE}(), LES{KEquation}())
+const MODELS = (KOmega(), KOmegaSST(), KOmegaLKE(Tu=0.01), Smagorinsky(), WALE(), KEquation())
 
 # NEW SECTION: wall-function production on every backend
 # :bottom and :right share the corner cell; k sized for y+ = 50 at the closest face (log branch, else Pk = 0)
@@ -28,21 +25,21 @@ empty_on(bcs, names) = map(bc -> any(n -> patch_index(bc) == boundary_index(WF.b
 
 function wf_model(tb; rho=1.0)
     m = backend_mesh(tb, WF)
-    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1e-5, rho=rho), turbulence=RANS{KOmega}(),
-        energy=Energy{Isothermal}(), domain=m)
-    initialise!(model.momentum.U, WF_U)
+    model = declare(Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5, rho=rho), turbulence=KOmega(),
+        domain=m))
+    initialise!(model.flow.U, WF_U)
     initialise!(model.turbulence.k, WF_K)
     initialise!(model.turbulence.nut, WF_K/1000)
     m, model
 end
 
-wf_data(m, model, bcs; Uf=FaceVectorField(m)) = D.bind_data(bcs, (; model.fluid.rho, model.fluid.nu,
-    model.momentum.U, Uf, model.turbulence.k), m)
+wf_data(m, model, bcs; Uf=FaceVectorField(m)) = D.bind_data(bcs, (; model.material.rho, model.material.nu,
+    model.flow.U, Uf, model.turbulence.k), m)
 
 # the wall velocity is read from the face values of U
 function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     m, model = wf_model(tb; kw...)
-    bcs = assign(region=m, (k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).k
+    bcs = bind_patches((k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).k
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
     P = ScalarField(m)
@@ -68,13 +65,13 @@ end
     m, model = wf_model(TB)
     nut = model.turbulence.nut
     bottom_nut(bcs) = (nutf = FaceScalarField(m);
-        correct_boundaries!(m, nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0, cfg(TB));
+        correct_boundaries!(m, nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0);
         Array(nutf.values)[patch_faces(bcs[boundary_index(WF.boundaries, :bottom)])])
-    nbcs = assign(region=m, (nut=[n === :bottom ? NutWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
+    nbcs = bind_patches((nut=[n === :bottom ? NutWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).nut
     @test isempty(bottom_nut(empty_on(nbcs, (:bottom,))))
     @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
-    mbcs = assign(region=m, (nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
+    mbcs = bind_patches((nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).nut
     bottom_nut(mbcs)
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
@@ -93,16 +90,15 @@ function bounded(tb)
     m = backend_mesh(tb, BND)
     phi = ScalarField(m)
     initialise!(m, phi, wavy)
-    config = cfg(tb)
     MP.bound!(m, phi)
-    m, phi, config
+    m, phi
 end
 
 @testset "bound! is a Jacobi update; ghosts take their owners' value" begin
-    r = on_backend(tb -> gather_cells(tb, bounded(tb)[1:2]...); rtol=1e-14)
+    r = on_backend(tb -> gather_cells(tb, bounded(tb)...); rtol=1e-14)
     @test maxdiff(r, BND_REF) <= 1e-14*scale(r)
     if is_distributed(TB)
-        m, phi, config = bounded(TB)
+        m, phi = bounded(TB)
         @test check_ghosts(m, phi) == 0
     end
 end
@@ -115,22 +111,20 @@ if !is_distributed(TB)
         cp, gamma = 1005.0, 1.4
         R = cp*(1 - 1/gamma)
         Tw(t) = 300.0 + 10.0t
-        for energy ∈ (Energy{SensibleEnthalpy}(Tref=0.0), Energy{InternalEnergy}(Tref=0.0))
-            model = Physics(time=Steady(), fluid=Fluid{Compressible}(nu=1e-5, cp=cp, gamma=gamma, Pr=0.7),
-                turbulence=RANS{Laminar}(), energy=energy, domain=m)
+        for energy ∈ (SensibleEnthalpy(Tref=0.0), InternalEnergy(Tref=0.0))
+            model = declare(Physics(time=Steady(), flow=Compressible(), material=IdealGas(nu=1e-5, cp=cp, gamma=gamma),
+                energy=energy, domain=m))
             w = [0.0, 0.0, 0.0]
-            bcs = assign(region=m, (U=[Wall(n, w) for n ∈ SIDES], p=[Zerogradient(n) for n ∈ SIDES],
+            bcs = bind_patches((U=[Wall(n, w) for n ∈ SIDES], p=[Zerogradient(n) for n ∈ SIDES],
                 he=[DirichletFunction(:left, (x, t, i) -> cp*(300.0 + 10.0t)), Zerogradient(:right), Zerogradient(:bottom),
-                    Zerogradient(:top)]))
-            config = Configuration(solvers=(;), schemes=(;), boundaries=bcs, hardware=backend_hardware(TB),
-                runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+                    Zerogradient(:top)]), m)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
-            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.fluid.cp.values, model.fluid.gamma.values)
+            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.material.cp.values, model.material.gamma.values)
             Psif = FaceScalarField(m)
-            MP.thermo_Psi!(model, Psif, 5.0, config)
+            MP.thermo_Psi!(model, Psif, 5.0, (; boundaries=bcs))
             # internal energy reads the same functor value as cv*T
-            T = energy isa Energy{SensibleEnthalpy} ? Tw(5.0) : gamma*Tw(5.0)
+            T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
             @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
         end
     end
@@ -138,16 +132,15 @@ if !is_distributed(TB)
     @testset "Sutherland viscosity; test_material" begin
         m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
-        model = Physics(time=Steady(), fluid=Fluid{WeaklyCompressible}(nu=Viscosity{SutherlandViscosity}(mu_ref=mu,
-            T_ref=Tr, S=S), cp=1000.0, gamma=1.4, Pr=0.7), turbulence=RANS{Laminar}(),
-            energy=Energy{SensibleEnthalpy}(Tref=Tr), domain=m)
-        initialise!(model.fluid.rho, 2.0)
-        (; nu, nuf, rho) = model.fluid
+        model = declare(Physics(time=Steady(), flow=WeaklyCompressible(), material=IdealGas(mu=Sutherland(mu_ref=mu,
+            T_ref=Tr, S=S), cp=1000.0, gamma=1.4), energy=SensibleEnthalpy(Tref=Tr), domain=m))
+        initialise!(model.material.rho, 2.0)
+        (; nu, nuf, rho) = model.material
         gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuf, rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
             XCALibre.ModelFramework.update!(gas)
-            @test all(Array(model.fluid.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
+            @test all(Array(model.material.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
         TB.name === :cpu && foreach(XCALibre.Testing.test_material, (XCALibre.params(model.material),
             MP.Newtonian(nu=1e-3), MP.ConductingSolid(8000.0, 500.0, 16.0)))
@@ -156,10 +149,9 @@ end
 
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
 function lke_fields(tb)
-    model, config, kw = incompressible(tb; iterations=4, turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true)
-    cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
-    m, t = model.domain, model.turbulence
-    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, m, f.values) for f ∈ (t.k, t.omega, t.kl, t.nut))...)]
+    model, config, kw = incompressible(tb; iterations=4, turbulence=KOmegaLKE(Tu=0.01), variant=true)
+    sim = run!(Simulation(model, config; kw...))
+    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, model.domain, sim[n].values) for n ∈ (:k, :omega, :kl, :nut))...)]
 end
 @testset "KOmegaLKE matches the serial run" begin
     on_backend(lke_fields; rtol=1e-8)
@@ -170,19 +162,13 @@ if TB.name === :cpu
     # G1: after a rebuilt setup, a restored snapshot repeats the steps that followed it, bitwise
     @testset "every built-in model passes test_model" begin
         for t ∈ MODELS
-            test_model(t, () -> (t isa LES ? les : incompressible)(TB; iterations=4, turbulence=t)[1:2])
+            test_model(t, () -> (t isa AbstractLESModel ? les : incompressible)(TB; iterations=4, turbulence=t))
         end
         for e ∈ (SensibleEnthalpy, InternalEnergy)
-            test_model(Energy{e}(Tref=288.15), () -> compressible(TB; iterations=4, energy=e)[1:2])
+            test_model(e(Tref=288.15), () -> compressible(TB; iterations=4, energy=e))
         end
-        test_model(Energy{Conduction}(), () -> conduction(TB; iterations=4, transient=true)[1:2])
-        test_model(Energy{TotalEnergy}(), () -> godunov(TB; iterations=4, energy=Energy{TotalEnergy}())[1:2])
-    end
-
-    @testset "Godunov with energy = TotalEnergy() is today's supersonic case" begin
-        run(energy) = (c = godunov(TB; iterations=3, energy); cd(() -> run!(Simulation(c[1], c[2]; c[3]...)), mktempdir()))
-        a, b = run(Energy{SensibleEnthalpy}(Tref=0.0)), run(Energy{TotalEnergy}())
-        @test all(n -> a[n].values == b[n].values, (:p, :T, :rhoE)) && a[:U].x.values == b[:U].x.values
+        test_model(Conduction(), () -> conduction(TB; iterations=4, transient=true))
+        test_model(TotalEnergy(), () -> godunov(TB; iterations=4))
     end
 
     @testset "schedule independence: bound! and the MFaceBased limiter" begin
@@ -224,43 +210,37 @@ if TB.name === :cpu
     const LKEM = test_mesh_2d(16, 8; lengths=(0.06, 0.02))
     const LKE = (nu=1.48e-5, U=5.4, k=0.0575, kl=0.0115, ω=275.0, a=20.0, b=40.0)
     function lke_setup(turbulence)
-        model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=LKE.nu), turbulence=turbulence,
-            energy=Energy{Isothermal}(), domain=LKEM)
+        model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=LKE.nu), turbulence=turbulence,
+            domain=LKEM)
         (; k, kl, ω) = LKE
-        bcs = assign(region=LKEM, (
+        lke = turbulence isa KOmegaLKE
+        boundaries = (
             U=[Dirichlet(:left, [LKE.U, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Extrapolated(:top)],
             p=[Zerogradient(:left), Dirichlet(:right, 0.0), Wall(:bottom), Extrapolated(:top)],
             k=[Dirichlet(:left, k), Zerogradient(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)],
-            kl=[Dirichlet(:left, kl), Zerogradient(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)],
             omega=[Dirichlet(:left, ω), Zerogradient(:right), OmegaWallFunction(:bottom), Extrapolated(:top)],
-            nut=[Dirichlet(:left, k/ω), Extrapolated(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)]))
-        schemes = (U=Schemes(divergence=LUST), p=Schemes(gradient=Gauss), k=Schemes(divergence=LUST), y=Schemes(),
-            kl=Schemes(divergence=LUST), omega=Schemes(divergence=LUST, gradient=LeastSquares))
+            nut=[Dirichlet(:left, k/ω), Extrapolated(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)],
+            (lke ? (; kl=[Dirichlet(:left, kl), Zerogradient(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)]) : (;))...)
+        schemes = (U=Schemes(divergence=LUST()), p=Schemes(gradient=Gauss()), k=Schemes(divergence=LUST()), y=Schemes(),
+            omega=Schemes(divergence=LUST(), gradient=LeastSquares()), (lke ? (; kl=Schemes(divergence=LUST())) : (;))...)
         s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=relax, rtol=1e-2)
-        solvers = (U=s(0.7), p=s(0.2), kl=s(0.3), k=s(0.3), omega=s(0.3),
-            y=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, rtol=1e-3, relax=0.9))
-        config = Configuration(solvers=solvers, schemes=schemes, hardware=backend_hardware(SERIAL), boundaries=bcs,
-            runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
-        (; U, p) = model.momentum
-        initialise!(U, (x, y, z) -> SVector(LKE.U + LKE.a*x + LKE.b*y, -LKE.a*y, 0.0))
-        initialise!(p, 0.0)
-        initialise!(model.turbulence.k, k)
-        initialise!(model.turbulence.omega, ω)
-        initialise!(model.turbulence.nut, k/ω)
-        turbulence isa RANS{KOmegaLKE} && initialise!(model.turbulence.kl, kl)
-        fill!(model.momentum.mdotf.values, 0)
-        # the region binds the wall functions' fields by name
-        region = Region(:main, LKEM, Clock(), XCALibre.ModelPhysics.physics_fields(model), config)
-        model, first(XCALibre.Driver.bind_model(model.turbulence.params, region))
+        solvers = (U=s(0.7), p=s(0.2), k=s(0.3), omega=s(0.3),
+            y=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, rtol=1e-3, relax=0.9),
+            (lke ? (; kl=s(0.3)) : (;))...)
+        initial = (U=x -> SVector(LKE.U + LKE.a*x[1] + LKE.b*x[2], -LKE.a*x[2], 0.0), p=0.0, k, omega=ω, nut=k/ω,
+            (lke ? (; kl) : (;))...)
+        sim = Simulation(model, Configuration(; solvers, schemes, boundaries, initial); runtime=Runtime(iterations=1),
+            output=nothing)
+        sim, only(m for m ∈ sim.algorithm.models if m.params isa typeof(turbulence))
     end
 
     @testset "∇ω uses the omega gradient scheme: KOmegaSST" begin
-        _, rans = lke_setup(RANS{KOmegaSST}(walls=(:bottom,)))
+        _, rans = lke_setup(KOmegaSST())
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
     end
 
     @testset "KOmegaLKE: diffusivities, production double contraction, ∇ω scheme" begin
-        model, rans = lke_setup(RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)))
+        _, rans = lke_setup(KOmegaLKE(Tu=0.01))
         @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
         gradU = rans.∇U
         grad!(gradU) # the solver's refresh, which models read
@@ -295,14 +275,13 @@ if TB.name === :cpu
     function viscous_work(γ, μ; moving=false, slip=false, updown=1)
         Uw = moving ? γ*0.01 : 0.0
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
-        bcs = assign(region=VWM, (U=[Zerogradient(:left), Zerogradient(:right), walls...],)).U
-        config = cfg(SERIAL)
+        bcs = bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U
         U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
         gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
         interpolate!(VWM, Uf, U)
-        correct_boundaries!(VWM, Uf, U, bcs, 0.0, config)
+        correct_boundaries!(VWM, Uf, U, bcs, 0.0)
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
@@ -333,7 +312,6 @@ if TB.name === :cpu
     @testset "face value of a divergence scheme equals the implicit operator's face flux" begin
         mesh = test_mesh_2d(12, 10; jitter=0.15)
         (; cells, faces) = mesh
-        config = cfg(SERIAL)
         phi = ScalarField(mesh); phi.values .= 0.5 .+ 0.4sin.(1:length(cells))
         mdotf = FaceScalarField(mesh); mdotf.values .= cos.(3.0 .* (1:length(faces)))
         nb = length(mesh.boundary_cellsID)
@@ -364,7 +342,7 @@ if TB.name === :cpu
     @testset "second-order kinetic-energy face value" begin
         mesh = test_mesh_2d(12, 10)
         (; cells, faces, boundary_cellsID) = mesh
-        bcs = assign(region=mesh, (he=[Zerogradient(n) for n ∈ SIDES],))
+        bcs = bind_patches((he=[Zerogradient(n) for n ∈ SIDES],), mesh)
         a, x0 = SVector(3.0, -7.0, 0.0), SVector(0.4, 0.6, 0.0)
         mdotf = FaceScalarField(mesh); mdotf.values .= cos.(5.0 .* (1:length(faces)))
         nb = length(boundary_cellsID)
@@ -395,8 +373,8 @@ if TB.name === :cpu
     # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
     @testset "kinetic-energy gradient across a periodic seam" begin
         mesh = test_mesh_2d(12, 10)
-        lr = construct_periodic(mesh, SERIAL.hardware.backend, :left, :right)
-        bcs = assign(region=mesh, (he=[lr..., Zerogradient(:bottom), Zerogradient(:top)],))
+        lr = D.periodic_pair(Periodic(:left, :right), mesh)
+        bcs = bind_patches((he=[lr..., Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
         g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.he)
@@ -410,26 +388,22 @@ if TB.name === :cpu
         gamma, cp, T, p = 1.4, 1005.0, 1000.0, 1e5
         Umag = 2sqrt(gamma*cp*(1 - 1/gamma)*T)
         U = [Umag, 0.0, 0.0]
-        model = Physics(time=Steady(), fluid=Fluid{Compressible}(nu=0.0, cp=cp, gamma=gamma, Pr=0.7),
-            turbulence=RANS{Laminar}(), energy=Energy{SensibleEnthalpy}(Tref=0.0), domain=mesh)
-        bcs = assign(region=mesh, (U=[Dirichlet(:inlet, U), Zerogradient(:outlet), Zerogradient(:top), Slip(:wall)],
+        model = Physics(time=Steady(), flow=Compressible(), material=IdealGas(nu=0.0, cp=cp, gamma=gamma),
+            energy=SensibleEnthalpy(Tref=0.0, T_limits=(800.0, 3000.0)), domain=mesh)
+        boundaries = (U=[Dirichlet(:inlet, U), Zerogradient(:outlet), Zerogradient(:top), Slip(:wall)],
             p=[Dirichlet(:inlet, p), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)],
-            he=[FixedTemperature(:inlet, T=T, Enthalpy(cp=cp, Tref=0.0)), Zerogradient(:outlet), Zerogradient(:top),
-                Zerogradient(:wall)]))
+            he=[FixedTemperature(:inlet, T), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)])
         s(relax; kw...) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=relax, rtol=0.0,
             atol=1e-2; kw...)
-        solvers = (U=s(0.7), p=s(0.3; limit=(0.5p, 5p)), he=s(0.3; limit=(800.0, 3000.0)))
-        schemes = (U=Schemes(divergence=Upwind), p=Schemes(divergence=Upwind), he=Schemes(divergence=LinearUpwind, limiter=CellBased()))
-        hw = backend_hardware(SERIAL)
-        config = Configuration(; solvers, schemes, boundaries=bcs, hardware=hw, runtime=Runtime(iterations=700, write_interval=-1, time_step=1))
-        initialise!(model.momentum.U, U)
-        initialise!(model.momentum.p, p)
-        initialise!(model.energy.T, T)
-        r = run!(model, config; progress=false)
-        Uc = model.momentum.U
-        T0 = @. model.energy.T.values + (Uc.x.values^2 + Uc.y.values^2)/(2cp)
-        @test last(r.p) < 1e-6
-        @test maximum(model.energy.T.values) > 1.25T # the shock is there
+        solvers = (U=s(0.7), p=s(0.3; limit=(0.5p, 5p)), he=s(0.3))
+        schemes = (U=Schemes(divergence=Upwind()), p=Schemes(divergence=Upwind()),
+            he=Schemes(divergence=LinearUpwind(), limiter=CellBased()))
+        config = Configuration(; solvers, schemes, boundaries, initial=(U=U, p=p, T=T))
+        sim = run!(Simulation(model, config; runtime=Runtime(iterations=700), output=nothing))
+        Uc, Tc = sim[:U], sim[:T]
+        T0 = @. Tc.values + (Uc.x.values^2 + Uc.y.values^2)/(2cp)
+        @test last(sim.log.p.initial_residual) < 1e-6
+        @test maximum(Tc.values) > 1.25T # the shock is there
         @test maximum(abs, T0 ./ (T + Umag^2/(2cp)) .- 1) < 1e-4 # upwind K: 3e-2 to 5e-2; h and K limited apart: 5e-3
     end
 
@@ -441,18 +415,15 @@ if TB.name === :cpu
         nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
         hN = (3nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
         UN = 25.53e-5/0.51/hN
-        model = Physics(momentum=Momentum{EFM}(; σ=σ, β=1, θm=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))), time=Transient(),
-            fluid=Fluid{Incompressible}(; nu=nu, rho=rho), turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=mesh)
+        model = Physics(time=Transient(), flow=EFM(sigma=σ, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
+            material=Newtonian(nu=nu, rho=rho), domain=mesh)
         ex = (Extrapolated(:right), Extrapolated(:bottom), Extrapolated(:top))
-        bcs = assign(region=mesh, (U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), ex...], h=[Dirichlet(:left, 1.5hN), ex...]))
         s() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-11, relax=1.0, rtol=0.0, atol=1e-12)
-        config = Configuration(solvers=(U=s(), h=s()), schemes=(U=Schemes(time=Euler, divergence=Upwind),
-            h=Schemes(time=Euler, divergence=LUST)), runtime=Runtime(iterations=round(Int, tend/dt), time_step=dt,
-            write_interval=-1), hardware=backend_hardware(SERIAL), boundaries=bcs)
-        initialise!(model.momentum.U, [UN, 0.0, 0.0])
-        initialise!(model.momentum.h, hN)
-        run!(model, config, inner_loops=2, progress=false)
-        model.momentum.h.values./hN, model.momentum.U.x.values./UN
+        config = Configuration(solvers=(U=s(), h=s()), schemes=(U=Schemes(divergence=Upwind()), h=Schemes(divergence=LUST())),
+            boundaries=(U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), ex...], h=[Dirichlet(:left, 1.5hN), ex...]),
+            initial=(U=[UN, 0.0, 0.0], h=hN))
+        sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
+        sim[:h].values./hN, sim[:U].x.values./UN
     end
 
     @testset "film steady state independent of Δt; σ = 0 survives a localised initial residual" begin
@@ -468,7 +439,6 @@ if TB.name === :cpu
     # NEW SECTION: mixture slip velocity
     @testset "mixture: property blend, DUm/Dt, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
-        config = (hardware=backend_hardware(SERIAL),)
         alpha, prop = ScalarField(mesh), ScalarField(mesh)
         for a ∈ (0.0, 0.5, 1.0)
             initialise!(alpha, a)
@@ -477,7 +447,7 @@ if TB.name === :cpu
         end
         U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
         initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
-        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01, config)
+        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
         @test all(isapprox.(DUmDt.y.values, 10; rtol=1e-10))
 
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
@@ -493,7 +463,7 @@ if TB.name === :cpu
         initialise!(DUmDt, [0.0, 0.0, 0.0])
         c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard
-            XCALibre.Solvers.compute_Ur!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau), config)
+            XCALibre.Solvers.compute_Ur!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
         end
         @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
         @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))
@@ -522,20 +492,20 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: contracts over every registered turbulence model
-    model_name(m) = nameof(typeof(m).parameters[1])
+    model_name(m) = nameof(typeof(m))
     @testset "the model table covers every registered RANS and LES model" begin
         @test Set(nameof.([subtypes(AbstractRANSModel); subtypes(AbstractLESModel)])) == Set(model_name.(MODELS))
     end
 
     @testset "LES models refuse a steady time model" begin
         mesh = test_mesh_2d(3, 3)
-        physics(time, turbulence) = Physics(time=time, fluid=Fluid{Incompressible}(nu=1e-3), turbulence=turbulence,
-            energy=Energy{Isothermal}(), domain=mesh)
-        for les ∈ filter(m -> m isa LES, MODELS)
-            @test_throws ArgumentError physics(Steady(), les)
-            @test physics(Transient(), les) isa Physics
+        checked(time, turbulence) = XCALibre.check_physics(Physics(; time, flow=Incompressible(),
+            material=Newtonian(nu=1e-3), turbulence, domain=mesh))
+        for les ∈ filter(m -> m isa AbstractLESModel, MODELS)
+            @test_throws ArgumentError checked(Steady(), les)
+            @test checked(Transient(), les) === nothing
         end
-        @test physics(Steady(), RANS{Laminar}()) isa Physics
+        @test checked(Steady(), Laminar()) === nothing
     end
 
     # Float64 literals or coefficients would promote Float32 arithmetic
@@ -543,7 +513,7 @@ if TB.name === :cpu
         mesh32 = test_mesh_2d(10, 8; jitter=0.15, float_type=Float32)
         for m ∈ MODELS
             @testset "$(model_name(m)) coefficients" begin
-                p = XCALibre.ModelFramework.Declared(m.args, mesh32).params
+                p = XCALibre.ModelFramework.Declared(m, mesh32).params
                 @test all(f -> !(getfield(p, f) isa AbstractFloat) || getfield(p, f) isa Float32, fieldnames(typeof(p)))
             end
         end

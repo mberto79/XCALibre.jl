@@ -66,7 +66,7 @@ function potential_flow!(
     # a ghost cell has only part of its face list, so its reconstructed value is local-only
     exchange!(mesh, U)
     interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, boundaries.U, time_value, potential_config)
+    correct_boundaries!(mesh, Uf, U, boundaries.U, time_value)
 
     return (; residual, flux=phif, potential=Phi)
 end

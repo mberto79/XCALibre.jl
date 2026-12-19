@@ -2,8 +2,7 @@
     test_monitor(monitor, case)
 
 Conformance tests of a monitor (`?AbstractMonitor` has the contract) in a run of `case()`, which
-returns a fresh `(model, config)` (e.g. [`cavity_case`](@ref)). `monitor` is an `AbstractMonitor`, or
-a function of the case's model that makes one (today's monitors take field objects). Checks:
+returns fresh arguments of `Simulation`, `(model, config, keywords)` (e.g. [`cavity_case`](@ref)). Checks:
 
 - it binds: `setup` returns an `AbstractMonitor` and its `every`, `start` and `stop` are schedules;
 - in the run, its series has one line per due step of an iteration schedule (header aside), and
@@ -13,13 +12,10 @@ a function of the case's model that makes one (today's monitors take field objec
 - with state, `checkpoint_state` is a `NamedTuple` of numbers and arrays, and `restore_state!`
   puts back the state an update changed.
 """
-function test_monitor(monitor, case)
-    @testset "test_monitor $(monitor isa AbstractMonitor ? nameof(typeof(monitor)) : "made from the model")" begin
+function test_monitor(monitor::AbstractMonitor, case)
+    @testset "test_monitor $(nameof(typeof(monitor)))" begin
         cd(mktempdir()) do
-            model, config = case()
-            m = monitor isa AbstractMonitor ? monitor : monitor(model)
-            c = config
-            sim = Simulation(model, Configuration(; c.schemes, c.solvers, c.runtime, c.hardware, c.boundaries, postprocess=[m]))
+            sim = bound(case(); monitors=(monitor,))
             @test length(sim.monitors) == 1
             s = only(sim.monitors)
             b, region = s.monitor, sim.region

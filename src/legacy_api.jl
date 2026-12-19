@@ -271,7 +271,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, overwrite::Bool=false, kwargs...)
     (; runtime, hardware) = config
     _check_keywords(kwargs)
-    model = declare(_in_si(model))
+    model = declare(model)
     algorithm = _legacy_algorithm(model; kwargs...)
     algorithm isa Godunov && (algorithm = Godunov(; (k => config.schemes[k] for k ∈ (:flux, :reconstruction, :time_stepping)
         if haskey(config.schemes, k))...))

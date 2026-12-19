@@ -13,16 +13,15 @@ const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM 
 
 # NEW SECTION: wall distance
 wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
-    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), runtime=Runtime(iterations=1, write_interval=-1, time_step=1),
+    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), runtime=Runtime(iterations=1),
     hardware=backend_hardware(tb), boundaries=(;))
 
 function wall_y(tb, mesh, walls; method=MeshWave())
     m = backend_mesh(tb, mesh)
-    model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1.0), turbulence=RANS{KOmegaSST}(walls=walls,
-        wall_distance=method), energy=Energy{Isothermal}(), domain=m)
-    config = wall_distance!(method, model.turbulence.y, m, walls, wall_config(tb))
-    is_distributed(tb) && @test check_ghosts(m, model.turbulence.y) == 0
-    host_cells(tb, m, model.turbulence.y)
+    y = ScalarField(m)
+    wall_distance!(method, y, m, walls, wall_config(tb))
+    is_distributed(tb) && @test check_ghosts(m, y) == 0
+    host_cells(tb, m, y)
 end
 
 # brute force over the wall faces
@@ -57,8 +56,7 @@ const MW_RTOL = TB.name === :mpi ? 0.0 : 1e-12 # distributed MeshWave reads the 
             initialise!(phi, -1.0); initialise!(y, 1.0)
             XCALibre.Calculate.normal_distance!(y, phi, Grad(phi; mesh=square, bcs=Prefilled()))
             @test all(iszero, y.values) # a negative estimate clamps to zero
-            @test RANS{KOmegaSST}(walls=(:wall,)).args.wall_distance isa MeshWave
-            @test RANS{KOmegaLKE}(Tu=0.01, walls=(:wall,), wall_distance=Poisson()).args.wall_distance isa Poisson
+            @test KOmegaSST().wall_distance isa MeshWave && KOmegaLKE(Tu=0.01, wall_distance=Poisson()).wall_distance isa Poisson
             @test Poisson().iterations == 1000 && Poisson(iterations=50).iterations == 50
             @test_throws ErrorException XCALibre.Calculate.wall_distance_BCs(square, (:missing_wall,), wall_config(SERIAL))
         end
@@ -71,8 +69,8 @@ function moved_slab()
     s.node_coords .+= Ref(SVector(1.0, 2.0, 3.0)) # origin outside: a box started from zero would show
     compute_geometry!(s)
 end
-slab_bcs(m) = assign(region=m, (U=[Wall(:left, [0.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
-    Zerogradient(:top), Empty(:back), Empty(:front)],)).U
+slab_bcs(m) = bind_patches((U=[Wall(:left, [0.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
+    Zerogradient(:top), Empty(:back), Empty(:front)],), m).U
 coord_extrema(mesh) = (SVector{3}(ntuple(d -> minimum(c[d] for c ∈ mesh.node_coords), 3)),
     SVector{3}(ntuple(d -> maximum(c[d] for c ∈ mesh.node_coords), 3)))
 
@@ -143,14 +141,11 @@ end
 # NEW SECTION: reordering
 function conduction(tb, mesh)
     m = backend_mesh(tb, mesh)
-    model = Physics(time=Steady(), solid=Solid{Uniform}(k=1.0), energy=Energy{Conduction}(), domain=m)
-    config = Configuration(solvers=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
-        rtol=1e-13, atol=1e-14, itmax=20000), schemes=Schemes(time=SteadyState, laplacian=Linear),
-        runtime=Runtime(iterations=1, write_interval=-1, time_step=1), hardware=backend_hardware(tb),
-        boundaries=assign(region=m, (T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)))
-    initialise!(model.energy.T, 0.0)
-    run!(Simulation(model, config))
-    host_cells(tb, m, model.energy.T)
+    model = Physics(time=Steady(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+        rtol=1e-13, atol=1e-14, itmax=20000),), schemes=(T=Schemes(),), initial=(T=0.0,),
+        boundaries=(T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],))
+    host_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=1), output=nothing))[:T])
 end
 
 function consistent_connectivity(m)
@@ -243,8 +238,8 @@ if TB.name === :cpu
         end
 
         @testset "boundary assignment requires each patch exactly once" begin
-            @test patch_index.(assign(region=foam3, (T=[Dirichlet(:walls, 0.0), Dirichlet(:top, 1.0)],)).T) == (1, 2)
-            err = try assign(region=foam3, (T=[Dirichlet(:walls, 0.0), Dirichlet(:walls, 1.0)],)); nothing catch e; e end
+            @test patch_index.(bind_patches((T=[Dirichlet(:walls, 0.0), Dirichlet(:top, 1.0)],), foam3).T) == (1, 2)
+            err = try bind_patches((T=[Dirichlet(:walls, 0.0), Dirichlet(:walls, 1.0)],), foam3); nothing catch e; e end
             @test err isa ArgumentError
             @test contains(sprint(showerror, err), "missing top") && contains(sprint(showerror, err), "assigned more than once walls")
         end

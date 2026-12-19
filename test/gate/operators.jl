@@ -7,7 +7,7 @@ const EQ = XCALibre.Equations
 const MP = XCALibre.ModelPhysics
 
 cfg(tb) = Configuration(solvers=(;), schemes=(U=Schemes(),), boundaries=nothing, hardware=backend_hardware(tb),
-    runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+    runtime=Runtime(iterations=1))
 const CFG = cfg(SERIAL)
 
 # face flux u(x_f)⋅n A on a host, GPU or distributed mesh
@@ -47,15 +47,15 @@ function convection(tb, scheme, vector)
     mdotf = face_flux(m, uflow)
     if vector
         U = VectorField(m); initialise!(m, U, Uwave)
-        bcs = assign(region=m, (U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
-            Symmetry(:top)],)).U
+        bcs = bind_patches((U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
+            Symmetry(:top)],), m).U
         g = Grad(U; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = (Divergence{scheme}(mdotf, U, g.result) == Source(VectorField(m))) → VectorEquation(m, bcs)
         discretise!(m, eqn, U, config)
         [SVector(x, y) for (x, y) ∈ zip(gather_cells(tb, m, eqn.equation.bx), gather_cells(tb, m, eqn.equation.by))]
     else
         φ = ScalarField(m); initialise!(m, φ, φwave)
-        bcs = assign(region=m, (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Neumann(:top, 0.5)],)).phi
+        bcs = bind_patches((phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Neumann(:top, 0.5)],), m).phi
         g = Grad(φ; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = (Divergence{scheme}(mdotf, φ, g.result) - Laplacian{Linear}(ConstantScalar(0.01), φ) == Source(ScalarField(m))
             ) → ScalarEquation(m, bcs)
@@ -100,8 +100,8 @@ end
 # ∇·(ν dev2((∇U)ᵀ)) with face and cell viscosity, and the viscous work; ∇U from grad! (ghost gradients exchanged)
 function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), outlet=Outlet(:right), periodic=false)
     m = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:bottom, :top)] : ())
-    sides = periodic ? construct_periodic(is_distributed(tb) ? m : mesh, tb.hardware.backend, :bottom, :top) : sides
-    BCs = assign(region=m, (U=[inlet, outlet, sides...],)).U
+    sides = periodic ? periodic_pair(Periodic(:bottom, :top), m) : sides
+    BCs = bind_patches((U=[inlet, outlet, sides...],), m).U
     config = cfg(tb)
     U, nuc = VectorField(m), ScalarField(m)
     initialise!(m, U, Uwave); initialise!(m, nuc, νwave)
@@ -157,13 +157,13 @@ end
 
 is_distributed(TB) && @testset "node values with periodic pairs on ranks: refused" begin
     m = backend_mesh(TB, QUAD; periodic_patches=[(:bottom, :top)])
-    @test_throws ArgumentError NodeView(ScalarField(m); mesh=m, bcs=construct_periodic(m, TB.hardware.backend, :bottom, :top))
+    @test_throws ArgumentError NodeView(ScalarField(m); mesh=m, bcs=periodic_pair(Periodic(:bottom, :top), m))
 end
 
 # A and b of Divergence{scheme} on a uniform-flux quad mesh with a gradient of φ (host)
 const STEP = test_mesh_2d(16, 16)
 function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
-    BCs = assign(region=STEP, (phi=bcs,)).phi
+    BCs = bind_patches((phi=bcs,), STEP).phi
     g = Grad(φ; mesh=STEP, limiter, bcs=BCs); grad!(g)
     eqn = (Divergence{scheme}(face_flux(STEP, _ -> SVector(1.0, 0.6, 0.0)), φ, g.result) == Source(ConstantScalar(0.0))
         ) → ScalarEquation(STEP, BCs)
@@ -189,13 +189,13 @@ if TB.name === :cpu
         zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
         clock = Clock(Float64; dt)
         φ0 = ScalarField(mesh); φ0.values .= sin.(1:n)
-        eqn = (Time{ToyTime}(rho, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, assign(region=mesh, (phi=zg,)).phi)
+        eqn = (Time{ToyTime}(rho, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bind_patches((phi=zg,), mesh).phi)
         discretise!(mesh, eqn, φ0, CFG; rho_prev=rho0, clock)
         @test diag(dense(eqn.equation.A)) ≈ 3rho.values .* V ./ dt
         @test eqn.equation.b ≈ 2rho0.values .* φ0.values .* V ./ dt
         U0 = VectorField(mesh); U0.x.values .= cos.(1:n); U0.y.values .= sin.(1:n)
         U = VectorField(mesh)
-        veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(mesh, assign(region=mesh, (U=zg,)).U)
+        veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bind_patches((U=zg,), mesh).U)
         discretise!(mesh, veqn, U0, CFG; rho_prev=rho0, clock)
         @test diag(dense(XCALibre.ModelFramework._A0(veqn))) ≈ 3rho.values .* V ./ dt
         @test veqn.equation.bx ≈ 2rho0.values .* U0.x.values .* V ./ dt && veqn.equation.by ≈ 2rho0.values .* U0.y.values .* V ./ dt
@@ -215,9 +215,9 @@ if TB.name === :cpu
         vlevel(t) = (v = VectorField(mesh); v.y.values .= φ(t); v)
         one_ = ConstantScalar(1.0)
         zg = [Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)]
-        eqn = (Time{BDF2}(one_, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, assign(region=mesh, (phi=zg,)).phi)
+        eqn = (Time{BDF2}(one_, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bind_patches((phi=zg,), mesh).phi)
         U = VectorField(mesh)
-        veqn = (Time{BDF2()}(one_, U) == Source(VectorField(mesh))) → VectorEquation(mesh, assign(region=mesh, (U=zg,)).U)
+        veqn = (Time{BDF2()}(one_, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bind_patches((U=zg,), mesh).U)
         for (history, rate) ∈ ((2, 2a .* t2 .+ c), (1, (φ(t2) .- φ(t1)) ./ (t2 - t1)))
             clock.history = history
             discretise!(mesh, eqn, (level(t1), level(t0)), CFG; rho_prev=(one_, one_), clock)
@@ -229,7 +229,7 @@ if TB.name === :cpu
 
     @testset "Laplacian: assembled A and b against hand values; +Laplacian negates them" begin
         mesh = test_mesh_2d(3, 3) # unit square: internal Γ A/δ = 1, boundary δ = 1/6 gives 2
-        bcs = assign(region=mesh, (T=[Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)],)).T
+        bcs = bind_patches((T=[Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)],), mesh).T
         function system(sign)
             T = ScalarField(mesh)
             lap = Laplacian{Linear}(ConstantScalar(1.0), T)
@@ -254,12 +254,12 @@ if TB.name === :cpu
         ∇²φ(c) = -π^2*((2 + s^2)*φe(c) + 2s*cos(π*(c[1] - s*c[2]))*cos(π*c[2]))
         function err(L, n)
             mesh = test_mesh_2d(n, n; skew=s)
-            bcs = assign(region=mesh, (φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],)).φ
+            bcs = bind_patches((φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],), mesh).φ
             φ, q = ScalarField(mesh), ScalarField(mesh)
             q.values .= ∇²φ.(mesh.cells.centre)
             solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
             e = Equation(-Laplacian(ConstantScalar(1.0), φ) == -Source(q); name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=L),
-                runtime=Runtime(iterations=1, write_interval=-1, time_step=1), grad=Grad(φ; mesh, bcs))
+                runtime=Runtime(iterations=1), grad=Grad(φ; mesh, bcs))
             foreach(_ -> solve!(e), 1:30)
             maximum(abs, φ.values .- φe.(mesh.cells.centre))
         end
@@ -324,7 +324,7 @@ if TB.name === :cpu
 
     # per direction: (nzval, b, A x - b) of Divergence{scheme} with boundary conditions and a zero gradient
     function bc_rows(mesh, scheme, bcs, vector)
-        BCs = assign(region=mesh, (phi=bcs,)).phi
+        BCs = bind_patches((phi=bcs,), mesh).phi
         mdotf = face_flux(mesh, _ -> U0)
         rows(A, x, b) = (copy(get_sparse_fields(A)[1]), copy(b), residual(A, x, b))
         if vector
@@ -428,7 +428,7 @@ if TB.name === :cpu
         gradU = Grad(U; mesh, bcs=Prefilled())
         foreach(i -> gradU.result[i] = GS, eachindex(mesh.cells))
         nu = FaceScalarField(mesh); nu.values .= [1 + c*f[1] for f ∈ mesh.face_centre]
-        BCs = assign(region=mesh, (U=bcs,)).U
+        BCs = bind_patches((U=bcs,), mesh).U
         s = stress_source(nu, gradU, BCs, zero(TF), CFG)
         s, U, gradU, nu, BCs
     end
@@ -472,7 +472,7 @@ if TB.name === :cpu
         A = @SMatrix [1.0 2.0 0.0; -1.0 0.5 0.0; 0.0 0.0 0.0]
         foreach(i -> tensor[i] = A, 1:ncells)
         Γf.values .= 1
-        BCs = assign(region=QUAD, (U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Symmetry(:bottom), Slip(:top)],)).U
+        BCs = bind_patches((U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Symmetry(:bottom), Slip(:top)],), QUAD).U
         phi = VectorField(QUAD)
         div!(QUAD, phi, Γf, tensor, BCs, CFG)
         reference = zeros(SVector{3,Float64}, ncells)
@@ -525,8 +525,8 @@ if TB.name === :cpu
 
     @testset "periodic faces: transpose stress, tensor divergence and viscous work conservative" begin
         # the two faces of a pair take the internal-face flux, so they cancel in the domain integral
-        pair = Tuple(assign(region=QUAD, (U=[Zerogradient(:left), Zerogradient(:right),
-            construct_periodic(QUAD, CPU(), :bottom, :top)...],)).U[3:4])
+        pair = Tuple(bind_patches((U=[Zerogradient(:left), Zerogradient(:right),
+            periodic_pair(Periodic(:bottom, :top), QUAD)...],), QUAD).U[3:4])
         U = VectorField(QUAD); initialise!(QUAD, U, Uwave)
         gradU = Grad(U; mesh=QUAD, bcs=Prefilled())
         foreach(i -> ((x, y, _) = QUAD.cells[i].centre; gradU.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(QUAD.cells))
@@ -548,7 +548,7 @@ if TB.name === :cpu
     @testset "periodic pair face value is that of an interior face: $(nameof(typeof(s))), U = $U0" for
             s ∈ (Linear(), Upwind(), TVD(VanLeer())), U0 ∈ (SVector(1.0, 0.3, 0.0), zero(SVector{3,Float64}))
         mesh = test_mesh_2d(6, 4)
-        bcs = assign(region=mesh, (φ=[construct_periodic(mesh, CPU(), :left, :right)..., Zerogradient(:bottom), Zerogradient(:top)],)).φ
+        bcs = bind_patches((φ=[periodic_pair(Periodic(:left, :right), mesh)..., Zerogradient(:bottom), Zerogradient(:top)],), mesh).φ
         c, n = mesh.cell_centre, length(mesh.cells)
         xs = sort(unique(round.(first.(c); digits=10))); dx = xs[2] - xs[1]
         column(x) = round(Int, (x - xs[1])/dx)
@@ -574,8 +574,8 @@ if TB.name === :cpu
     # on a jittered seam a pair's linear value takes the interior-face weight, from the normal distances to both centres
     @testset "periodic pair linear weight on a jittered seam" begin
         (; faces, cells) = QUAD
-        parent = assign(region=QUAD, (φ=[Zerogradient(:left), Zerogradient(:right),
-            construct_periodic(QUAD, CPU(), :bottom, :top)...],)).φ[3]
+        parent = bind_patches((φ=[Zerogradient(:left), Zerogradient(:right),
+            periodic_pair(Periodic(:bottom, :top), QUAD)...],), QUAD).φ[3]
         φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
         interpolate!(QUAD, φf, φ, Linear(), nothing, (parent,))
@@ -605,10 +605,10 @@ if TB.name === :cpu
     @testset "Equation: bind checks, solve!, relax! and show" begin
         mesh = test_mesh_2d(8, 4)
         p, q, s = ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
-        bcs = assign(region=mesh, (p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],)).p
+        bcs = bind_patches((p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],), mesh).p
         solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.5, rtol=0.0, atol=1e-14)
         one = ConstantScalar(1.0)
-        kw = (; name=:p, mesh, bcs, schemes=Schemes(), solver, runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+        kw = (; name=:p, mesh, bcs, schemes=Schemes(), solver, runtime=Runtime(iterations=1))
         p_eqn = Equation(-Laplacian(one, p) == -Source(s); kw..., relaxation=Explicit())
         @test_throws ArgumentError relax!(p_eqn)
         stats = solve!(p_eqn)
@@ -623,7 +623,7 @@ if TB.name === :cpu
         @test p.values == solved
         @test_throws ArgumentError relax!(p_eqn)
         # a reference anchors cell 1 at its value and keeps that cell's balance: closed domain, zero-sum source
-        zg = assign(region=mesh, (q = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],)).q
+        zg = bind_patches((q = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],), mesh).q
         s.values .= x .- sum(x)/length(x)
         solve!(Equation(-Laplacian(one, q) == -Source(s); kw..., name=:q, bcs=zg, relaxation=nothing); reference=0.25)
         @test abs(q.values[1] - 0.25) < 1e-8
@@ -640,7 +640,7 @@ if TB.name === :cpu
         @test Equation(-Laplacian(one, p) == 0; kw..., relaxation=Explicit(), correctors=1, grad=∇p).correctors == 1
         # Corrected() corrects at correctors = 0 from the gradient of the iterate (it once gave Orthogonal()'s matrix)
         jm = test_mesh_2d(8, 4; jitter=0.2)
-        jbcs = assign(region=jm, (p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],)).p
+        jbcs = bind_patches((p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],), jm).p
         function lagged(L)
             φ = ScalarField(jm)
             e = Equation(-Laplacian(one, φ) == 0; kw..., mesh=jm, bcs=jbcs, schemes=Schemes(laplacian=L), grad=Grad(φ; mesh=jm, bcs=jbcs))
@@ -656,9 +656,9 @@ if TB.name === :cpu
 
     @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin
         mesh = test_mesh_2d(3, 2)
-        zg = assign(region=mesh, (U = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],)).U
+        zg = bind_patches((U = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],), mesh).U
         solver = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-14, relax=1.0, rtol=0.0, atol=1e-15)
-        kw = (; name=:U, mesh, bcs=zg, schemes=Schemes(), solver, runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+        kw = (; name=:U, mesh, bcs=zg, schemes=Schemes(), solver, runtime=Runtime(iterations=1))
         b = VectorField(mesh)
         foreach(((c, v),) -> getproperty(b, c).values .= v, ((:x, 1.0), (:y, 2.0), (:z, 3.0)))
         D = TensorField(mesh)
@@ -693,8 +693,8 @@ if TB.name === :cpu
         per(x) = sinpi(2x[1])*cospi(2x[3]) + x[2]^2
         node_at(m, x) = argmin(n -> norm(m.node_coords[n] - x), eachindex(m.node_coords))
         box, big = test_mesh_3d(4, 3, 4), test_mesh_3d(8, 3, 8; lengths=(2.0, 1.0, 2.0))
-        bcs = assign(region=box, (φ=[construct_periodic(box, CPU(), :left, :right)..., construct_periodic(box, CPU(), :back, :front)...,
-            Zerogradient(:bottom), Zerogradient(:top)],)).φ
+        bcs = bind_patches((φ=[periodic_pair(Periodic(:left, :right), box)..., periodic_pair(Periodic(:back, :front), box)...,
+            Zerogradient(:bottom), Zerogradient(:top)],), box).φ
         φ, ψ = ScalarField(box), ScalarField(big)
         φ.values .= per.(box.cell_centre); ψ.values .= per.(big.cell_centre)
         vb = bind!(Bindings(; mesh=box, schemes=(φ=Schemes(),), boundaries=(; φ=bcs), fields=(; φ)), node(φ))
@@ -710,9 +710,9 @@ if TB.name === :cpu
     @testset "Bindings: identical requests bind to one object" begin
         mesh = test_mesh_2d(6, 6)
         U, p, Hv = VectorField(mesh), ScalarField(mesh), VectorField(mesh)
-        boundaries = assign(region=mesh, (
+        boundaries = bind_patches((
             U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0])],
-            p = [Zerogradient(:left), Dirichlet(:right, 0.0), Wall(:bottom), Wall(:top)]))
+            p = [Zerogradient(:left), Dirichlet(:right, 0.0), Wall(:bottom), Wall(:top)]), mesh)
         schemes = (U = Schemes(divergence=LinearUpwind(), limiter=MFaceBased(mesh)), p = Schemes())
         b = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         ∇U = bind!(b, grad(U))
@@ -738,7 +738,7 @@ if TB.name === :cpu
         stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
         eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
-            convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1, write_interval=-1, time_step=1), bindings)
+            convergence=1e-8, relax=0.8), runtime=Runtime(iterations=1), bindings)
         U_eqn = eq(b)
         @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
         @test stress_part(U_eqn).cell === nothing
@@ -752,7 +752,7 @@ if TB.name === :cpu
         # without a declared gradient the equation binds its own and refreshes it
         c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
             solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.8),
-            runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+            runtime=Runtime(iterations=1))
         @test only(c_eqn.gradients) === c_eqn.eqn.model.terms[1].grad
         # bound in a region, the term reads the cell view declared there for its face viscosity
         region = Region(:main, mesh, Clock(), (;), nothing)

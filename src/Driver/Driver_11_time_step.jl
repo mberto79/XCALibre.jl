@@ -38,6 +38,7 @@ end
 
 # a criterion over face fluxes gives face_flux(c, fID) ≥ 0 and may weight cells by cell_weight(c, cID)
 abstract type FluxCourant <: CourantCriterion end
+function face_flux end
 @inline cell_weight(::FluxCourant, cID) = true
 
 function courant_rate!(rate, c::FluxCourant, model, config)
@@ -141,13 +142,12 @@ end
 function _max_rate!(rate, criterion, model, config)
     courant_rate!(rate, criterion, model, config)
     mesh = model.domain
-    return global_max(maximum(_owned(rate, mesh)), mesh)
+    return global_max(maximum(owned_cells(rate, mesh)), mesh)
 end
 
-# owned entries of a per-cell array (ghost entries come from partial face lists)
-_owned(v, mesh) = view(v, 1:n_owned_cells(mesh))
 
 update_dt!(ctrl, ::Nothing, model, config, iteration) = nothing
+update_dt!(ctrl::TimeStepControl{Tuple{}}, ::AdaptiveTimeStepping, model, config, iteration) = nothing # model limits only
 
 function update_dt!(ctrl, a::AdaptiveTimeStepping, model, config, iteration)
     TF = typeof(ctrl.dt)
@@ -174,9 +174,9 @@ _terms_dt(ctrl, mode, mesh) = ctrl.dt
 _terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
-_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(_owned(dt_cell, mesh)), mesh)
+_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned_cells(dt_cell, mesh)), mesh)
 function _reduce_dt(::MeanDt, dt_cell, dt_min, mesh)
-    dt = _owned(dt_cell, mesh)
+    dt = owned_cells(dt_cell, mesh)
     sums = global_sum([sum(dt), length(dt)], mesh)
     return sums[1] / sums[2]
 end
@@ -200,9 +200,10 @@ host_dt(runtime, TF) = TF(runtime.dt[1])
     courant_criteria(solver)
 
 The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
-read its fields). Default `(ConvectiveCo(),)`; `VOFPISO` adds `InterfaceCo`.
+read its fields). Default `(ConvectiveCo(),)` with a flow, none without; `VOFPISO` adds `InterfaceCo`.
 """
-courant_criteria(solver::Bound) = (ConvectiveCo(),)
+courant_criteria(solver::Bound) = _convective(solver.region.models)
+_convective(m) = hasproperty(m, :flow) && m.flow !== nothing ? (ConvectiveCo(),) : ()
 
 """
     time_step_limits(solver)
@@ -221,17 +222,22 @@ struct ModelLimit{M} <: TimeStepLimit
 end
 max_time_step(l::ModelLimit, args...) = max_dt(l.model)
 
-function Driver.time_step_control(s::Bound{<:AbstractAlgorithm})
+function time_step_control(s::Bound{<:AbstractAlgorithm})
     limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
     A = typeof(s.params)
     TimeStepControl(courant_criteria(s), s.region.models, s.region.numerics; limits, explicit=explicit(A),
         monitor=!explicit(A), dt=s.region.clock.dt)
 end
 
+# the step after this one, from its Courant numbers and the limits; an explicit algorithm sets its own as a step starts
+next_time_step!(s::Bound) = _next_time_step!(s.dt_control, s)
+_next_time_step!(::Nothing, s) = nothing
+_next_time_step!(c::TimeStepControl, s) = explicit(typeof(s.params)) ||
+    update_time_step!(c, s.region.models, s.region.numerics, s.region.clock.step + 1)
+
 step_dt(s::Bound{<:AbstractAlgorithm}) = _step_dt(s.dt_control, s.region.clock)
 _step_dt(::Nothing, clock) = nothing
 _step_dt(c::TimeStepControl, clock) = landed_step(c, clock)
-courant_criteria(::Bound{ModelLoop}) = () # a standalone PDE has no velocity; its models' max_dt limit the step
 
 # NEW SECTION: steady runs
 

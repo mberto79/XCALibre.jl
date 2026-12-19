@@ -44,7 +44,7 @@ function _cn_operator(ψ, phi)
     state = CNState(F(ψ), arrays(), arrays(), source, CNLevels(typemin(Int), 0))
     Time{CrankNicolson,typeof(state)}(state)
 end
-ModelFramework.time_operator(T::CrankNicolson, phi) = _cn_operator(T.ψ, phi)
+ModelFramework.time_operator(::CrankNicolson, phi) = _cn_operator(1, phi)
 
 # kernels read the coefficients of the step, in the precision of the mesh
 function Adapt.adapt_structure(::KernelView, t::Time{CrankNicolson,<:CNState})

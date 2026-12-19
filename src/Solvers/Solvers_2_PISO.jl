@@ -77,6 +77,5 @@ function iterate!(solver::Bound{<:PISO})
     if last_pass(solver)
         update_models!(solver, AfterFlow())
         update_nueff!(solver.nueff, model.material.nu, model.turbulence)
-        update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
     end
 end

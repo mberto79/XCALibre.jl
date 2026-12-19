@@ -108,7 +108,7 @@ RotatingZone(name::Symbol; omega, axis, origin=(0, 0, 0), radius_outer, radius_i
 
 # the zones of one field's sources, as the frames the MRF algorithm reads
 rotating_frames(zones, mesh) = (hardware = (backend=_get_backend(mesh), workgroup=AutoTune());
-    _frames(mesh, hardware, [RotatingFrame(; z.omega, rotaxis=z.axis, x0=z.origin, z.radius_inner, z.radius_outer, hardware,
-        mesh) for z ∈ zones]))
-_frames(mesh::Mesh2, hardware, frames) = RotatingFrames2D(; hardware, mesh, frames)
-_frames(mesh, hardware, frames) = RotatingFrames3D(; hardware, mesh, frames)
+    _frames(Val(_mesh_dim(mesh)), mesh, hardware, [RotatingFrame(; z.omega, rotaxis=z.axis, x0=z.origin, z.radius_inner,
+        z.radius_outer, hardware, mesh) for z ∈ zones]))
+_frames(::Val{2}, mesh, hardware, frames) = RotatingFrames2D(; hardware, mesh, frames)
+_frames(::Val{3}, mesh, hardware, frames) = RotatingFrames3D(; hardware, mesh, frames)

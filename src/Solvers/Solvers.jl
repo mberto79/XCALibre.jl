@@ -27,7 +27,6 @@ using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, con
     ddt_weights, OldSum, BoundaryFace, boundary_flux
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
-using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
@@ -45,10 +44,13 @@ using XCALibre.Driver
 import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
     unready_models, output_fields, checkpoint_state, restore_state!
+import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
+    max_time_step
+using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
+    landed_step, cell_time_step, terms_dt, courant_numbers, check_steady_runtime
 using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")
-include("Solvers_0_time_step.jl")
 include("Solvers_0_viscous_stress.jl")
 include("Solvers_1_SIMPLE-MRF.jl")
 include("Solvers_1_SIMPLE.jl")

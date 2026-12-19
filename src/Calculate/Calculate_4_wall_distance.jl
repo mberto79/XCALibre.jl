@@ -14,7 +14,7 @@ neighbours, so it runs unchanged on distributed meshes (one halo exchange per sw
 result does not depend on the partitioning.
 
 ### Example
-- `RANS{KOmegaSST}(walls=(:wall,), wall_distance=MeshWave())`
+- `KOmegaSST(wall_distance=MeshWave())`
 """
 struct MeshWave <: AbstractWallDistance end
 
@@ -26,21 +26,21 @@ It needs `solvers.y` and `schemes.y` in the configuration. Exact for a single pl
 loses accuracy away from walls, e.g. upstream of a leading edge.
 
 ### Example
-- `RANS{KOmegaSST}(walls=(:wall,), wall_distance=Poisson(iterations=2000))`
+- `KOmegaSST(wall_distance=Poisson(iterations=2000))`
 """
 Base.@kwdef struct Poisson <: AbstractWallDistance
     iterations::Int = 1000
 end
 
 """
-    wall_distance!(model, walls, config; method=MeshWave())
+    wall_distance!(model, config; method=MeshWave())
 
-Compute the wall distance `model.turbulence.y` to the patches named in `walls` with `method`
+Compute the wall distance `model.turbulence.y` to the wall patches of `U` in `config.boundaries` with `method`
 (`MeshWave()` or `Poisson()`). Returns a new `Configuration` whose boundaries include the
 conditions of `y`.
 """
-wall_distance!(model, walls, config; method::AbstractWallDistance=MeshWave()) =
-    wall_distance!(method, model.turbulence.y, model.domain, walls, config)
+wall_distance!(model, config; method::AbstractWallDistance=MeshWave()) =
+    wall_distance!(method, model.turbulence.y, model.domain, wall_patches(config.boundaries.U, model.domain), config)
 
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)
 function wall_distance_config(mesh, walls, config)
@@ -55,56 +55,13 @@ function normal_distance!(y, phi, phiGrad)
 end
 
 function wall_distance_BCs(mesh, walls, config)
-    boundaries_cpu = get_boundaries(mesh.boundaries)
-    boundary_names = map(boundary -> boundary.name, boundaries_cpu)
-    wall_names = collect(Symbol.(walls))
-    missing_walls = setdiff(wall_names, boundary_names)
-    isempty(missing_walls) || error("Wall distance patches not found in mesh: $(Tuple(missing_walls)). Available patches: $(Tuple(boundary_names))")
-
-    empty_names = empty_boundary_names(boundaries_cpu, config.boundaries)
-    matched_walls = intersect(wall_names, boundary_names)
-    isempty(matched_walls) && error("Wall distance needs at least one wall patch")
-    warn_omitted_velocity_walls(boundaries_cpu, config.boundaries, matched_walls)
-
-    BCs = []
-    for boundary ∈ boundaries_cpu
-        boundary_name = boundary.name
-        if boundary_name ∈ matched_walls
-            push!(BCs, Dirichlet(boundary_name, 0.0))
-        elseif boundary_name ∈ empty_names
-            push!(BCs, Empty(boundary_name))
-        else
-            push!(BCs, Extrapolated(boundary_name))
-        end
-    end
-    BCs
-end
-
-function empty_boundary_names(boundaries_cpu, boundaries)
-    empty_names = Symbol[]
-    for field_BCs ∈ boundaries
-        for BC ∈ field_BCs
-            if typeof(BC) <: Empty
-                push!(empty_names, boundaries_cpu[patch_index(BC)].name)
-            end
-        end
-    end
-    unique(empty_names)
-end
-
-function warn_omitted_velocity_walls(boundaries_cpu, boundaries, wall_names)
-    hasproperty(boundaries, :U) || return nothing
-
-    omitted = Symbol[]
-    for BC ∈ boundaries.U
-        if iswall(BC)
-            name = boundaries_cpu[patch_index(BC)].name
-            name ∈ wall_names || push!(omitted, name)
-        end
-    end
-
-    isempty(omitted) || @warn "Velocity wall patches omitted from wall distance calculation: $(Tuple(unique(omitted))). Add them to turbulence walls if they are physical walls."
-    nothing
+    names = map(b -> b.name, get_boundaries(mesh.boundaries))
+    walls = Symbol.(walls)
+    missing_walls = setdiff(walls, names)
+    isempty(missing_walls) || error("Wall distance patches not found in mesh: $(Tuple(missing_walls)). Available patches: $(Tuple(names))")
+    isempty(walls) && error("Wall distance needs at least one wall patch")
+    empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if bc isa Empty)
+    Any[n ∈ walls ? Dirichlet(n, 0.0) : n ∈ empties ? Empty(n) : Extrapolated(n) for n ∈ names]
 end
 
 @kernel function _normal_distance!(y, phi, phiGrad)

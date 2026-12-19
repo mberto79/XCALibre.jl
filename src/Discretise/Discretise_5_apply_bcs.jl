@@ -1,14 +1,7 @@
 export apply_boundary_conditions!
 
-
-
-apply_boundary_conditions!(mesh, eqn, BCs, component, time, config) =
-    _apply_boundary_conditions!(mesh, eqn.model, BCs, eqn, component, time, config)
-
-# Apply Boundaries Function
-function _apply_boundary_conditions!(mesh,
-    model::Model{TN,SN,T,S}, BCs::B, eqn, component, time, config) where {TN,SN,T,S,B}
-    nTerms = length(model.terms)
+function apply_boundary_conditions!(mesh, eqn, BCs, component, time)
+    model = eqn.model
 
     A = _A(eqn)
     b = _b(eqn, component)
@@ -21,15 +14,6 @@ function _apply_boundary_conditions!(mesh,
     rowptr = _rowptr(A)
     nzval = _nzval(A)
     diag_nz = eqn.equation.diag_nz
-
-    for BC ∈ BCs
-        facesID_range = patch_faces(BC)
-        # start_ID = facesID_range[1]
-
-        # update user defined boundary storage (if needed)
-        update_user_boundary!(BC, faces, cells, facesID_range, time, config)
-        
-    end
 
     # one work item per boundary cell adds its faces in face order: each matrix row and source entry
     # is written by one work item only, so the assembly does not depend on the thread count
@@ -61,9 +45,6 @@ end
             table.faces[k], first(patch_faces(BC)))
     end
 end
-
-update_user_boundary!(
-    BC::AbstractBoundary, faces, cells, facesID_range, time, config) = nothing
 
 @kernel function apply_boundary_conditions_kernel!(
     BCs, terms, faces, cells, boundary_cellsID, boundary_cells,

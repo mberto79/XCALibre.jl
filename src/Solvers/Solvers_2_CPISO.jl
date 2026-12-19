@@ -112,7 +112,6 @@ function iterate!(solver::Bound{<:CPISO})
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
     update_effective_viscosity!(model, solver.nueff, solver.mueff)
-    update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # molecular, effective and dynamic viscosities from the current fields

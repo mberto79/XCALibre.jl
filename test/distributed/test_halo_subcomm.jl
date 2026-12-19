@@ -26,6 +26,6 @@ ref_mean = MPI.bcast(srank == 0 ? sum(f(c.centre...) for c ∈ gmesh.cells) / le
     @test all(phi.field[i] === f(dm.mesh.cells[i].centre...) for i ∈ ghosts)
     @test pmean(phi) ≈ ref_mean rtol = 1e-14
     @test dm.comm == sub
-    @test XCALibre.Solvers.global_max(Float64(wrank), dm) == (wrank < 2 ? 1.0 : MPI.Comm_size(world) - 1.0)
+    @test XCALibre.Solve.global_max(Float64(wrank), dm) == (wrank < 2 ? 1.0 : MPI.Comm_size(world) - 1.0)
 end
 MPI.free(sub)

@@ -25,7 +25,8 @@ struct PeriodicPair{T}
     patch2::Symbol
     tol::T
 end
-periodic_pair(p::PeriodicPair, mesh) = construct_periodic(mesh, _get_backend(mesh), p.patch1, p.patch2; p.tol)
+# matched on the host, the pair then moved to the mesh backend
+periodic_pair(p::PeriodicPair, mesh) = construct_periodic(_host_mesh(mesh), _get_backend(mesh), p.patch1, p.patch2; p.tol)
 
 struct PeriodicParent{P,V} <: AbstractPeriodic
     patch::P

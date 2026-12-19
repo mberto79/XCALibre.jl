@@ -1,6 +1,7 @@
 module Driver
 
 using Printf
+using LinearAlgebra: norm
 import ProgressMeter
 import ProgressMeter: finish! # one function: scripts that also use ProgressMeter see no clash
 
@@ -8,18 +9,19 @@ using XCALibre.Multithread
 import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
-using XCALibre.ModelFramework: _scheme_instance
+using XCALibre.ModelFramework: _scheme_instance, find_term, Every, Time
 import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
-    allocate, Lagged, registry_name, BinaryState, History, restore_history!, MissingMethodError
-using XCALibre.Discretise: begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, BDF2, LinearExtrapolation, predicted, predictor,
+    allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
+using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, BDF2, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve
+using XCALibre.Solve: MinDt, MeanDt, MaxDt
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
-using XCALibre.ModelPhysics: Physics, declare
+using XCALibre.ModelPhysics: Physics, declare, Steady
 using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
     read_foam_field, write_foam_mesh, _foam_header, _bin_list, write_json
@@ -40,5 +42,6 @@ include("Driver_7_snapshot.jl")
 include("Driver_8_checkpoint.jl")
 include("Driver_9_describe.jl")
 include("Driver_10_physics.jl")
+include("Driver_11_time_step.jl")
 
 end

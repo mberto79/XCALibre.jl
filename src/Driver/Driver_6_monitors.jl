@@ -158,6 +158,7 @@ mutable struct Scheduled{M,D<:Due,A,B,F}
 end
 
 _bind_monitors(::Nothing, region) = ()
+_bind_monitors(m::AbstractMonitor, region) = _bind_monitors((m,), region)
 _bind_monitors(ms, region) = map(m -> _scheduled(_bind_monitor(m, region), region), Tuple(ms))
 
 function _bind_monitor(m, region)

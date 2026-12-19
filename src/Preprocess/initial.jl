@@ -12,7 +12,8 @@ struct Box{V,T}
     inside::T
     outside::T
 end
-Box(lo, hi; inside, outside=zero(inside)) = Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), promote(inside, outside)...)
+Box(lo, hi; inside, outside=zero(inside)) =
+    Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), promote(_value(inside), _value(outside))...)
 (b::Box)(x) = all(b.lo .<= x .<= b.hi) ? b.inside : b.outside
 
 """
@@ -28,8 +29,10 @@ struct Sphere{V,R,T}
     outside::T
 end
 Sphere(centre, radius; inside, outside=zero(inside)) =
-    Sphere(SVector{length(centre)}(float.(centre)), float(radius), promote(inside, outside)...)
+    Sphere(SVector{length(centre)}(float.(centre)), float(radius), promote(_value(inside), _value(outside))...)
 (s::Sphere{<:SVector{N}})(x) where N = norm(x[SOneTo(N)] - s.centre) <= s.radius ? s.inside : s.outside
+_value(x::Number) = float(x)
+_value(x::AbstractVector) = SVector{3}(float.(x))
 
 """
     PotentialFlow(; ncorrectors=0, from_rest=true)
@@ -44,4 +47,4 @@ end
 
 # a cell field from an initial value: a number, a vector, or a function of the cell centre `x::SVector{3}`
 initial_value!(mesh, φ, value::Union{Number,AbstractVector}) = initialise!(φ, value)
-initial_value!(mesh, φ, f::Union{Function,Box,Sphere}) = initialise!(mesh, φ, (x, y, z) -> f(SVector(x, y, z)))
+initial_value!(mesh, φ, f) = initialise!(mesh, φ, (x, y, z) -> f(SVector(x, y, z)))

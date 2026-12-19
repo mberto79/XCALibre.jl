@@ -235,19 +235,14 @@ struct LeastSquares <: GradientScheme end
 struct SteadyState <: TimeScheme end
 struct Euler <: TimeScheme end
 """
-    CrankNicolson(ψ=1)
+    CrankNicolson()
 
-Crank-Nicolson time scheme in trapezoidal form, with every other term of the equation at tⁿ⁺¹:
-the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = (1 + ψ)(xⁿ⁺¹ - xⁿ)/Δt - ψ ddtⁿ, where
-ddtⁿ is kept from the previous step. `ψ = 1` is the second-order trapezoidal rule, `ψ = 0` is
-backward Euler, and values in between damp the oscillations the trapezoidal rule leaves
-undamped. `CrankNicolson` without arguments is `CrankNicolson(1)`. The first time step of a run
-is a backward-Euler step.
+Crank-Nicolson time scheme in trapezoidal form, second order, with every other term of the equation at
+tⁿ⁺¹: the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = 2(xⁿ⁺¹ - xⁿ)/Δt - ddtⁿ, where ddtⁿ is kept
+from the previous step. The first time step of a run is a backward-Euler step. `BDF2()` damps what it
+leaves undamped.
 """
-struct CrankNicolson <: TimeScheme
-    ψ::Float64
-end
-CrankNicolson() = CrankNicolson(1.0)
+struct CrankNicolson <: TimeScheme end
 
 """
     BDF2()
@@ -304,9 +299,6 @@ patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
-# bc.ID and bc.IDs_range of today's scripts, until 0.8.0
-Base.getproperty(bc::AbstractBoundary, s::Symbol) =
-    s === :IDs_range ? patch_faces(bc) : s === :ID ? patch_index(bc) : getfield(bc, s)
 
 # a connection pairs the faces of two patches (periodic.jl); stage 12 moves the pairs to the mesh
 connection(bc) = nothing # (faces, partner faces, transform) on the patch that owns the pairs

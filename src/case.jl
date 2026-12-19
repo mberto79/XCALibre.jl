@@ -75,20 +75,24 @@ function _native_simulation(model, config; runtime, output=Output(), monitors=()
         directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false, petsc_options="")
     mesh = model.domain
     hardware = Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
-    time = something(config.time, model.time isa Transient ? Euler() : SteadyState())
+    time = something(config.time, default_time(model.time))
     Driver._launched(hardware) do
         case_simulation(model, Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries,
-            config.initial, time); runtime, hardware, output, monitors=Tuple(monitors), checkpoint,
+            config.initial, time); runtime, hardware, output, monitors, checkpoint,
             restart, directory, progress, overwrite, options=(; petsc_options))
     end
 end
 
+default_time(::Transient) = Euler()
+default_time(::Steady) = SteadyState()
+
 # the simulation of a case: the parts declared and bound, its initial values applied, its algorithm set up
 function case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory=pwd(),
         progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing)
-    model = _bind_sources(declare(model))
+    model = declare(model)
     check_physics(model)
     algorithm = something(case.algorithm, default_algorithm(model), Some(nothing))
+    model = _bind_sources(model)
     algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
         "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
     check_algorithm(model, algorithm)
@@ -135,7 +139,7 @@ _time_schemes(schemes, time) = map(s -> Schemes(time, s.divergence, s.laplacian,
 # the conditions of each field on the patches of `mesh`, periodic pairs made into their two coupled patches
 function _bind_boundaries(boundaries, mesh)
     pairs = Dict{PeriodicPair,Tuple}()
-    expand(p::PeriodicPair) = get!(() -> periodic_pair(p, mesh), pairs, p)
+    expand(p::PeriodicPair) = get!(() -> periodic_pair(p, m.domain), pairs, p)
     expand(bc) = (bc,)
     assign(map(bcs -> _expanded(expand, bcs), boundaries); region=mesh)
 end
@@ -173,7 +177,6 @@ end
     initialise!(sim::Simulation, name, value)
 
 Sets field `name` of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
-`x -> ...` (`x::SVector{3}`), `Box(...)` or `Sphere(...)`.
+`x -> ...` (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or, for `U`, `PotentialFlow()`.
 """
-Fields.initialise!(sim::Simulation, name::Symbol, value) =
-    (Preprocess.initial_value!(Simulate.region_mesh(sim.region), sim[name], value); sim)
+Fields.initialise!(sim::Simulation, name::Symbol, value) = (_initial!(sim.region, NamedTuple{(name,)}((value,))); sim)

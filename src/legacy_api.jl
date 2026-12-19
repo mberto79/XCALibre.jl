@@ -2,7 +2,8 @@
 # Simulation with an explicit algorithm. Removed with the 0.8.0 cutover.
 
 import XCALibre.Driver: run!
-using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
+using XCALibre.Driver: host_dt
+using XCALibre.Solvers: store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
 using XCALibre.Driver: default_algorithm, Output, accepts, built_on, writes
 using XCALibre.Simulate: output!, field_units, Region, Clock
 using XCALibre.ModelFramework: Declared, fields, params
@@ -232,7 +233,7 @@ _legacy_residuals(::Bound{<:VOFPISO}) = ((:Ux, :Uy, :Uz, :p_rgh), 1)
 _legacy_residuals(::Bound{<:Godunov}) = ((:rho, :rhoU, :rhoE), 1)
 
 _legacy_result(solver::Bound, r) = r
-_legacy_result(solver::Bound{<:FilmPISO}, r) = (U=max.(r.Ux, r.Uy, r.Uz), h=r.h, courant=solver.courant)
+_legacy_result(solver::Bound{<:FilmPISO}, r) = (U=max.(r.Ux, r.Uy, r.Uz), h=r.h)
 # alpha has no equation: today's entry is zero for each step run
 _legacy_result(solver::Bound{<:VOFPISO}, r) = (Ux=r.Ux, Uy=r.Uy, Uz=r.Uz, p=r.p_rgh,
     alpha=[i <= solver.region.clock.step ? zero(eltype(r.Ux)) : one(eltype(r.Ux)) for i ∈ eachindex(r.Ux)])

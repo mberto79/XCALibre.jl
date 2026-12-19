@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, carries_shear, foam_patch_type
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -275,6 +275,8 @@ end
 `true` for a wall: wall distance and wall functions take its patches.
 """
 iswall(bc) = false
+# the names of the wall patches of the bound conditions `bcs`
+wall_patches(bcs, mesh) = Tuple(get_boundaries(mesh.boundaries)[patch_index(bc)].name for bc ∈ bcs if iswall(bc))
 
 """
     carries_shear(bc)

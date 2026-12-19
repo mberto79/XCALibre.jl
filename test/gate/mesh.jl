@@ -20,7 +20,7 @@ function wall_y(tb, mesh, walls; method=MeshWave())
     m = backend_mesh(tb, mesh)
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1.0), turbulence=RANS{KOmegaSST}(walls=walls,
         wall_distance=method), energy=Energy{Isothermal}(), domain=m)
-    config = wall_distance!(model, walls, wall_config(tb); method)
+    config = wall_distance!(method, model.turbulence.y, m, walls, wall_config(tb))
     is_distributed(tb) && @test check_ghosts(m, model.turbulence.y) == 0
     host_cells(tb, m, model.turbulence.y)
 end
@@ -243,7 +243,7 @@ if TB.name === :cpu
         end
 
         @testset "boundary assignment requires each patch exactly once" begin
-            @test getproperty.(assign(region=foam3, (T=[Dirichlet(:walls, 0.0), Dirichlet(:top, 1.0)],)).T, :ID) == (1, 2)
+            @test patch_index.(assign(region=foam3, (T=[Dirichlet(:walls, 0.0), Dirichlet(:top, 1.0)],)).T) == (1, 2)
             err = try assign(region=foam3, (T=[Dirichlet(:walls, 0.0), Dirichlet(:walls, 1.0)],)); nothing catch e; e end
             @test err isa ArgumentError
             @test contains(sprint(showerror, err), "missing top") && contains(sprint(showerror, err), "assigned more than once walls")

@@ -4,7 +4,8 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Solvers: correct_mass_flux!, TimeStepControl, ConvectiveCo, update_time_step!, SIMPLE_MRF, VOFPISO, FilmPISO, Godunov
+import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
+import XCALibre.Solvers: correct_mass_flux!, SIMPLE_MRF, VOFPISO, FilmPISO, Godunov
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -159,7 +160,7 @@ if TB.name === :mpi
         a.values[ghosts] .= NaN; b.values[ghosts] .= NaN
         exchange!(dm, a); exchange!(dm2, b)
         @test dm2.comm == comm2 && dm2.halos[1].comm == comm2 && dm2.orig_cells == dm.orig_cells && b.values == a.values
-        @test XCALibre.Solvers.global_max(Float64(rank() + 1), dm2) == nranks()
+        @test XCALibre.Solve.global_max(Float64(rank() + 1), dm2) == nranks()
         @test XCALibre.Solve.is_report_rank(dm2) == (rank() == 0) && (gather(b, dm2) === nothing) == (rank() != 0)
         # each rank alone: reductions over the sub-communicator, not the world
         sub = D.MPI.Comm_split(comm, rank(), 0)
@@ -168,7 +169,7 @@ if TB.name === :mpi
         initialise!(dm1, q, lin)
         @test dm1.comm == sub && dm1.partition.n_ghost == 0
         @test pmean(q) ≈ sum(v)/length(v) rtol=1e-14
-        @test XCALibre.Solvers.global_max(Float64(rank()), dm1) == rank()
+        @test XCALibre.Solve.global_max(Float64(rank()), dm1) == rank()
         D.MPI.free(sub)
     end
 

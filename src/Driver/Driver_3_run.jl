@@ -330,9 +330,9 @@ end
 """
     end_step!(sim)
 
-After the last outer pass of a step. Does nothing with the time schemes of this release.
+After the last outer pass of a step: the time step of the next step, from this step's Courant numbers.
 """
-end_step!(sim::Simulation) = nothing
+end_step!(sim::Simulation) = (next_time_step!(sim.algorithm); nothing)
 
 function _limit_reached(sim)
     c = sim.clock

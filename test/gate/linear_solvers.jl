@@ -50,7 +50,7 @@ function ls_system(m, s; kind=:scaled, petsc_options="")
     e = Equation(-Laplacian(ConstantScalar(1.0), T) == -Source(ScalarField(m)); name=:T, mesh=m, bcs=ls_bcs(m),
         schemes=Schemes(), solver=s, runtime=ls_runtime(m), petsc_options)
     assemble!(e)
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, 0.0, XCALibre.Equations._config(e))
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, 0.0)
     kind === :plain || edit!(e.eqn, orig_ids(m), kind)
     e
 end

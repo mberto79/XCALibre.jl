@@ -3,7 +3,7 @@
 # user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
-import XCALibre.Solvers: ConvectiveCo
+import XCALibre.Driver: ConvectiveCo
 import InteractiveUtils
 
 const CPU_RUN = TB.name === :cpu
@@ -16,14 +16,14 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 121, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 212,
+    hardware_argument = 210,
     mesh_read = 83, # from stage 2: no new reads
     hardware_unpack = 6,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 6, # stage 12 (connections) removes the rest
-    solver_kernel = 181, # from stage 6: solvers and models as maths, zero after stage 9b
-    mesh_traversal = 64,
+    solver_kernel = 175, # from stage 6: solvers and models as maths, zero after stage 9b
+    mesh_traversal = 63,
     case_name = 158, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
     io_leak = 34,
@@ -182,7 +182,7 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
         eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
         discretise!(mesh, eqn, U, config)
         update_equation!(eqn, config)
-        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0, config)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())

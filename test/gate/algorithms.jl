@@ -412,6 +412,9 @@ if TB.name === :cpu
         @test describe(sim).update_order[1].reads[1].pass == "previous pass"
         sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((DiffusionDecay(1.0, 1.0), Follower(:phi)))...)
         @test describe(sim).update_order[2].reads[1].pass == "this pass"
+        model, config = case((DiffusionDecay(1.0, 1.0), Every(2, Follower(:phi))))
+        euler = Accessors.@set config.schemes = map(_ -> Schemes(time=Euler()), config.schemes)
+        @test_throws r"Every\(2, Follower\): its equations have a time derivative" Simulation(Accessors.@set(model.time = Transient()), euler)
     end
 
     @testset "At moves a model to a slot; Scoped renames what it owns and the reads it is given" begin

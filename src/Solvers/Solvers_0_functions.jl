@@ -395,11 +395,6 @@ end
     end
 end
 
-## GLOBAL REDUCTION SEAMS
-
-# global_max seam: serial = identity, Distribute = MPI.Allreduce(max)
-global_max(v, mesh) = v
-
 # NEW SECTION: run continuation
 # flows whose face flux a continued run reuses (the 0.7 `run!(model, config)` twice; removed in 0.8.0)
 const _ContinuedFlow = Declared{<:Union{AbstractIncompressible,AbstractCompressible,AbstractMultiphase}}

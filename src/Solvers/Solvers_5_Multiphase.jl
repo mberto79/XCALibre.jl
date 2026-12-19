@@ -264,7 +264,6 @@ function iterate!(solver::Bound{<:VOFPISO})
     update_models!(solver, AfterFlow())
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values = rhof.values * nueff.values
-    update_time_step!(solver.dt_control, model, config, clock.step + 1) # dt of the next step
 end
 
 # NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to maxAlphaCo

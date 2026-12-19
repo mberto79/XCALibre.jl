@@ -4,7 +4,7 @@ export solve_system!
 export wrap_eqn
 export is_distributed_mesh
 export is_report_rank
-export global_any, global_sum, global_min, n_owned_cells, global_cell_index
+export global_any, global_sum, global_min, global_max, n_owned_cells, owned_cells, global_cell_index
 export AdaptiveTimeStepping, LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(time_step=...)`; a number is a fixed time step.
@@ -223,7 +223,7 @@ How long and how a simulation runs, given to `Simulation(model, config; runtime=
 - `iterations`: the number of iterations (steady) or time steps (transient).
 - `dt`: the time step of a transient run: a number, `Adaptive(initial=..., max_courant=...)` to follow the
   Courant number, or `LocalTimeStepping(...)` for the density-based solver. A steady run takes none.
-- `end_time`: transient runs stop at this time, or after `iterations` steps if that comes first.
+- `end_time`: transient runs stop at this time, or after `iterations` steps (if given) if that comes first.
 - `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged.
 - `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
 - `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
@@ -243,12 +243,14 @@ runtime = Runtime(iterations=1000, dt=1e-3)                                 # fi
 runtime = Runtime(iterations=1000, dt=Adaptive(initial=1e-4, max_courant=0.75), end_time=0.5)
 ```
 """
-function Runtime(; iterations::Integer, dt=nothing, write_interval=nothing, time_step=nothing, adaptive=nothing,
+function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write_interval=nothing, time_step=nothing, adaptive=nothing,
     outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10))
     isnothing(adaptive) || throw(ArgumentError(
         "`Runtime(adaptive=...)` was removed: give `dt=Adaptive(initial=..., max_courant=...)`"))
     time_step === nothing || dt === nothing || throw(ArgumentError("give `dt` only (`time_step` is its 0.7 name)"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
+    iterations === nothing && end_time === nothing && throw(ArgumentError("give `iterations`, or `end_time` for a transient run"))
+    iterations = something(iterations, typemax(Int))
     control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
     step = something(time_step, dt, 1) # a steady run counts iterations
     Runtime(iterations, [_first_dt(step)], typeof(iterations)(something(write_interval, -1)), _mode(step), control)
@@ -281,7 +283,7 @@ The discretisation schemes of one field, given per field name in `Configuration(
 
 # Inputs
 
-- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson(ψ)`, `BDF2()`)
+- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson()`, `BDF2()`)
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
@@ -610,11 +612,14 @@ global_any(flag::Bool, mesh) = flag
 # sum over ranks of a number or array (e.g. a patch integral): serial identity, Distribute reduces
 global_sum(v, mesh) = v
 
-# minimum over ranks (e.g. a global time step): serial identity, Distribute reduces
+# minimum and maximum over ranks (e.g. a global time step): serial identity, Distribute reduces
 global_min(v, mesh) = v
+global_max(v, mesh) = v
 
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
+# the owned entries of a per-cell array (ghost entries come from partial face lists)
+owned_cells(v, mesh) = view(v, 1:n_owned_cells(mesh))
 
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
 global_cell_index(mesh, i) = i

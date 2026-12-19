@@ -1522,7 +1522,7 @@ end
 # RMS of the cell residuals over the owned cells of every rank, one reduction for all three
 function _residual_norms(workspace, mesh, n_global)
     (; res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
-    sq(f) = sum(abs2, _owned(f.values, mesh))
+    sq(f) = sum(abs2, owned_cells(f.values, mesh))
     s = global_sum([sq(res_rho), sq(res_rhoUx) + sq(res_rhoUy) + sq(res_rhoUz), sq(res_rhoE)], mesh)
     TF = eltype(s)
     return sqrt(s[1] / TF(n_global)), sqrt(s[2] / TF(n_global)), sqrt(s[3] / TF(n_global))

@@ -146,7 +146,8 @@ output_fields(solver::Bound, fields) = fields
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
-    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, distributed_ready))
+    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, distributed_ready,
+    courant_criteria, time_step_limits, explicit))
 unready_models(A, models) = ()
 
 # NEW SECTION: ModelLoop
@@ -186,7 +187,9 @@ function bind_model(model, region)
     deps = map(n -> registered(region, registry_name(n), model), reads(model))
     lags = _lags!(region, own, mine)
     mine = local_names(model, mine)
+    n = length(region.equations)
     parts = setup(model, (; region, mine..., deps...))
+    _check_every(model, view(region.equations, n+1:length(region.equations)))
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(model_name(model)), state) must return a NamedTuple, got $(typeof(parts))"))
     named = merge(mine, deps)
@@ -198,6 +201,13 @@ function bind_model(model, region)
     m, lags
 end
 
+
+# a model updated every n-th step would integrate its time derivative over one step of n
+_check_every(model, equations) = nothing
+_check_every(model::Every, equations) = any(_has_rate, equations) &&
+    throw(ArgumentError("Every($(model.n), $(model_name(model.model))): its equations have a time derivative, which " *
+        "it would integrate over one time step of $(model.n); update it every step"))
+_has_rate(e) = (t = find_term(Time, e.eqn.model.terms); t !== nothing && !(ddt_scheme(t.type) isa SteadyState))
 
 # a read of a field solved later in the same pass (a later slot, or later in declared order) sees the previous pass
 _position(algorithm, models, i) = (something(findfirst(==(slot(algorithm, models[i].params)), slots(typeof(algorithm))), 0), i)

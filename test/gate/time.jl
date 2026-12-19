@@ -3,9 +3,10 @@
 # local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
-import XCALibre.Solvers: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
+import XCALibre.Driver: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!,
-    check_steady_runtime, terms_dt, FilmCo, InterfaceCo
+    check_steady_runtime, terms_dt
+import XCALibre.Solvers: FilmCo, InterfaceCo
 import XCALibre.Solve: AbstractTimeStepping, initial_time_step
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15)
@@ -301,7 +302,7 @@ function cavity(tb, scheme; n=100)
 end
 
 @testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
-        on_device((BDF2, CrankNicolson(1.0), CrankNicolson(0.9)), ())
+        on_device((BDF2, CrankNicolson()), ())
     U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
     @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
 end

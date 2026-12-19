@@ -4,13 +4,13 @@ export KOmegaSST
 
 """
     KOmegaSST(; beta_plus=0.09, alpha1=0.31, sigma_k1=0.85, sigma_k2=1.0, sigma_omega1=0.5, sigma_omega2=0.856,
-        beta1=0.075, beta2=0.0828, kappa=0.41, walls, wall_distance=MeshWave())
+        beta1=0.075, beta2=0.0828, kappa=0.41, wall_distance=MeshWave())
 
-Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall distance `y` to the patches `walls`
+Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall distance `y` to the wall patches of `U`
 (`wall_distance`: `MeshWave()` or `Poisson()`). Until 0.8.0 a case gives it as
-`RANS{KOmegaSST}(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ, walls, wall_distance)` with those keywords.
+`RANS{KOmegaSST}(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ, wall_distance)` with those keywords.
 """
-@kwdef struct KOmegaSST{T,W,D} <: AbstractRANSModel
+@kwdef struct KOmegaSST{T,D} <: AbstractRANSModel
     beta_plus::T = 0.09
     alpha1::T = 0.31
     sigma_k1::T = 0.85
@@ -20,13 +20,12 @@ Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall 
     beta1::T = 0.075
     beta2::T = 0.0828
     kappa::T = 0.41
-    walls::W
     wall_distance::D = MeshWave()
 end
 
-RANS{KOmegaSST}(; β⁺=0.09, α1=0.31, σk1=0.85, σk2=1.0, σω1=0.5, σω2=0.856, β1=0.075, β2=0.0828, κ=0.41, walls,
+RANS{KOmegaSST}(; β⁺=0.09, α1=0.31, σk1=0.85, σk2=1.0, σω1=0.5, σω2=0.856, β1=0.075, β2=0.0828, κ=0.41, walls=nothing,
     wall_distance::AbstractWallDistance=MeshWave()) =
-    RANS{KOmegaSST}(KOmegaSST(promote(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ)..., walls, wall_distance))
+    RANS{KOmegaSST}(KOmegaSST(promote(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ)..., wall_distance))
 
 fields(::KOmegaSST) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
@@ -61,7 +60,8 @@ function setup(model::KOmegaSST, state)
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
-    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, mesh(region), model.walls, region.numerics))
+    on_geometry!(region, () -> (m = mesh(region);
+        wall_distance!(model.wall_distance, y, m, wall_patches(region.numerics.boundaries.U, m), region.numerics)))
     (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1f, ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 

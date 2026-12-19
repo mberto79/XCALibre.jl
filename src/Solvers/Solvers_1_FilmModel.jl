@@ -96,7 +96,6 @@ function setup(::FilmPISO, state)
     internal_BCs = (w = Tuple(bind_patches(wetting_BCs, mesh)),)
     ∇w = Grad(w; region=state.region, scheme=schemes.h.gradient, bcs=internal_BCs.w, buffer=wf)
     wetting_mode = coeffs.wetting_mode
-    courant = zeros(TF, runtime.iterations)
 
     # the time-step limits read the initial film state
     time = state.region.clock.time
@@ -116,7 +115,7 @@ function setup(::FilmPISO, state)
         filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, courant, Pg, capillaryDtFaces)
+        wetting_mode, Pg, capillaryDtFaces)
 end
 courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
 time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs),)
@@ -137,7 +136,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, Pg, dt_control) = solver
+        wetting_mode, Pg) = solver
     (; inner_loops) = solver.params
     mesh = model.domain
     (; boundaries) = config
@@ -226,8 +225,6 @@ function iterate!(solver::Bound{<:FilmPISO})
     )
 
     update_models!(solver, AfterFlow())
-    update_time_step!(dt_control, model, config, clock.step + 1) # dt of the next step
-    clock.step <= length(solver.courant) && (solver.courant[clock.step] = maximum(courant_numbers(dt_control)))
     nothing
 end
 

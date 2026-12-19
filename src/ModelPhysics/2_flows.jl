@@ -74,9 +74,10 @@ struct EFM{T,G,W} <: AbstractFlow
     capillary_dt::T
     wetting_mode::W
 end
-EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard") =
-    EFM(promote(float(sigma), h_crit, h_floor, beta, theta_m, capillary_dt)[[1, 2, 3, 4, 5]]..., SVector{3}(float.(gravity)),
-        promote(float(sigma), h_crit, h_floor, beta, theta_m, capillary_dt)[6], _efm_wetting_mode(wetting_mode))
+function EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard")
+    sigma, h_crit, h_floor, beta, theta_m, capillary_dt = promote(float(sigma), h_crit, h_floor, beta, theta_m, capillary_dt)
+    EFM(sigma, h_crit, h_floor, beta, theta_m, SVector{3}(float.(gravity)), capillary_dt, _efm_wetting_mode(wetting_mode))
+end
 
 _efm_wetting_mode(::Val{mode}) where mode = _efm_wetting_mode(mode)
 _efm_wetting_mode(mode::Symbol) = _efm_wetting_mode(String(mode))

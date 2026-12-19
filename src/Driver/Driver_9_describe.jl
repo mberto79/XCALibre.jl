@@ -156,10 +156,12 @@ function _write_case!(sim)
     _report_rank(sim) && open(io -> write_json(io, data), joinpath(sim.directory, "case.json"), "w")
 end
 
-# a fresh binding over the files of another run (0.7.x: a warning; 0.8.0: an error unless overwrite=true)
-function _warn_overwrite(region, output, directory, restart, overwrite)
-    (output === nothing || restart !== nothing || overwrite || !is_report_rank(mesh(region))) && return
-    found = filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"])
-    isempty(found) || @warn "$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
-        "this run overwrites them. From 0.8.0 this is an error unless overwrite=true or the run restarts from them."
+# a fresh binding over the files of another run is refused unless overwrite=true or it restarts from them
+function _check_overwrite(region, output, directory, restart, overwrite)
+    (output === nothing || restart !== nothing || overwrite) && return
+    m = mesh(region)
+    found = is_report_rank(m) ? filter(f -> isfile(joinpath(directory, f)), ["log.txt", "case.json"]) : String[]
+    found = rank_broadcast(m, found, 1) # every rank stops
+    isempty(found) || throw(ArgumentError("$(abspath(directory)) holds the files of another run ($(join(found, ", "))): " *
+        "give another directory, overwrite=true to replace them, or restart= to continue that run"))
 end

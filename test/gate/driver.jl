@@ -119,7 +119,7 @@ end
                     step!(sim)
                 end
                 finish!(sim)
-                @test !isfile("WRITE") && filter(endswith(".vtk"), readdir()) == ["time_2.vtk", "time_4.vtk", "time_6.vtk"]
+                @test !isfile("WRITE") && filter(endswith(".vtu"), readdir("results")) == ["time_0.2.vtu", "time_0.4.vtu", "time_0.6.vtu"]
             end
         end
     end
@@ -189,10 +189,10 @@ if TB.name === :cpu
         XCALibre.Simulate.output!(region, :U, model.momentum.U)
         XCALibre.Simulate.output!(region, :p, model.momentum.p)
         cd(mktempdir()) do
-            output = XCALibre.Driver.Output(fields=(:p,), every=Iterations(1))
+            output = XCALibre.Driver.Output(format=VTK(binary=false), fields=(:p,), every=Iterations(1))
             run!(Simulation(region, SIMPLE(); runtime=config.runtime, output))
-            txt = read("iteration_1.vtk", String)
-            @test isfile("iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
+            txt = read("results/iteration_1.vtk", String)
+            @test isfile("results/iteration_2.vtk") && occursin("SCALARS p", txt) && !occursin("VECTORS U", txt)
         end
         # polar SIMPLE_MRF output replaces the marked fields, as before 0.7.4
         model, config, kw = mrf(TB; iterations=1)

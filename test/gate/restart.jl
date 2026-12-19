@@ -141,7 +141,7 @@ end
 @testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged" begin
     cells = Dict(CELLS)
     write1(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
-        finish!(step!(start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=Iterations(1)))))))
+        finish!(step!(start_run!(Simulation(m, cf; kw..., checkpoint=Checkpoint(every=Iterations(1)), overwrite=true)))))
     restart(name) = (c = cells[name]; (m, cf, kw) = case_on(c, 1, nothing);
         finish!(start_run!(Simulation(m, cf; kw..., restart=LatestCheckpoint()))))
     msg(f) = try f(); "" catch e; sprint(showerror, e) end

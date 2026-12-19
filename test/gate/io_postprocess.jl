@@ -1,5 +1,5 @@
 # IO and post-processing: patch integrals, forces, monitors against hand values, stop_when, the monitor contract,
-# case.json and the overwrite warning on every backend; exact checks, test_monitor, binary VTK, collections and
+# case.json and the overwrite refusal on every backend; exact checks, test_monitor, binary VTK, collections and
 # landing steps on the CPU; the OpenFOAM writer, gather, read-back and VTK pieces + .pvtu on MPI.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
@@ -305,8 +305,8 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
     barrier()
     if rank() == 0 # one row per sample, written once
         nearest = argmin(i -> norm(PP_MESH.cells[i].centre - PROBE_AT), eachindex(PP_MESH.cells))
-        rowsU = split.(readlines(joinpath(dir, "probe_U.csv"))[2:end], ',')
-        rowsp = split.(readlines(joinpath(dir, "probe_p.txt")), ' ')
+        rowsU = split.(readlines(joinpath(dir, "postProcessing", "probe_U.csv"))[2:end], ',')
+        rowsp = split.(readlines(joinpath(dir, "postProcessing", "probe_p.txt")), ' ')
         @test length(rowsU) == NSTEP && length(rowsp) == length(W_ITERS)
         @test parse.(Float64, rowsU[end][2:4]) == Us[end][nearest]
         @test parse(Float64, rowsp[end][2]) == ps[last(W_ITERS)][nearest] && parse(Float64, rowsp[1][1]) ≈ 3DT
@@ -427,7 +427,7 @@ checkpoint_state(::HalfState) = (n=1,)
         @test first.(a) == [3, 5, 7, 9] && getindex.(a, 2) == [1, 2, 3, 4] # every 2 from the start, to the stop
         @test first.(b) == [2, 5, 8] && getindex.(b, 2) == [1, 4, 7] # updated every step, written every 3
         @test first.(c) == 1:10 && getindex.(c, 2) == 1:10
-        @test first.(read_series(dir, "probe.csv", ',')) == 1:10 # appended, one header
+        @test first.(read_series(dir, "postProcessing/probe.csv", ',')) == 1:10 # appended, one header
         @test isapprox(c[end][3], p_total; rtol=1e-12) # reduced over the ranks
         @test !isfile(joinpath(dir, "residuals.csv")) # no output: only the series
     end
@@ -697,7 +697,7 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
             @test b["p"] == Array(p.values) && b["U"] == interleaved(U.x, U.y, U.z)
             @test eltype(b["points"]) == eltype(p.values) && eltype(b["connectivity"]) == eltype(mesh.cell_nodes)
             if mesh isa Mesh3
-                write_results(3, 3, mesh, quietly(() -> initialise_writer(VTK(), mesh)), nothing, ("U", U), ("p", p))
+                write_results(3, 3, mesh, quietly(() -> initialise_writer(VTK(binary=false), mesh)), nothing, ("U", U), ("p", p))
                 txt = read("iteration_3.vtu", String)
                 @test all(n -> b[n] == ascii_array(txt, n), ("connectivity", "offsets", "faces", "faceoffsets", "U", "p"))
             else
@@ -705,12 +705,13 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
             end
         end
     end
-    # every 2 steps and the final state; ASCII 2D files are legacy .vtk, which a .pvd cannot list
+    # every 2 steps and the final state, named by the time the summed steps land on; ASCII 2D files are legacy .vtk,
+    # which a .pvd cannot list
     dt = 2e-4
-    for (format, file, ext) ∈ ((VTK(binary=true), "results.pvd", "vtu"), (VTK(), "results.vtk.series", "vtk"))
+    for (format, file, ext) ∈ ((VTK(), "results/results.pvd", "vtu"), (VTK(binary=false), "results/results.vtk.series", "vtk"))
         cd(mktempdir()) do
             quietly(() -> run!(channel_output(; iterations=5, dt, output=XCALibre.Driver.Output(; format, every=Iterations(2)))))
-            @test [f for (_, f) ∈ collection(file)] == ["time_$k.$ext" for k ∈ (2, 4, 5)]
+            @test [f for (_, f) ∈ collection(file)] == ["time_$t.$ext" for t ∈ ("0.0004", "0.0008", "0.001")]
             @test first.(collection(file)) ≈ [2dt, 4dt, 5dt] rtol=1e-12
         end
     end
@@ -728,7 +729,7 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
             end
             finish!(sim)
             k = findall(s -> abs(s[3]/w - round(s[3]/w)) < 1e-9, steps)
-            @test length(k) >= 2 && all(t -> isapprox(t, w*round(t/w); rtol=1e-12), first.(collection("results.pvd"))[1:end-1])
+            @test length(k) >= 2 && all(t -> isapprox(t, w*round(t/w); rtol=1e-12), first.(collection("results/results.pvd"))[1:end-1])
             shortened = findall(s -> s[2] != s[1], steps)
             @test !isempty(shortened) && all(i -> i ∈ k || i + 1 ∈ k, shortened)
         end
@@ -779,7 +780,7 @@ TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII,
             @test b["Qn"] == Qn.values && b["Qc"] == Qc.values
             txt = read("iteration_1_postprocessed.vtu", String)
             @test findfirst("Name=\"Qn\"", txt).start > findfirst("<PointData>", txt).start > findfirst("Name=\"Qc\"", txt).start
-            quietly(() -> save_postprocessing(2, 2, mesh, initialise_writer(VTK(), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
+            quietly(() -> save_postprocessing(2, 2, mesh, initialise_writer(VTK(binary=false), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
             if mesh isa Mesh3
                 txt = read("iteration_2_postprocessed.vtu", String)
                 @test ascii_array(txt, "Qn") == Qn.values && occursin("<PointData>", txt)
@@ -839,8 +840,7 @@ function read_json(s)
     all(isspace, c[i[]:end]) || error("JSON: text after the value")
     x
 end
-overwrites(f) = (l = Test.TestLogger(min_level=CL.Warn); CL.with_logger(f, l);
-    count(r -> occursin("files of another run", string(r.message)), l.logs))
+refused(f) = try f(); 0 catch e; e isa ArgumentError && occursin("files of another run", e.msg) ? 1 : rethrow() end
 with_output(c) = (r = c.runtime; Configuration(; schemes=c.schemes, solvers=c.solvers, runtime=Runtime(r.iterations, copy(r.dt), 0, r.mode, r.control), hardware=c.hardware, boundaries=c.boundaries, postprocess=c.postprocess))
 
 TB.name === :cpu && @testset "JSON writer: escapes, non-finite numbers as null, Float32, keys in order" begin
@@ -849,22 +849,25 @@ TB.name === :cpu && @testset "JSON writer: escapes, non-finite numbers as null, 
     @test findfirst("\"b\"", s) < findfirst("\"a\"", s) && findfirst("\"y\"", s) < findfirst("\"z\"", s)
 end
 
-@testset "case.json is describe(sim); a fresh run over another run's files warns, a continued or restarted run does not" begin
+@testset "case.json is describe(sim); a fresh run over another run's files is refused, a continued or restarted run is not" begin
     case(; kw...) = (c = incompressible(TB; iterations=2); Simulation(c[1], with_output(c[2]); progress=false, kw...))
     n = cd(shared_dir(TB)) do
-        fresh = overwrites(() -> run!(case()))
-        sim = nothing
-        again = overwrites(() -> (sim = case(; checkpoint=Checkpoint(every=Iterations(1))); run!(sim)))
-        continued = overwrites(() -> run!(sim))
-        restarted = overwrites(() -> run!(case(; restart=LatestCheckpoint())))
-        m, c = incompressible(TB; iterations=2)
-        legacy = [overwrites(() -> run!(m, with_output(c); progress=false)) for _ ∈ 1:2] # the second continues the first
-        initialise!(m.momentum.U, [0.0, 0.0, 0.0])
-        initialise!(m.momentum.p, 0.0)
-        push!(legacy, overwrites(() -> run!(m, with_output(c); progress=false))) # changed fields: a new run
-        m, c = incompressible(TB; iterations=2)
-        initialise!(m.momentum.U, [0.0, 0.0, 0.0])
-        push!(legacy, overwrites(() -> run!(m, with_output(c); progress=false))) # at rest: no stored flux to continue
+        fresh = refused(() -> run!(case()))
+        again = refused(() -> case(; checkpoint=Checkpoint(every=Iterations(1))))
+        sim = case(; checkpoint=Checkpoint(every=Iterations(1)), overwrite=true)
+        run!(sim)
+        continued = refused(() -> run!(sim))
+        restarted = refused(() -> run!(case(; restart=LatestCheckpoint())))
+        legacy = cd(mkpath("legacy")) do
+            m, c = incompressible(TB; iterations=2)
+            l = [refused(() -> run!(m, with_output(c); progress=false)) for _ ∈ 1:2] # the second continues the first
+            initialise!(m.momentum.U, [0.0, 0.0, 0.0])
+            initialise!(m.momentum.p, 0.0)
+            push!(l, refused(() -> run!(m, with_output(c); progress=false))) # changed fields: a new run
+            m, c = incompressible(TB; iterations=2)
+            initialise!(m.momentum.U, [0.0, 0.0, 0.0])
+            push!(l, refused(() -> run!(m, with_output(c); progress=false))) # at rest: no stored flux to continue
+        end
         desc = describe(sim) # collective
         shown = sprint(show, MIME"text/plain"(), desc)
         barrier()
@@ -883,5 +886,5 @@ end
         end
         (fresh, again, continued, restarted, legacy)
     end
-    @test n == (rank() == 0 ? (0, 1, 0, 0, [1, 0, 1, 1]) : (0, 0, 0, 0, [0, 0, 0, 0]))
+    @test n == (0, 1, 0, 0, [0, 0, 1, 1])
 end

@@ -268,7 +268,7 @@ _launched_legacy(model, config; kwargs...) =
 # today's case through the Simulation of 0.8: the algorithm from today's keywords, `postprocess` as monitors,
 # `write_interval` as the output schedule
 function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
-        petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, kwargs...)
+        petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, overwrite::Bool=false, kwargs...)
     (; runtime, hardware) = config
     _check_keywords(kwargs)
     model = declare(model)
@@ -279,7 +279,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     case = Configuration(; algorithm, config.schemes, config.solvers, config.boundaries, config.initial)
     case_simulation(model, case; runtime, hardware, output=writer, monitors, checkpoint, restart, progress,
         options=(; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...), outer_loops,
-        overwrite=writer !== nothing && continues_run(model.flow, model.domain), written=_legacy_output(model))
+        overwrite=overwrite || writer !== nothing && continues_run(model.flow, model.domain), written=_legacy_output(model))
 end
 
 # today's write_interval: -1 writes nothing, 0 the final state only

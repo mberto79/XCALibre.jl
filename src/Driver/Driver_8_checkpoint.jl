@@ -276,11 +276,13 @@ end
 _restart_name(::LatestCheckpoint, sim, mine) = (latest = joinpath(sim.directory, "checkpoints", "latest");
     isfile(latest) ? ("checkpoints", String(strip(read(latest, String)))) : nothing)
 _restart_name(dir::AbstractString, sim, mine) = (d = rstrip(normpath(dir), '/'); (dirname(d), basename(d)))
+# an output time: a time directory of the OpenFOAM output, in the output's directory
 function _restart_name(t::Real, sim, mine)
-    part = joinpath(sim.directory, mine)
+    results = _directory(something(sim.output, Output()))
+    part = joinpath(sim.directory, results, mine)
     names = filter(d -> tryparse(Float64, d) == Float64(t), isdir(part) ? readdir(part) : String[])
     isempty(names) && throw(ArgumentError("restart: no output time $t in $part"))
-    ("", first(names))
+    (results, first(names))
 end
 
 function _checkpoint_snapshot(@nospecialize(sim), dir)

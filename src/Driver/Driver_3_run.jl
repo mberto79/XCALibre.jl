@@ -75,8 +75,7 @@ with `region=` during it. `outer_loops` passes of the algorithm per step. `monit
 of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
 schedules. `checkpoint`, a `Checkpoint`, writes checkpoints; `restart` (`LatestCheckpoint()` or a
 checkpoint directory) continues the run from one when it starts. With output on, a `directory` holding
-the files of another run (`log.txt`, `case.json`) gives a warning unless the run restarts or
-`overwrite=true`; from 0.8.0 it is an error.
+the files of another run (`log.txt`, `case.json`) is an error unless the run restarts or `overwrite=true`.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
         transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
@@ -87,7 +86,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, hardware, transient)
-    _warn_overwrite(region, output, directory, restart, overwrite)
+    _check_overwrite(region, output, directory, restart, overwrite)
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
@@ -474,7 +473,7 @@ due!(::Nothing, c) = false
 # NEW SECTION. Output
 
 """
-    Output(; format=VTK(), every=nothing, fields=:default, directory=".")
+    Output(; format=VTK(), every=nothing, fields=:default, directory="results")
 
 The field files of a simulation, `Simulation(model, config; output=Output(...))`: the fields of the parts
 in `format` (`VTK()` or `OpenFOAM()`), every `every` (`Iterations(n)`, `TimeInterval(t)`; `nothing` writes the
@@ -488,7 +487,7 @@ struct Output{F,L,S,W}
     directory::String
     writer::W # made when the simulation is bound
 end
-Output(; format=VTK(), fields=:default, every=nothing, directory=".") =
+Output(; format=VTK(), fields=:default, every=nothing, directory="results") =
     Output(format, fields === :default ? fields : Tuple(fields), every, String(directory), nothing)
 
 _every(o::Output) = o.every

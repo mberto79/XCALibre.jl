@@ -25,3 +25,7 @@
 * changed: `Qcriterion` evaluates Q at the nodes by default (`location=AtNode()`), written as point data; `location=AtCell()` keeps the cell values.
 * changed: monitors take the field by name and `every=`: `FieldAverage(:U)` (name `U_mean`), `FieldRMS(:p)` (`p_rms`), `ReynoldsStress()`, `Qcriterion()`, `Probe(:p, [x, y, z])`.
 * fixed: a monitor of a constant (`FieldAverage(:nu)`) says the field is constant instead of raising a MethodError.
+* breaking: field output goes to `results/` by default (`Output(directory=...)`); transient VTK files are named by time (`time_0.0125.vtu`), steady ones by iteration.
+* breaking: `VTK()` writes binary `.vtu` by default; `VTK(binary=false)` writes ASCII.
+* breaking: a probe writes `postProcessing/<name>.csv` like the other monitors.
+* breaking: binding over the `log.txt` or `case.json` of another run is an error unless `overwrite=true` or `restart=` continues it.

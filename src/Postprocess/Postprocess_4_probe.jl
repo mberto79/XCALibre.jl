@@ -55,10 +55,6 @@ function row(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I}
     (f=allreduce(region, +, index > 0 ? @allowscalar(field.values[index]) : zero(eltype(field.values))),)
 end
 
-# a named probe writes in the case directory, until 0.8.0
-series_file(prb::Probe) = prb.name === nothing ? joinpath("postProcessing", Driver.monitor_name(prb) * Driver._extension(prb.format)) :
-    prb.name * Driver._extension(prb.format)
-
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.
 function find_nearest_cell_index(centres, vector_coords, pmesh)

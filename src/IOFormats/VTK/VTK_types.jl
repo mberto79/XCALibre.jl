@@ -22,7 +22,8 @@ end
 _read_collection(file) = [parse(Float64, m[1]) => String(m[2]) for m ∈ eachmatch(endswith(file, ".pvd") ?
     r"timestep=\"([^\"]+)\"[^>]*file=\"([^\"]+)\"" : r"\"time\": ([^,}\s]+), \"name\": \"([^\"]+)\"", read(file, String))]
 
-_vtk_name(iteration, time) = iteration == time ? (@sprintf "iteration_%i" iteration) : (@sprintf "time_%i" iteration)
+# steady files by iteration, transient ones by time (rounded so summed steps print as the time they land on)
+_vtk_name(iteration, time) = iteration == time ? (@sprintf "iteration_%i" iteration) : "time_" * string(round(Float64(time); sigdigits=12))
 
 # lists the files of `iteration` at `time` in the writer's collection (results.pvd or results.vtk.series), dropping
 # entries of an earlier run at or after `time`; writers without a collection do nothing

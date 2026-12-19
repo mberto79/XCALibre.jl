@@ -6,10 +6,9 @@ grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh_file = joinpath(grids_dir, "backwardFacingStep_10mm.unv")
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
+backend = CPU(); workgroup = AutoTune()
 # backend = CUDABackend(); workgroup = 32
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [1.5, 0.0, 0.0]
@@ -17,15 +16,11 @@ nu = 1e-3
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -39,11 +34,10 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=LUST, gradient=LeastSquares),
-    p = Schemes(gradient=LeastSquares)
+    U = Schemes(divergence=LUST(), gradient=LeastSquares()),
+    p = Schemes(gradient=LeastSquares())
 )
 
 solvers = (
@@ -63,12 +57,10 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=1000, time_step=1, write_interval=1000)
+runtime = Runtime(iterations=1000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup))

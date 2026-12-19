@@ -11,9 +11,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [0.5, 0.0, 0.0]
@@ -22,9 +21,7 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
@@ -33,9 +30,7 @@ function inlet_velocity(coords, time, index)
     return SVector(ux, 0.0, 0.0)
 end
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             DirichletFunction(:inlet, inlet_velocity),
             Zerogradient(:outlet),
@@ -49,10 +44,9 @@ BCs = assign(
             Wall(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(time=Euler),
+    U = Schemes(),
     p = Schemes()
 )
 
@@ -73,72 +67,66 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=500, time_step=0.005, write_interval=10)
+    iterations=500, dt=0.005)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config; progress=false) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup, overwrite = true, progress = false)) # 9.39k allocs
 
-outlet_result_1 = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+outlet_result_1 = surface_average(sim, :U, :outlet)
 
 # fixed dt: end time is known, so the inlet must match the prescribed function there
 t_end = 500*0.005
-inlet_1 = boundary_average(:inlet, model.momentum.U, BCs.U, config; time=t_end)
+inlet_1 = surface_average(sim, :U, :inlet)
 @test inlet_1[1] ≈ inlet_velocity(nothing, t_end, 1)[1]
 
 
 
-adaptive = AdaptiveTimeStepping(
-        dt=0.005,
-        maxCo=0.25,
-        minShrink=0.1,
-        maxGrow=1.2
+adaptive = Adaptive(
+        initial=0.005,
+        max_courant=0.25,
+        min_shrink=0.1,
+        max_grow=1.2
     )
     
 runtime = Runtime(
-    iterations=717, time_step=adaptive, write_interval=10)
+    iterations=717, dt=adaptive)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config; progress=false) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup, overwrite = true, progress = false)) # 9.39k allocs
 
-outlet_result_2 = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+outlet_result_2 = surface_average(sim, :U, :outlet)
 
 
 
-adaptive = AdaptiveTimeStepping(
-        dt=0.005,
-        maxCo=0.5,
-        minShrink=0.1,
-        maxGrow=1.2
+adaptive = Adaptive(
+        initial=0.005,
+        max_courant=0.5,
+        min_shrink=0.1,
+        max_grow=1.2
     )
     
 runtime = Runtime(
-    iterations=359, time_step=adaptive, write_interval=10)
+    iterations=359, dt=adaptive)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config; progress=false) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup, overwrite = true, progress = false)) # 9.39k allocs
 
-outlet_result_3 = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+outlet_result_3 = surface_average(sim, :U, :outlet)
 
 
 

@@ -74,7 +74,6 @@ mesh = UNV3D_mesh(mesh_file, scale=0.001)
 
 backend = CPU(); workgroup = 1024;
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 #parameters
@@ -89,45 +88,33 @@ timestep = 0.01
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = LES{WALE}(; C=0.5),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
+    turbulence = WALE(; C=0.5),
     domain = mesh_dev
     )
 
 
-periodic1 = construct_periodic(mesh, backend, :top, :bottom)
-periodic2 = construct_periodic(mesh, backend, :front, :back)
-periodic3 = construct_periodic(mesh, backend, :right, :left)
+periodic = (Periodic(:top, :bottom), Periodic(:front, :back), Periodic(:right, :left))
 
-BCs= assign(
-    region = mesh_dev,
-    (
+BCs= (
         U = [
-            periodic1...,
-            periodic2...,
-            periodic3...
+            periodic...
         ],
         p = [
-            periodic1...,
-            periodic2...,
-            periodic3...
+            periodic...
         ],
         nut = [
-            periodic1...,
-            periodic2...,
-            periodic3...
+            periodic...
         ],
 
     )
-)
 
 
 divergence = XCALibre.Linear 
 schemes = (
     # # transient schemes
-    U = Schemes(time=Euler, divergence=divergence, gradient=Gauss),
-    p = Schemes(gradient=Gauss)
+    U = Schemes(divergence=divergence, gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 
 )
 
@@ -151,50 +138,29 @@ solvers = (
 )
 iters1 = round(Int, 0.28/timestep)          # 28 for dt = 0.01 (tU₀/M = 42 → 98)
 iters2 = round(Int, (0.66-0.28)/timestep)   # 38 for dt = 0.01 (tU₀/M = 98 → 171)
-runtime = Runtime(iterations=iters1, time_step=timestep,  write_interval=-1) 
+runtime = Runtime(iterations=iters1 + iters2, dt=timestep)
 
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (p = 0.0, nut = 2*nu), time = Euler(), algorithm = PISO(pref = 0.0))
 
 GC.gc(true)
+sim = Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup)
 #initialise the velocity with the synthetic turbulent velocity field
 Uc, Vc, Wc = calculate_turbulent_velocity(x,Ncells,L,M, κexp, logEk)
-model.momentum.U.x.values .= adapt(backend, Uc)
-model.momentum.U.y.values .= adapt(backend, Vc)
-model.momentum.U.z.values .= adapt(backend, Wc)
-initialise!(model.momentum.p, 0.0)
-initialise!(model.turbulence.nut,2*nu)
+U = sim[:U]
+U.x.values .= adapt(backend, Uc)
+U.y.values .= adapt(backend, Vc)
+U.z.values .= adapt(backend, Wc)
 
-#save t=0 velocity and coords 
-U = model.momentum.U
-Ux = Array(U.x.values)
-Uy = Array(U.y.values)
-Uz = Array(U.z.values)
-
-
-V = [[Ux[i], Uy[i], Uz[i]] for i in eachindex(U)]
-
-residuals = run!(model, config, output=OpenFOAM();pref = 0.0)
-
-
-U = model.momentum.U
-Ux = Array(U.x.values)
-Uy = Array(U.y.values)
-Uz = Array(U.z.values)
-
-V1 = [[Ux[i], Uy[i], Uz[i]] for i in eachindex(U)]
-
-
-runtime = Runtime(iterations=iters2, time_step=timestep, write_interval=-1) 
-
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
-run!(model, config, output=OpenFOAM();pref = 0.0)
-
-U = model.momentum.U
-Ux = Array(U.x.values)
-Uy = Array(U.y.values)
-Uz = Array(U.z.values)
-
-V2 = [[Ux[i], Uy[i], Uz[i]] for i in eachindex(U)]
+# the velocity at t=0, after iters1 steps and at the end
+velocities(U) = (Ux = Array(U.x.values); Uy = Array(U.y.values); Uz = Array(U.z.values);
+    [[Ux[i], Uy[i], Uz[i]] for i in eachindex(U)])
+V = velocities(U)
+start_run!(sim)
+foreach(_ -> step!(sim), 1:iters1)
+V1 = velocities(U)
+while sim.status === :running; step!(sim); end
+finish!(sim)
+V2 = velocities(U)
 
 
 function spectra_from_sim(x,V)

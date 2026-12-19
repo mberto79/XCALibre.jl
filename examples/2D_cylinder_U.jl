@@ -10,7 +10,6 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 backend = CUDABackend(); workgroup = 32
 # backend = CPU(); workgroup = 1024; activate_multithread(backend)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Inlet conditions
@@ -21,15 +20,11 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
                 Dirichlet(:inlet, velocity),
                 Zerogradient(:outlet),
@@ -45,7 +40,6 @@ BCs = assign(
                 Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -70,21 +64,19 @@ solvers = (
 timeScheme = Euler
 timeScheme = CrankNicolson
 schemes = (
-    U = Schemes(time=timeScheme, divergence=LUST, gradient=Gauss),
-    p = Schemes(time=timeScheme, gradient=Gauss)
+    U = Schemes(divergence=LUST(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 
 runtime = Runtime(
-    iterations=1000, write_interval=50, time_step=0.0025) # uncomment to save files
+    iterations=1000, dt=0.0025) # uncomment to save files
     # iterations=1000, write_interval=-1, time_step=0.005) # used to run only
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme())
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup))

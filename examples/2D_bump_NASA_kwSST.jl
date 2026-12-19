@@ -13,7 +13,6 @@ mesh = FOAM3D_mesh(mesh_file, scale=1, integer_type=Int64, float_type=Float64)
 # backend = CPU(); workgroup = 1024; activate_multithread(backend)
 backend = CUDABackend(); workgroup = 32
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 L = 50
@@ -34,10 +33,9 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{KOmegaSST}(walls=(:bump,)),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = KOmegaSST(),
     # turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
     domain = mesh_dev
     )
 
@@ -59,9 +57,7 @@ group_bcs_omega = group_bcs_U
 group_bcs_nut = group_bcs_U
 
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             # Extrapolated(:outlet),
@@ -103,14 +99,13 @@ BCs = assign(
             group_bcs_nut...,
         ],
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
-    p = Schemes(divergence=Upwind),
+    U = Schemes(divergence=Upwind()),
+    p = Schemes(divergence=Upwind()),
     y = Schemes(),#gradient=Midpoint),
-    k = Schemes(divergence=Upwind),
-    omega = Schemes(divergence=Upwind)
+    k = Schemes(divergence=Upwind()),
+    omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
@@ -154,19 +149,17 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=5000, write_interval=100, time_step=1)
+runtime = Runtime(iterations=5000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 # initialise!(model.turbulence.k, 0.0)
-initialise!(model.turbulence.k, k_inlet) # k_inlet
-initialise!(model.turbulence.omega, ω_inlet) # ω_inlet
-initialise!(model.turbulence.nut, k_inlet/ω_inlet) # k_inlet/ω_inlet
+ # k_inlet
+ # ω_inlet
+ # k_inlet/ω_inlet
 
-residuals = run!(model, config, output=OpenFOAM()) # 36.90k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 36.90k allocs

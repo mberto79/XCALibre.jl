@@ -7,9 +7,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = FOAM3D_mesh(mesh_file, scale=1)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [5.4, 0.0, 0.0]
@@ -20,15 +19,12 @@ nut_inlet = k_inlet/ω_inlet
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = KOmega(),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -71,14 +67,13 @@ BCs = assign(
             Empty(:defaultFaces),
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Linear),
-    p = Schemes(divergence=Linear),
-    he = Schemes(divergence=Linear),
-    k = Schemes(divergence=Upwind),
-    omega = Schemes(divergence=Upwind)
+    U = Schemes(divergence=Linear()),
+    p = Schemes(divergence=Linear()),
+    he = Schemes(divergence=Linear()),
+    k = Schemes(divergence=Upwind()),
+    omega = Schemes(divergence=Upwind())
 )
 
 
@@ -120,25 +115,20 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=5000, write_interval=100, time_step=1)
+runtime = Runtime(iterations=5000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 # initialise!(model.energy.T, 300.0)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-residuals = run!(model, config, output=OpenFOAM()) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 9.39k allocs
 
+Rx, Ry, Rp = sim.log.Ux.initial_residual, sim.log.Uy.initial_residual, sim.log.p.initial_residual
 using Plots
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
 plot!(1:length(Ry), Ry, yscale=:log10, label="Uy")
 plot!(1:length(Rp), Rp, yscale=:log10, label="p")
-plot!(1:length(Re), Re, yscale=:log10, label="h")

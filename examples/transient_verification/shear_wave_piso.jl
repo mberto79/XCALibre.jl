@@ -14,10 +14,9 @@ mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
 mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-periodic_x = construct_periodic(mesh, backend, :left, :right)
-periodic_y = construct_periodic(mesh, backend, :bottom, :top)
+periodic_x = (Periodic(:left, :right),)
+periodic_y = (Periodic(:bottom, :top),)
 
 # Exact semi-discrete solution
 nu = 1.0
@@ -30,23 +29,18 @@ Ux_exact = sin.(2pi .* yc) .* exp(λh*nu*tend)
 function run_case(timeScheme, dt)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Incompressible}(nu = nu),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu = nu),
         domain = mesh
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             U = [periodic_x..., periodic_y...],
             p = [periodic_x..., periodic_y...]
         )
-    )
 
     schemes = (
-        U = Schemes(time=timeScheme, divergence=Linear, gradient=Gauss),
-        p = Schemes(time=timeScheme, gradient=Gauss)
+        U = Schemes(divergence=Linear(), gradient=Gauss()),
+        p = Schemes(gradient=Gauss())
     )
 
     # tight tolerances: the solver error must stay below the temporal error
@@ -69,19 +63,15 @@ function run_case(timeScheme, dt)
         )
     )
 
-    runtime = Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt)
+    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
-
-    U = model.momentum.U
-    U.x.values .= sin.(2pi .* yc); U.y.values .= 0.0; U.z.values .= 0.0
-    initialise!(model.momentum.p, 0.0)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [sin(2pi*x[2]), 0.0, 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0, inner_loops = 2))
 
     # pref: the pressure level of a fully periodic domain is free
-    run!(model, config; progress=false, pref=0.0, inner_loops=2)
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
-    return copy(U.x.values)
+    return copy(sim[:U].x.values)
 end
 
 # Scheme comparison: max error at t = tend against the exact solution, observed order

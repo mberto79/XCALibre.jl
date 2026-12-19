@@ -5,8 +5,7 @@ grid = "rotating_flatPlate.unv"
 mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
 
@@ -14,41 +13,20 @@ nu = 1e-3
 u_mag = 0.0
 velocity = [u_mag, 0.0, 0.0]
 
-rotating_frames = RotatingFrames2D(
-    hardware=hardware,
-    mesh=mesh,
-    frames = [
-        RotatingFrame(
-            omega = 10,
-            x1 = [0.0, 0.0, 1.0],
-            x0 = [0.0, 0.0, 0.0],
-            radius_inner = 0.0,
-            radius_outer = 0.2,
-            hardware=hardware,
-            mesh=mesh
-        )
-    ]
-    #polar=true               # This can be used to inspect the MRF zone position (it is outputted in the .vtk) and for getting polar coordinates of velocity.
-)
+# the rotating frame: cells within radius_outer of the origin rotate at omega (rad/s) about the axis
+omega, x0, rotaxis = 10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]
+zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0, radius_outer=0.2)
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible_MRF}(nu = nu, refFrames = rotating_frames),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    sources = (U = (zone,),),
     domain = mesh_dev
 )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
-            RotatingWall(
-                :rotor,
-                rpm=(30/pi)*rotating_frames.frames.omega[1],
-                centre=rotating_frames.frames.x0[1],
-                axis=rotating_frames.frames.rotaxis[1]
-                ),
+            RotatingWall(:rotor, omega=omega, centre=x0, axis=rotaxis),
             Wall(:walls, [0.0, 0.0, 0.0])
         ],
         p = [
@@ -56,11 +34,10 @@ BCs = assign(
             Wall(:walls)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
-    p = Schemes(divergence=Upwind)
+    U = Schemes(divergence=Upwind()),
+    p = Schemes(divergence=Upwind())
 )
 
 solvers = (
@@ -82,15 +59,13 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=500, write_interval=500, time_step=1)
+runtime = Runtime(iterations=500)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))

@@ -48,4 +48,4 @@ end
 
 # a cell field from an initial value: a number, a vector, or a function of the cell centre `x::SVector{3}`
 initial_value!(mesh, φ, value::Union{Number,AbstractVector}) = initialise!(φ, value)
-initial_value!(mesh, φ, f) = initialise!(mesh, φ, (x, y, z) -> f(SVector(x, y, z)))
+initial_value!(mesh, φ, f) = initialise!(mesh, φ, (x, y, z) -> _value(f(SVector(x, y, z))))

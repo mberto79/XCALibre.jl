@@ -12,9 +12,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file)
 @test typeof(mesh) <: Mesh2
 
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 mesh_dev = adapt(backend, mesh)
 
@@ -32,8 +31,8 @@ cp_coeffs = MaterialCoefficients(
 
 model = Physics(
     time = Transient(),
-    solid = Solid{NonUniform}(k=k_coeffs, cp=cp_coeffs, rho=7850.0),
-    energy = Energy{Conduction}(),
+    material = ConductingSolid(kappa =k_coeffs, cp=cp_coeffs, rho=7850.0),
+    energy = Conduction(),
     domain = mesh_dev
     )
 
@@ -41,9 +40,7 @@ model = Physics(
 left_wall_temp = 100.0       # 0.0
 bottom_wall_temp = 200.0     # 1.0
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         T = [     
             Dirichlet(:left_wall, left_wall_temp),
             Zerogradient(:right_wall),
@@ -51,38 +48,37 @@ BCs = assign(
             Zerogradient(:upper_wall)
         ],
     )
-)
 
 
 
-solvers = SolverSetup(
+solvers = (T = SolverSetup(
     solver      = Cg(), # Bicgstab(), Gmres()
     preconditioner = Jacobi(), # Jacobi(), #NormDiagonal(), # DILU()
     convergence = 1e-8,
     relax       = 0.8,
     rtol = 1e-4,
     atol = 1e-5
-)
+),)
 
-schemes = Schemes(laplacian = Linear)
+schemes = (T = Schemes(laplacian = Corrected()),)
 
 
+# steps far beyond the diffusion time of steel over this 6 m domain (L²/α ≈ 1e7 s) reach the steady profile checked below
 runtime = Runtime(
-    iterations=10, write_interval=10, time_step=0.1)
+    iterations=10, dt=1e12)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = 100.0,))
 
 GC.gc(true)
 
-@test initialise!(model.energy.T, 100.0) === nothing
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup, progress = false))
 
-wall_L = boundary_average(:left_wall, model.energy.T, BCs.T, config)
-wall_R = boundary_average(:right_wall, model.energy.T, BCs.T, config)
-wall_B = boundary_average(:bottom_wall, model.energy.T, BCs.T, config)
-wall_U = boundary_average(:upper_wall, model.energy.T, BCs.T, config)
+wall_L = surface_average(sim, :T, :left_wall)
+wall_R = surface_average(sim, :T, :right_wall)
+wall_B = surface_average(sim, :T, :bottom_wall)
+wall_U = surface_average(sim, :T, :upper_wall)
 
 diagonal_temp = (left_wall_temp + bottom_wall_temp) / 2.0 # const temperature at diagonal cells
 cold_average = (left_wall_temp + diagonal_temp) / 2.0 # hottest cell is at the diagonal edge, coldest cell is the cold wall edge

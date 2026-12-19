@@ -8,9 +8,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = FOAM3D_mesh(mesh_file, scale=1)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Turbulence Model
@@ -26,15 +25,12 @@ k_inlet = 1.08e-3 #3/2*(Tu*velocity[1])^2
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{KOmegaSST}(walls=(:topWall, :bottomWall)),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = KOmegaSST(),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -85,14 +81,13 @@ BCs = assign(
             Symmetry(:symmetry)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=LUST),
-    p = Schemes(divergence=LUST),
-    k = Schemes(divergence=LUST),
-    y = Schemes(gradient=Midpoint),
-    omega = Schemes(divergence=LUST)
+    U = Schemes(divergence=LUST()),
+    p = Schemes(divergence=LUST()),
+    k = Schemes(divergence=LUST()),
+    y = Schemes(gradient=Midpoint()),
+    omega = Schemes(divergence=LUST())
 )
 
 
@@ -135,19 +130,14 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=1000, write_interval=10, time_step=1)
+    iterations=1000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-residuals = run!(model, config); #, pref=0.0) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup)); #, pref=0.0) # 9.39k allocs
 
 

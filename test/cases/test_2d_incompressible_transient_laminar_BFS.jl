@@ -19,14 +19,10 @@ Re = velocity[1]*0.1/nu
 function run_bfs(tscheme)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Incompressible}(nu=nu),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu=nu),
         domain = mesh_dev
     )
-    BCs = assign(
-        region=mesh_dev,
-        (
+    BCs = (
             U = [
                 Dirichlet(:inlet, velocity),
                 Extrapolated(:outlet),
@@ -40,36 +36,32 @@ function run_bfs(tscheme)
                 Extrapolated(:top)
             ]
         )
-    )
-    schemes = (U = Schemes(time=tscheme), p = Schemes(time=tscheme))
+    schemes = (U = Schemes(), p = Schemes())
     solvers = (
         U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-3),
         p = SolverSetup(solver=Gmres(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-3)
     )
     # impulsive start from a non-solenoidal field: the start-up transient is not converged in Δt
     # (Euler and CrankNicolson differ by ~40% at 150 steps); at 1000 steps they agree to 0.5%
-    runtime = Runtime(iterations=1000, time_step=0.005, write_interval=1000)
-    hardware = Hardware(backend=backend, workgroup=workgroup)
+    runtime = Runtime(iterations=1000, dt=0.005)
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = tscheme())
 
     GC.gc()
 
-    @test initialise!(model.momentum.U, velocity) === nothing
-    @test initialise!(model.momentum.p, 0.0) === nothing
 
-    run!(model, config; progress=false)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup, overwrite = true, progress = false))
 
-    inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-    outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+    inlet = surface_average(sim, :U, :inlet)
+    outlet = surface_average(sim, :U, :outlet)
     @test outlet ≈ 0.5*inlet atol=0.1*Umag
-    return model
+    return sim
 end
 
 @testset "Euler" begin
-    global modelE = run_bfs(Euler)
+    global simE = run_bfs(Euler)
 end
 @testset "CrankNicolson" begin
-    modelCN = run_bfs(CrankNicolson)
-    @test mean(modelCN.momentum.U.x.values) ≈ mean(modelE.momentum.U.x.values) rtol=1e-2
+    simCN = run_bfs(CrankNicolson)
+    @test mean(simCN[:U].x.values) ≈ mean(simE[:U].x.values) rtol=1e-2
 end

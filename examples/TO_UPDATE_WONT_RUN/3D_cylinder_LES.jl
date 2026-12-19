@@ -19,9 +19,8 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = LES{Smagorinsky}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = Smagorinsky(),
     domain = mesh_dev
     )
 
@@ -63,31 +62,28 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(time=Euler, divergence=Upwind, gradient=Midpoint),
-    p = Schemes(time=Euler, divergence=Upwind, gradient=Midpoint)
+    U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+    p = Schemes(divergence=Upwind(), gradient=Midpoint())
 )
 
 
 runtime = Runtime(
     # iterations=5000, write_interval=50, time_step=0.005)
-    iterations=10000, write_interval=250, time_step=0.001)
+    iterations=10000, dt=0.001)
 
 # 2mm mesh use settings below (to lower Courant number)
 # runtime = Runtime(
     # iterations=5000, write_interval=250, time_step=0.001) # Only runs on 32 bit
 
-hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=CPU(), workgroup=4)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config); #, pref=0.0)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(250)), workgroup = 32)); #, pref=0.0)
 
 plot(; xlims=(0,runtime.iterations), ylims=(1e-8,0))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")

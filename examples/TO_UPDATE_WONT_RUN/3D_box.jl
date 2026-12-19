@@ -13,9 +13,8 @@ mesh_file="unv_sample_meshes/3d_streamtube_0.5x0.1x0.1_0.015m.unv" # Converges
 @time mesh=UNV3D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [0.01,0.0,0.0]
@@ -25,9 +24,7 @@ noSlip = [0.0, 0.0, 0.0]
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
@@ -57,7 +54,7 @@ model = Physics(
 
 
 schemes = (
-    U = Schemes(divergence=Upwind),
+    U = Schemes(divergence=Upwind()),
     p = Schemes()
 )
 
@@ -83,21 +80,19 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=10, time_step=1, write_interval=5)
+runtime = Runtime(iterations=10)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
 # initialise!(model.momentum.U, [0.0,0.0,0.0])
-initialise!(model.momentum.p, 0.0)
 
 backend = CUDABackend()
 # backend = CPU()
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(5)), workgroup = workgroup, overwrite = true))
 
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
@@ -108,12 +103,10 @@ plot!(1:length(Rp), Rp, yscale=:log10, label="p")
 using Profile, PProf
 
 GC.gc()
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
 Profile.Allocs.clear()
 Profile.Allocs.@profile sample_rate=1 begin 
-    residuals = run!(model, config)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(5)), workgroup = workgroup, overwrite = true))
 end
 
 PProf.Allocs.pprof()

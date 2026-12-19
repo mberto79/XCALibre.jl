@@ -12,12 +12,10 @@ reps = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 50
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 backend = USE_CUDA ? Base.invokelatest(() -> CUDA.CUDABackend()) : CPU()
-hardware = Hardware(backend=backend, workgroup=USE_CUDA ? 32 : 1024)
 mesh = adapt(backend, mesh)
 ncells = length(mesh.cells)
 config = Configuration(
-    solvers=nothing, schemes=nothing, boundaries=nothing, hardware=hardware,
-    runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+    solvers=nothing, schemes=nothing, boundaries=nothing)
 
 mdotf = FaceScalarField(mesh)
 copyto!(mdotf.values, 1e-3 .* (1 .+ 0.1 .* rand(length(mdotf.values))))

@@ -11,12 +11,11 @@ mesh_file = joinpath(grids_dir, "cascade_3D_periodic_4mm.unv")
 mesh = UNV3D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
-periodic = construct_periodic(mesh, backend, :top, :bottom)
+periodic = (Periodic(:top, :bottom),)
 sides = Symmetry.([:side1, :side2])
 
 velocity = [0.25, 0.0, 0.0]
@@ -25,15 +24,11 @@ nu = 1e-3
 function run_case(precision; iterations=300)
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Incompressible}(nu=nu),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu=nu),
         domain = mesh_dev
         )
 
-    BCs = assign(
-        region = mesh_dev,
-        (
+    BCs = (
             U = [
                 Dirichlet(:inlet, velocity),
                 Zerogradient(:outlet),
@@ -49,11 +44,10 @@ function run_case(precision; iterations=300)
                 sides...
             ]
         )
-    )
 
     schemes = (
-        U = Schemes(divergence=Linear, gradient=Gauss),
-        p = Schemes(gradient=Gauss)
+        U = Schemes(divergence=Linear(), gradient=Gauss()),
+        p = Schemes(gradient=Gauss())
     )
 
     # MixedF16 supports the Jacobi preconditioner only; MixedF32 accepts any serial preconditioner
@@ -76,18 +70,14 @@ function run_case(precision; iterations=300)
         )
     )
 
-    runtime = Runtime(iterations=iterations, time_step=1, write_interval=-1)
+    runtime = Runtime(iterations=iterations)
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
-    initialise!(model.momentum.U, velocity)
-    initialise!(model.momentum.p, 0.0)
 
-    run!(model, config) # compilation run
-    initialise!(model.momentum.U, velocity)
-    initialise!(model.momentum.p, 0.0)
-    time = @elapsed residuals = run!(model, config)
-    (; time, residuals, p=Array(model.momentum.p.values))
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true)) # compilation run
+    time = @elapsed sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true))
+    (; time, sim, p=Array(sim[:p].values))
 end
 
 full = run_case(FullPrecision())
@@ -96,7 +86,7 @@ mixed32 = run_case(MixedF32())
 
 # residuals stop being recorded once the run converges
 for (name, r) ∈ (("FullPrecision", full), ("MixedF32", mixed32))
-    n = something(findlast(!iszero, r.residuals.p), 0)
+    n = something(findlast(!iszero, r.sim.log.p.initial_residual), 0)
     dp = norm(r.p - full.p)/norm(full.p)
-    println("$name: $(round(r.time, digits=2)) s, $n iterations, p residual $(r.residuals.p[n]), p difference $dp")
+    println("$name: $(round(r.time, digits=2)) s, $n iterations, p residual $(r.sim.log.p.initial_residual[n]), p difference $dp")
 end

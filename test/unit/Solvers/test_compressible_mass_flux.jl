@@ -11,20 +11,19 @@ function compression_corner_conservation(iterations=1000)
 
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Compressible}(nu=0.0, cp=cp, gamma=gamma, Pr=0.7),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{SensibleEnthalpy}(Tref=0.0),
+        flow = Compressible(), material = IdealGas(nu=0.0, cp=cp, gamma=gamma, kappa = PrandtlNumber(0.7)),
+        energy = SensibleEnthalpy(Tref=0.0),
         domain = mesh
         )
 
-    boundaries = assign(region=mesh, (
+    boundaries = (
         U = [Dirichlet(:inlet, [U_inf, 0.0, 0.0]), Zerogradient(:outlet), Zerogradient(:top),
             Slip(:wall)],
         p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:top),
             Zerogradient(:wall)],
-        he = [FixedTemperature(:inlet, T=T_inf, Enthalpy(cp=cp, Tref=0.0)), Zerogradient(:outlet),
+        he = [FixedTemperature(:inlet, T_inf), Zerogradient(:outlet),
             Zerogradient(:top), Zerogradient(:wall)]
-        ))
+        )
 
     solver(relax, limit) = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=relax,
@@ -32,20 +31,16 @@ function compression_corner_conservation(iterations=1000)
     solvers = (
         U = solver(0.7, nothing), p = solver(0.3, (0.5*p_inf, 5*p_inf)), he = solver(0.3, (800.0, 3000.0)))
     schemes = (
-        U = Schemes(divergence=BoundedUpwind), p = Schemes(divergence=Upwind),
-        he = Schemes(divergence=BoundedUpwind))
+        U = Schemes(divergence=Bounded(Upwind())), p = Schemes(divergence=Upwind()),
+        he = Schemes(divergence=Bounded(Upwind())))
     config = Configuration(
         solvers=solvers, schemes=schemes, boundaries=boundaries,
-        runtime=Runtime(iterations=iterations, write_interval=-1, time_step=1),
-        hardware=Hardware(backend=CPU(), workgroup=1024))
+        initial = (U = [U_inf, 0.0, 0.0], p = p_inf, T = T_inf))
 
-    initialise!(model.momentum.U, [U_inf, 0.0, 0.0])
-    initialise!(model.momentum.p, p_inf)
-    initialise!(model.energy.T, T_inf)
-    run!(model, config; progress=false)
+    sim = run!(Simulation(model, config; runtime = Runtime(iterations=iterations), output = nothing, workgroup = 1024, overwrite = true, progress = false))
 
-    (; U, p) = model.momentum
-    T = model.energy.T.values
+    U, p = sim[:U], sim[:p]
+    T = sim[:T].values
     T0_inf = T_inf + U_inf^2/(2cp)
     T0 = @. T + (U.x.values^2 + U.y.values^2)/(2cp)
     post = T .> 1150.0 # cells behind the shock

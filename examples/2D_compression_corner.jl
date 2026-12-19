@@ -31,16 +31,13 @@ velocity = [Umag, 0.0, 0.0]
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Compressible}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=Tref),
+    flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+    energy = SensibleEnthalpy(Tref=Tref),
     # energy = Energy{InternalEnergy}(Tref=Tref),
     domain = mesh_dev
     )
 
-boundaries = assign(
-    region = mesh,
-    (
+boundaries = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -55,14 +52,13 @@ boundaries = assign(
         ],
         he = [
             # Use IEnergy(cv=cv, ...) below when energy = Energy{InternalEnergy}
-            FixedTemperature(:inlet, T=temp, Enthalpy(cp=cp, Tref=Tref)),
+            FixedTemperature(:inlet, temp),
             # FixedTemperature(:inlet, T=temp, IEnergy(cv=cv, Tref=Tref)),
             Zerogradient(:outlet),
             Zerogradient(:top),
             Slip(:wall)
         ]
     )
-)
 
 atol = 1e-15
 rtol = 1e-1
@@ -97,21 +93,17 @@ solvers = (
 
 divergence = Upwind # BoundedUpwind
 schemes = (
-    U = Schemes(time=SteadyState, divergence=divergence),
-    p = Schemes(time=SteadyState, divergence=Upwind),
-    he = Schemes(time=SteadyState, divergence=divergence)
+    U = Schemes(divergence=divergence),
+    p = Schemes(divergence=Upwind()),
+    he = Schemes(divergence=divergence)
 )
 
-runtime = Runtime(iterations=10000, write_interval=100, time_step=1)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+runtime = Runtime(iterations=10000)
 
 config = Configuration(;
-    solvers, schemes, runtime, hardware, boundaries)
+    solvers, schemes, boundaries, initial = (U = velocity, p = pressure, T = temp))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, pressure)
-initialise!(model.energy.T, temp)
 
-residuals = run!(model, config, output=VTK())
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))

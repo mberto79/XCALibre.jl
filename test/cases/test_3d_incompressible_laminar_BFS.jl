@@ -22,15 +22,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -46,11 +42,10 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind, gradient=Gauss),
-    p = Schemes(gradient=Gauss)
+    U = Schemes(divergence=Upwind(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 solvers = (
@@ -71,24 +66,21 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=100, time_step=1, write_interval=100)
+    iterations=100)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 
-@test initialise!(model.momentum.U, velocity) === nothing
-@test initialise!(model.momentum.p, 0.0) === nothing
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
 
-top = boundary_average(:top, model.momentum.U, BCs.U, config)
-outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+top = surface_average(sim, :U, :top)
+outlet = surface_average(sim, :U, :outlet)
 
 @test Umag ≈ top[1] atol=0.1*Umag
 # boundary_average is an unweighted face mean, so on this coarse tet mesh after 100 iterations
@@ -98,11 +90,11 @@ outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
 
 # Face-area-weighted volumetric flux through a patch (outward normal)
 function patch_flux(patch)
-    mesh = model.domain
+    mesh = sim.region.domain
     rng = mesh.boundaries[boundary_index(mesh.boundaries, patch)].IDs_range
     Uf = FaceVectorField(mesh)
-    interpolate!(mesh, Uf, model.momentum.U)
-    correct_boundaries!(mesh, Uf, model.momentum.U, BCs.U, 0.0)
+    interpolate!(mesh, Uf, sim[:U])
+    correct_boundaries!(mesh, Uf, sim[:U], sim.region.numerics.boundaries.U, 0.0)
     sum(mesh.faces[fID].area*(Uf[fID] ⋅ mesh.faces[fID].normal) for fID ∈ rng)
 end
 

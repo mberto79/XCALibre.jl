@@ -6,9 +6,8 @@ mesh_file = "unv_sample_meshes/BFS_UNV_3D_hex_5mm.unv"
 mesh = UNV3D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [1.5, 0.0, 0.8]
@@ -17,14 +16,13 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     # turbulence = RANS{Laminar}(),
-    turbulence = LES{Smagorinsky}(),
-    energy = Energy{Isothermal}(),
+    turbulence = Smagorinsky(),
     domain = mesh_dev
     )
 
-periodic = construct_periodic(mesh, hardware.backend, :side1, :side2)
+periodic = (Periodic(:side1, :side2),)
     
 @assign! model momentum U (
     Dirichlet(:inlet, velocity),
@@ -45,8 +43,8 @@ periodic = construct_periodic(mesh, hardware.backend, :side1, :side2)
 )
 
 schemes = (
-    U = Schemes(time=Euler, divergence=LUST, gradient=Midpoint),
-    p = Schemes(gradient=Midpoint)
+    U = Schemes(divergence=LUST(), gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint())
     # p = Schemes()
 )
 
@@ -74,17 +72,15 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=2000, time_step=1e-3, write_interval=50)
+runtime = Runtime(iterations=2000, dt=1e-3)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0,0.0,0.0], p = 0.0), time = Euler())
 
 GC.gc(true)
 
-initialise!(model.momentum.U, [0.0,0.0,0.0])
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup, overwrite = true))
 
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
@@ -96,12 +92,11 @@ plot!(1:length(Rp), Rp, yscale=:log10, label="p")
 using Profile, PProf
 
 GC.gc()
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
+initialise!(sim[:U], velocity)
 
 Profile.Allocs.clear()
 Profile.Allocs.@profile sample_rate=1 begin 
-    residuals = run!(model, config)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup, overwrite = true))
 end
 
 PProf.Allocs.pprof()

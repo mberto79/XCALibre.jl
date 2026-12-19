@@ -6,9 +6,8 @@ mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = workgroupsize(mesh); activate_multithread(backend)
+backend = CPU(); workgroup = workgroupsize(mesh)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 rpm = 100
@@ -18,15 +17,11 @@ nu = 1e-3
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             RotatingWall(:inner_wall, rpm=rpm, centre=centre, axis=axis),
             Wall(:outer_wall, [0,0,0]),
@@ -36,15 +31,10 @@ BCs = assign(
             Wall(:outer_wall),
         ]
     )
-)
 
-@test typeof(BCs.U[1]) <: RotatingWall
-@test typeof(BCs.U[1].value.centre) <: SVector
-@test typeof(BCs.U[1].value.axis) <: SVector
-@test typeof(BCs.U[1].value.omega) <: AbstractFloat
 
 schemes = (
-    U = Schemes(divergence = Upwind),
+    U = Schemes(divergence = Upwind()),
     p = Schemes()
 )
 
@@ -67,19 +57,20 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=100, time_step=1, write_interval=-1)
+    iterations=100)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0,0,0], p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, [0,0,0])
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, progress = false))
 
-wall_avg = boundary_average(:inner_wall, model.momentum.U, BCs.U, config)
+bc = sim.region.numerics.boundaries.U[1] # bound: vectors static, omega a float
+@test bc isa RotatingWall && bc.value.centre isa SVector && bc.value.axis isa SVector && bc.value.omega isa AbstractFloat
+
+wall_avg = surface_average(sim, :U, :inner_wall)
 
 # Test that the average of individual velocity components is zero
 @test wall_avg[1] ≈ zero(eltype(wall_avg)) atol=1e-10
@@ -89,9 +80,9 @@ wall_avg = boundary_average(:inner_wall, model.momentum.U, BCs.U, config)
 
 # Check that the mean of the magnitude is similar to the analytical expression
 wall_mean_mag = 0.0
-wall_faces_range = patch_faces(BCs.U[1])
+wall_faces_range = mesh.boundaries[boundary_index(mesh.boundaries, :inner_wall)].IDs_range
 for fID ∈ wall_faces_range
-    global wall_mean_mag += norm(model.momentum.Uf[fID])
+    global wall_mean_mag += norm(sim[:Uf][fID])
 end
 wall_mean_mag /= length(wall_faces_range)
 
@@ -106,7 +97,7 @@ R2 = sum(norm(mesh.faces[fID].centre) for fID ∈ outer)/length(outer)
 W = rpm*2π/60
 A = -W*R1^2/(R2^2 - R1^2)
 B = W*R1^2*R2^2/(R2^2 - R1^2)
-U = model.momentum.U
+U = sim[:U]
 err2 = 0.0; ref2 = 0.0
 for (cID, c) ∈ enumerate(mesh.cells)
     r = norm(c.centre[1:2])

@@ -16,13 +16,12 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = FOAM3D_mesh(mesh_file)
 
 # Step 2. Select backend and setup hardware
-backend = CPU(); workgroup=AutoTune(); activate_multithread(backend)
+backend = CPU(); workgroup=AutoTune()
 # backend = CUDABackend(); workgroup = 32 # run on NVIDIA GPUs
 # backend = ROCBackend(); workgroup = 32 # run on AMD GPUs
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-mesh_dev = adapt(hardware.backend, mesh)  # Move mesh to device (CPU or GPU) 
+mesh_dev = adapt(backend, mesh)  # Move mesh to device (CPU or GPU) 
 
 # Step 3. Flow conditions
 
@@ -37,19 +36,16 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = LES{Laminar}(),
-    # turbulence = LES{Smagorinsky}(),
-    # turbulence = LES{KEquation}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = Laminar(),
+    # turbulence = Smagorinsky(),
+    # turbulence = KEquation(),
     domain = mesh_dev
 )
 
 wall_patches = [:upperWall, :lowerWall]
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -75,13 +71,12 @@ BCs = assign(
             Dirichlet.(wall_patches, Ref(0.0))...
         ]
     )
-)
 
 divScheme = Linear # Upwind Linear
 schemes = (
-    U = Schemes(time=Euler, divergence=divScheme, gradient=Gauss),
-    p = Schemes(time=Euler, divergence=divScheme, gradient=Gauss),
-    k = Schemes(time=Euler, divergence=divScheme, gradient=Gauss)
+    U = Schemes(divergence=divScheme, gradient=Gauss()),
+    p = Schemes(divergence=divScheme, gradient=Gauss()),
+    k = Schemes(divergence=divScheme, gradient=Gauss())
 )
 
 
@@ -115,20 +110,12 @@ solvers = (
 # Step 8. Specify runtime requirements
 runtime = Runtime(
     # iterations=1, time_step=δt, write_interval=100)
-    iterations=500, time_step=δt, write_interval=100)
+    iterations=500, dt=δt)
 
-# Step 9. Construct Configuration object
-config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
-
-# Step 10. Initialise fields (initial guess)
+# Step 9. Construct Configuration object (initial guess; an LES model with k adds k = k_inlet)
 initial_velocity = [0.0, 0.0, 0.0]
-initialise!(model.momentum.U, initial_velocity)
-initialise!(model.momentum.p, 0.0)
-if !(model.turbulence isa Laminar)
-    initialise!(model.turbulence.k, k_inlet)
-    initialise!(model.turbulence.nut, 0.0)
-end
+config = Configuration(
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = initial_velocity, p = 0.0), time = Euler(), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
 
 # Step 11. Run simulation to compile
-residuals = run!(model, config, inner_loops=2, ncorrectors=0, output=OpenFOAM());
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup));

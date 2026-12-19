@@ -21,15 +21,12 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
+    turbulence = KOmega(),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -61,13 +58,12 @@ BCs = assign(
             Dirichlet(:top, 0.0)
         ],
     )
-)
 
 schemes = (
-    U = Schemes(gradient=Midpoint, time=Euler),
-    p = Schemes(gradient=Midpoint),
-    k = Schemes(gradient=Midpoint, time=Euler),
-    omega = Schemes(gradient=Midpoint, time=Euler)
+    U = Schemes(gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint()),
+    k = Schemes(gradient=Midpoint()),
+    omega = Schemes(gradient=Midpoint())
 )
 
 solvers = (
@@ -102,28 +98,22 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=100, write_interval=100, time_step=0.01)
+    iterations=100, dt=0.01)
 
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), time = Euler())
 
 GC.gc()
 
-@test initialise!(model.momentum.U, velocity) === nothing
-@test initialise!(model.momentum.p, 0.0) === nothing
-@test initialise!(model.turbulence.k, k_inlet) === nothing
-@test initialise!(model.turbulence.omega, ω_inlet) === nothing
-@test initialise!(model.turbulence.nut, k_inlet/ω_inlet) === nothing
 
-residuals = run!(model, config; progress=false);
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false));
 
-inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+inlet = surface_average(sim, :U, :inlet)
+outlet = surface_average(sim, :U, :outlet)
 
 @test outlet ≈ 0.5*inlet atol=0.1*Umag
-@test all(>(0), model.turbulence.k.values)
-@test all(>(0), model.turbulence.omega.values)
-@test all(>(0), model.turbulence.nut.values)
+@test all(>(0), sim[:k].values)
+@test all(>(0), sim[:omega].values)
+@test all(>(0), sim[:nut].values)

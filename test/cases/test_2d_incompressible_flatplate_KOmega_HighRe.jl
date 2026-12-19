@@ -25,15 +25,12 @@ k_inlet = 0.375
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
+    turbulence = KOmega(),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [    
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -65,7 +62,6 @@ BCs = assign(
             Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -98,41 +94,35 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=50, write_interval=50, time_step=1)
+runtime = Runtime(iterations=50)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
-for grad_limiter ∈ [nothing, FaceBased(), MFaceBased(model.domain)] # old spelling still accepted
+for grad_limiter ∈ [NoLimiter(), FaceBased(), MFaceBased()]
     
     local schemes = (
-        U = Schemes(divergence=Upwind, limiter=grad_limiter),
-        p = Schemes(divergence=Upwind, limiter=grad_limiter),
-        k = Schemes(divergence=Upwind),
-        omega = Schemes(divergence=Upwind)
+        U = Schemes(divergence=Upwind(), limiter=grad_limiter),
+        p = Schemes(divergence=Upwind(), limiter=grad_limiter),
+        k = Schemes(divergence=Upwind()),
+        omega = Schemes(divergence=Upwind())
     )
 
     local config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
     GC.gc()
 
-    @test initialise!(model.momentum.U, velocity) === nothing
-    @test initialise!(model.momentum.p, 0.0) === nothing
-    @test initialise!(model.turbulence.k, k_inlet) === nothing
-    @test initialise!(model.turbulence.omega, ω_inlet) === nothing
-    @test initialise!(model.turbulence.nut, k_inlet/ω_inlet) === nothing
 
-    local residuals = run!(model, config; progress=false)
+    local sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup, overwrite = true, progress = false))
 
-    local outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+    local outlet = surface_average(sim, :U, :outlet)
 
     @test Umag ≈ outlet[1] atol =0.1*Umag
-    @test all(>(0), model.turbulence.k.values)
-    @test all(>(0), model.turbulence.omega.values)
-    @test all(>(0), model.turbulence.nut.values)
-    @test all(>(0), model.turbulence.nutf.values[get_boundaries(mesh.boundaries)[boundary_index(mesh.boundaries, :wall)].IDs_range])
-    Cf_sim = viscous_force(:wall, model, config)[1]/(0.5*Umag^2)
+    @test all(>(0), sim[:k].values)
+    @test all(>(0), sim[:omega].values)
+    @test all(>(0), sim[:nut].values)
+    @test all(>(0), sim[:nutf].values[get_boundaries(mesh.boundaries)[boundary_index(mesh.boundaries, :wall)].IDs_range])
+    Cf_sim = forces(sim, :wall).viscous[1]/(0.5*Umag^2)
     @test Cf_sim ≈ 0.074/(Umag*1/nu)^(1/5) rtol=0.5
 end

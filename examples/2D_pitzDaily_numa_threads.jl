@@ -15,10 +15,9 @@ mesh = FOAM3D_mesh(mesh_file)
 
 # Step 2. Select backend and setup hardware
 backend = CPU(static=true); workgroup = AutoTune()  # chunk c of every loop runs on thread c
-activate_multithread(backend)                       # fields and equations are built with this backend
+                       # fields and equations are built with this backend
 mesh = first_touch(mesh)                            # place the mesh itself, before the model
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 mesh_dev = mesh
 
@@ -29,17 +28,13 @@ nu = 1e-3
 # Step 4. Define physics
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
 )
 
 wall_patches = [:upperWall, :lowerWall]
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -53,11 +48,10 @@ BCs = assign(
             Wall.(wall_patches, Ref(0.0))...
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind, gradient=Gauss),
-    p = Schemes(gradient=Gauss)
+    U = Schemes(divergence=Upwind(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 solvers = (
@@ -78,15 +72,13 @@ solvers = (
 )
 
 # Step 5. Specify runtime requirements
-runtime = Runtime(iterations=500, time_step=1, write_interval=500)
+runtime = Runtime(iterations=500)
 
 # Step 6. Construct Configuration object
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 # Step 7. Initialise fields (initial guess)
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
 # Step 8. Run simulation
-residuals = run!(model, config);
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup));

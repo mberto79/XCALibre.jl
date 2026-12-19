@@ -6,10 +6,9 @@ grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh_file = joinpath(grids_dir, "cylinder_d10mm_5mm.unv")
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
+backend = CPU(); workgroup = AutoTune()
 # backend = CUDABackend(); workgroup = 32
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Freestream conditions at M=1.5
@@ -29,16 +28,14 @@ noflow   = [0.0,   0.0, 0.0]
 
 model = Physics(
     time      = Transient(),
-    fluid     = Fluid{SupersonicFlow}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
+    flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     # turbulence = RANS{Laminar}(),
-    turbulence = LES{Smagorinsky}(),
-    energy    = Energy{SensibleEnthalpy}(Tref=0.0),
+    turbulence = Smagorinsky(),
+    energy    = TotalEnergy(),
     domain    = mesh_dev
 )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet,    velocity),
             Zerogradient(:outlet),
@@ -72,38 +69,31 @@ BCs = assign(
             Symmetry(:bottom)
         ]
     )
-)
 
 # Density-based solver only needs convergence criterion (no linear solver config)
 solvers = (
     rho = (convergence = 1e-15,),
 )
 
-# gradient schemes for viscous flux gradients; flux selects the inviscid Riemann solver
+# gradient schemes for the viscous flux gradients
 schemes = (
-    U             = Schemes(gradient=Gauss),
-    p             = Schemes(gradient=Gauss),
-    T             = Schemes(gradient=Gauss),
-    flux          = HLLC(),           # or Rusanov() for more dissipation
-    time_stepping = FEuler(),         # or RK2() for 2nd-order in time
-    reconstruction = MUSCL{VanLeer}() # Upwind(), MUSCL{VanLeer}(), MUSCL{MinMod}(), MUSCL{Superbee}()
+    U             = Schemes(gradient=Gauss()),
+    p             = Schemes(gradient=Gauss()),
+    T             = Schemes(gradient=Gauss()),
 )
 
 runtime = Runtime(
     iterations     = 10000,
-    write_interval = 100,
-    time_step      = AdaptiveTimeStepping(dt=1e-7, maxCo=0.5)
+    dt      = Adaptive(initial=1e-7, max_courant=0.5)
 )
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime,
-    hardware=hardware, boundaries=BCs
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf),
+    # flux: HLLC() or Rusanov(); time_stepping: FEuler() or RK2(); reconstruction: Upwind(), MUSCL{VanLeer}(), MUSCL{MinMod}(), MUSCL{Superbee}()
+    algorithm = Godunov(flux = HLLC(), time_stepping = FEuler(), reconstruction = MUSCL{VanLeer}())
 )
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, p_inf)
-initialise!(model.energy.T,   T_inf)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))

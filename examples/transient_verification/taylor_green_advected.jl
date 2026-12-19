@@ -14,35 +14,27 @@ mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
 mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-periodic_x = construct_periodic(mesh, backend, :left, :right)
-periodic_y = construct_periodic(mesh, backend, :bottom, :top)
+periodic_x = (Periodic(:left, :right),)
+periodic_y = (Periodic(:bottom, :top),)
 
-xc = [cell.centre[1] for cell ∈ mesh.cells]
-yc = [cell.centre[2] for cell ∈ mesh.cells]
 tend = 0.2
 
 function run_case(timeScheme, dt)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Incompressible}(nu = 0.01),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu = 0.01),
         domain = mesh
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             U = [periodic_x..., periodic_y...],
             p = [periodic_x..., periodic_y...]
         )
-    )
 
     schemes = (
-        U = Schemes(time=timeScheme, divergence=Linear, gradient=Gauss),
-        p = Schemes(time=timeScheme, gradient=Gauss)
+        U = Schemes(divergence=Linear(), gradient=Gauss()),
+        p = Schemes(gradient=Gauss())
     )
 
     # tight tolerances: the solver error must stay below the temporal error
@@ -65,20 +57,14 @@ function run_case(timeScheme, dt)
         )
     )
 
-    runtime = Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt)
+    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
 
-    U = model.momentum.U
-    U.x.values .= 1.0 .- cos.(2pi .* xc) .* sin.(2pi .* yc)
-    U.y.values .= 0.5 .+ sin.(2pi .* xc) .* cos.(2pi .* yc)
-    U.z.values .= 0.0
-    initialise!(model.momentum.p, 0.0)
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
-    run!(model, config; progress=false, pref=0.0)
-
-    return [copy(U.x.values); copy(U.y.values)]
+    return [copy(sim[:U].x.values); copy(sim[:U].y.values)]
 end
 
 # Scheme comparison: max error of (Ux, Uy) at t = tend against the reference, observed order

@@ -32,21 +32,18 @@ Pr = 0.7
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Compressible}(
+    flow = Compressible(), material = IdealGas(
     # fluid = Fluid{WeaklyCompressible}(
         nu = nu,
         cp = cp,
         gamma = gamma,
-        Pr = Pr
+        kappa = PrandtlNumber(Pr)
         ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=298.15),
+    energy = SensibleEnthalpy(Tref=298.15),
     domain = mesh_dev
     )
 
-boundaries = assign(
-    region = mesh,
-    (
+boundaries = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -65,14 +62,13 @@ boundaries = assign(
             Slip(:walls)
         ],
         he = [
-            FixedTemperature(:inlet, T=temp, Enthalpy(cp=cp, Tref=298.15)),
+            FixedTemperature(:inlet, temp),
             Zerogradient(:outlet),
             # Extrapolated(:outlet),
             # Wall(:walls)
             Slip(:walls)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -106,28 +102,24 @@ solvers = (
 
 divergence = Upwind # Upwind LUST
 schemes = (
-    U = Schemes(divergence=BoundedUpwind),
-    p = Schemes(divergence=Upwind),
-    he = Schemes(divergence=BoundedUpwind)
+    U = Schemes(divergence=Bounded(Upwind())),
+    p = Schemes(divergence=Upwind()),
+    he = Schemes(divergence=Bounded(Upwind()))
 
     # U = Schemes(divergence=divergence),
     # p = Schemes(divergence=divergence),
     # he = Schemes(divergence=divergence)
 )
 
-runtime = Runtime(iterations=5000, write_interval=50, time_step=1)
+runtime = Runtime(iterations=5000)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 config = Configuration(;
-    solvers, schemes, runtime, hardware, boundaries)
+    solvers, schemes, boundaries, initial = (U = [0.0, 0.0, 0.0], p = pressure, T = temp))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, [0.0, 0.0, 0.0])
-initialise!(model.momentum.p, pressure)
-initialise!(model.energy.T, temp)
 
-residuals = run!(model, config, output=VTK()); #, pref=0.0)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50), format = VTK()), workgroup = workgroup)); #, pref=0.0)
 
 

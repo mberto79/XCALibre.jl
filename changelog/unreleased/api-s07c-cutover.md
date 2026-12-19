@@ -12,6 +12,7 @@
 * added: `Periodic(:top, :bottom)` declares a periodic pair in `boundaries`; `RotatingZone(:name; omega, axis, origin, radius_outer)` in `sources.U` selects `SIMPLE_MRF()`.
 * changed: the backend is the mesh's; `backend=CPU(static=true)` and `workgroup=` override it (default `AutoTune()`).
 * changed: `Configuration(time=Euler())` sets the time scheme of every field; default `Euler()` when transient, `SteadyState()` when steady.
+* changed: a transient case solves every field in time; in 0.7 a field whose `Schemes` gave no `time` ran steady inside a `Transient()` case.
 * changed: giving `he` in `initial` is an error: the energy model fills it from `T`.
 * breaking: `FixedTemperature(:wall, T)` takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
 * fixed: an `InternalEnergy` run's `FixedTemperature` gives the internal energy `cv (T - Tref)`; the enthalpy converter gave `cp (T - Tref)`.
@@ -40,3 +41,6 @@
 * breaking: `HeatConduction` takes per-field `schemes=(T=...,)` and `solvers=(T=...,)` like the other algorithms.
 * breaking: `wall_shear_stress(sim, patch)` gives the wall traction on the patch faces (a `PatchField`); `pressure_force`, `viscous_force` and `wall_shear_stress(patch, model, config)` go: use `forces(sim, patch)` and a `Forces` monitor.
 * breaking: `XCALibre.Testing` cases (`conduction_case`, `cavity_case`, `model_case`) return `(model, config, keywords)`; `bound(case; kw...)` makes their `Simulation`.
+* breaking: the run log names the solved fields (`p_rgh` in VOF runs, `he`, no `Uz` in 2D) and ends at convergence; the Godunov `rho_rel`, `rhoU_rel`, `rhoE_rel` series go.
+* breaking: `stress_tensor` goes; an initial value function takes the cell centre as one vector (`x -> ...`) and may return a vector for a vector field.
+* added: `docs/src/migration_0.8.md` (old to new forms) and `scripts/migrate_0.8.jl`, which rewrites a 0.7 case script and lists the forms to edit by hand.

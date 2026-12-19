@@ -25,15 +25,12 @@ k_inlet = 0.375
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
+    turbulence = KOmega(),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -65,13 +62,12 @@ BCs = assign(
             Extrapolated(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
-    p = Schemes(divergence=Upwind),
-    k = Schemes(divergence=Upwind),
-    omega = Schemes(divergence=Upwind)
+    U = Schemes(divergence=Upwind()),
+    p = Schemes(divergence=Upwind()),
+    k = Schemes(divergence=Upwind()),
+    omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
@@ -105,31 +101,25 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=60, write_interval=60, time_step=1)
+runtime = Runtime(iterations=60)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
-@test initialise!(model.momentum.U, velocity) === nothing
-@test initialise!(model.momentum.p, 0.0) === nothing
-@test initialise!(model.turbulence.k, k_inlet) === nothing
-@test initialise!(model.turbulence.omega, ω_inlet) === nothing
-@test initialise!(model.turbulence.nut, k_inlet/ω_inlet) === nothing
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(60)), workgroup = workgroup, progress = false))
 
 ReL = Umag*L/nu
 Cd = 0.074/ReL^(1/5)
-Cd_sim = viscous_force(:wall, model, config)[1]/(0.5*Umag^2)
+Cd_sim = forces(sim, :wall).viscous[1]/(0.5*Umag^2)
 
 @test Cd_sim > 0
 @test Cd_sim ≈ Cd rtol=0.5
-@test all(>(0), model.turbulence.k.values)
-@test all(>(0), model.turbulence.omega.values)
-@test all(>(0), model.turbulence.nut.values)
+@test all(>(0), sim[:k].values)
+@test all(>(0), sim[:omega].values)
+@test all(>(0), sim[:nut].values)

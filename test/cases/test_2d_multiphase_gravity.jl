@@ -13,33 +13,22 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=scaling)
 
 backend = CPU(); workgroup = AutoTune()
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 noSlipVelocity = [0.0, 0.0, 0.0]
 
-gravity = Gravity([0.0, -9.81, 0.0])
+gravity = [0.0, -9.81, 0.0]
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Multiphase}(
-        model = VOF(sigma=0.072, cAlpha=1.0),
-        phases = (
-            Phase(rho=1000.0, mu=1.0e-3),
-            Phase(rho=1.2,    mu=1.8e-5),
-        ),
-        gravity = gravity
-    ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = VOF(gravity=gravity),
+    material = TwoPhaseMixture(sigma=0.072, phase1=Newtonian(rho=1000.0, mu=1.0e-3), phase2=Newtonian(rho=1.2, mu=1.8e-5)),
     domain = mesh_dev
     )
 
 operating_pressure = 0.0
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Wall(:inlet, noSlipVelocity),
             Wall(:outlet, noSlipVelocity),
@@ -59,13 +48,12 @@ BCs = assign(
             Zerogradient(:top),
         ]
     )
-)
 
 schemes = (
-    U =     Schemes(time=Euler, divergence=Upwind, laplacian=Linear),
-    p =     Schemes(time=Euler, gradient=Gauss,    laplacian=Linear),
-    p_rgh = Schemes(time=Euler, gradient=Gauss,    laplacian=Linear),
-    alpha = Schemes(time=Euler, divergence=Upwind, laplacian=Linear),
+    U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
+    p =     Schemes(gradient=Gauss(),    laplacian=Corrected()),
+    p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
+    alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
 )
 
 solvers = (
@@ -95,41 +83,34 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=1000, time_step=1.0e-4, write_interval=500)
-config  = Configuration(solvers=solvers, schemes=schemes,
-                        runtime=runtime, hardware=hardware, boundaries=BCs)
+runtime = Runtime(iterations=1000, dt=1.0e-4)
+# Water column: bottom-left corner up to (0.3, 0.4) m
+water = Box([0.0, 0.0, -0.5], [0.3, 0.4, 0.5]; inside=1.0)
+config  = Configuration(algorithm=VOFPISO(cAlpha=1.0), solvers=solvers, schemes=schemes, boundaries=BCs,
+    initial = (p = operating_pressure, U = noSlipVelocity, alpha = water), time = Euler())
 
 GC.gc()
 
-# Water column: bottom-left corner up to (0.3, 0.4) m
-min_corner_vec = [0.0, 0.0, -0.5]
-max_corner_vec = [0.3, 0.4,  0.5]
-
-initialise!(model.momentum.p, operating_pressure)
-initialise!(model.momentum.U, noSlipVelocity)
-initialise!(model.fluid.alpha, 0.0)
-setField_Box!(mesh=mesh, field=model.fluid.alpha, value=1.0,
-              min_corner=min_corner_vec, max_corner=max_corner_vec, config=config)
-
+sim = Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup, progress = false)
 
 # Total water volume before the solve
 cell_volumes = [c.volume for c ∈ mesh.cells]
-initial_water_volume = sum(model.fluid.alpha.values .* cell_volumes)
+initial_water_volume = sum(sim[:alpha].values .* cell_volumes)
 cell_y = [c.centre[2] for c ∈ mesh.cells]
 com_y(alpha) = sum(alpha .* cell_volumes .* cell_y)/sum(alpha .* cell_volumes)
-initial_com_y = com_y(model.fluid.alpha.values)
-initial_bottom = boundary_average(:bottom, model.fluid.alpha, BCs.alpha, config)
+initial_com_y = com_y(sim[:alpha].values)
+initial_bottom = surface_average(sim, :alpha, :bottom)
 
-residuals = run!(model, config; progress=false)
+run!(sim)
 
 
 # 1) Mass conservation: total water volume must be unchanged
-final_water_volume = sum(model.fluid.alpha.values .* cell_volumes)
+final_water_volume = sum(sim[:alpha].values .* cell_volumes)
 @test final_water_volume ≈ initial_water_volume rtol=1e-7
 
-@test all(-1e-6 .<= model.fluid.alpha.values .<= 1 + 1e-6)
-@test com_y(model.fluid.alpha.values) < initial_com_y # column collapses under gravity
+@test all(-1e-6 .<= sim[:alpha].values .<= 1 + 1e-6)
+@test com_y(sim[:alpha].values) < initial_com_y # column collapses under gravity
 
 # 2) The collapsed column should cover the floor: bottom boundary is ~all water
-bottom_alpha = boundary_average(:bottom, model.fluid.alpha, BCs.alpha, config)
+bottom_alpha = surface_average(sim, :alpha, :bottom)
 @test bottom_alpha > initial_bottom + 0.05 # water front spreads along the floor

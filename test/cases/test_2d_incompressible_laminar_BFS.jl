@@ -21,15 +21,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -43,10 +39,9 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     # U = Schemes(divergence = Upwind),
     p = Schemes()
 )
@@ -71,25 +66,22 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=100, time_step=1, write_interval=100)
+    iterations=100)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-@test initialise!(model.momentum.U, velocity) === nothing
-@test initialise!(model.momentum.p, 0.0) === nothing
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
 
-inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
+inlet = surface_average(sim, :U, :inlet)
+outlet = surface_average(sim, :U, :outlet)
 
 @test outlet ≈ 0.5*inlet atol=0.1*Umag
 # residuals are taken before each solve (independent of rtol): 43x below the peak at 100 iterations
-@test residuals.p[end] < 5e-2*maximum(residuals.p)
+@test sim.log.p.initial_residual[end] < 5e-2*maximum(sim.log.p.initial_residual)

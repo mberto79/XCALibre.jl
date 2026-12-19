@@ -48,15 +48,11 @@ Re = velocity[1]*1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_new
     )
 
-BCs = assign(
-    region = mesh_new,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -70,10 +66,9 @@ BCs = assign(
             Extrapolated(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
+    U = Schemes(divergence=Upwind()),
     p = Schemes()
 )
 
@@ -95,17 +90,14 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=2000, write_interval=1000, time_step=1)
+runtime = Runtime(iterations=2000)
 
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
-hardware = Hardware(backend=CPU(), workgroup=1024)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config) # 9.39k allocs
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = 1024)) # 9.39k allocs

@@ -10,12 +10,11 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV3D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
-periodic1 = construct_periodic(mesh, backend, :top, :bottom)
+periodic1 = (Periodic(:top, :bottom),)
 # periodic2 = construct_periodic(mesh, backend, :side1, :side2)
 periodic2 = Symmetry.([:side1, :side2])
 
@@ -26,16 +25,12 @@ Re = velocity[1]*0.1/nu
 model = Physics(
     time = Steady(),
     # time = Transient(),
-    fluid = Fluid{Incompressible}(nu=nu),
-    turbulence = RANS{Laminar}(), # steady and unsteady tests
+    flow = Incompressible(), material = Newtonian(nu=nu), # steady and unsteady tests
     # turbulence = LES{Smagorinsky}(),
-    energy = Energy{Isothermal}(),
     domain = mesh_dev
     )
 
-BCs= assign(
-    region = mesh_dev,
-    (
+BCs= (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -58,15 +53,14 @@ BCs= assign(
             periodic2...
         ]
     )
-)
 
 divergence = Linear # Upwind Linear LUST
 schemes = (
     # transient: U = Schemes(time=Euler, divergence=divergence, gradient=Gauss)
 
     # Steady schemes
-    U = Schemes(divergence=divergence, gradient=Gauss),
-    p = Schemes(gradient=Gauss)
+    U = Schemes(divergence=divergence, gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 
@@ -94,22 +88,20 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=1000, time_step=1, write_interval=100) # steady setup
+    iterations=1000) # steady setup
     # iterations=1000, time_step=1e-3, write_interval=100) # transient setup
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config, output=OpenFOAM()) # 353 iterations!
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 353 iterations!
 
 using Plots
 fig = plot(; xlims=(0,runtime.iterations), ylims=(1e-10, 1e-1))
-plot!(fig, 1:runtime.iterations, residuals.Ux, yscale=:log10, label="Ux")
-plot!(fig, 1:runtime.iterations, residuals.Uy, yscale=:log10, label="Uy")
-plot!(fig, 1:runtime.iterations, residuals.p, yscale=:log10, label="p")
+plot!(fig, 1:runtime.iterations, sim.log.Ux.initial_residual, yscale=:log10, label="Ux")
+plot!(fig, 1:runtime.iterations, sim.log.Uy.initial_residual, yscale=:log10, label="Uy")
+plot!(fig, 1:runtime.iterations, sim.log.p.initial_residual, yscale=:log10, label="p")
 fig

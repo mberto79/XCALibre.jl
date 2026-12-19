@@ -10,9 +10,8 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
+backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # INLET CONDITIONS 
@@ -29,16 +28,13 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu, rho = 1.25),
+    flow = Incompressible(), material = Newtonian(nu = nu, rho = 1.25),
     # turbulence = RANS{KOmega}(β⁺=0.09),
-    turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    turbulence = KOmega(),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -75,14 +71,13 @@ BCs = assign(
             NutWallFunction(:cylinder)
         ]
     )
-)
 
 limiter = MFaceBased()
 schemes = (
-    U = Schemes(divergence=Upwind, gradient=Gauss, limiter=limiter),
-    p = Schemes(gradient=Gauss),
-    k = Schemes(divergence=Upwind, gradient=Gauss),
-    omega = Schemes(divergence=Upwind, gradient=Gauss)
+    U = Schemes(divergence=Upwind(), gradient=Gauss(), limiter=limiter),
+    p = Schemes(gradient=Gauss()),
+    k = Schemes(divergence=Upwind(), gradient=Gauss()),
+    omega = Schemes(divergence=Upwind(), gradient=Gauss())
 )
 
 solvers = (
@@ -116,21 +111,15 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=1000, write_interval=100, time_step=1)
+runtime = Runtime(iterations=1000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), algorithm = SIMPLE(ncorrectors = 1))
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-residuals = run!(model, config, ncorrectors=1); #, pref=0.0)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
 
-Reff = stress_tensor(model.momentum.U, nu, model.turbulence.nut, config)
-Fp = pressure_force(:cylinder, model, config)
-Fv = viscous_force(:cylinder, model, config)
+Fp = forces(sim, :cylinder).pressure
+Fv = forces(sim, :cylinder).viscous

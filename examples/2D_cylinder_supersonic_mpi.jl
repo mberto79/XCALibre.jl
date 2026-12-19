@@ -8,7 +8,6 @@ mesh_dist = distribute() do
     UNV2D_mesh(joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "cylinder_d10mm_5mm.unv"), scale=0.001)
 end
 
-hardware = Hardware(backend=CPU(), workgroup=64)
 
 gamma = 1.4; cp = 1005.0; Pr = 0.7; nu = 1e-5
 T_inf = 300.0; p_inf = 101325.0
@@ -17,37 +16,33 @@ velocity = [U_inf, 0.0, 0.0]
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{SupersonicFlow}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=0.0),
+    flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+    energy = TotalEnergy(),
     domain = mesh_dist)
 
-BCs = assign(region=mesh_dist, (
+BCs = (
     U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet),
          Wall(:cylinder, [0.0, 0.0, 0.0]), Slip(:top), Slip(:bottom)],
     p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
          Zerogradient(:top), Zerogradient(:bottom)],
     T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder),
-         Zerogradient(:top), Zerogradient(:bottom)]))
+         Zerogradient(:top), Zerogradient(:bottom)])
 
 schemes = (
-    U = Schemes(gradient=Gauss), p = Schemes(gradient=Gauss), T = Schemes(gradient=Gauss),
-    flux = HLLC(), time_stepping = RK2(), reconstruction = MUSCL{VanLeer}())
-runtime = Runtime(iterations=2000, write_interval=-1,
-    time_step=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=200))
-config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes,
-    runtime=runtime, hardware=hardware, boundaries=BCs)
+    U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
+runtime = Runtime(iterations=2000,
+    dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=200))
+config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = RK2(), reconstruction = MUSCL{VanLeer}()))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, p_inf)
-initialise!(model.energy.T, T_inf)
 
 # residuals and forces are reduced over the ranks, so every rank holds the same values
-res = run!(model, config; progress=false, forces=(patches=[:cylinder], interval=500))
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 64, progress = false,
+    monitors = (Forces(:cylinder; every = Iterations(500)),)))
 
 if is_root()
-    println("density residual at iterations 500/1000/2000: ", round.(res.rho[[500, 1000, 2000]], sigdigits=3))
-    for (it, F) ∈ zip(res.forces.cylinder.iteration, res.forces.cylinder.pressure)
-        println("iteration $it: x pressure force on the cylinder ", round(F[1], sigdigits=6))
+    println("density residual at iterations 500/1000/2000: ", round.(sim.log.rho.initial_residual[[500, 1000, 2000]], sigdigits=3))
+    for line in Iterators.drop(eachline("postProcessing/forces_cylinder.csv"), 1)
+        t, Fpx = parse.(Float64, split(line, ',')[1:2])
+        println("time $t: x pressure force on the cylinder ", round(Fpx, sigdigits=6))
     end
 end

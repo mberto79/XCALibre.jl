@@ -14,12 +14,10 @@ mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
 mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-periodic_x = construct_periodic(mesh, backend, :left, :right)
-periodic_y = construct_periodic(mesh, backend, :bottom, :top)
+periodic_x = (Periodic(:left, :right),)
+periodic_y = (Periodic(:bottom, :top),)
 
-xc = [cell.centre[1] for cell ∈ mesh.cells]
 p_inf = 101325.0
 T_inf = 300.0
 dt_coarse = 1.1e-5 # acoustic Courant number ≈ 0.5
@@ -28,25 +26,21 @@ tend = 64*dt_coarse
 function run_case(timeScheme, dt; outer_loops)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Compressible}(nu=1e-3, cp=1005.0, gamma=1.4, Pr=0.7),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{SensibleEnthalpy}(Tref=0.0),
+        flow = Compressible(), material = IdealGas(nu=1e-3, cp=1005.0, gamma=1.4, kappa = PrandtlNumber(0.7)),
+        energy = SensibleEnthalpy(Tref=0.0),
         domain = mesh
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             U = [periodic_x..., periodic_y...],
             p = [periodic_x..., periodic_y...],
             he = [periodic_x..., periodic_y...]
         )
-    )
 
     schemes = (
-        U = Schemes(time=timeScheme, divergence=Linear, gradient=Gauss),
-        p = Schemes(time=timeScheme, gradient=Gauss),
-        he = Schemes(time=timeScheme, divergence=Linear, gradient=Gauss)
+        U = Schemes(divergence=Linear(), gradient=Gauss()),
+        p = Schemes(gradient=Gauss()),
+        he = Schemes(divergence=Linear(), gradient=Gauss())
     )
 
     # tight tolerances: the solver error must stay below the temporal error
@@ -60,18 +54,14 @@ function run_case(timeScheme, dt; outer_loops)
     )
     solvers = (U = tight, p = tight, he = tight)
 
-    runtime = Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt)
+    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt, outer_loops=outer_loops)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = x -> p_inf*(1 + 0.01*cos(2pi*x[1])), T = T_inf), time = timeScheme())
 
-    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
-    model.momentum.p.values .= p_inf .* (1 .+ 0.01 .* cos.(2pi .* xc))
-    initialise!(model.energy.T, T_inf)
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
-    run!(model, config; progress=false, outer_loops=outer_loops)
-
-    return copy(model.momentum.p.values)
+    return copy(sim[:p].values)
 end
 
 # Scheme comparison: max error of p at t = tend against the reference, observed order

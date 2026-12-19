@@ -11,7 +11,6 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 # backend = CPU(); workgroup = 1024; activate_multithread(backend)
 backend = CPU(); workgroup = 1024
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 # Inlet conditions
@@ -36,15 +35,11 @@ end
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             DirichletFunction(:inlet, inflow),
             Zerogradient(:outlet),
@@ -60,7 +55,6 @@ BCs = assign(
             Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -82,25 +76,24 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(time=Euler, divergence=Upwind, gradient=Gauss),
-    p = Schemes(time=Euler, divergence=Upwind, gradient=Gauss)
+    U = Schemes(divergence=Upwind(), gradient=Gauss()),
+    p = Schemes(divergence=Upwind(), gradient=Gauss())
 )
 
 
-runtime = Runtime(iterations=10, write_interval=50, time_step=δt)
+runtime = Runtime(iterations=10, dt=δt)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc(true)
 using Test
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-@test run!(model, config; progress=false) isa NamedTuple{(:Ux, :Uy, :Uz, :p)}
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup, progress = false))
+@test collect(keys(sim.log.series)) ⊇ [:Ux, :Uy, :p]
 
 t_end = 10*δt
-inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config; time=t_end)
+inlet = surface_average(sim, :U, :inlet)
 @test inlet[1] ≈ inflow(nothing, t_end, 1)[1]
 @test inlet[1] > 0.26 # forcing is active at t_end
 

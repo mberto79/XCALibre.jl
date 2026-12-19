@@ -29,15 +29,12 @@ Pr = 0.7
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{WeaklyCompressible}(nu=nu, cp=cp, gamma=gamma, Pr=Pr),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=288.15),
+    flow = WeaklyCompressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+    energy = SensibleEnthalpy(Tref=288.15),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -53,14 +50,13 @@ BCs = assign(
             Symmetry(:top)
         ],
         he = [
-            FixedTemperature(:inlet, T=300.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:inlet, 300.0),
             Extrapolated(:outlet),
-            FixedTemperature(:cylinder, T=330.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:cylinder, 330.0),
             Symmetry(:bottom),
             Symmetry(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -89,45 +85,40 @@ solvers = (
 )
 
 schemes = (
-    rho = Schemes(time=Euler),
-    U = Schemes(divergence=Upwind, gradient=Midpoint, time=Euler),
-    p = Schemes(gradient=Midpoint, time=Euler),
-    he = Schemes(divergence=Upwind, gradient=Midpoint, time=Euler)
+    rho = Schemes(),
+    U = Schemes(divergence=Upwind(), gradient=Midpoint()),
+    p = Schemes(gradient=Midpoint()),
+    he = Schemes(divergence=Upwind(), gradient=Midpoint())
 )
 
-runtime = Runtime(iterations=30, write_interval=30, time_step=0.01)
+runtime = Runtime(iterations=30, dt=0.01)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
 # hardware = Hardware(backend=ROCBackend(), workgroup=32)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), time = Euler())
 
 GC.gc(true)
 
-@test initialise!(model.momentum.U, velocity) === nothing
-@test initialise!(model.momentum.p, pressure) === nothing
-@test initialise!(model.energy.T, temp) === nothing
-@test initialise!(model.fluid.rho, pressure/(R*temp)) === nothing
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(30)), workgroup = workgroup, progress = false))
 
-inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
-top = boundary_average(:top, model.momentum.U, BCs.U, config)
-bottom = boundary_average(:bottom, model.momentum.U, BCs.U, config)
+inlet = surface_average(sim, :U, :inlet)
+outlet = surface_average(sim, :U, :outlet)
+top = surface_average(sim, :U, :top)
+bottom = surface_average(sim, :U, :bottom)
 
 @test Umag ≈ inlet[1]
 @test Umag ≈ outlet[1] atol = 0.1*Umag
 @test Umag ≈ top[1] atol = 0.1*Umag
 @test top[1] ≈ bottom[1] atol = 0.1*Umag
 
-T = model.energy.T.values
+T = sim[:T].values
 @test minimum(T) > 300.0 - 1.0
 @test maximum(T) < 330.0 + 1.0
 @test maximum(T) > 300.0 + 1.0
 
-rho = model.fluid.rho.values
-p = model.momentum.p.values
+rho = sim[:rho].values
+p = sim[:p].values
 @test rho ≈ p ./ (cp*(1 - 1/gamma) .* T) rtol=1e-6

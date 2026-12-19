@@ -17,17 +17,14 @@ Pr = 0.7
 Tin = 300.0
 Twall = 310.0
 
-function run_variant(visc; iterations=50)
+function run_variant(viscosity; iterations=50)
     model = Physics(
         time = Steady(),
-        fluid = Fluid{WeaklyCompressible}(nu=visc, cp=cp, gamma=gamma, Pr=Pr),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{SensibleEnthalpy}(Tref=288.15),
+        flow = WeaklyCompressible(), material = IdealGas(; viscosity..., cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
+        energy = SensibleEnthalpy(Tref=288.15),
         domain = mesh_dev
     )
-    BCs = assign(
-        region=mesh,
-        (
+    BCs = (
             U = [
                 Dirichlet(:inlet, velocity),
                 Extrapolated(:outlet),
@@ -41,55 +38,50 @@ function run_variant(visc; iterations=50)
                 Symmetry(:top)
             ],
             he = [
-                FixedTemperature(:inlet, T=Tin, Enthalpy(cp=cp, Tref=288.15)),
+                FixedTemperature(:inlet, Tin),
                 Extrapolated(:outlet),
-                FixedTemperature(:wall, T=Twall, Enthalpy(cp=cp, Tref=288.15)),
+                FixedTemperature(:wall, Twall),
                 Symmetry(:top)
             ],
         )
-    )
     schemes = (
-        U = Schemes(divergence=Linear),
-        p = Schemes(divergence=Linear),
-        he = Schemes(divergence=Linear)
+        U = Schemes(divergence=Linear()),
+        p = Schemes(divergence=Linear()),
+        he = Schemes(divergence=Linear())
     )
     solvers = (
         U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1),
         p = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, relax=0.3, rtol=1e-2),
         he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1)
     )
-    runtime = Runtime(iterations=iterations, write_interval=iterations, time_step=1)
-    hardware = Hardware(backend=backend, workgroup=workgroup)
+    runtime = Runtime(iterations=iterations)
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 100000.0, T = Tin))
 
     GC.gc()
 
-    @test initialise!(model.momentum.U, velocity) === nothing
-    @test initialise!(model.momentum.p, 100000.0) === nothing
-    @test initialise!(model.energy.T, Tin) === nothing
 
-    run!(model, config; progress=false)
+    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(iterations)), workgroup = workgroup, progress = false, overwrite = true))
 
-    inlet = boundary_average(:inlet, model.momentum.U, BCs.U, config)
-    outlet = boundary_average(:outlet, model.momentum.U, BCs.U, config)
-    top = boundary_average(:top, model.momentum.U, BCs.U, config)
+    inlet = surface_average(sim, :U, :inlet)
+    outlet = surface_average(sim, :U, :outlet)
+    top = surface_average(sim, :U, :top)
 
     @test Umag ≈ inlet[1]
     @test Umag ≈ outlet[1] atol = 0.07
     @test Umag ≈ top[1] atol = 0.02
 
-    T = model.energy.T.values
+    T = sim[:T].values
     @test all(isfinite, T)
     @test minimum(T) > Tin - 1.0
     @test maximum(T) <= Twall + 1.0
     @test maximum(T) > Tin + 0.1
-    @test all(>(0), model.fluid.rho.values)
+    @test all(>(0), sim[:rho].values)
 end
 
 @testset "constant viscosity" begin
-    run_variant(nu)
+    run_variant((nu=nu,))
 end
 @testset "Sutherland viscosity" begin
-    run_variant(Viscosity{SutherlandViscosity}(mu_ref=1.8e-5, T_ref=288.15, S=110.4))
+    run_variant((mu=Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4),))
 end

@@ -14,7 +14,6 @@ backend = CPU(); workgroup=1024
 # backend = CUDABackend(); workgroup=32 # run on NVIDIA GPUs
 # backend = ROCBackend() # run on AMD GPUs
 
-hardware = Hardware(backend=backend, workgroup=workgroup);
 
 mesh_dev = adapt(backend, mesh)
 
@@ -80,22 +79,16 @@ end;
 @info "EFM paper case setup" case=EFM_CASE inlet_flow_rate inlet_width inlet_flow_per_width inlet_height inlet_rate case_reynolds ϕ θm σ β
 
 model = Physics(
-    momentum=Momentum{EFM}(;
-        σ=σ,
-        β=β,
-        θm=θm,
-        gravity=gravity_vector,
-    ),
+    flow = EFM(sigma=σ,
+        beta=β,
+        theta_m=θm,
+        gravity=gravity_vector,),
     time = Transient(),
-    fluid = Fluid{Incompressible}(; nu = nu, rho = rho_l),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    material = Newtonian(; nu = nu, rho = rho_l),
     domain = mesh_dev
 );
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, inlet_velocity),
             # Extrapolated(:inlet),
@@ -113,17 +106,14 @@ BCs = assign(
             Extrapolated(:side_1),
             Extrapolated(:side_2)
         ]
-    )
-);
+    );
 
 schemes = (
     U = Schemes(
-        time=Euler,
-        divergence=Upwind
+        divergence=Upwind()
     ),
     h = Schemes(
-        time=Euler,
-        divergence=LUST
+        divergence=LUST()
     ),
 );
 
@@ -147,11 +137,11 @@ solvers = (
 );
 
 time_step = if EFM_ADAPTIVE
-    AdaptiveTimeStepping(
-        dt=Δt,
-        maxCo=EFM_MAX_CO,
-        minShrink=EFM_MIN_SHRINK,
-        maxGrow=EFM_MAX_GROW
+    Adaptive(
+        initial=Δt,
+        max_courant=EFM_MAX_CO,
+        min_shrink=EFM_MIN_SHRINK,
+        max_grow=EFM_MAX_GROW
     )
 else
     Δt
@@ -159,17 +149,14 @@ end
 
 runtime = Runtime(
     iterations=EFM_ITERS,
-    time_step=time_step,
-    write_interval=EFM_WRITE_INTERVAL
+    dt=time_step,
 )
 
+h_init = 0.0
+
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs);
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0,0,0], h = h_init), time = Euler(), algorithm = FilmPISO(inner_loops = 2));
 
 GC.gc(true)
-  
-initialise!(model.momentum.U, [0,0,0]);
-h_init = 0.0;
-initialise!(model.momentum.h, h_init)
 
-residuals = run!(model, config, inner_loops=2);
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(EFM_WRITE_INTERVAL)), workgroup = workgroup));

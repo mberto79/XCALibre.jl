@@ -52,7 +52,8 @@ makedocs(
         "benchmarks.md",
         "contributor_guide.md",
         "reference.md",
-        "release_notes.md"
+        "release_notes.md",
+        "Migrating to 0.8" => "migration_0.8.md"
     ]
 )
 

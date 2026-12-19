@@ -15,9 +15,8 @@ mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
 mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-periodic_x = construct_periodic(mesh, backend, :left, :right)
+periodic_x = (Periodic(:left, :right),)
 
 ω = 10pi # 5 periods per unit time
 wall_velocity(coords, t, i) = SVector(sin(ω*t), 0.0, 0.0)
@@ -26,15 +25,11 @@ tend = 0.1
 function run_case(timeScheme, dt)
     model = Physics(
         time = Transient(),
-        fluid = Fluid{Incompressible}(nu = 0.1),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(), material = Newtonian(nu = 0.1),
         domain = mesh
         )
 
-    BCs = assign(
-        region = mesh,
-        (
+    BCs = (
             U = [
                 DirichletFunction(:bottom, wall_velocity),
                 Dirichlet(:top, [0.0, 0.0, 0.0]),
@@ -46,11 +41,10 @@ function run_case(timeScheme, dt)
                 periodic_x...
             ]
         )
-    )
 
     schemes = (
-        U = Schemes(time=timeScheme, divergence=Linear, gradient=Gauss),
-        p = Schemes(time=timeScheme, gradient=Gauss)
+        U = Schemes(divergence=Linear(), gradient=Gauss()),
+        p = Schemes(gradient=Gauss())
     )
 
     # tight tolerances: the solver error must stay below the temporal error
@@ -73,17 +67,15 @@ function run_case(timeScheme, dt)
         )
     )
 
-    runtime = Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt)
+    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
 
-    initialise!(model.momentum.U, [0.0, 0.0, 0.0])
-    initialise!(model.momentum.p, 0.0)
 
-    run!(model, config; progress=false, pref=0.0)
+    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
-    return copy(model.momentum.U.x.values)
+    return copy(sim[:U].x.values)
 end
 
 # Scheme comparison: max error at t = tend against the reference, observed order

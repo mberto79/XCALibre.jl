@@ -12,7 +12,6 @@ check_mesh(mesh)
 backend = CUDABackend(); workgroup = 32
 # backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
 
-hardware = Hardware(backend=backend, workgroup=workgroup)
 mesh_dev = adapt(backend, mesh)
 
 velocity = [1.5, 0.0, 0.0]
@@ -21,15 +20,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -53,12 +48,11 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 schemes = (
     # U = Schemes(divergence = Linear, limiter=MFaceBased()),
     # U = Schemes(divergence = Linear),
-    U = Schemes(divergence = Upwind),
+    U = Schemes(divergence = Upwind()),
     p = Schemes()
     # p = Schemes(limiter=FaceBased())
     # p = Schemes(limiter=MFaceBased())
@@ -85,26 +79,21 @@ solvers = (
 )
 
 runtime = Runtime(
-    iterations=5000, time_step=1.0, write_interval=1000)
+    iterations=5000)
     # iterations=1, time_step=1, write_interval=1)
 
 # hardware = Hardware(backend=CUDABackend(), workgroup=32)
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 # config = adapt(CUDABackend(), config)
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-@time residuals = run!(model, config) # 1106 iterations!
+@time sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup)) # 1106 iterations!
 
 # Profiling now 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 

@@ -12,12 +12,12 @@ Run one with, e.g., `julia --project=<env with XCALibre> heat_decay.jl`.
 
 | Script | Solver | What it checks | Reference | Euler | CrankNicolson |
 |---|---|---|---|---|---|
-| `heat_decay.jl` | `laplace!` | Time operator on a scalar; also `CrankNicolson(0.9)` (off-centred, first order) and `BDF2` (order 2) | exact semi-discrete solution 1 + cos(πx)exp(λₕt) | 1.0 | 2.0 |
-| `shear_wave_piso.jl` | `piso!` | PISO stage structure (predictor, correctors) | exact semi-discrete solution sin(2πy)exp(λₕνt) | 1.0 | 2.0 |
-| `shear_wave_les.jl` | `piso!`, `LES{Smagorinsky}` | time level of the eddy viscosity | CN at Δt/16 | 1.0 | 2.1 |
-| `oscillating_wall.jl` | `piso!` | time-dependent boundary values (`DirichletFunction`) | CN at Δt/16 | 1.0 | 2.0 |
-| `taylor_green_advected.jl` | `piso!` | convecting flux and pressure coupling | CN at Δt/16 | 0.9 | 1.8–1.6 |
-| `acoustic_wave_cpiso.jl` | `cpiso!`, `Compressible`, `SensibleEnthalpy` | compressible time terms, `outer_loops` | CN at Δt/32 | see below | 2.2–2.4 |
+| `heat_decay.jl` | `HeatConduction` | Time operator on a scalar; also `BDF2` (order 2) | exact semi-discrete solution 1 + cos(πx)exp(λₕt) | 1.0 | 2.0 |
+| `shear_wave_piso.jl` | `PISO` | PISO stage structure (predictor, correctors) | exact semi-discrete solution sin(2πy)exp(λₕνt) | 1.0 | 2.0 |
+| `shear_wave_les.jl` | `PISO`, `Smagorinsky` | time level of the eddy viscosity | CN at Δt/16 | 1.0 | 2.1 |
+| `oscillating_wall.jl` | `PISO` | time-dependent boundary values (`DirichletFunction`) | CN at Δt/16 | 1.0 | 2.0 |
+| `taylor_green_advected.jl` | `PISO` | convecting flux and pressure coupling | CN at Δt/16 | 0.9 | 1.8–1.6 |
+| `acoustic_wave_cpiso.jl` | `CPISO`, `Compressible`, `SensibleEnthalpy` | compressible time terms, `outer_loops` | CN at Δt/32 | see below | 2.2–2.4 |
 
 Orders are those of the finest pairs of time steps. Notes:
 

@@ -7,49 +7,26 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 @test typeof(mesh) <: Mesh2
 
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
 nu = 1e-3
 u_mag = 0.0
 velocity = [u_mag, 0.0, 0.0]
 
-rotating_frames = RotatingFrames2D(
-    hardware=hardware,
-    mesh=mesh,
-    frames = [
-        RotatingFrame(
-            omega = 10,
-            x1 = [0.0, 0.0, 1.0],
-            x0 = [0.0, 0.0, 0.0],
-            radius_inner = 0.0,
-            radius_outer = 0.2,
-            hardware=hardware,
-            mesh=mesh
-        )
-    ],
-    polar=true
-)
+omega, x0, rotaxis = 10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]
+zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0, radius_outer=0.2)
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible_MRF}(nu = nu, refFrames = rotating_frames),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    sources = (U = (zone,),),
     domain = mesh_dev
 )
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
-            RotatingWall(
-                :rotor,
-                rpm=(30/pi)*rotating_frames.frames.omega[1],
-                centre=rotating_frames.frames.x0[1],
-                axis=rotating_frames.frames.rotaxis[1]
-                ),
+            RotatingWall(:rotor, omega=omega, centre=x0, axis=rotaxis),
             Wall(:walls, [0.0, 0.0, 0.0])
         ],
         p = [
@@ -57,11 +34,10 @@ BCs = assign(
             Wall(:walls)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
-    p = Schemes(divergence=Upwind)
+    U = Schemes(divergence=Upwind()),
+    p = Schemes(divergence=Upwind())
 )
 
 solvers = (
@@ -83,30 +59,27 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=300, write_interval=300, time_step=1)
+runtime = Runtime(iterations=300)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(300)), workgroup = workgroup, progress = false))
 
 MRFCell = 2000 
 inertialCell = 10
 
-@test rotating_frames.global_mask[MRFCell] == 1.0
-@test rotating_frames.global_mask[inertialCell] == 0.0
+mask = sim.region.models.sources.U[1].global_mask
+@test mask[MRFCell] == 1.0
+@test mask[inertialCell] == 0.0
 
-U = model.momentum.U
+U = sim[:U]
 mesh = mesh_dev
 cells = mesh.cells
-x0 = rotating_frames.frames.x0[1]
-rotaxis=rotating_frames.frames.rotaxis[1]
 
 Up = VectorField(mesh)
 
@@ -122,4 +95,4 @@ end
 maxval = maximum(Up.x.values)
 
 @test maxval < 0.8 # outward velocity tends to 0 with convergence; bound re-baselined at 300 iterations
-@test residuals.Ux[end] < 1e-2*maximum(residuals.Ux) # 420x below the peak at 300 iterations
+@test sim.log.Ux.initial_residual[end] < 1e-2*maximum(sim.log.Ux.initial_residual) # 420x below the peak at 300 iterations

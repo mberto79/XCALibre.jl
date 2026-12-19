@@ -52,6 +52,10 @@ results = Tuple{String,Int,Int,Float64}[]
             Base.include(m, isabspath(file) ? file : joinpath(@__DIR__, file))
         end
         push!(results, (file, tally(ts)..., t))
+        for r ∈ ts.results # where a file's time goes, for its budget
+            r isa Test.DefaultTestSet && r.time_end !== nothing && (d = r.time_end - r.time_start) > 5 &&
+                RANK == 0 && @printf("TIME %-28s %6.1f s  %s\n", file, d, r.description)
+        end
         BK === :mpi && MPI.Barrier(MPI.COMM_WORLD)
     end
 end

@@ -1,7 +1,4 @@
-export RotatingZone, rotating_frames
-export RotatingFrames3D
-export RotatingFrames2D
-export RotatingFrame
+export RotatingZone
 
 
 struct RotatingFrames3D{Data,Mask,Bool,Z}

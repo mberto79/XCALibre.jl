@@ -186,7 +186,7 @@ _field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m
 # the sources of each field bound to the mesh: rotating zones become the frames of the MRF algorithm
 _bind_sources(m::Physics) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy,
     map(s -> _bind_source(s, m.domain), m.sources), m.models, m.domain)
-_bind_source(zones::Tuple{RotatingZone,Vararg{RotatingZone}}, mesh) = (rotating_frames(zones, mesh),)
+_bind_source(zones::Tuple{RotatingZone,Vararg{RotatingZone}}, mesh) = (ReferenceFrames.rotating_frames(zones, mesh),)
 _bind_source(s, mesh) = s
 
 # NEW SECTION: initial values

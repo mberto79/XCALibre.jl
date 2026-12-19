@@ -4,8 +4,8 @@ export setField_Box!, setField_Circle2D!, setField_Sphere3D!, setField_Expressio
     setField_Box!(; mesh, field, value::F, min_corner::V, max_corner::V, config)
 
 Sets field values to `value` for all cells whose centre lies within the axis-aligned
-box defined by `min_corner` and `max_corner`. Runs on the backend set in
-`config.hardware`.
+box defined by `min_corner` and `max_corner`. Runs on the backend of
+`field`.
 
 Warning: if a cell's outer boundary extends outside the box but its centre lies
 within it, that cell is still counted.
@@ -17,8 +17,8 @@ function setField_Box!(; mesh, field, value::F, min_corner::V, max_corner::V, co
     @assert length(max_corner) == 3 "`max_corner` must have exactly 3 elements"
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
-    (; backend) = config.hardware
-    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
+    backend = KA.get_backend(field)
+    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     lo      = SVector{3,F}(min_corner[1], min_corner[2], min_corner[3])
     hi      = SVector{3,F}(max_corner[1], max_corner[2], max_corner[3])
@@ -45,7 +45,7 @@ Sets field values to `value` for cells whose centre is within `radius` of `centr
 (given as `[x, y]`, assumed to lie in the X-Y plane at z=0). The comparison is made
 against each cell's full 3-D centre, so a cell whose centre has a non-zero z-offset
 is measured with that offset intact — this is only exact for meshes lying in the
-X-Y plane. Runs on the backend set in `config.hardware`.
+X-Y plane. Runs on the backend of `field`.
 
 Returns the number of cells set.
 """
@@ -53,8 +53,8 @@ function setField_Circle2D!(; mesh, field, value::F, centre::V, radius::F, confi
     @assert length(centre) == 2 "`centre` must have exactly 2 elements. Use `setField_Sphere3D!` for 3-D."
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
-    (; backend) = config.hardware
-    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
+    backend = KA.get_backend(field)
+    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], zero(F))
     matched = KA.zeros(backend, Int64, ndrange)
@@ -66,7 +66,7 @@ end
     setField_Sphere3D!(; mesh, field, value::F, centre::V, radius::F, config)
 
 Sets field values to `value` for cells whose centre lies within `radius` of `centre`.
-Runs on the backend set in `config.hardware`.
+Runs on the backend of `field`.
 
 Returns the number of cells set.
 """
@@ -74,8 +74,8 @@ function setField_Sphere3D!(; mesh, field, value::F, centre::V, radius::F, confi
     @assert length(centre) == 3 "`centre` must have exactly 3 elements. Use `setField_Circle2D!` for 2-D."
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
-    (; backend) = config.hardware
-    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
+    backend = KA.get_backend(field)
+    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], centre[3])
     matched = KA.zeros(backend, Int64, ndrange)
@@ -99,7 +99,7 @@ end
 
 Assigns `value_true` to every cell whose centre `(x, y, z)` satisfies `condition(x, y, z)`.
 If `value_false` is provided all other cells receive `value_false`; otherwise they are unchanged.
-Runs on the backend set in `config.hardware` (CPU or GPU). On GPU backends
+Runs on the backend of `field` (CPU or GPU). On GPU backends
 `condition` is compiled into the kernel, so it must not allocate, and it must not read non-`const`
 globals or capture arrays. Capture parameters with `let` (as below) or use `const` globals; a
 named function needs no `@inline`.
@@ -131,8 +131,8 @@ function setField_Expression!(;
 ) where {F <: AbstractFloat, Cond <: Function}
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
-    (; backend) = config.hardware
-    cells    = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
+    backend = KA.get_backend(field)
+    cells    = adapt(backend, mesh.cells) # a host mesh with a device field
     ndrange  = length(cells)
     vf       = value_false !== nothing ? F(value_false) : zero(F)
     has_vf   = value_false !== nothing

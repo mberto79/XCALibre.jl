@@ -1,8 +1,9 @@
 * changed: fields hold their values only (`ScalarField{V}`; vector and tensor fields hold their components); `ScalarField(mesh)` sizes from the mesh and `adapt` copies values only.
 * changed: operations take the mesh from their bound object or the region; unbound operations take it first: `exchange!(mesh_or_region, φ)`, `interpolate!(mesh, φf, φ, ...)`, `correct_boundaries!(mesh, ...)`, `flux!(mesh, ...)`, `div!(mesh, ...)`.
 * changed: also mesh-first: `ScalarEquation`, `VectorEquation`, `discretise!`, `apply_boundary_conditions!`, `solve_system!`, `relax!`, `interpolate_harmonic!`, `surface_gradient!`, `initialise!(mesh, φ, f)`, `bound!(mesh, φ)`, `check_ghosts(mesh, φ)`.
-* changed: `volume_integral(region, φ)`, `weighted_volume_integral(region, φ, w)` and `volume_average(region, φ)` take the region (or a mesh). `setField_*` read the cells from their `mesh` keyword.
+* changed: `volume_integral(region, φ)`, `weighted_volume_integral(region, φ, w)` and `volume_average(region, φ)` take the region (or a mesh).
 * changed: the 0.7 calls without a mesh keep working on the fields of a `Physics` model until 0.8.0: `initialise!(φ, f)`, `volume_integral(φ, config)`, `volume_average(φ, config)`, `weighted_volume_integral(φ, w, config)`, `boundary_average`, `stress_tensor`, `Grad{S}(φ)`, `div!(φ, ψf)`, `interpolate_upwind!`, `interpolate_vanleer!`.
 * changed: the kinetic-energy face value and the viscous work of the energy equation are framework operations (`interior_face_values!`, `zero_patch_cells!`, `viscous_work!`, all in Calculate); results unchanged.
 * changed: case tests `rotatingFlatplate_MRF` (`mesh = mesh_dev`), `BFS` and `cascade_periodic`, and `examples/benchmark/divergence_assembly.jl` call the mesh-first forms.
 * removed: `exchange!(φ)` and `exchange!(φ, mesh)` on plain fields (a `DistributedScalarField` keeps `exchange!(φ)`), `exchange_mesh`, the `get_scheme` export, `_mesh(φ)`, the `mesh` property of fields; `surface_flux!`, `surface_normal_gradient!` and `laplacian!` (unused).
+* changed: `setField_*` run on the backend of their `field` (a host `mesh` is adapted to it).

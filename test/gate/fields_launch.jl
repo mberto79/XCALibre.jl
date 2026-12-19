@@ -96,16 +96,17 @@ end
 
 # NEW SECTION: host properties of fields and the launch layer
 if TB.name === :cpu
-    @testset "value types, mesh-free components, KernelView strips the mesh" begin
+    @testset "value types; fields hold their values only; KernelView keeps them, a Grad becomes its result" begin
         s, v, t, fs = ScalarField(M), VectorField(M), TensorField(M), FaceScalarField(M)
         @test value_type(M) === value_type(s) === value_type(fs) === value_type(t) === value_type(ConstantScalar(M)) ===
             value_type(s.values) === @inferred(value_type(v)) === Float64
-        @test s.mesh === v.mesh === t.mesh === M
-        @test v.x.mesh === v.z.mesh === t.xx.mesh === t.zz.mesh === FaceVectorField(M).y.mesh === ()
+        @test fieldnames(typeof(s)) == (:values,) && fieldnames(typeof(v)) == (:x, :y, :z) && length(fieldnames(typeof(t))) == 9
         kv(x) = Adapt.adapt(KernelView(), x)
-        @test kv(s).mesh === kv(v).mesh === kv(v).x.mesh === kv(t).mesh === kv(fs).mesh === ()
-        @test kv(s).values === s.values && kv(t).zz.values === t.zz.values
-        @test kv(Grad(s; mesh=M, bcs=Prefilled())) isa VectorField{<:Any,<:Any,<:Any,Tuple{}}
+        @test kv(s).values === s.values && kv(t).zz.values === t.zz.values && kv(v).x.values === v.x.values
+        g = Grad(s; mesh=M, bcs=Prefilled())
+        @test kv(g).x.values === g.result.x.values
+        z = zero(SymmetricTensorField(M))
+        @test z.yx === z.xy && length(z) == length(M.cells)
     end
 
     @testset "foreach_face, launch settings, argument errors" begin
@@ -147,7 +148,6 @@ if TB.name === :cpu
         @test_throws "captures `mesh`" meshcap(b, M)
         @test_throws "Mesh2" launch!(_axpy!, NC, b, 1.0, M)
         @test !_bad_type(typeof(Adapt.adapt(KernelView(), (b, 1.0))), 0)
-        @test _bad_type(typeof((b,)), 0) # a field that still carries its mesh is refused
         good(b) = check_kernel_args((Adapt.adapt(KernelView(), b),))
         good(b)
         @test @allocated(good(b)) == 0

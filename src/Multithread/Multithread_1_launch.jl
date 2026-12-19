@@ -5,8 +5,8 @@ export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config, wa
     KernelView()
 
 `Adapt` target applied to every kernel argument by `launch!`, `foreach_cell`, `foreach_face`
-and field broadcast. Fields lose their mesh, bound objects (`Grad`) become their values, and
-closures are rebuilt with their captured variables adapted, so no kernel receives a mesh.
+and field broadcast. Bound objects (`Grad`) become their values and closures are rebuilt with their
+captured variables adapted, so no kernel receives a mesh.
 """
 struct KernelView end
 
@@ -122,7 +122,7 @@ device_time(x) = (wait_device(x); time())
 
 Launches the `KernelAbstractions` kernel function `kernel` over `1:n` on the backend shared by
 the array and field arguments (an `ArgumentError` if they differ). Every argument is adapted with
-`KernelView()`, so kernels receive fields without their mesh and `Grad` objects as their result.
+`KernelView()`, so kernels receive `Grad` objects as their result.
 On a GPU it returns before the kernel ends; work on the same backend runs in launch order, and a
 host copy or reduction waits for it. Code that hands device memory to MPI or a raw pointer, or
 reads a timer, calls `wait_device` first.

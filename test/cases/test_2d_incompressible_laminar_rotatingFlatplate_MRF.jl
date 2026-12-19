@@ -103,7 +103,7 @@ inertialCell = 10
 @test rotating_frames.global_mask[inertialCell] == 0.0
 
 U = model.momentum.U
-mesh = U.mesh
+mesh = mesh_dev
 cells = mesh.cells
 x0 = rotating_frames.frames.x0[1]
 rotaxis=rotating_frames.frames.rotaxis[1]

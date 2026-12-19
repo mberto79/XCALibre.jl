@@ -69,24 +69,23 @@ _legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 
 # NEW SECTION. Meshes of today's fields, for the calls of 0.7.x that take no mesh
 
-# keyed by the identity of the field's first values array: a WeakKeyDict would hash and compare arrays by content
+# keyed by the identity of each values array of a field (a component too): a WeakKeyDict would hash and compare
+# arrays by content
 const _FIELD_MESHES = Tuple{WeakRef,Any}[]
-_values_key(a::AbstractArray) = a
-_values_key(::Number) = nothing
-_values_key(φ) = _values_key(getfield(φ, 1))
+_arrays(a::AbstractArray) = (a,)
+_arrays(::Number) = ()
+_arrays(φ) = mapreduce(i -> _arrays(getfield(φ, i)), (a, b) -> (a..., b...), 1:nfields(φ); init=())
 
 function ModelPhysics.remember_mesh!(mesh, fields)
-    filter!(e -> e[1].value !== nothing, _FIELD_MESHES)
-    foreach(fields) do φ
-        k = _values_key(φ)
-        k === nothing || push!(_FIELD_MESHES, (WeakRef(k), mesh))
-    end
+    keys = mapreduce(_arrays, (a, b) -> (a..., b...), values(fields); init=())
+    filter!(((r, _),) -> r.value !== nothing && !any(k -> k === r.value, keys), _FIELD_MESHES)
+    foreach(k -> push!(_FIELD_MESHES, (WeakRef(k), mesh)), keys)
 end
 
 function _legacy_mesh(φ)
-    k = _values_key(φ)
+    ks = _arrays(φ)
     for (r, m) ∈ _FIELD_MESHES
-        r.value === k && return m
+        any(k -> r.value === k, ks) && return m
     end
     throw(ArgumentError("this call needs the mesh of a field of a Physics model; pass the mesh or region first"))
 end

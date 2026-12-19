@@ -21,7 +21,7 @@ function wall_y(tb, mesh, walls; method=MeshWave())
     model = Physics(time=Steady(), fluid=Fluid{Incompressible}(nu=1.0), turbulence=RANS{KOmegaSST}(walls=walls,
         wall_distance=method), energy=Energy{Isothermal}(), domain=m)
     config = wall_distance!(model, walls, wall_config(tb); method=model.wall_info.method)
-    is_distributed(tb) && @test check_ghosts(model.turbulence.y) == 0
+    is_distributed(tb) && @test check_ghosts(m, model.turbulence.y) == 0
     host_cells(tb, m, model.turbulence.y)
 end
 

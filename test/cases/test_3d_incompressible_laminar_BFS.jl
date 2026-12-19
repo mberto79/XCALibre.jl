@@ -101,8 +101,8 @@ function patch_flux(patch)
     mesh = model.domain
     rng = mesh.boundaries[boundary_index(mesh.boundaries, patch)].IDs_range
     Uf = FaceVectorField(mesh)
-    interpolate!(Uf, model.momentum.U)
-    correct_boundaries!(Uf, model.momentum.U, BCs.U, 0.0, config)
+    interpolate!(mesh, Uf, model.momentum.U)
+    correct_boundaries!(mesh, Uf, model.momentum.U, BCs.U, 0.0, config)
     sum(mesh.faces[fID].area*(Uf[fID] ⋅ mesh.faces[fID].normal) for fID ∈ rng)
 end
 

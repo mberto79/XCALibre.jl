@@ -227,7 +227,7 @@ end
         model, config, kw = case(TB; iterations=2, kw0...)
         cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         U = model.momentum.U
-        fresh = Grad(U; mesh=U.mesh, bcs=config.boundaries.U)
+        fresh = Grad(U; mesh=model.domain, bcs=config.boundaries.U)
         grad!(fresh)
         @test all(c -> Array(getfield(fresh.buffer, c).values) == Array(getfield(model.momentum.Uf, c).values), (:x, :y, :z))
     end

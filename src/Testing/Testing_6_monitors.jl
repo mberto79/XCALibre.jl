@@ -39,7 +39,8 @@ function test_monitor(monitor, case)
             end
             @test all(n -> !isnothing(Simulate.shared_field(region, n)), keys(Driver.fields(b)))
             for p ∈ Driver.outputs(b)
-                @test p isa Pair && last(p) isa AbstractField && getfield(last(p), :mesh) === region.domain
+                @test p isa Pair && last(p) isa AbstractField &&
+                    length(last(p)) ∈ map(k -> length(getproperty(region.domain, k)), (:cells, :faces, :nodes)) # sized on the region's mesh
                 @test haskey(Driver.fields(b), Symbol(first(p))) && Simulate.shared_field(region, Symbol(first(p))) === last(p)
             end
             st = Driver.checkpoint_state(b)

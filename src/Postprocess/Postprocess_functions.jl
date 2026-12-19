@@ -155,10 +155,10 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     BC = _shear_patch_bc(specialise(bcs, U, mesh, :U), ID, patch)
 
     n = length(IDs_range)
-    x = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)
-    y = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)
-    z = FaceScalarField(KernelAbstractions.zeros(backend, TF, n), mesh)
-    tauw = FaceVectorField(x, y, z, mesh)
+    x = FaceScalarField(KernelAbstractions.zeros(backend, TF, n))
+    y = FaceScalarField(KernelAbstractions.zeros(backend, TF, n))
+    z = FaceScalarField(KernelAbstractions.zeros(backend, TF, n))
+    tauw = FaceVectorField(x, y, z)
 
     if carries_shear(BC)
         gradU = _velocity_gradient(mesh, U, TF(time), config)

@@ -160,4 +160,4 @@ volume_average
 total_volume
 ```
 
-For example, the volume-averaged velocity of a model is `volume_average(model.momentum.U, config)`.
+For example, the volume-averaged velocity of a model is `volume_average(model.domain, model.momentum.U)`; in a monitor, `volume_average(region, φ)`.

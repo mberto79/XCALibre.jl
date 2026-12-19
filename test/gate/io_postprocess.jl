@@ -767,7 +767,7 @@ TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII,
     for mesh ∈ (BOX, test_mesh_2d(4, 3; cells=:tri))
         bcs = assign(region=mesh, (U=[Zerogradient(b.name) for b ∈ mesh.boundaries],)).U
         Qc, Qn = q_of(mesh, bcs, box_u)
-        @test length(Qn) == length(mesh.node_coords) && Qn.mesh === mesh
+        @test length(Qn) == length(mesh.node_coords)
         cd(mktempdir()) do
             quietly(() -> save_postprocessing(1, 1, mesh, initialise_writer(VTK(binary=true), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
             b = read_vtu("iteration_1_postprocessed.vtu")

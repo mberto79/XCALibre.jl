@@ -108,6 +108,6 @@ mesh32 = UNV3D_mesh(mesh_file, scale=0.001, integer_type=Int32)
 periodic32 = construct_periodic(mesh32, CPU(), :top, :bottom)
 BCs32 = assign(region=mesh32, (p = [Extrapolated(:inlet), Dirichlet(:outlet, 0.0), Extrapolated(:plate),
     Extrapolated(:side1), Extrapolated(:side2), periodic32...],))
-eq32 = XCALibre.ModelFramework.ScalarEquation(ScalarField(mesh32), BCs32.p)
+eq32 = XCALibre.ModelFramework.ScalarEquation(mesh32, BCs32.p)
 @test eltype(XCALibre.Solve._colval(eq32.A)) == Int32
 @test eltype(periodic32[1].value.face_map) == Int32

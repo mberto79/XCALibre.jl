@@ -12,7 +12,7 @@ end
 
 LES{Smagorinsky}(; C=0.15) = LES{Smagorinsky}(Smagorinsky(C))
 
-fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; solved=false), nutf = FieldSpec(FaceScalarField; solved=false))
+fields(::Smagorinsky) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
 
 dependencies(::Type{<:Smagorinsky}) = (:U,)
 

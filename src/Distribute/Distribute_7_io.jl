@@ -175,7 +175,7 @@ function initialise_writer(format::OpenFOAM, dmesh::DistributedMesh)
     PFOAMWriter(dir, order, flip, ni, Ref{Any}(nothing), Ref{Any}(nothing))
 end
 
-attach_state!(w::PFOAMWriter, mdotf, clock) = (w.flux[] = mdotf; w.clock[] = clock; nothing)
+attach_state!(w::PFOAMWriter, mdotf, clock; units=nothing) = (w.flux[] = (; field=mdotf, units); w.clock[] = clock; nothing)
 
 # NEW SECTION: writer dispatch (the driver's Output calls initialise_writer/write_results)
 
@@ -208,19 +208,21 @@ function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWrit
     if !isempty(points)
         used = _written_nodes(get_data(mesh.faces, backend), get_data(mesh.face_nodes, backend), length(mesh.nodes))
         procs = ["procBoundary$(rank)to$(pp.neighbour)" for pp ∈ dmesh.procs]
-        for (label, field) ∈ points
-            IOFormats.point_field(joinpath(timedirpath, label), label, IOFormats.node_values(field)[used], timedir, first.(args),
+        for a ∈ points
+            label = a[1]
+            IOFormats.point_field(joinpath(timedirpath, label), label, IOFormats.node_values(a[2])[used], timedir, IOFormats._written_units(a),
                 [b.name for b ∈ boundaries_cpu]; binary=true, processors=procs)
         end
     end
-    for (label, field) ∈ cells
+    for a ∈ cells
+        label, field = a[1], a[2]
         isscalar = field isa ScalarField
         isscalar || field isa VectorField || throw("""
         Input data should be a ScalarField or VectorField e.g. ("U", U)
         """)
         open(joinpath(timedirpath, label), "w") do io
             write(io, _foam_header(isscalar ? "volScalarField" : "volVectorField", "$timedir", label))
-            write(io, IOFormats._foam_dimensions(label, first.(args)))
+            write(io, IOFormats._foam_dimensions(IOFormats._written_units(a)))
             write(io, "internalField   nonuniform List<$(isscalar ? "scalar" : "vector")>")
             _bin_list(io, _host_values(field, backend)[1:n_owned])
             println(io, ";")
@@ -265,14 +267,14 @@ end
 
 # face flux in written face order; a flipped processor face carries the opposite sign
 function _write_phi(path, timedir, dmesh, w, backend)
-    v = Float64.(copy_scalarfield_to_cpu(w.flux[].values, backend))
+    v = Float64.(copy_scalarfield_to_cpu(w.flux[].field.values, backend))
     vals = [w.flip[k] ? -v[f] : v[f] for (k, f) ∈ enumerate(w.order)]
     boundaries = get_data(dmesh.mesh.boundaries, backend)
     nb = length(dmesh.mesh.boundary_cellsID)
     rank = dmesh.partition.rank
     open(path, "w") do io
         write(io, _foam_header("surfaceScalarField", timedir, "phi"))
-        write(io, IOFormats._foam_dimensions("phi", ()))
+        write(io, IOFormats._foam_dimensions(w.flux[].units))
         write(io, "internalField   nonuniform List<scalar>")
         _bin_list(io, vals[1:w.n_internal])
         println(io, ";")

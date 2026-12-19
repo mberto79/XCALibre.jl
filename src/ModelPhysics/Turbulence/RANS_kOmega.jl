@@ -19,10 +19,10 @@ end
 RANS{KOmega}(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) = RANS{KOmega}(KOmega(promote(β⁺, α1, β1, σk, σω)...))
 
 fields(::KOmega) = (
-    k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    omega = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    nut = FieldSpec(ScalarField; solved=false),
-    nutf = FieldSpec(FaceScalarField; solved=false),
+    k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
+    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
 )
 
 dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)

@@ -1,5 +1,45 @@
-export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound
+export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound, SI
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
+
+# NEW SECTION: dimensions
+
+"""
+    SI
+
+The SI dimensions fields and parameters declare (`FieldSpec(ScalarField; units=SI.specific_energy)`):
+`SI.Dimension(mass, length, time, temperature)` exponents, held as a value, and named constants
+(`velocity`, `pressure`, `kinematic_pressure`, `density`, `kinematic_viscosity`, `specific_heat`, ...).
+Numbers inside XCALibre are SI; dimensions label outputs and check inputs.
+"""
+module SI
+struct Dimension
+    exponents::NTuple{7,Int} # kg m s K mol A cd, OpenFOAM's order
+end
+Dimension(m, l, t, θ=0) = Dimension((m, l, t, θ, 0, 0, 0))
+const dimensionless = Dimension(0, 0, 0)
+const distance = Dimension(0, 1, 0)
+const frequency = Dimension(0, 0, -1)
+const velocity = Dimension(0, 1, -1)
+const temperature = Dimension(0, 0, 0, 1)
+const density = Dimension(1, -3, 0)
+const pressure = Dimension(1, -1, -2) # also an energy per volume
+const specific_energy = Dimension(0, 2, -2)
+const kinematic_pressure = specific_energy
+const kinematic_viscosity = Dimension(0, 2, -1)
+const dynamic_viscosity = Dimension(1, -1, -1)
+const specific_heat = Dimension(0, 2, -2, -1)
+const conductivity = Dimension(1, 1, -3, -1)
+const volume_flux = Dimension(0, 3, -1)
+const mass_flux = Dimension(1, 0, -1)
+end
+
+"""
+    units(::Type{<:AbstractModel})
+
+The dimensions of a model's parameters by name (`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`);
+a parameter not listed is dimensionless. Default none.
+"""
+units(::Type) = (;)
 
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 

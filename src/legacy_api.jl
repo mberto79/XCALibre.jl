@@ -4,7 +4,7 @@
 import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
 using XCALibre.Driver: default_algorithm, Output, accepts, built_on
-using XCALibre.Simulate: output!
+using XCALibre.Simulate: output!, field_units
 using XCALibre.ModelFramework: Declared, fields, params
 
 # the models of today's Physics, energy first: its equation comes before the turbulence ones; the material last, as
@@ -201,6 +201,9 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), _region_numerics(config), model)
+    for (n, u) ∈ pairs(ModelPhysics.flow_units(model.fluid))
+        haskey(region.fields, n) && (region.declarations[n] = FieldSpec(typeof(region.fields[n]); units=u))
+    end
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
     monitors = _legacy_monitors(config.postprocess, transient, runtime.iterations, region.fields)
@@ -209,7 +212,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
         output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.momentum, mesh))
     _writes_flux(sim.algorithm) && sim.output !== nothing &&
-        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock) # output that is a restart source
+        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock; units=field_units(region, sim.algorithm.mdotf)) # output that is a restart source
     sim
 end
 

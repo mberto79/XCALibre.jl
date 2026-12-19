@@ -17,8 +17,10 @@ function by_location(args)
     for (label, field) ∈ args
         _location(field) isa MeshLocation || throw(ArgumentError("$label: cell or node values are written, got $(typeof(field))"))
     end
-    Tuple(a for a ∈ args if _location(last(a)) isa AtCell), Tuple(a for a ∈ args if _location(last(a)) isa AtNode)
+    Tuple(a for a ∈ args if _location(a[2]) isa AtCell), Tuple(a for a ∈ args if _location(a[2]) isa AtNode)
 end
+# the SI dimensions of a written field `(name, field, units)`; `nothing` when not given
+_written_units(a::Tuple) = length(a) > 2 ? a[3] : nothing
 _location(f::AbstractField) = location(f)
 _location(f) = nothing
 

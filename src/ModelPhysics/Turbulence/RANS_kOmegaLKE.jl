@@ -36,15 +36,15 @@ RANS{KOmegaLKE}(; Tu, walls, wall_distance::AbstractWallDistance=MeshWave()) =
     RANS{KOmegaLKE}(KOmegaLKE(; Tu=float(Tu), walls, wall_distance))
 
 fields(::KOmegaLKE) = (
-    k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    omega = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    kl = FieldSpec(ScalarField; bounds=NeighbourAverage()),
-    nut = FieldSpec(ScalarField; solved=false),
-    kf = FieldSpec(FaceScalarField; solved=false, output=false, predicted=false),
-    omegaf = FieldSpec(FaceScalarField; solved=false, output=false, predicted=false),
-    klf = FieldSpec(FaceScalarField; solved=false, output=false, predicted=false),
-    nutf = FieldSpec(FaceScalarField; solved=false, output=false),
-    y = FieldSpec(ScalarField; solved=false, predicted=false),
+    k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
+    kl = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
+    kf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
+    omegaf = FieldSpec(FaceScalarField; units=SI.frequency, solved=false, output=false, predicted=false),
+    klf = FieldSpec(FaceScalarField; units=SI.specific_energy, solved=false, output=false, predicted=false),
+    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false, output=false),
+    y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )
 
 dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :mdotf)

@@ -12,7 +12,7 @@ end
 
 LES{WALE}(; C=0.325) = LES{WALE}(WALE(C))
 
-fields(::WALE) = (nut = FieldSpec(ScalarField; solved=false), nutf = FieldSpec(FaceScalarField; solved=false))
+fields(::WALE) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
 
 dependencies(::Type{<:WALE}) = (:U,)
 

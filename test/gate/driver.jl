@@ -201,6 +201,17 @@ if TB.name === :cpu
         @test first.(XCALibre.Driver.output_fields(sim.algorithm, extra)) == [:U, :Up, :p, :mask]
     end
 
+    @testset "the registry holds the dimensions every output field is written with" begin
+        units(sim, n) = field_units(sim.region, sim.region.fields[n])
+        model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
+        sim = Simulation(model, config)
+        @test (units(sim, :U), units(sim, :p), units(sim, :mdotf), units(sim, :k), units(sim, :nut)) ==
+            (SI.velocity, SI.kinematic_pressure, SI.volume_flux, SI.specific_energy, SI.kinematic_viscosity)
+        model, config, _ = compressible(TB; iterations=1)
+        sim = Simulation(model, config)
+        @test (units(sim, :p), units(sim, :mdotf), units(sim, :T), units(sim, :rho)) == (SI.pressure, SI.mass_flux, SI.temperature, SI.density)
+    end
+
     @testset "diverged on request" begin
         log = XCALibre.Driver.RunLog{Float64}(())
         append!(XCALibre.Driver._series!(log, :p, 1e-6).initial_residual, [1e-3, 1e-2, 2.0])

@@ -1,4 +1,4 @@
-export Region, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
+export Region, field_units, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
@@ -38,6 +38,17 @@ Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, dom
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     NamedTuple{(:field, :lag, :old)}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
+
+"""
+    field_units(region, φ)
+
+The SI dimensions the field `φ` of `region` is declared with (`FieldSpec(...; units)`), or `nothing`.
+"""
+function field_units(r::Region, φ)
+    n = findfirst(f -> f === φ, r.fields)
+    s = isnothing(n) ? nothing : get(r.declarations, n, nothing)
+    s isa FieldSpec ? s.units : nothing
+end
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh), fields, mesh)) : numerics

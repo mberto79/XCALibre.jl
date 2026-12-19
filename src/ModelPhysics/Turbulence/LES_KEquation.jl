@@ -14,9 +14,9 @@ end
 LES{KEquation}(; ck=0.094, ce=1.048) = LES{KEquation}(KEquation(promote(ck, ce)...))
 
 fields(::KEquation) = (
-    nut = FieldSpec(ScalarField; solved=false),
-    nutf = FieldSpec(FaceScalarField; solved=false),
-    k = FieldSpec(ScalarField; bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
+    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
+    k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
 )
 
 dependencies(::Type{<:KEquation}) = (:U, :rho, :rhof, :nuf, :mdotf)

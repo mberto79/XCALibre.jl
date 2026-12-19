@@ -24,6 +24,7 @@ kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived).
 end
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
+units(::Type{<:HeEnergy}) = (Tref=SI.temperature,)
 const _WORK = (solved=false, output=false, predicted=false)
 
 Energy{E}(; Tref) where E<:HeEnergy = (m = E(Tref); Energy{E,typeof(m)}(m))
@@ -37,14 +38,14 @@ face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(
 """
 struct TotalEnergy <: AbstractEnergyModel end
 
-fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; solved=false, output=false, predicted=false),
-    T=FieldSpec(ScalarField; solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; _WORK...))
+fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
 update!(::Bound{<:TotalEnergy}) = nothing
 _energy(::SensibleEnthalpy, ::SupersonicFlow) = TotalEnergy()
 
-fields(::HeEnergy) = (he=FieldSpec(ScalarField; predicted=false), T=FieldSpec(ScalarField; solved=false, predicted=false),
-    mueff_cell=FieldSpec(ScalarField; _WORK...), hef=FieldSpec(FaceScalarField; _WORK...),
-    Tf=FieldSpec(FaceScalarField; _WORK...), K=FieldSpec(ScalarField; _WORK...), Kf=FieldSpec(FaceScalarField; _WORK...),
+fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
+    mueff_cell=FieldSpec(ScalarField; _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
+    Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...), K=FieldSpec(ScalarField; units=SI.specific_energy, _WORK...), Kf=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
     S_he=FieldSpec(ScalarField; _WORK...))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()

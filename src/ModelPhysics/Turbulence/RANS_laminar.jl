@@ -11,6 +11,6 @@ struct Laminar <: AbstractDummyTurbulenceModel end
 RANS{Laminar}() = RANS{Laminar}(Laminar())
 LES{Laminar}() = LES{Laminar}(Laminar())
 
-fields(::Laminar) = (nut=FieldSpec(ConstantScalar; solved=false), nutf=FieldSpec(ConstantScalar; solved=false, output=false))
+fields(::Laminar) = (nut=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false), nutf=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false, output=false))
 
 update!(::Bound{<:Laminar}) = nothing

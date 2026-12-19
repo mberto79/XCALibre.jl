@@ -19,6 +19,17 @@ Whether the flow model has a density from an equation of state, which sets the f
 compressible(flow) = false
 compressible(::AbstractCompressible) = true
 
+# the dimensions of the flow's fields, declared by the legacy flow until flow is a component (7b): a
+# density-based flow solves the pressure and the mass flux, a constant-density one their kinematic forms
+flow_units(::Nothing) = (;)
+flow_units(flow) = (U=SI.velocity, Uf=SI.velocity, p=_pressure(flow), pf=_pressure(flow), mdotf=_flux(flow))
+flow_units(flow::AbstractMultiphase) = (U=SI.velocity, Uf=SI.velocity, p=SI.pressure, pf=SI.pressure,
+    mdotf=SI.mass_flux, p_rgh=SI.pressure, rho=SI.density, alpha=SI.dimensionless)
+_pressure(::AbstractIncompressible) = SI.kinematic_pressure
+_pressure(flow) = SI.pressure
+_flux(::AbstractIncompressible) = SI.volume_flux
+_flux(flow) = SI.mass_flux
+
 # NEW SECTION: laws
 
 """
@@ -75,13 +86,19 @@ end
 ConductingSolid(x::Real...) = ConductingSolid{promote_type(map(typeof, x)...)}(x...)
 
 const _PROPERTY = (solved=false, output=false, predicted=false)
-fields(::Newtonian) = (nu=FieldSpec(ConstantScalar; _PROPERTY...), nuf=FieldSpec(ConstantScalar; _PROPERTY...),
-    rho=FieldSpec(ConstantScalar; _PROPERTY...), rhof=FieldSpec(ConstantScalar; _PROPERTY...))
-fields(m::IdealGas) = (nu=FieldSpec(_viscosity_type(m.nu, ScalarField); _PROPERTY...),
-    nuf=FieldSpec(_viscosity_type(m.nu, FaceScalarField); _PROPERTY...),
-    rho=FieldSpec(ScalarField; _PROPERTY...), rhof=FieldSpec(FaceScalarField; _PROPERTY...),
-    (n => FieldSpec(ConstantScalar; _PROPERTY...) for n ∈ (:cp, :gamma, :Pr, :R))...)
-fields(::ConductingSolid) = NamedTuple(n => FieldSpec(ConstantScalar; _PROPERTY...) for n ∈ (:rho, :cp, :k))
+fields(::Newtonian) = (nu=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, _PROPERTY...), nuf=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, _PROPERTY...),
+    rho=FieldSpec(ConstantScalar; units=SI.density, _PROPERTY...), rhof=FieldSpec(ConstantScalar; units=SI.density, _PROPERTY...))
+fields(m::IdealGas) = (nu=FieldSpec(_viscosity_type(m.nu, ScalarField); units=SI.kinematic_viscosity, _PROPERTY...),
+    nuf=FieldSpec(_viscosity_type(m.nu, FaceScalarField); units=SI.kinematic_viscosity, _PROPERTY...),
+    rho=FieldSpec(ScalarField; units=SI.density, _PROPERTY...), rhof=FieldSpec(FaceScalarField; units=SI.density, _PROPERTY...),
+    cp=FieldSpec(ConstantScalar; units=SI.specific_heat, _PROPERTY...), gamma=FieldSpec(ConstantScalar; _PROPERTY...),
+    Pr=FieldSpec(ConstantScalar; _PROPERTY...), R=FieldSpec(ConstantScalar; units=SI.specific_heat, _PROPERTY...))
+fields(::ConductingSolid) = (rho=FieldSpec(ConstantScalar; units=SI.density, _PROPERTY...),
+    cp=FieldSpec(ConstantScalar; units=SI.specific_heat, _PROPERTY...), k=FieldSpec(ConstantScalar; units=SI.conductivity, _PROPERTY...))
+units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, rho=SI.density)
+units(::Type{<:IdealGas}) = (cp=SI.specific_heat, nu=SI.kinematic_viscosity)
+units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
+units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature)
 _viscosity_type(::Sutherland, F) = F
 _viscosity_type(nu, F) = ConstantScalar
 

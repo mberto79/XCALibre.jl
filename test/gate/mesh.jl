@@ -381,8 +381,8 @@ if TB.name === :cpu
             @test_throws ArgumentError XCALibre.Mesh.validate_single_precision_mesh(mesh; source="test")
             @test KernelAbstractions.get_backend(foam3.cells) isa CPU && KernelAbstractions.get_backend(foam3.faces) isa CPU &&
                 all(s -> s ∈ propertynames(foam3), (:cells, :faces, :nodes, :cell_volume, :face_area))
-            dims(label, labels=()) = XCALibre.IOFormats._foam_dimensions(label, labels)
-            @test [dims("U"), dims("p"), dims("p", ("U", "p", "rho", "T")), dims("T"), dims("omega"), dims("alpha")] ==
+            dims(u) = XCALibre.IOFormats._foam_dimensions(u)
+            @test [dims(SI.velocity), dims(SI.kinematic_pressure), dims(SI.pressure), dims(SI.temperature), dims(SI.frequency), dims(nothing)] ==
                 ["dimensions      [$d];\n" for d ∈ ("0 1 -1 0 0 0 0", "0 2 -2 0 0 0 0", "1 -1 -2 0 0 0 0", "0 0 0 1 0 0 0", "0 0 -1 0 0 0 0", "0 0 0 0 0 0 0")]
         end
     end

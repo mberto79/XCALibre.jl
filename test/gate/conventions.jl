@@ -11,12 +11,12 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 
 # NEW SECTION: coding rules
 # old call forms and today's user API, kept on purpose until 0.8.0
-const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
+const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 121, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 117, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 188,
+    hardware_argument = 187,
     mesh_read = 83, # from stage 2: no new reads
     hardware_unpack = 4,
     untyped_lookup = 14,

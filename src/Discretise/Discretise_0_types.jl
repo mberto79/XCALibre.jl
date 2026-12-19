@@ -286,7 +286,7 @@ end
 BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
-_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh; pass it through `assign`"))
+_bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))
 
 """
     patch_index(bc)

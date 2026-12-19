@@ -1,32 +1,11 @@
-export simple_MRF!, SIMPLE_MRF
+export SIMPLE_MRF
 
 """
-    simple_MRF!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true)
+    SIMPLE_MRF(; ncorrectors=0, pref=nothing)
 
-SIMPLE algorithm for incompressible flow with multiple reference frames (`Incompressible_MRF` fluid).
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-
-# Output
-
-This function returns a `NamedTuple` for accessing the residuals (e.g. `residuals.Ux`) with the following entries:
-
-- `Ux` Vector of x-velocity residuals for each iteration.
-- `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of z-velocity residuals for each iteration.
-- `p` Vector of pressure residuals for each iteration.
-
+SIMPLE for incompressible flow with multiple reference frames: the `RotatingZone` sources of `U` add the
+rotating-frame source and flux. `ncorrectors` non-orthogonal corrections; `pref` fixes the pressure level.
 """
-simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...) =
-    run!(model, config; algorithm=SIMPLE_MRF(; ncorrectors, pref), kwargs...)
-
-# SIMPLE with the rotating-frame source and flux of today's Incompressible_MRF fluid
 @kwdef struct SIMPLE_MRF{P} <: AbstractAlgorithm
     ncorrectors::Int = 0
     pref::P = nothing

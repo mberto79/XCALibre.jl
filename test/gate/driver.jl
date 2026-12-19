@@ -451,7 +451,11 @@ if TB.name === :cpu
         @test_throws "give `flow` and `material`" Physics(; time=Steady(), fluid=nothing, domain=model.domain)
         @test_throws "Simulation(model, config; runtime" Simulation(model, Configuration(; config.schemes, config.solvers,
             config.boundaries, runtime=kw.runtime); kw...)
-        @test_throws "Simulation(model, config; backend" Simulation(model, Configuration(; config.schemes, config.solvers,
+        @test_throws "adapt(backend, mesh)" Simulation(model, Configuration(; config.schemes, config.solvers,
             config.boundaries, hardware=:cpu); kw...)
+        @test_throws "give the run settings" Simulation(model, config)
+        @test_throws "monitors=" Configuration(; config.schemes, config.solvers, config.boundaries, postprocess=())
+        @test_throws "`cAlpha` to `VOFPISO`" VOF(sigma=0.07, cAlpha=1.0, gravity=[0, -9.81, 0])
+        @test_throws XCALibre.Removed08 Probe(:U, model.domain; location=[0.5, 0.5, 0.0], name="p")
     end
 end

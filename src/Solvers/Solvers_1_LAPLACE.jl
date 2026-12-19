@@ -4,7 +4,7 @@ export HeatConduction
     HeatConduction()
 
 Algorithm for heat conduction, `ρ cₚ ∂T/∂t = ∇·(k∇T)`, built on `energy = Conduction()`: one solve
-of `T` per iteration; a `NonUniform` solid updates `k` and `cₚ` after it.
+of `T` per iteration; a `ConductingSolid` whose `cp` or `kappa` is a law of `T` updates them after it.
 """
 struct HeatConduction <: AbstractAlgorithm end
 

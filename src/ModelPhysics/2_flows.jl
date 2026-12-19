@@ -43,8 +43,12 @@ phase of the `TwoPhaseMixture`; solves `p_rgh`, the pressure without the hydrost
 struct VOF{G} <: AbstractMultiphase
     gravity::G
 end
-# without gravity: the 0.7 multiphase model `VOF(sigma=..., cAlpha=...)` (removed in 0.8.0)
-VOF(; gravity=nothing, sigma=0.0, cAlpha=1.0) = gravity === nothing ? LegacyVOF(sigma, cAlpha) : VOF(SVector{3}(float.(gravity)))
+function VOF(; gravity=nothing, sigma=nothing, cAlpha=nothing)
+    sigma === cAlpha === nothing || throw(ArgumentError("VOF takes `gravity` only: give `sigma` to `TwoPhaseMixture` " *
+        "and `cAlpha` to `VOFPISO` (0.7 `VOF(sigma, cAlpha)`; see docs/src/migration_0.8.md)"))
+    gravity === nothing && throw(ArgumentError("VOF needs `gravity`, a 3-vector"))
+    VOF(SVector{3}(float.(gravity)))
+end
 units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 
 """
@@ -110,11 +114,10 @@ _pressure(::AbstractFlow) = SI.pressure
 _flux(::Union{AbstractIncompressible,AbstractMultiphase,EFM}) = SI.volume_flux
 _flux(::AbstractFlow) = SI.mass_flux
 
-# Umdot and pmdot hold the U and p of the stored flux of a continued run (removed with the 0.7 `run!`)
 fields(f::Union{AbstractIncompressible,AbstractCompressible}) = _pressure_based_fields(_pressure(f), _flux(f))
 _pressure_based_fields(p, flux) = (U=FieldSpec(VectorField; units=SI.velocity), p=FieldSpec(ScalarField; units=p),
     Uf=work_field(FaceVectorField; units=SI.velocity), pf=work_field(FaceScalarField; units=p),
-    mdotf=work_field(FaceScalarField; units=flux), Umdot=work_field(VectorField), pmdot=work_field(ScalarField))
+    mdotf=work_field(FaceScalarField; units=flux))
 fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f), _flux(f))...,
     alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),

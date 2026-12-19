@@ -247,9 +247,9 @@ check_steady_runtime(model, runtime) = _check_steady_runtime(model.time, runtime
 _check_steady_runtime(time, runtime, mesh) = nothing
 function _check_steady_runtime(::Steady, runtime, mesh)
     isnothing(runtime.mode) || throw(ArgumentError(
-        "$(nameof(typeof(runtime.mode))) needs a Transient() model; steady runs take an integer `time_step`"))
+        "$(nameof(typeof(runtime.mode))) needs a Transient() model; a steady run takes no `dt`"))
     dt = host_dt(runtime, Float64)
     isinteger(dt) || !is_report_rank(mesh) ||
-        @warn "Steady run: `time_step=$dt` is only an iteration counter; pass an integer (e.g. 1)"
+        @warn "Steady run: `dt=$dt` is only an iteration counter; give none"
     return nothing
 end

@@ -242,8 +242,8 @@ if is_distributed(TB)
                 restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
             @test resumed.clock.step == N && resumed.log.p.step == K+1:N
             @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
-            # the stored previous-run flux (mdotf, Umdot, pmdot) is a reuse cache, filled by the restart only
-            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf, :Umdot, :pmdot)})
+            # the flow's face flux is filled by the restart only; the algorithm's is compared below
+            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
             @test isequal(solution(resumed), solution(straight))
             @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
             D.MPI.Comm_rank(TB.comm) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))

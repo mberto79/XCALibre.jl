@@ -69,7 +69,7 @@ function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU) = solver
     mesh = model.domain
     exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
-    first_flux!(() -> flux!(mdotf, Uface), model.flow, mesh)
+    flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)

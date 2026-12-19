@@ -5,9 +5,9 @@ export wrap_eqn
 export is_distributed_mesh
 export is_report_rank
 export global_any, global_sum, global_min, global_max, n_owned_cells, owned_cells, global_cell_index
-export AdaptiveTimeStepping, LocalTimeStepping
+export LocalTimeStepping
 
-# time-stepping modes passed as `Runtime(time_step=...)`; a number is a fixed time step.
+# time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
 # A mode gives its first time step with initial_time_step(mode) (default: field `dt`).
 abstract type AbstractTimeStepping end
 
@@ -125,37 +125,7 @@ struct AdaptiveTimeStepping{T,F<:Real} <: AbstractTimeStepping
     maxGrow::F
 end
 
-"""
-    AdaptiveTimeStepping(; 
-        # keyword arguments
-
-        dt,
-        maxCo=0.75,
-        maxAlphaCo=0.5,
-        minShrink=0.1,
-        maxGrow=1.2
-    )
-
-Constructs an `AdaptiveTimeStepping` object used to control automatic time-step adjustment
-based on the Courant number.
-
-Pass it to `Runtime` as `time_step` to enable adaptive time stepping in transient simulations.
-A number passed as `time_step` instead gives a fixed time step.
-
-# Input arguments
-
-- `dt::AbstractFloat`: initial time step (required). On restart, the time step saved with the
-  restart data is used instead.
-- `maxCo::AbstractFloat`: target maximum Courant number. The time step will be adjusted
-  such that the computed Courant number approaches this value.
-- `maxAlphaCo::AbstractFloat`: target maximum Alpha Courant number. The time step will be adjusted
-  such that the computed Courant number approaches this value.
-- `minShrink::AbstractFloat`: lower bound on the multiplicative factor applied to the
-  current time step. Prevents excessively large reductions in a single update. Not applied
-  by the explicit density-based solver (`Godunov()`), whose step never exceeds the CFL limit.
-- `maxGrow::AbstractFloat`: upper bound on the multiplicative factor applied to the
-  current time step. Prevents excessive time-step growth.
-"""
+# the mode `Adaptive(...)` makes; `minShrink` is not applied by Godunov, whose step never exceeds the CFL limit
 AdaptiveTimeStepping(;
     dt,
     maxCo=0.75,
@@ -247,13 +217,15 @@ function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write
     outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10))
     isnothing(adaptive) || throw(ArgumentError(
         "`Runtime(adaptive=...)` was removed: give `dt=Adaptive(initial=..., max_courant=...)`"))
-    time_step === nothing || dt === nothing || throw(ArgumentError("give `dt` only (`time_step` is its 0.7 name)"))
+    time_step === nothing || throw(ArgumentError("`Runtime(time_step=...)` was removed: give `dt` (none for a steady run)"))
+    write_interval === nothing || throw(ArgumentError("`Runtime(write_interval=n)` was removed: give " *
+        "`Simulation(model, config; output=Output(every=Iterations(n)))`, or `output=nothing`"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
     iterations === nothing && end_time === nothing && throw(ArgumentError("give `iterations`, or `end_time` for a transient run"))
     iterations = something(iterations, typemax(Int))
     control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
-    step = something(time_step, dt, InSI(1.0)) # a steady run counts iterations
-    Runtime(iterations, [_first_dt(step)], typeof(iterations)(something(write_interval, -1)), _mode(step), control)
+    step = something(dt, InSI(1.0)) # a steady run counts iterations
+    Runtime(iterations, [_first_dt(step)], typeof(iterations)(-1), _mode(step), control)
 end
 
 """

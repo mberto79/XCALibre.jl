@@ -16,7 +16,7 @@ using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSl
 using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, BDF2, LinearExtrapolation, predicted, predictor,
     previous_levels
 using XCALibre.Solve
-using XCALibre.Solve: MinDt, MeanDt, MaxDt
+using XCALibre.Solve: MinDt, MeanDt, MaxDt, AdaptiveTimeStepping
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass

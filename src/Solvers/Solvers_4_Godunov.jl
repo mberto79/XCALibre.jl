@@ -1142,7 +1142,7 @@ max_outer_loops(::Type{<:Godunov}) = 1
 distributed_ready(::Type{<:Godunov}) = true
 courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
 explicit(::Type{<:Godunov}) = true
-# SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
+# TotalEnergy is solved by this algorithm only, and its energy model stores T without an equation
 distributed_ready(::Type{<:Godunov}, ::Union{Compressible,IdealGas}) = true
 distributed_ready(::Type{<:Godunov}, ::TotalEnergy) = true
 distributed_ready(::Type{<:Godunov}, ::WALE) = false

@@ -402,8 +402,8 @@ Online mesh distribution: rank 0 partitions `mesh` (Metis k-way) and scatters on
 
 `periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, for meshes with
 periodic boundaries: matched owner cells are contracted in the partition graph so each
-periodic pair lands on one rank, and `construct_periodic` on the `DistributedMesh` then
-works per rank exactly as in serial.
+periodic pair lands on one rank, and `Periodic(a, b)` conditions on the `DistributedMesh` then
+work per rank exactly as in serial.
 
 A `constant/polyMesh` in the working directory holding `mesh` numbered differently (e.g. after
 [`reorder_mesh!`](@ref)) is rewritten in the order of `mesh`, so decomposed output maps onto it.

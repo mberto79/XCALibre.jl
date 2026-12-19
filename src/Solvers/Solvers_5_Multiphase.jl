@@ -164,7 +164,7 @@ function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
     mesh = model.domain
     (; rhof, nuf) = model.material
-    first_flux!(() -> flux!(mdotf, Uface), model.flow, mesh)
+    flux!(mdotf, Uface)
     @. rhoPhi.values = mdotf.values * rhof.values
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)
@@ -217,7 +217,7 @@ function iterate!(solver::Bound{<:VOFPISO})
                    Pplus, Pminus, alpha_star, Rplus, Rminus,
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
 
-    # Mixture property update from the new alpha
+    # mixture property update from the new alpha
     update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
                                rho1_val, rho2_val, mu1_val, mu2_val, config)
 
@@ -225,7 +225,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf_prep, vof.kappa,
         kappaf, vof.grad_alpha_mag, time, config)
 
-    # Drift flux divergence (Mixture only)
+    # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
         div_slip_outer!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
     update_models!(solver, AfterPhase())
@@ -559,7 +559,7 @@ end
                  dt, mesh, config)
 
 Unified MULES (Zalesak FCT) flux-limiter for explicit alpha transport, shared by
-both `VOF` and `Mixture` sub models. Limits the anti-diffusive
+both `VOF` and `DriftFlux` flows. Limits the anti-diffusive
 face flux `phiAf` (high-order less low-order flux) so the explicit update
 `α^{n+1} = α^n - dt/V · div(phiLf + phiAf)` stays bounded.
 
@@ -569,7 +569,7 @@ Logic:
       Dispatched:
         - `VOF`     local neighbour extrema of `alpha_prev` between [0,1];
                     prevents isolated alpha=1 cells; preserves sharp interface.
-        - `Mixture` hard `[0,1]` limit; must tolerate uniform alpha
+        - `DriftFlux` hard `[0,1]` limit; must tolerate uniform alpha
                                 without freezing the anti-diffusive drift flux.
   2. Build low-order α*, P+-
   3. Ratios: R+- = clamp(Q+-/P+-, 0, 1), Q+- from α* and the bounds.

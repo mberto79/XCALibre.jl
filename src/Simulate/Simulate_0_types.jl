@@ -26,22 +26,24 @@ config = Configuration(
 )
 ```
 """
-struct Configuration{A,SC,SL,BC,I,TM,RT,HW,PP}
+struct Configuration{A,SC,SL,BC,I,TM,RT,HW}
     algorithm::A
     schemes::SC
     solvers::SL
     boundaries::BC
     initial::I
     time::TM
-    runtime::RT # the 0.7 form, and the run settings the region's numerics hold
+    runtime::RT # the run settings the region's numerics hold, from Simulation(...; runtime)
     hardware::HW
-    postprocess::PP
 end
 Adapt.@adapt_structure Configuration
 
-Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing, runtime=nothing, hardware=nothing,
-    postprocess=nothing) =
-    Configuration(algorithm, schemes, solvers, boundaries, initial, time, runtime, hardware, postprocess)
+function Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing, runtime=nothing,
+        hardware=nothing, postprocess=nothing)
+    postprocess === nothing || throw(ArgumentError("Configuration takes no postprocess: give the monitors to the " *
+        "simulation, `Simulation(model, config; runtime, monitors=(...))`"))
+    Configuration(algorithm, schemes, solvers, boundaries, initial, time, runtime, hardware)
+end
 
 # the backend and workgroup kernels launch with, from Simulation(...; backend, workgroup)
 @kwdef struct Hardware{B,W}

@@ -77,13 +77,14 @@ quantities (`using Unitful`) are converted to SI here, boundary and initial valu
 `strict_units=true` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute
 temperature).
 """
-function Driver.Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
+function Driver.Simulation(model::Physics, config::Configuration; runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false)
     config.runtime === nothing || throw(ArgumentError(
         "Configuration takes no runtime: give it to the simulation, `Simulation(model, config; runtime=Runtime(...))`"))
+    runtime === nothing && throw(ArgumentError("give the run settings, `Simulation(model, config; runtime=Runtime(...))`"))
     config.hardware === nothing || throw(ArgumentError(
-        "Configuration takes no hardware: give the backend to the simulation, `Simulation(model, config; backend, workgroup)`"))
+        "Configuration takes no hardware: put the mesh on the backend, `Physics(; domain=adapt(backend, mesh), ...)`, and give `Simulation(model, config; workgroup)`"))
     mesh = model.domain
     hardware = Simulate.Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
     time = something(config.time, default_time(model.time))

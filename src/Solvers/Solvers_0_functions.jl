@@ -63,7 +63,7 @@ volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
 
 # INVERSE DIAGONAL CALCULATION
 
-# SIMPLEC (simple!, csimple!): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
+# SIMPLEC (SIMPLE, CSIMPLE): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
 function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
     (; A, diag_nz) = U_eqn.eqn.equation
@@ -393,34 +393,6 @@ end
         Hy[i] = (by[i] - sumy)*rD
         Hz[i] = (bz[i] - sumz)*rD
     end
-end
-
-# NEW SECTION: run continuation
-# flows whose face flux a continued run reuses (the 0.7 `run!(model, config)` twice; removed in 0.8.0)
-const _ContinuedFlow = Declared{<:Union{AbstractIncompressible,AbstractCompressible,AbstractMultiphase}}
-# first-iteration flux of a new binding: the previous run!'s flux when U and p are untouched since, else built from U
-function first_flux!(flux, momentum, mesh)
-    continues_run(momentum, mesh) || flux()
-    nothing
-end
-
-# a run!(model, config) continuing the last one on these fields: U and p untouched since (collective)
-continues_run(momentum, mesh) = false
-function continues_run(momentum::_ContinuedFlow, mesh)
-    (; U, p, Umdot, pmdot) = momentum
-    fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
-        U.z.values == Umdot.z.values && p.values == pmdot.values &&
-        all(isfinite, momentum.mdotf.values)
-    !global_any(!fresh, mesh) # all ranks rebuild if any rank cannot reuse
-end
-
-store_flux!(momentum, mdotf) = nothing
-function store_flux!(momentum::_ContinuedFlow, mdotf)
-    (; U, p, Umdot, pmdot) = momentum
-    copyto!(momentum.mdotf.values, mdotf.values)
-    copyto!(Umdot.x.values, U.x.values); copyto!(Umdot.y.values, U.y.values)
-    copyto!(Umdot.z.values, U.z.values); copyto!(pmdot.values, p.values)
-    nothing
 end
 
 # NEW SECTION: distributed support

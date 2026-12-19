@@ -288,8 +288,8 @@ _legacy_writer(o::Output, wi) = o
 
 # keywords of today's solver functions, beyond those of `Simulation`
 # keywords setup reads; the others select or configure the algorithm
-const SETUP_KEYWORDS = (:transpose_stress, :forces)
-const SOLVER_KEYWORDS = (:algorithm, :ncorrectors, :pref, :inner_loops, :consistent, :transpose_stress, :forces)
+const SETUP_KEYWORDS = (:forces,)
+const SOLVER_KEYWORDS = (:algorithm, :ncorrectors, :pref, :inner_loops, :consistent, :forces)
 
 function _check_keywords(kwargs)
     for k ∈ keys(kwargs)

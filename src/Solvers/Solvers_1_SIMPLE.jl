@@ -2,7 +2,7 @@ export simple!, SIMPLE, SIMPLEC
 
 """
     simple!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true,
-        transpose_stress=true, consistent=false)
+        consistent=false)
 
 Runs the steady incompressible case `model` with the SIMPLE algorithm (`consistent=true`: SIMPLEC),
 as `run!(model, config)` does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of

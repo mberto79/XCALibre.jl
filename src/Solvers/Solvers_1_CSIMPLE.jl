@@ -4,7 +4,7 @@ export csimple!, CSIMPLE, CSIMPLEC
     csimple!(
         model_in, config; 
         output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-        transpose_stress=true, consistent=false
+        consistent=false
     )
 
 Compressible variant of the SIMPLE algorithm with a sensible enthalpy transport equation for the energy. 
@@ -17,7 +17,6 @@ Compressible variant of the SIMPLE algorithm with a sensible enthalpy transport 
 - `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
 - `ncorrectors` number of non-orthogonality correction loops (default = `0`)
 - `inner_loops` not used by this solver (default = `0`)
-- `transpose_stress` include the explicit viscous stress ∇·(μ_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
 - `consistent` use the consistent (SIMPLEC) pressure–velocity coupling (default = `false`). The pressure equation and the velocity and face-flux corrections then use rDt = V/(a_P + Σ a_N), the inverse row sum of the under-relaxed momentum matrix (a_N ≤ 0 are its off-diagonal coefficients), instead of rD = V/a_P. Unlike rD, rDt does not shrink with the velocity relaxation factor, so the pressure Laplacian keeps its weight against the compressibility term ∇·(ψ_f ((H/a_P)·S) p) of `Compressible` fluids, which can keep steady transonic runs stable where the default coupling amplifies round-off until the run diverges. The converged solution is unchanged; only the path to it differs. Rows with Σ_N a_N + a_P ≤ 10⁻³ a_P keep rD
 
 # Output

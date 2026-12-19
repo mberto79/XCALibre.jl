@@ -13,3 +13,11 @@
 * changed: the backend is the mesh's; `backend=CPU(static=true)` and `workgroup=` override it (default `AutoTune()`).
 * changed: `Configuration(time=Euler())` sets the time scheme of every field; default `Euler()` when transient, `SteadyState()` when steady.
 * changed: giving `he` in `initial` is an error: the energy model fills it from `T`.
+* breaking: `FixedTemperature(:wall, T)` takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
+* fixed: an `InternalEnergy` run's `FixedTemperature` gives the internal energy `cv (T - Tref)`; the enthalpy converter gave `cp (T - Tref)`.
+* breaking: `KOmegaSST()` and `KOmegaLKE()` take no `walls=`: the wall distance is to the `Wall` patches of `U`.
+* breaking: `update_user_boundary!` and `bc.ID`, `bc.IDs_range` go: a BC with patch data defines `prepare!`; use `patch_index(bc)`, `patch_faces(bc)`.
+* breaking: `CrankNicolson()` has no off-centring coefficient; `BDF2()` damps.
+* breaking: the `transpose_stress` option goes: every momentum equation carries the full viscous stress.
+* changed: the driver sets the next time step after each step (`end_step!`); `ModelLoop` recomputes model `max_dt` limits every step.
+* added: `Every(n, model)` is refused at bind when the model's equations have a time derivative.

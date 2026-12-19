@@ -46,7 +46,7 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
     progress::Bool
     directory::String
     state::RunState
-    options::NamedTuple # keywords of the case for setup (petsc_options, transpose_stress, forces)
+    options::NamedTuple # keywords of the case for setup (petsc_options, forces)
     due::NamedTuple # the schedules of the run (output, report, checkpoint) as their next due point
     checkpoint::Any
     restart::Any # nothing, LatestCheckpoint() or a checkpoint directory: read when the first run starts

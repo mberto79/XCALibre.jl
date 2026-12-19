@@ -136,9 +136,7 @@ flux evaluated at every assembly from the cell gradient of `U` (on boundary face
 each boundary law).
 """
 struct ViscousStress end
-ViscousStress(mu, U) = _viscous_stress(mu, U, nothing, true)
-# `cell`: cell view of μ for interior faces; `explicit=false` leaves out the explicit part (a solver's transpose_stress=false)
-_viscous_stress(mu, U, cell, explicit) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell, explicit)))
+ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing)))
 
 # SOURCES
 

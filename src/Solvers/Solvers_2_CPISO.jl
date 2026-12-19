@@ -16,7 +16,6 @@ Compressible and transient variant of the PISO algorithm with a sensible enthalp
 - `inner_loops` number to inner loops used in transient solver based on PISO algorithm (default = `0`)
 - `outer_loops` passes over momentum, energy and pressure per time step, so that the density of
   the time terms matches the state equation at the new time level (default = `1`)
-- `transpose_stress` include the explicit viscous stress ∇·(μ_eff dev2((∇U)ᵀ)) in the momentum equation (default = `true`)
 
 # Output
 

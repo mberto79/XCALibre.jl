@@ -290,7 +290,7 @@ if TB.name === :cpu
     end
 
     @testset "the first iteration reads the face ν_t of the initial cells: $name" for (name, case, turbulence, kw) ∈ (
-            ("SIMPLE without the transpose stress", incompressible, RANS{KOmega}(), (; transpose_stress=false)),
+            ("SIMPLE", incompressible, RANS{KOmega}(), (;)),
             ("godunov!", godunov, RANS{KOmegaSST}(walls=(:bottom,)), (;)))
         model, config, _ = case(TB; iterations=1, turbulence)
         finish!(start_run!(Simulation(model, config; kw...)))

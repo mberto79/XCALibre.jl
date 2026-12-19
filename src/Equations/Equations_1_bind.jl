@@ -213,8 +213,7 @@ function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
 end
 # the implicit Laplacian on μ with the explicit rest ∇·(μ dev2(∇Uᵀ)) and the non-orthogonal correction as face fluxes
 function _lower(u::Unbound{ViscousStress}, flux, phi, schemes, b)
-    (; cell, explicit) = u.scheme
-    stress = explicit ? (TransposeStress(b.∇φ, something(cell, declared_view(b.region, flux), Some(nothing))),) : ()
+    stress = (TransposeStress(b.∇φ, something(u.scheme.cell, declared_view(b.region, flux), Some(nothing))),)
     Operator(flux, phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.∇φ, nothing)..., stress...))
 end
 
@@ -228,8 +227,7 @@ _orthogonal(t, schemes) = _diffusion(t, schemes) isa Orthogonal
 
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Divergence}}, schemes) =
     !isempty(requires(something(t.type.scheme, schemes.divergence)))
-_reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) =
-    t.type.scheme.explicit || _diffusion(t, schemes) isa Corrected
+_reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = true
 _reads_gradient(t, schemes) = _diffusion(t, schemes) isa Corrected
 
 # the cell gradient of the unknown its terms read and those the equation refreshes before each assembly: the

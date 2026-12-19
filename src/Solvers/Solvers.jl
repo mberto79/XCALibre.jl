@@ -32,7 +32,6 @@ using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!
     check_shift_perpendicular
 using XCALibre.Equations
 using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
-using XCALibre.ModelFramework: _viscous_stress
 using XCALibre.ModelPhysics
 using XCALibre.IOFormats
 using XCALibre.Postprocess
@@ -44,11 +43,11 @@ using XCALibre.Driver
 import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
     unready_models, output_fields, checkpoint_state, restore_state!
+using XCALibre.Driver: first_pass, last_pass
 import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
     max_time_step
 using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
     landed_step, cell_time_step, terms_dt, courant_numbers, check_steady_runtime
-using XCALibre.Driver: first_pass, last_pass
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")

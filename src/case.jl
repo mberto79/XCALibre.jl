@@ -99,8 +99,8 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
     mesh = model.domain
     TF = value_type(mesh)
     transient = model.time isa Transient
-    numerics = Configuration(; algorithm, schemes=_time_schemes(case.schemes, case.time), case.solvers,
-        boundaries=_bind_boundaries(case.boundaries, mesh), case.initial, case.time,
+    numerics = Configuration(; algorithm, schemes=with_time(case.schemes, case.time), case.solvers,
+        boundaries=_bind_boundaries(case.boundaries, model), case.initial, case.time,
         runtime=_region_runtime(runtime), hardware)
     fields = ModelPhysics.physics_fields(model)
     region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)
@@ -133,16 +133,23 @@ _declared_output(m) = ()
 # NEW SECTION: numerics bound to the mesh
 
 # `Configuration(time=...)` gives every field its time scheme; `nothing` keeps those of the 0.7 `Schemes(time=...)`
-_time_schemes(schemes, ::Nothing) = schemes
-_time_schemes(schemes, time) = map(s -> Schemes(time, s.divergence, s.laplacian, s.gradient, s.limiter), schemes)
+with_time(schemes::NamedTuple, time) = map(s -> with_time(s, time), schemes)
+with_time(s::Schemes, time) = Schemes(time, s.divergence, s.laplacian, s.gradient, s.limiter)
+with_time(s::Schemes, ::Nothing) = s
+with_time(s, time) = s # the schemes of a density-based algorithm (Godunov) have no time scheme
 
-# the conditions of each field on the patches of `mesh`, periodic pairs made into their two coupled patches
-function _bind_boundaries(boundaries, mesh)
+# the conditions of each field on the patches of the mesh, periodic pairs made into their two coupled patches,
+# each bound to the parts it reads
+function _bind_boundaries(boundaries, m::Physics)
     pairs = Dict{PeriodicPair,Tuple}()
     expand(p::PeriodicPair) = get!(() -> periodic_pair(p, m.domain), pairs, p)
     expand(bc) = (bc,)
-    assign(map(bcs -> _expanded(expand, bcs), boundaries); region=mesh)
+    bcs = assign(map(bcs -> _expanded(expand, bcs), boundaries); region=m.domain)
+    NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
 end
+bind_parts(bc, name, m) = bc
+bind_parts(bc::FixedTemperature, name, m) =
+    name === ModelPhysics.energy_variable(params(m.energy)) ? FixedTemperature(bc.patch, bc.value, params(m.energy)) : bc
 _expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
 _expanded(expand, bcs::Tuple) = bcs # bound already (0.7 `assign`)
 

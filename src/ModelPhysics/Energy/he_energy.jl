@@ -150,6 +150,9 @@ capacity(::SensibleEnthalpy, cp, γ) = cp
 capacity(::InternalEnergy, cp, γ) = cp/γ
 @inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - e.Tref)
 @inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
+# a FixedTemperature bound to the energy variable gives its face value from the model
+@inline (e::HeEnergy)(T, cp, γ) = energy(e, T, cp, γ)
+energy_variable(::HeEnergy) = :he
 # ψ = ρ/p of the ideal gas
 @inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
 

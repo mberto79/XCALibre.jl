@@ -17,6 +17,9 @@ using XCALibre.IOFormats
 
 include("energy_types.jl")
 
+# the field a FixedTemperature gives the energy of; `nothing` for a model without one
+energy_variable(model) = nothing
+
 # Energy models
 include("he_energy.jl")
 include("Conduction.jl")

@@ -124,7 +124,8 @@ if !is_distributed(TB)
             config = Configuration(solvers=(;), schemes=(;), boundaries=bcs, hardware=backend_hardware(TB),
                 runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
             initialise!(model.energy.T, 300.0)
-            MP.temperature_to_energy!(model, model.energy.T, model.energy.he)
+            (; he, T) = model.energy
+            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.fluid.cp.values, model.fluid.gamma.values)
             Psif = FaceScalarField(m)
             MP.thermo_Psi!(model, Psif, 5.0, config)
             # internal energy reads the same functor value as cv*T

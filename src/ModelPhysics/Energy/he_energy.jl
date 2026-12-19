@@ -1,5 +1,5 @@
 export SensibleEnthalpy, InternalEnergy, TotalEnergy
-export temperature_to_energy!, energy_to_temperature!, thermo_Psi!, energy_clamp!
+export thermo_Psi!
 
 """
     SensibleEnthalpy(; Tref)
@@ -53,19 +53,19 @@ function setup(m::HeEnergy, state)
     (; he, T, K, S_he, rho, mdotf, region) = state
     (; schemes, boundaries) = region.numerics
     msh = mesh(region)
-    phys = region.models
+    (; cp, gamma) = state
     keff = FaceScalarField(msh)
     divK = ScalarField(msh)
     dKdt = ScalarField(msh)
     Phi = ScalarField(msh) # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
     # keep he when it already yields T (a continued run); rebuild it from a changed T
-    energy_to_temperature!(phys, he, divK) # divK as scratch, set in update! before use
-    divK.values == T.values || temperature_to_energy!(phys, T, he)
+    divK.values .= temperature.(Ref(m), he.values, cp.values, gamma.values) # divK as scratch, set in update! before use
+    divK.values == T.values || (he.values .= energy.(Ref(m), T.values, cp.values, gamma.values))
     g = _total_gradient(m, schemes.he, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
-    rates = _energy_rates(m, energy_eqn.time_term, phys, S_he, dKdt, region)
+    rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
     (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU=bind!(region, grad(state.U)))
 end
 
@@ -75,12 +75,12 @@ _total_gradient(::InternalEnergy, args...) = nothing
 
 # dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
 _energy_rates(::InternalEnergy, args...) = nothing
-_energy_rates(::SensibleEnthalpy, term, model, S_he, dKdt, region) = (p=rate(model.momentum.p, term; region, result=S_he),
-    K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, model, region))
-_kinetic_levels(t::Time, model, region) = _kinetic_levels(Discretise.ddt_scheme(t), model, region)
-_kinetic_levels(::SteadyState, model, region) = nothing
-_kinetic_levels(s, model, region) =
-    ntuple(k -> (old(region, model.fluid.rho, k), old(region, model.momentum.U, k)), Discretise.previous_levels(s))
+_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) = (p=rate(state.p, term; region, result=S_he),
+    K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, state, region))
+_kinetic_levels(t::Time, state, region) = _kinetic_levels(Discretise.ddt_scheme(t), state, region)
+_kinetic_levels(::SteadyState, state, region) = nothing
+_kinetic_levels(s, state, region) =
+    ntuple(k -> (old(region, state.rho, k), old(region, state.U, k)), Discretise.previous_levels(s))
 
 _kinetic_rate!(r, rho, K, ::Nothing) = nothing
 function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
@@ -95,13 +95,13 @@ _kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.va
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
-    (; he, T, region) = m
-    _conductivity!(m.params, m)
-    _sources!(m.params, m)
+    (; he, T, cp, gamma, region, params) = m
+    _conductivity!(params, m)
+    _sources!(params, m)
     solve!(m.energy_eqn)
     limit = region.numerics.solvers.he.limit
-    isnothing(limit) || energy_clamp!(region.models, he, limit...)
-    energy_to_temperature!(region.models, he, T)
+    isnothing(limit) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ limit)...)
+    T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
 end
 
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
@@ -136,116 +136,27 @@ function _sources!(::InternalEnergy, m)
     viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, region.numerics)
 end
 
-# Thermodynamic dispatch functions — SensibleEnthalpy
+# NEW SECTION: thermodynamics of he = c (T - Tref): c = cp for the enthalpy, cv = cp/γ for the internal energy
 
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psi::ScalarField
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
-    (; he) = model.energy
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; R = model.fluid.R
-    @. Psi.values = Cp.values/(R.values*(he.values + Cp.values*Tref))
+capacity(::SensibleEnthalpy, cp, γ) = cp
+capacity(::InternalEnergy, cp, γ) = cp/γ
+@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - e.Tref)
+@inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
+# ψ = ρ/p of the ideal gas
+@inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
+
+# ψ at the cells and at the faces (he with its boundary values)
+function thermo_Psi!(model::Physics, Psi::ScalarField)
+    (; cp, gamma, R) = model.fluid
+    Psi.values .= compressibility.(Ref(model.energy.params), model.energy.he.values, cp.values, gamma.values, R.values)
 end
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
+function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
+    (; cp, gamma, R) = model.fluid
     interpolate!(hef, he)
     correct_boundaries!(hef, he, config.boundaries.he, time, config)
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; R = model.fluid.R
-    @. Psif.values = Cp.values/(R.values*(hef.values + Cp.values*Tref))
+    Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
 end
-
-function temperature_to_energy!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, T::ScalarField, he::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp
-    @. he.values = Cp.values*(T.values-Tref)
-end
-
-
-function energy_to_temperature!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, T::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp
-    @. T.values = (he.values/Cp.values) + Tref
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp
-    hmin = Cp.values*(Tmin-Tref)
-    hmax = Cp.values*(Tmax-Tref)
-    clamp!(he.values, hmin, hmax)
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, hef::FaceScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:SensibleEnthalpy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp
-    hmin = Cp.values*(Tmin-Tref)
-    hmax = Cp.values*(Tmax-Tref)
-    clamp!(hef.values, hmin, hmax)
-end
-
-
-# Thermodynamic dispatch functions — InternalEnergy
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psi::ScalarField
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:InternalEnergy},D,BI}
-    (; he) = model.energy
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; R = model.fluid.R; gamma = model.fluid.gamma
-    @. Psi.values = (Cp.values/gamma.values) / (R.values*(he.values + (Cp.values/gamma.values)*Tref))
-end
-
-
-function thermo_Psi!(
-    model::Physics{T,F,SO,M,Tu,E,D,BI}, Psif::FaceScalarField, time, config
-    ) where {T,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:InternalEnergy},D,BI}
-    (; hef, he) = model.energy
-    interpolate!(hef, he)
-    correct_boundaries!(hef, he, config.boundaries.he, time, config)
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; R = model.fluid.R; gamma = model.fluid.gamma
-    @. Psif.values = (Cp.values/gamma.values) / (R.values*(hef.values + (Cp.values/gamma.values)*Tref))
-end
-
-function temperature_to_energy!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, T::ScalarField, he::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:InternalEnergy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    @. he.values = (Cp.values/gamma.values)*(T.values - Tref)
-end
-
-function energy_to_temperature!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, T::ScalarField
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:InternalEnergy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    @. T.values = he.values * gamma.values / Cp.values + Tref
-end
-
-function energy_clamp!(
-    model::Physics{T1,F,SO,M,Tu,E,D,BI}, he::ScalarField, Tmin, Tmax
-    ) where {T1,F<:AbstractCompressible,SO,M,Tu,E<:Declared{<:InternalEnergy},D,BI}
-    (; Tref) = model.energy.params
-    Cp = model.fluid.cp; gamma = model.fluid.gamma
-    cv = Cp.values/gamma.values
-    emin = cv*(Tmin - Tref)
-    emax = cv*(Tmax - Tref)
-    clamp!(he.values, emin, emax)
-end
-
 
 # NEW SECTION: total enthalpy gradient and kinetic-energy face values
 

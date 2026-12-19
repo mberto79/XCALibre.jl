@@ -373,10 +373,8 @@ function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
         gather_cells(tb, m, model.momentum.p.values), gather_cells(tb, m, model.energy.T.values))]
 end
 
-# SensibleEnthalpy at outer_loops = 2 keeps an O(1) error for either scheme: energy is solved before pressure and each
-# pass cuts the coupling error only by (γ-1)/γ whatever Δt (stage 8b couples them), so it is measured against the coupled
-# Δt/4 run of outer_loops = 8 (self-convergence cannot see it); InternalEnergy has no dp/dt (T lags a pass: 1.7-1.8 at
-# outer_loops = 2)
+# energy before pressure leaves an O(1) coupling error at outer_loops = 2 (each pass cuts it by (γ-1)/γ), so the order
+# is measured against the coupled Δt/4 run of outer_loops = 8; InternalEnergy has no dp/dt (order 1.7-1.8)
 const AC_COUPLED = Dict()
 if TB.name !== :mpi
     @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for (scheme, energy, outer) ∈

@@ -154,6 +154,17 @@ if !is_distributed(TB)
     end
 end
 
+# NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
+function lke_fields(tb)
+    model, config, kw = incompressible(tb; iterations=4, turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true)
+    cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+    m, t = model.domain, model.turbulence
+    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, m, f.values) for f ∈ (t.k, t.omega, t.kl, t.nut))...)]
+end
+@testset "KOmegaLKE matches the serial run" begin
+    on_backend(lke_fields; rtol=1e-8)
+end
+
 # NEW SECTION: host rows
 if TB.name === :cpu
     # G1: after a rebuilt setup, a restored snapshot repeats the steps that followed it, bitwise

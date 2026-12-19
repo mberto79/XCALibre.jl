@@ -303,7 +303,7 @@ const CELLS = [
     "simple_komega_variant" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), variant=true)),
     "simple_komega_ts0" => cell(incompressible, 8, (turbulence=RANS{KOmega}(), transpose_stress=false)),
     "simplec_sst_wallfn" => cell(incompressible, 8, (turbulence=RANS{KOmegaSST}(walls=(:bottom,)), wallfn=true, consistent=true)),
-    "simple_lke_variant" => cell(incompressible, 8, (turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true); distributed=false),
+    "simple_lke_variant" => cell(incompressible, 8, (turbulence=RANS{KOmegaLKE}(Tu=0.01, walls=(:bottom,)), variant=true)),
     "simple_periodic" => cell(periodic_channel, 8),
     "simple_hex" => cell(channel_3d, 6),
     "simple_tet" => cell(channel_3d, 6, (cells=:tet,)),

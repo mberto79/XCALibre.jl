@@ -440,12 +440,13 @@ distributed_ready(::Conduction) = true
 distributed_ready(::Laminar) = true
 distributed_ready(::KOmega) = true
 distributed_ready(::KOmegaSST) = true
+distributed_ready(::KOmegaLKE) = true
 distributed_ready(::WALE) = true
 distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = map(params, (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy))
+    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
     Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 

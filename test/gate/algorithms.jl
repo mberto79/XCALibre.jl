@@ -367,6 +367,10 @@ XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; noth
 struct Capped <: AbstractModel
     dt::Float64
 end
+# adds the number of its updates to phi: state outside the fields, which a restart must carry
+struct Ramp <: AbstractModel end
+XCALibre.ModelFramework.fields(::Ramp) = (phi=FieldSpec(ScalarField; solved=false), n=ScalarSpec())
+XCALibre.ModelFramework.update!(m::Bound{Ramp}) = (m.n.value += 1; m.phi.values .+= m.n.value; nothing)
 XCALibre.ModelFramework.update!(::Bound{Capped}) = nothing
 XCALibre.ModelFramework.max_dt(m::Bound{Capped}) = m.params.dt
 
@@ -406,6 +410,10 @@ if TB.name === :cpu
         @test describe(sim).update_order[1].slot == "BeforeFlow"
         model, config, _ = incompressible(TB; iterations=1, models=(At(AfterMomentum(), Counter()),))
         @test_throws r"SIMPLE does not call.*BeforeFlow\(\), AfterFlow\(\)" Simulation(model, config)
+    end
+
+    @testset "test_model: a model's state outside its fields is restored after a rebuilt setup (G1)" begin
+        test_model(Ramp())
     end
 
     @testset "a model's max_dt limits the step of a transient algorithm" begin

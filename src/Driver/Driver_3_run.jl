@@ -510,7 +510,7 @@ function write_output!(o::Output, sim)
     r = sim.region
     c = r.clock
     fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
-    write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
+    write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
     _write_monitor_outputs(sim, o.writer)
 end
 

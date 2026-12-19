@@ -111,6 +111,9 @@ function checkpoint_state(b::Bound)
     isempty(names) ? nothing : NamedTuple{names}(map(k -> checkpoint_state(parts[k]), names))
 end
 restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))
+# the region's models, each in its place
+checkpoint_state(ms::Tuple{Vararg{Bound}}) = (st = map(checkpoint_state, ms); all(isnothing, st) ? nothing : st)
+restore_state!(ms::Tuple{Vararg{Bound}}, data::Tuple) = foreach(restore_state!, ms, data)
 
 # the log so far, held by length: restore! cuts it back
 checkpoint_state(log::RunLog) = (; names=copy(log.names), series=History(getfield(log, :series)), log.non_finite,

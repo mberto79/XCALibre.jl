@@ -182,7 +182,7 @@ end
 _allocate(spec, region, m) = allocate(spec, mesh(region))
 _allocate(::FieldSpec{Like{n}}, region, m) where n = zero(registered(region, n, m))
 _resolved(spec, f, region) = spec
-_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(Base.typename(typeof(f)).wrapper; s.solved, s.bounds, s.output,
+_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
     s.predicted, units=something(s.units, field_units(region, n), Some(nothing)))
 
 function _scheduled(m, region)

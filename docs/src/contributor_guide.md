@@ -398,9 +398,9 @@ function derived!(model::Bound{<:KOmega})
 end
 ```
 
-A `Bound` model reads its fields, reads, `setup` parts (by name) and parameters (`model.params`). `foreach_cell(f, φ)` runs a cell loop on the field's backend (CPU threads, GPU, each rank); no kernels, launches or mesh connectivity in model code. `solve!` assembles, solves, bounds and exchanges. `derived!` also runs at start-up, so the algorithm's first pass reads consistent derived fields.
+A `Bound` model reads its fields, reads, `setup` parts (by name) and parameters (`model.params`). `foreach_cell(f, φ)` runs a cell loop on the field's backend (CPU threads, GPU, each rank); no kernels, launches or mesh connectivity in model code. `solve!` assembles, solves, bounds and exchanges. `derived!` computes the derived fields from the solved ones; under a time scheme with a predictor (`CrankNicolson`, `BDF2`) it also runs before the first step.
 
-Optional: `slot` (or `At(slot, model)` in a case) moves the update (default `AfterFlow()`); `Every(n, model)` updates every `n` steps; `max_dt(model::Bound)` limits a transient step; `checkpoint_state(model)`/`restore_state!(model, data)` carry state that is not a field; `begin_step!` and `residuals`.
+Optional: `slot` (or `At(slot, model)` in a case) moves the update (default `AfterFlow()`); `Every(n, model)` updates every `n` steps; `max_dt(model::Bound)` limits a transient step; a number carried from step to step is a `ScalarSpec` field (checkpointed with the others), other state goes through `checkpoint_state(model::Bound)`/`restore_state!`; `begin_step!` and `residuals`.
 
 ### Registry names
 
@@ -408,10 +408,10 @@ What a model can list in `dependencies`, by the part of the case that provides i
 
 | Provider | Names |
 |---|---|
-| flow (`fluid=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `rho` |
+| flow (`fluid=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density and in VOF and mixture, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `rho` |
 | material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `k` |
-| algorithm | `mueff` (CSIMPLE), `gradU`, `gradp` |
-| turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; LKE: `kl`; KEquation: `k` |
+| algorithm | `mueff` (CSIMPLE, CSIMPLEC, CPISO), `gradU`, `gradp` |
+| turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; SST and LKE: `y` (wall distance); LKE: `kl`; KEquation: `k` |
 | energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction) |
 | your models | the names of their `fields` |
 

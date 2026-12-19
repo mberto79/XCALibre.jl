@@ -41,10 +41,15 @@ nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
     field_units(region, name)
+    field_units(region, φ)
 
-The SI dimensions the field `name` of `region` is declared with (`FieldSpec(...; units)`), or `nothing`.
+The SI dimensions the field `name` (or the field `φ`) of `region` is declared with (`FieldSpec(...; units)`), or
+`nothing`.
 """
 field_units(r::Region, n::Symbol) = (s = get(r.declarations, n, nothing); s isa FieldSpec ? s.units : nothing)
+# a constant is a value, so only a field with storage is found by identity
+field_units(r::Region, φ::AbstractField) =
+    (n = isbits(φ) ? nothing : findfirst(f -> f === φ, r.fields); isnothing(n) ? nothing : field_units(r, n))
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
@@ -126,12 +131,10 @@ old(r::Region, φ, k::Integer) = k == 1 ? old(r, φ) : old(r, old(r, φ, k - 1))
 function old(r::Region, φ)
     i = findfirst(p -> p.first === φ, r.old_levels)
     isnothing(i) || return r.old_levels[i].second
-    o = _old_like(φ, mesh(r))
+    o = φ isa ConstantScalar ? φ : zero(φ)
     o === φ || push!(r.old_levels, φ => o)
     o
 end
-_old_like(f, m) = zero(f)
-_old_like(f::ConstantScalar, m) = f
 
 """
     on_step_start!(region, f)
@@ -184,7 +187,7 @@ shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.
 
 # NEW SECTION. Fields carried from step to step
 
-_carried(::Union{ScalarField,VectorField,TensorField,FaceScalarField,FaceVectorField}) = true
+_carried(::Union{ScalarField,VectorField,TensorField,SymmetricTensorField,FaceScalarField,FaceVectorField}) = true
 _carried(_) = false
 
 """

@@ -447,7 +447,7 @@ distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
     parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
-    Tuple("the $(nameof(typeof(m))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
+    Tuple("the $(nameof(typeof(params(m)))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 
 # Adds pconv_f p_f to mdotf with the face pressure of the scheme that discretises

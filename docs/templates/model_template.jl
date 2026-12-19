@@ -19,7 +19,7 @@ units(::Type{<:PassiveScalar}) = (D=SI.kinematic_viscosity,)
 # once, when the simulation is built: equations and operators, never fields; `state` holds its fields and reads
 function setup(m::PassiveScalar, state)
     (; c, mdotf, region) = state
-    c_eqn = Equation(Time(c) + Divergence(mdotf, c) - Laplacian(ConstantScalar(m.D), c) == Source(ConstantScalar(0.0)); region)
+    c_eqn = Equation(Time(c) + Divergence(mdotf, c) - Laplacian(ConstantScalar(m.D), c) == 0; region)
     (; c_eqn)
 end
 

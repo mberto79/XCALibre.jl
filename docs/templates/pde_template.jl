@@ -16,7 +16,7 @@ units(::Type{<:DiffusionDecay}) = (D=SI.kinematic_viscosity, k=SI.frequency)
 
 function setup(m::DiffusionDecay, state)
     (; phi, region) = state
-    eqn = Equation(Time(phi) - Laplacian(ConstantScalar(m.D), phi) + Si(ConstantScalar(m.k), phi) == Source(ConstantScalar(0.0)); region)
+    eqn = Equation(Time(phi) - Laplacian(ConstantScalar(m.D), phi) + Si(ConstantScalar(m.k), phi) == 0; region)
     (; eqn)
 end
 

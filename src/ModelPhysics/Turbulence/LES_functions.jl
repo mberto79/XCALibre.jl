@@ -1,3 +1,10 @@
+# (CΔ)², refreshed when the geometry changes
+function _filter_width2(region, C)
+    Δ = ScalarField(mesh(region))
+    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*C)^2))
+    Δ
+end
+
 function delta!(Δ, mesh, config)
     (; cells) = mesh
     distance, power = delta_scaling(mesh, config.boundaries[1])

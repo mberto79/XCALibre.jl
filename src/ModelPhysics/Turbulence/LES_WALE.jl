@@ -18,8 +18,7 @@ dependencies(::Type{<:WALE}) = (:U,)
 
 function setup(model::WALE, state)
     (; U, nut, nutf, region) = state
-    Δ = ScalarField(mesh(region))
-    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2))
+    Δ = _filter_width2(region, model.C)
     (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 

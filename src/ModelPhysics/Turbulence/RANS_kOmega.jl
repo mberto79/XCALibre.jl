@@ -43,7 +43,6 @@ function setup(model::KOmega, state)
 end
 
 # 2S:S, the square of the strain-rate magnitude S of the velocity gradient G
-@inline _S2(G) = 2*magsqr(symm(G))
 
 function update!(model::Bound{<:KOmega})
     (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model

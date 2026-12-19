@@ -65,7 +65,7 @@ function setup(model::KOmegaLKE, state)
     # flow state of the current velocity
     G = ∇U.result
     divU = Pointwise(tr, G)
-    S2 = Pointwise(g -> 2*magsqr(dev(symm(g))), G) # also the production per unit νt, 2∇U:dev(S)
+    S2 = Pointwise(_devS2, G) # also the production per unit νt
     Ω = Pointwise(g -> sqrt(2*magsqr(skew(g))), G)
     normU = Pointwise(u -> sqrt(magsqr(u)), U)
     ReΛ = Pointwise((u, y, ν) -> max(u, ϵU)*y/ν, normU, y, nu)

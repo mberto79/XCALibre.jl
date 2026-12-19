@@ -176,6 +176,13 @@ if TB.name === :cpu
             test_model(Energy{e}(Tref=288.15), () -> compressible(TB; iterations=4, energy=e)[1:2])
         end
         test_model(Energy{Conduction}(), () -> conduction(TB; iterations=4, transient=true)[1:2])
+        test_model(Energy{TotalEnergy}(), () -> godunov(TB; iterations=4, energy=Energy{TotalEnergy}())[1:2])
+    end
+
+    @testset "Godunov with energy = TotalEnergy() is today's supersonic case" begin
+        run(energy) = (c = godunov(TB; iterations=3, energy); cd(() -> run!(Simulation(c[1], c[2]; c[3]...)), mktempdir()))
+        a, b = run(Energy{SensibleEnthalpy}(Tref=0.0)), run(Energy{TotalEnergy}())
+        @test all(n -> a[n].values == b[n].values, (:p, :T, :rhoE)) && a[:U].x.values == b[:U].x.values
     end
 
     @testset "schedule independence: bound! and the MFaceBased limiter" begin

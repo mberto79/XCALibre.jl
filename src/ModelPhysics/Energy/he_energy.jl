@@ -37,6 +37,7 @@ recovers `T` through the equation of state: owns `rhoE` and `T`, both written by
 face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(...)`, which means this.
 """
 struct TotalEnergy <: AbstractEnergyModel end
+Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 
 fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
     T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
@@ -87,12 +88,13 @@ _kinetic_rate!(r, rho, K, ::Nothing) = nothing
 function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
     rho0, U0 = only(levels)
     rhoK0 = r.result.values
-    @. rhoK0 = rho0.values*0.5*(U0.x.values^2 + U0.y.values^2 + U0.z.values^2)
+    foreach_cell(r.result) do i
+        rhoK0[i] = rho0[i]*_kinetic(U0[i])
+    end
     ddt!(r, Base.broadcasted(*, rho.values, K.values), rhoK0)
 end
 _kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.values),
-    map(((ρ, U),) -> Base.broadcasted(_kinetic_energy, ρ.values, U.x.values, U.y.values, U.z.values), levels))
-@inline _kinetic_energy(ρ, x, y, z) = ρ*0.5*(x^2 + y^2 + z^2)
+    map(((ρ, U),) -> Base.broadcasted((ρ, x, y, z) -> ρ*_kinetic(SVector(x, y, z)), ρ.values, U.x.values, U.y.values, U.z.values), levels))
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
@@ -113,10 +115,14 @@ function _sources!(::SensibleEnthalpy, m)
     (; U, rho, mdotf, mueff, he, K, Kf, mueff_cell, region, energy_eqn, divK, Phi, total_gradient, rates, gradU) = m
     # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
     Uf = gradU.buffer
-    @. K.values = 0.5*(U.x.values^2 + U.y.values^2 + U.z.values^2)
+    foreach_cell(K) do i
+        K[i] = _kinetic(U[i])
+    end
     # K takes the face interpolation of the he convection term, so h + K is convected
     # by one discrete operator; boundary faces keep K of the boundary velocity
-    @. Kf.values = 0.5*(Uf.x.values^2 + Uf.y.values^2 + Uf.z.values^2)
+    foreach_face(Kf) do i
+        Kf[i] = _kinetic(Uf[i])
+    end
     kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
     @. Kf.values *= mdotf.values
     div!(Div(Kf; mesh=mesh(region), result=divK))
@@ -132,8 +138,10 @@ function _sources!(::InternalEnergy, m)
     (; p, S_he, mueff_cell, divK, dKdt, Phi, gradU, region) = m
     @. divK.values = 0
     @. dKdt.values = 0
-    _compute_pdivU!(S_he, p, gradU, region.numerics)
-    @. S_he.values = -S_he.values
+    G = gradU.result
+    foreach_cell(S_he) do i
+        S_he[i] = -p[i]*tr(G[i])
+    end
     viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, region.numerics)
 end
 
@@ -242,14 +250,11 @@ end
 @inline _sum(c, a, b, i) = (n = getfield(c, i); getfield(c, a)[n] + getfield(c, b)[n])
 
 function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, config)
-    mesh = Phi.mesh
-    n_cells = length(mesh.cells)
-
-    launch!(_viscous_dissipation!, n_cells, Phi.values, mueff_cell, gradU.result)
-
-    for BC ∈ U_BCs
-        zero_viscous_dissipation!(BC, Phi, mesh)
+    G = gradU.result
+    foreach_cell(Phi) do i
+        Phi[i] = mueff_cell[i]*_devS2(G[i]) # τ:∇U = μ 2 dev(S):dev(S)
     end
+    foreach(BC -> zero_viscous_dissipation!(BC, Phi, Phi.mesh), U_BCs)
 end
 
 zero_viscous_dissipation!(BC, Phi, mesh) = nothing
@@ -268,21 +273,6 @@ end
     cID = boundary_cellsID[fID]
     Phi[cID] = 0
 end
-
-@kernel function _viscous_dissipation!(Phi, mueff, gradU)
-    i = @index(Global)
-
-    G = gradU[i]
-
-    divU = G[1,1] + G[2,2] + G[3,3]
-    diag_terms_sq = G[1,1]^2 + G[2,2]^2 + G[3,3]^2
-    cross_terms_sq = (G[1,2] + G[2,1])^2 +
-                     (G[1,3] + G[3,1])^2 +
-                     (G[2,3] + G[3,2])^2
-
-    Phi[i] = mueff[i] * (2.0 * diag_terms_sq + cross_terms_sq - (2.0/3.0) * divU^2)
-end
-
 
 # Viscous work ∇·(τ·U) as Σ_f U_f·F_f, F_f the momentum viscous face force (Laplacian plus transpose
 # stress), U_f upwinded by the mass flux; boundary faces use `boundary_gradient` at `time`, periodic
@@ -398,17 +388,4 @@ end
         τb = mueff[fID]*_stress(Mb, typeof(area))
         Phi[cID] += (Uf[fID]⋅(τb*normal))*(area/cells.volume[cID])
     end
-end
-
-function _compute_pdivU!(S::ScalarField, p, gradU, config)
-    mesh = S.mesh
-    n_cells = length(mesh.cells)
-    launch!(_pdivU_kernel!, n_cells, S.values, p.values, gradU.result)
-end
-
-@kernel function _pdivU_kernel!(S, p, gradU)
-    i = @index(Global)
-    G = gradU[i]
-    divU = G[1,1] + G[2,2] + G[3,3]
-    S[i] = p[i] * divU
 end

@@ -431,5 +431,19 @@ if TB.name === :cpu
         @test occursin("needs a fluid", bind(turbulence=RANS{KOmega}()))
         @test occursin("Energy{SensibleEnthalpy}", bind(fluid=Fluid{WeaklyCompressible}(nu=1e-4, cp=1005.0, gamma=1.4, Pr=0.7)))
         @test occursin("needs a solid", bind(energy=Energy{Conduction}()))
+        m, c, kw = film(TB; iterations=1, energy=Energy{SensibleEnthalpy}(Tref=288.15))
+        @test occursin("Energy{Isothermal}()", refusal(() -> Simulation(m, c; kw...)))
+    end
+
+    # the cell names give the solver each case ran before the parts proposed their algorithm
+    TB.name === :cpu && @testset "default_algorithm picks today's solver for every fingerprint case" begin
+        today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
+            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => XCALibre.Solvers.SIMPLE_MRF, "godunov" => Godunov,
+            "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
+        for (name, c) ∈ CELLS
+            model, _, kw = c.case(TB; iterations=1, c.kw...)
+            @test (name => nameof(typeof(XCALibre._legacy_algorithm(model; kw...)))) ==
+                (name => nameof(last(first(filter(p -> startswith(name, first(p)), today)))))
+        end
     end
 end

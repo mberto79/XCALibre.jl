@@ -203,12 +203,13 @@ function mrf(tb; iterations, kw...)
 end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
-function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, plimiter=NoLimiter(), kw...)
+function godunov(tb; iterations, turbulence=RANS{Laminar}(), energy=Energy{SensibleEnthalpy}(Tref=0.0), time_step=1e-6,
+        plimiter=NoLimiter(), kw...)
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
     model = Physics(time=Transient(), fluid=Fluid{SupersonicFlow}(nu=1e-5, cp=cp, gamma=gamma, Pr=0.7),
-        turbulence=turbulence, energy=Energy{SensibleEnthalpy}(Tref=0.0), domain=dmesh)
+        turbulence=turbulence, energy=energy, domain=dmesh)
     bcs = (U=[Dirichlet(:left, [Uinf, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Slip(:top)],
         p=[Dirichlet(:left, p0), zg(:right, :bottom, :top)...], T=[Dirichlet(:left, T0), zg(:right, :bottom, :top)...])
     rans = !(turbulence isa RANS{Laminar})
@@ -236,7 +237,7 @@ function godunov(tb; iterations, turbulence=RANS{Laminar}(), time_step=1e-6, pli
 end
 
 # liquid film on an inclined plate: inlet left, outlet right
-function film(tb; iterations, periodic=false, kw...)
+function film(tb; iterations, periodic=false, energy=Energy{Isothermal}(), kw...)
     mesh = test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1)
     dmesh = backend_mesh(tb, mesh)
     nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
@@ -244,7 +245,7 @@ function film(tb; iterations, periodic=false, kw...)
     UN = 25.53e-5/0.51/hN
     model = Physics(momentum=Momentum{EFM}(; σ=0.07, β=1, θm=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
         time=Transient(), fluid=Fluid{Incompressible}(; nu=nu, rho=rho), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=dmesh)
+        energy=energy, domain=dmesh)
     sides = periodic ? construct_periodic(mesh, tb.hardware.backend, :bottom, :top) : (Extrapolated(:bottom), Extrapolated(:top))
     bcs = (U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), Extrapolated(:right), sides...],
         h=[Dirichlet(:left, 1.5hN), Extrapolated(:right), sides...])

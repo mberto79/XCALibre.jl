@@ -29,7 +29,7 @@ import XCALibre.Calculate: grad!, _face_flux_tensor, _cell_coefficient
 using XCALibre.Simulate
 
 include("0_type_definition.jl")
-include("1_flow_types.jl")
+include("1_kinematics.jl")
 include("2_multiphase_sources.jl")
 include("2_fluid_models.jl")
 include("2_thermophysical_models.jl")

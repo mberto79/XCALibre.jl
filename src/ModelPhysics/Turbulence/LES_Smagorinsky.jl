@@ -18,8 +18,7 @@ dependencies(::Type{<:Smagorinsky}) = (:U,)
 
 function setup(model::Smagorinsky, state)
     (; U, nut, nutf, region) = state
-    Δ = ScalarField(mesh(region))
-    on_geometry!(region, () -> (delta!(Δ, mesh(region), region.numerics); @. Δ.values = (Δ.values*model.C)^2))
+    Δ = _filter_width2(region, model.C)
     (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
@@ -29,8 +28,7 @@ function derived!(model::Bound{<:Smagorinsky})
     (; nut, nutf, Δ, ∇U, region) = model
     ∇Ur = ∇U.result
     foreach_cell(nut) do i
-        S = symm(∇Ur[i])
-        nut[i] = Δ[i]*sqrt(2*S⋅S) # Δ is (CΔ)²
+        nut[i] = Δ[i]*sqrt(_S2(∇Ur[i])) # Δ is (CΔ)²
     end
     interpolate!(model.nutface)
 end

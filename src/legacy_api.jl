@@ -120,6 +120,8 @@ function _check_parts(m::Physics)
     m.turbulence === nothing || m.fluid !== nothing || _refuse("a turbulence model needs a fluid: give `fluid=Fluid{...}(...)`")
     ModelPhysics.compressible(m.fluid) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
         _refuse("a $(nameof(typeof(m.fluid))) flow needs an energy model that gives T: $_HE")
+    m.momentum isa EFM && e isa Union{SensibleEnthalpy,InternalEnergy} &&
+        _refuse("a film flow (EFM) has no film energy model yet: give `energy=Energy{Isothermal}()`")
     e isa Conduction && m.solid === nothing &&
         _refuse("Energy{Conduction}() needs a solid for rho, cp and k: give `solid=Solid{Uniform}(...)` or `Solid{NonUniform}(...)`")
     nothing

@@ -1,17 +1,4 @@
-export magnitude!, magnitude2!
-
-# function magnitude!(magS::ScalarField, S::AbstractVectorField, config)
-function magnitude!(magS::ScalarField, S, config)
-    launch!(_magnitude!, length(magS), magS, S)
-end
-
-# @kernel function _magnitude!(magS::ScalarField, S::AbstractVectorField)
-@kernel function _magnitude!(magS::AbstractScalarField, S)
-    i = @index(Global)
-    @uniform values = magS.values
-    
-    @inbounds values[i] = norm(S[i])
-end
+export magnitude2!
 
 function magnitude2!(
     magS, S, config; scale_factor=1.0

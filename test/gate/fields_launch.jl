@@ -71,10 +71,9 @@ end
 
 function integrals(tb)
     m = backend_mesh(tb, M)
-    config = (hardware=backend_hardware(tb),)
     p, U = ScalarField(m), VectorField(m)
     initialise!(m, p, fr); initialise!(m, U, fh)
-    (total_volume(m, config), volume_integral(m, p), volume_average(m, p), weighted_volume_integral(m, p, fr),
+    (total_volume(m), volume_integral(m, p), volume_average(m, p), weighted_volume_integral(m, p, fr),
         volume_integral(m, U), volume_average(m, U))
 end
 

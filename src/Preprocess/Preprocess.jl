@@ -19,7 +19,6 @@ import XCALibre.ModelFramework: units
 using XCALibre.ModelFramework: SI
 # using XCALibre.Turbulence
 
-include("setFields.jl")
 include("initial.jl")
 
 end

@@ -1,5 +1,4 @@
 export Configuration
-export Hardware
 
 """
     Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing)
@@ -44,20 +43,7 @@ Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), ti
     postprocess=nothing) =
     Configuration(algorithm, schemes, solvers, boundaries, initial, time, runtime, hardware, postprocess)
 
-"""
-    hardware = Hardware(backend, workgroup)
-
-Struct used to configure the backend.
-
-# Inputs
-
-- `backend`: used to specify the backend e.g. `CPU()`, `CUDABackend()` or other backends supported by `KernelAbstraction.jl`
-- `workgroup::Int` this is an integer specifying the number of workers that cooperate in a parallel run. For GPUs this could be set to the size of the device's warp e.g. `workgroup = 32`. On CPUs, the default value in `KernelAbstractions.jl` is currently `workgroup = 1024`.
-
-# Output
-
-This function returns a `Hardware` object with the fields `backend` and `workgroup` which are accessed by internally in `XCALibre.jl` to execute a given kernel in the target `backend`.
-"""
+# the backend and workgroup kernels launch with, from Simulation(...; backend, workgroup)
 @kwdef struct Hardware{B,W}
     backend::B
     workgroup::W

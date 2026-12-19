@@ -8,7 +8,6 @@ face values `Tf`.
 """
 struct Conduction <: AbstractEnergyModel end
 
-Energy{Conduction}() = Energy{Conduction,Conduction}(Conduction())
 
 fields(::Conduction) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, output=false, predicted=false))
 

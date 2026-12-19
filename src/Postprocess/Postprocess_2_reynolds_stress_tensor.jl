@@ -19,9 +19,9 @@ Reynolds stress tensor of the velocity `field` over the window `start` to `stop`
 or `nothing`), each time step weighted by its length (each iteration by one in steady runs). It is written with
 the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-function ReynoldsStress(field=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=nothing, update_interval=nothing)
+function ReynoldsStress(field=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=nothing)
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    ReynoldsStress(field, String(name), nothing, nothing, start, stop, something(every, update_interval, Some(nothing)),
+    ReynoldsStress(field, String(name), nothing, nothing, start, stop, every,
         nothing, nothing)
 end
 

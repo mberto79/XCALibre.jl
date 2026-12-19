@@ -1,19 +1,17 @@
 export volume_integral, weighted_volume_integral, volume_average, total_volume
 
 """
-    total_volume(mesh, config) → Tf
+    total_volume(region) → Tf
 
-Sum of all cell volumes in the mesh domain.  Runs on the mesh backend. On a distributed mesh the
+Sum of all cell volumes of `region` (or of a mesh).  Runs on the mesh backend. On a distributed mesh the
 call is collective and every rank returns the volume of the whole domain.
 """
-function total_volume(mesh, config)
-    (; backend) = config.hardware
-    F       = value_type(mesh)
-    cells   = mesh.cells
-    n       = n_owned_cells(mesh)
-    vols    = KA.zeros(backend, F, n)
-    launch!(_cell_volumes!, n, vols, cells)
-    return global_sum(sum(vols), mesh)
+function total_volume(r)
+    m    = mesh(r)
+    n    = n_owned_cells(m)
+    vols = KA.zeros(KA.get_backend(m.cells), value_type(m), n)
+    launch!(_cell_volumes!, n, vols, m.cells)
+    return global_sum(sum(vols), m)
 end
 
 @kernel function _cell_volumes!(vols, cells)

@@ -61,7 +61,6 @@ include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
 include("Solvers_5_Multiphase.jl")
 include("Solvers_6_potential_flow.jl")
-include("Solvers_3_solver_dispatch.jl")
 include("Solvers_1_FilmModel.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves

@@ -4,13 +4,10 @@ export WALE
     WALE(; C=0.325)
 
 Wall-adapting local eddy-viscosity LES model (Nicoud and Ducros, 1999). Owns `nut` and `nutf` (derived).
-Until 0.8.0 a case gives it as `LES{WALE}(C=0.325)`.
 """
 @kwdef struct WALE{T} <: AbstractLESModel
     C::T = 0.325
 end
-
-LES{WALE}(; C=0.325) = LES{WALE}(WALE(C))
 
 fields(::WALE) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
 

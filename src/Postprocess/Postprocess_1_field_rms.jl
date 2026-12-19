@@ -20,9 +20,9 @@ Root mean square of the fluctuations of the field `field` (e.g. `:U`) over the w
 (`AtIteration(n)`, `AtTime(t)` or `nothing`), each time step weighted by its length (each iteration by one in
 steady runs). It is written with the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldRMS(field; name=nothing, start=nothing, stop=nothing, every=nothing, update_interval=nothing) =
+FieldRMS(field; name=nothing, start=nothing, stop=nothing, every=nothing) =
     FieldRMS(field, _default_name(name, field, "_rms"), nothing, nothing, nothing, start, stop,
-        something(every, update_interval, Some(nothing)), nothing, nothing)
+        every, nothing, nothing)
 
 fields(m::FieldRMS) = (s = _source(m); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(
     (FieldSpec(Like{s}), FieldSpec(Like{s}; output=false), FieldSpec(Like{s}; output=false))))

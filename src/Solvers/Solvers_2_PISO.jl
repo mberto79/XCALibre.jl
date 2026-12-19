@@ -1,13 +1,4 @@
-export piso!, PISO
-
-"""
-    piso!(model, config; output=VTK(), pref=nothing, ncorrectors=0, inner_loops=2, progress=true)
-
-Runs the transient incompressible case `model` with the PISO algorithm, as `run!(model, config)`
-does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of each time step.
-"""
-piso!(model, config; ncorrectors=0, pref=nothing, inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=PISO(; ncorrectors, pref, inner_loops), kwargs...)
+export PISO
 
 """
     PISO(; ncorrectors=0, pref=nothing, inner_loops=2)

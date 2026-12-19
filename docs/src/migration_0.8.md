@@ -14,7 +14,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 
 | 0.7 | 0.8 |
 |---|---|
-| `activate_multithread(backend)` | removed: the CPU backend uses the threads Julia was started with |
+| `activate_multithread(backend)` | not needed: the CPU backend uses the threads Julia was started with (it stays for NUMA first touch with `CPU(static=true)`) |
 | `hardware = Hardware(backend=b, workgroup=w)` | removed: the mesh's backend is used (`adapt(b, mesh)`); give `workgroup=w` to `Simulation` |
 | `Configuration(..., hardware=hardware)` | removed |
 

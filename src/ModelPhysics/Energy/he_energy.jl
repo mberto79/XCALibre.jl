@@ -30,17 +30,14 @@ InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(Tref, T_limits)
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
 units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
 
-Energy{E}(; kwargs...) where E<:HeEnergy = (m = E(; kwargs...); Energy{E,typeof(m)}(m))
-
 """
     TotalEnergy()
 
 Energy as the total energy `rhoE` of a density-based algorithm (`Godunov()`), which advances `rhoE` and
 recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, and the
-face values `Tf`. Until 0.8.0 a supersonic case gives `Energy{SensibleEnthalpy}(...)`, which means this.
+face values `Tf`.
 """
 struct TotalEnergy <: AbstractEnergyModel end
-Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 
 fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
     T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature))

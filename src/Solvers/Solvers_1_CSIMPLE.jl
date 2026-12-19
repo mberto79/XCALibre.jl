@@ -1,35 +1,4 @@
-export csimple!, CSIMPLE, CSIMPLEC
-
-"""
-    csimple!(
-        model_in, config; 
-        output=VTK(), pref=nothing, ncorrectors=0, inner_loops=0, progress=true,
-        consistent=false
-    )
-
-Compressible variant of the SIMPLE algorithm with a sensible enthalpy transport equation for the energy. 
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-- `pref` Reference pressure value for cases that do not have a pressure defining BC (default = `nothing`)
-- `ncorrectors` number of non-orthogonality correction loops (default = `0`)
-- `inner_loops` not used by this solver (default = `0`)
-- `consistent` use the consistent (SIMPLEC) pressure–velocity coupling (default = `false`). The pressure equation and the velocity and face-flux corrections then use rDt = V/(a_P + Σ a_N), the inverse row sum of the under-relaxed momentum matrix (a_N ≤ 0 are its off-diagonal coefficients), instead of rD = V/a_P. Unlike rD, rDt does not shrink with the velocity relaxation factor, so the pressure Laplacian keeps its weight against the compressibility term ∇·(ψ_f ((H/a_P)·S) p) of `Compressible` fluids, which can keep steady transonic runs stable where the default coupling amplifies round-off until the run diverges. The converged solution is unchanged; only the path to it differs. Rows with Σ_N a_N + a_P ≤ 10⁻³ a_P keep rD
-
-# Output
-
-- `Ux` Vector of x-velocity residuals for each iteration.
-- `Uy` Vector of y-velocity residuals for each iteration.
-- `Uz` Vector of y-velocity residuals for each iteration.
-- `p` Vector of pressure residuals for each iteration.
-- `e` Vector of energy residuals for each iteration.
-
-"""
-csimple!(model, config; consistent=false, ncorrectors=0, pref=nothing, inner_loops=0, kwargs...) =
-    run!(model, config; algorithm=(consistent ? CSIMPLEC : CSIMPLE)(; ncorrectors, pref), kwargs...)
+export CSIMPLE, CSIMPLEC
 
 """
     CSIMPLE(; ncorrectors=0, pref=nothing)
@@ -37,7 +6,9 @@ csimple!(model, config; consistent=false, ncorrectors=0, pref=nothing, inner_loo
 
 Steady pressure-based coupling for `WeaklyCompressible` and `Compressible` fluids with a sensible
 enthalpy equation, solved after the momentum predictor. `CSIMPLEC` uses the consistent coefficient
-rDt (see `csimple!`, `consistent=true`).
+rDt = V/(a_P + Σ a_N) in place of rD = V/a_P: it does not shrink with the velocity relaxation, so the pressure
+Laplacian keeps its weight against the compressibility term and steady transonic runs stay stable; the
+converged solution is unchanged.
 """
 @kwdef struct CSIMPLE{P} <: AbstractAlgorithm
     ncorrectors::Int = 0

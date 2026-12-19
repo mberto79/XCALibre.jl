@@ -62,8 +62,8 @@ steady runs), over the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` o
 the results as the field `name`; `every` sets when it is updated outside the results, and has no effect on
 the average, which takes every step of its window. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldAverage(field; name=nothing, start=nothing, stop=nothing, every=nothing, update_interval=nothing) =
-    FieldAverage(field, _default_name(name, field, "_mean"), nothing, start, stop, something(every, update_interval, Some(nothing)),
+FieldAverage(field; name=nothing, start=nothing, stop=nothing, every=nothing) =
+    FieldAverage(field, _default_name(name, field, "_mean"), nothing, start, stop, every,
         nothing, nothing)
 
 fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))

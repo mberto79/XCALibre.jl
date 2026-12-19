@@ -68,8 +68,8 @@ solvers = (
 runtime = Runtime(
     iterations=100)
 
-# hardware = Hardware(backend=CUDABackend(), workgroup=32)
-# hardware = Hardware(backend=ROCBackend(), workgroup=32)
+# backend = CUDABackend(); workgroup = 32
+# backend = ROCBackend(); workgroup = 32
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))

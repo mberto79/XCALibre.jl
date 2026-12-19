@@ -1,5 +1,9 @@
 using XCALibre.ModelFramework: UNIT_BIND, UnitBind, units, warn_mixed_temperatures
 using ScopedValues: with
+using XCALibre.Driver: host_dt, default_algorithm, Output, accepts, built_on, writes
+using XCALibre.Simulate: output!, field_units, Region, Clock
+using XCALibre.ModelFramework: Declared, fields, params
+using XCALibre.ModelPhysics: declare
 
 # NEW SECTION: bind checks of the parts of Physics (section 12.1), each error listing the valid choices
 
@@ -73,16 +77,15 @@ quantities (`using Unitful`) are converted to SI here, boundary and initial valu
 `strict_units=true` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute
 temperature).
 """
-function Driver.Simulation(model::Physics, config::Configuration; kwargs...)
-    config.runtime === nothing || return _launched_legacy(model, config; kwargs...)
-    _native_simulation(model, config; kwargs...)
-end
-
-function _native_simulation(model, config; runtime, output=Output(), monitors=(), checkpoint=nothing, restart=nothing,
-        directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false, petsc_options="",
-        strict_units=false)
+function Driver.Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
+        restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
+        petsc_options="", strict_units=false)
+    config.runtime === nothing || throw(ArgumentError(
+        "Configuration takes no runtime: give it to the simulation, `Simulation(model, config; runtime=Runtime(...))`"))
+    config.hardware === nothing || throw(ArgumentError(
+        "Configuration takes no hardware: give the backend to the simulation, `Simulation(model, config; backend, workgroup)`"))
     mesh = model.domain
-    hardware = Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
+    hardware = Simulate.Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
     time = something(config.time, default_time(model.time))
     case = Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries, config.initial, time)
     Driver._launched(hardware) do
@@ -205,7 +208,7 @@ _initial_value!(n, ::PotentialFlow, region) = nothing
 
 function _potential_flow!(n, v, region)
     n === :U || throw(ArgumentError("PotentialFlow() is an initial velocity: give it as `initial = (U = PotentialFlow(),)`"))
-    potential_flow!(region.models, region.numerics; v.ncorrectors, v.from_rest)
+    Solvers.potential_flow!(region.models, region.numerics; v.ncorrectors, v.from_rest)
     nothing
 end
 

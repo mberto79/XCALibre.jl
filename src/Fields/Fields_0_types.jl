@@ -358,36 +358,15 @@ Symmetric and skew-symmetric parts of a tensor, `(A + Aᵀ)/2` and `(A - Aᵀ)/2
 @inline skew(A) = (A - A')/2
 @inline magsqr(A) = sum(A .* A)
 
-# Initialise Scalar and Vector fields
 """
-    function initialise!(field, value) # dummy function for documentation
-        # Assign `value` to field in-place
-        nothing
-    end
+    initialise!(field, value)
+    initialise!(mesh, field, f)
 
-This function will set the given `field` to the `value` provided in-place. Useful for initialising fields prior to running a simulation.
-
-# Input arguments
-
-- `field` specifies the field to be initialised. The field must be either a `AbractScalarField` or `AbstractVectorField`
-- `value` defines the value to be set. This should be a scalar or vector (3 components) depending on the field to be modified e.g. for an `AbstractVectorField` we can specify as `value=[10,0,0]`
-
-Note: in most cases the fields to be modified are stored within a physics model i.e. a `Physics` object. Thus, the argument `value` must fully qualify the model. For example, if we have created a `Physics` model named `mymodel` to set the velocity field, `U`, we would set the argument `field` to `mymodel.momentum.U`. See the example below.
-
-# Example
-
-```julia
-initialise!(mymodel.momentum.U, [2.5, 0, 0])
-initialise!(mymodel.momentum.p, 1.25)
-```
-
-
-`initialise!(mesh, field, f)` initialises a field by evaluating the function `f` at each cell centre of `mesh`. The function should have the signature `f(x, y, z)` and it must return either a scalar or an SVector type (requirement to work on GPUs)
+Set `field` in place to `value` (a number, or 3 components for a vector field), or to `f(x, y, z)` evaluated at
+each cell centre of `mesh` (`f` returns a number or an `SVector`, so that it runs on GPUs). Cases give initial
+values with `Configuration(; initial=...)`; this is for code that builds fields itself.
 """
-function initialise!(field, value) # dummy function for documentation
-    throw("Arguments provided for field are not of type ScalarField nor VectorField")
-    nothing
-end
+initialise!(field, value) = throw(ArgumentError("initialise!: a ScalarField or VectorField, got $(typeof(field))"))
 
 function initialise!(v::AbstractVectorField, vec::AbstractVector)
     n = length(vec)

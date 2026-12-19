@@ -1,15 +1,4 @@
-export laplace!, HeatConduction
-
-"""
-    laplace!(model, config; output=VTK(), progress=true, petsc_options="")
-
-Solves the heat conduction equation of `energy = Energy{Conduction}()` on `model.domain`, steady
-or transient, as `run!(model, config)` does. With a `NonUniform` solid, `k` and `cp` are recomputed
-every iteration.
-
-Returns a `NamedTuple` with `T`, the temperature residual of each iteration.
-"""
-laplace!(model, config; kwargs...) = run!(model, config; kwargs...)
+export HeatConduction
 
 """
     HeatConduction()

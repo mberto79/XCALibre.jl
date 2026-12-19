@@ -1,4 +1,4 @@
-export godunov!, Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
+export Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
 # Outlet backflow a stagnant ghost; viscous Wall heat flux is selected by bc_T (Dirichlet isothermal, Neumann/physical adiabatic).
@@ -1116,39 +1116,6 @@ end
 # ============================================================
 # Setup and main solver loop
 # ============================================================
-
-"""
-    godunov!(model, config; output=VTK())
-
-Explicit Godunov-type density-based solver for compressible flows, including supersonic flows with shockwaves. Solves the Euler/Navier-Stokes equations in conservative form [ρ, ρU, ρE] using finite-volume flux reconstruction. Dispatched from `run!` when `model.material isa SupersonicFlow`.
-
-# Input arguments
-
-- `model` reference to a `Physics` model defined by the user with `fluid = Fluid{SupersonicFlow}(...)`.
-- `config` Configuration structure defined by the user with solvers, schemes, runtime and hardware structures configuration details.
-- `output` select the format used for simulation results from `VTK()` or `OpenFOAM` (default = `VTK()`)
-
-# Scheme options (set via `schemes` in `Configuration`)
-
-- `flux` — Riemann solver: `Rusanov()` (default) or `HLLC()`
-- `reconstruction` — spatial reconstruction: `Upwind()` (1st order, default) or `MUSCL{L}()` (2nd order) where `L` is a slope limiter: `VanLeer`, `MinMod`, or `Superbee`
-- `time_stepping` — explicit time integration: `FEuler()` (1st order, default) or `RK2()` (2nd order SSP) or the steady multistage schemes `RK3()`, `RK4()`, `RK5()`
-
-`Runtime(time_step=LocalTimeStepping(maxCo=..., ramp=...))` enables per-cell pseudo-time stepping (steady problems).
-
-`forces=(patches=[:wall], interval=10)` records pressure and viscous force histories in `residuals.forces`.
-
-On a distributed mesh (see `distribute`) each rank advances its own cells; residuals, time steps
-and forces are reduced over all ranks. Write results with `output=OpenFOAM()` (3D meshes) or set
-`write_interval=-1`.
-
-# Output
-
-This function returns a `NamedTuple` for accessing the residuals (e.g. `residuals.rho`) with the following entries:
-
-- `rho` Vector of density residuals for each time step.
-"""
-godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kwargs...)
 
 """
     Godunov(; flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())

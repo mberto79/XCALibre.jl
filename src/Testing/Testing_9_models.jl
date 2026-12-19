@@ -57,7 +57,6 @@ function test_model(model, case=() -> model_case(model); steps=2)
 end
 _title(m) = nameof(typeof(m))
 _title(m::ModelFramework.Declared) = nameof(typeof(m.params))
-_title(m::Union{ModelPhysics.AbstractModelContainer,Energy}) = nameof(typeof(m).parameters[1])
 
 # the carried fields `steps` steps after a snapshot: run on, then rebuilt and restarted from it as from a checkpoint
 # (its fields in, start!, then the whole snapshot back)

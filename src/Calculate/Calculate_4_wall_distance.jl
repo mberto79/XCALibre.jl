@@ -32,16 +32,6 @@ Base.@kwdef struct Poisson <: AbstractWallDistance
     iterations::Int = 1000
 end
 
-"""
-    wall_distance!(model, config; method=MeshWave())
-
-Compute the wall distance `model.turbulence.y` to the wall patches of `U` in `config.boundaries` with `method`
-(`MeshWave()` or `Poisson()`). Returns a new `Configuration` whose boundaries include the
-conditions of `y`.
-"""
-wall_distance!(model, config; method::AbstractWallDistance=MeshWave()) =
-    wall_distance!(method, model.turbulence.y, model.domain, wall_patches(config.boundaries.U, model.domain), config)
-
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)
 function wall_distance_config(mesh, walls, config)
     BCs = wall_distance_BCs(mesh, walls, config)

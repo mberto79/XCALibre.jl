@@ -79,7 +79,7 @@ runtime = Runtime(
     iterations=100)
     # iterations=1, time_step=1, write_interval=1)
 
-# hardware = Hardware(backend=CUDABackend(), workgroup=32)
+# backend = CUDABackend(); workgroup = 32
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))

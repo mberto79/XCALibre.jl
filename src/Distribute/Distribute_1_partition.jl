@@ -345,7 +345,7 @@ function periodic_cell_pairs(mesh, patch_pairs)
     (; faces, boundaries) = mesh
     pairs = Tuple{Int,Int}[]
     for (p1, p2) ∈ patch_pairs
-        parent, _ = construct_periodic(mesh, CPU(), p1, p2)
+        parent, _ = Discretise.construct_periodic(mesh, CPU(), p1, p2)
         ids1 = boundaries[boundary_index(boundaries, p1)].IDs_range
         for (fID1, fID2) ∈ zip(ids1, parent.value.face_map)
             push!(pairs, (Int(faces[fID1].ownerCells[1]), Int(faces[fID2].ownerCells[1])))

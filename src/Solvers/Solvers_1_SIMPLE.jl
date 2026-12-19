@@ -1,15 +1,4 @@
-export simple!, SIMPLE, SIMPLEC
-
-"""
-    simple!(model, config; output=VTK(), pref=nothing, ncorrectors=0, progress=true,
-        consistent=false)
-
-Runs the steady incompressible case `model` with the SIMPLE algorithm (`consistent=true`: SIMPLEC),
-as `run!(model, config)` does. Returns a `NamedTuple` with the residuals `Ux`, `Uy`, `Uz` and `p` of
-each iteration.
-"""
-simple!(model, config; consistent=false, ncorrectors=0, pref=nothing, kwargs...) =
-    run!(model, config; algorithm=(consistent ? SIMPLEC : SIMPLE)(; ncorrectors, pref), kwargs...)
+export SIMPLE, SIMPLEC
 
 """
     SIMPLE(; ncorrectors=0, pref=nothing)

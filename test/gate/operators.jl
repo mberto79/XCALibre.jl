@@ -590,17 +590,6 @@ if TB.name === :cpu
         @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
     end
 
-    @testset "0.7.2 forms interpolate_upwind! and interpolate_vanleer!" begin
-        mdotf = face_flux(QUAD, _ -> SVector(1.0, 0.3, 0.0))
-        φ, g, a, b = ScalarField(QUAD), VectorField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
-        φ.values .= sin.(1:length(QUAD.cells)); g.x.values .= cos.(1:length(QUAD.cells))
-        XCALibre.ModelPhysics.remember_mesh!(QUAD, (φ,)) # as the Physics constructor does
-        interpolate_upwind!(a, φ, mdotf, CFG); interpolate!(QUAD, b, φ, Upwind(), mdotf, ())
-        @test a.values == b.values
-        interpolate_vanleer!(a, φ, g, mdotf, CFG); interpolate!(QUAD, b, φ, TVD(VanLeer()), mdotf, (); grad=g)
-        @test a.values == b.values
-    end
-
     # NEW SECTION: Equation and Bindings
     @testset "Equation: bind checks, solve!, relax! and show" begin
         mesh = test_mesh_2d(8, 4)

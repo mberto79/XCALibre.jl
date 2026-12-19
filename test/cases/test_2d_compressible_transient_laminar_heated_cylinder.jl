@@ -93,8 +93,8 @@ schemes = (
 
 runtime = Runtime(iterations=30, dt=0.01)
 
-# hardware = Hardware(backend=CUDABackend(), workgroup=32)
-# hardware = Hardware(backend=ROCBackend(), workgroup=32)
+# backend = CUDABackend(); workgroup = 32
+# backend = ROCBackend(); workgroup = 32
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), time = Euler())

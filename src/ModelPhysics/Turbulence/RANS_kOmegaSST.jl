@@ -7,8 +7,7 @@ export KOmegaSST
         beta1=0.075, beta2=0.0828, kappa=0.41, wall_distance=MeshWave())
 
 Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall distance `y` to the wall patches of `U`
-(`wall_distance`: `MeshWave()` or `Poisson()`). Until 0.8.0 a case gives it as
-`RANS{KOmegaSST}(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ, wall_distance)` with those keywords.
+(`wall_distance`: `MeshWave()` or `Poisson()`).
 """
 @kwdef struct KOmegaSST{T,D} <: AbstractRANSModel
     beta_plus::T = 0.09
@@ -22,10 +21,6 @@ Menter's k-ω SST model. Owns `k`, `omega` (solved), `nut`, `nutf` and the wall 
     kappa::T = 0.41
     wall_distance::D = MeshWave()
 end
-
-RANS{KOmegaSST}(; β⁺=0.09, α1=0.31, σk1=0.85, σk2=1.0, σω1=0.5, σω2=0.856, β1=0.075, β2=0.0828, κ=0.41, walls=nothing,
-    wall_distance::AbstractWallDistance=MeshWave()) =
-    RANS{KOmegaSST}(KOmegaSST(promote(β⁺, α1, σk1, σk2, σω1, σω2, β1, β2, κ)..., wall_distance))
 
 fields(::KOmegaSST) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),

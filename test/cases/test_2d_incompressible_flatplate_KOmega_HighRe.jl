@@ -96,8 +96,8 @@ solvers = (
 
 runtime = Runtime(iterations=50)
 
-# hardware = Hardware(backend=CUDABackend(), workgroup=32)
-# hardware = Hardware(backend=ROCBackend(), workgroup=32)
+# backend = CUDABackend(); workgroup = 32
+# backend = ROCBackend(); workgroup = 32
 
 for grad_limiter ∈ [NoLimiter(), FaceBased(), MFaceBased()]
     

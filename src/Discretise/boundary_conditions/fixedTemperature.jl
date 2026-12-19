@@ -1,6 +1,4 @@
 export FixedTemperature
-export Enthalpy
-export IEnergy
 
 """
     FixedTemperature(patch::Symbol, T)
@@ -18,17 +16,6 @@ struct FixedTemperature{P,V,E} <: AbstractDirichlet
 end
 FixedTemperature(patch, T) = FixedTemperature(patch, T, nothing)
 units(::Type{<:FixedTemperature}) = (value=SI.temperature,)
-
-# the 0.7 converters, read from the material and the energy model instead; removed with the migration
-@kwdef struct Enthalpy{C,F}
-    cp::C
-    Tref::F
-end
-@kwdef struct IEnergy{C,F}
-    cv::C
-    Tref::F
-end
-FixedTemperature(patch, ::Union{Enthalpy,IEnergy}; T) = FixedTemperature(patch, T)
 
 const OnTemperature = FixedTemperature{<:Any,<:Any,Nothing}
 dependencies(::Type{<:OnTemperature}) = ()

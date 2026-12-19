@@ -9,8 +9,7 @@ export KOmegaLKE
         sigma_omega=0.5)
 
 k-ω laminar kinetic energy transition model for the free-stream turbulence intensity `Tu`. Owns `k`, `omega`, `kl`
-(solved), `nut`, `nutf` and the wall distance `y` to the wall patches of `U`. Until 0.8.0 a case gives it as
-`RANS{KOmegaLKE}(Tu=0.01)`.
+(solved), `nut`, `nutf` and the wall distance `y` to the wall patches of `U`.
 """
 @kwdef struct KOmegaLKE{T,D} <: AbstractRANSModel
     Tu::T
@@ -30,9 +29,6 @@ k-ω laminar kinetic energy transition model for the free-stream turbulence inte
     sigma_kl::T = 0.0125
     sigma_omega::T = 0.5
 end
-
-RANS{KOmegaLKE}(; Tu, walls=nothing, wall_distance::AbstractWallDistance=MeshWave()) =
-    RANS{KOmegaLKE}(KOmegaLKE(; Tu=float(Tu), wall_distance))
 
 fields(::KOmegaLKE) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),

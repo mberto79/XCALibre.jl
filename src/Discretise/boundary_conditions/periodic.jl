@@ -1,5 +1,5 @@
 export Periodic, PeriodicParent, PeriodicConnectivity
-export construct_periodic, PeriodicPair, periodic_pair
+export PeriodicPair, periodic_pair
 export LinearTransform
 import XCALibre.ModelFramework: _extend_matrix, couples_cells
 
@@ -65,33 +65,7 @@ struct PeriodicConnectivity{I}
 end
 Adapt.@adapt_structure PeriodicConnectivity
 
-"""
-    construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1e-8)
-
-Function for construction of periodic boundary conditions.
-
-### Input
-- `mesh` -- Mesh.
-- `backend`  -- Backend configuraton.
-- `patch1`  -- Primary periodic patch ID.
-- `patch2`   -- Neighbour periodic patch ID.
-- `tol` -- keyword argument providing the tolerance used to find matching face pairs
-
-### Output
-- periodic::Tuple - tuple containing boundary definitions for `patch1` and `patch2` i.e. (periodic1, periodic2). The fields of `periodic1` and `periodic2` are 
-
-    - `patch` -- the patch name
-    - `value` represents a `PeriodicValue` struct with the following fields:
-        - patchID -- boundary/patch ID
-        - transform -- stores information to apply the patch pair matching e.g. LinearTransform.
-        - face_map -- vector providing indices to faces of match patch
-        - ismaster -- flat to identify one of the patch pairs as the main patch
-
-### Example
-    - `periodic = construct_periodic(mesh, CPU(), :top, :bottom)` - Example using CPU 
-    backend with periodic boundaries named `top` and `bottom`.
-
-"""
+# the (parent, child) conditions of a periodic patch pair, faces matched within `tol`
 function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1e-7)
 
     (; faces, boundaries) = mesh

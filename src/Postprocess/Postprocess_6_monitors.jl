@@ -90,7 +90,7 @@ _neutral(::typeof(max), T) = typemin(T)
     Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
 Monitor of the maximum and volume-weighted mean cell Courant number `|U| Δt / Δx`, with `Δx = V^(1/d)` (the
-convective criterion of `AdaptiveTimeStepping`). Columns `max`, `mean`; series `postProcessing/courant.csv`.
+convective criterion of `Adaptive` time steps). Columns `max`, `mean`; series `postProcessing/courant.csv`.
 """
 struct Courant{E,S,B,N,O} <: AbstractMonitor
     every::E

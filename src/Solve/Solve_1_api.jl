@@ -152,7 +152,7 @@ A number passed as `time_step` instead gives a fixed time step.
   such that the computed Courant number approaches this value.
 - `minShrink::AbstractFloat`: lower bound on the multiplicative factor applied to the
   current time step. Prevents excessively large reductions in a single update. Not applied
-  by the explicit density-based solver (`Fluid{SupersonicFlow}`), whose step never exceeds the CFL limit.
+  by the explicit density-based solver (`Godunov()`), whose step never exceeds the CFL limit.
 - `maxGrow::AbstractFloat`: upper bound on the multiplicative factor applied to the
   current time step. Prevents excessive time-step growth.
 """

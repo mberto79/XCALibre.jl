@@ -32,7 +32,6 @@ using XCALibre.Simulate
 include("0_type_definition.jl")
 include("1_kinematics.jl")
 include("2_flows.jl")
-include("2_legacy_parts.jl")
 include("2_thermophysical_models.jl")
 
 include("Energy/Energy.jl")
@@ -40,7 +39,6 @@ include("Energy/Energy.jl")
 include("2_materials.jl")
 
 include("Turbulence/Turbulence.jl")
-legacy_part(x::Union{RANS,LES,Energy}) = x.args # 0.7 wrappers, removed in 0.8.0
 
 include("FluidProperties/FluidProperties.jl")
 

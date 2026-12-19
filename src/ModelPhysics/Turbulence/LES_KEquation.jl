@@ -4,14 +4,12 @@ export KEquation
     KEquation(; ck=0.094, ce=1.048)
 
 One-equation LES model: a transport equation for the subgrid kinetic energy `k`, `nut = ck Δ √k`. Owns `k`
-(solved), `nut` and `nutf`. Until 0.8.0 a case gives it as `LES{KEquation}(ck=0.094, ce=1.048)`.
+(solved), `nut` and `nutf`.
 """
 @kwdef struct KEquation{T} <: AbstractLESModel
     ck::T = 0.094
     ce::T = 1.048
 end
-
-LES{KEquation}(; ck=0.094, ce=1.048) = LES{KEquation}(KEquation(promote(ck, ce)...))
 
 fields(::KEquation) = (
     nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),

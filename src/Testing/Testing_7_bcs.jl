@@ -48,7 +48,7 @@ _finite(::Nothing) = true
 function _bc_checks(bc, vector, user, schemes, TF)
     mesh = test_mesh_2d(4, 4; skew=0.2, float_type=TF)
     φ = vector ? VectorField(mesh) : ScalarField(mesh)
-    raw = assign(region=mesh, (φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],))
+    raw = Discretise.bind_patches((φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],), mesh)
     bcs = specialise(bind_data(raw, merge(_bc_fields(mesh, TF), user), mesh).φ, φ, mesh, :φ)
     b = bcs[findfirst(==(bc.patch), BC_PATCHES)]
     data, step = patch_data(b), (; time=zero(TF))

@@ -38,13 +38,10 @@ function Physics(; time, domain, flow=nothing, material=nothing, turbulence=noth
     structure === nothing || throw(ArgumentError("`structure` is reserved: XCALibre has no structural model yet"))
     any(x -> x isa NamedTuple, (turbulence, energy)) && throw(ArgumentError(
         "per-phase `turbulence` and `energy` are reserved: no multiphase formulation with phases exists yet; give one model"))
-    isempty(kwargs) || return legacy_physics(; time, domain, flow, material, turbulence, energy, sources, models, kwargs...)
-    Physics(time, flow, material, legacy_part(turbulence), legacy_part(energy), sources, Tuple(models), domain)
+    isempty(kwargs) || throw(ArgumentError("Physics takes no $(join(keys(kwargs), ", ")): give `flow` and `material` " *
+        "(0.7 `fluid`, `solid`, `momentum`; see docs/src/migration_0.8.md)"))
+    Physics(time, flow, material, turbulence, energy, sources, Tuple(models), domain)
 end
-
-# today's keywords (`fluid`, `solid`, `momentum`) and wrappers (`RANS{KOmega}()`): legacy, removed in 0.8.0
-function legacy_physics end
-legacy_part(x) = x
 
 abstract type AbstractTimeModel end
 
@@ -96,9 +93,6 @@ _declare(x, mesh) = Declared(x, mesh)
 _turbulence(::Nothing, ::Nothing) = nothing
 _turbulence(::Nothing, flow) = Laminar() # the closure the flow asks for `nutf`
 _turbulence(t, flow) = t
-
-# fills the table the calls of 0.7.x without a mesh read (legacy_api.jl, removed in 0.8.0)
-function remember_mesh! end
 
 Base.show(io::IO, model::Physics) = print(io, "Physics(", join(("$k=$(_name(getfield(model, k)))"
     for k ∈ (:time, :flow, :material, :turbulence, :energy) if getfield(model, k) !== nothing), ", "), ")")

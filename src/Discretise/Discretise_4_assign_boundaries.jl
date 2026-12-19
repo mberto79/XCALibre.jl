@@ -1,4 +1,4 @@
-export assign, specialise, kernel_view
+export specialise, kernel_view
 
 # the conditions of each field bound to the patches of `mesh`; every patch takes one per field
 function bind_patches(boundaries::NamedTuple, mesh)
@@ -6,7 +6,6 @@ function bind_patches(boundaries::NamedTuple, mesh)
     foreach((n, bcs) -> validate_boundary_coverage(n, bcs, get_boundaries(mesh.boundaries)), keys(bound), values(bound))
     bound
 end
-assign(args; region) = bind_patches(args, region)
 
 function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     counts = zeros(Int, length(boundaries))

@@ -24,12 +24,6 @@ function Probe(field, point::Union{AbstractVector,Tuple}; name=nothing, format=C
     Probe(field, Tuple(point), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
 end
 units(::Type{<:Probe}) = (point=SI.distance,)
-# the 0.7 form, until the migration
-function Probe(field, mesh_cpu=nothing; location::AbstractVector, name::AbstractString, output=CSV(),
-        start=nothing, stop=nothing, update_interval=nothing)
-    Probe(field, location; name, format=output, start, stop, every=update_interval)
-end
-
 function setup(prb::Probe, region)
     φ = _monitor_field(region, prb)
     m = mesh(region)

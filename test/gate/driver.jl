@@ -437,3 +437,21 @@ if TB.name === :cpu
         @test_throws "strict_units: give the material `nu` with units" channel(false; strict_units=true)
     end
 end
+
+# NEW SECTION: 0.7 forms (host only)
+if TB.name === :cpu
+    @testset "each removed 0.7 form names its replacement" begin
+        for (name, (old, new)) ∈ pairs(XCALibre.REMOVED_08)
+            f = getfield(XCALibre, name)
+            call = f isa UnionAll ? () -> f{Nothing}() : () -> f()
+            @test_throws XCALibre.Removed08(old, new) call()
+        end
+        model, config, kw = cavity_case()
+        @test_throws XCALibre.Removed08 run!(model, config)
+        @test_throws "give `flow` and `material`" Physics(; time=Steady(), fluid=nothing, domain=model.domain)
+        @test_throws "Simulation(model, config; runtime" Simulation(model, Configuration(; config.schemes, config.solvers,
+            config.boundaries, runtime=kw.runtime); kw...)
+        @test_throws "Simulation(model, config; backend" Simulation(model, Configuration(; config.schemes, config.solvers,
+            config.boundaries, hardware=:cpu); kw...)
+    end
+end

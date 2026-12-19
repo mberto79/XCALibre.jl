@@ -20,10 +20,10 @@ window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written w
 mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM); `AtCell()` in the cells.
 Outside the window the field keeps its last value (zero before `start`). Given to `Simulation(model, config; monitors=...)`.
 """
-function Qcriterion(field=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing, update_interval=nothing,
+function Qcriterion(field=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing,
         location::MeshLocation=AtNode())
     field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    Qcriterion(field, String(name), location, start, stop, something(every, update_interval, Some(nothing)), nothing, nothing)
+    Qcriterion(field, String(name), location, start, stop, every, nothing, nothing)
 end
 
 # Q reads the gradient the flow algorithm computes and marks as restart data (`gradU`), never computing it

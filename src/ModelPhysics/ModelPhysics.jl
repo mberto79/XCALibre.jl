@@ -21,7 +21,7 @@ using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
 using XCALibre.Equations
-using XCALibre.Equations: rate, ddt!
+using XCALibre.Equations: rate, ddt!, bind_term
 using XCALibre.Simulate: old, mesh
 import XCALibre.Equations: bound!
 using XCALibre.Discretise: CellPair, is_connection

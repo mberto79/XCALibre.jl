@@ -67,7 +67,9 @@ function setup(m::HeEnergy, state)
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU=bind!(region, grad(state.U)))
+    gradU = bind!(region, grad(state.U))
+    stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
+    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress)
 end
 
 # the internal-energy equation has no kinetic-energy flux
@@ -111,7 +113,7 @@ _conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamm
 
 # h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
 function _sources!(::SensibleEnthalpy, m)
-    (; U, rho, mdotf, mueff, he, K, Kf, mueff_cell, region, energy_eqn, divK, Phi, total_gradient, rates, gradU) = m
+    (; U, rho, mdotf, he, K, Kf, region, energy_eqn, divK, Phi, total_gradient, rates, gradU, stress) = m
     # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
     Uf = gradU.buffer
     foreach_cell(K) do i
@@ -128,7 +130,7 @@ function _sources!(::SensibleEnthalpy, m)
     time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
     _kinetic_rate!(rates.K, rho, K, rates.K0)
     ddt!(rates.p)
-    viscous_work!(mesh(region), Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time)
+    viscous_work!(mesh(region), Phi, stress, gradU, Uf, mdotf, region.numerics.boundaries.U, region.clock.time)
 end
 
 # e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms

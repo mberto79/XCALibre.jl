@@ -1,8 +1,5 @@
 export wall_shear_stress
 
-# kinematic force per area on face fID, -ν_eff τ_b·n/μ: the momentum boundary stress
-@inline _wall_traction(BC, Uc, Mc, nueff, faces, fID, time) = -nueff*boundary_stress(BC, Uc, Mc, faces, fID, time)
-
 # Host-side lookup of the velocity condition of a boundary ID (BCs is a heterogeneous tuple);
 # periodic and empty patches have no wall, so no wall shear
 _patch_bc(BCs, ID) = begin

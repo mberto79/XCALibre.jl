@@ -142,84 +142,81 @@ end
 # NEW SECTION: viscous work
 
 """
-    viscous_work!(mesh, Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
+    viscous_work!(mesh, Phi, stress, gradU, Uf, mdotf, U_BCs, time)
 
-Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the momentum viscous face force (Laplacian plus transpose
-stress, as the momentum equation has it) and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's
-`boundary_gradient` at `time`, periodic faces the internal-face force of the pair; slip, symmetry and empty faces do
+Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the face flux of `stress`, the momentum stress term as the
+momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's
+`boundary_gradient` at `time`, periodic faces the interior-face flux of the pair; slip, symmetry and empty faces do
 no work.
 """
-function viscous_work!(mesh, Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
+function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, time)
     (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
-    stress = TransposeStress(gradU.result, mueff_cell.values)
-    launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, stress, U, mdotf.values, face_gDiff,
+    launch!(_viscous_work_cells!, length(cells), Phi.values, stress, mdotf.values, face_gDiff,
         cells, cell_faces, cell_nsign, faces)
     for BC ∈ U_BCs
-        _viscous_work_boundary!(Phi.values, mueff.values, stress, U, Uf, mdotf.values, BC, time, mesh)
+        _viscous_work_boundary!(Phi.values, stress, gradU.result, Uf, mdotf.values, BC, time, mesh)
     end
     nothing
 end
 
-# each face force is evaluated in its owner's orientation, so the two cells of a face see opposite forces
+# each face flux is evaluated in its owner's orientation, so the two cells of a face see opposite forces
 @kernel inbounds=true function _viscous_work_cells!(
-    Phi, mueff, stress, U, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
+    Phi, stress, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
     ) where {TF,SV,UR}
     i = @index(Global)
+    U = stress.phi
     work = zero(TF)
     for fi ∈ cells.faces_range[i]
         fID = cell_faces[fi]
         o, n = faces.ownerCells[fID]
         Uup = mdotf[fID] >= zero(TF) ? U[o] : U[n]
-        work += cell_nsign[fi]*(Uup⋅viscous_force(stress, mueff, U, faces, gDiff, fID))
+        work += cell_nsign[fi]*(Uup⋅face_flux(stress, cells, faces, gDiff, fID))
     end
     Phi[i] = work/cells.volume[i]
 end
 
-_viscous_work_boundary!(Phi, mueff, stress, U, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) = nothing
+_viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) = nothing
 
-function _viscous_work_boundary!(Phi, mueff, stress, U, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
+function _viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
     IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
-    (; face_map, transform) = BC.value
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    # the partner cell centre is shifted by -distance seen from the parent patch, +distance from the other
-    shift = BC isa PeriodicParent ? -transform.distance : transform.distance
-    launch!(_viscous_work_periodic_kernel!, length(boundary_cells), Phi, mueff, stress, U, mdotf, BC, IDs_range, shift,
+    launch!(_viscous_work_periodic_kernel!, length(boundary_cells), Phi, stress, mdotf, BC, IDs_range,
         cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 
-# Periodic face: internal-face work with the matched face's owner as neighbour (Laplacian coefficient and viscosity of
-# the parent face, the transpose stress of the periodic momentum flux); the upwind cell follows the parent face's mass
-# flux, so both faces of a pair use the same velocity and opposite forces.
-@kernel inbounds=true function _viscous_work_periodic_kernel!(Phi, mueff, stress, U, mdotf, BC, IDs_range, shift,
+# Periodic face: the interior-face flux of the pair as the periodic momentum flux has it (coefficient and viscosity of
+# the parent face); the upwind cell follows the parent face's mass flux, so both faces of a pair use the same velocity
+# and opposite forces.
+@kernel inbounds=true function _viscous_work_periodic_kernel!(Phi, stress, mdotf, BC, IDs_range,
     cells::AbstractArray{Cell{TF,SV,UR}}, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces
     ) where {TF,SV,UR}
     j = @index(Global)
     cID = boundary_cells[j]
+    U = stress.phi
     isparent = BC isa PeriodicParent
     for k ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[k]
         fID ∈ IDs_range || continue
         i = fID - first(IDs_range) + 1
-        pfID = BC.value.face_map[i]
-        pcID = faces.ownerCells[pfID][1]
-        Ui, Un = U[cID], U[pcID]
-        fP = isparent ? fID : pfID
-        gD = faces.area[fP]/(abs(faces.normal[fP]⋅faces.e[fP])*norm(cells.centre[pcID] + shift - cells.centre[cID]))
-        force = mueff[fP]*gD*(Un - Ui) + explicit_flux(stress, (; flux=mueff), BC, cells, faces, cID, fID, i)
+        fP, cP, cC = _periodic_pair(BC, faces, cID, fID, i)
+        Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, BC.value.transform)
+        pcID = isparent ? cC : cP
+        force = _add_flux(stress.flux[fP]*(Ef_mag/Δ)*(U[pcID] - U[cID]),
+            _explicit_sum(stress.grad, stress, BC, cells, faces, cID, fID, i))
         # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
-        out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[pfID] > zero(TF)
-        Uup = out ? Ui : Un
+        out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[BC.value.face_map[i]] > zero(TF)
+        Uup = out ? U[cID] : U[pcID]
         Phi[cID] += (Uup⋅force)/cells.volume[cID]
     end
 end
 
 # one work item per boundary cell adds its faces of this patch in face order (deterministic)
-function _viscous_work_boundary!(Phi, mueff, stress, U, Uf, mdotf, BC, time, mesh)
+function _viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, BC, time, mesh)
     IDs_range = patch_faces(BC)
     isempty(IDs_range) && return nothing
     (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(_viscous_work_boundary_kernel!, length(boundary_cells), Phi, mueff, stress.grad, U, Uf, BC, IDs_range,
+    launch!(_viscous_work_boundary_kernel!, length(boundary_cells), Phi, stress.flux, gradU, stress.phi, Uf, BC, IDs_range,
         cells, faces, time, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
 end
 

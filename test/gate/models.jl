@@ -286,7 +286,8 @@ if TB.name === :cpu
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
-        XCALibre.Calculate.viscous_work!(VWM, work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0)
+        stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
+        XCALibre.Calculate.viscous_work!(VWM, work, stress, gradU, Uf, mdotf, bcs, 0.0)
         MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
         work.values, diss.values, Uw
     end

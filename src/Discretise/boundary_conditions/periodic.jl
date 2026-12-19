@@ -296,17 +296,7 @@ end
 
 @define_boundary Union{PeriodicParent,Periodic} Laplacian{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
-    (; transform) = bc.value
-    area, normal, e = faces.area[fP], faces.normal[fP], faces.e[fP]
-
-    # for improved accuracy this needs to include the discretisation used for noncorrection
-    d = (cells.centre[cC] - transform.distance) - cells.centre[cP]
-    Δ = norm(d)
-    Sf = area*normal # no need to flip normal direction - outwards by mesh contract
-
-    # Use form below to ensure correctness, could be simplified for performance
-    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
-    Ef_mag = norm(Ef)
+    Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
     gamma = -term.sign*(term.flux[fP]*Ef_mag)/Δ
 
     _periodic_row!(bc, nzval, rowptr, colval, cellID, fP, cP, cC, gamma, -gamma)

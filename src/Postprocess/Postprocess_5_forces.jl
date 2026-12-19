@@ -104,8 +104,9 @@ function _patch_force(region, patch, s, bc, p_ref, x0, t)
     allreduce_sum(region, F)
 end
 
+# kinematic force per area on face fID, -ν_eff τ_b·n/μ: the momentum boundary stress
 _viscous_traction(BC, Uc, Mc, nueff, faces, fID, time) =
-    carries_shear(BC) ? _wall_traction(BC, Uc, Mc, nueff, faces, fID, time) : zero(Uc)
+    carries_shear(BC) ? -nueff*boundary_stress(BC, Uc, Mc, faces, fID, time) : zero(Uc)
 
 # NEW SECTION. Averages on patches and volumes
 

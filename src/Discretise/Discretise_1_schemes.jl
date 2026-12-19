@@ -162,15 +162,8 @@ end
 @inline function explicit_flux(p::TransposeStress, t, cells, faces, fID, ns)
     o, n = faces.ownerCells[fID]
     w = faces.weight[fID]
-    TF = typeof(w)
     μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2(p.grad[o]'), dev2(p.grad[n]'))
     (μT*faces.normal[fID])*faces.area[fID]
-end
-# the viscous force through an interior face in its owner's orientation: Laplacian part and transpose stress, the one
-# home of the momentum stress flux (the matrix takes the first implicitly, viscous work takes both)
-@inline function viscous_force(p::TransposeStress, μf, U, faces, gDiff, fID)
-    o, n = faces.ownerCells[fID]
-    μf[fID]*gDiff[fID]*(U[n] - U[o]) + explicit_flux(p, (; flux=μf), nothing, faces, fID, 0)
 end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
 @inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
@@ -186,6 +179,13 @@ end
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
+
+# Γ_f A_f ∂φ/∂n of a Laplacian term through an interior face in its owner's orientation, without its sign: the
+# implicit part the matrix takes and the explicit parts its face source adds (the work of the momentum stress)
+@inline function face_flux(term::Operator{F,P,I,<:Laplacian}, cells, faces, gDiff, fID) where {F,P,I}
+    o, n = faces.ownerCells[fID]
+    _add_flux(term.flux[fID]*gDiff[fID]*(term.phi[n] - term.phi[o]), _explicit_sum(term.grad, term, cells, faces, fID, 0))
+end
 
 @inline has_face_source(::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}) where {F,P,I} = true
 

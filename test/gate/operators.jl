@@ -97,6 +97,9 @@ function stress_source(mu, gradU, BCs, t, config; cell=nothing)
     s
 end
 
+# the momentum stress term on face viscosity μf, transpose stress on the cell viscosity μc, as viscous work reads it
+work_stress(μf, μc, gradU) = Operator(μf, gradU.field, -1, Laplacian{Linear}(), (D.TransposeStress(gradU, μc.values),))
+
 # ∇·(ν dev2((∇U)ᵀ)) with face and cell viscosity, and the viscous work; ∇U from grad! (ghost gradients exchanged)
 function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), outlet=Outlet(:right), periodic=false)
     m = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:bottom, :top)] : ())
@@ -112,7 +115,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     s = stress_source(nuf, gradU, BCs, t, config)
     sc = stress_source(nuf, gradU, BCs, t, config; cell=EQ.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    XCALibre.Calculate.viscous_work!(m, w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t)
+    XCALibre.Calculate.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -524,7 +527,7 @@ if TB.name === :cpu
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, gradU, bcs, 0.0, CFG; cell=EQ.cell_nueff(nuc, nothing)))
-        wk(bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(QUAD, w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0); w.values)
+        wk(bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(QUAD, w, work_stress(nuf, nuc, gradU), gradU, FaceVectorField(QUAD), mdotf, bcs, 0.0); w.values)
         @test conservative(st(pair) - st(()))
         @test conservative(wk(pair) - wk(()))
         # each interior face force is evaluated once, in its owner's orientation: the two cells see exactly opposite forces

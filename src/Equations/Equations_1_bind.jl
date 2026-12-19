@@ -202,6 +202,11 @@ end
 _flux(f, mesh) = f
 _flux(::One, mesh) = ConstantScalar(one(_get_int(mesh)))
 
+# `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
+# face fluxes of a term of another model's equation (the work of the momentum stress)
+bind_term(t::Operator, schemes, region, ∇φ) =
+    _bind_term(t, schemes, (; region, mesh=region_mesh(region), clock=region.clock, ∇φ, correction=nothing))
+
 _lower(::Unbound{Time}, flux, phi, schemes, b) = Time{schemes.time}(flux, phi)
 function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)

@@ -42,6 +42,8 @@ const REMOVED_08 = (
     var"setField_Sphere3D!" = "setField_Sphere3D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
     var"setField_Expression!" = "setField_Expression!(...)" => "give `initial = (φ = x -> ...,)`, a function of the cell centre, in Configuration",
     boundary_average = "boundary_average(patch, φ, bcs, config)" => "surface_average(sim, :φ, :patch)",
+    pressure_force = "pressure_force(patch, p, rho)" => "forces(sim, :patch).pressure, or the Forces(:patch) monitor",
+    viscous_force = "viscous_force(patch, U, rho, ν, νt, U_bcs)" => "forces(sim, :patch).viscous, or the Forces(:patch) monitor",
     stress_tensor = "stress_tensor(U, ν, νt, config)" => "form -ν_eff (∇U + ∇Uᵀ) from a gradient of sim[:U]",
     var"potential_flow!" = "potential_flow!(model, config)" => "give `initial = (U = PotentialFlow(),)` in Configuration",
     var"limit_gradient!" = "limit_gradient!(limiter, ∇φ, φ, config)" => "Grad(φ; mesh, scheme, limiter, bcs) and grad!(∇φ), which limits",

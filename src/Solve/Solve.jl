@@ -22,6 +22,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term
+import XCALibre.ModelFramework: units
 using XCALibre.Discretise
 
 # using Reexport

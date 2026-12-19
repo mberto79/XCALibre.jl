@@ -17,12 +17,13 @@ abstract type AbstractMaterial <: AbstractModel end
 
 Sutherland's law of the dynamic viscosity, μ = μ_ref (T/T_ref)^(3/2) (T_ref + S)/(T + S). Reads `T`.
 """
-@kwdef struct Sutherland{T}
+struct Sutherland{T}
     mu_ref::T
     T_ref::T
     S::T
 end
 Sutherland(x::Real...) = Sutherland{promote_type(map(typeof, x)...)}(x...)
+Sutherland(; mu_ref, T_ref, S) = Sutherland(values(to_si(Sutherland; mu_ref, T_ref, S))...)
 Adapt.@adapt_structure Sutherland
 (law::Sutherland)(T) = law.mu_ref*(T/law.T_ref)^oftype(T, 3/2)*(law.T_ref + law.S)/(T + law.S)
 
@@ -41,6 +42,7 @@ struct Newtonian{T} <: AbstractMaterial
 end
 function Newtonian(; nu=nothing, mu=nothing, rho=1.0)
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("Newtonian takes one of `nu` and `mu`"))
+    (; nu, mu, rho) = to_si(Newtonian; nu, mu, rho)
     nu, mu, rho = mu === nothing ? promote(nu, nu*rho, rho) : promote(mu/rho, mu, rho)
     Newtonian(nu, mu, rho)
 end
@@ -70,6 +72,7 @@ function IdealGas(; cp, gamma, nu=nothing, mu=nothing, kappa=PrandtlNumber(0.7))
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("IdealGas takes one of `nu` and `mu`"))
     nu === nothing && !(mu isa Sutherland) && throw(ArgumentError(
         "IdealGas(mu=...) takes a law of the dynamic viscosity (Sutherland(...)); give a constant as nu"))
+    (; cp, gamma, nu, kappa) = to_si(IdealGas; cp, gamma, nu, kappa)
     cp, gamma = promote(cp, gamma)
     IdealGas(cp, gamma, something(nu, mu), kappa)
 end
@@ -80,11 +83,12 @@ end
 A solid of density `rho`; heat capacity `cp` and conductivity `kappa` constant or laws of the temperature
 (`MaterialCoefficients`, e.g. from `material_coefficients(Aluminium())`).
 """
-@kwdef struct ConductingSolid{T,C,K} <: AbstractMaterial
+struct ConductingSolid{T,C,K} <: AbstractMaterial
     rho::T
     cp::C
     kappa::K
 end
+ConductingSolid(; rho, cp, kappa) = ConductingSolid(values(to_si(ConductingSolid; rho, cp, kappa))...)
 
 """
     TwoPhaseMixture(; sigma=0.0, phases...)
@@ -98,7 +102,7 @@ struct TwoPhaseMixture{P<:NamedTuple,T} <: AbstractMaterial
 end
 function TwoPhaseMixture(; sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
-    TwoPhaseMixture(NamedTuple(phases), float(sigma))
+    TwoPhaseMixture(NamedTuple(phases), float(to_si(sigma, SI.surface_tension, "TwoPhaseMixture `sigma`")))
 end
 
 # a property given as a constant is a ConstantScalar; a law of the temperature, a field
@@ -128,8 +132,7 @@ _capacity_constants(rho, law) = (;)
 fields(::TwoPhaseMixture) = (rho=work_field(ScalarField; units=SI.density), rhof=work_field(FaceScalarField; units=SI.density),
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density)
-units(::Type{<:IdealGas}) = (cp=SI.specific_heat, viscosity=SI.kinematic_viscosity)
-units(::Type{<:IdealGas{<:Any,<:Sutherland}}) = (cp=SI.specific_heat,)
+units(::Type{<:IdealGas}) = (cp=SI.specific_heat, nu=SI.kinematic_viscosity, gamma=SI.dimensionless, kappa=SI.conductivity)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
 units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature)
 units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)

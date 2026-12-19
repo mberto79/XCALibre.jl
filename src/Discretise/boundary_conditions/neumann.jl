@@ -17,5 +17,6 @@ struct Neumann{P,V} <: AbstractNeumann
     patch::P
     value::V
 end
+units(::Type{<:Neumann}) = (value=SI.of_field/SI.distance,)
 
 @inline boundary_law(bc::Neumann, face, data, step) = Gradient(bc.value)

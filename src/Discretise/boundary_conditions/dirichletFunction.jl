@@ -28,6 +28,7 @@ struct DirichletFunction{P,V} <: AbstractDirichlet
     patch::P
     value::V
 end
+units(::Type{<:DirichletFunction}) = (value=SI.of_field,)
 
 adapt_value(value::XCALibreUserFunctor, mesh) = begin
     value

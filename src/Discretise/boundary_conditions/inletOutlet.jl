@@ -17,6 +17,7 @@ struct InletOutlet{P,V} <: AbstractBoundary
     patch::P
     value::V
 end
+units(::Type{<:InletOutlet}) = (value=SI.of_field,)
 
 InletOutlet(name::Symbol) = InletOutlet(name, 0)
 

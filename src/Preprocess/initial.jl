@@ -14,6 +14,7 @@ struct Box{V,T}
 end
 Box(lo, hi; inside, outside=zero(inside)) =
     Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), promote(_value(inside), _value(outside))...)
+units(::Type{<:Box}) = (lo=SI.distance, hi=SI.distance, inside=SI.of_field, outside=SI.of_field)
 (b::Box)(x) = all(b.lo .<= x .<= b.hi) ? b.inside : b.outside
 
 """
@@ -30,6 +31,7 @@ struct Sphere{V,R,T}
 end
 Sphere(centre, radius; inside, outside=zero(inside)) =
     Sphere(SVector{length(centre)}(float.(centre)), float(radius), promote(_value(inside), _value(outside))...)
+units(::Type{<:Sphere}) = (centre=SI.distance, radius=SI.distance, inside=SI.of_field, outside=SI.of_field)
 (s::Sphere{<:SVector{N}})(x) where N = norm(x[SOneTo(N)] - s.centre) <= s.radius ? s.inside : s.outside
 _value(x::Number) = float(x)
 _value(x::AbstractVector) = SVector{3}(float.(x))

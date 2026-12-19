@@ -162,7 +162,7 @@ AdaptiveTimeStepping(;
     maxAlphaCo=0.5,
     minShrink=0.1,
     maxGrow=1.2
-) = AdaptiveTimeStepping(promote(float(dt), maxCo, maxAlphaCo, minShrink, maxGrow)...)
+) = AdaptiveTimeStepping(promote(float(to_si(dt, SI.time, "Adaptive `initial`")), maxCo, maxAlphaCo, minShrink, maxGrow)...)
 
 # The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
 # and can be passed to GPU kernels.
@@ -250,6 +250,7 @@ function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write
     time_step === nothing || dt === nothing || throw(ArgumentError("give `dt` only (`time_step` is its 0.7 name)"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
     iterations === nothing && end_time === nothing && throw(ArgumentError("give `iterations`, or `end_time` for a transient run"))
+    (; dt, time_step, end_time) = to_si(Runtime; dt, time_step, end_time)
     iterations = something(iterations, typemax(Int))
     control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
     step = something(time_step, dt, 1) # a steady run counts iterations
@@ -265,6 +266,8 @@ A time step that follows the Courant number, from `initial`: each step aims at `
 Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
     AdaptiveTimeStepping(; dt=initial, maxCo=max_courant, maxAlphaCo=max_alpha_courant, minShrink=min_shrink,
         maxGrow=max_grow)
+
+units(::Type{<:Runtime}) = (dt=SI.time, time_step=SI.time, end_time=SI.time)
 
 _stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)

@@ -87,6 +87,7 @@ A schedule: once, at simulated time `t`.
 struct AtTime{T<:Real} <: AbstractSchedule
     t::T
 end
+AtTime(t::Number) = AtTime(to_si(t, SI.time, "AtTime"))
 
 """
     Iterations(n)
@@ -108,6 +109,7 @@ struct TimeInterval{T<:Real} <: AbstractSchedule
     t::T
     TimeInterval(t::T) where T<:Real = t > 0 ? new{T}(t) : throw(ArgumentError("TimeInterval(t) needs t > 0, got $t"))
 end
+TimeInterval(t::Number) = TimeInterval(to_si(t, SI.time, "TimeInterval"))
 
 # driver settings carried by Runtime until Simulation takes them as keywords
 struct RunControl{E,S,W,R}

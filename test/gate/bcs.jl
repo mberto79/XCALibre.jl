@@ -116,7 +116,7 @@ if TB.name === :cpu
         wall_value = SVector(0.5, -0.5, 1.0)
         wall, fixed = Wall(BP(1, fID:fID), wall_value), Dirichlet(BP(1, fID:fID), wall_value)
         rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
-            axis=SVector(0.0, 0.0, 1.0), rpm=60.0))
+            axis=SVector(0.0, 0.0, 1.0), omega=2π))
         slip, symmetry, extrapolated = Slip(BP(1, fID:fID), 0.0), Symmetry(BP(1, fID:fID), 0.0), Extrapolated(BP(1, fID:fID), 0.0)
         laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta
         vn = dot(U[cID], normal)*normal

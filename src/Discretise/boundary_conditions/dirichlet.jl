@@ -13,6 +13,7 @@ struct Dirichlet{P,V} <: AbstractDirichlet
     patch::P
     value::V
 end
+units(::Type{<:Dirichlet}) = (value=SI.of_field,)
 
 @inline boundary_law(bc::Dirichlet, face, data, step) = Value(bc.value)
 

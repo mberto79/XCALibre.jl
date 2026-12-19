@@ -17,6 +17,7 @@ struct FixedTemperature{P,V,E} <: AbstractDirichlet
     energy::E # the energy model, set when the BC binds to its energy variable
 end
 FixedTemperature(patch, T) = FixedTemperature(patch, T, nothing)
+units(::Type{<:FixedTemperature}) = (value=SI.temperature,)
 
 # the 0.7 converters, read from the material and the energy model instead; removed with the migration
 @kwdef struct Enthalpy{C,F}

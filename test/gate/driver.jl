@@ -414,3 +414,49 @@ if TB.name === :cpu
         end
     end
 end
+
+# NEW SECTION: units (host only: inputs are converted where they are written and at bind)
+using Unitful # outside the `if`: its macro must exist when the block is parsed
+using XCALibre.ModelFramework: to_si
+if TB.name === :cpu
+
+    # each kind of input: the quantity becomes its SI value; a wrong dimension is an error that names the input
+    sample(x, t, i) = SVector(U_IN, 0.0, 0.0)
+    @testset "units: $kind" for (kind, good, si, bad, named) ∈ (
+            ("scalar", () -> Newtonian(nu=15u"mm^2/s").nu, 1.5e-5, () -> Newtonian(nu=1u"Pa"), "Newtonian `nu`"),
+            ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), "U"; field=SI.velocity).value, [10.0, 0, 0],
+                () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), "U"; field=SI.velocity), "U `value`"),
+            ("function", () -> to_si(DirichletFunction(:left, sample), "U"; field=SI.velocity).value, sample,
+                () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), "U"; field=SI.velocity),
+                "U `value` is a function that returns quantities"),
+            ("temperature", () -> SensibleEnthalpy(Tref=25u"°C").Tref, 298.15, () -> FixedTemperature(:left, 1u"W") |>
+                bc -> to_si(bc, "he"; field=SI.specific_energy), "he `value`"),
+            ("mesh unit", () -> UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); unit=u"mm").node_coords,
+                UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); scale=0.001).node_coords,
+                () -> UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); unit=u"s"), "not a length"))
+        @test good() == si
+        @test_throws named bad()
+    end
+
+    # the same case given with units and in bare SI numbers; strict_units refuses the bare one
+    @testset "units: a case with and without units is the same" begin
+        _, config, _ = incompressible(TB; iterations=2, transient=true)
+        schemes = map(s -> Schemes(SteadyState(), s.divergence, s.laplacian, s.gradient, s.limiter), config.schemes)
+        # unit values whose SI value is exactly the bare one
+        function channel(units; kw...)
+            v(quantity, bare) = units ? quantity : bare
+            physics = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=v(10u"mm^2/s", 1e-5)),
+                domain=backend_mesh(TB, channel_mesh()))
+            boundaries = (U=[Dirichlet(:left, v([50, 0, 0]u"cm/s", [0.5, 0, 0])), Extrapolated(:right), Wall(:bottom),
+                    Symmetry(:top)], p=[Extrapolated(:left), Dirichlet(:right, v(0u"m^2/s^2", 0)), Wall(:bottom), Symmetry(:top)])
+            initial = (U=Box(v([0, 0, 0]u"mm", [0, 0, 0]), v([30, 20, 1]u"mm", [0.03, 0.02, 0.001]);
+                inside=v([20, 0, 0]u"cm/s", [0.2, 0, 0])),)
+            sim = Simulation(physics, Configuration(; schemes, config.solvers, boundaries, initial);
+                runtime=Runtime(iterations=2, dt=v(0.2u"ms", 2e-4)), output=nothing, kw...)
+            cd(() -> run!(sim), mktempdir())
+        end
+        a, b = channel(true; strict_units=true), channel(false)
+        @test all(n -> host_cells(TB, a.region.domain, a[n]) == host_cells(TB, b.region.domain, b[n]), (:U, :p))
+        @test_throws "strict_units: give the condition of `U` on :left `value` with units" channel(false; strict_units=true)
+    end
+end

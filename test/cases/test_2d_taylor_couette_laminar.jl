@@ -41,7 +41,7 @@ BCs = assign(
 @test typeof(BCs.U[1]) <: RotatingWall
 @test typeof(BCs.U[1].value.centre) <: SVector
 @test typeof(BCs.U[1].value.axis) <: SVector
-@test typeof(BCs.U[1].value.rpm) <: AbstractFloat
+@test typeof(BCs.U[1].value.omega) <: AbstractFloat
 
 schemes = (
     U = Schemes(divergence = Upwind),

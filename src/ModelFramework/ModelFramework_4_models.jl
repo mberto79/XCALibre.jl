@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like
+export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -19,6 +19,7 @@ Dimension(m, l, t, θ=0) = Dimension((m, l, t, θ, 0, 0, 0))
 const dimensionless = Dimension(0, 0, 0)
 const distance = Dimension(0, 1, 0)
 const frequency = Dimension(0, 0, -1)
+const time = Dimension(0, 0, 1)
 const velocity = Dimension(0, 1, -1)
 const temperature = Dimension(0, 0, 0, 1)
 const density = Dimension(1, -3, 0)
@@ -32,16 +33,87 @@ const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
 const surface_tension = Dimension(1, 0, -2)
+const heat_flux = Dimension(1, 0, -3)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
+Base.:/(a::Dimension, b::Dimension) = a*b^-1
+const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
+Base.show(io::IO, d::Dimension) = print(io, d == dimensionless ? "-" :
+    join((e == 1 ? s : "$s^$e" for (s, e) ∈ zip(symbols, d.exponents) if e != 0), "*"))
+
+# the dimension of the field a boundary or initial value is given for, times `factor` (a gradient: of_field/distance)
+struct OfField
+    factor::Dimension
+end
+const of_field = OfField(dimensionless)
+Base.:/(f::OfField, d::Dimension) = OfField(f.factor/d)
+end
+
+# NEW SECTION: inputs in SI
+
+# a bare number for an input with a dimension is an error in a simulation bound with `strict_units=true`
+const STRICT_UNITS = ScopedValue(false)
+
+# true for a Unitful quantity (XCALibreUnitfulExt)
+has_units(x) = false
+has_units(x::Union{Tuple,AbstractArray}) = any(has_units, x)
+has_units(x::AbstractArray{<:Real}) = false
+
+"""
+    to_si(x, dimension, name)
+
+`x` in SI: a bare number is SI already; a quantity (`using Unitful`) is checked against `dimension` and converted
+to SI in `Float64`, element-wise in a vector; a mismatch is an error that names the input `name`. Other values
+(functions, symbols, `nothing`) pass through. `dimension` is an `SI.Dimension` or `nothing` (undeclared).
+"""
+to_si(x, d, name) = x
+to_si(x::Real, d, name) = (STRICT_UNITS[] && !iszero(x) && d isa SI.Dimension && d != SI.dimensionless && throw(ArgumentError(
+    "strict_units: give $name with units, in $d (e.g. `$x*u\"$d\"`)")); x)
+function to_si(x::Union{Tuple,AbstractArray}, d, name)
+    has_units(x) && !all(has_units, x) && throw(ArgumentError(
+        "$name mixes quantities and bare numbers: give every component with units, e.g. `[10, 0, 0]u\"m/s\"`"))
+    map(v -> to_si(v, d, name), x)
+end
+"""
+    to_si(T::Type; keywords...)
+
+The keyword inputs of a `T` in SI, each by the dimension `units(T)` declares for it (`to_si(Newtonian; nu, rho)`).
+"""
+to_si(::Type{T}; kwargs...) where T =
+    NamedTuple{keys(kwargs)}(map((n, v) -> to_si(v, get(units(T), n, nothing), "$(nameof(T)) `$n`"), keys(kwargs), values(values(kwargs))))
+
+_resolved(d, field) = d
+_resolved(f::SI.OfField, field::SI.Dimension) = field*f.factor
+_resolved(f::SI.OfField, ::Nothing) = nothing
+
+"""
+    to_si(object, name; field=nothing)
+
+`object` with each parameter its type declares in `units` converted by `to_si(x, dimension, name)`; a parameter
+declared `SI.of_field` takes the dimension `field` of the field it is given for. A quantity in a parameter
+without a declared dimension is an error.
+"""
+function to_si(obj::T, name; field=nothing) where T
+    declared = units(T)
+    nested(v) = !isempty(units(typeof(v)))
+    isempty(declared) && !any(n -> (v = getfield(obj, n); has_units(v) || nested(v)), fieldnames(T)) && return obj
+    values = map(fieldnames(T)) do n
+        v = getfield(obj, n)
+        haskey(declared, n) ? to_si(v, _resolved(declared[n], field), "$name `$n`") :
+            nested(v) ? to_si(v, "$name `$n`"; field) :
+            has_units(v) ? throw(ArgumentError("$name `$n` takes no units")) : v
+    end
+    ConstructionBase.constructorof(T)(values...)
 end
 
 """
-    units(::Type{<:AbstractModel})
+    units(::Type)
 
-The dimensions of a model's parameters by name (`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`);
-a parameter not listed is dimensionless. Default none.
+The dimensions of the parameters of a model, boundary condition or other input by name
+(`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`), which `to_si` converts quantities to;
+`SI.of_field` is the dimension of the field a value is given for. A parameter not listed takes no units.
+Default none.
 """
 units(::Type) = (;)
 

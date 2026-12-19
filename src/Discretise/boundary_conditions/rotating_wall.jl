@@ -1,14 +1,11 @@
 export RotatingWall
 
 """
-    RotatingWall <: AbstractPhysicalConstraint
+    RotatingWall(patch; omega, centre, axis)
+    RotatingWall(patch; rpm, centre, axis)
 
-RotatingWall boundary condition model for no-slip  for rotating RotatingWalls (rotating around an axis). It has been strictly implemented to work with vectors only. 
-
-# Inputs
-- `rpm` provides the rotating speed (internally converted to radian/second)
-- `centre` vector indicating the location of the rotation centre e.g. [0,0,0]
-- `axis` unit vector indicating the rotation axis e.g. [1,0,0]
+No-slip wall rotating about `axis` through `centre`, at the angular velocity `omega` (rad/s, or a quantity such
+as `100u"rpm"`) or `rpm` revolutions per minute. Vector fields only.
 
 # Example
     RotatingWall(:inner_wall, rpm=100, centre=[0,0,0], axis=[0,0,1])
@@ -18,31 +15,26 @@ struct RotatingWall{P,V} <: AbstractPhysicalConstraint
     value::V
 end
 
-@kwdef struct RotatingWallValue{V,F}
-    centre::V 
-    axis::V 
-    rpm::F 
+@kwdef struct RotatingWallValue{C,A,F}
+    centre::C
+    axis::A
+    omega::F
 end
+units(::Type{<:RotatingWallValue}) = (centre=SI.distance, axis=SI.dimensionless, omega=SI.frequency)
 
-@inline (value::RotatingWallValue)(face) = begin
-    (; centre, axis, rpm) = value 
-    omega = 2π*rpm/60 
-    velocity = -omega*(face.centre - centre) × axis # /norm(axis)
-    return velocity
-end
+@inline (value::RotatingWallValue)(face) = -value.omega*(face.centre - value.centre) × value.axis
 
 adapt_value(value::RotatingWallValue, mesh) = begin
     F = value_type(mesh)
-    (; centre, axis, rpm) = value 
+    (; centre, axis, omega) = value
     @assert length(centre) == 3 "Centre must be provided as a vector e.g. [0,0,0]"
     @assert length(axis) == 3 "axis must be provided as a vector e.g. [1,0,0]"
-    centre = SVector{3,F}(centre)
-    axis = SVector{3,F}(axis)
-    RotatingWallValue(centre=centre, axis=axis, rpm=F(rpm))
+    RotatingWallValue(centre=SVector{3,F}(centre), axis=SVector{3,F}(axis), omega=F(omega))
 end
 
-RotatingWall(name::Symbol; centre, axis, rpm) = begin
-    RotatingWall(name, RotatingWallValue(centre, axis, rpm))
+function RotatingWall(name::Symbol; centre, axis, rpm=nothing, omega=nothing)
+    (rpm === nothing) == (omega === nothing) && throw(ArgumentError("RotatingWall takes one of `omega` (rad/s) and `rpm`"))
+    RotatingWall(name, RotatingWallValue(centre, axis, omega === nothing ? 2π*rpm/60 : omega))
 end
 
 @inline boundary_law(bc::RotatingWall, face, data, step) = Value(bc.value(face))

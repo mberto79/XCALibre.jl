@@ -15,6 +15,8 @@ using XCALibre.Fields
 using XCALibre.Calculate
 using XCALibre.Discretise
 using XCALibre.ModelPhysics
+import XCALibre.ModelFramework: units
+using XCALibre.ModelFramework: SI
 # using XCALibre.Turbulence
 
 include("setFields.jl")

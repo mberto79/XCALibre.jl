@@ -1,3 +1,6 @@
+using XCALibre.ModelFramework: STRICT_UNITS, units
+using ScopedValues: with
+
 # NEW SECTION: bind checks of the parts of Physics (section 12.1), each error listing the valid choices
 
 const _GIVES_T = "SensibleEnthalpy() or InternalEnergy() (TotalEnergy() with Godunov())"
@@ -58,13 +61,16 @@ _material_hint(flow) = "Newtonian(...)"
 
 """
     Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
-        restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false)
+        restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
+    strict_units=false)
 
 Binds the case: creates the fields of every part of `model` on its mesh, applies `config.initial`, binds the
 boundary conditions and sets up the algorithm (`config.algorithm`, or `default_algorithm(model)`); `run!(sim)`
 runs it, `sim[:U]` reads a field. `runtime` is a `Runtime`; `output` an `Output` or `nothing`; `monitors` a
 collection of monitors; `checkpoint` a `Checkpoint`; `restart` `LatestCheckpoint()` or a checkpoint directory.
-The backend is the mesh's: `backend=CPU(static=true)` and `workgroup` override it.
+The backend is the mesh's: `backend=CPU(static=true)` and `workgroup` override it. Boundary and initial values
+given as quantities (`using Unitful`) are converted to SI in the dimension of their field; `strict_units=true` makes a
+bare non-zero number for them an error.
 """
 function Driver.Simulation(model::Physics, config::Configuration; kwargs...)
     config.runtime === nothing || return _launched_legacy(model, config; kwargs...)
@@ -72,14 +78,17 @@ function Driver.Simulation(model::Physics, config::Configuration; kwargs...)
 end
 
 function _native_simulation(model, config; runtime, output=Output(), monitors=(), checkpoint=nothing, restart=nothing,
-        directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false, petsc_options="")
+        directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false, petsc_options="",
+        strict_units=false)
     mesh = model.domain
     hardware = Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
     time = something(config.time, default_time(model.time))
+    case = Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries, config.initial, time)
     Driver._launched(hardware) do
-        case_simulation(model, Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries,
-            config.initial, time); runtime, hardware, output, monitors, checkpoint,
-            restart, directory, progress, overwrite, options=(; petsc_options))
+        with(STRICT_UNITS => strict_units) do
+            case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory, progress,
+                overwrite, options=(; petsc_options))
+        end
     end
 end
 
@@ -107,7 +116,7 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
     model.flow === nothing || for (n, spec) ∈ pairs(ModelFramework.fields(params(model.flow))) # the flow is no region model yet
         region.declarations[n] = spec
     end
-    _initial!(region, case.initial)
+    _initial!(region, case.initial, _field_units(model))
     output === nothing || foreach(((n, f),) -> output!(region, n, f), something(written, _written(model)))
     sim = Simulation(region, algorithm; runtime, options, transient, hardware, progress, output, monitors, checkpoint,
         restart, overwrite, directory, outer_loops=something(outer_loops, runtime.control.outer_loops))
@@ -144,7 +153,11 @@ function _bind_boundaries(boundaries, m::Physics)
     pairs = Dict{PeriodicPair,Tuple}()
     expand(p::PeriodicPair) = get!(() -> periodic_pair(p, m.domain), pairs, p)
     expand(bc) = (bc,)
-    bcs = assign(map(bcs -> _expanded(expand, bcs), boundaries); region=m.domain)
+    dims = _field_units(m)
+    in_si(n, bcs::AbstractVector) = [to_si(bc, "the condition of `$n`$(_on(bc))"; field=get(dims, n, nothing)) for bc ∈ bcs]
+    in_si(n, bcs::Tuple) = bcs
+    bcs = assign(map(bcs -> _expanded(expand, bcs), NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries), values(boundaries))));
+        region=m.domain)
     NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
 end
 bind_parts(bc, name, m) = bc
@@ -152,6 +165,11 @@ bind_parts(bc::FixedTemperature, name, m) =
     name === ModelPhysics.energy_variable(params(m.energy)) ? FixedTemperature(bc.patch, bc.value, params(m.energy)) : bc
 _expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
 _expanded(expand, bcs::Tuple) = bcs # bound already (0.7 `assign`)
+_on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
+
+# the dimension of each field the parts of a declared model own, by name
+_field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m.turbulence, m.energy, m.models...)
+    if part isa Declared for (n, s) ∈ pairs(ModelFramework.fields(part.params)) if s isa FieldSpec && s.units isa SI.Dimension)
 
 # the sources of each field bound to the mesh: rotating zones become the frames of the MRF algorithm
 _bind_sources(m::Physics) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy,
@@ -161,18 +179,20 @@ _bind_source(s, mesh) = s
 
 # NEW SECTION: initial values
 
-function _initial!(region, initial)
+function _initial!(region, initial, dims=Dict{Symbol,SI.Dimension}())
     for n ∈ keys(initial)
         haskey(region.fields, n) || throw(ArgumentError("initial value of `$n`, which the case does not have: it has " *
             join(keys(region.fields), ", ")))
     end
     haskey(initial, :he) && throw(ArgumentError("give the initial temperature, `initial = (T = ...,)`: the energy " *
         "model fills `he` from it"))
+    initial = map(n -> _in_si(initial[n], "the initial value of `$n`", get(dims, n, nothing)), NamedTuple{keys(initial)}(keys(initial)))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end
 _initial_value!(n, v, region) = Preprocess.initial_value!(Simulate.region_mesh(region), region.fields[n], v)
 _initial_value!(n, ::PotentialFlow, region) = nothing
+_in_si(v, name, field) = isempty(units(typeof(v))) ? to_si(v, field, name) : to_si(v, name; field)
 
 function _potential_flow!(n, v, region)
     n === :U || throw(ArgumentError("PotentialFlow() is an initial velocity: give it as `initial = (U = PotentialFlow(),)`"))
@@ -186,4 +206,5 @@ end
 Sets field `name` of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
 `x -> ...` (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or, for `U`, `PotentialFlow()`.
 """
-Fields.initialise!(sim::Simulation, name::Symbol, value) = (_initial!(sim.region, NamedTuple{(name,)}((value,))); sim)
+Fields.initialise!(sim::Simulation, name::Symbol, value) =
+    (_initial!(sim.region, NamedTuple{(name,)}((value,)), Dict(name => field_units(sim.region, name))); sim)

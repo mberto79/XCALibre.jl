@@ -25,9 +25,12 @@ struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
     format::O
     state::W # the bound inputs (gradient, densities, conditions), set by setup
 end
-Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
-    stop=nothing, name=nothing, format=CSV()) =
+function Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
+        stop=nothing, name=nothing, format=CSV())
+    (; rho, p_ref, point) = to_si(Forces; rho, p_ref, point)
     Forces(_patches(patch), rho, p_ref, SVector{3}(point...), every, start, stop, name, format, nothing)
+end
+units(::Type{<:Forces}) = (rho=SI.density, point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 

@@ -8,10 +8,11 @@ Energy as the sensible enthalpy `he = cp (T - Tref)` of a compressible flow, wit
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived), and the face values and
 work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve.
 """
-@kwdef struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
+struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
     Tref::T
-    T_limits::L = nothing
+    T_limits::L
 end
+SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(values(to_si(SensibleEnthalpy; Tref, T_limits))...)
 
 """
     InternalEnergy(; Tref, T_limits=nothing)
@@ -20,10 +21,11 @@ Energy as the internal energy `he = cv (T - Tref)`, `cv = cp/γ`, with the press
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). `T_limits = (Tmin, Tmax)` clamps
 the temperature after each energy solve.
 """
-@kwdef struct InternalEnergy{T,L} <: AbstractEnergyModel
+struct InternalEnergy{T,L} <: AbstractEnergyModel
     Tref::T
-    T_limits::L = nothing
+    T_limits::L
 end
+InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(values(to_si(InternalEnergy; Tref, T_limits))...)
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
 units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)

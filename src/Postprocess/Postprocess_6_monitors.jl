@@ -29,10 +29,13 @@ function ForceCoefficients(patch; Uref, Aref, lref=1.0, rho=nothing, p_ref=0.0, 
         drag=SVector(1.0, 0.0, 0.0), lift=SVector(0.0, 1.0, 0.0), every=Iterations(1), start=nothing, stop=nothing,
         name=nothing, format=CSV())
     f = Forces(patch; rho, p_ref, point)
+    (; Uref, Aref, lref, rho) = to_si(ForceCoefficients; Uref, Aref, lref, rho)
     n = something(name, "coefficients_" * join(_patches_of(f.patch), '_'))
     ForceCoefficients(f, promote(Float64(Uref), Float64(Aref), Float64(lref))..., rho === nothing ? nothing : Float64(rho),
         SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
 end
+
+units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance, rho=SI.density)
 
 function setup(m::ForceCoefficients, region)
     rho = something(m.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :

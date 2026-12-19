@@ -39,12 +39,10 @@ potential_flow!
 Call it after `initialise!` and before `run!`:
 
 ```julia
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
 potential_flow!(model, config; ncorrectors=5)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true))
 ```
 
 On meshes with appreciable non-orthogonality, pass `ncorrectors` to run non-orthogonal correctors on the potential equation. Set it to zero for orthogonal meshes.
@@ -147,7 +145,7 @@ run!()
 `run!` shows a progress bar with the current iteration and residuals. Pass `progress=false` to turn it off:
 
 ```julia
-residuals = run!(model, config; progress=false)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, progress = false))
 ```
 
 We recommend `progress=false` for large-scale runs that are not on a local PC, such as batch jobs on a cluster, where the progress bar only fills the job's log. The residual history returned by `run!` is the same either way.
@@ -157,7 +155,7 @@ The momentum equation of every flow solver carries the full viscous stress, ∇�
 The steady solvers (`simple!` for `Incompressible` fluids and `csimple!` for `Compressible` and `WeaklyCompressible` fluids, used by `run!` for `Steady()` models) offer a consistent (SIMPLEC) pressure–velocity coupling. By default, the pressure equation and the velocity correction use rD = V/a_P, the inverse diagonal coefficient of the under-relaxed momentum matrix. Because a_P grows as the velocity relaxation factor α_U decreases, rD scales roughly with α_U, so the pressure correction is over-damped and has to be compensated by pressure under-relaxation. With `consistent=true` the pressure Laplacian and the velocity and face-flux corrections use rDt = V/(a_P + Σ a_N), the inverse row sum of the momentum matrix, which does not shrink with α_U; the extra terms (rDt - rD)∇p are added to the predicted velocity and face fluxes, so the converged solution is the same. Incompressible runs then need little or no pressure under-relaxation. In compressible flow the weak Laplacian of the default coupling also loses weight against the compressibility term ∇·(ψ ((H/a_P)·S) p) of a `Compressible` fluid; in transonic flow this can amplify round-off from one iteration to the next until the run diverges, even for a uniform free stream on some meshes. The consistent coupling keeps the Laplacian's weight and is worth trying when a steady transonic run diverges. The option works on distributed meshes with `simple!`:
 
 ```julia
-residuals = run!(model, config; consistent=true)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true))
 ```
 
 It is off by default, which leaves earlier results unchanged. The transient solvers do not take this option.
@@ -170,7 +168,7 @@ It should be noted that when running a simulation with `run!`, the solution fiel
 A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=Checkpoint(every=Iterations(1000), keep=2)` (or `every=WallTime(minutes=30)`) writes the state of the run under `checkpoints/<iteration>/`, and again when the run ends; `restart=LatestCheckpoint()` (or `restart="checkpoints/<iteration>"`) continues from it with the same iteration and time numbering, as if the run had not stopped. `log.txt`, `residuals.csv` and the monitor files are cut back to the checkpoint and continued. The resumed run repeats the uninterrupted one to the bit (on a distributed mesh, a PETSc `AMG(refresh>1)` preconditioner is rebuilt from the checkpoint and the run agrees to the solver tolerance); numerical settings other than the time scheme may be changed in between (the log lists them); the mesh and the number of ranks may not. A distributed run writes each rank's part under `checkpoints/processor<rank>/<iteration>/`; `latest` is updated only once every part is complete, so a run killed while writing leaves the previous checkpoint usable.
 
 ```julia
-run!(model, config; checkpoint=Checkpoint(every=Iterations(1000)), restart=LatestCheckpoint())
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))
 ```
 
 In some cases, it may be desirable to solve a problem with a steady solver and use the solution to run transient simulations. This is possible using the `change` function.

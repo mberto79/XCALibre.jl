@@ -304,15 +304,11 @@ nu = 1e-3
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
 
-BCs = assign(
-    region = mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -326,7 +322,6 @@ BCs = assign(
             Symmetry(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -346,22 +341,19 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     p = Schemes()
 )
 
-runtime = Runtime(iterations = 5, write_interval = -1, time_step = 1)
-hardware = Hardware(backend = CPU(), workgroup = 1024)
+runtime = Runtime(iterations = 5)
 
 config = Configuration(
-    solvers = solvers, schemes = schemes, runtime = runtime, hardware = hardware, boundaries = BCs)
+    solvers = solvers, schemes = schemes, boundaries = BCs, initial = (U = velocity, p = 0.0))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
 
-is_root() && println("final pressure residual ", residuals.p[end])
+is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
 
 # output
 
@@ -401,7 +393,7 @@ to a written iteration (steady), time (transient) or time-directory name, and `i
 where the run should stop:
 
 ```julia
-residuals = run!(model, config; output=OpenFOAM(), restart=500)   # resumes after iteration 500
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, restart = 500))   # resumes after iteration 500
 ```
 
 The resumed run reads every field of the run that was written (velocity, pressure, turbulence
@@ -475,7 +467,7 @@ solve. Use it for anything the list above does not cover. It overrides the mappe
 also names a type for a solver or preconditioner that has no mapping:
 
 ```julia
-run!(model, config; petsc_options="-pc_type sor -ksp_monitor")
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
 ```
 
 To configure one equation differently, pass a named tuple keyed by the equation's label instead:
@@ -483,7 +475,7 @@ To configure one equation differently, pass a named tuple keyed by the equation'
 equation only, after `all`:
 
 ```julia
-run!(model, config; petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu"))
+sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
 ```
 
 PETSc also reads these options at start-up, so options that must be set before PETSc initialises,

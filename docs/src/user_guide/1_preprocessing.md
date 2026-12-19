@@ -97,7 +97,6 @@ CPU Example
 ```julia
 mesh = # call function to load mesh e.g. UNV2_mesh, UNV3_mesh or FOAM3D_mesh
 backend = CPU()
-activate_multithread(backend)
 mesh_dev = mesh # dummy reference to emphasise the mesh in on our chosen dev (or backend)
 ```
 
@@ -110,7 +109,7 @@ using ThreadPinning
 pinthreads(:cores)                              # threads must stay on their cores
 mesh = # call function to load mesh e.g. UNV3_mesh or FOAM3D_mesh
 backend = CPU(static=true)                      # chunk c of every loop runs on thread c
-activate_multithread(backend)                   # fields and equations are built with this backend
+                   # fields and equations are built with this backend
 mesh = first_touch(mesh)                        # place the mesh itself
 mesh_dev = mesh
 ```

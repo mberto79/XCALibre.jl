@@ -73,31 +73,12 @@ Adapt.@adapt_structure Inflow
     return @inbounds SVector{3}(velocity[1], velocity[2], velocity[3])
 end
 
-# import XCALibre.Discretise: update_boundary!
-
-XCALibre.Discretise.update_user_boundary!(
-    BC::DirichletFunction{I,V,R}, faces, cells, facesID_range, time, config
-    ) where{I,V<:Inflow,R} = 
-begin
-
-    (; hardware) = config
-    (; backend, workgroup) = hardware
-
-    kernel_range = length(facesID_range)
-    kernel! = _update_user_boundary!(backend, workgroup, kernel_range)
-    kernel!(BC, faces, cells, facesID_range, time, ndrange=kernel_range)
-    KernelAbstractions.synchronize(backend)
-
-    (; output, input, U, network, xdir) = BC.value
-    output .= U.*network(input).*xdir # convert to vector
-end
-
-@kernel function _update_user_boundary!(BC, faces, cells, facesID_range, time)
-    i = @index(Global)
-    startID = facesID_range[1]
-    fID = i + startID - 1
-    coords = faces[fID].centre
-    BC.value.input[i] = coords[2]/BC.value.H # scale coordinates
+# the inlet profile from the network, at start-up and every outer pass
+function XCALibre.Discretise.prepare!(bc::DirichletFunction{P,<:Inflow}, patch, data, clock) where P
+    (; output, input, H, U, network, xdir) = bc.value
+    input[1, :] .= getindex.(Array(patch.centres), 2) ./ H # scaled y of the face centres
+    output .= U.*network(input).*xdir
+    nothing
 end
 
 

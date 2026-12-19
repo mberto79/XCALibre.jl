@@ -20,13 +20,12 @@ mesh_file = joinpath(grids_dir, grid)
 
 mesh = FOAM3D_mesh(mesh_file, scale=1, integer_type=Int64, float_type=Float64)
 
-# Select backend and setup hardware
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
-# backend = CUDABackend() # ru non NVIDIA GPUs
+# Select the backend
+backend = CPU()
+# backend = CUDABackend() # run on NVIDIA GPUs
 # backend = ROCBackend() # run on AMD GPUs
-hardware = Hardware(backend=backend, workgroup=workgroup)
 
-mesh_dev = adapt(CPU(), mesh)
+mesh_dev = adapt(backend, mesh)
 
 u_mag = 69.44
 velocity = [u_mag, 0.0, 0.0]
@@ -36,10 +35,9 @@ k_inlet = 0.723
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{KOmegaSST}(walls=(:bump,)),
-    # turbulence = RANS{KOmega}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
+    turbulence = KOmegaSST(),
+    # turbulence = KOmega(),
     domain = mesh_dev
     )
 
@@ -60,9 +58,7 @@ group_bcs_omega = group_bcs_U
 group_bcs_nut = group_bcs_U
 
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Zerogradient(:outlet),
@@ -99,14 +95,13 @@ BCs = assign(
             group_bcs_nut...,
         ],
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Upwind),
-    p = Schemes(divergence=Upwind),
+    U = Schemes(divergence=Upwind()),
+    p = Schemes(divergence=Upwind()),
     y = Schemes(),
-    k = Schemes(divergence=Upwind),
-    omega = Schemes(divergence=Upwind)
+    k = Schemes(divergence=Upwind()),
+    omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
@@ -149,21 +144,16 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=5000, write_interval=100, time_step=1)
-runtime = Runtime(iterations=1, write_interval=1, time_step=1) #hide
+runtime = Runtime(iterations=5000)
+runtime = Runtime(iterations=1) #hide
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
-initialise!(model.turbulence.k, k_inlet)
-initialise!(model.turbulence.omega, ω_inlet)
-initialise!(model.turbulence.nut, k_inlet/ω_inlet)
 
-residuals = run!(model, config, output=OpenFOAM())
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1), format = OpenFOAM())))
 
 
 # output

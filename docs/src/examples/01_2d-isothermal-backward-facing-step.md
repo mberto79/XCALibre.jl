@@ -20,13 +20,12 @@ mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-# Select backend and setup hardware
+# Select the backend
 backend = CPU()
-# backend = CUDABackend() # ru non NVIDIA GPUs
+# backend = CUDABackend() # run on NVIDIA GPUs
 # backend = ROCBackend() # run on AMD GPUs
 
-hardware = Hardware(backend=backend, workgroup=1024)
-# hardware = Hardware(backend=backend, workgroup=32) # use for GPU backends
+# workgroup = 32 # give Simulation(...; workgroup) on GPU backends
 
 mesh_dev = mesh # use this line to run on CPU
 # mesh_dev = adapt(backend, mesh)  # Uncomment to run on GPU 
@@ -37,15 +36,11 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -59,10 +54,9 @@ BCs = assign(
             Wall(:top)
         ]
     )
-)
 
 schemes = (
-    U = Schemes(divergence = Linear),
+    U = Schemes(divergence = Linear()),
     p = Schemes() # no input provided (will use defaults)
 )
 
@@ -85,16 +79,16 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=2000, time_step=1, write_interval=2000)
-runtime = Runtime(iterations=1, time_step=1, write_interval=-1) # hide
+runtime = Runtime(iterations=2000)
+runtime = Runtime(iterations=1) # hide
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config);
+output = Output(every = Iterations(2000))
+output = nothing # hide
+sim = run!(Simulation(model, config; runtime, output));
 
 
 # output

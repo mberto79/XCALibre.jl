@@ -23,7 +23,7 @@ FieldAverage
 Once created this is simply passed to the `Configuration` object as an extra argument with the keyword `postprocess`. For example to average the velocity field over the whole simulation, 
 ```julia
 postprocess = FieldAverage(model.momentum.U; name = "U_mean")
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs, postprocess=postprocess)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs)
 ```
 The rest of the case would remain exactly the same. 
 ### Example: Calculate field RMS 
@@ -34,7 +34,7 @@ FieldRMS
 The RMS of the velocity field can be easily calculated by creating an instance of `FieldRMS` and passing it to the `Configuration` object with the keyword `postprocess`, with the rest of the case remaining unchanged.
 ```julia
 postprocess = FieldRMS(model.momentum.U; name = "U_rms")
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs, postprocess=postprocess)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs)
 ```
 ## Example: Calculate the Reynolds Stress Tensor
 The Reynolds Stress Tensor can be obtained using the constructor `ReynoldsStress`, which has to be passed to the `Configuration` object. 
@@ -54,7 +54,7 @@ Probe
 For example to probe velocity at location `[1.0, 2.0, 3.0]`:
 ```julia
 postprocess = Probe(model.momentum.U, mesh; location=[1.0, 2.0, 3.0], name="velocity probe at [1,2,3]")
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs, postprocess=postprocess)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs)
 ```
 On a distributed mesh pass the distributed mesh and create the probe on every rank; the rank that
 owns the nearest cell samples it and rank 0 writes the file.
@@ -63,7 +63,7 @@ owns the nearest cell samples it and rank 0 writes the file.
 To post-process multiple fields as a time, a vector of objects can be passed instead e.g. 
 ```julia
 postprocess = [FieldRMS(model.momentum.U; name = "U_rms"), FieldAverage(model.momentum.U; name = "U_mean"), FieldAverage(model.momentum.p; name = "p_mean")]
-config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs, postprocess=postprocess)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs)
 ```
 
 
@@ -121,7 +121,7 @@ A run can stop on a monitored value, by the name of its series: `Converged` when
 when it is small enough. A tuple stops when all its criteria are met:
 
 ```julia
-runtime = Runtime(iterations=5000, time_step=1, write_interval=500,
+runtime = Runtime(iterations=5000,
     stop_when=(Converged(), Converged(:coefficients_cylinder, :Cd; window=200, rtol=1e-4)))
 postprocess = [ForceCoefficients(:cylinder; Uref=1.0, Aref=0.1), MassBalance()]
 ```

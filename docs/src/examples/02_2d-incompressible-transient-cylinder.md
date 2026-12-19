@@ -35,15 +35,11 @@ Re = (0.2*velocity[1])/nu
 
 model = Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
                 Dirichlet(:inlet, velocity),
                 Extrapolated(:outlet),
@@ -59,7 +55,6 @@ BCs = assign(
                 Extrapolated(:top)
         ]
     )
-)
 
 solvers = (
     U = SolverSetup(
@@ -81,27 +76,26 @@ solvers = (
 )
 
 schemes = (
-    U = Schemes(time=Euler, divergence=LUST, gradient=Gauss),
-    p = Schemes(time=Euler, gradient=Gauss)
+    U = Schemes(divergence=LUST(), gradient=Gauss()),
+    p = Schemes(gradient=Gauss())
 )
 
 
-runtime = Runtime(iterations=1000, write_interval=50, time_step=0.005) 
-runtime = Runtime(iterations=1, write_interval=-1, time_step=0.005) # hide
+runtime = Runtime(iterations=1000, dt=0.005) 
+runtime = Runtime(iterations=1, dt=0.005) # hide
 
 
-hardware = Hardware(backend=CPU(), workgroup=1024)
-# hardware = Hardware(backend=CUDABackend(), workgroup=32) # uncomment to run on GPU
+# backend = CUDABackend(); workgroup = 32 # uncomment to run on GPU
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
 
 GC.gc(true)
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 0.0)
 
-residuals = run!(model, config)
+output = Output(every = Iterations(50))
+output = nothing # hide
+sim = run!(Simulation(model, config; runtime, output))
 
 # output
 

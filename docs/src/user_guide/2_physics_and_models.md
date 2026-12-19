@@ -204,33 +204,33 @@ print_tree(AbstractTurbulenceModel) # hide
 
 Laminar model: no user input is required. This is a dummy model that does not contribute to the momentum equation.
 ```julia
-RANS{Laminar}() # only constructor needed
+nothing # only constructor needed
 ```
 
 KOmega model: the standard 2 equation Wilcox model coefficients are passed by default. This model solves 2 transport equations for the turbulent kinetic energy and the specific dissipation rate,  `k` and `omega`, respectively. Subsequently, `k` and `omega` are used to update the turbulent eddy viscosity, `nut`. These 3 fields must be provided with boundary conditions. 
 ```julia
-RANS{KOmega}() # will set the default coefficient values shown below
-RANS{KOmega}(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) # set defaults
-RANS{KOmega}(β1=0.075) # user can choose to change a single coefficient
+KOmega() # will set the default coefficient values shown below
+KOmega(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) # set defaults
+KOmega(β1=0.075) # user can choose to change a single coefficient
 ```
 KOmegaLKE model: the user must provide a reference turbulence intensity (`Tu`) and a tuple of symbols specifying wall boundaries. This model uses 3 equations (`k`, `kl`, `omega`) to update the eddy viscosity (`nut`). These fields must be provided with boundary conditions.
 ```julia
-RANS{KOmegaLKE}(; Tu::Number, walls::Tuple) # no defaults defined
-RANS{KOmegaLKE}(Tu = 0.01, walls=(:cylinder,)) # user should provide information for Tu and walls
+KOmegaLKE(; Tu::Number, walls::Tuple) # no defaults defined
+KOmegaLKE(Tu = 0.01) # user should provide information for Tu and walls
 ```
 
 KOmegaSST model: the user must provide a tuple of symbols specifying wall boundaries; the model coefficients have defaults.
 ```julia
-RANS{KOmegaSST}(walls=(:wall,))
+KOmegaSST()
 ```
 
 #### Wall distance
 
 `KOmegaSST` and `KOmegaLKE` use the distance to the nearest wall, `y`, computed once when the run starts from the patches given in `walls`. The method is chosen with the `wall_distance` keyword:
 ```julia
-RANS{KOmegaSST}(walls=(:wall,))                                      # MeshWave() (default)
-RANS{KOmegaSST}(walls=(:wall,), wall_distance=Poisson())             # Poisson distance
-RANS{KOmegaLKE}(Tu=0.01, walls=(:cylinder,), wall_distance=Poisson(iterations=2000))
+KOmegaSST()                                      # MeshWave() (default)
+KOmegaSST(wall_distance=Poisson())             # Poisson distance
+KOmegaLKE(Tu=0.01, wall_distance=Poisson(iterations=2000))
 ```
 - `MeshWave()`: each cell carries the location of its nearest wall point and the straight-line distance to it. Cells touching a wall start from the exact closest point on the wall faces through their nodes; sweeps over the internal faces then let each cell take a neighbour's wall point whenever it is closer, until no cell changes. Exact on meshes aligned with the walls and at convex corners, and works unchanged on distributed meshes.
 - `Poisson(; iterations=1000)`: y from the solution φ of ∇²φ = -1 with φ = 0 on the walls, y = -|∇φ| + √(|∇φ|² + 2φ). Exact for a single plane wall but inaccurate away from walls; it needs `y` entries in `solvers` and `schemes`.
@@ -251,29 +251,29 @@ LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics`
 
 Laminar model: no user input is required. This is a dummy model that does not contribute to the momentum equation. It can be used to carry out LES simulations of laminar flows. For sufficiently refined grids, this model can be used for DNS simulations. Since `XCALibre.jl` is a Finite Volume Method solver, for complex geometries the simulation should be regarded as a quasi-DNS simulation. For second order accurate DNS simulations very high quality hex grids should be used.
 ```julia
-LES{Laminar}() # only constructor needed
+Laminar() # only constructor needed
 ```
 
 Smagorinsky model: the standard model constant is passed by default. Boundary conditions for `nut` must be provided, generally zero gradient conditions work well. No special wall functions for `nut` in LES mode are available.
 ```julia
-LES{Smagorinsky}() # default constructor will use value below
-LES{Smagorinsky}(; C=0.15) # default value provided by default
-LES{Smagorinsky}(C=0.1) # user selected value
+Smagorinsky() # default constructor will use value below
+Smagorinsky(; C=0.15) # default value provided by default
+Smagorinsky(C=0.1) # user selected value
 ```
 
 WALE model: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999), with the standard model constant passed by default. Unlike the Smagorinsky model, the eddy viscosity vanishes in pure shear and scales correctly near walls without the need for damping functions. Boundary conditions for `nut` must be provided, generally zero gradient conditions work well.
 ```julia
-LES{WALE}() # default constructor will use value below
-LES{WALE}(; C=0.325) # default value provided by default
-LES{WALE}(C=0.5) # user selected value
+WALE() # default constructor will use value below
+WALE(; C=0.325) # default value provided by default
+WALE(C=0.5) # user selected value
 ```
 
 For example, an incompressible LES simulation with the `Smagorinsky` model can be specified as
 ```julia
 Physics(
     time = Transient(),
-    fluid = Fluid{Incompressible}(nu=1e-5),
-    turbulence = LES{Smagorinsky}(),
+    flow = Incompressible(), material = Newtonian(nu=1e-5),
+    turbulence = Smagorinsky(),
 )
 ```
 
@@ -296,13 +296,13 @@ print_tree(AbstractEnergyModel) # hide
 
 Isothermal model: assumes temperature effects are negligible. Used for incompressible solvers.
 ```julia
-Energy{Isothermal}() # default constructor
+Isothermal() # default constructor
 ```
 
 SensibleEnthalpy model: uses the sensible enthalpy model for the energy equation. Required for the compressible solvers.
 ```julia
-Energy{SensibleEnthalpy}(; Tref)  # constructor definition. No default values given to Tref keyword
-Energy{SensibleEnthalpy}(Tref=300)  # Users must provide a referent temperature value
+SensibleEnthalpy(; Tref)  # constructor definition. No default values given to Tref keyword
+SensibleEnthalpy(Tref=300)  # Users must provide a referent temperature value
 ```
 
 For example, a steady, compressible `RANS` simulation with the `KOmegaLKE` model can be specified as
@@ -324,9 +324,9 @@ Continuing from the previous example, a steady, compressible `RANS` simulation w
 ```julia
 Physics(
     time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(nu=1e-5, cp=1005, gamma=1.4, Pr=0.7),
-    turbulence = RANS{KOmegaLKE}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
+    flow = WeaklyCompressible(), material = IdealGas(nu=1e-5, cp=1005, gamma=1.4, kappa = PrandtlNumber(0.7)),
+    turbulence = KOmegaLKE(),
+    energy = SensibleEnthalpy(Tref=300),
     domain = mesh_dev
 )
 ```
@@ -339,9 +339,9 @@ Notice that the transfer to the target compute backend can also be done inline. 
 ```julia
 Physics(
     time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(nu=1e-5, cp=1005, gamma=1.4, Pr=0.7),
-    turbulence = RANS{KOmegaLKE}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
+    flow = WeaklyCompressible(), material = IdealGas(nu=1e-5, cp=1005, gamma=1.4, kappa = PrandtlNumber(0.7)),
+    turbulence = KOmegaLKE(),
+    energy = SensibleEnthalpy(Tref=300),
     domain = adapt(CUDABackend(), mesh) # for Nvidia GPUs
 )
 ```
@@ -376,7 +376,7 @@ Dirichlet(name, value)
 - `value` is a vector or scalar defining desired value at the boundary
   
 ```julia
-FixedTemperature(name; T, model::EnergyModel<:AbstractEnergyModel)
+FixedTemperature(name, T)
 ```
 - `name` is a symbol providing the boundary name
 - `T` is a keyword argument to define the temperate value to be assigned at the boundary
@@ -509,7 +509,7 @@ Slip(name)
 `Periodic` boundaries consist of a pair of boundary patches that behave as if they are physically connected. The periodic boundary essentially provides a mapping between these patches and helps in calculating the face values at the interface. The construction of periodic boundaries is different to other boundary conditions because the addressing between each face for the patch pair needs to be calculated and stored. Periodic boundary can be constructed as follows:
 
 ```julia
-periodic::Tuple = construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol)
+periodic::Tuple = (Periodic(patch1::Symbol, patch2::Symbol),)
 ```
 
 - `mesh` is a reference to the mesh object
@@ -561,7 +561,6 @@ mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
 backend = CPU() #  run on CPU
-hardware = Hardware(backend=backend, workgroup=4)
 mesh_dev = mesh # dummy assignment 
 
 # Flow conditions
@@ -572,16 +571,12 @@ Re = velocity[1]*0.1/nu # Reynolds number
 # Physics models
 model = Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu = nu),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{Isothermal}(),
+    flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
 
 # Define boundary conditions
-BCs = assign(
-    region=mesh_dev,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -595,7 +590,6 @@ BCs = assign(
             Wall(:top)   # scalar wall - set up as zero gradient
         ]
     )
-)
 
 # output
 

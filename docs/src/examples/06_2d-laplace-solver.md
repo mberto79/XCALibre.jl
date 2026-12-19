@@ -2,7 +2,7 @@
 
 # Introduction
 ---
-This tutorial introduces laplace solver that can operate in either steady-state or transient mode, and supports both constant material properties across the domain (`Uniform`) and spatially varying properties (`NonUniform`).
+This tutorial introduces laplace solver that can operate in either steady-state or transient mode, with constant material properties or properties that vary with the temperature.
 
 The example simulation below consist of a simple 2D square domain with two Dirichlet walls and two Neumann 0 flux walls. It is expected to produce a diagonal line of constant value when solving laplace/heat equation.
 
@@ -29,7 +29,7 @@ The mesh used in this tutorial is a structured 2D grid (the mesh files `laplace_
 # Simulation Setup File
 ---
 
-The Laplace solver advances a single field, so `solvers` and `schemes` take one `SolverSetup` and one `Schemes`, not a named tuple keyed by field name.
+The conduction case solves a single field, the temperature `T`; `schemes`, `solvers` and `boundaries` are keyed by it like those of any other case.
 
 ```julia
 using XCALibre
@@ -39,23 +39,20 @@ grid = "laplace_2d_mesh.unv"
 mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
-backend = CPU(); workgroup = 1024; activate_multithread(backend)
-hardware = Hardware(backend=backend, workgroup=workgroup)
+backend = CPU() # CUDABackend() on NVIDIA GPUs
 mesh_dev = adapt(backend, mesh)
 
 model = Physics(
     time = Steady(),
-    solid = Solid{Uniform}(k=10.0),
-    energy = Energy{Conduction}(),
+    material = ConductingSolid(rho = 7850.0, cp = 480.0, kappa = 10.0),
+    energy = Conduction(),
     domain = mesh_dev
 )
 
 left_wall_temp = 0.0
 bottom_wall_temp = 1.0
 
-BCs = assign(
-    region = mesh_dev,
-    (
+BCs = (
         T = [     
             Dirichlet(:left_wall, left_wall_temp),
             Zerogradient(:right_wall),
@@ -63,36 +60,29 @@ BCs = assign(
             Zerogradient(:upper_wall)
         ],
     )
-)
 
-solvers = SolverSetup(
+solvers = (T = SolverSetup(
     solver         = Cg(),
     preconditioner = Jacobi(),
     convergence    = 1e-8,
     relax          = 0.8,
     rtol           = 1e-4,
     atol           = 1e-5
-)
+),)
 
-schemes = Schemes(laplacian = Linear)
+schemes = (T = Schemes(laplacian = Corrected()),)
 
-runtime = Runtime(
-    iterations=10,
-    write_interval=10,
-    time_step=1
-)
+runtime = Runtime(iterations=10)
 
 config = Configuration(
     solvers=solvers,
     schemes=schemes,
-    runtime=runtime,
-    hardware=hardware,
     boundaries=BCs
 )
 
 GC.gc(true)
 
-residuals = run!(model, config)
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10))))
 
 ```
 # Results
@@ -103,7 +93,7 @@ The temperature field shows diagonal line of constant temperature of `0.5 K`, as
 
 # Material Properties
 ---
-If time term is set to be transient, the solver expects not only conductivity `k`, but also density `ρ` and specific heat `c_p` values to be passed. Example:
+`ConductingSolid` takes the density `rho`, the specific heat `cp` and the conductivity `kappa`; a transient case uses all three, a steady one only `kappa`. Example:
 
 
 | Property       | Value     | Units         |
@@ -114,12 +104,13 @@ If time term is set to be transient, the solver expects not only conductivity `k
 
 
 ```julia
-solid = Solid{Uniform}(k=54.0, rho=7850.0, cp=480.0)
+material = ConductingSolid(rho=7850.0, cp=480.0, kappa=54.0)
 ```
 
-For higher fidelity simulations, `NonUniform` regime is recommended. It requires density and predefined material to be passed:
+For higher fidelity simulations, `cp` and `kappa` can be laws of the temperature, here those of a predefined material:
 ```julia
-solid = Solid{NonUniform}(material=Aluminium(), rho=2700.0)
+k, cp = material_coefficients(Aluminium())
+material = ConductingSolid(rho=2700.0, cp=cp, kappa=k)
 ```
 This will ensure that the solver computes **k** and **cp** for each cell as a function of temperature.  
 The general form of the equation for both coefficients is:
@@ -141,22 +132,21 @@ cp_coeffs = MaterialCoefficients(
     c6=-112.9212, c7=24.7593, c8=-2.239153, c9=0.0
 )
 
-# Pass them instead of `material`:
-solid = Solid{NonUniform}(k=k_coeffs, cp=cp_coeffs, rho=7850.0),
+material = ConductingSolid(rho=7850.0, cp=cp_coeffs, kappa=k_coeffs)
 ```
 
 
-# NonUniform Results
+# Results with temperature-dependent properties
 
-The following settings were changed for this `NonUniform` configuration:
+The following settings were changed for this configuration with temperature-dependent properties:
 
 ```julia
 grid = "finer_mesh_laplace.unv"
 
 model = Physics(
     time = Transient(),
-    solid = Solid{NonUniform}(material=Aluminium(), rho=2700.0),
-    energy = Energy{Conduction}(),
+    material = ConductingSolid(rho=2700.0, cp=cp, kappa=k),
+    energy = Conduction(),
     domain = mesh_dev
     )
 
@@ -166,4 +156,4 @@ bottom_wall_temp = 20.0
 
 ![NonUniform Case Result](figures/06/nonuniform.png)
 
-The difference compared to `Uniform` solution with constant properties can be clearly seen. Temperature distribution in cryogenic range is more complex and becomes increasingly non-linear the lower you go. In fact, setting boundary conditions to 0 and 1 Kelvin as in previous case would result in divergence, which is a more realistic result considering that 0 K boundary would violate the third law of thermodynamics.
+The difference compared to the solution with constant properties can be clearly seen. Temperature distribution in cryogenic range is more complex and becomes increasingly non-linear the lower you go. In fact, setting boundary conditions to 0 and 1 Kelvin as in previous case would result in divergence, which is a more realistic result considering that 0 K boundary would violate the third law of thermodynamics.

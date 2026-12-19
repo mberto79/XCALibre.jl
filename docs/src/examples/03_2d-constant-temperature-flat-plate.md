@@ -96,20 +96,17 @@ Pr = 0.7
 
 model = Physics(
     time = Steady(),
-    fluid =  Fluid{WeaklyCompressible}(
+    flow = WeaklyCompressible(), material = IdealGas(
         nu = nu,
         cp = cp,
         gamma = gamma,
-        Pr = Pr
+        kappa = PrandtlNumber(Pr)
         ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref = 288.15),
+    energy = SensibleEnthalpy(Tref = 288.15),
     domain = mesh # mesh_dev  # use mesh_dev for GPU backend
     )
 
-BCs = assign(
-    region=mesh,
-    (
+BCs = (
         U = [
             Dirichlet(:inlet, velocity),
             Extrapolated(:outlet),
@@ -123,18 +120,17 @@ BCs = assign(
             Symmetry(:top)
         ],
         he = [
-            FixedTemperature(:inlet, T=300.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:inlet, 300.0),
             Extrapolated(:outlet),
-            FixedTemperature(:wall, T=310.0, Enthalpy(cp=cp, Tref=288.15)),
+            FixedTemperature(:wall, 310.0),
             Symmetry(:top)
         ],
     )
-)
 
 schemes = (
-    U = Schemes(divergence=Linear),
-    p = Schemes(divergence=Linear),
-    he = Schemes(divergence=Linear)
+    U = Schemes(divergence=Linear()),
+    p = Schemes(divergence=Linear()),
+    he = Schemes(divergence=Linear())
 )
 
 solvers = (
@@ -161,21 +157,19 @@ solvers = (
     )
 )
 
-runtime = Runtime(iterations=1000, write_interval=1000, time_step=1)
-runtime = Runtime(iterations=1, write_interval=-1, time_step=1) # hide
+runtime = Runtime(iterations=1000)
+runtime = Runtime(iterations=1) # hide
 
-hardware = Hardware(backend=CPU(), workgroup=4)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, runtime=runtime, hardware=hardware, boundaries=BCs)
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 100000.0, T = 300.0))
 
 GC.gc()
 
-initialise!(model.momentum.U, velocity)
-initialise!(model.momentum.p, 100000.0)
-initialise!(model.energy.T, 300.0)
 
-residuals = run!(model, config)
+output = Output(every = Iterations(1000))
+output = nothing # hide
+sim = run!(Simulation(model, config; runtime, output))
 
 # output
 

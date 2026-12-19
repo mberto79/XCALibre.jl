@@ -129,9 +129,9 @@ A boundary patch on which `U`, `p` and `T` are all `Dirichlet` (or `DirichletFun
 
 ```julia
 schemes = (
-    U              = Schemes(gradient=Gauss),
-    p              = Schemes(gradient=Gauss),
-    T              = Schemes(gradient=Gauss),
+    U              = Schemes(gradient=Gauss()),
+    p              = Schemes(gradient=Gauss()),
+    T              = Schemes(gradient=Gauss()),
     flux           = HLLC(),
     reconstruction = MUSCL{VanLeer}(),
     time_stepping  = RK2(),
@@ -175,7 +175,7 @@ using XCALibre
 
 schemes = (
     p = Schemes(), # no input provided (will use defaults)
-    U = Schemes(divergence = Upwind, gradient=Midpoint, limiter=MFaceBased()),
+    U = Schemes(divergence = Upwind(), gradient=Midpoint(), limiter=MFaceBased()),
 )
 
 # output

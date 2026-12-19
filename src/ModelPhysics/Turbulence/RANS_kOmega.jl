@@ -42,8 +42,6 @@ function setup(model::KOmega, state)
     (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
-# 2S:S, the square of the strain-rate magnitude S of the velocity gradient G
-
 function update!(model::Bound{<:KOmega})
     (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
     (; beta_plus) = model.params

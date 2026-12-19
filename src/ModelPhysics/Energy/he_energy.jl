@@ -142,7 +142,7 @@ function _sources!(::InternalEnergy, m)
     foreach_cell(S_he) do i
         S_he[i] = -p[i]*tr(G[i])
     end
-    viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, region.numerics)
+    viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, mesh(region))
 end
 
 # NEW SECTION: thermodynamics of he = c (T - Tref): c = cp for the enthalpy, cv = cp/γ for the internal energy
@@ -249,12 +249,12 @@ end
 @inline _total(c, ::Val{:∇φ_neighbour}) = _sum(c, :∇h, :∇K, :N)
 @inline _sum(c, a, b, i) = (n = getfield(c, i); getfield(c, a)[n] + getfield(c, b)[n])
 
-function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, config)
+function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, mesh)
     G = gradU.result
     foreach_cell(Phi) do i
         Phi[i] = mueff_cell[i]*_devS2(G[i]) # τ:∇U = μ 2 dev(S):dev(S)
     end
-    foreach(BC -> zero_viscous_dissipation!(BC, Phi, Phi.mesh), U_BCs)
+    foreach(BC -> zero_viscous_dissipation!(BC, Phi, mesh), U_BCs)
 end
 
 zero_viscous_dissipation!(BC, Phi, mesh) = nothing

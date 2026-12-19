@@ -3,7 +3,7 @@
 
 import XCALibre.Driver: run!
 using XCALibre.Solvers: host_dt, store_flux!, continues_run, SIMPLE_MRF, FilmPISO, VOFPISO, Godunov
-using XCALibre.Driver: default_algorithm, Output, accepts, built_on
+using XCALibre.Driver: default_algorithm, Output, accepts, built_on, writes
 using XCALibre.Simulate: output!, field_units
 using XCALibre.ModelFramework: Declared, fields, params
 
@@ -120,7 +120,7 @@ function _check_parts(m::Physics)
     m.turbulence === nothing || m.fluid !== nothing || _refuse("a turbulence model needs a fluid: give `fluid=Fluid{...}(...)`")
     ModelPhysics.compressible(m.fluid) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
         _refuse("a $(nameof(typeof(m.fluid))) flow needs an energy model that gives T: $_HE")
-    m.momentum isa EFM && e isa Union{SensibleEnthalpy,InternalEnergy} &&
+    m.momentum isa EFM && e !== nothing &&
         _refuse("a film flow (EFM) has no film energy model yet: give `energy=Energy{Isothermal}()`")
     e isa Conduction && m.solid === nothing &&
         _refuse("Energy{Conduction}() needs a solid for rho, cp and k: give `solid=Solid{Uniform}(...)` or `Solid{NonUniform}(...)`")
@@ -129,6 +129,10 @@ end
 function _check_algorithm(m::Physics, algorithm)
     A = typeof(algorithm)
     part = _algorithm_part(m, Val(built_on(A)))
+    e, total = params(m.energy), :rhoE ∈ writes(A)
+    e isa TotalEnergy && !total && _refuse("TotalEnergy() is advanced by an algorithm that writes rhoE: use " *
+        join(("$(nameof(B))()" for B ∈ XCALibre.components().algorithms if :rhoE ∈ writes(B)), " or ") * "; $(nameof(A)) takes $_HE")
+    total && !(e isa TotalEnergy) && _refuse("$(nameof(A)) advances the total energy: give `energy=Energy{TotalEnergy}()`")
     accepts(A, part) && return nothing
     valid = ["$(nameof(B))()" for B ∈ XCALibre.components().algorithms if built_on(B) === built_on(A) && accepts(B, part)]
     _refuse("$(nameof(A)) does not solve the $(nameof(typeof(part))) $(built_on(A)) part: " *

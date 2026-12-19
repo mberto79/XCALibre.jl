@@ -308,7 +308,7 @@ if TB.name === :cpu
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
         MP.viscous_work!(work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0, config)
-        MP.viscous_dissipation!(diss, muc.values, gradU, bcs, config)
+        MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
         work.values, diss.values, Uw
     end
 

@@ -14,7 +14,7 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, Declared
+using XCALibre.ModelFramework: find_term, Declared, InSI
 import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, slot, begin_step!, residuals, constants
 using XCALibre.Discretise
 using XCALibre.Solve

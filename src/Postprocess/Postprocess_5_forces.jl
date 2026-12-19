@@ -27,10 +27,9 @@ struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
 end
 function Forces(patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
         stop=nothing, name=nothing, format=CSV())
-    (; rho, p_ref, point) = to_si(Forces; rho, p_ref, point)
-    Forces(_patches(patch), rho, p_ref, SVector{3}(point...), every, start, stop, name, format, nothing)
+    Forces(_patches(patch), rho, p_ref, Tuple(point), every, start, stop, name, format, nothing)
 end
-units(::Type{<:Forces}) = (rho=SI.density, point=SI.distance)
+units(::Type{<:Forces}) = (rho=SI.density, p_ref=SI.of(:p), point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 
@@ -52,7 +51,9 @@ The force on `patch` (or a tuple of patches) now, as [`Forces`](@ref) computes i
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0))
     region = _region(sim)
     p = _patches(patch)
-    (; patch=p, time=region.clock.time, _forces(_force_inputs(region, rho), region, p, p_ref, SVector{3}(point...))...)
+    rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
+        to_si(point, SI.distance, "`point`")
+    (; patch=p, time=region.clock.time, _forces(_force_inputs(region, rho), region, p, p_ref, point)...)
 end
 
 # today's Physics carries the fluid and turbulence models until models are bound parts
@@ -79,7 +80,7 @@ function _forces(s, region, patches, p_ref, point)
     t = TF(region.clock.time)
     F = sum(_patches_of(patches)) do patch
         bc = _patch_bc(s.bcs, boundary_index(s.boundary_info, patch))
-        _patch_force(region, patch, s, bc, TF(p_ref), SVector{3,TF}(point), t)
+        _patch_force(region, patch, s, bc, TF(p_ref), SVector{3,TF}(point...), t)
     end
     (pressure=F[SVector(1, 2, 3)], viscous=F[SVector(4, 5, 6)], moment=F[SVector(7, 8, 9)])
 end

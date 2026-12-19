@@ -76,7 +76,7 @@ function setup(algorithm::VOFPISO, state)
 
     blend_properties!(rho, alpha, phases[main].rho, phases[secondary].rho)
     blend_properties!(rhof, alphaf, phases[main].rho, phases[secondary].rho)
-    blend_properties!(nuf, alphaf, phases[main].nu, phases[secondary].nu)
+    blend_properties!(nuf, alphaf, kinematic_viscosity(phases[main]), kinematic_viscosity(phases[secondary]))
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
@@ -115,8 +115,8 @@ function setup(algorithm::VOFPISO, state)
 
     rho1_val = phases[main].rho
     rho2_val = phases[secondary].rho
-    mu1_val  = phases[main].mu
-    mu2_val  = phases[secondary].mu
+    mu1_val  = dynamic_viscosity(phases[main])
+    mu2_val  = dynamic_viscosity(phases[secondary])
 
     rho1f = FaceScalarField(mesh); initialise!(rho1f, rho1_val)
     rho2f = FaceScalarField(mesh); initialise!(rho2f, rho2_val)
@@ -203,7 +203,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         grad!(∇U)
         compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
         compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
-                    ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(phases[main].mu),
+                    ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(dynamic_viscosity(phases[main])),
                     diameter, tau_d_field, config)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
         drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, boundaries.U)

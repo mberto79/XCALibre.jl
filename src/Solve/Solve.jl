@@ -21,7 +21,7 @@ import XCALibre.Multithread: XVector, _foreach_chunk, _reduce_chunks, _active_ba
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term
+using XCALibre.ModelFramework: find_term, InSI
 import XCALibre.ModelFramework: units
 using XCALibre.Discretise
 

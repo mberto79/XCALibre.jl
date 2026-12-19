@@ -31,6 +31,6 @@
 * breaking: binding over the `log.txt` or `case.json` of another run is an error unless `overwrite=true` or `restart=` continues it.
 * breaking: the residual reported for an iteration (`sim.log`, `residuals.csv`, convergence) is the initial residual of its first solve, not its last (PISO correctors, outer loops); a steady run may stop at another iteration.
 * added: two monitors of one name are refused at bind; a monitor of a constant, node or face field gives an error naming it.
-* added: units with `using Unitful`: material, energy, boundary and initial values, `Runtime` times, monitor references and mesh `unit=u"mm"` convert to SI; a wrong dimension names the input. Bare numbers stay SI.
-* added: `Simulation(...; strict_units=true)` makes a bare non-zero boundary or initial value an error.
-* added: `RotatingWall(patch; omega, centre, axis)` takes the angular velocity in rad/s (or `100u"rpm"`); `rpm=` stays.
+* added: units with `using Unitful`: every input with a dimension (materials, flows, energy, sources, boundary and initial values, `Runtime` times, schedules, monitor references) is converted to SI when `Simulation` binds, and mesh `unit=u"mm"` when the mesh is read; a wrong dimension names the input. Bare numbers stay SI; temperatures given both ways warn.
+* added: `Simulation(...; strict_units=true)` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute temperature).
+* added: `RotatingWall(patch; omega, centre, axis)` takes the angular velocity in rad/s (or `100u"rpm"`); `rpm=` stays, a number.

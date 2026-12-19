@@ -6,6 +6,12 @@ struct RobinValue{A,B,V}
     value::V
 end
 units(::Type{<:RobinValue}) = (a=SI.dimensionless, b=SI.distance, value=SI.of_field)
+# `a` may carry a dimension (a heat transfer coefficient), which `b` and `value` then share
+function to_si(r::RobinValue, field, name)
+    Da = something(si_dimension(r.a), SI.dimensionless)
+    RobinValue(to_si(r.a, Da, "$name `a`"), to_si(r.b, Da*SI.distance, "$name `b`"),
+        to_si(r.value, field === nothing ? nothing : Da*field, "$name `value`"))
+end
 Adapt.@adapt_structure RobinValue
 
 """
@@ -16,8 +22,8 @@ Robin (mixed) boundary condition `a·φ + b·∇φ·n = value` for scalar fields
 # Inputs
 - `patch` name of the boundary patch, a symbol (e.g. `:inlet`)
 - `a` coefficient of the boundary value (default 1)
-- `b` coefficient of the face normal gradient, a length (default 0)
-- `value` right-hand side of the constraint, in the units of the field (default 0)
+- `b` coefficient of the face normal gradient (default 0), in the units of `a` times a length
+- `value` right-hand side of the constraint (default 0), in the units of `a` times those of the field
 
 # Example
     Robin(:wall, a=1.0, b=0.5, value=10.0)

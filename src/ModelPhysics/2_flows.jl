@@ -45,6 +45,7 @@ struct VOF{G} <: AbstractMultiphase
 end
 # without gravity: the 0.7 multiphase model `VOF(sigma=..., cAlpha=...)` (removed in 0.8.0)
 VOF(; gravity=nothing, sigma=0.0, cAlpha=1.0) = gravity === nothing ? LegacyVOF(sigma, cAlpha) : VOF(SVector{3}(float.(gravity)))
+units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 
 """
     DriftFlux(; diameter=1e-3, gravity)
@@ -56,7 +57,8 @@ struct DriftFlux{T,G} <: AbstractMultiphase
     diameter::T
     gravity::G
 end
-DriftFlux(; diameter=1e-3, gravity) = DriftFlux(float(diameter), SVector{3}(float.(gravity)))
+DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, SVector{3}(float.(gravity)))
+units(::Type{<:DriftFlux}) = (diameter=SI.distance, gravity=SI.acceleration)
 
 """
     EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard")
@@ -64,20 +66,21 @@ DriftFlux(; diameter=1e-3, gravity) = DriftFlux(float(diameter), SVector{3}(floa
 A thin liquid film on a surface: owns the film velocity `U` and its height `h`. `sigma` surface tension,
 `beta` and `theta_m` the contact-line model, `wetting_mode` one of "hard", "smooth", "allwet".
 """
-struct EFM{T,G,W} <: AbstractFlow
-    sigma::T
-    h_crit::T
-    h_floor::T
-    beta::T
-    theta_m::T
+struct EFM{S,H,L,B,A,G,C,W} <: AbstractFlow
+    sigma::S
+    h_crit::H
+    h_floor::L
+    beta::B
+    theta_m::A
     gravity::G
-    capillary_dt::T
+    capillary_dt::C
     wetting_mode::W
 end
-function EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard")
-    sigma, h_crit, h_floor, beta, theta_m, capillary_dt = promote(float(sigma), h_crit, h_floor, beta, theta_m, capillary_dt)
-    EFM(sigma, h_crit, h_floor, beta, theta_m, SVector{3}(float.(gravity)), capillary_dt, _efm_wetting_mode(wetting_mode))
-end
+EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), h_floor=InSI(1e-15), capillary_dt=InSI(Inf), wetting_mode="hard") =
+    EFM(float(sigma), h_crit, h_floor, float(beta), float(theta_m), SVector{3}(float.(gravity)), capillary_dt,
+        _efm_wetting_mode(wetting_mode))
+units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, h_floor=SI.distance, gravity=SI.acceleration,
+    capillary_dt=SI.time)
 
 _efm_wetting_mode(::Val{mode}) where mode = _efm_wetting_mode(mode)
 _efm_wetting_mode(mode::Symbol) = _efm_wetting_mode(String(mode))

@@ -33,6 +33,7 @@ using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!
 using XCALibre.Equations
 using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
 using XCALibre.ModelPhysics
+using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames

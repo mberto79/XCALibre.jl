@@ -415,27 +415,49 @@ if TB.name === :cpu
     end
 end
 
-# NEW SECTION: units (host only: inputs are converted where they are written and at bind)
+# NEW SECTION: units (host only: inputs are converted at bind)
 using Unitful # outside the `if`: its macro must exist when the block is parsed
-using XCALibre.ModelFramework: to_si
+using XCALibre.ModelFramework: to_si, UNIT_BIND, UnitBind, warn_mixed_temperatures, with
 if TB.name === :cpu
 
     # each kind of input: the quantity becomes its SI value; a wrong dimension is an error that names the input
     sample(x, t, i) = SVector(U_IN, 0.0, 0.0)
+    unv = pkgdir(XCALibre, "examples/0_GRIDS/trig.unv")
     @testset "units: $kind" for (kind, good, si, bad, named) ∈ (
-            ("scalar", () -> Newtonian(nu=15u"mm^2/s").nu, 1.5e-5, () -> Newtonian(nu=1u"Pa"), "Newtonian `nu`"),
-            ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), "U"; field=SI.velocity).value, [10.0, 0, 0],
-                () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), "U"; field=SI.velocity), "U `value`"),
-            ("function", () -> to_si(DirichletFunction(:left, sample), "U"; field=SI.velocity).value, sample,
-                () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), "U"; field=SI.velocity),
+            ("scalar", () -> to_si(Newtonian(nu=15u"mm^2/s"), nothing, "the material").nu, 1.5e-5,
+                () -> to_si(Newtonian(nu=1u"Pa*s"), nothing, "the material"), "the material `nu` is given in Pa s, " *
+                "which is not a unit of m^2*s^-1 (a quantity per unit mass: divide by the density)"),
+            ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), SI.velocity, "U").value, [10.0, 0, 0],
+                () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), SI.velocity, "U"), "U `value`"),
+            ("vector mixing quantities and numbers", () -> to_si(Box([0, 0, 0]u"mm", [1, 2, 3]u"mm"; inside=1u"m/s"),
+                SI.velocity, "U").hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
+                "U `value` mixes quantities and bare numbers"),
+            ("function", () -> to_si(DirichletFunction(:left, sample), SI.velocity, "U").value, sample,
+                () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), SI.velocity, "U"),
                 "U `value` is a function that returns quantities"),
-            ("temperature", () -> SensibleEnthalpy(Tref=25u"°C").Tref, 298.15, () -> FixedTemperature(:left, 1u"W") |>
-                bc -> to_si(bc, "he"; field=SI.specific_energy), "he `value`"),
-            ("mesh unit", () -> UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); unit=u"mm").node_coords,
-                UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); scale=0.001).node_coords,
-                () -> UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/trig.unv"); unit=u"s"), "not a length"))
+            ("temperature", () -> to_si(SensibleEnthalpy(Tref=25u"°C"), nothing, "the energy").Tref, 298.15,
+                () -> to_si(FixedTemperature(:left, 1u"W"), SI.specific_energy, "he"), "he `value`"),
+            ("temperature difference", () -> to_si(Sutherland(mu_ref=1u"Pa*s", T_ref=0u"°C", S=110u"K"), nothing, "mu").T_ref,
+                273.15, () -> to_si(Sutherland(mu_ref=1u"Pa*s", T_ref=0u"°C", S=110u"°C"), nothing, "mu"),
+                "mu `S` is a difference"),
+            ("Robin, the units of `a` shared", () -> to_si(Robin(:left; a=10u"W/m^2/K", b=50u"W/m/K",
+                value=3u"kW/m^2"), SI.temperature, "T").value.value, 3000.0, () -> to_si(Robin(:left; a=10u"W/m^2/K",
+                b=50u"W/m^2/K", value=3u"kW/m^2"), SI.temperature, "T"), "T `value` `b` is given in"),
+            ("mesh unit", () -> UNV2D_mesh(unv; unit=u"mm").node_coords, UNV2D_mesh(unv; scale=0.001).node_coords,
+                () -> UNV2D_mesh(unv; unit=u"s"), "not a length"))
         @test good() == si
         @test_throws named bad()
+    end
+
+    @testset "units: strict refuses a bare number, absolute temperatures warn when mixed" begin
+        with(UNIT_BIND => UnitBind(true)) do
+            @test to_si(0, SI.velocity, "U") == 0
+            @test_throws "strict_units: give T with units" to_si(0, SI.temperature, "T")
+        end
+        @test_logs (:warn, r"bare ones are read as K: b") with(UNIT_BIND => UnitBind()) do
+            to_si(300u"K", SI.temperature, "a"), to_si(300, SI.temperature, "b")
+            warn_mixed_temperatures()
+        end
     end
 
     # the same case given with units and in bare SI numbers; strict_units refuses the bare one
@@ -457,6 +479,6 @@ if TB.name === :cpu
         end
         a, b = channel(true; strict_units=true), channel(false)
         @test all(n -> host_cells(TB, a.region.domain, a[n]) == host_cells(TB, b.region.domain, b[n]), (:U, :p))
-        @test_throws "strict_units: give the condition of `U` on :left `value` with units" channel(false; strict_units=true)
+        @test_throws "strict_units: give the material `nu` with units" channel(false; strict_units=true)
     end
 end

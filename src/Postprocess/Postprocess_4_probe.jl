@@ -1,8 +1,8 @@
 export Probe
 
-struct Probe{F,O,I,S} <: AbstractMonitor
+struct Probe{F,O,I,S,P} <: AbstractMonitor
     field::F
-    point::SVector{3,Float64}
+    point::P
     name::Union{Nothing,String}
     format::O
     start
@@ -21,8 +21,9 @@ built; on a distributed mesh the rank owning it samples the field and rank 0 wri
 """
 function Probe(field, point::Union{AbstractVector,Tuple}; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
     length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
-    Probe(field, SVector{3,Float64}(to_si(point, SI.distance, "the Probe point")...), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
+    Probe(field, Tuple(point), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
 end
+units(::Type{<:Probe}) = (point=SI.distance,)
 # the 0.7 form, until the migration
 function Probe(field, mesh_cpu=nothing; location::AbstractVector, name::AbstractString, output=CSV(),
         start=nothing, stop=nothing, update_interval=nothing)
@@ -32,7 +33,7 @@ end
 function setup(prb::Probe, region)
     φ = _monitor_field(region, prb)
     m = mesh(region)
-    index, best_centre = find_nearest_cell_index(Array(m.cell_centre), prb.point, m)
+    index, best_centre = find_nearest_cell_index(Array(m.cell_centre), SVector{3,Float64}(prb.point...), m)
     is_report_rank(m) && @info "Nearest cell centre located at $best_centre "
     Probe(prb.field, prb.point, prb.name, prb.format, prb.start, prb.stop, prb.every, index, φ)
 end

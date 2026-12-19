@@ -12,7 +12,7 @@ struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
     Tref::T
     T_limits::L
 end
-SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(values(to_si(SensibleEnthalpy; Tref, T_limits))...)
+SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(Tref, T_limits)
 
 """
     InternalEnergy(; Tref, T_limits=nothing)
@@ -25,7 +25,7 @@ struct InternalEnergy{T,L} <: AbstractEnergyModel
     Tref::T
     T_limits::L
 end
-InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(values(to_si(InternalEnergy; Tref, T_limits))...)
+InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(Tref, T_limits)
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
 units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)

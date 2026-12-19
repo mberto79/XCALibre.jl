@@ -95,20 +95,23 @@ A zone rotating at `omega` (rad/s) about `axis` through `origin`, given as a sou
 equation, `Physics(sources = (U = (RotatingZone(:fan; ...),),))`: its cells are those between
 `radius_inner` and `radius_outer` of the axis. The flow is solved in the rotating frame there (MRF).
 """
-struct RotatingZone{T,V}
+struct RotatingZone{W,A,O,I,R}
     name::Symbol
-    omega::T
-    axis::V
-    origin::V
-    radius_inner::T
-    radius_outer::T
+    omega::W
+    axis::A
+    origin::O
+    radius_inner::I
+    radius_outer::R
 end
-RotatingZone(name::Symbol; omega, axis, origin=(0, 0, 0), radius_outer, radius_inner=0.0) = RotatingZone(name,
-    Float64(omega), SVector{3,Float64}(axis), SVector{3,Float64}(origin), Float64(radius_inner), Float64(radius_outer))
+RotatingZone(name::Symbol; omega, axis, origin=(0, 0, 0), radius_outer, radius_inner=0.0) =
+    RotatingZone(name, omega, axis, origin, radius_inner, radius_outer)
+units(::Type{<:RotatingZone}) = (omega=SI.frequency, axis=SI.dimensionless, origin=SI.distance, radius_inner=SI.distance,
+    radius_outer=SI.distance)
 
 # the zones of one field's sources, as the frames the MRF algorithm reads
 rotating_frames(zones, mesh) = (hardware = (backend=_get_backend(mesh), workgroup=AutoTune());
-    _frames(Val(_mesh_dim(mesh)), mesh, hardware, [RotatingFrame(; z.omega, rotaxis=z.axis, x0=z.origin, z.radius_inner,
-        z.radius_outer, hardware, mesh) for z ∈ zones]))
+    _frames(Val(_mesh_dim(mesh)), mesh, hardware, [RotatingFrame(; omega=Float64(z.omega),
+        rotaxis=SVector{3,Float64}(z.axis...), x0=SVector{3,Float64}(z.origin...), radius_inner=Float64(z.radius_inner),
+        radius_outer=Float64(z.radius_outer), hardware, mesh) for z ∈ zones]))
 _frames(::Val{2}, mesh, hardware, frames) = RotatingFrames2D(; hardware, mesh, frames)
 _frames(::Val{3}, mesh, hardware, frames) = RotatingFrames3D(; hardware, mesh, frames)

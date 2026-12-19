@@ -166,7 +166,7 @@ function _old_levels(term, region, name, old, rho_old)
 end
 
 _clock(region, mesh, runtime) = region_clock(region, mesh)
-_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=runtime.dt[1])
+_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=to_si(runtime, nothing, "`runtime`").dt[1])
 
 # the unknown is the field of every term
 function _unknown(model, name)

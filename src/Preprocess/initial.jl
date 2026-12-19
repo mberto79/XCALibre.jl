@@ -6,14 +6,13 @@ export Box, Sphere, PotentialFlow
 An initial value, `Configuration(initial=(alpha = Box(...),))`: `inside` at the cells whose centre lies in
 the axis-aligned box from corner `lo` to corner `hi` (bounds included), `outside` elsewhere.
 """
-struct Box{V,T}
+struct Box{V,I,O}
     lo::V
     hi::V
-    inside::T
-    outside::T
+    inside::I
+    outside::O
 end
-Box(lo, hi; inside, outside=zero(inside)) =
-    Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), promote(_value(inside), _value(outside))...)
+Box(lo, hi; inside, outside=zero(inside)) = Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), _value(inside), _value(outside))
 units(::Type{<:Box}) = (lo=SI.distance, hi=SI.distance, inside=SI.of_field, outside=SI.of_field)
 (b::Box)(x) = all(b.lo .<= x .<= b.hi) ? b.inside : b.outside
 
@@ -23,14 +22,14 @@ units(::Type{<:Box}) = (lo=SI.distance, hi=SI.distance, inside=SI.of_field, outs
 An initial value: `inside` at the cells whose centre lies within `radius` of `centre` (bound included),
 `outside` elsewhere. A centre of two coordinates gives a circle in the x-y plane.
 """
-struct Sphere{V,R,T}
+struct Sphere{V,R,I,O}
     centre::V
     radius::R
-    inside::T
-    outside::T
+    inside::I
+    outside::O
 end
 Sphere(centre, radius; inside, outside=zero(inside)) =
-    Sphere(SVector{length(centre)}(float.(centre)), float(radius), promote(_value(inside), _value(outside))...)
+    Sphere(SVector{length(centre)}(float.(centre)), float(radius), _value(inside), _value(outside))
 units(::Type{<:Sphere}) = (centre=SI.distance, radius=SI.distance, inside=SI.of_field, outside=SI.of_field)
 (s::Sphere{<:SVector{N}})(x) where N = norm(x[SOneTo(N)] - s.centre) <= s.radius ? s.inside : s.outside
 _value(x::Number) = float(x)

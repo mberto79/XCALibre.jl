@@ -84,10 +84,10 @@ end
 
 A schedule: once, at simulated time `t`.
 """
-struct AtTime{T<:Real} <: AbstractSchedule
+struct AtTime{T} <: AbstractSchedule
     t::T
 end
-AtTime(t::Number) = AtTime(to_si(t, SI.time, "AtTime"))
+units(::Type{<:AtTime}) = (t=SI.time,)
 
 """
     Iterations(n)
@@ -105,11 +105,11 @@ end
 
 A schedule: every `t` of simulated time, counted from time 0 (from a monitor's `start`).
 """
-struct TimeInterval{T<:Real} <: AbstractSchedule
+struct TimeInterval{T} <: AbstractSchedule
     t::T
-    TimeInterval(t::T) where T<:Real = t > 0 ? new{T}(t) : throw(ArgumentError("TimeInterval(t) needs t > 0, got $t"))
+    TimeInterval(t::T) where T = t > zero(t) ? new{T}(t) : throw(ArgumentError("TimeInterval(t) needs t > 0, got $t"))
 end
-TimeInterval(t::Number) = TimeInterval(to_si(t, SI.time, "TimeInterval"))
+units(::Type{<:TimeInterval}) = (t=SI.time,)
 
 # driver settings carried by Runtime until Simulation takes them as keywords
 struct RunControl{E,S,W,R}

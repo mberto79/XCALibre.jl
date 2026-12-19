@@ -11,12 +11,12 @@ and `lift` over `q = ½ ρ Uref² Aref`, and its moment about `point` around `dr
 `rho` is the reference density, by default the fluid's in an incompressible run (give it in a compressible
 one). Series `postProcessing/coefficients_<patch>.csv`.
 """
-struct ForceCoefficients{F,T,D,E,S,B,O} <: AbstractMonitor
+struct ForceCoefficients{F,U,A,L,R,D,E,S,B,O} <: AbstractMonitor
     forces::F
-    Uref::T
-    Aref::T
-    lref::T
-    rho::Union{Nothing,Float64}
+    Uref::U
+    Aref::A
+    lref::L
+    rho::R
     drag::D
     lift::D
     every::E
@@ -25,14 +25,12 @@ struct ForceCoefficients{F,T,D,E,S,B,O} <: AbstractMonitor
     name::String
     format::O
 end
-function ForceCoefficients(patch; Uref, Aref, lref=1.0, rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0),
+function ForceCoefficients(patch; Uref, Aref, lref=InSI(1.0), rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0),
         drag=SVector(1.0, 0.0, 0.0), lift=SVector(0.0, 1.0, 0.0), every=Iterations(1), start=nothing, stop=nothing,
         name=nothing, format=CSV())
     f = Forces(patch; rho, p_ref, point)
-    (; Uref, Aref, lref, rho) = to_si(ForceCoefficients; Uref, Aref, lref, rho)
     n = something(name, "coefficients_" * join(_patches_of(f.patch), '_'))
-    ForceCoefficients(f, promote(Float64(Uref), Float64(Aref), Float64(lref))..., rho === nothing ? nothing : Float64(rho),
-        SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
+    ForceCoefficients(f, Uref, Aref, lref, rho, SVector{3,Float64}(drag...), SVector{3,Float64}(lift...), every, start, stop, String(n), format)
 end
 
 units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance, rho=SI.density)
@@ -179,10 +177,10 @@ of `U` and `p`; with [`Forces`](@ref), the control-volume thrust. In an incompre
 pressure are kinematic and are scaled by `rho` (default the fluid's). Columns `x`, `y`, `z`; series
 `postProcessing/momentumflux_<patch>.csv`.
 """
-struct MomentumFlux{T,E,S,B,N,O,W} <: AbstractMonitor
+struct MomentumFlux{T,R,E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
     p_ref::T
-    rho::Union{Nothing,Float64}
+    rho::R
     every::E
     start::S
     stop::B
@@ -191,7 +189,8 @@ struct MomentumFlux{T,E,S,B,N,O,W} <: AbstractMonitor
     state::W
 end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
-    format=CSV()) = MomentumFlux(patch, p_ref, rho === nothing ? nothing : Float64(rho), every, start, stop, name, format, nothing)
+    format=CSV()) = MomentumFlux(patch, p_ref, rho, every, start, stop, name, format, nothing)
+units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
 function setup(m::MomentumFlux, region)
     kinematic = params(region.models.flow) isa AbstractIncompressible
     rho = kinematic ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0

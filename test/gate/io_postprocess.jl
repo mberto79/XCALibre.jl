@@ -503,7 +503,7 @@ if TB.name === :cpu
         @test_throws "by name" setup(a, Region(:main, PP_MESH, Clock(Float64), (; U), (;)))
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
         # 0.8 forms: default names, the probe point positional; a constant has no cell values to average
-        @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && Probe(:p, PROBE_AT).point == PROBE_AT
+        @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && collect(Probe(:p, PROBE_AT).point) == PROBE_AT
         @test XCALibre.Driver.series_file(Probe(:p, PROBE_AT; every=Iterations(2))) == joinpath("postProcessing", "probe_p.csv")
         # a monitor reads cell values: a constant or node field is refused by name, also by a probe
         r = Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0), Q=NodeScalarField(PP_MESH)), (;))

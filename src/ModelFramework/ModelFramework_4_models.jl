@@ -34,6 +34,7 @@ const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
 const surface_tension = Dimension(1, 0, -2)
 const heat_flux = Dimension(1, 0, -3)
+const acceleration = Dimension(0, 1, -2)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
@@ -42,78 +43,107 @@ const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
 Base.show(io::IO, d::Dimension) = print(io, d == dimensionless ? "-" :
     join((e == 1 ? s : "$s^$e" for (s, e) ∈ zip(symbols, d.exponents) if e != 0), "*"))
 
-# the dimension of the field a boundary or initial value is given for, times `factor` (a gradient: of_field/distance)
+# a difference of `dimension` (a temperature difference): no affine units (°C, °F)
+struct Difference
+    dimension::Dimension
+end
+const temperature_difference = Difference(temperature)
+
+# the dimension of field `name` (of the field a boundary or initial value is given for when `nothing`) times `factor`
 struct OfField
     factor::Dimension
+    name::Union{Nothing,Symbol}
 end
-const of_field = OfField(dimensionless)
-Base.:/(f::OfField, d::Dimension) = OfField(f.factor/d)
+const of_field = OfField(dimensionless, nothing)
+of(name::Symbol) = OfField(dimensionless, name)
+Base.:/(f::OfField, d::Dimension) = OfField(f.factor/d, f.name)
 end
 
 # NEW SECTION: inputs in SI
 
-# a bare number for an input with a dimension is an error in a simulation bound with `strict_units=true`
-const STRICT_UNITS = ScopedValue(false)
+# the bind of one simulation: `strict_units`, the dimension of each field by name, and the absolute temperatures
+# given, name => with units, for the warning when some have units and others not
+struct UnitBind
+    strict::Bool
+    fields::Dict{Symbol,SI.Dimension}
+    temperatures::Vector{Pair{String,Bool}}
+end
+UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,SI.Dimension}(), Pair{String,Bool}[])
+const UNIT_BIND = ScopedValue(UnitBind())
+# outside a bind nothing is logged
+log_temperature(name, with_units) = (b = UNIT_BIND[]; b === UNIT_BIND.default || push!(b.temperatures, name => with_units); nothing)
 
-# true for a Unitful quantity (XCALibreUnitfulExt)
+# a default in SI, which `strict_units` does not ask units of
+struct InSI{T}
+    value::T
+end
+
+# true for a Unitful quantity with units (XCALibreUnitfulExt)
 has_units(x) = false
 has_units(x::Union{Tuple,AbstractArray}) = any(has_units, x)
 has_units(x::AbstractArray{<:Real}) = false
+# the SI dimension of a quantity (XCALibreUnitfulExt), `nothing` for a bare number
+si_dimension(x) = nothing
 
 """
     to_si(x, dimension, name)
 
 `x` in SI: a bare number is SI already; a quantity (`using Unitful`) is checked against `dimension` and converted
-to SI in `Float64`, element-wise in a vector; a mismatch is an error that names the input `name`. Other values
-(functions, symbols, `nothing`) pass through. `dimension` is an `SI.Dimension` or `nothing` (undeclared).
+to SI in `Float64`, element-wise in a vector; an object converts each parameter its type declares in `units`; a
+mismatch is an error that names the input `name`. `dimension` is an `SI.Dimension`, `SI.Difference` or `nothing`
+(none declared: a quantity is an error). A simulation converts every input when it binds.
 """
-to_si(x, d, name) = x
-to_si(x::Real, d, name) = (STRICT_UNITS[] && !iszero(x) && d isa SI.Dimension && d != SI.dimensionless && throw(ArgumentError(
-    "strict_units: give $name with units, in $d (e.g. `$x*u\"$d\"`)")); x)
+to_si(x, d, name) = _walk(x, d, name)
+function to_si(x::Real, d, name)
+    absolute = d == SI.temperature
+    absolute && log_temperature(name, false)
+    D = d isa SI.Difference ? d.dimension : d
+    # zero is zero in any unit but an absolute temperature
+    UNIT_BIND[].strict && D isa SI.Dimension && D != SI.dimensionless && (!iszero(x) || absolute) &&
+        throw(ArgumentError("strict_units: give $name with units, in $D (e.g. `$x*u\"$D\"`)"))
+    x
+end
 function to_si(x::Union{Tuple,AbstractArray}, d, name)
     has_units(x) && !all(has_units, x) && throw(ArgumentError(
         "$name mixes quantities and bare numbers: give every component with units, e.g. `[10, 0, 0]u\"m/s\"`"))
     map(v -> to_si(v, d, name), x)
 end
-"""
-    to_si(T::Type; keywords...)
-
-The keyword inputs of a `T` in SI, each by the dimension `units(T)` declares for it (`to_si(Newtonian; nu, rho)`).
-"""
-to_si(::Type{T}; kwargs...) where T =
-    NamedTuple{keys(kwargs)}(map((n, v) -> to_si(v, get(units(T), n, nothing), "$(nameof(T)) `$n`"), keys(kwargs), values(values(kwargs))))
+to_si(x::AbstractArray{<:Real}, d, name) = (foreach(v -> to_si(v, d, name), x); x)
+to_si(x::NamedTuple, d, name) = map(v -> to_si(v, d, name), x)
+to_si(x::InSI, d, name) = x.value
 
 _resolved(d, field) = d
-_resolved(f::SI.OfField, field::SI.Dimension) = field*f.factor
-_resolved(f::SI.OfField, ::Nothing) = nothing
+_resolved(f::SI.OfField, field) = (D = f.name === nothing ? field : get(UNIT_BIND[].fields, f.name, nothing);
+    D === nothing ? nothing : D*f.factor)
 
-"""
-    to_si(object, name; field=nothing)
-
-`object` with each parameter its type declares in `units` converted by `to_si(x, dimension, name)`; a parameter
-declared `SI.of_field` takes the dimension `field` of the field it is given for. A quantity in a parameter
-without a declared dimension is an error.
-"""
-function to_si(obj::T, name; field=nothing) where T
+# the parameters a type declares in its dimension (`SI.of_field`: `field`), the others searched for objects that declare
+function _walk(obj::T, field, name) where T
+    isstructtype(T) && all(i -> isdefined(obj, i), 1:fieldcount(T)) || return obj
     declared = units(T)
-    nested(v) = !isempty(units(typeof(v)))
-    isempty(declared) && !any(n -> (v = getfield(obj, n); has_units(v) || nested(v)), fieldnames(T)) && return obj
     values = map(fieldnames(T)) do n
         v = getfield(obj, n)
-        haskey(declared, n) ? to_si(v, _resolved(declared[n], field), "$name `$n`") :
-            nested(v) ? to_si(v, "$name `$n`"; field) :
-            has_units(v) ? throw(ArgumentError("$name `$n` takes no units")) : v
+        haskey(declared, n) ? to_si(v, _resolved(declared[n], field), "$name `$n`") : _nested(v, field, "$name `$n`")
     end
-    ConstructionBase.constructorof(T)(values...)
+    all(i -> values[i] === getfield(obj, i), eachindex(values)) ? obj : ConstructionBase.constructorof(T)(values...)
+end
+_nested(v, field, name) = has_units(v) ? throw(ArgumentError("$name takes no units")) :
+    isempty(units(typeof(v))) ? v : to_si(v, field, name)
+_nested(v::Union{Tuple,NamedTuple}, field, name) = map(x -> _nested(x, field, name), v)
+
+# warns when some absolute temperatures were given with units and others as bare numbers (read as K)
+function warn_mixed_temperatures()
+    t = UNIT_BIND[].temperatures
+    any(last, t) && !all(last, t) && @warn "temperatures given both with and without units: the bare ones are read as K: " *
+        join((n for (n, u) ∈ t if !u), ", ")
 end
 
 """
     units(::Type)
 
 The dimensions of the parameters of a model, boundary condition or other input by name
-(`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`), which `to_si` converts quantities to;
-`SI.of_field` is the dimension of the field a value is given for. A parameter not listed takes no units.
-Default none.
+(`units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, ...)`), which `to_si` converts quantities to when the
+simulation binds; `SI.of_field` is the dimension of the field a value is given for, `SI.of(:p)` that of field `p`,
+`SI.temperature_difference` a temperature difference. A parameter not listed takes no units. Default none.
 """
 units(::Type) = (;)
 

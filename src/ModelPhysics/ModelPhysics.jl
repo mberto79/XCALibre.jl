@@ -24,8 +24,9 @@ using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!
 using XCALibre.Simulate: old, mesh
 import XCALibre.Equations: bound!
-using XCALibre.Discretise: OrientedFace, CellPair, is_connection, boundary_gradient
-import XCALibre.Calculate: grad!, _face_flux_tensor, _cell_coefficient
+using XCALibre.Discretise: CellPair, is_connection
+using XCALibre.Calculate: interior_face_values!, zero_patch_cells!
+import XCALibre.Calculate: grad!
 using XCALibre.Simulate
 
 include("0_type_definition.jl")

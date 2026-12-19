@@ -122,6 +122,25 @@ end
     phif[fID] = phif[pfID] = face_value(scheme, face, _face_flux(flux, fID), CellPair(phi, grad, cID, pcID))
 end
 
+"""
+    interior_face_values!(f, mesh, φf)
+
+Sets `φf` on each interior face of `mesh` to `f(face, fID, P, N)`: `face` the face oriented from its owner `P` to
+`N`. Boundary faces are left as they are.
+"""
+function interior_face_values!(f::F, mesh, φf) where F
+    (; faces, cells, boundary_cellsID) = mesh
+    nb = length(boundary_cellsID)
+    launch!(_interior_face_values!, length(faces) - nb, f, φf, faces, cells, nb)
+end
+
+@kernel inbounds=true function _interior_face_values!(f, φf, faces, cells, nb)
+    i = @index(Global)
+    fID = i + nb
+    P, N = faces.ownerCells[fID]
+    φf[fID] = f(OrientedFace(faces, cells, fID, Int8(1)), fID, P, N)
+end
+
 @inline _face_flux(flux, fID) = flux[fID]
 @inline _face_flux(::Nothing, fID) = nothing
 

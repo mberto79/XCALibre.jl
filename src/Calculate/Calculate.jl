@@ -18,7 +18,7 @@ using XCALibre.Mesh: orthogonal_coefficient
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.Discretise
-using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches
+using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches, boundary_gradient
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

@@ -112,7 +112,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     s = stress_source(nuf, gradU, BCs, t, config)
     sc = stress_source(nuf, gradU, BCs, t, config; cell=EQ.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    MP.viscous_work!(m, w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t, config)
+    XCALibre.Calculate.viscous_work!(m, w, nuf, nuc, U, Uf, gradU, mdotf, BCs, t)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -537,7 +537,7 @@ if TB.name === :cpu
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, gradU, bcs, 0.0, CFG; cell=EQ.cell_nueff(nuc, nothing)))
         dv(bcs) = (s = VectorField(QUAD); div!(QUAD, s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
-        wk(bcs) = (w = ScalarField(QUAD); MP.viscous_work!(QUAD, w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0, CFG); w.values)
+        wk(bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(QUAD, w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0); w.values)
         @test conservative(st(pair) - st(()))
         @test conservative(dv(pair) - dv(()))
         @test conservative(wk(pair) - wk(()))

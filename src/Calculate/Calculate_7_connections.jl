@@ -26,6 +26,17 @@ function zero_boundary_faces!(phif, BCs)
     end
 end
 _zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
+
+# zero in the cells of the faces of each patch of BCs for which pred(patch) holds
+function zero_patch_cells!(pred, φ::ScalarField, mesh, BCs)
+    for BC ∈ BCs
+        pred(BC) && launch!(_zero_patch_cells!, length(patch_faces(BC)), φ, mesh.boundary_cellsID, patch_faces(BC))
+    end
+end
+@kernel inbounds=true function _zero_patch_cells!(φ, boundary_cellsID, IDs_range)
+    i = @index(Global)
+    φ[boundary_cellsID[IDs_range[i]]] = 0
+end
 _zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
 # the shift of every connection in BCs must be perpendicular to `v`, else an ArgumentError naming `what`

@@ -46,18 +46,16 @@ function setup(q::Qcriterion, region)
     gradU = restart_field(region, Symbol(:grad, q.field))
     gradU === nothing && throw(ArgumentError(
         "Qcriterion reads the velocity gradient of a flow algorithm: run it in a flow case"))
-    Qcriterion(q.field, q.name, q.location, q.start, q.stop, q.every, _own(region, Symbol(q.name)),
-        _q_work(q.location, q, U, gradU, region))
+    Qcriterion(q.field, q.name, q.location, q.start, q.stop, q.every, shared_field(region, Symbol(q.name)),
+        _work(q, U, gradU, region))
 end
-fields(q::Qcriterion) = (Q = Symbol(q.name); merge(NamedTuple{(Q,)}((FieldSpec(_q_type(q.location); units=SI.frequency^2),)),
-    _q_extra(q.location, Q)))
-_q_type(::AtCell) = ScalarField
-_q_type(::AtNode) = NodeScalarField
-_q_extra(::AtCell, Q) = NamedTuple{(Symbol(Q, :_S2), Symbol(Q, :_Ω2))}((FieldSpec(ScalarField; output=false), FieldSpec(ScalarField; output=false)))
-_q_extra(::AtNode, Q) = (;)
-_q_work(::AtCell, q, U, gradU, region) = (; S2=_own(region, Symbol(q.name, :_S2)), Ω2=_own(region, Symbol(q.name, :_Ω2)),
-    S=StrainRate(gradU, transpose(gradU), U))
-_q_work(::AtNode, q, U, gradU, region) = NodeView(gradU; region, bcs=hasproperty(region.numerics, :boundaries) ? region.numerics.boundaries : ())
+fields(q::Qcriterion{<:Any,AtCell}) = NamedTuple{Symbol.(q.name, ("", :_S2, :_Ω2))}((FieldSpec(ScalarField; units=SI.frequency^2),
+    FieldSpec(ScalarField; output=false), FieldSpec(ScalarField; output=false)))
+fields(q::Qcriterion{<:Any,AtNode}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(NodeScalarField; units=SI.frequency^2),))
+_work(q::Qcriterion{<:Any,AtCell}, U, gradU, region) = (; S2=shared_field(region, Symbol(q.name, :_S2)),
+    Ω2=shared_field(region, Symbol(q.name, :_Ω2)), S=StrainRate(gradU, transpose(gradU), U))
+_work(q::Qcriterion{<:Any,AtNode}, U, gradU, region) = NodeView(gradU; region, bcs=hasproperty(region.numerics, :boundaries) ?
+    region.numerics.boundaries : ())
 
 function update!(QC::Qcriterion{F,AtNode}, region) where F
     interpolate!(QC.work)

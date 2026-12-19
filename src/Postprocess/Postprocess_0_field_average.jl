@@ -28,18 +28,14 @@ function update!(m::AbstractAccumulator, region)
 end
 
 # the cell field a monitor names; the field-object form reaches setup only outside run!(model, config)
-function _monitor_field(region, m)
-    m.field isa Symbol || throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
-    _region_field(region, m.field)
-end
+_monitor_field(region, m) = _region_field(region, _source(m))
 _vector_field(m, φ) = φ isa VectorField ? φ :
     throw(ArgumentError("$(nameof(typeof(m))) reads a vector field; $(m.field) is a $(nameof(typeof(φ)))"))
 
 _components(f::ScalarField) = (f,)
 _components(f::VectorField) = (f.x, f.y, f.z)
-# the name of the averaged field, which a declared field takes the type of
+# the name of the field a monitor reads, which its declared fields take the type of
 _source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
-_own(region, n) = Simulate.shared_field(region, n)
 
 # NEW SECTION. Field average
 
@@ -80,7 +76,7 @@ FieldAverage(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,N
     update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
 
 fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))
-_bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, _own(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
+_bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
 
 _accumulate!(avg::FieldAverage, α) =
     foreach((m, x) -> (@. m.values += α*(x.values - m.values)), _components(avg.mean), _components(avg.source))

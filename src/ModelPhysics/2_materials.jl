@@ -19,17 +19,6 @@ Whether the flow model has a density from an equation of state, which sets the f
 compressible(flow) = false
 compressible(::AbstractCompressible) = true
 
-# the dimensions of the flow's fields, declared by the legacy flow until flow is a component (7b): a
-# density-based flow solves the pressure and the mass flux, a constant-density one their kinematic forms
-flow_units(::Nothing) = (;)
-flow_units(flow) = (U=SI.velocity, Uf=SI.velocity, p=_pressure(flow), pf=_pressure(flow), mdotf=_flux(flow))
-flow_units(flow::AbstractMultiphase) = (U=SI.velocity, Uf=SI.velocity, p=SI.pressure, pf=SI.pressure,
-    mdotf=SI.mass_flux, p_rgh=SI.pressure, rho=SI.density, alpha=SI.dimensionless)
-_pressure(::AbstractIncompressible) = SI.kinematic_pressure
-_pressure(flow) = SI.pressure
-_flux(::AbstractIncompressible) = SI.volume_flux
-_flux(flow) = SI.mass_flux
-
 # NEW SECTION: laws
 
 """
@@ -97,6 +86,7 @@ fields(::ConductingSolid) = (rho=FieldSpec(ConstantScalar; units=SI.density, _PR
     cp=FieldSpec(ConstantScalar; units=SI.specific_heat, _PROPERTY...), k=FieldSpec(ConstantScalar; units=SI.conductivity, _PROPERTY...))
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, rho=SI.density)
 units(::Type{<:IdealGas}) = (cp=SI.specific_heat, nu=SI.kinematic_viscosity)
+units(::Type{<:IdealGas{<:Any,<:Sutherland}}) = (cp=SI.specific_heat,)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
 units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature)
 _viscosity_type(::Sutherland, F) = F

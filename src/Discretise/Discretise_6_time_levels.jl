@@ -32,8 +32,6 @@ keeps_rate(::Union{CrankNicolson,CNStep}) = true
 @inline ddt_diagonal(s::CNStep, ρ, vol, step) = s.factor*ρ*new_volume(vol)/step.dt
 @inline ddt_source(s::CNStep, ρφ_olds, rate_old, vol, step) = (s.factor*ρφ_olds[1]/step.dt + s.c*rate_old)*old_volume(vol, 1)
 
-_level_like(phi::ScalarField, mesh) = ScalarField(mesh)
-_level_like(phi::VectorField, mesh) = VectorField(mesh)
 _components(f::ScalarField) = (f.values,)
 _components(f::VectorField) = (f.x.values, f.y.values, f.z.values)
 _rho_values(r::ConstantScalar) = r.values
@@ -41,7 +39,7 @@ _rho_values(r) = r.values
 
 function _cn_operator(ψ, phi)
     mesh = phi.mesh
-    source = _level_like(phi, mesh)
+    source = zero(phi)
     arrays() = map(similar, _components(source))
     F = value_type(mesh)
     state = CNState(F(ψ), arrays(), arrays(), source, CNLevels(typemin(Int), 0))

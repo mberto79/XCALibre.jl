@@ -57,8 +57,9 @@ function rebind!(sim::Simulation, domain, map=nothing)
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
     append!(region.output, r.output)
     solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware, sim.transient)
+    log = RunLog(sim.log, getfield(log, :equations))
     restore_state!(solver.dt_control, checkpoint_state(sim.algorithm.dt_control)) # not the clock's landed step
-    foreach(p -> any(q -> q.first === p.first, region.restart) || push!(region.restart, p), r.restart) # the monitors'
+    foreach(_keep!, (region.restart, region.shared, region.declarations), (r.restart, r.shared, r.declarations)) # the monitors'
     levels = TimeLevels(region, sim.transient)
     typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
@@ -67,3 +68,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     sim.status = :ready # new work arrays: the next run calls start! again
     sim
 end
+
+# entries of the old region that setup on the new one did not make again
+_keep!(new::AbstractVector, old) = foreach(p -> any(q -> q.first === p.first, new) || push!(new, p), old)
+_keep!(new::AbstractDict, old) = foreach(((n, v),) -> haskey(new, n) || (new[n] = v), old)

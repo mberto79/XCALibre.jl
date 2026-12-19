@@ -202,7 +202,7 @@ if TB.name === :cpu
     end
 
     @testset "the registry holds the dimensions every output field is written with" begin
-        units(sim, n) = field_units(sim.region, sim.region.fields[n])
+        units(sim, n) = field_units(sim.region, n)
         model, config, _ = incompressible(TB; iterations=1, turbulence=RANS{KOmega}())
         sim = Simulation(model, config)
         @test (units(sim, :U), units(sim, :p), units(sim, :mdotf), units(sim, :k), units(sim, :nut)) ==

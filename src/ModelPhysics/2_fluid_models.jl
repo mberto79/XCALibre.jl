@@ -412,3 +412,15 @@ end
     rhof = FaceScalarField(mesh)
     SupersonicFlow(nu, rho, nuf, rhof, cp, gamma, Pr, R)
 end
+
+# the dimensions of the flow's fields, declared by the legacy flow until flow is a component (7b): a
+# density-based flow solves the pressure and the mass flux, a constant-density one their kinematic forms; VOF
+# carries the volume flux
+flow_units(::Nothing) = (;)
+flow_units(::AbstractIncompressible) = (U=SI.velocity, Uf=SI.velocity, p=SI.kinematic_pressure, pf=SI.kinematic_pressure,
+    mdotf=SI.volume_flux)
+flow_units(::AbstractCompressible) = (U=SI.velocity, Uf=SI.velocity, p=SI.pressure, pf=SI.pressure, mdotf=SI.mass_flux)
+flow_units(::SupersonicFlow) = (U=SI.velocity, Uf=SI.velocity, p=SI.pressure, pf=SI.pressure, mdotf=SI.mass_flux,
+    rho=SI.density)
+flow_units(::AbstractMultiphase) = (U=SI.velocity, Uf=SI.velocity, p=SI.pressure, pf=SI.pressure, mdotf=SI.volume_flux,
+    p_rgh=SI.pressure, rho=SI.density, alpha=SI.dimensionless)

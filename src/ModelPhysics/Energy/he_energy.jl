@@ -44,9 +44,9 @@ update!(::Bound{<:TotalEnergy}) = nothing
 _energy(::SensibleEnthalpy, ::SupersonicFlow) = TotalEnergy()
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
-    mueff_cell=FieldSpec(ScalarField; _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
+    mueff_cell=FieldSpec(ScalarField; units=SI.dynamic_viscosity, _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
     Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...), K=FieldSpec(ScalarField; units=SI.specific_energy, _WORK...), Kf=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
-    S_he=FieldSpec(ScalarField; _WORK...))
+    S_he=FieldSpec(ScalarField; units=SI.pressure*SI.frequency, _WORK...))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 

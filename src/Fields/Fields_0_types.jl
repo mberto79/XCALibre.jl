@@ -328,6 +328,11 @@ SymmetricTensorField(mesh::AbstractMesh) = begin
     SymmetricTensorField(xx,xy,xz,yx,yy,yz,zx,zy,zz,mesh)
 end
 
+const _MeshField = Union{ScalarField,FaceScalarField,NodeScalarField,VectorField,FaceVectorField,NodeVectorField,
+    TensorField,NodeTensorField,SymmetricTensorField}
+# the zero field of the kind and mesh of `f`
+Base.zero(f::F) where F<:_MeshField = Base.typename(F).wrapper(_mesh(f))
+
 Base.@propagate_inbounds Base.getindex(T::Union{TensorField,SymmetricTensorField,NodeTensorField}, i::Integer) = begin
     Tf = eltype(T.xx.values)
     SMatrix{3,3,Tf,9}(

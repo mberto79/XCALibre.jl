@@ -63,7 +63,7 @@ row(m::AbstractMonitor, region) = nothing
 outputs(m::AbstractMonitor) = ()
 
 contract(::Type{<:AbstractMonitor}) = (required=(update!,),
-    optional=(setup, row, outputs, finish!, checkpoint_state, restore_state!, accumulates))
+    optional=(fields, setup, row, outputs, finish!, checkpoint_state, restore_state!, accumulates))
 
 finish!(m::AbstractMonitor, region) = nothing
 
@@ -162,7 +162,7 @@ _bind_monitors(ms, region) = map(m -> _scheduled(_bind_monitor(m, region), regio
 
 function _bind_monitor(m, region)
     m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
-    foreach(((n, s),) -> _declare!(region, n, s, nameof(typeof(m))), pairs(fields(m)))
+    foreach(((n, s),) -> _declare!(region, n, s, m), pairs(fields(m)))
     bound = setup(m, region)
     bound isa AbstractMonitor || throw(ArgumentError(
         "setup(::$(nameof(typeof(m))), region) must return the monitor to keep, got $(typeof(bound))"))
@@ -172,18 +172,18 @@ function _bind_monitor(m, region)
 end
 
 # a monitor's declared field: allocated, held by the registry under `name` for its setup and other readers
-function _declare!(region, n, spec, owner)
-    (haskey(region.declarations, n) || haskey(region.fields, n)) && throw(ArgumentError(
-        "$owner declares `$n`, which the region already has: give the monitor another name"))
-    f = _allocate(spec, region)
+function _declare!(region, n, spec, m)
+    (haskey(region.declarations, n) || !isnothing(lookup(region, n))) && throw(ArgumentError(
+        "$(model_name(m)) declares `$n`, which the region already has: give the monitor another name"))
+    f = _allocate(spec, region, m)
     region.declarations[n] = _resolved(spec, f, region)
     share!(region, n, f)
 end
-_allocate(spec, region) = allocate(spec, mesh(region))
-_allocate(::FieldSpec{Like{n}}, region) where n = _like(region.fields[n], mesh(region))
+_allocate(spec, region, m) = allocate(spec, mesh(region))
+_allocate(::FieldSpec{Like{n}}, region, m) where n = zero(registered(region, n, m))
 _resolved(spec, f, region) = spec
-_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f); s.solved, s.bounds, s.output, s.predicted,
-    units=s.output ? something(s.units, field_units(region, region.fields[n]), Some(nothing)) : s.units)
+_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(Base.typename(typeof(f)).wrapper; s.solved, s.bounds, s.output,
+    s.predicted, units=something(s.units, field_units(region, n), Some(nothing)))
 
 function _scheduled(m, region)
     (; every, start, stop) = monitor_schedule(m)
@@ -247,7 +247,7 @@ function _write_monitor_outputs(sim, writer)
     isempty(fields) && return
     r = sim.region
     c = r.clock
-    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
+    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
 end
 
 # NEW SECTION. Stops on monitored values

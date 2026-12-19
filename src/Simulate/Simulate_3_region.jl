@@ -40,15 +40,11 @@ Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, dom
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
-    field_units(region, φ)
+    field_units(region, name)
 
-The SI dimensions the field `φ` of `region` is declared with (`FieldSpec(...; units)`), or `nothing`.
+The SI dimensions the field `name` of `region` is declared with (`FieldSpec(...; units)`), or `nothing`.
 """
-function field_units(r::Region, φ)
-    n = something(findfirst(f -> f === φ, r.fields), _name_of(r.shared, φ), Some(nothing))
-    s = isnothing(n) ? nothing : get(r.declarations, n, nothing)
-    s isa FieldSpec ? s.units : nothing
-end
+field_units(r::Region, n::Symbol) = (s = get(r.declarations, n, nothing); s isa FieldSpec ? s.units : nothing)
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
@@ -134,13 +130,7 @@ function old(r::Region, φ)
     o === φ || push!(r.old_levels, φ => o)
     o
 end
-# uninitialised: the first shift writes it before anything reads it
-_old_like(f::ScalarField, m) = ScalarField(similar(f.values), m)
-_old_like(f::FaceScalarField, m) = FaceScalarField(similar(f.values), m)
-_old_like(f::VectorField, m) = VectorField(_old_like(f.x, ()), _old_like(f.y, ()), _old_like(f.z, ()), m)
-_old_like(f::FaceVectorField, m) = FaceVectorField(_old_like(f.x, ()), _old_like(f.y, ()), _old_like(f.z, ()), m)
-_old_like(f::TensorField, m) = TensorField(map(c -> _old_like(getfield(f, c), ()),
-    (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))..., m)
+_old_like(f, m) = zero(f)
 _old_like(f::ConstantScalar, m) = f
 
 """
@@ -190,7 +180,6 @@ Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the 
 `name`: a model lists `name` in its `dependencies`. Interim until the flow model owns these fields.
 """
 share!(r::Region, name::Symbol, field) = (push!(r.shared, name => field); field)
-_name_of(pairs, φ) = (i = findfirst(p -> p.second === φ, pairs); isnothing(i) ? nothing : pairs[i].first)
 shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.shared); isnothing(i) ? nothing : r.shared[i].second)
 
 # NEW SECTION. Fields carried from step to step

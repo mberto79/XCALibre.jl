@@ -212,7 +212,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
         output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.momentum, mesh))
     _writes_flux(sim.algorithm) && sim.output !== nothing &&
-        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock; units=field_units(region, sim.algorithm.mdotf)) # output that is a restart source
+        attach_state!(sim.output.writer, sim.algorithm.mdotf, clock; units=field_units(region, :mdotf)) # output that is a restart source
     sim
 end
 

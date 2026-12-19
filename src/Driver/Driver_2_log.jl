@@ -35,6 +35,9 @@ mutable struct RunLog{F<:Real,E}
 end
 RunLog{F}(equations) where F =
     RunLog{F,typeof(equations)}(equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
+# the record of `log` kept for the rebuilt `equations`
+RunLog(log::RunLog{F}, equations) where F =
+    RunLog{F,typeof(equations)}(equations, getfield(log, :series), getfield(log, :names), log.non_finite, log.seconds)
 
 function Base.getproperty(l::RunLog, s::Symbol)
     s ∈ fieldnames(RunLog) && return getfield(l, s)

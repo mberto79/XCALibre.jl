@@ -8,8 +8,8 @@ a function of the case's model that makes one (today's monitors take field objec
 - it binds: `setup` returns an `AbstractMonitor` and its `every`, `start` and `stop` are schedules;
 - in the run, its series has one line per due step of an iteration schedule (header aside), and
   `row` is a `NamedTuple` of numbers with the same names on each call;
-- `outputs` are `name => field` pairs of fields on the region's mesh, each a field it declared in
-  `fields(monitor)` and the simulation allocated (`setup` allocates nothing);
+- every field it declares in `fields(monitor)` is allocated by the simulation (`setup` allocates
+  nothing), and `outputs` are `name => field` pairs of those fields, on the region's mesh;
 - with state, `checkpoint_state` is a `NamedTuple` of numbers and arrays, and `restore_state!`
   puts back the state an update changed.
 """
@@ -37,6 +37,7 @@ function test_monitor(monitor, case)
                     @test length(lines) - header == length(_due_steps(sched, sim.clock.step))
                 end
             end
+            @test all(n -> !isnothing(Simulate.shared_field(region, n)), keys(Driver.fields(b)))
             for p ∈ Driver.outputs(b)
                 @test p isa Pair && last(p) isa AbstractField && getfield(last(p), :mesh) === region.domain
                 @test haskey(Driver.fields(b), Symbol(first(p))) && Simulate.shared_field(region, Symbol(first(p))) === last(p)

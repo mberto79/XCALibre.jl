@@ -32,6 +32,7 @@ const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
+Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
 end
 
 """
@@ -137,7 +138,10 @@ and implements:
 - `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
 - `derived!(model)` (optional): its derived fields from the solved ones; also at start-up.
-- `begin_step!(model)` and `residuals(model)` (optional).
+- `units(::Type)`, `slot(model)`, `max_dt(model)`, `checkpoint_state`/`restore_state!`, `begin_step!(model)` and
+  `residuals(model)` (optional).
+
+`XCALibre.Testing.test_model` checks a model; `docs/templates/model_template.jl` is a starting point.
 """
 abstract type AbstractModel end
 

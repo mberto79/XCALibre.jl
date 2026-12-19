@@ -219,10 +219,11 @@ function warn_lagged_reads(algorithm, models)
     end
 end
 
-# a registry entry by name: a field of the region or state marked with restart_data!
+# a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
+lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
+    something(shared_field(region, name), restart_field(region, name), Some(nothing))
 function registered(region, name, model)
-    haskey(region.fields, name) && return region.fields[name]
-    f = something(shared_field(region, name), restart_field(region, name), Some(nothing))
+    f = lookup(region, name)
     isnothing(f) || return f
     throw(ArgumentError("$(model_name(model)) reads `$name`, which the region lacks; it has " *
         join(keys(region.fields), ", ")))
@@ -232,13 +233,11 @@ end
 # the value at the step start (old)
 function _lags!(region, specs, fields)
     p = predictor(time_scheme(region.numerics, true))
-    lags = isnothing(p) ? () : Tuple((field=fields[n], lag=_like(fields[n], mesh(region)), old=_like(fields[n], mesh(region)))
+    lags = isnothing(p) ? () : Tuple((field=fields[n], lag=zero(fields[n]), old=zero(fields[n])) # no prediction before the second step
         for n ∈ keys(specs) if _predicted(specs[n]) && specs[n].solved)
     append!(region.lagged, lags)
     lags
 end
-_like(::ScalarField, m) = ScalarField(m) # zero: no prediction before the second step
-_like(::VectorField, m) = VectorField(m)
 _predicted(s::FieldSpec) = s.predicted
 _predicted(s) = false
 

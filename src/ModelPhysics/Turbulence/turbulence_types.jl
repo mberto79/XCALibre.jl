@@ -39,9 +39,7 @@ struct LES{T,ARG} <:AbstractModelContainer
 end
 LES{T}(model::AbstractTurbulenceModel) where T = LES{T,typeof(model)}(model)
 
-# the model's declared fields on the mesh of today's Physics (until 0.8.0)
-(c::Union{RANS{<:Any,<:AbstractTurbulenceModel},LES{<:Any,<:AbstractTurbulenceModel}})(mesh) = Declared(c.args, mesh)
 
 check_time_model(time, turbulence) = nothing
-check_time_model(::Steady, ::LES{T}) where T = throw(ArgumentError(
-    "LES{$(nameof(T))} needs time = Transient(): an LES model resolves unsteady eddies, so a steady run is not defined"))
+check_time_model(::Steady, m::AbstractLESModel) = throw(ArgumentError(
+    "$(nameof(typeof(m))) needs time = Transient(): an LES model resolves unsteady eddies, so a steady run is not defined"))

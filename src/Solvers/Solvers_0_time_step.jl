@@ -23,7 +23,7 @@ struct ConvectiveCo <: CourantCriterion end
 
 function courant_rate!(rate, ::ConvectiveCo, model, config)
     mesh = model.domain
-    launch!(_convective_rate!, length(rate), rate, model.momentum.U, mesh.cells, Val(_mesh_dim(mesh)))
+    launch!(_convective_rate!, length(rate), rate, model.flow.U, mesh.cells, Val(_mesh_dim(mesh)))
 end
 
 @kernel function _convective_rate!(rate, U, cells, dim)

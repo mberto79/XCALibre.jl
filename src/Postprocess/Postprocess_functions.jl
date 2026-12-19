@@ -56,7 +56,7 @@ On a distributed mesh the call is collective: every rank must make it, and all r
 force on the whole patch.
 """
 function viscous_force(patch::Symbol, model, config; time=0)
-    _shear_patch_bc(config.boundaries.U, boundary_index(model.boundary_info, patch), patch)
+    _shear_patch_bc(config.boundaries.U, boundary_index(boundary_map(model.domain), patch), patch)
     Fv = forces(Region(:main, model.domain, Clock(value_type(model.domain); time), ModelPhysics.physics_fields(model), config, model), patch).viscous
     @info "Viscous force on $patch: ($(Fv[1]), $(Fv[2]), $(Fv[3]))"
     return Vector(Fv)
@@ -144,11 +144,11 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     mesh = model.domain
     TF = value_type(mesh)
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νtf
-    (; nu) = model.fluid
-    (; U) = model.momentum
+    (; nu) = model.material
+    (; U) = model.flow
     (; backend) = config.hardware
     (; boundary_cellsID, faces) = mesh
-    ID = boundary_index(model.boundary_info, patch)
+    ID = boundary_index(boundary_map(model.domain), patch)
     IDs_range = get_boundaries(mesh.boundaries)[ID].IDs_range
     @info "calculating wall shear stress on patch: $patch at index $ID"
     bcs = bind_data((; config.boundaries.U), ModelPhysics.physics_fields(model), mesh).U

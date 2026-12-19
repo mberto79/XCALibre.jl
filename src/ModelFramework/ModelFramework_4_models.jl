@@ -31,6 +31,8 @@ const specific_heat = Dimension(0, 2, -2, -1)
 const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
+const surface_tension = Dimension(1, 0, -2)
+
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
 end
@@ -248,6 +250,7 @@ function params(model, ::Type{T}) where T
     typeof(model).name.wrapper((_convert(T, getfield(model, f)) for f ∈ fieldnames(typeof(model)))...)
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
+_convert(::Type{T}, x::SVector{N,<:AbstractFloat}) where {T,N} = SVector{N,T}(x)
 _convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
 _convert(::Type{T}, m::AbstractModel) where T = params(m, T)
 _convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
@@ -260,11 +263,22 @@ struct Declared{M,F<:NamedTuple}
     params::M
     fields::F
 end
-Adapt.@adapt_structure Declared
+Adapt.adapt_structure(to, d::Declared) = Declared(adapt(to, getfield(d, :params)), adapt(to, getfield(d, :fields)))
 # the parameter struct of a model a case declared through `Physics(...)`
 params(d::Declared) = d.params
 params(m) = m
-Declared(model, mesh) = (m = params(model, value_type(mesh)); Declared(m, map(s -> allocate(s, mesh), fields(m))))
+Declared(model, mesh) = (m = params(model, value_type(mesh)); c = constants(m);
+    Declared(m, NamedTuple{keys(fields(m))}(map((n, s) -> _allocate(s, mesh, c, n), keys(fields(m)), values(fields(m))))))
+_allocate(s, mesh, c, n) = allocate(s, mesh)
+_allocate(::FieldSpec{ConstantScalar}, mesh, c, n) = haskey(c, n) ? ConstantScalar(c[n]) : allocate(FieldSpec(ConstantScalar), mesh)
+
+"""
+    constants(component)
+
+The values of the constant fields (`FieldSpec(ConstantScalar)`) a component declares, by name: a material's
+`nu = 1e-5`. A constant it does not list is zero. Default none.
+"""
+constants(component) = (;)
 Base.getproperty(d::Declared, s::Symbol) = s === :params ? getfield(d, :params) : getproperty(getfield(d, :fields), s)
 Base.hasproperty(d::Declared, s::Symbol) = s === :params || haskey(getfield(d, :fields), s)
 Base.propertynames(d::Declared) = (:params, keys(getfield(d, :fields))...)

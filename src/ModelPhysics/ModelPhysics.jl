@@ -15,7 +15,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, Declared
-import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, slot, begin_step!, residuals
+import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, slot, begin_step!, residuals, constants
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
@@ -31,18 +31,16 @@ using XCALibre.Simulate
 
 include("0_type_definition.jl")
 include("1_kinematics.jl")
-include("2_multiphase_sources.jl")
-include("2_fluid_models.jl")
+include("2_flows.jl")
+include("2_legacy_parts.jl")
 include("2_thermophysical_models.jl")
-include("2_viscosity_models.jl")
-include("3_physics_API.jl")
 
 include("Energy/Energy.jl")
 
-include("2_solid_models.jl")
 include("2_materials.jl")
 
 include("Turbulence/Turbulence.jl")
+legacy_part(x::Union{RANS,LES,Energy}) = x.args # 0.7 wrappers, removed in 0.8.0
 
 include("FluidProperties/FluidProperties.jl")
 

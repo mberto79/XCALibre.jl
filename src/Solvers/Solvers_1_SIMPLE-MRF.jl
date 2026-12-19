@@ -34,20 +34,19 @@ simple_MRF!(model, config; ncorrectors=0, pref=nothing, inner_loops=0, kwargs...
 end
 
 built_on(::Type{<:SIMPLE_MRF}) = :flow
-accepts(::Type{<:SIMPLE_MRF}, fluid) = fluid isa Incompressible_MRF
+accepts(::Type{<:SIMPLE_MRF}, flow) = flow isa Incompressible
 slots(::Type{<:SIMPLE_MRF}) = (BeforeFlow(), AfterFlow())
-default_algorithm(::Incompressible_MRF, ::Steady) = SIMPLE_MRF()
 
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state
     check_steady_runtime(model, config.runtime)
     mesh = model.domain
-    on_geometry!(state.region, () -> zone_masks!(model.fluid.refFrames, mesh, config.hardware))
+    on_geometry!(state.region, () -> zone_masks!(model.sources.U[1], mesh, config.hardware))
     omegaU = VectorField(mesh)
     base = incompressible_setup(algorithm, state; source=omegaU)
     (; U, gradU) = base
     (; boundaries) = base.config
-    (; Uf) = model.momentum
+    (; Uf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
@@ -61,7 +60,7 @@ start!(solver::Bound{<:SIMPLE_MRF}) = incompressible_start!(solver, solver.Uface
 
 function iterate!(solver::Bound{<:SIMPLE_MRF})
     (; model, config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, omegaU, Hvface) = solver
-    (; refFrames) = model.fluid
+    refFrames = model.sources.U[1]
 
     update_models!(solver, BeforeFlow())
     update_mrf_sources!(omegaU, U, refFrames)
@@ -79,15 +78,15 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_nueff!(solver.nueff, model.fluid.nu, model.turbulence)
+    update_nueff!(solver.nueff, model.material.nu, model.turbulence)
 end
 
 # polar output replaces the fields: U, the velocity in the cylindrical frame of the first zone, p and the zone mask
 function output_fields(solver::Bound{<:SIMPLE_MRF}, fields)
-    (; refFrames) = solver.model.fluid
+    refFrames = solver.model.sources.U[1]
     refFrames.polar || return fields
     (; x0, rotaxis) = refFrames.zones[1]
-    (; U, p) = solver.model.momentum
+    (; U, p) = solver.model.flow
     mesh = solver.model.domain
     Up = VectorField(mesh)
     launch!(_polar_velocity!, length(mesh.cells), Up, U, mesh.cells, x0, rotaxis)

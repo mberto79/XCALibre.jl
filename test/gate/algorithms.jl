@@ -185,7 +185,7 @@ if TB.name === :cpu
         mdotf, zf, phiAf = (FaceScalarField(model.domain) for _ ∈ 1:3)
         fill!(mixture.Urdotf.values, 1.0)
         fill!(mdotf.values, -1.0)
-        XCALibre.Solvers.antidiffusive_alpha_flux!(model.domain, model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
+        XCALibre.Solvers.antidiffusive_alpha_flux!(model.domain, XCALibre.params(model.flow), phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
             mixture, config.boundaries.alpha, 0.0)
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
         αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
@@ -330,7 +330,7 @@ XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
     sim = cd(() -> run!(Simulation(model, config)), mktempdir())
     @test sim.algorithm.params isa ModelLoop
     x = [c.centre[1] for c ∈ host.cells]
-    φ = gather_cells(TB, mesh, model.models[1].phi)
+    φ = gather_cells(TB, mesh, sim[:phi])
     @test maximum(abs, φ .- cosh.(10 .* (1 .- x)) ./ cosh(10)) < 2e-2
 end
 
@@ -341,14 +341,14 @@ end
     D, k, t0, t, x0 = 1.0, 10.0, 2e-3, 2e-3, 0.5
     gauss(x, τ) = sqrt(t0/(t0 + τ))*exp(-(x - x0)^2/(4D*(t0 + τ)) - k*τ)
     model = Physics(time=Transient(), domain=mesh, models=(DiffusionDecay(D, k),))
-    phi = model.models[1].phi
-    copyto!(phi.values, [gauss(c[1], 0.0) for c ∈ Array(mesh.cell_centre)])
     bcs = assign(region=mesh, (phi=[Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)],))
     config = Configuration(solvers=(phi=tight12(Cg()),), schemes=(phi=Schemes(time=CrankNicolson),), boundaries=bcs,
         runtime=Runtime(iterations=20, write_interval=-1, time_step=t/20), hardware=backend_hardware(TB))
-    sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+    sim = Simulation(model, config)
+    copyto!(sim[:phi].values, [gauss(c[1], 0.0) for c ∈ Array(mesh.cell_centre)])
+    cd(() -> run!(sim), mktempdir())
     @test sim.clock.time ≈ t
-    φ = gather_cells(TB, mesh, phi)
+    φ = gather_cells(TB, mesh, sim[:phi])
     @test maximum(abs, φ .- [gauss(c.centre[1], t) for c ∈ host.cells]) < 1e-2
 end
 
@@ -428,15 +428,15 @@ if TB.name === :cpu
         model, config, _ = incompressible(TB; iterations=1)
         @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, config; algorithm=CSIMPLE())))
         bind(; kw...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, kw...), config))
-        @test occursin("needs a fluid", bind(turbulence=RANS{KOmega}()))
-        @test occursin("Energy{SensibleEnthalpy}", bind(fluid=Fluid{WeaklyCompressible}(nu=1e-4, cp=1005.0, gamma=1.4, Pr=0.7)))
-        @test occursin("needs a solid", bind(energy=Energy{Conduction}()))
+        @test occursin("needs a flow", bind(turbulence=RANS{KOmega}()))
+        @test occursin("SensibleEnthalpy()", bind(fluid=Fluid{WeaklyCompressible}(nu=1e-4, cp=1005.0, gamma=1.4, Pr=0.7)))
+        @test occursin("ConductingSolid", bind(energy=Energy{Conduction}()))
         m, c, kw = film(TB; iterations=1, energy=Energy{SensibleEnthalpy}(Tref=288.15))
-        @test occursin("Energy{Isothermal}()", refusal(() -> Simulation(m, c; kw...)))
+        @test occursin("energy = Isothermal()", refusal(() -> Simulation(m, c; kw...)))
         air = Fluid{Compressible}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7)
         @test occursin("use Godunov()", bind(fluid=air, energy=Energy{TotalEnergy}()))
         m, c, kw = godunov(TB; iterations=1, energy=Energy{InternalEnergy}(Tref=0.0))
-        @test occursin("Energy{TotalEnergy}()", refusal(() -> Simulation(m, c; kw...)))
+        @test occursin("energy = TotalEnergy()", refusal(() -> Simulation(m, c; kw...)))
     end
 
     # the cell names give the solver each case ran before the parts proposed their algorithm

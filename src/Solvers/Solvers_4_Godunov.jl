@@ -756,8 +756,8 @@ end
 
 function courant_rate!(rate, c::AcousticCo, model, config)
     (; cells, faces, cell_faces) = model.domain
-    launch!(_acoustic_rate!, length(rate), rate, model.fluid.rho, model.momentum.U, model.momentum.p,
-        cells, faces, cell_faces, model.fluid, c.nu_eff)
+    launch!(_acoustic_rate!, length(rate), rate, model.material.rho, model.flow.U, model.flow.p,
+        cells, faces, cell_faces, model.material, c.nu_eff)
 end
 
 @kernel function _acoustic_rate!(rate, rho, U, p, cells, faces, cell_faces, fluid, nu_eff)
@@ -1129,7 +1129,7 @@ end
 """
     godunov!(model, config; output=VTK())
 
-Explicit Godunov-type density-based solver for compressible flows, including supersonic flows with shockwaves. Solves the Euler/Navier-Stokes equations in conservative form [ρ, ρU, ρE] using finite-volume flux reconstruction. Dispatched from `run!` when `model.fluid isa SupersonicFlow`.
+Explicit Godunov-type density-based solver for compressible flows, including supersonic flows with shockwaves. Solves the Euler/Navier-Stokes equations in conservative form [ρ, ρU, ρE] using finite-volume flux reconstruction. Dispatched from `run!` when `model.material isa SupersonicFlow`.
 
 # Input arguments
 
@@ -1164,10 +1164,9 @@ godunov!(model, config; kwargs...) = run!(model, config; algorithm=Godunov(), kw
 struct Godunov <: AbstractAlgorithm end
 
 built_on(::Type{<:Godunov}) = :flow
-accepts(::Type{<:Godunov}, fluid) = fluid isa SupersonicFlow
+accepts(::Type{<:Godunov}, flow) = flow isa Compressible
 writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
 slots(::Type{<:Godunov}) = (AfterFlow(),)
-default_algorithm(::SupersonicFlow, time) = Godunov()
 sets_time(::Bound{<:Godunov}) = true
 # each pass is a full explicit update that advances the clock
 max_outer_loops(::Type{<:Godunov}) = 1
@@ -1175,7 +1174,7 @@ distributed_ready(::Type{<:Godunov}) = true
 courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
 explicit(::Type{<:Godunov}) = true
 # SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
-distributed_ready(::Type{<:Godunov}, ::SupersonicFlow) = true
+distributed_ready(::Type{<:Godunov}, ::Union{Compressible,IdealGas}) = true
 distributed_ready(::Type{<:Godunov}, ::TotalEnergy) = true
 distributed_ready(::Type{<:Godunov}, ::WALE) = false
 residuals(solver::Bound{<:Godunov}) = (; rho=solver.norms[1], rhoU=solver.norms[2], rhoE=solver.norms[3])
@@ -1206,8 +1205,8 @@ function setup(::Godunov, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
     forces = get(state, :forces, nothing)
-    (; U, p, pf) = model.momentum
-    (; rho, nu) = model.fluid
+    (; U, p, pf) = model.flow
+    (; rho, nu) = model.material
     mesh = model.domain
     (; hardware, runtime, schemes, boundaries) = config
     (; backend) = hardware
@@ -1241,18 +1240,18 @@ function setup(::Godunov, state)
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
 
     # MUSCL reconstruction gradients (gradU reused from StrainRate); ρ has no schemes and takes p's
-    gradRho = Grad(rho, schemes.p; region=state.region, bcs=Prefilled(), buffer=model.fluid.rhof) # rhof set by the caller
+    gradRho = Grad(rho, schemes.p; region=state.region, bcs=Prefilled(), buffer=model.material.rhof) # rhof set by the caller
     gradP   = Grad(p, schemes.p; region=state.region, bcs=boundaries.p, buffer=pf)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
     kappa_eff = FaceScalarField(mesh)
-    mdotf     = model.momentum.mdotf
+    mdotf     = model.flow.mdotf
 
-    launch!(_init_rho!, n_cells, rho, p, T_field, model.fluid)
+    launch!(_init_rho!, n_cells, rho, p, T_field, model.material)
 
     (; schemes) = config
-    nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
+    nu_eff = cell_nueff(ConstantScalar(TF(model.material.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
     # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
     restart_data!(state.region, :rhoU, workspace.rhoU)
     # the end of a step computes them for the next
@@ -1263,8 +1262,8 @@ function setup(::Godunov, state)
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log=_force_log(forces), nu_eff,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
-        recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
-        Pr_val=TF(model.fluid.Pr.values),
+        recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.material.cp.values),
+        Pr_val=TF(model.material.Pr.values),
         n_global=global_sum(n_owned_cells(mesh), mesh), norms=zeros(TF, 3))
 end
 
@@ -1272,15 +1271,15 @@ end
 function start!(solver::Bound{<:Godunov})
     (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
         recon_scheme, cp_val, Pr_val) = solver
-    (; U, p) = model.momentum
-    (; rho, nu, R, rhof) = model.fluid
+    (; U, p) = model.flow
+    (; rho, nu, R, rhof) = model.material
     (; T) = model.energy
     mesh = model.domain
 
     # prime ghosts with the owners' initial state (no-op serial)
     exchange!(mesh, (p, U)); exchange!(mesh, T)
     @. rho.values = p.values / (R.values * T.values)
-    launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
+    launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.material)
 
     interpolate_primitive_fields!(model, config.boundaries, rhof, mdotf, solver.region.clock.time, config)
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
@@ -1296,8 +1295,8 @@ function iterate!(solver::Bound{<:Godunov})
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, forces, force_log, dt_control, flux_scheme, time_scheme, recon_scheme,
         cp_val, Pr_val, n_global, norms) = solver
-    (; Uf) = model.momentum
-    (; nu, rhof) = model.fluid
+    (; Uf) = model.flow
+    (; nu, rhof) = model.material
     (; boundaries) = config
     mesh = model.domain
     clock = solver.region.clock
@@ -1352,8 +1351,8 @@ function compute_residuals!(
     Uf, mesh, time, config
 )
     (; res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
-    (; U, p) = model.momentum
-    (; rho) = model.fluid
+    (; U, p) = model.flow
+    (; rho) = model.material
     T = model.energy.T
     (; cells, faces, cell_faces, cell_nsign, boundary_cell_faces_range, boundary_cell_faces) = mesh
     n_cells  = length(mesh.cells)
@@ -1363,7 +1362,7 @@ function compute_residuals!(
 
     launch!(_inviscid_flux_internal!, n_cells,
             flux_scheme, recon_scheme, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            rho, U, p, gradRho, gradU, gradP, cells, faces, cell_faces, cell_nsign, model.fluid)
+            rho, U, p, gradRho, gradU, gradP, cells, faces, cell_faces, cell_nsign, model.material)
 
     launch!(_viscous_flux_internal!, n_cells,
             res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE, U, T, gradU, gradT, mueff, kappa_eff,
@@ -1372,7 +1371,7 @@ function compute_residuals!(
     launch!(_inviscid_bc_flux!, n_bcells,
             flux_scheme, boundaries.U, boundaries.p, boundaries.T,
             res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
-            rho, U, p, T, faces, boundary_cell_faces_range, boundary_cell_faces, model.fluid, time)
+            rho, U, p, T, faces, boundary_cell_faces_range, boundary_cell_faces, model.material, time)
 
     launch!(_viscous_bc_flux!, n_bcells,
             boundaries.U, boundaries.T, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE,
@@ -1382,8 +1381,8 @@ end
 
 function recover_primitives!(workspace, model, config)
     (; rhoU, rhoE, Mach) = workspace
-    (; U, p) = model.momentum
-    (; rho) = model.fluid
+    (; U, p) = model.flow
+    (; rho) = model.material
     T = model.energy.T
     n_cells = length(model.domain.cells)
 
@@ -1391,15 +1390,15 @@ function recover_primitives!(workspace, model, config)
     exchange!(model.domain, (rho, rhoU))
     exchange!(model.domain, rhoE)
 
-    launch!(_cons_to_prim!, n_cells, U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.fluid)
+    launch!(_cons_to_prim!, n_cells, U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.material)
 end
 
 
 function interpolate_primitive_fields!(
     model, boundaries, rhof, mdotf, time, config
 )
-    (; U, p, Uf, pf) = model.momentum
-    (; rho) = model.fluid
+    (; U, p, Uf, pf) = model.flow
+    (; rho) = model.material
     (; T, Tf) = model.energy
     mesh = model.domain
 
@@ -1422,7 +1421,7 @@ function godunov_step!(
     gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, rhof, mdotf, dt, time, config
 )
     (; rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
-    (; rho) = model.fluid
+    (; rho) = model.material
     mesh = model.domain
     n_cells = length(mesh.cells)
 
@@ -1435,13 +1434,13 @@ function refresh_stage!(
     workspace, model, boundaries, recon_scheme, gradU, gradRho, gradP, gradT,
     nueff, mueff, kappa_eff, rhof, mdotf, time, config
 )
-    (; U, p, Uf, pf) = model.momentum
-    (; rho) = model.fluid
+    (; U, p, Uf, pf) = model.flow
+    (; rho) = model.material
     (; T, Tf) = model.energy
     (; schemes) = config
     TF = value_type(model.domain)
-    cp_val = TF(model.fluid.cp.values)
-    Pr_val = TF(model.fluid.Pr.values)
+    cp_val = TF(model.material.cp.values)
+    Pr_val = TF(model.material.Pr.values)
 
     recover_primitives!(workspace, model, config)
     interpolate_primitive_fields!(model, boundaries, rhof, mdotf, time, config)
@@ -1459,10 +1458,10 @@ function godunov_step!(
 ) where {N}
     (; rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
     (; rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0) = workspace
-    (; rho) = model.fluid
+    (; rho) = model.material
     mesh = model.domain
     n_cells = length(mesh.cells)
-    (; U, Uf) = model.momentum
+    (; U, Uf) = model.flow
     alphas = _rk_alpha(scheme)
 
     launch!(_save_conservative!, n_cells, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0, rho, rhoU, rhoE)
@@ -1489,15 +1488,15 @@ function godunov_step!(
 )
     (; rhoU, rhoE, res_rho, res_rhoUx, res_rhoUy, res_rhoUz, res_rhoE) = workspace
     (; rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0) = workspace
-    (; rho) = model.fluid
-    (; U, p, Uf, pf) = model.momentum
+    (; rho) = model.material
+    (; U, p, Uf, pf) = model.flow
     (; T, Tf) = model.energy
     (; schemes) = config
     mesh = model.domain
     n_cells = length(mesh.cells)
     TF = value_type(mesh)
-    cp_val = TF(model.fluid.cp.values)
-    Pr_val = TF(model.fluid.Pr.values)
+    cp_val = TF(model.material.cp.values)
+    Pr_val = TF(model.material.Pr.values)
 
     # Stage 1: save W^n, Euler update using R(W^n)
     launch!(_save_conservative!, n_cells, rho_0, rhoUx_0, rhoUy_0, rhoUz_0, rhoE_0, rho, rhoU, rhoE)

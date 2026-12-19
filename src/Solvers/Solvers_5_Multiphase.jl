@@ -3,22 +3,23 @@ export multiphase!, VOFPISO
 multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
     run!(model, config; algorithm=VOFPISO(; pref, inner_loops, ncorrectors), kwargs...)
 
-# two-phase VOF or mixture flow of today's Multiphase fluid: MULES for alpha, then a p_rgh PISO step
-@kwdef struct VOFPISO{P} <: AbstractAlgorithm
+# two-phase VOF or drift-flux flow: MULES for alpha, then a p_rgh PISO step
+@kwdef struct VOFPISO{P,T} <: AbstractAlgorithm
     pref::P = nothing
     inner_loops::Int = 3
     ncorrectors::Int = 0
+    cAlpha::T = 1.0 # interface compression (MULES) of a VOF flow
 end
 
 built_on(::Type{<:VOFPISO}) = :flow
-accepts(::Type{<:VOFPISO}, fluid) = fluid isa Multiphase
+accepts(::Type{<:VOFPISO}, flow) = flow isa AbstractMultiphase
 writes(::Type{<:VOFPISO}) = (:rho, :rhof, :nu, :nuf) # the mixture properties (stage 9: TwoPhaseMixture)
 slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
-default_algorithm(::Multiphase, ::Transient) = VOFPISO()
+default_algorithm(::AbstractMultiphase, ::Transient) = VOFPISO()
 
 multiphase_extras(::VOF, mesh) = ()
 
-function multiphase_extras(::Mixture, mesh)
+function multiphase_extras(::DriftFlux, mesh)
     div_slip_momentum = VectorField(mesh)
     return (div_slip_momentum,)
 end
@@ -27,12 +28,12 @@ function setup(algorithm::VOFPISO, state)
     (; model, config) = state
     (; solvers, schemes, runtime, hardware, boundaries) = config
     (; backend) = hardware
-    (; U, p) = model.momentum
-    (; alpha, alphaf, rho, rhof, nu, nuf, p_rgh, p_rghf) = model.fluid
-    mp_model = model.fluid.model
-    phases = model.fluid.phases
-    main = model.fluid.volume_fraction
-    secondary = 3 - main
+    (; U, p) = model.flow
+    (; alpha, alphaf, p_rgh, p_rghf) = model.flow
+    (; rho, rhof, nu, nuf) = model.material
+    mp_model = params(model.flow)
+    phases = values(params(model.material).phases)
+    main, secondary = 1, 2 # alpha is the fraction of the first phase
     mesh = model.domain
     TF = value_type(mesh)
     n_cells = length(mesh.cells)
@@ -40,7 +41,7 @@ function setup(algorithm::VOFPISO, state)
     bindings, ∇p_rgh, gradU = flow_bindings(state, (; U, p_rgh); pf=p_rghf)
     grad!(∇p_rgh)
 
-    mdotf = model.momentum.mdotf
+    mdotf = model.flow.mdotf
     flow_restart_data!(state.region, mdotf, ∇p_rgh, gradU)
     rhoPhi = FaceScalarField(mesh)
     rDf = FaceScalarField(mesh)
@@ -69,29 +70,28 @@ function setup(algorithm::VOFPISO, state)
         alphaMinLocal = ScalarField(mesh),
     )
 
-    blend_properties!(rho, alpha, phases[main].rho[1], phases[secondary].rho[1])
-    blend_properties!(rhof, alphaf, phases[main].rho[1], phases[secondary].rho[1])
-    blend_properties!(nuf, alphaf, phases[main].mu[1] / phases[main].rho[1], phases[secondary].mu[1] / phases[secondary].rho[1])
+    blend_properties!(rho, alpha, phases[main].rho, phases[secondary].rho)
+    blend_properties!(rhof, alphaf, phases[main].rho, phases[secondary].rho)
+    blend_properties!(nuf, alphaf, phases[main].mu / phases[main].rho, phases[secondary].mu / phases[secondary].rho)
 
-    gh = model.fluid.physics_properties.gravity.gh
-    ghf = model.fluid.physics_properties.gravity.ghf
-    g = model.fluid.physics_properties.gravity.g
+    (; gh, ghf) = model.flow
+    g = mp_model.gravity
     check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
     on_geometry!(state.region, () -> (compute_gh!(mesh, gh, g); compute_ghf!(mesh, ghf, g)))
 
 
     U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
         viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
-    U_eqn = Equation(mp_model isa Mixture ? U_terms == -Source(extra_models[1]) : U_terms == 0;
+    U_eqn = Equation(mp_model isa DriftFlux ? U_terms == -Source(extra_models[1]) : U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, old=old(state.region, U), rho_old=old(state.region, rho), ddt_correction=(; face_density=rhof, volume_flux=mdotf))
 
-    sigma = mp_model isa VOF ? mp_model.sigma : zero(TF)
+    sigma = mp_model isa VOF ? params(model.material).sigma : zero(TF)
     kappaf = mp_model isa VOF ? FaceScalarField(mesh) : ConstantScalar(zero(TF))
     # the face jump p_rgh balances: Δp_rgh + gh_f Δρ + σκ_f Δα (κ = ∇⋅n̂, n̂ along ∇α); at rest it is zero on every face
     # ρ = ρ₁α + ρ₂(1 - α): Δρ from α, whose face values interpolate as those of p_rgh
     p_jump = FaceJump(∇p_rgh)
-    Δρ = phases[main].rho[1] - phases[secondary].rho[1]
+    Δρ = phases[main].rho - phases[secondary].rho
     body_jump = Δρ*(ghf*FaceJump(alpha, alphaf)) + sigma*(kappaf*FaceJump(alpha, alphaf))
     Ψ = Grad(p_jump + body_jump; region=state.region, scheme=LeastSquares(), bcs=boundaries.p_rgh)
 
@@ -109,10 +109,10 @@ function setup(algorithm::VOFPISO, state)
     pressure_force_face   = FaceScalarField(mesh)
     moments = KernelAbstractions.allocate(backend, TF, n_cells, 9)
 
-    rho1_val = phases[main].rho[1]
-    rho2_val = phases[secondary].rho[1]
-    mu1_val  = phases[main].mu[1]
-    mu2_val  = phases[secondary].mu[1]
+    rho1_val = phases[main].rho
+    rho2_val = phases[secondary].rho
+    mu1_val  = phases[main].mu
+    mu2_val  = phases[secondary].mu
 
     rho1f = FaceScalarField(mesh); initialise!(rho1f, rho1_val)
     rho2f = FaceScalarField(mesh); initialise!(rho2f, rho2_val)
@@ -122,7 +122,7 @@ function setup(algorithm::VOFPISO, state)
     balanced = isnothing(p_eqn.correction) ? p_jump + body_jump : corrected(Ψ)
     correction = something(p_eqn.correction, zero(TF))
 
-    mixture = if mp_model isa Mixture
+    mixture = if mp_model isa DriftFlux
         diameter = mp_model.diameter
         tau_d = (rho2_val * diameter^2) / (18.0 * mu1_val + eps()) # assumes constant values for now
         Ur, Urf = VectorField(mesh), FaceVectorField(mesh)
@@ -135,7 +135,7 @@ function setup(algorithm::VOFPISO, state)
     else
         nothing
     end
-    C_alpha = mp_model isa VOF ? mp_model.cAlpha : 0.0
+    C_alpha = mp_model isa VOF ? algorithm.cAlpha : 0.0
     vof = if mp_model isa VOF
         (; nhatf_prep=FaceVectorField(mesh), kappa=ScalarField(mesh), grad_alpha_mag=ScalarField(mesh))
     else
@@ -143,7 +143,7 @@ function setup(algorithm::VOFPISO, state)
     end
     phirf  = FaceScalarField(mesh)
     Hv     = VectorField(mesh)
-    Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
+    Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.flow.Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     rD     = ScalarField(mesh)
 
@@ -154,13 +154,13 @@ function setup(algorithm::VOFPISO, state)
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
         p_jump, body_jump, balanced, correction)
 end
-courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.fluid.alpha, s.mdotf))
+courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
 
 function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
     mesh = model.domain
-    (; rhof, nuf) = model.fluid
-    first_flux!(() -> flux!(mdotf, Uface), model.momentum, mesh)
+    (; rhof, nuf) = model.material
+    first_flux!(() -> flux!(mdotf, Uface), model.flow, mesh)
     @. rhoPhi.values = mdotf.values * rhof.values
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)
@@ -178,12 +178,12 @@ function iterate!(solver::Bound{<:VOFPISO})
        alphaf_upwind, alphaf_HO, phiLf, phiAf,
        Pplus, Pminus, alpha_star, Rplus, Rminus,
        alphaMaxLocal, alphaMinLocal) = mules
-    (; nuf, rho, rhof, alpha, alphaf, p_rgh) = model.fluid
+    (; nuf, rho, rhof) = model.material
+    (; alpha, alphaf, p_rgh) = model.flow
     (; boundaries) = config
     (; pref, inner_loops) = solver.params
-    phases = model.fluid.phases
-    main = model.fluid.volume_fraction
-    secondary = 3 - main
+    phases = values(params(model.material).phases)
+    main, secondary = 1, 2
     clock = solver.region.clock
     time, dt = clock.time, clock.dt
     mesh = model.domain
@@ -191,7 +191,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     update_models!(solver, BeforeFlow())
 
     grad!(∇alpha)
-    if mp_model isa Mixture
+    if mp_model isa DriftFlux
         (; U_prev, ∇U, DUmDt, Ur, Urf, ∇Ur, Urdotf, g_vec, diameter, tau_d_field, Sc_t) = mixture
         @. U_prev.x.values = U.x.values
         @. U_prev.y.values = U.y.values
@@ -199,7 +199,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         grad!(∇U)
         compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
         compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
-                    phases[main].rho, phases[secondary].rho, phases[main].mu,
+                    ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(phases[main].mu),
                     diameter, tau_d_field, config)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
         drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, boundaries.U)
@@ -222,7 +222,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         kappaf, vof.grad_alpha_mag, time, config)
 
     # Drift flux divergence (Mixture only)
-    mp_model isa Mixture &&
+    mp_model isa DriftFlux &&
         div_slip_outer!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
     update_models!(solver, AfterPhase())
 
@@ -282,7 +282,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                         alpha_fluxf, div_alpha, div_mdotf,
                         Pplus, Pminus, alpha_star, Rplus, Rminus,
                         alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
-    (; alpha, alphaf) = model.fluid
+    (; alpha, alphaf) = model.flow
     (; schemes, boundaries) = config
     mesh = model.domain
 
@@ -325,7 +325,7 @@ function alpha_compression_flux!(mesh, ::VOF, phirf, ∇alphaf, ∇alpha, mdotf,
     interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
     compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
 end
-alpha_compression_flux!(mesh, ::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs) = nothing
+alpha_compression_flux!(mesh, ::DriftFlux, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs) = nothing
 
 # high-order alpha flux less the low-order one
 antidiffusive_alpha_flux!(mesh, ::VOF, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time) =
@@ -333,7 +333,7 @@ antidiffusive_alpha_flux!(mesh, ::VOF, phiAf, phiLf, mdotf, alphaf_HO, phirf, al
                         phirf.values * alphaf_HO.values * (1.0 - alphaf_HO.values) - phiLf.values
 
 # drift flux of the dispersed phase 1 - α with α upwind by the drift flux's own sign, as OpenFOAM's driftFlux
-function antidiffusive_alpha_flux!(mesh, ::Mixture, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
+function antidiffusive_alpha_flux!(mesh, ::DriftFlux, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
     (; Urdotf, alphaf_drift) = mixture
     interpolate!(mesh, alphaf_drift, alpha, Upwind(), Urdotf, BCs, time)
     @. phiAf.values = mdotf.values * alphaf_HO.values -
@@ -343,7 +343,8 @@ end
 
 function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
                                     rho1_val, rho2_val, mu1_val, mu2_val, config)
-    (; rho, rhof, nu, nuf, alpha, alphaf) = model.fluid
+    (; rho, rhof, nu, nuf) = model.material
+    (; alpha, alphaf) = model.flow
 
     blend_mixture!(rho, nu, alpha, rho1_val, rho2_val, mu1_val, mu2_val)
     blend_mixture!(rhof, nuf, alphaf, rho1_val, rho2_val, mu1_val, mu2_val)
@@ -351,11 +352,11 @@ function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mu
     update_nueff!(nueff, nuf, model.turbulence)
     @. mueff.values  = rhof.values * nueff.values
 
-    blend_rhoPhi!(model.fluid.model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
+    blend_rhoPhi!(params(model.flow), rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
     return nothing
 end
 
-blend_rhoPhi!(::Mixture, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
+blend_rhoPhi!(::DriftFlux, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
     @. rhoPhi.values = mdotf.values * rhof.values
 
 blend_rhoPhi!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
@@ -365,7 +366,7 @@ blend_rhoPhi!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
 
 function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf,
                            grad_alpha_mag, time, config)
-    (; alpha, alphaf) = model.fluid
+    (; alpha, alphaf) = model.flow
     (; boundaries) = config
     mesh = model.domain
     grad!(∇alpha)
@@ -548,7 +549,7 @@ end
 
 
 """
-    mules_limit!(mp_model::AbstractMultiphaseModel,
+    mules_limit!(mp_model::AbstractMultiphase,
                  phiAf, alpha_prev, phiLf,
                  Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
@@ -575,7 +576,7 @@ The predictor α* takes the low-order flux of every face, boundary faces include
 (periodic pair) is limited as an interior face, with the cell across the seam; other boundary faces
 carry no anti-diffusive flux.
 """
-function mules_limit!(mp_model::AbstractMultiphaseModel,
+function mules_limit!(mp_model::AbstractMultiphase,
                       phiAf, alpha_prev, phiLf,
                       Pplus, Pminus, alpha_star, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
@@ -598,7 +599,7 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
     face_term!(mesh, phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
 end
 
-function mules_set_bounds!(::Mixture, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
+function mules_set_bounds!(::DriftFlux, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
     launch!(_mmp_mules_hard_bounds!, length(mesh.cells), alphaMaxLocal, alphaMinLocal)
 end
 

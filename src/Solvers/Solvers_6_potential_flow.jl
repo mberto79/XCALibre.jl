@@ -26,9 +26,9 @@ function potential_flow!(
     ncorrectors >= 0 || throw(ArgumentError("ncorrectors must be non-negative"))
 
     mesh = model.domain
-    (; U, Uf) = model.momentum
+    (; U, Uf) = model.flow
     (; schemes, solvers) = config
-    boundaries = specialise(config.boundaries, (; model.momentum.U), model.domain)
+    boundaries = specialise(config.boundaries, (; model.flow.U), model.domain)
     (; backend) = config.hardware
     TF = value_type(mesh)
     time_value = TF(time)

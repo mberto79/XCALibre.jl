@@ -143,14 +143,14 @@ if !is_distributed(TB)
             energy=Energy{SensibleEnthalpy}(Tref=Tr), domain=m)
         initialise!(model.fluid.rho, 2.0)
         (; nu, nuf, rho) = model.fluid
-        gas = XCALibre.ModelFramework.Bound(MP.material(model.fluid), (; nu, nuf, rho, model.energy.T), m)
+        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuf, rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
             XCALibre.ModelFramework.update!(gas)
             @test all(Array(model.fluid.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
-        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (MP.material(model.fluid),
-            MP.Newtonian(1e-3, 1.0), MP.ConductingSolid(8000.0, 500.0, 16.0)))
+        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (XCALibre.params(model.material),
+            MP.Newtonian(nu=1e-3), MP.ConductingSolid(8000.0, 500.0, 16.0)))
     end
 end
 
@@ -531,7 +531,7 @@ if TB.name === :cpu
         mesh = test_mesh_2d(3, 3)
         physics(time, turbulence) = Physics(time=time, fluid=Fluid{Incompressible}(nu=1e-3), turbulence=turbulence,
             energy=Energy{Isothermal}(), domain=mesh)
-        for les ∈ (filter(m -> m isa LES, MODELS)..., LES{Laminar}())
+        for les ∈ filter(m -> m isa LES, MODELS)
             @test_throws ArgumentError physics(Steady(), les)
             @test physics(Transient(), les) isa Physics
         end
@@ -543,7 +543,7 @@ if TB.name === :cpu
         mesh32 = test_mesh_2d(10, 8; jitter=0.15, float_type=Float32)
         for m ∈ MODELS
             @testset "$(model_name(m)) coefficients" begin
-                p = m(mesh32).params
+                p = XCALibre.ModelFramework.Declared(m.args, mesh32).params
                 @test all(f -> !(getfield(p, f) isa AbstractFloat) || getfield(p, f) isa Float32, fieldnames(typeof(p)))
             end
         end

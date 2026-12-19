@@ -35,7 +35,7 @@ function ForceCoefficients(patch; Uref, Aref, lref=1.0, rho=nothing, p_ref=0.0, 
 end
 
 function setup(m::ForceCoefficients, region)
-    rho = something(m.rho, region.models.fluid isa AbstractIncompressible ? Float64(region.models.fluid.rho[1]) :
+    rho = something(m.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
         throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a compressible run")))
     ForceCoefficients(setup(m.forces, region), m.Uref, m.Aref, m.lref, rho, m.drag, m.lift, m.every, m.start, m.stop,
         m.name, m.format)
@@ -190,8 +190,8 @@ end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
     format=CSV()) = MomentumFlux(patch, p_ref, rho === nothing ? nothing : Float64(rho), every, start, stop, name, format, nothing)
 function setup(m::MomentumFlux, region)
-    kinematic = region.models.fluid isa AbstractIncompressible
-    rho = kinematic ? something(m.rho, Float64(region.models.fluid.rho[1])) : 1.0
+    kinematic = params(region.models.flow) isa AbstractIncompressible
+    rho = kinematic ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0
     MomentumFlux(m.patch, m.p_ref, rho, m.every, m.start, m.stop, m.name, m.format,
         (U=_boundary_values(region, :U), p=_boundary_values(region, :p)))
 end

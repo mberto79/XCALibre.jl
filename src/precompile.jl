@@ -35,8 +35,8 @@ using Logging: with_logger, NullLogger
                         write_interval=-1)
                     config = Configuration(solvers=solvers, schemes=schemes, runtime=runtime,
                         hardware=hardware, boundaries=assign(region=mesh, bcs))
-                    initialise!(model.momentum.U, [0.5, 0.0, 0.0])
-                    initialise!(model.momentum.p, 0.0)
+                    initialise!(model.flow.U, [0.5, 0.0, 0.0])
+                    initialise!(model.flow.p, 0.0)
                     if rans
                         initialise!(model.turbulence.k, 0.01)
                         initialise!(model.turbulence.omega, 100.0)

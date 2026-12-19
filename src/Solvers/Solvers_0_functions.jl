@@ -401,6 +401,8 @@ end
 global_max(v, mesh) = v
 
 # NEW SECTION: run continuation
+# flows whose face flux a continued run reuses (the 0.7 `run!(model, config)` twice; removed in 0.8.0)
+const _ContinuedFlow = Declared{<:Union{AbstractIncompressible,AbstractCompressible,AbstractMultiphase}}
 # first-iteration flux of a new binding: the previous run!'s flux when U and p are untouched since, else built from U
 function first_flux!(flux, momentum, mesh)
     continues_run(momentum, mesh) || flux()
@@ -409,7 +411,7 @@ end
 
 # a run!(model, config) continuing the last one on these fields: U and p untouched since (collective)
 continues_run(momentum, mesh) = false
-function continues_run(momentum::ModelPhysics.regular, mesh)
+function continues_run(momentum::_ContinuedFlow, mesh)
     (; U, p, Umdot, pmdot) = momentum
     fresh = U.x.values == Umdot.x.values && U.y.values == Umdot.y.values &&
         U.z.values == Umdot.z.values && p.values == pmdot.values &&
@@ -418,7 +420,7 @@ function continues_run(momentum::ModelPhysics.regular, mesh)
 end
 
 store_flux!(momentum, mdotf) = nothing
-function store_flux!(momentum::ModelPhysics.regular, mdotf)
+function store_flux!(momentum::_ContinuedFlow, mdotf)
     (; U, p, Umdot, pmdot) = momentum
     copyto!(momentum.mdotf.values, mdotf.values)
     copyto!(Umdot.x.values, U.x.values); copyto!(Umdot.y.values, U.y.values)
@@ -431,7 +433,8 @@ end
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
 distributed_ready(::Incompressible) = true
-distributed_ready(::Uniform) = true
+distributed_ready(::ConductingSolid) = true
+distributed_ready(::Newtonian) = true
 distributed_ready(::Isothermal) = true
 distributed_ready(::Conduction) = true
 distributed_ready(::Laminar) = true
@@ -443,7 +446,7 @@ distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
 distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
 
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = (fluid=model.fluid, solid=model.solid, turbulence=model.turbulence, energy=model.energy)
+    parts = (flow=model.flow, material=model.material, turbulence=model.turbulence, energy=model.energy)
     Tuple("the $(nameof(typeof(params(m)))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
 end
 

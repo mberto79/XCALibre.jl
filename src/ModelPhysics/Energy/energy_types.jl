@@ -7,8 +7,6 @@ abstract type AbstractEnergyModel <: AbstractModel end
 struct Energy{T,ARG}
     args::ARG
 end
-(energy::Energy)(mesh, part) = Declared(_energy(energy.args, part), mesh)
-_energy(m, part) = m
 
 """
     Isothermal()
@@ -17,5 +15,5 @@ No energy equation: the temperature is uniform and plays no part.
 """
 struct Isothermal <: AbstractEnergyModel end
 
-Energy{Isothermal}() = Energy{Isothermal,Nothing}(nothing)
-(energy::Energy{Isothermal})(mesh, part) = nothing
+Energy{Isothermal}() = Energy{Isothermal,Isothermal}(Isothermal())
+_declare(::Isothermal, mesh) = nothing

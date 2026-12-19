@@ -2,32 +2,34 @@ export SensibleEnthalpy, InternalEnergy, TotalEnergy
 export thermo_Psi!
 
 """
-    SensibleEnthalpy(; Tref)
+    SensibleEnthalpy(; Tref, T_limits=nothing)
 
 Energy as the sensible enthalpy `he = cp (T - Tref)` of a compressible flow, with the pressure work and the
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived), and the face values and
-work fields its equation reads. Until 0.8.0 a case gives it as `Energy{SensibleEnthalpy}(Tref=...)`.
+work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve.
 """
-@kwdef struct SensibleEnthalpy{T} <: AbstractEnergyModel
+@kwdef struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
     Tref::T
+    T_limits::L = nothing
 end
 
 """
-    InternalEnergy(; Tref)
+    InternalEnergy(; Tref, T_limits=nothing)
 
 Energy as the internal energy `he = cv (T - Tref)`, `cv = cp/γ`, with the pressure work `-p ∇·U` and no
-kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). Until 0.8.0 a case gives it as
-`Energy{InternalEnergy}(Tref=...)`.
+kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). `T_limits = (Tmin, Tmax)` clamps
+the temperature after each energy solve.
 """
-@kwdef struct InternalEnergy{T} <: AbstractEnergyModel
+@kwdef struct InternalEnergy{T,L} <: AbstractEnergyModel
     Tref::T
+    T_limits::L = nothing
 end
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
-units(::Type{<:HeEnergy}) = (Tref=SI.temperature,)
+units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
 const _WORK = (solved=false, output=false, predicted=false)
 
-Energy{E}(; Tref) where E<:HeEnergy = (m = E(Tref); Energy{E,typeof(m)}(m))
+Energy{E}(; kwargs...) where E<:HeEnergy = (m = E(; kwargs...); Energy{E,typeof(m)}(m))
 
 """
     TotalEnergy()
@@ -42,7 +44,6 @@ Energy{TotalEnergy}() = Energy{TotalEnergy,TotalEnergy}(TotalEnergy())
 fields(::TotalEnergy) = (rhoE=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false, predicted=false),
     T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=FieldSpec(FaceScalarField; units=SI.temperature, _WORK...))
 update!(::Bound{<:TotalEnergy}) = nothing
-_energy(::SensibleEnthalpy, ::SupersonicFlow) = TotalEnergy()
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
     mueff_cell=FieldSpec(ScalarField; units=SI.dynamic_viscosity, _WORK...), hef=FieldSpec(FaceScalarField; units=SI.specific_energy, _WORK...),
@@ -102,7 +103,7 @@ function update!(m::Bound{<:HeEnergy})
     _conductivity!(params, m)
     _sources!(params, m)
     solve!(m.energy_eqn)
-    limit = region.numerics.solvers.he.limit
+    limit = something(params.T_limits, region.numerics.solvers.he.limit, Some(nothing)) # solvers.he.limit: 0.7, until theme 6
     isnothing(limit) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ limit)...)
     T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
 end
@@ -155,12 +156,12 @@ capacity(::InternalEnergy, cp, γ) = cp/γ
 
 # ψ at the cells and at the faces (he with its boundary values)
 function thermo_Psi!(model::Physics, Psi::ScalarField)
-    (; cp, gamma, R) = model.fluid
+    (; cp, gamma, R) = model.material
     Psi.values .= compressibility.(Ref(model.energy.params), model.energy.he.values, cp.values, gamma.values, R.values)
 end
 function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
-    (; cp, gamma, R) = model.fluid
+    (; cp, gamma, R) = model.material
     interpolate!(model.domain, hef, he)
     correct_boundaries!(model.domain, hef, he, config.boundaries.he, time, config)
     Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)

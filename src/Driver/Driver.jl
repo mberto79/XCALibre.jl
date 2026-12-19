@@ -19,6 +19,8 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predict!, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
+using XCALibre.ModelPhysics: Physics, declare
+using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
     read_foam_field, write_foam_mesh, _foam_header, _bin_list, write_json
 import TOML
@@ -37,5 +39,6 @@ include("Driver_6_monitors.jl")
 include("Driver_7_snapshot.jl")
 include("Driver_8_checkpoint.jl")
 include("Driver_9_describe.jl")
+include("Driver_10_physics.jl")
 
 end

@@ -56,9 +56,9 @@ end
 function _force_inputs(region, rho; bound=false)
     model, config = region.models, region.numerics
     TF = value_type(mesh(region))
-    (; U, p) = model.momentum
-    kinematic = model.fluid isa AbstractIncompressible
-    rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.fluid.rho
+    (; U, p) = model.flow
+    kinematic = params(model.flow) isa AbstractIncompressible
+    rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
     # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
@@ -66,7 +66,7 @@ function _force_inputs(region, rho; bound=false)
     schemes = config.schemes
     bcs = specialise(config.boundaries.U, U, mesh(region), :U)
     gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
-    (; U, p, gradU, rhop, rhov, nu=model.fluid.nu, nut, bcs, boundary_info=model.boundary_info)
+    (; U, p, gradU, rhop, rhov, nu=model.material.nu, nut, bcs, boundary_info=boundary_map(model.domain))
 end
 
 # pressure and viscous force and moment, summed over the patches

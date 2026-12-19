@@ -34,7 +34,7 @@ end
 function flow_bindings(state, fields; pf)
     U, p = fields
     bindings = Bindings(state.region, merge(state.region.fields, fields))
-    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.momentum.Uf))
+    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.flow.Uf))
 end
 
 # read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux named phi,

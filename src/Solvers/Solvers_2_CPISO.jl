@@ -37,7 +37,7 @@ function setup(algorithm::CPISO, state)
     (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
     (; boundaries) = config
-    (; Uf, pf) = model.momentum
+    (; Uf, pf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
@@ -60,7 +60,7 @@ function iterate!(solver::Bound{<:CPISO})
     (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
         Hvface, pface, div_Hv, rDf) = solver
     (; pref, inner_loops) = solver.params
-    (; rho, rhof) = model.fluid
+    (; rho, rhof) = model.material
     (; schemes, boundaries) = config
     clock = solver.region.clock
 
@@ -81,7 +81,7 @@ function iterate!(solver::Bound{<:CPISO})
         interpolate!(Hvface)
         Hvf = Hvface.result
 
-        if model.fluid isa Compressible
+        if params(model.flow) isa Compressible
             flux!(Hvface.mesh, pconv, Hvf)
             ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
@@ -99,7 +99,7 @@ function iterate!(solver::Bound{<:CPISO})
         solve!(p_eqn; reference=pref)
 
         # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-        model.fluid isa Compressible && (interpolate!(pface);
+        params(model.flow) isa Compressible && (interpolate!(pface);
             add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
@@ -117,6 +117,6 @@ end
 
 # molecular, effective and dynamic viscosities from the current fields
 function update_effective_viscosity!(model, nueff, mueff)
-    update_nueff!(nueff, model.fluid.nuf, model.turbulence)
+    update_nueff!(nueff, model.material.nuf, model.turbulence)
     dynamic_viscosity!(model, nueff, mueff)
 end

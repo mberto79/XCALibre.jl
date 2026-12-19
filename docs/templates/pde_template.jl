@@ -33,5 +33,5 @@ config = Configuration(solvers=(phi=SolverSetup(solver=Cg(), preconditioner=Jaco
     runtime=Runtime(iterations=2, write_interval=-1, time_step=1))
 sim = cd(() -> run!(Simulation(model, config)), mktempdir())
 x = [c[1] for c ∈ mesh.cell_centre]
-error = maximum(abs, model.models[1].phi.values .- cosh.(10 .* (1 .- x)) ./ cosh(10))
+error = maximum(abs, sim[:phi].values .- cosh.(10 .* (1 .- x)) ./ cosh(10))
 error < 2e-2 || throw(ErrorException("DiffusionDecay misses the exact solution by $error"))

@@ -7,14 +7,76 @@ using XCALibre.Driver: default_algorithm, Output, accepts, built_on, writes
 using XCALibre.Simulate: output!, field_units
 using XCALibre.ModelFramework: Declared, fields, params
 
-# the models of today's Physics, energy first: its equation comes before the turbulence ones; the material last, as
-# its properties are updated after the turbulence model
-Driver.region_models(m::Physics) = (_declared(m.energy)..., _declared(m.turbulence)..., _declared(params(_material(m), value_type(m.domain)))...,
-    map(d -> d.params, m.models)...)
-_declared(d::Declared) = (d.params,)
-_declared(m::AbstractMaterial) = (m,)
-_declared(_) = ()
-_material(m::Physics) = something(ModelPhysics.material(m.fluid), ModelPhysics.material(m.solid), Some(nothing))
+# NEW SECTION. Today's Physics keywords as flow, material and parts
+
+using XCALibre.ModelPhysics: Fluid, Solid, Momentum, Viscosity, Incompressible_MRF, SupersonicFlow, Multiphase,
+    Uniform, NonUniform, Phase, ConstEos, ConstMu, Gravity, Mixture, LegacyVOF, ConstantViscosity, SutherlandViscosity,
+    RANS, LES, Energy, declare
+
+# the algorithm a 0.7 part selected (Godunov, SIMPLE_MRF, VOFPISO with cAlpha), by the identity of the flow's U
+const _LEGACY_ALGORITHM = Tuple{WeakRef,Any}[]
+
+function ModelPhysics.legacy_physics(; time, domain, flow, material, turbulence, energy, sources, models,
+        fluid=nothing, solid=nothing, momentum=nothing)
+    flow, material, sources, algorithm = _flow_material(fluid, solid, momentum, flow, material, sources)
+    energy = ModelPhysics.legacy_part(energy)
+    fluid isa Fluid{SupersonicFlow} && energy isa SensibleEnthalpy && (energy = TotalEnergy())
+    turbulence = ModelPhysics.legacy_part(turbulence)
+    turbulence === nothing || ModelPhysics.check_time_model(time, turbulence)
+    model = declare(Physics(time, flow, material, turbulence, energy, sources, Tuple(models), domain))
+    algorithm === nothing || push!(_LEGACY_ALGORITHM, (WeakRef(model.flow.U.x.values), algorithm))
+    ModelPhysics.remember_mesh!(domain, ModelPhysics.physics_fields(model))
+    model
+end
+
+
+
+
+_flow_material(::Nothing, ::Nothing, ::Nothing, flow, material, sources) = (flow, material, sources, nothing)
+_flow_material(f::Fluid, ::Nothing, ::Nothing, flow, material, sources) = (_flow(f)..., sources, nothing)
+_flow_material(f::Fluid{Incompressible_MRF}, ::Nothing, ::Nothing, flow, material, sources) =
+    (Incompressible(), Newtonian(; f.args.nu, f.args.rho), (; sources..., U=(f.args.refFrames,)), SIMPLE_MRF())
+_flow_material(f::Fluid{SupersonicFlow}, ::Nothing, ::Nothing, flow, material, sources) = (_flow(f)..., sources, Godunov())
+function _flow_material(f::Fluid{Multiphase}, ::Nothing, ::Nothing, flow, material, sources)
+    (; phases, model, gravity) = f.args
+    sigma = model isa LegacyVOF ? model.sigma : 0.0
+    mix = TwoPhaseMixture(; sigma, phase1=_phase(phases[1]), phase2=_phase(phases[2]))
+    flow = model isa Mixture ? DriftFlux(; model.diameter, gravity=gravity.g) : VOF(; gravity=gravity.g)
+    (flow, mix, sources, VOFPISO(; cAlpha=model isa LegacyVOF ? model.cAlpha : 0.0))
+end
+_flow_material(f::Fluid, ::Nothing, m::Momentum{EFM}, flow, material, sources) = (EFM(; sigma=m.args.σ, beta=m.args.β,
+    theta_m=m.args.θm, m.args.gravity, m.args.h_crit, m.args.h_floor, m.args.capillary_dt, m.args.wetting_mode),
+    _flow(f)[2], sources, nothing)
+_flow_material(::Nothing, s::Solid, ::Nothing, flow, material, sources) = (nothing, _solid(s), sources, nothing)
+
+_flow(f::Fluid{Incompressible}) = (Incompressible(), Newtonian(; f.args.nu, f.args.rho))
+_flow(f::Fluid{T}) where T<:Union{WeaklyCompressible,Compressible} = (T(), _gas(f.args))
+_flow(f::Fluid{SupersonicFlow}) = (Compressible(), _gas(f.args))
+_gas(a) = IdealGas(; a.cp, a.gamma, _viscosity(a.nu)..., kappa=PrandtlNumber(a.Pr))
+_viscosity(nu::Real) = (; nu)
+_viscosity(nu::Viscosity{ConstantViscosity}) = (; nu=nu.args.nu)
+_viscosity(nu::Viscosity{SutherlandViscosity}) = (; mu=Sutherland(nu.args.mu_ref, nu.args.T_ref, nu.args.S))
+_phase(p::Phase{<:ConstEos,<:ConstMu}) = Newtonian(; mu=p.mu.mu, rho=p.rho.rho)
+_solid(s::Solid{Uniform}) = ConductingSolid(; s.args.rho, s.args.cp, kappa=s.args.k)
+function _solid(s::Solid{NonUniform})
+    (; material, rho, k, cp) = s.args
+    material === nothing || ((k, cp) = ModelPhysics.material_coefficients(material))
+    ConductingSolid(; rho, cp, kappa=k)
+end
+
+_legacy_algorithm_of(model) = (i = findfirst(e -> e[1].value === model.flow.U.x.values, _LEGACY_ALGORITHM);
+    i === nothing ? nothing : _LEGACY_ALGORITHM[i][2])
+_legacy_algorithm_of(model::Physics{<:Any,Nothing}) = nothing
+
+# 0.7 scripts read `model.momentum.U`, `model.fluid.nu`, `model.solid`
+function Base.getproperty(m::Physics, s::Symbol)
+    s === :momentum && return getfield(m, :flow)
+    s === :fluid && params(getfield(m, :flow)) isa AbstractMultiphase && # 0.7 multiphase fluids held alpha and p_rgh
+        return merge(getfield(getfield(m, :material), :fields), getfield(getfield(m, :flow), :fields))
+    s ∈ (:fluid, :solid) && return getfield(m, :material)
+    s === :boundary_info && return boundary_map(getfield(m, :domain))
+    getfield(m, s)
+end
 
 # NEW SECTION. Run-time post-processing of today's cases
 
@@ -123,33 +185,35 @@ end
 _legacy_output(m::Physics) = (_part_output(m)..., Iterators.flatten(map(_declared_output, m.models))...)
 _declared_output(d::Declared) = (n => getproperty(d, n) for (n, s) ∈ pairs(fields(d.params)) if s isa FieldSpec && s.output)
 function _part_output(m::Physics)
-    m.fluid === nothing && m.solid === nothing && return ()
+    m.flow === nothing && m.material === nothing && return ()
     m.energy isa Declared{<:Conduction} && return (:T => m.energy.T,)
-    m.momentum isa EFM && return (:U => m.momentum.U, :h => m.momentum.h) # the film algorithm adds w
-    (:U => m.momentum.U, :p => m.momentum.p, _legacy_output(m.turbulence, m)...)
+    params(m.flow) isa EFM && return (:U => m.flow.U, :h => m.flow.h) # the film algorithm adds w
+    (:U => m.flow.U, :p => m.flow.p, _legacy_output(m.turbulence, m)...)
 end
-_thermo(m) = m.fluid isa AbstractCompressible ? (:rho => m.fluid.rho, :T => m.energy.T) : ()
+_gas(m::Physics) = params(m.flow) isa AbstractCompressible
+_thermo(m) = _gas(m) ? (:rho => m.material.rho, :T => m.energy.T) : ()
 _legacy_output(t::Declared, m) = _legacy_output(t.params, t, m)
 _legacy_output(::Laminar, t, m) = m.energy !== nothing ? _thermo(m) :
-    m.fluid isa Multiphase ? (:alpha => m.fluid.alpha, :rho => m.fluid.rho, :p_rgh => m.fluid.p_rgh) : ()
+    params(m.flow) isa AbstractMultiphase ? (:alpha => m.flow.alpha, :rho => m.material.rho, :p_rgh => m.flow.p_rgh) : ()
 _legacy_output(::KOmega, t, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut)
 _legacy_output(::KOmegaSST, t, m) = (_thermo(m)..., :k => t.k, :omega => t.omega, :nut => t.nut, :y => t.y)
 _legacy_output(::KOmegaLKE, t, m) = (:k => t.k, :omega => t.omega, :kl => t.kl, :nut => t.nut, :y => t.y)
-_legacy_output(::KEquation, t, m) = (:k => t.k, :nut => t.nut, (m.fluid isa AbstractCompressible ? (:T => m.energy.T,) : ())...)
+_legacy_output(::KEquation, t, m) = (:k => t.k, :nut => t.nut, (_gas(m) ? (:T => m.energy.T,) : ())...)
 # today's LES output names the temperature `he` outside supersonic flow
-_legacy_output(::Union{Smagorinsky,WALE}, t, m) = (:nut => t.nut, (m.fluid isa Incompressible ? () :
-    ((m.fluid isa SupersonicFlow ? :T : :he) => m.energy.T, :rho => m.fluid.rho))...)
+_legacy_output(::Union{Smagorinsky,WALE}, t, m) = (:nut => t.nut, (params(m.flow) isa Incompressible ? () :
+    ((params(m.energy) isa TotalEnergy ? :T : :he) => m.energy.T, :rho => m.material.rho))...)
 
 # NEW SECTION. Algorithm of today's dispatch
 
 # the default algorithm of the case, asked of the parts in order (flow: today's momentum then fluid; energy;
 # then ModelLoop for models), with today's keywords
 function _legacy_algorithm(model::Physics; algorithm=nothing, kwargs...)
+    algorithm isa VOFPISO && _legacy_algorithm_of(model) isa VOFPISO && # the cAlpha of today's VOF(...)
+        return VOFPISO(; algorithm.pref, algorithm.inner_loops, algorithm.ncorrectors, _legacy_algorithm_of(model).cAlpha)
     algorithm === nothing || return algorithm
-    a = something(default_algorithm(model.momentum, model.time), default_algorithm(model.fluid, model.time),
-        default_algorithm(params(model.energy), model.time), isempty(model.models) ? nothing : ModelLoop(), Some(nothing))
+    a = something(_legacy_algorithm_of(model), default_algorithm(model), Some(nothing))
     a === nothing && throw(ArgumentError("no algorithm on the driver for a " *
-        "$(nameof(typeof(model.fluid))) $(nameof(typeof(model.time))) case"))
+        "$(nameof(typeof(params(model.flow)))) $(nameof(typeof(model.time))) case"))
     _with_keywords(a, values(kwargs))
 end
 _with_keywords(a::SIMPLE, kw) = _set(get(kw, :consistent, false) ? SIMPLEC() : a, kw)
@@ -161,37 +225,6 @@ function _set(a, kw)
     names = filter(∈(fieldnames(typeof(a))), keys(kw))
     isempty(names) ? a : typeof(a).name.wrapper(; (n => (n ∈ names ? kw[n] : getfield(a, n)) for n ∈ fieldnames(typeof(a)))...)
 end
-
-# NEW SECTION. Bind checks of today's Physics parts (section 12.1), each error listing the valid choices
-
-const _HE = "Energy{SensibleEnthalpy}(Tref=...) or Energy{InternalEnergy}(Tref=...)"
-function _check_parts(m::Physics)
-    e = params(m.energy)
-    m.turbulence === nothing || m.fluid !== nothing || _refuse("a turbulence model needs a fluid: give `fluid=Fluid{...}(...)`")
-    ModelPhysics.compressible(m.fluid) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
-        _refuse("a $(nameof(typeof(m.fluid))) flow needs an energy model that gives T: $_HE")
-    m.momentum isa EFM && e !== nothing &&
-        _refuse("a film flow (EFM) has no film energy model yet: give `energy=Energy{Isothermal}()`")
-    e isa Conduction && m.solid === nothing &&
-        _refuse("Energy{Conduction}() needs a solid for rho, cp and k: give `solid=Solid{Uniform}(...)` or `Solid{NonUniform}(...)`")
-    nothing
-end
-function _check_algorithm(m::Physics, algorithm)
-    A = typeof(algorithm)
-    part = _algorithm_part(m, Val(built_on(A)))
-    e, total = params(m.energy), :rhoE ∈ writes(A)
-    e isa TotalEnergy && !total && _refuse("TotalEnergy() is advanced by an algorithm that writes rhoE: use " *
-        join(("$(nameof(B))()" for B ∈ XCALibre.components().algorithms if :rhoE ∈ writes(B)), " or ") * "; $(nameof(A)) takes $_HE")
-    total && !(e isa TotalEnergy) && _refuse("$(nameof(A)) advances the total energy: give `energy=Energy{TotalEnergy}()`")
-    accepts(A, part) && return nothing
-    valid = ["$(nameof(B))()" for B ∈ XCALibre.components().algorithms if built_on(B) === built_on(A) && accepts(B, part)]
-    _refuse("$(nameof(A)) does not solve the $(nameof(typeof(part))) $(built_on(A)) part: " *
-        (isempty(valid) ? "no algorithm on the driver does" : "use " * join(valid, " or ")))
-end
-_refuse(msg) = throw(ArgumentError(msg))
-_algorithm_part(m, ::Val{:flow}) = m.momentum isa EFM ? m.momentum : m.fluid
-_algorithm_part(m, ::Val{:energy}) = params(m.energy)
-_algorithm_part(m, _) = nothing
 
 # NEW SECTION. Today's results and post-processing input
 
@@ -231,7 +264,7 @@ end
 # the face flux of the run, kept on the momentum model for a later run!(model, config) on these fields
 _store_flux!(solver::Bound) = nothing
 _store_flux!(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO,SIMPLE_MRF,VOFPISO}}) =
-    store_flux!(solver.model.momentum, solver.mdotf)
+    store_flux!(solver.model.flow, solver.mdotf)
 
 # NEW SECTION. Simulation of today's case
 
@@ -247,18 +280,19 @@ Driver.Simulation(model::Physics, config::Configuration; kwargs...) =
 function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
         petsc_options="", restart=nothing, checkpoint=nothing, outer_loops=nothing, kwargs...)
     (; runtime, hardware) = config
+    model = declare(model)
     mesh = model.domain
     TF = value_type(mesh)
     _check_keywords(kwargs)
-    _check_parts(model)
+    check_physics(model)
     algorithm = _legacy_algorithm(model; kwargs...)
-    _check_algorithm(model, algorithm)
+    check_algorithm(model, algorithm)
     transient = model.time isa Transient
     clock = Clock(TF; dt=host_dt(runtime, TF))
     passes = something(outer_loops, runtime.control.outer_loops) # cpiso!'s keyword
     region = Region(:main, mesh, clock, _legacy_fields(model), _region_numerics(config), model)
-    for (n, u) ∈ pairs(ModelPhysics.flow_units(model.fluid))
-        haskey(region.fields, n) && (region.declarations[n] = FieldSpec(typeof(region.fields[n]); units=u))
+    model.flow === nothing || for (n, spec) ∈ pairs(fields(params(model.flow))) # the flow is no region model yet
+        region.declarations[n] = spec
     end
     (output isa Output || !signbit(runtime.write_interval)) &&
         foreach(((name, field),) -> output!(region, name, field), _legacy_output(model))
@@ -266,7 +300,7 @@ function _legacy_simulation(model, config; output=VTK(), progress::Bool=false,
     options = (; petsc_options, (k => v for (k, v) ∈ pairs(kwargs) if k ∈ SETUP_KEYWORDS)...)
     writer = _legacy_writer(output, runtime.write_interval)
     sim = Simulation(region, algorithm; runtime, options, transient, outer_loops=passes, hardware, progress,
-        output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.momentum, mesh))
+        output=writer, monitors, checkpoint, restart, overwrite=writer !== nothing && continues_run(model.flow, mesh))
     _writes_flux(sim.algorithm) && sim.output !== nothing &&
         attach_state!(sim.output.writer, sim.algorithm.mdotf, clock; units=field_units(region, :mdotf)) # output that is a restart source
     sim

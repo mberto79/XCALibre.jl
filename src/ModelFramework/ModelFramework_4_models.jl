@@ -283,6 +283,10 @@ begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
 residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))
 step_limits(b::Bound{<:AbstractModifier}) = step_limits(_inner(b))
 
+# whether a bound model updates at this pass (an `Every` model only on its steps)
+due(b::Bound) = true
+due(b::Bound{<:AbstractModifier}) = due(_inner(b))
+
 # the name of a model in messages and in describe(sim): a modifier shows the model it wraps
 model_name(m) = string(nameof(typeof(m)))
 model_name(w::AbstractModifier) = model_name(w.model)
@@ -305,7 +309,7 @@ struct Every{M} <: AbstractModifier
     Every(n::Integer, model::M) where M = n ≥ 1 ? new{M}(n, model) :
         throw(ArgumentError("Every(n, model) takes n ≥ 1, got $n"))
 end
-update!(b::Bound{<:Every}) = b.region.clock.step % b.params.n == 0 ? update!(_inner(b)) : nothing
+due(b::Bound{<:Every}) = b.region.clock.step % b.params.n == 0 && due(_inner(b))
 
 """
     At(slot, model)
@@ -337,4 +341,4 @@ _scoped(s::Scoped, n::Symbol) = Symbol(n, :_, s.scope)
 _scoped(s::Scoped, l::Lagged) = Lagged(_scoped(s, l.name))
 fields(s::Scoped) = (f = fields(s.model); NamedTuple{map(n -> _scoped(s, n), keys(f))}(values(f)))
 dependencies(s::Scoped) = map(d -> registry_name(d) ∈ s.reads ? _scoped(s, d) : d, reads(s.model))
-local_names(s::Scoped, named) = NamedTuple{keys(fields(s.model))}(values(named))
+local_names(s::Scoped, named) = local_names(s.model, NamedTuple{keys(fields(s.model))}(values(named)))

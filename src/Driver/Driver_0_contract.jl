@@ -99,7 +99,7 @@ prepare_after(A::Type{<:AbstractAlgorithm}) = BeforeFlow() ∈ slots(A) ? Before
 _update!(s, algorithm, ::Tuple{}, ::Tuple{}) = nothing
 function _update!(s, algorithm, models::Tuple, lags::Tuple)
     m = first(models)
-    slot(algorithm, m.params) === s && (lag!(first(lags)); update!(m))
+    slot(algorithm, m.params) === s && due(m) && (lag!(first(lags)); update!(m))
     _update!(s, algorithm, Base.tail(models), Base.tail(lags))
 end
 
@@ -188,10 +188,10 @@ function bind_model(model, region)
     mine = local_names(model, mine)
     parts = setup(model, (; region, mine..., deps...))
     parts isa NamedTuple || throw(ArgumentError(
-        "setup(::$(nameof(typeof(model))), state) must return a NamedTuple, got $(typeof(parts))"))
+        "setup(::$(model_name(model)), state) must return a NamedTuple, got $(typeof(parts))"))
     named = merge(mine, deps)
     clash = filter(n -> haskey(named, n) && parts[n] !== named[n], keys(parts))
-    isempty(clash) || throw(ArgumentError("setup(::$(nameof(typeof(model))), state) returns $(join(clash, ", ")), " *
+    isempty(clash) || throw(ArgumentError("setup(::$(model_name(model)), state) returns $(join(clash, ", ")), " *
         "also names of its fields or dependencies: give them other names"))
     m = Bound(model, merge(named, parts), region)
     predict!(region, (f for (f, s) ∈ zip(mine, own) if _predicted(s) && !s.solved)..., (l.lag => l.field for l ∈ lags)...)
@@ -224,7 +224,7 @@ function registered(region, name, model)
     haskey(region.fields, name) && return region.fields[name]
     f = something(shared_field(region, name), restart_field(region, name), Some(nothing))
     isnothing(f) || return f
-    throw(ArgumentError("$(nameof(typeof(model))) reads `$name`, which the region lacks; it has " *
+    throw(ArgumentError("$(model_name(model)) reads `$name`, which the region lacks; it has " *
         join(keys(region.fields), ", ")))
 end
 

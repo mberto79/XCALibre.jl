@@ -257,20 +257,6 @@ end
 Adapt.@adapt_structure NodeTensorField
 NodeTensorField(mesh::AbstractMesh) = NodeTensorField(ntuple(_ -> _node_component(mesh), 9)..., mesh)
 
-Base.@propagate_inbounds Base.getindex(T::Union{TensorField,NodeTensorField}, i::Integer) = begin
-    Tf = eltype(T.xx.values)
-    SMatrix{3,3,Tf,9}(
-        T.xx[i],
-        T.yx[i],
-        T.zx[i],
-        T.xy[i],
-        T.yy[i],
-        T.zy[i],
-        T.xz[i],
-        T.yz[i],
-        T.zz[i],
-        )
-end
 
 Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
     T.xx[i] = t[1,1]
@@ -338,6 +324,21 @@ SymmetricTensorField(mesh::AbstractMesh) = begin
     zx = xz 
     zy = yz
     SymmetricTensorField(xx,xy,xz,yx,yy,yz,zx,zy,zz,mesh)
+end
+
+Base.@propagate_inbounds Base.getindex(T::Union{TensorField,SymmetricTensorField,NodeTensorField}, i::Integer) = begin
+    Tf = eltype(T.xx.values)
+    SMatrix{3,3,Tf,9}(
+        T.xx[i],
+        T.yx[i],
+        T.zx[i],
+        T.xy[i],
+        T.yy[i],
+        T.zy[i],
+        T.xz[i],
+        T.yz[i],
+        T.zz[i],
+        )
 end
 
 

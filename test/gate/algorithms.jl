@@ -382,6 +382,8 @@ if TB.name === :cpu
         plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi))
         scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), Scoped(:a, Follower(:phi); reads=(:phi,))), (:phi_a, :psi_a))
         @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values
+        nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
+        @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = Simulation(case((At(BeforeFlow(), Counter()),), (:phi,))...)
         @test describe(sim).update_order[1].slot == "BeforeFlow"
         model, config, _ = incompressible(TB; iterations=1, models=(At(AfterMomentum(), Counter()),))

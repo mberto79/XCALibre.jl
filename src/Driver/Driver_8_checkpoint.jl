@@ -316,7 +316,11 @@ function _put_fields!(sim, r::OutputRestart)
     t = read_output!(_mesh(sim), r.dir, state_fields(sim.region); cell=true)
     c = sim.clock
     c.step = t.step
-    sim.transient && ((c.time, c.dt) = (t.time, t.dt))
+    if sim.transient
+        c.time, c.dt = t.time, t.dt
+        ctrl = sim.algorithm.dt_control
+        isnothing(ctrl) || restore_state!(ctrl, (; checkpoint_state(ctrl)..., dt=t.dt))
+    end
     c.history = 0
     push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
         (sim.transient ? "; no time history, the first step is backward Euler" : ""))

@@ -42,6 +42,7 @@ function setup(::HeatConduction, state)
 end
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
+courant_criteria(::Bound{<:HeatConduction}) = () # no velocity: its models' max_dt limit the step
 start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.model.energy.T); foreach(derived!, solver.models))
 
 function iterate!(solver::Bound{<:HeatConduction})

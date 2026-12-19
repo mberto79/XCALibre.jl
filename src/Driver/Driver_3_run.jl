@@ -150,8 +150,10 @@ end
 
 function _check_slot(algorithm, model)
     s, A = slot(algorithm, model), typeof(algorithm)
-    s ∈ slots(A) || throw(ArgumentError("$(nameof(typeof(model))) is updated at $(nameof(typeof(s)))(), which " *
-        "$(nameof(A)) does not call: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
+    s ∈ slots(A) && return nothing
+    isempty(slots(A)) && throw(ArgumentError("$(model_name(model)) is a region model, but $(nameof(A)) updates none"))
+    throw(ArgumentError("$(model_name(model)) is updated at $(nameof(typeof(s)))(), which $(nameof(A)) does not " *
+        "call: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
 end
 
 # the run log holds the equations bound with `region=` during setup
@@ -161,9 +163,9 @@ function _bind(region, algorithm, options, hardware, transient)
     parts = _launched(() -> setup(algorithm, state), hardware)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
+    foreach(m -> _check_slot(algorithm, m), region_models(region.models))
     bound = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
     models = map(first, bound)
-    foreach(m -> _check_slot(algorithm, m.params), models)
     warn_lagged_reads(algorithm, models)
     prepend!(region.initial, [() -> derived!(m) for m ∈ models]) # the algorithm's explicit terms read the derived fields
     solver = Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region)

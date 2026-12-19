@@ -269,6 +269,11 @@ from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
     _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
 end
 
+# the viscous stress per unit viscosity through boundary face `fID`, (M_b + dev2(M_bᵀ))·n: the Laplacian and transpose
+# parts of the momentum boundary flux
+@inline boundary_stress(BC, Uc, Mc, faces, fID, time) =
+    (Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time); (Mb + dev2(Mb'))*faces.normal[fID])
+
 """
     iswall(bc)
 

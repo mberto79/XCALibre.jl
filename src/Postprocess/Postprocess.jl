@@ -13,7 +13,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Calculate
 using XCALibre.Discretise
-using XCALibre.Discretise: boundary_gradient
+using XCALibre.Discretise: boundary_stress
 using XCALibre.ModelPhysics
 using XCALibre.Solve
 using XCALibre.Simulate

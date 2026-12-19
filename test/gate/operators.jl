@@ -447,40 +447,28 @@ if TB.name === :cpu
         @test maximum(abs, s.x.values[inner(QUAD)]) < 1e-9 && maximum(abs, s.y.values[inner(QUAD)]) < 1e-9
     end
 
-    @testset "tensor divergence: face and cell coefficient against direct face sums; slip and symmetry faces left out" begin
+    @testset "transpose stress: face and cell coefficient against direct face sums" begin
         nb = length(QUAD.boundary_cellsID)
         @test maximum(abs(f.weight - 0.5) for f ∈ QUAD.faces[nb+1:end]) > 0.01
         ncells = length(QUAD.cells)
         Γc = ScalarField(QUAD); Γc.values .= [isodd(i) ? 1.0 : 50.0 for i ∈ 1:ncells]
         Γf = FaceScalarField(QUAD); Γf.values .= [νwave(f.centre...) for f ∈ QUAD.faces]
-        tensor = TensorField(QUAD)
-        foreach(i -> ((x, y, _) = QUAD.cells[i].centre; tensor[i] = @SMatrix [1+x 2y 0; -y 0.5+x*y 0; 0 0 0]), 1:ncells)
+        U = VectorField(QUAD)
+        gradU = Grad(U; mesh=QUAD, bcs=Prefilled())
+        foreach(i -> ((x, y, _) = QUAD.cells[i].centre; gradU.result[i] = @SMatrix [1+x 2y 0; -y 0.5+x*y 0; 0 0 0]), 1:ncells)
+        T(i) = dev2(gradU.result[i]')
         # the face product interpolated with the mesh weights: w Γ[P] T[P] + (1 - w) Γ[N] T[N], or Γf (w T[P] + (1 - w) T[N])
-        for (kw, flux) ∈ (((Γc=Γc,), (f, fID, P, N) -> f.weight*Γc[P]*tensor[P] + (1 - f.weight)*Γc[N]*tensor[N]),
-                ((;), (f, fID, P, N) -> Γf[fID]*(f.weight*tensor[P] + (1 - f.weight)*tensor[N])))
-            phi = VectorField(QUAD)
-            div!(QUAD, phi, Γf, tensor, (), CFG; kw...)
+        for (cell, flux) ∈ ((Γc.values, (f, fID, P, N) -> f.weight*Γc[P]*T(P) + (1 - f.weight)*Γc[N]*T(N)),
+                (nothing, (f, fID, P, N) -> Γf[fID]*(f.weight*T(P) + (1 - f.weight)*T(N))))
+            s = host_cells(SERIAL, QUAD, stress_source(Γf, gradU, (), 0.0, CFG; cell))
             expected = zeros(SVector{3,Float64}, ncells)
             for fID ∈ nb+1:length(QUAD.faces)
                 f = QUAD.faces[fID]; P, N = f.ownerCells
                 F = flux(f, fID, P, N)*f.normal*f.area
                 expected[P] += F/QUAD.cells[P].volume; expected[N] -= F/QUAD.cells[N].volume
             end
-            @test maximum(norm(phi[i] - expected[i]) for i ∈ 1:ncells) < 1e-12*maximum(norm, expected)
+            @test maximum(norm(s[i] - expected[i]) for i ∈ 1:ncells) < 1e-12*maximum(norm, expected)
         end
-        # a constant tensor: fluxes of a cell sum to zero, so leaving out slip and symmetry faces leaves minus their flux
-        A = @SMatrix [1.0 2.0 0.0; -1.0 0.5 0.0; 0.0 0.0 0.0]
-        foreach(i -> tensor[i] = A, 1:ncells)
-        Γf.values .= 1
-        BCs = bind_patches((U=[Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Symmetry(:bottom), Slip(:top)],), QUAD).U
-        phi = VectorField(QUAD)
-        div!(QUAD, phi, Γf, tensor, BCs, CFG)
-        reference = zeros(SVector{3,Float64}, ncells)
-        for b ∈ QUAD.boundaries[3:4], fID ∈ b.IDs_range
-            f = QUAD.faces[fID]; cID = f.ownerCells[1]
-            reference[cID] -= A*f.normal*f.area/QUAD.cells[cID].volume
-        end
-        @test maximum(norm(phi[i] - reference[i]) for i ∈ 1:ncells) < 1e-9
     end
 
     @testset "cell viscosity helpers" begin
@@ -523,7 +511,7 @@ if TB.name === :cpu
         @test maximum(norm(s1[i] - s0[i] - expected[i]) for i ∈ eachindex(QUAD.cells)) < 1e-9*scale(expected)
     end
 
-    @testset "periodic faces: transpose stress, tensor divergence and viscous work conservative" begin
+    @testset "periodic faces: transpose stress and viscous work conservative" begin
         # the two faces of a pair take the internal-face flux, so they cancel in the domain integral
         pair = Tuple(bind_patches((U=[Zerogradient(:left), Zerogradient(:right),
             periodic_pair(Periodic(:bottom, :top), QUAD)...],), QUAD).U[3:4])
@@ -536,11 +524,11 @@ if TB.name === :cpu
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, gradU, bcs, 0.0, CFG; cell=EQ.cell_nueff(nuc, nothing)))
-        dv(bcs) = (s = VectorField(QUAD); div!(QUAD, s, nuf, gradU.result, bcs, CFG); host_cells(SERIAL, QUAD, s))
         wk(bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(QUAD, w, nuf, nuc, U, FaceVectorField(QUAD), gradU, mdotf, bcs, 0.0); w.values)
         @test conservative(st(pair) - st(()))
-        @test conservative(dv(pair) - dv(()))
         @test conservative(wk(pair) - wk(()))
+        # each interior face force is evaluated once, in its owner's orientation: the two cells see exactly opposite forces
+        @test abs(sum(wk(()) .* V)) < 1e-14*sum(abs.(wk(()) .* V))
     end
 
     # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face; with no

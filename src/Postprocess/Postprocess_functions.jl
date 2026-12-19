@@ -1,14 +1,7 @@
 export wall_shear_stress
 
-# Kinematic force per area on face fID, -ν_eff (∇U_b + ∇U_bᵀ - ⅔ tr(∇U_b) I)⋅n: the momentum boundary
-# stress (Laplacian plus the boundary `explicit_flux` of `TransposeStress`), ∇U_b being the cell gradient Mc with
-# the normal gradient of the velocity condition (`boundary_gradient` at `time`) as normal component
-@inline function _wall_traction(BC, Uc, Mc, nueff, faces, fID, time)
-    normal = faces.normal[fID]
-    Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time)
-    TF = typeof(nueff)
-    return -nueff*((Mb + Mb' - (TF(2)/3)*tr(Mb)*I)*normal)
-end
+# kinematic force per area on face fID, -ν_eff τ_b·n/μ: the momentum boundary stress
+@inline _wall_traction(BC, Uc, Mc, nueff, faces, fID, time) = -nueff*boundary_stress(BC, Uc, Mc, faces, fID, time)
 
 # Host-side lookup of the velocity condition of a boundary ID (BCs is a heterogeneous tuple);
 # periodic and empty patches have no wall, so no wall shear

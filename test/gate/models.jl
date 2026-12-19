@@ -2,6 +2,7 @@
 # Sutherland viscosity off MPI; schedule independence, KOmegaLKE, ∇ω scheme, viscous work, kinetic-energy flux, film Δt,
 # mixture slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
+include(joinpath(@__DIR__, "cases.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils
 const MP = XCALibre.ModelPhysics
@@ -155,6 +156,17 @@ end
 
 # NEW SECTION: host rows
 if TB.name === :cpu
+    # G1: after a rebuilt setup, a restored snapshot repeats the steps that followed it, bitwise
+    @testset "every built-in model passes test_model" begin
+        for t ∈ MODELS
+            test_model(t, () -> (t isa LES ? les : incompressible)(TB; iterations=4, turbulence=t)[1:2])
+        end
+        for e ∈ (SensibleEnthalpy, InternalEnergy)
+            test_model(Energy{e}(Tref=288.15), () -> compressible(TB; iterations=4, energy=e)[1:2])
+        end
+        test_model(Energy{Conduction}(), () -> conduction(TB; iterations=4, transient=true)[1:2])
+    end
+
     @testset "schedule independence: bound! and the MFaceBased limiter" begin
         n = length(BND_PHI)
         @test any(BND_PHI[i] < 0 && any(j -> BND_PHI[j] < 0, nbrs(BND, i)) for i ∈ 1:n)

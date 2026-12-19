@@ -2,7 +2,7 @@
     XCALibre.Testing
 
 Conformance tests for extension points: in-memory meshes ([`test_mesh_2d`](@ref),
-[`test_mesh_3d`](@ref)), [`test_scheme`](@ref), [`test_bc`](@ref), [`test_algorithm`](@ref) with its small cases, [`test_monitor`](@ref), [`test_material`](@ref) and
+[`test_mesh_3d`](@ref)), [`test_scheme`](@ref), [`test_bc`](@ref), [`test_algorithm`](@ref) with its small cases, [`test_monitor`](@ref), [`test_material`](@ref), [`test_model`](@ref) and
 [`check_conventions`](@ref). Loaded with
 XCALibre but not exported by it: call `using XCALibre.Testing`.
 """
@@ -33,7 +33,7 @@ import XCALibre.Distribute as Distribute
 using Adapt: adapt
 
 export test_mesh_2d, test_mesh_3d, test_scheme, check_conventions, CONVENTION_RULES
-export test_algorithm, conduction_case, cavity_case, test_monitor, test_bc, test_material
+export test_algorithm, conduction_case, cavity_case, test_monitor, test_bc, test_material, test_model, model_case
 export TestBackend, backend_mesh, backend_hardware, gather_cells, is_distributed
 
 include("Testing_1_meshes.jl")
@@ -44,5 +44,6 @@ include("Testing_5_backends.jl")
 include("Testing_6_monitors.jl")
 include("Testing_7_bcs.jl")
 include("Testing_8_materials.jl")
+include("Testing_9_models.jl")
 
 end

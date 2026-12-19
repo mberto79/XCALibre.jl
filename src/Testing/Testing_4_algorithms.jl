@@ -19,26 +19,29 @@ function conduction_case(; transient=true, mesh=test_mesh_2d(8, 8), iterations=3
 end
 
 """
-    cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3)
+    cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
 
 A small lid-driven cavity, `(model, config)`, laminar and incompressible, built afresh on each
-call: the top patch moves at 1 m/s. For [`test_algorithm`](@ref) of an algorithm built on `:flow`.
+call: the top patch moves at 1 m/s. For [`test_algorithm`](@ref) of an algorithm built on `:flow`,
+and [`test_model`](@ref) of `models` that read the flow (each field they solve is 1 on the left
+wall, zero-gradient on the others).
 """
-function cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3)
+function cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
     time = transient ? Transient() : Steady()
     model = Physics(time=time, fluid=Fluid{Incompressible}(nu=1e-2), turbulence=RANS{Laminar}(),
-        energy=Energy{Isothermal}(), domain=mesh)
+        energy=Energy{Isothermal}(), domain=mesh, models=models)
+    t = transient ? Euler : SteadyState
+    own = _model_numerics(models, mesh, t)
     boundaries = assign(region=mesh, (
         U=[Wall(:left, [0.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
             Wall(:top, [1.0, 0.0, 0.0])],
-        p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)]))
+        p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)], own.boundaries...))
     solvers = (
         U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.8,
             rtol=1e-3),
         p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.2,
-            rtol=1e-3))
-    t = transient ? Euler : SteadyState
-    schemes = (U=Schemes(time=t, divergence=Linear()), p=Schemes(time=t))
+            rtol=1e-3), own.solvers...)
+    schemes = (U=Schemes(time=t, divergence=Linear()), p=Schemes(time=t), own.schemes...)
     runtime = Runtime(iterations=iterations, write_interval=-1, time_step=transient ? 0.01 : 1)
     model, Configuration(; solvers, schemes, runtime, hardware=Hardware(backend=CPU(), workgroup=1024),
         boundaries)

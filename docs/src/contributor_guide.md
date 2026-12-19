@@ -308,6 +308,121 @@ The clock, schedules, run log and the lengths of the series files are the driver
 A checkpoint (`Checkpoint(every=...)`) writes the same two parts under `checkpoints/<step>/` (`checkpoints/processor<rank>/<step>/` per rank, whole local arrays with ghost cells): each field of `state_fields` as an OpenFOAM binary file (its name is the file name, so names are unique in a region), the rest in `uniform/xcalibre/` with a manifest of the mesh, fields and numerical settings. A run with `restart = LatestCheckpoint()` puts the checkpoint's fields in, runs `start!` (which then computes from them only what the checkpoint lacks) and puts the whole checkpoint back over it through `restore!`. Decomposed `Output(format=OpenFOAM())` output is a restart source too: its cell fields go in before `start!`, its face flux after; there is no other state, so the first step is backward Euler and the log says so. `test/gate/restart.jl` also splits each run with a checkpoint into two simulations: the second one's snapshot after restart equals the first one's at the checkpoint, and it ends with the fields, `residuals.csv`, monitor files and log lines of the straight run.
 
 ## Implementing new models
----
 
-The internal API for models is still somewhat experimental, thus, it is more instructive to explore the source code. Although not fully finalised, the implementation is reasonably straight forward to follow thanks to the abstractions that have been adopted, some of which are described above, as well as the use of descriptive names for internal functions. If you need help on any aspect of the internals, for now, it is recommended to contact us by opening an issue.
+A model is a parameter struct (plain data, `<: AbstractModel`) and four pieces: the fields it owns, the names it reads, a `setup` that builds its equations once, and an `update!` that solves them. The framework allocates the fields, gives them boundary conditions, old levels, output and checkpoints, and calls `update!` at the model's slot in each pass of the algorithm. `?AbstractModel` lists the contract; `docs/templates/model_template.jl` (a model that reads the flow) and `docs/templates/pde_template.jl` (an equation solved alone, no flow or material) are working starting points, run in CI. This section reads Wilcox's k-ω model (`src/ModelPhysics/Turbulence/RANS_kOmega.jl`) piece by piece.
+
+### Parameters
+
+```julia
+@kwdef struct KOmega{T} <: AbstractRANSModel
+    beta_plus::T = 0.09
+    alpha1::T = 0.52
+    beta1::T = 0.072
+    sigma_k::T = 0.5
+    sigma_omega::T = 0.5
+end
+```
+
+Only numbers and other plain data: no fields, no mesh. `units(::Type{<:MyModel})` gives the SI dimensions of dimensional parameters (`(D=SI.kinematic_viscosity,)`); `SI` holds the named dimensions, and `*` and `^` combine them.
+
+### Fields it owns
+
+```julia
+fields(::KOmega) = (
+    k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
+    omega = FieldSpec(ScalarField; units=SI.frequency, bounds=NeighbourAverage()),
+    nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false),
+    nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
+)
+```
+
+`FieldSpec(F; solved=true, bounds=nothing, output=true, predicted=true, units=nothing)`. A solved field needs boundary conditions, a solver and schemes in the case's `Configuration`, under its name. A derived field (`solved=false`) is computed from others. `output=false` keeps a work field out of the results; it is still checkpointed when it carries state. Two models may not own the same name: `Scoped(:a, model)` renames what a model owns (`k` becomes `k_a`).
+
+### What it reads
+
+```julia
+dependencies(::Type{<:KOmega}) = (:U, :rho, :rhof, :nuf, :mdotf)
+```
+
+Names in the region's registry (the table below). `(Uf = :U,)` reads `U` under another name. A read of a field another model solves later in the same pass sees the previous pass and warns at bind; `lagged(:name)` declares that on purpose.
+
+### `setup`: once, when the simulation is built
+
+```julia
+function setup(model::KOmega, state)
+    (; k, omega, nut, nutf, rho, mdotf, U, region) = state
+    (; beta1, alpha1, sigma_k, sigma_omega) = model
+    (; rhof, nuf) = state
+    Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region))
+    ∇U = bind!(region, grad(U))
+    Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
+    Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
+    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
+    μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
+    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+end
+```
+
+`state` holds the model's own fields, its reads and `region`. `setup` returns a `NamedTuple` of what `update!` uses; it allocates no field the model owns, and can run again at any time (a restart, a rebuilt mesh), so state that lives from one step to the next belongs in a field or in `checkpoint_state`.
+
+- `Equation(terms == sources; region)` binds an equation to the region: it takes the conditions, solver and schemes of its field from the case and is logged under that name. Terms: `Time`, `Divergence`, `Laplacian`, `Si` (implicit linear source), `Source`, `Production`.
+- `Pointwise(f, fields...)` is a coefficient written as the formula of other fields, evaluated where an equation reads it: no storage and no loop. Store a coefficient only when something else writes it (wall functions set `Pk`) or it must be read before a solve changes its operands (`Dk` reads ω before ω is solved).
+- `bind!(region, grad(U))` and `bind!(region, face(nut; ...))` are operators the region refreshes: gradients and face values with the right boundary treatment, on every backend and on many ranks.
+
+### `update!`: each pass, at the model's slot
+
+```julia
+function update!(model::Bound{<:KOmega})
+    (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
+    (; beta_plus) = model.params
+    ∇Ur = ∇U.result
+    foreach_cell(Pk) do i
+        @inbounds begin
+            Pk[i] = rho[i]*nut[i]*_S2(∇Ur[i])
+            Dk[i] = rho[i]*beta_plus*omega[i]
+        end
+    end
+    solve!(ω_eqn)
+    solve!(k_eqn)
+    derived!(model)
+end
+
+function derived!(model::Bound{<:KOmega})
+    (; k, omega, nut, nutface) = model
+    foreach_cell(nut) do i
+        @inbounds nut[i] = k[i]/omega[i]
+    end
+    interpolate!(nutface)
+end
+```
+
+A `Bound` model reads its fields, reads, `setup` parts (by name) and parameters (`model.params`). `foreach_cell(f, φ)` runs a cell loop on the field's backend (CPU threads, GPU, each rank); no kernels, launches or mesh connectivity in model code. `solve!` assembles, solves, bounds and exchanges. `derived!` also runs at start-up, so the algorithm's first pass reads consistent derived fields.
+
+Optional: `slot` (or `At(slot, model)` in a case) moves the update (default `AfterFlow()`); `Every(n, model)` updates every `n` steps; `max_dt(model::Bound)` limits a transient step; `checkpoint_state(model)`/`restore_state!(model, data)` carry state that is not a field; `begin_step!` and `residuals`.
+
+### Registry names
+
+What a model can list in `dependencies`, by the part of the case that provides it:
+
+| Provider | Names |
+|---|---|
+| flow (`fluid=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `rho` |
+| material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `k` |
+| algorithm | `mueff` (CSIMPLE), `gradU`, `gradp` |
+| turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; LKE: `kl`; KEquation: `k` |
+| energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction) |
+| your models | the names of their `fields` |
+
+`describe(sim)` lists the registry of a bound simulation, with each read and the pass it sees.
+
+### Testing
+
+```julia
+using XCALibre.Testing
+test_model(MyModel())                                          # a model alone, on ModelLoop
+test_model(MyModel(), () -> cavity_case(models=(MyModel(),)))  # a model reading the flow
+```
+
+`test_model` checks the declarations, runs the case, and checks that state is restart-complete (G1): after a few steps, taking a snapshot, rebuilding every `setup` (`rebind!`) and restoring the snapshot repeats the following steps bit for bit. `check_conventions("src/MyModel.jl")` checks the coding rules.

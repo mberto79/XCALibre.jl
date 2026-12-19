@@ -334,6 +334,24 @@ XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
     @test maximum(abs, φ .- cosh.(10 .* (1 .- x)) ./ cosh(10)) < 2e-2
 end
 
+# a Gaussian of width² 4D t0 at x0 spreads and decays: φ = √(t0/(t0 + t)) exp(-(x - x0)²/(4D(t0 + t)) - kt)
+@testset "transient diffusion with decay on ModelLoop against a spreading Gaussian" begin
+    host = test_mesh_2d(100, 1; lengths=(1.0, 0.01))
+    mesh = backend_mesh(TB, host)
+    D, k, t0, t, x0 = 1.0, 10.0, 2e-3, 2e-3, 0.5
+    gauss(x, τ) = sqrt(t0/(t0 + τ))*exp(-(x - x0)^2/(4D*(t0 + τ)) - k*τ)
+    model = Physics(time=Transient(), domain=mesh, models=(DiffusionDecay(D, k),))
+    phi = model.models[1].phi
+    copyto!(phi.values, [gauss(c[1], 0.0) for c ∈ Array(mesh.cell_centre)])
+    bcs = assign(region=mesh, (phi=[Zerogradient(s) for s ∈ (:left, :right, :bottom, :top)],))
+    config = Configuration(solvers=(phi=tight12(Cg()),), schemes=(phi=Schemes(time=CrankNicolson),), boundaries=bcs,
+        runtime=Runtime(iterations=20, write_interval=-1, time_step=t/20), hardware=backend_hardware(TB))
+    sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+    @test sim.clock.time ≈ t
+    φ = gather_cells(TB, mesh, phi)
+    @test maximum(abs, φ .- [gauss(c.centre[1], t) for c ∈ host.cells]) < 1e-2
+end
+
 # reads `src` (`:phi`, or `lagged(:phi)`) as the source of its own diffusion equation
 struct Follower{R} <: AbstractModel
     reads::R

@@ -204,6 +204,7 @@ end
 
 # a model updated every n-th step would integrate its time derivative over one step of n
 _check_every(model, equations) = nothing
+_check_every(m::AbstractModifier, equations) = _check_every(m.model, equations)
 _check_every(model::Every, equations) = any(_has_rate, equations) &&
     throw(ArgumentError("Every($(model.n), $(model_name(model.model))): its equations have a time derivative, which " *
         "it would integrate over one time step of $(model.n); update it every step"))

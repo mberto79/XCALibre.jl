@@ -21,3 +21,4 @@
 * breaking: the `transpose_stress` option goes: every momentum equation carries the full viscous stress.
 * changed: the driver sets the next time step after each step (`end_step!`); `ModelLoop` recomputes model `max_dt` limits every step.
 * added: `Every(n, model)` is refused at bind when the model's equations have a time derivative.
+* breaking: the film solver no longer returns a `courant` history; the Courant numbers are reported by the run log.

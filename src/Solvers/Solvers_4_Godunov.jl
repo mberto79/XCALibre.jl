@@ -213,8 +213,7 @@ end
 # --- Temperature ghost state ---
 # FixedTemperature/Dirichlet: ghost = T_bc (not 2*T_bc-T_int) for stability at high Mach,
 # where stagnation T_int >> T_bc near the stagnation point.
-@inline ghost_temperature(bc::FixedTemperature, T_int::TF) where TF = TF(bc.value.T)
-@inline ghost_temperature(bc::Dirichlet, T_int::TF) where TF = TF(bc.value)
+@inline ghost_temperature(bc::Union{Dirichlet,FixedTemperature}, T_int::TF) where TF = TF(bc.value)
 
 @inline ghost_temperature(bc::AbstractBoundary, T_int::TF) where TF = T_int
 
@@ -954,17 +953,9 @@ end
     kf * typeof(kf)(bc_T.value(face_centre, time, i))
 end
 
-# Isothermal (FixedTemperature): κ*(T_wall-T_cell)/δ
+# Isothermal (FixedTemperature or Dirichlet on T): κ*(T_wall-T_cell)/δ
 @inline function wall_heat_flux(
-    bc_T::FixedTemperature, kf, gradT, T, faces, normal, delta, cID, fID, time
-)
-    T_wall = typeof(kf)(bc_T.value.T)
-    kf * (T_wall - T[cID]) / delta
-end
-
-# Isothermal (Dirichlet on T): κ*(T_wall-T_cell)/δ
-@inline function wall_heat_flux(
-    bc_T::Dirichlet, kf, gradT, T, faces, normal, delta, cID, fID, time
+    bc_T::Union{Dirichlet,FixedTemperature}, kf, gradT, T, faces, normal, delta, cID, fID, time
 )
     T_wall = typeof(kf)(bc_T.value)
     kf * (T_wall - T[cID]) / delta

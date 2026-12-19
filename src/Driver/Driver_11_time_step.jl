@@ -202,8 +202,9 @@ host_dt(runtime, TF) = TF(runtime.dt[1])
 The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
 read its fields). Default `(ConvectiveCo(),)` with a flow, none without; `VOFPISO` adds `InterfaceCo`.
 """
-courant_criteria(solver::Bound) = _convective(solver.region.models)
-_convective(m) = hasproperty(m, :flow) && m.flow !== nothing ? (ConvectiveCo(),) : ()
+courant_criteria(solver::Bound) = flow_criteria(hasproperty(solver.region.models, :flow) ? solver.region.models.flow : nothing)
+flow_criteria(::Nothing) = ()
+flow_criteria(flow) = (ConvectiveCo(),)
 
 """
     time_step_limits(solver)

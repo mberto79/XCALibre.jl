@@ -38,7 +38,7 @@ function _open_files!(sim)
         flush(st.logio)
     end
     show_bar = sim.progress && n_ranks(_mesh(sim)) == 1
-    st.bar = show_bar ? ProgressMeter.Progress(sim.clock.step + _steps_left(sim); dt=1.0, showspeed=true) : nothing
+    st.bar = show_bar ? ProgressMeter.Progress(sim.clock.step + min(_steps_left(sim), 10^9); dt=1.0, showspeed=true) : nothing
     show_bar || (print(header); foreach(println, st.notes))
     empty!(st.notes)
 end
@@ -102,7 +102,7 @@ end
 _steps_left(sim) = min(_iterations(sim) - sim.clock.step, _steps_to(_end_time(sim.runtime), sim.clock))
 _end_time(r) = hasproperty(r, :control) && r.control !== nothing ? r.control.end_time : nothing
 _steps_to(::Nothing, c) = typemax(Int)
-_steps_to(t, c) = ceil(Int, max(t - c.time, 0)/c.dt)
+_steps_to(t, c) = (n = max(t - c.time, 0)/c.dt; c.dt > 0 && n < typemax(Int)/2 ? ceil(Int, n) : typemax(Int) ÷ 2)
 
 function _report_line(sim, vals)
     c = sim.clock
@@ -112,7 +112,7 @@ function _report_line(sim, vals)
     for (n, v) ∈ vals
         print(io, "  ", n, " ", @sprintf("%.3e", v))
     end
-    left = _steps_left(sim)
+    left = min(_steps_left(sim), 10^9)
     print(io, "  ", @sprintf("%.3f", sim.state.step_wall), " s/it  ETA ", round(Int, left*sim.state.step_wall), " s")
     String(take!(io))
 end

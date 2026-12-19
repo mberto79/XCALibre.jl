@@ -9,7 +9,7 @@ using XCALibre.Multithread
 import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
-using XCALibre.ModelFramework: _scheme_instance, find_term, Every, Time
+using XCALibre.ModelFramework: _scheme_instance, find_term, Every, Time, AbstractModifier
 import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
     allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError

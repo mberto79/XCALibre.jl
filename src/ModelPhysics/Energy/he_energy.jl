@@ -148,7 +148,7 @@ end
 
 capacity(::SensibleEnthalpy, cp, γ) = cp
 capacity(::InternalEnergy, cp, γ) = cp/γ
-@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - e.Tref)
+@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - oftype(T, e.Tref)) # Tref in the field precision
 @inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
 # a FixedTemperature bound to the energy variable gives its face value from the model
 @inline (e::HeEnergy)(T, cp, γ) = energy(e, T, cp, γ)

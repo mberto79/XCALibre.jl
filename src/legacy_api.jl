@@ -302,7 +302,7 @@ end
 function legacy_tuple(sim)
     names, fill_value = _legacy_residuals(sim.algorithm)
     TF = typeof(sim.clock.time)
-    n = sim.runtime.iterations
+    n = sim.runtime.iterations == typemax(Int) ? sim.clock.step : sim.runtime.iterations # an end_time run: the steps taken
     vals = map(names) do name
         v = fill(TF(fill_value), n)
         if haskey(sim.log, name)

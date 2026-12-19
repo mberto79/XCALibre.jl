@@ -1,4 +1,4 @@
-export Box, Sphere, PotentialFlow
+export Box, Sphere, PotentialFlow, FromSimulation
 
 """
     Box(lo, hi; inside, outside=0.0)
@@ -49,3 +49,14 @@ end
 # a cell field from an initial value: a number, a vector, or a function of the cell centre `x::SVector{3}`
 initial_value!(mesh, φ, value::Union{Number,AbstractVector}) = initialise!(φ, value)
 initial_value!(mesh, φ, f) = initialise!(mesh, φ, (x, y, z) -> _value(f(SVector(x, y, z))))
+
+"""
+    FromSimulation(sim)
+
+The start of a case taken from a finished simulation `sim` on the same mesh, `initial = FromSimulation(sim)`:
+every field both cases have starts at its value in `sim`, the face fluxes included (a steady solution starting a
+transient run, say); the others start at zero.
+"""
+struct FromSimulation{S}
+    sim::S
+end

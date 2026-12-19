@@ -1,6 +1,6 @@
 using XCALibre
 
-# Acoustic standing wave in a periodic strip of air, p = 101325(1 + 0.01cos(2πx)), with cpiso!:
+# Acoustic standing wave in a periodic strip of air, p = 101325(1 + 0.01cos(2πx)), with CPISO:
 # compressible time terms at an acoustic Courant number of about 0.5. CrankNicolson takes several
 # passes per step (outer_loops); error against CrankNicolson at Δt/32 (see README.md).
 
@@ -76,7 +76,7 @@ for (name, (timeScheme, outer_loops)) ∈ time_schemes
     orders[name] = log2.(errors[name][1:end-1] ./ errors[name][2:end])
 end
 
-println("\nAcoustic wave (cpiso!), error of p [Pa] at t = $tend against a Δt/32 reference")
+println("\nAcoustic wave (CPISO), error of p [Pa] at t = $tend against a Δt/32 reference")
 println("(Euler with outer_loops = 1, CrankNicolson with outer_loops = $cn_outer_loops)")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)

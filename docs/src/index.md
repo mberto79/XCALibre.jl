@@ -38,16 +38,15 @@ XCALibre.jl uses its own mesh format to allow the geometry and boundary informat
     Although the mesh conversion tools for the OpenFOAM format can import grids designed for 2D simulations, it is not possible to use OpenFOAM grids for 2D cases (at present, support for 2D OpenFOAM grids is in progress). Instead, use a 2D grid generated in the .unv format. Also for 2D grids some requirements must be met when defining the geometry (see [Mesh generation and requirements](@ref))
 
 ### Solvers
-XCALibre.jl ships with fluid solvers for steady and transient simulations, based on the SIMPLE and PISO algorithms. Currently, the following flow solvers are provided:
+XCALibre.jl ships with algorithms for steady and transient simulations. A case picks one with `Configuration(algorithm=...)`, or takes the default of its physics:
 
-* [Steady incompressible flows](@ref XCALibre.Solvers.simple!)
-* [Steady weakly compressible flows](@ref XCALibre.Solvers.csimple!)
-* [Transient incompressible flows](@ref XCALibre.Solvers.piso!)
-* [Transient weakly compressible flows](@ref XCALibre.Solvers.cpiso!)
-
-!!! note
-
-    A solver for highly compressible flows (shock capturing) is currently in testing and will be available in the next major release. Currently the compressible solvers use a sensible energy approach for the energy equation.
+* [Steady incompressible flows](@ref XCALibre.Solvers.SIMPLE): `SIMPLE()`
+* [Steady weakly compressible and compressible flows](@ref XCALibre.Solvers.CSIMPLE): `CSIMPLE()`
+* [Transient incompressible flows](@ref XCALibre.Solvers.PISO): `PISO()`
+* [Transient weakly compressible and compressible flows](@ref XCALibre.Solvers.CPISO): `CPISO()`
+* [Density-based compressible flows with shock capturing](@ref XCALibre.Solvers.Godunov): `Godunov()`
+* [Heat conduction in solids](@ref XCALibre.Solvers.HeatConduction): `HeatConduction()`
+* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`) and multiple reference frames (`SIMPLE_MRF()`)
 
 ### Turbulence and energy models
 The list of turbulence models available is expected to expand. The following turbulence models are already available in XCALibre.jl:

@@ -1,7 +1,7 @@
 using XCALibre
 using StaticArrays
 
-# Stokes' oscillating wall (piso!): the bottom wall of a periodic channel moves as u = sin(ωt)
+# Stokes' oscillating wall (PISO): the bottom wall of a periodic channel moves as u = sin(ωt)
 # through a DirichletFunction, so boundary values must be taken at the scheme's time level.
 # Error against CrankNicolson at Δt/16 (no closed form for the start-up on a finite channel).
 
@@ -89,7 +89,7 @@ for (name, timeScheme) ∈ time_schemes
     orders[name] = log2.(errors[name][1:end-1] ./ errors[name][2:end])
 end
 
-println("\nStokes oscillating wall (piso!), error of Ux at t = $tend against a Δt/16 reference")
+println("\nStokes oscillating wall (PISO), error of Ux at t = $tend against a Δt/16 reference")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)
     row = map(time_schemes) do (name, _)

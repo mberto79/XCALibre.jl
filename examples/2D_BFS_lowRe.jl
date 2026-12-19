@@ -105,7 +105,7 @@ solvers = (
 )
 
 runtime = Runtime(iterations=2000)
-# runtime = Runtime(iterations=1, write_interval=-1, time_step=1)
+# runtime = Runtime(iterations=1)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))

@@ -109,7 +109,7 @@ solvers = (
 
 # Step 8. Specify runtime requirements
 runtime = Runtime(
-    # iterations=1, time_step=δt, write_interval=100)
+    # iterations=1, dt=δt)
     iterations=500, dt=δt)
 
 # Step 9. Construct Configuration object (initial guess; an LES model with k adds k = k_inlet)

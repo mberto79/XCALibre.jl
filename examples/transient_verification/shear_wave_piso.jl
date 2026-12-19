@@ -1,6 +1,6 @@
 using XCALibre
 
-# Decaying shear wave u = sin(2πy) in a doubly periodic box (piso!): convection and pressure vanish
+# Decaying shear wave u = sin(2πy) in a doubly periodic box (PISO): convection and pressure vanish
 # and sin(2πyⱼ) is an eigenvector of the discrete Laplacian (eigenvalue λₕ), so the error against
 # sin(2πy)exp(λₕνt) is purely temporal; exercises the PISO predictor and correctors.
 
@@ -84,7 +84,7 @@ for (name, timeScheme) ∈ time_schemes
     orders[name] = log2.(errors[name][1:end-1] ./ errors[name][2:end])
 end
 
-println("\nDecaying shear wave (piso!), error of Ux at t = $tend against the exact solution")
+println("\nDecaying shear wave (PISO), error of Ux at t = $tend against the exact solution")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)
     row = map(time_schemes) do (name, _)

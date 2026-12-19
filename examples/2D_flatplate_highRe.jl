@@ -22,7 +22,7 @@ model = Physics(
     time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmega(),
-    # turbulence = RANS{Laminar}(),
+    # turbulence = Laminar(),
     domain = mesh_dev
     )
 

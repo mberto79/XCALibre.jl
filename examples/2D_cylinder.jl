@@ -68,7 +68,7 @@ schemes = (
     p = Schemes(gradient=grad)
 )
 
-# runtime = Runtime(iterations=20, write_interval=10, time_step=1) # for proto
+# runtime = Runtime(iterations=20) # for proto
 runtime = Runtime(iterations=1000)
 
 config = Configuration(

@@ -204,6 +204,16 @@ function _initial!(region, initial)
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end
+function _initial!(region, from::FromSimulation)
+    source = from.sim.region.fields
+    foreach(n -> haskey(source, n) && _copy_state!(n, region.fields[n], source[n]), keys(region.fields))
+end
+_copy_state!(n, φ, ψ) = nothing # constants, and a field of another kind in the other case
+function _copy_state!(n, φ::F, ψ::F) where F<:Union{ScalarField,FaceScalarField,VectorField,FaceVectorField}
+    length(φ) == length(ψ) || throw(ArgumentError("FromSimulation: `$n` has $(length(ψ)) values in the source " *
+        "simulation and $(length(φ)) here; the two cases need the same mesh"))
+    copyto!(φ, ψ)
+end
 _initial_value!(n, v, region) = Preprocess.initial_value!(Simulate.region_mesh(region), region.fields[n], v)
 _initial_value!(n, ::PotentialFlow, region) = nothing
 

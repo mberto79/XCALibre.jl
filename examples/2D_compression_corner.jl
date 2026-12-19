@@ -33,7 +33,7 @@ model = Physics(
     time = Steady(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     energy = SensibleEnthalpy(Tref=Tref),
-    # energy = Energy{InternalEnergy}(Tref=Tref),
+    # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
 
@@ -51,9 +51,7 @@ boundaries = (
             Slip(:wall)
         ],
         he = [
-            # Use IEnergy(cv=cv, ...) below when energy = Energy{InternalEnergy}
             FixedTemperature(:inlet, temp),
-            # FixedTemperature(:inlet, T=temp, IEnergy(cv=cv, Tref=Tref)),
             Zerogradient(:outlet),
             Zerogradient(:top),
             Slip(:wall)

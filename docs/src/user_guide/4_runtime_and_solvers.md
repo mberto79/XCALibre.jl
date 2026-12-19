@@ -4,7 +4,9 @@
 ## Runtime setup
 ---
 
-At this stage in the setup workflow, the user defines the runtime information to configure the runtime behaviour of the  flow solver, including the time step to use (only meaningful for transient solutions), as well as information about how often to write results to disk. XCALibre.jl provides a the `Runtime` to perform this operation. 
+`Runtime` says how long and how a simulation runs: the number of iterations or time steps, the time step of a
+transient run and when to stop. It is given to the simulation, `Simulation(model, config; runtime)`; field output
+is `output = Output(every=Iterations(n))`.
 
 ```@docs; canonical=false
 Runtime
@@ -13,7 +15,8 @@ Runtime
 ## Configuration object
 ---
 
-Once all the simulation configuration information has been defined, from discretisation scheme to runtime information, all settings must be wrapped in a `Configuration` object. The definition, including expected input arguments, for the `Configuration` object are detailed below.
+The numerics of a case are wrapped in a `Configuration` object: the algorithm, the discretisation schemes and the
+linear solvers of each field, the boundary conditions and the initial values.
 
 ```@docs; canonical=false
 Configuration
@@ -22,27 +25,22 @@ Configuration
 ## Initialising fields
 ---
 
-The last (optional) step before running the simulation is to provide an initial guess for all the fields being solved. Although this step is optional, in most cases the flow solvers will perform better when initialised. To set an initial value for a field, the `initialise!` function is provided, which assigns a starting value to a given field.
-
-```@docs; canonical=false
-initialise!
-```
+The flow solvers perform better from a sensible initial guess. `Configuration(initial = (U = [1.0, 0.0, 0.0], p = 0.0))`
+gives the value each field starts from: a number or vector, a function of the cell centre `x -> ...`, a region
+(`Box(lo, hi; inside, outside=0)`, `Sphere(centre, radius; inside, outside=0)`) or, for the velocity,
+`PotentialFlow()`. Fields left out start at zero; the energy models take the temperature, `initial = (T = 300.0,)`.
 
 A uniform initial guess leaves a velocity field that does not satisfy continuity, which the first few solver iterations must work off before making physical progress. For external and internal flows around bodies, a potential-flow field is a much better starting point: it already satisfies continuity and carries the shape of the geometry.
 
-`potential_flow!` solves a velocity-potential equation on the current mesh and sets the velocity to the resulting divergence-free field. By default it starts from rest: the internal velocity is set to zero first, so the flow is driven by the velocity boundary conditions alone (pass `from_rest=false` to project the current field instead). Boundary conditions for the potential are inferred from those already assigned to pressure, so no extra setup is needed.
+`PotentialFlow()` solves a velocity-potential equation on the mesh and sets the velocity to the resulting divergence-free field. By default it starts from rest, so the flow is driven by the velocity boundary conditions alone (`from_rest=false` projects the velocity of the other initial values instead). Boundary conditions for the potential are inferred from those of the pressure, so no extra setup is needed.
 
 ```@docs; canonical=false
-potential_flow!
+PotentialFlow
 ```
 
-Call it after `initialise!` and before `run!`:
-
 ```julia
-
-potential_flow!(model, config; ncorrectors=5)
-
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true))
+config = Configuration(; schemes, solvers, boundaries, initial = (U = PotentialFlow(ncorrectors=5), p = 0.0))
+sim = run!(Simulation(model, config; runtime))
 ```
 
 On meshes with appreciable non-orthogonality, pass `ncorrectors` to run non-orthogonal correctors on the potential equation. Set it to zero for orthogonal meshes.
@@ -134,12 +132,12 @@ The rules for every preconditioner are listed in the preconditioners section of 
 ## Launching flow solvers
 ---
 
-In XCALibre.jl the `run!` function is used to start a simulation, which will dispatch to the appropriate flow solver for execution. Once the simulation is complete a `NamedTuple` containing residual information is returned for users to explore the convergence history of the simulation. 
+`run!(sim)` runs the algorithm of the configuration and returns the simulation. Its fields hold the solution (`sim[:U]`) and `sim.log` the convergence history (`sim.log.Ux.initial_residual`).
 
 The residual of each field is the normalised residual `Σᵢ|bᵢ - (Ax)ᵢ| / Σᵢ|Aᵢᵢxᵢ|` of its assembled system, evaluated on the current field `x` just before the linear solve, so it measures how far the previous iteration's fields are from satisfying this iteration's equations. It does not depend on the linear solver, its preconditioner, precision or tolerances, nor on whether the run is serial, distributed or on a GPU. When the field is zero everywhere (a common initial pressure), the denominator is zero and the unnormalised `Σᵢ|bᵢ - (Ax)ᵢ|` is reported for that iteration.
 
 ```@docs; canonical=false
-run!()
+run!(::XCALibre.Driver.Simulation)
 ```
 
 `run!` shows a progress bar with the current iteration and residuals. Pass `progress=false` to turn it off:
@@ -148,22 +146,22 @@ run!()
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, progress = false))
 ```
 
-We recommend `progress=false` for large-scale runs that are not on a local PC, such as batch jobs on a cluster, where the progress bar only fills the job's log. The residual history returned by `run!` is the same either way.
+We recommend `progress=false` for large-scale runs that are not on a local PC, such as batch jobs on a cluster, where the progress bar only fills the job's log. The residual history in `sim.log` is the same either way.
 
 The momentum equation of every flow solver carries the full viscous stress, ∇·τ with τ = μ_eff (∇U + (∇U)ᵀ - ⅔ (∇·U) I). The part ∇·(μ_eff ∇U) is discretised implicitly as a Laplacian, and the rest, ∇·(μ_eff dev2((∇U)ᵀ)) with dev2(A) = A - ⅔ tr(A) I, is added as an explicit face flux, evaluated at every assembly from the current velocity gradient. For a constant viscosity in incompressible flow this source is zero, since ∇·(∇U)ᵀ = ∇(∇·U); it matters wherever the effective viscosity varies, as it does with any turbulence model. At boundary faces the flux uses the owner-cell gradient with its normal derivative taken from the velocity condition: (U_b − U_c)/δ for fixed values (`Wall`, `Dirichlet`, `RotatingWall`, and `DirichletFunction` evaluated at the face and the current time), the prescribed gradient for `NeumannFunction` evaluated at the face and the current time, zero for `Zerogradient`, `Extrapolated` and `Outlet`, and the mirrored value for `Slip` and `Symmetry`; periodic faces are treated as internal faces between the two cells of a pair.
 
-The steady solvers (`simple!` for `Incompressible` fluids and `csimple!` for `Compressible` and `WeaklyCompressible` fluids, used by `run!` for `Steady()` models) offer a consistent (SIMPLEC) pressure–velocity coupling. By default, the pressure equation and the velocity correction use rD = V/a_P, the inverse diagonal coefficient of the under-relaxed momentum matrix. Because a_P grows as the velocity relaxation factor α_U decreases, rD scales roughly with α_U, so the pressure correction is over-damped and has to be compensated by pressure under-relaxation. With `consistent=true` the pressure Laplacian and the velocity and face-flux corrections use rDt = V/(a_P + Σ a_N), the inverse row sum of the momentum matrix, which does not shrink with α_U; the extra terms (rDt - rD)∇p are added to the predicted velocity and face fluxes, so the converged solution is the same. Incompressible runs then need little or no pressure under-relaxation. In compressible flow the weak Laplacian of the default coupling also loses weight against the compressibility term ∇·(ψ ((H/a_P)·S) p) of a `Compressible` fluid; in transonic flow this can amplify round-off from one iteration to the next until the run diverges, even for a uniform free stream on some meshes. The consistent coupling keeps the Laplacian's weight and is worth trying when a steady transonic run diverges. The option works on distributed meshes with `simple!`:
+The steady algorithms (`SIMPLE` for `Incompressible` flows and `CSIMPLE` for `Compressible` and `WeaklyCompressible` flows, the defaults of `Steady()` models) have consistent (SIMPLEC) variants, `SIMPLEC()` and `CSIMPLEC()`. By default, the pressure equation and the velocity correction use rD = V/a_P, the inverse diagonal coefficient of the under-relaxed momentum matrix. Because a_P grows as the velocity relaxation factor α_U decreases, rD scales roughly with α_U, so the pressure correction is over-damped and has to be compensated by pressure under-relaxation. With the consistent coupling the pressure Laplacian and the velocity and face-flux corrections use rDt = V/(a_P + Σ a_N), the inverse row sum of the momentum matrix, which does not shrink with α_U; the extra terms (rDt - rD)∇p are added to the predicted velocity and face fluxes, so the converged solution is the same. Incompressible runs then need little or no pressure under-relaxation. In compressible flow the weak Laplacian of the default coupling also loses weight against the compressibility term ∇·(ψ ((H/a_P)·S) p) of a `Compressible` fluid; in transonic flow this can amplify round-off from one iteration to the next until the run diverges, even for a uniform free stream on some meshes. The consistent coupling keeps the Laplacian's weight and is worth trying when a steady transonic run diverges. `SIMPLEC` works on distributed meshes:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true))
+config = Configuration(algorithm = SIMPLEC(); schemes, solvers, boundaries, initial)
 ```
 
-It is off by default, which leaves earlier results unchanged. The transient solvers do not take this option.
+The transient algorithms have no consistent variant.
 
 ## Restarting simulations
 ---
 
-It should be noted that when running a simulation with `run!`, the solution fields in the `Physics` model are mutated. Thus, running the simulation from the previous solution is simply a matter of reissuing the `run!` function. The continued run also picks up the face mass flux of the last iteration, so a run split into several `run!` calls (for example, to monitor forces every few hundred iterations) retraces the uninterrupted run. Re-initialising the fields with `initialise!` between calls starts afresh. At present, this has the side effect of overwriting any existing solution files (`.vtk` or `.vtu`). Users must be aware of this behaviour.
+A `Simulation` keeps its fields and the state of its algorithm, so calling `run!(sim)` again continues the run: a run split into several `run!` calls (for example, to look at forces every few hundred iterations) retraces the uninterrupted run. A new `Simulation` starts afresh from its initial values.
 
 A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=Checkpoint(every=Iterations(1000), keep=2)` (or `every=WallTime(minutes=30)`) writes the state of the run under `checkpoints/<iteration>/`, and again when the run ends; `restart=LatestCheckpoint()` (or `restart="checkpoints/<iteration>"`) continues from it with the same iteration and time numbering, as if the run had not stopped. `log.txt`, `residuals.csv` and the monitor files are cut back to the checkpoint and continued. The resumed run repeats the uninterrupted one to the bit (on a distributed mesh, a PETSc `AMG(refresh>1)` preconditioner is rebuilt from the checkpoint and the run agrees to the solver tolerance); numerical settings other than the time scheme may be changed in between (the log lists them); the mesh and the number of ranks may not. A distributed run writes each rank's part under `checkpoints/processor<rank>/<iteration>/`; `latest` is updated only once every part is complete, so a run killed while writing leaves the previous checkpoint usable.
 
@@ -171,8 +169,8 @@ A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))
 ```
 
-In some cases, it may be desirable to solve a problem with a steady solver and use the solution to run transient simulations. This is possible using the `change` function.
+A finished simulation can start another case on the same mesh, for example a steady solution a transient run: `initial = FromSimulation(steady)` in the `Configuration` of the new case starts every field the two cases share at its value in `steady`.
 
 ```@docs; canonical=false
-XCALibre.ModelPhysics.change
+FromSimulation
 ```

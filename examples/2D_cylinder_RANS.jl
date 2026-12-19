@@ -29,7 +29,7 @@ Re = (0.2*velocity[1])/nu
 model = Physics(
     time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu, rho = 1.25),
-    # turbulence = RANS{KOmega}(β⁺=0.09),
+    # turbulence = KOmega(beta_plus=0.09),
     turbulence = KOmega(),
     domain = mesh_dev
     )

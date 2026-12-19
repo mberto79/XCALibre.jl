@@ -39,7 +39,7 @@ model = Physics(
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
     energy = SensibleEnthalpy(Tref=Tref),
-    # energy = Energy{InternalEnergy}(Tref=Tref),
+    # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
 
@@ -60,10 +60,8 @@ boundaries = (
         ],
         he = [
             FixedTemperature(:inlet, T_inf),
-            # FixedTemperature(:inlet, T=T_inf, IEnergy(cv=cv, Tref=Tref)),
             Zerogradient(:outlet),
             FixedTemperature(:cylinder, T_inf),
-            # FixedTemperature(:cylinder, T=T_inf, IEnergy(cv=cv, Tref=Tref)),
             Slip(:top),
             Slip(:bottom)
         ],

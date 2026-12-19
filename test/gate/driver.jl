@@ -52,6 +52,12 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     @test sim.clock.step == 20 && length(sim.log.T.initial_residual) == 20 && temperature(TB, sim) == ref
     run!(sim)
     @test sim.clock.step == 20 && sim.status === :max_iterations
+
+    # a new case starts from the fields of a finished one
+    model, config, kw = heat(TB)
+    (; algorithm, schemes, solvers, boundaries, time) = config
+    next = Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial=FromSimulation(sim)); kw...)
+    @test temperature(TB, next) == ref
 end
 
 # NEW SECTION: stops

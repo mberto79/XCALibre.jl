@@ -80,7 +80,7 @@ solvers = (
 
 runtime = Runtime(
     iterations=5000)
-    # iterations=1, time_step=1, write_interval=1)
+    # iterations=1)
 
 # backend = CUDABackend(); workgroup = 32
 

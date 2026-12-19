@@ -71,7 +71,7 @@ schemes = (
 
 runtime = Runtime(
     iterations=1000, dt=0.0025) # uncomment to save files
-    # iterations=1000, write_interval=-1, time_step=0.005) # used to run only
+    # iterations=1000, dt=0.005) # used to run only
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme())

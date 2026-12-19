@@ -2,6 +2,19 @@
 
 Version 0.8 changes how a case is written. A case now has three parts. `Physics` describes the physics with parameters only. `Configuration` gives the numerics per field: schemes, solvers, boundary conditions, initial values and the algorithm. `Simulation(model, config; ...)` binds them and holds the fields and the run log. Fields are read from the simulation (`sim[:U]`), not from the model.
 
+## What 0.8 changes
+
+- One way to write a case: `Physics` (a description), `Configuration` (numerics per field), `Simulation` (fields, run log), `run!(sim)`. A second `run!(sim)` continues; `initial = FromSimulation(sim)` starts a new case from a finished one.
+- One name per thing: flows and materials (`Incompressible()`, `Newtonian(nu=...)`, `IdealGas(...)`, `ConductingSolid(...)`) replace `Fluid{...}` and `Solid{...}`; models are given plainly (`KOmegaSST()`, `SensibleEnthalpy()`), with ASCII keywords.
+- The algorithm is named in the `Configuration` (`SIMPLE()`, `PISO()`, `CSIMPLEC()`, `Godunov(...)`, ...) with its options; it is chosen from the physics when omitted.
+- Boundary conditions, initial values and periodic pairs are given unbound, per field; `initial` takes numbers, vectors, functions of the position, `Box`, `Sphere`, `PotentialFlow()`.
+- The backend is the mesh's; `Hardware` and `activate_multithread` are not needed.
+- Run length, time step and output are run settings: `Runtime(iterations, dt, end_time, stop_when, ...)`, `Output(...)`, monitors by field name (`FieldAverage(:U)`, `Probe(:p, x)`, `Forces(:wall)`).
+- Results: `sim[:U]`, `sim.log`, `forces(sim, :wall)`, `surface_average(sim, :p, :outlet)`; field files in `results/`, monitor files in `postProcessing/`.
+- Physical inputs may carry units (`using Unitful`); `strict_units=true` requires them.
+- The momentum equation always carries the full viscous stress, and the viscous work of the enthalpy equation is the work of that stress.
+- Every 0.7 form removed raises an error naming its replacement.
+
 `scripts/migrate_0.8.jl` applies most of the table below to a 0.7 script:
 
 ```
@@ -78,6 +91,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `initialise!(model.energy.T, T0)` | `initial = (T = T0,)`: the energy model fills `he` |
 | `setField_Box!(mesh=m, field=f, value=v, min_corner=a, max_corner=b)` | `initial = (alpha = Box(a, b; inside=v),)`; `setField_Circle2D!`, `setField_Sphere3D!` become `Sphere(centre, radius; inside=v)` |
 | `potential_flow!(model, config; ncorrectors=n)` | `initial = (U = PotentialFlow(ncorrectors=n),)` |
+| `change(model, :time, Transient())` after a steady run | a transient `Physics` with `initial = FromSimulation(steady)` in its `Configuration` |
 | `postprocess = [FieldAverage(model.momentum.U; start=t)]` | `Simulation(...; monitors = (FieldAverage(:U; start=AtTime(t)),))`; also `FieldRMS(:U)`, `ReynoldsStress(:U)`, `Qcriterion(:U)` |
 | `Probe(model.momentum.U, mesh; location=x, name=n)` | `Probe(:U, (x, y, z); name=n)` in `monitors` |
 | `run!(model, config; forces=(patches=[:p], interval=n))` (Godunov) | `monitors = (Forces(:p; every = Iterations(n)),)`, series in `postProcessing/forces_p.csv` |

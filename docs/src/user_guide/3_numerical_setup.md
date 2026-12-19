@@ -26,7 +26,7 @@ print_tree(AbstractScheme) # hide
 | SteadyState | sets the time derivative to zero |
 | Euler | First order implicit Euler scheme (implicit)|
 | CrankNicolson | Second order trapezoidal scheme (implicit); `CrankNicolson(ψ)` with an off-centring coefficient `ψ` |
-| BDF2 | Second order backward differentiation (implicit), damps stiff modes; `piso!`, `cpiso!` and transient `laplace!` |
+| BDF2 | Second order backward differentiation (implicit), damps stiff modes; `PISO`, `CPISO` and transient `HeatConduction` |
 
 `CrankNicolson` evaluates every term of an equation at the new time level ``t^{n+1}`` and takes the time derivative as
 
@@ -39,10 +39,10 @@ where the time derivative of the previous step is kept by the equation's `Time` 
 - The first time step of a run, including a run continued with a second `run!` or resumed with `restart` from written results, is a backward-Euler step: the time derivative of the step before is not stored in the results. A restart from a checkpoint (`restart=LatestCheckpoint()`) restores it and repeats the uninterrupted run.
 - Terms treated explicitly (the convecting face flux, the eddy viscosity and velocity gradient of the LES and transpose-stress terms, the lagged coefficients of the `KEquation`, `KOmega`, `KOmegaSST` and `KOmegaLKE` equations) are extrapolated to ``t^{n+1}`` from the two previous steps, using the time-step history, and are evaluated from the initial fields on the first step, so the eddy viscosity need not be initialised. This extrapolation is the only difference between `CrankNicolson(0)` and `Euler`.
 - The pressure of a `CrankNicolson(1)` run can alternate from step to step (an odd-even mode in time that the trapezoidal rule leaves undamped, started for example by an impulsive start); the velocity is unaffected, but the pressure solves take more iterations. `CrankNicolson(0.9)` damps it. In the face flux, half the step change of the old pressure gradient held in the time derivative takes the compact face gradient, so that this mode cannot grow on non-orthogonal meshes.
-- In `cpiso!` the density of the time terms must match the state equation at ``t^{n+1}``: second order needs `outer_loops` passes over momentum, energy and pressure per step (keyword of `run!` and `cpiso!`, default 1). In an acoustic test 3 passes reproduce the order with `InternalEnergy` and 8 with `SensibleEnthalpy`; each pass costs about one `Euler` time step.
+- In `CPISO` the density of the time terms must match the state equation at ``t^{n+1}``: second order needs `outer_loops` passes over momentum, energy and pressure per step (`Runtime(outer_loops=n)`, default 1). In an acoustic test 3 passes reproduce the order with `InternalEnergy` and 8 with `SensibleEnthalpy`; each pass costs about one `Euler` time step.
 - `relax` below 1 changes the equations solved in each step and lowers the order for either scheme.
-- With `AdaptiveTimeStepping`, let the time step change gradually (`maxGrow` and `minShrink` close to 1).
-- Use one time scheme for every field: combining `CrankNicolson` and `Euler` raises an `ArgumentError`. `CrankNicolson` also raises an `ArgumentError` in `multiphase!` (explicit first-order volume-fraction transport), `filmModel!` (explicit first-order film coupling), `godunov!` (turbulence transport split from the explicit flow update) and the steady solvers.
+- With `dt=Adaptive(...)`, let the time step change gradually (`max_grow` and `min_shrink` close to 1).
+- Use one time scheme for every field: combining `CrankNicolson` and `Euler` raises an `ArgumentError`. `CrankNicolson` also raises an `ArgumentError` in `VOFPISO` (explicit first-order volume-fraction transport), `FilmPISO` (explicit first-order film coupling), `Godunov` (turbulence transport split from the explicit flow update) and the steady algorithms.
 
 `BDF2` (`Schemes(time=BDF2)`) also evaluates every term at ``t^{n+1}``, from the two previous levels, with ``r = \Delta t^n/\Delta t^{n-1}``:
 
@@ -50,7 +50,7 @@ where the time derivative of the previous step is kept by the equation's `Time` 
 \left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = \frac{1}{\Delta t^n}\left(\frac{1 + 2r}{1 + r}(\rho\phi)^{n+1} - (1 + r)(\rho\phi)^n + \frac{r^2}{1 + r}(\rho\phi)^{n-1}\right).
 ```
 
-It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart` from written results, is a backward-Euler step; a second `run!` and a restart from a checkpoint continue with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `cpiso!` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: raise `outer_loops` until the solution no longer changes, for either scheme.
+It keeps no time derivative, so the pressure has no alternating mode, and it damps the stiff modes that the trapezoidal rule leaves undamped (low-Mach acoustics, impulsive starts); its error constant is four times that of `CrankNicolson`. The first step of a run, also after a `restart` from written results, is a backward-Euler step; a second `run!` and a restart from a checkpoint continue with both levels. Explicit terms are extrapolated as under `CrankNicolson`, and the same solvers accept it. In `CPISO` with `SensibleEnthalpy` the energy equation is solved before the pressure, so its pressure rate reads the pressure of the previous outer loop: raise `outer_loops` until the solution no longer changes, for either scheme.
 ---
 #### Laplacian schemes
 
@@ -81,9 +81,9 @@ An equation binds the gradient its convection scheme needs, limited with `Scheme
 
 The gradient of a ghost cell is taken from its owner on distributed meshes. An operator built outside an `Equation` takes the gradient as a fourth argument, e.g. `Divergence(LinearUpwind(), mdotf, phi, ∇phi)`; without it a scheme that needs one is an error.
 
-`LUSTDC` is `LUST` with the same face values but an upwind matrix: the 75% (`Linear` - `Upwind`) part of the face value is added explicitly from the current field, and boundary faces use the `LUST` boundary coefficients (periodic patches keep its implicit coupling). It needs no gradient. A converged steady solution therefore matches `LUST` up to the momentum diagonal used in the face-flux (Rhie-Chow) interpolation, a difference of the same size as changing the velocity relaxation factor. Use it for steady runs (`simple!`, `csimple!`) that diverge with `LUST` where convection dominates. In transient runs the explicit part lags one time step: results match `LUST` as the time step goes to zero, but the scheme becomes unstable at smaller Courant numbers than `LUST`, so `LUST`, which is unchanged, remains the recommended scheme for transient and LES runs. `LUSTDC` is not OpenFOAM's `LUST`: that scheme keeps the 75% linear part implicit and corrects the remaining upwind quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does, whereas both `LUST` and `LUSTDC` use the plain upwind value for that quarter.
+`LUSTDC` is `LUST` with the same face values but an upwind matrix: the 75% (`Linear` - `Upwind`) part of the face value is added explicitly from the current field, and boundary faces use the `LUST` boundary coefficients (periodic patches keep its implicit coupling). It needs no gradient. A converged steady solution therefore matches `LUST` up to the momentum diagonal used in the face-flux (Rhie-Chow) interpolation, a difference of the same size as changing the velocity relaxation factor. Use it for steady runs (`SIMPLE`, `CSIMPLE`) that diverge with `LUST` where convection dominates. In transient runs the explicit part lags one time step: results match `LUST` as the time step goes to zero, but the scheme becomes unstable at smaller Courant numbers than `LUST`, so `LUST`, which is unchanged, remains the recommended scheme for transient and LES runs. `LUSTDC` is not OpenFOAM's `LUST`: that scheme keeps the 75% linear part implicit and corrects the remaining upwind quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does, whereas both `LUST` and `LUSTDC` use the plain upwind value for that quarter.
 
-`LUSTLU` is the opt-in second-order variant of `LUST` for transient and LES runs. The matrix has exactly the `LUST` coefficients (75% linear, 25% upwind, so the same implicit coupling and time-step limit), and the upwind quarter of the face value is corrected explicitly with the gradient of the upwind cell, `φ_f = ¾ φ_lin + ¼ [φ_U + (∇φ)_U · (x_f − x_U)]`, which removes the first-order dissipation `LUST` retains from that quarter (the gradient is limited with `Schemes(limiter=...)`, as for `LinearUpwind`). On a Taylor-Green vortex at Re 1600 with WALE it raises the kinetic energy at t = 10 by about 37% relative to `LUST`, which was 22% below the OpenFOAM `LUST` reference; the stability limit of `piso!` on a Re 100 cylinder is that of `LUST`. `LUST` itself is unchanged and boundary faces use the `LUST` coefficients. It is available for every transported field except the film thickness `h`, whose conservative flux is rebuilt without a gradient.
+`LUSTLU` is the opt-in second-order variant of `LUST` for transient and LES runs. The matrix has exactly the `LUST` coefficients (75% linear, 25% upwind, so the same implicit coupling and time-step limit), and the upwind quarter of the face value is corrected explicitly with the gradient of the upwind cell, `φ_f = ¾ φ_lin + ¼ [φ_U + (∇φ)_U · (x_f − x_U)]`, which removes the first-order dissipation `LUST` retains from that quarter (the gradient is limited with `Schemes(limiter=...)`, as for `LinearUpwind`). On a Taylor-Green vortex at Re 1600 with WALE it raises the kinetic energy at t = 10 by about 37% relative to `LUST`, which was 22% below the OpenFOAM `LUST` reference; the stability limit of `PISO` on a Re 100 cylinder is that of `LUST`. `LUST` itself is unchanged and boundary faces use the `LUST` coefficients. It is available for every transported field except the film thickness `h`, whose conservative flux is rebuilt without a gradient.
 
 ---
 #### Gradient schemes
@@ -106,11 +106,11 @@ The gradient of a ghost cell is taken from its owner on distributed meshes. An o
 `Venkatakrishnan` changes the limiting factor continuously with the field instead of switching it at the bound; with `K = 0` it limits more than `CellBased` and also limits a linear field on distorted cells. Because ε² is compared with squared differences of the field, the effect of `K` depends on the units of the field and the cell size. Limiters are constructed without the mesh, e.g. `Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0))` or `Schemes(limiter=MFaceBased())`; any work arrays they need are made with the gradient.
 
 ---
-#### Density-based (`SupersonicFlow`) solver
+#### Density-based (`Godunov`) algorithm
 
-The explicit density-based solver (`godunov!`, selected with `Fluid{SupersonicFlow}`) advances the conservative variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Its inviscid fluxes are set with three entries of the `schemes` tuple, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
+The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compressible()` flow with `energy = TotalEnergy()`) advances the conservative variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Its inviscid fluxes are set with three keywords of `Godunov`, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
 
-| **Entry** | **Options** | **Description** |
+| **Keyword** | **Options** | **Description** |
 |:-------|:------------|:------------|
 | `flux` | `Rusanov()` | Local Lax-Friedrichs flux, most dissipative and robust (default) |
 | | `HLLC()` | Harten-Lax-van Leer flux with contact restoration, sharper contacts and boundary layers |
@@ -121,22 +121,16 @@ The explicit density-based solver (`godunov!`, selected with `Fluid{SupersonicFl
 | `time_stepping` | `FEuler()` | Explicit forward Euler, 1st order (default) |
 | | `RK2()` | Explicit 2-stage SSP Runge-Kutta, 2nd order |
 
-`reconstruction` must be given. The time step is fixed with `Runtime(time_step=dt)` or, with `time_step=AdaptiveTimeStepping(dt=..., maxCo=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `maxGrow` per iteration and is never above the CFL limit (`minShrink` does not apply to this explicit solver). Only `rho` takes a `convergence` entry in `solvers`, there are no linear solvers. For example (see `examples/2D_cylinder_supersonic.jl`):
-
-For steady problems the explicit solver converges much faster with local (per-cell) pseudo-time stepping, `Runtime(...; time_step=LocalTimeStepping(maxCo=1.0, startCo=0.2, ramp=200))`: each cell advances with its own time step from the spectral radius of its faces, `dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, and the Courant number is ramped from `startCo` to `maxCo` over `ramp` iterations. Converged fields do not depend on the time step. The multistage schemes `RK3()`, `RK4()` and `RK5()` (Jameson, low storage) allow a larger Courant number and are meant for this use; implicit turbulence equations use the smallest cell time step. `run!(model, config; forces=(patches=[:wall], interval=50))` also records pressure and viscous force histories, and the returned residuals hold the L2 norms of the density, momentum and energy residuals (`rho`, `rhoU`, `rhoE`) and their values normalised by their value at the end of the Courant ramp (`rho_rel`, ...). See `examples/2D_cylinder_supersonic_LTS.jl`.
-
-A boundary patch on which `U`, `p` and `T` are all `Dirichlet` (or `DirichletFunction`) is treated as a far field: the prescribed values are the free stream, and the boundary state is built from the characteristic (Riemann invariant) relations normal to the face, so outgoing waves leave the domain instead of reflecting. Supersonic faces take the interior state (outflow) or the free-stream state (inflow). Patches where `p` or `T` is not Dirichlet keep the reflecting ghost-state treatment.
+The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=..., max_courant=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `max_grow` per iteration and is never above the CFL limit (`min_shrink` does not apply to this explicit algorithm). Only `rho` takes a `convergence` entry in `solvers`, there are no linear solvers. For example (see `examples/2D_cylinder_supersonic.jl`):
 
 ```julia
-schemes = (
-    U              = Schemes(gradient=Gauss()),
-    p              = Schemes(gradient=Gauss()),
-    T              = Schemes(gradient=Gauss()),
-    flux           = HLLC(),
-    reconstruction = MUSCL{VanLeer}(),
-    time_stepping  = RK2(),
-)
+algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())
+schemes = (U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
 ```
+
+For steady problems the explicit solver converges much faster with local (per-cell) pseudo-time stepping, `Runtime(...; dt=LocalTimeStepping(maxCo=1.0, startCo=0.2, ramp=200))`: each cell advances with its own time step from the spectral radius of its faces, `dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, and the Courant number is ramped from `startCo` to `maxCo` over `ramp` iterations. Converged fields do not depend on the time step. The multistage schemes `RK3()`, `RK4()` and `RK5()` (Jameson, low storage) allow a larger Courant number and are meant for this use; implicit turbulence equations use the smallest cell time step. The log holds the L2 norms of the density, momentum and energy residuals (`sim.log.rho`, `sim.log.rhoU`, `sim.log.rhoE`); a `Forces(:wall; every=Iterations(50))` monitor records the force history. See `examples/2D_cylinder_supersonic_LTS.jl`.
+
+A boundary patch on which `U`, `p` and `T` are all `Dirichlet` (or `DirichletFunction`) is treated as a far field: the prescribed values are the free stream, and the boundary state is built from the characteristic (Riemann invariant) relations normal to the face, so outgoing waves leave the domain instead of reflecting. Supersonic faces take the interior state (outflow) or the free-stream state (inflow). Patches where `p` or `T` is not Dirichlet keep the reflecting ghost-state treatment.
 
 ---
 ### Specifying schemes
@@ -160,9 +154,8 @@ DocTestSetup = quote
     nu = 1e-3
     model = Physics(
         time = Steady(),
-        fluid = Fluid{Incompressible}(nu = nu),
-        turbulence = RANS{Laminar}(),
-        energy = Energy{Isothermal}(),
+        flow = Incompressible(),
+        material = Newtonian(nu = nu),
         domain = mesh_dev
     )
 end

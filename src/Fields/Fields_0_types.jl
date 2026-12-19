@@ -130,6 +130,8 @@ Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= 
 end
 Base.length(v::AbstractVectorField) = length(v.x)
 Base.eachindex(v::AbstractVectorField) = eachindex(v.x)
+Base.copyto!(a::F, b::F) where F<:Union{ScalarField,FaceScalarField} = (copyto!(a.values, b.values); a)
+Base.copyto!(a::F, b::F) where F<:Union{VectorField,FaceVectorField} = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); a)
 KA.get_backend(v::AbstractVectorField) = KA.get_backend(v.x)
 
 struct Sqr{N,T<:AbstractVectorField} <: AbstractTensorField

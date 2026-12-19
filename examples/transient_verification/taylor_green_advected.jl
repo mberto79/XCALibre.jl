@@ -1,6 +1,6 @@
 using XCALibre
 
-# Taylor-Green vortex carried by a uniform stream through a doubly periodic box, ν = 0.01 (piso!):
+# Taylor-Green vortex carried by a uniform stream through a doubly periodic box, ν = 0.01 (PISO):
 # nonlinear convection and pressure coupling, so the convecting face flux must be at the right
 # time level. On 24² cells space errors dominate: error against CrankNicolson at Δt/16.
 
@@ -78,7 +78,7 @@ for (name, timeScheme) ∈ time_schemes
     orders[name] = log2.(errors[name][1:end-1] ./ errors[name][2:end])
 end
 
-println("\nAdvected Taylor-Green vortex (piso!), error of U at t = $tend against a Δt/16 reference")
+println("\nAdvected Taylor-Green vortex (PISO), error of U at t = $tend against a Δt/16 reference")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)
     row = map(time_schemes) do (name, _)

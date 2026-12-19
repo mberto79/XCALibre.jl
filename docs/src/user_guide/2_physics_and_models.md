@@ -4,344 +4,226 @@
 ## Physics model definition
 ---
 
-The `Physics` object is part of the highest level API in `XCALibre.jl`. `Physics` objects are a means for users to set up the physics and models that are relevant to their particular CFD simulation. Internally, the `Physics` model created is passed to solvers and is used for dispatch (solvers, algorithms and models). Thus, it is important to ensure that the information provided to this object is correct and representative of the user's intentions. `Physics` models consist of a struct with the  fields shown below. All fields must be provided to the solvers otherwise the construction of the object will fail.
+A `Physics` object describes what is modelled in a region: the time model, the flow, the material, the turbulence
+and energy models, sources and any other models, and the mesh (the `domain`). It holds parameters only; the
+`Simulation` creates the fields when it binds the case, so a `Physics` can be built, inspected and reused freely.
 
 ```@docs; canonical=false
 Physics
 ```
 
- For convenience, `XCALibre.jl` provides a more user-friendly constructor that will automatically take care of the construction of derived fields.
+The kinds each keyword accepts are listed by `XCALibre.components()`, and `describe(T)` describes one of them
+(its fields, defaults and keywords):
 
-```@docs; canonical=false
-Physics(; time, fluid, turbulence, energy, domain)
-```
-
-At this point, it is worth reminding users that one of the benefits of working with `Julia` is its dynamic nature. This means that objects can be dynamically interrogated. For example:
-
-```@repl 
+```@repl
 using XCALibre
-fieldnames(Physics)
+XCALibre.components().physics.flow
+describe(KOmegaSST).defaults
 ```
 
-This will provide users with all the fields that make up the `Physics` object. This is a nice way to explore the makeup of any object in `Julia` (and by extension `XCALibre.jl`). The rest of this page will provide details of the physics models available in XCALibre.jl, including:
+The rest of this page gives the models available for each keyword:
 
 * [Time models](@ref)
-* [Fluid types](@ref)
+* [Flows and materials](@ref)
 * [Turbulence models](@ref)
 * [Energy models](@ref)
+* [Sources](@ref)
 
 !!! warning
 
-    The mesh provided to the `domain` field must already be adapted to the required backend device. See [Backend selection](@ref) for detail. 
-
-!!! note
-
-    In the next version of XCALibre.jl the field `boundary_info` will be likely removed outside of the Physics object in order to improve on the current performance (avoiding unnecessary memory movement between GPU backends and the host devices).
+    The mesh given as `domain` must already be on the backend the case runs on, `adapt(backend, mesh)`. See
+    [Backend selection](@ref).
 
 ## Time models
 ---
 
-Earlier in this section, the dynamic nature of Julia was mentioned in the context of extracting fields for the `Physics` model used in XCALibre.jl. In the following sections this benefit of using Julia will be exploited further. XCALibre.jl takes advantage of Julia's rich type system and we define `Abstract` types to organise major functionality. For example, time models are subtypes of the abstract type `AbstractTimeModel`. Therefore, out-of-the-box we get for free a means to explore implemented features in XCALibre.jl. For example, to identify the time models implemented, we simply need to type the following in the REPL:
+`time = Steady()` solves for a steady state; `time = Transient()` advances in time with the time step of
+`Runtime(dt=...)` and the time scheme of `Configuration(time=...)` (`Euler()` by default).
 
-```@repl 
-using XCALibre
-# import Main.subtypes as subtypes # hide
-using InteractiveUtils # Load from standard library
-Main.subtypes(AbstractTimeModel)
-```
-
-From the output it can be seen that there are two time models in XCALibre.jl for `Steady` or `Transient` simulations. These are singleton types and contain (at present) no internal fields or data. They are largely used by XCALibre.jl to dispatch either steady or transient solvers. We are starting to get a picture of how the `Physics` object is constructed. For example, to specify a Steady simulation
-
-The time model can be specified as `Steady` as follows:
 ```julia
 Physics(
-    time = Steady()
+    time = Steady(),
     ...
 )
 ```
 
-
-## Fluid types
+## Flows and materials
 ---
 
-Following from the idea of using Julia's dynamic features to explore the types available in XCALibre.jl, in this section we will explore the fluid types available. This time, we will use a helper package `AbstractTrees` (which can be installed in the usual way, by entering into package mode in the REPL and typing `add AbstractTrees`). In XCALibre.jl all fluid types are subtypes of `AbstractFluid`. The types available are shown in the example below:
+The flow says which equations move the fluid; the material gives its properties. A solid (heat conduction only)
+has a material and no flow.
 
-```@repl
-begin
-    # Note: this code snippet will not be shown later for succinctness
-    using XCALibre
-    using InteractiveUtils # Load from standard library
-    # using Pkg; Pkg.add("AbstractTrees") # run to install AbstractTrees
-    using AbstractTrees 
-    # import Main.subtypes as subtypes # hide
-    AbstractTrees.children(d::DataType) = Main.subtypes(d)
-    print_tree(AbstractFluid)
-end
-```
+Flows:
 
-From the subtype tree above, we can see that XCALibre.jl offers 2 major abstract fluid types, `AbstractIncompressible` and `AbstractCompressible`. There are 4 concrete fluid types:
+- `Incompressible()`: constant density; the pressure is kinematic (`p/ρ`).
+- `WeaklyCompressible()`: density from the state equation at the reference pressure, for low-Mach flows with
+  heat transfer.
+- `Compressible()`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
+  `algorithm = Godunov(...)` it covers supersonic flows with shocks.
+- `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
+- `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
+- `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
 
-- `Incompressible` - for simulations where the fluid density does not change with pressure
-- `WeaklyCompressible` - for simulations where the fluid density is allowed to change (no shockwaves)
-- `Compressible` - for simulations where discontinuities may appear (not available for general use yet)
-- `SupersonicFlow` - for density-based compressible simulations, including supersonic flows with shockwaves
+Materials:
 
-To specify a given fluid type, the `Fluid` wrapper type is used as a general constructor which is specialised depending on the fluid type from the list above provided by the user. The constructors require the following inputs:
+- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity.
+- `IdealGas(; cp, gamma, nu or mu, kappa=PrandtlNumber(0.7))`: `mu = Sutherland(; mu_ref, T_ref, S)` makes the
+  viscosity follow the temperature; `kappa` is a conductivity or `PrandtlNumber(Pr)`.
+- `TwoPhaseMixture(; sigma=0.0, phase1=Newtonian(...), phase2=Newtonian(...))`: the phases of `VOF` and
+  `DriftFlux`, with surface tension `sigma`.
+- `ConductingSolid(; rho, cp, kappa)`: `cp` and `kappa` constant or laws of the temperature
+  (`MaterialCoefficients`, e.g. from `material_coefficients(Aluminium())`).
 
-For incompressible fluid flow
-```julia
-Fluid{Incompressible}(; nu, rho=1.0) 
-```
+For example, an incompressible flow and a weakly compressible gas with Sutherland's law:
 
-For compressible fluids (weak formulation)
-```julia
-Fluid{WeaklyCompressible}(; nu, cp, gamma, Pr)
-```
-
-For density-based compressible flow (Godunov-type explicit solver)
-```julia
-Fluid{SupersonicFlow}(; nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7)
-```
-
-where the input variables represent the following:
-
-- `nu` - kinematic viscosity
-- `rho` - fluid density
-- `gamma` - specific heat ratio
-- `Pr` - Prandtl number
-- `cp` - specific heat at constant pressure
-
-For example, an incompressible fluid can be specified as follows
 ```julia
 Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=1e-5),
+    flow = Incompressible(), material = Newtonian(nu=1e-5),
     ...
 )
-```
 
-For a density-based compressible simulation (dispatches to the Godunov solver)
-```julia
-Physics(
-    time = Transient(),
-    fluid = Fluid{SupersonicFlow}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7),
-    ...
-)
-```
-
-### Viscosity models
-
-For the compressible fluid types (`WeaklyCompressible` and `Compressible`), the `nu` keyword argument accepted by the `Fluid` constructor can be given either as a plain number or as a `Viscosity` model. This allows viscosity to be treated as fixed, or modelled as a function of the local temperature field. The viscosity models currently available, `ConstantViscosity` and `SutherlandViscosity`, are subtypes of `AbstractViscosityModel`:
-
-- `ConstantViscosity` - kinematic viscosity remains fixed at the value provided by the user (this is also what happens implicitly when `nu` is given as a plain number)
-- `SutherlandViscosity` - kinematic viscosity is recalculated every iteration from the local cell temperature `T` using Sutherland's law
-
-Below are three equivalent-in-spirit ways of specifying `nu`, illustrating each option.
-
-`nu` given as a `Float64` (simplest option, equivalent to a constant viscosity model)
-```julia
 Physics(
     time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(nu=1e-5, cp=1005.0, gamma=1.4, Pr=0.7),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
+    flow = WeaklyCompressible(),
+    material = IdealGas(cp=1005.0, gamma=1.4, mu=Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4)),
+    energy = SensibleEnthalpy(Tref=288.15),
     ...
 )
 ```
 
-`nu` given explicitly as a `ConstantViscosity` model (using the `Viscosity` wrapper type)
-```julia
-Physics(
-    time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(
-        nu = Viscosity{ConstantViscosity}(nu=1e-5),
-        cp = 1005.0, gamma = 1.4, Pr = 0.7
-        ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
-    ...
-)
-```
-
-`nu` given as a `SutherlandViscosity` model, where viscosity is updated every iteration as a function of temperature
-```julia
-Physics(
-    time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(
-        nu = Viscosity{SutherlandViscosity}(mu_ref=1.8e-5, T_ref=288.15, S=110.4),
-        cp = 1005.0, gamma = 1.4, Pr = 0.7
-        ),
-    turbulence = RANS{Laminar}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
-    ...
-)
-```
-
-where the `SutherlandViscosity` coefficients are:
-
-- `mu_ref` - reference dynamic viscosity
-- `T_ref` - reference temperature
-- `S` - Sutherland constant
-
-!!! note
-
-    `SutherlandViscosity` depends on the local temperature field, therefore an active energy model (e.g. `Energy{SensibleEnthalpy}`) must be used alongside it.
+A viscosity that follows the temperature needs an energy model that solves for it.
 
 ## Turbulence models
 ---
 
-Below is a representation of the `AbstractTurbulenceModel` inheritance tree. It shows turbulence models available. Turbulence models are defined using the `RANS` and `LES` constructors and passing a specific turbulence model type. As it will be illustrated in the flowing sections.
+Turbulence models are given plainly, `turbulence = KOmegaSST()`; a flow without `turbulence` is laminar. The
+models available:
 
 ```@repl
 using XCALibre # hide
-using AbstractTrees # hide
-# import Main.subtypes as subtypes # hide
-    using InteractiveUtils # hide
-AbstractTrees.children(d::DataType) = Main.subtypes(d) # hide
-print_tree(AbstractTurbulenceModel) # hide
-```
-### RANS models constructors
-
-Laminar model: no user input is required. This is a dummy model that does not contribute to the momentum equation.
-```julia
-nothing # only constructor needed
+XCALibre.components().physics.turbulence
 ```
 
-KOmega model: the standard 2 equation Wilcox model coefficients are passed by default. This model solves 2 transport equations for the turbulent kinetic energy and the specific dissipation rate,  `k` and `omega`, respectively. Subsequently, `k` and `omega` are used to update the turbulent eddy viscosity, `nut`. These 3 fields must be provided with boundary conditions. 
-```julia
-KOmega() # will set the default coefficient values shown below
-KOmega(; β⁺=0.09, α1=0.52, β1=0.072, σk=0.5, σω=0.5) # set defaults
-KOmega(β1=0.075) # user can choose to change a single coefficient
-```
-KOmegaLKE model: the user must provide a reference turbulence intensity (`Tu`) and a tuple of symbols specifying wall boundaries. This model uses 3 equations (`k`, `kl`, `omega`) to update the eddy viscosity (`nut`). These fields must be provided with boundary conditions.
-```julia
-KOmegaLKE(; Tu::Number, walls::Tuple) # no defaults defined
-KOmegaLKE(Tu = 0.01) # user should provide information for Tu and walls
-```
+### RANS models
 
-KOmegaSST model: the user must provide a tuple of symbols specifying wall boundaries; the model coefficients have defaults.
-```julia
-KOmegaSST()
-```
+- `KOmega(; beta_plus=0.09, alpha1=0.52, beta1=0.072, sigma_k=0.5, sigma_omega=0.5)`: the Wilcox two-equation
+  model; solves `k` and `omega` and gives the eddy viscosity `nut`. `KOmega(beta1=0.075)` changes one coefficient.
+- `KOmegaSST(; ...)`: Menter's k-ω SST model.
+- `KOmegaLKE(; Tu, ...)`: k-ω with the laminar kinetic energy `kl`, a transition model for the free-stream
+  turbulence intensity `Tu`.
+
+`k`, `omega`, `kl` and `nut` take boundary conditions like any other field.
 
 #### Wall distance
 
-`KOmegaSST` and `KOmegaLKE` use the distance to the nearest wall, `y`, computed once when the run starts from the patches given in `walls`. The method is chosen with the `wall_distance` keyword:
+`KOmegaSST` and `KOmegaLKE` use the distance to the nearest wall, `y`, computed when the run starts. The walls
+are the patches where `U` has a `Wall` condition (or a wall function). The method is chosen with the
+`wall_distance` keyword:
 ```julia
 KOmegaSST()                                      # MeshWave() (default)
-KOmegaSST(wall_distance=Poisson())             # Poisson distance
+KOmegaSST(wall_distance=Poisson())               # Poisson distance
 KOmegaLKE(Tu=0.01, wall_distance=Poisson(iterations=2000))
 ```
 - `MeshWave()`: each cell carries the location of its nearest wall point and the straight-line distance to it. Cells touching a wall start from the exact closest point on the wall faces through their nodes; sweeps over the internal faces then let each cell take a neighbour's wall point whenever it is closer, until no cell changes. Exact on meshes aligned with the walls and at convex corners, and works unchanged on distributed meshes.
 - `Poisson(; iterations=1000)`: y from the solution φ of ∇²φ = -1 with φ = 0 on the walls, y = -|∇φ| + √(|∇φ|² + 2φ). Exact for a single plane wall but inaccurate away from walls; it needs `y` entries in `solvers` and `schemes`.
 
-For example, a steady, incompressible simulation using the `KOmega` model can be specified as
+For example, a steady, incompressible simulation using the `KOmega` model:
 ```julia
 Physics(
     time = Steady(),
-    fluid = Fluid{Incompressible}(nu=1e-5),
-    turbulence = RANS{KOmega}(),
+    flow = Incompressible(), material = Newtonian(nu=1e-5),
+    turbulence = KOmega(),
     ...
 )
 ```
 
 ### LES models
 
-LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics` throws an `ArgumentError` when an LES model is combined with `Steady()`.
+LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics` throws an `ArgumentError` when an LES model is combined with `Steady()`. A transient case without `turbulence` resolves all scales (DNS, or quasi-DNS on general meshes).
 
-Laminar model: no user input is required. This is a dummy model that does not contribute to the momentum equation. It can be used to carry out LES simulations of laminar flows. For sufficiently refined grids, this model can be used for DNS simulations. Since `XCALibre.jl` is a Finite Volume Method solver, for complex geometries the simulation should be regarded as a quasi-DNS simulation. For second order accurate DNS simulations very high quality hex grids should be used.
-```julia
-Laminar() # only constructor needed
-```
+- `Smagorinsky(; C=0.15)`: the classic sub-grid scale model. `nut` takes boundary conditions; zero gradient generally works well.
+- `WALE(; C=0.325)`: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999); the eddy viscosity vanishes in pure shear and scales correctly near walls without damping functions.
+- `KEquation(; ck=0.094, ce=1.048)`: a one-equation model that solves the sub-grid kinetic energy `k`.
 
-Smagorinsky model: the standard model constant is passed by default. Boundary conditions for `nut` must be provided, generally zero gradient conditions work well. No special wall functions for `nut` in LES mode are available.
-```julia
-Smagorinsky() # default constructor will use value below
-Smagorinsky(; C=0.15) # default value provided by default
-Smagorinsky(C=0.1) # user selected value
-```
-
-WALE model: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999), with the standard model constant passed by default. Unlike the Smagorinsky model, the eddy viscosity vanishes in pure shear and scales correctly near walls without the need for damping functions. Boundary conditions for `nut` must be provided, generally zero gradient conditions work well.
-```julia
-WALE() # default constructor will use value below
-WALE(; C=0.325) # default value provided by default
-WALE(C=0.5) # user selected value
-```
-
-For example, an incompressible LES simulation with the `Smagorinsky` model can be specified as
+For example, an incompressible LES simulation with the `Smagorinsky` model:
 ```julia
 Physics(
     time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
     turbulence = Smagorinsky(),
-)
-```
-
-!!! note
-
-    In the specification above the time model was set as `Transient` since `LES` models are strictly time-resolving. A simulation might run when the `Steady` model is chosen, but the results would likely not be reliable. `XCALibre.jl` by design offers flexibility for users to customise their setup, the consequence is that it falls on users to define a combination of models that is appropriate. Likewise, in the example above an `Isothermal` energy model would have to be selected. See [Energy models](@ref)
-
-## Energy models
----
-
-Currently, XCALibre.jl offers two options to model the energy equation. A tree of the `AbstractEnergyModel` is shown below. The top-level constructor for energy models is the `Energy` type. Specific constructor signatures are also illustrated below.
-```@repl
-using XCALibre # hide
-using AbstractTrees # hide
-# import Main.subtypes as subtypes # hide
-    using InteractiveUtils # hide
-AbstractTrees.children(d::DataType) = Main.subtypes(d) # hide
-print_tree(AbstractEnergyModel) # hide
-```
-
-Isothermal model: assumes temperature effects are negligible. Used for incompressible solvers.
-```julia
-Isothermal() # default constructor
-```
-
-SensibleEnthalpy model: uses the sensible enthalpy model for the energy equation. Required for the compressible solvers.
-```julia
-SensibleEnthalpy(; Tref)  # constructor definition. No default values given to Tref keyword
-SensibleEnthalpy(Tref=300)  # Users must provide a referent temperature value
-```
-
-For example, a steady, compressible `RANS` simulation with the `KOmegaLKE` model can be specified as
-```julia
-Physics(
-    time = Steady(),
-    fluid = Fluid{WeaklyCompressible}(nu=1e-5, cp=1005, gamma=1.4, Pr=0.7),
-    turbulence = RANS{KOmegaLKE}(),
-    energy = Energy{SensibleEnthalpy}(Tref=300),
     ...
 )
 ```
 
-## Domain definition
+## Energy models
+---
 
-The final step when defining a `Physics` model is to specify the domain on which the various models will be used. This is simply a reference to the mesh object.
+```@repl
+using XCALibre # hide
+XCALibre.components().physics.energy
+```
 
-Continuing from the previous example, a steady, compressible `RANS` simulation with the `KOmegaLKE` model can be specified as
+- `Isothermal()`: no energy equation (the default).
+- `SensibleEnthalpy(; Tref, T_limits=nothing)`: solves the sensible enthalpy `he` and derives the temperature
+  `T`; for `WeaklyCompressible` and `Compressible` flows with `SIMPLE`-family algorithms.
+- `InternalEnergy(; Tref, T_limits=nothing)`: the same with the internal energy.
+- `TotalEnergy()`: the total energy of the density-based `Godunov` algorithm.
+- `Conduction()`: heat conduction in a `ConductingSolid`, solving `T`.
+
+Boundary and initial values are given for the temperature `T` in every case: `FixedTemperature(:wall, 310.0)`,
+`initial = (T = 300.0,)`.
+
+For example, a steady compressible RANS simulation with the `KOmegaLKE` model:
 ```julia
 Physics(
     time = Steady(),
-    flow = WeaklyCompressible(), material = IdealGas(nu=1e-5, cp=1005, gamma=1.4, kappa = PrandtlNumber(0.7)),
-    turbulence = KOmegaLKE(),
-    energy = SensibleEnthalpy(Tref=300),
+    flow = WeaklyCompressible(),
+    material = IdealGas(nu=1e-5, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7)),
+    turbulence = KOmegaLKE(Tu=0.01),
+    energy = SensibleEnthalpy(Tref=300.0),
     domain = mesh_dev
 )
 ```
-!!! warning
 
-    When passing the mesh objective to complete the definition of the `Physics` object, the mesh must be adapted to the target device where the computation will be performed. See [Backend selection](@ref) for more details.
+## Sources
+---
 
-Notice that the transfer to the target compute backend can also be done inline. For example,
+`sources` gives, per field, a tuple of sources. A rotating zone of a multiple-reference-frame case is a source of
+`U`:
 
 ```julia
 Physics(
     time = Steady(),
-    flow = WeaklyCompressible(), material = IdealGas(nu=1e-5, cp=1005, gamma=1.4, kappa = PrandtlNumber(0.7)),
-    turbulence = KOmegaLKE(),
-    energy = SensibleEnthalpy(Tref=300),
+    flow = Incompressible(), material = Newtonian(nu=1e-5),
+    sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0], radius_outer=0.1),),),
+    domain = mesh_dev
+)
+```
+
+## Units
+
+Every input with a physical dimension may be given with units from [Unitful.jl](https://github.com/PainterQubits/Unitful.jl): material properties, flow, energy and source parameters, boundary and initial values, `Runtime` times and schedules, and monitor references. They are converted to SI when the `Simulation` is bound, so the solution is the same as with SI numbers; a bare number is read as SI. Boundary and initial values take the dimension of their field.
+
+```julia
+using Unitful
+material = IdealGas(nu = 1.5e-5u"m^2/s", cp = 1005u"J/(kg*K)", gamma = 1.4)
+energy = SensibleEnthalpy(Tref = 15u"°C")
+boundaries = (U = [Dirichlet(:inlet, [10, 0, 0]u"m/s"), ...], he = [FixedTemperature(:wall, 60u"°C"), ...])
+runtime = Runtime(iterations = 1000, dt = 1u"ms")
+```
+
+Temperatures in °C are converted to K; a case that gives some temperatures with units and others as bare numbers (read as K) is warned about. `Simulation(...; strict_units=true)` makes a bare number for an input with a dimension an error (zero is allowed, except for an absolute temperature).
+
+## Domain definition
+---
+
+`domain` is the mesh, on the backend the case runs on:
+
+```julia
+Physics(
+    time = Steady(),
+    flow = Incompressible(), material = Newtonian(nu=1e-5),
     domain = adapt(CUDABackend(), mesh) # for Nvidia GPUs
 )
 ```
@@ -349,7 +231,7 @@ Physics(
 ## Boundary conditions
 ---
 
-The final step to completely capture the physics for the simulation is to define boundary conditions in order to find a concrete solution of the model equations being solved. XCALibre.jl offers a range of boundary conditions. As before, boundary conditions are specified by type and the are classified under the `AbstractBoundary` type and subdivided into 4 additional abstract types `AbstractDirichlet`, `AbstractNeumann`, `AbstractPhysicalConstraint` and `AbstractWallFunction`. The complete abstract tree is illustrated below.
+Boundary conditions are given in `Configuration(boundaries=...)`: per field, one condition for every patch of the mesh. `Simulation` binds them to the mesh. XCALibre.jl offers a range of boundary conditions. They are specified by type and are classified under the `AbstractBoundary` type and subdivided into 4 additional abstract types `AbstractDirichlet`, `AbstractNeumann`, `AbstractPhysicalConstraint` and `AbstractWallFunction`. The complete abstract tree is illustrated below.
 
 ```@repl
 using XCALibre # hide
@@ -379,8 +261,8 @@ Dirichlet(name, value)
 FixedTemperature(name, T)
 ```
 - `name` is a symbol providing the boundary name
-- `T` is a keyword argument to define the temperate value to be assigned at the boundary
-- `model` is a keyword argument that expects an instance of the energy model to be used e.g. `SensibleEnergy`
+- `T` is the temperature at the boundary. It is given in the boundary list of the energy variable (`he` for
+  `SensibleEnthalpy` and `InternalEnergy`, `T` for `Conduction`); the energy model converts it
 
 ```julia
 DirichletFunction(name, func)
@@ -506,17 +388,13 @@ Slip(name)
 ```
 - `name` is a symbol providing the boundary name
 
-`Periodic` boundaries consist of a pair of boundary patches that behave as if they are physically connected. The periodic boundary essentially provides a mapping between these patches and helps in calculating the face values at the interface. The construction of periodic boundaries is different to other boundary conditions because the addressing between each face for the patch pair needs to be calculated and stored. Periodic boundary can be constructed as follows:
+`Periodic` boundaries consist of a pair of boundary patches that behave as if they are physically connected. The faces of the two patches are matched when the simulation binds the case. One entry gives both patches, in the list of every field:
 
 ```julia
-periodic::Tuple = (Periodic(patch1::Symbol, patch2::Symbol),)
+U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 ```
 
-- `mesh` is a reference to the mesh object
-- `backend` defines the expected backend e.g. CPU(), CUDABackend, etc.
-- `patch1` and `patch2` symbols of the two patch pair we would like to flag as periodic
-
-The output is a tuple containing two `Periodic` boundary types with information relevant to each boundary patch pair and it can be used directly to assign a periodic boundary for both patches (by splatting into the assignment macro e.g. `periodic...`)
+- `:top` and `:bottom` are the names of the two patches of the pair
 
 ### `AbstractWallFunction` conditions
 
@@ -538,19 +416,10 @@ NutWallFunction(name)
 ```
 - `name` is a symbol providing the boundary name
 
-### Assigning conditions (macro)
+### Assigning conditions
 
-XCALibre.jl requires that a boundary condition is assigned to every single patch in the domain (as defined within the mesh object) for every field that is part of the solution. To facilitate this process, XCALibre.jl provides the `@assign` macro for convenience. The `@assign` macro has the following signature:
-
-```julia
-@assign! model::Physics <physical model> <field> (
-    <patch1 boudary>, 
-    <patch2 boundary>, 
-    ...
-    )
-```
-
-For example, for a laminar incompressible simulation, only the momentum equation is being solved. Therefore, users need to provide conditions for every patch for the `U` and  `p` fields in the momentum model:
+Every patch of the mesh needs a condition for every field the case solves. For example, a laminar incompressible
+case solves `U` and `p`:
 
 ```jldoctest;  filter = r".*"s => s"", output = false
 using XCALibre
@@ -596,4 +465,5 @@ BCs = (
 ```
 !!! hint
 
-    Julia is a dynamic language and objects can be interrogated on the fly (dynamically). Say you created a `Physics` model named `mymodel`, you can interrogate the contents of any of the fields in the `Physics` structure using the `fieldnames` function, e.g. `fieldnames(mymodel.momentum)`, to find which fields need to be provided with boundary conditions. Any fields not ending in `f` should be set. 
+    `describe(sim)` lists the fields of a bound case and their conditions; a missing or unknown patch is an error
+    that names it when the `Simulation` is built.

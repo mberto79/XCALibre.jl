@@ -29,7 +29,7 @@ noflow   = [0.0,   0.0, 0.0]
 model = Physics(
     time      = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
-    # turbulence = RANS{Laminar}(),
+    # turbulence = Laminar(),
     turbulence = Smagorinsky(),
     energy    = TotalEnergy(),
     domain    = mesh_dev

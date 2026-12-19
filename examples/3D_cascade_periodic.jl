@@ -15,7 +15,7 @@ backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
 periodic1 = (Periodic(:top, :bottom),)
-# periodic2 = construct_periodic(mesh, backend, :side1, :side2)
+# periodic2 = (Periodic(:side1, :side2),)
 periodic2 = Symmetry.([:side1, :side2])
 
 velocity = [0.25, 0.0, 0.0]
@@ -26,7 +26,7 @@ model = Physics(
     time = Steady(),
     # time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=nu), # steady and unsteady tests
-    # turbulence = LES{Smagorinsky}(),
+    # turbulence = Smagorinsky(),
     domain = mesh_dev
     )
 
@@ -89,7 +89,7 @@ solvers = (
 
 runtime = Runtime(
     iterations=1000) # steady setup
-    # iterations=1000, time_step=1e-3, write_interval=100) # transient setup
+    # iterations=1000, dt=1e-3) # transient setup
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))

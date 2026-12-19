@@ -77,7 +77,7 @@ solvers = (
 
 runtime = Runtime(
     iterations=100)
-    # iterations=1, time_step=1, write_interval=1)
+    # iterations=1)
 
 # backend = CUDABackend(); workgroup = 32
 
@@ -88,5 +88,4 @@ config = Configuration(
 GC.gc()
 
 
-# residuals = run!(model, config, pref=0)
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1)), workgroup = workgroup))

@@ -21,7 +21,6 @@ Tu = 0.03
 k_inlet = 1.08e-3 #3/2*(Tu*velocity[1])^2
 ω_inlet = 8675 #k_inlet/(νR*nu)
 
-# model = RANS{KOmegaLKE}(mesh=mesh, viscosity=nu, Tu=Tu)
 
 model = Physics(
     time = Steady(),

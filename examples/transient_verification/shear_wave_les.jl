@@ -1,6 +1,6 @@
 using XCALibre
 
-# Decaying shear wave u = sin(2πy) with LES{Smagorinsky} (piso!): ν_t varies in space and time,
+# Decaying shear wave u = sin(2πy) with Smagorinsky (PISO): ν_t varies in space and time,
 # so CrankNicolson must extrapolate it to tⁿ⁺¹. Error against CrankNicolson at Δt/16.
 # (WALE gives ν_t = 0 in pure shear.)
 
@@ -81,7 +81,7 @@ for (name, timeScheme) ∈ time_schemes
     orders[name] = log2.(errors[name][1:end-1] ./ errors[name][2:end])
 end
 
-println("\nShear wave with Smagorinsky (piso!), error of Ux at t = $tend against a Δt/16 reference")
+println("\nShear wave with Smagorinsky (PISO), error of Ux at t = $tend against a Δt/16 reference")
 println(rpad("dt", 12), join((rpad(name, 30) for (name, _) ∈ time_schemes)))
 for i ∈ eachindex(dts)
     row = map(time_schemes) do (name, _)

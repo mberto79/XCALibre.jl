@@ -35,7 +35,7 @@ model = Physics(
     time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
-    # turbulence = RANS{KOmega}(),
+    # turbulence = KOmega(),
     domain = mesh_dev
     )
 

@@ -173,9 +173,15 @@ function _unknown(model, name)
     for t ∈ model.terms
         t.phi === phi || throw(ArgumentError(
             "equation $name: every term must act on the same unknown; a $(_kind(t)) term acts on another field"))
+        _check_source_coefficient(name, t)
     end
     phi
 end
+
+# a vector or matrix coefficient of Si needs a vector unknown (one coefficient per component)
+_check_source_coefficient(name, t) = nothing
+_check_source_coefficient(name, ::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractScalarField,<:Any,Si}) =
+    throw(ArgumentError("equation $name: Si takes a vector or matrix coefficient only on a vector unknown"))
 
 _kind(t::Operator) = _kind(t.type)
 _kind(::Unbound{K}) where K = nameof(K)

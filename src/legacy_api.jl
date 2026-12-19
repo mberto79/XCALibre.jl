@@ -127,9 +127,10 @@ end
 function _check_algorithm(m::Physics, algorithm)
     A = typeof(algorithm)
     part = _algorithm_part(m, Val(built_on(A)))
-    accepts(A, part) || _refuse("$(nameof(A)) does not solve the $(nameof(typeof(part))) $(built_on(A)) part: use " *
-        join(("$(nameof(B))()" for B ∈ XCALibre.components().algorithms if built_on(B) === built_on(A) && accepts(B, part)), " or "))
-    nothing
+    accepts(A, part) && return nothing
+    valid = ["$(nameof(B))()" for B ∈ XCALibre.components().algorithms if built_on(B) === built_on(A) && accepts(B, part)]
+    _refuse("$(nameof(A)) does not solve the $(nameof(typeof(part))) $(built_on(A)) part: " *
+        (isempty(valid) ? "no algorithm on the driver does" : "use " * join(valid, " or ")))
 end
 _refuse(msg) = throw(ArgumentError(msg))
 _algorithm_part(m, ::Val{:flow}) = m.momentum isa EFM ? m.momentum : m.fluid

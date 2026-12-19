@@ -457,11 +457,15 @@ has_correction(b::Bounded) = has_correction(b.scheme)
     z = zero(eltype(nzval_array))
     z, z
 end
-@inline scheme_source!(
-    term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
-    
-    # Retrieve and calculate flux for cell 
-    flux = term.sign*term.flux[cID]*cells.volume[cID] # indexed with cID
-    ac = flux # indexed with cIndex
-    ac, zero(ac)
+@inline scheme_source!(term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, step, rho_prev) where {F,P,I} =
+    implicit_source(term.sign*term.flux[cID]*cells.volume[cID], term.phi, cID)
+
+# D·V of a cell: a number is implicit; on a vector unknown, a vector (per component) or a matrix shares one diagonal
+# c = max(0, max diag) and the rest, (cI - D)φ at the current iterate, is explicit: every component's outer iteration
+# contracts, exact at convergence (OpenFOAM's porous resistance tensor takes its trace)
+@inline implicit_source(d::Number, phi, cID) = (d, zero(d))
+@inline implicit_source(d::SVector{3}, phi, cID) = implicit_source(SMatrix{3,3}(Diagonal(d)), phi, cID)
+@inline function implicit_source(D::SMatrix{3,3}, phi, cID)
+    c = max(zero(eltype(D)), maximum(diag(D)))
+    c, (c*I - D)*phi[cID]
 end

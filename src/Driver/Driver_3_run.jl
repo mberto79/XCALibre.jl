@@ -86,7 +86,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
-    solver, log = _bind(region, algorithm, options, hardware)
+    solver, log = _bind(region, algorithm, options, hardware, transient)
     _warn_overwrite(region, output, directory, restart, overwrite)
     output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
     c = region.clock
@@ -148,8 +148,14 @@ function _check_time_schemes(A, schemes, transient)
     nothing
 end
 
+function _check_slot(algorithm, model)
+    s, A = slot(algorithm, model), typeof(algorithm)
+    s ∈ slots(A) || throw(ArgumentError("$(nameof(typeof(model))) is updated at $(nameof(typeof(s)))(), which " *
+        "$(nameof(A)) does not call: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
+end
+
 # the run log holds the equations bound with `region=` during setup
-function _bind(region, algorithm, options, hardware)
+function _bind(region, algorithm, options, hardware, transient)
     _check_writes(typeof(algorithm), region)
     state = (; region, model=region.models, config=region.numerics, options...)
     parts = _launched(() -> setup(algorithm, state), hardware)
@@ -157,10 +163,12 @@ function _bind(region, algorithm, options, hardware)
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
     bound = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
     models = map(first, bound)
+    foreach(m -> _check_slot(algorithm, m.params), models)
     warn_lagged_reads(algorithm, models)
     prepend!(region.initial, [() -> derived!(m) for m ∈ models]) # the algorithm's explicit terms read the derived fields
-    Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region),
-        RunLog{typeof(region.clock.time)}((region.equations...,))
+    solver = Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region)
+    dt_control = transient ? _launched(() -> time_step_control(solver), hardware) : nothing
+    Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}((region.equations...,))
 end
 
 _launched(f, hardware) = hardware === nothing ? f() : with_launch(f, hardware)

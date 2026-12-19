@@ -501,7 +501,7 @@ end
                 ref = [n === inlet ? Dirichlet(n, 5.0) : Outlet(n) for n ∈ (:left, :right, :bottom, :top)]
                 for scheme ∈ (Linear, Upwind)
                     r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
-                        T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U))
+                        T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, mdotf))
                         for bcs ∈ (io, ref))
                     @test r.A.parent ≈ d.A.parent
                     @test r.b ≈ d.b

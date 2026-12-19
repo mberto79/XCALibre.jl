@@ -12,7 +12,7 @@ wrong diffusion and can make the explicit part dominate, which can trigger a div
 """
 function prime_face_nut!(model, boundaries, time, config)
     turbulence = model.turbulence
-    hasproperty(turbulence, :nut) && hasproperty(turbulence, :nutf) &&
+    hasproperty(turbulence, :nutf) && !(turbulence.nutf isa ConstantScalar) &&
         hasproperty(boundaries, :nut) || return nothing
     (; nut, nutf) = turbulence
     interpolate!(nutf, nut)

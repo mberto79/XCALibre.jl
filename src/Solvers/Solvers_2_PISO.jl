@@ -24,12 +24,11 @@ equation; `pref`: pressure reference value for cases with no fixed-pressure boun
 end
 
 built_on(::Type{<:PISO}) = :flow
-accepts(::Type{<:PISO}, fluid) = fluid isa AbstractIncompressible
+accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
-step_dt(solver::Bound{<:PISO}) = landed_step(solver.dt_control, solver.region.clock)
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
@@ -47,8 +46,7 @@ function setup(algorithm::PISO, state)
     div_Hv = Div(mdotf; mesh, result=divHv)
     clock = region.clock
     predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.fluid.nu, model.turbulence))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
-    (; base..., S, Hv, rD, Uface, Hvface, div_Hv, dt_control)
+    (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)

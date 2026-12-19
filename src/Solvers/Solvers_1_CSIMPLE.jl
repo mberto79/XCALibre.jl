@@ -244,5 +244,6 @@ end
 function dynamic_viscosity!(model, nueff, mueff)
     (; rho, rhof, nu) = model.fluid
     @. mueff.values = rhof.values*nueff.values
-    @. model.energy.mueff_cell.values = rho.values*(nu.values + model.turbulence.nut.values)
+    nut = _nut(model.turbulence)
+    @. model.energy.mueff_cell.values = rho.values*(nu.values + nut.values)
 end

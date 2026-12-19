@@ -653,6 +653,25 @@ if TB.name === :cpu
         @test c_eqn.eqn.model.terms[1].grad isa Grad
     end
 
+    @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin
+        mesh = test_mesh_2d(3, 2)
+        zg = assign(region=mesh, (U = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],)).U
+        solver = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-14, relax=1.0, rtol=0.0, atol=1e-15)
+        kw = (; name=:U, mesh, bcs=zg, schemes=Schemes(), solver, runtime=Runtime(iterations=1, write_interval=-1, time_step=1))
+        b = VectorField(mesh)
+        foreach(((c, v),) -> getproperty(b, c).values .= v, ((:x, 1.0), (:y, 2.0), (:z, 3.0)))
+        D = TensorField(mesh)
+        foreach(((c, v),) -> getproperty(D, c).values .= v, ((:xx, 2.0), (:xy, 0.5), (:yx, -0.5), (:yy, 4.0), (:zz, 3.0)))
+        # the shared diagonal is max(diag D) = 4: each pass contracts the error by at most 1/2; z is not solved in 2D
+        for (d, exact) ∈ ((ConstantVector(2.0, 4.0, 3.0), [0.5, 0.5]), (D, (D[1] \ [1.0, 2.0, 3.0])[1:2]))
+            U = VectorField(mesh)
+            eqn = Equation(Si(d, U) == Source(b); kw...)
+            foreach(_ -> solve!(eqn), 1:50)
+            @test all(i -> U[i][1:2] ≈ exact, eachindex(mesh.cells))
+        end
+        @test_throws ArgumentError Equation(Si(ConstantVector(1.0, 1.0, 1.0), ScalarField(mesh)) == 0; kw...)
+    end
+
     @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin
         φ = ScalarField(QUAD)
         φ.values .= 2.5
@@ -722,10 +741,10 @@ if TB.name === :cpu
         U_eqn = eq(b)
         @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
         @test stress_part(U_eqn).cell === nothing
-        # a limited copy of a declared raw gradient, bound by the equation, is refreshed after the raw one
+        # a limited copy of a declared raw gradient, bound by the equation, reads the raw one its owner refreshes
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
-        @test eq(b4).gradients === (r4, bind!(b4, grad(U)))
+        @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         own = eq(nothing)
         @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad

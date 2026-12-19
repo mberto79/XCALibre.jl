@@ -42,9 +42,10 @@ function describe(sim::Simulation)
 end
 
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
-_update_order(solver) = [(model=string(nameof(typeof(m.params))), slot=string(nameof(typeof(slot(solver.params, m.params)))),
+_update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(slot(solver.params, m.params)))),
     reads=[(name=registry_name(d), pass=behind(solver.params, solver.models, i, d) ? "previous pass" : "this pass")
-        for d ∈ values(reads(m.params))]) for (i, m) ∈ enumerate(solver.models)]
+        for d ∈ values(reads(m.params))]) for (i, m) ∈ _in_update_order(solver)]
+_in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
     cs = _cell_arrays(f)

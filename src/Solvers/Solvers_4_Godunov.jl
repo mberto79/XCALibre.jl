@@ -1172,6 +1172,8 @@ sets_time(::Bound{<:Godunov}) = true
 # each pass is a full explicit update that advances the clock
 max_outer_loops(::Type{<:Godunov}) = 1
 distributed_ready(::Type{<:Godunov}) = true
+courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
+explicit(::Type{<:Godunov}) = true
 # SupersonicFlow is solved by this algorithm only, and its energy model stores T without an equation
 distributed_ready(::Type{<:Godunov}, ::SupersonicFlow) = true
 distributed_ready(::Type{<:Godunov}, ::TotalEnergy) = true
@@ -1251,8 +1253,6 @@ function setup(::Godunov, state)
 
     (; schemes) = config
     nu_eff = cell_nueff(ConstantScalar(TF(model.fluid.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
-    dt_control = TimeStepControl((AcousticCo(nu_eff),), model, config; explicit=true, monitor=false,
-        dt=state.region.clock.dt)
     # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
     restart_data!(state.region, :rhoU, workspace.rhoU)
     # the end of a step computes them for the next
@@ -1261,7 +1261,7 @@ function setup(::Godunov, state)
         :mueff => mueff,
         :kappa_eff => kappa_eff))
     (; model, config, workspace, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, forces, force_log=_force_log(forces), dt_control,
+        kappa_eff, mdotf, forces, force_log=_force_log(forces), nu_eff,
         flux_scheme=get(schemes, :flux, Rusanov()), time_scheme=get(schemes, :time_stepping, FEuler()),
         recon_scheme=get(schemes, :reconstruction, Upwind()), cp_val=TF(model.fluid.cp.values),
         Pr_val=TF(model.fluid.Pr.values),

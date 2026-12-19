@@ -15,7 +15,6 @@ accepts(::Type{<:VOFPISO}, fluid) = fluid isa Multiphase
 writes(::Type{<:VOFPISO}) = (:rho, :rhof, :nu, :nuf) # the mixture properties (stage 9: TwoPhaseMixture)
 slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
 default_algorithm(::Multiphase, ::Transient) = VOFPISO()
-step_dt(solver::Bound{<:VOFPISO}) = landed_step(solver.dt_control, solver.region.clock)
 
 multiphase_extras(::VOF, mesh) = ()
 
@@ -147,15 +146,15 @@ function setup(algorithm::VOFPISO, state)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.momentum.Uf)
     Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
     rD     = ScalarField(mesh)
-    dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config; dt=state.region.clock.dt)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_gf, mules, gh, ghf, gradU, U_eqn, p_eqn, ∇p_rgh,
         div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
-        dt_control, p_jump, body_jump, balanced, correction)
+        p_jump, body_jump, balanced, correction)
 end
+courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.fluid.alpha, s.mdotf))
 
 function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver

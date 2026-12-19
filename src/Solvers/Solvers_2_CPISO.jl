@@ -49,12 +49,10 @@ function setup(algorithm::CPISO, state)
     # the old level of the pressure equation before anything changes rho or Psi
     on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
     predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff))
-    dt_control = TimeStepControl((ConvectiveCo(),), model, config; dt=clock.dt)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, dt_control)
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf)
 end
 
 supports(::Type{<:CPISO}, ::Union{CrankNicolson,BDF2}) = true
-step_dt(solver::Bound{<:CPISO}) = landed_step(solver.dt_control, solver.region.clock)
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 

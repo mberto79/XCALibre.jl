@@ -1,5 +1,5 @@
 export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound
-export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, lagged
+export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
@@ -137,9 +137,17 @@ begin_step!(model) = nothing
     residuals(component)
 
 Normalised residuals, as a `NamedTuple`, of an algorithm or model that solves no `Equation`. They
-are logged and tested by `Converged()` with the solved equations. Default `()`.
+are logged and tested by `Converged()` with the solved equations. Default `(;)`.
 """
 residuals(component) = (;)
+
+"""
+    max_dt(model)
+
+The largest time step a bound model allows (a moving heat source, a fast reaction), held with a fixed
+`dt` too; every rank's limit is reduced. Optional: a model without it does not limit the step.
+"""
+function max_dt end
 
 # NEW SECTION: bound components
 
@@ -187,6 +195,7 @@ function params(model, ::Type{T}) where T
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
 _convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
+_convert(::Type{T}, m::AbstractModel) where T = params(m, T)
 _convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
 _coefficients(x) = isbits(x) && !(x isa Function) && fieldcount(typeof(x)) > 0 &&
     all(f -> getfield(x, f) isa AbstractFloat, fieldnames(typeof(x)))
@@ -231,7 +240,7 @@ to `AfterFlow()`.
 slot(model) = AfterFlow()
 slot(algorithm, model) = slot(model)
 
-# NEW SECTION: lagged reads and updates less often
+# NEW SECTION: lagged reads
 
 struct Lagged
     name::Symbol
@@ -252,21 +261,80 @@ reads(component) = _pairs(dependencies(component))
 _pairs(d::NamedTuple) = d
 _pairs(d::Tuple) = NamedTuple{map(registry_name, d)}(d)
 
+# NEW SECTION: modifiers
+
+"""
+    AbstractModifier <: AbstractModel
+
+A model given with a modifier (`Every`, `At`, `Scoped`): it keeps the contract of its `model` and
+changes one thing.
+"""
+abstract type AbstractModifier <: AbstractModel end
+fields(w::AbstractModifier) = fields(w.model)
+dependencies(w::AbstractModifier) = dependencies(w.model)
+setup(w::AbstractModifier, state) = setup(w.model, state)
+slot(w::AbstractModifier) = slot(w.model)
+slot(algorithm, w::AbstractModifier) = slot(algorithm, w.model)
+local_names(w::AbstractModifier, named) = local_names(w.model, named)
+_inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region)
+derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
+update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))
+begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
+residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))
+step_limits(b::Bound{<:AbstractModifier}) = step_limits(_inner(b))
+
+# the name of a model in messages and in describe(sim): a modifier shows the model it wraps
+model_name(m) = string(nameof(typeof(m)))
+model_name(w::AbstractModifier) = model_name(w.model)
+
+# the bound models that limit the time step: those with a `max_dt` method
+step_limits(m::Bound) = hasmethod(max_dt, Tuple{typeof(m)}) ? (m,) : ()
+
+# the fields of a model under the names its code uses (a scoped model registers others)
+local_names(model, named) = named
+
 """
     Every(n, model)
 
 Updates `model` on every `n`-th outer iteration of a steady run, or every `n`-th time step of a
 transient run (on every pass of that step); the count comes from the clock, so a restart keeps it.
 """
-struct Every{M} <: AbstractModel
+struct Every{M} <: AbstractModifier
     n::Int
     model::M
+    Every(n::Integer, model::M) where M = n ≥ 1 ? new{M}(n, model) :
+        throw(ArgumentError("Every(n, model) takes n ≥ 1, got $n"))
 end
-fields(e::Every) = fields(e.model)
-dependencies(e::Every) = dependencies(e.model)
-setup(e::Every, state) = setup(e.model, state)
-slot(e::Every) = slot(e.model)
-slot(algorithm, e::Every) = slot(algorithm, e.model)
-_inner(b::Bound{<:Every}) = Bound(b.params.model, getfield(b, :parts), b.region)
-derived!(b::Bound{<:Every}) = derived!(_inner(b))
 update!(b::Bound{<:Every}) = b.region.clock.step % b.params.n == 0 ? update!(_inner(b)) : nothing
+
+"""
+    At(slot, model)
+
+Updates `model` at `slot` (`BeforeFlow()`, `AfterPhase()`, ...) instead of the slot it declares, in
+this case only. The algorithm must call that slot.
+"""
+struct At{S<:AbstractSlot,M} <: AbstractModifier
+    slot::S
+    model::M
+end
+slot(a::At) = a.slot
+slot(algorithm, a::At) = a.slot
+
+"""
+    Scoped(scope, model; reads=())
+
+`model` bound with the names it owns suffixed by `scope` (`k` → `k_water`), and the names in `reads`
+read from the scoped fields (`U` → `U_water`); every other name it reads stays shared. Its code is
+unchanged: it uses the local names. A phase model in `turbulence = (water = ...,)` binds as one.
+"""
+struct Scoped{M,R<:Tuple} <: AbstractModifier
+    scope::Symbol
+    model::M
+    reads::R
+end
+Scoped(scope::Symbol, model; reads=()) = Scoped(scope, model, Tuple(reads))
+_scoped(s::Scoped, n::Symbol) = Symbol(n, :_, s.scope)
+_scoped(s::Scoped, l::Lagged) = Lagged(_scoped(s, l.name))
+fields(s::Scoped) = (f = fields(s.model); NamedTuple{map(n -> _scoped(s, n), keys(f))}(values(f)))
+dependencies(s::Scoped) = map(d -> registry_name(d) ∈ s.reads ? _scoped(s, d) : d, reads(s.model))
+local_names(s::Scoped, named) = NamedTuple{keys(fields(s.model))}(values(named))

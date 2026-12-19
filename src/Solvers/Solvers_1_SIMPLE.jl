@@ -39,7 +39,7 @@ end
 const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 
 built_on(::Type{<:SIMPLEFamily}) = :flow
-accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa AbstractIncompressible
+accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 distributed_ready(::Type{<:SIMPLEFamily}) = true

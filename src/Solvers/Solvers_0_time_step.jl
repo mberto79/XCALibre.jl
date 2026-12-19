@@ -194,6 +194,45 @@ set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
 # the first time step of `runtime` (or that of the restart it read)
 host_dt(runtime, TF) = TF(runtime.dt[1])
 
+# NEW SECTION: the control of a transient algorithm, built by the driver at bind
+
+"""
+    courant_criteria(solver)
+
+The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
+read its fields). Default `(ConvectiveCo(),)`; `VOFPISO` adds `InterfaceCo`.
+"""
+courant_criteria(solver::Bound) = (ConvectiveCo(),)
+
+"""
+    time_step_limits(solver)
+
+The `TimeStepLimit`s of a transient algorithm itself (the film's capillary limit); a model limits the
+step with `max_dt`. Default none.
+"""
+time_step_limits(solver::Bound) = ()
+
+# explicit time integration: the step is never held above the stability limit, and LocalTimeStepping is allowed
+explicit(::Type{<:AbstractAlgorithm}) = false
+
+# the step limit of a model with a `max_dt` method
+struct ModelLimit{M} <: TimeStepLimit
+    model::M
+end
+max_time_step(l::ModelLimit, args...) = max_dt(l.model)
+
+function Driver.time_step_control(s::Bound{<:AbstractAlgorithm})
+    limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
+    A = typeof(s.params)
+    TimeStepControl(courant_criteria(s), s.region.models, s.region.numerics; limits, explicit=explicit(A),
+        monitor=!explicit(A), dt=s.region.clock.dt)
+end
+
+step_dt(s::Bound{<:AbstractAlgorithm}) = _step_dt(s.dt_control, s.region.clock)
+_step_dt(::Nothing, clock) = nothing
+_step_dt(c::TimeStepControl, clock) = landed_step(c, clock)
+courant_criteria(::Bound{ModelLoop}) = () # a standalone PDE has no velocity; its models' max_dt limit the step
+
 # NEW SECTION: steady runs
 
 # steady solvers read dt as an iteration counter; a time-stepping mode would be ignored

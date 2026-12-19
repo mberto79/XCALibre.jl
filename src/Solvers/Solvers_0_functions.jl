@@ -4,6 +4,9 @@ export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_corre
 
 # ν_eff = ν + ν_t on faces; without a turbulence model ν_t = 0
 update_nueff!(nueff, nu, turbulence) = (nutf = _nutf(turbulence); @. nueff.values = nu.values + nutf.values; nothing)
+# ν_t of a turbulence model in cells and on faces; zero without one
+_nut(turbulence) = turbulence.nut
+_nut(::Nothing) = ConstantScalar(false)
 _nutf(turbulence) = turbulence.nutf
 _nutf(::Nothing) = ConstantScalar(false)
 

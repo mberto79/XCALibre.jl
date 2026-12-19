@@ -9,7 +9,7 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework: _scheme_instance
-import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, derived!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
+import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, derived!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
     allocate, Lagged, registry_name, BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.Discretise: begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, BDF2, LinearExtrapolation, predicted, predictor,

@@ -13,8 +13,7 @@ accepts(::Type{<:FilmPISO}, flow) = flow isa EFM
 default_algorithm(::EFM, ::Transient) = FilmPISO()
 # each pass copies h to its old level and sets the time step
 max_outer_loops(::Type{<:FilmPISO}) = 1
-slots(::Type{<:FilmPISO}) = ()
-step_dt(solver::Bound{<:FilmPISO}) = landed_step(solver.dt_control, solver.region.clock)
+slots(::Type{<:FilmPISO}) = (AfterFlow(),)
 # the wetting field is written after the film's fields
 output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
 
@@ -110,8 +109,6 @@ function setup(::FilmPISO, state)
     update_film_fluxes!(
         phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, config, phif_U, profile_factor)
-    dt_control = TimeStepControl((ConvectiveCo(), FilmCo(phif, hf, coeffs.h_crit)), model, config;
-        limits=(CapillaryLimit(capillaryDtFaces, hf, wf, rho.values[1], coeffs),), dt=state.region.clock.dt)
     # the end of a step computes them for the next (start! only for the first)
     foreach(((n, f),) -> restart_data!(state.region, n, f),
         (:phif_U => phif_U, :nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
@@ -120,8 +117,10 @@ function setup(::FilmPISO, state)
         filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, courant, Pg, dt_control)
+        wetting_mode, courant, Pg, capillaryDtFaces)
 end
+courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
+time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs),)
 
 function start!(solver::Bound{<:FilmPISO})
     (; config, nu_h, nu, h, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
@@ -231,6 +230,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         coeffs, rho.values[1], config
     )
 
+    update_models!(solver, AfterFlow())
     update_time_step!(dt_control, model, config, clock.step + 1) # dt of the next step
     clock.step <= length(solver.courant) && (solver.courant[clock.step] = maximum(courant_numbers(dt_control)))
     nothing

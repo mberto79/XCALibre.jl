@@ -346,6 +346,11 @@ XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
 struct Counter <: AbstractModel end
 XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
 XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
+struct Capped <: AbstractModel
+    dt::Float64
+end
+XCALibre.ModelFramework.update!(::Bound{Capped}) = nothing
+XCALibre.ModelFramework.max_dt(m::Bound{Capped}) = m.params.dt
 
 if TB.name === :cpu
     @testset "update order: lag warning, lagged, describe, Every" begin
@@ -364,6 +369,29 @@ if TB.name === :cpu
         @test describe(sim).update_order[1].reads[1].pass == "previous pass"
         sim = @test_logs min_level=Base.CoreLogging.Warn Simulation(case((DiffusionDecay(1.0, 1.0), Follower(:phi)))...)
         @test describe(sim).update_order[2].reads[1].pass == "this pass"
+    end
+
+    @testset "At moves a model to a slot; Scoped renames what it owns and the reads it is given" begin
+        mesh = test_mesh_2d(4, 1)
+        bc = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+        per(names, v) = NamedTuple{names}(map(_ -> v, names))
+        case(models, names) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=per(names, tight12(Cg())),
+            schemes=per(names, Schemes(time=SteadyState)), boundaries=assign(region=mesh, per(names, bc)),
+            runtime=Runtime(iterations=3, write_interval=-1, time_step=1), hardware=backend_hardware(TB)))
+        run(models, names) = cd(() -> run!(Simulation(case(models, names)...)), mktempdir())
+        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi))
+        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), Scoped(:a, Follower(:phi); reads=(:phi,))), (:phi_a, :psi_a))
+        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values
+        sim = Simulation(case((At(BeforeFlow(), Counter()),), (:phi,))...)
+        @test describe(sim).update_order[1].slot == "BeforeFlow"
+        model, config, _ = incompressible(TB; iterations=1, models=(At(AfterMomentum(), Counter()),))
+        @test_throws r"SIMPLE does not call.*BeforeFlow\(\), AfterFlow\(\)" Simulation(model, config)
+    end
+
+    @testset "a model's max_dt limits the step of a transient algorithm" begin
+        model, config, _ = incompressible(TB; iterations=2, transient=true, dt=2e-4, models=(Capped(5e-5),))
+        sim = cd(() -> run!(Simulation(model, config)), mktempdir())
+        @test sim.clock.dt == 5e-5 && sim.clock.time ≈ 1e-4
     end
 
     @testset "Physics bind checks name the valid choices" begin

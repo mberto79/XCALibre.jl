@@ -33,9 +33,9 @@ per field.
 """
 function incompressible(tb; iterations, turbulence=RANS{Laminar}(), transient=false, dt=2e-4,
         time_scheme=transient ? Euler : SteadyState, mesh=channel_mesh(), dmesh=backend_mesh(tb, mesh), variant=false,
-        laplacian=Linear, wallfn=false, relax=nothing, p_preconditioner=Jacobi(), kw...)
+        laplacian=Linear, wallfn=false, relax=nothing, p_preconditioner=Jacobi(), models=(), kw...)
     model = Physics(time=transient ? Transient() : Steady(), fluid=Fluid{Incompressible}(nu=1e-5),
-        turbulence=turbulence, energy=Energy{Isothermal}(), domain=dmesh)
+        turbulence=turbulence, energy=Energy{Isothermal}(), domain=dmesh, models=models)
     rans = turbulence isa RANS && !(turbulence isa RANS{Laminar})
     ts = time_scheme
     rU, rp, rt = something(relax, transient ? (1.0, 1.0, 1.0) : (0.7, 0.3, 0.6))

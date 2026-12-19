@@ -56,7 +56,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
     append!(region.output, r.output)
-    solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware)
+    solver, log = _bind(region, sim.algorithm.params, sim.options, sim.hardware, sim.transient)
     foreach(p -> any(q -> q.first === p.first, region.restart) || push!(region.restart, p), r.restart) # the monitors'
     levels = TimeLevels(region, sim.transient)
     typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||

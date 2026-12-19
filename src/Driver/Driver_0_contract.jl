@@ -177,10 +177,15 @@ region_models(::Nothing) = ()
 # take under the time scheme, then what its setup returns
 function bind_model(model, region)
     own = fields(model)
-    foreach(((n, spec),) -> region.declarations[n] = spec, pairs(own))
+    for (n, spec) ∈ pairs(own)
+        haskey(region.declarations, n) && throw(ArgumentError("$(model_name(model)) declares `$n`, which another model " *
+            "of the region owns: give one of them a scope, Scoped(:name, model)"))
+        region.declarations[n] = spec
+    end
     mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
     deps = map(n -> registered(region, registry_name(n), model), reads(model))
     lags = _lags!(region, own, mine)
+    mine = local_names(model, mine)
     parts = setup(model, (; region, mine..., deps...))
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(model))), state) must return a NamedTuple, got $(typeof(parts))"))
@@ -189,28 +194,28 @@ function bind_model(model, region)
     isempty(clash) || throw(ArgumentError("setup(::$(nameof(typeof(model))), state) returns $(join(clash, ", ")), " *
         "also names of its fields or dependencies: give them other names"))
     m = Bound(model, merge(named, parts), region)
-    predict!(region, (mine[n] for n ∈ keys(own) if _predicted(own[n]) && !own[n].solved)..., (l.lag => l.field for l ∈ lags)...)
+    predict!(region, (f for (f, s) ∈ zip(mine, own) if _predicted(s) && !s.solved)..., (l.lag => l.field for l ∈ lags)...)
     m, lags
 end
 
 
 # a read of a field solved later in the same pass (a later slot, or later in declared order) sees the previous pass
-_position(algorithm, models, i) = (something(findfirst(==(slot(algorithm, models[i].params)), _SLOT_ORDER), 0), i)
+_position(algorithm, models, i) = (something(findfirst(==(slot(algorithm, models[i].params)), slots(typeof(algorithm))), 0), i)
 function _later_solver(algorithm, models, i, name)
     solves(j) = (s = get(fields(models[j].params), name, nothing); s isa FieldSpec && s.solved)
     j = findfirst(j -> solves(j) && _position(algorithm, models, j) > _position(algorithm, models, i), 1:length(models))
     isnothing(j) ? nothing : models[j]
 end
-behind(algorithm, models, i, d) = d isa Lagged || !isnothing(_later_solver(algorithm, models, i, d))
+behind(algorithm, models, i, d) = !isnothing(_later_solver(algorithm, models, i, registry_name(d)))
 
 function warn_lagged_reads(algorithm, models)
     for (i, m) ∈ enumerate(models), d ∈ values(reads(m.params))
         d isa Lagged && continue
         o = _later_solver(algorithm, models, i, d)
-        a, b = nameof(typeof(m.params)), isnothing(o) ? nothing : nameof(typeof(o.params))
+        a, b = model_name(m.params), isnothing(o) ? nothing : model_name(o.params)
         isnothing(o) || @warn "$a reads `$d`, which $b solves later in the same pass: it sees the value of the " *
             "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
-            "`lagged(:$d)` in the dependencies of $a." maxlog=1
+            "`lagged(:$d)` in the dependencies of $a."
     end
 end
 
@@ -243,10 +248,17 @@ function lag!(lags)
     end
 end
 
-# Internal hooks of the driver, overloaded by algorithms that need them until the driver builds the
-# time-step control (stage 7).
+# Internal hooks of the driver, overloaded by algorithms that need them
 
 # time step of the next step; `nothing` keeps the current one
 step_dt(solver::Bound) = nothing
+
+"""
+    time_step_control(solver)
+
+The time-step control of a transient run, built by the driver at bind from the algorithm's
+`courant_criteria` and `time_step_limits` and every model's `max_dt`; `solver.dt_control`.
+"""
+time_step_control(solver) = nothing
 # the algorithm sets the clock time itself, inside its iteration (explicit solvers)
 sets_time(solver::Bound) = false

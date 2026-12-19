@@ -81,13 +81,14 @@ function update!(model::Bound{<:KOmegaSST})
     grad!(∇k)
     ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
     TF = eltype(k.values)
+    ϵ, CDmin, arg1max = eps(TF), TF(1e-10), TF(10) # a captured Type is not isbits on the device
     foreach_cell(k) do i
         @inbounds begin
             S2 = _S2(∇Ur[i])
             SF2[i] = _SF2(S2, k[i], omega[i], y[i], nu[i], beta_plus)
-            CDkω = max(2*sigma_omega2*(∇kr[i]⋅∇ωr[i])/omega[i], TF(1e-10))
-            arg1 = min(min(max(sqrt(max(k[i], eps(TF)))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
-                4*sigma_omega2*k[i]/(CDkω*y[i]^2)), TF(10))
+            CDkω = max(2*sigma_omega2*(∇kr[i]⋅∇ωr[i])/omega[i], CDmin)
+            arg1 = min(min(max(sqrt(max(k[i], ϵ))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
+                4*sigma_omega2*k[i]/(CDkω*y[i]^2)), arg1max)
             F1[i] = tanh(arg1^4)
             Dk[i] = rho[i]*beta_plus*omega[i]
             Pk[i] = rho[i]*min(S2*nut[i], 10*beta_plus*k[i]*omega[i])

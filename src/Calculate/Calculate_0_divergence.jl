@@ -1,6 +1,5 @@
 export Div
 export div!
-export viscous_work!
 
 """
     Div(flux; mesh, result=ScalarField(mesh))
@@ -269,9 +268,13 @@ end
 
 # NEW SECTION: viscous work
 
-# Viscous work ∇·(τ·U) as Σ_f U_f·F_f, F_f the momentum viscous face force (Laplacian plus transpose
-# stress), U_f upwinded by the mass flux; boundary faces use `boundary_gradient` at `time`, periodic
-# faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
+"""
+    viscous_work!(mesh, Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
+
+Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the momentum viscous face force (Laplacian plus transpose
+stress) and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's `boundary_gradient` at `time`,
+periodic faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
+"""
 function viscous_work!(mesh, Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time)
     (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
     G = gradU.result

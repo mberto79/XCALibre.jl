@@ -1,6 +1,6 @@
 # export correct_boundaries!
 export interpolate!, interpolate_harmonic!
-export FaceView
+export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
 
@@ -10,7 +10,8 @@ export FaceView
 
 The face values of the cell field `φ`, bound to the boundary conditions `bcs` (often those of
 another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf.result` with the
-linear interpolation and then the boundary values. Without `bcs` boundary faces take the cell value.
+linear interpolation and then the boundary values. `bcs` may instead be a `Pointwise` expression of face
+values, which the boundary faces take. Without `bcs` boundary faces take the cell value.
 `buffer` is the face field written (a new one if not given). With `region=` it takes the region's
 mesh and clock, whose time the time-dependent boundary values read; outside a simulation give
 `mesh` (and `clock`).
@@ -24,7 +25,7 @@ struct FaceView{F,R,B,M,C} <: AbstractField
 end
 FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
     clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock)
-_face_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
+_face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
 Base.broadcastable(v::FaceView) = v.result
@@ -36,10 +37,32 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
 function interpolate!(v::FaceView)
-    _face_values!(v.result, v.field, v.mesh, Linear(), nothing, nothing)
-    isnothing(v.bcs) || correct_boundaries!(v.result, v.field, v.bcs, v.clock.time, launch_config(v.result))
+    _face_values!(v.result, v.field, Linear(), nothing, nothing)
+    boundary_values!(v.result, v.field, v.bcs, v.clock.time)
     nothing
 end
+
+# the boundary faces of φf from boundary conditions, a boundary expression or (nothing) the cell values
+boundary_values!(φf, φ, ::Nothing, time) = nothing
+boundary_values!(φf, φ, bcs, time) = correct_boundaries!(φf, φ, bcs, time, launch_config(φf))
+function boundary_values!(φf, φ, b::Pointwise, time)
+    foreach_face(φf.mesh.boundary_cellsID) do f
+        @inbounds φf[f] = b[f]
+    end
+end
+
+"""
+    BoundaryCell(φ, mesh)
+
+The value of the cell field `φ` in the cell of each boundary face, indexed by boundary face.
+"""
+struct BoundaryCell{F,C} <: AbstractScalarField
+    field::F
+    cells::C
+end
+Adapt.@adapt_structure BoundaryCell
+BoundaryCell(φ, mesh::AbstractMesh) = BoundaryCell(φ, mesh.boundary_cellsID)
+Base.@propagate_inbounds Base.getindex(b::BoundaryCell, f::Integer) = b.field[b.cells[f]]
 
 """
     correct_boundaries!(φf, φ, region)
@@ -69,21 +92,21 @@ cell value. `interpolate!(φf, φ)` is linear, with cell values on boundary face
 interpolate!(phif, phi) = interpolate!(phif, phi, Linear(), nothing, ())
 
 function interpolate!(phif, phi, scheme, flux, bcs; grad=nothing)
-    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
+    _face_values!(phif, phi, scheme, flux, grad)
     connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
 end
 
 # the periodic boundary values are overwritten by the connections' values
 function interpolate!(phif, phi, scheme, flux, bcs, time; grad=nothing)
-    _face_values!(phif, phi, phif.mesh, scheme, flux, grad)
+    _face_values!(phif, phi, scheme, flux, grad)
     correct_boundaries!(phif, phi, bcs, time, launch_config(phif))
     connection_loop!(_scheme_pair!, bcs, phif, phi, scheme, flux, grad)
 end
 
-function _face_values!(phif, phi, mesh, scheme, flux, grad)
+function _face_values!(phif, phi, scheme, flux, grad)
     isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
-    (; faces, cells) = mesh
+    (; faces, cells) = phif.mesh
     launch!(_face_values_kernel!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
 end
 

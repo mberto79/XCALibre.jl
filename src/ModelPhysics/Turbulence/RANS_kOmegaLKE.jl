@@ -50,134 +50,119 @@ fields(::KOmegaLKE) = (
 dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :mdotf)
 
 function setup(model::KOmegaLKE, state)
-    (; k, omega, kl, kf, omegaf, nut, nutf, y, mdotf, U, region) = state
+    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, mdotf, U, region) = state
+    (; Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model
     @info "Initialising k-ω LKE model..."
     m = mesh(region)
-    Pk, Pω, PkL, Dk, Dω, DkL, CD, νkS, νωS, νkLS = ntuple(_ -> ScalarField(m), 10)
-    Ω, γ, normU, divU, S2, ReLambda = ntuple(_ -> ScalarField(m), 6)
-    νk, νω, νkL = ntuple(_ -> FaceScalarField(m), 3)
+    TF = eltype(k.values)
+    ϵ, ϵU, c23 = TF(1e-15), sqrt(eps(TF)), TF(2/3)
+    γ = ScalarField(m)
+    η = model.C1*tanh(model.C2*model.Tu^model.C3 + model.C4)
     # raw gradients for the cross-diffusion, bound first: the convection's limited copies read them
     ∇k = bind!(region, grad(k; limited=false, buffer=kf))
     ∇ω = bind!(region, grad(omega; limited=false, buffer=omegaf))
-    kl_eqn = Equation(Time(kl) + Divergence(mdotf, kl) - Laplacian(νkL, kl) + Si(DkL, kl) == Source(PkL);
+    ∇U = bind!(region, grad(U))
+    # flow state of the current velocity
+    G = ∇U.result
+    divU = Pointwise(tr, G)
+    S2 = Pointwise(g -> 2*magsqr(dev(symm(g))), G) # also the production per unit νt, 2∇U:dev(S)
+    Ω = Pointwise(g -> sqrt(2*magsqr(skew(g))), G)
+    normU = Pointwise(u -> sqrt(magsqr(u)), U)
+    ReΛ = Pointwise((u, y, ν) -> max(u, ϵU)*y/ν, normU, y, nu)
+    PkL = Pointwise((s2, ν, kl, y, r) -> _PkL(s2, η, ν, kl, y, r), S2, nu, kl, y, ReΛ)
+    DkL = Pointwise((ν, y) -> 2*ν/y^2, nu, y)
+    Pω = Pointwise((s2, d, ω) -> Comega1*s2 - c23*Comega1*d*ω, S2, divU, omega)
+    Dω = Pointwise(ω -> Comega2*ω, omega)
+    CD = Pointwise((gk, gω, ω) -> max((sigma_d/(max(ω, ϵ)^2))*(gk⋅gω), 0), ∇k.result, ∇ω.result, omega)
+    Pk = ScalarField(m) # stored: wall functions set it in their cells
+    Dk = Pointwise((g, ω) -> Cmu*g*ω, γ, omega)
+    # diffusivities (Medina et al. 2018, Eqs. 22-23): boundary faces evaluate them at the boundary values
+    νkL_f = (ν, kl, y) -> ν + sigma_kl*sqrt(max(kl, 0))*y
+    νω_f = (ν, g, k, ω) -> ν + sigma_omega*g*max(k, 0)/max(ω, ϵ)
+    νk_f = (ν, g, k, ω) -> ν + sigma_k*g*max(k, 0)/max(ω, ϵ)
+    γb = BoundaryCell(γ, m)
+    νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m))))
+    νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf)))
+    νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf)))
+    kl_eqn = Equation(Time(kl) + Divergence(mdotf, kl) - Laplacian(νkL.result, kl) + Si(DkL, kl) == Source(PkL);
         region, relaxation=Implicit())
-    k_eqn = Equation(Time(k) + Divergence(mdotf, k) - Laplacian(νk, k) + Si(Dk, k) == Production(Pk);
+    k_eqn = Equation(Time(k) + Divergence(mdotf, k) - Laplacian(νk.result, k) + Si(Dk, k) == Production(Pk);
         region, relaxation=Implicit())
-    ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω, omega) + Si(Dω, omega) - Si(CD, omega)
-        == Source(Pω); region, relaxation=Implicit())
+    ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω.result, omega) + Si(Dω, omega)
+        - Si(CD, omega) == Source(Pω); region, relaxation=Implicit())
     on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, model.walls, region.numerics))
-    η = model.C1*tanh(model.C2*model.Tu^model.C3 + model.C4)
-    (; kl_eqn, k_eqn, ω_eqn, Pk, Pω, PkL, Dk, Dω, DkL, CD, νkS, νωS, νkLS, νk, νω, νkL, Ω, γ, normU, divU, S2,
-        ReLambda, η, ∇k, ∇ω, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
+        nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+end
+
+# laminar kinetic energy production (Medina et al. 2018)
+@inline function _PkL(S2, η, ν, kl, y, ReΛ)
+    TF = typeof(kl)
+    ReΥ = sqrt(sqrt(2*ν^2*kl/(y^2)))*y/ν
+    sqrt(S2)*η*kl*ReΥ^TF(-1.3)*ReΛ^TF(0.5)
+end
+# laminar viscosity
+@inline _νL(PkL, S2, normU, y) = PkL/max(S2, (normU/y)^2)
+
+# turbulent kinetic energy production, damped near walls and limited
+@inline function _Pk(k, ω, ν, γ, S2, divU, Cmu, Cv)
+    TF = typeof(k)
+    ϵ = TF(1e-15)
+    ω⁺, k⁺ = max(ω, ϵ), max(k, ϵ)
+    fv = 1 - exp(-sqrt(k⁺/(max(ν, ϵ)*ω⁺))/Cv)
+    min(fv*(k⁺/ω⁺)*S2*γ, 20*Cmu*k⁺*ω) - TF(2/3)*divU*k
+end
+
+# intermittency from the laminar kinetic energy
+@inline function _γ(ν, kl, y, S2, normU, ReΛ, Ω, η, Ccrit)
+    TF = typeof(kl)
+    ϵ = TF(1e-15)
+    νL = _νL(_PkL(S2, η, ν, kl, y, ReΛ), S2, normU, y)
+    ReL = min(kl/max(min(ν, νL), ϵ)/max(Ω, ϵ), TF(5000))
+    min(ReL^2, Ccrit)/Ccrit
 end
 
 function update!(model::Bound{<:KOmegaLKE})
-    (; k, omega, kl, y, kf, omegaf, klf, nu, nuf, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
-    (; Pk, Pω, PkL, Dk, Dω, DkL, CD, νkS, νωS, νkLS, νk, νω, νkL, Ω, γ, normU, divU, S2, ReLambda, η) = model
-    (; Ccrit, Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model.params
-    (; boundary_cellsID) = mesh(region)
-    flow_state!(model)
-
-    # intermittency γ and the kl equation
+    (; k, omega, kl, y, kf, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
+    (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
+    (; Ccrit, Cmu, Cv) = model.params
     foreach_cell(γ) do i
-        nu_i = nu[i]
-        y_i = y[i]
-        kl_i = kl[i]
-        S2_val = S2[i]
-        ReLambda_val = ReLambda[i]
-        ReUpsilon = sqrt(sqrt(2.0 * nu_i^2 * kl_i / (y_i^2))) * y_i / nu_i
-        nutL1 = η * kl_i * sqrt(S2_val) * ReUpsilon^(-1.30) * ReLambda_val^0.5 / max(S2_val, (normU[i]/y_i)^2)
-        ReL = min(kl_i / max(min(nu_i, nutL1), 1e-15) / max(Ω[i], 1e-15), 5000.0)
-        γ[i] = min(ReL^2, Ccrit) / Ccrit
-        PkL[i] = sqrt(S2_val) * η * kl_i * ReUpsilon^(-1.30) * ReLambda_val^0.5
-        DkL[i] = 2.0 * nu_i / (y_i^2)
-        νkLS[i] = nu_i + sigma_kl * sqrt(kl_i) * y_i
+        @inbounds γ[i] = _γ(nu[i], kl[i], y[i], S2[i], normU[i], ReΛ[i], Ω[i], η, Ccrit)
     end
-    interpolate!(νkL, νkLS)
-    # boundary faces take the boundary values of kl, k and omega (γ from the owner cell), not the nut boundary
-    # conditions: a low-Re wall has nut = 0, which would remove the viscous wall flux
     correct_boundaries!(klf, kl, region)
-    foreach_face(boundary_cellsID) do fID
-        νkL[fID] = nuf[fID] + sigma_kl * sqrt(max(klf[fID], 0.0)) * y[boundary_cellsID[fID]]
-    end
+    interpolate!(νkL)
     solve!(kl_eqn)
 
     grad!(∇ω)
     grad!(∇k)
-    ∇kr, ∇ωr = ∇k.result, ∇ω.result
-    foreach_cell(omega) do i
-        omega_i = omega[i]
-        safe_omega = max(omega_i, 1e-15)
-        Pω[i] = Comega1 * Pk[i] # production
-        Pω[i] -= (2.0/3.0) * Comega1 * divU[i] * omega_i # destruction
-        Dω[i] = Comega2 * omega_i
-        νωS[i] = nu[i] + sigma_omega * γ[i] * (k[i] / safe_omega) # Medina et al. 2018, Eq. 23
-        CD[i] = max((sigma_d / (safe_omega^2)) * (∇kr[i]⋅∇ωr[i]), 0.0) # cross-diffusion
-    end
-    interpolate!(νω, νωS)
     correct_boundaries!(kf, k, region)
     correct_boundaries!(omegaf, omega, region)
-    foreach_face(boundary_cellsID) do fID
-        νω[fID] = nuf[fID] + sigma_omega * γ[boundary_cellsID[fID]] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
-    end
+    interpolate!(νω)
     solve!(ω_eqn)
 
-    foreach_cell(k) do i
-        omega_i = omega[i]
-        gamma_val = γ[i]
-        safe_omega = max(omega_i, 1e-15)
-        safe_k = max(k[i], 1e-15)
-        fv = 1.0 - exp(-sqrt(safe_k / (max(nu[i], 1e-15) * safe_omega)) / Cv)
-        Pk_unlimited = fv * (safe_k / safe_omega) * Pk[i] * gamma_val
-        Pk[i] = min(Pk_unlimited, 20.0 * Cmu * safe_k * omega_i) - (2.0/3.0) * divU[i] * k[i]
-        Dk[i] = Cmu * gamma_val * omega_i
-        νkS[i] = nu[i] + sigma_k * gamma_val * (safe_k / safe_omega) # Medina et al. 2018, Eq. 22
+    foreach_cell(Pk) do i
+        @inbounds Pk[i] = _Pk(k[i], omega[i], nu[i], γ[i], S2[i], divU[i], Cmu, Cv)
     end
-    interpolate!(νk, νkS)
     correct_boundaries!(omegaf, omega, region) # omega was just solved
-    foreach_face(boundary_cellsID) do fID
-        νk[fID] = nuf[fID] + sigma_k * γ[boundary_cellsID[fID]] * max(kf[fID], 0.0) / max(omegaf[fID], 1e-15)
-    end
+    interpolate!(νk)
     solve!(k_eqn)
     eddy_viscosity!(model)
 end
 
-derived!(model::Bound{<:KOmegaLKE}) = (flow_state!(model); eddy_viscosity!(model))
-
-# strain rate, vorticity, production and velocity magnitude of the current velocity
-function flow_state!(model::Bound{<:KOmegaLKE})
-    (; U, y, nu, ∇U, Ω, normU, divU, S2, ReLambda, Pk) = model
-    ∇Ur = ∇U.result
-    kMin = eps()
-    foreach_cell(Ω) do i
-        g = ∇Ur[i]
-        divU_val = tr(g)
-        divU[i] = divU_val
-        S_dev = 0.5*(g + g') - divU_val/3*I # dev(symm(∇U))
-        S2[i] = 2.0 * sum(S_dev.^2)
-        Ω[i] = sqrt(2.0 * sum((0.5*(g - g')).^2)) # √2 |skew(∇U)|
-        # g .* 2*S_dev parses as (g .* 2)*S_dev, a matrix product; the double contraction needs the brackets
-        Pk[i] = 2.0*sum(g .* S_dev)
-        u = U[i]
-        normU[i] = sqrt(u[1]^2 + u[2]^2 + u[3]^2)
-        ReLambda[i] = max(normU[i], sqrt(kMin)) * y[i] / nu[i]
-    end
-end
+derived!(model::Bound{<:KOmegaLKE}) = eddy_viscosity!(model)
 
 # laminar plus turbulent eddy viscosity from k, omega and kl
 function eddy_viscosity!(model::Bound{<:KOmegaLKE})
-    (; k, omega, kl, nut, nutf, y, nu, Ω, normU, S2, ReLambda, η, region) = model
+    (; k, omega, kl, nut, y, nu, Ω, normU, S2, ReΛ, η) = model
     (; CSS) = model.params
+    TF = eltype(nut.values)
+    ϵ = TF(1e-15)
     foreach_cell(nut) do i
-        kl_i = kl[i]
-        nu_i = nu[i]
-        y_i = y[i]
-        S2_val = S2[i]
-        ReUpsilon = sqrt(sqrt(2.0 * nu_i^2 * kl_i / (y_i^2))) * y_i / nu_i
-        PkL_val = sqrt(S2_val) * η * kl_i * ReUpsilon^(-1.30) * ReLambda[i]^0.5
-        nuL = PkL_val / max(S2_val, (normU[i]/y_i)^2)
-        fSS = exp(-(CSS * nu_i * Ω[i] / max(k[i], 1e-15))^2)
-        nut[i] = fSS * (max(k[i], 1e-15) / max(omega[i], 1e-15)) + nuL
+        @inbounds begin
+            νL = _νL(_PkL(S2[i], η, nu[i], kl[i], y[i], ReΛ[i]), S2[i], normU[i], y[i])
+            fSS = exp(-(CSS*nu[i]*Ω[i]/max(k[i], ϵ))^2)
+            nut[i] = fSS*(max(k[i], ϵ)/max(omega[i], ϵ)) + νL
+        end
     end
     interpolate!(model.nutface)
 end

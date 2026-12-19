@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
 export NodeScalarField, NodeVectorField, NodeTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, dev, dev2, symm, magsqr
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr
 export _mesh
 export initialise!
 
@@ -194,6 +194,23 @@ Base.getindex(vec::MagSqr{N,Field}, i::I) where {N,Field<:AbstractField,I<:Integ
     vec.scale*vi⋅vi
 end
 _mesh(field::MagSqr) = _mesh(field.parent)
+
+"""
+    Pointwise(f, fields...)
+
+A scalar field defined pointwise, `p[i] = f(fields[1][i], fields[2][i], ...)`, evaluated where it is read
+(an equation's assembly, an interpolation) and never stored: the coefficient of a term that is a formula
+of other fields. `f` captures numbers only; every field it reads is in `fields`.
+"""
+struct Pointwise{F,A<:Tuple} <: AbstractScalarField
+    f::F
+    fields::A
+end
+Adapt.@adapt_structure Pointwise
+Pointwise(f, fields...) = Pointwise(f, fields)
+Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
+Base.length(p::Pointwise) = length(first(p.fields))
+_mesh(p::Pointwise) = _mesh(first(p.fields))
 
 # TENSORFIELD IMPLEMENTATION
 
@@ -400,11 +417,14 @@ precision of `A`.
 
 """
     symm(A)
+    skew(A)
     magsqr(A)
 
-Symmetric part of a tensor, `(A + Aᵀ)/2`, and its squared magnitude `A:A`, in the precision of `A`.
+Symmetric and skew-symmetric parts of a tensor, `(A + Aᵀ)/2` and `(A - Aᵀ)/2`, and its squared magnitude
+`A:A`, in the precision of `A`.
 """
 @inline symm(A) = (A + A')/2
+@inline skew(A) = (A - A')/2
 @inline magsqr(A) = sum(A .* A)
 
 # Initialise Scalar and Vector fields

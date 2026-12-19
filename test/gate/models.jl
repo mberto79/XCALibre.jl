@@ -235,20 +235,21 @@ if TB.name === :cpu
         grad!(gradU) # the solver's refresh, which models read
         XCALibre.ModelFramework.update!(rans)
         (; nu, k, kl, ω) = LKE
-        (σk, σω, σkL, Cω1) = (rans.params.sigma_k, rans.params.sigma_omega, rans.params.sigma_kl, rans.params.Comega1)
-        γ, y, ωn = rans.γ.values, rans.y.values, rans.omega.values
+        (σk, σω, σkL) = (rans.params.sigma_k, rans.params.sigma_omega, rans.params.sigma_kl)
+        γ, y, kn, ωn = rans.γ.values, rans.y.values, rans.k.values, rans.omega.values
         @test count(<(0.99), γ) > length(γ) ÷ 50
-        @test rans.νωS.values ≈ nu .+ σω .* γ .* k ./ ω rtol=1e-12
-        @test rans.νkS.values ≈ nu .+ σk .* γ .* k ./ max.(ωn, 1e-15) rtol=1e-12 # ω after its solve
-        (nueffkL, nueffk, nueffω) = (rans.νkL, rans.νk, rans.νω)
+        cellvalues(p) = [p[i] for i ∈ eachindex(γ)]
+        @test cellvalues(rans.νω.field) ≈ nu .+ σω .* γ .* kn ./ ωn rtol=1e-12
+        @test cellvalues(rans.νk.field) ≈ nu .+ σk .* γ .* kn ./ ωn rtol=1e-12
+        (nueffkL, nueffk, nueffω) = (rans.νkL.result, rans.νk.result, rans.νω.result)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
         @test all(f -> nueffkL.values[f] ≈ nu && nueffk.values[f] ≈ nu && nueffω.values[f] ≈ nu, wall) # k = kl = 0
         c = LKEM.boundary_cellsID[inlet]
         @test nueffk.values[inlet] ≈ nu .+ σk .* γ[c] .* k ./ ω rtol=1e-12
         @test nueffω.values[inlet] ≈ nu .+ σω .* γ[c] .* k ./ ω rtol=1e-12
         @test nueffkL.values[inlet] ≈ nu .+ σkL .* sqrt(kl) .* y[c] rtol=1e-12
-        # Pω = Cω1 Pk - (2/3) Cω1 divU ω with ω = ω0 when the source is built
-        Pk = rans.Pω.values ./ Cω1 .+ (2/3) .* rans.divU.values .* ω
+        # the production per unit νt S² = 2 dev(S):dev(S) is the double contraction 2∇U:dev(S), not a matrix product
+        Pk = cellvalues(rans.S2)
         Sd(g) = 0.5*(g + g') - tr(g)/3*I
         contraction = [2*sum(gradU[i] .* Sd(gradU[i])) for i ∈ eachindex(Pk)]
         product = [sum((2*gradU[i])*Sd(gradU[i])) for i ∈ eachindex(Pk)]

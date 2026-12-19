@@ -13,8 +13,8 @@ grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ
     face(φ; bcs=nothing, buffer=nothing)
 
 Description of the face values of the cell field `φ`. `bind!` returns the bound `FaceView`; `bcs`
-is the field whose boundary conditions apply (`face(Hv; bcs=U)`), without it boundary faces take
-the cell value. `buffer` is the face field written (a new one if not given).
+is the field whose boundary conditions apply (`face(Hv; bcs=U)`) or a `Pointwise` expression of face values
+the boundary faces take; without it boundary faces take the cell value. `buffer` is the face field written (a new one if not given).
 """
 face(φ::AbstractField; bcs=nothing, buffer=nothing) = FaceDescription(φ, bcs, buffer)
 
@@ -53,8 +53,7 @@ function bind!(b::Bindings, d::GradDescription)
     end
 end
 function bind!(b::Bindings, d::FaceDescription)
-    bcs = isnothing(d.bcs) ? nothing : b.boundaries[_name(b, d.bcs)]
-    get!(() -> FaceView(d.field; b.common..., bcs, _buffer(d.buffer)...), b.bound, _key(b, d))
+    get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))
 end
 bind!(b::Bindings, d::NodeDescription) =
     get!(() -> NodeView(d.field; b.common..., bcs=b.boundaries, _buffer(d.buffer)...), b.bound, _key(b, d))
@@ -62,6 +61,10 @@ bind!(b::Bindings, d::DivDescription) =
     get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 
 bind!(r::Region, d) = bind!(Bindings(r), d)
+
+_face_bcs(b, ::Nothing) = nothing
+_face_bcs(b, p::Pointwise) = p
+_face_bcs(b, φ) = b.boundaries[_name(b, φ)]
 
 _buffer(::Nothing) = (;)
 _buffer(buffer) = (; buffer)
@@ -81,7 +84,7 @@ function _key(b::Bindings, d::GradDescription)
     s = b.schemes[name]
     (Grad, name, typeof(s.gradient), d.limited ? s.limiter : NoLimiter())
 end
-_key(b::Bindings, d::FaceDescription) = (FaceView, d.field, isnothing(d.bcs) ? nothing : _name(b, d.bcs))
+_key(b::Bindings, d::FaceDescription) = (FaceView, d.field, d.bcs)
 _key(b::Bindings, d::DivDescription) = (Div, d.flux, d.result)
 _key(b::Bindings, d::NodeDescription) = (NodeView, d.field)
 

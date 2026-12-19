@@ -123,13 +123,13 @@ function _sources!(::SensibleEnthalpy, m)
     foreach_face(Kf) do i
         Kf[i] = _kinetic(Uf[i])
     end
-    kinetic_face!(Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
+    kinetic_face!(mesh(region), Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
     @. Kf.values *= mdotf.values
     div!(Div(Kf; mesh=mesh(region), result=divK))
     time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
     _kinetic_rate!(rates.K, rho, K, rates.K0)
     ddt!(rates.p)
-    viscous_work!(Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time,
+    viscous_work!(mesh(region), Phi, mueff, mueff_cell, U, Uf, gradU, mdotf, region.numerics.boundaries.U, region.clock.time,
         region.numerics)
 end
 
@@ -162,8 +162,8 @@ end
 function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
     (; cp, gamma, R) = model.fluid
-    interpolate!(hef, he)
-    correct_boundaries!(hef, he, config.boundaries.he, time, config)
+    interpolate!(model.domain, hef, he)
+    correct_boundaries!(model.domain, hef, he, config.boundaries.he, time, config)
     Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
 end
 
@@ -207,11 +207,11 @@ _he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)
 _he_convection(scheme, mdotf, he, g) = Divergence(scheme, mdotf, he, g.h)
 
 # Internal-face K with the face value of the he scheme; with a gradient its correction is that of H less that of h
-kinetic_face!(Kf, K, he, ::Nothing, mdotf, scheme) = _kinetic_face!(Kf, K, he, nothing, nothing, mdotf, scheme)
-kinetic_face!(Kf, K, he, g, mdotf, scheme) = (grad!(g); _kinetic_face!(Kf, K, he, g.K, g.h, mdotf, scheme))
+kinetic_face!(mesh, Kf, K, he, ::Nothing, mdotf, scheme) = _kinetic_face!(mesh, Kf, K, he, nothing, nothing, mdotf, scheme)
+kinetic_face!(mesh, Kf, K, he, g, mdotf, scheme) = (grad!(g); _kinetic_face!(mesh, Kf, K, he, g.K, g.h, mdotf, scheme))
 
-function _kinetic_face!(Kf, K, he, ∇K, ∇h, mdotf, scheme)
-    (; cells, faces, boundary_cellsID) = Kf.mesh
+function _kinetic_face!(mesh, Kf, K, he, ∇K, ∇h, mdotf, scheme)
+    (; cells, faces, boundary_cellsID) = mesh
     nbfaces = length(boundary_cellsID)
     launch!(_kinetic_face_kernel!, length(faces) - nbfaces, Kf, K, he, ∇K, ∇h, mdotf, scheme, nbfaces, cells, faces)
 end
@@ -277,8 +277,7 @@ end
 # Viscous work ∇·(τ·U) as Σ_f U_f·F_f, F_f the momentum viscous face force (Laplacian plus transpose
 # stress), U_f upwinded by the mass flux; boundary faces use `boundary_gradient` at `time`, periodic
 # faces the internal-face force of the pair; slip, symmetry and empty faces do no work.
-function viscous_work!(Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
-    mesh = Phi.mesh
+function viscous_work!(mesh, Phi::ScalarField, mueff, mueff_cell, U, Uf, gradU, mdotf, U_BCs, time, config)
     (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
     G = gradU.result
     launch!(_viscous_work_cells!, length(cells), Phi.values, mueff.values, mueff_cell.values, G, U, mdotf.values,

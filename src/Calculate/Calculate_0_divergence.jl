@@ -27,7 +27,7 @@ div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
 # Divergence function definition
 
-function _div!(phi::ScalarField, psif::FaceVectorField, mesh=phi.mesh)
+function _div!(phi::ScalarField, psif::FaceVectorField, mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
@@ -88,7 +88,7 @@ end
 
 # Divergence function definition - FaceScalarField
 
-function _div!(phi::ScalarField, psif::FaceScalarField, mesh=phi.mesh)
+function _div!(phi::ScalarField, psif::FaceScalarField, mesh)
     (; cells, cell_nsign, cell_faces, faces) = mesh
     (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(div_noS_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
@@ -142,9 +142,9 @@ end
 # Divergence of a cell tensor field scaled by a face coefficient
 
 """
-    div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
+    div!(mesh, phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
 
-Cell values of ∇·(Γ tensor): `phi[i] = (1/V_i) Σ_f Γf[f] (tensor_f ⋅ S_f)`, where `tensor` is any
+Cell values on `mesh` of ∇·(Γ tensor): `phi[i] = (1/V_i) Σ_f Γf[f] (tensor_f ⋅ S_f)`, where `tensor` is any
 cell tensor field indexed as `tensor[i]` (including lazy forms such as `Dev2(transpose(gradU))`) and
 `S_f` is the outward face area vector. At internal faces `tensor_f` is the linear interpolation
 of the two cell values with the mesh weights; at boundary faces it is the owner-cell value.
@@ -159,8 +159,7 @@ Faces of `Slip`, `Symmetry` and `Empty` boundaries carry no flux. `BCs` are the 
 conditions of the field `tensor` derives from (e.g. `boundaries.U`). Ghost cells of a
 distributed mesh must hold current values of `tensor`.
 """
-function div!(phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
-    mesh = phi.mesh
+function div!(mesh::AbstractMesh, phi::VectorField, Γf, tensor, BCs, config; Γc=nothing)
     (; cells, cell_faces, cell_nsign, faces) = mesh
 
     launch!(_div_tensor_cells!, length(cells), phi, Γf, Γc, tensor, cells, cell_faces, cell_nsign, faces)

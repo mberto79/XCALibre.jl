@@ -112,7 +112,7 @@ function _least_squares!(grad, J, skip=())
         x, y, z, J, mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces,
         skip)
     launch!(_lsq_solve_scalar!, n, x, y, z, grad.correctors.Ginv...)
-    exchange!(grad.result)
+    exchange!(mesh, grad.result)
     return nothing
 end
 
@@ -159,7 +159,7 @@ end
 
 function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, psif, psi, config) where {F,R<:TensorField,I<:LSQGeometry,M}
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = grad.result
-    (; mesh) = psi
+    (; mesh) = grad
     n = length(xx)
     nbcells = length(mesh.boundary_cells)
 
@@ -167,7 +167,7 @@ function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, psif, psi, config) whe
     launch!(_lsq_boundary_vector!, nbcells, xx, xy, xz, yx, yy, yz, zx, zy, zz, psif, psi,
         mesh.cells, mesh.faces, mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces)
     launch!(_lsq_solve_vector!, n, xx, xy, xz, yx, yy, yz, zx, zy, zz, grad.correctors.Ginv...)
-    exchange!(grad.result)
+    exchange!(mesh, grad.result)
     return nothing
 end
 
@@ -225,11 +225,11 @@ end
 
 # Empty patches (2D cases on a one-cell-thick 3D mesh) store zero in the face field and carry
 # no information: take the owner-cell value there, so the faces add no z-variation to the fit.
-function _lsq_empty_faces!(phif, phi, BCs, config)
+function _lsq_empty_faces!(mesh, phif, phi, BCs)
     for BC ∈ BCs
         BC isa Empty || continue
         range = patch_faces(BC)
-        launch!(_lsq_empty_faces_kernel!, length(range), phif, phi, first(range) - 1, phi.mesh.boundary_cellsID)
+        launch!(_lsq_empty_faces_kernel!, length(range), phif, phi, first(range) - 1, mesh.boundary_cellsID)
     end
     return nothing
 end

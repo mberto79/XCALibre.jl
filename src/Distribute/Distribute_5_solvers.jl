@@ -1,16 +1,17 @@
 export DistributedEqn
 
-# serial ModelEquation on the rank-local mesh plus its distributed solver and Partition; the
+# serial ModelEquation on the rank-local mesh plus its distributed solver, mesh and Partition; the
 # reference cell's local id is cached at construction, 0 when another rank owns it
-struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,P<:Partition,T}
+struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T}
     eqn::E
     solver::S
+    mesh::M
     partition::P
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
 end
-DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, getfield(dmesh, :partition), 1,
+DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1,
     _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4 * _n_components(eqn, dmesh)))
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
@@ -23,7 +24,7 @@ function _ref_local(dm::DistributedMesh, cellID)
     lid === nothing ? 0 : Int(lid)
 end
 
-_comm(deqn::DistributedEqn) = getfield(get_phi(deqn.eqn).mesh, :comm)
+_comm(deqn::DistributedEqn) = getfield(deqn.mesh, :comm)
 
 # seam method: below-API distributed layer. wrap_eqn builds the DistributedEqn; an Equation
 # assembles its raw eqn but solves through the wrapper
@@ -40,7 +41,7 @@ Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
 Equations._finish_components(deqn::DistributedEqn, e, results) = _reduce_residuals!(deqn, results)
 
-Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config) =
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component, config) =
     only(_reduce_residuals!(deqn, (_solve_local!(deqn, result, component),)))
 
 # the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves);
@@ -48,7 +49,7 @@ Solve.solve_system!(deqn::DistributedEqn, setup, result, component, config) =
 function _solve_local!(deqn, φ, component)
     r0 = _local_residual!(deqn, component)
     iterations, converged = _solve_owned!(deqn, φ, component)
-    exchange!(φ, get_phi(deqn.eqn).mesh)
+    exchange!(deqn.mesh, φ)
     r0, _local_residual!(deqn, component), iterations, converged
 end
 
@@ -98,7 +99,7 @@ _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(d
 # `cellID` is an original global cell id; only the owning rank edits its row
 function Solve.setReference!(deqn::DistributedEqn, pRef, cellID, config)
     pRef === nothing && return nothing
-    lid = cellID == deqn.ref_cell ? deqn.ref_lid : _ref_local(get_phi(deqn.eqn).mesh, cellID)
+    lid = cellID == deqn.ref_cell ? deqn.ref_lid : _ref_local(deqn.mesh, cellID)
     lid == 0 || setReference!(deqn.eqn, pRef, lid, config)
     nothing
 end

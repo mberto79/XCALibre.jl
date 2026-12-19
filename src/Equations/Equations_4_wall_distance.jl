@@ -25,7 +25,7 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     end
 
     # explicit relaxation overwrote ghost phi after the last solve synced it
-    exchange!(phi)
+    exchange!(mesh, phi)
     grad!(phiGrad)
     normal_distance!(y, phi, phiGrad)
     phi_eqn = phiGrad = phi = nothing

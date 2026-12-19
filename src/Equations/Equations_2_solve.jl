@@ -45,12 +45,12 @@ function _pass!(e, extra, reference)
     config = _config(e)
     _corrector_pass!(e)
     _assemble!(e, extra)
-    apply_boundary_conditions!(e.eqn, e.bcs, nothing, e.clock.time, config)
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, e.clock.time, config)
     setReference!(e.seam, reference, 1, config)
     _relax_matrix!(e, e.unknown, nothing)
-    cell_constraints!(e.eqn, e.bcs, _mesh(e.unknown))
+    cell_constraints!(e.eqn, e.bcs, e.mesh)
     _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, config), e, t0)
+    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, config), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
@@ -70,7 +70,7 @@ end
 function _component!(e, φ, dir, first)
     config = _config(e)
     update_equation!(e.eqn, config)
-    apply_boundary_conditions!(e.eqn, e.bcs, dir, e.clock.time, config)
+    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time, config)
     _relax_matrix!(e, φ, dir)
     first && _update_preconditioner!(e)
     _component_solve!(e.seam, e, φ, dir)
@@ -82,7 +82,7 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = solve_system!(seam, e.setup, φ, dir, _config(e))
+_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir, _config(e))
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
@@ -98,8 +98,8 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
     foreach(grad!, e.gradients)
-    cell_sources!(e.eqn.model.sources, e.bcs, _mesh(e.unknown))
-    discretise!(e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
+    cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
+    discretise!(e.mesh, e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
 end
 
 """
@@ -124,7 +124,7 @@ Solves the assembled scalar equation `eqn` with its solver settings and returns 
 function linsolve!(e::Equation{<:AbstractScalarField})
     t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.seam, e.setup, e.unknown, nothing, _config(e)), e, t0)
+    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, _config(e)), e, t0)
 end
 
 """
@@ -142,7 +142,7 @@ function relax!(e::Equation; final=false)
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
     α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    isone(α) || relax!(e.unknown, e.presolve, α)
+    isone(α) || relax!(e.mesh, e.unknown, e.presolve, α)
     e.state.relaxable = false
     nothing
 end
@@ -161,7 +161,7 @@ function _corrector_pass!(e::Equation)
 end
 
 _apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.unknown, e.eqn.equation.Fx, _config(e))
+_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, e.eqn.equation.Fx)
 
 _limit!(::Nothing, phi) = nothing
 _limit!((lo, hi), phi) = clamp!(phi.values, lo, hi)
@@ -188,22 +188,20 @@ _stats(result, e, t0) = SolveStats(result..., device_time(e.unknown) - t0)
 # NEW SECTION: bounds
 
 """
-    bound!(field, work, mesh, config)
+    bound!(mesh, field, work=similar(field.values))
 
-Replaces negative values of `field` by the average of the positive values of their neighbours
+Replaces negative values of `field` on `mesh` by the average of the positive values of their neighbours
 (read from a copy in `work`), then exchanges ghost cells.
 """
-bound!(field, config) = bound!(field, similar(field.values), config)
-
-function bound!(field, work, config)
-    (; values, mesh) = field
+function bound!(mesh, field, work=similar(field.values))
+    (; values) = field
     (; cells, cell_neighbours) = mesh
     # Jacobi update: every cell reads its neighbours from the unbounded copy in `work`,
     # so the result does not depend on the order in which cells are bounded.
     copyto!(work, values)
     launch!(_bound!, length(values), values, work, cells, cell_neighbours)
     # a ghost cell sees only part of its neighbours, so it takes its owner's bounded value
-    exchange!(field)
+    exchange!(mesh, field)
 end
 
 @kernel function _bound!(values, unbounded, cells, cell_neighbours)

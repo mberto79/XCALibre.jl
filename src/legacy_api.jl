@@ -67,6 +67,57 @@ end
 
 _legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 
+# NEW SECTION. Meshes of today's fields, for the calls of 0.7.x that take no mesh
+
+# keyed by the identity of the field's first values array: a WeakKeyDict would hash and compare arrays by content
+const _FIELD_MESHES = Tuple{WeakRef,Any}[]
+_values_key(a::AbstractArray) = a
+_values_key(::Number) = nothing
+_values_key(φ) = _values_key(getfield(φ, 1))
+
+function ModelPhysics.remember_mesh!(mesh, fields)
+    filter!(e -> e[1].value !== nothing, _FIELD_MESHES)
+    foreach(fields) do φ
+        k = _values_key(φ)
+        k === nothing || push!(_FIELD_MESHES, (WeakRef(k), mesh))
+    end
+end
+
+function _legacy_mesh(φ)
+    k = _values_key(φ)
+    for (r, m) ∈ _FIELD_MESHES
+        r.value === k && return m
+    end
+    throw(ArgumentError("this call needs the mesh of a field of a Physics model; pass the mesh or region first"))
+end
+
+Fields.initialise!(φ::Union{ScalarField,VectorField}, f::Function) = initialise!(_legacy_mesh(φ), φ, f)
+Calculate.volume_integral(φ::AbstractField, ::Configuration) = volume_integral(_legacy_mesh(φ), φ)
+Calculate.volume_average(φ::AbstractField, ::Configuration) = volume_average(_legacy_mesh(φ), φ)
+Calculate.weighted_volume_integral(φ::AbstractField, w::Function, ::Configuration) =
+    weighted_volume_integral(_legacy_mesh(φ), φ, w)
+
+function Postprocess.boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
+    mesh = _legacy_mesh(field)
+    faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
+    region = Region(:main, mesh, Clock(value_type(mesh); time), (;), config, nothing)
+    Postprocess._surface_average((; φ=field, φf=faceField, bcs=fieldBCs), region, patch, Area())
+end
+
+function Postprocess.stress_tensor(U, ν, νt, config; time=0)
+    mesh = _legacy_mesh(U)
+    gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(value_type(mesh); time))
+    gradUT = transpose(gradU)
+    grad!(gradU)
+    nueff = ScalarField(mesh)
+    nueff.values .= ν .+ νt.values
+    Reff = TensorField(mesh)
+    for i ∈ eachindex(Reff)
+        Reff[i] = -nueff[i].*(gradU[i] .+ gradUT[i])
+    end
+    return Reff
+end
+
 # NEW SECTION. Fields of today's Physics written with the results
 
 # what the removed save_output methods wrote, in their order, until models declare their output (7a)

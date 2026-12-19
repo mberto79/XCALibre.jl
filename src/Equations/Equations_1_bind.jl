@@ -273,8 +273,8 @@ function _check_correctors(name, correctors, grad, terms)
     nothing
 end
 
-_storage(::Union{Nothing,Own}, phi::AbstractScalarField, mesh, bcs) = ScalarEquation(phi, bcs)
-_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs) = VectorEquation(phi, bcs)
+_storage(::Union{Nothing,Own}, phi::AbstractScalarField, mesh, bcs) = ScalarEquation(mesh, bcs)
+_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs) = VectorEquation(mesh, bcs)
 _storage(e::Equation, phi, mesh, bcs) = _storage(e.eqn, phi, mesh, bcs)
 _storage(e::ModelEquation, phi, mesh, bcs) = e.equation
 _storage(e::AbstractEquation, phi, mesh, bcs) = e

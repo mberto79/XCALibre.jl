@@ -20,7 +20,7 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
             for t ∈ T
                 read = NamedTuple{deps}(map(_ -> (f = ScalarField(mesh); f.values .= t; f), deps))
                 foreach(f -> f isa Union{ScalarField,FaceScalarField} && (f.values .= 1), own) # a property the law does not set stays valid
-                ModelFramework.update!(Bound(m, merge(own, read), nothing))
+                ModelFramework.update!(Bound(m, merge(own, read), mesh)) # a mesh is its own region
                 @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
         end

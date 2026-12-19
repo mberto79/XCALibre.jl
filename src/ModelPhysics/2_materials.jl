@@ -102,7 +102,7 @@ function derived!(m::Bound{<:IdealGas{<:Any,<:Sutherland}})
     foreach_cell(nu) do i
         @inbounds nu[i] = law(T[i])/rho[i]
     end
-    interpolate!(nuf, nu)
+    interpolate!(mesh(m.region), nuf, nu)
 end
 
 # NEW SECTION: pointwise answers

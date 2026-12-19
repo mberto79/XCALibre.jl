@@ -151,7 +151,7 @@ function compressible_start!(solver)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
     interpolate!(Uface)
-    first_flux!(mdotf, model.momentum, mesh, Uface.result, rhof)
+    first_flux!(mdotf, model.momentum, mesh, Uface, rhof)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)
@@ -177,7 +177,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
-    interpolate!(rhorDf, rDt, Linear(), nothing, boundaries.U)
+    interpolate!(U_eqn.mesh, rhorDf, rDt, Linear(), nothing, boundaries.U)
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)
@@ -185,14 +185,14 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     Hvf = Hvface.result
 
     if model.fluid isa Compressible
-        flux!(pconv, Hvf)
+        flux!(Hvface.mesh, pconv, Hvf)
         copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
         @. pconv.values *= Psif.values
         @. mdotf.values *= rhof.values
         interpolate!(pface)
         @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
     else
-        flux!(mdotf, Hvf)
+        flux!(Hvface.mesh, mdotf, Hvf)
         @. mdotf.values *= rhof.values
     end
     consistent_faces!(solver.params, solver)
@@ -203,7 +203,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
     model.fluid isa Compressible && (interpolate!(pface);
-        add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
+        add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
@@ -221,9 +221,9 @@ consistent_faces!(::CSIMPLE, solver) = nothing
 consistent_cells!(::CSIMPLE, solver) = nothing
 consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn)
 function consistent_faces!(::CSIMPLEC, s)
-    (; model, mdotf, rDt, rD, p, pf, pface, config) = s
+    (; model, mdotf, rDt, rD, p, pf, pface) = s
     model.fluid isa Compressible || interpolate!(pface) # the compressible flux already did
-    consistent_flux!(mdotf, model.fluid.rhof, rDt, rD, p, pf, config)
+    consistent_flux!(pface.mesh, mdotf, model.fluid.rhof, rDt, rD, p, pf)
 end
 consistent_cells!(::CSIMPLEC, s) = consistent_H!(s.Hv, s.rDt, s.rD, s.∇p, s.config)
 

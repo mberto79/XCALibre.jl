@@ -85,7 +85,7 @@ function setup(::FilmPISO, state)
     gravityTangent = VectorField(mesh)
     gNormalf = FaceScalarField(mesh)
 
-    on_geometry!(state.region, () -> initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config))
+    on_geometry!(state.region, () -> initialise_film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, coeffs.gravity, config))
 
     mesh_boundaries = get_boundaries(mesh.boundaries)
     wetting_BCs = [
@@ -100,14 +100,12 @@ function setup(::FilmPISO, state)
     # the time-step limits read the initial film state
     time = state.region.clock.time
     bound_h_nonnegative!(h, config)
-    update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
-    update_capillary_face_wetting!(wcf, w, wf, config)
+    update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
+    update_capillary_face_wetting!(mesh, wcf, w, wf, config)
     Pg = zero(TF) # Test Pg term set to zero, as the gradient is found this value doesn't matter
-    update_film_pressure_fields!(
-        Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+    update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
         boundaries.h, rho.values[1], coeffs.σ, gNormalf, time, config)
-    update_film_fluxes!(
-        phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
+    update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, config, phif_U, profile_factor)
     # the end of a step computes them for the next (start! only for the first)
     foreach(((n, f),) -> restart_data!(state.region, n, f),
@@ -140,6 +138,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, Pg, dt_control) = solver
     (; inner_loops) = solver.params
+    mesh = model.domain
     (; boundaries) = config
     clock = solver.region.clock
     time = clock.time
@@ -161,15 +160,13 @@ function iterate!(solver::Bound{<:FilmPISO})
             tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
             surfaceNormal, config; include_hydrostatic=false, include_surface=false
         )
-        update_film_fluxes!(
-            phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
+        update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
             boundaries.U, boundaries.h, time, config, phif_U, profile_factor
         )
 
         getDf!(Df, rDf, hf, wcf, gNormalf, config)
         zero_film_correction_flux!(Df, boundaries.U, config)
-        update_film_surface_flux!(
-            filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
+        update_film_surface_flux!(mesh, filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
             P_surf, P_surff, rho.values[1], config
         )
         zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
@@ -179,11 +176,10 @@ function iterate!(solver::Bound{<:FilmPISO})
         relax!(h_eqn; final=i == inner_loops)
 
         bound_h_nonnegative!(h, config)
-        update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
-        update_capillary_face_wetting!(wcf, w, wf, config)
+        update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
+        update_capillary_face_wetting!(mesh, wcf, w, wf, config)
 
-        update_film_pressure_fields!(
-            Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+        update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
             boundaries.h, rho.values[1],
             coeffs.σ, gNormalf, time, config
         )
@@ -198,16 +194,14 @@ function iterate!(solver::Bound{<:FilmPISO})
             tempU, Hv, h, ∇P_hydr, ∇P_surf, P_hydrf, P_surff, rD, rho.values[1],
             surfaceNormal, config; include_hydrostatic=false, include_surface=false
         )
-        update_film_fluxes!(
-            phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
+        update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
             boundaries.U, boundaries.h, time, config, phif_U, profile_factor
         )
-        update_film_surface_flux!(
-            filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
+        update_film_surface_flux!(mesh, filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, boundaries.h,
             P_surf, P_surff, rho.values[1], config
         )
         zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, config)
-        correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
+        correct_film_flux2!(mesh, phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, boundaries.h, time, config)
     end
 
     update_film_viscous_source!(nu_h, nu, h, coeffs.h_floor, config)
@@ -215,8 +209,8 @@ function iterate!(solver::Bound{<:FilmPISO})
 
     grad!(∇PL)
 
-    update_wetting_fields!(w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
-    update_capillary_face_wetting!(wcf, w, wf, config)
+    update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time, config)
+    update_capillary_face_wetting!(mesh, wcf, w, wf, config)
 
     apply_wetting_to_velocity!(U, w, config)
 
@@ -236,9 +230,7 @@ function iterate!(solver::Bound{<:FilmPISO})
     nothing
 end
 
-function initialise_film_geometry!(surfaceNormal, gravityTangent, gNormalf, G, config)
-    (; mesh) = surfaceNormal
-
+function initialise_film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, G, config)
     launch!(_initialise_film_cell_geometry!, length(mesh.cells),
         surfaceNormal, gravityTangent, mesh.cells, mesh.cell_nodes, mesh.nodes, G)
 
@@ -313,13 +305,12 @@ end
     end
 end
 
-function update_film_pressure_fields!(
-    Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
+function update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h,
     hBCs, rho, σ, gNormalf, time, config
 )
-    surface_gradient!(Δh.flux, hf, h, hBCs, time, config)
+    surface_gradient!(mesh, Δh.flux, hf, h, hBCs, time, config)
     div!(Δh)
-    interpolate!(Δhf, Δh.result)
+    interpolate!(mesh, Δhf, Δh.result)
 
     launch!(_update_film_pressure_cells!, length(h), P_surf, Δh, σ)
 
@@ -355,15 +346,14 @@ end
     end
 end
 
-function update_film_fluxes!(
-    phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, config,
+function update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, config,
     scaledFlux, scale
 )
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, UBCs, time, config)
-    flux!(mdotf, Uf)
+    interpolate!(mesh, Uf, U)
+    correct_boundaries!(mesh, Uf, U, UBCs, time, config)
+    flux!(mesh, mdotf, Uf)
     apply_film_boundary_flux_policy!(mdotf, hBCs, config)
-    apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
+    apply_wetted_velocity_flux!(mesh, filmVelocityFlux, mdotf, w, wf, config)
     apply_film_flux!(phif, scaledFlux, filmVelocityFlux, hf, scale, config)
 end
 
@@ -429,11 +419,11 @@ end
     end
 end
 
-function update_wetting_fields!(w, wf, h, wBCs, h_crit, time, config)
-    update_wetting_fields!(w, wf, h, wBCs, h_crit, efm_wetting_mode(), time, config)
+function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, time, config)
+    update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, efm_wetting_mode(), time, config)
 end
 
-function update_wetting_fields!(w, wf, h, wBCs, h_crit, wetting_mode, time, config)
+function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, wetting_mode, time, config)
     wetting_mode = efm_wetting_mode(wetting_mode)
     ndrange = length(w)
     if wetting_mode === Val(:allwet)
@@ -444,8 +434,8 @@ function update_wetting_fields!(w, wf, h, wBCs, h_crit, wetting_mode, time, conf
         launch!(_update_wetting_field!, ndrange, w, h, h_crit)
     end
 
-    interpolate!(wf, w)
-    correct_boundaries!(wf, w, wBCs, time, config)
+    interpolate!(mesh, wf, w)
+    correct_boundaries!(mesh, wf, w, wBCs, time, config)
     clamp_face_wetting!(wf, config)
 end
 
@@ -513,9 +503,9 @@ end
     end
 end
 
-function update_capillary_face_wetting!(wcf, w, wf, config)
+function update_capillary_face_wetting!(mesh, wcf, w, wf, config)
     launch!(_update_capillary_face_wetting!, length(wcf),
-        wcf, w, wf, length(w.mesh.boundary_cellsID), wcf.mesh.faces)
+        wcf, w, wf, length(mesh.boundary_cellsID), mesh.faces)
 end
 
 @kernel function _update_capillary_face_wetting!(wcf, w, wf, n_bfaces, faces)
@@ -568,9 +558,9 @@ end
     end
 end
 
-function apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, config)
+function apply_wetted_velocity_flux!(mesh, filmVelocityFlux, mdotf, w, wf, config)
     launch!(_apply_wetted_velocity_flux!, length(filmVelocityFlux),
-        filmVelocityFlux, mdotf, w, wf, length(w.mesh.boundary_cellsID), filmVelocityFlux.mesh.faces)
+        filmVelocityFlux, mdotf, w, wf, length(mesh.boundary_cellsID), mesh.faces)
 end
 
 @kernel function _apply_wetted_velocity_flux!(filmVelocityFlux, mdotf, w, wf, n_bfaces, faces)
@@ -616,8 +606,7 @@ end
     end
 end
 
-function correct_film_surface_flux!(phif, rDf, hf, wf, P_surf, P_surff, rho, config)
-    (; mesh) = phif
+function correct_film_surface_flux!(mesh, phif, rDf, hf, wf, P_surf, P_surff, rho, config)
     (; faces, boundary_cellsID) = mesh
 
     n_bfaces = length(boundary_cellsID)
@@ -633,12 +622,11 @@ function correct_film_surface_flux!(phif, rDf, hf, wf, P_surf, P_surff, rho, con
     end
 end
 
-function update_film_surface_flux!(
-    filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, hBCs,
+function update_film_surface_flux!(mesh, filmSurfaceFlux, rDf, hf, wf, w, filmVelocityFlux, hBCs,
     P_surf, P_surff, rho, config
 )
-    correct_film_surface_flux!(filmSurfaceFlux, rDf, hf, wf, P_surf, P_surff, rho, config)
-    apply_donor_wetting_to_flux!(filmSurfaceFlux, w, wf, config)
+    correct_film_surface_flux!(mesh, filmSurfaceFlux, rDf, hf, wf, P_surf, P_surff, rho, config)
+    apply_donor_wetting_to_flux!(mesh, filmSurfaceFlux, w, wf, config)
     limit_dirichlet_correction_flux!(filmSurfaceFlux, filmVelocityFlux, hBCs, config)
 end
 
@@ -727,9 +715,9 @@ end
     end
 end
 
-function apply_donor_wetting_to_flux!(faceFlux, w, wf, config)
+function apply_donor_wetting_to_flux!(mesh, faceFlux, w, wf, config)
     launch!(_apply_donor_wetting_to_flux!, length(faceFlux),
-        faceFlux, w, wf, length(w.mesh.boundary_cellsID), faceFlux.mesh.faces)
+        faceFlux, w, wf, length(mesh.boundary_cellsID), mesh.faces)
 end
 
 @kernel function _apply_donor_wetting_to_flux!(faceFlux, w, wf, n_bfaces, faces)
@@ -777,9 +765,7 @@ end
 end
 
 function bound_h_nonnegative!(h, config)
-    (; cells) = h.mesh
-
-    launch!(_bound_h_nonnegative!, length(cells), h)
+    launch!(_bound_h_nonnegative!, length(h), h)
 end
 
 @kernel function _bound_h_nonnegative!(h)
@@ -906,8 +892,7 @@ end
     end
 end
 
-function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, time, config)
-    (; mesh) = phif
+function correct_film_flux2!(mesh, phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, time, config)
     (; faces, boundary_cellsID) = mesh
 
     h = h_eqn.unknown
@@ -916,7 +901,7 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
 
-    apply_film_convection_flux!(phif, convection_term, h, config)
+    apply_film_convection_flux!(mesh, phif, convection_term, h, config)
 
     if n_bfaces > 0
         launch!(_add_face_flux!, n_bfaces, phif, filmSurfaceFlux)
@@ -927,16 +912,16 @@ function correct_film_flux2!(phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs, 
     end
 
     for hBC in hBCs
-        correct_film_flux_boundary!(phif, hf, h, Df, hBC, time, config)
+        correct_film_flux_boundary!(mesh, phif, hf, h, Df, hBC, time, config)
     end
 
-    apply_donor_wetting_to_flux!(phif, w, wf, config)
+    apply_donor_wetting_to_flux!(mesh, phif, w, wf, config)
     limit_dirichlet_total_flux!(phif, convection_term.flux, hBCs, config)
     apply_film_boundary_flux_policy!(phif, hBCs, config)
 end
 
-function apply_film_convection_flux!(phif, convection_term, h, config)
-    (; cells, faces, boundary_cellsID) = phif.mesh
+function apply_film_convection_flux!(mesh, phif, convection_term, h, config)
+    (; cells, faces, boundary_cellsID) = mesh
     n_bfaces = length(boundary_cellsID)
     n_ifaces = length(faces) - n_bfaces
     n_ifaces == 0 && return nothing
@@ -975,10 +960,9 @@ end
     end
 end
 
-correct_film_flux_boundary!(phif, hf, h, Df, hBC, time, config) = nothing
+correct_film_flux_boundary!(mesh, phif, hf, h, Df, hBC, time, config) = nothing
 
-function correct_film_flux_boundary!(phif, hf, h, Df, hBC::AbstractDirichlet, time, config)
-    (; mesh) = phif
+function correct_film_flux_boundary!(mesh, phif, hf, h, Df, hBC::AbstractDirichlet, time, config)
     (; faces, boundary_cellsID) = mesh
     launch!(_correct_film_flux_dirichlet_boundary!, length(patch_faces(hBC)),
         phif, hf, h, Df, faces, boundary_cellsID, patch_faces(hBC))

@@ -37,13 +37,13 @@ function setup(::HeatConduction, state)
         Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
         name=:T, region=state.region, bcs=boundaries.T, schemes, solver=solvers, runtime, relaxation=nothing,
         petsc_options)
-    interpolate!(Tf, T)
+    interpolate!(model.domain, Tf, T)
     (; T_eqn, model)
 end
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
 courant_criteria(::Bound{<:HeatConduction}) = () # no velocity: its models' max_dt limit the step
-start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.model.energy.T); foreach(derived!, solver.models))
+start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.region, solver.model.energy.T); foreach(derived!, solver.models))
 
 function iterate!(solver::Bound{<:HeatConduction})
     solve!(solver.T_eqn)

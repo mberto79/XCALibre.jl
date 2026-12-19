@@ -77,7 +77,7 @@ function setup(algorithm::VOFPISO, state)
     ghf = model.fluid.physics_properties.gravity.ghf
     g = model.fluid.physics_properties.gravity.g
     check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
-    on_geometry!(state.region, () -> (compute_gh!(gh, g, config); compute_ghf!(ghf, g, config)))
+    on_geometry!(state.region, () -> (compute_gh!(mesh, gh, g); compute_ghf!(mesh, ghf, g)))
 
 
     U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
@@ -186,6 +186,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     secondary = 3 - main
     clock = solver.region.clock
     time, dt = clock.time, clock.dt
+    mesh = model.domain
 
     update_models!(solver, BeforeFlow())
 
@@ -201,8 +202,8 @@ function iterate!(solver::Bound{<:VOFPISO})
                     phases[main].rho, phases[secondary].rho, phases[main].mu,
                     diameter, tau_d_field, config)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t, config)
-        drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, boundaries.U)
-        face_dot_Sf!(Urdotf, Urf, config)
+        drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, boundaries.U)
+        face_dot_Sf!(mesh, Urdotf, Urf)
     end
 
     # Bounded alpha eqn. transport via MULES
@@ -222,12 +223,12 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Drift flux divergence (Mixture only)
     mp_model isa Mixture &&
-        div_slip_outer!(mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf, config)
+        div_slip_outer!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
     update_models!(solver, AfterPhase())
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
-    face_term!(pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
-    reconstruct!(∇p_rgh.result, pressure_force_face, moments, config)
+    face_term!(mesh, pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
+    reconstruct!(mesh, ∇p_rgh.result, pressure_force_face, moments)
 
     solve!(U_eqn, -∇p_rgh)
 
@@ -237,7 +238,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
         ddt_correction!(mdotf, rD, rDf, U_eqn)
-        face_term!(phi_gf, jump_flux, boundaries.p_rgh, body_jump) # body-force flux -rD_f A_f ∂J/∂n
+        face_term!(mesh, phi_gf, jump_flux, boundaries.p_rgh, body_jump) # body-force flux -rD_f A_f ∂J/∂n
         @. phi_gf = -phi_gf*rDf
         @. mdotf.values += phi_gf.values
         div!(div_Hv)
@@ -245,9 +246,9 @@ function iterate!(solver::Bound{<:VOFPISO})
         solve!(p_eqn; reference=pref)
 
         correct_mass_flux!(mdotf, p_eqn, config)
-        face_term!(∇p_rghf_deconstructed, jump_flux, boundaries.p_rgh, p_jump) # Rhie-Chow face pressure gradient
+        face_term!(mesh, ∇p_rghf_deconstructed, jump_flux, boundaries.p_rgh, p_jump) # Rhie-Chow face pressure gradient
         @. ∇p_rghf_deconstructed = (phi_gf - (∇p_rghf_deconstructed*rDf + correction))/(rDf + eps(eltype(rDf.values)))
-        reconstruct!(∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments, config)
+        reconstruct!(mesh, ∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments)
         @. U = Hv + rD*∇p_rghf_reconstructed
     end
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
@@ -285,14 +286,14 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     (; schemes, boundaries) = config
     mesh = model.domain
 
-    alpha_compression_flux!(mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
+    alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, boundaries.alpha)
 
-    interpolate!(alphaf_upwind, alpha, Upwind(), mdotf, boundaries.alpha, time)
-    interpolate!(alphaf_HO, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
+    interpolate!(mesh, alphaf_upwind, alpha, Upwind(), mdotf, boundaries.alpha, time)
+    interpolate!(mesh, alphaf_HO, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
-    antidiffusive_alpha_flux!(mp_model, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, boundaries.alpha, time)
+    antidiffusive_alpha_flux!(mesh, mp_model, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, boundaries.alpha, time)
 
     zero_boundary_faces!(phiAf, boundaries.alpha)
 
@@ -308,33 +309,33 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha.values = alpha_prev.values -
         dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
 
-    interpolate!(alphaf, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
+    interpolate!(mesh, alphaf, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
     return nothing
 end
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
-function drift_face_velocity!(Urf, Ur, ∇Ur, mdotf, BCs)
-    interpolate!(Urf, Ur, Linear(), nothing, BCs)
+function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
+    interpolate!(mesh, Urf, Ur, Linear(), nothing, BCs)
     grad!(∇Ur)
-    interpolate!(Urf, Ur, TVD(VanLeer()), mdotf, BCs; grad=∇Ur)
+    interpolate!(mesh, Urf, Ur, TVD(VanLeer()), mdotf, BCs; grad=∇Ur)
     zero_boundary_faces!(Urf, BCs)
 end
 
-function alpha_compression_flux!(::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config)
-    interpolate!(∇alphaf, ∇alpha.result, Linear(), nothing, config.boundaries.alpha)
-    compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
+function alpha_compression_flux!(mesh, ::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
+    interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
+    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
 end
-alpha_compression_flux!(::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, config) = nothing
+alpha_compression_flux!(mesh, ::Mixture, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs) = nothing
 
 # high-order alpha flux less the low-order one
-antidiffusive_alpha_flux!(::VOF, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time) =
+antidiffusive_alpha_flux!(mesh, ::VOF, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time) =
     @. phiAf.values = mdotf.values * alphaf_HO.values +
                         phirf.values * alphaf_HO.values * (1.0 - alphaf_HO.values) - phiLf.values
 
 # drift flux of the dispersed phase 1 - α with α upwind by the drift flux's own sign, as OpenFOAM's driftFlux
-function antidiffusive_alpha_flux!(::Mixture, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
+function antidiffusive_alpha_flux!(mesh, ::Mixture, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
     (; Urdotf, alphaf_drift) = mixture
-    interpolate!(alphaf_drift, alpha, Upwind(), Urdotf, BCs, time)
+    interpolate!(mesh, alphaf_drift, alpha, Upwind(), Urdotf, BCs, time)
     @. phiAf.values = mdotf.values * alphaf_HO.values -
                         Urdotf.values * alphaf_drift.values * (1.0 - alphaf_drift.values) - phiLf.values
 end
@@ -365,13 +366,14 @@ blend_rhoPhi!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
 function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf,
                            grad_alpha_mag, time, config)
     (; alpha, alphaf) = model.fluid
-    (; schemes, boundaries) = config
+    (; boundaries) = config
+    mesh = model.domain
     grad!(∇alpha)
-    interpolate!(∇alphaf, ∇alpha.result, Linear(), nothing, boundaries.alpha)
-    nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
-    div!(Div(nhatf_prep; mesh=model.domain, result=kappa))
-    cell_grad_magnitude!(grad_alpha_mag, ∇alpha, config)
-    interpolate_weighted!(kappaf, kappa, grad_alpha_mag, config)
+    interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, boundaries.alpha)
+    nhat_prep!(mesh, nhatf_prep, ∇alphaf, boundaries.alpha)
+    div!(Div(nhatf_prep; mesh, result=kappa))
+    cell_grad_magnitude!(grad_alpha_mag, ∇alpha)
+    interpolate_weighted!(mesh, kappaf, kappa, grad_alpha_mag, boundaries.alpha)
     return nothing
 end
 
@@ -401,12 +403,12 @@ end
 
 
 """
-    compute_gh!(gh, g, config)
+    compute_gh!(mesh, gh, g)
 
 Computes `g . x` at cell centres. Used for hydrostatic pressure reconstruction.
 """
-function compute_gh!(gh, g, config)
-    cells = gh.mesh.cells
+function compute_gh!(mesh, gh, g)
+    cells = mesh.cells
     launch!(_compute_gh!, length(gh), gh, g, cells)
 end
 @kernel inbounds=true function _compute_gh!(gh, g, cells)
@@ -417,12 +419,12 @@ end
 
 
 """
-    compute_ghf!(ghf, g, config)
+    compute_ghf!(mesh, ghf, g)
 
 Computes `g . x` at face centres.
 """
-function compute_ghf!(ghf, g, config)
-    faces = ghf.mesh.faces
+function compute_ghf!(mesh, ghf, g)
+    faces = mesh.faces
     launch!(_compute_ghf!, length(ghf), ghf, g, faces)
 end
 @kernel inbounds=true function _compute_ghf!(ghf, g, faces)
@@ -434,7 +436,7 @@ end
 
 
 """
-    reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
+    reconstruct!(mesh, phi::VectorField, psif::FaceScalarField, moments)
 
 Least-squares reconstruction of a cell-centred vector field `phi` from a
 face-normal scalar field `psif`. Both internal and boundary faces contribute to
@@ -442,8 +444,7 @@ the least-squares system. `moments` is a preallocated `(ncells, 9)` scratch
 array. Required for discretisation consistency.
 
 """
-function reconstruct!(phi::VectorField, psif::FaceScalarField, moments, config)
-    mesh = phi.mesh
+function reconstruct!(mesh, phi::VectorField, psif::FaceScalarField, moments)
     (; cells, cell_faces, faces) = mesh
 
     ndrange = length(cells)
@@ -594,7 +595,7 @@ function mules_limit!(mp_model::AbstractMultiphaseModel,
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
             alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
 
-    face_term!(phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
+    face_term!(mesh, phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
 end
 
 function mules_set_bounds!(::Mixture, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, config)
@@ -605,7 +606,7 @@ function mules_set_bounds!(::VOF, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh
     (; cells, cell_faces, faces) = mesh
     launch!(_mmp_mules_stencil_bounds!, length(cells),
         cells, cell_faces, faces, alpha_prev, alphaMaxLocal, alphaMinLocal)
-    connection_loop!(_mules_widen_bounds!, config.boundaries.alpha, alpha_prev, alphaMaxLocal, alphaMinLocal)
+    connection_loop!(_mules_widen_bounds!, mesh, config.boundaries.alpha, alpha_prev, alphaMaxLocal, alphaMinLocal)
 end
 
 @kernel inbounds=true function _mmp_mules_hard_bounds!(alphaMaxLocal, alphaMinLocal)
@@ -723,18 +724,18 @@ end
 
 
 """
-    compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
+    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
 
 Anti-diffusive compression face flux:
 
     phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
 """
-function compression_flux!(phirf, ∇alphaf, mdotf, C_alpha, config)
-    area = phirf.mesh.faces.area
+function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
+    area = mesh.faces.area
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
     phimax = maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)))
-    face_term!(phirf, _compression_flux, config.boundaries.alpha, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
+    face_term!(mesh, phirf, _compression_flux, BCs, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 
 @inline _phi_over_S(phi, area) = abs(phi) / (area + eps(typeof(phi)))
@@ -750,16 +751,13 @@ end
 end
 
 """
-    cell_grad_magnitude!(mag_field, grad, config)
+    cell_grad_magnitude!(mag_field, grad)
 
 Cell-centred `|∇alpha|` from a gradient field, used as the |∇alpha|-weighted face
 interpolation weight for kappa_f so that near wall cells with small |∇alpha| don't
 ruin the surface-tension force.
 """
-function cell_grad_magnitude!(mag_field, grad, config)
-    mesh = mag_field.mesh
-    launch!(_cell_grad_magnitude!, length(mesh.cells), mag_field, grad.result)
-end
+cell_grad_magnitude!(mag_field, grad) = launch!(_cell_grad_magnitude!, length(mag_field), mag_field, grad.result)
 
 @kernel inbounds=true function _cell_grad_magnitude!(mag_field, grad_result)
     i = @index(Global)
@@ -767,15 +765,14 @@ end
 end
 
 """
-    interpolate_weighted!(phif, phi, weight_field, config)
+    interpolate_weighted!(mesh, phif, phi, weight_field, BCs)
 
 Weighted face interpolation: `phif[f] = (phi_c1·w_c1 + phi_c2·w_c2) /
 (w_c1 + w_c2)`. With `w = |∇alpha|` it preserves kappa_f at interfaces and zeros
 it in bulk where kappa is noisy.
 """
-function interpolate_weighted!(phif::FaceScalarField, phi::ScalarField,
-                                 weight_field::ScalarField, config)
-    face_term!(phif, _weighted_value, config.boundaries.alpha, phi, weight_field; partner=identity)
+function interpolate_weighted!(mesh, phif::FaceScalarField, phi::ScalarField, weight_field::ScalarField, BCs)
+    face_term!(mesh, phif, _weighted_value, BCs, phi, weight_field; partner=identity)
 end
 
 @inline function _weighted_value(fID, c1, c2, delta, faces, phi, w)
@@ -786,12 +783,11 @@ end
 end
 
 """
-    nhat_prep!(nhatf_prep, alpha, ∇alphaf, config)
+    nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs)
 
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
-nhat_prep!(nhatf_prep, alpha, ∇alphaf, config) =
-    face_term!(nhatf_prep, _nhat, config.boundaries.alpha, ∇alphaf; partner=identity)
+nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, BCs, ∇alphaf; partner=identity)
 
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
 @inline function _nhat(fID, c1, c2, delta, faces, ∇alphaf)
@@ -894,8 +890,7 @@ turbulent_dispersion!(Ur, alpha, ∇alpha, ::Union{Nothing,Declared{<:Laminar}},
     Ur[i] = Ur[i] + @SVector [coef*gx, coef*gy, coef*gz]
 end
 
-function face_dot_Sf!(phidotf, phif, config)
-    mesh  = phidotf.mesh
+function face_dot_Sf!(mesh, phidotf, phif)
     faces = mesh.faces
     launch!(_face_dot_Sf!, length(faces), phidotf, phif, faces)
 end
@@ -912,8 +907,7 @@ end
     (af * (one(TF) - af) * (rho1f[i] + rho2f[i])) / (rhof[i] + eps(TF))
 end
 
-function div_slip_outer!(vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf, config)
-    mesh = vector.mesh
+function div_slip_outer!(mesh, vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf)
     (; cells, cell_nsign, cell_faces, faces) = mesh
 
     launch!(div_slip_outer_kernel!, length(cells),

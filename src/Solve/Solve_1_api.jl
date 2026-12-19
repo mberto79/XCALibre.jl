@@ -306,16 +306,16 @@ _laplacian_scheme(s) = _scheme(s)
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
 # initial one of x₀ independent of the solve
-function solve_system!(phiEqn::ModelEquation, setup, result, component, config)
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component, config)
     res = residual(phiEqn, component, config)
-    iterations, converged = _solve_system!(_solve_path(setup), phiEqn, setup, result, component, config)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component, config)
     res, residual(phiEqn, component, config), iterations, converged
 end
 
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, phiEqn, setup, result, component, config)
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component, config)
 
     (; itmax, atol, rtol) = setup
     precon = phiEqn.preconditioner
@@ -323,7 +323,7 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     (; x) = solver
     
     (; hardware) = config
-    (; values, mesh) = result
+    (; values) = result
     
     A = _A(phiEqn)
     opA = A
@@ -357,12 +357,12 @@ function _solve_system!(::FullPrecision, phiEqn, setup, result, component, confi
     return iterations, converged
 end
 
-function _solve_system!(::AbstractMixedPrecision, phiEqn, setup, result, component, config)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component, config)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
-    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, result.mesh)
+    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, mesh)
     converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
     return iterations, converged
 end
@@ -444,13 +444,13 @@ end
 end
 
 """
-    relax!(phi, phi0, alpha)
+    relax!(mesh, phi, phi0, alpha)
 
-Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)`; ghost cells are exchanged.
+Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)` on `mesh`; ghost cells are exchanged.
 """
-function relax!(phi, phi0, alpha)
+function relax!(mesh, phi, phi0, alpha)
     launch!(explicit_relaxation_kernel!, length(phi), phi, phi0, alpha)
-    exchange!(phi)
+    exchange!(mesh, phi)
 end
 
 @kernel function explicit_relaxation_kernel!(phi, phi0, alpha)

@@ -23,7 +23,7 @@ import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
-using XCALibre.Simulate: region_mesh, region_clock, region_boundaries
+using XCALibre.Simulate: mesh, region_mesh, region_clock, region_boundaries
 
 
 include("Calculate_0_gradient.jl")
@@ -38,7 +38,6 @@ include("Calculate_1_face_jumps.jl")
 include("Calculate_1_least_squares.jl")
 include("Calculate_2_interpolation.jl")
 include("Calculate_4_wall_distance.jl")
-include("Calculate_5_surface_normal_gradient.jl")
 include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
 include("Calculate_8_nodes.jl")

@@ -2,6 +2,7 @@ module Simulate
 
 using XCALibre.Mesh
 using XCALibre.Fields
+import XCALibre.Fields: exchange!
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: first_pass, last_pass
 export Clock, StepData # defined with the Time terms that read them

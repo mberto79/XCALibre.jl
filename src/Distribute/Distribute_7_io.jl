@@ -342,6 +342,6 @@ function Driver.read_output!(dm::DistributedMesh, dir, fields; cell)
             end
         end
     end
-    cell && foreach(((_, f),) -> exchange!(f), read)
+    cell && foreach(((_, f),) -> exchange!(dm, f), read)
     _read_uniform_time(joinpath(dir, "uniform", "time"))
 end

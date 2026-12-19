@@ -72,7 +72,7 @@ _inner_rtol(s::MixedPETScSolver) = max(s.rtol, Solve._attainable_rtol(MixedF32()
 function _correct!(deqn, result, component, target; solve=true)
     s, eqn = deqn.solver, deqn.eqn
     values = result.values
-    exchange!(result, get_phi(eqn).mesh)
+    exchange!(deqn.mesh, result)
     A = _A(eqn)
     launch!(Solve._mixed_residual!, s.n_owned,
         s.r, s.w, s.nzval, _rowptr(A), _colval(A), _nzval(A), eqn.equation.diag_nz, values, _b(eqn, component))

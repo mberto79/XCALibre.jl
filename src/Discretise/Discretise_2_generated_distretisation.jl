@@ -5,19 +5,15 @@ _time_flux(eqn) = _flux_of(find_term(Time, eqn.model.terms))
 _flux_of(::Nothing) = nothing
 _flux_of(t) = t.flux
 
-_float_type(eqn) = value_type(eqn.model.terms[1].phi.mesh)
-
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
 _assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
 
-function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(_float_type(eqn)), extra=()
+function discretise!(mesh,
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:VectorModel,M,E,S,P}
     prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
     step = StepData(clock)
 
-    # Retrieve variabels for defition
-    mesh = eqn.model.terms[1].phi.mesh
     model = eqn.model
 
     # Sparse array and b accessor call
@@ -81,15 +77,13 @@ end
     end
 end
 
-function discretise!(
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(_float_type(eqn)), extra=()
+function discretise!(mesh,
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
     prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
     step = StepData(clock)
 
-    # Retrieve variabels for defition
-    mesh = eqn.model.terms[1].phi.mesh
     model = eqn.model
 
     # Sparse array and b accessor call

@@ -70,7 +70,7 @@ function _bc_checks(bc, vector, user, schemes, TF)
         mdotf.values .= [TF(0.7)*n[1]*a + TF(0.3)*n[2]*a for (n, a) ∈ zip(mesh.faces.normal, mesh.faces.area)]
         sp.values .= TF(0.5)
         _fill!(φ, φP)
-        @test all(_finite, _assembled(s, mdotf, sp, φ, bcs, clock))
+        @test all(_finite, _assembled(mesh, s, mdotf, sp, φ, bcs, clock))
     end
     c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], data, step)
     c === nothing || @testset "constant solution kept" begin
@@ -78,7 +78,7 @@ function _bc_checks(bc, vector, user, schemes, TF)
         sp.values .= zero(TF)
         _fill!(φ, c)
         scale = maximum(abs, c)*maximum(mesh.faces.area)/minimum(mesh.faces.delta)
-        @test all(r -> maximum(abs, r) <= 1000eps(TF)*scale, _residuals(first(schemes), mdotf, sp, φ, bcs, clock))
+        @test all(r -> maximum(abs, r) <= 1000eps(TF)*scale, _residuals(mesh, first(schemes), mdotf, sp, φ, bcs, clock))
     end
 end
 
@@ -103,8 +103,8 @@ _terms(s, mdotf, sp, φ) = Time{Euler}(φ) + Divergence(s, mdotf, φ) - Laplacia
 const BC_HOST = (; hardware=Hardware(backend=CPU(), workgroup=64))
 
 # matrix values and right-hand sides of the assembled equation with its boundary rows
-_assembled(s, mdotf, sp, φ, bcs, clock) = reduce(vcat, ([nz; b] for (nz, b, _) ∈ _assemble(s, mdotf, sp, φ, bcs, clock)))
-_residuals(s, mdotf, sp, φ, bcs, clock) = [r for (_, _, r) ∈ _assemble(s, mdotf, sp, φ, bcs, clock)]
+_assembled(mesh, s, mdotf, sp, φ, bcs, clock) = reduce(vcat, ([nz; b] for (nz, b, _) ∈ _assemble(mesh, s, mdotf, sp, φ, bcs, clock)))
+_residuals(mesh, s, mdotf, sp, φ, bcs, clock) = [r for (_, _, r) ∈ _assemble(mesh, s, mdotf, sp, φ, bcs, clock)]
 
 # matrix values, right-hand side and A v - b for the values v of the unknown
 function _rows(A, b, v)
@@ -113,19 +113,19 @@ function _rows(A, b, v)
     copy(nzval), copy(b), r
 end
 
-function _assemble(s, mdotf, sp, φ::ScalarField, bcs, clock)
-    eqn = (_terms(s, mdotf, sp, φ) == Source(ConstantScalar(zero(eltype(φ.values))))) → ScalarEquation(φ, bcs)
-    discretise!(eqn, φ, BC_HOST; clock)
-    apply_boundary_conditions!(eqn, bcs, nothing, clock.time, BC_HOST)
+function _assemble(mesh, s, mdotf, sp, φ::ScalarField, bcs, clock)
+    eqn = (_terms(s, mdotf, sp, φ) == Source(ConstantScalar(zero(eltype(φ.values))))) → ScalarEquation(mesh, bcs)
+    discretise!(mesh, eqn, φ, BC_HOST; clock)
+    apply_boundary_conditions!(mesh, eqn, bcs, nothing, clock.time, BC_HOST)
     [_rows(_A(eqn), eqn.equation.b, φ.values)]
 end
 
-function _assemble(s, mdotf, sp, U::VectorField, bcs, clock)
-    eqn = (_terms(s, mdotf, sp, U) == Source(VectorField(_mesh(U)))) → VectorEquation(U, bcs)
-    discretise!(eqn, U, BC_HOST; clock)
+function _assemble(mesh, s, mdotf, sp, U::VectorField, bcs, clock)
+    eqn = (_terms(s, mdotf, sp, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bcs)
+    discretise!(mesh, eqn, U, BC_HOST; clock)
     map(((XDir(), :bx, U.x), (YDir(), :by, U.y), (ZDir(), :bz, U.z))) do (dir, b, c)
         update_equation!(eqn, BC_HOST)
-        apply_boundary_conditions!(eqn, bcs, dir, clock.time, BC_HOST)
+        apply_boundary_conditions!(mesh, eqn, bcs, dir, clock.time, BC_HOST)
         _rows(_A(eqn), getproperty(eqn.equation, b), c.values)
     end
 end

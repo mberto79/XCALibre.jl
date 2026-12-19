@@ -38,10 +38,9 @@ _rho_values(r::ConstantScalar) = r.values
 _rho_values(r) = r.values
 
 function _cn_operator(ψ, phi)
-    mesh = phi.mesh
     source = zero(phi)
     arrays() = map(similar, _components(source))
-    F = value_type(mesh)
+    F = value_type(phi)
     state = CNState(F(ψ), arrays(), arrays(), source, CNLevels(typemin(Int), 0))
     Time{CrankNicolson,typeof(state)}(state)
 end

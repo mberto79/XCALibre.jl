@@ -64,7 +64,7 @@ Time{T}(flux, phi) where T = Operator(
     )
 
 Time{T}(phi) where T = Operator(
-    ConstantScalar(one(_get_int(phi.mesh))), phi, 1, time_operator(T, phi)
+    ConstantScalar(one(value_type(phi))), phi, 1, time_operator(T, phi)
     )
 
 # a scheme instance as the parameter (the old spelling with `Schemes` fields) forwards to the instance form
@@ -246,8 +246,7 @@ end
 
 function _extend_matrix end
 
-ScalarEquation(phi::ScalarField, BCs) = begin
-    mesh = phi.mesh
+ScalarEquation(mesh::AbstractMesh, BCs) = begin
     nCells = length(mesh.cells)
     Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
@@ -286,8 +285,7 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
 end
 Adapt.@adapt_structure VectorEquation
 
-VectorEquation(psi::VectorField, BCs) = begin
-    mesh = psi.mesh
+VectorEquation(mesh::AbstractMesh, BCs) = begin
     nCells = length(mesh.cells)
     Tf = value_type(mesh)
     mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 

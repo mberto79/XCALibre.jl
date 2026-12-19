@@ -1,15 +1,14 @@
 export correct_boundaries!
 
 # face values of every patch, then the cell values BCs set in their cells (averaged over a cell's faces)
-function correct_boundaries!(phif, phi, BCs, time, config)
-    mesh = phif.mesh
+function correct_boundaries!(mesh, phif, phi, BCs, time, config)
     (; faces, cells, boundary_cellsID) = mesh
     launch!(_correct_boundaries!, length(boundary_cellsID), shared(BCs), phif, phi, faces, cells, boundary_cellsID, time)
     _dependent_faces!(dependent(BCs), phif, phi, faces, cells, boundary_cellsID, time)
     _cell_values!(phi, BCs, mesh)
 end
 
-_cell_values!(phi::AbstractScalarField, BCs::Tuple, mesh) = cell_average!(phi.values, ValueHook(), BCs, mesh) && exchange!(phi)
+_cell_values!(phi::AbstractScalarField, BCs::Tuple, mesh) = cell_average!(phi.values, ValueHook(), BCs, mesh) && exchange!(mesh, phi)
 _cell_values!(phi, BCs, mesh) = nothing
 
 @kernel function _correct_boundaries!(BCs, phif, phi, faces, cells, boundary_cellsID, time)

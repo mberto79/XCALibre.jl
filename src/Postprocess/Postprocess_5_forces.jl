@@ -151,8 +151,8 @@ function _boundary_values(region, name::Symbol)
 end
 
 function _set_boundary_values!((; φ, φf, bcs), region)
-    interpolate!(φf, φ)
-    correct_boundaries!(φf, φ, bcs, region.clock.time, region.numerics)
+    interpolate!(mesh(region), φf, φ)
+    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time, region.numerics)
 end
 
 function _surface_average(s, region, patch, weight)
@@ -165,9 +165,9 @@ end
 """
     volume_average(sim, field)
 
-The volume-weighted mean of the cell field `field` (a name) over the mesh, as `volume_average(φ, config)`.
+The volume-weighted mean of the cell field `field` (a name) over the mesh, as `volume_average(region, φ)`.
 """
-Calculate.volume_average(sim, field::Symbol) = (r = _region(sim); Calculate.volume_average(_region_field(r, field), r.numerics))
+Calculate.volume_average(sim, field::Symbol) = (r = _region(sim); Calculate.volume_average(r, _region_field(r, field)))
 
 _region(r::Region) = r
 _region(sim) = sim.region

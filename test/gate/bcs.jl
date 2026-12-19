@@ -65,7 +65,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     bcs = specialise(bind_data(assign(region=m, (U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
         Symmetry(:bottom), Zerogradient(:top)],)), (; U, mdotf), m).U, U, m, :U)
     eqn = (Divergence{Upwind}(mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
-        VectorEquation(U, bcs)
+        VectorEquation(m, bcs)
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.cells, m.boundary_cellsID, XCALibre.ModelFramework._colval(A),
         XCALibre.ModelFramework._rowptr(A), XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz, eqn.equation.bx, XDir(), 0.0)
@@ -242,9 +242,9 @@ function nf_laplace(mesh, BCs; time)
         schemes=(T=Schemes(laplacian=Linear),), runtime=Runtime(iterations=1, write_interval=-1, time_step=1),
         hardware=HOST.hardware, boundaries=(T=BCs,))
     T = ScalarField(mesh)
-    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(T, BCs)
-    discretise!(model, T, config)
-    apply_boundary_conditions!(model, BCs, nothing, time, config)
+    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, BCs)
+    discretise!(mesh, model, T, config)
+    apply_boundary_conditions!(mesh, model, BCs, nothing, time, config)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
 end
 
@@ -297,8 +297,8 @@ end
                     U=[Zerogradient(:left), Zerogradient(:right), Zerogradient(:bottom), NeumannFunction(:top, gv)]))
                 Tf, Uf = FaceScalarField(mesh), FaceVectorField(mesh)
                 Tf.values .= NaN; Uf.x.values .= NaN; Uf.y.values .= NaN; Uf.z.values .= NaN
-                correct_boundaries!(Tf, T, BCs.T, 3.0, HOST)
-                correct_boundaries!(Uf, U, BCs.U, 3.0, HOST)
+                correct_boundaries!(mesh, Tf, T, BCs.T, 3.0, HOST)
+                correct_boundaries!(mesh, Uf, U, BCs.U, 3.0, HOST)
                 for (i, fID) ∈ enumerate(top)
                     cID, δ = boundary_cellsID[fID], faces.delta[fID]
                     @test Tf[fID] ≈ T[cID] + δ*nf_gs(faces.centre[fID], 3.0, i)
@@ -437,9 +437,9 @@ function robin_equation(mesh, bcs, schemes, terms; fields=(;))
         schemes=(T=schemes,), runtime=Runtime(iterations=1, write_interval=1, time_step=1), hardware=HOST.hardware,
         boundaries=(T=bcs,))
     T = ScalarField(mesh)
-    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(T, bcs)
-    discretise!(eqn, T, config; clock=Clock(Float64; dt=1.0))
-    apply_boundary_conditions!(eqn, bcs, nothing, 0.0, config)
+    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
+    discretise!(mesh, eqn, T, config; clock=Clock(Float64; dt=1.0))
+    apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0, config)
     eqn.equation
 end
 

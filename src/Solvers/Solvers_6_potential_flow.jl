@@ -53,7 +53,7 @@ function potential_flow!(
         fill!(U.x.values, zero(TF)); fill!(U.y.values, zero(TF)); fill!(U.z.values, zero(TF))
     end
     # nothing has run before this call, so a distributed U still has unset ghosts
-    exchange!(U)
+    exchange!(mesh, U)
     flux!(phif, FaceView(U; mesh, bcs=boundaries.U, buffer=Uf, clock=Clock(TF; time=time_value)))
     div!(Div(phif; mesh, result=divphi))
 
@@ -62,11 +62,11 @@ function potential_flow!(
     residual = solve!(Phi_eqn; reference).initial_residual
     correct_mass_flux!(phif, Phi_eqn, potential_config)
     moments = KernelAbstractions.allocate(backend, TF, length(mesh.cells), 9)
-    reconstruct!(U, phif, moments, potential_config)
+    reconstruct!(mesh, U, phif, moments)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only
-    exchange!(U)
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time_value, potential_config)
+    exchange!(mesh, U)
+    interpolate!(mesh, Uf, U)
+    correct_boundaries!(mesh, Uf, U, boundaries.U, time_value, potential_config)
 
     return (; residual, flux=phif, potential=Phi)
 end

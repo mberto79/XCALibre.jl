@@ -228,7 +228,7 @@ time, fluid=nothing, solid=nothing, turbulence=nothing, energy=Energy{Isothermal
         turbulence = turbulence(domain)
     end
     boundary_info = boundary_map(domain)
-    Physics(
+    model = Physics(
         time,
         fluid,
         solid,
@@ -240,7 +240,12 @@ time, fluid=nothing, solid=nothing, turbulence=nothing, energy=Energy{Isothermal
         wall_info,
         map(m -> Declared(m, domain), Tuple(models))
     )
+    remember_mesh!(domain, physics_fields(model))
+    model
 end
+
+# fills the table the calls of 0.7.x without a mesh read (legacy_api.jl, removed in 0.8.0)
+function remember_mesh! end
 
 Base.show(io::IO, model::Physics) = begin
     typeInfo = typeof(model)

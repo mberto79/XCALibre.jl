@@ -75,10 +75,9 @@ end
 # Cell gradient of U as the solvers compute it (gradient scheme and limiter of U in
 # `config.schemes`, Gauss without a limiter if the configuration has no U schemes); returns
 # the gradient tensor field
-function _velocity_gradient(U, time, config)
+function _velocity_gradient(mesh, U, time, config)
     schemes = config.schemes
     hasU = schemes isa NamedTuple && haskey(schemes, :U)
-    mesh = U.mesh
     clock = Clock(value_type(mesh); time)
     gradU = hasU ? Grad(U, schemes.U; mesh, bcs=config.boundaries.U, clock) :
         Grad(U; mesh, bcs=config.boundaries.U, clock)
@@ -119,12 +118,7 @@ Returns a scalar, or an `SVector` of 3 components for a vector field.
 
 On a distributed mesh the call is collective and every rank returns the mean over the whole patch.
 """
-function boundary_average(patch::Symbol, field, fieldBCs, config; time=0)
-    mesh = field.mesh
-    faceField = field isa VectorField ? FaceVectorField(mesh) : FaceScalarField(mesh)
-    region = Region(:main, mesh, Clock(value_type(mesh); time), (;), config, nothing)
-    _surface_average((; φ=field, φf=faceField, bcs=fieldBCs), region, patch, Area())
-end
+function boundary_average end
 
 """
     wall_shear_stress(patch::Symbol, model, config; time=0)
@@ -167,7 +161,7 @@ wall_shear_stress(patch::Symbol, model, config; time=0) = begin
     tauw = FaceVectorField(x, y, z, mesh)
 
     if carries_shear(BC)
-        gradU = _velocity_gradient(U, TF(time), config)
+        gradU = _velocity_gradient(mesh, U, TF(time), config)
         launch!(_wall_shear_stress!, n, tauw, U, gradU, BC, nu, nut, faces, boundary_cellsID, IDs_range, TF(time))
     end
 
@@ -202,18 +196,4 @@ Function to calculate the stress tensor.
 - `time` the time at which the velocity boundary conditions are evaluated (default `0`), as in
   [`viscous_force`](@ref)
 """
-stress_tensor(U, ν, νt, config; time=0) = begin
-    mesh = U.mesh
-    TF = value_type(mesh)
-    gradU = Grad(U; mesh, scheme=Midpoint(), bcs=config.boundaries.U, clock=Clock(TF; time))
-    gradUT = transpose(gradU)
-    grad!(gradU)
-    nueff = ScalarField(U.mesh) # temp variable
-    nueff.values .= ν .+ νt.values
-    Reff = TensorField(U.mesh)
-    for i ∈ eachindex(Reff)
-        Reff[i] = -nueff[i].*(gradU[i] .+ gradUT[i])
-        # Reff[i] = -nueff[i].*(gradU[i])# .+ gradUT[i])
-    end
-    return Reff
-end
+function stress_tensor end

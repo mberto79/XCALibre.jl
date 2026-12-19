@@ -1278,7 +1278,7 @@ function start!(solver::Bound{<:Godunov})
     mesh = model.domain
 
     # prime ghosts with the owners' initial state (no-op serial)
-    exchange!((p, U)); exchange!(T)
+    exchange!(mesh, (p, U)); exchange!(mesh, T)
     @. rho.values = p.values / (R.values * T.values)
     launch!(_prim_to_cons!, length(mesh.cells), workspace.rhoU, workspace.rhoE, rho, U, p, model.fluid)
 
@@ -1388,8 +1388,8 @@ function recover_primitives!(workspace, model, config)
     n_cells = length(model.domain.cells)
 
     # ghost cells take the owners' conserved state; the conversion below is pointwise
-    exchange!((rho, rhoU))
-    exchange!(rhoE)
+    exchange!(model.domain, (rho, rhoU))
+    exchange!(model.domain, rhoE)
 
     launch!(_cons_to_prim!, n_cells, U, p, T, Mach, rho, rhoU, rhoE, model.domain.cells, model.fluid)
 end
@@ -1401,17 +1401,18 @@ function interpolate_primitive_fields!(
     (; U, p, Uf, pf) = model.momentum
     (; rho) = model.fluid
     (; T, Tf) = model.energy
+    mesh = model.domain
 
-    interpolate!(Uf, U)
-    correct_boundaries!(Uf, U, boundaries.U, time, config)
-    interpolate!(pf, p)
-    correct_boundaries!(pf, p, boundaries.p, time, config)
-    interpolate!(Tf, T)
-    correct_boundaries!(Tf, T, boundaries.T, time, config)
+    interpolate!(mesh, Uf, U)
+    correct_boundaries!(mesh, Uf, U, boundaries.U, time, config)
+    interpolate!(mesh, pf, p)
+    correct_boundaries!(mesh, pf, p, boundaries.p, time, config)
+    interpolate!(mesh, Tf, T)
+    correct_boundaries!(mesh, Tf, T, boundaries.T, time, config)
 
-    interpolate!(rhof, rho)
+    interpolate!(mesh, rhof, rho)
 
-    flux!(mdotf, Uf)
+    flux!(mesh, mdotf, Uf)
     @. mdotf.values *= rhof.values
 end
 

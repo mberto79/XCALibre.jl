@@ -19,11 +19,11 @@ _nutf(::Nothing) = ConstantScalar(false)
 Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
 (times `rhof` when given).
 """
-flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(phif, v.result))
-flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(phif, v.result, rhof))
+flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result))
+flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof))
 
-function flux!(phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(flux_kernel!, length(phif), phif, psif, psif.mesh.faces)
+function flux!(mesh::AbstractMesh, phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(flux_kernel!, length(phif), phif, psif, mesh.faces)
 end
 
 @kernel function flux_kernel!(phif, psif, faces)
@@ -40,8 +40,8 @@ end
     end
 end
 
-function flux!(phif::FS, psif::FV, rhof::FS) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(_flux!, length(phif), phif, psif, rhof, psif.mesh.faces)
+function flux!(mesh::AbstractMesh, phif::FS, psif::FV, rhof::FS) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(_flux!, length(phif), phif, psif, rhof, mesh.faces)
 end
 
 @kernel function _flux!(phif, psif, rhof, faces)
@@ -69,8 +69,8 @@ function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
     (; A, diag_nz) = U_eqn.eqn.equation
     nzval, colval, rowptr = get_sparse_fields(A)
     launch!(_consistent_inverse_diagonal!, length(rDt),
-        rDt, rD, nzval, rowptr, diag_nz, rDt.mesh.cells)
-    exchange!(rDt)
+        rDt, rD, nzval, rowptr, diag_nz, U_eqn.mesh.cells)
+    exchange!(U_eqn.mesh, rDt)
 end
 
 @kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz, cells)
@@ -88,8 +88,8 @@ end
 # Face part of the consistent correction, ρ_f (rDt - rD)_f (p_N - p_P) gDiff_f, with the face
 # coefficient of the pressure Laplacian; boundary faces use the owner cell and the boundary
 # pressure in pf. rhof = nothing for incompressible (volumetric) fluxes.
-function consistent_flux!(mdotf, rhof, rDt, rD, p, pf, config)
-    (; faces, boundary_cellsID, face_gDiff) = p.mesh
+function consistent_flux!(mesh, mdotf, rhof, rDt, rD, p, pf)
+    (; faces, boundary_cellsID, face_gDiff) = mesh
     launch!(_consistent_flux!, length(mdotf),
         mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
 end
@@ -167,8 +167,8 @@ end
 
 # the parts of the correction that depend on rD alone, once per rD: the face flux of rD·Σₖ aₖρᵏUᵏ/Δt and the
 # Crank-Nicolson old pressure flux
-ddt_coefficients!(::Nothing, rD, rDf, BCs, clock) = nothing
-function ddt_coefficients!(d::Equations.DdtCorrection, rD, rDf, BCs, clock)
+ddt_coefficients!(mesh, ::Nothing, rD, rDf, BCs, clock) = nothing
+function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock)
     dt = eltype(rDf.values)(clock.dt)
     (; w, wf, phiw) = d
     a = last(_old_weights(d.scheme, clock, typeof(dt)))
@@ -176,10 +176,10 @@ function ddt_coefficients!(d::Equations.DdtCorrection, rD, rDf, BCs, clock)
     _old_momentum!(w.x.values, rD, a, r, map(U -> U.x.values, d.U0), dt)
     _old_momentum!(w.y.values, rD, a, r, map(U -> U.y.values, d.U0), dt)
     _old_momentum!(w.z.values, rD, a, r, map(U -> U.z.values, d.U0), dt)
-    interpolate!(wf, w)
-    correct_boundaries!(wf, w, BCs, clock.time, launch_config(wf))
-    flux!(phiw, wf)
-    old_pressure_flux!(d.pold, d, rD, rDf, BCs, clock.time)
+    interpolate!(mesh, wf, w)
+    correct_boundaries!(mesh, wf, w, BCs, clock.time, launch_config(wf))
+    flux!(mesh, phiw, wf)
+    old_pressure_flux!(mesh, d.pold, d, rD, rDf, BCs, clock.time)
 end
 
 function _old_momentum!(w, rD, a, r, U, dt)
@@ -190,18 +190,18 @@ end
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
 # of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
-old_pressure_flux!(::Nothing, args...) = nothing
-function old_pressure_flux!(op, d, rD, rDf, BCs, time)
+old_pressure_flux!(mesh, ::Nothing, args...) = nothing
+function old_pressure_flux!(mesh, op, d, rD, rDf, BCs, time)
     iszero(cn_coefficient(op.state)) && return nothing
     (; w, wf) = d
     g = op.dgradp
     @. w.x.values = rD.values*g.x.values
     @. w.y.values = rD.values*g.y.values
     @. w.z.values = rD.values*g.z.values
-    interpolate!(wf, w)
-    correct_boundaries!(wf, w, BCs, time, launch_config(wf))
-    flux!(op.phi, wf)
-    compact_pressure_flux!(op.phi, op.dp, g, rDf, BCs, op.laplacian)
+    interpolate!(mesh, wf, w)
+    correct_boundaries!(mesh, wf, w, BCs, time, launch_config(wf))
+    flux!(mesh, op.phi, wf)
+    compact_pressure_flux!(mesh, op.phi, op.dp, g, rDf, BCs, op.laplacian)
 end
 
 add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
@@ -215,12 +215,11 @@ end
 
 # phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose scheme `laplacian` takes the
 # explicit part of a Corrected() one from the cell gradient ∇p; on interior faces and the owning face of each connection
-function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, laplacian)
-    mesh = p.mesh
+function compact_pressure_flux!(mesh, phif, p, ∇p, rDf, BCs, laplacian)
     n_bfaces = length(mesh.boundary_cellsID)
     launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
         phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, laplacian)
-    connection_loop!(_compact_pressure_pair!, BCs, phif, p, rDf)
+    connection_loop!(_compact_pressure_pair!, mesh, BCs, phif, p, rDf)
 end
 
 @kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, laplacian)
@@ -268,12 +267,12 @@ _flux_weight(::BDF2) = _bdf2_flux_weight
 
 `rD = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
 """
-inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal_owned!(rD, eqn); exchange!(rD); nothing)
+inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal_owned!(rD, eqn); exchange!(eqn.mesh, rD); nothing)
 
 function _inverse_diagonal_owned!(rD, eqn::Equation)
     (; A, diag_nz) = eqn.eqn.equation
     nzval, colval, rowptr = get_sparse_fields(A)
-    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, diag_nz, rD.mesh.cells)
+    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, diag_nz, eqn.mesh.cells)
 end
 
 @kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz, cells)
@@ -296,8 +295,8 @@ end
 # rD = V/a_P and its face value, shared on the connections of `bcs`
 function face_coefficient!(rDf, rD, U_eqn, bcs)
     inverse_diagonal!(rD, U_eqn)
-    interpolate!(rDf, rD, Linear(), nothing, bcs)
-    ddt_coefficients!(U_eqn.ddt, rD, rDf, bcs, U_eqn.clock)
+    interpolate!(U_eqn.mesh, rDf, rD, Linear(), nothing, bcs)
+    ddt_coefficients!(U_eqn.mesh, U_eqn.ddt, rD, rDf, bcs, U_eqn.clock)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one
@@ -339,16 +338,16 @@ end
 source and the current velocity. The three-argument form also sets `rD = V/a_P` and exchanges
 both in one message.
 """
-H!(Hv, U_eqn::Equation) = (_H_owned!(Hv, U_eqn); exchange!(Hv); nothing)
+H!(Hv, U_eqn::Equation) = (_H_owned!(Hv, U_eqn); exchange!(U_eqn.mesh, Hv); nothing)
 function H!(Hv, rD::ScalarField, U_eqn::Equation)
     _inverse_diagonal_owned!(rD, U_eqn)
     _H_owned!(Hv, U_eqn)
-    exchange!((rD, Hv))
+    exchange!(U_eqn.mesh, (rD, Hv))
     nothing
 end
 
 function _H_owned!(Hv, U_eqn::Equation)
-    (; cells, cell_neighbours) = Hv.mesh
+    (; cells, cell_neighbours) = U_eqn.mesh
     (; A, bx, by, bz, diag_nz) = U_eqn.eqn.equation
     nzval, colval, rowptr = get_sparse_fields(A)
     launch!(_H!, length(cells), cells, cell_neighbours,
@@ -451,10 +450,10 @@ end
 # Adds pconv_f p_f to mdotf with the face pressure of the scheme that discretises
 # Divergence(pconv, p) in the pressure matrix, so mdotf is the flux the pressure equation balances.
 # Boundary faces take the boundary pressure pf, as the matrix does.
-function add_pressure_convection_flux!(mdotf, pconv, p, pf, scheme::AbstractScheme, config)
+function add_pressure_convection_flux!(mesh, mdotf, pconv, p, pf, scheme::AbstractScheme)
     isempty(requires(scheme)) || throw(ArgumentError(
         "the pressure divergence scheme $(typeof(scheme)) needs a cell gradient of p, which the pressure equation does not compute"))
-    (; cells, faces, boundary_cellsID) = p.mesh
+    (; cells, faces, boundary_cellsID) = mesh
     n_bfaces = length(boundary_cellsID)
     @views @. mdotf.values[1:n_bfaces] += pconv.values[1:n_bfaces]*pf.values[1:n_bfaces]
     launch!(_add_pressure_convection_flux!, length(faces) - n_bfaces,

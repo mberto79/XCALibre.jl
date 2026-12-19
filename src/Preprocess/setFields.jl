@@ -15,10 +15,10 @@ Returns the number of cells set.
 function setField_Box!(; mesh, field, value::F, min_corner::V, max_corner::V, config) where {F <: AbstractFloat, V <: AbstractVector}
     @assert length(min_corner) == 3 "`min_corner` must have exactly 3 elements"
     @assert length(max_corner) == 3 "`max_corner` must have exactly 3 elements"
-    @assert length(mesh.cells) == length(field.mesh.cells) "`mesh` and `field` must be defined on the same domain"
+    @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = field.mesh.cells
+    cells   = mesh.cells
     ndrange = length(cells)
     lo      = SVector{3,F}(min_corner[1], min_corner[2], min_corner[3])
     hi      = SVector{3,F}(max_corner[1], max_corner[2], max_corner[3])
@@ -51,10 +51,10 @@ Returns the number of cells set.
 """
 function setField_Circle2D!(; mesh, field, value::F, centre::V, radius::F, config) where {F <: AbstractFloat, V <: AbstractVector}
     @assert length(centre) == 2 "`centre` must have exactly 2 elements. Use `setField_Sphere3D!` for 3-D."
-    @assert length(mesh.cells) == length(field.mesh.cells) "`mesh` and `field` must be defined on the same domain"
+    @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = field.mesh.cells
+    cells   = mesh.cells
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], zero(F))
     matched = KA.zeros(backend, Int64, ndrange)
@@ -72,10 +72,10 @@ Returns the number of cells set.
 """
 function setField_Sphere3D!(; mesh, field, value::F, centre::V, radius::F, config) where {F <: AbstractFloat, V <: AbstractVector}
     @assert length(centre) == 3 "`centre` must have exactly 3 elements. Use `setField_Circle2D!` for 2-D."
-    @assert length(mesh.cells) == length(field.mesh.cells) "`mesh` and `field` must be defined on the same domain"
+    @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = field.mesh.cells
+    cells   = mesh.cells
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], centre[3])
     matched = KA.zeros(backend, Int64, ndrange)
@@ -129,10 +129,10 @@ function setField_Expression!(;
     value_false::Union{F,Nothing} = nothing,
     config,
 ) where {F <: AbstractFloat, Cond <: Function}
-    @assert length(mesh.cells) == length(field.mesh.cells) "`mesh` and `field` must be defined on the same domain"
+    @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells    = field.mesh.cells
+    cells    = mesh.cells
     ndrange  = length(cells)
     vf       = value_false !== nothing ? F(value_false) : zero(F)
     has_vf   = value_false !== nothing

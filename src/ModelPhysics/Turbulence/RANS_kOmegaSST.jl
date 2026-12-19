@@ -94,7 +94,7 @@ function update!(model::Bound{<:KOmegaSST})
             Pk[i] = rho[i]*min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
         end
     end
-    interpolate!(F1f, F1)
+    interpolate!(mesh(model.region), F1f, F1)
     solve!(ω_eqn)
     solve!(k_eqn)
     eddy_viscosity!(model)

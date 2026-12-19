@@ -15,5 +15,5 @@ fields(::Conduction) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted
 slot(::Conduction) = AfterFlow()
 
 # a NonUniform solid recomputes k and cₚ from T (moves to the material's property laws, stage 9)
-derived!(m::Bound{<:Conduction}) = thermal_properties!(m.region.models.solid, m.T)
+derived!(m::Bound{<:Conduction}) = thermal_properties!(mesh(m.region), m.region.models.solid, m.T)
 update!(m::Bound{<:Conduction}) = derived!(m)

@@ -459,7 +459,7 @@ initialise!(mymodel.momentum.p, 1.25)
 ```
 
 
-`initialise!` also accepts a functions arguments and initialises a field by evaluating the function at each cell centre. The function should have the signature `f(x, y, z)` and it must return either a scalar or an SVector type (requirement to work on GPUs)
+`initialise!(mesh, field, f)` initialises a field by evaluating the function `f` at each cell centre of `mesh`. The function should have the signature `f(x, y, z)` and it must return either a scalar or an SVector type (requirement to work on GPUs)
 """
 function initialise!(field, value) # dummy function for documentation
     throw("Arguments provided for field are not of type ScalarField nor VectorField")
@@ -497,20 +497,12 @@ function initialise!(v::FaceVectorField, value::AbstractVector)
     nothing
 end
 
-function initialise!(s::ScalarField, func::Func) where Func<:Function
-    cells = s.mesh.cells
-    foreach_cell(s) do i
+# the function `f(x, y, z)` evaluated at the cell centres of `mesh`
+function initialise!(mesh::AbstractMesh, φ::Union{ScalarField,VectorField}, func::Func) where Func<:Function
+    cells = mesh.cells
+    foreach_cell(φ) do i
         @inbounds c = cells[i].centre
-        @inbounds s[i] = func(c[1], c[2], c[3])
-    end
-    nothing
-end
-
-function initialise!(v::VectorField, func::Func) where Func<:Function
-    cells = v.mesh.cells
-    foreach_cell(v) do i
-        @inbounds c = cells[i].centre
-        @inbounds v[i] = func(c[1], c[2], c[3]) # func must return an SVector
+        @inbounds φ[i] = func(c[1], c[2], c[3])
     end
     nothing
 end
@@ -520,15 +512,11 @@ end
 export exchange!
 
 """
-    exchange!(φ)
+    exchange!(mesh, φ)
 
-Fills the ghost cells of `φ` with their owners' values on a distributed mesh; does nothing on a
-serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one message. Framework
-operations exchange their results themselves; call it only after a hand-written kernel that
-fills a field on owned cells and is followed by a read of neighbour values.
+Fills the ghost cells of `φ` with their owners' values on a distributed `mesh` (or the mesh of a
+region); does nothing on a serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one
+message. Framework operations exchange their results themselves; call it only after a hand-written
+kernel that fills a field on owned cells and is followed by a read of neighbour values.
 """
-@inline exchange!(x) = (exchange!(x, exchange_mesh(x)); nothing)
-@inline exchange!(x, ::Union{Mesh2,Mesh3}) = nothing
-
-exchange_mesh(x::AbstractField) = _mesh(x)
-exchange_mesh(x::Tuple) = exchange_mesh(first(x))
+@inline exchange!(::Union{Mesh2,Mesh3}, x) = nothing

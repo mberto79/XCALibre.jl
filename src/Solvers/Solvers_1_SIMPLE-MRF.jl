@@ -64,13 +64,13 @@ function iterate!(solver::Bound{<:SIMPLE_MRF})
     (; refFrames) = model.fluid
 
     update_models!(solver, BeforeFlow())
-    update_mrf_sources!(omegaU, U, refFrames, config)
+    update_mrf_sources!(omegaU, U, refFrames)
     solve!(U_eqn, -∇p)
 
     face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
     H!(Hv, U_eqn)
     interpolate!(Hvface)
-    flux_mrf!(mdotf, Hvface.result, config, refFrames)
+    flux_mrf!(Hvface.mesh, mdotf, Hvface.result, refFrames)
     div!(div_Hv)
 
     solve!(p_eqn; reference=solver.params.pref)
@@ -107,11 +107,8 @@ end
 
 # MRF functions
 
-function update_mrf_sources!(omegaU, U, reference_frames, config)
-    mesh = U.mesh
-    cells = mesh.cells 
-
-    launch!(_update_mrf_sources!, length(cells), omegaU, U, reference_frames)
+function update_mrf_sources!(omegaU, U, reference_frames)
+    launch!(_update_mrf_sources!, length(U), omegaU, U, reference_frames)
 end
 
 @kernel function _update_mrf_sources!(omegaU, U, reference_frames)
@@ -127,8 +124,8 @@ end
     end
 end
 
-function flux_mrf!(phif::FS, psif::FV, config, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, phif.mesh.faces)
+function flux_mrf!(mesh, phif::FS, psif::FV, reference_frames) where {FS<:FaceScalarField,FV<:FaceVectorField}
+    launch!(_flux_mrf!, length(phif), phif, psif, reference_frames, mesh.faces)
 end
 
 @kernel function _flux_mrf!(phif, psif, reference_frames, faces)

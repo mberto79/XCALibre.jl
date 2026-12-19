@@ -79,7 +79,7 @@ end
 function incompressible_start!(solver, Uface)
     (; model, config, U, p, mdotf, nueff, ∇p, gradU) = solver
     mesh = model.domain
-    exchange!(U); exchange!(p) # prime ghosts
+    exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
     first_flux!(mdotf, model.momentum, mesh, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
@@ -132,7 +132,7 @@ end
 function predicted_flux!(solver::Bound{<:SIMPLE})
     (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
     H!(Hv, rD, U_eqn)
-    interpolate!(rDf, rD, Linear(), nothing, config.boundaries.U)
+    interpolate!(U_eqn.mesh, rDf, rD, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
 end
 
@@ -140,11 +140,11 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, p, ∇p, config) = solver
     H!(Hv, rD, U_eqn)
     consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate!(rDf, rDt, Linear(), nothing, config.boundaries.U)
+    interpolate!(U_eqn.mesh, rDf, rDt, Linear(), nothing, config.boundaries.U)
     flux!(mdotf, Hvface)
     # face and cell parts, after the fluxes were built from H/a_P
     interpolate!(pface)
-    consistent_flux!(mdotf, nothing, rDt, rD, p, pface.result, config)
+    consistent_flux!(U_eqn.mesh, mdotf, nothing, rDt, rD, p, pface.result)
     consistent_H!(Hv, rDt, rD, ∇p, config)
 end
 
@@ -155,7 +155,8 @@ end
 # face flux correction of a pressure equation: Laplacian flux, non-orthogonal correction and boundaries
 function correct_mass_flux!(mdotf, p_eqn::Equation, config)
     p = p_eqn.unknown
-    (; faces, cells, boundary_cellsID) = p.mesh
+    (; mesh) = p_eqn
+    (; faces, cells, boundary_cellsID) = mesh
 
     n_faces = length(faces)
     n_bfaces = length(boundary_cellsID)
@@ -165,23 +166,23 @@ function correct_mass_flux!(mdotf, p_eqn::Equation, config)
     # holds the pressure-convection coefficients, which the solvers add to mdotf themselves
     pterm = find_term(Laplacian, p_eqn)
     launch!(_correct_mass_flux!, n_ifaces,
-        mdotf, p, pterm.flux, pterm.sign, p.mesh.face_gDiff, faces, n_bfaces)
+        mdotf, p, pterm.flux, pterm.sign, mesh.face_gDiff, faces, n_bfaces)
 
-    correct_nonorthogonal_mass_flux!(mdotf, p_eqn.correction, config)
+    correct_nonorthogonal_mass_flux!(mesh, mdotf, p_eqn.correction)
 
     for BC ∈ p_eqn.bcs
         correct_mass_periodic(BC, mdotf, p, pterm, cells, faces)
     end
 
-    correct_boundary_mass_flux!(
-        mdotf, pterm, p_eqn.bcs, config.boundaries.U, p_eqn.reference, p_eqn.clock.time, config)
+    launch!(_correct_boundary_mass_flux!, n_bfaces, p_eqn.bcs, config.boundaries.U, mdotf, p, p_eqn.reference,
+        pterm.flux, pterm.sign, faces, boundary_cellsID, p_eqn.clock.time)
 end
 
-correct_nonorthogonal_mass_flux!(mdotf, ::Nothing, config) = nothing
+correct_nonorthogonal_mass_flux!(mesh, mdotf, ::Nothing) = nothing
 
-function correct_nonorthogonal_mass_flux!(mdotf, correction, config)
-    n_bfaces = length(correction.mesh.boundary_cellsID)
-    launch!(_correct_nonorthogonal_mass_flux!, length(correction.mesh.faces) - n_bfaces,
+function correct_nonorthogonal_mass_flux!(mesh, mdotf, correction)
+    n_bfaces = length(mesh.boundary_cellsID)
+    launch!(_correct_nonorthogonal_mass_flux!, length(mesh.faces) - n_bfaces,
         mdotf, correction, n_bfaces)
 end
 
@@ -229,20 +230,6 @@ end
     aN = psign*(rhorDf[fID]*Ef_mag)/Δ
     mdotf[fID] += aN*(p[cID2] - p[cID1])
     mdotf[pfID] = -mdotf[fID]
-end
-
-### Correct mass flux at pressure boundaries
-
-function correct_boundary_mass_flux!(
-    mdotf, pterm, p_BCs, U_BCs, previous, time, config)
-    p = pterm.phi
-    pflux = pterm.flux
-    psign = pterm.sign
-
-    (; faces, boundary_cellsID) = p.mesh
-    launch!(_correct_boundary_mass_flux!, length(boundary_cellsID),
-        p_BCs, U_BCs, mdotf, p, previous, pflux, psign,
-        faces, boundary_cellsID, time)
 end
 
 @kernel function _correct_boundary_mass_flux!(

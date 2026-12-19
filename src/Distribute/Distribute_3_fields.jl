@@ -7,17 +7,19 @@ import XCALibre.Fields: exchange!
 struct DistributedScalarField{F<:ScalarField,H<:HaloExchange}
     field::F
     halo::H
+    n_owned::Int
 end
 DistributedScalarField(dmesh::DistributedMesh; comm=getfield(dmesh, :comm)) =
-    DistributedScalarField(ScalarField(dmesh), HaloExchange(dmesh, 1; comm))
+    DistributedScalarField(ScalarField(dmesh), HaloExchange(dmesh, 1; comm), n_owned_cells(dmesh))
 
 # VectorField on a DistributedMesh paired with a 3-wide HaloExchange
 struct DistributedVectorField{F<:VectorField,H<:HaloExchange}
     field::F
     halo::H
+    n_owned::Int
 end
 DistributedVectorField(dmesh::DistributedMesh; comm=getfield(dmesh, :comm)) =
-    DistributedVectorField(VectorField(dmesh), HaloExchange(dmesh, 3; comm))
+    DistributedVectorField(VectorField(dmesh), HaloExchange(dmesh, 3; comm), n_owned_cells(dmesh))
 
 const DistributedField = Union{DistributedScalarField,DistributedVectorField}
 
@@ -30,28 +32,27 @@ _width(::Tuple{AbstractScalarField,AbstractVectorField}) = 4
 _width(::TensorField) = 9
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
-exchange!(x, dm::DistributedMesh) = (halo_exchange!(x, _halo(dm, _width(x))); nothing)
+exchange!(dm::DistributedMesh, x) = (halo_exchange!(x, _halo(dm, _width(x))); nothing)
 
 # ghost centres are verbatim copies, so delegation alone leaves ghosts consistent
 initialise!(df::DistributedField, value) = initialise!(df.field, value)
+initialise!(dm::DistributedMesh, df::DistributedField, f::Function) = initialise!(dm, df.field, f)
 
 # NEW SECTION: ghost consistency check (debug aid, test-only cost)
 
 export check_ghosts
 
-# largest ghost-vs-owner difference over all ranks; nonzero names a primitive that left ghosts stale
-function check_ghosts(x::AbstractScalarField)
-    dm = x.mesh
+# largest ghost-vs-owner difference of `x` on the distributed mesh `dm` over all ranks; nonzero names a primitive that left ghosts stale
+function check_ghosts(dm, x::AbstractScalarField)
     y = ScalarField(dm)
     copyto!(y.values, x.values)
-    exchange!(y)
+    exchange!(dm, y)
     _ghost_mismatch(y.values, x.values, dm)
 end
-function check_ghosts(x::AbstractVectorField)
-    dm = x.mesh
+function check_ghosts(dm, x::AbstractVectorField)
     y = VectorField(dm)
     copyto!(y.x.values, x.x.values); copyto!(y.y.values, x.y.values); copyto!(y.z.values, x.z.values)
-    exchange!(y)
+    exchange!(dm, y)
     max(_ghost_mismatch(y.x.values, x.x.values, dm), _ghost_mismatch(y.y.values, x.y.values, dm),
         _ghost_mismatch(y.z.values, x.z.values, dm))
 end
@@ -62,27 +63,24 @@ function _ghost_mismatch(a, b, dm)
     MPI.Allreduce(d, max, getfield(dm, :comm))
 end
 
-_partition(df::DistributedField) = df.field.mesh.partition
-
 # NEW SECTION: global reductions (owned entries only; ghosts never enter reductions)
 
 # reductions below cover owned entries only
 pnorm(df::DistributedScalarField) = begin
-    n = _partition(df).n_owned
+    n = df.n_owned
     s = sum(abs2, view(df.field.values, 1:n); init=zero(value_type(df.field)))
     sqrt(MPI.Allreduce(s, +, df.halo.comm))
 end
 
 pdot(a::DistributedScalarField, b::DistributedScalarField) = begin
-    n = _partition(a).n_owned
+    n = a.n_owned
     s = dot(view(a.field.values, 1:n), view(b.field.values, 1:n))
     MPI.Allreduce(s, +, a.halo.comm)
 end
 
 pmean(df::DistributedScalarField) = begin
-    p = _partition(df)
-    s = sum(view(df.field.values, 1:p.n_owned); init=zero(value_type(df.field)))
-    MPI.Allreduce(s, +, df.halo.comm) / MPI.Allreduce(p.n_owned, +, df.halo.comm)
+    s = sum(view(df.field.values, 1:df.n_owned); init=zero(value_type(df.field)))
+    MPI.Allreduce(s, +, df.halo.comm) / MPI.Allreduce(df.n_owned, +, df.halo.comm)
 end
 
 # NEW SECTION: nodes several ranks hold

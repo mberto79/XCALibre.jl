@@ -82,7 +82,7 @@ function iterate!(solver::Bound{<:CPISO})
         Hvf = Hvface.result
 
         if model.fluid isa Compressible
-            flux!(pconv, Hvf)
+            flux!(Hvface.mesh, pconv, Hvf)
             ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
             @. pconv.values *= Psif.values
@@ -90,7 +90,7 @@ function iterate!(solver::Bound{<:CPISO})
             interpolate!(pface)
             @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
         else
-            flux!(mdotf, Hvf)
+            flux!(Hvface.mesh, mdotf, Hvf)
             ddt_correction!(mdotf, rD, rDf, U_eqn)
             @. mdotf.values *= rhof.values
         end
@@ -100,7 +100,7 @@ function iterate!(solver::Bound{<:CPISO})
 
         # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
         model.fluid isa Compressible && (interpolate!(pface);
-            add_pressure_convection_flux!(mdotf, pconv, p, pf, schemes.p.divergence, config))
+            add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
 
         # density floor 0.001 (not a user setting): a corrector can make ψp non-positive

@@ -16,14 +16,14 @@ const OLD_FORMS = ("deprecations.jl", "legacy_api.jl")
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 124, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 250,
-    mesh_read = 118, # from stage 2: no new reads
-    hardware_unpack = 12,
+    hardware_argument = 215,
+    mesh_read = 85, # from stage 2: no new reads
+    hardware_unpack = 10,
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 9, # stage 12 (connections) removes the rest
     solver_kernel = 191, # from stage 6: solvers and models as maths, zero after stage 9b
-    mesh_traversal = 73,
+    mesh_traversal = 72,
     case_name = 159, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
     io_leak = 34,
@@ -179,10 +179,10 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     U, gradU = VectorField(mesh), TensorField(mesh)
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(U, BCs.U)
-        discretise!(eqn, U, config)
+        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
+        discretise!(mesh, eqn, U, config)
         update_equation!(eqn, config)
-        apply_boundary_conditions!(eqn, BCs.U, XDir(), 0.0, config)
+        apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0, config)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())

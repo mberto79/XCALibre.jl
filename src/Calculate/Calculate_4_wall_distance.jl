@@ -130,14 +130,14 @@ function wall_distance!(::MeshWave, y, mesh, walls, config)
     y_new = ScalarField(mesh)
     origin_new = VectorField(mesh)
     seed_wall_points!(y, origin, mesh, walls)
-    exchange!((y, origin))
+    exchange!(mesh, (y, origin))
 
     sweeps = 0
     changed = true
     while changed
         sweeps += 1
-        wall_point_sweep!(y_new, origin_new, y, origin, config)
-        exchange!((y_new, origin_new))
+        wall_point_sweep!(mesh, y_new, origin_new, y, origin)
+        exchange!(mesh, (y_new, origin_new))
         changed = global_any(!same_values(y, y_new) || !same_values(origin, origin_new), mesh)
         copyto!(y.values, y_new.values)
         copyto!(origin.x.values, origin_new.x.values)
@@ -227,8 +227,8 @@ remote_wall_faces(mesh, wall_faces) = Tuple{eltype(mesh.node_coords),Vector{elty
 
 # One Jacobi sweep: each cell keeps the closest of its own and its face neighbours' wall points.
 # Reads only the previous state, so the result does not depend on cell order or partitioning.
-function wall_point_sweep!(y_new, origin_new, y, origin, config)
-    (; cell_centre, cell_faces_range, cell_neighbours) = y.mesh
+function wall_point_sweep!(mesh, y_new, origin_new, y, origin)
+    (; cell_centre, cell_faces_range, cell_neighbours) = mesh
     foreach_cell(y_new) do i
         c = cell_centre[i]
         d = y[i]

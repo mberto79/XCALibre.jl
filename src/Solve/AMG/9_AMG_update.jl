@@ -105,13 +105,13 @@ end
 
 _solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
 
-function _solve_system!(solver::AMG, phiEqn, setup, result, component, config)
+function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component, config)
     (; itmax, atol, rtol) = setup
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    update!(workspace, A, solver, config, get_phi(phiEqn).mesh)
+    update!(workspace, A, solver, config, mesh)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
     x = workspace.solution
     copyto!(x, values)

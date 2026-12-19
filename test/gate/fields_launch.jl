@@ -35,7 +35,7 @@ function launch_layer(tb)
     p, rD, k = ScalarField(m), ScalarField(m), ScalarField(m)
     U, Hv, W, V = VectorField(m), VectorField(m), VectorField(m), VectorField(m)
     ∇p = Grad(p; mesh=m, bcs=Prefilled())
-    initialise!(rD, fr); initialise!(Hv, fh); initialise!(∇p.result, fg)
+    initialise!(m, rD, fr); initialise!(m, Hv, fh); initialise!(m, ∇p.result, fg)
     @. U = Hv - rD*∇p
     foreach_cell(k) do i
         u = U[i]
@@ -77,9 +77,9 @@ function integrals(tb)
     m = backend_mesh(tb, M)
     config = (hardware=backend_hardware(tb),)
     p, U = ScalarField(m), VectorField(m)
-    initialise!(p, fr); initialise!(U, fh)
-    (total_volume(m, config), volume_integral(p, config), volume_average(p, config), weighted_volume_integral(p, fr, config),
-        volume_integral(U, config), volume_average(U, config))
+    initialise!(m, p, fr); initialise!(m, U, fh)
+    (total_volume(m, config), volume_integral(m, p), volume_average(m, p), weighted_volume_integral(m, p, fr),
+        volume_integral(m, U), volume_average(m, U))
 end
 
 # not on cuda (time); last in the file: skipped on_backend calls would shift later serial keys
@@ -110,7 +110,7 @@ if TB.name === :cpu
 
     @testset "foreach_face, launch settings, argument errors" begin
         a, b = ScalarField(M), ScalarField(M)
-        initialise!(a, fr)
+        initialise!(M, a, fr)
         ff = FaceScalarField(M)
         foreach_face(ff) do f
             ff[f] = f

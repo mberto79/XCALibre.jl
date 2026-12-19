@@ -28,9 +28,9 @@ end
     m = backend_mesh(TB, mesh)
     Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
     initialise!(Uf, E)
-    flux!(phif, Uf)
+    flux!(m, phif, Uf)
     moments = KernelAbstractions.allocate(TB.hardware.backend, Float64, length(m.cell_volume), 9)
-    XCALibre.Solvers.reconstruct!(U, phif, moments, (hardware=backend_hardware(TB),))
+    XCALibre.Solvers.reconstruct!(m, U, phif, moments)
     @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
 end
 
@@ -185,7 +185,7 @@ if TB.name === :cpu
         mdotf, zf, phiAf = (FaceScalarField(model.domain) for _ ∈ 1:3)
         fill!(mixture.Urdotf.values, 1.0)
         fill!(mdotf.values, -1.0)
-        XCALibre.Solvers.antidiffusive_alpha_flux!(model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
+        XCALibre.Solvers.antidiffusive_alpha_flux!(model.domain, model.fluid.model, phiAf, zf, mdotf, zf, zf, model.fluid.alpha,
             mixture, config.boundaries.alpha, 0.0)
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
         αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]

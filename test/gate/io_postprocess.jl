@@ -593,7 +593,7 @@ if TB.name !== :cuda
         m = backend_mesh(TB, BOX)
         bcs = box_bcs(m)
         U, p, rho = VectorField(m), ScalarField(m), ScalarField(m)
-        initialise!(U, box_u)
+        initialise!(m, U, box_u)
         initialise!(rho, 1.2)
         dir = shared_dir(TB)
         cd(dir) do
@@ -637,8 +637,8 @@ if TB.name !== :cuda
             dm3 = quietly(() -> D._migrate(dm2, slabs[dm2.orig_cells[1:dm2.partition.n_owned]]))
             @test length(dm3.faces) == length(extract_subdomain(BOX, slabs .+ 1, rank() + 1; comm=TB.comm).faces)
             q = ScalarField(dm3)
-            initialise!(q, p_field)
-            @test check_ghosts(q) == 0
+            initialise!(dm3, q, p_field)
+            @test check_ghosts(dm3, q) == 0
             # VTK pieces of the owned cells and a .pvtu: every cell once (a field holding the global cell id)
             id = ScalarField(m)
             id.values .= dm2.orig_cells
@@ -684,8 +684,8 @@ channel_output(; iterations, output, kw...) = (c = incompressible(TB; iterations
 TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.series list the written steps; adaptive steps land" begin
     for mesh ∈ (test_mesh_3d(3, 2, 2; jitter=0.1), test_mesh_2d(4, 3; cells=:tri), test_mesh_2d(3, 2; float_type=Float32, integer_type=Int64))
         U, p = VectorField(mesh), ScalarField(mesh)
-        initialise!(U, box_u)
-        initialise!(p, p_field)
+        initialise!(mesh, U, box_u)
+        initialise!(mesh, p, p_field)
         cd(mktempdir()) do
             write_results(2, 2, mesh, quietly(() -> initialise_writer(VTK(binary=true), mesh)), nothing, ("U", U), ("p", p))
             b = read_vtu("iteration_2.vtu")
@@ -734,7 +734,7 @@ end
 # Q of a velocity gradient marked as a flow algorithm marks it; cell and node values
 function q_of(m, bcs, U0, scheme=Gauss())
     U = VectorField(m)
-    initialise!(U, U0)
+    initialise!(m, U, U0)
     g = Grad(U; mesh=m, bcs, scheme)
     grad!(g)
     map((AtCell(), AtNode())) do location

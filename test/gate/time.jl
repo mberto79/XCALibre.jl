@@ -83,7 +83,7 @@ end
 function standalone_heat(tb; runtime=Runtime(iterations=1, write_interval=-1, time_step=0.01))
     m = backend_mesh(tb, test_mesh_2d(10, 10))
     T = ScalarField(m)
-    initialise!(T, (x, y, z) -> sin(pi*x))
+    initialise!(m, T, (x, y, z) -> sin(pi*x))
     bcs = assign(region=m, (T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)).T
     eqn = Equation(Time(T) - Laplacian(ConstantScalar(0.1), T) == 0; name=:T, mesh=m, bcs,
         schemes=Schemes(time=Euler, laplacian=Linear), solver=cn_tight(Cg()), runtime)

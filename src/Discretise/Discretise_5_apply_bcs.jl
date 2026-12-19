@@ -2,17 +2,14 @@ export apply_boundary_conditions!
 
 
 
-apply_boundary_conditions!(eqn, BCs, component, time, config) = begin
-    _apply_boundary_conditions!(eqn.model, BCs, eqn, component, time, config)
-end
+apply_boundary_conditions!(mesh, eqn, BCs, component, time, config) =
+    _apply_boundary_conditions!(mesh, eqn.model, BCs, eqn, component, time, config)
 
 # Apply Boundaries Function
-function _apply_boundary_conditions!(
+function _apply_boundary_conditions!(mesh,
     model::Model{TN,SN,T,S}, BCs::B, eqn, component, time, config) where {TN,SN,T,S,B}
     nTerms = length(model.terms)
 
-    # Retriecve variables for function
-    mesh = model.terms[1].phi.mesh
     A = _A(eqn)
     b = _b(eqn, component)
 

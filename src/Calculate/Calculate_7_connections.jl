@@ -1,9 +1,9 @@
 # NEW SECTION: connection loop over face pairs joining two patches (periodic today); stage 12 moves the pairs to the mesh
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on the mesh of field φ: face
+# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on `mesh`: face
 # fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
-function connection_loop!(pair, BCs, φ, args...)
-    (; faces, cells) = φ.mesh
+function connection_loop!(pair, mesh, BCs, φ, args...)
+    (; faces, cells) = mesh
     map(BC -> _connection_launch!(connection(BC), pair, faces, cells, φ, args), BCs)
     nothing
 end
@@ -45,10 +45,10 @@ end
 
 # buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the
 # cell across and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value)
-function face_term!(buf, term, BCs, args...; partner=-)
-    faces = buf.mesh.faces
+function face_term!(mesh, buf, term, BCs, args...; partner=-)
+    faces = mesh.faces
     launch!(_face_term!, length(faces), buf, term, faces, args)
-    connection_loop!(_term_pair!, BCs, buf, term, partner, args)
+    connection_loop!(_term_pair!, mesh, BCs, buf, term, partner, args)
 end
 
 @kernel inbounds=true function _face_term!(buf, term, faces, args)

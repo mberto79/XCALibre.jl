@@ -1,6 +1,5 @@
 export Grad, Prefilled
 export grad!, source!
-export get_scheme
 
 """
     Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, buffer, raw=nothing)
@@ -140,27 +139,27 @@ end
 ## Gauss (uncorrected) gradient calculation
 
 function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, BCs, time, config) where {F,R<:VectorField,I,M}
-    interpolate!(phif, phi)
-    correct_boundaries!(phif, phi, BCs, time, config)
+    interpolate!(grad.mesh, phif, phi)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
-    exchange!(grad.result)
+    exchange!(grad.mesh, grad.result)
 end
 
 # Tensor field function definition
 
 function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, BCs, time, config) where {F,R<:TensorField,I,M}
-    interpolate!(psif, psi)
-    correct_boundaries!(psif, psi, BCs, time, config)
+    interpolate!(grad.mesh, psif, psi)
+    correct_boundaries!(grad.mesh, psif, psi, BCs, time, config)
     green_gauss!(grad, psif, config)
-    exchange!(grad.result)
+    exchange!(grad.mesh, grad.result)
 end
 
 ## Mid-point gradient calculation
 
 # Scalar field calculation definition
 
-function interpolate_midpoint!(phif::FaceScalarField, phi::ScalarField, config)
-    (; faces) = phi.mesh
+function interpolate_midpoint!(mesh, phif::FaceScalarField, phi::ScalarField)
+    (; faces) = mesh
     launch!(interpolate_midpoint_scalar!, length(faces), faces, phif, phi)
 end
 
@@ -185,8 +184,8 @@ end
 
 # Scalar field calculation definition
 
-function interpolate_midpoint!(phif::FaceVectorField, phi::VectorField, config)
-    (; faces) = phi.mesh
+function interpolate_midpoint!(mesh, phif::FaceVectorField, phi::VectorField)
+    (; faces) = mesh
     launch!(interpolate_midpoint_vector!, length(faces), faces, phif, phi)
 end
 
@@ -219,9 +218,8 @@ end
 
 # Correct interpolation function definition
 
-function correct_interpolation!(grad, phif, phi, config)
-    # Define required variables for function
-    (; mesh) = phif
+function correct_interpolation!(grad, phif, phi)
+    (; mesh) = grad
     (; faces, cells) = mesh
     nbfaces = length(mesh.boundary_cellsID)
 
@@ -275,35 +273,35 @@ end
 end
 
 function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
-    interpolate_midpoint!(phif, phi, config)
-    correct_boundaries!(phif, phi, BCs, time, config)
+    interpolate_midpoint!(grad.mesh, phif, phi)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
     green_gauss!(grad, phif, config)
 
     # Loop to run correction and green-gauss required number of times over all dimensions
     for i ∈ 1:2
-        correct_interpolation!(grad, phif, phi, config)
+        correct_interpolation!(grad, phif, phi)
         green_gauss!(grad, phif, config)
     end
-    exchange!(grad.result)
+    exchange!(grad.mesh, grad.result)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)
 function _grad!(grad::Grad{Gauss,F,R,I,M}, phif, phi, time, config) where {F,R<:VectorField,I,M}
     green_gauss!(grad, phif, config)
-    exchange!(grad.result)
+    exchange!(grad.mesh, grad.result)
 end
 
 function _grad!(grad::Grad{Gauss,F,R,I,M}, psif, psi, time, config) where {F,R<:TensorField,I,M}
     green_gauss!(grad, psif, config)
-    exchange!(grad.result)
+    exchange!(grad.mesh, grad.result)
 end
 
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl
 
 function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
-    interpolate!(phif, phi)
-    correct_boundaries!(phif, phi, BCs, time, config)
-    _lsq_empty_faces!(phif, phi, BCs, config)
+    interpolate!(grad.mesh, phif, phi)
+    correct_boundaries!(grad.mesh, phif, phi, BCs, time, config)
+    _lsq_empty_faces!(grad.mesh, phif, phi, BCs)
     least_squares!(grad, phif, phi, config)
 end
 

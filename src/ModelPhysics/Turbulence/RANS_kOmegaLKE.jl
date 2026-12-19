@@ -129,21 +129,21 @@ function update!(model::Bound{<:KOmegaLKE})
     foreach_cell(γ) do i
         @inbounds γ[i] = _γ(nu[i], kl[i], y[i], S2[i], normU[i], ReΛ[i], Ω[i], η, Ccrit)
     end
-    correct_boundaries!(klf, kl, region)
+    correct_boundaries!(region, klf, kl)
     interpolate!(νkL)
     solve!(kl_eqn)
 
     grad!(∇ω)
     grad!(∇k)
-    correct_boundaries!(kf, k, region)
-    correct_boundaries!(omegaf, omega, region)
+    correct_boundaries!(region, kf, k)
+    correct_boundaries!(region, omegaf, omega)
     interpolate!(νω)
     solve!(ω_eqn)
 
     foreach_cell(Pk) do i
         @inbounds Pk[i] = _Pk(k[i], omega[i], nu[i], γ[i], S2[i], divU[i], Cmu, Cv)
     end
-    correct_boundaries!(omegaf, omega, region) # omega was just solved
+    correct_boundaries!(region, omegaf, omega) # omega was just solved
     interpolate!(νk)
     solve!(k_eqn)
     eddy_viscosity!(model)

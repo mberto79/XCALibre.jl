@@ -68,7 +68,7 @@ end
     m, model = wf_model(TB)
     nut = model.turbulence.nut
     bottom_nut(bcs) = (nutf = FaceScalarField(m);
-        correct_boundaries!(nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0, cfg(TB));
+        correct_boundaries!(m, nutf, nut, wf_data(m, model, (nut=bcs,)).nut, 0.0, cfg(TB));
         Array(nutf.values)[patch_faces(bcs[boundary_index(WF.boundaries, :bottom)])])
     nbcs = assign(region=m, (nut=[n === :bottom ? NutWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
     @test isempty(bottom_nut(empty_on(nbcs, (:bottom,))))
@@ -76,7 +76,7 @@ end
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = assign(region=m, (nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],)).nut
     bottom_nut(mbcs)
-    is_distributed(TB) && @test check_ghosts(nut) == 0
+    is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
 # NEW SECTION: bound! on every backend
@@ -92,9 +92,9 @@ const BND_REF = [bound_cell(BND_PHI, i) for i ∈ eachindex(BND_PHI)]
 function bounded(tb)
     m = backend_mesh(tb, BND)
     phi = ScalarField(m)
-    initialise!(phi, wavy)
+    initialise!(m, phi, wavy)
     config = cfg(tb)
-    MP.bound!(phi, config)
+    MP.bound!(m, phi)
     m, phi, config
 end
 
@@ -103,7 +103,7 @@ end
     @test maxdiff(r, BND_REF) <= 1e-14*scale(r)
     if is_distributed(TB)
         m, phi, config = bounded(TB)
-        @test check_ghosts(phi) == 0
+        @test check_ghosts(m, phi) == 0
     end
 end
 
@@ -143,7 +143,7 @@ if !is_distributed(TB)
             energy=Energy{SensibleEnthalpy}(Tref=Tr), domain=m)
         initialise!(model.fluid.rho, 2.0)
         (; nu, nuf, rho) = model.fluid
-        gas = XCALibre.ModelFramework.Bound(MP.material(model.fluid), (; nu, nuf, rho, model.energy.T), nothing)
+        gas = XCALibre.ModelFramework.Bound(MP.material(model.fluid), (; nu, nuf, rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
             XCALibre.ModelFramework.update!(gas)
@@ -192,7 +192,7 @@ if TB.name === :cpu
         foreach(i -> inplace[i] = bound_cell(inplace, i), 1:n)
         @test inplace != BND_REF
         phi = ScalarField(BND)
-        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(phi, cfg(SERIAL)), Hardware(backend=CPU(),
+        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), Hardware(backend=CPU(),
             workgroup=w)); phi.values == BND_REF), (1, 3, 16, n))
 
         (; cells, faces, cell_faces, cell_neighbours) = BND
@@ -297,17 +297,17 @@ if TB.name === :cpu
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
         bcs = assign(region=VWM, (U=[Zerogradient(:left), Zerogradient(:right), walls...],)).U
         config = cfg(SERIAL)
-        U = VectorField(VWM); initialise!(U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
+        U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
         gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
-        interpolate!(Uf, U)
-        correct_boundaries!(Uf, U, bcs, 0.0, config)
+        interpolate!(VWM, Uf, U)
+        correct_boundaries!(VWM, Uf, U, bcs, 0.0, config)
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
-        MP.viscous_work!(work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0, config)
+        MP.viscous_work!(VWM, work, muf, muc, U, Uf, gradU, mdotf, bcs, 0.0, config)
         MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
         work.values, diss.values, Uw
     end
@@ -342,7 +342,7 @@ if TB.name === :cpu
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind, upwind), (BoundedUpwind, upwind), (Linear, linear), (LUST, f -> 0.75linear(f) + 0.25upwind(f)))
             phif = FaceScalarField(mesh); phif.values .= -1
-            MP.kinetic_face!(phif, phi, phi, nothing, mdotf, S())
+            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S())
             @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
             @test all(f -> phif.values[f] ≈ val(f), internal)
             S === BoundedUpwind && continue
@@ -354,8 +354,8 @@ if TB.name === :cpu
             end
         end
         phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
-        MP.kinetic_face!(phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(phiu, phi, Upwind(), mdotf, ())
+        MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
+        interpolate!(mesh, phiu, phi, Upwind(), mdotf, ())
         @test phif.values[internal] == phiu.values[internal]
     end
 
@@ -378,7 +378,7 @@ if TB.name === :cpu
             he = ScalarField(mesh); he.values .= 5 .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= -1
             g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.he)
-            MP.kinetic_face!(Kf, K, he, g, mdotf, s)
+            MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
             Kf, he, g
         end
         for s ∈ (LinearUpwind(), LimitedLinearUpwind(), Upwind())
@@ -558,7 +558,7 @@ if TB.name === :cpu
             for i ∈ eachindex(v0)]
         @test count(neg) > 0 && ref(Float32) != ref(Float64)
         phi = ScalarField(mesh32); phi.values .= v0
-        MP.bound!(phi, cfg(SERIAL))
+        MP.bound!(mesh32, phi)
         @test eltype(phi.values) === Float32 && phi.values == ref(Float32)
 
         k, nu, y, cmu, kappa, E = 1f-2, 1f-5, 1f-3, 9f-2, 41f-2, 98f-1

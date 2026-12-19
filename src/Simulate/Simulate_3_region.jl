@@ -81,10 +81,13 @@ domain(r::Region) = r.domain
 """
     mesh(region)
 
-The mesh of `region`; a `NotAMeshError` when its domain is not a mesh.
+The mesh of `region` (a mesh is its own); a `NotAMeshError` when its domain is not a mesh.
 """
 mesh(r::Region{<:AbstractMesh}) = r.domain
 mesh(r::Region) = throw(NotAMeshError(typeof(r.domain)))
+mesh(m::AbstractMesh) = m
+
+exchange!(r::Region, x) = exchange!(mesh(r), x)
 
 """
     cell_view!(region, face, cell)

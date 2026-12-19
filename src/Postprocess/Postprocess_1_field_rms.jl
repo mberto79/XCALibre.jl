@@ -39,7 +39,10 @@ FieldRMS(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothi
     update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) =
     FieldRMS(field, String(name), nothing, nothing, nothing, start, stop, update_interval, nothing, nothing)
 
-_bound(m::FieldRMS, φ) = FieldRMS(m.field, m.name, _like(φ), _like(φ), _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
+fields(m::FieldRMS) = (s = _source(m); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(
+    (FieldSpec(Like{s}), FieldSpec(Like{s}; output=false), FieldSpec(Like{s}; output=false))))
+_bound(m::FieldRMS, φ, region) = FieldRMS(m.field, m.name, (_own(region, Symbol(m.name, x)) for x ∈ (:_mean, :_var, Symbol()))...,
+    m.start, m.stop, m.every, Ref(0.0), φ)
 
 _accumulate!(r::FieldRMS, α) =
     foreach((m, v, s, x) -> _rms!(m, v, s, x, α), _components(r.mean), _components(r.var), _components(r.rms), _components(r.source))

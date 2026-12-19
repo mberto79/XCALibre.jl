@@ -11,8 +11,11 @@ driver updates on their region, each on its own schedule. A monitor implements (
 
 - `update!(monitor, region)`: required. Called when its schedule fires; an accumulating monitor is
   called every step of its window.
-- `setup(monitor, region)`: optional. Resolves the fields and patches of `region` and allocates, once
-  when the simulation is built; returns the monitor the driver keeps (default: the monitor itself).
+- `fields(monitor)`: optional. The fields it writes, `name => FieldSpec` (a `NamedTuple`;
+  `FieldSpec(Like{:U})` for a field like `U`), allocated by the simulation; default none.
+- `setup(monitor, region)`: optional. Resolves the fields and patches of `region`, its own declared
+  fields among them, once when the simulation is built; it allocates nothing. Returns the monitor the
+  driver keeps (default: the monitor itself).
 - `row(monitor, region)`: optional. A `NamedTuple` of numbers appended to the monitor's time series
   when its schedule fires; default `nothing`, no series. Every rank calls it: reduce with
   [`allreduce`](@ref).
@@ -42,6 +45,7 @@ Updates `monitor` from `region` when its schedule fires. Required: a simulation 
 update!(monitor::AbstractMonitor, region)
 
 setup(m::AbstractMonitor, region) = m
+fields(::AbstractMonitor) = (;)
 
 """
     row(monitor, region)
@@ -158,6 +162,7 @@ _bind_monitors(ms, region) = map(m -> _scheduled(_bind_monitor(m, region), regio
 
 function _bind_monitor(m, region)
     m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
+    foreach(((n, s),) -> _declare!(region, n, s, nameof(typeof(m))), pairs(fields(m)))
     bound = setup(m, region)
     bound isa AbstractMonitor || throw(ArgumentError(
         "setup(::$(nameof(typeof(m))), region) must return the monitor to keep, got $(typeof(bound))"))
@@ -165,6 +170,20 @@ function _bind_monitor(m, region)
         "Define `update!(monitor::$(nameof(typeof(bound))), region)`; it may do nothing when the monitor only has a `row`."))
     bound
 end
+
+# a monitor's declared field: allocated, held by the registry under `name` for its setup and other readers
+function _declare!(region, n, spec, owner)
+    (haskey(region.declarations, n) || haskey(region.fields, n)) && throw(ArgumentError(
+        "$owner declares `$n`, which the region already has: give the monitor another name"))
+    f = _allocate(spec, region)
+    region.declarations[n] = _resolved(spec, f, region)
+    share!(region, n, f)
+end
+_allocate(spec, region) = allocate(spec, mesh(region))
+_allocate(::FieldSpec{Like{n}}, region) where n = _like(region.fields[n], mesh(region))
+_resolved(spec, f, region) = spec
+_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f); s.solved, s.bounds, s.output, s.predicted,
+    units=s.output ? something(s.units, field_units(region, region.fields[n]), Some(nothing)) : s.units)
 
 function _scheduled(m, region)
     (; every, start, stop) = monitor_schedule(m)
@@ -228,7 +247,7 @@ function _write_monitor_outputs(sim, writer)
     isempty(fields) && return
     r = sim.region
     c = r.clock
-    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f) for (n, f) ∈ fields)...)
+    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
 end
 
 # NEW SECTION. Stops on monitored values

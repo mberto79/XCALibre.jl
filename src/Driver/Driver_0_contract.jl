@@ -238,6 +238,7 @@ function _lags!(region, specs, fields)
     lags
 end
 _like(::ScalarField, m) = ScalarField(m) # zero: no prediction before the second step
+_like(::VectorField, m) = VectorField(m)
 _predicted(s::FieldSpec) = s.predicted
 _predicted(s) = false
 

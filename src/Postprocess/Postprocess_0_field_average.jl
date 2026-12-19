@@ -3,7 +3,7 @@ export FieldAverage
 # NEW SECTION. Accumulators: running means of the samples taken in their window, weighted by time
 
 # a monitor that averages samples: FieldAverage, FieldRMS, ReynoldsStress; the constructor records the field's name
-# and the window, setup allocates (fields `nothing` until then)
+# and the window, the simulation allocates what it declares and setup binds (fields `nothing` until then)
 abstract type AbstractAccumulator <: AbstractMonitor end
 
 accumulates(::Type{<:AbstractAccumulator}) = true
@@ -11,7 +11,7 @@ accumulates(::Type{<:AbstractAccumulator}) = true
 # a new simulation starts a new average; its arrays are carried from step to step
 function setup(m::AbstractAccumulator, region)
     φ = _monitor_field(region, m)
-    b = _bound(m, φ)
+    b = _bound(m, φ, region)
     foreach(((n, f),) -> restart_data!(region, n, f), accumulated_fields(b))
     b
 end
@@ -37,9 +37,9 @@ _vector_field(m, φ) = φ isa VectorField ? φ :
 
 _components(f::ScalarField) = (f,)
 _components(f::VectorField) = (f.x, f.y, f.z)
-_like(f::ScalarField) = ScalarField(f.mesh)
-_like(f::VectorField) = VectorField(f.mesh)
-_like(f) = throw(ArgumentError("Unsupported field type: $(typeof(f))"))
+# the name of the averaged field, which a declared field takes the type of
+_source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
+_own(region, n) = Simulate.shared_field(region, n)
 
 # NEW SECTION. Field average
 
@@ -79,7 +79,8 @@ Time average of a field, each time step weighted by its length (each iteration b
 FieldAverage(field; name::AbstractString, start::Union{Real,AtIteration,AtTime,Nothing}=nothing, stop::Union{Real,AtIteration,AtTime,Nothing}=nothing,
     update_interval::Union{Real,Iterations,TimeInterval,Nothing}=nothing) = FieldAverage(field, String(name), nothing, start, stop, update_interval, nothing, nothing)
 
-_bound(m::FieldAverage, φ) = FieldAverage(m.field, m.name, _like(φ), m.start, m.stop, m.every, Ref(0.0), φ)
+fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))
+_bound(m::FieldAverage, φ, region) = FieldAverage(m.field, m.name, _own(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), φ)
 
 _accumulate!(avg::FieldAverage, α) =
     foreach((m, x) -> (@. m.values += α*(x.values - m.values)), _components(avg.mean), _components(avg.source))

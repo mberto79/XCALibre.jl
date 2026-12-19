@@ -4,7 +4,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup
+import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, _bind_monitor as bind
 const CL = Base.CoreLogging
 
 quietly(f) = CL.with_logger(f, CL.NullLogger())
@@ -328,7 +328,7 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
         m = backend_mesh(TB, convert_mesh_float(PP_MESH, F))
         U, p, ids = VectorField(m), ScalarField(m), cell_ids(TB, m)
         region = Region(:main, m, Clock(F), (; U, p), (hardware=backend_hardware(TB),))
-        a, r, rs = setup.((FieldAverage(:U; name="a"), FieldRMS(:p; name="r"), ReynoldsStress(:U)), Ref(region))
+        a, r, rs = bind.((FieldAverage(:U; name="a"), FieldRMS(:p; name="r"), ReynoldsStress(:U)), Ref(region))
         for (k, dt) ∈ enumerate(ACC_DT)
             region.clock.dt = dt
             set_cells!(p, F[acc_x(i, k) for i ∈ ids])
@@ -483,7 +483,7 @@ if TB.name === :cpu
         region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
         @test_throws "flow case" setup(Qcriterion(:U), region)
         XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
-        q = setup(Qcriterion(:U), region)
+        q = bind(Qcriterion(:U), region)
         update!(q, region)
         @test all(≈(1.0), q.Q.values)
     end
@@ -598,7 +598,7 @@ if TB.name !== :cuda
         dir = shared_dir(TB)
         cd(dir) do
             w = quietly(() -> initialise_writer(OpenFOAM(), m))
-            quietly(() -> write_results(5, 5, m, w, bcs, ("U", U), ("p", p), ("rho", rho)))
+            quietly(() -> write_results(5, 5, m, w, bcs, ("U", U, SI.velocity), ("p", p, SI.pressure), ("rho", rho, SI.density)))
             quietly(() -> save_postprocessing(5, 5, m, w, bcs, ("U_mean", VectorField(m)), ("Q_nodes", NodeScalarField(m))))
             t = is_distributed(TB) ? "processor$(rank())/5" : "5"
             @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean", "Q_nodes"))
@@ -737,11 +737,13 @@ function q_of(m, bcs, U0, scheme=Gauss())
     initialise!(U, U0)
     g = Grad(U; mesh=m, bcs, scheme)
     grad!(g)
-    r = Region(:main, m, Clock(Float64), (; U), (hardware=backend_hardware(TB), boundaries=(; U=bcs)))
-    XCALibre.Simulate.restart_data!(r, :gradU, g.result)
-    qc, qn = setup(Qcriterion(:U), r), setup(Qcriterion(:U; location=AtNode()), r)
-    update!(qc, r); update!(qn, r)
-    qc.Q, qn.Q
+    map((AtCell(), AtNode())) do location
+        r = Region(:main, m, Clock(Float64), (; U), (hardware=backend_hardware(TB), boundaries=(; U=bcs)))
+        XCALibre.Simulate.restart_data!(r, :gradU, g.result)
+        q = bind(Qcriterion(:U; location), r)
+        update!(q, r)
+        q.Q
+    end
 end
 u_seam(x, y, z) = SVector(cospi(2x)*y, sinpi(2x) + y^2, 0.0)
 

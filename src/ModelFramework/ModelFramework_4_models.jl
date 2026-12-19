@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound, SI
+export AbstractModel, FieldSpec, ScalarSpec, PatchFieldSpec, Bound, SI, Like
 export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -31,6 +31,7 @@ const specific_heat = Dimension(0, 2, -2, -1)
 const conductivity = Dimension(1, 1, -3, -1)
 const volume_flux = Dimension(0, 3, -1)
 const mass_flux = Dimension(1, 0, -1)
+Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 end
 
 """
@@ -61,6 +62,14 @@ struct FieldSpec{F,B,U}
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=true, predicted::Bool=true, units=nothing) =
     FieldSpec{F,typeof(bounds),typeof(units)}(solved, bounds, output, predicted, units)
+
+"""
+    Like{name}
+
+The field type of `FieldSpec(Like{:U})`: that of the region's field `name`, with its dimensions when the
+declared field is written (a monitor's average of `U`).
+"""
+struct Like{name} end
 
 """
     ScalarSpec(T=Float64)

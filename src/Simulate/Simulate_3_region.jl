@@ -45,7 +45,7 @@ nonvalue(@nospecialize(T::Type{<:Region})) = true
 The SI dimensions the field `φ` of `region` is declared with (`FieldSpec(...; units)`), or `nothing`.
 """
 function field_units(r::Region, φ)
-    n = findfirst(f -> f === φ, r.fields)
+    n = something(findfirst(f -> f === φ, r.fields), _name_of(r.shared, φ), Some(nothing))
     s = isnothing(n) ? nothing : get(r.declarations, n, nothing)
     s isa FieldSpec ? s.units : nothing
 end
@@ -190,6 +190,7 @@ Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the 
 `name`: a model lists `name` in its `dependencies`. Interim until the flow model owns these fields.
 """
 share!(r::Region, name::Symbol, field) = (push!(r.shared, name => field); field)
+_name_of(pairs, φ) = (i = findfirst(p -> p.second === φ, pairs); isnothing(i) ? nothing : pairs[i].first)
 shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.shared); isnothing(i) ? nothing : r.shared[i].second)
 
 # NEW SECTION. Fields carried from step to step

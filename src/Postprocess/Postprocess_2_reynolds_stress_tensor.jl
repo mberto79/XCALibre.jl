@@ -37,10 +37,10 @@ function ReynoldsStress(field; name::AbstractString="Reynolds_Stress", start::Un
     ReynoldsStress(field, String(name), nothing, nothing, start, stop, update_interval, nothing, nothing)
 end
 
-function _bound(m::ReynoldsStress, φ)
-    U = _vector_field(m, φ)
-    ReynoldsStress(m.field, m.name, VectorField(U.mesh), SymmetricTensorField(U.mesh), m.start, m.stop, m.every, Ref(0.0), U)
-end
+fields(m::ReynoldsStress) = NamedTuple{(Symbol(m.name), Symbol(m.name, :_mean))}(
+    (FieldSpec(SymmetricTensorField; units=SI.specific_energy), FieldSpec(Like{_source(m)}; output=false)))
+_bound(m::ReynoldsStress, φ, region) = ReynoldsStress(m.field, m.name, _own(region, Symbol(m.name, :_mean)),
+    _own(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), _vector_field(m, φ))
 
 # weighted Welford update in one pass: rs' = rs + α((1 - α) d dᵀ - rs), d from the old mean
 function _accumulate!(RS::ReynoldsStress, α)

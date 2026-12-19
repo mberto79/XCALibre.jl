@@ -89,7 +89,7 @@ function _record_equation!(log::RunLog{F}, step, e) where F
                 _non_finite!(log, step, name, e.unknown)
             end
         end
-        # the first solve's initial residual is the iteration's (OpenFOAM's residualControl), the last's final
+        # the first solve's initial residual is the iteration's, the last's final
         push!(s.step, step); push!(s.initial_residual, history[1][k].initial_residual)
         push!(s.final_residual, history[end][k].final_residual); push!(s.iterations, its)
     end

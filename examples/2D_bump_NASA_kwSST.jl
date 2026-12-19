@@ -157,9 +157,4 @@ config = Configuration(
 
 GC.gc()
 
-# initialise!(model.turbulence.k, 0.0)
- # k_inlet
- # ω_inlet
- # k_inlet/ω_inlet
-
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 36.90k allocs

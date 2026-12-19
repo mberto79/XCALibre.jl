@@ -151,7 +151,7 @@ function compressible_start!(solver)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
     interpolate!(Uface)
-    first_flux!(mdotf, model.momentum, mesh, Uface, rhof)
+    first_flux!(() -> flux!(mesh, mdotf, Uface.result, rhof), model.momentum, mesh)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)

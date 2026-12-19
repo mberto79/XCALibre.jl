@@ -18,7 +18,7 @@ function setField_Box!(; mesh, field, value::F, min_corner::V, max_corner::V, co
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
+    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     lo      = SVector{3,F}(min_corner[1], min_corner[2], min_corner[3])
     hi      = SVector{3,F}(max_corner[1], max_corner[2], max_corner[3])
@@ -54,7 +54,7 @@ function setField_Circle2D!(; mesh, field, value::F, centre::V, radius::F, confi
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
+    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], zero(F))
     matched = KA.zeros(backend, Int64, ndrange)
@@ -75,7 +75,7 @@ function setField_Sphere3D!(; mesh, field, value::F, centre::V, radius::F, confi
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells   = adapt(backend, mesh.cells) # a host mesh with a device field
+    cells   = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
     ndrange = length(cells)
     c0      = SVector{3,F}(centre[1], centre[2], centre[3])
     matched = KA.zeros(backend, Int64, ndrange)
@@ -132,7 +132,7 @@ function setField_Expression!(;
     @assert length(mesh.cells) == length(field) "`mesh` and `field` must be defined on the same domain"
 
     (; backend) = config.hardware
-    cells    = adapt(backend, mesh.cells) # a host mesh with a device field
+    cells    = adapt(KA.get_backend(field), mesh.cells) # a host mesh with a device field
     ndrange  = length(cells)
     vf       = value_false !== nothing ? F(value_false) : zero(F)
     has_vf   = value_false !== nothing

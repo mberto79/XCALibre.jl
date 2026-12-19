@@ -73,7 +73,7 @@ _legacy_fields(model::Physics) = ModelPhysics.physics_fields(model)
 # arrays by content
 const _FIELD_MESHES = Tuple{WeakRef,Any}[]
 _arrays(a::AbstractArray) = (a,)
-_arrays(::Number) = ()
+_arrays(::Union{Number,Symbol,Type,Function}) = ()
 _arrays(φ) = mapreduce(i -> _arrays(getfield(φ, i)), (a, b) -> (a..., b...), 1:nfields(φ); init=())
 
 function ModelPhysics.remember_mesh!(mesh, fields)

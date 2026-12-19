@@ -147,7 +147,7 @@ _launch!(kernel, backend, s, n, kargs) = kernel(backend, s.gpu)(kargs...; ndrang
 
 Calls `f(i)` for every index of `field` (cells of a cell field, faces of a face field), in one
 kernel on the backend of `field`. `f` is usually a `do i` block; the fields it captures reach
-the kernel without their mesh.
+the kernel as their values.
 """
 foreach_cell(f::F, field) where F = _foreach(f, field)
 foreach_face(f::F, field) where F = _foreach(f, field)

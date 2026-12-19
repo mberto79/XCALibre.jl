@@ -402,8 +402,8 @@ global_max(v, mesh) = v
 
 # NEW SECTION: run continuation
 # first-iteration flux of a new binding: the previous run!'s flux when U and p are untouched since, else built from U
-function first_flux!(mdotf, momentum, mesh, args...)
-    continues_run(momentum, mesh) || flux!(mdotf, args...)
+function first_flux!(flux, momentum, mesh)
+    continues_run(momentum, mesh) || flux()
     nothing
 end
 

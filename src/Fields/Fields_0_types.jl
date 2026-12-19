@@ -249,7 +249,8 @@ struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     zz::S9
 end
 _symmetric(xx, xy, xz, yy, yz, zz) = SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz)
-Adapt.adapt_structure(to, S::SymmetricTensorField) = _symmetric(map(c -> Adapt.adapt(to, getfield(S, c)), (:xx, :xy, :xz, :yy, :yz, :zz))...)
+Adapt.adapt_structure(to, S::SymmetricTensorField) =
+    _symmetric(adapt(to, S.xx), adapt(to, S.xy), adapt(to, S.xz), adapt(to, S.yy), adapt(to, S.yz), adapt(to, S.zz))
 SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
 
 const _ComponentField = Union{VectorField,FaceVectorField,NodeVectorField,TensorField,NodeTensorField}

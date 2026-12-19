@@ -160,7 +160,7 @@ function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
     mesh = model.domain
     (; rhof, nuf) = model.fluid
-    first_flux!(mdotf, model.momentum, mesh, Uface)
+    first_flux!(() -> flux!(mdotf, Uface), model.momentum, mesh)
     @. rhoPhi.values = mdotf.values * rhof.values
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     update_nueff!(nueff, nuf, model.turbulence)

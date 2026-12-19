@@ -37,9 +37,11 @@ _components(f::VectorField) = (f.x, f.y, f.z)
 # the field a monitor writes: its name, or the field's name and the suffix of its kind
 _default_name(name, field, suffix) = String(name)
 _default_name(::Nothing, field::Symbol, suffix) = string(field, suffix)
-_default_name(::Nothing, field, suffix) = throw(ArgumentError("give the field by name, e.g. :U"))
+# the field a monitor reads, by name
+_by_name(M, field::Symbol) = field
+_by_name(M, field) = throw(Removed08("$M(field object)", "give the field by name, `$M(:U)`"))
 # the name of the field a monitor reads, which its declared fields take the type of
-_source(m) = m.field isa Symbol ? m.field : throw(ArgumentError("$(nameof(typeof(m))): give the field by name, e.g. :U"))
+_source(m) = m.field
 
 # NEW SECTION. Field average
 
@@ -63,7 +65,7 @@ the results as the field `name`; `every` sets when it is updated outside the res
 the average, which takes every step of its window. Given to `Simulation(model, config; monitors=...)`.
 """
 FieldAverage(field; name=nothing, start=nothing, stop=nothing, every=nothing) =
-    FieldAverage(field, _default_name(name, field, "_mean"), nothing, start, stop, every,
+    FieldAverage(_by_name(:FieldAverage, field), _default_name(name, field, "_mean"), nothing, start, stop, every,
         nothing, nothing)
 
 fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{_source(m)}),))

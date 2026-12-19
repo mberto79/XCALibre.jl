@@ -1,7 +1,4 @@
-export filmModel!, FilmPISO
-
-filmModel!(model, config; inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=FilmPISO(; inner_loops), kwargs...)
+export FilmPISO
 
 # film thickness and velocity of an EFM flow, coupled by `inner_loops` correctors per step
 @kwdef struct FilmPISO <: AbstractAlgorithm

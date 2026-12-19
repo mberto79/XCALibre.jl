@@ -64,7 +64,7 @@ solvers = (
     )
 )
 
-timeScheme = Euler
+timeScheme = Euler()
 schemes = (
     U = Schemes(divergence=LUSTLU(), gradient=Gauss()),
     p = Schemes(gradient=Gauss())
@@ -74,7 +74,7 @@ schemes = (
 runtime = Runtime(iterations=1000, dt=0.0025)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme)
 
 GC.gc(true)
 

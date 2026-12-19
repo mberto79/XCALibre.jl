@@ -26,7 +26,7 @@ M = 2
 Umag = M*sqrt(gamma*R*temp)
 velocity = [Umag, 0.0, 0.0]
 
-# Mach 2 supersonic compression corner run with BoundedUpwind convection.
+# Mach 2 supersonic compression corner run with Bounded(Upwind()) convection.
 # Runs the same case with both energy models, adjusting the FixedTemperature converter.
 function run_compression_corner(energy, he_inlet)
     model = Physics(
@@ -60,7 +60,7 @@ function run_compression_corner(energy, he_inlet)
     solvers = (
         U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.7, rtol=0.0, atol=1e-2),
         p = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, limit=(0.5*pressure, 5*pressure), rtol=0.0, atol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, limit=(800.0, 3000.0), rtol=0.0, atol=1e-2)
+        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, rtol=0.0, atol=1e-2)
     )
 
     schemes = (
@@ -81,7 +81,7 @@ function run_compression_corner(energy, he_inlet)
 
     @test Umag ≈ inlet[1]                       # inlet Dirichlet enforced
     @test outlet[2] > 0.0                        # flow deflected by the oblique shock
-    @test all(isfinite, sim.log.Ux.initial_residual)            # BoundedUpwind stays bounded
+    @test all(isfinite, sim.log.Ux.initial_residual)            # Bounded(Upwind()) stays bounded
     # converging: residuals (taken before each solve) fall >= 70x (Ux) and >= 450x (p) from their peak
     @test last(sim.log.Ux.initial_residual) < 5e-2*maximum(sim.log.Ux.initial_residual)
     @test last(sim.log.p.initial_residual) < 1e-2*maximum(sim.log.p.initial_residual)
@@ -94,14 +94,14 @@ end
 
 @testset "SensibleEnthalpy" begin
     run_compression_corner(
-        SensibleEnthalpy(Tref=Tref),
+        SensibleEnthalpy(Tref=Tref, T_limits=(800.0, 3000.0)),
         FixedTemperature(:inlet, temp)
     )
 end
 
 @testset "InternalEnergy" begin
     run_compression_corner(
-        InternalEnergy(Tref=Tref),
+        InternalEnergy(Tref=Tref, T_limits=(800.0, 3000.0)),
         FixedTemperature(:inlet, temp)
     )
 end

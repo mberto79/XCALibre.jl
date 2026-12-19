@@ -38,7 +38,7 @@ model = Physics(
     time = Steady(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
-    energy = SensibleEnthalpy(Tref=Tref),
+    energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
     # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
@@ -102,7 +102,7 @@ solvers = (
         ),
     he = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p,
-        limit=(50.0, 6000.0), rtol=1e-1
+        rtol=1e-1
         ),
     k = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-1

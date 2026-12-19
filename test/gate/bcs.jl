@@ -64,7 +64,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     mdotf = FaceScalarField(m)
     bcs = specialise(bind_data(bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
         Symmetry(:bottom), Zerogradient(:top)],), m), (; U, mdotf), m).U, U, m, :U)
-    eqn = (Divergence{Upwind}(mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
+    eqn = (Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
         VectorEquation(m, bcs)
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.cells, m.boundary_cellsID, XCALibre.ModelFramework._colval(A),
@@ -161,15 +161,15 @@ if TB.name === :cpu
         @test iszero(corrected_flux[fID])
 
         mdot = FaceScalarField(mesh)
-        for scheme ∈ (Linear, Upwind, LUST, BoundedUpwind), flux ∈ (-3.0, 3.0)
+        for scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Upwind())), flux ∈ (-3.0, 3.0)
             mdot[fID] = flux
-            vector_term, scalar_term = Divergence{scheme}(mdot, U), Divergence{scheme}(mdot, phi)
+            vector_term, scalar_term = Divergence(scheme, mdot, U), Divergence(scheme, mdot, phi)
             for component ∈ (XDir(), YDir(), ZDir())
                 args = bc_args(vector_term, cID, mesh.cells, faces, fID, 1, component)
                 k = component.value
                 coefficients = coef(symmetry, args)
                 @test coefficients == coef(slip, args)
-                if scheme === BoundedUpwind
+                if scheme isa Bounded
                     @test coef(wall, args) == coef(fixed, args)
                     wall_ac, wall_su = coef(wall, args)
                     @test wall_ac*U[cID][k] - wall_su ≈ flux*(wall_value[k] - U[cID][k])
@@ -179,13 +179,13 @@ if TB.name === :cpu
                 ac, su = coefficients
                 vc = U[cID]
                 vp = vc - dot(vc, normal)*normal
-                @test ac*vc[k] - su ≈ (scheme === BoundedUpwind ? flux*(vp[k] - vc[k]) : flux*vp[k])
+                @test ac*vc[k] - su ≈ (scheme isa Bounded ? flux*(vp[k] - vc[k]) : flux*vp[k])
             end
             args = bc_args(scalar_term, cID, mesh.cells, faces, fID, 1, nothing)
             coefficients = coef(symmetry, args)
             @test coefficients == coef(slip, args)
             ac, su = coefficients
-            @test ac*phi[cID] - su ≈ (scheme === BoundedUpwind ? 0.0 : flux*phi[cID])
+            @test ac*phi[cID] - su ≈ (scheme isa Bounded ? 0.0 : flux*phi[cID])
         end
     end
 end
@@ -311,10 +311,10 @@ end
             nf, nfv, nf0 = NeumannFunction(BP(2, right), nf_g), NeumannFunction(BP(2, right), nf_gvec), NeumannFunction(BP(2, right), nf_zero)
             zg = Zerogradient(BP(2, right), 0)
             for sgn ∈ (1, -1)
-                sterms = (Laplacian{Linear}(ConstantScalar(0.8), phi), Divergence{Linear}(mdotf, phi),
-                    Divergence{Upwind}(mdotf, phi), Divergence{LUST}(mdotf, phi), Divergence{BoundedUpwind}(mdotf, phi))
-                vterms = (Laplacian{Linear}(ConstantScalar(0.8), U), Divergence{Linear}(mdotf, U),
-                    Divergence{Upwind}(mdotf, U), Divergence{LUST}(mdotf, U), Divergence{BoundedUpwind}(mdotf, U))
+                sterms = (Laplacian{Linear}(ConstantScalar(0.8), phi), Divergence(Linear(), mdotf, phi),
+                    Divergence(Upwind(), mdotf, phi), Divergence(LUST(), mdotf, phi), Divergence(Bounded(Upwind()), mdotf, phi))
+                vterms = (Laplacian{Linear}(ConstantScalar(0.8), U), Divergence(Linear(), mdotf, U),
+                    Divergence(Upwind(), mdotf, U), Divergence(LUST(), mdotf, U), Divergence(Bounded(Upwind()), mdotf, U))
                 for (st0, vt0) ∈ zip(sterms, vterms)
                     st, vt = sgn > 0 ? (st0, vt0) : (-st0, -vt0)
                     for (i, fID) ∈ enumerate(right)
@@ -453,25 +453,25 @@ end
             mesh = test_mesh_2d(3, 3; integer_type=Int64) # unit square: cell width 1/3, boundary δ = 1/6
             lap = T -> -Laplacian{Linear}(ConstantScalar(1.0), T)
             (_, robin, reference), (_, robin_div, reference_div) = ROBIN_LIMITS
-            r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear), lap) for bcs ∈ (robin, reference))
+            r, d = (robin_equation(mesh, bcs, Schemes(), lap) for bcs ∈ (robin, reference))
             @test r.A.parent ≈ d.A.parent
             @test r.b ≈ d.b
 
             # a = b = 1 on the left: ap = Γ A a/(a δ + b); cell 1 (left-bottom) adds right and top faces, Γ A/δ = 1
             mixed = [Robin(:left, a=1.0, b=1.0, value=100.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
-            m = robin_equation(mesh, mixed, Schemes(laplacian=Linear), lap)
+            m = robin_equation(mesh, mixed, Schemes(), lap)
             @test m.A.parent[1, 1] ≈ 1.0 + 1.0 + (1/3)/(1/6 + 1.0)
 
             mdotf = FaceScalarField(mesh)
             mdotf.values .= [(-1)^i*0.1*i for i ∈ eachindex(mdotf.values)]
-            for scheme ∈ (Linear, Upwind, LUST, BoundedUpwind)
-                r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
-                    T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin_div, reference_div))
+            for scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Upwind()))
+                r, d = (robin_equation(mesh, bcs, Schemes(divergence=scheme),
+                    T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin_div, reference_div))
                 @test r.A.parent ≈ d.A.parent
                 @test r.b ≈ d.b
             end
             for scheme ∈ (SteadyState, Euler)
-                r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, time=scheme),
+                r, d = (robin_equation(mesh, bcs, Schemes(time=scheme()),
                     T -> Time{scheme}(T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin, reference))
                 @test r.A.parent ≈ d.A.parent
                 @test r.b ≈ d.b
@@ -489,9 +489,9 @@ end
                 initialise!(U, [Ux, 0.0, 0.0])
                 mdotf.values .= [Ux*n[1]*a for (n, a) ∈ zip(mesh.faces.normal, mesh.faces.area)]
                 ref = [n === inlet ? Dirichlet(n, 5.0) : Outlet(n) for n ∈ (:left, :right, :bottom, :top)]
-                for scheme ∈ (Linear, Upwind)
-                    r, d = (robin_equation(mesh, bcs, Schemes(laplacian=Linear, divergence=scheme),
-                        T -> Divergence{scheme}(mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, mdotf))
+                for scheme ∈ (Linear(), Upwind())
+                    r, d = (robin_equation(mesh, bcs, Schemes(divergence=scheme),
+                        T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, mdotf))
                         for bcs ∈ (io, ref))
                     @test r.A.parent ≈ d.A.parent
                     @test r.b ≈ d.b

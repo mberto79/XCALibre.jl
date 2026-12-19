@@ -3,9 +3,9 @@ export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, Gradi
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, LimitedLinearUpwind, TVD
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD
 export FluxLimiter, VanLeer, MinMod, Superbee
-export Bounded, BoundedUpwind, bounded, unwrap
+export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
 export SteadyState, Euler, CrankNicolson, BDF2
 export Gauss, Midpoint, LeastSquares
@@ -153,27 +153,17 @@ struct Limited{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
 
-"""
-    LimitedLinearUpwind
-
-`Limited(LinearUpwind())`: the `LinearUpwind` correction kept between the upwind and downwind values.
-"""
-const LimitedLinearUpwind = Limited{LinearUpwind}
-LimitedLinearUpwind() = Limited(LinearUpwind())
-
 @doc raw"""
     Bounded(scheme::ConvectionScheme)
 
 The convection scheme `scheme` minus ``\phi_P \sum_f \dot{m}_f``, the continuity error of the face
 fluxes times the cell value, added to the diagonal. Face values
 are those of `scheme`. Meant for steady runs, where the fluxes satisfy continuity only at
-convergence. `Bounded(Upwind())` is `BoundedUpwind()`.
+convergence.
 """
 struct Bounded{S<:ConvectionScheme} <: ConvectionScheme
     scheme::S
 end
-const BoundedUpwind = Bounded{Upwind}
-BoundedUpwind() = Bounded(Upwind())
 Limited(b::Bounded) = Bounded(Limited(b.scheme))
 
 @doc raw"""
@@ -206,7 +196,8 @@ struct Orthogonal <: DiffusionScheme end
 
 Laplacian scheme with explicit non-orthogonal correction, `Γ_f (∇φ)_f⋅k_f A_f` on interior faces (`k_f` the
 part of the face normal not along the cell-centre vector), added at every assembly from the cell gradient of the
-unknown. `ncorrectors` in `run!` adds pressure passes that converge the correction within the solve.
+unknown. `ncorrectors` of the algorithm (`SIMPLE(ncorrectors=n)`, ...) adds pressure passes that converge the correction
+within the solve.
 """
 struct Corrected <: DiffusionScheme end
 
@@ -223,7 +214,7 @@ struct NoLimiter <: GradientLimiter end
 @doc raw"""
     LeastSquares <: GradientScheme
 
-Gradient scheme, selected with `Schemes(gradient=LeastSquares)`. The gradient of a cell is the
+Gradient scheme, selected with `Schemes(gradient=LeastSquares())`. The gradient of a cell is the
 weighted least-squares fit ``\min \sum_f w_f (\phi_f - \phi_P - \nabla\phi\cdot\mathbf{d}_f)^2``
 over its faces, with ``\mathbf{d}_f`` the vector from the cell centre to the neighbour centre
 (internal faces) or to the face centre (boundary faces, which use the boundary value) and

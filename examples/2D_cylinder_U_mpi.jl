@@ -60,7 +60,7 @@ solvers = (
     )
 )
 
-timeScheme = CrankNicolson # or Euler
+timeScheme = CrankNicolson() # or Euler
 schemes = (
     U = Schemes(divergence=LUST(), gradient=Gauss()),
     p = Schemes(gradient=Gauss())
@@ -74,7 +74,7 @@ monitors = (FieldAverage(:U; name="U_mean", start=AtTime(1.0)),
     Probe(:U, (0.5, 0.0, 0.0); name="probe_wake"))
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme)
 
 GC.gc(true)
 

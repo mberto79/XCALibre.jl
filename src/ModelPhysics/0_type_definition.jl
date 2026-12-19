@@ -14,7 +14,7 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
   `EFM(...)`; none for a solid or a fluid at rest.
 - `material`: `Newtonian(...)`, `IdealGas(...)`, `ConductingSolid(...)`, `TwoPhaseMixture(...)`.
 - `turbulence`: `KOmega()`, `KOmegaSST()`, `Smagorinsky()`, ...; laminar when omitted.
-- `energy`: `Isothermal()`, `SensibleEnthalpy()`, `InternalEnergy()`, `TotalEnergy()`, `Conduction()`.
+- `energy`: `Isothermal()`, `SensibleEnthalpy(Tref=...)`, `InternalEnergy(Tref=...)`, `TotalEnergy()`, `Conduction()`.
 - `sources`: field name => tuple of sources (`U = (RotatingZone(...),)`).
 - `models`: other physics, each following the model contract (`?AbstractModel`).
 

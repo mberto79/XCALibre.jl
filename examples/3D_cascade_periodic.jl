@@ -54,9 +54,9 @@ BCs= (
         ]
     )
 
-divergence = Linear # Upwind Linear LUST
+divergence = Linear() # Upwind() Linear() LUST()
 schemes = (
-    # transient: U = Schemes(time=Euler, divergence=divergence, gradient=Gauss)
+    # transient: Configuration(time=Euler(), ...)
 
     # Steady schemes
     U = Schemes(divergence=divergence, gradient=Gauss()),

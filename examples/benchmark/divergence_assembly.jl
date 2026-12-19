@@ -25,9 +25,7 @@ gradU = Grad(U; mesh, bcs=nothing)
 gradk = Grad(k; mesh, bcs=nothing)
 nueff = FaceScalarField(mesh); fill!(nueff.values, 1e-3)
 
-# the gradient argument exists only on branches with second-order schemes
-div_term(S, flux, phi, grad) = hasmethod(Divergence{S}, Tuple{typeof(flux),typeof(phi),typeof(grad.result)}) ?
-    Divergence{S}(flux, phi, grad.result) : Divergence{S}(flux, phi)
+div_term(S, flux, phi, grad) = Divergence(S, flux, phi, grad.result)
 
 function bench(S, kind)
     if kind == :vector
@@ -47,12 +45,10 @@ function bench(S, kind)
     return t_first, minimum(ts), median(ts), alloc
 end
 
-schemes = [:Upwind, :Linear, :LUST, :BoundedUpwind, :LinearUpwind, :LimitedLinearUpwind]
+schemes = (Upwind(), Linear(), LUST(), Bounded(Upwind()), LinearUpwind(), Limited(LinearUpwind()))
 @printf("# %s, %d cells, %s, %d thread(s), julia %s\n", basename(mesh_file), ncells, USE_CUDA ? "CUDA" : "CPU", Threads.nthreads(), VERSION)
 @printf("%-8s %-20s %12s %12s %12s %10s\n", "eqn", "scheme", "first [ms]", "min [ms]", "median [ms]", "alloc [B]")
 for kind in (:vector, :scalar), s in schemes
-    isdefined(XCALibre, s) || continue
-    S = getfield(XCALibre, s)
-    tf, tmin, tmed, alloc = bench(S, kind)
-    @printf("%-8s %-20s %12.1f %12.3f %12.3f %10d\n", kind, s, 1e3tf, 1e3tmin, 1e3tmed, alloc)
+    tf, tmin, tmed, alloc = bench(s, kind)
+    @printf("%-8s %-20s %12.1f %12.3f %12.3f %10d\n", kind, string(s), 1e3tf, 1e3tmin, 1e3tmed, alloc)
 end

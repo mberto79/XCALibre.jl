@@ -327,6 +327,15 @@ end
     (μT*faces.normal[fID])*faces.area[fID]
 end
 
+# the pair's flux of a Laplacian term into cellID, as the periodic matrix row and explicit parts give it
+@inline function face_flux(term::Operator{F,P,I,<:Laplacian}, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) where {F,P,I}
+    fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)
+    Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
+    across = bc isa PeriodicParent ? cC : cP
+    _add_flux(term.flux[fP]*(Ef_mag/Δ)*(term.phi[across] - term.phi[cID]),
+        _explicit_sum(term.grad, term, bc, cells, faces, cID, fID, i))
+end
+
 @define_boundary Union{PeriodicParent,Periodic} Divergence{Linear} begin
     fP, cP, cC = _periodic_pair(bc, faces, cellID, fID, i)
     w, wn = _periodic_weights(bc, cells, faces, fP, cP, cC)

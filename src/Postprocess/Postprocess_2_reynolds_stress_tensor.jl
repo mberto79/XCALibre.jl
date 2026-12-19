@@ -20,8 +20,7 @@ or `nothing`), each time step weighted by its length (each iteration by one in s
 the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
 function ReynoldsStress(field=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=nothing)
-    field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    ReynoldsStress(field, String(name), nothing, nothing, start, stop, every,
+    ReynoldsStress(_by_name(:ReynoldsStress, field), String(name), nothing, nothing, start, stop, every,
         nothing, nothing)
 end
 

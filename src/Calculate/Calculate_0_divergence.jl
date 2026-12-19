@@ -199,11 +199,9 @@ end
         fID = boundary_cell_faces[k]
         fID ∈ IDs_range || continue
         i = fID - first(IDs_range) + 1
-        fP, cP, cC = _periodic_pair(BC, faces, cID, fID, i)
-        Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, BC.value.transform)
+        _, cP, cC = _periodic_pair(BC, faces, cID, fID, i)
         pcID = isparent ? cC : cP
-        force = _add_flux(stress.flux[fP]*(Ef_mag/Δ)*(U[pcID] - U[cID]),
-            _explicit_sum(stress.grad, stress, BC, cells, faces, cID, fID, i))
+        force = face_flux(stress, BC, cells, faces, cID, fID, i)
         # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
         out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[BC.value.face_map[i]] > zero(TF)
         Uup = out ? U[cID] : U[pcID]

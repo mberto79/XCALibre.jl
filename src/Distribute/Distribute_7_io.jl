@@ -196,7 +196,7 @@ end
 
 function write_results(iteration::TI, time, dmesh::DistributedMesh, w::PFOAMWriter,
         BCs, args...; suffix=nothing) where TI
-    timedir = iteration == time ? (@sprintf "%i" iteration) : (@sprintf "%.8f" time)
+    timedir = IOFormats.foam_time_directory(iteration, time)
     timedirpath = mkpath(joinpath(w.dir, timedir))
     mesh = dmesh.mesh
     rank = dmesh.partition.rank
@@ -258,7 +258,7 @@ IOFormats.postprocess_suffix(::PFOAMWriter) = ""
 function _write_uniform_time(timedirpath, timedir, iteration, time, dt)
     open(joinpath(mkpath(joinpath(timedirpath, "uniform")), "time"), "w") do io
         write(io, _foam_header("dictionary", "$timedir/uniform", "time"; binary=false))
-        println(io, @sprintf("value           %.17g;", time))
+        println(io, @sprintf("value           %.17g;", something(time, iteration)))
         println(io, "name            \"$timedir\";")
         println(io, "index           $iteration;")
         println(io, @sprintf("deltaT          %.17g;", dt))

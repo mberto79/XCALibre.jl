@@ -21,7 +21,7 @@ Root mean square of the fluctuations of the field `field` (e.g. `:U`) over the w
 steady runs). It is written with the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
 FieldRMS(field; name=nothing, start=nothing, stop=nothing, every=nothing) =
-    FieldRMS(field, _default_name(name, field, "_rms"), nothing, nothing, nothing, start, stop,
+    FieldRMS(_by_name(:FieldRMS, field), _default_name(name, field, "_rms"), nothing, nothing, nothing, start, stop,
         every, nothing, nothing)
 
 fields(m::FieldRMS) = (s = _source(m); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(

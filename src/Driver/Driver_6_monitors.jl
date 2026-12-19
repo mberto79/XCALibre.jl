@@ -258,7 +258,7 @@ function _write_monitor_outputs(sim, writer)
     isempty(fields) && return
     r = sim.region
     c = r.clock
-    save_postprocessing(c.step, c.time, domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
+    save_postprocessing(c.step, output_time(sim), domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
 end
 
 # NEW SECTION. Stops on monitored values

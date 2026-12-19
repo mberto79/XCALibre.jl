@@ -61,8 +61,8 @@ solvers = (
     )
 )
 
-timeScheme = Euler
-timeScheme = CrankNicolson
+timeScheme = Euler()
+timeScheme = CrankNicolson()
 schemes = (
     U = Schemes(divergence=LUST(), gradient=Gauss()),
     p = Schemes(gradient=Gauss())
@@ -74,7 +74,7 @@ runtime = Runtime(
     # iterations=1000, dt=0.005) # used to run only
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = timeScheme)
 
 GC.gc(true)
 

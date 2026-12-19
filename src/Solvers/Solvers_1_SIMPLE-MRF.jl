@@ -19,6 +19,8 @@ default_algorithm(::Tuple{RotatingZone,Vararg{RotatingZone}}, ::Steady) = SIMPLE
 function setup(algorithm::SIMPLE_MRF, state)
     (; model, config) = state
     check_steady_runtime(model, config.runtime)
+    isempty(get(model.sources, :U, ())) && throw(ArgumentError(
+        "SIMPLE_MRF() solves a case with rotating zones: give them as `sources = (U = RotatingZone(:zone; ...),)`"))
     mesh = model.domain
     on_geometry!(state.region, () -> zone_masks!(model.sources.U[1], mesh, config.hardware))
     omegaU = VectorField(mesh)

@@ -467,8 +467,9 @@ if TB.name === :cpu
         @test_throws "cell values of `Q`" bind(Probe(:Q, (0.5, 0.5, 0.0)), r)
         # two monitors of one name would share a file
         @test_throws "two monitors are named probe_p" XCALibre.Driver._bind_monitors((Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)), r)
-        # transient files by time in the time's own precision
+        # transient files by time in the time's own precision, even a time equal to the iteration; steady by iteration
         @test XCALibre.IOFormats._vtk_name(4, 4*2f-4) == "time_0.0008" && XCALibre.IOFormats._vtk_name(3, 0.1 + 0.2) == "time_0.3"
+        @test startswith(XCALibre.IOFormats._vtk_name(1, 1.0), "time_") && XCALibre.IOFormats._vtk_name(1, nothing) == "iteration_1"
     end
 
     @testset "every monitor passes test_monitor" begin
@@ -533,8 +534,8 @@ if TB.name !== :cuda
         dir = shared_dir(TB)
         cd(dir) do
             w = quietly(() -> initialise_writer(OpenFOAM(), m))
-            quietly(() -> write_results(5, 5, m, w, bcs, ("U", U, SI.velocity), ("p", p, SI.pressure), ("rho", rho, SI.density)))
-            quietly(() -> save_postprocessing(5, 5, m, w, bcs, ("U_mean", VectorField(m)), ("Q_nodes", NodeScalarField(m))))
+            quietly(() -> write_results(5, nothing, m, w, bcs, ("U", U, SI.velocity), ("p", p, SI.pressure), ("rho", rho, SI.density)))
+            quietly(() -> save_postprocessing(5, nothing, m, w, bcs, ("U_mean", VectorField(m)), ("Q_nodes", NodeScalarField(m))))
             t = is_distributed(TB) ? "processor$(rank())/5" : "5"
             @test all(f -> isfile(joinpath(t, f)), ("U", "p", "rho", "U_mean", "Q_nodes"))
             q = read(joinpath(t, "Q_nodes"), String)
@@ -578,7 +579,7 @@ if TB.name !== :cuda
             id = ScalarField(m)
             id.values .= dm2.orig_cells
             cd(dir) do
-                write_results(1, 1, m, initialise_writer(VTK(), m), bcs, ("id", id))
+                write_results(1, nothing, m, initialise_writer(VTK(), m), bcs, ("id", id))
                 barrier()
                 if rank() == 0
                     pieces = [read_vtu(joinpath("iteration_1", "iteration_1_$r.vtu")) for r ∈ 0:D.MPI.Comm_size(TB.comm)-1]
@@ -620,12 +621,12 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
         initialise!(mesh, U, box_u)
         initialise!(mesh, p, p_field)
         cd(mktempdir()) do
-            write_results(2, 2, mesh, quietly(() -> initialise_writer(VTK(binary=true), mesh)), nothing, ("U", U), ("p", p))
+            write_results(2, nothing, mesh, quietly(() -> initialise_writer(VTK(binary=true), mesh)), nothing, ("U", U), ("p", p))
             b = read_vtu("iteration_2.vtu")
             @test b["p"] == Array(p.values) && b["U"] == interleaved(U.x, U.y, U.z)
             @test eltype(b["points"]) == eltype(p.values) && eltype(b["connectivity"]) == eltype(mesh.cell_nodes)
             if mesh isa Mesh3
-                write_results(3, 3, mesh, quietly(() -> initialise_writer(VTK(binary=false), mesh)), nothing, ("U", U), ("p", p))
+                write_results(3, nothing, mesh, quietly(() -> initialise_writer(VTK(binary=false), mesh)), nothing, ("U", U), ("p", p))
                 txt = read("iteration_3.vtu", String)
                 @test all(n -> b[n] == ascii_array(txt, n), ("connectivity", "offsets", "faces", "faceoffsets", "U", "p"))
             else
@@ -704,17 +705,17 @@ TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII,
         Qc, Qn = q_of(mesh, bcs, box_u)
         @test length(Qn) == length(mesh.node_coords)
         cd(mktempdir()) do
-            quietly(() -> save_postprocessing(1, 1, mesh, initialise_writer(VTK(binary=true), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
+            quietly(() -> save_postprocessing(1, nothing, mesh, initialise_writer(VTK(binary=true), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
             b = read_vtu("iteration_1_postprocessed.vtu")
             @test b["Qn"] == Qn.values && b["Qc"] == Qc.values
             txt = read("iteration_1_postprocessed.vtu", String)
             @test findfirst("Name=\"Qn\"", txt).start > findfirst("<PointData>", txt).start > findfirst("Name=\"Qc\"", txt).start
-            quietly(() -> save_postprocessing(2, 2, mesh, initialise_writer(VTK(binary=false), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
+            quietly(() -> save_postprocessing(2, nothing, mesh, initialise_writer(VTK(binary=false), mesh), nothing, ("Qc", Qc), ("Qn", Qn)))
             if mesh isa Mesh3
                 txt = read("iteration_2_postprocessed.vtu", String)
                 @test ascii_array(txt, "Qn") == Qn.values && occursin("<PointData>", txt)
                 w = quietly(() -> initialise_writer(OpenFOAM(), mesh))
-                quietly(() -> save_postprocessing(3, 3, mesh, w, (; U=bcs), ("Qn", Qn)))
+                quietly(() -> save_postprocessing(3, nothing, mesh, w, (; U=bcs), ("Qn", Qn)))
                 f = read(joinpath("3", "Qn"), String)
                 @test occursin("class       pointScalarField", f) && count("type calculated", f) == length(mesh.boundaries)
                 list = split(f[findfirst("List<scalar>", f).stop+1:end], '(')[2]

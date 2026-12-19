@@ -2,7 +2,7 @@
 * breaking: flows `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(; gravity)`, `DriftFlux(; diameter, gravity)`, `EFM(; sigma, beta, theta_m, gravity, ...)`; solids and fluids at rest give none.
 * breaking: materials `Newtonian(; nu|mu, rho)`, `IdealGas(; cp, gamma, nu|mu=Sutherland(...), kappa=PrandtlNumber(Pr))`, `ConductingSolid(; rho, cp, kappa)`, `TwoPhaseMixture(; sigma, phase1=..., phase2=...)`.
 * breaking: turbulence and energy models are given plain (`KOmega()`, `SensibleEnthalpy(Tref=...)`); laminar when `turbulence` is omitted with a flow.
-* added: `SensibleEnthalpy(T_limits=(Tmin, Tmax))` and `InternalEnergy(T_limits=...)` clamp the temperature after each energy solve (today `solvers.he.limit`).
+* added: `SensibleEnthalpy(T_limits=(Tmin, Tmax))` and `InternalEnergy(T_limits=...)` clamp the temperature after each energy solve (replaces `solvers.he.limit`).
 * added: `structure=` and per-phase `turbulence`/`energy` are reserved: `Physics` refuses them with a message.
 * changed: `VOFPISO(cAlpha=...)` holds the interface compression; `Godunov()` and `SIMPLE_MRF()` accept the flows they solve.
 * changed: the 0.7 `Physics(fluid=..., solid=..., momentum=...)` is translated into the description until the cutover removes it.
@@ -48,3 +48,7 @@
 * breaking: `Hardware` is no longer exported (give `backend` and `workgroup` to `Simulation`); `AdaptiveTimeStepping` neither (give `dt = Adaptive(...)`); `total_volume(region)` and the monitors' `every=` replace `total_volume(mesh, config)` and `update_interval=`; `wall_distance!(model, config)` goes (wall distances come with the turbulence models).
 * changed: the viscous work of `SensibleEnthalpy` is the work of the momentum stress term as the momentum equation binds it, each face flux once in its owner's orientation: it now includes the `Corrected()` non-orthogonal part and the momentum's cell viscosity (results change by about 1e-8 relative). The tensor `div!` goes.
 * breaking: `change(model, :time, Transient())` goes: `Configuration(initial = FromSimulation(sim))` starts a new case (a transient run, say) from the fields of a finished simulation on the same mesh.
+* breaking: schemes are instances: `Schemes(divergence=Linear)` (a type), `laplacian=Linear`, `limiter=nothing`, `FaceBased(mesh)`, `BoundedUpwind()` and `LimitedLinearUpwind()` raise an error naming `Linear()`, `Corrected()`, `NoLimiter()`, `FaceBased()`, `Bounded(Upwind())` and `Limited(LinearUpwind())`; `Schemes()` defaults to `time=SteadyState()`.
+* breaking: `Divergence{Upwind}(flux, φ)` goes: give the scheme as an instance; `multiphase!` and `filmModel!` go (`VOFPISO()`, `FilmPISO()`).
+* breaking: `SolverSetup(limit=(Tmin, Tmax))` for `he` is an error: the energy model clamps the temperature (`SensibleEnthalpy(T_limits=...)`).
+* changed: a monitor given a field object instead of its name (`FieldAverage(U)`) is an error naming the name form.

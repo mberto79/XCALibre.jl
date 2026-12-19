@@ -66,7 +66,10 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | 0.7 | 0.8 |
 |---|---|
 | `Schemes(divergence=Linear, gradient=Gauss)` | `Schemes(divergence=Linear(), gradient=Gauss())`: schemes are instances |
-| `Schemes(limiter=FaceBased(mesh))` | `Schemes(limiter=FaceBased())`; `limiter=nothing` is `NoLimiter()` |
+| `Schemes(limiter=FaceBased(mesh))` | `Schemes(limiter=FaceBased())`; `limiter=nothing` is `NoLimiter()`; `laplacian=Linear` is `Corrected()` |
+| `BoundedUpwind()`, `LimitedLinearUpwind()` | `Bounded(Upwind())`, `Limited(LinearUpwind())` |
+| `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(mdotf, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), mdotf, φ)` |
+| `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
 | `Schemes(time=Euler)` for each field | `Configuration(time=Euler())`, one time scheme for the case (default `Euler()` when transient). In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
 | `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` |
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
@@ -83,7 +86,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `LocalTimeStepping(...)` | `Runtime(dt = LocalTimeStepping(maxCo=..., ...))` |
 | `run!(model, config; outer_loops=n)` | `Runtime(outer_loops = n)` |
 | `residuals = run!(model, config)` | `sim = run!(Simulation(model, config; runtime, output, workgroup))` |
-| `simple!(model, config)`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!` | `run!(Simulation(model, config; ...))` with the algorithm in `Configuration` |
+| `simple!(model, config)`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `multiphase!`, `filmModel!` | `run!(Simulation(model, config; ...))` with the algorithm in `Configuration` |
 | several runs writing into one directory | `Simulation(...; overwrite = true)`; a new run refuses to write over a previous run's results |
 | `initialise!(model.momentum.U, v)` | `Configuration(initial = (U = v, p = 0.0, ...))`; a value is a number, a vector, a function of the cell centre `x -> ...`, `Box(lo, hi; inside, outside)`, `Sphere(...)` or `PotentialFlow()` for `U`. Unlisted fields start at zero |
 | `initialise!(mesh, φ, (x, y, z) -> f(x, y))` | `initial = (φ = x -> f(x[1], x[2]),)`: the function takes the cell centre as one vector; a vector field's function returns a vector |

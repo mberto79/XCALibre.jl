@@ -64,8 +64,8 @@ BCs = (
         ]
     )
 
-divergence = LUST # Linear, Upwind, LUST
-gradient = Gauss
+divergence = LUST() # Linear(), Upwind(), LUST()
+gradient = Gauss()
 schemes = (
     U = Schemes(divergence=divergence, gradient=gradient),
     p = Schemes(divergence=divergence, gradient=gradient),

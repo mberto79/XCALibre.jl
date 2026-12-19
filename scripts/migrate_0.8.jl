@@ -199,8 +199,9 @@ function rewrite!(s, tree)
         (m = match(r"^(Energy|RANS|LES)\{(\w+)\}$", c)) !== nothing && !_physics_kw(s, n) ? model!(s, n, m) :
         c == "FixedTemperature" ? fixed_temperature!(s, n) :
         c == "AdaptiveTimeStepping" ? adaptive!(s, n) :
-        c ∈ ("simple!", "piso!", "cpiso!", "csimple!", "laplace!", "godunov!") ?
+        c ∈ ("simple!", "piso!", "cpiso!", "csimple!", "laplace!", "godunov!", "multiphase!", "filmModel!") ?
             hand!(s, n, "$c(model, config; ...): give run!(Simulation(model, config; runtime, ...)) with the algorithm in Configuration") :
+        startswith(c, "Divergence{") ? hand!(s, n, "$c: give the scheme instance, Divergence(flux, φ; scheme=...) in an Equation") :
         startswith(c, "Viscosity{") && !_inside(s, n, "Fluid{") ? hand!(s, n, "$c: give the viscosity, `nu` a number or `mu = Sutherland(...)`") :
         c == "Hardware" ? drop_statement!(s, _assignment(n)) :
         c ∈ ("pressure_force", "viscous_force") ? force!(s, n, c) :
@@ -378,7 +379,8 @@ function schemes!(s, n)
         t = text(s, v)
         name == "laplacian" && t == "Linear" ? replace!(s, v, "Corrected()") :
         name == "limiter" && t == "nothing" ? replace!(s, v, "NoLimiter()") :
-        t == "BoundedUpwind" ? replace!(s, v, "Bounded(Upwind())") :
+        t ∈ ("BoundedUpwind", "BoundedUpwind()") ? replace!(s, v, "Bounded(Upwind())") :
+        t ∈ ("LimitedLinearUpwind", "LimitedLinearUpwind()") ? replace!(s, v, "Limited(LinearUpwind())") :
         t ∈ SCHEME_TYPES ? replace!(s, v, t * "()") : nothing
     end
 end

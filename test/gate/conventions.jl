@@ -16,7 +16,7 @@ const OLD_FORMS = ("deprecations.jl",)
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 117, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 186,
+    hardware_argument = 184,
     mesh_read = 83, # from stage 2: no new reads
     hardware_unpack = 4,
     untyped_lookup = 14,
@@ -116,7 +116,7 @@ end
 # NEW SECTION: test_scheme contract
 # each wrapper once on a corrected and once on a nested scheme; Bounded(QUICK) of the template is a third
 CPU_RUN && @testset "built-in schemes pass test_scheme" begin
-    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), LimitedLinearUpwind(),
+    for s ∈ (Upwind(), Linear(), LUST(), LUSTDC(), LUSTLU(), LinearUpwind(), Limited(LinearUpwind()),
              Bounded(LinearUpwind()), Limited(LUSTDC()), Bounded(Limited(LUST())),
              TVD(VanLeer()), TVD(MinMod()), TVD(Superbee()))
         test_scheme(s)
@@ -186,7 +186,7 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
         copy(get_sparse_fields(eqn.equation.A)[1])
     end
     @test matrix(QUICK()) == matrix(Upwind())
-    @test matrix(Bounded(QUICK())) == matrix(BoundedUpwind())
+    @test matrix(Bounded(QUICK())) == matrix(Bounded(Upwind()))
 end
 
 CPU_RUN && @testset "algorithm template runs" begin

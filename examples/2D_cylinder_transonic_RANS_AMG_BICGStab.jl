@@ -39,7 +39,7 @@ model = Physics(
     time = Steady(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
-    energy = SensibleEnthalpy(Tref=Tref),
+    energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
     # energy = InternalEnergy(Tref=Tref),
     domain = mesh_dev
     )
@@ -88,10 +88,10 @@ boundaries = (
             Zerogradient(:bottom)
         ]
     )
-time = SteadyState # Euler
+time = SteadyState() # Euler()
 
-relax_p = time() isa SteadyState ? 0.3 : 1.00
-relax_U = time() isa SteadyState ? 0.7 : 1.00
+relax_p = time isa SteadyState ? 0.3 : 1.00
+relax_U = time isa SteadyState ? 0.7 : 1.00
 convergence = 1e-8
 solvers = (
     U = SolverSetup(
@@ -104,7 +104,7 @@ solvers = (
         ),
     he = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p,
-        limit=(50.0, 6000.0), rtol=1e-2
+        rtol=1e-2
         ),
     k = SolverSetup(
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-2
@@ -123,11 +123,11 @@ schemes = (
     omega = Schemes(divergence=Upwind(), gradient=Gauss())
 )
 
-dt = time() isa SteadyState ? 1 : 5e-8
+dt = time isa SteadyState ? 1 : 5e-8
 runtime = Runtime(iterations=10000)
 
 config = Configuration(;
-    solvers, schemes, boundaries, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inlet, omega = ω_inlet, nut = νt_inlet), time = time())
+    solvers, schemes, boundaries, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inlet, omega = ω_inlet, nut = νt_inlet), time = time)
 
 GC.gc(true)
 

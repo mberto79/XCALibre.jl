@@ -15,7 +15,7 @@ Fixed wall heat flux boundary condition for a temperature field.
 
 # Implementation
 
-For a temperature equation containing `- Laplacian{scheme}(keff, T)`, the
+For a temperature equation containing `- Laplacian(keff, T)`, the
 diffusive term integrated over a boundary cell contributes
 
     -sum_f keff * area * (dT/dn)_out

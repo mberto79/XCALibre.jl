@@ -153,10 +153,9 @@ _declared_output(m) = ()
 
 # NEW SECTION: numerics bound to the mesh
 
-# `Configuration(time=...)` gives every field its time scheme; `nothing` keeps those of the 0.7 `Schemes(time=...)`
+# `Configuration(time=...)` gives every field its time scheme
 with_time(schemes::NamedTuple, time) = map(s -> with_time(s, time), schemes)
 with_time(s::Schemes, time) = Schemes(time, s.divergence, s.laplacian, s.gradient, s.limiter)
-with_time(s::Schemes, ::Nothing) = s
 with_time(s, time) = s # the schemes of a density-based algorithm (Godunov) have no time scheme
 
 # the conditions of each field on the patches of the mesh, periodic pairs made into their two coupled patches,
@@ -176,7 +175,7 @@ bind_parts(bc, name, m) = bc
 bind_parts(bc::FixedTemperature, name, m) =
     name === ModelPhysics.energy_variable(params(m.energy)) ? FixedTemperature(bc.patch, bc.value, params(m.energy)) : bc
 _expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
-_expanded(expand, bcs::Tuple) = bcs # bound already (0.7 `assign`)
+_expanded(expand, bcs::Tuple) = bcs # bound already
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 
 # the dimension of each field the parts of a declared model own, by name
@@ -208,8 +207,10 @@ function _initial!(region, from::FromSimulation)
     source = from.sim.region.fields
     foreach(n -> haskey(source, n) && _copy_state!(n, region.fields[n], source[n]), keys(region.fields))
 end
-_copy_state!(n, φ, ψ) = nothing # constants, and a field of another kind in the other case
-function _copy_state!(n, φ::F, ψ::F) where F<:Union{ScalarField,FaceScalarField,VectorField,FaceVectorField}
+_copy_state!(n, φ, ψ) = nothing # a constant keeps its own value
+function _copy_state!(n, φ::Union{ScalarField,FaceScalarField,VectorField,FaceVectorField}, ψ)
+    nameof(typeof(φ)) == nameof(typeof(ψ)) || throw(ArgumentError("FromSimulation: `$n` is a " *
+        "$(nameof(typeof(φ))) here and a $(nameof(typeof(ψ))) in the source simulation"))
     length(φ) == length(ψ) || throw(ArgumentError("FromSimulation: `$n` has $(length(ψ)) values in the source " *
         "simulation and $(length(φ)) here; the two cases need the same mesh"))
     copyto!(φ, ψ)

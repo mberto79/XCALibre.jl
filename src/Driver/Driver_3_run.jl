@@ -515,7 +515,7 @@ function write_output!(o::Output, sim)
     r = sim.region
     c = r.clock
     fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
-    write_results(c.step, c.time, domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
+    write_results(c.step, output_time(sim), domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
     _write_monitor_outputs(sim, o.writer)
 end
 
@@ -526,10 +526,13 @@ function _write!(sim, flags)
     (due || flags & WRITE_REQUESTED != 0) && _write_now!(sim)
 end
 
+# the time the written files are named by; nothing names them by iteration
+output_time(sim) = sim.transient ? sim.clock.time : nothing
+
 function _write_now!(sim)
     t = _device_time(sim)
     cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
-    add_to_collection!(sim.output.writer, sim.clock.step, sim.clock.time)
+    add_to_collection!(sim.output.writer, sim.clock.step, output_time(sim))
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end

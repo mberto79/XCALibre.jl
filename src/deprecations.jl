@@ -1,12 +1,7 @@
 # NEW SECTION: 0.7 forms
 # Each 0.7 user form removed in 0.8 raises an error naming its replacement (docs/src/migration_0.8.md).
 
-struct Removed08 <: Exception
-    old::String
-    new::String
-end
-Base.showerror(io::IO, e::Removed08) =
-    print(io, e.old, " was removed in XCALibre 0.8: ", e.new, ". See docs/src/migration_0.8.md")
+using .ModelFramework: Removed08
 
 # the 0.7 forms: old spelling => what replaces it
 const REMOVED_08 = (
@@ -41,6 +36,10 @@ const REMOVED_08 = (
     var"setField_Circle2D!" = "setField_Circle2D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
     var"setField_Sphere3D!" = "setField_Sphere3D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
     var"setField_Expression!" = "setField_Expression!(...)" => "give `initial = (φ = x -> ...,)`, a function of the cell centre, in Configuration",
+    LimitedLinearUpwind = "LimitedLinearUpwind()" => "give `Limited(LinearUpwind())`",
+    BoundedUpwind = "BoundedUpwind()" => "give `Bounded(Upwind())`",
+    var"multiphase!" = "multiphase!(model, config)" => "run!(Simulation(model, config; runtime)) with `algorithm = VOFPISO()` in Configuration",
+    var"filmModel!" = "filmModel!(model, config)" => "run!(Simulation(model, config; runtime)) with `algorithm = FilmPISO()` in Configuration",
     boundary_average = "boundary_average(patch, φ, bcs, config)" => "surface_average(sim, :φ, :patch)",
     pressure_force = "pressure_force(patch, p, rho)" => "forces(sim, :patch).pressure, or the Forces(:patch) monitor",
     viscous_force = "viscous_force(patch, U, rho, ν, νt, U_bcs)" => "forces(sim, :patch).viscous, or the Forces(:patch) monitor",

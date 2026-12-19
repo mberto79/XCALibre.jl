@@ -2,7 +2,7 @@ using XCALibre
 # using CUDA # uncomment to run on an NVIDIA GPU
 
 # Laminar backward-facing step with second-order upwind convection for U: `LinearUpwind` uses the
-# upwind-cell gradient (limited with `CellBased`); `LimitedLinearUpwind` also bounds the face value.
+# upwind-cell gradient (limited with `CellBased`); `Limited(LinearUpwind())` also bounds the face value.
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 mesh_file = joinpath(grids_dir, "backwardFacingStep_10mm.unv")
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
@@ -37,8 +37,8 @@ BCs = (
     )
 
 schemes = (
-    U = Schemes(divergence=LinearUpwind(), limiter=CellBased()), # or LimitedLinearUpwind
-    # U = Schemes(divergence=LinearUpwind, limiter=Venkatakrishnan(5.0)), # smooth limiter
+    U = Schemes(divergence=LinearUpwind(), limiter=CellBased()), # or Limited(LinearUpwind())
+    # U = Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0)), # smooth limiter
     p = Schemes()
 )
 

@@ -53,6 +53,8 @@ slot(::HeEnergy) = AfterMomentum()
 function setup(m::HeEnergy, state)
     (; he, T, K, S_he, rho, mdotf, region) = state
     (; schemes, boundaries) = region.numerics
+    isnothing(region.numerics.solvers.he.limit) || throw(Removed08("solvers.he = SolverSetup(limit=(Tmin, Tmax))",
+        "give the temperature limits to the energy model, `$(nameof(typeof(m)))(T_limits=(Tmin, Tmax))`"))
     msh = mesh(region)
     (; cp, gamma) = state
     keff = FaceScalarField(msh)
@@ -103,8 +105,7 @@ function update!(m::Bound{<:HeEnergy})
     _conductivity!(params, m)
     _sources!(params, m)
     solve!(m.energy_eqn)
-    limit = something(params.T_limits, region.numerics.solvers.he.limit, Some(nothing)) # solvers.he.limit: 0.7, until theme 6
-    isnothing(limit) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ limit)...)
+    isnothing(params.T_limits) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ params.T_limits)...)
     T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
 end
 

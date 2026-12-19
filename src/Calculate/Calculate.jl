@@ -17,9 +17,10 @@ using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient
 using XCALibre.Fields
 using XCALibre.ModelFramework
+using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, _explicit_sum, _add_flux, _periodic_pair, boundary_stress
+    face_flux, _periodic_pair, boundary_stress
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

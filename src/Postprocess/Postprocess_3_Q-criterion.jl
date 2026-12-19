@@ -22,8 +22,7 @@ Outside the window the field keeps its last value (zero before `start`). Given t
 """
 function Qcriterion(field=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing,
         location::MeshLocation=AtNode())
-    field isa Union{Symbol,VectorField} || throw(ArgumentError("Unsupported field type: $(typeof(field))"))
-    Qcriterion(field, String(name), location, start, stop, every, nothing, nothing)
+    Qcriterion(_by_name(:Qcriterion, field), String(name), location, start, stop, every, nothing, nothing)
 end
 
 # Q reads the gradient the flow algorithm computes and marks as restart data (`gradU`), never computing it

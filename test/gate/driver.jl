@@ -463,5 +463,10 @@ if TB.name === :cpu
         @test_throws "monitors=" Configuration(; config.schemes, config.solvers, config.boundaries, postprocess=())
         @test_throws "`cAlpha` to `VOFPISO`" VOF(sigma=0.07, cAlpha=1.0, gravity=[0, -9.81, 0])
         @test_throws XCALibre.Removed08 Probe(:U, model.domain; location=[0.5, 0.5, 0.0], name="p")
+        @test_throws XCALibre.Removed08 FieldAverage(VectorField(model.domain))
+        @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
+        @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
+        @test_throws "rotating zones" Simulation(model, Configuration(; algorithm=SIMPLE_MRF(), config.schemes, config.solvers,
+            config.boundaries); kw...)
     end
 end

@@ -64,18 +64,17 @@ It keeps no time derivative, so the pressure has no alternating mode, and it dam
 |:-------|:------------|
 | Linear | 2nd order central difference |
 | Upwind | 1st order upwind scheme |
-| BoundedUpwind | Bounded version of the Upwind scheme |
+| Bounded(s) | Scheme `s` with the continuity error of the face fluxes times the cell value removed from the diagonal, for steady runs (`Bounded(Upwind())`) |
 | LUST | 1st/2nd order mixed scheme (fixed at 75% Linear - 25% Upwind) |
 | LUSTDC | `LUST` in deferred-correction form: upwind matrix coefficients with the 75% (Linear - Upwind) part of the face value added explicitly |
 | LUSTLU | `LUST` coefficients in the matrix plus an explicit gradient correction of its upwind quarter (as `LinearUpwind`); for transient and LES runs, needs a gradient of the transported field |
 | LinearUpwind | 2nd order upwind scheme: upwind matrix coefficients with an explicit (deferred) correction of the face value from the upwind-cell gradient |
 | Limited(s) | The face value of scheme `s` limited per face with the downwind value (TVD bound), added explicitly; needs a gradient of the transported field |
-| LimitedLinearUpwind | `Limited(LinearUpwind())` |
 | TVD(limiter) | Upwind value plus the share ``\psi(r)/2`` of the downwind difference, with the limiter `VanLeer()`, `MinMod()` or `Superbee()` (also used by `MUSCL`), added explicitly; bounded between the upwind and downwind values, second order on smooth fields; needs a gradient of the transported field |
 
-`Upwind`, `BoundedUpwind`, `LinearUpwind`, `LimitedLinearUpwind`, `TVD` and `LUSTDC` keep the matrix diagonally dominant. `Linear` and `LUST` put central-difference coefficients in the matrix, which loses diagonal dominance where convection dominates and allows oscillations across discontinuities. `Limited(s)` keeps the matrix of `s`.
+`Upwind`, `Bounded(Upwind())`, `LinearUpwind`, `Limited(LinearUpwind())`, `TVD` and `LUSTDC` keep the matrix diagonally dominant. `Linear` and `LUST` put central-difference coefficients in the matrix, which loses diagonal dominance where convection dominates and allows oscillations across discontinuities. `Limited(s)` keeps the matrix of `s`.
 
-`LinearUpwind` reconstructs the face value of the upwind cell `U` as ``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``; the reconstruction is exact for linear fields on any mesh, and the gradient limiter set for the field (`Schemes(limiter=...)`) is applied to the gradient used. A gradient limiter reduces over- and undershoots but does not remove them from a steady solution; `LimitedLinearUpwind` also bounds the face value between the upwind and downwind cell values and falls back to upwind at local extrema. Both schemes use upwind values on boundary faces.
+`LinearUpwind` reconstructs the face value of the upwind cell `U` as ``\phi_f = \phi_U + (\nabla\phi)_U \cdot (\mathbf{x}_f - \mathbf{x}_U)``; the reconstruction is exact for linear fields on any mesh, and the gradient limiter set for the field (`Schemes(limiter=...)`) is applied to the gradient used. A gradient limiter reduces over- and undershoots but does not remove them from a steady solution; `Limited(LinearUpwind())` also bounds the face value between the upwind and downwind cell values and falls back to upwind at local extrema. Both schemes use upwind values on boundary faces.
 
 An equation binds the gradient its convection scheme needs, limited with `Schemes(limiter=...)` of the field. For `he` the kinetic energy K = |U|²/2 of the explicit flux ∇·(ṁK) takes the face value of the `he` scheme, and h and K are limited as one total enthalpy H = h + K: the `he` limiter acts on ∇(h + K) and ∇K, h takes their difference, and K is the face value of H less that of h, so that a uniform h + K stays a discrete solution with any scheme.
 

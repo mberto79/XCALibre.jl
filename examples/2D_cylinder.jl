@@ -62,7 +62,7 @@ solvers = (
     )
 )
 
-grad = Gauss # Midpoint # Gauss
+grad = Gauss() # Midpoint()
 schemes = (
     U = Schemes(divergence=Linear(), gradient=grad),
     p = Schemes(gradient=grad)

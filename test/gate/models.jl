@@ -319,13 +319,13 @@ if TB.name === :cpu
         internal = nb+1:length(faces)
         upwind(f) = phi.values[faces[f].ownerCells[mdotf.values[f] >= 0 ? 1 : 2]]
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
-        for (S, val) ∈ ((Upwind, upwind), (BoundedUpwind, upwind), (Linear, linear), (LUST, f -> 0.75linear(f) + 0.25upwind(f)))
+        for (S, val) ∈ ((Upwind(), upwind), (Bounded(Upwind()), upwind), (Linear(), linear), (LUST(), f -> 0.75linear(f) + 0.25upwind(f)))
             phif = FaceScalarField(mesh); phif.values .= -1
-            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S())
+            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S)
             @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
             @test all(f -> phif.values[f] ≈ val(f), internal)
-            S === BoundedUpwind && continue
-            term = Divergence{S}(mdotf, phi)
+            S isa Bounded && continue
+            term = Divergence(S, mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
                 ac, an = scheme!(term, nothing, cells, faces, nothing, n, 1, 0, 0, f, nothing, nothing)
@@ -360,12 +360,12 @@ if TB.name === :cpu
             MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
             Kf, he, g
         end
-        for s ∈ (LinearUpwind(), LimitedLinearUpwind(), Upwind())
+        for s ∈ (LinearUpwind(), Limited(LinearUpwind()), Upwind())
             Kf, _, _ = kface(s, NoLimiter(), c -> a⋅c + 2)
             @test all(==(-1), Kf.values[1:nb])
             @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (s !== Upwind())
         end
-        for s ∈ (LinearUpwind(), LimitedLinearUpwind(), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
+        for s ∈ (LinearUpwind(), Limited(LinearUpwind()), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
             Kf, he, g = kface(s, lim, c -> 2 + 100sum(abs2, c - x0))
             @test maximum(f -> abs(hface(s, he, g, f) + Kf.values[f] - 5), inner) < 100eps()
         end

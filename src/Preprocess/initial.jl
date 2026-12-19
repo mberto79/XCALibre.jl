@@ -54,8 +54,8 @@ initial_value!(mesh, φ, f) = initialise!(mesh, φ, (x, y, z) -> _value(f(SVecto
     FromSimulation(sim)
 
 The start of a case taken from a finished simulation `sim` on the same mesh, `initial = FromSimulation(sim)`:
-every field both cases have starts at its value in `sim`, the face fluxes included (a steady solution starting a
-transient run, say); the others start at zero.
+every field both cases have starts at its value in `sim` (a steady solution starting a transient run, say), on
+any backend; the face fluxes are then rebuilt from these fields, and the fields `sim` lacks start at zero.
 """
 struct FromSimulation{S}
     sim::S

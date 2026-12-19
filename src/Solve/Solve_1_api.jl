@@ -254,20 +254,18 @@ _mode(::Union{Number,InSI}) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 
 """
-    Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+    Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
 
 The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
 # Inputs
 
-- `time`: time scheme (`SteadyState`, `Euler`, `CrankNicolson()`, `BDF2()`)
+- `time`: time scheme of an equation bound alone (`SteadyState()`, `Euler()`, `CrankNicolson()`, `BDF2()`); a case
+  sets it for every field with `Configuration(time=...)`
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
-
-Scheme types (`divergence=Upwind`, `time=CrankNicolson`), `limiter=nothing` and `laplacian=Linear`
-are still accepted and turned into the instances above.
 """
 struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
     time::T
@@ -276,16 +274,13 @@ struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:G
     gradient::G
     limiter::Lim
 end
-Schemes(; time=SteadyState, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
-    Schemes(_time_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
+    Schemes(_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
 
-# old spellings: scheme types, `nothing` for no limiter, `Linear` as the Laplacian scheme
 _scheme(s::AbstractScheme) = s
-_scheme(::Type{S}) where S<:AbstractScheme = S()
-_scheme(::Nothing) = NoLimiter()
-_time_scheme(::Type{CrankNicolson}) = CrankNicolson()
-_time_scheme(t) = t
-_laplacian_scheme(::Type{Linear}) = Corrected()
+_scheme(::Type{S}) where S<:AbstractScheme = throw(Removed08("the scheme type $(nameof(S)) in Schemes", "give the instance, $(nameof(S))()"))
+_scheme(::Nothing) = throw(Removed08("Schemes(limiter=nothing)", "give `limiter=NoLimiter()`, the default"))
+_laplacian_scheme(::Union{Linear,Type{Linear}}) = throw(Removed08("Schemes(laplacian=Linear)", "give `laplacian=Corrected()` (the default) or `Orthogonal()`"))
 _laplacian_scheme(s) = _scheme(s)
 
 

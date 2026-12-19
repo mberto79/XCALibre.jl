@@ -1,7 +1,4 @@
-export multiphase!, VOFPISO
-
-multiphase!(model, config; pref=nothing, ncorrectors=0, inner_loops=2, kwargs...) =
-    run!(model, config; algorithm=VOFPISO(; pref, inner_loops, ncorrectors), kwargs...)
+export VOFPISO
 
 # two-phase VOF or drift-flux flow: MULES for alpha, then a p_rgh PISO step
 @kwdef struct VOFPISO{P,T} <: AbstractAlgorithm

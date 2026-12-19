@@ -63,7 +63,7 @@ function run_transient_cylinder(energy, he_inlet; tscheme=Euler)
     solvers = (
         U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.8, rtol=1e-2),
         p = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.3, limit=(0.1*p_inf, 10*p_inf), rtol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.5, limit=(100.0, 3000.0), rtol=1e-2)
+        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.5, rtol=1e-2)
     )
 
     schemes = (
@@ -81,11 +81,11 @@ function run_transient_cylinder(energy, he_inlet; tscheme=Euler)
 end
 
 simSE = run_transient_cylinder(
-    SensibleEnthalpy(Tref=Tref),
+    SensibleEnthalpy(Tref=Tref, T_limits=(100.0, 3000.0)),
     FixedTemperature(:inlet, T_inf)
 )
 simIE = run_transient_cylinder(
-    InternalEnergy(Tref=Tref),
+    InternalEnergy(Tref=Tref, T_limits=(100.0, 3000.0)),
     FixedTemperature(:inlet, T_inf)
 )
 
@@ -114,7 +114,7 @@ end
     # Guards the mass-flux correction under Crank-Nicolson (its Time term is diagonal-only,
     # like Euler, so correct_mass_flux! must remain correct with it).
     simCN = run_transient_cylinder(
-        SensibleEnthalpy(Tref=Tref),
+        SensibleEnthalpy(Tref=Tref, T_limits=(100.0, 3000.0)),
         FixedTemperature(:inlet, T_inf),
         tscheme = CrankNicolson
     )

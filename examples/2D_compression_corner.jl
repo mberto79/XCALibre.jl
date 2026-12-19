@@ -89,7 +89,7 @@ solvers = (
     )
 )
 
-divergence = Upwind # BoundedUpwind
+divergence = Upwind() # Bounded(Upwind())
 schemes = (
     U = Schemes(divergence=divergence),
     p = Schemes(divergence=Upwind()),

@@ -88,7 +88,7 @@ function _check_mesh_warnings(r)
         "a mesh with zero or negative volumes cannot be solved. Check the mesh in its generator."))
     r.max_nonorthogonality > 70 && @warn "check_mesh: non-orthogonality up to " *
         "$(round(r.max_nonorthogonality, digits=1))°. Use a corrected Laplacian and " *
-        "non-orthogonal correctors (e.g. `ncorrectors` in `run!`)."
+        "non-orthogonal correctors (e.g. `SIMPLE(ncorrectors=2)`)."
     pmin, pmax = r.bounding_box
     maximum(pmax - pmin) > 100 && @warn "check_mesh: the mesh is $(round(maximum(pmax - pmin), sigdigits=3)) m " *
         "across. If the model is smaller, the mesh units may be wrong: pass `scale` to the mesh reader " *

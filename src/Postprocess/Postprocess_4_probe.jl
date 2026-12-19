@@ -21,7 +21,7 @@ built; on a distributed mesh the rank owning it samples the field and rank 0 wri
 """
 function Probe(field, point::Union{AbstractVector,Tuple}; name=nothing, format=CSV(), start=nothing, stop=nothing, every=nothing)
     length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
-    Probe(field, Tuple(point), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
+    Probe(_by_name(:Probe, field), Tuple(point), name === nothing ? nothing : String(name), format, start, stop, every, nothing, nothing)
 end
 units(::Type{<:Probe}) = (point=SI.distance,)
 function setup(prb::Probe, region)

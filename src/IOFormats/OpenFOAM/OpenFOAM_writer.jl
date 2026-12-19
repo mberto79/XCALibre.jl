@@ -281,15 +281,13 @@ initialise_writer(format::OpenFOAM, mesh) = error("
 The OpenFOAM format can only be used for 3D simulations. Use `output=VTK()` instead.
 ")
 
+# time is nothing in a steady run: its directories are named by iteration
+foam_time_directory(iteration, ::Nothing) = @sprintf "%i" iteration
+foam_time_directory(iteration, time) = @sprintf "%.8f" time
+
 function write_results(
     iteration::TI, time, mesh, meshData::FOAMWriter, BCs, args...; suffix=nothing) where TI
-    timedir = ""
-    if iteration == time
-        timedir = @sprintf "%i" iteration
-    else
-        timedir = @sprintf "%.8f" time
-    end
-
+    timedir = foam_time_directory(iteration, time)
     timedirpath = mkpath(timedir)
 
     backend = _get_backend(mesh)

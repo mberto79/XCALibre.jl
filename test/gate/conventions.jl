@@ -22,7 +22,7 @@ const CONVENTION_BUDGET = (
     untyped_lookup = 14,
     nested_index = 0,
     periodic = 6, # stage 12 (connections) removes the rest
-    solver_kernel = 165, # from stage 6: solvers and models as maths, zero after stage 9b
+    solver_kernel = 163, # from stage 6: solvers and models as maths, zero after stage 9b
     mesh_traversal = 60,
     case_name = 149, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
@@ -159,8 +159,9 @@ CPU_RUN && @testset "test_scheme catches $(nameof(typeof(s)))" for s ∈ (Weight
 end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template = Module(:scheme_template),
-    Module(:algorithm_template), Module(:monitor_template), Module(:bc_template), Module(:model_template), Module(:pde_template)
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template =
+    Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
+    Module(:model_template), Module(:pde_template), Module(:source_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -207,6 +208,10 @@ end
 
 CPU_RUN && @testset "PDE template runs" begin
     Base.include(pde_template, joinpath(TEMPLATES, "pde_template.jl"))
+end
+
+CPU_RUN && @testset "source template runs" begin
+    Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the

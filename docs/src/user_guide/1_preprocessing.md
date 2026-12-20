@@ -76,6 +76,41 @@ In this section we summarise the key limitations of the mesh loaders presented a
 * Boundary information is not preserved (walls, symmetry, etc)
 * 2D setups are not currently supported (but will be)
 
+## Cell groups
+---
+
+A cell group names a set of cells, so that a source or a rotating zone can act on it (`group=:name`). A cell belongs
+to one group at most. Groups are added to the mesh before it is adapted to a backend or distributed, from a shape (a
+cell is in when its centre is), a function `x -> Bool` or a list of cell indices:
+
+```julia
+mesh = UNV3D_mesh(mesh_file)
+add_cellgroup!(mesh, :fan, Cylinder([0, 0, -0.1], [0, 0, 0.1], 0.3; inner=0.05)) # an annulus about z
+add_cellgroup!(mesh, :heater, Box([1, 0, 0], [1.2, 0.2, 0.2]) ∪ Sphere([2, 0, 0], 0.1))
+cellgroups(mesh)        # [:fan => (cells = 4210, volume = 0.054), :heater => (...)]
+cellgroup(mesh, :fan)   # the cells of :fan
+mesh_dev = adapt(backend, mesh)
+```
+
+The shapes are `Box`, `Sphere`, `Cylinder` and `Cone` (a frustum) in 3D, `Rectangle` and `Circle` (an annulus with
+`inner`) in 2D, combined with `∪`, `∩` and `setdiff`. `Box` and `Sphere` with `inside=` are also initial values
+(`initial=(T = Box(lo, hi; inside=350.0, outside=300.0),)`). OpenFOAM `cellZones` and UNV volume groups are read as
+cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())`, and as the cell array
+`cellgroup` (the group's position in `cellgroups(mesh)`, 0 for none) in VTK files. A distributed mesh carries its
+groups to every rank, ghost cells included.
+
+```@docs; canonical=false
+add_cellgroup!
+cellgroups
+cellgroup
+XCALibre.Mesh.Box
+XCALibre.Mesh.Rectangle
+XCALibre.Mesh.Sphere
+XCALibre.Mesh.Circle
+XCALibre.Mesh.Cylinder
+XCALibre.Mesh.Cone
+```
+
 ## Backend selection
 ---
 

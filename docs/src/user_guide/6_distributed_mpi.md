@@ -226,8 +226,9 @@ format is replaced. The key is any hashable value naming the mesh; without it on
 compared, so another mesh's parts left in `dir` would be reused. Parts cut from different meshes
 mixed in one directory are refused at load.
 [`partition_mesh`](@ref) writes the same layout from a standalone process if you want to decompose
-ahead of time, and `distribute(dir; comm)` loads it. Each part is a binary `rank_<r>.xdm` file that
-survives XCALibre and Julia upgrades; [`mesh_info`](@ref) reads its header (kind, rank count, integer
+ahead of time, and `distribute(dir; comm)` loads it. Each part is a binary `rank_<r>.xdm` file, with the mesh's
+cell groups, that survives Julia upgrades and XCALibre upgrades that keep its format (0.8.3 added the
+groups); [`mesh_info`](@ref) reads its header (kind, rank count, integer
 and float types, cell counts), and loading a part written for another rank count or format errors
 with the call that fixes it.
 

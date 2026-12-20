@@ -297,6 +297,36 @@ using XCALibre.Testing
 test_monitor(MyMonitor(:p; every=Iterations(2)), () -> cavity_case(transient=true))
 ```
 
+## Implementing new sources
+
+A source adds `S = Su + Sp·φ` (per unit volume) to the equation of the solved field it is given under
+(`Physics(sources = (φ = (src,),))`; `?AbstractSource` has the contract). A pointwise source is a struct, a subtype
+of `AbstractSource`, with
+
+- `source(src, cell, data, step)`: required. `(Su, Sp)` in cell `cell`, run inside the assembly kernel, so it is
+  type-stable and allocates nothing; `step.time` and `step.dt` are the time. `Sp ≤ 0` (checked): a positive `Sp`
+  belongs in `Su`, lagged. On a vector field `Sp` is a number, a vector (one coefficient per component) or a 3×3
+  matrix, whose diagonal is implicit and the rest explicit (the Coriolis force of a rotating zone).
+- `dependencies(::Type{<:MySource})`, optional: the fields it reads by local name, `(rho=:rho, gT=grad(:T))`, read
+  as `data.rho[cell]`, `data.gT[cell]`; a gradient is shared with every other reader of it. `data.centre` holds the
+  cell centres.
+- `units(::Type{<:MySource})`, optional: the dimensions of its parameters, so they may be given with units.
+
+A field `group` whose type is a parameter restricts the source to a cell group: the user gives the group's name, bind
+replaces it by the group's index and the source contributes nothing outside the group. An `AbstractFieldSource`
+instead fills a whole cell field with `update!(src, S, data, clock)` before each assembly, for work done in batches.
+A source that is a shorthand for others binds as them through `Equations.bind_source(src, region, b, φ, N)` (a
+rotating zone binds as its Coriolis source) and may add sources to other equations through
+`Simulate.implied_sources(src, models, name)` (its rothalpy work on the energy equation); one that moves the frame of
+its cells sets `Simulate.moves_frame(src) = true` and gives the frame flux of its faces with
+`Simulate.frame_flux!(flux, src, mesh)`, which every flux built through a `FaceView` of the velocity subtracts.
+`docs/templates/source_template.jl` writes a small source; check one with
+
+```julia
+using XCALibre.Testing
+test_source(MySource(...); field=:T)      # inferred, allocation-free, Sp ≤ 0, binds and assembles
+```
+
 ## State carried between steps
 
 `snapshot(sim)` copies, and `restore!(sim, s)` puts back, everything a run carries from one step to the next; the checkpoint writer reads the same list. It has two parts, and a component is restart-complete when what it reads before writing in a step is in one of them:

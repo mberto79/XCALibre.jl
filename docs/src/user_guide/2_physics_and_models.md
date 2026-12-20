@@ -189,8 +189,40 @@ Physics(
 ## Sources
 ---
 
-`sources` gives, per field, a tuple of sources. A rotating zone of a multiple-reference-frame case is a cell group
-rotating as a source of `U`; walls in it move with it (`RotatingWall`) or are surfaces of revolution about the axis:
+`sources` gives, per solved field, a tuple of sources `S = Su + Sp·φ` (per unit volume), added to that field's
+equation. `Sp ≤ 0` keeps the matrix diagonally dominant; a positive `Sp` is an error. A source is
+
+- a function of the cell centre and the time, `(x, t) -> Su`, explicit;
+- a pointwise source, a type with `source(src, cell, data, step)` returning `(Su, Sp)`, evaluated inside the
+  assembly; it names the fields it reads (`dependencies`);
+- a field source (`AbstractFieldSource`), which fills a whole cell field before each assembly (batched work such
+  as the inference of a neural network).
+
+```julia
+Physics(
+    ...,
+    sources = (
+        T = ((x, t) -> 1e4*exp(-norm(x)^2/0.01),),   # a heat source W/m³ round the origin
+        k = (MySink(:wake; rate=0.1),),             # in the cell group :wake only
+    ),
+)
+```
+
+A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
+takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
+equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
+which MULES takes as `Su + Sp α`. Writing a new source is described in the contributor guide
+([Implementing new sources](@ref)).
+
+### Rotating zones
+
+A rotating zone (multiple reference frame, MRF) is a cell group rotating at `omega` (rad/s) about `axis` through
+`origin`, given as a source of `U`. The flow there is solved in the rotating frame with the absolute velocity: the
+zone adds the Coriolis force `-ρ Ω × U`, makes the face fluxes of the zone relative to the frame and, with an
+energy equation, the work that conserves the rothalpy. It works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO`, and on a
+distributed mesh in the algorithms that support one. Walls in the zone move with it (`RotatingWall` on `U`) or are
+surfaces of revolution about the axis, as is the boundary of the group. `CylindricalVelocity(:U; axis, origin)`
+writes the velocity in radial, tangential and axial components ([Post-processing](@ref)).
 
 ```julia
 add_cellgroup!(mesh, :rotor, Circle([0, 0], 0.1)) # before adapting or distributing the mesh
@@ -200,6 +232,10 @@ Physics(
     sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0]),),),
     domain = mesh_dev
 )
+```
+
+```@docs; canonical=false
+RotatingZone
 ```
 
 ## Units

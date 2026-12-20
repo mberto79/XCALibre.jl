@@ -326,6 +326,7 @@ end
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
 distributed_ready(::Incompressible) = true
+distributed_ready(::PrescribedMotion) = true          # U and its flux from the geometry of each rank, ghosts included
 distributed_ready(::ConductingSolid) = true
 distributed_ready(::Newtonian) = true
 distributed_ready(::Isothermal) = true

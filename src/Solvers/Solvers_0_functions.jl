@@ -146,7 +146,6 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     a0, a = _old_weights(d.scheme, clock, typeof(dt))
     C, M = _old_face_flux(d.coefficients, d, rDf, a0, a)
     @. phi.values = ifelse(mask, face_flux_weight(C, dt, a0)*(M/dt - phiw.values), zero(dt))
-    add_old_pressure_flux!(phi, d.pold, mask)
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
@@ -173,15 +172,14 @@ function _face_coefficients!(mesh, (rDρ, rhos, faces), rD, BCs)
     end
 end
 
-# (a₀, (a₁, ...)) of the old levels in H/a_P; Crank-Nicolson's is Euler's
-_old_weights(::CrankNicolson, clock, F) = _old_weights(Euler(), clock, F)
+# (a₀, (a₁, ...)) of the old levels in H/a_P
 function _old_weights(s, clock, F)
     a0, a = ddt_weights(s, StepData(clock))
     F(a0), map(F, a)
 end
 
-# the parts of the correction that depend on rD alone, once per rD: the face flux of rD·Σₖ aₖρᵏUᵏ/Δt and the
-# Crank-Nicolson old pressure flux
+# the parts of the correction that depend on rD alone, once per rD: the face flux of rD·Σₖ aₖρᵏUᵏ/Δt and the face
+# coefficients of a volume flux
 ddt_coefficients!(mesh, ::Nothing, rD, rDf, BCs, clock) = nothing
 function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock)
     dt = eltype(rDf.values)(clock.dt)
@@ -195,66 +193,11 @@ function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock
     correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
     _face_coefficients!(mesh, d.coefficients, rD, BCs)
-    old_pressure_flux!(mesh, d.pold, d, rD, rDf, BCs, clock.time)
 end
 
 function _old_momentum!(w, rD, a, r, U, dt)
     ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ, u), r, U)...)
     @. w = rD.values*ρU/dt
-end
-
-# Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
-# wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
-# of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
-old_pressure_flux!(mesh, ::Nothing, args...) = nothing
-function old_pressure_flux!(mesh, op, d, rD, rDf, BCs, time)
-    cn_coefficient(StepData(op.clock)) || return nothing
-    (; w, wf) = d
-    g = op.dgradp
-    @. w.x.values = rD.values*g.x.values
-    @. w.y.values = rD.values*g.y.values
-    @. w.z.values = rD.values*g.z.values
-    interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, BCs, time)
-    flux!(mesh, op.phi, wf)
-    compact_pressure_flux!(mesh, op.phi, op.dp, g, rDf, BCs, op.laplacian)
-end
-
-add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
-function add_old_pressure_flux!(phi, op, mask)
-    F = eltype(phi.values)
-    c = F(cn_coefficient(StepData(op.clock)))
-    iszero(c) && return nothing
-    @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
-    nothing
-end
-
-# phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose scheme `laplacian` takes the
-# explicit part of a Corrected() one from the cell gradient ∇p; on interior faces and the owning face of each connection
-function compact_pressure_flux!(mesh, phif, p, ∇p, rDf, BCs, laplacian)
-    n_bfaces = length(mesh.boundary_cellsID)
-    launch!(_compact_pressure_flux!, length(mesh.faces) - n_bfaces,
-        phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, laplacian)
-    connection_loop!(_compact_pressure_pair!, mesh, BCs, phif, p, rDf)
-end
-
-@kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, laplacian)
-    i = @index(Global)
-    fID = i + n_bfaces
-    @inbounds begin
-        cID1, cID2 = faces.ownerCells[fID]
-        phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1]) +
-            _nonorthogonal_part(laplacian, faces[fID], cells, ∇p, rDf[fID])
-    end
-end
-
-@inline _nonorthogonal_part(::Corrected, face, cells, ∇p, rDf) = nonorthogonal_flux(face, cells, ∇p, rDf)
-@inline _nonorthogonal_part(::Orthogonal, face, cells, ∇p, rDf) = zero(rDf)
-
-# the face coefficient of the connection's Laplacian
-@inline function _compact_pressure_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, p, rDf)
-    Ef_mag, Δ = connection_distance(faces, cells, fID, cID, pcID, transform)
-    phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
 end
 
 # θ_f of the face memory e = ṁⁿ - (ρU)ⁿ_f·S, which evolves as e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt: Schur-stable

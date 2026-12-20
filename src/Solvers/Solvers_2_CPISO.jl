@@ -21,9 +21,20 @@ end
 
 predicted(solver::Bound{<:CPISO}) = (solver.mdotf => (-Inf, Inf), solver.mueff => (0, Inf), solver.nueff => (0, Inf),
     solver.gradU.result => nothing)
-derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
+# the properties of the state: ψ from T, the viscosities (ρ is a state: continuity carries it)
+function derived!(solver::Bound{<:CPISO})
+    compressibility!(solver)
+    update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
+end
 
-supports(::Type{<:CPISO}, ::Union{CrankNicolson,BDF2}) = true
+# density floor 0.001 (not a user setting): a corrector can make ψp non-positive
+function density!(solver)
+    (; model, Psi, Psif, p, pf) = solver
+    @. model.material.rho.values = max.(Psi.values * p.values, 0.001)
+    @. model.material.rhof.values = max.(Psif.values * pf.values, 0.001)
+end
+
+supports(::Type{<:CPISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 
@@ -73,10 +84,7 @@ function iterate!(solver::Bound{<:CPISO})
         params(model.flow) isa Compressible && (interpolate!(pface);
             add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
-
-        # density floor 0.001 (not a user setting): a corrector can make ψp non-positive
-        @. rho.values = max.(Psi.values * p.values, 0.001)
-        @. rhof.values = max.(Psif.values * pf.values, 0.001)
+        density!(solver)
     end
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 

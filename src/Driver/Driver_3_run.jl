@@ -296,7 +296,7 @@ end
     begin_step!(sim)
 
 Advances the clock by one step: the step count, the time step and the time. In a transient run it
-then starts the step of the region's old levels (`on_step_start!`, the rates, then shift and predict). Then
+then starts the step of the region's old levels (shift and predict, to tⁿ⁺ᵅᶠ under a midpoint scheme). Then
 `begin_step!` of each model.
 """
 function begin_step!(sim::Simulation; dt=nothing)
@@ -330,9 +330,10 @@ end
 """
     end_step!(sim)
 
-After the last outer pass of a step: the time step of the next step, from this step's Courant numbers.
+After the last outer pass of a step: under a midpoint time scheme the levels advance to tⁿ⁺¹ (fields, rates and
+constraints, and the clock); then the time step of the next step, from this step's Courant numbers.
 """
-end_step!(sim::Simulation) = (next_time_step!(sim.algorithm); nothing)
+end_step!(sim::Simulation) = (sim.transient && end_step!(sim.levels, sim.clock); next_time_step!(sim.algorithm); nothing)
 
 function _limit_reached(sim)
     c = sim.clock

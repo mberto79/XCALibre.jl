@@ -166,7 +166,7 @@ built_on(::Type{ModelLoop}) = nothing
 slots(::Type{ModelLoop}) = _SLOT_ORDER
 setup(::ModelLoop, state) = (;)
 iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
-supports(::Type{ModelLoop}, ::Union{CrankNicolson,BDF2}) = true
+supports(::Type{ModelLoop}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 distributed_ready(::Type{ModelLoop}) = true
 
 # NEW SECTION: binding models
@@ -247,9 +247,18 @@ _predicted(s) = false
 
 `field => range` pairs of what an algorithm reads explicitly from the flow state (the face flux, the effective
 viscosity, the velocity gradient), predicted by the driver with the fields the models declare; `range` checks the
-predicted values (`nothing`: they keep the sign of the old level; a vector or a flux is not checked). Default `()`.
+predicted values (`nothing`: they keep the sign of the old level; a vector is not checked). Default `()`.
 """
 predicted(solver::Bound) = ()
+
+"""
+    constraints(solver)
+
+The fields an algorithm solves as constraints rather than as states (incompressible pressure). Under a midpoint
+time scheme each stays at tⁿ⁺ᵅᶠ from step to step and is written at tⁿ⁺¹ from its two last values there, so an
+error of one step is not carried forward. Default `()`.
+"""
+constraints(solver::Bound) = ()
 
 # Internal hooks of the driver, overloaded by algorithms that need them
 

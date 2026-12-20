@@ -7,7 +7,7 @@ export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson, BDF2
+export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
@@ -228,12 +228,27 @@ struct Euler <: TimeScheme end
 """
     CrankNicolson()
 
-Crank-Nicolson time scheme in trapezoidal form, second order, with every other term of the equation at
-tⁿ⁺¹: the Time term is the time derivative at tⁿ⁺¹, ddtⁿ⁺¹ = 2(xⁿ⁺¹ - xⁿ)/Δt - ddtⁿ, where ddtⁿ is kept
-from the previous step. The first time step of a run is a backward-Euler step. `BDF2()` damps what it
-leaves undamped.
+Crank-Nicolson time scheme in midpoint form, second order and undamped: every unknown and term of an equation is
+solved at tⁿ⁺¹ᐟ² (boundary values and sources too), and the step ends by advancing each field to
+xⁿ⁺¹ = 2xⁿ⁺¹ᐟ² - xⁿ. For a linear problem this is the trapezoidal rule. It is `GeneralizedAlpha(1)` without the
+rate; the first time step of a run is a backward-Euler step. `GeneralizedAlpha(ρ∞ < 1)` and `BDF2()` damp the
+stiff modes it leaves undamped.
 """
 struct CrankNicolson <: TimeScheme end
+
+"""
+    GeneralizedAlpha(ρ∞)
+
+Generalized-α time scheme (Jansen, Whiting and Hulbert), second order: every unknown and term of an equation is
+solved at tⁿ⁺ᵅᶠ, and the step ends by advancing each field to xⁿ⁺¹ = xⁿ + (xⁿ⁺ᵅᶠ - xⁿ)/α_f, and its rate. ρ∞ in
+[0, 1] damps the highest frequencies by the factor ρ∞ per step: 1 is `CrankNicolson()`, 0 damps them in one step;
+0.4 to 0.7 suits LES and DNS. It keeps the rate of each unknown; the first time step of a run is a backward-Euler
+step.
+"""
+struct GeneralizedAlpha <: TimeScheme
+    rho_inf::Float64
+    GeneralizedAlpha(ρ::Real) = 0 <= ρ <= 1 ? new(ρ) : throw(ArgumentError("GeneralizedAlpha(ρ∞): ρ∞ = $ρ is not in [0, 1]"))
+end
 
 """
     BDF2()
@@ -252,7 +267,7 @@ struct LinearExtrapolation end
 
 # what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
 predictor(scheme) = nothing
-predictor(::Union{CrankNicolson,BDF2}) = LinearExtrapolation()
+predictor(::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = LinearExtrapolation()
 previous_levels(scheme) = 1
 previous_levels(::SteadyState) = 0
 previous_levels(::BDF2) = 2

@@ -104,8 +104,9 @@ function update!(m::Bound{<:HeEnergy})
     _sources!(params, m)
     solve!(m.energy_eqn)
     isnothing(params.T_limits) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ params.T_limits)...)
-    T.values .= temperature.(Ref(params), he.values, cp.values, gamma.values)
+    derived!(m)
 end
+derived!(m::Bound{<:HeEnergy}) = (m.T.values .= temperature.(Ref(m.params), m.he.values, m.cp.values, m.gamma.values); nothing)
 
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
 _conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamma.values / m.Pr.values # keff/cv = mueff γ/Pr

@@ -1,7 +1,7 @@
 # NEW SECTION: rates of explicit quantities
 
 # the time scheme of the region, the bound quantity and its old levels (`nothing` for a derived rate), the result, and
-# under a scheme that keeps a rate the old level of the result: the rate the step before ended with
+# under a scheme that keeps a rate the old level of the result: the rate at tⁿ, to which the driver advances it
 struct Rate{S,Q,O,R,P,C}
     scheme::S
     q::Q
@@ -16,8 +16,8 @@ end
     rate(; region, result)
 
 The rate dq/dt of a quantity read explicitly (dp/dt in an energy equation) into `result`, with the time scheme of
-`region`: zero in a steady run, (q - qⁿ)/Δt, (1 + c)(q - qⁿ)/Δt - c (dq/dt)ⁿ under Crank-Nicolson, or the BDF2
-difference of q, qⁿ and qⁿ⁻¹. `rate(q; ...)` binds `q` and its old levels in `region`, evaluated by `ddt!(r)`;
+`region`: zero in a steady run, (q - qⁿ)/Δt, the BDF2 difference of q, qⁿ and qⁿ⁻¹, or under a midpoint scheme
+the rate at tⁿ⁺ᵅᵐ from q at tⁿ⁺ᵅᶠ, c(q - qⁿ)/Δt + (1 - α_m/γ)(dq/dt)ⁿ (2(q - qⁿ)/Δt under Crank-Nicolson). `rate(q; ...)` binds `q` and its old levels in `region`, evaluated by `ddt!(r)`;
 `rate(; ...)` is a derived rate, evaluated by `ddt!(r, q, q0)`. The driver keeps the levels; a steady run keeps none.
 """
 rate(q; region, result) = (s = region.numerics.time; Rate(s, _bound(s, q, region)..., result, _rate_history(s, region, result), region.clock))
@@ -25,7 +25,7 @@ rate(; region, result) = (s = region.numerics.time; Rate(s, nothing, nothing, re
 
 _bound(s, q, region) = (q, ntuple(k -> old(region, q, k), previous_levels(s)))
 _bound(::SteadyState, q, region) = (nothing, nothing)
-_rate_history(s, region, result) = keeps_rate(s) ? old(region, result) : nothing
+_rate_history(s, region, result) = keeps_rate(s) ? (keep_rate!(region, result); old(region, result)) : nothing
 
 """
     ddt!(r)
@@ -40,10 +40,11 @@ ddt!(r::Rate, q, q0) = (_ddt!(r.scheme, r, q, q0 isa Tuple ? q0 : (q0,)); r.resu
 _ddt!(s, r) = _ddt!(s, r, r.q.values, map(o -> o.values, r.q0))
 _ddt!(::SteadyState, r) = nothing
 _ddt!(::SteadyState, r, q, q0) = nothing
-# (a₀q - Σₖ aₖqₖ)/Δt with the weights of a scheme without a rate
+# (a₀q - Σₖ aₖqₖ)/Δt with the weights of the scheme, and its part of the rate of the step before
 function _ddt!(s, r, q, q0)
-    a0, a = ddt_weights(s, StepData(r.clock))
-    dt = r.clock.dt
-    @. r.result.values = (a0*q - $(Base.broadcasted(OldSum(a), q0...)))/dt
+    step = StepData(r.clock)
+    a0, a = ddt_weights(s, step)
+    @. r.result.values = (a0*q - $(Base.broadcasted(OldSum(a), q0...)))/step.dt + $(_rate_part(s, r.prev, step))
 end
-_ddt!(s::CrankNicolson, r, q, (q0,)) = (@. r.result.values = next_rate($(Ref(s)), q, q0, r.prev.values, $(Ref(StepData(r.clock)))))
+_rate_part(s, ::Nothing, step) = false
+_rate_part(s, prev, step) = Base.broadcasted(rate_part, Ref(s), prev.values, Ref(step))

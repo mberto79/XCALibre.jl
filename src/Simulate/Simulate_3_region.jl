@@ -25,8 +25,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
     const predicted::Vector{Pair} # field => the range its predicted values are checked against (`nothing`: the sign test)
     const old_levels::Vector{Pair} # field => its old level, made by old()
-    const rates::Vector{NamedTuple} # (phi, rho, rate, source) of the Time terms under a scheme that keeps a rate
-    const step_start::Vector{Function} # registered by on_step_start!
+    const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result) of a rate()
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
     const bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
@@ -35,7 +34,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], NamedTuple[], Function[],
+    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
@@ -135,14 +134,6 @@ function old(r::Region, φ)
     o
 end
 
-"""
-    on_step_start!(region, f)
-
-Registers `f()` with `region`, to run at the start of each time step after the clock advances and
-before the driver shifts and predicts the old levels: work that needs the finished step.
-"""
-on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
-
 # the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads, which
 # the driver fills at the start of each step from the old levels of `phi` and `rho` and the rate
 function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source)
@@ -151,6 +142,8 @@ function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source)
     push!(r.rates, (; phi, rho, rate, source))
     nothing
 end
+# the result of a rate of an explicit quantity, evaluated at tⁿ⁺ᵅᵐ: the driver advances it to tⁿ⁺¹ with its old level
+keep_rate!(r::Region, result) = (old(r, result); push!(r.rates, (; result)); nothing)
 
 """
     output!(region, name, field)
@@ -230,7 +223,7 @@ function name_parts!(r::Region, parts::NamedTuple)
     nothing
 end
 
-# on_step_start!, output! and restart_data! stay unexported: framework hooks
+# output! and restart_data! stay unexported: framework hooks
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero
 region_mesh(r::Region) = mesh(r)

@@ -17,7 +17,7 @@ built_on(::Type{<:PISO}) = :flow
 accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
-supports(::Type{<:PISO}, ::Union{CrankNicolson,BDF2}) = true
+supports(::Type{<:PISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 distributed_ready(::Type{<:PISO}) = true
 
 function setup(algorithm::PISO, state)
@@ -37,6 +37,7 @@ function setup(algorithm::PISO, state)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
+constraints(solver::Bound{<:PISO}) = (solver.p,)
 predicted(solver::Bound{<:PISO}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
 derived!(solver::Bound{<:PISO}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 

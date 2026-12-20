@@ -76,9 +76,8 @@ a new one the equation binds and refreshes before each assembly.
   a clock at time zero with the time step of `runtime`).
 - `petsc_options`: extra PETSc options on a distributed mesh.
 - `ddt_correction`: a momentum equation of a pressure–velocity coupling asks for the old levels and work
-  arrays of `ddt_correction!` (made only for a transient Time term), as a `NamedTuple`: `pressure = (p, ∇p, laplacian)`
-  (Crank–Nicolson; `laplacian` the scheme of the pressure Laplacian), `face_density` (the face density of a corrected
-  mass flux) or `volume_flux` (a corrected volume flux, weighed by the face value of `rD·ρ`; default: the mass flux of
+  arrays of `ddt_correction!` (made only for a transient Time term), as a `NamedTuple`: `face_density` (the face
+  density of a corrected mass flux) or `volume_flux` (a corrected volume flux, weighed by the face value of `rD·ρ`; default: the mass flux of
   the Divergence term).
 """
 function Equation(model::Model; name=nothing, region=nothing, kwargs...)

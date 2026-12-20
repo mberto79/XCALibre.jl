@@ -344,8 +344,8 @@ if TB.name === :mpi
             if rank() == last
                 mv(addr, addr * ".orig")
                 open(addr, "w") do io # one cell short of the mesh it sits beside
-                    write(io, D._foam_header("labelList", "constant/polyMesh", "cellProcAddressing"))
-                    D._bin_list(io, Int32.(0:case[1].domain.partition.n_owned-2))
+                    write(io, XCALibre.IOFormats._foam_header("labelList", "constant/polyMesh", "cellProcAddressing"))
+                    XCALibre.IOFormats._bin_list(io, Int32.(0:case[1].domain.partition.n_owned-2))
                 end
             end
             barrier()

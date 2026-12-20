@@ -158,7 +158,7 @@ function _old_levels(term, region, name, old, rho_old)
     s = Discretise.ddt_scheme(term.type)
     N = previous_levels(s)
     N == 0 && return ((), ())
-    if isnothing(region) || !isnothing(old) || s isa Euler
+    if isnothing(region) || !isnothing(old)
         N == 1 && !keeps_rate(s) || throw(ArgumentError("equation $name: a $(_scheme_string(term.type)) Time term " *
             "keeps its old levels in the driver of a region: bind it with `region=` and no `old`"))
         return ((something(old, term.phi),), (something(rho_old, term.flux),))

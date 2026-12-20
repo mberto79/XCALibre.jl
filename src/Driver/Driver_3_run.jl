@@ -308,6 +308,8 @@ function begin_step!(sim::Simulation; dt=nothing)
     c.passes = sim.outer_loops
     c.land = _next_time(sim.due.output)
     sets_time(solver) || _advance_time!(sim, c, dt)
+    # also when the algorithm sets the time (Godunov, Euler only: no predictor reads the Δt it sets later)
+    sim.transient && start_step!(sim.levels, c)
     begin_boundaries_step!(region_boundaries(sim.region), c)
     foreach(begin_step!, solver.models)
     nothing
@@ -319,7 +321,6 @@ function _advance_time!(sim, c, dt)
         c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
-        start_step!(sim.levels, c)
     else
         c.time = c.step
         c.dt = one(c.dt) # an iteration weighs one in time averages

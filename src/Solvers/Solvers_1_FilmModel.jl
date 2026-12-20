@@ -49,7 +49,7 @@ function setup(::FilmPISO, state)
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
     # h convection stays without the gradient: correct_film_flux2! rebuilds the conservative flux from the face weights
     h_eqn = Equation(Time(h) + Divergence(h_divergence, filmVelocityFlux, h) - Laplacian(Df, h) == -Source(surfaceFluxDiv) + Source(Sm);
-        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit(), old=old(h))
+        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit())
 
     capillaryDtFaces = KernelAbstractions.zeros(backend, TF, length(mesh.faces))
     phif = FaceScalarField(mesh)

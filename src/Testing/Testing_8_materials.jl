@@ -6,6 +6,7 @@ pressure `p`. Checks:
 
 - `fields` declares only properties (none solved), and a material that reads fields (`dependencies`)
   sets its varying properties from them in `update!`, finite and positive;
+- each law among its parameters reads what it declares and answers in the precision of its input;
 - where it answers them, `temperature` inverts `enthalpy`, `specific_heat` is d`enthalpy`/dT,
   `psi` is ∂`density`/∂p and `sound_speed` is positive.
 """
@@ -16,13 +17,18 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
         deps = keys(ModelFramework.reads(m))
         if !isempty(deps)
             mesh = test_mesh_2d(2, 2)
-            own = map(s -> ModelFramework.allocate(s, mesh), specs)
+            own = getfield(ModelFramework.Declared(m, mesh), :fields) # constants set as at bind
             for t ∈ T
                 read = NamedTuple{deps}(map(_ -> (f = ScalarField(mesh); f.values .= t; f), deps))
                 foreach(f -> f isa Union{ScalarField,FaceScalarField} && (f.values .= 1), own) # a property the law does not set stays valid
                 ModelFramework.update!(Bound(m, merge(own, read), mesh)) # a mesh is its own region
                 @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
+        end
+        for law ∈ _laws(m), t ∈ T
+            x = map(_ -> t, ModelFramework.dependencies(law))
+            @test law(x...) isa Float64 && isfinite(law(x...))
+            @test law(Float32.(x)...) isa Float32
         end
         for t ∈ T
             if applicable(ModelPhysics.enthalpy, m, t)
@@ -41,3 +47,9 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
         end
     end
 end
+
+# the laws among the parameters of a material, phases included
+_laws(x) = ()
+_laws(law::ModelPhysics.AbstractLaw) = (law,)
+_laws(x::Union{Tuple,NamedTuple}) = Tuple(l for v ∈ x for l ∈ _laws(v))
+_laws(m::AbstractMaterial) = _laws(Tuple(getfield(m, n) for n ∈ fieldnames(typeof(m))))

@@ -16,8 +16,8 @@ slots(::Type{<:SweptConduction}) = (AfterFlow(),) # where the region's models ar
 function setup(::SweptConduction, state)
     (; model, config) = state                   # the case's Physics and Configuration
     (; T) = model.energy
-    (; rhocp, rDf) = model.material
-    T_eqn = Equation(Time(rhocp, T) - Laplacian(rDf, T) == 0;
+    (; rhocp, kf) = model.material
+    T_eqn = Equation(Time(rhocp, T) - Laplacian(kf, T) == 0;
         name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes.T,
         solver=config.solvers.T, runtime=config.runtime)
     (; T_eqn)

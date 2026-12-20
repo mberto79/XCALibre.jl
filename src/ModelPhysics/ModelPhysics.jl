@@ -33,6 +33,7 @@ include("0_type_definition.jl")
 include("1_kinematics.jl")
 include("2_flows.jl")
 include("2_thermophysical_models.jl")
+include("2_laws.jl")
 
 include("Energy/Energy.jl")
 

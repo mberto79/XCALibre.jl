@@ -1176,7 +1176,7 @@ function setup(algorithm::Godunov, state)
     (; U, p, pf) = model.flow
     (; rho, nu) = model.material
     nu isa ConstantScalar || throw(ArgumentError("Godunov() takes a constant viscosity: " *
-        "give `IdealGas(; nu=...)` or `mu=` a number, not Sutherland(...)"))
+        "give `IdealGas(; nu=...)` a number"))
     mesh = model.domain
     (; hardware, runtime, schemes, boundaries) = config
     (; backend) = hardware

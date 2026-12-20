@@ -24,8 +24,6 @@ energy_variable(model) = nothing
 include("he_energy.jl")
 include("Conduction.jl")
 
-# Property Models
-include("PropertyModels/Cryogenic_metal_properties.jl")
 
 
 # end # end module

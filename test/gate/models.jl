@@ -129,6 +129,18 @@ if !is_distributed(TB)
         end
     end
 
+    @testset "laws: values in the precision of their input, cryogenic fits" begin
+        p = Polynomial(:T, (1, 2, 3))
+        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && XCALibre.dependencies(p) == (:T,)
+        t = Tabulated(:x, (0, 1, 3), (1, 2, 0))
+        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && XCALibre.dependencies(t) == (:x,)
+        @test_throws ArgumentError Tabulated(:T, (1, 0), (0, 1))
+        c = MP.CRYOGENIC.steel.kappa
+        @test cryogenic_properties(:steel).kappa(77.0) ≈ 10^sum(c[i]*log10(77.0)^(i - 1) for i ∈ eachindex(c)) rtol=1e-13
+        @test_throws ArgumentError Newtonian(nu=p)
+        XCALibre.Testing.test_material(ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...); T=(50.0, 250.0))
+    end
+
     @testset "Sutherland viscosity; test_material" begin
         m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
@@ -143,8 +155,31 @@ if !is_distributed(TB)
             @test all(Array(model.material.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
         TB.name === :cpu && foreach(XCALibre.Testing.test_material, (XCALibre.params(model.material),
-            MP.Newtonian(nu=1e-3), MP.ConductingSolid(8000.0, 500.0, 16.0)))
+            MP.Newtonian(nu=1e-3), ConductingSolid(rho=8000.0, cp=500.0, kappa=16.0),
+            ConductingSolid(rho=Polynomial(:T, (8000.0, -0.1)), cp=Tabulated(:T, (100, 400, 700), (400, 500, 550)),
+                kappa=Polynomial(:T, (10.0, 0.02))), IdealGas(cp=1000.0, gamma=1.4, mu=1.8e-5), IdealGas(cp=1000.0, gamma=1.4, nu=Polynomial(:T, (1e-5, 1e-8)))))
     end
+end
+
+# NEW SECTION: a law of T on every backend: steady slab, κ = 1 + T/2 between T = 1 and 2, whose Kirchhoff
+# transform Θ = T + T²/4 is linear in x; the table through two points of the same line gives the same run
+const SLAB = test_mesh_2d(16, 1; lengths=(1.0, 0.1))
+slab_exact(x) = -2 + 2sqrt(1 + 1.25 + 1.75x)
+
+function slab(tb, kappa)
+    m = backend_mesh(tb, SLAB)
+    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    T = [n === :left ? Dirichlet(n, 1.0) : n === :right ? Dirichlet(n, 2.0) : Zerogradient(n) for n ∈ boundary_names(SLAB)]
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),),
+        schemes=(T=Schemes(),), boundaries=(; T), initial=(T=1.5,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=30), output=nothing))[:T])
+end
+
+@testset "κ(T) slab: Kirchhoff solution, polynomial and table" begin
+    T = on_backend(tb -> slab(tb, Polynomial(:T, (1.0, 0.5))); rtol=1e-10)
+    @test maximum(abs, T .- slab_exact.(first.(SLAB.cells.centre))) < 3e-4 # second order: 2.1e-4, 5.4e-5 on 32 cells
+    TB.name === :cpu && @test slab(TB, Tabulated(:T, (0.0, 4.0), (1.0, 3.0))) ≈ T rtol=1e-12
 end
 
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields

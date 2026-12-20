@@ -221,6 +221,18 @@ end
     @test T ≈ [1 + c[1] + 2c[2] for c ∈ ORTHO.cells.centre] rtol=1e-10
 end
 
+TB.name === :cpu && @testset "orthotropic axes: the cylindrical tensor is symmetric with its values, on the axis too; evaluated in the input precision" begin
+    o = Orthotropic(1.0, 2.0, 3.0; axes=Cylindrical((0, 0, 2), (1, 1, 0)))
+    for x ∈ (SVector(2.0, 1.0, 0.5), SVector(1.0, 1.0, 0.0))
+        K = o(x)
+        @test K ≈ K' && sort(eigvals(Symmetric(K))) ≈ [1, 2, 3]
+    end
+    @test o(SVector(2.0, 1.0, 0.0))*SVector(1.0, 0, 0) ≈ SVector(1.0, 0, 0) # radial
+    o2 = Orthotropic(1.0, 2.0, 3.0; axes=Cartesian((1, 1, 0), (-1, 1, 0)))
+    @test o2(SVector{3,Float32}(1, 2, 3)) isa SMatrix{3,3,Float32} && o2.axes.e1 ≈ SVector(1, 1, 0)/sqrt(2)
+    @test_throws r"orthogonal" Cartesian((1, 0, 0), (1, 1, 0))
+end
+
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
 function lke_fields(tb)
     model, config, kw = incompressible(tb; iterations=4, turbulence=KOmegaLKE(Tu=0.01), variant=true)

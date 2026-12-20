@@ -158,7 +158,8 @@ derived!(solver::Bound{<:Union{CompressibleFamily,VOFPISO}}) = update_effective_
 function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, gradU, Uface, ∇alpha) = solver
     flux!(mdotf, Uface)
-    grad!(∇alpha) # alphaf, from which the material derives the face mixture at start-up
+    grad!(∇alpha) # alphaf
+    update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
     grad!(gradU) # for the stress term of the first time step
     nothing
@@ -210,7 +211,7 @@ function iterate!(solver::Bound{<:VOFPISO})
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
 
     update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
-    update_effective_viscosity!(model, nueff, mueff)
+    derived!(solver)
     mass_flux!(mp_model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
 
     # Interface curvature for surface tension (VOF only)

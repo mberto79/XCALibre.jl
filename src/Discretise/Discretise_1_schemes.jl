@@ -188,7 +188,7 @@ struct CrossDiffusion{K,G}
     grad::G
 end
 Adapt.@adapt_structure CrossDiffusion
-@inline cross_diffusion(K, n, ∇φ, area) = (Kn = K*n; ((Kn - (n⋅Kn)*n)⋅∇φ)*area)
+@inline cross_diffusion(K, n, ∇φ, area) = (Kn = K*n; reconstruct(∇φ, Kn - (n⋅Kn)*n)*area)
 
 @inline function explicit_flux(p::CrossDiffusion, t, cells, faces, fID, ns)
     o, n = faces.ownerCells[fID]

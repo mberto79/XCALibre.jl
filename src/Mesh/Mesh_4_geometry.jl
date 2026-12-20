@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!
+export orient_faces!, compute_geometry!, radial_direction
 
 # NEW SECTION. Face orientation
 
@@ -226,3 +226,6 @@ end
 # the cells a face bounds, with the sign of its normal out of each
 _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
     ((face.ownerCells[1], 1), (face.ownerCells[2], -1))
+
+# the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
+@inline radial_direction(r, a) = (ρ = r - (r⋅a)*a; iszero(ρ) ? ρ : normalize(ρ))

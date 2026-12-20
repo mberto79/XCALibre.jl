@@ -572,6 +572,7 @@ local_names(s::Scoped, named) = local_names(s.model, NamedTuple{keys(fields(s.mo
 # the region name of `n` read by a part (BC, source) of a field `owner` owns: scoped as the owner's own reads
 scoped_name(owner, n) = n
 scoped_name(owner, l::Lagged) = Lagged(scoped_name(owner, l.name))
+scoped_name(w::AbstractModifier, n::Symbol) = scoped_name(w.model, n)
 scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fields(s.model)) || m ∈ s.reads ? _scoped(s, m) : m)
 
 """

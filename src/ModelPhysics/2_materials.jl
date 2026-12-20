@@ -70,13 +70,17 @@ end
 """
     Cartesian(e1=(1, 0, 0), e2=(0, 1, 0))
 
-Material axes fixed in space: `e1`, `e2` and `e3 = e1 × e2` (`e1`, `e2` orthonormal).
+Material axes fixed in space: `e1`, `e2` (orthogonal, normalised here) and `e3 = e1 × e2`.
 """
 struct Cartesian{V}
     e1::V
     e2::V
+    function Cartesian(e1=(1.0, 0.0, 0.0), e2=(0.0, 1.0, 0.0))
+        a, b = normalize(SVector{3}(float.(e1))), normalize(SVector{3}(float.(e2)))
+        abs(a⋅b) < sqrt(eps()) || throw(ArgumentError("Cartesian takes orthogonal axes, got e1⋅e2 = $(a⋅b)"))
+        new{typeof(a)}(a, b)
+    end
 end
-Cartesian(e1=(1.0, 0.0, 0.0), e2=(0.0, 1.0, 0.0)) = Cartesian(SVector{3}(float.(e1)), SVector{3}(float.(e2)))
 frame(a::Cartesian, x) = (e1 = oftype(x, a.e1); e2 = oftype(x, a.e2); hcat(e1, e2, e1 × e2))
 
 """
@@ -87,14 +91,13 @@ Material axes of a body of revolution: radial, tangential and `axis` at each poi
 struct Cylindrical{V}
     axis::V
     origin::V
+    Cylindrical(axis, origin) = (a = normalize(SVector{3}(float.(axis))); new{typeof(a)}(a, SVector{3}(float.(origin))))
 end
-Cylindrical(axis, origin) = Cylindrical(normalize(SVector{3}(float.(axis))), SVector{3}(float.(origin)))
-units(::Type{<:Cylindrical}) = (origin=SI.length,)
+units(::Type{<:Cylindrical}) = (origin=SI.distance,)
 function frame(a::Cylindrical, x)
     ez = oftype(x, a.axis)
-    r = x - oftype(x, a.origin)
-    r -= (r⋅ez)*ez
-    er = r/norm(r)
+    er = radial_direction(x - oftype(x, a.origin), ez)
+    er = iszero(er) ? normalize(ez × (abs(ez[1]) < 0.9 ? oftype(x, SVector(1, 0, 0)) : oftype(x, SVector(0, 1, 0)))) : er # on the axis
     hcat(er, ez × er, ez)
 end
 
@@ -140,7 +143,7 @@ function TwoPhaseMixture(; sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
     all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
         "TwoPhaseMixture takes Newtonian phases: a two-phase flow has no temperature for a law to read"))
-    TwoPhaseMixture(NamedTuple(phases), sigma)
+    TwoPhaseMixture(NamedTuple(phases), _float(sigma))
 end
 
 # a density that varies is written with the results

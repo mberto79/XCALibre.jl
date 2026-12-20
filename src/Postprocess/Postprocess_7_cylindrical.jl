@@ -39,8 +39,7 @@ end
 
 # (u·e_r, u·e_θ, u·a), e_r the unit radius of r off the unit axis a, e_θ = a × e_r
 @inline function cylindrical(u, r, a)
-    ρ = r - (r ⋅ a)*a
-    e_r = iszero(ρ) ? ρ : normalize(ρ)
+    e_r = radial_direction(r, a)
     SVector(u ⋅ e_r, u ⋅ (a × e_r), u ⋅ a)
 end
 

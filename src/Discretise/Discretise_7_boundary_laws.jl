@@ -141,6 +141,8 @@ end
 # the cross diffusion reads the owner's gradient: K n - (n·K·n) n is tangential, so its normal part is not needed
 @inline explicit_flux(p::CrossDiffusion, t, bc, r, face) =
     cross_diffusion((@inbounds p.K[face.index]), face.normal, (@inbounds p.grad[face.cell]), face.area)
+# a prescribed diffusive flux is the whole of (K∇φ)·n
+@inline explicit_flux(::CrossDiffusion, t, bc, ::DiffusiveFlux, face) = nothing
 @inline function explicit_flux(p::TransposeStress, t, bc, r, face)
     c = face.cell
     n = face.normal

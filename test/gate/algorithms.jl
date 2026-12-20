@@ -410,6 +410,7 @@ if TB.name === :cpu
         scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), follower), (:phi_a, :psi_a); sources=(psi_a=(Feed(),),))
         @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values # Feed of psi_a reads phi_a
         @test map(n -> XCALibre.ModelFramework.scoped_name(follower, n), (:psi, :phi, :nu)) == (:psi_a, :phi_a, :nu)
+        @test XCALibre.ModelFramework.scoped_name(At(BeforeFlow(), follower), :phi) === :phi_a
         nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), (:phi,))...)

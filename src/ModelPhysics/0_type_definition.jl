@@ -11,7 +11,7 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
 - `time`: `Steady()` or `Transient()`.
 - `domain`: the mesh, on its backend.
 - `flow`: `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(...)`, `DriftFlux(...)`,
-  `EFM(...)`; none for a solid or a fluid at rest.
+  `EFM(...)`, `PrescribedMotion(...)` (a moving solid); none for a solid or a fluid at rest.
 - `material`: `Newtonian(...)`, `IdealGas(...)`, `ConductingSolid(...)`, `TwoPhaseMixture(...)`.
 - `turbulence`: `KOmega()`, `KOmegaSST()`, `Smagorinsky()`, ...; laminar when omitted.
 - `energy`: `Isothermal()`, `SensibleEnthalpy(Tref=...)`, `InternalEnergy(Tref=...)`, `TotalEnergy()`, `Conduction()`.

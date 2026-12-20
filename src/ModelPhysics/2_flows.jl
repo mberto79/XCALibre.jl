@@ -126,6 +126,7 @@ function setup(f::PrescribedMotion, state)
     (;)
 end
 update!(::Bound{<:PrescribedMotion}) = nothing
+_turbulence(::Nothing, ::PrescribedMotion) = nothing # a moving body has no closure
 
 """
     prescribed(flow)

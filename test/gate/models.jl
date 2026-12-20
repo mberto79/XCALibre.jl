@@ -179,6 +179,8 @@ if !is_distributed(TB)
             MP.Newtonian(nu=1e-3), ConductingSolid(rho=8000.0, cp=500.0, kappa=16.0),
             ConductingSolid(rho=Polynomial(:T, (8000.0, -0.1)), cp=Tabulated(:T, (100, 400, 700), (400, 500, 550)),
                 kappa=Polynomial(:T, (10.0, 0.02))), IdealGas(cp=1000.0, gamma=1.4, mu=1.8e-5), IdealGas(cp=1000.0, gamma=1.4, nu=Polynomial(:T, (1e-5, 1e-8)))))
+        TB.name === :cpu && XCALibre.Testing.test_material(TwoPhaseMixture(water=MP.Newtonian(mu=1e-3, rho=1000.0),
+            air=MP.Newtonian(nu=1.5e-5, rho=1.2)); T=(0.0, 0.5, 1.0))
     end
 end
 

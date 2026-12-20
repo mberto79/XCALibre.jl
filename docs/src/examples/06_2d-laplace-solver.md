@@ -109,12 +109,12 @@ material = ConductingSolid(rho=7850.0, cp=480.0, kappa=54.0)
 
 For higher fidelity simulations, `cp` and `kappa` can be laws of the temperature, here the fits of a metal:
 ```julia
-material = ConductingSolid(rho=2700.0, cryogenic_properties(:aluminium)...)
+material = ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...)
 ```
 `cryogenic_properties(:aluminium)` returns the laws `(cp = ..., kappa = ...)`, so the solver computes **k** and **cp**
 in each cell from its temperature. Both are `LogPolynomial` laws:
 
-``\log(k) = a + b\log(T) + c \log(T)^2 + d \log(T)^3 + e \log(T)^4 + f \log(T)^5 + g \log(T)^6 + h \log(T)^7 + i \log(T)^8``
+``\log_{10}(k) = a + b\log_{10}(T) + c \log_{10}(T)^2 + d \log_{10}(T)^3 + e \log_{10}(T)^4 + f \log_{10}(T)^5 + g \log_{10}(T)^6 + h \log_{10}(T)^7 + i \log_{10}(T)^8``
 
 where *a*, *b*, *c*, *d*, *e*, *f*, *g*, *h*, and *i* are the fitted coefficients, and **T** is the temperature of a cell.
 
@@ -136,7 +136,7 @@ grid = "finer_mesh_laplace.unv"
 
 model = Physics(
     time = Transient(),
-    material = ConductingSolid(rho=2700.0, cryogenic_properties(:aluminium)...),
+    material = ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...),
     energy = Conduction(),
     domain = mesh_dev
     )

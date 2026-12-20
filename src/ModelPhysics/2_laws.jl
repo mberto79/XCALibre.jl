@@ -58,15 +58,16 @@ const GL_NODES, GL_WEIGHTS = let J = SymTridiagonal(zeros(16), [k/sqrt(4k^2 - 1)
 end
 
 # b with integral(law, a, b) = y for a positive law: Newton from `guess`, halving a step that would leave x > 0,
-# until the step or the residual (quadrature round-off) is at round-off
+# until the residual (quadrature round-off) or the step is at round-off; a converged guess is returned unchanged
 inverse_integral(c::Real, a, y, guess) = y/oftype(y, c) + a
 function inverse_integral(law, a, y, guess)
-    x = guess
+    x = guess > 0 ? guess : a
     for _ ∈ 1:50
         r = integral(law, a, x) - y
+        abs(r) ≤ 16eps(abs(y)) && break
         dx = r/law(x)
         x = x - dx > 0 ? x - dx : x/2
-        (abs(dx) ≤ 4eps(abs(x)) || abs(r) ≤ 16eps(abs(y))) && break
+        abs(dx) ≤ 4eps(abs(x)) && break
     end
     x
 end
@@ -82,7 +83,7 @@ struct Offset{L,C} <: AbstractLaw
 end
 Base.:+(law::AbstractLaw, c::Real) = Offset(law, c)
 Base.:-(law::AbstractLaw, c::Real) = Offset(law, -c)
-dependencies(::Type{<:Offset{L}}) where L = dependencies(L)
+dependencies(o::Offset) = dependencies(o.law)
 (o::Offset)(x...) = o.law(x...) + oftype(first(x), o.c)
 integral(o::Offset, a, b) = integral(o.law, a, b) + oftype(b, o.c)*(b - a)
 
@@ -94,8 +95,9 @@ The law `c₁ + c₂ T + c₃ T² + ...` of the field named first (`coeffs` in S
 struct Polynomial{V,C<:Tuple} <: AbstractLaw
     coeffs::C
 end
-Polynomial(v::Symbol, coeffs) = (isempty(coeffs) && throw(ArgumentError("Polynomial takes one or more coefficients"));
-    c = Tuple(map(float, coeffs)); Polynomial{v,typeof(c)}(c))
+Polynomial(v::Symbol, coeffs) = (c = _law_coefficients(Polynomial, coeffs); Polynomial{v,typeof(c)}(c))
+_law_coefficients(law, coeffs) =
+    isempty(coeffs) ? throw(ArgumentError("$law takes one or more coefficients")) : Tuple(map(float, coeffs))
 dependencies(::Type{<:Polynomial{V}}) where V = (V,)
 (law::Polynomial)(x) = evalpoly(x, _coefficients(x, law.coeffs))
 integral(law::Polynomial, a, b) = _primitive(law, b) - _primitive(law, a)
@@ -110,8 +112,7 @@ fits (`cryogenic_properties`).
 struct LogPolynomial{V,C<:Tuple} <: AbstractLaw
     coeffs::C
 end
-LogPolynomial(v::Symbol, coeffs) = (isempty(coeffs) && throw(ArgumentError("LogPolynomial takes one or more coefficients"));
-    c = Tuple(map(float, coeffs)); LogPolynomial{v,typeof(c)}(c))
+LogPolynomial(v::Symbol, coeffs) = (c = _law_coefficients(LogPolynomial, coeffs); LogPolynomial{v,typeof(c)}(c))
 dependencies(::Type{<:LogPolynomial{V}}) where V = (V,)
 (law::LogPolynomial)(x) = exp10(evalpoly(log10(x), _coefficients(x, law.coeffs)))
 
@@ -138,9 +139,10 @@ function (law::Tabulated{V,N})(x) where {V,N}
     for j ∈ 2:N-1
         x ≥ xs[j] && (i = j)
     end
-    t = clamp((x - xs[i])/(xs[i+1] - xs[i]), zero(x), one(x))
-    ys[i] + t*(ys[i+1] - ys[i])
+    _segment(xs, ys, i, clamp(x, xs[i], xs[i+1]))
 end
+# the line through points i and i + 1 at x
+@inline _segment(xs, ys, i, x) = ys[i] + (x - xs[i])/(xs[i+1] - xs[i])*(ys[i+1] - ys[i])
 integral(law::Tabulated, a, b) = _primitive(law, b) - _primitive(law, a)
 # from xs[1]: the trapezia below x, the part of the one holding x and the constant ends
 function _primitive(law::Tabulated{V,N}, x) where {V,N}
@@ -148,8 +150,7 @@ function _primitive(law::Tabulated{V,N}, x) where {V,N}
     F = zero(x)
     for i ∈ 1:N-1
         b = max(xs[i], min(x, xs[i+1]))
-        yb = ys[i] + (b - xs[i])/(xs[i+1] - xs[i])*(ys[i+1] - ys[i])
-        F += (b - xs[i])*(ys[i] + yb)/2
+        F += (b - xs[i])*(ys[i] + _segment(xs, ys, i, b))/2
     end
     F + (x < xs[1] ? (x - xs[1])*ys[1] : zero(x)) + (x > xs[N] ? (x - xs[N])*ys[N] : zero(x))
 end

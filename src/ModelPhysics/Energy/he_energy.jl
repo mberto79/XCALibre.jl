@@ -4,7 +4,7 @@ export thermo_Psi!, pressure_compressibility
 """
     SensibleEnthalpy(; Tref, T_limits=nothing)
 
-Energy as the sensible enthalpy `he = cp (T - Tref)` of a compressible flow, with the pressure work and the
+Energy as the sensible enthalpy `he = ∫cp dT` from `Tref` (`cp (T - Tref)` for a constant `cp`) of a compressible flow, with the pressure work and the
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived), and the face values and
 work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve.
 """
@@ -17,7 +17,7 @@ SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(Tref, T_limits)
 """
     InternalEnergy(; Tref, T_limits=nothing)
 
-Energy as the internal energy `he = cv (T - Tref)`, `cv = cp/γ`, with the pressure work `-p ∇·U` and no
+Energy as the internal energy `he = ∫cv dT` from `Tref`, `cv = cp - R` (`cv (T - Tref)` for a constant `cp`), with the pressure work `-p ∇·U` and no
 kinetic-energy terms: owns `he` (solved at `AfterMomentum()`) and `T` (derived). `T_limits = (Tmin, Tmax)` clamps
 the temperature after each energy solve.
 """

@@ -88,16 +88,17 @@ frame(a::Cartesian, x) = (e1 = oftype(x, a.e1); e2 = oftype(x, a.e2); hcat(e1, e
 
 Material axes of a body of revolution: radial, tangential and `axis` at each point, about the line through `origin`.
 """
-struct Cylindrical{V}
-    axis::V
-    origin::V
-    Cylindrical(axis, origin) = (a = normalize(SVector{3}(float.(axis))); new{typeof(a)}(a, SVector{3}(float.(origin))))
+struct Cylindrical{A,O}
+    axis::A
+    origin::O
+    Cylindrical(axis, origin) = (a = normalize(SVector{3}(float.(axis))); o = SVector{3}(float.(origin));
+        new{typeof(a),typeof(o)}(a, o))
 end
 units(::Type{<:Cylindrical}) = (origin=SI.distance,)
 function frame(a::Cylindrical, x)
     ez = oftype(x, a.axis)
     er = radial_direction(x - oftype(x, a.origin), ez)
-    er = iszero(er) ? normalize(ez × (abs(ez[1]) < 0.9 ? oftype(x, SVector(1, 0, 0)) : oftype(x, SVector(0, 1, 0)))) : er # on the axis
+    er = iszero(er) ? normalize(ez × (abs(ez[1]) < oftype(ez[1], 0.9) ? oftype(x, SVector(1, 0, 0)) : oftype(x, SVector(0, 1, 0)))) : er # on the axis
     hcat(er, ez × er, ez)
 end
 
@@ -194,14 +195,9 @@ update!(m::Bound{<:AbstractMaterial}) = derived!(m)
 
 derived!(m::Bound{<:IdealGas}) = (_viscosity!(m.params.nu, m.params.mu, m); _heat_capacity!(m.params.cp, m); nothing)
 _viscosity!(nu, ::Nothing, m) = (evaluate!(m.nu, nu, m); interpolate!(mesh(m.region), m.nuf, m.nu))
-function _viscosity!(::Nothing, mu, m)
-    (; nu, nuf, rho) = m
-    x = law_inputs(mu, m)
-    foreach_cell(nu) do i
-        @inbounds nu[i] = value_at(mu, x, i)/rho[i]
-    end
-    interpolate!(mesh(m.region), nuf, nu)
-end
+# ν = μ/ρ
+_viscosity!(::Nothing, mu::Real, m) = (@. m.nu = mu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
+_viscosity!(::Nothing, mu, m) = (evaluate!(m.nu, mu, m); @. m.nu = m.nu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
 _heat_capacity!(::Real, m) = nothing
 function _heat_capacity!(law, m)
     (; cp, gamma, gammaf) = m
@@ -224,6 +220,8 @@ end
 dependencies(::TwoPhaseMixture) = (:alpha, :alphaf)
 slot(::TwoPhaseMixture) = AfterPhase()
 
+# a property of the phases in the fraction α of the first
+@inline blend(a, b, α) = a*α + b*(1 - α)
 # the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
 function derived!(m::Bound{<:TwoPhaseMixture})
     phases = values(m.params.phases)
@@ -233,8 +231,8 @@ function derived!(m::Bound{<:TwoPhaseMixture})
 end
 function _mixture!(rho, nu, α, a, b)
     ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
-    @. rho = ρa*α + ρb*(1 - α)
-    @. nu = (μa*α + μb*(1 - α))/rho
+    @. rho = blend(ρa, ρb, α)
+    @. nu = blend(μa, μb, α)/rho
 end
 
 _conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))

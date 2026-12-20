@@ -436,7 +436,7 @@ if TB.name === :cpu
         @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
         bind(; k...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, k...), config; kw...))
         air = IdealGas(cp=1005.0, gamma=1.4, nu=1e-5, kappa=PrandtlNumber(0.7))
-        @test occursin("needs a flow", bind(turbulence=KOmega()))
+        @test occursin("needs a solved flow", bind(turbulence=KOmega()))
         @test occursin("SensibleEnthalpy()", bind(flow=WeaklyCompressible(), material=air))
         @test occursin("ConductingSolid", bind(energy=Conduction()))
         m, c, kw = film(TB; iterations=1, energy=SensibleEnthalpy(Tref=288.15))

@@ -9,7 +9,7 @@ using XCALibre.Fields
 using XCALibre.ModelFramework
 import XCALibre.ModelFramework: units
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: Frame
+import XCALibre.ModelPhysics: Frame
 using XCALibre.Calculate: face_flux!
 import XCALibre.Equations
 using XCALibre.Equations: grad

@@ -465,20 +465,20 @@ A model wrapped as `Scoped(:water, model; reads=(:U,))` owns its fields under su
 A material property that varies is a law: a struct `<: AbstractLaw` that declares the fields it reads and is called pointwise, `law(x...)`, in the precision of `x`. The material evaluates it in every cell (`foreach_cell`) and keeps the constants of a property given as a number as `ConstantScalar`, so a constant-property case does not change.
 
 ```julia
-struct Linear{T} <: AbstractLaw
+struct AffineCp{T} <: AbstractLaw
     a::T
     b::T
 end
-XCALibre.ModelFramework.dependencies(::Linear) = (:T,)
-(l::Linear)(T) = oftype(T, l.a) + oftype(T, l.b)*T          # in the precision of T
-XCALibre.ModelPhysics.integral(l::Linear, t0, t1) =           # optional: ∫cₚ dT in closed form
+XCALibre.ModelFramework.dependencies(::AffineCp) = (:T,)
+(l::AffineCp)(T) = oftype(T, l.a) + oftype(T, l.b)*T        # in the precision of T
+XCALibre.ModelPhysics.integral(l::AffineCp, t0, t1) =         # optional: ∫cₚ dT in closed form
     (l(t0) + l(t1))/2*(t1 - t0)
 ```
 
 Any property of `ConductingSolid` (`rho`, `cp`, `kappa`) and the viscosity and `cp` of `IdealGas` take a law. A law of `cp` defines the energy `he = ∫cₚ dT` (`integral`, by default Gauss-Legendre quadrature in `ln T`) and its inverse (`inverse_integral`, Newton on the integral), which the energy model, `FixedTemperature` and the compressibility read. Check a material with laws with
 
 ```julia
-test_material(ConductingSolid(rho=8000.0, cp=Linear(400.0, 0.2), kappa=15.0))
+test_material(ConductingSolid(rho=8000.0, cp=AffineCp(400.0, 0.2), kappa=15.0))
 ```
 
 which evaluates the laws in `Float64` and `Float32`, runs `update!` of the material on a small mesh, and checks that `temperature` inverts `enthalpy` and that `specific_heat` is its derivative.

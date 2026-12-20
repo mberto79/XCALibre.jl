@@ -18,8 +18,8 @@ lists the valid choices.
 function check_physics(m::Physics)
     flow, mat, e = params(m.flow), params(m.material), params(m.energy)
     ModelPhysics.check_time_model(m.time, params(m.turbulence))
-    m.turbulence === nothing || params(m.turbulence) isa Laminar || flow !== nothing ||
-        _refuse("a turbulence model needs a flow: give `flow = Incompressible()` or another flow")
+    m.turbulence === nothing || params(m.turbulence) isa Laminar || flow !== nothing && !(flow isa PrescribedMotion) ||
+        _refuse("a turbulence model needs a solved flow: give `flow = Incompressible()` or another flow")
     flow !== nothing && mat === nothing &&
         _refuse("$(nameof(typeof(flow))) reads the properties of a material: give `material = $(_material_hint(flow))`")
     flow isa AbstractCompressible && !(mat isa IdealGas) &&

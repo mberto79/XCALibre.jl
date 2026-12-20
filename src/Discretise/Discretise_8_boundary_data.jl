@@ -38,7 +38,7 @@ type (or the instance); default none. A BC with dependencies is applied in launc
 """
 dependencies(::Type{<:AbstractBoundary}) = ()
 
-# per-patch storage of `bc`, made once at bind (`face_array(patch)`) and added to its data
+# per-patch storage of `bc`, made once at bind (`face_array(patch)`, `FeatureBuffer(patch, names)`) and added to its data
 setup(bc::AbstractBoundary, patch) = (;)
 
 """
@@ -124,6 +124,29 @@ function patch_cells(mesh, faces)
     PatchCells(adapt(backend, pc), adapt(backend, pr), adapt(backend, pf))
 end
 
+# NEW SECTION: features of a BC's patch
+
+struct PatchFeatures{P,N}
+    patch::P
+    names::N
+end
+
+"""
+    FeatureBuffer(patch, names)
+
+In the `setup` of a boundary condition: the fields `names` of the region (a vector or tensor gives a row per component)
+on `patch`, a column per face with the values of its cell, resolved by name at bind; its `prepare!` calls `pack!`.
+"""
+FeatureBuffer(p::PatchView, names) = PatchFeatures(p, Tuple(names))
+bind_storage(s, fields) = s
+function bind_storage(s::PatchFeatures, fields)
+    m, faces = getfield(s.patch, :mesh), getfield(s.patch, :faces)
+    entries = mapreduce(n -> feature_rows(n, _feature_field(fields, n)), (a, b) -> (a..., b...), s.names; init=())
+    FeatureBuffer(entries, view(m.boundary_cellsID, faces), m)
+end
+_feature_field(fields, n) = haskey(fields, n) ? fields[n] :
+    throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; its fields are $(join(keys(fields), ", "))"))
+
 # NEW SECTION: binding the data
 
 # per-cell sums and counts shared by the cell hooks of one field's BCs
@@ -149,7 +172,7 @@ function _bind_data(bc, fields, mesh, name, owner, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     deps = map(d -> scoped_name(owner, d), reads(bc))
-    storage = setup(bc, PatchView(mesh, bc))
+    storage = map(s -> bind_storage(s, fields), setup(bc, PatchView(mesh, bc)))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"

@@ -4,8 +4,6 @@ using Flux
 using StaticArrays
 using Statistics
 using LinearAlgebra
-using KernelAbstractions
-using Adapt
 # using CUDA
 
 actual(y) = begin
@@ -58,58 +56,33 @@ plot(
 scatter!(y_test', vx_trained', label="Trained output")
 
 
-struct Inflow{F,I,O,N,V} <: XCALibreUserFunctor
-    U::F        # maximum velocity
-    H::F        # inlet height
-    input::I    # vector to hold input coordinates
-    output::O   # vector to hold model inferred values
-    network::N  # model itself
-    xdir::V     # struct used to define x-direction unit vector
-end
-Adapt.@adapt_structure Inflow
-
-(bc::Inflow)(vec, t, i) = begin
-    velocity = @view bc.output[:,i]
-    return @inbounds SVector{3}(velocity[1], velocity[2], velocity[3])
+# the inlet: the network gives the velocity profile from the scaled height of each face
+struct NNInlet{P,N,T} <: AbstractBoundary
+    patch::P
+    network::N  # any callable on device arrays: move it with gpu(net) to run on a GPU
+    Umax::T     # scales the network output
+    H::T        # inlet height, scales the input
 end
 
-# the inlet profile from the network, at start-up and every outer pass
-function XCALibre.Discretise.prepare!(bc::DirichletFunction{P,<:Inflow}, patch, data, clock) where P
-    (; output, input, H, U, network, xdir) = bc.value
-    input[1, :] .= getindex.(Array(patch.centres), 2) ./ H # scaled y of the face centres
-    output .= U.*network(input).*xdir
-    nothing
+# at bind: storage for the patch, on the device, in the mesh float type
+XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+
+# at start-up and on every outer pass: one batched inference for the patch
+function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
+    H = bc.H # bound locally: the closure must not capture bc
+    map!(centre -> centre[2]/H, vec(data.height), patch.centres)
+    data.Ux .= bc.Umax .* vec(bc.network(data.height))
 end
 
+# per face, in the framework's kernels, which receive the BC without its network
+XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
+@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 grid = "backwardFacingStep_5mm.unv"
 mesh_file = joinpath(grids_dir, grid)
 
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
-
-nfaces = mesh.boundaries[1].IDs_range |> length
-
-# backend = CUDABackend(); workgroup = 32
-backend = CPU(); workgroup = 1024
-
-mesh_dev = adapt(backend, mesh)
-
-U = 0.5 # maximum velocity
-H = 0.1 # inlet height
-input = zeros(1,nfaces)
-input .= (H/2)/H
-output = U.*inflowNetwork(input).*[1 0 0]'
-@view output[:,2]
-
-inlet_profile= Inflow(
-    0.5,
-    0.1,
-    input,
-    output,
-    inflowNetwork,
-    [1,0,0]
-)
 
 velocity = [0.5, 0.0, 0.0]
 nu = 1e-3
@@ -123,7 +96,7 @@ model = Physics(
 
 BCs = (
         U = [
-            DirichletFunction(:inlet, inlet_profile), # Pass functor
+            NNInlet(:inlet, inflowNetwork, 0.5, 0.1),
             Extrapolated(:outlet),
             Wall(:wall, [0.0, 0.0, 0.0]),
             Wall(:top, [0.0, 0.0, 0.0])

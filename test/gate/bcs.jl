@@ -413,6 +413,36 @@ XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Uma
         Zerogradient(:left), Wall(:top)); rtol=1e-6), a) < 1e-12*maximum(norm, a)
 end
 
+# a BC whose input is a flow quantity: the pressure and velocity of its patch cells, packed in prepare!
+struct PressureLift{P,T} <: AbstractBoundary
+    patch::P
+    c::T
+end
+XCALibre.Discretise.setup(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U)), Ux=face_array(patch))
+XCALibre.Discretise.prepare!(bc::PressureLift, patch, data, clock) = (pack!(data.X); data.Ux .= bc.c .* view(data.X.data, 1, :))
+@inline XCALibre.Discretise.boundary_law(bc::PressureLift, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+
+@testset "a BC's features on its patch: the values of its cells, packed by prepare!" begin
+    m = backend_mesh(TB, NF_MESH)
+    p, U = ScalarField(m), VectorField(m)
+    initialise!(m, p, (x, y, z) -> 1 + x + 2y)
+    initialise!(U, [0.5, -0.25, 0.0])
+    bcs = XCALibre.Discretise.bind_data(bind_patches((U=[PressureLift(:top, 2.0), (Zerogradient(n) for n ∈ (:left, :right, :bottom))...],), m), (; p, U), m)
+    XCALibre.Discretise.prepare_boundaries!(bcs, m, Clock(Float64))
+    lift = only(b for b ∈ bcs.U if b isa PressureLift)
+    data = XCALibre.Discretise.patch_data(lift)
+    cells = Array(m.boundary_cellsID)[patch_faces(lift)]
+    @test data.X.labels == ["p", "Ux", "Uy", "Uz"] && size(data.X.data) == (4, length(cells))
+    @test Array(data.X.data[1, :]) == Array(p.values)[cells] && all(==(0.5), Array(data.X.data[2, :]))
+    @test Array(data.Ux) == 2 .* Array(p.values)[cells]
+    @test_throws "not a field of the region" XCALibre.Discretise.bind_data(bind_patches((U=[PressureLift(:top, 2.0),
+        (Zerogradient(n) for n ∈ (:left, :right, :bottom))...],), m), (; U), m)
+    # in a run, the kernels read its data without the buffer's fields: with c = 0 it is a no-slip wall
+    a = nf_channel(TB, nf_inflow, Zerogradient(:right), Zerogradient(:left), Dirichlet(:top, [0.0, 0.0, 0.0]))
+    @test maxdiff(nf_channel(TB, nf_inflow, Zerogradient(:right), Zerogradient(:left), PressureLift(:top, 0.0)), a) <
+        1e-10*maximum(norm, a)
+end
+
 # NEW SECTION: Robin a φ + b ∇φ⋅n = value
 const ROBIN_LIMITS = (
     ("Dirichlet, Zerogradient",

@@ -23,6 +23,9 @@ function FeatureBuffer(entries::Tuple, cells, mesh)
     FeatureBuffer(data, map(last, entries), cells, String[first(e) for e ∈ entries])
 end
 
+# a kernel reads the matrix only (a boundary condition's data holds the buffer its prepare! packs)
+Adapt.adapt_structure(to::KernelView, X::FeatureBuffer) = adapt(to, X.data)
+
 """
     pack!(X::FeatureBuffer)
 

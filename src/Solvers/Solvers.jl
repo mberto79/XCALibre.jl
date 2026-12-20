@@ -38,7 +38,6 @@ using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
-using XCALibre.ReferenceFrames: zone_masks!
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
@@ -53,7 +52,6 @@ using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepCon
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")
-include("Solvers_1_SIMPLE-MRF.jl")
 include("Solvers_1_SIMPLE.jl")
 include("Solvers_1_LAPLACE.jl")
 include("Solvers_1_CSIMPLE.jl")
@@ -65,7 +63,7 @@ include("Solvers_6_potential_flow.jl")
 include("Solvers_1_FilmModel.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
-units(::Type{<:Union{SIMPLE,SIMPLEC,SIMPLE_MRF,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
+units(::Type{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
 units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
 
 end

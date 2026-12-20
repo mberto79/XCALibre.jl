@@ -17,44 +17,24 @@ _nutf(::Nothing) = ConstantScalar(false)
 Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
 (times `rhof` when given).
 """
-flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result))
-flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof))
+flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result, nothing, v.frame))
+flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof, v.frame))
 
-function flux!(mesh::AbstractMesh, phif::FS, psif::FV) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(flux_kernel!, length(phif), phif, psif, mesh.faces)
-end
+# (ψ_f⋅S_f - frame_f) ρ_f: relative to the frame flux when given, times ρ_f when given
+flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing) =
+    launch!(_flux!, length(phif), phif, psif, rhof, frame, mesh.faces)
 
-@kernel function flux_kernel!(phif, psif, faces)
+@kernel function _flux!(phif, psif, rhof, frame, faces)
     i = @index(Global)
-
-    @uniform begin
-        (; values) = phif
-    end
-
     @inbounds begin
         (; area, normal) = faces[i]
-        Sf = area * normal
-        values[i] = psif[i] ⋅ Sf
+        phif.values[i] = _times(_relative(psif[i] ⋅ (area*normal), frame, i), rhof, i)
     end
 end
-
-function flux!(mesh::AbstractMesh, phif::FS, psif::FV, rhof::FS) where {FS<:FaceScalarField,FV<:FaceVectorField}
-    launch!(_flux!, length(phif), phif, psif, rhof, mesh.faces)
-end
-
-@kernel function _flux!(phif, psif, rhof, faces)
-    i = @index(Global)
-
-    @uniform begin
-        (; values) = phif
-    end
-
-    @inbounds begin
-        (; area, normal) = faces[i]
-        Sf = area * normal
-        values[i] = (psif[i] ⋅ Sf) * rhof[i]
-    end
-end
+@inline _relative(ϕ, ::Nothing, i) = ϕ
+Base.@propagate_inbounds _relative(ϕ, frame, i) = ϕ - frame[i]
+@inline _times(ϕ, ::Nothing, i) = ϕ
+Base.@propagate_inbounds _times(ϕ, rhof, i) = ϕ*rhof[i]
 
 
 volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]

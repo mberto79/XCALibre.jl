@@ -434,7 +434,7 @@ if TB.name === :cpu
     # the cell names give the solver each case runs: the parts propose it, or the case names it
     @testset "every fingerprint case runs the algorithm its name gives" begin
         today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
-            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => XCALibre.Solvers.SIMPLE_MRF, "godunov" => Godunov,
+            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
             "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
         for (name, c) ∈ CELLS
             model, config, _ = c.case(TB; iterations=1, c.kw...)
@@ -470,4 +470,33 @@ is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α as MULES::e
     @test maximum(abs, Array(sim[:alpha].values) .- (0.4 + 1e-4*2.0)/(1 + 1e-4*5.0)) < 1e-15
     p_rgh = only(filter(e -> e.name === :p_rgh, sim.region.equations))
     @test any(s -> s isa XCALibre.Discretise.PointSource, p_rgh.eqn.model.sources)
+end
+
+# NEW SECTION: rotating zones
+# a zone in the channel's middle: Coriolis on its cells, fluxes of its faces relative to the frame in every algorithm
+# (PISO and CSIMPLE share the flux paths of SIMPLE and CPISO, which runs the pressure-convection flux)
+function zone_case(case; kw...)
+    mesh = add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008))
+    m, c, k = case(TB; iterations=1, mesh, kw...)
+    zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
+    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain), c, k
+end
+
+is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame from start-up ($name)" for (name, case, kw) ∈ (
+        ("SIMPLE", incompressible, (;)), ("CPISO", compressible, (flow=Compressible(),)))
+    model, config, kw = zone_case(case; kw...)
+    sim = Simulation(model, config; kw...)
+    cd(() -> XCALibre.Driver.start_run!(sim), mktempdir())
+    mesh = model.domain
+    frame = Array(XCALibre.Simulate.frame_flux(sim.region).values)
+    zone = mesh.cell_group .== 1
+    touches = [zone[o[1]] || zone[o[2]] for o ∈ mesh.face_ownerCells]
+    Ω, x0 = SVector(0, 0, 50.0), SVector(0.03, 0.01, 0)
+    @test count(touches) > 0 && frame ≈ touches .* [(Ω × (c - x0)) ⋅ (a*n) for (c, a, n) ∈
+        zip(mesh.face_centre, mesh.face_area, mesh.face_normal)]
+    ρf = XCALibre.ModelPhysics.compressible(model.flow) ? Array(sim[:rhof].values) : 1.0
+    Uf = sim[:Uf]
+    UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Uf.x.values, Uf.y.values, Uf.z.values), mesh.face_area, mesh.face_normal)]
+    @test Array(sim[:mdotf].values) ≈ ρf .* (UfS .- frame)
+    @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
 end

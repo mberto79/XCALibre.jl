@@ -28,19 +28,20 @@ end
 function bind_group(s, region)
     hasproperty(s, :group) && s.group isa Symbol || return (s, nothing)
     mesh = region_mesh(region)
-    fieldtype(Base.typename(typeof(s)).wrapper, :group) === Symbol && throw(ArgumentError("$(nameof(typeof(s))) declares `group::Symbol`; " *
-        "give `group` a type parameter, which becomes the group index at bind (see ?AbstractSource)"))
-    (@set(s.group = cellgroup(mesh, s.group)), mesh.cell_group)
+    Int <: fieldtype(Base.typename(typeof(s)).wrapper, :group) || throw(ArgumentError("$(nameof(typeof(s))) declares " *
+        "`group::$(fieldtype(typeof(s), :group))`; give `group` a type parameter, which becomes the group index at bind " *
+        "(see ?AbstractSource)"))
+    (@set(s.group = cellgroup_index(mesh, s.group)), mesh.cell_group)
 end
 bind_source(s::AbstractSourceTerm, region, b, φ, N) = (s, ())
 bind_source(s, region, b, φ, N) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *
     "a pointwise `AbstractSource` or an `AbstractFieldSource` (see ?AbstractSource)"))
 
-# the dependencies of `s` by local name, and the gradients among them no other reader refreshes
+# the dependencies of `s` by local name with the cell centres `centre`, and the gradients among them no other reader
+# refreshes
 function source_data(s, region, b)
-    deps = reads(s)
-    found = map(d -> dependency(d, region, b, s), deps)
-    (map(first, found), Tuple(g for (g, new) ∈ found if new))
+    found = map(d -> dependency(d, region, b, s), reads(s))
+    (merge(map(first, found), (; centre=region_mesh(region).cells.centre)), Tuple(g for (g, new) ∈ found if new))
 end
 
 # a dependency resolved on the region: (value, whether the reader refreshes it)

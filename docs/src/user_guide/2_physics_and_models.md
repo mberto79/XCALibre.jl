@@ -189,14 +189,15 @@ Physics(
 ## Sources
 ---
 
-`sources` gives, per field, a tuple of sources. A rotating zone of a multiple-reference-frame case is a source of
-`U`:
+`sources` gives, per field, a tuple of sources. A rotating zone of a multiple-reference-frame case is a cell group
+rotating as a source of `U`; walls in it move with it (`RotatingWall`) or are surfaces of revolution about the axis:
 
 ```julia
+add_cellgroup!(mesh, :rotor, Circle([0, 0], 0.1)) # before adapting or distributing the mesh
 Physics(
     time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=1e-5),
-    sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0], radius_outer=0.1),),),
+    sources = (U = (RotatingZone(:rotor; omega=100.0, axis=[0, 0, 1], origin=[0, 0, 0]),),),
     domain = mesh_dev
 )
 ```

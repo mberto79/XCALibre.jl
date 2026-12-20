@@ -70,12 +70,14 @@ Base.@propagate_inbounds function source_terms(s::PointSource{N}, phi, cells, i,
     (D, Su*V .+ rest)
 end
 
-# (Su, Sp) per unit volume of a source in cell i; the Sp ≤ 0 check is not a bounds check, so @inbounds keeps it
+# (Su, Sp) per unit volume of a source in cell i, zero outside its group (where it is evaluated but not checked); the
+# Sp ≤ 0 check is not a bounds check, so @inbounds keeps it
 Base.@propagate_inbounds coefficients(s::Source, i, step) = (s.sign*s.field[i], zero(step.time))
 Base.@propagate_inbounds function coefficients(s::PointSource, i, step)
     Su, Sp = source(s.src, i, s.data, step)
+    in_group(s.src, s.groups, i) || return (zero(Su), zero(Sp))
     all(≤(zero(eltype(Sp))), diag_part(Sp)) || positive_sp()
-    in_group(s.src, s.groups, i) ? (Su, Sp) : (zero(Su), zero(Sp))
+    (Su, Sp)
 end
 
 # Su and Sp of the sources of a scalar in every cell, for an operation that solves it outside an Equation (MULES)

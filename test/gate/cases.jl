@@ -149,13 +149,14 @@ function periodic_channel(tb; iterations, kw...)
     model, config, simulation(; iterations, kw...)
 end
 
-# walled box with a rotating zone in its centre (SIMPLE_MRF)
+# walled box with a rotating zone in its centre (SIMPLE)
 function mrf(tb; iterations, kw...)
-    dmesh = backend_mesh(tb, test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1))
-    zone = RotatingZone(:zone; omega=10, axis=(0, 0, 1), origin=(0.1, 0.1, 0.0), radius_outer=0.06)
+    mesh = add_cellgroup!(test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1), :zone, Circle([0.1, 0.1], 0.06))
+    dmesh = backend_mesh(tb, mesh)
+    zone = RotatingZone(:zone; omega=10, axis=(0, 0, 1), origin=(0.1, 0.1, 0.0))
     model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), sources=(U=(zone,),), domain=dmesh)
     bcs = (U=[Wall(n, [0.0, 0.0, 0.0]) for n ∈ (:left, :right, :bottom, :top)], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
-    config = Configuration(algorithm=SIMPLE_MRF(pref=0.0), solvers=(U=tight(Bicgstab(), 0.5), p=tight(Cg(), 0.3)),
+    config = Configuration(algorithm=SIMPLE(pref=0.0), solvers=(U=tight(Bicgstab(), 0.5), p=tight(Cg(), 0.3)),
         schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries=bcs, initial=(U=[0.0, 0.0, 0.0], p=0.0))
     model, config, simulation(; iterations, kw...)
 end
@@ -258,7 +259,7 @@ const CELLS = [
     "cpiso_he" => cell(compressible, 6; distributed=false),
     "cpiso_outer2_relax" => cell(compressible, 6, (outer_loops=2, algorithm=CPISO(ncorrectors=1), relax=0.8); distributed=false),
     "cpiso_nc0_pref" => cell(compressible, 6, (algorithm=CPISO(pref=100000.0),); distributed=false),
-    "mrf" => cell(mrf, 8; distributed=false),
+    "mrf" => cell(mrf, 8),
     "godunov_laminar" => cell(godunov, 10),
     "godunov_sst" => cell(godunov, 10, (turbulence=KOmegaSST(),)),
     "film" => cell(film, 6; distributed=false),

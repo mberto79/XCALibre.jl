@@ -57,9 +57,13 @@ function Base.getproperty(sim::Simulation, s::Symbol)
     getfield(sim, s)
 end
 Base.propertynames(::Simulation) = (fieldnames(Simulation)..., :clock)
-Base.getindex(sim::Simulation, name::Symbol) = _field(getfield(sim, :region).fields, name)
-_field(fields, name) = haskey(fields, name) ? fields[name] : throw(ArgumentError(
-    "the simulation has no field $name; it has $(join(keys(fields), ", "))"))
+# a field of the region, of a monitor (`U_mean`) or restart data
+Base.getindex(sim::Simulation, name::Symbol) = _field(getfield(sim, :region), name)
+function _field(r, name)
+    f = lookup(r, name)
+    isnothing(f) && throw(ArgumentError("the simulation has no field $name; it has $(join((keys(r.fields)..., first.(r.shared)...), ", "))"))
+    f
+end
 
 Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.algorithm.params)),
     ", status=:", sim.status, ", step=", sim.clock.step, ", time=", sim.clock.time, ")")

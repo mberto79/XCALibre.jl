@@ -13,18 +13,21 @@ another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf
 linear interpolation and then the boundary values. `bcs` may instead be a `Pointwise` expression of face
 values, which the boundary faces take. Without `bcs` boundary faces take the cell value.
 `buffer` is the face field written (a new one if not given). With `region=` it takes the region's
-mesh and clock, whose time the time-dependent boundary values read; outside a simulation give
-`mesh` (and `clock`).
+mesh and clock, whose time the time-dependent boundary values read, and for a vector its `frame_flux`, which
+`flux!` subtracts; outside a simulation give `mesh` (and `clock`).
 """
-struct FaceView{F,R,B,M,C} <: AbstractField
+struct FaceView{F,R,B,M,C,FR} <: AbstractField
     field::F
     result::R
     bcs::B
     mesh::M
     clock::C
+    frame::FR
 end
 FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
-    clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock)
+    clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock, _frame(φ, region))
+_frame(::VectorField, region) = frame_flux(region)
+_frame(φ, region) = nothing
 _face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)

@@ -520,7 +520,7 @@ if TB.name === :cpu
         @test_throws XCALibre.Removed08 FieldAverage(VectorField(model.domain))
         @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
         @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
-        @test_throws "rotating zones" Simulation(model, Configuration(; algorithm=SIMPLE_MRF(), config.schemes, config.solvers,
-            config.boundaries); kw...)
+        @test_throws XCALibre.Removed08 SIMPLE_MRF()
+        @test_throws "a rotating zone is a cell group" RotatingZone(:fan; omega=1, axis=(0, 0, 1), radius_outer=0.1)
     end
 end

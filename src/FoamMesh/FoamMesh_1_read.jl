@@ -209,14 +209,18 @@ end
     return pos
 end
 
+# the FoamFile header: whether the file is binary, and the label and scalar widths of its `arch`
+_foam_format(hdr) = (occursin(r"format\s+binary", hdr),
+    (m = match(r"label=(\d+)", hdr)) === nothing ? 32 : parse(Int, m[1]),
+    (m = match(r"scalar=(\d+)", hdr)) === nothing ? 64 : parse(Int, m[1]))
+
 # binary files (`format binary`): after the header, `N (raw bytes)` lists; widths from `arch`, nothing if ascii
 function _foam_binary(file_path, kind)
     hdr = open(io -> readuntil(io, '}'; keep=true), file_path) # an ascii file is never read whole here
-    endswith(hdr, '}') && occursin(r"format\s+binary", hdr) || return nothing
+    binary, lb, sb = _foam_format(hdr)
+    endswith(hdr, '}') && binary || return nothing
     b = read(file_path)
     hend = ncodeunits(hdr)
-    lb = (m = match(r"label=(\d+)", hdr)) === nothing ? 32 : parse(Int, m[1])
-    sb = (m = match(r"scalar=(\d+)", hdr)) === nothing ? 64 : parse(Int, m[1])
     T = kind == :label ? (lb == 64 ? Int64 : Int32) : SVector{3,sb == 32 ? Float32 : Float64}
     out = Vector{T}[]
     pos, len = hend + 1, length(b)
@@ -362,21 +366,29 @@ end
 
 # the cell zones of `cellZones`, ascii or binary, as name => 1-based cells; none without the file
 function read_cellzones(file_path)
-    isfile(file_path) || return Pair{Symbol,Vector{Int}}[]
-    b = read(file_path)
-    binary = occursin(r"format\s+binary", String(b[1:something(findfirst(==(UInt8('}')), b), length(b))]))
-    lb = (m = match(r"label=(\d+)", String(copy(b[1:min(end, 2000)])))) === nothing ? 32 : parse(Int, m[1])
     zones = Pair{Symbol,Vector{Int}}[]
+    isfile(file_path) || return zones
+    b = read(file_path)
+    hend = something(findfirst(==(UInt8('}')), b), 0)
+    binary, lb, _ = _foam_format(String(b[1:hend]))
+    nonspace(q) = (while q <= length(b) && isspace(Char(b[q])); q += 1; end; q)
     for r ∈ findall(codeunits("cellLabels"), b)
+        first(r) > hend || continue
         brace = findprev(==(UInt8('{')), b, first(r))
-        name = split(String(b[1:brace-1]))[end]
-        q = last(findnext(codeunits("List<label>"), b, last(r)))
-        while isspace(Char(b[q+1])); q += 1; end
-        p = q + 1
-        while isdigit(Char(b[q+1])); q += 1; end
-        n = parse(Int, String(b[p:q]))
-        q = findnext(==(UInt8('(')), b, q)
-        cells = if binary
+        # the zone's name, the last word before its dictionary: text only back to the list or the previous zone
+        opening = findprev(c -> c == UInt8('}') || c == UInt8('('), b, brace - 1)
+        text = replace(String(b[opening+1:brace-1]), r"(?s)/\*.*?\*/" => " ", r"//[^\n]*" => " ")
+        name = Symbol(_foam_name(split(text)[end]))
+        q = nonspace(last(r) + 1)
+        startswith(String(b[q:min(q + 10, end)]), "List<label>") && (q = nonspace(q + 11))
+        p = q
+        while isdigit(Char(b[q])); q += 1; end
+        n = parse(Int, String(b[p:q-1]))
+        q = nonspace(q)
+        b[q] == UInt8('(') || n == 0 || throw(ArgumentError("cell zone $name of $file_path: a uniform list is not supported"))
+        cells = if n == 0 || b[q] != UInt8('(')
+            Int[]
+        elseif binary
             v = Vector{lb == 64 ? Int64 : Int32}(undef, n)
             copyto!(reinterpret(UInt8, v), 1, b, q + 1, n * sizeof(eltype(v)))
             Int.(v)
@@ -384,7 +396,7 @@ function read_cellzones(file_path)
             parse.(Int, split(String(b[q+1:findnext(==(UInt8(')')), b, q)-1])))
         end
         length(cells) == n || throw(ArgumentError("cell zone $name of $file_path lists $(length(cells)) cells, expected $n"))
-        push!(zones, Symbol(_foam_name(name)) => cells .+ 1)
+        push!(zones, name => cells .+ 1)
     end
     zones
 end

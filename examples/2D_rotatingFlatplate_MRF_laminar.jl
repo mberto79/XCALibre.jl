@@ -5,6 +5,9 @@ grid = "rotating_flatPlate.unv"
 mesh_file = joinpath(grids_dir, grid)
 mesh = UNV2D_mesh(mesh_file, scale=0.001)
 
+# the rotating zone: a cell group, here the cells within 0.2 m of the rotor axis
+add_cellgroup!(mesh, :rotor_zone, Circle([0.0, 0.0], 0.2))
+
 backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
@@ -13,9 +16,9 @@ nu = 1e-3
 u_mag = 0.0
 velocity = [u_mag, 0.0, 0.0]
 
-# the rotating frame: cells within radius_outer of the origin rotate at omega (rad/s) about the axis
+# the zone rotates at omega (rad/s) about the axis
 omega, x0, rotaxis = 10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]
-zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0, radius_outer=0.2)
+zone = RotatingZone(:rotor_zone; omega, axis=rotaxis, origin=x0)
 
 model = Physics(
     time = Steady(),
@@ -68,4 +71,5 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup,
+    monitors = (CylindricalVelocity(:U; axis=rotaxis, origin=x0),))) # Up: radial, tangential and axial velocity

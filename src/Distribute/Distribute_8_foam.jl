@@ -46,10 +46,20 @@ function distribute(case::FOAMCase{TI,TF}; comm=MPI.COMM_WORLD) where {TI,TF}
             "but the mesh beside it has $(length(mesh.cells)); decompose the case again")
         mesh, orig
     end
+    _common_groups!(mesh, comm)
     dm = _attach_ghosts(mesh, orig, rank, comm)
     TF === Float64 && return dm
     DistributedMesh(convert_mesh_float(getfield(dm, :mesh), TF), getfield(dm, :partition),
         getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
+end
+
+# every rank numbers the cell groups alike (the union of the ranks' cellZones in rank order), so a ghost's group
+# index means the same on both sides
+function _common_groups!(mesh, comm)
+    names = unique(reduce(vcat, MPI.bcast(MPI.gather(mesh.groups, comm; root=0), comm; root=0)))
+    index = [0; [findfirst(==(n), names) for n ∈ mesh.groups]]
+    mesh.cell_group .= index[mesh.cell_group .+ 1]
+    append!(empty!(mesh.groups), names)
 end
 
 # processor patches become interior faces (owned owner, ghost neighbour) in place, so face ids and the

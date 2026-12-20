@@ -126,13 +126,11 @@ function read_UNV3(unv_mesh; scale=1.0, integer::Type{I}=Int64, float::Type{F}=F
                     new_boundary.name = String(sline_buffer[1])
                     push!(boundaryElements, new_boundary)
                     
-                # Entity tracking records (Sets of 8 or 4 parameters)
-                elseif currentBoundary > 0
-                    if n_tokens == 8 && parse(I, sline_buffer[2]) != 0
-                        push!(boundaryElements[currentBoundary].facesID, parse(I, sline_buffer[2]) - edge_counter)
-                        push!(boundaryElements[currentBoundary].facesID, parse(I, sline_buffer[6]) - edge_counter)
-                    elseif n_tokens == 4 && parse(I, sline_buffer[2]) != 0
-                        push!(boundaryElements[currentBoundary].facesID, parse(I, sline_buffer[2]) - edge_counter)
+                # entity records, one or two (type, tag, 0, 0) per line; type 8 is an element (7 a node: skipped)
+                elseif currentBoundary > 0 && n_tokens ∈ (4, 8)
+                    for j ∈ 1:4:n_tokens
+                        sline_buffer[j] == "8" && parse(I, sline_buffer[j+1]) != 0 &&
+                            push!(boundaryElements[currentBoundary].facesID, parse(I, sline_buffer[j+1]) - edge_counter)
                     end
                 end
             end

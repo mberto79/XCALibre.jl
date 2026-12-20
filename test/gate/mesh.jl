@@ -540,18 +540,18 @@ grouped(mesh) = add_cellgroup!(deepcopy(mesh), :fan, FAN)
 
         @testset "a group holds the cells whose centre is inside; one group per cell; listing" begin
             m = grouped(CUBE)
-            @test cellgroups(m) == [:fan => (cells=16, volume=0.25)] && length(cellgroup_cells(m, :fan)) == 16
+            @test cellgroups(m) == [:fan => (cells=16, volume=0.25)] && cellgroup(m, :fan) == findall(c -> c ∈ FAN, m.cell_centre)
             add_cellgroup!(m, :core, setdiff(Box([0, 0, 0], [1, 1, 1]), FAN))
-            @test count(==(2), m.cell_group) == 48 && cellgroup(m, :core) == 2
+            @test count(==(2), m.cell_group) == 48 && cellgroup_index(m, :core) == 2
             @test_throws "belong to :fan already" add_cellgroup!(m, :more, Sphere([0.5, 0.5, 0.5], 0.3))
             @test_throws "no cell centre lies in" add_cellgroup!(m, :none, Sphere([5, 5, 5], 0.1))
-            @test_throws "the mesh has :fan, :core" cellgroup(m, :fn)
+            @test_throws "the mesh has :fan, :core" cellgroup_index(m, :fn)
             m2 = add_cellgroup!(deepcopy(RQ), :disc, Circle([0.5, 0.1], 0.08))
             perm = XCALibre.Mesh._reorder_mesh!(m2, :rcm)
             @test perm !== nothing && m2.cell_group == [c ∈ Circle([0.5, 0.1], 0.08) for c ∈ m2.cell_centre]
         end
 
-        @testset "groups are written and read as OpenFOAM cellZones" begin
+        @testset "groups are written as OpenFOAM cellZones, read back, and as a VTK cell array" begin
             m = grouped(CUBE)
             mktempdir() do dir
                 cd(dir) do
@@ -559,6 +559,9 @@ grouped(mesh) = add_cellgroup!(deepcopy(mesh), :fan, FAN)
                         XCALibre.initialise_writer(OpenFOAM(), m)
                         back = FOAM3D_mesh(joinpath("constant", "polyMesh"))
                         @test back.groups == [:fan] && back.cell_group == m.cell_group
+                        w = XCALibre.IOFormats.VTKBinaryWriter(m)
+                        @test only(w.cell_arrays).name == "cellgroup" && reinterpret(eltype(m.cell_group),
+                            only(w.cell_arrays).bytes) == m.cell_group
                     end
                 end
             end

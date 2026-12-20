@@ -111,7 +111,6 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
         end
         check_physics(model)
         algorithm = something(algorithm, default_algorithm(model), Some(nothing))
-        model = _bind_sources(model)
         algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
             "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
         check_algorithm(model, algorithm)
@@ -186,12 +185,6 @@ _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 # the dimension of each field the parts of a declared model own, by name
 _field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m.turbulence, m.energy, m.models...)
     if part isa Declared for (n, s) ∈ pairs(ModelFramework.fields(part.params)) if s isa FieldSpec && s.units isa SI.Dimension)
-
-# the sources of each field bound to the mesh: rotating zones become the frames of the MRF algorithm
-_bind_sources(m::Physics) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy,
-    map(s -> _bind_source(s, m.domain), m.sources), m.models, m.domain)
-_bind_source(zones::Tuple{RotatingZone,Vararg{RotatingZone}}, mesh) = (ReferenceFrames.rotating_frames(zones, mesh),)
-_bind_source(s, mesh) = s
 
 # NEW SECTION: initial values
 

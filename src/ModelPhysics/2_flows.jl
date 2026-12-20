@@ -112,6 +112,10 @@ continuity_variable(::Union{AbstractIncompressible,AbstractCompressible}) = :p
 continuity_variable(::AbstractMultiphase) = :p_rgh
 continuity_variable(flow) = nothing
 
+# the density the momentum equation carries (ρU), by registry name; `nothing` for a kinematic one (U, p/ρ)
+momentum_density(::Union{AbstractCompressible,AbstractMultiphase}) = :rho
+momentum_density(flow) = nothing
+
 # what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
 ddt_correction(::AbstractIncompressible, m) = (;)
 ddt_correction(::AbstractCompressible, m) = (; face_density=m.material.rhof)

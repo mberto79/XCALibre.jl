@@ -15,8 +15,8 @@ A source `S = Su + Sp·φ` of the equation of a solved field, given in `Physics(
 
 - a function `(x, t) -> Su` of the cell centre and the time (explicit);
 - a pointwise source, a subtype with `source(src, cell, data, step)` returning `(Su, Sp)`, run inside the assembly
-  kernel; `data` holds its `dependencies` by local name (`(nu = :nu, gT = grad(:T))`). On a vector field `Sp` may be
-  a number, a vector (one coefficient per component) or a 3×3 matrix (its diagonal implicit, the rest explicit);
+  kernel; `data` holds its `dependencies` by local name (`(nu = :nu, gT = grad(:T))`) and the cell centres `centre`.
+  On a vector field `Sp` may be a number, a vector (one coefficient per component) or a 3×3 matrix (its diagonal implicit, the rest explicit);
 - a field source, an `AbstractFieldSource` with `update!(src, S, data, clock)` filling the explicit cell field `S`
   before each assembly (batched work such as network inference).
 

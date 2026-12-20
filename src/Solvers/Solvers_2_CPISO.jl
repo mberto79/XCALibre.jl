@@ -75,17 +75,15 @@ function iterate!(solver::Bound{<:CPISO})
 
     for i ∈ 1:inner_loops
         H!(Hv, U_eqn)
-        interpolate!(Hvface)
-        Hvf = Hvface.result
 
         if params(model.flow) isa Compressible
-            flux!(Hvface.mesh, pconv, Hvf)
+            flux!(pconv, Hvface)
             ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux ϕ, then its two density factors
             @. pconv.values *= chif.values
             @. mdotf.values *= rhof.values - chif.values*pf.values # χ_f p_f ϕ is implicit
         else
-            flux!(Hvface.mesh, mdotf, Hvf)
+            flux!(mdotf, Hvface)
             ddt_correction!(mdotf, rD, rDf, U_eqn)
             @. mdotf.values *= rhof.values
         end

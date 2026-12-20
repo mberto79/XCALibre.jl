@@ -128,8 +128,7 @@ supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
     output_fields(solver, fields)
 
 The fields written with the results: `fields`, the `name => field` pairs marked on the region, in
-order, by default. An algorithm adds work fields or fields derived at write time (the polar
-velocity of `SIMPLE_MRF`). Optional.
+order, by default. An algorithm adds work fields or fields derived at write time. Optional.
 """
 output_fields(solver::Bound, fields) = fields
 

@@ -23,13 +23,14 @@ monitors = [FieldAverage(:U), FieldRMS(:U), FieldAverage(:p; start=AtIteration(1
 sim = run!(Simulation(model, config; runtime, monitors))
 ```
 
-For transient simulations an average is a time average, each time step weighted by its length; for steady simulations it is an average over iterations.
+For transient simulations an average is a time average, each time step weighted by its length; for steady simulations it is an average over iterations. A monitor's fields are read from the simulation like the flow's (`sim[:U_mean]`).
 
 ```@docs; canonical=false
 FieldAverage
 FieldRMS
 ReynoldsStress
 Qcriterion
+CylindricalVelocity
 Probe
 ```
 

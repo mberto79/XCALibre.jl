@@ -33,9 +33,8 @@ slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 distributed_ready(::Type{<:SIMPLEFamily}) = true
 
-# fields, equations and the turbulence model shared by SIMPLE, PISO and SIMPLE_MRF; `source` is an
-# explicit momentum source (the rotating-frame term)
-function incompressible_setup(algorithm, state; source=nothing)
+# fields, equations and the turbulence model shared by SIMPLE and PISO
+function incompressible_setup(algorithm, state)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
     (; solvers, schemes, runtime, boundaries) = config
@@ -51,7 +50,7 @@ function incompressible_setup(algorithm, state; source=nothing)
 
     U_terms = Time(U) + Divergence(mdotf, U) -
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
-    U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
+    U_eqn = Equation(U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
         bindings, petsc_options)
     p_eqn = Equation(

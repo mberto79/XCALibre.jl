@@ -17,8 +17,10 @@ function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0)
     offsets = I.(cumsum([length(c.nodes_range) for c ∈ owned]))
     arrays = VTKArray[_vtk_array("", 3, points), _vtk_array("connectivity", 1, conn), _vtk_array("offsets", 1, offsets),
         _vtk_array("types", 1, _cell_types(mesh, owned)), _polyhedra(mesh, ncells, I)...]
+    groups = isempty(mesh.groups) ? VTKArray[] :
+        [_vtk_array("cellgroup", 1, view(get_data(mesh.cell_group, _get_backend(mesh)), 1:ncells))]
     ext = parts > 0 ? ".pvtu" : ".vtu"
-    VTKBinaryWriter(length(nodes), ncells, arrays, rank, parts, Collection(ext; root=rank == 0))
+    VTKBinaryWriter(length(nodes), ncells, arrays, groups, rank, parts, Collection(ext; root=rank == 0))
 end
 
 _cell_types(::Mesh2, cells) = UInt8[(n = length(c.nodes_range); n == 3 ? 5 : n == 4 ? 9 : 7) for c ∈ cells]
@@ -57,7 +59,7 @@ _interleave(components, n) = vec(permutedims(reduce(hcat, (view(Array(c.values),
 function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; suffix="")
     name = _vtk_name(iteration, time)*suffix
     cells, points = by_location(args)
-    data = (cells=[_data_array(label, field, w.ncells) for (label, field) ∈ cells],
+    data = (cells=[w.cell_arrays; [_data_array(label, field, w.ncells) for (label, field) ∈ cells]],
         points=[_data_array(label, field, w.npoints) for (label, field) ∈ points])
     if w.parts == 0
         _write_piece(name*".vtu", w, data)

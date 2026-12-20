@@ -273,7 +273,7 @@ function pp_run(tb)
     bms = [s.monitor for s ∈ sim.monitors]
     rec.Q[] = bms[5].Q
     cd(() -> quietly(() -> run!(sim)), dir)
-    m, bms, dir
+    m, bms, dir, sim
 end
 
 # accumulated fields, each scaled by its own size so the small ones are compared too
@@ -283,7 +283,8 @@ function accumulated(tb, m, pp)
 end
 
 TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterion and Probe in one run" begin
-    m, pp, dir = pp_run(TB)
+    m, pp, dir, sim = pp_run(TB)
+    @test sim[:U_mean] === pp[1].mean # monitor fields are read like the flow's
     on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)[1:2]...); rtol=1e-6)
     S = pp[end].samples
     @test length(S) == NSTEP
@@ -469,9 +470,20 @@ if TB.name === :cpu
         @test all(≈(1.0), q.Q.values)
     end
 
+    @testset "CylindricalVelocity of solid-body rotation with an axial stream is (0, ωr, w)" begin
+        a, x0, ω, w = normalize(SVector(1.0, 2.0, 2.0)), SVector(0.3, 0.4, 0.0), 2.0, 0.5
+        U = VectorField(PP_MESH)
+        foreach(i -> U[i] = ω*a × (PP_MESH.cell_centre[i] - x0) + w*a, eachindex(U.x.values))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
+        m = bind(CylindricalVelocity(:U; axis=2a, origin=x0), region)
+        update!(m, region)
+        r(i) = (d = PP_MESH.cell_centre[i] - x0; norm(d - (d ⋅ a)*a))
+        @test all(i -> m.Up[i] ≈ SVector(0, ω*r(i), w), eachindex(U.x.values))
+    end
+
     @testset "monitors allocate in setup: the constructor records names and options" begin
         for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
-                Probe(:U, PROBE_AT; name="p"))
+                Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)))
             @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
         end
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
@@ -495,7 +507,8 @@ if TB.name === :cpu
                 Qcriterion(:U; location=AtCell(), every=every2), Qcriterion(:U), Probe(:U, [0.5, 0.5, 0.0]; name="probe_U", every=every2),
                 Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
                 ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
-                MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0))
+                MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0),
+                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end

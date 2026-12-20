@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField
 export NodeScalarField, NodeVectorField, NodeTensorField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr
+export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
 struct ScalarFloat{DTYPE}
@@ -368,6 +368,9 @@ Symmetric and skew-symmetric parts of a tensor, `(A + Aᵀ)/2` and `(A - Aᵀ)/2
 @inline symm(A) = (A + A')/2
 @inline skew(A) = (A - A')/2
 @inline magsqr(A) = sum(A .* A)
+
+# the skew matrix [w]× of a vector, [w]× u = w × u
+@inline cross_matrix(w) = SMatrix{3,3}(zero(w[1]), w[3], -w[2], -w[3], zero(w[1]), w[1], w[2], -w[1], zero(w[1]))
 
 """
     initialise!(field, value)

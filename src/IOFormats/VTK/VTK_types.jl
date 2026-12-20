@@ -70,13 +70,14 @@ struct VTKWriter2D{H,F}
     collection::Collection
 end
 
-# one binary piece: the mesh arrays (points, then cells) as appended blocks, made once; `ncells` owned cells;
-# `parts` pieces of a distributed run (0 serial), `rank` this piece
+# one binary piece: the mesh arrays (points, then cells) and the cell group of each cell, as appended blocks, made once;
+# `ncells` owned cells; `parts` pieces of a distributed run (0 serial), `rank` this piece
 const VTKArray = @NamedTuple{name::String, type::String, components::Int, bytes::Vector{UInt8}}
 struct VTKBinaryWriter
     npoints::Int
     ncells::Int
     mesh_arrays::Vector{VTKArray}
+    cell_arrays::Vector{VTKArray}
     rank::Int
     parts::Int
     collection::Collection

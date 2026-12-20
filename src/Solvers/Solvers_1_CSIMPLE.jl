@@ -113,15 +113,13 @@ end
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
     (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
-    mesh = model.domain
     (; rho, rhof) = model.material
     clock = solver.region.clock
     grad!(∇p)
     compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values
     @. rhof.values = Psif.values * solver.pf.values
-    interpolate!(Uface)
-    flux!(mesh, mdotf, Uface.result, rhof)
+    flux!(mdotf, Uface, rhof)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
     derived!(solver)
@@ -150,18 +148,16 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)
-    interpolate!(Hvface)
-    Hvf = Hvface.result
 
     if params(model.flow) isa Compressible
-        flux!(Hvface.mesh, pconv, Hvf)
+        flux!(pconv, Hvface)
         copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
         @. pconv.values *= Psif.values
         @. mdotf.values *= rhof.values
         interpolate!(pface)
         @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
     else
-        flux!(Hvface.mesh, mdotf, Hvf)
+        flux!(mdotf, Hvface)
         @. mdotf.values *= rhof.values
     end
     consistent_faces!(solver.params, solver)

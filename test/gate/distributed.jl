@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
-import XCALibre.Solvers: correct_mass_flux!, SIMPLE_MRF, VOFPISO, FilmPISO, Godunov
+import XCALibre.Solvers: correct_mass_flux!, VOFPISO, FilmPISO, Godunov
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -221,7 +221,7 @@ if TB.name === :mpi
         check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
         @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(nothing)),
             check(Godunov, gd(KOmegaSST()))))
-        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (SIMPLE_MRF, inc), (VOFPISO, inc), (FilmPISO, inc),
+        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (VOFPISO, inc), (FilmPISO, inc),
                 (PISO, les), (SIMPLE, wc), (Godunov, gd(Smagorinsky())), (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
             @test_throws ArgumentError check(A, m)
         end
@@ -304,6 +304,14 @@ if TB.name === :mpi
         @test a.flux <= 3_072 && a.courant <= 512
         @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(m),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, cfg, 2)) isa TimeStepControl
+    end
+
+    @testset "rotating zone: the group reaches the ghosts, SIMPLE like serial" begin
+        ref = run!(bound(mrf(SERIAL; iterations=N)))
+        sim = run!(bound(mrf(TB; iterations=N)))
+        m, ms = sim.region.domain, ref.region.domain
+        @test gather_cells(TB, m, m.cell_group) == ms.cell_group && check_ghosts(m, sim[:U]) == 0
+        @test maxdiff(host_cells(TB, m, sim[:U]), host_cells(SERIAL, ms, ref[:U])) <= 1e-6*scale(host_cells(SERIAL, ms, ref[:U]))
     end
 
     # NEW SECTION: Float32 mesh (Float32 PETSc library)

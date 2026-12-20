@@ -1,5 +1,5 @@
 export AbstractShape, Box, Rectangle, Sphere, Circle, Cylinder, Cone, inside
-export add_cellgroup!, cellgroups, cellgroup, cellgroup_cells
+export add_cellgroup!, cellgroups, cellgroup, cellgroup_index
 
 # NEW SECTION: analytic shapes
 
@@ -42,6 +42,7 @@ The ball of `radius` around `centre`; a centre of two coordinates gives a disc o
 struct Sphere{V,R} <: AbstractShape
     centre::V
     radius::R
+    Sphere{V,R}(centre, radius) where {V,R} = new{V,R}(centre, radius) # leaves Sphere(centre, radius) to the keyword form
 end
 
 """
@@ -82,15 +83,16 @@ end
 
 _point(x) = SVector{3}(float.(x))
 _planar(x) = SVector{2}(float.(x))
-Box(lo, hi; kw...) = _shape(Box(_point(lo), _point(hi)); kw...)
-Rectangle(lo, hi) = Rectangle(_planar(lo), _planar(hi))
+Box(lo, hi; kw...) = _shape(Box(promote(_point(lo), _point(hi))...); kw...)
+Rectangle(lo, hi) = Rectangle(promote(_planar(lo), _planar(hi))...)
 function Sphere(centre, radius; kw...)
     c, r = SVector{length(centre)}(float.(centre)), float(radius)
     _shape(Sphere{typeof(c),typeof(r)}(c, r); kw...)
 end
-Circle(centre, radius; inner=0) = Circle(_planar(centre), promote(float(radius), float(inner))...)
-Cylinder(p1, p2, radius; inner=0) = Cylinder(_point(p1), _point(p2), promote(float(radius), float(inner))...)
-Cone(p1, p2, r1, r2) = Cone(_point(p1), _point(p2), promote(float(r1), float(r2))...)
+Circle(centre, radius; inner=zero(radius)) = Circle(_planar(centre), promote(float(radius), float(inner))...)
+Cylinder(p1, p2, radius; inner=zero(radius)) =
+    Cylinder(promote(_point(p1), _point(p2))..., promote(float(radius), float(inner))...)
+Cone(p1, p2, r1, r2) = Cone(promote(_point(p1), _point(p2))..., promote(float(r1), float(r2))...)
 
 # a shape given with values is an initial value (Preprocess)
 _shape(s; kw...) = isempty(kw) ? s : shape_value(s; kw...)
@@ -140,18 +142,18 @@ of the index list `cells`, as the cell group `name`, which sources and rotating 
 belongs to one group at most: a cell of another group is an error. Returns the mesh.
 """
 function add_cellgroup!(mesh, name::Symbol, shape)
-    members = [inside(shape, c) for c ∈ Array(getfield(mesh, :cell_centre))]
+    members = [inside(shape, c) for c ∈ Array(mesh.cell_centre)]
     any(members) || throw(ArgumentError("cell group :$name: no cell centre lies in $(nameof(typeof(shape)))"))
     _add_group!(mesh, name, members)
 end
 function add_cellgroup!(mesh, name::Symbol, cells::AbstractVector{<:Integer})
-    members = falses(length(getfield(mesh, :cell_group)))
+    members = falses(length(mesh.cell_group))
     members[cells] .= true
     _add_group!(mesh, name, members)
 end
 
 function _add_group!(mesh, name, members)
-    groups, names = getfield(mesh, :cell_group), getfield(mesh, :groups)
+    groups, names = mesh.cell_group, mesh.groups
     name ∈ names && throw(ArgumentError("cell group :$name exists already"))
     g = Array(groups)
     taken = members .& (g .!= 0)
@@ -166,21 +168,29 @@ end
 """
     cellgroups(mesh)
 
-The cell groups of `mesh`: `name => (; cells, volume)` with the cell count and the total volume of each (cells
-of this rank on a distributed mesh).
+The cell groups of `mesh`: `name => (; cells, volume)` with the cell count and the total volume of each (the cells
+this rank owns on a distributed mesh).
 """
 function cellgroups(mesh)
-    g, V = Array(getfield(mesh, :cell_group)), Array(getfield(mesh, :cell_volume))
-    [n => (cells=count(==(k), g), volume=sum(V[g .== k]; init=zero(eltype(V)))) for (k, n) ∈ enumerate(getfield(mesh, :groups))]
+    n = owned_cells(mesh)
+    g, V = Array(mesh.cell_group)[1:n], Array(mesh.cell_volume)[1:n]
+    [name => (cells=count(==(k), g), volume=sum(V[g .== k]; init=zero(eltype(V)))) for (k, name) ∈ enumerate(mesh.groups)]
 end
 
+# the cells a rank owns lead the cell arrays
+owned_cells(mesh) = length(mesh.cell_volume)
+
 # the index of group `name` in the cell-to-group array; a missing name is an error listing the groups
-function cellgroup(mesh, name::Symbol)
-    k = findfirst(==(name), getfield(mesh, :groups))
-    isnothing(k) && throw(ArgumentError("no cell group :$name; the mesh has " * (isempty(getfield(mesh, :groups)) ?
-        "none (add one with add_cellgroup!(mesh, :$name, shape))" : join(":" .* string.(getfield(mesh, :groups)), ", "))))
+function cellgroup_index(mesh, name::Symbol)
+    k = findfirst(==(name), mesh.groups)
+    isnothing(k) && throw(ArgumentError("no cell group :$name; the mesh has " * (isempty(mesh.groups) ?
+        "none (add one with add_cellgroup!(mesh, :$name, shape))" : join(":" .* string.(mesh.groups), ", "))))
     k
 end
 
-# the cells of group `name`, on the host
-cellgroup_cells(mesh, name::Symbol) = findall(==(cellgroup(mesh, name)), Array(getfield(mesh, :cell_group)))
+"""
+    cellgroup(mesh, name)
+
+The cells of the cell group `name` (indices into the mesh's cells, on the host).
+"""
+cellgroup(mesh, name::Symbol) = findall(==(cellgroup_index(mesh, name)), Array(mesh.cell_group))

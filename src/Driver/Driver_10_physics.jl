@@ -9,8 +9,7 @@ _model(d::Declared) = (d.params,)
     default_algorithm(physics)
 
 The algorithm of a case that names none: asked of the flow, then the energy model, for the time model of
-`physics`, after the sources (a `RotatingZone` asks for `SIMPLE_MRF()`); `ModelLoop()` when only `models=` is given.
+`physics`; `ModelLoop()` when only `models=` is given.
 """
-default_algorithm(m::Physics) = something((default_algorithm(s, m.time) for s ∈ values(m.sources))...,
-    default_algorithm(params(m.flow), m.time),
+default_algorithm(m::Physics) = something(default_algorithm(params(m.flow), m.time),
     default_algorithm(params(m.energy), m.time), isempty(m.models) ? nothing : ModelLoop(), Some(nothing))

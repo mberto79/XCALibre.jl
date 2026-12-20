@@ -730,7 +730,8 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 
 Distributed today:
 
-- Steady and transient incompressible flow through the SIMPLE and PISO families.
+- Steady and transient incompressible flow through the SIMPLE and PISO families, with rotating zones
+  (`RotatingZone`).
 - Heat conduction (`HeatConduction`), and `PotentialFlow()` for initialising a velocity field.
 - The explicit density-based algorithm `Godunov`, with every flux, reconstruction and
   time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and `KOmegaSST`
@@ -745,7 +746,7 @@ Distributed today:
 Not distributed yet. These raise an error naming every missing piece, rather than silently giving a
 wrong answer: without a distributed linear-solve seam each rank would solve only its own block.
 
-- Pressure-based compressible flow (`CSIMPLE`, `CPISO`), rotating zones (`RotatingZone`), the film
+- Pressure-based compressible flow (`CSIMPLE`, `CPISO`), the film
   model and the multiphase solver.
 - The `KOmegaLKE` transition model and the LES models other than `WALE`.
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.

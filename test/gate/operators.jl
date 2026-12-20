@@ -51,7 +51,7 @@ function convection(tb, scheme, vector)
             Symmetry(:top)],), m).U
         g = Grad(U; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = (Divergence(scheme, mdotf, U, g.result) == Source(VectorField(m))) → VectorEquation(m, bcs)
-        discretise!(m, eqn, U, config)
+        discretise!(m, eqn, (U,), config)
         [SVector(x, y) for (x, y) ∈ zip(gather_cells(tb, m, eqn.equation.bx), gather_cells(tb, m, eqn.equation.by))]
     else
         φ = ScalarField(m); initialise!(m, φ, φwave)
@@ -59,7 +59,7 @@ function convection(tb, scheme, vector)
         g = Grad(φ; mesh=m, limiter=CellBased(), bcs); grad!(g)
         eqn = (Divergence(scheme, mdotf, φ, g.result) - Laplacian{Linear}(ConstantScalar(0.01), φ) == Source(ScalarField(m))
             ) → ScalarEquation(m, bcs)
-        discretise!(m, eqn, φ, config)
+        discretise!(m, eqn, (φ,), config)
         apply_boundary_conditions!(m, eqn, bcs, nothing, 0.0)
         r = residual(eqn.equation.A, φ.values, eqn.equation.b)
         [SVector(b, r) for (b, r) ∈ zip(gather_cells(tb, m, eqn.equation.b), gather_cells(tb, m, r))]
@@ -84,7 +84,7 @@ function stress_source(mu, gradU, BCs, t, config; cell=nothing)
     m = gradU.mesh
     rhs(parts) = begin
         eqn = (Operator(mu, U, -1, Laplacian{Linear}(), parts) == Source(VectorField(m))) → VectorEquation(m, BCs)
-        discretise!(m, eqn, U, config)
+        discretise!(m, eqn, (U,), config)
         map(((XDir(), :bx), (YDir(), :by), (ZDir(), :bz))) do (dir, b)
             update_equation!(eqn, config)
             apply_boundary_conditions!(m, eqn, BCs, dir, t)
@@ -170,7 +170,7 @@ function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
     g = Grad(φ; mesh=STEP, limiter, bcs=BCs); grad!(g)
     eqn = (Divergence(scheme, face_flux(STEP, _ -> SVector(1.0, 0.6, 0.0)), φ, g.result) == Source(ConstantScalar(0.0))
         ) → ScalarEquation(STEP, BCs)
-    discretise!(STEP, eqn, φ, CFG)
+    discretise!(STEP, eqn, (φ,), CFG)
     apply_boundary_conditions!(STEP, eqn, BCs, nothing, 0.0)
     eqn.equation.A, eqn.equation.b
 end
@@ -193,13 +193,13 @@ if TB.name === :cpu
         clock = Clock(Float64; dt)
         φ0 = ScalarField(mesh); φ0.values .= sin.(1:n)
         eqn = (Time{ToyTime}(rho, ScalarField(mesh)) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bind_patches((phi=zg,), mesh).phi)
-        discretise!(mesh, eqn, φ0, CFG; rho_prev=rho0, clock)
+        discretise!(mesh, eqn, (φ0,), CFG; rho_prev=(rho0,), clock)
         @test diag(dense(eqn.equation.A)) ≈ 3rho.values .* V ./ dt
         @test eqn.equation.b ≈ 2rho0.values .* φ0.values .* V ./ dt
         U0 = VectorField(mesh); U0.x.values .= cos.(1:n); U0.y.values .= sin.(1:n)
         U = VectorField(mesh)
         veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bind_patches((U=zg,), mesh).U)
-        discretise!(mesh, veqn, U0, CFG; rho_prev=rho0, clock)
+        discretise!(mesh, veqn, (U0,), CFG; rho_prev=(rho0,), clock)
         @test diag(dense(XCALibre.ModelFramework._A0(veqn))) ≈ 3rho.values .* V ./ dt
         @test veqn.equation.bx ≈ 2rho0.values .* U0.x.values .* V ./ dt && veqn.equation.by ≈ 2rho0.values .* U0.y.values .* V ./ dt
         @test all(iszero, veqn.equation.bz)
@@ -237,7 +237,7 @@ if TB.name === :cpu
             T = ScalarField(mesh)
             lap = Laplacian{Linear}(ConstantScalar(1.0), T)
             eqn = ((sign > 0 ? lap : -lap) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
-            discretise!(mesh, eqn, T, CFG)
+            discretise!(mesh, eqn, (T,), CFG)
             apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
             dense(eqn.equation.A), copy(eqn.equation.b)
         end
@@ -295,14 +295,14 @@ if TB.name === :cpu
             initialise!(mesh, U, (x, y, z) -> G*SVector(x, y, z) + SVector(1.0, 2.0, 0.0))
             foreach(i -> gU[i] = G, eachindex(mesh.cells))
             eqn = (Divergence(scheme, mdotf, U, gU) == Source(VectorField(mesh))) → VectorEquation(mesh, ())
-            discretise!(mesh, eqn, U, CFG)
+            discretise!(mesh, eqn, (U,), CFG)
             (; A0, bx, by) = eqn.equation
             residual(A0, U.x.values, bx), residual(A0, U.y.values, by), copy(get_sparse_fields(A0)[1])
         else
             φ, gφ = ScalarField(mesh), VectorField(mesh)
             initialise!(mesh, φ, (x, y, z) -> SLOPE⋅SVector(x, y, z) + 2.0); initialise!(gφ, [SLOPE...])
             eqn = (Divergence(scheme, mdotf, φ, gφ) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, ())
-            discretise!(mesh, eqn, φ, CFG)
+            discretise!(mesh, eqn, (φ,), CFG)
             residual(eqn.equation.A, φ.values, eqn.equation.b), copy(eqn.equation.b), copy(get_sparse_fields(eqn.equation.A)[1])
         end
     end
@@ -333,7 +333,7 @@ if TB.name === :cpu
         if vector
             U = VectorField(mesh); initialise!(mesh, U, (x, y, z) -> SVector(1 + 0.2sin(3x), 0.1cos(2y), 0.0))
             eqn = (Divergence(scheme, mdotf, U, TensorField(mesh)) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs)
-            discretise!(mesh, eqn, U, CFG)
+            discretise!(mesh, eqn, (U,), CFG)
             map(((XDir(), U.x.values, :bx), (YDir(), U.y.values, :by))) do (dir, x, b)
                 update_equation!(eqn, CFG)
                 apply_boundary_conditions!(mesh, eqn, BCs, dir, 0.0)
@@ -342,7 +342,7 @@ if TB.name === :cpu
         else
             φ = ScalarField(mesh); initialise!(mesh, φ, (x, y, z) -> 0.3 + sin(3x)*cos(2y) + 0.01sin(40x*y))
             eqn = (Divergence(scheme, mdotf, φ, VectorField(mesh)) == Source(ScalarField(mesh))) → ScalarEquation(mesh, BCs)
-            discretise!(mesh, eqn, φ, CFG)
+            discretise!(mesh, eqn, (φ,), CFG)
             apply_boundary_conditions!(mesh, eqn, BCs, nothing, 0.0)
             (rows(eqn.equation.A, φ.values, eqn.equation.b),)
         end

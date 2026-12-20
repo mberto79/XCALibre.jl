@@ -9,7 +9,7 @@ _flux_of(t) = t.flux
 _assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:VectorModel,M,E,S,P}
     check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
@@ -78,7 +78,7 @@ end
 end
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
     check_clock(find_term(Time, eqn.model.terms), clock)

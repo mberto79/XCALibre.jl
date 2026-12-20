@@ -243,7 +243,7 @@ function nf_laplace(mesh, BCs; time)
         hardware=HOST.hardware, boundaries=(T=BCs,))
     T = ScalarField(mesh)
     model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, BCs)
-    discretise!(mesh, model, T, config)
+    discretise!(mesh, model, (T,), config)
     apply_boundary_conditions!(mesh, model, BCs, nothing, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
 end
@@ -432,7 +432,7 @@ function robin_equation(mesh, bcs, schemes, terms; fields=(;))
         boundaries=(T=bcs,))
     T = ScalarField(mesh)
     eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
-    discretise!(mesh, eqn, T, config; clock=Clock(Float64; dt=1.0))
+    discretise!(mesh, eqn, (T,), config; clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
     eqn.equation
 end

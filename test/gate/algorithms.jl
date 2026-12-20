@@ -228,8 +228,8 @@ end
 end
 
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
-# lid-driven cavity steady by t = 8, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003). Euler's weighted
-# face correction leaves 2.8e-2 of the lid speed (p 0.18); BDF2 carries both old fluxes (θ_f < 1 where a_P < 0): 2.6e-3
+# lid-driven cavity steady by t = 8, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003): the face
+# correction has no per-step damping, so Euler and BDF2 differ by under 3.5e-3 of the lid speed (2.8e-2 with it)
 const CAV = test_mesh_2d(16, 16)
 
 function cavity(tb, dt, scheme, alg; tend=8.0)
@@ -260,8 +260,8 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler, BDF2) i
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
         fine = cavity(TB, 0.002, scheme, alg)
-        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-2
-        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.25
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025
     end
 end
 

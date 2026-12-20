@@ -248,16 +248,15 @@ function tgv(tb, dt, scheme, steps)
     host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])
 end
 
-# CrankNicolson p reaches order 1.26 only under varying steps, before this stage too (journal); it is run at constant steps
+# CrankNicolson p reaches order 1.26 only under varying steps (journal); it is run at constant steps
 @testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
         on_device(((CrankNicolson, false), (BDF2, false), (BDF2, true)), 3)
     r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
     if TB.name === :cpu
-        # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94);
-        # CrankNicolson p falls to 1.66 there (cause not isolated; the c_f damping that stage 8b removes is the suspect)
+        # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94)
         r = [tgv(TB, dt, scheme, steps) for dt ∈ (0.02, 0.01, 0.005)]
         for k ∈ 1:2 # U, p
-            @test self_order((x[k] for x ∈ r)...) > 1.9 broken=k == 2 && scheme === CrankNicolson
+            @test self_order((x[k] for x ∈ r)...) > 1.9
         end
     end
 end

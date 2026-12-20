@@ -126,7 +126,7 @@ end
 
 ## TIME-CONSISTENT FACE FLUX
 # The face flux interpolates H/a_P, whose old-time source rD·Σₖ aₖρᵏUᵏ/Δt is a cell value; on interior
-# and periodic faces it is moved towards rD_f·Σₖ aₖṁᵏ/Δt, the face's own old fluxes (`_time_flux_weight`).
+# and periodic faces it is moved towards rD_f·Σₖ aₖṁᵏ/Δt, the face's own old fluxes (`face_flux_weight`).
 
 """
     ddt_correction!(flux, rD, rDf, U_eqn)
@@ -143,24 +143,39 @@ _ddt_correction!(::Nothing, args...) = nothing
 function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     dt = eltype(flux.values)(clock.dt)
     (; phiw, phi, mask, pairs) = d
-    r = isnothing(d.rhof) ? one(dt) : d.rhof.values
     a0, a = _old_weights(d.scheme, clock, typeof(dt))
-    m = Base.broadcasted(OldSum(a), map(_mass_values, d.m0)...)
-    weight = _flux_weight(d.scheme)
-    @. phi.values = ifelse(mask, weight(rDf.values, r, m, phiw.values, dt, a0)*
-        (rDf.values*m/dt - phiw.values), zero(dt))
+    C, M = _old_face_flux(d.coefficients, d, rDf, a0, a)
+    @. phi.values = ifelse(mask, face_flux_weight(C, dt, a0)*(M/dt - phiw.values), zero(dt))
     add_old_pressure_flux!(phi, d.pold, mask)
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
     nothing
 end
-_mass_values(m::FaceScalarField) = m.values
-_mass_values((rhof, flux)::Tuple) = Base.broadcasted(*, rhof.values, flux.values)
+
+# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ: rD_f times the mass fluxes, or the face values of rD·ρᵏ times the volume fluxes
+function _old_face_flux(::Nothing, d, rDf, a0, a)
+    r = isnothing(d.rhof) ? one(eltype(rDf.values)) : d.rhof.values
+    Base.broadcasted(*, r, rDf.values), Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), map(m -> m.values, d.m0)...))
+end
+function _old_face_flux((_, _, faces), d, rDf, a0, a)
+    c = map(f -> f.values, faces)
+    Base.broadcasted(old_face_coefficient, Ref(a), a0, c...), Base.broadcasted(OldSum(a), map((cₖ, m) -> Base.broadcasted(*, cₖ, m.values), c, d.m0)...)
+end
+# the coefficient of θ_f from the old levels, whose face memory it bounds: each of a₁, |a₂| (BDF2) within Schur stability
+@inline old_face_coefficient(a, a0, c...) = max(OldSum(a)(c...), map((aₖ, cₖ) -> abs(aₖ)*cₖ, Base.tail(a), Base.tail(c))...)/a0
+
+_face_coefficients!(mesh, ::Nothing, rD, BCs) = nothing
+function _face_coefficients!(mesh, (rDρ, rhos, faces), rD, BCs)
+    foreach(rhos, faces) do ρ, f
+        @. rDρ.values = rD.values*ρ.values
+        interpolate!(mesh, f, rDρ, Linear(), nothing, BCs)
+    end
+end
 
 # (a₀, (a₁, ...)) of the old levels in H/a_P; Crank-Nicolson's is Euler's
-_old_weights(s, clock, F) = (one(F), (one(F),))
-function _old_weights(s::BDF2, clock, F)
+_old_weights(::CrankNicolson, clock, F) = _old_weights(Euler(), clock, F)
+function _old_weights(s, clock, F)
     a0, a = ddt_weights(s, StepData(clock))
     F(a0), map(F, a)
 end
@@ -179,6 +194,7 @@ function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock
     interpolate!(mesh, wf, w)
     correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
+    _face_coefficients!(mesh, d.coefficients, rD, BCs)
     old_pressure_flux!(mesh, d.pold, d, rD, rDf, BCs, clock.time)
 end
 
@@ -241,25 +257,13 @@ end
     phif[fID] -= (rDf[fID]*Ef_mag)/Δ*(p[pcID] - p[cID])
 end
 
-# Carried in full, the face memory evolves the mismatch e = ṁⁿ - (ρU)ⁿ_f·S as e ← (ρ_f·rD_f/Δt)·e,
-# which grows where a_P < ρV/Δt (Linear convection on graded meshes). θ_f = min(1, Δt/(ρ_f·rD_f))
-# bounds that gain by one; c_f = 1 - min(|e|/|ṁⁿ|, 1) damps faces whose old and cell fluxes differ.
-@inline function _time_flux_weight(rDf, rhof, m, phi, dt, a0)
-    e = m - phi*dt/rDf
-    θ = min(one(dt), dt/(rhof*rDf))
-    c = one(dt) - min(abs(e)/(abs(m) + eps(typeof(dt))^2), one(dt))
-    θ*c
-end
-_flux_weight(s) = _time_flux_weight
-
-# BDF2: e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt, Schur-stable iff g·a₀ < 1 (a₀ = a₁ - |a₂|); with
-# x = Δt/(a₀ρ_f·rD_f) < 1 only where the spatial a_P < 0, θ_f = x/(2 - x) gives g·a₀ = 1/(2 - x). No c_f: it damps
-# per step, so the steady state would depend on Δt
-@inline function _bdf2_flux_weight(rDf, rhof, m, phi, dt, a0)
-    x = dt/(a0*rhof*rDf)
+# θ_f of the face memory e = ṁⁿ - (ρU)ⁿ_f·S, which evolves as e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt: Schur-stable
+# iff g·a₀ < 1 (a₀ = a₁ - |a₂|); with x = Δt/(a₀ρ_f·rD_f) < 1 only where the spatial a_P < 0, θ_f = x/(2 - x) gives
+# g·a₀ = 1/(2 - x). No per-step damping: the steady state of a transient run does not depend on Δt
+@inline function face_flux_weight(rhorDf, dt, a0)
+    x = dt/(a0*rhorDf)
     ifelse(x < 1, x/(2 - x), one(x))
 end
-_flux_weight(::BDF2) = _bdf2_flux_weight
 
 
 """

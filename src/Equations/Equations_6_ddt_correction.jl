@@ -2,12 +2,13 @@
 
 # what ddt_correction! of a momentum equation reads, made at bind: old levels of its unknown, of its Time-term
 # coefficient and of its mass flux (`previous_levels` of the scheme), work arrays and the faces it corrects
-struct DdtCorrection{T,U,R,M,F,V,W,S,K,P,O}
+struct DdtCorrection{T,U,R,M,F,C,V,W,S,K,P,O}
     scheme::T
     U0::U       # (old(U, 1), ...)
     rho0::R     # old levels of the Time coefficient
-    m0::M       # old mass fluxes: old(flux, k), or (old(face density, k), old(volume flux, k))
-    rhof::F     # face density of the corrected volume flux (`nothing`: a mass flux at unit density)
+    m0::M       # old fluxes: of the mass flux, or of the volume flux
+    rhof::F     # mass flux: face density of θ_f (`nothing`: unit density)
+    coefficients::C # volume flux: (rD·ρ, (old(ρ, k)...), the face values of rD·ρᵏ); `nothing` for a mass flux
     w::V        # scratch: rD·Σₖ aₖρᵏUᵏ/Δt
     wf::W
     phiw::S     # flux of the face-interpolated w
@@ -26,9 +27,11 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     isnothing(region) && throw(ArgumentError("equation $name: ddt_correction needs `region=`, whose driver keeps the old levels"))
     s = Discretise.ddt_scheme(time_term.type)
     levels(φ) = ntuple(k -> old(region, φ, k), previous_levels(s))
-    rhof = get(asked, :face_density, nothing)
     volume_flux = get(asked, :volume_flux, nothing)
-    m0 = isnothing(volume_flux) ? levels(find_term(Divergence, terms).flux) : tuple.(levels(rhof), levels(volume_flux))
+    m0 = levels(isnothing(volume_flux) ? find_term(Divergence, terms).flux : volume_flux)
+    # a volume flux takes the face value of rD·ρ, as H/a_P holds it: rD_f·ρ_f differs across a density jump
+    rhos = levels(time_term.flux)
+    coefficients = isnothing(volume_flux) ? nothing : (ScalarField(mesh), rhos, map(_ -> FaceScalarField(mesh), rhos))
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
     mask[nb+1:end] .= true
@@ -41,7 +44,7 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
         append!(parents, IDs_range); append!(partners, Array(face_map))
     end
     backend = _get_backend(mesh)
-    DdtCorrection(s, levels(time_term.phi), levels(time_term.flux), m0, rhof, VectorField(mesh),
+    DdtCorrection(s, levels(time_term.phi), levels(time_term.flux), m0, get(asked, :face_density, nothing), coefficients, VectorField(mesh),
         FaceVectorField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)),
         _old_pressure(s, get(asked, :pressure, nothing), region, mesh, name))

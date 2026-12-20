@@ -367,10 +367,7 @@ end
 end
 
 # NEW SECTION: cpiso! midpoint schemes and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
-# acoustic standing wave of Mach number 10⁻³ in a periodic strip, at rest or carried by a Mach 0.3 flow; acoustic Courant
-# number 0.5 at rest. 2 outer passes are coupled: the pressure equation takes ∂ρ/∂p of the energy equation solved after
-# it; with the flow, the enthalpy's d(ρK)/dt carries the momentum predictor's lagged convection (×U²) and takes 4 passes.
-# U, p, ρ and T scaled by their amplitudes
+# acoustic wave (Mach 10⁻³) at rest (2 passes) or in a Mach 0.3 flow (4: d(ρK)/dt lags the predictor's convection); scaled fields
 const AC = test_mesh_2d(32, 2; lengths=(1.0, 2/32))
 const AC_C = sqrt(1.4*287.0*300.0)
 ac_p0(x, y, z) = 101325.0*(1 + 1.4e-3cos(2pi*x))

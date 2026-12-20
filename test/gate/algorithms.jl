@@ -228,11 +228,7 @@ end
 end
 
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
-# lid-driven cavity steady by t = 4, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003): the face
-# correction has no per-step damping, so Euler and BDF2 differ by under 3.5e-3 of the lid speed (2.8e-2 with it);
-# CrankNicolson damps nothing at high frequency, so one segregated pass grows the lagged coupling above convective
-# Courant number 1 (Δt 0.2): it takes 3 outer passes there. cpiso! takes no CrankNicolson row: at acoustic Courant number
-# 1000 it leaves the box's acoustic modes undamped (factor -1 per step), as the midpoint rule does
+# lid-driven cavity steady by t = 4 at Δt 100 times apart; CrankNicolson takes 3 passes at Co 3.2, no cpiso! row (undamped acoustics)
 const CAV = test_mesh_2d(16, 16)
 
 function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1)

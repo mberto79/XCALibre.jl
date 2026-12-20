@@ -260,7 +260,7 @@ two old levels and no rate; the first time step of a run is a backward-Euler ste
 """
 struct BDF2 <: TimeScheme end
 
-# a₀ρ(φ - φ⁰)/Δt about a level φ⁰ of the step: the implicit part of a quantity linearised in φ (correction(fvm::ddt))
+# a₀ρ(φ - φ⁰)/Δt about a level φ⁰ of the step: the implicit part of a quantity linearised in φ
 struct Increment{S<:TimeScheme} <: TimeScheme
     scheme::S
 end

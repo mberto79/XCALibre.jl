@@ -39,6 +39,8 @@ end
 
 const RANK = BK === :mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
 results = Tuple{String,Int,Int,Float64}[]
+compile = Float64[] # s of compilation per file: most of a cold file's time
+Base.cumulative_compile_timing(true)
 @testset "fast gate ($BK)" begin
     for file ∈ THEMES
         m = Module(Symbol(file))
@@ -48,15 +50,18 @@ results = Tuple{String,Int,Int,Float64}[]
             const TB, DEVICE_VERSION, count_kernels = $TB, $DEVICE_VERSION, $count_kernels
             include(p) = Base.include($m, p)
         end)
+        c0 = Base.cumulative_compile_time_ns()[1]
         t = @elapsed ts = @testset "$file" begin
             Base.include(m, isabspath(file) ? file : joinpath(@__DIR__, file))
         end
         push!(results, (file, tally(ts)..., t))
+        push!(compile, (Base.cumulative_compile_time_ns()[1] - c0)/1e9)
         for r ∈ ts.results # where a file's time goes, for its budget
-            r isa Test.DefaultTestSet && r.time_end !== nothing && (d = r.time_end - r.time_start) > 5 &&
+            r isa Test.DefaultTestSet && r.time_end !== nothing && (d = r.time_end - r.time_start) > 2 &&
                 RANK == 0 && @printf("TIME %-28s %6.1f s  %s\n", file, d, r.description)
         end
         BK === :mpi && MPI.Barrier(MPI.COMM_WORLD)
     end
 end
 RANK == 0 && foreach(r -> @printf("GATE %-5s %-28s %6d pass %4d fail %8.1f s\n", BK, r...), results)
+RANK == 0 && foreach((r, c) -> @printf("COMPILE %-28s %6.1f s of %6.1f s\n", r[1], c, r[4]), results, compile)

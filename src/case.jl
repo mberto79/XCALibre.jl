@@ -118,8 +118,9 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
         mesh = model.domain
         TF = value_type(mesh)
         transient = model.time isa Transient
+        # the initial values (user functions) stay out of the region's type: each would compile the run again
         numerics = Configuration(; algorithm, schemes=with_time(case.schemes, case.time), case.solvers,
-            boundaries=_bind_boundaries(case.boundaries, model), case.initial, case.time,
+            boundaries=_bind_boundaries(case.boundaries, model), case.time,
             runtime=_region_runtime(runtime), hardware)
         fields = ModelPhysics.physics_fields(model)
         region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)

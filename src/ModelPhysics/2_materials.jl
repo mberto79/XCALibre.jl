@@ -124,9 +124,9 @@ _constant_viscosity(law) = (;)
 fields(m::ConductingSolid) = (k=work_field(_law_type(m.kappa, ScalarField); units=SI.conductivity),
     kf=work_field(_law_type(m.kappa, FaceScalarField); units=SI.conductivity),
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat), rho=work_field(ConstantScalar; units=SI.density),
-    rhocp=work_field(_law_type(m.cp, ScalarField)), rDf=work_field(_law_type(m.kappa, FaceScalarField)))
+    rhocp=work_field(_law_type(m.cp, ScalarField)))
 constants(m::ConductingSolid) = (rho=m.rho, _conduction_constants(m.kappa)..., _capacity_constants(m.rho, m.cp)...)
-_conduction_constants(kappa::Real) = (k=kappa, kf=kappa, rDf=1/kappa)
+_conduction_constants(kappa::Real) = (k=kappa, kf=kappa)
 _conduction_constants(law) = (;)
 _capacity_constants(rho, cp::Real) = (cp=cp, rhocp=rho*cp)
 _capacity_constants(rho, law) = (;)
@@ -153,14 +153,13 @@ function derived!(m::Bound{<:IdealGas{<:Any,<:Any,<:Sutherland}})
     interpolate!(mesh(m.region), nuf, nu)
 end
 
-# the properties of the solid given as laws of T, with the face conductance and ρcₚ the conduction equation reads
+# the properties of the solid given as laws of T, with the face conductivity and ρcₚ the conduction equation reads
 derived!(m::Bound{<:ConductingSolid}) = (_conduction!(m.params.kappa, m); _capacity!(m.params.cp, m); nothing)
 _conduction!(::Real, m) = nothing
 function _conduction!(kappa, m)
-    (; k, kf, rDf, T) = m
+    (; k, kf, T) = m
     @. k.values = kappa(T.values)
     interpolate_harmonic!(mesh(m.region), kf, k)
-    @. rDf.values = inv(kf.values)
 end
 _capacity!(::Real, m) = nothing
 function _capacity!(law, m)

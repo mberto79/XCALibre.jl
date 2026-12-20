@@ -173,9 +173,9 @@ const HEAT = test_mesh_2d(20, 1; lengths=(1.0, 0.1))
 const HEAT_λ = -(2 - 2cos(pi/20))*20^2
 heat0(x, y, z) = 1 + cos(pi*x)
 
-function heat(tb, dt, scheme; tend=0.05)
+function heat(tb, dt, scheme; tend=0.05, rho=1.0, cp=1.0, kappa=1.0)
     m = backend_mesh(tb, HEAT)
-    model = Physics(time=Transient(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
+    model = Physics(time=Transient(), material=ConductingSolid(; rho, cp, kappa), energy=Conduction(), domain=m)
     config = Configuration(solvers=(T=cn_tight(Cg()),), schemes=(T=Schemes(),), time=scheme,
         boundaries=(T=patch_bcs(HEAT, Zerogradient),), initial=(T=x -> heat0(x...),))
     sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
@@ -196,10 +196,11 @@ end
 end
 
 # a linear problem: after the backward-Euler first step, the midpoint step and its advance to tⁿ⁺¹ are the trapezoidal rule
-TB.name === :cpu && @testset "CrankNicolson conduction is the trapezoidal rule" begin
+TB.name === :cpu && @testset "CrankNicolson conduction is the trapezoidal rule, diffusivity κ/(ρcₚ)" for (rho, cp, kappa) ∈
+        ((1.0, 1.0, 1.0), (2.0, 4.0, 4.0))
     xc = [c[1] for c ∈ HEAT.cells.centre]
-    z = HEAT_λ*0.005
-    @test heat(TB, 0.005, CrankNicolson()) ≈ 1 .+ cos.(pi .* xc) .* ((1 + z/2)/(1 - z/2))^9/(1 - z) rtol=1e-10
+    z = kappa/(rho*cp)*HEAT_λ*0.005
+    @test heat(TB, 0.005, CrankNicolson(); rho, cp, kappa) ≈ 1 .+ cos.(pi .* xc) .* ((1 + z/2)/(1 - z/2))^9/(1 - z) rtol=1e-10
 end
 
 # PISO shear wave u = sin(2πy) between walls, k-omega (ν_t extrapolated to tⁿ⁺¹), steps dt/2, dt, 3dt/2, ... (weights

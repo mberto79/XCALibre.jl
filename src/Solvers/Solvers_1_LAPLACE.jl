@@ -20,10 +20,10 @@ function setup(::HeatConduction, state)
     check_steady_runtime(model, config.runtime)
     (; solvers, schemes, runtime, boundaries) = config
     (; T, Tf) = model.energy
-    (; rhocp, rDf) = model.material
+    (; rhocp, kf) = model.material
     source_field = ScalarField(model.domain)
     T_eqn = Equation(
-        Time(rhocp, T) - Laplacian(rDf, T) == -Source(source_field);
+        Time(rhocp, T) - Laplacian(kf, T) == -Source(source_field);
         name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, runtime, relaxation=nothing,
         petsc_options)
     interpolate!(model.domain, Tf, T)

@@ -3,7 +3,7 @@ export Face2D, Face3D
 export Mesh2, Mesh3
 export AbstractDomain, AbstractMesh
 export AbstractWriter, VTK, OpenFOAM
-export MeshLocation, AtCell, AtNode
+export MeshLocation, AtCell, AtNode, AtPatch
 
 """
     AbstractDomain
@@ -461,3 +461,13 @@ struct AtCell <: MeshLocation end
 Values at mesh nodes, a [`MeshLocation`](@ref): written as point data (VTK) or point fields (OpenFOAM).
 """
 struct AtNode <: MeshLocation end
+
+"""
+    AtPatch(patch)
+
+Values on the faces of the boundary patch `patch`, a [`MeshLocation`](@ref): written as the patch values of a field
+(OpenFOAM) or a surface file of the patch (VTK).
+"""
+struct AtPatch <: MeshLocation
+    patch::Symbol
+end

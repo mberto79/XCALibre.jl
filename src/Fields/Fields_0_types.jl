@@ -239,6 +239,7 @@ value_type(f::AbstractTensorField) = value_type(f.xx)
 location(::AbstractField) = AtCell()
 location(::Union{NodeScalarField,NodeVectorField,NodeTensorField}) = AtNode()
 location(::Union{FaceScalarField,FaceVectorField}) = nothing
+location(x) = nothing
 
 # symmetric tensor: yx, zx and zy are the xy, xz and yz components themselves
 struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField

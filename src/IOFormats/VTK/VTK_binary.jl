@@ -111,3 +111,49 @@ function _write_pvtu(name, w, data)
         print(io, " </PUnstructuredGrid>\n</VTKFile>\n")
     end
 end
+
+# NEW SECTION: patch values as binary VTK PolyData, one file per field and patch (and rank)
+
+_rank_suffix(w::VTKBinaryWriter) = w.parts > 0 ? "_$(w.rank)" : ""
+_rank_suffix(w) = ""
+
+function write_patch_values(iteration, time, mesh, w::Union{VTKWriter2D,VTKWriter3D,VTKBinaryWriter}, args...)
+    _, _, patches = by_location(args)
+    for (label, pf) ∈ patches
+        file = _vtk_name(iteration, time) * "_$(label)_$(location(pf).patch)$(_rank_suffix(w)).vtp"
+        _write_vtp(file, mesh, pf.faces, [_vtk_array(label, 1, Array(pf.values))])
+    end
+end
+
+# the faces `faces` of `mesh` (2D: lines, 3D: polygons) with cell data `arrays`
+function _write_vtp(file, mesh, faces, arrays)
+    backend = _get_backend(mesh)
+    nodes, mfaces, face_nodes = (get_data(a, backend) for a ∈ (mesh.nodes, mesh.faces, mesh.face_nodes))
+    I = eltype(face_nodes)
+    ids = [face_nodes[mfaces[f].nodes_range] for f ∈ faces]
+    used = sort!(unique(reduce(vcat, ids; init=I[])))
+    label = Dict(n => I(i - 1) for (i, n) ∈ enumerate(used))
+    points = collect(reinterpret(eltype(first(nodes).coords), [nodes[n].coords for n ∈ used]))
+    geometry = [_vtk_array("", 3, points), _vtk_array("connectivity", 1, I[label[n] for f ∈ ids for n ∈ f]),
+        _vtk_array("offsets", 1, I.(cumsum(length.(ids))))]
+    kind = _mesh_dim(mesh) == 2 ? "Lines" : "Polys"
+    offset = Ref(0)
+    function tag(io, a)
+        print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
+            " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
+        offset[] += sizeof(UInt64) + length(a.bytes)
+    end
+    open(file, "w") do io
+        print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
+            "header_type=\"UInt64\">\n <PolyData>\n  <Piece NumberOfPoints=\"$(length(used))\" Number", kind == "Lines" ? "OfLines" : "OfPolys",
+            "=\"$(length(ids))\">\n   <Points>\n")
+        tag(io, geometry[1])
+        print(io, "   </Points>\n   <$kind>\n")
+        foreach(a -> tag(io, a), geometry[2:3])
+        print(io, "   </$kind>\n   <CellData>\n")
+        foreach(a -> tag(io, a), arrays)
+        print(io, "   </CellData>\n  </Piece>\n </PolyData>\n <AppendedData encoding=\"raw\">\n_")
+        foreach(a -> write(io, UInt64(length(a.bytes)), a.bytes), (geometry..., arrays...))
+        print(io, "\n </AppendedData>\n</VTKFile>\n")
+    end
+end

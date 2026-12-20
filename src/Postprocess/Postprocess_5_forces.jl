@@ -207,6 +207,7 @@ function PatchField(region::Region, patch::Symbol, f::F) where F
     data = (; faces=m.faces, owner=m.boundary_cellsID)
     PatchField(patch, faces, region.clock.time, patch_values(fID -> f(fID, data), faces, m.faces.area), region)
 end
+Fields.location(pf::PatchField) = AtPatch(pf.patch)
 Base.show(io::IO, pf::PatchField) = print(io, "PatchField(:", pf.patch, ", ", length(pf.faces), " faces, time=", pf.time, ")")
 
 Base.sum(pf::PatchField) = allreduce_sum(pf.region, isempty(pf.values) ? zero(eltype(pf.values)) : sum(pf.values))

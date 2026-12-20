@@ -12,17 +12,16 @@ using LinearAlgebra
 using StaticArrays
 using Printf
 
-# ("name", field) pairs of the cells and of the nodes, in their order: cell data and point data
+# ("name", field) pairs of the cells, of the nodes and of patches, in their order: cell data, point data, patch values
 function by_location(args)
     for (label, field) ∈ args
-        _location(field) isa MeshLocation || throw(ArgumentError("$label: cell or node values are written, got $(typeof(field))"))
+        location(field) isa MeshLocation || throw(ArgumentError("$label: cell, node or patch values are written, got $(typeof(field))"))
     end
-    Tuple(a for a ∈ args if _location(a[2]) isa AtCell), Tuple(a for a ∈ args if _location(a[2]) isa AtNode)
+    on(L) = Tuple(a for a ∈ args if location(a[2]) isa L)
+    on(AtCell), on(AtNode), on(AtPatch)
 end
 # the SI dimensions of a written field `(name, field, units)`; `nothing` when not given
 _written_units(a::Tuple) = length(a) > 2 ? a[3] : nothing
-_location(f::AbstractField) = location(f)
-_location(f) = nothing
 
 # the fields a writer takes: values of the cells or the nodes
 const WrittenScalar = Union{ScalarField,NodeScalarField}

@@ -35,6 +35,10 @@ function test_monitor(monitor::AbstractMonitor, case)
             end
             @test all(n -> !isnothing(Simulate.shared_field(region, n)), keys(Driver.fields(b)))
             for p ∈ Driver.outputs(b)
+                if Fields.location(last(p)) isa AtPatch # values on one patch, made by its row
+                    @test p isa Pair && length(last(p).values) == length(last(p).faces)
+                    continue
+                end
                 @test p isa Pair && last(p) isa AbstractField &&
                     length(last(p)) ∈ map(k -> length(getproperty(region.domain, k)), (:cells, :faces, :nodes)) # sized on the region's mesh
                 @test haskey(Driver.fields(b), Symbol(first(p))) && Simulate.shared_field(region, Symbol(first(p))) === last(p)

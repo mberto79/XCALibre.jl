@@ -96,6 +96,19 @@ end
 
 postprocess_suffix(::FoamWriter) = ""
 
+# fields of the same name on several patches share one file: zero in the cells, their values on their patches, as
+# OpenFOAM's yPlus function object writes its field
+function write_patch_values(iteration, time, mesh, w::FoamWriter, args...)
+    _, _, patches = by_location(args)
+    path = mkpath(joinpath(w.dir, foam_time_directory(iteration, time)))
+    for name ∈ unique(first.(patches))
+        group = [a for a ∈ patches if a[1] == name]
+        on_patch = Dict{String,Tuple{Vector{Float64}}}(String(location(a[2]).patch) => (Float64.(Array(a[2].values)),) for a ∈ group)
+        write_foam_field(joinpath(path, name), (zeros(w.layout.n_cells),), w.layout; location=basename(path),
+            units=_written_units(first(group)), entry=(p, _) -> (type="calculated", body=""), on_patch)
+    end
+end
+
 _host_parts(f) = map(c -> Float64.(Array(c.values)), Fields.parts(f))
 
 # the loop position a restart resumes from, in OpenFOAM's own uniform/time dictionary

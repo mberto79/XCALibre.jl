@@ -57,7 +57,9 @@ end
 
 Monitor of the minimum, area-weighted mean and maximum `y⁺ = δ u_τ / ν` on the wall `patch`: `δ` the distance
 from the wall face to its cell centre, `u_τ = √|τ_w|` from the tangential part of the viscous stress of
-[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`.
+[`wall_shear_stress`](@ref). Columns `min`, `mean`, `max`; series `postProcessing/yplus_<patch>.csv`. The values of
+its last row on the patch are written with the results as the wall field `yplus` (OpenFOAM: patch values of one
+`yplus` field for every `YPlus` patch; VTK: `<results>_yplus_<patch>.vtp`).
 """
 struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
     patch::Symbol
@@ -70,14 +72,17 @@ struct YPlus{E,S,B,N,O,W} <: AbstractMonitor
 end
 YPlus(patch::Symbol; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV()) =
     YPlus(patch, every, start, stop, name, format, nothing)
-setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.format, _force_inputs(region, nothing; bound=true))
+setup(m::YPlus, region) = YPlus(m.patch, m.every, m.start, m.stop, m.name, m.format,
+    (; _force_inputs(region, nothing; bound=true)..., last=Ref{Any}(nothing)))
 update!(::YPlus, region) = nothing
+outputs(m::YPlus) = m.state.last[] === nothing ? () : (:yplus => m.state.last[],)
 function row(m::YPlus, region)
     s = m.state
     τ = _traction(s, region, m.patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch)))
     τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
     yplus = PatchField(region, m.patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
         d.faces.delta[fID]*sqrt(norm(t - (t ⋅ n)*n))/nu[d.owner[fID]]))
+    s.last[] = yplus
     (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
 end
 

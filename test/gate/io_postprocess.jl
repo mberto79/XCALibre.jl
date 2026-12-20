@@ -188,6 +188,20 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         yp = [(t = τ[k]; n = m.faces.normal[f]; m.faces.delta[f]*sqrt(norm(t - (t ⋅ n)*n))/1e-5) for (k, f) ∈ enumerate(rb)]
         A = m.faces.area[rb]
         @test last_row("yplus_bottom.csv") ≈ [minimum(yp), sum(yp .* A)/sum(A), maximum(yp)] rtol=1e-10
+        # the wall field: OpenFOAM patch values of `yplus` (zero in the cells), a VTK surface of the patch
+        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor isa YPlus)))
+        @test name === :yplus && isapprox(Array(pf.values), yp; rtol=1e-12)
+        cd(mktempdir()) do
+            for w ∈ quietly(() -> (initialise_writer(OpenFOAM(), m), initialise_writer(VTK(), m)))
+                save_postprocessing(5, nothing, m, w, nothing, ("yplus", pf))
+            end
+            lists = XCALibre.IOFormats._read_foam_lists(joinpath("5", "yplus"), Float64)
+            ib = findfirst(b -> b.name === :bottom, m.boundaries)
+            @test lists[1] == zeros(length(m.cells)) && lists[1 + ib] == pf.values
+            vtp = read("iteration_5_yplus_bottom.vtp", String)
+            @test occursin("Number$(m isa Mesh2 ? "OfLines" : "OfPolys")=\"$(length(rb))\"", vtp) && occursin("Name=\"yplus\"", vtp)
+            @test !isfile("iteration_5_postprocessed.vtu") && !isfile("iteration_5_postprocessed.vtk") # no cell data to write
+        end
     end
 end
 

@@ -181,8 +181,10 @@ _face_values(comps, l, ks; cell, oriented) = cell ? _interleaved(comps, [_owner(
 _default_entry(p, cell) = (type=cell ? "zeroGradient" : "calculated", body="")
 
 # component arrays `comps` (host, one element type) of a cell or face field as a binary field file of time `location`;
-# `entry(patch, cell)` each patch's type and body (an empty body writes the values); `oriented`: a flux
-function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units=nothing, oriented=false, entry=_default_entry)
+# `entry(patch, cell)` each patch's type and body (an empty body writes the values); `oriented`: a flux; `on_patch`,
+# patch name => component arrays of values given on that patch
+function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units=nothing, oriented=false, entry=_default_entry,
+        on_patch=Dict{String,Tuple{Vector{Float64}}}())
     T = eltype(first(comps))
     n = length(comps)
     open(path, "w") do io
@@ -197,7 +199,7 @@ function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units
             print(io, "\t", p.name, "\n\t{\n\t\ttype ", e.type, ";\n", e.body)
             if isempty(e.body) && e.type != "empty"
                 write(io, "\t\tvalue nonuniform List<$(_element(n))>")
-                _bin_list(io, _face_values(comps, l, p.faces; cell, oriented))
+                _bin_list(io, haskey(on_patch, p.name) ? _interleaved(on_patch[p.name], :) : _face_values(comps, l, p.faces; cell, oriented))
                 println(io, ";")
             end
             println(io, "\t}")

@@ -1,7 +1,7 @@
 using XCALibre
 
 # Acoustic standing wave in a periodic strip of air, p = 101325(1 + 0.01cos(2πx)), with CPISO:
-# compressible time terms at an acoustic Courant number of about 0.5. CrankNicolson takes several
+# compressible time terms at an acoustic Courant number of about 0.5. CrankNicolson takes two
 # passes per step (outer_loops); error against CrankNicolson at Δt/32 (see README.md).
 
 n = 128  # Mesh: 128 × 2 cells, periodic in x and y
@@ -66,7 +66,7 @@ end
 
 # Scheme comparison: max error of p at t = tend against the reference, observed order
 dts = [dt_coarse, dt_coarse/2, dt_coarse/4]
-cn_outer_loops = 8
+cn_outer_loops = 2
 p_ref = run_case(CrankNicolson, dt_coarse/32; outer_loops=cn_outer_loops)
 time_schemes = ["Euler" => (Euler, 1), "CrankNicolson" => (CrankNicolson, cn_outer_loops)]
 errors = Dict{String,Vector{Float64}}()

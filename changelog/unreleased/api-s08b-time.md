@@ -11,3 +11,4 @@
 * added: The film flow declares `mdotf`, so flux-dependent boundary conditions such as `InletOutlet` bind in film regions.
 * changed: `CPISO` refuses a steady run with a message pointing to `CSIMPLE`.
 * changed: `discretise!` takes the old levels as a tuple, `(φ,)`, also for a single level.
+* added: `advanced!(model)`, the derived fields after a midpoint step advanced the solved ones (default `derived!`); a case that gives `nut` keeps it on the first iteration, one that omits it gets ν_t (and the algorithm's ν_eff) from `derived!`.

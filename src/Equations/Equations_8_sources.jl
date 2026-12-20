@@ -28,11 +28,8 @@ bind_source(s, region, b, φ, N) = throw(ArgumentError("$(typeof(s)) in `sources
 function source_data(s, region, b)
     deps = reads(s)
     found = map(d -> dependency(d, region, b, s), deps)
-    data = map(first, found)
-    (map(_kernel_data, data), Tuple(g for (g, new) ∈ found if new))
+    (map(first, found), Tuple(g for (g, new) ∈ found if new))
 end
-_kernel_data(g::Grad) = g.result
-_kernel_data(x) = x
 
 # a dependency resolved on the region: (value, whether the reader refreshes it)
 function dependency(n::Union{Symbol,Lagged}, region, b, reader)
@@ -41,10 +38,30 @@ function dependency(n::Union{Symbol,Lagged}, region, b, reader)
         "lacks; it has " * join(keys(region.fields), ", ")))
     (f, false)
 end
+# the gradient its owner binds and refreshes (an algorithm's), else one of the reader's own, which it refreshes
 function dependency(d::GradDescription{Symbol}, region, b, reader)
-    haskey(region.fields, d.field) || throw(ArgumentError("$(nameof(typeof(reader))) reads grad(:$(d.field)), " *
-        "and `$(d.field)` is no cell field of the region; it has " * join(keys(region.fields), ", ")))
-    g = grad(region.fields[d.field]; d.limited)
-    new = isnothing(_find(b, g))
-    (bind!(b, g), new)
+    φ = get(region.fields, d.field, nothing)
+    φ isa Union{ScalarField,VectorField} || throw(ArgumentError("$(nameof(typeof(reader))) reads grad(:$(d.field)), " *
+        "and `$(d.field)` is no cell field of the region; its cell fields are " *
+        join((n for (n, f) ∈ pairs(region.fields) if f isa Union{ScalarField,VectorField}), ", ")))
+    g = grad(φ; d.limited)
+    found = _find(b, g)
+    isnothing(found) ? (bound_grad(b, g), true) : (found, false)
 end
+
+# NEW SECTION: sources of a field solved outside an Equation
+
+# the user sources of a scalar solved by an operation of its own (the volume fraction under MULES), evaluated by
+# coefficients! into the cell fields Su and Sp
+struct FieldSources{S,G,F}
+    sources::S
+    gradients::G
+    Su::F
+    Sp::F
+end
+function field_sources(region, name, φ::AbstractScalarField)
+    srcs, grads = bind_sources(region, name, φ, nothing, 1)
+    isempty(srcs) ? nothing : FieldSources(srcs, grads, zero(φ), zero(φ))
+end
+coefficients!(s::FieldSources, clock) = (foreach(grad!, s.gradients); source_coefficients!(s.Su, s.Sp, s.sources, clock))
+coefficients!(::Nothing, clock) = nothing

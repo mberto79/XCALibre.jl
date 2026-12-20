@@ -32,7 +32,7 @@ using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats

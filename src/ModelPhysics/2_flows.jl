@@ -107,11 +107,16 @@ compressible(d::Declared) = compressible(d.params)
 
 _declare(f::AbstractFlow, mesh) = prime!(Declared(f, mesh))
 
+# the solved variable of the pressure equation, which takes the `continuity` sources (∇·U = S, ∇·(ρU) = S)
+continuity_variable(::Union{AbstractIncompressible,AbstractCompressible}) = :p
+continuity_variable(::AbstractMultiphase) = :p_rgh
+continuity_variable(flow) = nothing
+
 # what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
-momentum_ddt(::AbstractIncompressible, m) = (;)
-momentum_ddt(::AbstractCompressible, m) = (; face_density=m.material.rhof)
-momentum_ddt(::AbstractMultiphase, m) = (; volume_flux=m.flow.mdotf)
-momentum_ddt(flow, m) = nothing
+ddt_correction(::AbstractIncompressible, m) = (;)
+ddt_correction(::AbstractCompressible, m) = (; face_density=m.material.rhof)
+ddt_correction(::AbstractMultiphase, m) = (; volume_flux=m.flow.mdotf)
+ddt_correction(flow, m) = nothing
 
 # NEW SECTION: declared fields
 

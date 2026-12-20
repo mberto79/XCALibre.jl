@@ -691,7 +691,8 @@ if TB.name === :cpu
             (HeatSink(2.0), Uniform(), heater))
         V, x = m.cells.volume, m.cells.centre
         gT = first(filter(s -> s isa D.PointSource, only(sim.region.equations).eqn.model.sources)).data.gT
-        @test only(filter(b -> b.params isa GradReader, sim.algorithm.models)).gT.result === gT # one gradient for every reader
+        # no owner binds ∇T here: each reader refreshes a gradient of its own
+        @test gT isa Grad && only(filter(b -> b.params isa GradReader, sim.algorithm.models)).gT isa Grad
         @test a1 - a0 ≈ 2*8000 .* V
         @test b1[1] - b0[1] ≈ [(2gT[i][1] + 3 + heater(x[i], 0.0))*V[i] for i ∈ eachindex(V)]
         # Sp = -(1, 2, 5): z is not solved on a 2D mesh, so the shared diagonal is 2V and (2 - 1)V U_x is explicit

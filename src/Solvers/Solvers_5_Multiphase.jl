@@ -55,6 +55,7 @@ function setup(algorithm::VOFPISO, state)
 
     mules = (
         alpha0        = old(alpha), # MULES starts from it on every pass
+        sources       = field_sources(state.region, :alpha, alpha),
         div_alpha     = ScalarField(mesh),
         div_mdotf     = ScalarField(mesh),
         alpha_fluxf   = FaceScalarField(mesh),
@@ -175,7 +176,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
-    (; alpha0, div_alpha, div_mdotf, alpha_fluxf,
+    (; alpha0, sources, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiAf,
        Pplus, Pminus, alpha_star, Rplus, Rminus,
        alphaMaxLocal, alphaMinLocal) = mules
@@ -208,9 +209,10 @@ function iterate!(solver::Bound{<:VOFPISO})
     end
 
     # Bounded alpha eqn. transport via MULES
+    coefficients!(sources, clock)
     advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                    alpha0, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiAf,
-                   alpha_fluxf, div_alpha, div_mdotf,
+                   alpha_fluxf, div_alpha, div_mdotf, sources,
                    Pplus, Pminus, alpha_star, Rplus, Rminus,
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
 
@@ -278,7 +280,7 @@ target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
 
 function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
                         alpha_prev, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiAf,
-                        alpha_fluxf, div_alpha, div_mdotf,
+                        alpha_fluxf, div_alpha, div_mdotf, sources,
                         Pplus, Pminus, alpha_star, Rplus, Rminus,
                         alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
     (; alpha, alphaf) = model.flow
@@ -297,7 +299,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     zero_boundary_faces!(phiAf, boundaries.alpha)
 
     mules_limit!(mp_model,
-                 phiAf, alpha_prev, phiLf,
+                 phiAf, alpha_prev, phiLf, sources,
                  Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
                  dt, mesh, config)
@@ -305,12 +307,16 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. alpha_fluxf.values = phiLf.values + phiAf.values
     div!(Div(alpha_fluxf; mesh=model.domain, result=div_alpha))
     div!(Div(mdotf; mesh=model.domain, result=div_mdotf))
-    @. alpha.values = alpha_prev.values -
-        dt * (div_alpha.values - alpha_prev.values * div_mdotf.values)
+    explicit_solve!(alpha, alpha_prev, div_alpha, div_mdotf, sources, dt)
 
     interpolate!(mesh, alphaf, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
     return nothing
 end
+
+# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ); with sources (Su + Sp α) as OpenFOAM's MULES::explicitSolve, Sp implicit
+explicit_solve!(α, α⁰, divαϕ, divϕ, ::Nothing, dt) = @. α.values = α⁰.values - dt*(divαϕ.values - α⁰.values*divϕ.values)
+explicit_solve!(α, α⁰, divαϕ, divϕ, s, dt) =
+    @. α.values = (α⁰.values + dt*(s.Su.values - divαϕ.values + α⁰.values*divϕ.values))/(1 - dt*s.Sp.values)
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
 function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
@@ -575,7 +581,7 @@ The predictor α* takes the low-order flux of every face, boundary faces include
 carry no anti-diffusive flux.
 """
 function mules_limit!(mp_model::AbstractMultiphase,
-                      phiAf, alpha_prev, phiLf,
+                      phiAf, alpha_prev, phiLf, sources,
                       Pplus, Pminus, alpha_star, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
                       dt, mesh, config)
@@ -590,9 +596,10 @@ function mules_limit!(mp_model::AbstractMultiphase,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     launch!(_mmp_mules_boundary!, length(mesh.boundary_cells), cells, mesh.boundary_cells,
             mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
+    implicit_predictor!(alpha_star, sources, dt)
 
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
-            alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
+            alphaMaxLocal, alphaMinLocal, Rplus, Rminus, _implicit_part(sources), dt)
 
     face_term!(mesh, phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
 end
@@ -700,15 +707,24 @@ end
     atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
 end
 
+# the low-order predictor with the sources: α* = (α* + Δt Su)/(1 - Δt Sp)
+implicit_predictor!(alpha_star, ::Nothing, dt) = nothing
+implicit_predictor!(alpha_star, s, dt) = @. alpha_star.values = (alpha_star.values + dt*s.Su.values)/(1 - dt*s.Sp.values)
+_implicit_part(::Nothing) = nothing
+_implicit_part(s) = s.Sp
+# an implicit Sp scales the room α* leaves to its bounds by 1 - Δt Sp
+@inline _room(q, ::Nothing, i, dt) = q
+@inline _room(q, Sp, i, dt) = q*(1 - dt*Sp[i])
+
 @kernel inbounds=true function _mmp_mules_ratios!(cells, Pplus, Pminus, alpha_star,
-    alphaMaxLocal, alphaMinLocal, Rplus, Rminus, dt)
+    alphaMaxLocal, alphaMinLocal, Rplus, Rminus, Sp, dt)
     i = @index(Global)
     TF = eltype(Pplus.values)
     volume = cells.volume[i]
 
     Pp = Pplus[i]; Pm = Pminus[i]
-    Qp = max(zero(TF), (alphaMaxLocal[i] - alpha_star[i])) * volume / dt
-    Qm = max(zero(TF), (alpha_star[i] - alphaMinLocal[i])) * volume / dt
+    Qp = _room(max(zero(TF), (alphaMaxLocal[i] - alpha_star[i])) * volume / dt, Sp, i, dt)
+    Qm = _room(max(zero(TF), (alpha_star[i] - alphaMinLocal[i])) * volume / dt, Sp, i, dt)
 
     Rplus[i]  = Pp > eps(TF) ? clamp(Qp / Pp, zero(TF), one(TF)) : one(TF)
     Rminus[i] = Pm > eps(TF) ? clamp(Qm / Pm, zero(TF), one(TF)) : one(TF)

@@ -207,11 +207,15 @@ ddt_correction_of(models, name) = nothing
 # the sources the case gives (`Physics(sources=...)`), field name => tuple
 case_sources(models) = (;)
 
+# the keys of `sources` an equation of `name` takes: its own and, for the pressure of a flow, `continuity`
+source_keys(models, name) = (name,)
+
 # the user sources of `name`, taken by the equation (or operation) that solves it
 function user_sources(r::Region, name::Symbol)
-    s = Tuple(get(case_sources(r.models), name, ()))
-    isempty(s) || push!(r.sourced, name)
-    s
+    given = case_sources(r.models)
+    keys = filter(k -> haskey(given, k) && !isempty(given[k]), source_keys(r.models, name))
+    union!(r.sourced, keys)
+    Tuple(s for k ∈ keys for s ∈ given[k])
 end
 user_sources(::Nothing, name) = ()
 

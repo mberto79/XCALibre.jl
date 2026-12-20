@@ -24,7 +24,7 @@ using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, ol
     restart_data!, lookup, user_sources, ddt_correction_of
 using XCALibre.ModelFramework: Lagged, registry_name, reads
 using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress,
-    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!
+    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")

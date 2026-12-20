@@ -22,6 +22,9 @@ SolvedPart{N}(f::F) where {N,F} = SolvedPart{N,F}(f)
 Adapt.adapt_structure(to, c::SolvedPart{N}) where N = SolvedPart{N}(adapt(to, c.field))
 Base.@propagate_inbounds Base.getindex(c::SolvedPart{N}, i) where N = solved_part(Val(N), c.field[i])
 
+# a user source reaches the kernel with its fields adapted, as a boundary condition
+Adapt.adapt_structure(to, s::AbstractSource) = _adapt_fields(to, s)
+
 # a function `(x, t) -> Su` of the cell centre and time
 struct FunctionSource{F}
     f::F
@@ -47,27 +50,46 @@ _update_source!(s::FieldSource, clock) = (ModelFramework.update!(s.src, s.field,
 _update_source!(s, clock) = nothing
 
 # (diagonal, right-hand side) of a source in cell i, integrated over the cell; `nothing`: no diagonal part
-@inline cell_source_terms(s::Source, phi, cells, i, step) = (nothing, s.sign*s.field[i]*cells.volume[i])
-@inline function cell_source_terms(s::PointSource{N}, phi, cells, i, step) where N
+Base.@propagate_inbounds source_terms(s::Source, phi, cells, i, step) = (nothing, s.sign*s.field[i]*cells.volume[i])
+Base.@propagate_inbounds function source_terms(s::PointSource{N}, phi, cells, i, step) where N
     Su, Sp = source(s.src, i, s.data, step)
-    @boundscheck all(≤(zero(eltype(Sp))), diag_part(Sp)) || throw(DomainError(Sp, "a source returned Sp > 0"))
+    @boundscheck all(≤(zero(eltype(Sp))), diag_part(Sp)) || positive_sp()
     V = cells.volume[i]
     D, rest = implicit_source(solved_part(Val(N), -Sp*V), phi, i)
     (D, Su*V .+ rest)
 end
 
+# (Su, Sp) per unit volume of a scalar's source in cell i
+Base.@propagate_inbounds cell_coefficients(s::Source, i, step) = (s.sign*s.field[i], zero(step.time))
+Base.@propagate_inbounds cell_coefficients(s::PointSource, i, step) = source(s.src, i, s.data, step)
+
+# Su and Sp of the sources of a scalar in every cell, for an operation that solves it outside an Equation (MULES)
+function source_coefficients!(Su, Sp, sources::Tuple, clock)
+    update_sources!(sources, clock)
+    srcs, step, su, sp = map(assembly_source, sources), StepData(clock), Su.values, Sp.values
+    foreach_cell(Su) do i
+        su[i], sp[i] = _coefficients_fold(srcs, zero(eltype(su)), zero(eltype(sp)), i, step)
+    end
+end
+@inline _coefficients_fold(::Tuple{}, Su, Sp, i, step) = (Su, Sp)
+@inline function _coefficients_fold(srcs::Tuple{Any,Vararg}, Su::F, Sp::F, i, step) where F
+    su, sp = cell_coefficients(first(srcs), i, step)
+    _coefficients_fold(Base.tail(srcs), Su + F(su), Sp + F(sp), i, step)
+end
+
+# a constant exception: a kernel on a GPU can throw it
+@noinline positive_sp() = throw(ArgumentError("a source returned Sp > 0: a stable source has Sp ≤ 0 (see ?AbstractSource)"))
+
 @inline diag_part(Sp::Number) = (Sp,)
 @inline diag_part(Sp::SVector) = Sp
 @inline diag_part(Sp::SMatrix) = diag(Sp)
 
-@inline _sources!(sources, phi, cells, i, step, B) = _sources_fold(sources, nothing, B, phi, cells, i, step)
+Base.@propagate_inbounds _sources!(sources, phi, cells, i, step, B) = _sources_fold(sources, nothing, B, phi, cells, i, step)
 @inline _sources_fold(::Tuple{}, AC, B, args...) = (AC, B)
-@inline function _sources_fold(sources::Tuple{Any,Vararg}, AC, B, phi, cells, i, step)
-    ac, b = cell_source_terms(first(sources), phi, cells, i, step)
-    _sources_fold(Base.tail(sources), _add_diagonal(AC, ac), _add_source(B, b, _eltype(B)), phi, cells, i, step)
+Base.@propagate_inbounds function _sources_fold(sources::Tuple{Any,Vararg}, AC, B, phi, cells, i, step)
+    ac, b = source_terms(first(sources), phi, cells, i, step)
+    _sources_fold(Base.tail(sources), _add_diagonal(AC, ac), _add_source(B, b, eltype(B)), phi, cells, i, step)
 end
-@inline _eltype(B::Number) = typeof(B)
-@inline _eltype(B::SVector) = eltype(B)
 @inline _add_diagonal(A, ::Nothing) = A
 @inline _add_diagonal(::Nothing, a) = a
 @inline _add_diagonal(::Nothing, ::Nothing) = nothing

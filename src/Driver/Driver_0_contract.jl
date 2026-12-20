@@ -214,9 +214,9 @@ function warn_lagged_reads(algorithm, models)
         d isa Lagged && continue
         o = _later_solver(algorithm, models, i, registry_name(d))
         a, b = model_name(m.params), isnothing(o) ? nothing : model_name(o.params)
-        isnothing(o) || @warn "$a reads `$d`, which $b solves later in the same pass: it sees the value of the " *
+        isnothing(o) || @warn "$a reads `$(registry_name(d))`, which $b solves later in the same pass: it sees the value of the " *
             "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
-            "`lagged(:$d)` in the dependencies of $a."
+            "`lagged(:$(registry_name(d)))` in the dependencies of $a."
     end
 end
 

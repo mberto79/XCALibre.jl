@@ -443,3 +443,30 @@ if TB.name === :cpu
         end
     end
 end
+
+# NEW SECTION: sources of continuity and of the volume fraction
+@testset "continuity source: ∇·U = S after a SIMPLE iteration" begin
+    S(x, t) = x[1] < 0.5 ? 0.3 : -0.3 # a closed box: no net volume
+    mesh = test_mesh_2d(8, 8)
+    model, config, kw = cavity_case(; mesh=backend_mesh(TB, mesh), iterations=1)
+    config = Configuration(; algorithm=SIMPLE(), config.schemes, config.boundaries,
+        solvers=(U=config.solvers.U, p=tight12(Cg())))
+    model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy, (continuity=(S,),),
+        model.models, model.domain)
+    sim = run!(Simulation(model, config; kw...))
+    d = Div(sim[:mdotf]; mesh=model.domain)
+    div!(d)
+    @test maximum(abs, host_cells(TB, model.domain, d.result) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
+end
+
+struct Generation <: AbstractSource end
+@inline XCALibre.ModelFramework.source(::Generation, cell, data, step) = (2.0, -5.0)
+is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α as MULES::explicitSolve; continuity goes to p_rgh" begin
+    model, config, kw = multiphase(TB; iterations=1, gravity=[0.0, 0.0, 0.0], sigma=0.0, alpha=(x, y, z) -> 0.4)
+    model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy,
+        (alpha=(Generation(),), continuity=((x, t) -> 0.0,)), model.models, model.domain)
+    sim = run!(Simulation(model, config; kw...))
+    @test maximum(abs, Array(sim[:alpha].values) .- (0.4 + 1e-4*2.0)/(1 + 1e-4*5.0)) < 1e-15
+    p_rgh = only(filter(e -> e.name === :p_rgh, sim.region.equations))
+    @test any(s -> s isa XCALibre.Discretise.PointSource, p_rgh.eqn.model.sources)
+end

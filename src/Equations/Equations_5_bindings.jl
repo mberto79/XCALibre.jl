@@ -47,15 +47,16 @@ Base.div(flux::Union{FaceScalarField,FaceVectorField}; result=nothing) = DivDesc
 The bound object of a `grad`, `face`, `node` or `div` description. An identical earlier request returns
 the same object.
 """
-function bind!(b::Bindings, d::GradDescription)
+bind!(b::Bindings, d::GradDescription) = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+
+# the gradient of a description with the schemes and conditions of its field, not kept in `b`
+function bound_grad(b::Bindings, d::GradDescription)
     name = _name(b, d.field)
     s = b.schemes[name]
-    get!(b.bound, _key(b, d)) do
-        limiter = d.limited ? s.limiter : NoLimiter()
-        raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
-        Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
-            (isnothing(raw) ? _buffer(d.buffer) : (;))...)
-    end
+    limiter = d.limited ? s.limiter : NoLimiter()
+    raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
+    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
+        (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
 function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))

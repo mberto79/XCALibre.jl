@@ -7,7 +7,7 @@ given in `sources` for `field` of `case()`, which returns a fresh `(model, confi
 - binds: its dependencies resolve on the region and the equation of `field` takes it;
 - pointwise: `source` inferred, allocation-free, finite, with `Sp ≤ 0` (the diagonal of a matrix) in every cell;
 - field source: `update!` fills its field with finite values;
-- runs in assembly: the equation assembles finite rows.
+- runs in assembly: after start-up the equation assembles finite rows.
 """
 function test_source(src; field=nothing, case=nothing)
     name = something(field, :T)
@@ -19,6 +19,9 @@ function test_source(src; field=nothing, case=nothing)
         bound = filter(s -> s isa Union{Discretise.PointSource,Discretise.FieldSource}, e.eqn.model.sources)
         @test length(bound) == 1
         s = only(bound)
+        cd(() -> Driver.start_run!(sim), mktempdir()) # start-up primes the fluxes the assembly reads
+        assemble!(e) # refreshes the gradients its dependencies read
+        @test all(_finite, _rows(e))
         step = StepData(sim.region.clock)
         if s isa Discretise.PointSource
             n = length(Simulate.region_mesh(sim.region).cells)
@@ -28,13 +31,12 @@ function test_source(src; field=nothing, case=nothing)
             @test all(((Su, Sp),) -> _finite(Su) && _finite(Sp), results)
             @test all(((Su, Sp),) -> all(≤(0), Discretise.diag_part(Sp)), results)
         else
-            ModelFramework.update!(s.src, s.field, s.data, sim.region.clock)
             @test all(_finite, _arrays(s.field))
         end
-        assemble!(e)
-        @test all(_finite, _rhs(e))
     end
 end
 
-_rhs(e) = e.unknown isa AbstractVectorField ? (Array(e.eqn.equation.bx), Array(e.eqn.equation.by)) :
-    (Array(e.eqn.equation.b),)
+# the assembled diagonal entries and right-hand sides
+_rows(e) = e.unknown isa AbstractVectorField ?
+    (Array(_nzval(e.eqn.equation.A0)), Array(e.eqn.equation.bx), Array(e.eqn.equation.by), Array(e.eqn.equation.bz)) :
+    (Array(_nzval(e.eqn.equation.A)), Array(e.eqn.equation.b))

@@ -85,17 +85,18 @@ function restore!(@nospecialize(sim::Simulation), s::Snapshot)
     sim
 end
 
-_put_fields!(sim, ::Nothing) = nothing
-_put_fields!(@nospecialize(sim), s::Snapshot) = _launched(sim) do
+# the fields given: the case's, none of a snapshot's state is derived again
+_put_fields!(sim, ::Nothing) = sim.region.given
+_put_fields!(@nospecialize(sim), s::Snapshot) = (_launched(sim) do
     foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), state_fields(sim.region), s.fields)
-end
+end; nothing)
 
 # a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,
 # not yet finished, whatever stop its last step met) or at the next
 function _restore_status!(sim, status)
     in_run = sim.state.sigint
     if status === :ready
-        in_run ? (_launched(() -> start!(sim.algorithm), sim); sim.status = :running) : (sim.status = :ready)
+        in_run ? (_launched(() -> start_up!(sim, sim.region.given), sim); sim.status = :running) : (sim.status = :ready)
     else
         sim.status = in_run ? :running : status === :running ? :stopped : status
     end

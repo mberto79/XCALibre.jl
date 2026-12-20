@@ -308,12 +308,12 @@ end
 
 Reads, of `fields` (`name => field` pairs of `state_fields`), those the OpenFOAM output time directory
 `dir` holds: cell fields (`cell=true`, ghost values exchanged) or face fields. Returns `(; step, time, dt)`
-of its `uniform/time`. Implemented for the decomposed output of a distributed mesh.
+of its `uniform/time` and `read`, the names read. Implemented for the decomposed output of a distributed mesh.
 """
 read_output!(mesh, dir, fields; cell) = throw(ArgumentError(
     "restart: $dir is OpenFOAM output, a restart source of a distributed run only (decomposed, binary)"))
 
-# before start!: the cell fields and the clock, without time history
+# before start!: the cell fields and the clock, without time history; the names read
 function _put_fields!(sim, r::OutputRestart)
     t = read_output!(_mesh(sim), r.dir, state_fields(sim.region); cell=true)
     c = sim.clock
@@ -326,7 +326,7 @@ function _put_fields!(sim, r::OutputRestart)
     c.history = 0
     push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
         (sim.transient ? "; no time history, the first step is backward Euler" : ""))
-    nothing
+    t.read
 end
 
 # after start!: the written face flux replaces the one start! built; schedules continue from the clock

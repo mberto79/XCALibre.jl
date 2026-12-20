@@ -229,13 +229,7 @@ function start_run!(sim::Simulation)
     if sim.status === :ready
         s = _restart_source(sim)
         sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
-        _launched(sim) do
-            _put_fields!(sim, s) # start! computes from the restored fields what the restart source lacks
-            prepare_boundaries!(sim.region)
-            foreach(start!, sim.algorithm.models)
-            start!(sim.algorithm)
-            s isa Snapshot || start_derived!(sim.algorithm, isnothing(s) ? sim.region.given : Set{Symbol}())
-        end
+        _launched(() -> start_up!(sim, _put_fields!(sim, s)), sim) # start! computes from the restored fields what the source lacks
         _resume!(sim, s)
         _write_case!(sim)
     end
@@ -247,6 +241,14 @@ function start_run!(sim::Simulation)
     sim
 end
 
+# what the first iteration reads: `given`, the fields the case or restart source gave (nothing: the whole state)
+function start_up!(sim, given)
+    prepare_boundaries!(sim.region)
+    foreach(start!, sim.algorithm.models)
+    start!(sim.algorithm)
+    isnothing(given) || start_derived!(sim.algorithm, given)
+end
+
 # a model keeps the derived fields the case gave it all (start! refreshed their face views); derived! makes them otherwise
 function start_derived!(solver, given)
     foreach(m -> (d = derived_fields(m); !isempty(d) && all(∈(given), d)) || derived!(m), solver.models)
@@ -254,7 +256,7 @@ function start_derived!(solver, given)
 end
 # the cell fields a model derives from its solved ones and predicts: what its derived! makes for the first iteration
 derived_fields(m) = (s = fields(m.params); Tuple(n for n ∈ keys(s) if _derived(s[n])))
-_derived(f::FieldSpec{F}) where F = !f.solved && f.predicted && F <: Union{ScalarField,VectorField}
+_derived(f::FieldSpec{F}) where F = !f.solved && f.predicted && f.output && F <: Union{ScalarField,VectorField}
 _derived(f) = false
 
 """

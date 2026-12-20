@@ -261,7 +261,8 @@ and implements:
 - `dependencies(model)` (optional): the registry names it reads from other components.
 - `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
-- `derived!(model)` (optional): its derived fields from the solved ones; also at start-up.
+- `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
+  the same after a midpoint step advanced the solved fields.
 - `units(::Type)`, `slot(model)`, `max_dt(model)`, `checkpoint_state`/`restore_state!`, `begin_step!(model)` and
   `residuals(model)` (optional).
 
@@ -301,6 +302,14 @@ Sets the derived fields of a bound model (`nut`) from its solved ones. Called by
 start-up, by the driver. Default: nothing.
 """
 derived!(model) = nothing
+
+"""
+    advanced!(component)
+
+The derived fields after a midpoint step (`CrankNicolson`, `GeneralizedAlpha`) advanced the solved ones to tⁿ⁺¹.
+Default: `derived!(component)`.
+"""
+advanced!(component) = derived!(component)
 
 """
     start!(component)
@@ -480,6 +489,7 @@ slot(algorithm, w::AbstractModifier) = slot(algorithm, w.model)
 local_names(w::AbstractModifier, named) = local_names(w.model, named)
 _inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region)
 derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
+advanced!(b::Bound{<:AbstractModifier}) = advanced!(_inner(b))
 update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))
 begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
 start!(b::Bound{<:AbstractModifier}) = start!(_inner(b))

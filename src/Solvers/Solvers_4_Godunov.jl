@@ -1236,12 +1236,18 @@ function setup(algorithm::Godunov, state)
         n_global=global_sum(n_owned_cells(mesh), mesh), norms=zeros(TF, 3))
 end
 
+# effective viscosity and thermal conductivity
+function derived!(solver::Bound{<:Godunov})
+    (; model, nueff, mueff, kappa_eff, cp_val, Pr_val) = solver
+    update_nueff!(nueff, model.material.nu, model.turbulence)
+    update_thermo_coeffs!(mueff, kappa_eff, model.material.rhof, nueff, cp_val, Pr_val)
+end
+
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
 function start!(solver::Bound{<:Godunov})
-    (; model, config, workspace, gradU, gradT, gradRho, gradP, nueff, mueff, kappa_eff, mdotf,
-        recon_scheme, cp_val, Pr_val) = solver
+    (; model, config, workspace, gradU, gradT, gradRho, gradP, mdotf, recon_scheme) = solver
     (; U, p) = model.flow
-    (; rho, nu, R, rhof) = model.material
+    (; rho, R, rhof) = model.material
     (; T) = model.energy
     mesh = model.domain
 
@@ -1252,8 +1258,7 @@ function start!(solver::Bound{<:Godunov})
 
     interpolate_primitive_fields!(model, config.boundaries, rhof, mdotf, solver.region.clock.time, config)
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
-    update_nueff!(nueff, nu, model.turbulence)
-    update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
+    derived!(solver)
     grad!(gradU)
     grad!(gradT)
     update_recon_gradients!(recon_scheme, gradRho, gradP)
@@ -1306,8 +1311,7 @@ function iterate!(solver::Bound{<:Godunov})
     update_models!(solver, AfterFlow())
 
     # 9. Effective viscosity and thermal conductivity
-    update_nueff!(nueff, nu, model.turbulence)
-    update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
+    derived!(solver)
     nothing
 end
 

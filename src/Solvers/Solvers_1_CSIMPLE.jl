@@ -114,7 +114,7 @@ end
 function compressible_start!(solver)
     (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uface) = solver
     mesh = model.domain
-    (; rho, rhof, nuf) = model.material
+    (; rho, rhof) = model.material
     clock = solver.region.clock
     grad!(∇p)
     compressibility!(solver)
@@ -124,8 +124,7 @@ function compressible_start!(solver)
     flux!(mesh, mdotf, Uface.result, rhof)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
-    update_nueff!(nueff, nuf, model.turbulence)
-    @. mueff.values = nueff.values * rhof.values
+    update_effective_viscosity!(model, nueff, mueff)
     grad!(gradU) # for the stress term of the first iteration
     nothing
 end
@@ -179,9 +178,8 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_nueff!(solver.nueff, model.material.nuf, model.turbulence)
     update_density!(solver)
-    dynamic_viscosity!(model, solver.nueff, solver.mueff)
+    update_effective_viscosity!(model, solver.nueff, solver.mueff)
 end
 
 # the consistent (SIMPLEC) coupling: coefficient, face part, then cell part after the face fluxes
@@ -212,3 +210,7 @@ end
 
 # the face dynamic viscosity from the current density and kinematic viscosity
 dynamic_viscosity!(model, nueff, mueff) = (@. mueff.values = model.material.rhof.values*nueff.values; nothing)
+function update_effective_viscosity!(model, nueff, mueff)
+    update_nueff!(nueff, model.material.nuf, model.turbulence)
+    dynamic_viscosity!(model, nueff, mueff)
+end

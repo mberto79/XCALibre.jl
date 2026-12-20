@@ -157,15 +157,15 @@ function setup(algorithm::VOFPISO, state)
 end
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
 
+derived!(solver::Bound{<:Union{SteadyCompressible,VOFPISO}}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
+
 function start!(solver::Bound{<:VOFPISO})
-    (; model, config, mdotf, rhoPhi, nueff, mueff, gradU, Uface) = solver
-    mesh = model.domain
-    (; rhof, nuf) = model.material
+    (; model, config, mdotf, rhoPhi, gradU, Uface) = solver
     flux!(mdotf, Uface)
+    rhof = model.material.rhof
     @. rhoPhi.values = mdotf.values * rhof.values
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
-    update_nueff!(nueff, nuf, model.turbulence)
-    @. mueff.values  = rhof.values * nueff.values
+    derived!(solver)
     grad!(gradU) # for the stress term of the first time step
     nothing
 end
@@ -259,8 +259,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())
-    update_nueff!(nueff, nuf, model.turbulence)
-    @. mueff.values = rhof.values * nueff.values
+    derived!(solver)
 end
 
 # NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
@@ -349,8 +348,7 @@ function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mu
     blend_mixture!(rho, nu, alpha, rho1_val, rho2_val, mu1_val, mu2_val)
     blend_mixture!(rhof, nuf, alphaf, rho1_val, rho2_val, mu1_val, mu2_val)
 
-    update_nueff!(nueff, nuf, model.turbulence)
-    @. mueff.values  = rhof.values * nueff.values
+    update_effective_viscosity!(model, nueff, mueff)
 
     blend_rhoPhi!(params(model.flow), rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
     return nothing

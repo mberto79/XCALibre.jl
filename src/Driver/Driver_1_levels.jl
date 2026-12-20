@@ -84,14 +84,12 @@ function ConstraintLevel(region::Region, f)
     ConstraintLevel(_components(f), _components(before))
 end
 
-# a region's levels, built at bind: `derive()` (the derived fields of the state) after a midpoint step advanced the state;
-# one pass per field with an old level that shifts it and, from the second step on, predicts it;
-# the rates and constraints of a midpoint scheme; `t_end`, tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
+# a region's levels, built at bind; `derive()` after a midpoint advance; `t_end` is tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
 struct TimeLevels{S,L,R,C,I,T}
     scheme::S
-    levels::L
-    sources::R
-    constraints::C
+    levels::L      # one per field with an old level: shifted, predicted from the second step on
+    sources::R     # the rates of a midpoint scheme
+    constraints::C # held at tⁿ⁺ᵅᶠ, written at tⁿ⁺¹
     derive::I
     t_end::T
 end
@@ -117,7 +115,7 @@ end
 
 # the levels of a bound region; after an advance the derived fields of the models, then the algorithm's own
 time_levels(region, solver, transient) = TimeLevels(region, transient;
-    derive=() -> (foreach(derived!, solver.models); derived!(solver)), constraints=constraints(solver))
+    derive=() -> (foreach(advanced!, solver.models); advanced!(solver)), constraints=constraints(solver))
 
 # at the start of a step: the levels shifted and predicted to tⁿ⁺ᵅᶠ, a constraint back at tⁿ⁺ᵅᶠ, then the sources made
 # from the levels and rates; the clock at the evaluation time tⁿ⁺ᵅᶠ

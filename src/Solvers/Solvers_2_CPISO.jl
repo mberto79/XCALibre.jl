@@ -105,7 +105,3 @@ function iterate!(solver::Bound{<:CPISO})
 end
 
 # molecular, effective and dynamic viscosities from the current fields
-function update_effective_viscosity!(model, nueff, mueff)
-    update_nueff!(nueff, model.material.nuf, model.turbulence)
-    dynamic_viscosity!(model, nueff, mueff)
-end

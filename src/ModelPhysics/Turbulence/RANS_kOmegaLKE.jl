@@ -91,14 +91,15 @@ function setup(model::KOmegaLKE, state)
         nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
-# laminar kinetic energy production (Medina et al. 2018)
+# laminar kinetic energy production (Medina et al. 2018); its limit 0 at kl = 0 (a laminar start)
 @inline function _PkL(S2, η, ν, kl, y, ReΛ)
     TF = typeof(kl)
+    kl > 0 || return zero(kl)
     ReΥ = sqrt(sqrt(2*ν^2*kl/(y^2)))*y/ν
     sqrt(S2)*η*kl*ReΥ^TF(-1.3)*ReΛ^TF(0.5)
 end
-# laminar viscosity
-@inline _νL(PkL, S2, normU, y) = PkL/max(S2, (normU/y)^2)
+# laminar viscosity; none in a field at rest (start-up: S2 and |U| not yet computed)
+@inline _νL(PkL, S2, normU, y) = (d = max(S2, (normU/y)^2); d > 0 ? PkL/d : zero(d))
 
 # turbulent kinetic energy production, damped near walls and limited
 @inline function _Pk(k, ω, ν, γ, S2, divU, Cmu, Cv)

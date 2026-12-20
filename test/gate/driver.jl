@@ -268,13 +268,21 @@ if TB.name === :cpu
         @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
     end
 
-    @testset "start-up: derived! makes ν_t unless the case gives it" begin
-        model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega(), transient=true)
+    @testset "start-up: derived! makes ν_t unless the case gives it, then ν_eff" begin
+        model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega())
         with_nut(nut) = Configuration(; c.algorithm, c.schemes, c.solvers, c.boundaries, c.time,
             initial=(; Base.structdiff(c.initial, (; nut=0))..., (isnothing(nut) ? (;) : (; nut))...))
-        start_nut(cfg) = (sim = start_run!(Simulation(model, cfg; kw...)); nut = host_cells(TB, sim.region.domain, sim[:nut]); finish!(sim); nut)
-        @test all(==(3.0), start_nut(with_nut(3.0)))
-        @test all(≈(K_IN/W_IN), start_nut(with_nut(nothing)))
+        function started(cfg; rebound=false)
+            sim = Simulation(model, cfg; kw...)
+            rebound && rebind!(sim, sim.region.domain) # keeps what the case gave
+            start_run!(sim)
+            r = (host_cells(TB, sim.region.domain, sim[:nut]), maximum(Array(sim.algorithm.nueff.values)))
+            finish!(sim); r
+        end
+        nut, nueff = started(with_nut(3.0); rebound=true)
+        @test all(==(3.0), nut) && nueff ≈ 1e-5 + 3.0
+        nut, nueff = started(with_nut(nothing))
+        @test all(≈(K_IN/W_IN), nut) && nueff ≈ 1e-5 + K_IN/W_IN
     end
 
     @testset "start-up: he from the T of initialise!" begin

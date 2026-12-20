@@ -76,7 +76,7 @@ end
 _total_gradient(::SensibleEnthalpy, args...) = total_enthalpy_grad(args...)
 _total_gradient(::InternalEnergy, args...) = nothing
 
-# dp/dt and d(ρK)/dt, ρK with its old levels: a midpoint step advances it with ρh and p (see derived!)
+# dp/dt and d(ρK)/dt, ρK with its old levels: a midpoint step advances it with ρh and p (see advanced!)
 _energy_rates(::InternalEnergy, args...) = nothing
 _energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) =
     (p=rate(state.p; region, result=S_he), K=rate(state.rhoK; region, result=dKdt))
@@ -101,9 +101,9 @@ function start!(m::Bound{<:HeEnergy})
     end
 end
 
-# T from he, with ρK of the state at the start of a run and, after a midpoint advance, the total energy kept
-derived!(m::Bound{<:HeEnergy}) =
-    (iszero(m.region.clock.history) ? kinetic_energy!(m.params, m) : total_energy!(m.params, m); temperature!(m))
+# ρK and T of the state; after a midpoint advance, h from the total energy kept
+derived!(m::Bound{<:HeEnergy}) = (kinetic_energy!(m.params, m); temperature!(m))
+advanced!(m::Bound{<:HeEnergy}) = (total_energy!(m.params, m); temperature!(m))
 kinetic_energy!(::InternalEnergy, m) = nothing
 function kinetic_energy!(::SensibleEnthalpy, m)
     (; rhoK, rho, U) = m
@@ -163,12 +163,12 @@ end
 capacity(::SensibleEnthalpy, cp, γ) = cp
 capacity(::InternalEnergy, cp, γ) = cp/γ
 @inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - oftype(T, e.Tref)) # Tref in the field precision
-@inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + e.Tref
+@inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + oftype(he, e.Tref)
 # a FixedTemperature bound to the energy variable gives its face value from the model
 @inline (e::HeEnergy)(T, cp, γ) = energy(e, T, cp, γ)
 energy_variable(::HeEnergy) = :he
 # ψ = ρ/p of the ideal gas
-@inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
+@inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*oftype(he, e.Tref))))
 
 """
     pressure_compressibility(energy, ψ, γ)

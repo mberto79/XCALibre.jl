@@ -39,7 +39,7 @@ end
 
 constraints(solver::Bound{<:PISO}) = (solver.p,)
 predicted(solver::Bound{<:PISO}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
-derived!(solver::Bound{<:PISO}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
+derived!(solver::Bound{<:Union{SIMPLEFamily,SIMPLE_MRF,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 

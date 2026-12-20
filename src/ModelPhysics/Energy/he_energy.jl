@@ -173,9 +173,10 @@ energy_variable(::HeEnergy) = :he
 """
     pressure_compressibility(energy, ψ, γ)
 
-∂ρ/∂p of an ideal gas with what the energy equation holds when it is solved after the pressure: the entropy for the
-enthalpy, whose dp/dt follows the pressure (ψ/γ), the internal energy for `e`, which follows the density (ψ). The
-pressure equation of `cpiso!` takes it implicitly, so a pass leaves no first-order energy–pressure coupling error.
+∂ρ/∂p of an ideal gas at what the energy equation, solved after the pressure, holds fixed: the entropy for the
+enthalpy, whose dp/dt follows the pressure (ψ/γ); the internal energy for `e`, which follows the density (ψ). The
+`CPISO` pressure equation takes it implicitly, so a pass leaves no first-order energy–pressure coupling error. An
+energy model for `CPISO` defines it.
 """
 pressure_compressibility(::SensibleEnthalpy, ψ, γ) = ψ/γ
 pressure_compressibility(::InternalEnergy, ψ, γ) = ψ

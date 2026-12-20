@@ -7,9 +7,7 @@ struct DdtCorrection{T,U,R,M,C,V,W,S,K,P}
     U0::U       # (old(U, 1), ...)
     rho0::R     # old levels of the Time coefficient
     m0::M       # old fluxes: of the mass flux, or of the volume flux
-    # with a density: (rD·ρ, (old(ρ, k)...), the face values of rD·ρᵏ, the old face densities of a mass flux or
-    # `nothing` for a volume flux); `nothing` for a mass flux of unit density
-    coefficients::C
+    coefficients::C # (rD·ρ, old(ρ, k)..., face rD·ρᵏ, old face densities of a mass flux); `nothing`: unit density
     w::V        # scratch: rD·Σₖ aₖρᵏUᵏ/Δt
     wf::W
     phiw::S     # flux of the face-interpolated w
@@ -29,8 +27,7 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     levels(φ) = ntuple(k -> old(region, φ, k), previous_levels(s))
     volume_flux, face_density = get(asked, :volume_flux, nothing), get(asked, :face_density, nothing)
     m0 = levels(isnothing(volume_flux) ? find_term(Divergence, terms).flux : volume_flux)
-    # the volume fluxes take the face value of rD·ρᵏ, as H/a_P holds it: rD_f·ρ_f differs across a density jump and,
-    # by the interpolation, on every step of a compressible flow
+    # volume fluxes take the face value of rD·ρᵏ, as H/a_P holds it: rD_f·ρ_f differs (density jumps, compressible flow)
     rhos = levels(time_term.flux)
     coefficients = isnothing(volume_flux) && isnothing(face_density) ? nothing :
         (ScalarField(mesh), rhos, map(_ -> FaceScalarField(mesh), rhos), isnothing(face_density) ? nothing : levels(face_density))

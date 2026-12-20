@@ -3,6 +3,7 @@ export CPISO
 function setup(algorithm::CPISO, state)
     (; model, config) = state
     mesh = model.domain
+    config.time isa SteadyState && throw(ArgumentError("CPISO is transient: give `time=Transient()`, or CSIMPLE for a steady run"))
     Psi = ScalarField(mesh)
     ddt = (chi=ScalarField(mesh), chif=FaceScalarField(mesh), p0=ScalarField(mesh),
         drho_dt=rate(model.material.rho; region=state.region, result=ScalarField(mesh)))
@@ -26,14 +27,17 @@ predicted(solver::Bound{<:CPISO}) = (solver.mdotf => (-Inf, Inf), solver.mueff =
 function derived!(solver::Bound{<:CPISO})
     compressibility!(solver)
     @. solver.p.values = solver.model.material.rho.values/solver.Psi.values
-    interpolate!(solver.pface)
     face_density!(solver)
     update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 end
 
 # floor 0.001 (not a user setting): a corrector can make ψp non-positive
 _density(ρ) = max(ρ, oftype(ρ, 0.001))
-face_density!(solver) = (rhof = solver.model.material.rhof; @. rhof.values = _density(solver.Psif.values*solver.pf.values))
+# ρ_f = ψ_f p_f, with p_f of the current p
+function face_density!(solver)
+    interpolate!(solver.pface)
+    @. solver.model.material.rhof.values = _density(solver.Psif.values*solver.pf.values)
+end
 
 supports(::Type{<:CPISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 
@@ -71,11 +75,9 @@ function iterate!(solver::Bound{<:CPISO})
         if params(model.flow) isa Compressible
             flux!(Hvface.mesh, pconv, Hvf)
             ddt_correction!(pconv, rD, rDf, U_eqn)
-            copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
+            copyto!(mdotf.values, pconv.values) # one volume flux ϕ, then its two density factors
             @. pconv.values *= chif.values
-            @. mdotf.values *= rhof.values
-            interpolate!(pface)
-            @. mdotf.values -= mdotf.values*chif.values*pf.values/rhof.values
+            @. mdotf.values *= rhof.values - chif.values*pf.values # χ_f p_f ϕ is implicit
         else
             flux!(Hvface.mesh, mdotf, Hvf)
             ddt_correction!(mdotf, rD, rDf, U_eqn)

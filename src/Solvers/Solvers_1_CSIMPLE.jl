@@ -24,7 +24,7 @@ end
     CPISO(; ncorrectors=0, pref=nothing, inner_loops=2)
 
 Transient pressure-based coupling for `WeaklyCompressible` and `Compressible` fluids with a
-sensible enthalpy equation; `outer_loops` of `Runtime` repeats momentum, energy and pressure within
+sensible enthalpy equation; `outer_loops` of `Runtime` repeats momentum, pressure and energy within
 a time step.
 """
 @kwdef struct CPISO{P} <: AbstractAlgorithm
@@ -44,8 +44,7 @@ slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow(
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
 
-# fields, equations, energy and turbulence models shared by CSIMPLE and CPISO; `ddt` the density of a transient
-# pressure equation, ρ = ρ⁰ + χ(p - p⁰): the increment χ(p - p⁰) implicit, ∂ρ⁰/∂t explicit
+# shared by CSIMPLE and CPISO; `ddt`: a transient pressure equation's ρ = ρ⁰ + χ(p - p⁰), χ(p - p⁰) implicit
 function compressible_setup(algorithm, state; ddt=nothing)
     (; model, config) = state
     (; solvers, schemes, runtime, boundaries) = config

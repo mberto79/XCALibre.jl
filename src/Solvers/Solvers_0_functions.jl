@@ -150,8 +150,7 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     nothing
 end
 
-# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ: rD_f times the mass fluxes of unit density, or the face values of rD·ρᵏ times
-# the volume fluxes ϕᵏ (of a mass flux, ṁᵏ/ρᵏ_f)
+# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ, with ϕᵏ the volume fluxes (ṁᵏ/ρᵏ_f of a mass flux)
 _old_face_flux(::Nothing, d, rDf, a0, a) =
     rDf.values, Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), map(m -> m.values, d.m0)...))
 function _old_face_flux((_, _, faces, rhofs), d, rDf, a0, a)

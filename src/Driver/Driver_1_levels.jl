@@ -34,17 +34,14 @@ _check(f::Union{ScalarField,FaceScalarField}, ::Nothing) = SignCheck() # a face 
 _check(f, ::Nothing) = nothing # vectors and tensors
 _check(f, (lo, hi)) = (T = eltype(first(_components(f))); RangeCheck(T(lo), T(hi)))
 
-# component arrays of a field, of its old levels (per component, the tuple of levels: old(φ), old(φ, 2), ...), the
-# predictor of the scheme (`nothing` for a field that only keeps its old levels), the check of its predicted and
-# advanced values, the α it is advanced with at the end of a midpoint step (`Val(:f)` for a field solved at tⁿ⁺ᵅᶠ,
-# `Val(:m)` for a rate evaluated at tⁿ⁺ᵅᵐ) and the arrays of the density ρ and ρⁿ of its Time term (`nothing`)
+# a field with its old levels, as the scheme predicts, checks and advances it
 struct OldLevel{S,O,P,C,A,R}
-    src::S
-    old::O
-    predictor::P
-    check::C
-    alpha::A
-    rho::R
+    src::S          # component arrays
+    old::O          # per component, the levels old(φ), old(φ, 2), ...
+    predictor::P    # `nothing`: the levels are only kept
+    check::C        # of the predicted and advanced values
+    alpha::A        # advanced with α_f (`Val(:f)`, solved at tⁿ⁺ᵅᶠ) or α_m (`Val(:m)`, a rate at tⁿ⁺ᵅᵐ)
+    rho::R          # (ρ, ρⁿ) of its Time term, `nothing` for unit density
 end
 function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
     levels = map(_components, _levels(region, old(region, f)))
@@ -201,8 +198,7 @@ end
     nothing
 end
 
-# xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ, under the check of the field (where it fails x stays at tⁿ⁺ᵅ); with a density, ρφ is
-# advanced: (ρφ)ⁿ⁺¹ = (ρφ)ⁿ + ((ρφ)ⁿ⁺ᵅ - (ρφ)ⁿ)/α, the advance of x with α ρⁿ⁺¹/ρⁿ⁺ᵅ
+# xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ under the field's check; with a density ρφ advances, x with α ρⁿ⁺¹/ρⁿ⁺ᵅ
 function advance!(l::OldLevel, α)
     isone(α) && return nothing
     x = first(l.src)

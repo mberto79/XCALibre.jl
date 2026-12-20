@@ -67,7 +67,7 @@ end
 @inline (s::OldSum)(x...) = old_sum(s.a, x)
 
 # grouped as Euler's, so the backward-Euler first step is Euler's to the bit
-@inline ddt_diagonal(s::BDF2, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
+@inline ddt_diagonal(s::TimeScheme, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
 @inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
     (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 

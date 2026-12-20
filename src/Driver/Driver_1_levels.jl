@@ -86,22 +86,20 @@ end
 
 # a region's levels, built at bind: under a scheme with a predictor `derive()` (the derived fields of the state) at a
 # cold start and after a midpoint step advanced the state; one pass per field with an old level that shifts it and, from the second step on, predicts it;
-# the rates and constraints of a midpoint scheme; `t_end`, tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ, and α_f of the step before
-struct TimeLevels{S,L,R,C,I,T,A}
+# the rates and constraints of a midpoint scheme; `t_end`, tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
+struct TimeLevels{S,L,R,C,I,T}
     scheme::S
     levels::L
     sources::R
     constraints::C
     derive::I
     t_end::T
-    alpha_prev::A
 end
 
 function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints=())
     scheme = time_scheme(region.numerics, transient)
     t_end = Ref(region.clock.time)
-    alpha_prev = Ref(step_alphas(scheme, StepData(region.clock))[2]) # a restart continues a midpoint step's
-    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), nothing, t_end, alpha_prev)
+    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), nothing, t_end)
     p = predictor(scheme)
     listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(_components(q.first)))
     extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range)), listed)
@@ -111,7 +109,7 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
         if f ∉ deeper && !any(q -> q.first === f, listed))
     sources = Tuple(RateLevel(region, r) for r ∈ region.rates if hasproperty(r, :source))
     held = scheme isa AlphaScheme ? map(f -> ConstraintLevel(region, f), constraints) : ()
-    TimeLevels(scheme, (extrapolated..., kept...), sources, held, isnothing(p) ? nothing : derive, t_end, alpha_prev)
+    TimeLevels(scheme, (extrapolated..., kept...), sources, held, isnothing(p) ? nothing : derive, t_end)
 end
 
 # the levels of a bound region; at a cold start the derived fields of the models (the algorithm's explicit terms read
@@ -146,11 +144,12 @@ function end_step!(tl::TimeLevels{<:AlphaScheme}, c::Clock)
     foreach(l -> update_rate!(l, tl.scheme, step), tl.sources)
     foreach(l -> advance!(l, _alpha(α, l.alpha)), tl.levels)
     αf = α[2]
-    # tⁿ⁺¹ from the two last evaluation times, tⁿ⁺ᵅᶠ and tⁿ⁻¹⁺ᵅᶠ (tⁿ after a backward-Euler step)
-    w = (1 - αf)*c.dt/((1 - tl.alpha_prev[])*c.dt_prev + αf*c.dt)
-    isone(αf) || (tl.derive(); foreach(l -> write!(l, w), tl.constraints))
-    tl.alpha_prev[] = αf
     c.time = tl.t_end[]
+    isone(αf) || tl.derive()
+    # tⁿ⁺¹ from the two last evaluation times, tⁿ⁺ᵅᶠ and tⁿ⁻¹⁺ᵅᶠ (tⁿ after the backward-Euler first step)
+    αf_prev = c.history > 2 ? αf : one(αf)
+    w = (1 - αf)*c.dt/((1 - αf_prev)*c.dt_prev + αf*c.dt)
+    foreach(l -> advance!(l, w), tl.constraints)
     nothing
 end
 
@@ -162,11 +161,11 @@ update_rate!(l::RateLevel, s, step) =
 # per component: the source from ρⁿφⁿ and rateⁿ; the rate at tⁿ⁺¹ from ρφ at tⁿ⁺ᵅᶠ
 @kernel function _make_source!(q0, rho0, rate, source, s, step)
     i = @index(Global)
-    foreach((x0, d, b) -> (@inbounds b[i] = ddt_source(s, (rho0[i]*x0[i],), d[i], one(eltype(b)), step)), q0, rate, source)
+    map((x0, d, b) -> (@inbounds b[i] = ddt_source(s, (rho0[i]*x0[i],), d[i], one(eltype(b)), step)), q0, rate, source)
 end
 @kernel function _update_rate!(q, rho, q0, rho0, rate, s, step)
     i = @index(Global)
-    foreach((x, x0, d) -> (@inbounds d[i] = next_rate(s, rho[i]*x[i], rho0[i]*x0[i], d[i], step)), q, q0, rate)
+    map((x, x0, d) -> (@inbounds d[i] = next_rate(s, rho[i]*x[i], rho0[i]*x0[i], d[i], step)), q, q0, rate)
 end
 
 # whole arrays, ghost cells included; one launch per field
@@ -206,14 +205,14 @@ function advance!(l::OldLevel, α)
 end
 @kernel function _advance!(src, old, check, α)
     i = @index(Global)
-    foreach((x, x0) -> (@inbounds x[i] = checked(check, advance(x[i], x0[i], α), x[i])), src, old)
+    map((x, x0) -> (@inbounds x[i] = checked(check, advance(x[i], x0[i], α), x[i])), src, old)
 end
 
-function write!(l::ConstraintLevel, w)
+function advance!(l::ConstraintLevel, w)
     x = first(l.src)
     launch!(_extrapolate!, length(x), l.src, l.before, eltype(x)(w))
 end
 @kernel function _extrapolate!(src, before, w)
     i = @index(Global)
-    foreach((x, b) -> (@inbounds (y = x[i]; x[i] = extrapolate(LinearExtrapolation(), y, b[i], w); b[i] = y)), src, before)
+    map((x, b) -> (@inbounds (y = x[i]; x[i] = extrapolate(LinearExtrapolation(), y, b[i], w); b[i] = y)), src, before)
 end

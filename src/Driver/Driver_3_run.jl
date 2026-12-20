@@ -141,7 +141,7 @@ function _check_time_schemes(A, schemes, transient)
         supports(A, s) || throw(ArgumentError(
             "$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))
     end
-    kinds = unique(nameof(typeof(s)) for s ∈ schemes if !(s isa SteadyState))
+    kinds = unique(s for s ∈ schemes if !(s isa SteadyState))
     length(kinds) > 1 && throw(ArgumentError(
         "$(join(kinds, " and ")) cannot be combined: use the same time scheme for every field"))
     nothing

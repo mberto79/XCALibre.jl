@@ -14,7 +14,7 @@ end
 @inline step_alphas(s::AlphaScheme, step) = step.history < 2 ? (o = one(step.dt); (o, o, o)) : alphas(s, typeof(step.dt))
 
 keeps_rate(::GeneralizedAlpha) = true
-history_levels(::AlphaScheme) = 2 # φⁿ and a step before it (generalized-α: the rate)
+history_levels(::AlphaScheme) = 3 # φⁿ and two steps before it (the constraint written at tⁿ⁺¹ reads α_f of the last)
 
 # ∂ρφ/∂t at tⁿ⁺ᵅᵐ = c(ρφ - ρφⁿ)/Δt + (1 - α_m/γ)·rateⁿ, c = α_m/(α_f γ); Crank-Nicolson: c = 2, no rate
 @inline function ddt_weights(s::AlphaScheme, step)
@@ -22,7 +22,6 @@ history_levels(::AlphaScheme) = 2 # φⁿ and a step before it (generalized-α: 
     c = αm/(αf*γ)
     (c, (c,))
 end
-@inline ddt_diagonal(s::AlphaScheme, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
 @inline ddt_source(s::CrankNicolson, ρφ_olds, rate_old, vol, step) =
     first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt))
 @inline ddt_source(s::GeneralizedAlpha, ρφ_olds, rate_old, vol, step) =

@@ -313,7 +313,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     return nothing
 end
 
-# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ) with the sources Su + Sp α, Sp implicit, as OpenFOAM's MULES::explicitSolve
+# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ) with the sources Su + Sp α, Sp implicit: α⁰∇·ϕ keeps a uniform α uniform where ∇·ϕ ≠ 0
 function explicit_solve!(α, α⁰, divαϕ, divϕ, sources, dt)
     @. α.values = α⁰.values - dt*(divαϕ.values - α⁰.values*divϕ.values)
     implicit_sources!(α, sources, dt)

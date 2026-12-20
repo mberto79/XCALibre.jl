@@ -470,7 +470,7 @@ end
 
 struct Generation <: AbstractSource end
 @inline XCALibre.ModelFramework.source(::Generation, cell, data, step) = (2.0, -5.0)
-is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α as MULES::explicitSolve; continuity goes to p_rgh" begin
+is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α in predictor, limiter and update; continuity goes to p_rgh" begin
     model, config, kw = multiphase(TB; iterations=1, gravity=[0.0, 0.0, 0.0], sigma=0.0, alpha=(x, y, z) -> 0.4)
     model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy,
         (alpha=(Generation(),), continuity=((x, t) -> 0.0,)), model.models, model.domain)

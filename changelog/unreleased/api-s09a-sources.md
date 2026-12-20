@@ -13,4 +13,4 @@
 * breaking: Partition files are format 3 (with cell groups); files written by earlier versions must be regenerated with `partition_mesh`.
 * removed: `SIMPLE_MRF` (an error naming `SIMPLE()`), `get_mesh_name` and `output_directory`.
 * changed: The face fluxes of a rotating zone are relative to the frame from start-up, so MRF results differ from 0.8.2 in the first iterations.
-* fixed: The MULES predictor includes `α⁰ ∇·ϕ`, as `MULES::explicitSolve` does; VOF results change at round-off where `∇·ϕ` is at solver tolerance.
+* fixed: The MULES predictor subtracts `α⁰ ∇·ϕ`, so a uniform `α` stays uniform where `∇·ϕ ≠ 0` (solver tolerance, a `continuity` source); VOF results change at round-off.

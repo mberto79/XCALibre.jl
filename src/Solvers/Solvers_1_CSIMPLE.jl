@@ -39,7 +39,7 @@ const PressureBased = Union{WeaklyCompressible,Compressible}
 
 built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa Union{WeaklyCompressible,Compressible}
-writes(::Type{<:CompressibleFamily}) = (:rho, :rhof, :mueff_cell) # ρ from the equation of state; the cell μeff the energy model reads
+writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
@@ -211,10 +211,5 @@ function update_density!(solver::Bound{<:SteadyCompressible})
     end
 end
 
-# face and cell dynamic viscosities from the current density and kinematic viscosities
-function dynamic_viscosity!(model, nueff, mueff)
-    (; rho, rhof, nu) = model.material
-    @. mueff.values = rhof.values*nueff.values
-    nut = _nut(model.turbulence)
-    @. model.energy.mueff_cell.values = rho.values*(nu.values + nut.values)
-end
+# the face dynamic viscosity from the current density and kinematic viscosity
+dynamic_viscosity!(model, nueff, mueff) = (@. mueff.values = model.material.rhof.values*nueff.values; nothing)

@@ -44,7 +44,7 @@ fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
 update!(::Bound{<:TotalEnergy}) = nothing
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
-    mueff_cell=work_field(ScalarField; units=SI.dynamic_viscosity), hef=work_field(FaceScalarField; units=SI.specific_energy),
+    hef=work_field(FaceScalarField; units=SI.specific_energy),
     Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
     rhoK=work_field(ScalarField; units=SI.pressure),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
@@ -135,14 +135,14 @@ end
 
 # e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms
 function _sources!(::InternalEnergy, m)
-    (; p, S_he, mueff_cell, divK, dKdt, Phi, gradU, region) = m
+    (; p, S_he, mueff, divK, dKdt, Phi, gradU, region) = m
     @. divK.values = 0
     @. dKdt.values = 0
     G = gradU.result
     foreach_cell(S_he) do i
         S_he[i] = -p[i]*tr(G[i])
     end
-    viscous_dissipation!(Phi, mueff_cell.values, gradU, region.numerics.boundaries.U, mesh(region))
+    viscous_dissipation!(Phi, declared_view(region, mueff), gradU, region.numerics.boundaries.U, mesh(region)) # the momentum's cell μ_eff
 end
 
 # NEW SECTION: thermodynamics of he = c (T - Tref): c = cp for the enthalpy, cv = cp/γ for the internal energy
@@ -239,10 +239,10 @@ end
     has_correction(s) ? v + correction() : v
 end
 
-function viscous_dissipation!(Phi::ScalarField, mueff_cell, gradU, U_BCs, mesh)
+function viscous_dissipation!(Phi::ScalarField, mu, gradU, U_BCs, mesh)
     G = gradU.result
     foreach_cell(Phi) do i
-        Phi[i] = mueff_cell[i]*_devS2(G[i]) # τ:∇U = μ 2 dev(S):dev(S)
+        Phi[i] = mu[i]*_devS2(G[i]) # τ:∇U = μ 2 dev(S):dev(S)
     end
     zero_patch_cells!(BC -> BC isa Union{Slip,Symmetry}, Phi, mesh, U_BCs) # no shear stress at the patch
 end

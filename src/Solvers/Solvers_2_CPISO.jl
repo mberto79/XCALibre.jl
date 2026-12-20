@@ -52,6 +52,8 @@ function iterate!(solver::Bound{<:CPISO})
 
     update_models!(solver, BeforeFlow())
 
+    # ρ of the momentum time term from continuity with the step's first flux, dρ/dt = -∇·ṁ (OpenFOAM's rhoEqn)
+    first_pass(solver) && (div!(div_Hv); integrate!(solver.drho_dt, Base.broadcasted(-, div_Hv.result.values)))
     solve!(U_eqn, -∇p)
     # the pass linearises ρ about the state equation's ρ⁰ = ψp⁰ with the energy model's χ = ∂ρ/∂p, in cells and faces
     (; chi, chif, p0, drho_dt) = solver

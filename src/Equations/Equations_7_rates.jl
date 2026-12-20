@@ -47,4 +47,13 @@ function _ddt!(s, r, q, q0)
     @. r.result.values = (a0*q - $(Base.broadcasted(OldSum(a), q0...)))/step.dt + $(_rate_part(s, r.prev, step))
 end
 _rate_part(s, ::Nothing, step) = false
+
+# the bound quantity whose rate is `target` (the scheme's time integration over the step): the rate is a₀q/Δt + old terms
+function integrate!(r::Rate, target)
+    ddt!(r)
+    step = StepData(r.clock)
+    a0 = first(ddt_weights(r.scheme, step))
+    @. r.q.values += (target - r.result.values)*(step.dt/a0)
+end
+integrate!(r::Rate{SteadyState}, target) = nothing
 _rate_part(s, prev, step) = Base.broadcasted(rate_part, Ref(s), prev.values, Ref(step))

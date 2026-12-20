@@ -249,10 +249,16 @@ function start_up!(sim, given)
     isnothing(given) || start_derived!(sim.algorithm, given)
 end
 
-# a model keeps the derived fields the case gave it all (start! refreshed their face views); derived! makes them otherwise
+# a model keeps the derived fields the case gave it all (start! refreshed their face views), derived! makes them
+# otherwise; the algorithm's derived! follows a field made, start! made its own from the fields given
 function start_derived!(solver, given)
-    foreach(m -> (d = derived_fields(m); !isempty(d) && all(∈(given), d)) || derived!(m), solver.models)
-    derived!(solver)
+    made = map(solver.models) do m
+        d = derived_fields(m)
+        !isempty(d) && all(∈(given), d) && return false
+        derived!(m)
+        !isempty(d)
+    end
+    any(made) && derived!(solver)
 end
 # the cell fields a model derives from its solved ones and predicts: what its derived! makes for the first iteration
 derived_fields(m) = (s = fields(m.params); Tuple(n for n ∈ keys(s) if _derived(s[n])))

@@ -59,6 +59,7 @@ _refuse(msg) = throw(ArgumentError(msg))
 _algorithm_part(m, ::Val{part}) where part = part ∈ (:flow, :energy) ? params(getfield(m, part)) : nothing
 _material_hint(::AbstractCompressible) = "IdealGas(...)"
 _material_hint(::AbstractMultiphase) = "TwoPhaseMixture(...)"
+_material_hint(::PrescribedMotion) = "ConductingSolid(...)"
 _material_hint(flow) = "Newtonian(...)"
 
 # NEW SECTION: the Simulation of a Physics
@@ -123,7 +124,8 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
             runtime=_region_runtime(runtime), hardware)
         fields = ModelPhysics.physics_fields(model)
         region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)
-        model.flow === nothing || for (n, spec) ∈ pairs(ModelFramework.fields(params(model.flow))) # the flow is no region model yet
+        flow = params(model.flow)
+        flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
             region.declarations[n] = spec
         end
         _initial!(region, case.initial)

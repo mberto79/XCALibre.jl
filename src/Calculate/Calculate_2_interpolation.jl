@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_harmonic!
+export interpolate!, interpolate_harmonic!, face_flux!
 export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
@@ -174,5 +174,21 @@ end
         phi2 = vals[owner2]
 
         fvals[i] = 2*((phi1*phi2)/(phi1+phi2))
+    end
+end
+
+# NEW SECTION: the flux of a velocity given pointwise
+
+"""
+    face_flux!(ϕ, mesh, u, selected=Returns(true))
+
+The face flux `ϕ_f = u(x_f)⋅S_f` of the velocity `u(x)` given at any point (a rigid motion), on the faces `f` of `mesh`
+where `selected(f)`; the others keep their values.
+"""
+function face_flux!(ϕ::FaceScalarField, mesh::AbstractMesh, u, selected=Returns(true))
+    (; face_centre, face_area, face_normal) = mesh
+    v = ϕ.values
+    foreach_face(ϕ) do f
+        @inbounds selected(f) && (v[f] = u(face_centre[f]) ⋅ (face_area[f]*face_normal[f]))
     end
 end

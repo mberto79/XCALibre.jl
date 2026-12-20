@@ -25,13 +25,7 @@ function RotatingZone(group::Symbol; omega, axis, origin=(0, 0, 0), kwargs...)
 end
 units(::Type{<:RotatingZone}) = (omega=SI.frequency, axis=SI.dimensionless, origin=SI.distance)
 
-# the rotating frame in precision T: Ω and the origin; f(x) is the velocity Ω × (x - origin) of the frame at x
-struct Frame{V}
-    Ω::V
-    origin::V
-end
-Frame(z::RotatingZone, T) = Frame(SVector{3,T}(z.omega*normalize(SVector{3}(float.(z.axis)))), SVector{3,T}(z.origin))
-@inline (f::Frame)(x) = f.Ω × (x - f.origin)
+Frame(z::RotatingZone, T) = Frame(RigidRotation(z.omega, z.axis, z.origin), T)
 
 # NEW SECTION: the momentum source
 
@@ -76,12 +70,6 @@ end
 
 Simulate.moves_frame(::RotatingZone) = true
 function Simulate.frame_flux!(flux, z::RotatingZone, mesh)
-    k, groups, u = cellgroup_index(mesh, z.group), mesh.cell_group, Frame(z, eltype(flux.values))
-    (; face_ownerCells, face_centre, face_normal, face_area) = mesh
-    v = flux.values
-    foreach_face(flux) do f
-        if in_cellgroup(groups, face_ownerCells[f], k)
-            v[f] = u(face_centre[f]) ⋅ (face_area[f]*face_normal[f])
-        end
-    end
+    k, groups, owners = cellgroup_index(mesh, z.group), mesh.cell_group, mesh.face_ownerCells
+    face_flux!(flux, mesh, Frame(z, eltype(flux.values)), f -> in_cellgroup(groups, owners[f], k))
 end

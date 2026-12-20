@@ -1,9 +1,12 @@
 # NEW SECTION: the parts of Physics on the driver
 
-# energy first (its equation precedes the turbulence ones), the material after the turbulence model it updates
-region_models(m::Physics) = (_model(m.energy)..., _model(m.turbulence)..., _model(m.material)..., map(params, m.models)...)
+# a prescribed flow (its fields set before any equation reads them), then energy (its equation precedes the turbulence
+# ones), the material after the turbulence model it updates
+region_models(m::Physics) = (_flow(m.flow)..., _model(m.energy)..., _model(m.turbulence)..., _model(m.material)...,
+    map(params, m.models)...)
 _model(::Nothing) = ()
 _model(d::Declared) = (d.params,)
+_flow(f) = f !== nothing && prescribed(params(f)) ? _model(f) : ()
 
 """
     default_algorithm(physics)

@@ -16,7 +16,7 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, old, restart_data!, share!
+using XCALibre.Simulate: with_launch, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework

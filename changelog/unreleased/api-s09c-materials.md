@@ -14,3 +14,5 @@
 * changed: `TwoPhaseMixture` derives `rho`, `rhof`, `nu` and `nuf` from `alpha` itself (μ-weighted ν, also at start-up); `VOFPISO` no longer writes material fields.
 * breaking: `update_mixture_properties!`, `blend_properties!` and `blend_mixture!` are removed; `TwoPhaseMixture` refuses phases other than `Newtonian`.
 * added: Boundary conditions and sources of a field owned by a `Scoped` model read the names that model reads under its scope.
+* added: `flow = PrescribedMotion(RigidRotation(omega, axis; origin))`, a body moving with a given velocity: owns `U` and `mdotf`, solves nothing; with `Conduction()` it runs `HeatConduction()`, which convects `T` by the flux.
+* added: `face_flux!(ϕ, mesh, u)`, the face flux `u(x_f)⋅S_f` of a velocity given pointwise; `ConductingSolid` declares the face field `rhocpf`.

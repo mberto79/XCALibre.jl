@@ -170,9 +170,9 @@ constants(m::IdealGas) = merge(_constant(m.mu === nothing ? m.nu : nothing, :nu,
 fields(m::ConductingSolid) = (_conductivity_fields(m.kappa)...,
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat),
     rho=work_field(_law_type(m.rho, ScalarField); units=SI.density),
-    rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)))
+    rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)), rhocpf=work_field(_law_type((m.rho, m.cp), FaceScalarField)))
 constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :k, :kf), _constant(m.cp, :cp),
-    _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp))
+    _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp, :rhocpf))
 _conductivity_fields(kappa) = (k=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
     kf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
 _conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read (face_conductivity)
@@ -217,7 +217,7 @@ function derived!(m::Bound{<:ConductingSolid})
     evaluate!(m.rho, rho, m)
     evaluate!(m.cp, cp, m)
     _conductivity!(kappa, m)
-    rho isa Real && cp isa Real || @. m.rhocp = m.rho*m.cp
+    rho isa Real && cp isa Real || (@. m.rhocp = m.rho*m.cp; interpolate!(mesh(m.region), m.rhocpf, m.rhocp))
     nothing
 end
 

@@ -233,6 +233,27 @@ TB.name === :cpu && @testset "orthotropic axes: the cylindrical tensor is symmet
     @test_throws r"orthogonal" Cartesian((1, 0, 0), (1, 1, 0))
 end
 
+# NEW SECTION: a rotating solid
+# T = 1 + x + 2y with the heat source U⋅∇T = ω(2r_x - r_y) of the rotation about the axis: on a uniform mesh the
+# discrete convection of this T is exact
+const SPIN = test_mesh_2d(8, 8; lengths=(1.0, 1.0))
+spin_exact(x) = 1 + x[1] + 2x[2]
+function spinning(tb; omega=10.0)
+    m = backend_mesh(tb, SPIN)
+    q(x, t) = omega*(2(x[1] - 0.5) - (x[2] - 0.5))
+    model = Physics(time=Steady(), flow=PrescribedMotion(RigidRotation(omega, (0, 0, 1); origin=(0.5, 0.5, 0))),
+        material=ConductingSolid(; rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), sources=(T=(q,),), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(divergence=Linear()),),
+        boundaries=(T=[DirichletFunction(n, (x, t, i) -> spin_exact(x)) for n ∈ boundary_names(SPIN)],), initial=(T=1.0,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing))[:T])
+end
+
+@testset "rotating solid: a linear T convected by the prescribed flux is exact" begin
+    T = on_backend(spinning; rtol=1e-10)
+    @test T ≈ [spin_exact(c) for c ∈ SPIN.cells.centre] rtol=1e-10
+end
+
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
 function lke_fields(tb)
     model, config, kw = incompressible(tb; iterations=4, turbulence=KOmegaLKE(Tu=0.01), variant=true)

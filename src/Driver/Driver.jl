@@ -21,7 +21,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
-using XCALibre.ModelPhysics: Physics, declare, Steady
+using XCALibre.ModelPhysics: Physics, declare, Steady, prescribed
 using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
     read_foam_field, read_foam_fields!, read_foam_time, _foam_mesh_matches, write_foam_mesh, write_foam_labels, write_json

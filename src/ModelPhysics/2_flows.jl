@@ -1,5 +1,5 @@
 export AbstractFlow, AbstractIncompressible, AbstractCompressible, AbstractMultiphase
-export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM
+export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation
 
 """
     AbstractFlow <: AbstractModel
@@ -85,6 +85,55 @@ EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), h_floor=InSI(1e-15), ca
         _efm_wetting_mode(wetting_mode))
 units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, h_floor=SI.distance, gravity=SI.acceleration,
     capillary_dt=SI.time)
+
+"""
+    RigidRotation(omega, axis; origin=(0, 0, 0))
+
+Rotation at `omega` (rad/s) about `axis` through `origin`: the velocity `Ω × (x - origin)`, `Ω = omega axis/|axis|`.
+"""
+struct RigidRotation{W,A,O}
+    omega::W
+    axis::A
+    origin::O
+end
+RigidRotation(omega, axis; origin=(0, 0, 0)) = RigidRotation(omega, axis, origin)
+units(::Type{<:RigidRotation}) = (omega=SI.frequency, axis=SI.dimensionless, origin=SI.distance)
+
+# a rotation in precision T: Ω and the origin; f(x) is the velocity Ω × (x - origin) at x
+struct Frame{V}
+    Ω::V
+    origin::V
+end
+Frame(r::RigidRotation, T) = Frame(SVector{3,T}(r.omega*normalize(SVector{3}(float.(r.axis)))), SVector{3,T}(r.origin))
+@inline (f::Frame)(x) = f.Ω × (x - f.origin)
+
+"""
+    PrescribedMotion(motion)
+
+A body moving with the velocity `motion` (`RigidRotation(omega, axis; origin)`), solving nothing: owns `U` and the
+volume flux `mdotf`, by which `Conduction()` convects `T`. It proposes no algorithm (a solid gets `HeatConduction()`).
+"""
+struct PrescribedMotion{M} <: AbstractFlow
+    motion::M
+end
+fields(::PrescribedMotion) = (U=FieldSpec(VectorField; units=SI.velocity, solved=false, predicted=false),
+    mdotf=work_field(FaceScalarField; units=SI.volume_flux))
+# U and its flux at the cell and face centres, again after the mesh moves
+function setup(f::PrescribedMotion, state)
+    (; region, U, mdotf) = state
+    u = Frame(f.motion, value_type(mesh(region)))
+    on_geometry!(region, () -> (m = mesh(region); initialise!(m, U, (x, y, z) -> u(SVector(x, y, z))); face_flux!(mdotf, m, u)))
+    (;)
+end
+update!(::Bound{<:PrescribedMotion}) = nothing
+
+"""
+    prescribed(flow)
+
+Whether no algorithm solves `flow`: it sets its own fields as a model of the region (`PrescribedMotion`).
+"""
+prescribed(flow) = false
+prescribed(::PrescribedMotion) = true
 
 _efm_wetting_mode(::Val{mode}) where mode = _efm_wetting_mode(mode)
 _efm_wetting_mode(mode::Symbol) = _efm_wetting_mode(String(mode))

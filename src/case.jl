@@ -220,10 +220,8 @@ _initial_value!(n, v::FromFile, region) =
 # the cell fields of `fields` the time directory holds
 function _read_initial!(region, from, fields)
     m = Simulate.region_mesh(region)
-    dir = Driver.rank_part(m, from.dir)
-    isdir(dir) || throw(ArgumentError("FromFile: no directory $dir"))
     try
-        Driver.read_fields!(m, dir, fields; cell=true)
+        Driver.read_fields!(m, Driver.rank_part(m, from.dir), fields; cell=true)
     catch e
         throw(ArgumentError("FromFile: " * sprint(showerror, e)))
     end

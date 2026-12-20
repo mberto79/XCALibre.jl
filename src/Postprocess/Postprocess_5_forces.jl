@@ -49,8 +49,8 @@ row_units(::Forces, region) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.
     forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0], units=false)
 
 The force on `patch` (or a tuple of patches) now, as [`Forces`](@ref) computes it: a `NamedTuple` with
-`pressure`, `viscous`, `moment` (about `point`), `patch` and `time`, in SI; quantities with `units=true` (`using
-Unitful`). Collective on a distributed mesh.
+`pressure`, `viscous`, `moment` (about `point`), `patch` and `time`, in SI; the forces and moment as quantities
+with `units=true` (`using Unitful`). Collective on a distributed mesh.
 """
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), units::Bool=false)
     region = _region(sim)
@@ -59,7 +59,7 @@ function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0)
         to_si(point, SI.distance, "`point`")
     F = _forces(_force_inputs(region, rho), region, p, p_ref, point)
     q(x, d) = units ? with_units(x, d) : x
-    (; patch=p, time=q(region.clock.time, SI.time), pressure=q(F.pressure, SI.force), viscous=q(F.viscous, SI.force),
+    (; patch=p, time=region.clock.time, pressure=q(F.pressure, SI.force), viscous=q(F.viscous, SI.force),
         moment=q(F.moment, SI.force*SI.distance))
 end
 

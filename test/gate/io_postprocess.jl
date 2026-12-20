@@ -18,7 +18,7 @@ const SIDES = (:left, :right, :bottom, :top)
 patch_range(m, name) = (b = get_boundaries(m.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
 # the internal values (or those of `patch`) of an OpenFOAM field file, `m` elements of type `E`
 foam_values(path, E, m; patch=nothing) = (IO = XCALibre.IOFormats; f = IO.foam_file(path);
-    IO._foam_values(f, isnothing(patch) ? f.d["internalField"] : IO._patch_entry(f.d["boundaryField"], patch)["value"], E, m))
+    IO._entry_values(f, isnothing(patch) ? f.d["internalField"] : IO._patch_entry(f.d["boundaryField"], patch)["value"], E, m))
 read_series(dir, file, delim; header=true) =
     [parse.(Float64, split(l, delim; keepempty=false)) for l ∈ readlines(joinpath(dir, file))[1+header:end]]
 
@@ -416,8 +416,8 @@ checkpoint_state(::HalfState) = (n=1,)
     p_total = sum(gather_cells(TB, sim.region.domain, sim[:p]))
     barrier()
     if rank() == 0
-        @test readlines(joinpath(dir, "postProcessing", "sampled.csv"))[1] == "time [s],n,total"
-        @test split(readlines(joinpath(dir, "postProcessing", "summed.dat"))[1]) == ["time", "[s]", "n", "total"]
+        @test readlines(joinpath(dir, "postProcessing", "sampled.csv"))[1] == "time,n,total" # steady: iterations
+        @test split(readlines(joinpath(dir, "postProcessing", "summed.dat"))[1]) == ["time", "n", "total"]
         a, b = read_series(dir, "postProcessing/sampled.csv", ','), read_series(dir, "postProcessing/summed.dat", ' ')
         c = read_series(dir, "postProcessing/plain.txt", ' '; header=false)
         @test first.(a) == [3, 5, 7, 9] && getindex.(a, 2) == [1, 2, 3, 4] # every 2 from the start, to the stop

@@ -457,7 +457,8 @@ if TB.name === :cpu
             ("N", "Pa", "m^2/s", "kg/(m*s)", "kg/m^3", "-")
         sim = cd(() -> run!(bound(incompressible(TB; iterations=1))), mktempdir())
         F, Fq = forces(sim, :bottom), forces(sim, :bottom; units=true)
-        @test ustrip.(u"N", Fq.viscous) == F.viscous && ustrip.(u"N*m", Fq.moment) == F.moment && Fq.time == F.time*u"s"
+        @test unit(Fq.viscous[1]) == u"N" && unit(Fq.moment[1]) == u"N*m" && ustrip.(Fq.viscous) == F.viscous &&
+            ustrip.(Fq.moment) == F.moment && Fq.time == F.time
     end
 
     @testset "units: strict refuses a bare number, absolute temperatures warn when mixed" begin

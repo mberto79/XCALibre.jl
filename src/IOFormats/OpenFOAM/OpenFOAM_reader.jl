@@ -20,47 +20,53 @@ end
 
 const _DELIMS = (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'), UInt8('{'), UInt8('}'), UInt8(';'), UInt8('('), UInt8(')'))
 
+# the next byte `c` from byte i
+_find(b, c, i) = (j = findnext(==(UInt8(c)), b, i); j === nothing ? error("no closing `$c`") : j)
+
 # a keyword or quoted pattern from byte i, and the byte after it
 function _word(b, i)
-    if b[i] == UInt8('"')
-        j = findnext(==(UInt8('"')), b, i + 1)
-        return String(b[i:j]), j + 1
-    end
+    b[i] == UInt8('"') && (j = _find(b, '"', i + 1); return String(b[i:j]), j + 1)
     j = i
     while j <= length(b) && b[j] ∉ _DELIMS; j += 1; end
+    j == i && error("`$(Char(b[i]))` where a keyword was expected")
     String(b[i:j-1]), j
 end
 
 _unsupported(b, i, what) = error("$what (`$(String(b[i:min(end, i+20)]))`) is not read: give the values in the file")
 
+# a binary `List<t> n (...)` from byte i (at `List<`): its type, count, the byte of `(` and the byte after `)`
+function _binary_list(b, i, S, I)
+    j = _find(b, '>', i)
+    t = String(b[i+5:j-1])
+    n, k = _count(b, _skip(b, j + 1))
+    k = _skip(b, k)
+    isnothing(n) && error("a binary List<$t> without its size")
+    k <= length(b) && b[k] == UInt8('(') || return t, n, nothing, k # `n{v}`
+    e = k + n*_element_size(t, S, I) + 1
+    e <= length(b) && b[e] == UInt8(')') || error("a binary list of $n elements does not fit the file")
+    t, n, k, e + 1
+end
+
 # the bytes of one entry's value from byte i to its `;` (binary lists stepped over by their size), and the byte after
 function _value_end(b, i, binary, S, I)
     depth = 0
-    while i <= length(b)
-        i = _skip(b, i)
+    while (i = _skip(b, i)) <= length(b)
         c = b[i]
         c == UInt8('$') && _unsupported(b, i, "a macro")
-        if c == UInt8(';') && depth == 0
-            return i + 1
+        c == UInt8('#') && _unsupported(b, i, "a directive")
+        if c == UInt8(';')
+            depth == 0 && return i + 1
+            i += 1
         elseif c == UInt8('(')
             depth += 1; i += 1
         elseif c == UInt8(')')
             depth -= 1; i += 1
         elseif c == UInt8('{')
-            i = findnext(==(UInt8('}')), b, i) + 1
+            i = _find(b, '}', i) + 1
+        elseif c == UInt8('}')
+            break
         elseif binary && depth == 0 && _at(b, i, "List<")
-            j = findnext(==(UInt8('>')), b, i)
-            size = _element_size(String(b[i+5:j-1]), S, I)
-            k = _skip(b, j + 1)
-            n, k = _count(b, k)
-            k = _skip(b, k)
-            if b[k] == UInt8('(')
-                k + n*size + 1 <= length(b) && b[k + n*size + 1] == UInt8(')') ||
-                    error("a binary list of $n elements does not fit the file")
-                i = k + n*size + 2
-            else
-                i = k
-            end
+            i = last(_binary_list(b, i, S, I))
         else
             _, i = _word(b, i)
         end
@@ -77,19 +83,29 @@ function _count(b, k)
     j == k ? (nothing, k) : (parse(Int, String(b[k:j-1])), j)
 end
 
-# the dictionary from byte i to its closing `}` or the end: key => a sub-dictionary or the byte range of a value
+# a dictionary: key => sub-dictionary or the byte range of a value, and the keys in file order
+struct FoamDict
+    entries::Dict{String,Union{FoamDict,UnitRange{Int}}}
+    keys::Vector{String}
+end
+Base.haskey(d::FoamDict, k) = haskey(d.entries, k)
+Base.getindex(d::FoamDict, k) = d.entries[k]
+
+# the dictionary from byte i to its closing `}` or the end, and the byte after it
 function _foam_dict(b, i, binary, S, I)
-    d = Dict{String,Union{Dict,UnitRange{Int}}}()
+    d = FoamDict(Dict{String,Union{FoamDict,UnitRange{Int}}}(), String[])
     while (i = _skip(b, i)) <= length(b)
         b[i] == UInt8('}') && return d, i + 1
         b[i] == UInt8('#') && _unsupported(b, i, "a directive")
         key, i = _word(b, i)
+        push!(d.keys, key)
         i = _skip(b, i)
+        i <= length(b) || error("`$key` has no value")
         if b[i] == UInt8('{')
-            d[key], i = _foam_dict(b, i + 1, binary, S, I)
+            d.entries[key], i = _foam_dict(b, i + 1, binary, S, I)
         else
             j = _value_end(b, i, binary, S, I)
-            d[key] = i:j-2
+            d.entries[key] = i:j-2
             i = j
         end
     end
@@ -99,44 +115,47 @@ end
 # a file's top dictionary: binary or not, and the scalar and label types of its binary lists from the header
 function foam_file(path)
     b = read(path)
-    head = String(b[1:min(end, 4096)])
+    head = String(b[1:something(findfirst(==(UInt8('}')), b), 0)])
     binary = occursin(r"format\s+binary", head)
     s, l = match(r"scalar=(\d+)", head), match(r"label=(\d+)", head)
     S = isnothing(s) || s[1] == "64" ? Float64 : Float32
     I = isnothing(l) || l[1] == "32" ? Int32 : Int64
     d, _ = _foam_dict(b, 1, binary, S, I)
-    (; b, d, binary, S)
+    (; b, d, binary, S, I)
 end
 
-# a patch's dictionary: by name, else the first regular-expression key that matches it
+# a patch's dictionary: by name, else the last regular-expression key that matches it (OpenFOAM's rule)
 function _patch_entry(bf, name)
     haskey(bf, name) && return bf[name]
-    for (k, v) ∈ bf
-        startswith(k, '"') && occursin(Regex("^(" * strip(k, '"') * ")\$"), name) && return v
-    end
-    nothing
+    i = findlast(k -> startswith(k, '"') && occursin(Regex("^(" * strip(k, '"') * ")\$"), name), bf.keys)
+    i === nothing ? nothing : bf[bf.keys[i]]
 end
 
 # NEW SECTION. Values of an entry
 
 # `m` values of element type `E` (an SVector) of the entry in `r`: `uniform v`, or `nonuniform List<..> [k] (...)` binary or
 # ASCII, or `k{v}`
-function _foam_values(f, r, ::Type{E}, m) where E
+function _entry_values(f, r, ::Type{E}, m) where E
     b, i = f.b, _skip(f.b, first(r))
-    if _at(b, i, "uniform")
-        return fill(only(_ascii_values(String(b[i+7:last(r)]), E)), m)
+    _at(b, i, "uniform") && return fill(only(_ascii_values(String(b[i+7:last(r)]), E)), m)
+    if _at(b, i, "nonuniform")
+        i = _skip(b, i + 10)
+        if f.binary
+            t, n, k, _ = _binary_list(b, i, f.S, f.I)
+            _ncomponents(t) == length(E) || error("a List<$t> where elements of $(length(E)) components were expected")
+            n == m || error("$n values where the mesh has $m")
+            k === nothing && return _entry_values(f, i+6+ncodeunits(t):last(r), E, m) # `n{v}`
+            raw = Vector{SVector{length(E),f.S}}(undef, m)
+            copyto!(reinterpret(UInt8, raw), 1, b, k + 1, m * sizeof(eltype(raw)))
+            return E.(raw)
+        end
+        i = _find(b, '>', i) + 1
     end
-    _at(b, i, "nonuniform") && (i = findnext(==(UInt8('>')), b, i) + 1)
     n, k = _count(b, _skip(b, i))
     k = _skip(b, k)
     isnothing(n) || n == m || error("$n values where the mesh has $m")
-    b[k] == UInt8('{') && return fill(only(_ascii_values(String(b[k+1:findnext(==(UInt8('}')), b, k)-1]), E)), m)
+    b[k] == UInt8('{') && return fill(only(_ascii_values(String(b[k+1:_find(b, '}', k)-1]), E)), m)
     b[k] == UInt8('(') || error("no list of values")
-    if f.binary
-        raw = Vector{SVector{length(E),f.S}}(undef, m)
-        copyto!(reinterpret(UInt8, raw), 1, b, k + 1, m * sizeof(eltype(raw)))
-        return E.(raw)
-    end
     v = _ascii_values(String(b[k+1:last(r)]), E)
     length(v) == m || error("$(length(v)) values where the mesh has $m")
     v
@@ -163,15 +182,15 @@ function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true, oriented=
     try
         f = foam_file(path)
         haskey(f.d, "internalField") || error("no internalField")
-        store!(1:(cell ? l.n_cells : l.n_internal), _foam_values(f, f.d["internalField"], E, cell ? l.n_cells : l.n_internal))
+        store!(1:(cell ? l.n_cells : l.n_internal), _entry_values(f, f.d["internalField"], E, cell ? l.n_cells : l.n_internal))
         cell && return comps
         haskey(f.d, "boundaryField") || error("no boundaryField")
         bf = f.d["boundaryField"]
         for p ∈ l.patches
             p.type == "empty" && continue
             e = _patch_entry(bf, p.name)
-            e isa Dict && haskey(e, "value") || error("no value of patch $(p.name)")
-            store!(p.faces, _foam_values(f, e["value"], E, length(p.faces)))
+            e isa FoamDict && haskey(e, "value") || error("no value of patch $(p.name)")
+            store!(p.faces, _entry_values(f, e["value"], E, length(p.faces)))
         end
     catch e
         e isa ErrorException ? error("$path: ", e.msg) : rethrow()
@@ -210,11 +229,11 @@ function _foam_declared_count(path)
     i = _skip(b, 1)
     while i <= length(b)
         if b[i] == UInt8('{') # the FoamFile header
-            i = findnext(==(UInt8('}')), b, i) + 1
+            i = _find(b, '}', i) + 1
         else
             n, j = _count(b, i)
             isnothing(n) || return _skip(b, j) <= length(b) && b[_skip(b, j)] == UInt8('(') ? n : nothing
-            _, i = _word(b, i)
+            i = b[i] ∈ _DELIMS ? i + 1 : last(_word(b, i))
         end
         i = _skip(b, i)
     end

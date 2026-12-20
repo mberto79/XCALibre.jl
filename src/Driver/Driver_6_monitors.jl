@@ -20,7 +20,7 @@ driver updates on their region, each on its own schedule. A monitor implements (
   when its schedule fires; default `nothing`, no series. Every rank calls it: reduce with
   [`allreduce`](@ref).
 - `row_units(monitor, region)`: optional. The dimension (`SI.Dimension`) of entries of the row, by name,
-  labelling the series' header (`Fx [N]`) and `describe(sim)`; default none.
+  labelling the series' header (`Fx [N]`) and `describe(sim)`; default none. Not collective: one rank may call it.
 - `outputs(monitor)`: optional. `name => field` pairs written with the results; default `()`.
 - `finish!(monitor, region)`: optional. At the end of each run, before the final write.
 - `checkpoint_state(monitor)` and `restore_state!(monitor, data)`: optional, both or neither. State
@@ -61,7 +61,8 @@ row(m::AbstractMonitor, region) = nothing
     row_units(monitor, region)
 
 The dimensions of entries of `monitor`'s row, `name => SI.Dimension` (a `NamedTuple`, any subset of the row's
-names), labelling the header of its series (`Fx [N]`, `Cd [-]`); `(;)` by default.
+names), labelling the header of its series (`Fx [N]`, `Cd [-]`); `(;)` by default. Not collective: the rank that
+writes the series calls it alone.
 """
 row_units(m::AbstractMonitor, region) = (;)
 
@@ -255,8 +256,9 @@ function _series_io!(s, sim, names)
     mkpath(dirname(path))
     s.io = open(path, s.append ? "a" : "w")
     s.append = true
+    position(s.io) == 0 || return s.io
     units = row_units(s.monitor, sim.region)
-    position(s.io) == 0 && _series_header(s.io, s.format, (_label(:time, SI.time), (_label(n, get(units, n, nothing)) for n ∈ names)...))
+    _series_header(s.io, s.format, (_label(:time, sim.transient ? SI.time : nothing), (_label(n, get(units, n, nothing)) for n ∈ names)...))
     s.io
 end
 

@@ -8,6 +8,8 @@ All solvers in XCALibre.jl will write simulation results in formats that can be 
 
 XCALibre.jl can output simulation results to either `VTK` compliant formats or `OpenFOAM` format. XCALibre.jl uses two different `VTK` formats depending on the type of flow solver used. For 2D simulations, the results are written to file using the `.vtk` file format. 3D simulations are written using the unstructured `VTK` file format, `.vtu`. 
 
+`Output(format=OpenFOAM())` writes an OpenFOAM case in its binary format: the mesh once under `constant/polyMesh` (a 2D mesh one cell thick, with an `empty` patch `frontAndBack`), and at each write a time directory with the fields (scalars, vectors, tensors and symmetric tensors), the face flux `phi` and `uniform/time`. OpenFOAM's utilities (`checkMesh`, `foamToVTK`) and ParaView read it. When the case directory already holds the simulation's own mesh in `constant/polyMesh` (an OpenFOAM case run with XCALibre.jl), that mesh is kept, with its patch types and zones; another mesh there is replaced, with a warning. Every time directory is also a restart point (`restart=<iteration or time>`) and a source of initial values (`FromFile`, in [Initialising fields](@ref)).
+
 !!! note
 
     A limitation of the current `VTK` writers in XCALibre.jl is that boundary information is stored along with internal mesh cell information, and results are stored at cell centres only. Thus, care must be taken when visualising results at boundary faces. Boundary information for `fixedValue` boundaries is displayed corrently when the results are saved in the `OpenFOAM` format. 
@@ -44,6 +46,7 @@ monitors = [Forces((:wing, :flap); p_ref=101325.0, point=[0.25, 0.0, 0.0], every
     SurfaceAverage(:p, :outlet), SurfaceAverage(:U, :outlet; weight=MassFlux())]
 sim = run!(Simulation(model, config; runtime, monitors))
 F = forces(sim, :wing)            # F.pressure, F.viscous, F.moment, F.patch, F.time
+forces(sim, :wing; units=true)   # the same as quantities in N and N*m (`using Unitful`)
 surface_average(sim, :p, :outlet)
 volume_average(sim, :p)
 ```
@@ -54,6 +57,11 @@ forces
 SurfaceAverage
 surface_average
 ```
+
+The header of each series names the units of its columns (`time [s],Fpx [N],...,Mz [N*m]`, `Cd [-]`), and
+`describe(sim)` (also `case.json`) lists the units of every field and of each monitor's columns; the numbers are SI.
+`YPlus` also writes the `y⁺` of its patch with the results: in OpenFOAM output the patch values of a field `yplus`,
+in VTK output a surface file `<results>_yplus_<patch>.vtp`.
 
 Other monitors by name:
 

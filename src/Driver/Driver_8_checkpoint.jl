@@ -308,6 +308,7 @@ end
 function read_fields!(mesh, dir, fields; cell)
     l = FoamLayout(mesh)
     read = _on_ranks(mesh, "reading $dir") do
+        isdir(dir) || error("no directory $dir")
         pm = joinpath(dirname(rstrip(dir, '/')), "constant", "polyMesh")
         isdir(pm) && !_foam_mesh_matches(pm, l) && error("$pm is not the mesh of this simulation")
         read_foam_fields!(dir, fields, l; cell)

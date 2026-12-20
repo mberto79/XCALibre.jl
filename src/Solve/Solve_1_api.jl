@@ -4,7 +4,7 @@ export solve_system!
 export wrap_eqn
 export is_distributed_mesh
 export is_report_rank
-export global_any, global_sum, global_min, global_max, n_owned_cells, owned_cells, global_cell_index
+export global_any, global_sum, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
@@ -588,8 +588,23 @@ global_sum(v, mesh) = v
 global_min(v, mesh) = v
 global_max(v, mesh) = v
 
-# the owned entries of a per-cell array (ghost entries come from partial face lists)
-owned_cells(v, mesh) = view(v, 1:n_owned_cells(mesh))
+"""
+    owned(mesh, φ)
+    owned(region, φ)
+
+The owned cells of `φ` (a cell scalar field or array) as a view: every cell in a serial run, the cells of this rank on
+a distributed mesh. A broadcast into it changes no ghost cell; follow it with `exchange!(region, φ)`.
+"""
+owned(mesh::AbstractMesh, v::AbstractVector) = view(v, 1:n_owned_cells(mesh))
+owned(mesh::AbstractMesh, φ::ScalarField) = owned(mesh, φ.values)
+
+"""
+    gather(v, mesh)
+
+The owned entries of the cell array `v` on the host, in the cell order of the undecomposed mesh, on rank 0 (`nothing`
+on the other ranks). Collective on a distributed mesh.
+"""
+gather(v::AbstractVector, mesh) = Array(owned(mesh, v))
 
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
 global_cell_index(mesh, i) = i

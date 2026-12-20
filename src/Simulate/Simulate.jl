@@ -21,6 +21,7 @@ using XCALibre.Multithread
 import XCALibre.Multithread: launch_settings, nonvalue
 import ScopedValues
 using XCALibre.Solve: is_report_rank
+import XCALibre.Solve: owned
 
 include("Simulate_0_types.jl")
 include("Simulate_1_launch.jl")

@@ -85,8 +85,7 @@ function setup(model::KOmegaLKE, state)
         region, relaxation=Implicit())
     ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω.result, omega) + Si(Dω, omega)
         - Si(CD, omega) == Source(Pω); region, relaxation=Implicit())
-    on_geometry!(region, () -> wall_distance!(model.wall_distance, y, m, wall_patches(region.numerics.boundaries.U, m),
-        region.numerics))
+    wall_distance!(region, y, model.wall_distance)
     (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
         nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end

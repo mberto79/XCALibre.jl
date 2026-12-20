@@ -32,3 +32,12 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     GC.gc()
     new_config
 end
+
+"""
+    wall_distance!(region, y, method=MeshWave())
+
+Sets `y` to the distance of each cell to the nearest wall of `region` (the patches whose velocity condition is a wall),
+now and again after every change of the mesh geometry.
+"""
+Calculate.wall_distance!(r::Region, y, method=Calculate.MeshWave()) = (m = region_mesh(r);
+    on_geometry!(r, () -> Calculate.wall_distance!(method, y, m, wall_patches(r.numerics.boundaries.U, m), r.numerics)))

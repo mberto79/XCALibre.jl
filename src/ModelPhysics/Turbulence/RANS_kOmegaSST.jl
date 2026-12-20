@@ -55,8 +55,7 @@ function setup(model::KOmegaSST, state)
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
-    on_geometry!(region, () -> (m = mesh(region);
-        wall_distance!(model.wall_distance, y, m, wall_patches(region.numerics.boundaries.U, m), region.numerics)))
+    wall_distance!(region, y, model.wall_distance)
     (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1f, ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 

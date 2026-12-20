@@ -142,7 +142,7 @@ end
 function _max_rate!(rate, criterion, model, config)
     courant_rate!(rate, criterion, model, config)
     mesh = model.domain
-    return global_max(maximum(owned_cells(rate, mesh)), mesh)
+    return global_max(maximum(owned(mesh, rate)), mesh)
 end
 
 
@@ -174,9 +174,9 @@ _terms_dt(ctrl, mode, mesh) = ctrl.dt
 _terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
-_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned_cells(dt_cell, mesh)), mesh)
+_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned(mesh, dt_cell)), mesh)
 function _reduce_dt(::MeanDt, dt_cell, dt_min, mesh)
-    dt = owned_cells(dt_cell, mesh)
+    dt = owned(mesh, dt_cell)
     sums = global_sum([sum(dt), length(dt)], mesh)
     return sums[1] / sums[2]
 end

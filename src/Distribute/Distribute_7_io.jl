@@ -1,4 +1,4 @@
-export gather
+import XCALibre.Solve: gather
 
 # NEW SECTION: gather (rank-0 reconstruction in original cell order)
 
@@ -31,6 +31,7 @@ on `root`, `nothing` on other ranks.
 """
 gather(f::ScalarField, dmesh::DistributedMesh; comm=getfield(dmesh, :comm), root=0) =
     _gather_owned(f.values, dmesh, comm, root)
+gather(v::AbstractVector, dmesh::DistributedMesh) = _gather_owned(v, dmesh, getfield(dmesh, :comm), 0)
 gather(f::VectorField, dmesh::DistributedMesh; comm=getfield(dmesh, :comm), root=0) = (;
     x=_gather_owned(f.x.values, dmesh, comm, root),
     y=_gather_owned(f.y.values, dmesh, comm, root),

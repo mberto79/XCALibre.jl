@@ -22,9 +22,10 @@ import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
-    restart_data!, lookup, user_sources, ddt_correction_of, frame_flux
+    restart_data!, lookup, registry_names, field_units, user_sources, ddt_correction_of, frame_flux
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name
+import XCALibre.Fields: feature_rows
 using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
 using XCALibre.Calculate
@@ -38,5 +39,6 @@ include("Equations_5_bindings.jl")
 include("Equations_6_ddt_correction.jl")
 include("Equations_7_rates.jl")
 include("Equations_8_sources.jl")
+include("Equations_9_features.jl")
 
 end

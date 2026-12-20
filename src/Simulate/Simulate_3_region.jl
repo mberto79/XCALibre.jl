@@ -90,6 +90,7 @@ mesh(r::Region) = throw(NotAMeshError(typeof(r.domain)))
 mesh(m::AbstractMesh) = m
 
 exchange!(r::Region, x) = exchange!(mesh(r), x)
+owned(r::Region, φ) = owned(mesh(r), φ)
 
 """
     cell_view!(region, face, cell)
@@ -197,6 +198,7 @@ shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.
 # a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
 lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
     something(shared_field(region, name), restart_field(region, name), Some(nothing))
+registry_names(r::Region) = unique((keys(r.fields)..., first.(r.shared)..., first.(r.restart)...))
 
 # NEW SECTION. User sources
 

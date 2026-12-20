@@ -226,7 +226,7 @@ function registered(region, name, model)
     f = lookup(region, name)
     isnothing(f) || return f
     throw(ArgumentError("$(model_name(model)) reads `$name`, which the region lacks; it has " *
-        join(keys(region.fields), ", ")))
+        join(registry_names(region), ", ")))
 end
 
 _predicted(s::FieldSpec) = s.predicted

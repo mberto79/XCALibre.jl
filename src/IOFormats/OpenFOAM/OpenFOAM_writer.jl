@@ -67,6 +67,7 @@ postprocess_suffix(::FoamWriter) = ""
 # OpenFOAM's yPlus function object writes its field
 function write_patch_values(iteration, time, mesh, w::FoamWriter, args...)
     _, _, patches = by_location(args)
+    isempty(patches) && return nothing
     path = mkpath(joinpath(w.dir, foam_time_directory(iteration, time)))
     for name ∈ unique(first.(patches))
         group = [a for a ∈ patches if a[1] == name]

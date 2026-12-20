@@ -175,7 +175,7 @@ A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))
 ```
 
-Every OpenFOAM output time is also a restart point, in serial as in a distributed run: `restart = 500` (an iteration, steady) or a time (transient) continues from the fields and the face flux written then, with the same numbering. Output holds the fields and the flux only; a checkpoint also holds the rest of the state an algorithm keeps between steps.
+Every OpenFOAM output time is also a restart point, in serial as in a distributed run: `restart = 500` (an iteration, steady) or a time (transient) continues from the fields and the face flux written then, with the same numbering. Output holds the fields and the flux only, so a steady or Euler run continues exactly and a higher-order scheme restarts with a backward Euler step; a checkpoint holds the rest of the state an algorithm keeps between steps.
 
 A finished simulation can start another case on the same mesh, for example a steady solution a transient run: `initial = FromSimulation(steady)` in the `Configuration` of the new case starts every field the two cases share at its value in `steady`.
 

@@ -232,22 +232,37 @@ function restart_case(; transient, sst, iterations, every)
     model, config, (; runtime=Runtime(; iterations, dt=transient ? 2e-4 : nothing), output=Output(; format=OpenFOAM(), every))
 end
 
-if TB.name !== :cuda
-    @testset "restart from OpenFOAM output retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
-            ("SIMPLE k-omega SST", false, true))
-        K, N = 4, 8
-        cd(shared_dir()) do
-            straight = run!(bound(restart_case(; transient, sst, iterations=N, every=Iterations(K))))
-            resumed = run!(bound(restart_case(; transient, sst, iterations=N, every=nothing);
-                restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
-            @test resumed.clock.step == N && resumed.log.p.step == K+1:N
+# on the GPU one row per reader (cell and face fields): its sums run in another order, so the rows agree to round-off
+@testset "restart from OpenFOAM output retraces the straight run, FromFile starts from it: $name" for (name, transient, sst) ∈
+        (TB.name === :cuda ? (("PISO", true, false),) : (("PISO", true, false), ("SIMPLE k-omega SST", false, true)))
+    K, N = 4, 8
+    cd(shared_dir()) do
+        straight = run!(bound(restart_case(; transient, sst, iterations=N, every=Iterations(K))))
+        resumed = run!(bound(restart_case(; transient, sst, iterations=N, every=nothing);
+            restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
+        @test resumed.clock.step == N && resumed.log.p.step == K+1:N
+        m = straight.region.domain
+        cells(sim, n) = host_cells(TB, m, sim[n])
+        same(a, b) = TB.name === :cuda ? isapprox(a, b; rtol=1e-8) : a == b
+        if TB.name === :cuda
+            @test all(n -> same(cells(resumed, n), cells(straight, n)), (:U, :p))
+        else
             @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
             solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
             @test isequal(solution(resumed), solution(straight))
             @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
-            (is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
         end
+        rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
+        rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
+        # FromFile in 3D: the fields of the last output
+        part = is_distributed(TB) ? joinpath("results", "processor$rank") : "results"
+        last_time = argmax(d -> something(tryparse(Float64, d), -Inf), readdir(part))
+        model, config, kw = restart_case(; transient, sst, iterations=N, every=nothing)
+        from = FromFile(abspath(joinpath("results", last_time)))
+        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.time, config.boundaries,
+            initial=from); kw...), shared_dir()) # a new run, in its own directory
+        @test all(n -> same(cells(started, n), cells(straight, n)), (:U, :p))
     end
 end
 

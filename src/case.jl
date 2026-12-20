@@ -131,8 +131,9 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
         output === nothing || foreach(((n, f),) -> output!(region, n, f), something(written, _written(model)))
         sim = Simulation(region, algorithm; runtime, options, transient, hardware, progress, output, monitors, checkpoint,
             restart, overwrite, directory, outer_loops=something(outer_loops, runtime.control.outer_loops))
-        _writes_flux(sim.algorithm) && sim.output !== nothing && # output that is a restart source
-            attach_state!(sim.output.writer, sim.algorithm.mdotf, region.clock; units=field_units(region, :mdotf))
+        flux = _restart_flux(sim.algorithm)
+        sim.output === nothing || flux === missing || # output that is a restart source
+            attach_state!(sim.output.writer, flux, region.clock; units=field_units(region, :mdotf))
         warn_mixed_temperatures()
         sim
     end
@@ -142,8 +143,11 @@ end
 # compiled solver
 _region_runtime(r::Runtime) = Runtime(r.iterations, r.dt, r.write_interval, r.mode, nothing)
 
-_writes_flux(solver::Bound) = false
-_writes_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = true
+# the face flux an algorithm's output needs to be a restart source, `nothing` for an algorithm without one; `missing` where
+# the writer cannot hold it (stage 9b: writes_flux)
+_restart_flux(solver::Bound) = missing
+_restart_flux(solver::Bound{<:Union{SIMPLE,SIMPLEC,PISO}}) = solver.mdotf
+_restart_flux(solver::Bound{<:Union{HeatConduction,ModelLoop}}) = nothing
 
 # the fields each part marks for output
 _written(m::Physics) = Iterators.flatten(map(_declared_output, (m.flow, m.material, m.turbulence, m.energy, m.models...)))

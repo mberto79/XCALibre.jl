@@ -396,8 +396,8 @@ sim = run!(Simulation(model, config; runtime, output, restart = 500))   # resume
 The resumed run reads every field of the run that was written (velocity, pressure, turbulence
 fields, the face flux, and the time and time step of a transient run) and continues from the next
 iteration. Written results hold no time history, so the first step is backward Euler (the log
-says so); a steady or Euler run continues exactly as the uninterrupted one. Serial `OpenFOAM()` output is
-not a restart source. For an exact restart of any run, serial or distributed, use checkpoints
+says so); a steady or Euler run continues exactly as the uninterrupted one. Serial `OpenFOAM()` output restarts
+the same way. For an exact restart of any run, serial or distributed, use checkpoints
 (`checkpoint=Checkpoint(...)`, `restart=LatestCheckpoint()`, see [Restarting simulations](@ref)).
 
 ## Launching

@@ -58,7 +58,7 @@ godunov_residuals(sim) = map(k -> sim.log.series[k].initial_residual, (rho=:rho,
 # the force series a run wrote in `dir` (rank 0): times and pressure force
 function force_series(dir)
     lines = readlines(joinpath(dir, "postProcessing", "forces_cylinder.csv"))
-    head = split(lines[1], ',')
+    head = [first(split(h, " [")) for h ∈ split(lines[1], ',')] # names without their units
     rows = [parse.(Float64, split(l, ',')) for l ∈ lines[2:end]]
     col(n) = [r[findfirst(==(n), head)] for r ∈ rows]
     (; time=col("time"), pressure=[[a, b, c] for (a, b, c) ∈ zip(col("Fpx"), col("Fpy"), col("Fpz"))])

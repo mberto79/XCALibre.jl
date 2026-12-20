@@ -670,6 +670,12 @@ if TB.name === :cpu
         interpolate!(v)
         inner = [n for n ∈ eachindex(m.node_coords) if length(m.node_cells_range[n]) == 4]
         @test length(inner) == 15 && all(n -> isapprox(v.result[n], lin(m.node_coords[n]); atol=1e-14), inner)
+        # a symmetric tensor: each of its six components as a scalar, its node value symmetric
+        S = SymmetricTensorField(m)
+        foreach((c, k) -> c.values .= k .* φ.values, XCALibre.Fields.parts(S), 1:6)
+        vs = NodeView(S; mesh=m)
+        interpolate!(vs)
+        @test all(n -> vs[n] == vs[n]' && isapprox(vs[n][3, 3], 6v.result[n]; atol=1e-12) && isapprox(vs[n][2, 1], 2v.result[n]; atol=1e-12), eachindex(m.node_coords))
         # periodic in x and z: a node takes the cells of every copy (8 around an edge of the box, as inside); a field
         # periodic by construction gives the node values of the doubled domain
         per(x) = sinpi(2x[1])*cospi(2x[3]) + x[2]^2

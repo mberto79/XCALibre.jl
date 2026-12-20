@@ -76,7 +76,7 @@ fields_schemes(gradient) = (U = Schemes(; gradient), p = Schemes(; gradient), T 
 # a monitor series in postProcessing: one NamedTuple of its columns per row
 function series(name)
     lines = readlines(joinpath("postProcessing", "$name.csv"))
-    head = Tuple(Symbol.(split(lines[1], ',')))
+    head = Tuple(Symbol(first(split(h, " ["))) for h ∈ split(lines[1], ',')) # names without their units
     [NamedTuple{head}(parse.(Float64, split(l, ','))) for l ∈ lines[2:end]]
 end
 

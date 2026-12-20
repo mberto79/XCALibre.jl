@@ -24,6 +24,7 @@ NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, bcs=(), bu
 _node_buffer(::AbstractScalarField, mesh) = NodeScalarField(mesh)
 _node_buffer(::AbstractVectorField, mesh) = NodeVectorField(mesh)
 _node_buffer(::AbstractTensorField, mesh) = NodeTensorField(mesh)
+_node_buffer(::SymmetricTensorField, mesh) = Fields._symmetric(ntuple(_ -> NodeScalarField(mesh), 6)...)
 Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
 
 """

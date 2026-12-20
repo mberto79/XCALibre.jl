@@ -68,13 +68,17 @@ function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; 
     nothing
 end
 
+# the DataArray of `a` in appended data at `offset[]`, which moves past it
+function _appended_tag(io, a, offset)
+    print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
+        " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
+    offset[] += sizeof(UInt64) + length(a.bytes)
+end
+_appended_data(io, arrays) = foreach(a -> write(io, UInt64(length(a.bytes)), a.bytes), arrays)
+
 function _write_piece(file, w, data)
     offset = Ref(0)
-    function tag(io, a)
-        print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
-            " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
-        offset[] += sizeof(UInt64) + length(a.bytes)
-    end
+    tag(io, a) = _appended_tag(io, a, offset)
     open(file, "w") do io
         print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
             "header_type=\"UInt64\">\n <UnstructuredGrid>\n  <Piece NumberOfPoints=\"$(w.npoints)\" NumberOfCells=\"$(w.ncells)\">\n",
@@ -89,9 +93,7 @@ function _write_piece(file, w, data)
         foreach(a -> tag(io, a), data.points)
         isempty(data.points) || print(io, "   </PointData>\n")
         print(io, "  </Piece>\n </UnstructuredGrid>\n <AppendedData encoding=\"raw\">\n_")
-        for a ∈ (w.mesh_arrays..., data.cells..., data.points...)
-            write(io, UInt64(length(a.bytes)), a.bytes)
-        end
+        _appended_data(io, (w.mesh_arrays..., data.cells..., data.points...))
         print(io, "\n </AppendedData>\n</VTKFile>\n")
     end
 end
@@ -128,21 +130,17 @@ end
 # the faces `faces` of `mesh` (2D: lines, 3D: polygons) with cell data `arrays`
 function _write_vtp(file, mesh, faces, arrays)
     backend = _get_backend(mesh)
-    nodes, mfaces, face_nodes = (get_data(a, backend) for a ∈ (mesh.nodes, mesh.faces, mesh.face_nodes))
-    I = eltype(face_nodes)
-    ids = [face_nodes[mfaces[f].nodes_range] for f ∈ faces]
+    nodes, mfaces, face_nodes = map(a -> get_data(a, backend), (mesh.nodes, mesh.faces, mesh.face_nodes))
+    I, C = eltype(face_nodes), typeof(first(nodes).coords)
+    ids = Vector{I}[face_nodes[mfaces[f].nodes_range] for f ∈ faces] # none on a rank without faces of the patch
     used = sort!(unique(reduce(vcat, ids; init=I[])))
     label = Dict(n => I(i - 1) for (i, n) ∈ enumerate(used))
-    points = collect(reinterpret(eltype(first(nodes).coords), [nodes[n].coords for n ∈ used]))
+    points = collect(reinterpret(eltype(C), C[nodes[n].coords for n ∈ used]))
     geometry = [_vtk_array("", 3, points), _vtk_array("connectivity", 1, I[label[n] for f ∈ ids for n ∈ f]),
         _vtk_array("offsets", 1, I.(cumsum(length.(ids))))]
     kind = _mesh_dim(mesh) == 2 ? "Lines" : "Polys"
     offset = Ref(0)
-    function tag(io, a)
-        print(io, "    <DataArray type=\"$(a.type)\"", isempty(a.name) ? "" : " Name=\"$(a.name)\"",
-            " NumberOfComponents=\"$(a.components)\" format=\"appended\" offset=\"$(offset[])\"/>\n")
-        offset[] += sizeof(UInt64) + length(a.bytes)
-    end
+    tag(io, a) = _appended_tag(io, a, offset)
     open(file, "w") do io
         print(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"PolyData\" version=\"1.0\" byte_order=\"$(_BYTE_ORDER)\" ",
             "header_type=\"UInt64\">\n <PolyData>\n  <Piece NumberOfPoints=\"$(length(used))\" Number", kind == "Lines" ? "OfLines" : "OfPolys",
@@ -153,7 +151,7 @@ function _write_vtp(file, mesh, faces, arrays)
         print(io, "   </$kind>\n   <CellData>\n")
         foreach(a -> tag(io, a), arrays)
         print(io, "   </CellData>\n  </Piece>\n </PolyData>\n <AppendedData encoding=\"raw\">\n_")
-        foreach(a -> write(io, UInt64(length(a.bytes)), a.bytes), (geometry..., arrays...))
+        _appended_data(io, (geometry..., arrays...))
         print(io, "\n </AppendedData>\n</VTKFile>\n")
     end
 end

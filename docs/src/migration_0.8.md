@@ -113,3 +113,5 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `stress_tensor(U, ν, νt, config)` | removed: form `-ν_eff (∇U + ∇Uᵀ)` from a gradient of `sim[:U]` if needed |
 | `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim.region, sim[:φ])`, `volume_average(sim, :φ)` |
 | `model.turbulence isa Laminar` | `sim.region.models.turbulence` |
+| `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |
+| series headers `time,Fpx,...` | `time [s],Fpx [N],...` (a steady run's `time` has no unit): drop the ` [unit]` to read a column by name |

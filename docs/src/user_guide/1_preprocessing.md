@@ -96,7 +96,7 @@ The shapes are `Box`, `Sphere`, `Cylinder` and `Cone` (a frustum) in 3D, `Rectan
 `inner`) in 2D, combined with `∪`, `∩` and `setdiff`. `Box` and `Sphere` with `inside=` are also initial values
 (`initial=(T = Box(lo, hi; inside=350.0, outside=300.0),)`). OpenFOAM `cellZones` and UNV volume groups are read as
 cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())`, and as the cell array
-`cellgroup` (the group's position in `cellgroups(mesh)`, 0 for none) in VTK files. A distributed mesh carries its
+`cellgroup` (the group's position in `cellgroups(mesh)`, 0 for none) in binary VTK files (the default). A distributed mesh carries its
 groups to every rank, ghost cells included.
 
 ```@docs; canonical=false

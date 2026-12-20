@@ -115,7 +115,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim.region, sim[:φ])`, `volume_average(sim, :φ)` |
 | `model.turbulence isa Laminar` | `sim.region.models.turbulence` |
 | `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |
-| the MRF solver's polar output `Up` and zone `mask` | `monitors = (CylindricalVelocity(:U; axis, origin),)` writes `Up` (`sim[:Up]`); the cell groups are the VTK cell array `cellgroup` and OpenFOAM `cellZones` |
+| the MRF solver's polar output `Up` and zone `mask` | `monitors = (CylindricalVelocity(:U; axis, origin),)` writes `Up` (`sim[:Up]`); the cell groups are the binary VTK cell array `cellgroup` and OpenFOAM `cellZones` |
 | `get_mesh_name(file)`, `output_directory(dir, script)` | removed: `Simulation(...; directory = dir)` writes the results there |
 | partition files (`rank_<r>.xdm`) written before 0.8.3 | regenerate them with `partition_mesh` (format 3 carries the cell groups); loading an older one is an error that says so |
 | series headers `time,Fpx,...` | `time [s],Fpx [N],...` (a steady run's `time` has no unit): drop the ` [unit]` to read a column by name |

@@ -218,8 +218,8 @@ which MULES takes as `Su + Sp α`. Writing a new source is described in the cont
 
 A rotating zone (multiple reference frame, MRF) is a cell group rotating at `omega` (rad/s) about `axis` through
 `origin`, given as a source of `U`. The flow there is solved in the rotating frame with the absolute velocity: the
-zone adds the Coriolis force `-ρ Ω × U`, makes the face fluxes of the zone relative to the frame and, with an
-energy equation, the work that conserves the rothalpy. It works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO`, and on a
+zone adds the Coriolis force `-ρ Ω × U`, makes the face fluxes of the zone relative to the frame and, with
+`SensibleEnthalpy`, the work that conserves the rothalpy (the internal energy needs none). It works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO`, and on a
 distributed mesh in the algorithms that support one. Walls in the zone move with it (`RotatingWall` on `U`) or are
 surfaces of revolution about the axis, as is the boundary of the group. `CylindricalVelocity(:U; axis, origin)`
 writes the velocity in radial, tangential and axial components ([Post-processing](@ref)).

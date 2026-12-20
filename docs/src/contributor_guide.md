@@ -308,7 +308,7 @@ of `AbstractSource`, with
   belongs in `Su`, lagged. On a vector field `Sp` is a number, a vector (one coefficient per component) or a 3×3
   matrix, whose diagonal is implicit and the rest explicit (the Coriolis force of a rotating zone).
 - `dependencies(::Type{<:MySource})`, optional: the fields it reads by local name, `(rho=:rho, gT=grad(:T))`, read
-  as `data.rho[cell]`, `data.gT[cell]`; a gradient is shared with every other reader of it. `data.centre` holds the
+  as `data.rho[cell]`, `data.gT[cell]`; a gradient the algorithm binds is shared, else the source binds and refreshes its own. `data.centre` holds the
   cell centres.
 - `units(::Type{<:MySource})`, optional: the dimensions of its parameters, so they may be given with units.
 

@@ -487,15 +487,14 @@ function zone_case(case; kw...)
     mesh = add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008))
     m, c, k = case(TB; iterations=1, mesh, kw...)
     zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
-    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain), c, k
+    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain), c, k, mesh
 end
 
 is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame from start-up ($name)" for (name, case, kw) ∈ (
         ("SIMPLE", incompressible, (;)), ("CPISO", compressible, (flow=Compressible(),)))
-    model, config, kw = zone_case(case; kw...)
+    model, config, kw, mesh = zone_case(case; kw...) # mesh: the host one
     sim = Simulation(model, config; kw...)
     cd(() -> XCALibre.Driver.start_run!(sim), mktempdir())
-    mesh = model.domain
     frame = Array(XCALibre.Simulate.frame_flux(sim.region).values)
     zone = mesh.cell_group .== 1
     touches = [zone[o[1]] || zone[o[2]] for o ∈ mesh.face_ownerCells]
@@ -504,7 +503,7 @@ is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame
         zip(mesh.face_centre, mesh.face_area, mesh.face_normal)]
     ρf = XCALibre.ModelPhysics.compressible(model.flow) ? Array(sim[:rhof].values) : 1.0
     Uf = sim[:Uf]
-    UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Uf.x.values, Uf.y.values, Uf.z.values), mesh.face_area, mesh.face_normal)]
+    UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Array.((Uf.x.values, Uf.y.values, Uf.z.values))...), mesh.face_area, mesh.face_normal)]
     @test Array(sim[:mdotf].values) ≈ ρf .* (UfS .- frame)
     @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
 end

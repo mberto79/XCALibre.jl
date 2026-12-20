@@ -64,11 +64,14 @@ _update_source!(s, clock) = nothing
 # (diagonal, right-hand side) of a source in cell i, integrated over the cell; `nothing`: no diagonal part
 Base.@propagate_inbounds source_terms(s::Source, phi, cells, i, step) = (nothing, s.sign*s.field[i]*cells.volume[i])
 Base.@propagate_inbounds function source_terms(s::PointSource{N}, phi, cells, i, step) where N
-    Su, Sp = coefficients(s, i, step)
     V = cells.volume[i]
+    Su, Sp = map(c -> _in_precision(typeof(V), c), coefficients(s, i, step)) # a Float64 literal stays out of Float32 assembly
     D, rest = implicit_source(solved_part(Val(N), -Sp*V), phi, i)
     (D, Su*V .+ rest)
 end
+
+@inline _in_precision(T, c::Number) = T(c)
+@inline _in_precision(T, c) = T.(c)
 
 # (Su, Sp) per unit volume of a source in cell i, zero outside its group (where it is evaluated but not checked); the
 # Sp ≤ 0 check is not a bounds check, so @inbounds keeps it

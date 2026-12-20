@@ -57,7 +57,7 @@ end
 # index means the same on both sides
 function _common_groups!(mesh, comm)
     names = unique(reduce(vcat, MPI.bcast(MPI.gather(mesh.groups, comm; root=0), comm; root=0)))
-    index = [0; [findfirst(==(n), names) for n ∈ mesh.groups]]
+    index = [0; Int[findfirst(==(n), names) for n ∈ mesh.groups]]
     mesh.cell_group .= index[mesh.cell_group .+ 1]
     append!(empty!(mesh.groups), names)
 end

@@ -7,8 +7,8 @@ The cell group `group` ([`add_cellgroup!`](@ref)) rotating at `omega` (rad/s) ab
 source of the momentum equation: `Physics(sources = (U = (RotatingZone(:fan; omega=100, axis=(0, 0, 1)),),))`. The flow
 is solved there in the rotating frame with the absolute velocity (MRF), by any pressure-based algorithm: the zone adds
 the Coriolis source `-ρ Ω × U` to the momentum equation, the fluxes of its faces (a face of the zone when either cell is)
-are relative to the frame, `(U_f - Ω × r_f)·S_f`, and with an energy equation the work `-(Ω × r)·∇p` conserves the
-rothalpy. A wall in the zone moves with it (`RotatingWall` on `U`) or is a surface of revolution about the axis, as is
+are relative to the frame, `(U_f - Ω × r_f)·S_f`, and with `SensibleEnthalpy` the work `-(Ω × r)·∇p` conserves the
+rothalpy (the internal energy needs none). A wall in the zone moves with it (`RotatingWall` on `U`) or is a surface of revolution about the axis, as is
 the boundary of the group: a stationary wall, slip or symmetry plane in the zone would pass the relative flux.
 """
 struct RotatingZone{G,W,A,O} <: AbstractSource
@@ -80,6 +80,8 @@ function Simulate.frame_flux!(flux, z::RotatingZone, mesh)
     (; face_ownerCells, face_centre, face_normal, face_area) = mesh
     v = flux.values
     foreach_face(flux) do f
-        in_cellgroup(groups, face_ownerCells[f], k) && (v[f] = u(face_centre[f]) ⋅ (face_area[f]*face_normal[f]))
+        if in_cellgroup(groups, face_ownerCells[f], k)
+            v[f] = u(face_centre[f]) ⋅ (face_area[f]*face_normal[f])
+        end
     end
 end

@@ -20,12 +20,8 @@ function _sync_polyMesh_order(mesh::Mesh3; dir="constant/polyMesh")
 end
 _sync_polyMesh_order(mesh; dir="constant/polyMesh") = nothing
 
-"""
-    initialise_writer(::OpenFOAM, mesh)
-
-Writes `mesh` to `constant/polyMesh` (binary, upper-triangular face order) unless the polyMesh there already is this
-mesh, and an empty `XCALibre.foam` for ParaView; returns the writer of the time directories.
-"""
+# `mesh` in constant/polyMesh (binary, upper-triangular face order) unless the polyMesh there already is this mesh, and
+# an empty XCALibre.foam for ParaView; the writer of the time directories
 function initialise_writer(::OpenFOAM, mesh::AbstractMesh)
     touch("XCALibre.foam")
     l = FoamLayout(mesh)

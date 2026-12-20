@@ -7,4 +7,3 @@ save_postprocessing(iteration, time, mesh, writer, BCs, args...) =
 
 # "" marks post-processed fields for the OpenFOAM writers
 postprocess_suffix(writer) = "_postprocessed"
-postprocess_suffix(::FOAMWriter) = ""

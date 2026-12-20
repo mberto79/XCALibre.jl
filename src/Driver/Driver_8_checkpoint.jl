@@ -44,9 +44,9 @@ _check_restart(region, checkpoint, r) = throw(ArgumentError("restart takes nothi
     "checkpoint directory (\"checkpoints/<step>\") or an OpenFOAM output time (its directory or its time), got $r"))
 
 _layout(sim) = _layout(sim.checkpoint, sim)
-_layout(::Nothing, sim) = FoamLayout(_mesh(sim))
+_layout(::Nothing, sim) = checkpoint_layout(_mesh(sim))
 function _layout(ck::Checkpointing, sim)
-    ck.layout === nothing && (ck.layout = FoamLayout(_mesh(sim)))
+    ck.layout === nothing && (ck.layout = checkpoint_layout(_mesh(sim)))
     ck.layout
 end
 
@@ -150,9 +150,12 @@ checkpoint records; `nothing` on one rank.
 """
 global_numbers(mesh) = nothing
 
+# a rank's part of a checkpoint is its local mesh, ghost cells included: whole arrays come back as written
+checkpoint_layout(mesh) = FoamLayout(mesh)
+
 _write_global_numbers(dir, ::Nothing, layout) = nothing
 function _write_global_numbers(dir, g, layout)
-    for (file, v) ∈ (("cellProcAddressing", g.cells), ("faceProcAddressing", g.faces))
+    for (file, v) ∈ (("cellProcAddressing", g.cells), ("faceProcAddressing", g.faces[layout.faces]))
         open(joinpath(dir, file), "w") do io
             write(io, _foam_header("labelList", "constant/polyMesh", file; label=64))
             _bin_list(io, Int64.(v) .- 1)

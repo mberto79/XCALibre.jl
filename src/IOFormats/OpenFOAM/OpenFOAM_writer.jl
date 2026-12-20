@@ -65,375 +65,101 @@ function _sync_polyMesh_order(mesh::Mesh3; dir="constant/polyMesh")
     isnothing(_polyMesh_mismatch(dir, mesh)) && _polyMesh_order_mismatch(dir, mesh) || return nothing
     @info "Rewriting $dir in the cell order of the reordered mesh."
     _warn_stale_zones(dir)
-    _write_polyMesh(mesh, dir)
+    write_foam_mesh(dirname(dirname(dir)), FoamLayout(mesh))
 end
 _sync_polyMesh_order(mesh; dir="constant/polyMesh") = nothing
 
-initialise_writer(format::OpenFOAM, mesh::Mesh3) = begin
-    # create dummy file to load results in ParaView
+"""
+    initialise_writer(::OpenFOAM, mesh)
+
+Writes `mesh` to `constant/polyMesh` (binary, upper-triangular face order) and an empty `XCALibre.foam` for ParaView;
+returns the writer of the time directories.
+"""
+function initialise_writer(::OpenFOAM, mesh::AbstractMesh)
     touch("XCALibre.foam")
-    default_dir = "constant/polyMesh"
-
-    mesh_files = ("points", "faces", "owner", "neighbour", "boundary")
-    if all(name -> isfile(joinpath(default_dir, name)), mesh_files)
-        mismatch = _polyMesh_mismatch(default_dir, mesh)
-        if isnothing(mismatch) && !_polyMesh_order_mismatch(default_dir, mesh)
-            @info "Preserving existing mesh in constant/polyMesh."
-            return FOAMWriter(nothing, nothing)
-        end
-        if isnothing(mismatch)
-            @info "constant/polyMesh numbers the cells differently from the simulation mesh (reordered). Overwriting it."
-            _warn_stale_zones(default_dir)
-        else
-            @warn "Existing constant/polyMesh does not match the simulation mesh ($mismatch). Overwriting it."
-        end
-    end
-
-    @info "Writing mesh to constant/polyMesh..."
-    _write_polyMesh(mesh, default_dir)
-    # return dummy structure for dispatch
-    FOAMWriter(nothing, nothing)
+    l = FoamLayout(mesh)
+    isdir("constant/polyMesh") && _warn_stale_zones("constant/polyMesh")
+    write_foam_mesh(".", l)
+    FoamWriter(l)
 end
-
-function _write_polyMesh(mesh, default_dir)
-    # Create constant directory and mesh files
-    polyMeshDir = mkpath(default_dir)
-    pointsFile = joinpath(polyMeshDir, "points")
-    facesFile = joinpath(polyMeshDir, "faces")
-    ownerFile = joinpath(polyMeshDir, "owner")
-    neighbourFile = joinpath(polyMeshDir, "neighbour")
-    boundaryFile = joinpath(polyMeshDir, "boundary")
-    backend = _get_backend(mesh)
-
-    # Copy mesh data and get basic SteadyState
-    nodes = get_data(mesh.nodes, backend) # get cpu copy
-    cells = get_data(mesh.cells, backend) # get cpu copy
-    faces = get_data(mesh.faces, backend) # get cpu copy
-    face_nodes = get_data(mesh.face_nodes, backend) # get cpu copy
-    boundaries = get_data(mesh.boundaries, backend) # get cpu copy
-    npoints = length(nodes)
-    ncells = length(cells)
-    nfaces = length(faces)
-    bfaces = length(mesh.boundary_cellsID)
-    ifaces = nfaces - bfaces
-    # internal faces in upper-triangular order, each owned by its lower-numbered cell
-    lower(f) = minmax(faces[f].ownerCells[1], faces[f].ownerCells[2])
-    internal = sort!(collect((bfaces + 1):nfaces), by = lower)
-    flipped(f) = faces[f].ownerCells[1] > faces[f].ownerCells[2]
-
-    # write points 
-    
-    open(pointsFile, "w") do io
-        println(io, 
-        """
-        FoamFile
-        {
-            version     2.0;
-            format      ascii;
-            class       vectorField;
-            location    "constant/polyMesh";
-            object      points;
-        }
-        """)
-        println(io, npoints)
-        println(io, "(")
-        for nodei ∈ eachindex(nodes)
-            coords = nodes[nodei].coords
-            # Julia's shortest round-trippable representation preserves the
-            # input mesh precision. `%g` only retained six significant digits.
-            println(io, "($(coords[1]) $(coords[2]) $(coords[3]))")
-        end
-        println(io, ")")
-    end
-
-    # write faces 
-    open(facesFile, "w") do io
-        println(io, 
-        """
-        FoamFile
-        {
-            version     2.0;
-            format      ascii;
-            class       faceList;
-            location    "constant/polyMesh";
-            object      faces;
-        }
-        """)
-        println(io, length(faces))
-        println(io, "(")
-        # loop over internal faces first
-        for fID ∈ internal
-            nrange = faces[fID].nodes_range
-            nodesID = flipped(fID) ? reverse(view(face_nodes, nrange)) : view(face_nodes, nrange)
-            write(io, "$(length(nrange))(")
-            for nID ∈ nodesID
-                foam_nID = nID - 1 # FOAM is zero-indexed
-                write(io, "$foam_nID ")
-            end
-            write(io, ")\n")
-        end
-
-        # loop over boundary faces at the end
-        for fID ∈ 1:bfaces
-            nrange = faces[fID].nodes_range
-            nodesID = @view face_nodes[nrange]
-            write(io, "$(length(nrange))(")
-            for nID ∈ nodesID
-                foam_nID = nID - 1 # FOAM is zero-indexed
-                write(io, "$foam_nID ")
-            end
-            write(io, ")\n")
-        end
-        println(io, ")")
-    end
-
-    # write owners 
-    open(ownerFile, "w") do io
-        println(io, 
-        """
-        FoamFile
-        {
-            version     2.0;
-            format      ascii;
-            class       labelList;
-            note        "nPoints: $npoints nCells: $ncells nFaces: $nfaces nInternalFaces: $ifaces";
-            location    "constant/polyMesh";
-            object      owner;
-        }
-        """)
-        println(io, length(faces))
-        println(io, "(")
-        # loop over internal faces first
-        for fID ∈ internal
-            owner = lower(fID)[1] - 1 # OF uses zero index
-            write(io, "$owner\n")
-        end
-
-        # loop over boundary faces at the end
-        for fID ∈ 1:bfaces
-            owner = faces[fID].ownerCells[1] - 1 # OF uses zero index
-            write(io, "$owner\n")
-        end
-        println(io, ")")
-    end
-
-    # write neighbours 
-    open(neighbourFile, "w") do io
-        println(io, 
-        """
-        FoamFile
-        {
-            version     2.0;
-            format      ascii;
-            class       labelList;
-            note        "nPoints: $npoints nCells: $ncells nFaces: $nfaces nInternalFaces: $ifaces";
-            location    "constant/polyMesh";
-            object      neighbour;
-        }
-        """)
-        println(io, ifaces)
-        println(io, "(")
-        # loop over internal faces only
-        for fID ∈ internal
-            neighbour = lower(fID)[2] - 1 # OF uses zero index
-            write(io, "$neighbour\n")
-        end
-        println(io, ")")
-    end
-
-    # write boundary 
-    open(boundaryFile, "w") do io
-        println(io, 
-        """
-        FoamFile
-        {
-            version     2.0;
-            format      ascii;
-            class       polyBoundaryMesh;
-            location    "constant/polyMesh";
-            object      boundary;
-        }
-        """)
-        println(io, length(boundaries))
-        println(io, "(")
-        # loop over boundaries
-        for boundary ∈ boundaries
-            name = boundary.name
-            IDs_range = boundary.IDs_range
-            patchFaces = length(IDs_range)
-            startFace = IDs_range[1] + ifaces - 1 # FOAM is zero-indexed
-            write(io, """
-            $name
-            {
-                type            patch;
-                nFaces          $patchFaces;
-                startFace       $startFace;
-            }
-            """)
-        end
-        println(io, ")")
-    end
-
-    nothing
-end
-
-initialise_writer(format::OpenFOAM, mesh) = error("
-The OpenFOAM format can only be used for 3D simulations. Use `output=VTK()` instead.
-")
 
 # time is nothing in a steady run: its directories are named by iteration
 foam_time_directory(iteration, ::Nothing) = @sprintf "%i" iteration
 foam_time_directory(iteration, time) = @sprintf "%.8f" time
 
-function write_results(
-    iteration::TI, time, mesh, meshData::FOAMWriter, BCs, args...; suffix=nothing) where TI
+# fields in the time directory; post-processed fields (suffix "") with the patch types of p or U; the attached flux as
+# phi and the clock in uniform/time, so the output is a restart source
+function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffix=nothing)
     timedir = foam_time_directory(iteration, time)
-    timedirpath = mkpath(timedir)
-
-    backend = _get_backend(mesh)
-    boundaries_cpu = get_data(mesh.boundaries, backend) # get cpu copy
-
+    path = mkpath(joinpath(w.dir, timedir))
+    l = w.layout
     cells, points = by_location(args)
-    for a ∈ points
-        label = a[1]
-        point_field(joinpath(timedirpath, label), label, node_values(a[2]), "$iteration", _written_units(a),
-            [b.name for b ∈ boundaries_cpu]; binary=false)
+    for (label, f, rest...) ∈ points
+        _write_point_field(joinpath(path, label), f, l, timedir, _written_units((label, f, rest...)))
     end
-    for arg ∈ cells
-        label = arg[1]
-        field = arg[2]
-        units = _written_units(arg)
-        filename = joinpath(timedirpath, label)
-        field_type = typeof(field)
-        if field_type <: ScalarField
-            open(filename, "w") do io
-                write(io,"""
-                FoamFile
-                {
-                    version     2.0;
-                    format      ascii;
-                    class       volScalarField;
-                    location    "$iteration";
-                    object      $label;
-                }
-                
-                """)
-                write(io, _foam_dimensions(units))
-                write(io, "internalField   nonuniform List<scalar>\n")
-                println(io, length(mesh.cells))
-                println(io, "(")
-                values_cpu = copy_scalarfield_to_cpu(field.values, backend)
-                for value ∈ values_cpu
-                    println(io, value)
-                end
-                println(io, ");")
+    for a ∈ cells
+        label, f = a[1], a[2]
+        bcs = suffix == "" ? _postprocess_bcs(BCs, label, f, l) : _field_bcs(BCs, label, l)
+        write_foam_field(joinpath(path, label), _host_parts(f), l; location=timedir, units=_written_units(a),
+            entry=(p, _) -> _bc_entry(bcs, p))
+    end
+    suffix == "" && return nothing
+    w.flux[] === nothing || write_foam_field(joinpath(path, "phi"), _host_parts(w.flux[].field), l; cell=false,
+        location=timedir, units=w.flux[].units, oriented=true)
+    w.clock[] === nothing || _write_uniform_time(path, timedir, iteration, time, w.clock[].dt)
+    nothing
+end
 
-                println(io, "boundaryField")
-                println(io, "{")
-                if suffix === nothing 
-                    fieldBCs = _field_bcs(BCs, label, boundaries_cpu)
-                elseif suffix == ""
-                    fieldBCs = _postprocess_bcs(BCs, label, field, boundaries_cpu)
-                end
-                _write_patch_entries(io, fieldBCs, boundaries_cpu)
-                println(io, "}")
-            end
-        elseif field_type <: VectorField
-            open(filename, "w") do io
-                write(io,"""
-                FoamFile
-                {
-                    version     2.0;
-                    format      ascii;
-                    class       volVectorField;
-                    location    "$iteration";
-                    object      $label;
-                }
-                
-                """)
-                write(io, _foam_dimensions(units))
-                write(io, "internalField   nonuniform List<vector>\n")
-                println(io, length(mesh.cells))
-                println(io, "(")                
-                x_cpu, y_cpu, z_cpu = copy_to_cpu(field.x.values, field.y.values, field.z.values, backend)
-                for i ∈ eachindex(x_cpu)
-                    println(io, "(",x_cpu[i]," ", y_cpu[i] ," ", z_cpu[i], ")")
-                end
-                println(io, ");")
+postprocess_suffix(::FoamWriter) = ""
 
-                println(io, "boundaryField")
-                println(io, "{")
-                if suffix === nothing 
-                    fieldBCs = _field_bcs(BCs, label, boundaries_cpu)
-                elseif suffix == ""
-                    fieldBCs = _postprocess_bcs(BCs, label, field, boundaries_cpu)
-                end
-                _write_patch_entries(io, fieldBCs, boundaries_cpu)
-                println(io, "}")
-            end
-        else
-            throw("""
-            Input data should be a ScalarField or VectorField e.g. ("U", U)
-            """)
-        end
+_host_parts(f) = map(c -> Float64.(Array(c.values)), Fields.parts(f))
+
+# the loop position a restart resumes from, in OpenFOAM's own uniform/time dictionary
+function _write_uniform_time(path, timedir, iteration, time, dt)
+    open(joinpath(mkpath(joinpath(path, "uniform")), "time"), "w") do io
+        write(io, _foam_header("dictionary", "$timedir/uniform", "time"; binary=false))
+        println(io, @sprintf("value           %.17g;", something(time, iteration)))
+        println(io, "name            \"$timedir\";")
+        println(io, "index           $iteration;")
+        println(io, @sprintf("deltaT          %.17g;", dt))
     end
 end
 
-# NEW SECTION: point fields
+# NEW SECTION: point fields and patch entries
 
-# node values on the host: numbers, or SVectors of a vector field
-node_values(f::NodeScalarField) = Array(f.values)
-node_values(f::NodeVectorField) = [SVector{3}(x, y, z) for (x, y, z) ∈ zip(Array(f.x.values), Array(f.y.values), Array(f.z.values))]
-node_values(f) = throw(ArgumentError("a point field is a NodeScalarField or NodeVectorField, got $(typeof(f))"))
-
-# a pointScalarField or pointVectorField: calculated on each of `patches` (names), processor on each of `processors`
-function point_field(path, label, values, location, units, patches; binary, processors=())
-    vector = eltype(values) <: SVector
+# a point field: calculated on each patch, as its type on processor and empty patches
+function _write_point_field(path, f, l, location, units)
+    comps = map(c -> _point_values(l, Float64.(Array(c.values))), Fields.parts(f))
+    n = length(comps)
     open(path, "w") do io
-        write(io, _foam_header(vector ? "pointVectorField" : "pointScalarField", location, label; binary))
-        println(io)
+        write(io, _foam_header(replace(_class(n, true), "vol" => "point"), location, basename(path); label=8sizeof(_int(l))))
         write(io, _foam_dimensions(units))
-        write(io, "internalField   nonuniform List<$(vector ? "vector" : "scalar")>")
-        if binary
-            _bin_list(io, vector ? SVector{3,Float64}.(values) : Float64.(values))
-            println(io, ";")
-        else
-            println(io, "\n", length(values), "\n(")
-            foreach(v -> println(io, vector ? "($(v[1]) $(v[2]) $(v[3]))" : v), values)
-            println(io, ");")
-        end
-        println(io, "boundaryField\n{")
-        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype calculated;\n\t}"), patches)
-        foreach(p -> println(io, "\t", p, "\n\t{\n\t\ttype processor;\n\t}"), processors)
+        write(io, "internalField   nonuniform List<$(_element(n))>")
+        _bin_list(io, _interleaved(comps, :))
+        println(io, ";\nboundaryField\n{")
+        foreach(p -> println(io, "\t", p.name, "\n\t{\n\t\ttype ", p.type == "patch" ? "calculated" : p.type, ";\n\t}"), l.patches)
         println(io, "}")
     end
 end
 
-# A field without boundary conditions of its own (density, MeshWave wall distance) is written
-# zero-gradient on every mesh patch
-_field_bcs(BCs, label, boundaries) = hasproperty(BCs, Symbol(label)) ?
-    getproperty(BCs, Symbol(label)) : (Zerogradient(BoundPatch(i, b.IDs_range), 0) for (i, b) ∈ enumerate(boundaries))
+# A field without boundary conditions of its own (density, MeshWave wall distance) is written zero-gradient
+_field_bcs(BCs, label, l) = hasproperty(BCs, Symbol(label)) ? getproperty(BCs, Symbol(label)) : ()
 
-# post-processed fields (suffix "") take the patch types of p (scalars) or U (vectors); cases
-# without that field write them zero-gradient
-function _postprocess_bcs(BCs, label, field, boundaries)
-    name = field isa ScalarField ? :p : :U
-    hasproperty(BCs, name) ? getproperty(BCs, name) : _field_bcs(BCs, label, boundaries)
+# post-processed fields take the patch types of p (scalars) or U (vectors), tensors zero-gradient
+function _postprocess_bcs(BCs, label, field, l)
+    name = field isa ScalarField ? :p : field isa VectorField ? :U : nothing
+    !isnothing(name) && hasproperty(BCs, name) ? getproperty(BCs, name) : _field_bcs(BCs, label, l)
 end
 
-function _write_patch_entries(io, fieldBCs, boundaries_cpu)
-    for BC ∈ fieldBCs
-        println(io, "\t", boundaries_cpu[patch_index(BC)].name)
-        println(io, _foam_boundary_entry(BC))
-    end
+# a patch's type and body from its condition (OpenFOAM patch type); processor patches and patches without a
+# condition carry their values
+function _bc_entry(bcs, p)
+    p.type == "processor" && return (type="processor", body="")
+    i = findfirst(bc -> patch_index(bc) == p.index, bcs)
+    isnothing(i) && return (type="zeroGradient", body="")
+    t = foam_patch_type(bcs[i])
+    (type=String(t), body=_foam_values(Val(t), bcs[i]))
 end
-
-# OpenFOAM utilities refuse a field without the entry; an undeclared field is written dimensionless
-_foam_dimensions(::Nothing) = "dimensions      [0 0 0 0 0 0 0];\n"
-_foam_dimensions(d) = "dimensions      [$(join(d.exponents, ' '))];\n"
-
-# the patch entry of a field, from the BC's OpenFOAM patch type
-_foam_boundary_entry(BC) = (t = foam_patch_type(BC); "\t{\n\t\ttype $t;\n" * _foam_values(Val(t), BC) * "\t}\n")
 _foam_values(::Val{:fixedValue}, BC) = "\t\tvalue uniform $(_foam_value(BC.value));\n"
 _foam_values(::Val{:inletOutlet}, BC) = (v = _foam_value(BC.value); "\t\tinletValue uniform $v;\n\t\tvalue uniform $v;\n")
 _foam_values(type, BC) = ""

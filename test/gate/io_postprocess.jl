@@ -594,6 +594,30 @@ if TB.name !== :cuda
     end
 end
 
+TB.name !== :cuda && @testset "OpenFOAM files round trip: scalar, vector, tensor, symmetric tensor and flux, 2D and 3D" begin
+    for mesh ∈ (BOX, test_mesh_2d(4, 3; jitter=0.15))
+        m = backend_mesh(TB, mesh)
+        U, p, G, S, phi = VectorField(m), ScalarField(m), TensorField(m), SymmetricTensorField(m), FaceScalarField(m)
+        initialise!(m, U, box_u)
+        for (k, c) ∈ enumerate((p, Fields.parts(G)..., Fields.parts(S)...))
+            c.values .= k .+ (1:length(c.values)) ./ 7
+        end
+        phi.values .= sin.(1:length(phi.values))
+        cd(shared_dir(TB)) do
+            w = quietly(() -> initialise_writer(OpenFOAM(), m))
+            attach_state!(w, phi, (; dt=0.1))
+            quietly(() -> write_results(2, nothing, m, w, (;), ("U", U), ("p", p), ("G", G), ("S", S)))
+            t, l = joinpath(w.dir, "2"), w.layout
+            back(name, f; cell=true) = XCALibre.IOFormats.read_foam_field(joinpath(t, name), Float64, length(Fields.parts(f)), l;
+                cell, oriented=!cell)
+            n = l.n_cells
+            @test all(((name, f),) -> back(name, f) == [c.values[1:n] for c ∈ Fields.parts(f)], (("U", U), ("p", p), ("G", G), ("S", S)))
+            @test back("phi", phi; cell=false)[1] == phi.values
+            @test occursin("class       volSymmTensorField", read(joinpath(t, "S"), String)) && isfile(joinpath(t, "uniform", "time"))
+        end
+    end
+end
+
 # NEW SECTION: area-weighted surface_average
 function patch_means(tb)
     _, sim = force_case(tb)
@@ -718,8 +742,7 @@ TB.name === :cpu && @testset "Qcriterion at the nodes: point data in VTK (ASCII,
                 quietly(() -> save_postprocessing(3, nothing, mesh, w, (; U=bcs), ("Qn", Qn)))
                 f = read(joinpath("3", "Qn"), String)
                 @test occursin("class       pointScalarField", f) && count("type calculated", f) == length(mesh.boundaries)
-                list = split(f[findfirst("List<scalar>", f).stop+1:end], '(')[2]
-                @test parse.(Float64, split(split(list, ')')[1])) == Qn.values
+                @test XCALibre.IOFormats._read_foam_lists(joinpath("3", "Qn"), Float64)[1] == Qn.values
             else
                 txt = read("iteration_2_postprocessed.vtk", String)
                 tail = txt[findfirst("POINT_DATA $(length(mesh.node_coords))", txt).stop:end]

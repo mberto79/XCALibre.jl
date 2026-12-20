@@ -93,7 +93,7 @@ const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,); distr
     "pp_simple_hex" => (cell(channel_3d, 6), pp_3d)]
 
 _is3d(m) = m isa Mesh3 || (m isa D.DistributedMesh && m.mesh isa Mesh3)
-# VTK has no decomposed writer; OpenFOAM is 3D only
+# VTK has no decomposed writer; OpenFOAM on the 3D cells (2D files: io_postprocess)
 file_formats(model) = ((is_distributed(TB) ? () : (VTK(),))..., (_is3d(model.domain) ? (OpenFOAM(),) : ())...)
 shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 

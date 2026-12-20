@@ -32,13 +32,9 @@ Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
 Fills the bound node values `φn` from its cell field.
 """
 function interpolate!(v::NodeView)
-    foreach((n, c) -> _node_values!(n.values, c.values, v.weights, v.mesh), _parts(v.result), _parts(v.field))
+    foreach((n, c) -> _node_values!(n.values, c.values, v.weights, v.mesh), Fields.parts(v.result), Fields.parts(v.field))
     nothing
 end
-
-_parts(f::AbstractScalarField) = (f,)
-_parts(f::AbstractVectorField) = (f.x, f.y, f.z)
-_parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
 
 # the owned cells' sum at each node, then the sums of other ranks and periodic partners, over the cell count; in
 # one pass when a node's cells are all local

@@ -258,6 +258,11 @@ Adapt.adapt_structure(to, S::SymmetricTensorField) =
 SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
 
 const _ComponentField = Union{VectorField,FaceVectorField,NodeVectorField,TensorField,NodeTensorField}
+# the scalar fields of `f`, tensors row by row; a symmetric tensor its six independent ones (OpenFOAM's symmTensor)
+parts(f::AbstractScalarField) = (f,)
+parts(f::AbstractVectorField) = (f.x, f.y, f.z)
+parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
+parts(f::SymmetricTensorField) = (f.xx, f.xy, f.xz, f.yy, f.yz, f.zz)
 # the zero field of the kind, size and backend of `f`
 Base.zero(f::F) where F<:Union{ScalarField,FaceScalarField,NodeScalarField} = F.name.wrapper(zero(f.values))
 Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(map(c -> zero(getfield(f, c)), fieldnames(F))...)

@@ -306,43 +306,25 @@ if TB.name === :cpu
             end
         end
 
-        @testset "OpenFOAM writer keeps a matching mesh and the coordinate precision" begin
+        @testset "OpenFOAM writer: an OpenFOAM mesh comes back in its own order, at its precision, over any files there" begin
             mktempdir() do dir
-                files = ("points", "faces", "owner", "neighbour", "boundary")
                 cd(dir) do
                     mkpath(joinpath("constant", "polyMesh"))
-                    foreach(n -> write(joinpath("constant", "polyMesh", n), "sentinel-$n"), files)
-                    XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    @test all(read(joinpath("constant", "polyMesh", n), String) == "sentinel-$n" for n ∈ files)
-                end
-                mkpath(joinpath(dir, "generated"))
-                cd(joinpath(dir, "generated")) do
-                    XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    @test getproperty.(FOAM3D_mesh(joinpath("constant", "polyMesh")).nodes, :coords) == getproperty.(foam3.nodes, :coords)
+                    foreach(n -> write(joinpath("constant", "polyMesh", n), "sentinel-$n"), ("points", "faces", "owner"))
+                    quiet(f) = redirect_stdout(f, devnull)
+                    quiet(() -> XCALibre.initialise_writer(OpenFOAM(), foam3))
+                    back = quiet(() -> FOAM3D_mesh(joinpath("constant", "polyMesh")))
+                    @test getproperty.(back.nodes, :coords) == getproperty.(foam3.nodes, :coords)
+                    @test [f.ownerCells for f ∈ back.faces] == [f.ownerCells for f ∈ foam3.faces]
                 end
             end
         end
 
         @testset "OpenFOAM patch entries follow foam_patch_type" begin
-            entry = XCALibre.IOFormats._foam_boundary_entry
-            @test entry(InletOutlet(:x, 1.5)) == "\t{\n\t\ttype inletOutlet;\n\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n\t}\n"
-            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == "\t{\n\t\ttype fixedValue;\n\t\tvalue uniform (1.0 0.0 2.0);\n\t}\n"
-            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == "\t{\n\t\ttype zeroGradient;\n\t}\n"
-        end
-
-        @testset "OpenFOAM writer rewrites a mismatched mesh" begin
-            mktempdir() do dir
-                cd(dir) do
-                    polymesh = joinpath("constant", "polyMesh")
-                    mkpath(polymesh)
-                    # the note holds the matching count, so a naive first-integer parser would pass
-                    write(joinpath(polymesh, "points"), "FoamFile\n{\n    version     2.0;\n    format      ascii;\n    class       vectorField;\n    note        \"nPoints: 216 nCells: 125\";\n    object      points;\n}\n\n8\n(\n(0 0 0)\n)\n")
-                    foreach(n -> write(joinpath(polymesh, n), "sentinel-$n"), ("faces", "owner", "neighbour", "boundary"))
-                    @test_logs (:warn, r"does not match") (:info, r"Writing mesh") match_mode=:any XCALibre.initialise_writer(OpenFOAM(), foam3)
-                    written = FOAM3D_mesh(polymesh)
-                    @test length(written.nodes) == length(foam3.nodes) && length(written.faces) == length(foam3.faces)
-                end
-            end
+            entry(bc) = (t = foam_patch_type(bc); (t, XCALibre.IOFormats._foam_values(Val(t), bc)))
+            @test entry(InletOutlet(:x, 1.5)) == (:inletOutlet, "\t\tinletValue uniform 1.5;\n\t\tvalue uniform 1.5;\n")
+            @test entry(Dirichlet(:x, SVector(1.0, 0.0, 2.0))) == (:fixedValue, "\t\tvalue uniform (1.0 0.0 2.0);\n")
+            @test entry(Wall(:x, 0.0)) == entry(Neumann(:x, 0.0)) == (:zeroGradient, "")
         end
 
         # the all-single (Int32, Float32) mix only adds an interaction check, kept for the polyhedral reader

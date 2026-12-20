@@ -44,7 +44,11 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | drift-flux multiphase | `flow = DriftFlux(diameter=d, gravity=g)` with a `TwoPhaseMixture` |
 | `fluid = Fluid{Incompressible_MRF}(nu, refFrames=RotatingFrames2D(...))` | `flow = Incompressible(), material = Newtonian(nu=ν), sources = (U = (RotatingZone(:zone; omega, axis, origin),),)` after `add_cellgroup!(mesh, :zone, Circle(centre, radius))` (`Cylinder` in 3D), with any pressure-based algorithm |
 | `momentum = Momentum{EFM}(σ, β, θm, gravity)` | `flow = EFM(sigma=σ, beta=β, theta_m=θm, gravity=g)` with `material = Newtonian(...)` |
-| `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; `cp` and `kappa` a number or a law of `T` (`MaterialCoefficients`). All three are required |
+| `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; each a number or a law of `T` (`Polynomial`, `Tabulated`, ...), `kappa` also `Orthotropic(kx, ky, kz; axes)`. All three are required |
+| `MaterialCoefficients`, `material_coefficients(Aluminium())` (`Steel()`, `Copper()`) | `ConductingSolid(; rho=ρ, cryogenic_properties(:aluminium)...)` (`:steel`, `:copper`): the same fits as laws `cp` and `kappa` |
+| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kf`, or `face_conductivity(material, mesh)`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
+| `IdealGas(kappa = κ)` | `IdealGas(kappa = PrandtlNumber(Pr))`; give `R` instead of `gamma` when `cp` is a law |
+| `update_mixture_properties!(...)`, `blend_properties!(...)` in a custom multiphase solver | `update_models!(solver, AfterPhase())`: the `TwoPhaseMixture` sets `rho`, `rhof`, `nu`, `nuf` from `alpha` |
 | `turbulence = RANS{Laminar}()` | omit `turbulence` |
 | `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`) |
 | `RANS{KOmega}()`, `LES{Smagorinsky}()`, `LES{WALE}()` ... | `KOmega()`, `Smagorinsky()`, `WALE()` ... |

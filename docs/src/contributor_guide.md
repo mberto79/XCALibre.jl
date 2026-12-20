@@ -439,8 +439,8 @@ What a model can list in `dependencies`, by the part of the case that provides i
 
 | Provider | Names |
 |---|---|
-| flow (`fluid=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density and in VOF and mixture, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `rho` |
-| material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `k` |
+| flow (`flow=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density, in VOF and mixture and of a `PrescribedMotion`, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `alphaf` |
+| material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `gammaf`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `rhocp`, `rhocpf`, `k`, `kf` (not for an `Orthotropic` conductivity: `face_conductivity(material, mesh)`) |
 | algorithm | `mueff` (CSIMPLE, CSIMPLEC, CPISO), `gradU`, `gradp` |
 | turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; SST and LKE: `y` (wall distance); LKE: `kl`; KEquation: `k` |
 | energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction) |
@@ -457,3 +457,28 @@ test_model(MyModel(), () -> cavity_case(models=(MyModel(),)))  # a model reading
 ```
 
 `test_model` checks the declarations, runs the case, and checks that state is restart-complete (G1): after a few steps, taking a snapshot, rebuilding every `setup` (`rebind!`) and restoring the snapshot repeats the following steps bit for bit. `check_conventions("src/MyModel.jl")` checks the coding rules.
+
+A model wrapped as `Scoped(:water, model; reads=(:U,))` owns its fields under suffixed names (`k_water`); the boundary conditions and sources of those fields read the names the model reads, under the same scope, with no change to their code.
+
+## Implementing new material laws
+
+A material property that varies is a law: a struct `<: AbstractLaw` that declares the fields it reads and is called pointwise, `law(x...)`, in the precision of `x`. The material evaluates it in every cell (`foreach_cell`) and keeps the constants of a property given as a number as `ConstantScalar`, so a constant-property case does not change.
+
+```julia
+struct Linear{T} <: AbstractLaw
+    a::T
+    b::T
+end
+XCALibre.ModelFramework.dependencies(::Linear) = (:T,)
+(l::Linear)(T) = oftype(T, l.a) + oftype(T, l.b)*T          # in the precision of T
+XCALibre.ModelPhysics.integral(l::Linear, t0, t1) =           # optional: ∫cₚ dT in closed form
+    (l(t0) + l(t1))/2*(t1 - t0)
+```
+
+Any property of `ConductingSolid` (`rho`, `cp`, `kappa`) and the viscosity and `cp` of `IdealGas` take a law. A law of `cp` defines the energy `he = ∫cₚ dT` (`integral`, by default Gauss-Legendre quadrature in `ln T`) and its inverse (`inverse_integral`, Newton on the integral), which the energy model, `FixedTemperature` and the compressibility read. Check a material with laws with
+
+```julia
+test_material(ConductingSolid(rho=8000.0, cp=Linear(400.0, 0.2), kappa=15.0))
+```
+
+which evaluates the laws in `Float64` and `Float32`, runs `update!` of the material on a small mesh, and checks that `temperature` inverts `enthalpy` and that `specific_heat` is its derivative.

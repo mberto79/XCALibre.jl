@@ -51,7 +51,7 @@ Physics(
 ---
 
 The flow says which equations move the fluid; the material gives its properties. A solid (heat conduction only)
-has a material and no flow.
+has a material and no flow, or a `PrescribedMotion`.
 
 Flows:
 
@@ -63,16 +63,36 @@ Flows:
 - `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
 - `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
+- `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
+  `Ω × (x - origin)`. It solves nothing: it sets `U` and the face flux `mdotf`, by which `Conduction()` convects `T`
+  (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
 
 Materials:
 
 - `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity.
-- `IdealGas(; cp, gamma, nu or mu, kappa=PrandtlNumber(0.7))`: `mu = Sutherland(; mu_ref, T_ref, S)` makes the
-  viscosity follow the temperature; `kappa` is a conductivity or `PrandtlNumber(Pr)`.
-- `TwoPhaseMixture(; sigma=0.0, phase1=Newtonian(...), phase2=Newtonian(...))`: the phases of `VOF` and
-  `DriftFlux`, with surface tension `sigma`.
-- `ConductingSolid(; rho, cp, kappa)`: `cp` and `kappa` constant or laws of the temperature
-  (`MaterialCoefficients`, e.g. from `material_coefficients(Aluminium())`).
+- `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
+  (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
+  `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
+- `TwoPhaseMixture(; sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
+  `DriftFlux`, `alpha` the fraction of the first, with surface tension `sigma`. The material blends
+  `ρ = ρ₁α + ρ₂(1 - α)` and `ν = (μ₁α + μ₂(1 - α))/ρ` in cells and faces.
+- `ConductingSolid(; rho, cp, kappa)`: each a number or a law of `T`; `kappa` may also be
+  `Orthotropic(kx, ky, kz; axes)`, principal conductivities along `Cartesian(e1, e2)` axes fixed in space or
+  `Cylindrical(axis, origin)` axes (radial, tangential, axial). `cryogenic_properties(:aluminium)` (`:steel`,
+  `:copper`) gives the fitted `cp` and `kappa` laws of a metal between 4 and 300 K.
+
+Material laws are functions of `T`, evaluated per cell in the precision of the fields:
+
+- `Polynomial(:T, (a0, a1, ...))`: `a0 + a1 T + ...`, integrated in closed form.
+- `LogPolynomial(:T, (a0, a1, ...))`: `10^(a0 + a1 log10 T + ...)`, the form of the cryogenic fits.
+- `Tabulated(:T, Ts, values)`: linear between the points, constant beyond the ends.
+- `Sutherland(; mu_ref, T_ref, S)`: the viscosity of a gas.
+
+```julia
+material = ConductingSolid(rho=2700.0, cp=Tabulated(:T, (100.0, 300.0, 600.0), (480.0, 900.0, 1040.0)),
+    kappa=Orthotropic(40.0, 40.0, 2.0; axes=Cartesian((1, 0, 0), (0, 1, 0))))
+material = IdealGas(cp=Polynomial(:T, (950.0, 0.2)), R=287.0, mu=Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4))
+```
 
 For example, an incompressible flow and a weakly compressible gas with Sutherland's law:
 
@@ -92,7 +112,7 @@ Physics(
 )
 ```
 
-A viscosity that follows the temperature needs an energy model that solves for it.
+A law of the temperature needs an energy model that solves for it.
 
 ## Turbulence models
 ---

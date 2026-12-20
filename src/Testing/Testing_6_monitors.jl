@@ -9,6 +9,7 @@ returns fresh arguments of `Simulation`, `(model, config, keywords)` (e.g. [`cav
   `row` is a `NamedTuple` of numbers with the same names on each call, `row_units` dimensions of some of them;
 - every field it declares in `fields(monitor)` is allocated by the simulation (`setup` allocates
   nothing), and `outputs` are `name => field` pairs of those fields, on the region's mesh;
+- a `table` is `label => column` pairs, written to one file per due step of an iteration schedule;
 - with state, `checkpoint_state` is a `NamedTuple` of numbers and arrays, and `restore_state!`
   puts back the state an update changed.
 """
@@ -33,6 +34,14 @@ function test_monitor(monitor::AbstractMonitor, case)
                     lines = readlines(joinpath(sim.directory, s.file))
                     header = s.format isa TXT ? 0 : 1
                     @test length(lines) - header == length(_due_steps(sched, sim.clock.step))
+                end
+            end
+            t = Driver.table(b, region)
+            if t !== nothing
+                @test t isa AbstractVector{<:Pair}
+                if sched.every isa Iterations && all(p -> p isa Union{Nothing,AtIteration}, (sched.start, sched.stop))
+                    dir = joinpath(sim.directory, "postProcessing", Driver.monitor_name(b))
+                    @test length(readdir(dir)) == length(_due_steps(sched, sim.clock.step))
                 end
             end
             @test all(n -> !isnothing(Simulate.shared_field(region, n)), keys(Driver.fields(b)))

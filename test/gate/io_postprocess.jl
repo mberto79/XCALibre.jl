@@ -442,6 +442,22 @@ checkpoint_state(::HalfState) = (n=1,)
     @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
 end
 
+# training data: the features and targets of a due step on rank 0, one line per cell in the serial order
+function sampled(tb)
+    dir = shared_dir(tb)
+    sim = cd(() -> quietly(() -> run!(bound(incompressible(tb; iterations=4);
+        monitors=[Sample((:U, :wall_distance); targets=(:p,), every=Iterations(2))]))), dir)
+    files, lines = is_report_rank(sim.region.domain) ? (readdir(joinpath(dir, "postProcessing", "sample")),
+        readlines(joinpath(dir, "postProcessing", "sample", "4.csv"))) : (String[], String[])
+    sim, broadcast(sim.region, files), broadcast(sim.region, lines)
+end
+@testset "Sample: features and targets of each due step, a line per cell in the serial order" begin
+    sim, files, lines = sampled(TB)
+    @test files == ["2.csv", "4.csv"] && lines[1] == "Ux,Uy,Uz,wall_distance,p"
+    @test [parse(Float64, split(l, ',')[5]) for l ∈ lines[2:end]] == gather_cells(TB, sim.region.domain, sim[:p])
+    on_backend(tb -> [SVector{5}(parse.(Float64, split(l, ','))) for l ∈ sampled(tb)[3][2:end]]; rtol=1e-12)
+end
+
 @testset "monitor contract: a time schedule fires on flow time" begin
     c = incompressible(TB; iterations=10, transient=true) # dt 2e-4
     timed = PSum("timed"; every=TimeInterval(4e-4), start=AtTime(6e-4), stop=AtTime(1.6e-3))
@@ -483,7 +499,7 @@ if TB.name === :cpu
 
     @testset "monitors allocate in setup: the constructor records names and options" begin
         for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
-                Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)))
+                Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)), Sample((:U, :p); targets=(:p,)))
             @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
         end
         @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
@@ -508,7 +524,7 @@ if TB.name === :cpu
                 Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
                 ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
                 MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0),
-                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)))
+                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), Sample((:U, invariants(:gradU)); targets=(:p,), every=Iterations(2)))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end

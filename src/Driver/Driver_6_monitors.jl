@@ -19,6 +19,8 @@ driver updates on their region, each on its own schedule. A monitor implements (
 - `row(monitor, region)`: optional. A `NamedTuple` of numbers appended to the monitor's time series
   when its schedule fires; default `nothing`, no series. Every rank calls it: reduce with
   [`allreduce`](@ref).
+- `table(monitor, region)`: optional. `label => column` pairs (columns of equal length on rank 0), written whole to
+  `postProcessing/<name>/<step>.csv` when its schedule fires; default `nothing`, no table. Every rank calls it.
 - `row_units(monitor, region)`: optional. The dimension (`SI.Dimension`) of entries of the row, by name,
   labelling the series' header (`Fx [N]`) and `describe(sim)`; default none. Not collective: one rank may call it.
 - `outputs(monitor)`: optional. `name => field` pairs written with the results; default `()`.
@@ -58,6 +60,14 @@ names every time; `nothing` (the default) for a monitor without a series. Called
 row(m::AbstractMonitor, region) = nothing
 
 """
+    table(monitor, region)
+
+The table of `monitor` when its schedule fires: `label => column` pairs whose columns, of equal length, are read on
+rank 0 (a sample of the cells); `nothing` (the default) for a monitor without one. Called on every rank.
+"""
+table(m::AbstractMonitor, region) = nothing
+
+"""
     row_units(monitor, region)
 
 The dimensions of entries of `monitor`'s row, `name => SI.Dimension` (a `NamedTuple`, any subset of the row's
@@ -74,7 +84,7 @@ row_units(m::AbstractMonitor, region) = (;)
 outputs(m::AbstractMonitor) = ()
 
 contract(::Type{<:AbstractMonitor}) = (required=(update!,),
-    optional=(fields, setup, row, row_units, outputs, finish!, checkpoint_state, restore_state!, accumulates))
+    optional=(fields, setup, row, table, row_units, outputs, finish!, checkpoint_state, restore_state!, accumulates))
 
 finish!(m::AbstractMonitor, region) = nothing
 
@@ -148,9 +158,10 @@ _label(n, d) = d === nothing ? String(n) : "$n [$d]"
 _series_header(io, ::CSV, labels) = println(io, join(labels, ','))
 _series_header(io, ::TXT, labels) = nothing
 _series_header(io, ::TextTable, labels) = println(io, join(lpad.(labels, _COLUMN), ' '))
-_series_line(io, ::CSV, t, vals) = println(io, join((t, vals...), ','))
-_series_line(io, ::TXT, t, vals) = println(io, join((t, vals...), ' '))
-_series_line(io, ::TextTable, t, vals) = println(io, join(lpad.(string.((t, vals...)), _COLUMN), ' '))
+_series_line(io, f, t, vals) = _line(io, f, (t, vals...))
+_line(io, ::CSV, vals) = println(io, join(vals, ','))
+_line(io, ::TXT, vals) = println(io, join(vals, ' '))
+_line(io, ::TextTable, vals) = println(io, join(lpad.(string.(vals), _COLUMN), ' '))
 
 # NEW SECTION. Monitors as the driver keeps them
 
@@ -236,8 +247,19 @@ function _update_monitor!(s::Scheduled, r, sim)
     _started(s.start, c) && !_stopped(s.stop, c) || return
     due = due!(s.due, c)
     (due || accumulates(typeof(s.monitor))) && update!(s.monitor, r)
-    due && _row!(s, r, sim)
+    due && (_row!(s, r, sim); _table!(s, r, sim))
     nothing
+end
+
+function _table!(s, r, sim)
+    t = table(s.monitor, r)
+    (t === nothing || !is_root(r)) && return
+    path = joinpath(sim.directory, "postProcessing", monitor_name(s.monitor), string(r.clock.step) * _extension(s.format))
+    mkpath(dirname(path))
+    open(path, "w") do io
+        _series_header(io, s.format, first.(t))
+        foreach(j -> _line(io, s.format, map(c -> last(c)[j], t)), eachindex(last(first(t))))
+    end
 end
 
 function _row!(s, r, sim)

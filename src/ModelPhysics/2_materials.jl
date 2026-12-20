@@ -231,8 +231,11 @@ function derived!(m::Bound{<:TwoPhaseMixture})
 end
 function _mixture!(rho, nu, α, a, b)
     ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
-    @. rho = blend(ρa, ρb, α)
-    @. nu = blend(μa, μb, α)/rho
+    # one launch for both: the mixture is updated on every pass
+    foreach_cell(rho) do i
+        rho[i] = blend(ρa, ρb, α[i])
+        nu[i] = blend(μa, μb, α[i])/rho[i]
+    end
 end
 
 _conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))

@@ -32,23 +32,6 @@ function _polyMesh_mismatch(polyMeshDir, mesh)
     return nothing
 end
 
-# the counts can match while the cells are numbered differently (e.g. after reorder_mesh!):
-# a sample of the internal faces in the files must join neighbouring cells of the mesh
-function _polyMesh_order_mismatch(polyMeshDir, mesh)
-    owner = FoamMesh.read_owner(joinpath(polyMeshDir, "owner"), Int, Float64)
-    neighbour = FoamMesh.read_neighbour(joinpath(polyMeshDir, "neighbour"), Int, Float64)
-    backend = _get_backend(mesh)
-    ranges = get_data(mesh.cell_faces_range, backend)
-    neighbours = get_data(mesh.cell_neighbours, backend)
-    n = count(>(0), neighbour) # padded boundary entries (-1 in the file) are not internal faces
-    for f ∈ unique(round.(Int, range(1, n, length=min(n, 1000))))
-        o, nb = owner[f], neighbour[f]
-        (o > length(ranges) || nb > length(ranges)) && return true
-        nb ∈ view(neighbours, ranges[o]) || return true
-    end
-    false
-end
-
 # zones list cells, faces or points by number, so a renumbered mesh invalidates them
 function _warn_stale_zones(polyMeshDir)
     for name ∈ ("cellZones", "faceZones", "pointZones")
@@ -62,23 +45,26 @@ end
 # mesh, so the case polyMesh must be rewritten in that mesh's order when it is partitioned
 function _sync_polyMesh_order(mesh::Mesh3; dir="constant/polyMesh")
     all(name -> isfile(joinpath(dir, name)), ("points", "faces", "owner", "neighbour", "boundary")) || return nothing
-    isnothing(_polyMesh_mismatch(dir, mesh)) && _polyMesh_order_mismatch(dir, mesh) || return nothing
+    l = FoamLayout(mesh)
+    isnothing(_polyMesh_mismatch(dir, mesh)) && !_foam_mesh_matches(dir, l) || return nothing
     @info "Rewriting $dir in the cell order of the reordered mesh."
     _warn_stale_zones(dir)
-    write_foam_mesh(dirname(dirname(dir)), FoamLayout(mesh))
+    write_foam_mesh(dirname(dirname(dir)), l)
 end
 _sync_polyMesh_order(mesh; dir="constant/polyMesh") = nothing
 
 """
     initialise_writer(::OpenFOAM, mesh)
 
-Writes `mesh` to `constant/polyMesh` (binary, upper-triangular face order) and an empty `XCALibre.foam` for ParaView;
-returns the writer of the time directories.
+Writes `mesh` to `constant/polyMesh` (binary, upper-triangular face order) unless the polyMesh there already is this
+mesh, and an empty `XCALibre.foam` for ParaView; returns the writer of the time directories.
 """
 function initialise_writer(::OpenFOAM, mesh::AbstractMesh)
     touch("XCALibre.foam")
     l = FoamLayout(mesh)
-    isdir("constant/polyMesh") && _warn_stale_zones("constant/polyMesh")
+    dir = joinpath("constant", "polyMesh")
+    _foam_mesh_matches(dir, l) && return FoamWriter(l)
+    isdir(dir) && (@warn "Replacing $dir, which is not the simulation mesh."; _warn_stale_zones(dir))
     write_foam_mesh(".", l)
     FoamWriter(l)
 end
@@ -94,12 +80,10 @@ function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffi
     path = mkpath(joinpath(w.dir, timedir))
     l = w.layout
     cells, points = by_location(args)
-    for (label, f, rest...) ∈ points
-        _write_point_field(joinpath(path, label), f, l, timedir, _written_units((label, f, rest...)))
-    end
+    foreach(a -> write_foam_point_field(joinpath(path, a[1]), _host_parts(a[2]), l; location=timedir, units=_written_units(a)), points)
     for a ∈ cells
         label, f = a[1], a[2]
-        bcs = suffix == "" ? _postprocess_bcs(BCs, label, f, l) : _field_bcs(BCs, label, l)
+        bcs = suffix == "" ? _postprocess_bcs(BCs, label, f) : _field_bcs(BCs, label)
         write_foam_field(joinpath(path, label), _host_parts(f), l; location=timedir, units=_written_units(a),
             entry=(p, _) -> _bc_entry(bcs, p))
     end
@@ -125,36 +109,19 @@ function _write_uniform_time(path, timedir, iteration, time, dt)
     end
 end
 
-# NEW SECTION: point fields and patch entries
-
-# a point field: calculated on each patch, as its type on processor and empty patches
-function _write_point_field(path, f, l, location, units)
-    comps = map(c -> _point_values(l, Float64.(Array(c.values))), Fields.parts(f))
-    n = length(comps)
-    open(path, "w") do io
-        write(io, _foam_header(replace(_class(n, true), "vol" => "point"), location, basename(path); label=8sizeof(_int(l))))
-        write(io, _foam_dimensions(units))
-        write(io, "internalField   nonuniform List<$(_element(n))>")
-        _bin_list(io, _interleaved(comps, :))
-        println(io, ";\nboundaryField\n{")
-        foreach(p -> println(io, "\t", p.name, "\n\t{\n\t\ttype ", p.type == "patch" ? "calculated" : p.type, ";\n\t}"), l.patches)
-        println(io, "}")
-    end
-end
+# NEW SECTION: patch entries
 
 # A field without boundary conditions of its own (density, MeshWave wall distance) is written zero-gradient
-_field_bcs(BCs, label, l) = hasproperty(BCs, Symbol(label)) ? getproperty(BCs, Symbol(label)) : ()
+_field_bcs(BCs, label) = hasproperty(BCs, Symbol(label)) ? getproperty(BCs, Symbol(label)) : ()
 
 # post-processed fields take the patch types of p (scalars) or U (vectors), tensors zero-gradient
-function _postprocess_bcs(BCs, label, field, l)
+function _postprocess_bcs(BCs, label, field)
     name = field isa ScalarField ? :p : field isa VectorField ? :U : nothing
-    !isnothing(name) && hasproperty(BCs, name) ? getproperty(BCs, name) : _field_bcs(BCs, label, l)
+    !isnothing(name) && hasproperty(BCs, name) ? getproperty(BCs, name) : _field_bcs(BCs, label)
 end
 
-# a patch's type and body from its condition (OpenFOAM patch type); processor patches and patches without a
-# condition carry their values
+# a patch's type and body from its condition (OpenFOAM patch type); a patch without a condition carries its values
 function _bc_entry(bcs, p)
-    p.type == "processor" && return (type="processor", body="")
     i = findfirst(bc -> patch_index(bc) == p.index, bcs)
     isnothing(i) && return (type="zeroGradient", body="")
     t = foam_patch_type(bcs[i])

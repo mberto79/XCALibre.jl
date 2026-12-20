@@ -58,6 +58,24 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     (; algorithm, schemes, solvers, boundaries, time) = config
     next = Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial=FromSimulation(sim)); kw...)
     @test temperature(TB, next) == ref
+
+    # or from its OpenFOAM output, every field or one; an OpenFOAM case in ASCII reads the same
+    cd(shared_dir()) do
+        run!(Simulation(model, config; kw..., output=Output(format=OpenFOAM(), every=Iterations(20))))
+        dir = joinpath("results", "2.00000000")
+        for initial ∈ (FromFile(dir), (T=FromFile(dir),))
+            @test temperature(TB, Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time, initial); kw...)) == ref
+        end
+        if TB.name === :cpu
+            ascii = mkpath("ascii")
+            write(joinpath(ascii, "T"), "FoamFile\n{\n    format      ascii;\n    class       volScalarField;\n    object      T;\n}\n" *
+                "internalField   nonuniform List<scalar>\n$(length(ref))\n(\n$(join(string.(ref), '\n'))\n)\n;\nboundaryField\n{\n}\n")
+            @test temperature(TB, Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time,
+                initial=FromFile(ascii)); kw...)) == ref
+            @test_throws "FromFile: " Simulation(model, Configuration(; algorithm, schemes, solvers, boundaries, time,
+                initial=FromFile("nowhere")); kw...)
+        end
+    end
 end
 
 # NEW SECTION: stops

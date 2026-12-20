@@ -44,9 +44,9 @@ _check_restart(region, checkpoint, r) = throw(ArgumentError("restart takes nothi
     "checkpoint directory (\"checkpoints/<step>\") or an OpenFOAM output time (its directory or its time), got $r"))
 
 _layout(sim) = _layout(sim.checkpoint, sim)
-_layout(::Nothing, sim) = checkpoint_layout(_mesh(sim))
+_layout(::Nothing, sim) = FoamLayout(_mesh(sim); ghosts=true)
 function _layout(ck::Checkpointing, sim)
-    ck.layout === nothing && (ck.layout = checkpoint_layout(_mesh(sim)))
+    ck.layout === nothing && (ck.layout = FoamLayout(_mesh(sim); ghosts=true))
     ck.layout
 end
 
@@ -150,27 +150,23 @@ checkpoint records; `nothing` on one rank.
 """
 global_numbers(mesh) = nothing
 
-# a rank's part of a checkpoint is its local mesh, ghost cells included: whole arrays come back as written
-checkpoint_layout(mesh) = FoamLayout(mesh)
-
 _write_global_numbers(dir, ::Nothing, layout) = nothing
-function _write_global_numbers(dir, g, layout)
-    for (file, v) ∈ (("cellProcAddressing", g.cells), ("faceProcAddressing", g.faces[layout.faces]))
-        open(joinpath(dir, file), "w") do io
-            write(io, _foam_header("labelList", "constant/polyMesh", file; label=64))
-            _bin_list(io, Int64.(v) .- 1)
-        end
-    end
+# cells from 0; faces from 1, signed by orientation, as OpenFOAM's procAddressing; faces only when numbered
+function _write_global_numbers(dir, g, l)
+    write_foam_labels(joinpath(dir, "cellProcAddressing"), g.cells .- 1, l)
+    faces = g.faces[l.faces]
+    all(>(0), faces) && write_foam_labels(joinpath(dir, "faceProcAddressing"), [l.flip[k] ? -f : f for (k, f) ∈ enumerate(faces)], l)
 end
 
 # `f()` on every rank: an error on one is an error on all, so no rank waits for one that failed
-function _on_ranks(f, sim, what)
+_on_ranks(f, sim::Simulation, what) = _on_ranks(f, _mesh(sim), what)
+function _on_ranks(f, mesh, what)
     res, err = try
         f(), nothing
     catch e
         nothing, e
     end
-    failed = combine_flags(_mesh(sim), UInt8(err !== nothing)) != 0
+    failed = combine_flags(mesh, UInt8(err !== nothing)) != 0
     err === nothing || throw(err)
     failed && error("$what failed on another rank")
     res
@@ -306,15 +302,14 @@ struct OutputRestart
     dir::String
 end
 
-"""
-    read_output!(mesh, dir, fields; cell)
-
-Reads, of `fields` (`name => field` pairs of `state_fields`), those the OpenFOAM output time directory
-`dir` holds: cell fields (`cell=true`, ghost values exchanged) or face fields. Returns `(; step, time, dt)`
-of its `uniform/time` and `read`, the names read. Implemented for the decomposed output of a distributed mesh.
-"""
-read_output!(mesh, dir, fields; cell) = throw(ArgumentError(
-    "restart: $dir is OpenFOAM output, a restart source of a distributed run only (decomposed, binary)"))
+# of `fields` (`name => field` pairs), those the OpenFOAM time directory `dir` holds: cell fields (ghosts exchanged)
+# or face fields; `(; step, time, dt)` of its uniform/time and `read`, the names read
+function read_output!(mesh, dir, fields; cell)
+    read = _on_ranks(() -> read_foam_fields!(dir, fields, FoamLayout(mesh); cell), mesh, "restart")
+    cell && isempty(read) && error("restart: $dir holds none of the fields of this simulation")
+    cell && foreach(((_, f),) -> exchange!(mesh, f), read)
+    (; read_foam_time(dir)..., read=Set{Symbol}(first.(read)))
+end
 
 # before start!: the cell fields and the clock, without time history; the names read
 function _put_fields!(sim, r::OutputRestart)

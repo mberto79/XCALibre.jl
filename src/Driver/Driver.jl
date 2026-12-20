@@ -24,7 +24,7 @@ using XCALibre.Equations
 using XCALibre.ModelPhysics: Physics, declare, Steady
 using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
-    read_foam_field, write_foam_mesh, _foam_header, _bin_list, write_json
+    read_foam_field, read_foam_fields!, read_foam_time, write_foam_mesh, write_foam_labels, write_json
 import TOML
 import DataAPI: describe # one function with DataFrames' describe
 using ScopedValues: with

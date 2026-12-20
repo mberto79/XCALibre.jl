@@ -36,6 +36,7 @@ include("VTK/VTK_binary.jl")
 include("OpenFOAM/OpenFOAM_types.jl")
 include("OpenFOAM/OpenFOAM_writer.jl")
 include("OpenFOAM/OpenFOAM_binary.jl")
+include("OpenFOAM/OpenFOAM_reader.jl")
 
 include("JSON/JSON_writer.jl")
 

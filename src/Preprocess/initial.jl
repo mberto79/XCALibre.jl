@@ -1,4 +1,4 @@
-export Box, Sphere, PotentialFlow, FromSimulation
+export Box, Sphere, PotentialFlow, FromSimulation, FromFile
 
 """
     Box(lo, hi; inside, outside=0.0)
@@ -59,4 +59,15 @@ any backend; the face fluxes are then rebuilt from these fields, and the fields 
 """
 struct FromSimulation{S}
     sim::S
+end
+
+"""
+    FromFile(dir)
+
+Initial values read from the OpenFOAM time directory `dir`, the output of `Output(format=OpenFOAM())` or an OpenFOAM
+case on the same mesh (binary or ASCII): `initial = FromFile(dir)` starts every cell field the directory holds, or
+per field, `initial = (U = FromFile(dir), p = 0)`. A decomposed run reads its `processor<rank>` part beside `dir`.
+"""
+struct FromFile
+    dir::String
 end

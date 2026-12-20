@@ -205,7 +205,7 @@ end
     end
 end
 
-# NEW SECTION: restart from decomposed OpenFOAM output (distributed, 3D only), no time history: one Euler step, logged
+# NEW SECTION: restart from OpenFOAM output (serial or decomposed), no time history: one Euler step, logged
 # resumed at K, the run retraces the straight run's last K steps: the time path (PISO) and turbulence fields (SST);
 # the resumed run never ran steps 1:K
 const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
@@ -232,8 +232,8 @@ function restart_case(; transient, sst, iterations, every)
     model, config, (; runtime=Runtime(; iterations, dt=transient ? 2e-4 : nothing), output=Output(; format=OpenFOAM(), every))
 end
 
-if is_distributed(TB)
-    @testset "restart retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
+if TB.name !== :cuda
+    @testset "restart from OpenFOAM output retraces the straight run: $name" for (name, transient, sst) ∈ (("PISO", true, false),
             ("SIMPLE k-omega SST", false, true))
         K, N = 4, 8
         cd(shared_dir()) do
@@ -246,7 +246,7 @@ if is_distributed(TB)
             solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
             @test isequal(solution(resumed), solution(straight))
             @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
-            D.MPI.Comm_rank(TB.comm) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
+            (is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0) == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))
         end
     end
 end

@@ -59,14 +59,16 @@ struct FoamLayout{M}
     points::Vector{Int}
 end
 
-# the layout the OpenFOAM writer, the checkpoints and the readers share
-function FoamLayout(mesh::AbstractMesh)
+# the layout the OpenFOAM writer, the checkpoints and the readers share; `ghosts` (a decomposed mesh) every local cell
+function FoamLayout(mesh::AbstractMesh; ghosts=false)
     m = Mesh._host_mesh(mesh)
     nb, nf = length(m.boundary_cellsID), length(m.face_area)
-    patches = [(name=String(b.name), faces=Int(first(b.IDs_range)):Int(last(b.IDs_range)), type="patch", index=i, extra="")
-        for (i, b) ∈ enumerate(m.boundaries)]
-    FoamLayout(m, length(m.cell_volume), nb+1:nf, patches, 1:length(m.node_coords))
+    FoamLayout(m, length(m.cell_volume), nb+1:nf, foam_patches(m), 1:length(m.node_coords))
 end
+
+# the mesh's own patches
+foam_patches(m) = [(name=String(b.name), faces=Int(first(b.IDs_range)):Int(last(b.IDs_range)), type="patch", index=i,
+    extra="") for (i, b) ∈ enumerate(m.boundaries)]
 
 # `internal` the mesh faces between written cells; `patches` with mesh faces, written in this order
 function FoamLayout(m, n_cells, internal, patches, points)
@@ -92,6 +94,20 @@ _neighbour(l, k) = (c = l.host.face_ownerCells[l.faces[k]]; l.flip[k] ? c[1] : c
 _point_values(l::FoamLayout, v) = v[l.points]
 _point_values(l::FoamLayout{<:Mesh2}, v) = (w = v[l.points]; [w; w])
 
+# the written point of each mesh node (0 for a node not written)
+_point_labels(l) = (label = zeros(Int, length(l.host.node_coords)); label[l.points] = eachindex(l.points); label)
+
+# owner of each written face (the 2D front and back faces last) and neighbour of each internal face, from 1
+_foam_owner(l) = [[_owner(l, k) for k ∈ eachindex(l.faces)]; l.host isa Mesh2 ? repeat(1:l.n_cells; inner=2) : Int[]]
+_foam_neighbour(l) = [_neighbour(l, k) for k ∈ 1:l.n_internal]
+
+# a labelList file of the mesh integer type
+function write_foam_labels(path, values, l::FoamLayout; location="constant/polyMesh", note=nothing)
+    I = _int(l)
+    open(io -> (write(io, _foam_header("labelList", location, basename(path); label=8sizeof(I), note)); _bin_list(io, I.(values))),
+        path, "w")
+end
+
 # constant/polyMesh of `l` under `dir`, binary, labels of the mesh integer type
 function write_foam_mesh(dir, l::FoamLayout)
     I = _int(l)
@@ -104,11 +120,8 @@ function write_foam_mesh(dir, l::FoamLayout)
     offsets = I[0; cumsum(length.(faces))]
     open(io -> (write(io, hdr("faceCompactList", "faces")); _bin_list(io, offsets);
         _bin_list(io, I[i - 1 for f ∈ faces for i ∈ f])), joinpath(pm, "faces"), "w")
-    owner = I[_owner(l, k) - 1 for k ∈ eachindex(l.faces)]
-    l.host isa Mesh2 && append!(owner, I.(repeat(0:l.n_cells-1; inner=2)))
-    open(io -> (write(io, hdr("labelList", "owner")); _bin_list(io, owner)), joinpath(pm, "owner"), "w")
-    neighbour = I[_neighbour(l, k) - 1 for k ∈ 1:l.n_internal]
-    open(io -> (write(io, hdr("labelList", "neighbour")); _bin_list(io, neighbour)), joinpath(pm, "neighbour"), "w")
+    write_foam_labels(joinpath(pm, "owner"), _foam_owner(l) .- 1, l; note)
+    write_foam_labels(joinpath(pm, "neighbour"), _foam_neighbour(l) .- 1, l; note)
     open(joinpath(pm, "boundary"), "w") do io
         println(io, _foam_header("polyBoundaryMesh", "constant/polyMesh", "boundary"; binary=false))
         println(io, length(l.patches), "\n(")
@@ -123,8 +136,7 @@ end
 
 # points and the point labels of each written face, outward from its written owner
 function _foam_geometry(m::Mesh3, l)
-    label = zeros(Int, length(m.node_coords))
-    label[l.points] = eachindex(l.points)
+    label = _point_labels(l)
     faces = [(ids = label[m.face_nodes[m.face_nodes_range[f]]]; l.flip[k] ? reverse(ids) : ids) for (k, f) ∈ enumerate(l.faces)]
     m.node_coords[l.points], faces
 end
@@ -132,8 +144,7 @@ end
 # a 2D mesh one cell thick: each edge a quad, each cell a back and a front face
 function _foam_geometry(m::Mesh2, l)
     xy = m.node_coords[l.points]
-    label = zeros(Int, length(m.node_coords))
-    label[l.points] = eachindex(l.points)
+    label = _point_labels(l)
     N = length(xy)
     dz = sqrt(minimum(m.cell_volume))
     points = [xy; [p + SVector(0, 0, dz) for p ∈ xy]]
@@ -154,36 +165,35 @@ end
 
 # NEW SECTION. Field files
 
-_class(n, cell) = string(cell ? "vol" : "surface", n == 1 ? "Scalar" : n == 3 ? "Vector" : n == 6 ? "SymmTensor" :
+_class(n, kind) = string(kind, n == 1 ? "Scalar" : n == 3 ? "Vector" : n == 6 ? "SymmTensor" :
     n == 9 ? "Tensor" : throw(ArgumentError("no OpenFOAM field has $n components")), "Field")
 _element(n) = n == 1 ? "scalar" : n == 3 ? "vector" : n == 6 ? "symmTensor" : "tensor"
 # one element per value (a list counts elements), components interleaved as OpenFOAM stores vectors and tensors
 _interleaved(comps, idx) = (n = length(comps); T = eltype(first(comps));
     collect(reinterpret(SVector{n,T}, vec(permutedims(reduce(hcat, [c[idx] for c ∈ comps]))))))
 
-# values of written faces `ks`: a face field's own (negated where flipped when `oriented`), or a cell field's on the
-# far side of each face (the neighbour across a processor face, the owner at a boundary)
-_face_values(comps, l, ks; cell, oriented) = cell ?
-    _interleaved(comps, [max(l.host.face_ownerCells[l.faces[k]]...) for k ∈ ks]) :
+# values of written faces `ks`: a face field's own (negated where flipped when `oriented`), or a cell field's at the
+# owner (OpenFOAM evaluates processor and calculated patches again when it reads)
+_face_values(comps, l, ks; cell, oriented) = cell ? _interleaved(comps, [_owner(l, k) for k ∈ ks]) :
     _interleaved([oriented ? [l.flip[k] ? -c[l.faces[k]] : c[l.faces[k]] for k ∈ ks] : c[l.faces[ks]] for c ∈ comps], :)
 
-# the patch entry of a checkpoint field
-restart_entry(p, cell) = (type=cell ? "zeroGradient" : "calculated", body="")
+# the patch entry of a field without conditions
+_default_entry(p, cell) = (type=cell ? "zeroGradient" : "calculated", body="")
 
 # component arrays `comps` (host, one element type) of a cell or face field as a binary field file of time `location`;
 # `entry(patch, cell)` each patch's type and body (an empty body writes the values); `oriented`: a flux
-function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units=nothing, oriented=false, entry=restart_entry)
+function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units=nothing, oriented=false, entry=_default_entry)
     T = eltype(first(comps))
     n = length(comps)
     open(path, "w") do io
-        write(io, _foam_header(_class(n, cell), location, basename(path); label=8sizeof(_int(l)), scalar=8sizeof(T)))
+        write(io, _foam_header(_class(n, cell ? "vol" : "surface"), location, basename(path); label=8sizeof(_int(l)), scalar=8sizeof(T)))
         oriented && !cell && println(io, "oriented        oriented;")
         write(io, _foam_dimensions(units))
         write(io, "internalField   nonuniform List<$(_element(n))>")
         _bin_list(io, cell ? _interleaved(comps, 1:l.n_cells) : _face_values(comps, l, 1:l.n_internal; cell, oriented))
         println(io, ";\nboundaryField\n{")
         for p ∈ l.patches
-            e = p.type == "empty" ? (type="empty", body="") : entry(p, cell)
+            e = p.type ∈ ("empty", "processor") ? (type=p.type, body="") : entry(p, cell)
             print(io, "\t", p.name, "\n\t{\n\t\ttype ", e.type, ";\n", e.body)
             if isempty(e.body) && e.type != "empty"
                 write(io, "\t\tvalue nonuniform List<$(_element(n))>")
@@ -197,19 +207,29 @@ function write_foam_field(path, comps, l::FoamLayout; cell=true, location, units
     nothing
 end
 
-# the `n` component arrays (element type `T`, as written) of a field written in `layout`: the written cells, or every
-# mesh face (a flipped face negated when `oriented`)
-function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true, oriented=false) where T
-    lists = _read_foam_lists(path, SVector{n,T})
-    vals = reinterpret(T, cell ? first(lists) : reduce(vcat, lists; init=SVector{n,T}[]))
-    m = cell ? l.n_cells : length(l.faces)
-    length(vals) == n*m || error("$path holds $(length(vals) ÷ n) values, the mesh has $m $(cell ? "cells" : "faces")")
-    comps = [Vector{T}(undef, cell ? m : length(l.host.face_area)) for _ ∈ 1:n]
-    for k ∈ 1:m, c ∈ 1:n
-        v = vals[n*(k - 1) + c]
-        cell ? (comps[c][k] = v) : (comps[c][l.faces[k]] = oriented && l.flip[k] ? -v : v)
+# node values: calculated on each patch, as its type on processor and empty patches
+function write_foam_point_field(path, comps, l::FoamLayout; location, units=nothing)
+    comps = map(c -> _point_values(l, c), comps)
+    n = length(comps)
+    open(path, "w") do io
+        write(io, _foam_header(_class(n, "point"), location, basename(path); label=8sizeof(_int(l)), scalar=8sizeof(eltype(first(comps)))))
+        write(io, _foam_dimensions(units))
+        write(io, "internalField   nonuniform List<$(_element(n))>")
+        _bin_list(io, _interleaved(comps, :))
+        println(io, ";\nboundaryField\n{")
+        foreach(p -> println(io, "\t", p.name, "\n\t{\n\t\ttype ", p.type == "patch" ? "calculated" : p.type, ";\n\t}"), l.patches)
+        println(io, "}")
     end
-    comps
+end
+
+# whether `dir` holds the polyMesh of `l`: its point count and face connectivity (other entries, such as patch types
+# or zones, are the user's)
+function _foam_mesh_matches(dir, l::FoamLayout)
+    all(n -> isfile(joinpath(dir, n)), ("points", "faces", "owner", "neighbour", "boundary")) || return false
+    _foam_declared_count(joinpath(dir, "points")) == length(_point_values(l, l.points)) || return false
+    owner = FoamMesh.read_owner(joinpath(dir, "owner"), Int, Float64)
+    neighbour = FoamMesh.read_neighbour(joinpath(dir, "neighbour"), Int, Float64)
+    owner == _foam_owner(l) && filter(>(0), neighbour) == _foam_neighbour(l) # padded entries (-1) are not faces
 end
 
 # OpenFOAM utilities refuse a field without the entry; an undeclared field is written dimensionless

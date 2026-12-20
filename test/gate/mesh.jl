@@ -194,17 +194,17 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
             mktempdir() do dir
                 cd(dir) do
                     IOFormats.initialise_writer(OpenFOAM(), tet)
-                    @test !IOFormats._polyMesh_order_mismatch("constant/polyMesh", tet)
+                    @test IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(tet))
                     # reorder_mesh! leaves the files alone; the writer replaces them before writing
                     reordered = reorder_mesh!(deepcopy(tet))
-                    @test IOFormats._polyMesh_order_mismatch("constant/polyMesh", reordered)
+                    @test !IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(reordered))
                     IOFormats.initialise_writer(OpenFOAM(), reordered)
                     back = FOAM3D_mesh("constant/polyMesh")
                     @test back.cell_volume ≈ reordered.cell_volume && consistent_connectivity(back)
-                    @test !IOFormats._polyMesh_order_mismatch("constant/polyMesh", reordered)
+                    @test IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(reordered))
                     # partitioning rewrites them too, since decomposed output indexes the partitioned mesh
                     again = reorder_mesh!(deepcopy(tet); method=:morton)
-                    @test IOFormats._polyMesh_order_mismatch("constant/polyMesh", again)
+                    @test !IOFormats._foam_mesh_matches("constant/polyMesh", IOFormats.FoamLayout(again))
                     partition_mesh(again, 2; dir="parts")
                     @test FOAM3D_mesh("constant/polyMesh").cell_volume ≈ again.cell_volume
                 end
@@ -302,21 +302,26 @@ if TB.name === :cpu
                 @test [f.ownerCells for f ∈ mesh.faces] == [f.ownerCells for f ∈ ref.faces]
                 @test [c.volume for c ∈ mesh.cells] == [c.volume for c ∈ ref.cells]
                 @test [b.IDs_range for b ∈ mesh.boundaries] == [b.IDs_range for b ∈ ref.boundaries]
-                @test !quiet(() -> XCALibre.IOFormats._polyMesh_order_mismatch(dir, mesh))
+                @test quiet(() -> XCALibre.IOFormats._foam_mesh_matches(dir, XCALibre.IOFormats.FoamLayout(mesh)))
             end
         end
 
         @testset "OpenFOAM writer: an OpenFOAM mesh comes back in its own order, at its precision, over any files there" begin
+            quiet(f) = redirect_stdout(f, devnull)
             mktempdir() do dir
                 cd(dir) do
                     mkpath(joinpath("constant", "polyMesh"))
                     foreach(n -> write(joinpath("constant", "polyMesh", n), "sentinel-$n"), ("points", "faces", "owner"))
-                    quiet(f) = redirect_stdout(f, devnull)
                     quiet(() -> XCALibre.initialise_writer(OpenFOAM(), foam3))
                     back = quiet(() -> FOAM3D_mesh(joinpath("constant", "polyMesh")))
                     @test getproperty.(back.nodes, :coords) == getproperty.(foam3.nodes, :coords)
                     @test [f.ownerCells for f ∈ back.faces] == [f.ownerCells for f ∈ foam3.faces]
                 end
+                # in an OpenFOAM case whose polyMesh is the simulation's, the user's files (patch types, zones) stay
+                case = mkpath(joinpath(dir, "case", "constant", "polyMesh"))
+                foreach(n -> cp(joinpath(foam_cavity, n), joinpath(case, n)), readdir(foam_cavity))
+                cd(() -> quiet(() -> XCALibre.initialise_writer(OpenFOAM(), foam3)), joinpath(dir, "case"))
+                @test all(n -> read(joinpath(case, n)) == read(joinpath(foam_cavity, n)), readdir(foam_cavity))
             end
         end
 

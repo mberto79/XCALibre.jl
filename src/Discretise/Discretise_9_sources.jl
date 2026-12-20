@@ -12,7 +12,7 @@ Adapt.adapt_structure(to, s::PointSource{N}) where N = PointSource{N}(adapt(to, 
 
 # whether cell i is in the group of a source (its `group` the group index after bind); everywhere without one
 @inline in_group(src, ::Nothing, i) = true
-Base.@propagate_inbounds in_group(src, groups, i) = groups[i] == src.group
+Base.@propagate_inbounds in_group(src, groups, i) = in_cellgroup(groups, i, src.group)
 
 # the implicit coefficient of a vector unknown on its solved components: on a 2D mesh z is not solved, so its
 # coefficient stays out of the diagonal x and y share

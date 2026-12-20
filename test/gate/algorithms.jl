@@ -231,13 +231,15 @@ end
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
 # lid-driven cavity steady by t = 4 at Δt 100 times apart; CrankNicolson takes 3 passes at Co 3.2, no cpiso! row (undamped acoustics)
 const CAV = test_mesh_2d(16, 16)
+const CAV_ZONE = add_cellgroup!(test_mesh_2d(16, 16), :zone, Circle([0.5, 0.5], 0.25))
 
-function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1)
-    m = backend_mesh(tb, CAV)
+function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1, zone=false)
+    m = backend_mesh(tb, zone ? CAV_ZONE : CAV)
     cpiso = alg === :cpiso
+    sources = zone ? (U=(RotatingZone(:zone; omega=2, axis=(0, 0, 1), origin=(0.5, 0.5, 0)),),) : (;)
     model = Physics(time=Transient(), flow=cpiso ? Compressible() : Incompressible(),
         material=cpiso ? IdealGas(cp=1005.0, gamma=1.4, nu=0.05, kappa=PrandtlNumber(0.7)) : Newtonian(nu=0.05),
-        energy=cpiso ? SensibleEnthalpy(Tref=288.15) : Isothermal(), domain=m)
+        energy=cpiso ? SensibleEnthalpy(Tref=288.15) : Isothermal(), sources=sources, domain=m)
     w = [0.0, 0.0, 0.0]
     walls = (:left, :right, :bottom, :top)
     bcs = (U=[Wall(:left, w), Wall(:right, w), Wall(:bottom, w), Dirichlet(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ walls])
@@ -265,6 +267,12 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(
         @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
         @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025
     end
+end
+
+# the old fluxes of the face correction are relative to the frame, its interpolated part absolute
+TB.name === :cpu && @testset "piso cavity with a rotating zone: steady state independent of Δt" begin
+    coarse, fine = (cavity(TB, dt, Euler(), :piso; zone=true) for dt ∈ (0.2, 0.02))
+    @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
 end
 
 if TB.name === :cpu
@@ -499,4 +507,14 @@ is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame
     UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Uf.x.values, Uf.y.values, Uf.z.values), mesh.face_area, mesh.face_normal)]
     @test Array(sim[:mdotf].values) ≈ ρf .* (UfS .- frame)
     @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
+end
+
+is_distributed(TB) || @testset "rotating zone: refused by Godunov; rothalpy work on the enthalpy only" begin
+    m, c, k = godunov(TB; iterations=1)
+    zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
+    mesh = backend_mesh(TB, add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008)))
+    model = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, mesh)
+    @test_throws "relative to its frame" Simulation(model, c; k...)
+    h, e = (first(zone_case(compressible; flow=Compressible(), energy)) for energy ∈ (SensibleEnthalpy, InternalEnergy))
+    @test length(XCALibre.Simulate.implied_sources(zone, h, :he)) == 1 && isempty(XCALibre.Simulate.implied_sources(zone, e, :he))
 end

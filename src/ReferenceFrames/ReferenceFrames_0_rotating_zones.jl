@@ -25,8 +25,13 @@ function RotatingZone(group::Symbol; omega, axis, origin=(0, 0, 0), kwargs...)
 end
 units(::Type{<:RotatingZone}) = (omega=SI.frequency, axis=SI.dimensionless, origin=SI.distance)
 
-angular_velocity(z) = float(z.omega)*normalize(SVector{3}(float.(z.axis)))
-origin(z) = SVector{3}(float.(z.origin))
+# the rotating frame in precision T: Ω and the origin; f(x) is the velocity Ω × (x - origin) of the frame at x
+struct Frame{V}
+    Ω::V
+    origin::V
+end
+Frame(z::RotatingZone, T) = Frame(SVector{3,T}(z.omega*normalize(SVector{3}(float.(z.axis)))), SVector{3,T}(z.origin))
+@inline (f::Frame)(x) = f.Ω × (x - f.origin)
 
 # NEW SECTION: the momentum source
 
@@ -44,37 +49,37 @@ ModelFramework.dependencies(::Type{<:Coriolis{G,V,Val{:rho}}}) where {G,V} = (rh
 
 function Equations.bind_source(z::RotatingZone, region, b, φ, N)
     ρ = ModelPhysics.momentum_density(ModelFramework.params(region.models.flow))
-    Equations.bind_source(Coriolis(z.group, angular_velocity(z), isnothing(ρ) ? nothing : Val(ρ)), region, b, φ, N)
+    Ω = Frame(z, value_type(region_mesh(region))).Ω
+    Equations.bind_source(Coriolis(z.group, Ω, isnothing(ρ) ? nothing : Val(ρ)), region, b, φ, N)
 end
 
 # NEW SECTION: the energy source
 
-# -(Ω × r)·∇p, the work of the pressure on the frame, with which the total enthalpy keeps the rothalpy
-struct RothalpyWork{G,V} <: AbstractSource
+# -(Ω × r)·∇p, the work of the pressure on the frame, with which the total enthalpy keeps the rothalpy; the internal
+# energy, which carries no kinetic energy, takes none
+struct RothalpyWork{G,F} <: AbstractSource
     group::G
-    Ω::V
-    origin::V
+    frame::F
 end
 ModelFramework.dependencies(::Type{<:RothalpyWork}) = (gradp=grad(:p),)
 @inline ModelFramework.source(w::RothalpyWork, cell, data, step) =
-    (-(w.Ω × (data.centre[cell] - w.origin)) ⋅ data.gradp[cell], zero(eltype(w.Ω)))
+    (-w.frame(data.centre[cell]) ⋅ data.gradp[cell], zero(eltype(w.frame.Ω)))
 
 function Simulate.implied_sources(z::RotatingZone, m::Physics, name)
     (isnothing(m.flow) || isnothing(m.energy)) && return ()
+    ModelFramework.params(m.energy) isa SensibleEnthalpy || return ()
     name === ModelPhysics.energy_variable(ModelFramework.params(m.energy)) || return ()
-    (RothalpyWork(z.group, angular_velocity(z), origin(z)),)
+    (RothalpyWork(z.group, Frame(z, value_type(m.domain))),)
 end
 
 # NEW SECTION: the frame flux
 
 Simulate.moves_frame(::RotatingZone) = true
 function Simulate.frame_flux!(flux, z::RotatingZone, mesh)
-    T = eltype(flux.values)
-    k, groups, Ω, x0 = cellgroup_index(mesh, z.group), mesh.cell_group, SVector{3,T}(angular_velocity(z)), SVector{3,T}(origin(z))
+    k, groups, u = cellgroup_index(mesh, z.group), mesh.cell_group, Frame(z, eltype(flux.values))
     (; face_ownerCells, face_centre, face_normal, face_area) = mesh
     v = flux.values
     foreach_face(flux) do f
-        c = face_ownerCells[f]
-        (groups[c[1]] == k || groups[c[2]] == k) && (v[f] = (Ω × (face_centre[f] - x0)) ⋅ (face_area[f]*face_normal[f]))
+        in_cellgroup(groups, face_ownerCells[f], k) && (v[f] = u(face_centre[f]) ⋅ (face_area[f]*face_normal[f]))
     end
 end

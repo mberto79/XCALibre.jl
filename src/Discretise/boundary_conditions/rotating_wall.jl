@@ -29,7 +29,7 @@ adapt_value(value::RotatingWallValue, mesh) = begin
     (; centre, axis, omega) = value
     @assert length(centre) == 3 "Centre must be provided as a vector e.g. [0,0,0]"
     @assert length(axis) == 3 "axis must be provided as a vector e.g. [1,0,0]"
-    RotatingWallValue(centre=SVector{3,F}(centre), axis=SVector{3,F}(axis), omega=F(omega))
+    RotatingWallValue(centre=SVector{3,F}(centre), axis=SVector{3,F}(normalize(SVector{3}(float.(axis)))), omega=F(omega))
 end
 
 function RotatingWall(name::Symbol; centre, axis, rpm=nothing, omega=nothing)

@@ -12,6 +12,7 @@ using XCALibre.ModelPhysics
 import XCALibre.Equations
 using XCALibre.Equations: grad
 import XCALibre.Simulate
+using XCALibre.Simulate: region_mesh
 
 include("ReferenceFrames_0_rotating_zones.jl")
 

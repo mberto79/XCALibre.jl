@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, n_owned_cells, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -13,6 +13,8 @@ export validate_single_precision_mesh
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
 value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+# cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
+n_owned_cells(mesh) = length(mesh.cells)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3

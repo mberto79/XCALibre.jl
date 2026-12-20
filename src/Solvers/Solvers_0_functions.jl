@@ -21,14 +21,11 @@ flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif
 flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof, v.frame))
 
 # (ψ_f⋅S_f - frame_f) ρ_f: relative to the frame flux when given, times ρ_f when given
-flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing) =
-    launch!(_flux!, length(phif), phif, psif, rhof, frame, mesh.faces)
-
-@kernel function _flux!(phif, psif, rhof, frame, faces)
-    i = @index(Global)
-    @inbounds begin
-        (; area, normal) = faces[i]
-        phif.values[i] = _times(_relative(psif[i] ⋅ (area*normal), frame, i), rhof, i)
+function flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing)
+    (; face_area, face_normal) = mesh
+    v = phif.values
+    foreach_face(phif) do i
+        @inbounds v[i] = _times(_relative(psif[i] ⋅ (face_area[i]*face_normal[i]), frame, i), rhof, i)
     end
 end
 @inline _relative(ϕ, ::Nothing, i) = ϕ
@@ -130,15 +127,19 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     nothing
 end
 
-# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ, with ϕᵏ the volume fluxes (ṁᵏ/ρᵏ_f of a mass flux)
+# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ, with ϕᵏ the absolute volume fluxes (ṁᵏ/ρᵏ_f of a mass flux), as w is absolute
 _old_face_flux(::Nothing, d, rDf, a0, a) =
-    rDf.values, Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), map(m -> m.values, d.m0)...))
+    rDf.values, Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), _volume_fluxes(d.m0, nothing, d.frame)...))
 function _old_face_flux((_, _, faces, rhofs), d, rDf, a0, a)
     c = map(f -> f.values, faces)
-    Base.broadcasted(old_face_coefficient, Ref(a), a0, c...), Base.broadcasted(OldSum(a), map((cₖ, ϕ) -> Base.broadcasted(*, cₖ, ϕ), c, _volume_fluxes(d.m0, rhofs))...)
+    Base.broadcasted(old_face_coefficient, Ref(a), a0, c...),
+        Base.broadcasted(OldSum(a), map((cₖ, ϕ) -> Base.broadcasted(*, cₖ, ϕ), c, _volume_fluxes(d.m0, rhofs, d.frame))...)
 end
+_volume_fluxes(m0, rhofs, frame) = map(ϕ -> _absolute(ϕ, frame), _volume_fluxes(m0, rhofs))
 _volume_fluxes(m0, ::Nothing) = map(m -> m.values, m0)
 _volume_fluxes(m0, rhofs) = map((m, ρ) -> Base.broadcasted(/, m.values, ρ.values), m0, rhofs)
+_absolute(ϕ, ::Nothing) = ϕ
+_absolute(ϕ, frame) = Base.broadcasted(+, ϕ, frame.values)
 # the coefficient of θ_f from the old levels, whose face memory it bounds: each of a₁, |a₂| (BDF2) within Schur stability
 @inline old_face_coefficient(a, a0, c...) = max(OldSum(a)(c...), map((aₖ, cₖ) -> abs(aₖ)*cₖ, Base.tail(a), Base.tail(c))...)/a0
 

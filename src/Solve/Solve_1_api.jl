@@ -588,8 +588,6 @@ global_sum(v, mesh) = v
 global_min(v, mesh) = v
 global_max(v, mesh) = v
 
-# cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
-n_owned_cells(mesh) = length(mesh.cells)
 # the owned entries of a per-cell array (ghost entries come from partial face lists)
 owned_cells(v, mesh) = view(v, 1:n_owned_cells(mesh))
 

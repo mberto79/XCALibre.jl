@@ -1,5 +1,5 @@
 export AbstractShape, Box, Rectangle, Sphere, Circle, Cylinder, Cone, inside
-export add_cellgroup!, cellgroups, cellgroup, cellgroup_index
+export add_cellgroup!, cellgroups, cellgroup, cellgroup_index, in_cellgroup
 
 # NEW SECTION: analytic shapes
 
@@ -172,13 +172,14 @@ The cell groups of `mesh`: `name => (; cells, volume)` with the cell count and t
 this rank owns on a distributed mesh).
 """
 function cellgroups(mesh)
-    n = owned_cells(mesh)
+    n = n_owned_cells(mesh)
     g, V = Array(mesh.cell_group)[1:n], Array(mesh.cell_volume)[1:n]
     [name => (cells=count(==(k), g), volume=sum(V[g .== k]; init=zero(eltype(V)))) for (k, name) ∈ enumerate(mesh.groups)]
 end
 
-# the cells a rank owns lead the cell arrays
-owned_cells(mesh) = length(mesh.cell_volume)
+# whether cell i, or a face by its pair of cells, is in group k: a face is when either cell is
+@inline in_cellgroup(groups, i::Integer, k) = groups[i] == k
+@inline in_cellgroup(groups, c::SVector{2}, k) = in_cellgroup(groups, c[1], k) || in_cellgroup(groups, c[2], k)
 
 # the index of group `name` in the cell-to-group array; a missing name is an error listing the groups
 function cellgroup_index(mesh, name::Symbol)

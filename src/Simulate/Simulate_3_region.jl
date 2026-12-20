@@ -250,6 +250,10 @@ user_sources(::Nothing, name) = ()
 # every field given sources has an equation that took them
 function check_sources(r::Region)
     solved = unique(e.name for e ∈ r.equations if hasproperty(e, :name))
+    # a source moving the frame of its cells binds the frame flux once a velocity flux reads it
+    any(moves_frame, Iterators.flatten(values(case_sources(r.models)))) && !haskey(r.bound, (:frame_flux,)) &&
+        throw(ArgumentError("a rotating zone needs face fluxes relative to its frame, which this algorithm does not " *
+            "form: use SIMPLE, PISO, CSIMPLE or CPISO"))
     for (n, s) ∈ pairs(case_sources(r.models))
         isempty(s) || n ∈ r.sourced || throw(ArgumentError("sources given for `$n`, which no equation of the case solves; " *
             "the solved fields are " * join(solved, ", ")))

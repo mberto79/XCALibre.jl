@@ -2,7 +2,7 @@
 
 # what ddt_correction! of a momentum equation reads, made at bind: old levels of its unknown, of its Time-term
 # coefficient and of its mass flux (`previous_levels` of the scheme), work arrays and the faces it corrects
-struct DdtCorrection{T,U,R,M,C,V,W,S,K,P}
+struct DdtCorrection{T,U,R,M,C,V,W,S,K,P,F}
     scheme::T
     U0::U       # (old(U, 1), ...)
     rho0::R     # old levels of the Time coefficient
@@ -14,6 +14,7 @@ struct DdtCorrection{T,U,R,M,C,V,W,S,K,P}
     phi::S
     mask::K     # faces corrected: interior and the owning faces of connections
     pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
+    frame::F    # the frame flux the old fluxes are relative to (rotating zones), else nothing
 end
 
 _transient(::Nothing) = false
@@ -45,5 +46,5 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     backend = _get_backend(mesh)
     DdtCorrection(s, levels(time_term.phi), rhos, m0, coefficients, VectorField(mesh),
         FaceVectorField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
-        (adapt(backend, parents), adapt(backend, partners)))
+        (adapt(backend, parents), adapt(backend, partners)), frame_flux(region))
 end

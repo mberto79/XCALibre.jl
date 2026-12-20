@@ -17,7 +17,7 @@ end
 
 The vector field `field` in cylindrical components about `axis` through `origin`: radial, tangential (positive turning
 about `axis` by the right-hand rule) and axial, written with the results as the field `name`; on the axis the radial
-and tangential components are zero. The polar view of a rotating zone ([`RotatingZone`](@ref)). Given to
+and tangential components are zero. The polar view of a rotating zone ([`RotatingZone`](@ref XCALibre.ReferenceFrames.RotatingZone)). Given to
 `Simulation(model, config; monitors=...)`.
 """
 CylindricalVelocity(field=:U; axis, origin=(0, 0, 0), name="Up", start=nothing, stop=nothing, every=nothing) =

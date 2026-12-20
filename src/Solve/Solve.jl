@@ -19,6 +19,7 @@ using Krylov
 using XCALibre.Multithread
 import XCALibre.Multithread: XVector, _foreach_chunk, _reduce_chunks, _active_backend, _acc_type
 using XCALibre.Mesh
+import XCALibre.Mesh: n_owned_cells
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, InSI, Removed08

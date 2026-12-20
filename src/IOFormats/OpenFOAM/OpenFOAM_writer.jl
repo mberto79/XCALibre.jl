@@ -1,7 +1,7 @@
 
-# zones list cells, faces or points by number, so a renumbered mesh invalidates them
+# zones list faces or points by number, so a renumbered mesh invalidates them; cellZones are the mesh's cell groups
 function _warn_stale_zones(polyMeshDir)
-    for name ∈ ("cellZones", "faceZones", "pointZones")
+    for name ∈ ("faceZones", "pointZones")
         file = joinpath(polyMeshDir, name)
         isfile(file) && something(_foam_declared_count(file), 0) > 0 &&
             @warn "$file refers to the previous numbering of the mesh and is no longer valid."

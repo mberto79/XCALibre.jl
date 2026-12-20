@@ -359,3 +359,32 @@ function read_points(file_path, scale, TI, TF)
     end
     return points
 end
+
+# the cell zones of `cellZones`, ascii or binary, as name => 1-based cells; none without the file
+function read_cellzones(file_path)
+    isfile(file_path) || return Pair{Symbol,Vector{Int}}[]
+    b = read(file_path)
+    binary = occursin(r"format\s+binary", String(b[1:something(findfirst(==(UInt8('}')), b), length(b))]))
+    lb = (m = match(r"label=(\d+)", String(copy(b[1:min(end, 2000)])))) === nothing ? 32 : parse(Int, m[1])
+    zones = Pair{Symbol,Vector{Int}}[]
+    for r ∈ findall(codeunits("cellLabels"), b)
+        brace = findprev(==(UInt8('{')), b, first(r))
+        name = split(String(b[1:brace-1]))[end]
+        q = last(findnext(codeunits("List<label>"), b, last(r)))
+        while isspace(Char(b[q+1])); q += 1; end
+        p = q + 1
+        while isdigit(Char(b[q+1])); q += 1; end
+        n = parse(Int, String(b[p:q]))
+        q = findnext(==(UInt8('(')), b, q)
+        cells = if binary
+            v = Vector{lb == 64 ? Int64 : Int32}(undef, n)
+            copyto!(reinterpret(UInt8, v), 1, b, q + 1, n * sizeof(eltype(v)))
+            Int.(v)
+        else
+            parse.(Int, split(String(b[q+1:findnext(==(UInt8(')')), b, q)-1])))
+        end
+        length(cells) == n || throw(ArgumentError("cell zone $name of $file_path lists $(length(cells)) cells, expected $n"))
+        push!(zones, Symbol(_foam_name(name)) => cells .+ 1)
+    end
+    zones
+end

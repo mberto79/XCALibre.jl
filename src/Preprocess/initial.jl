@@ -1,39 +1,21 @@
-export Box, Sphere, PotentialFlow, FromSimulation, FromFile
+export PotentialFlow, FromSimulation, FromFile
 
-"""
-    Box(lo, hi; inside, outside=0.0)
-
-An initial value, `Configuration(initial=(alpha = Box(...),))`: `inside` at the cells whose centre lies in
-the axis-aligned box from corner `lo` to corner `hi` (bounds included), `outside` elsewhere.
-"""
-struct Box{L,H,I,O}
-    lo::L
-    hi::H
+# an initial value: `inside` at the cells whose centre lies in `shape` (bounds included), `outside` elsewhere
+struct ShapeValue{S,I,O}
+    shape::S
     inside::I
     outside::O
 end
-Box(lo, hi; inside, outside=zero(inside)) = Box(SVector{3}(float.(lo)), SVector{3}(float.(hi)), _value(inside), _value(outside))
-units(::Type{<:Box}) = (lo=SI.distance, hi=SI.distance, inside=SI.of_field, outside=SI.of_field)
-(b::Box)(x) = all(b.lo .<= x .<= b.hi) ? b.inside : b.outside
-
-"""
-    Sphere(centre, radius; inside, outside=0.0)
-
-An initial value: `inside` at the cells whose centre lies within `radius` of `centre` (bound included),
-`outside` elsewhere. A centre of two coordinates gives a circle in the x-y plane.
-"""
-struct Sphere{V,R,I,O}
-    centre::V
-    radius::R
-    inside::I
-    outside::O
-end
-Sphere(centre, radius; inside, outside=zero(inside)) =
-    Sphere(SVector{length(centre)}(float.(centre)), float(radius), _value(inside), _value(outside))
-units(::Type{<:Sphere}) = (centre=SI.distance, radius=SI.distance, inside=SI.of_field, outside=SI.of_field)
-(s::Sphere{<:SVector{N}})(x) where N = norm(x[SOneTo(N)] - s.centre) <= s.radius ? s.inside : s.outside
+Mesh.shape_value(shape; inside, outside=zero(inside)) = ShapeValue(shape, _value(inside), _value(outside))
+units(::Type{<:ShapeValue}) = (inside=SI.of_field, outside=SI.of_field)
+units(::Type{<:Union{Box,Rectangle}}) = (lo=SI.distance, hi=SI.distance)
+units(::Type{<:Sphere}) = (centre=SI.distance, radius=SI.distance)
+units(::Type{<:Circle}) = (centre=SI.distance, radius=SI.distance, inner=SI.distance)
+units(::Type{<:Cylinder}) = (p1=SI.distance, p2=SI.distance, radius=SI.distance, inner=SI.distance)
+units(::Type{<:Cone}) = (p1=SI.distance, p2=SI.distance, r1=SI.distance, r2=SI.distance)
+(v::ShapeValue)(x) = inside(v.shape, x) ? v.inside : v.outside
 _value(x::Number) = float(x)
-_value(x::AbstractVector) = SVector{3}(float.(x))
+_value(x::AbstractVector) = Mesh._point(x)
 
 """
     PotentialFlow(; ncorrectors=0, from_rest=true)

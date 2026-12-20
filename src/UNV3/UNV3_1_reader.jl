@@ -139,7 +139,13 @@ function read_UNV3(unv_mesh; scale=1.0, integer::Type{I}=Int64, float::Type{F}=F
         end
     end
     
-    return points, faces, cells, boundaryElements
+    # a group of cell elements is a cell group, its cells numbered after the faces
+    is_volume(b) = !isempty(b.facesID) && all(>(face_counter), b.facesID)
+    for b ∈ boundaryElements
+        is_volume(b) || all(<=(face_counter), b.facesID) || throw(ArgumentError("UNV group $(b.name) mixes faces and cells"))
+    end
+    cellgroups = [Symbol(b.name) => b.facesID .- face_counter for b ∈ boundaryElements if is_volume(b)]
+    return points, faces, cells, filter(!is_volume, boundaryElements), cellgroups
 end
 
 # UTILITY AND AUXILIARY FUNCTIONS

@@ -220,7 +220,7 @@ function warn_lagged_reads(algorithm, models)
     end
 end
 
-# a dependency of a model: a registry entry, or the bound gradient of `grad(:φ)`, shared with every reader
+# a dependency of a model: a registry entry, or the gradient of `grad(:φ)` its owner refreshes (else bound privately)
 _dependency(d, region, model) = registered(region, registry_name(d), model)
 _dependency(d::Equations.GradDescription{Symbol}, region, model) = first(Equations.dependency(d, region, Bindings(region), model))
 function registered(region, name, model)

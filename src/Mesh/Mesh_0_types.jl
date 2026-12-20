@@ -240,11 +240,14 @@ Adapt.adapt_structure(to, x::CellArrays) = _rewrap(x, (adapt(to, x.centre), adap
     adapt(to, x.nodes_range), adapt(to, x.faces_range)))
 Adapt.adapt_structure(to, x::NodeArrays) = _rewrap(x, (adapt(to, x.coords), adapt(to, x.cells_range)))
 
+# no cell in a group: the cell-to-group array of a mesh read without groups
+_no_groups(like, n) = fill!(similar(like, n), zero(eltype(like)))
+
 # normal signs are only ±1, so one byte each
 _nsign(x::AbstractArray{Int8}) = x
 _nsign(x::AbstractArray) = Int8.(x)
 
-struct Mesh2{VV, VTF, VR, VO, VI, VS, VB} <: AbstractMesh
+struct Mesh2{VV, VTF, VR, VO, VI, VS, VB, VG} <: AbstractMesh
     cell_centre::VV      # cell centroid coordinates
     cell_volume::VTF     # cell volumes
     cell_nodes_range::VR # range of each cell's nodes in cell_nodes
@@ -271,17 +274,20 @@ struct Mesh2{VV, VTF, VR, VO, VI, VS, VB} <: AbstractMesh
     boundary_cells::VI   # owner cells of boundary faces, each once (derived)
     boundary_cell_faces_range::VR # range of each boundary cell's faces in boundary_cell_faces
     boundary_cell_faces::VI # boundary face IDs grouped by owner cell, ascending within a cell
+    cell_group::VI       # index in `groups` of each cell's cell group, 0 for none
+    groups::VG           # cell group names
     function Mesh2(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
         face_gDiff, boundaries, nodes, node_cells, boundary_cellsID,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces,
+        cell_group=_no_groups(cell_neighbours, length(cells)), groups=Symbol[])
         c, f, n, s = _soa(cells), _soa(faces), _soa(nodes), _nsign(cell_nsign)
         fields = (c.centre, c.volume, c.nodes_range, c.faces_range, cell_nodes, cell_faces,
             cell_neighbours, s, f.nodes_range, f.ownerCells, f.centre, f.normal, f.e, f.area, f.delta,
             f.weight, face_nodes, face_gDiff, boundaries, n.coords, n.cells_range, node_cells,
             boundary_cellsID,
-            boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+            boundary_cells, boundary_cell_faces_range, boundary_cell_faces, cell_group, groups)
         new{typeof(f.centre), typeof(f.area), typeof(f.nodes_range), typeof(f.ownerCells),
-            typeof(cell_nodes), typeof(s), typeof(boundaries)}(fields...)
+            typeof(cell_nodes), typeof(s), typeof(boundaries), typeof(groups)}(fields...)
     end
 end
 
@@ -298,15 +304,17 @@ Adapt.adapt_structure(to, m::Mesh2) = Mesh2(adapt(to, m.cells), adapt(to, m.cell
     adapt(to, m.cell_faces), adapt(to, m.cell_neighbours), adapt(to, m.cell_nsign), adapt(to, m.faces),
     adapt(to, m.face_nodes), adapt(to, m.face_gDiff), adapt(to, m.boundaries), adapt(to, m.nodes),
     adapt(to, m.node_cells), adapt(to, m.boundary_cellsID),
-    adapt(to, m.boundary_cells), adapt(to, m.boundary_cell_faces_range), adapt(to, m.boundary_cell_faces))
+    adapt(to, m.boundary_cells), adapt(to, m.boundary_cell_faces_range), adapt(to, m.boundary_cell_faces),
+    adapt(to, m.cell_group), m.groups)
 
 Mesh2(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-      boundaries, nodes, node_cells, boundary_cellsID) = Mesh2(
+      boundaries, nodes, node_cells, boundary_cellsID, grouping...) = Mesh2(
     cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-    face_gDiff_coefficients(faces), boundaries, nodes, node_cells, boundary_cellsID, boundary_cell_faces(boundary_cellsID)...)
+    face_gDiff_coefficients(faces), boundaries, nodes, node_cells, boundary_cellsID, boundary_cell_faces(boundary_cellsID)...,
+    grouping...)
 
 """
-    struct Mesh3{VV, VTF, VR, VO, VI, VS, VB} <: AbstractMesh
+    struct Mesh3{VV, VTF, VR, VO, VI, VS, VB, VG} <: AbstractMesh
 
 3D unstructured mesh. `Mesh2` has identical fields. Each cell, face and node property is stored as
 its own array; `mesh.cells`, `mesh.faces` and `mesh.nodes` return views that index as `Cell`,
@@ -345,7 +353,7 @@ Kernels that add boundary-face contributions to cells loop over `boundary_cells`
 over its faces in `boundary_cell_faces`, so every cell sums its faces in one fixed order: results
 do not depend on the thread count or the scheduling.
 """
-struct Mesh3{VV, VTF, VR, VO, VI, VS, VB} <: AbstractMesh
+struct Mesh3{VV, VTF, VR, VO, VI, VS, VB, VG} <: AbstractMesh
     cell_centre::VV      # cell centroid coordinates
     cell_volume::VTF     # cell volumes
     cell_nodes_range::VR # range of each cell's nodes in cell_nodes
@@ -372,17 +380,20 @@ struct Mesh3{VV, VTF, VR, VO, VI, VS, VB} <: AbstractMesh
     boundary_cells::VI   # owner cells of boundary faces, each once (derived)
     boundary_cell_faces_range::VR # range of each boundary cell's faces in boundary_cell_faces
     boundary_cell_faces::VI # boundary face IDs grouped by owner cell, ascending within a cell
+    cell_group::VI       # index in `groups` of each cell's cell group, 0 for none
+    groups::VG           # cell group names
     function Mesh3(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
         face_gDiff, boundaries, nodes, node_cells, boundary_cellsID,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces,
+        cell_group=_no_groups(cell_neighbours, length(cells)), groups=Symbol[])
         c, f, n, s = _soa(cells), _soa(faces), _soa(nodes), _nsign(cell_nsign)
         fields = (c.centre, c.volume, c.nodes_range, c.faces_range, cell_nodes, cell_faces,
             cell_neighbours, s, f.nodes_range, f.ownerCells, f.centre, f.normal, f.e, f.area, f.delta,
             f.weight, face_nodes, face_gDiff, boundaries, n.coords, n.cells_range, node_cells,
             boundary_cellsID,
-            boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+            boundary_cells, boundary_cell_faces_range, boundary_cell_faces, cell_group, groups)
         new{typeof(f.centre), typeof(f.area), typeof(f.nodes_range), typeof(f.ownerCells),
-            typeof(cell_nodes), typeof(s), typeof(boundaries)}(fields...)
+            typeof(cell_nodes), typeof(s), typeof(boundaries), typeof(groups)}(fields...)
     end
 end
 
@@ -401,12 +412,14 @@ Adapt.adapt_structure(to, m::Mesh3) = Mesh3(adapt(to, m.cells), adapt(to, m.cell
     adapt(to, m.cell_faces), adapt(to, m.cell_neighbours), adapt(to, m.cell_nsign), adapt(to, m.faces),
     adapt(to, m.face_nodes), adapt(to, m.face_gDiff), adapt(to, m.boundaries), adapt(to, m.nodes),
     adapt(to, m.node_cells), adapt(to, m.boundary_cellsID),
-    adapt(to, m.boundary_cells), adapt(to, m.boundary_cell_faces_range), adapt(to, m.boundary_cell_faces))
+    adapt(to, m.boundary_cells), adapt(to, m.boundary_cell_faces_range), adapt(to, m.boundary_cell_faces),
+    adapt(to, m.cell_group), m.groups)
 
 Mesh3(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-      boundaries, nodes, node_cells, boundary_cellsID) = Mesh3(
+      boundaries, nodes, node_cells, boundary_cellsID, grouping...) = Mesh3(
     cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-    face_gDiff_coefficients(faces), boundaries, nodes, node_cells, boundary_cellsID, boundary_cell_faces(boundary_cellsID)...)
+    face_gDiff_coefficients(faces), boundaries, nodes, node_cells, boundary_cellsID, boundary_cell_faces(boundary_cellsID)...,
+    grouping...)
 
 Base.show(io::IO, mesh::AbstractMesh) = begin
     if typeof(mesh) <: Mesh2

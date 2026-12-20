@@ -76,7 +76,7 @@ function _reorder_mesh!(mesh, method)
         length(mesh.node_cells), length(mesh.cell_faces)))
 
     # cells
-    for a ∈ (mesh.cell_centre, mesh.cell_volume, mesh.cell_nodes_range, mesh.cell_faces_range)
+    for a ∈ (mesh.cell_centre, mesh.cell_volume, mesh.cell_nodes_range, mesh.cell_faces_range, mesh.cell_group)
         _permute!(a, perm, done)
     end
     _reorder_lists!(mesh.cell_nodes, mesh.cell_nodes_range, buffer, n -> inperm[n])

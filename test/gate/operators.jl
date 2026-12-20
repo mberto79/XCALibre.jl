@@ -194,6 +194,14 @@ end
 struct Uniform <: AbstractFieldSource end
 XCALibre.ModelFramework.update!(::Uniform, S, data, clock) = (S.values .= 3.0; nothing)
 heater(x, t) = x[1] < 0.5 ? 500.0 : 0.0
+struct GroupSink{G} <: AbstractSource
+    group::G
+end
+@inline XCALibre.ModelFramework.source(s::GroupSink, cell, data, step) = (0.0, -1.0)
+struct GroupFill{G} <: AbstractFieldSource
+    group::G
+end
+XCALibre.ModelFramework.update!(::GroupFill, S, data, clock) = (S.values .= 3.0; nothing)
 struct GradReader <: AbstractModel end
 XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
 XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
@@ -674,7 +682,7 @@ if TB.name === :cpu
         @test_throws ArgumentError Equation(Si(ConstantVector(1.0, 1.0, 1.0), ScalarField(mesh)) == 0; kw...)
     end
 
-    @testset "user sources: Su V on the right, -Sp V on the diagonal; a 2D vector Sp shares the x, y diagonal; unknown field refused" begin
+    @testset "user sources: Su V on the right, -Sp V on the diagonal; a 2D vector Sp shares the x, y diagonal; a group restricts; unknown field refused" begin
         test_source(Drag(1.0); field=:U) # same specialisation as the rows below
         function rows(case, name, srcs)
             model, config, kw = case()
@@ -687,14 +695,16 @@ if TB.name === :cpu
             diag(dense(name === :U ? e.eqn.equation.A0 : e.eqn.equation.A)), b, m, sim
         end
         a0, b0, m, _ = rows(conduction_case, :T, ())
-        a1, b1, _, sim = rows(() -> (c = conduction_case(); (with_models(c[1], (GradReader(),)), c[2:3]...)), :T,
-            (HeatSink(2.0), Uniform(), heater))
+        hot = Box([0, 0, -1], [0.5, 0.5, 1])
+        a1, b1, _, sim = rows(() -> (c = conduction_case(); add_cellgroup!(c[1].domain, :hot, hot);
+            (with_models(c[1], (GradReader(),)), c[2:3]...)), :T, (HeatSink(2.0), Uniform(), heater, GroupSink(:hot), GroupFill(:hot)))
         V, x = m.cells.volume, m.cells.centre
         gT = first(filter(s -> s isa D.PointSource, only(sim.region.equations).eqn.model.sources)).data.gT
         # no owner binds ∇T here: each reader refreshes a gradient of its own
         @test gT isa Grad && only(filter(b -> b.params isa GradReader, sim.algorithm.models)).gT isa Grad
-        @test a1 - a0 ≈ 2*8000 .* V
-        @test b1[1] - b0[1] ≈ [(2gT[i][1] + 3 + heater(x[i], 0.0))*V[i] for i ∈ eachindex(V)]
+        in_hot = x .∈ Ref(hot) # GroupSink adds V to the diagonal there, GroupFill 3V to the right
+        @test a1 - a0 ≈ (2*8000 .+ in_hot) .* V
+        @test b1[1] - b0[1] ≈ [(2gT[i][1] + 3 + heater(x[i], 0.0) + 3in_hot[i])*V[i] for i ∈ eachindex(V)]
         # Sp = -(1, 2, 5): z is not solved on a 2D mesh, so the shared diagonal is 2V and (2 - 1)V U_x is explicit
         a0, b0, m, sim = rows(cavity_case, :U, ())
         a1, b1, _, _ = rows(cavity_case, :U, (Drag(1.0),))

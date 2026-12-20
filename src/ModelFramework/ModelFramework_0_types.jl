@@ -20,6 +20,10 @@ A source `S = Su + Sp·φ` of the equation of a solved field, given in `Physics(
 - a field source, an `AbstractFieldSource` with `update!(src, S, data, clock)` filling the explicit cell field `S`
   before each assembly (batched work such as network inference).
 
+A source with a field `group` (a type parameter, given a cell group's name) acts in that cell group only
+(`add_cellgroup!`); the name becomes the group's index at bind. The key `continuity` gives a source of the continuity
+equation, `alpha` one of the volume fraction.
+
 `test_source(src)` checks the contract (`XCALibre.Testing`); template `docs/templates/source_template.jl`.
 """
 abstract type AbstractSource end

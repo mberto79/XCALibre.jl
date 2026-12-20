@@ -132,17 +132,18 @@ if TB.name === :cpu
     end
 
     # the MULES predictor α* takes the low-order flux of every face: water at the open top crosses it (α* missed the boundary
-    # faces: off by 8.5e-7 under the top at step 5)
+    # faces: off by 8.5e-7 under the top at step 5); and α⁰∇·ϕ, as the explicit solve
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha0, alpha_star, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; alpha0, alpha_star, phiLf, div_mdotf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        predictor = Array(alpha0.values) .- 1e-4 .* out ./ [c.volume for c ∈ mesh.cells]
+        α⁰ = Array(alpha0.values)
+        predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(div_mdotf.values))
         @test maxdiff(Array(alpha_star.values), predictor) < 1e-14
     end
 

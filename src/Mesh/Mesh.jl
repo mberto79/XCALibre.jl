@@ -18,5 +18,6 @@ include("Mesh_2_reorder.jl")
 
 include("Mesh_3_check.jl")
 include("Mesh_4_geometry.jl")
+include("Mesh_5_cellgroups.jl")
 
 end

@@ -8,7 +8,7 @@ Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
 gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
 With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
-gradient bound once on the region and shared with every other reader.
+gradient the owner of the field refreshes, else one bound for and refreshed by the reader.
 """
 grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ, limited, buffer)
 grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited, nothing)

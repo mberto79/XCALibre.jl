@@ -32,10 +32,10 @@ end
 
 # Type-parameter barrier keeps the build type-stable for non-default integer/float types.
 function _UNV3D_mesh(unv_mesh, scale, ::Type{TI}, ::Type{TF}) where {TI<:Integer, TF<:AbstractFloat}
-    local points, efaces, cells_UNV, boundaryElements
+    local points, efaces, cells_UNV, boundaryElements, cellgroups
     # geometry is always built in Float64; conversion to float_type happens after a cheap check
     t_parse = @elapsed begin
-        points, efaces, cells_UNV, boundaryElements = read_UNV3(
+        points, efaces, cells_UNV, boundaryElements, cellgroups = read_UNV3(
             unv_mesh; scale=scale, integer=TI, float=Float64)
     end
     @info "UNV file parsed in $(round(t_parse, digits=3)) seconds."
@@ -45,6 +45,7 @@ function _UNV3D_mesh(unv_mesh, scale, ::Type{TI}, ::Type{TF}) where {TI<:Integer
 
     t_build = @elapsed begin
         mesh = build_mesh(points, efaces, cells_UNV, boundaryElements, TI, TF)
+        foreach(((name, cells),) -> Mesh.add_cellgroup!(mesh, name, cells), cellgroups)
     end
 
     @info "Mesh constructed in $(round(t_build, digits=3)) seconds."

@@ -73,14 +73,14 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     l2g_owned = collect(GlobalInt, row_start:row_start+n_owned-1)
     orig_owned = orig === nothing ? l2g_owned : orig
 
-    # one record per interface face: owner centre, volume, global id, original id (ids exact in Float64)
-    recv = [Matrix{Float64}(undef, 6, length(fs)) for (_, fs) ∈ patches]
+    # one record per interface face: owner centre, volume, global id, original id (ids exact in Float64), group
+    recv = [Matrix{Float64}(undef, 7, length(fs)) for (_, fs) ∈ patches]
     reqs = MPI.Request[]
     for (i, (q, fs)) ∈ enumerate(patches)
-        send = Matrix{Float64}(undef, 6, length(fs))
+        send = Matrix{Float64}(undef, 7, length(fs))
         for (k, f) ∈ enumerate(fs)
             c = faces[f].ownerCells[1]
-            send[:, k] = [cells[c].centre..., cells[c].volume, l2g_owned[c], orig_owned[c]]
+            send[:, k] = [cells[c].centre..., cells[c].volume, l2g_owned[c], orig_owned[c], mesh.cell_group[c]]
         end
         push!(reqs, MPI.Irecv!(recv[i], comm; source=q, tag=17))
         push!(reqs, MPI.Isend(send, comm; dest=q, tag=17))
@@ -91,7 +91,7 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     issorted(first.(patches)) || error("processor patches of processor$rank are not in neighbour order")
     ghost_of = Dict{Int,Int}()
     gcells = eltype(cells)[]
-    l2g_ghost, owner_ghost, orig_ghost = GlobalInt[], TI[], GlobalInt[]
+    l2g_ghost, owner_ghost, orig_ghost, group_ghost = GlobalInt[], TI[], GlobalInt[], TI[]
     recv_ghosts = Vector{TI}[]
     for (i, (q, _)) ∈ enumerate(patches)
         r = recv[i]
@@ -102,7 +102,7 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
             k = col[g]
             push!(gcells, Cell(SVector{3,TF}(r[1, k], r[2, k], r[3, k]), TF(r[4, k]),
                 UnitRange{TI}(1, 0), UnitRange{TI}(1, 0)))
-            push!(l2g_ghost, g); push!(owner_ghost, q); push!(orig_ghost, GlobalInt(r[6, k]))
+            push!(l2g_ghost, g); push!(owner_ghost, q); push!(orig_ghost, GlobalInt(r[6, k])); push!(group_ghost, r[7, k])
             ghost_of[g] = n_owned + length(gcells)
         end
         push!(recv_ghosts, collect(TI, first_g:n_owned+length(gcells)))
@@ -144,7 +144,8 @@ function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
     end
 
     lmesh = Mesh3(all_cells, mesh.cell_nodes, new_cf, new_cn, new_cs, new_faces, mesh.face_nodes,
-        boundaries[1:nphys], mesh.nodes, mesh.node_cells, boundary_cellsID[1:nb])
+        boundaries[1:nphys], mesh.nodes, mesh.node_cells, boundary_cellsID[1:nb],
+        vcat(mesh.cell_group, group_ghost), copy(mesh.groups))
     n_ghost = length(gcells)
     partition = Partition(rank, MPI.Comm_size(comm), n_owned, n_ghost, vcat(l2g_owned, l2g_ghost),
         vcat(fill(TI(rank), n_owned), owner_ghost), row_start, row_start + n_owned - 1)

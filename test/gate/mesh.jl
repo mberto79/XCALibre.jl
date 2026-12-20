@@ -507,3 +507,61 @@ if TB.name === :cpu
         @test all(f.e ≈ (f.centre - centre(f, 1))/norm(f.centre - centre(f, 1)) for f ∈ faces[1:nb])
     end
 end
+
+# NEW SECTION: cell groups
+const CUBE = test_mesh_3d(4, 4, 4) # unit cube, cell centres at 0.125:0.25:0.875
+const FAN = Cylinder([0.5, 0.5, 0], [0.5, 0.5, 1], 0.3) # the 4 central cells of each of 4 layers
+grouped(mesh) = add_cellgroup!(deepcopy(mesh), :fan, FAN)
+
+@testset "cell groups" begin
+    if TB.name === :mpi
+        @testset "the partition carries the groups, ghost cells included" begin
+            m = getfield(backend_mesh(TB, grouped(CUBE)), :mesh)
+            @test m.groups == [:fan] && m.cell_group == [c ∈ FAN for c ∈ m.cell_centre]
+        end
+    end
+
+    if TB.name === :cpu
+        @testset "shapes: inside and outside points, combined shapes and predicates" begin
+            p = SVector(0.5, 0.5, 0.5)
+            @test p ∈ Box([0, 0, 0], [0.5, 1, 1]) && p + SVector(1e-9, 0, 0) ∉ Box([0, 0, 0], [0.5, 1, 1])
+            @test p ∈ Sphere([0.5, 0.5, 0], 0.6) && p ∉ Sphere([0.5, 0.5, 0], 0.4) && p ∈ Sphere([0.5, 0.6], 0.2) # 2D: a disc
+            @test p ∈ Rectangle([0, 0], [1, 1]) && p ∉ Rectangle([0.6, 0], [1, 1])
+            @test p ∈ Circle([0.5, 0.8], 0.4; inner=0.2) && p ∉ Circle([0.5, 0.6], 0.4; inner=0.2) # an annulus
+            @test p ∈ Cylinder([0, 0.5, 0.5], [1, 0.5, 0.5], 0.1) && SVector(1.1, 0.5, 0.5) ∉ Cylinder([0, 0.5, 0.5], [1, 0.5, 0.5], 0.1)
+            @test p ∉ Cylinder([0, 0.4, 0.5], [1, 0.4, 0.5], 0.3; inner=0.2)
+            cone = Cone([0, 0.5, 0.5], [1, 0.5, 0.5], 0.0, 0.2) # radius 0.1 at x = 0.5
+            @test SVector(0.5, 0.59, 0.5) ∈ cone && SVector(0.5, 0.61, 0.5) ∉ cone && SVector(0.9, 0.61, 0.5) ∈ cone
+            a, b = Box([0, 0, 0], [0.6, 1, 1]), Box([0.4, 0, 0], [1, 1, 1])
+            @test p ∈ a ∩ b && SVector(0.2, 0.5, 0.5) ∈ a ∪ b && SVector(0.2, 0.5, 0.5) ∉ a ∩ b && p ∉ setdiff(a, b)
+            @test inside(x -> x[3] > 0.4, p) && !inside(x -> x[3] > 0.6, p)
+            @test Box([0, 0, 0], [1, 1, 1]; inside=2.0)(p) == 2.0 # an initial value
+        end
+
+        @testset "a group holds the cells whose centre is inside; one group per cell; listing" begin
+            m = grouped(CUBE)
+            @test cellgroups(m) == [:fan => (cells=16, volume=0.25)] && length(cellgroup_cells(m, :fan)) == 16
+            add_cellgroup!(m, :core, setdiff(Box([0, 0, 0], [1, 1, 1]), FAN))
+            @test count(==(2), m.cell_group) == 48 && cellgroup(m, :core) == 2
+            @test_throws "belong to :fan already" add_cellgroup!(m, :more, Sphere([0.5, 0.5, 0.5], 0.3))
+            @test_throws "no cell centre lies in" add_cellgroup!(m, :none, Sphere([5, 5, 5], 0.1))
+            @test_throws "the mesh has :fan, :core" cellgroup(m, :fn)
+            m2 = add_cellgroup!(deepcopy(RQ), :disc, Circle([0.5, 0.1], 0.08))
+            perm = XCALibre.Mesh._reorder_mesh!(m2, :rcm)
+            @test perm !== nothing && m2.cell_group == [c ∈ Circle([0.5, 0.1], 0.08) for c ∈ m2.cell_centre]
+        end
+
+        @testset "groups are written and read as OpenFOAM cellZones" begin
+            m = grouped(CUBE)
+            mktempdir() do dir
+                cd(dir) do
+                    redirect_stdout(devnull) do
+                        XCALibre.initialise_writer(OpenFOAM(), m)
+                        back = FOAM3D_mesh(joinpath("constant", "polyMesh"))
+                        @test back.groups == [:fan] && back.cell_group == m.cell_group
+                    end
+                end
+            end
+        end
+    end
+end

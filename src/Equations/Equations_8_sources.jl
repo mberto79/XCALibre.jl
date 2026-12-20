@@ -14,11 +14,23 @@ bind_sources(::Nothing, name, phi, bindings, N) = ((), ())
 bind_source(f::Function, region, b, φ, N) = (PointSource{N}(FunctionSource(f), (; centre=region_mesh(region).cells.centre)), ())
 function bind_source(s::AbstractSource, region, b, φ, N)
     data, grads = source_data(s, region, b)
-    (PointSource{N}(s, data), grads)
+    src, groups = bind_group(s, region)
+    (PointSource{N}(src, data, groups), grads)
 end
 function bind_source(s::AbstractFieldSource, region, b, φ, N)
     data, grads = source_data(s, region, b)
-    (FieldSource(s, zero(φ), data), grads)
+    src, groups = bind_group(s, region)
+    (FieldSource(src, zero(φ), data, groups), grads)
+end
+
+# a source with a `group` field acts in that cell group only: the name becomes the group index, as a BC's patch, and
+# the source reads the cell-to-group array of the mesh
+function bind_group(s, region)
+    hasproperty(s, :group) && s.group isa Symbol || return (s, nothing)
+    mesh = region_mesh(region)
+    fieldtype(Base.typename(typeof(s)).wrapper, :group) === Symbol && throw(ArgumentError("$(nameof(typeof(s))) declares `group::Symbol`; " *
+        "give `group` a type parameter, which becomes the group index at bind (see ?AbstractSource)"))
+    (@set(s.group = cellgroup(mesh, s.group)), mesh.cell_group)
 end
 bind_source(s::AbstractSourceTerm, region, b, φ, N) = (s, ())
 bind_source(s, region, b, φ, N) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *

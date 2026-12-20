@@ -28,5 +28,6 @@ function FOAM3D_mesh(mesh_file; scale=1, unit=nothing, integer_type=Int32, float
         generate_mesh(foamdata, connectivity, integer_type, Float64)
     end
     Mesh.compute_geometry!(mesh) # OpenFOAM defines the face orientation
+    foreach(((name, cells),) -> Mesh.add_cellgroup!(mesh, name, cells), read_cellzones(joinpath(mesh_file, "cellZones")))
     return Mesh.convert_mesh_float(mesh, float_type)
 end

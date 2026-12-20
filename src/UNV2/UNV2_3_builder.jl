@@ -36,7 +36,14 @@ function _UNV2D_mesh(meshFile, scale, ::Type{TI}, ::Type{TF}) where {TI<:Integer
         scalePoints!(points, scale)
     end
     println("Generating mesh...")
-    mesh = build_mesh(points, elements, boundaryElements, TI, TF)
+    first_cell = first_2d_element(elements)
+    is_cells(b) = !isempty(b.elements) && all(>=(first_cell), b.elements)
+    for b ∈ boundaryElements
+        is_cells(b) || all(<(first_cell), b.elements) || throw(ArgumentError("UNV group $(b.name) mixes edges and cells"))
+    end
+    mesh = build_mesh(points, elements, filter(!is_cells, boundaryElements), TI, TF)
+    # a group of 2D elements is a cell group
+    foreach(b -> Mesh.add_cellgroup!(mesh, Symbol(b.name), b.elements .- (first_cell - 1)), filter(is_cells, boundaryElements))
     end
     println("Done! Execution time: ", @sprintf "%.6f" stats.time)
     println("Mesh ready!")

@@ -26,7 +26,7 @@ const CONVENTION_BUDGET = (
     mesh_traversal = 61,
     case_name = 152, # all of src/ from stage 6 step 3 (29 in solvers and models)
     matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
-    io_leak = 23,
+    io_leak = 20,
     geometry_leak = 1,
     duplicate_definition = 4,
 )

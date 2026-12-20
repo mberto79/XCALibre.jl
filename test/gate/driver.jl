@@ -436,7 +436,7 @@ if TB.name === :cpu
             ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), SI.velocity, "U").value, [10.0, 0, 0],
                 () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), SI.velocity, "U"), "U `value`"),
             ("vector mixing quantities and numbers", () -> to_si(Box([0, 0, 0]u"mm", [1, 2, 3]u"mm"; inside=1u"m/s"),
-                SI.velocity, "U").hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
+                SI.velocity, "U").shape.hi, [1e-3, 2e-3, 3e-3], () -> to_si(Dirichlet(:left, [1u"m/s", 0, 0]), SI.velocity, "U"),
                 "U `value` mixes quantities and bare numbers"),
             ("function", () -> to_si(DirichletFunction(:left, sample), SI.velocity, "U").value, sample,
                 () -> to_si(DirichletFunction(:left, (x, t, i) -> SVector(1, 0, 0)u"m/s"), SI.velocity, "U"),

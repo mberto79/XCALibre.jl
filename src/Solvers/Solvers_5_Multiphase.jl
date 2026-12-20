@@ -298,25 +298,30 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
 
     zero_boundary_faces!(phiAf, boundaries.alpha)
 
+    div!(Div(mdotf; mesh=model.domain, result=div_mdotf))
     mules_limit!(mp_model,
-                 phiAf, alpha_prev, phiLf, sources,
+                 phiAf, alpha_prev, phiLf, div_mdotf, sources,
                  Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
                  dt, mesh, config)
 
     @. alpha_fluxf.values = phiLf.values + phiAf.values
     div!(Div(alpha_fluxf; mesh=model.domain, result=div_alpha))
-    div!(Div(mdotf; mesh=model.domain, result=div_mdotf))
     explicit_solve!(alpha, alpha_prev, div_alpha, div_mdotf, sources, dt)
 
     interpolate!(mesh, alphaf, alpha, TVD(VanLeer()), mdotf, boundaries.alpha, time; grad=∇alpha)
     return nothing
 end
 
-# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ); with sources (Su + Sp α) as OpenFOAM's MULES::explicitSolve, Sp implicit
-explicit_solve!(α, α⁰, divαϕ, divϕ, ::Nothing, dt) = @. α.values = α⁰.values - dt*(divαϕ.values - α⁰.values*divϕ.values)
-explicit_solve!(α, α⁰, divαϕ, divϕ, s, dt) =
-    @. α.values = (α⁰.values + dt*(s.Su.values - divαϕ.values + α⁰.values*divϕ.values))/(1 - dt*s.Sp.values)
+# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ) with the sources Su + Sp α, Sp implicit, as OpenFOAM's MULES::explicitSolve
+function explicit_solve!(α, α⁰, divαϕ, divϕ, sources, dt)
+    @. α.values = α⁰.values - dt*(divαϕ.values - α⁰.values*divϕ.values)
+    implicit_sources!(α, sources, dt)
+end
+
+# α = (α + Δt Su)/(1 - Δt Sp)
+implicit_sources!(α, ::Nothing, dt) = nothing
+implicit_sources!(α, s, dt) = (@. α.values = (α.values + dt*s.Su.values)/(1 - dt*s.Sp.values); nothing)
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
 function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
@@ -554,7 +559,7 @@ end
 
 """
     mules_limit!(mp_model::AbstractMultiphase,
-                 phiAf, alpha_prev, phiLf,
+                 phiAf, alpha_prev, phiLf, divϕ, sources,
                  Pplus, Pminus, alpha_star, Rplus, Rminus,
                  alphaMaxLocal, alphaMinLocal,
                  dt, mesh, config)
@@ -581,7 +586,7 @@ The predictor α* takes the low-order flux of every face, boundary faces include
 carry no anti-diffusive flux.
 """
 function mules_limit!(mp_model::AbstractMultiphase,
-                      phiAf, alpha_prev, phiLf, sources,
+                      phiAf, alpha_prev, phiLf, divϕ, sources,
                       Pplus, Pminus, alpha_star, Rplus, Rminus,
                       alphaMaxLocal, alphaMinLocal,
                       dt, mesh, config)
@@ -596,7 +601,8 @@ function mules_limit!(mp_model::AbstractMultiphase,
             alpha_prev, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
     launch!(_mmp_mules_boundary!, length(mesh.boundary_cells), cells, mesh.boundary_cells,
             mesh.boundary_cell_faces_range, mesh.boundary_cell_faces, phiLf, phiAf, Pplus, Pminus, alpha_star, dt)
-    implicit_predictor!(alpha_star, sources, dt)
+    @. alpha_star.values += dt*alpha_prev.values*divϕ.values
+    implicit_sources!(alpha_star, sources, dt)
 
     launch!(_mmp_mules_ratios!, n_cells, cells, Pplus, Pminus, alpha_star,
             alphaMaxLocal, alphaMinLocal, Rplus, Rminus, _implicit_part(sources), dt)
@@ -707,9 +713,6 @@ end
     atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
 end
 
-# the low-order predictor with the sources: α* = (α* + Δt Su)/(1 - Δt Sp)
-implicit_predictor!(alpha_star, ::Nothing, dt) = nothing
-implicit_predictor!(alpha_star, s, dt) = @. alpha_star.values = (alpha_star.values + dt*s.Su.values)/(1 - dt*s.Sp.values)
 _implicit_part(::Nothing) = nothing
 _implicit_part(s) = s.Sp
 # an implicit Sp scales the room α* leaves to its bounds by 1 - Δt Sp

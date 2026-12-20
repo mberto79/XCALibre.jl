@@ -108,7 +108,26 @@ function write_foam_mesh(dir, l::FoamLayout)
         end
         println(io, ")")
     end
+    write_cellzones(joinpath(pm, "cellZones"), l)
     nothing
+end
+
+# the cell groups of the written cells as cellZones; no groups: no file
+function write_cellzones(file, l::FoamLayout)
+    m = l.host
+    rm(file; force=true)
+    isempty(m.groups) && return nothing
+    open(file, "w") do io
+        println(io, _foam_header("regIOobject", "constant/polyMesh", "cellZones"; binary=false))
+        println(io, length(m.groups), "\n(")
+        for (k, name) ∈ enumerate(m.groups)
+            cells = findall(==(k), view(m.cell_group, 1:l.n_cells)) .- 1
+            println(io, name, "\n{\n    type cellZone;\ncellLabels List<label> ", length(cells), "\n(")
+            foreach(c -> println(io, c), cells)
+            println(io, ")\n;\n}")
+        end
+        println(io, ")")
+    end
 end
 
 # points and the point labels of each written face, outward from its written owner

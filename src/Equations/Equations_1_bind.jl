@@ -164,6 +164,7 @@ function _old_levels(term, region, name, old, rho_old)
         return ((something(old, term.phi),), (something(rho_old, term.flux),))
     end
     levels = (ntuple(k -> Simulate.old(region, term.phi, k), N), ntuple(k -> Simulate.old(region, term.flux, k), N))
+    Simulate.conserved!(region, term.phi, term.flux)
     keeps_rate(s) || return levels
     source = zero(term.phi)
     keep_rate!(region, Symbol(name, :_ddt0), term.phi, term.flux, zero(term.phi), source)

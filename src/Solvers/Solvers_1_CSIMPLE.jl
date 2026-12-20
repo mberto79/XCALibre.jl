@@ -44,8 +44,9 @@ slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow(
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
 
-# fields, equations, energy and turbulence models shared by CSIMPLE and CPISO
-function compressible_setup(algorithm, state; psi=nothing)
+# fields, equations, energy and turbulence models shared by CSIMPLE and CPISO; `ddt` the density of a transient
+# pressure equation, ρ = ρ⁰ + χ(p - p⁰): the increment χ(p - p⁰) implicit, ∂ρ⁰/∂t explicit
+function compressible_setup(algorithm, state; ddt=nothing)
     (; model, config) = state
     (; solvers, schemes, runtime, boundaries) = config
     (; U, p, pf) = model.flow
@@ -66,14 +67,12 @@ function compressible_setup(algorithm, state; psi=nothing)
 
     pconv = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
     pterms = _compressible_pressure_terms(params(model.flow), rhorDf, pconv, p)
-    # under Euler the pressure Time term reads the current p and ψ in every corrector, ψ(p - p of the corrector
-    # before)/Δt from the second on; the other schemes read the levels at the step start
-    current = config.time isa Euler ? (; old=p, rho_old=psi) : (;)
     p_eqn = Equation(
-        (isnothing(psi) ? pterms : Time(psi, p) + pterms) == -Source(divHv);
+        (isnothing(ddt) ? pterms == -Source(divHv) :
+            Time{Increment(config.time)}(ddt.chi, p) + pterms == -Source(divHv) - Source(ddt.drho_dt.result));
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
-        limit=solvers.p.limit, current...)
+        limit=solvers.p.limit, (isnothing(ddt) ? (;) : (; old=ddt.p0, rho_old=ddt.chi))...)
 
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)

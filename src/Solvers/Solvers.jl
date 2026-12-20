@@ -25,14 +25,14 @@ import XCALibre.ModelFramework: derived!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, ddt_scheme,
-    ddt_weights, OldSum, BoundaryFace, boundary_flux
+    ddt_weights, OldSum, BoundaryFace, boundary_flux, Increment
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
 using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!,
     check_shift_perpendicular
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
 using XCALibre.IOFormats

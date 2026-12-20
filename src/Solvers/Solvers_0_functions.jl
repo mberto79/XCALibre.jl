@@ -152,20 +152,21 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     nothing
 end
 
-# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ: rD_f times the mass fluxes, or the face values of rD·ρᵏ times the volume fluxes
-function _old_face_flux(::Nothing, d, rDf, a0, a)
-    r = isnothing(d.rhof) ? one(eltype(rDf.values)) : d.rhof.values
-    Base.broadcasted(*, r, rDf.values), Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), map(m -> m.values, d.m0)...))
-end
-function _old_face_flux((_, _, faces), d, rDf, a0, a)
+# (ρ·rD)_f of θ_f and Σₖ aₖ(ρᵏ·rD)_f·ϕᵏ: rD_f times the mass fluxes of unit density, or the face values of rD·ρᵏ times
+# the volume fluxes ϕᵏ (of a mass flux, ṁᵏ/ρᵏ_f)
+_old_face_flux(::Nothing, d, rDf, a0, a) =
+    rDf.values, Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), map(m -> m.values, d.m0)...))
+function _old_face_flux((_, _, faces, rhofs), d, rDf, a0, a)
     c = map(f -> f.values, faces)
-    Base.broadcasted(old_face_coefficient, Ref(a), a0, c...), Base.broadcasted(OldSum(a), map((cₖ, m) -> Base.broadcasted(*, cₖ, m.values), c, d.m0)...)
+    Base.broadcasted(old_face_coefficient, Ref(a), a0, c...), Base.broadcasted(OldSum(a), map((cₖ, ϕ) -> Base.broadcasted(*, cₖ, ϕ), c, _volume_fluxes(d.m0, rhofs))...)
 end
+_volume_fluxes(m0, ::Nothing) = map(m -> m.values, m0)
+_volume_fluxes(m0, rhofs) = map((m, ρ) -> Base.broadcasted(/, m.values, ρ.values), m0, rhofs)
 # the coefficient of θ_f from the old levels, whose face memory it bounds: each of a₁, |a₂| (BDF2) within Schur stability
 @inline old_face_coefficient(a, a0, c...) = max(OldSum(a)(c...), map((aₖ, cₖ) -> abs(aₖ)*cₖ, Base.tail(a), Base.tail(c))...)/a0
 
 _face_coefficients!(mesh, ::Nothing, rD, BCs) = nothing
-function _face_coefficients!(mesh, (rDρ, rhos, faces), rD, BCs)
+function _face_coefficients!(mesh, (rDρ, rhos, faces, _), rD, BCs)
     foreach(rhos, faces) do ρ, f
         @. rDρ.values = rD.values*ρ.values
         interpolate!(mesh, f, rDρ, Linear(), nothing, BCs)

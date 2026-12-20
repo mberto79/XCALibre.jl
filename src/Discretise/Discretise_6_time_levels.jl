@@ -34,6 +34,10 @@ end
     (ρφ - ρφ_old)/(αf*γ*step.dt) + (1 - 1/γ)*rate_old
 end
 
+# the one level is φ⁰, weighted as φ
+@inline ddt_weights(s::Increment, step) = (a0 = first(ddt_weights(s.scheme, step)); (a0, (a0,)))
+@inline ddt_source(s::Increment, ρφ_olds, rate_old, vol, step) = first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt))
+
 # xⁿ⁺¹ = xⁿ + (xⁿ⁺ᵅᶠ - xⁿ)/α_f; a rate evaluated at tⁿ⁺ᵅᵐ, rateⁿ⁺¹ = rateⁿ + (rateⁿ⁺ᵅᵐ - rateⁿ)/α_m
 @inline advance(x, x0, α) = x0 + (x - x0)/α
 

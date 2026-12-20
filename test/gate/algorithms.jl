@@ -230,8 +230,9 @@ end
 # NEW SECTION: steady state independent of Δt (face flux with the weighted old-time correction)
 # lid-driven cavity steady by t = 4, Δt 100 times apart (cpiso!: isothermal closed box, Mach 0.003): the face
 # correction has no per-step damping, so Euler and BDF2 differ by under 3.5e-3 of the lid speed (2.8e-2 with it);
-# CrankNicolson damps nothing at high frequency, so one segregated pass grows the lagged coupling above Courant number 1
-# (convective at Δt 0.2, acoustic in cpiso! at Δt 0.002): it takes 3 outer passes there
+# CrankNicolson damps nothing at high frequency, so one segregated pass grows the lagged coupling above convective
+# Courant number 1 (Δt 0.2): it takes 3 outer passes there. cpiso! takes no CrankNicolson row: at acoustic Courant number
+# 1000 it leaves the box's acoustic modes undamped (factor -1 per step), as the midpoint rule does
 const CAV = test_mesh_2d(16, 16)
 
 function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1)
@@ -257,15 +258,15 @@ function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1)
     [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, sim[:U].x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5)) if alg === :piso || TB.name !== :mpi]
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
+    if alg === :piso || TB.name !== :mpi && !(s isa CrankNicolson)]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
     outer_loops = scheme isa CrankNicolson ? 3 : 1
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg; outer_loops); rtol=alg === :piso ? 1e-8 : 1e-6)
     if TB.name === :cpu
         fine = cavity(TB, 0.002, scheme, alg)
-        broken = alg === :cpiso && scheme isa CrankNicolson
-        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3 broken=broken
-        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025 broken=broken
+        @test maximum(abs(a[1] - b[1]) for (a, b) ∈ zip(coarse, fine)) < 3.5e-3
+        @test maximum(abs(a[2] - b[2]) for (a, b) ∈ zip(coarse, fine)) < 0.025
     end
 end
 

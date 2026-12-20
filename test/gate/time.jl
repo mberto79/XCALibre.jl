@@ -366,46 +366,39 @@ end
     @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
 end
 
-# NEW SECTION: cpiso! Crank-Nicolson and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
-# acoustic standing wave in a periodic strip, acoustic Courant number 0.5; outer loops make the time terms' density that
-# of the state equation at the new level. U, p and T scaled by their amplitudes
-const AC = test_mesh_2d(64, 2; lengths=(1.0, 2/64))
-ac_p0(x, y, z) = 101325.0*(1 + 0.01cos(2pi*x))
-const AC_DT, AC_TEND = 2.2e-5, 32*2.2e-5
+# NEW SECTION: cpiso! midpoint schemes and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
+# acoustic standing wave of Mach number 10⁻³ in a periodic strip, at rest or carried by a Mach 0.3 flow; acoustic Courant
+# number 0.5 at rest. 2 outer passes are coupled: the pressure equation takes ∂ρ/∂p of the energy equation solved after
+# it; with the flow, the enthalpy's d(ρK)/dt carries the momentum predictor's lagged convection (×U²) and takes 4 passes.
+# U, p, ρ and T scaled by their amplitudes
+const AC = test_mesh_2d(32, 2; lengths=(1.0, 2/32))
+const AC_C = sqrt(1.4*287.0*300.0)
+ac_p0(x, y, z) = 101325.0*(1 + 1.4e-3cos(2pi*x))
+const AC_DT, AC_TEND = 4.4e-5, 32*4.4e-5
 
-function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy)
+function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy; mach=0.0)
     m = backend_mesh(tb, AC)
     pp = [Periodic(:left, :right), Periodic(:bottom, :top)]
     model = Physics(time=Transient(), flow=Compressible(), material=IdealGas(nu=1e-3, cp=1005.0, gamma=1.4),
         energy=energy(Tref=0.0), domain=m)
     config = Configuration(time=scheme, solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()), he=cn_tight(Bicgstab())),
         schemes=(U=Schemes(), p=Schemes(), he=Schemes()), boundaries=(U=pp, p=pp, he=pp),
-        initial=(U=[0.0, 0.0, 0.0], p=x -> ac_p0(x...), T=300.0))
+        initial=(U=[mach*AC_C, 0.0, 0.0], p=x -> ac_p0(x...), T=300.0))
     sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, AC_TEND/dt), dt, outer_loops), output=nothing))
-    [SVector(u/2.5, (p - 101325.0)/1013.25, (T - 300.0)/0.86) for (u, p, T) ∈ zip(gather_cells(tb, m, sim[:U].x.values),
-        gather_cells(tb, m, sim[:p].values), gather_cells(tb, m, sim[:T].values))]
+    ρ0 = 101325.0/(287.0*300.0)
+    [SVector((u - mach*AC_C)/0.35, (p - 101325.0)/141.9, (r - ρ0)/(1e-3ρ0), (T - 300.0)/0.12) for (u, p, r, T) ∈
+        zip(gather_cells(tb, m, sim[:U].x.values), (gather_cells(tb, m, sim[f].values) for f ∈ (:p, :rho, :T))...)]
 end
 
-# energy before pressure leaves an O(1) coupling error at outer_loops = 2 (each pass cuts it by (γ-1)/γ), so the order
-# is measured against the coupled Δt/4 run of outer_loops = 8; InternalEnergy has no dp/dt (order 1.7-1.8)
-const AC_COUPLED = Dict()
 if TB.name !== :mpi
-    @testset "$scheme cpiso! $energy: acoustic wave, outer_loops = $outer" for (scheme, energy, outer) ∈
-            on_device([[(s, e, o) for s ∈ (CrankNicolson(), BDF2()) for (e, o) ∈ ((SensibleEnthalpy, 8), (SensibleEnthalpy, 2), (InternalEnergy, 3))];
-                (GeneralizedAlpha(0.5), SensibleEnthalpy, 8)], 2)
-        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy); rtol=1e-8)
+    @testset "$scheme cpiso! $energy: acoustic wave at Mach $mach, outer_loops = $outer" for (scheme, energy, mach, outer) ∈
+            on_device([(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
+                for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)], (1, 6))
+        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy; mach); rtol=1e-8)
         if TB.name === :cpu
-            lagging = energy === SensibleEnthalpy && outer == 2
-            r2 = acoustic(TB, AC_DT/2, scheme, outer, energy)
-            r4 = lagging ? AC_COUPLED[(scheme, energy)] : acoustic(TB, AC_DT/4, scheme, outer, energy)
-            outer == 8 && (AC_COUPLED[(scheme, energy)] = r4)
-            for k ∈ 1:3 # U, p, T
-                u1, u2, u4 = (map(x -> x[k], r) for r ∈ (r1, r2, r4))
-                o = lagging ? cn_order([maxdiff(u1, u4), maxdiff(u2, u4)]) : self_order(u1, u2, u4)
-                # midpoint T (and CN p with dp/dt): the pressure equation's old mass ψⁿpⁿ is not continuity's ρⁿ, an O(Δt²)
-                # defect per step (theme 4 of 8b)
-                midpoint = scheme isa XCALibre.Discretise.AlphaScheme && (k == 3 || k == 2 && scheme isa CrankNicolson && energy === SensibleEnthalpy)
-                @test o > 1.9 broken=lagging || midpoint
+            r2, r4 = (acoustic(TB, AC_DT/k, scheme, outer, energy; mach) for k ∈ (2, 4))
+            for k ∈ 1:4 # U, p, ρ, T
+                @test self_order((map(x -> x[k], r) for r ∈ (r1, r2, r4))...) > 1.9
             end
         end
     end

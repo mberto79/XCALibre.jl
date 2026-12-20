@@ -2,10 +2,11 @@ export CPISO
 
 function setup(algorithm::CPISO, state)
     (; model, config) = state
-    Psi = ScalarField(model.domain)
-    base = compressible_setup(algorithm, state; psi=Psi)
-    restart_data!(state.region, :Psi, Psi) # the old level of the pressure Time term reads it at the step start
     mesh = model.domain
+    Psi = ScalarField(mesh)
+    ddt = (chi=ScalarField(mesh), chif=FaceScalarField(mesh), p0=ScalarField(mesh),
+        drho_dt=rate(model.material.rho; region=state.region, result=ScalarField(mesh)))
+    base = compressible_setup(algorithm, state; ddt)
     (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
     (; boundaries) = config
@@ -16,23 +17,23 @@ function setup(algorithm::CPISO, state)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     rDf = FaceScalarField(mesh)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf)
+    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, ddt...)
 end
 
 predicted(solver::Bound{<:CPISO}) = (solver.mdotf => (-Inf, Inf), solver.mueff => (0, Inf), solver.nueff => (0, Inf),
     solver.gradU.result => nothing)
-# the properties of the state: ψ from T, the viscosities (ρ is a state: continuity carries it)
+# the properties of the state (ρ, ρU, ρhe): ψ, the pressure of the state equation, the face density and the viscosities
 function derived!(solver::Bound{<:CPISO})
     compressibility!(solver)
+    @. solver.p.values = solver.model.material.rho.values/solver.Psi.values
+    interpolate!(solver.pface)
+    face_density!(solver)
     update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 end
 
-# density floor 0.001 (not a user setting): a corrector can make ψp non-positive
-function density!(solver)
-    (; model, Psi, Psif, p, pf) = solver
-    @. model.material.rho.values = max.(Psi.values * p.values, 0.001)
-    @. model.material.rhof.values = max.(Psif.values * pf.values, 0.001)
-end
+# floor 0.001 (not a user setting): a corrector can make ψp non-positive
+_density(ρ) = max(ρ, oftype(ρ, 0.001))
+face_density!(solver) = (rhof = solver.model.material.rhof; @. rhof.values = _density(solver.Psif.values*solver.pf.values))
 
 supports(::Type{<:CPISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 
@@ -44,15 +45,19 @@ function iterate!(solver::Bound{<:CPISO})
     (; pref, inner_loops) = solver.params
     (; rho, rhof) = model.material
     (; schemes, boundaries) = config
-    clock = solver.region.clock
 
     update_models!(solver, BeforeFlow())
 
     solve!(U_eqn, -∇p)
-    grad!(gradU) # read by the energy model
-    # energy after the predictor: d(ρK)/dt reads the predicted U
-    update_models!(solver, AfterMomentum())
+    # the pass linearises ρ about the state equation's ρ⁰ = ψp⁰ with the energy model's χ = ∂ρ/∂p, in cells and faces
+    (; chi, chif, p0, drho_dt) = solver
     compressibility!(solver)
+    chi.values .= pressure_compressibility.(Ref(model.energy.params), Psi.values, model.material.gamma.values)
+    chif.values .= pressure_compressibility.(Ref(model.energy.params), Psif.values, model.material.gamma.values)
+    copyto!(p0.values, p.values)
+    @. rho.values = _density(Psi.values*p0.values)
+    face_density!(solver)
+    ddt!(drho_dt)
 
     # Pressure correction setup (outside corrector loop)
     face_coefficient!(rDf, rD, U_eqn, boundaries.U)
@@ -67,10 +72,10 @@ function iterate!(solver::Bound{<:CPISO})
             flux!(Hvface.mesh, pconv, Hvf)
             ddt_correction!(pconv, rD, rDf, U_eqn)
             copyto!(mdotf.values, pconv.values) # one volume flux, then its two density factors
-            @. pconv.values *= Psif.values
+            @. pconv.values *= chif.values
             @. mdotf.values *= rhof.values
             interpolate!(pface)
-            @. mdotf.values -= mdotf.values*Psif.values*pf.values/rhof.values
+            @. mdotf.values -= mdotf.values*chif.values*pf.values/rhof.values
         else
             flux!(Hvface.mesh, mdotf, Hvf)
             ddt_correction!(mdotf, rD, rDf, U_eqn)
@@ -84,9 +89,13 @@ function iterate!(solver::Bound{<:CPISO})
         params(model.flow) isa Compressible && (interpolate!(pface);
             add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
         pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
-        density!(solver)
+        @. rho.values = _density(Psi.values*p0.values + chi.values*(p.values - p0.values)) # continuity's
+        face_density!(solver)
     end
+    ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    # energy after pressure, with continuity's density and mass flux
+    update_models!(solver, AfterMomentum())
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

@@ -1,5 +1,5 @@
 export SensibleEnthalpy, InternalEnergy, TotalEnergy
-export thermo_Psi!
+export thermo_Psi!, pressure_compressibility
 
 """
     SensibleEnthalpy(; Tref, T_limits=nothing)
@@ -46,6 +46,7 @@ update!(::Bound{<:TotalEnergy}) = nothing
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
     mueff_cell=work_field(ScalarField; units=SI.dynamic_viscosity), hef=work_field(FaceScalarField; units=SI.specific_energy),
     Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
+    rhoK=work_field(ScalarField; units=SI.pressure),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()
@@ -78,24 +79,10 @@ end
 _total_gradient(::SensibleEnthalpy, args...) = total_enthalpy_grad(args...)
 _total_gradient(::InternalEnergy, args...) = nothing
 
-# dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
+# dp/dt and d(ρK)/dt, ρK with its old levels: a midpoint step advances it with ρh and p (see derived!)
 _energy_rates(::InternalEnergy, args...) = nothing
-_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) = (p=rate(state.p; region, result=S_he),
-    K=rate(; region, result=dKdt), K0=_kinetic_levels(region.numerics.time, state))
-_kinetic_levels(::SteadyState, state) = nothing
-_kinetic_levels(s, state) = ntuple(k -> (old(state.rho, k), old(state.U, k)), Discretise.previous_levels(s))
-
-_kinetic_rate!(r, rho, K, ::Nothing) = nothing
-function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
-    rho0, U0 = only(levels)
-    rhoK0 = r.result.values
-    foreach_cell(r.result) do i
-        rhoK0[i] = rho0[i]*_kinetic(U0[i])
-    end
-    ddt!(r, Base.broadcasted(*, rho.values, K.values), rhoK0)
-end
-_kinetic_rate!(r, rho, K, levels) = ddt!(r, Base.broadcasted(*, rho.values, K.values),
-    map(((ρ, U),) -> Base.broadcasted((ρ, x, y, z) -> ρ*_kinetic(SVector(x, y, z)), ρ.values, U.x.values, U.y.values, U.z.values), levels))
+_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) =
+    (p=rate(state.p; region, result=S_he), K=rate(state.rhoK; region, result=dKdt))
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
@@ -104,16 +91,29 @@ function update!(m::Bound{<:HeEnergy})
     _sources!(params, m)
     solve!(m.energy_eqn)
     isnothing(params.T_limits) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ params.T_limits)...)
-    derived!(m)
+    temperature!(m)
 end
-derived!(m::Bound{<:HeEnergy}) = (m.T.values .= temperature.(Ref(m.params), m.he.values, m.cp.values, m.gamma.values); nothing)
+temperature!(m) = (m.T.values .= temperature.(Ref(m.params), m.he.values, m.cp.values, m.gamma.values); nothing)
+# T from he; after a midpoint step advanced ρh, ρK and p, ρ(h + K) - p is kept: K is that of the advanced U and h takes
+# the rest (ρh - p = ρh/γ - ρR·Tref); at the start of a run, ρK of the initial state
+derived!(m::Bound{<:HeEnergy}) = (_total_energy!(m.params, m, iszero(m.region.clock.history)); temperature!(m))
+_total_energy!(::InternalEnergy, m, start) = nothing
+function _total_energy!(e::SensibleEnthalpy, m, start)
+    (; he, rhoK, rho, U, p, cp, gamma) = m
+    foreach_cell(he) do i
+        ρK = rho[i]*_kinetic(U[i])
+        γ = gamma[i]
+        start || (he[i] = γ*(he[i] + (rhoK[i] - ρK - p[i])/rho[i] + cp[i]*(1 - 1/γ)*oftype(γ, e.Tref)))
+        rhoK[i] = ρK
+    end
+end
 
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
 _conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamma.values / m.Pr.values # keff/cv = mueff γ/Pr
 
 # h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
 function _sources!(::SensibleEnthalpy, m)
-    (; U, rho, mdotf, he, K, Kf, region, energy_eqn, divK, Phi, total_gradient, rates, gradU, stress) = m
+    (; U, rho, mdotf, he, K, Kf, rhoK, region, energy_eqn, divK, Phi, total_gradient, rates, gradU, stress) = m
     # the solver refreshed ∇U from the predicted U; the viscous work reads its face values
     Uf = gradU.buffer
     foreach_cell(K) do i
@@ -127,7 +127,8 @@ function _sources!(::SensibleEnthalpy, m)
     kinetic_face!(mesh(region), Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
     @. Kf.values *= mdotf.values
     div!(Div(Kf; mesh=mesh(region), result=divK))
-    _kinetic_rate!(rates.K, rho, K, rates.K0)
+    @. rhoK.values = rho.values*K.values
+    ddt!(rates.K)
     ddt!(rates.p)
     viscous_work!(mesh(region), Phi, stress, gradU, Uf, mdotf, region.numerics.boundaries.U, region.clock.time)
 end
@@ -155,6 +156,16 @@ capacity(::InternalEnergy, cp, γ) = cp/γ
 energy_variable(::HeEnergy) = :he
 # ψ = ρ/p of the ideal gas
 @inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*e.Tref)))
+
+"""
+    pressure_compressibility(energy, ψ, γ)
+
+∂ρ/∂p of an ideal gas with what the energy equation holds when it is solved after the pressure: the entropy for the
+enthalpy, whose dp/dt follows the pressure (ψ/γ), the internal energy for `e`, which follows the density (ψ). The
+pressure equation of `cpiso!` takes it implicitly, so a pass leaves no first-order energy–pressure coupling error.
+"""
+pressure_compressibility(::SensibleEnthalpy, ψ, γ) = ψ/γ
+pressure_compressibility(::InternalEnergy, ψ, γ) = ψ
 
 # ψ at the cells and at the faces (he with its boundary values)
 function thermo_Psi!(model::Physics, Psi::ScalarField)

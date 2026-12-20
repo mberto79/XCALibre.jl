@@ -36,18 +36,21 @@ _check(f, (lo, hi)) = (T = eltype(first(_components(f))); RangeCheck(T(lo), T(hi
 
 # component arrays of a field, of its old levels (per component, the tuple of levels: old(φ), old(φ, 2), ...), the
 # predictor of the scheme (`nothing` for a field that only keeps its old levels), the check of its predicted and
-# advanced values, and the α it is advanced with at the end of a midpoint step: `Val(:f)` for a field solved at
-# tⁿ⁺ᵅᶠ, `Val(:m)` for a rate evaluated at tⁿ⁺ᵅᵐ
-struct OldLevel{S,O,P,C,A}
+# advanced values, the α it is advanced with at the end of a midpoint step (`Val(:f)` for a field solved at tⁿ⁺ᵅᶠ,
+# `Val(:m)` for a rate evaluated at tⁿ⁺ᵅᵐ) and the arrays of the density ρ and ρⁿ of its Time term (`nothing`)
+struct OldLevel{S,O,P,C,A,R}
     src::S
     old::O
     predictor::P
     check::C
     alpha::A
+    rho::R
 end
 function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
     levels = map(_components, _levels(region, old(region, f)))
-    OldLevel(_components(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))), predictor, check, alpha)
+    ρ = conserved_density(region, f)
+    rho = isnothing(ρ) ? nothing : (ρ.values, old(region, ρ).values)
+    OldLevel(_components(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))), predictor, check, alpha, rho)
 end
 _alpha((αm, αf, γ), ::Val{:f}) = αf
 _alpha((αm, αf, γ), ::Val{:m}) = αm
@@ -109,7 +112,10 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
         if f ∉ deeper && !any(q -> q.first === f, listed))
     sources = Tuple(RateLevel(region, r) for r ∈ region.rates if hasproperty(r, :source))
     held = scheme isa AlphaScheme ? map(f -> ConstraintLevel(region, f), constraints) : ()
-    TimeLevels(scheme, (extrapolated..., kept...), sources, held, isnothing(p) ? nothing : derive, t_end)
+    # a field advanced as ρφ reads ρ at tⁿ⁺ᵅᶠ: it goes before ρ
+    levels = (extrapolated..., kept...)
+    TimeLevels(scheme, (filter(l -> !isnothing(l.rho), levels)..., filter(l -> isnothing(l.rho), levels)...), sources, held,
+        isnothing(p) ? nothing : derive, t_end)
 end
 
 # the levels of a bound region; at a cold start the derived fields of the models (the algorithm's explicit terms read
@@ -197,16 +203,20 @@ end
     nothing
 end
 
-# xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ, under the check of the field (where it fails x stays at tⁿ⁺ᵅ)
+# xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ, under the check of the field (where it fails x stays at tⁿ⁺ᵅ); with a density, ρφ is
+# advanced: (ρφ)ⁿ⁺¹ = (ρφ)ⁿ + ((ρφ)ⁿ⁺ᵅ - (ρφ)ⁿ)/α, the advance of x with α ρⁿ⁺¹/ρⁿ⁺ᵅ
 function advance!(l::OldLevel, α)
     isone(α) && return nothing
     x = first(l.src)
-    launch!(_advance!, length(x), l.src, map(first, l.old), l.check, eltype(x)(α))
+    launch!(_advance!, length(x), l.src, map(first, l.old), l.check, eltype(x)(α), l.rho)
 end
-@kernel function _advance!(src, old, check, α)
+@kernel function _advance!(src, old, check, α, rho)
     i = @index(Global)
-    map((x, x0) -> (@inbounds x[i] = checked(check, advance(x[i], x0[i], α), x[i])), src, old)
+    a = _alpha_at(rho, α, i)
+    map((x, x0) -> (@inbounds x[i] = checked(check, advance(x[i], x0[i], a), x[i])), src, old)
 end
+@inline _alpha_at(::Nothing, α, i) = α
+@inline _alpha_at((ρ, ρ0), α, i) = @inbounds α*advance(ρ[i], ρ0[i], α)/ρ[i]
 
 function advance!(l::ConstraintLevel, w)
     x = first(l.src)

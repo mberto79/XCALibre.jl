@@ -11,3 +11,6 @@
 * fixed: A law of `T` in a material with no energy model is refused at bind for every law, not only `Sutherland`.
 * added: `Laplacian(K, φ)` with a symmetric tensor face coefficient (`FaceTensor`): the normal diffusivity `n·K·n` implicit, the cross diffusion explicit at interior, boundary and periodic faces.
 * added: `ConductingSolid(kappa = Orthotropic(kx, ky, kz; axes = Cartesian(e1, e2) | Cylindrical(axis, origin)))`; `face_conductivity(material, mesh)` gives the conduction coefficient.
+* changed: `TwoPhaseMixture` derives `rho`, `rhof`, `nu` and `nuf` from `alpha` itself (μ-weighted ν, also at start-up); `VOFPISO` no longer writes material fields.
+* breaking: `update_mixture_properties!`, `blend_properties!` and `blend_mixture!` are removed; `TwoPhaseMixture` refuses phases other than `Newtonian`.
+* added: Boundary conditions and sources of a field owned by a `Scoped` model read the names that model reads under its scope.

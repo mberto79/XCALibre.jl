@@ -5,20 +5,21 @@ function bind_sources(region, name, phi, bindings, N)
     srcs = user_sources(region, name)
     isempty(srcs) && return ((), ())
     b = something(bindings, Bindings(region))
-    bound = filter(!isnothing, map(s -> bind_source(s, region, b, phi, N), srcs))
+    owner = field_owner(region.models, name)
+    bound = filter(!isnothing, map(s -> bind_source(s, region, b, phi, N, owner), srcs))
     (map(first, bound), Tuple(g for x ∈ bound for g ∈ last(x)))
 end
 bind_sources(::Nothing, name, phi, bindings, N) = ((), ())
 
-# N: the solved components of the unknown φ
-bind_source(f::Function, region, b, φ, N) = (PointSource{N}(FunctionSource(f), (; centre=region_mesh(region).cells.centre)), ())
-function bind_source(s::AbstractSource, region, b, φ, N)
-    data, grads = source_data(s, region, b)
+# N: the solved components of the unknown φ; owner: the model that owns φ, whose scope names what a source reads
+bind_source(f::Function, region, b, φ, N, owner) = (PointSource{N}(FunctionSource(f), (; centre=region_mesh(region).cells.centre)), ())
+function bind_source(s::AbstractSource, region, b, φ, N, owner)
+    data, grads = source_data(s, region, b, owner)
     src, groups = bind_group(s, region)
     (PointSource{N}(src, data, groups), grads)
 end
-function bind_source(s::AbstractFieldSource, region, b, φ, N)
-    data, grads = source_data(s, region, b)
+function bind_source(s::AbstractFieldSource, region, b, φ, N, owner)
+    data, grads = source_data(s, region, b, owner)
     src, groups = bind_group(s, region)
     (FieldSource(src, zero(φ), data, groups), grads)
 end
@@ -33,16 +34,18 @@ function bind_group(s, region)
         "(see ?AbstractSource)"))
     (@set(s.group = cellgroup_index(mesh, s.group)), mesh.cell_group)
 end
-bind_source(s::AbstractSourceTerm, region, b, φ, N) = (s, ())
-bind_source(s, region, b, φ, N) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *
+bind_source(s::AbstractSourceTerm, region, b, φ, N, owner) = (s, ())
+bind_source(s, region, b, φ, N, owner) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *
     "a pointwise `AbstractSource` or an `AbstractFieldSource` (see ?AbstractSource)"))
 
 # the dependencies of `s` by local name with the cell centres `centre`, and the gradients among them no other reader
 # refreshes
-function source_data(s, region, b)
-    found = map(d -> dependency(d, region, b, s), reads(s))
+function source_data(s, region, b, owner)
+    found = map(d -> dependency(scoped_name(owner, d), region, b, s), reads(s))
     (merge(map(first, found), (; centre=region_mesh(region).cells.centre)), Tuple(g for (g, new) ∈ found if new))
 end
+
+scoped_name(owner, d::GradDescription{Symbol}) = GradDescription(scoped_name(owner, d.field), d.limited, d.buffer)
 
 # a dependency resolved on the region: (value, whether the reader refreshes it)
 function dependency(n::Union{Symbol,Lagged}, region, b, reader)

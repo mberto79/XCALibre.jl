@@ -37,7 +37,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const sourced::Set{Symbol} # fields whose user sources an equation took at bind
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
+    _specialised(numerics, fields, domain, models), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
@@ -54,10 +54,10 @@ field_units(r::Region, n::Symbol) = (s = get(r.declarations, n, nothing); s isa 
 field_units(r::Region, φ::AbstractField) =
     (n = isbits(φ) ? nothing : findfirst(f -> f === φ, r.fields); isnothing(n) ? nothing : field_units(r, n))
 # each field's boundary conditions in its element type with their data, the fields found by name
-_specialised(numerics, fields, mesh) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
-    (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh), fields, mesh)) : numerics
+_specialised(numerics, fields, mesh, models) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
+    (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models), fields, mesh)) : numerics
 # a region without fields (today's force and wall-shear queries) binds no boundary data
-_bound_data(bcs, fields, mesh) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh)
+_bound_data(bcs, fields, mesh, models) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
 prepare_boundaries!(r::Region) = prepare_boundaries!(region_boundaries(r), r.domain, r.clock)

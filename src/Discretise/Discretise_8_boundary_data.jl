@@ -135,19 +135,20 @@ Adapt.@adapt_structure CellGather
 CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backend(mesh.boundary_cellsID),
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
-# each field's BCs with their data: dependencies resolved by field name, setup storage and the cell gather
-bind_data(bcs::NamedTuple, fields::NamedTuple, mesh) =
-    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k), keys(bcs)))
-function _bind_data(bcs::Tuple, fields, mesh, name)
+# each field's BCs with their data: dependencies resolved by field name (scoped as the model of `models` that owns the
+# field), setup storage and the cell gather
+bind_data(bcs::NamedTuple, fields::NamedTuple, mesh, models=nothing) =
+    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k, field_owner(models, k)), keys(bcs)))
+function _bind_data(bcs::Tuple, fields, mesh, name, owner)
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
-    map(bc -> _bind_data(bc, fields, mesh, name, gather), bcs)
+    map(bc -> _bind_data(bc, fields, mesh, name, owner, gather), bcs)
 end
-_bind_data(bcs, fields, mesh, name) = bcs
+_bind_data(bcs, fields, mesh, name, owner) = bcs
 
-function _bind_data(bc, fields, mesh, name, gather)
+function _bind_data(bc, fields, mesh, name, owner, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
-    deps = reads(bc)
+    deps = map(d -> scoped_name(owner, d), reads(bc))
     storage = setup(bc, PatchView(mesh, bc))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc

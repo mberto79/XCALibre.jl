@@ -357,6 +357,10 @@ XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
 XCALibre.ModelFramework.setup(::Follower, state) =
     (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
+# a source of what a field reads: phi, which a scoped field reads under its scope
+struct Feed <: AbstractSource end
+XCALibre.ModelFramework.dependencies(::Type{Feed}) = (phi=:phi,)
+@inline XCALibre.ModelFramework.source(::Feed, cell, data, step) = (data.phi[cell], 0.0)
 struct Counter <: AbstractModel end
 XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
 XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
@@ -397,13 +401,15 @@ if TB.name === :cpu
         mesh = test_mesh_2d(4, 1)
         bc = [Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
         per(names, v) = NamedTuple{names}(map(_ -> v, names))
-        case(models, names) = (Physics(; time=Steady(), domain=mesh, models), Configuration(solvers=per(names, tight12(Cg())),
-            schemes=per(names, Schemes()), boundaries=per(names, bc)))
+        case(models, names; sources=(;)) = (Physics(; time=Steady(), domain=mesh, models, sources),
+            Configuration(solvers=per(names, tight12(Cg())), schemes=per(names, Schemes()), boundaries=per(names, bc)))
         sim3(model, config) = Simulation(model, config; runtime=Runtime(iterations=3), output=nothing)
-        run(models, names) = cd(() -> run!(sim3(case(models, names)...)), mktempdir())
-        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi))
-        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), Scoped(:a, Follower(:phi); reads=(:phi,))), (:phi_a, :psi_a))
-        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values
+        run(models, names; kw...) = cd(() -> run!(sim3(case(models, names; kw...)...)), mktempdir())
+        plain = run((DiffusionDecay(1.0, 1.0), Follower(:phi)), (:phi, :psi); sources=(psi=(Feed(),),))
+        follower = Scoped(:a, Follower(:phi); reads=(:phi,))
+        scoped = run((Scoped(:a, DiffusionDecay(1.0, 1.0)), follower), (:phi_a, :psi_a); sources=(psi_a=(Feed(),),))
+        @test plain.region.fields[:psi].values == scoped.region.fields[:psi_a].values # Feed of psi_a reads phi_a
+        @test map(n -> XCALibre.ModelFramework.scoped_name(follower, n), (:psi, :phi, :nu)) == (:psi_a, :phi_a, :nu)
         nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), (:phi,))...)

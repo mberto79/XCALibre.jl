@@ -512,13 +512,18 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: mixture slip velocity
-    @testset "mixture: property blend, DUm/Dt, Schiller-Naumann terminal slip" begin
+    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, DUm/Dt, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
-        alpha, prop = ScalarField(mesh), ScalarField(mesh)
-        for a ∈ (0.0, 0.5, 1.0)
-            initialise!(alpha, a)
-            XCALibre.Solvers.blend_properties!(prop, alpha, 1000.0, 1.225)
-            @test all(prop.values .≈ a*1000.0 + (1 - a)*1.225)
+        MF = XCALibre.ModelFramework
+        mix = TwoPhaseMixture(water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
+        alpha, alphaf = ScalarField(mesh), FaceScalarField(mesh)
+        m = MF.Bound(mix, merge(getfield(MF.Declared(mix, mesh), :fields), (; alpha, alphaf)), mesh)
+        for a ∈ (0.0, 0.25, 1.0)
+            alpha.values .= a; alphaf.values .= 1 - a
+            MF.update!(m)
+            ρ(a) = 1000a + 1.2(1 - a)
+            @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
+            @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))
         end
         U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
         initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
@@ -534,7 +539,7 @@ if TB.name === :cpu
         end
         rho, Ur = ScalarField(mesh), VectorField(mesh)
         initialise!(alpha, 1 - 1e-3)
-        XCALibre.Solvers.blend_properties!(rho, alpha, rho_c, rho_d)
+        rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
         initialise!(DUmDt, [0.0, 0.0, 0.0])
         c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard

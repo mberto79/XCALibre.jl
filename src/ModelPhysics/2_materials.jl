@@ -138,6 +138,8 @@ struct TwoPhaseMixture{P<:NamedTuple,T} <: AbstractMaterial
 end
 function TwoPhaseMixture(; sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
+    all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
+        "TwoPhaseMixture takes Newtonian phases: a two-phase flow has no temperature for a law to read"))
     TwoPhaseMixture(NamedTuple(phases), sigma)
 end
 
@@ -214,6 +216,22 @@ function derived!(m::Bound{<:ConductingSolid})
     _conductivity!(kappa, m)
     rho isa Real && cp isa Real || @. m.rhocp = m.rho*m.cp
     nothing
+end
+
+dependencies(::TwoPhaseMixture) = (:alpha, :alphaf)
+slot(::TwoPhaseMixture) = AfterPhase()
+
+# the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
+function derived!(m::Bound{<:TwoPhaseMixture})
+    phases = values(m.params.phases)
+    _mixture!(m.rho, m.nu, m.alpha, phases...)
+    _mixture!(m.rhof, m.nuf, m.alphaf, phases...)
+    nothing
+end
+function _mixture!(rho, nu, α, a, b)
+    ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
+    @. rho = ρa*α + ρb*(1 - α)
+    @. nu = (μa*α + μb*(1 - α))/rho
 end
 
 _conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))

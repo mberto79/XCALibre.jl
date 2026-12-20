@@ -107,9 +107,8 @@ _name(x::Declared) = _name(x.params)
 _name(x) = nameof(typeof(x))
 
 # the fields of the parts of declared `model`, by name (what its region holds)
-physics_fields(model::Physics) = merge(map(_part_fields,
-    (model.material, model.flow, model.turbulence, model.energy, model.models...))...)
-_part_fields(::Nothing) = (;)
+physics_fields(model::Physics) = merge((;), map(_part_fields, ModelFramework.model_parts(model))...)
+ModelFramework.model_parts(m::Physics) = filter(!isnothing, (m.material, m.flow, m.turbulence, m.energy, m.models...))
 function _part_fields(part)
     names = filter(n -> getproperty(part, n) isa Union{AbstractField,ConstantScalar}, propertynames(part))
     NamedTuple{names}(map(n -> getproperty(part, n), names))

@@ -10,7 +10,6 @@ end
 
 built_on(::Type{<:VOFPISO}) = :flow
 accepts(::Type{<:VOFPISO}, flow) = flow isa AbstractMultiphase
-writes(::Type{<:VOFPISO}) = (:rho, :rhof, :nu, :nuf) # the mixture properties (stage 9: TwoPhaseMixture)
 slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
 default_algorithm(::AbstractMultiphase, ::Transient) = VOFPISO()
 
@@ -31,7 +30,7 @@ function setup(algorithm::VOFPISO, state)
     (; backend) = hardware
     (; U, p) = model.flow
     (; alpha, alphaf, p_rgh, p_rghf) = model.flow
-    (; rho, rhof, nu, nuf) = model.material
+    (; rho, nu) = model.material
     mp_model = params(model.flow)
     phases = values(params(model.material).phases)
     main, secondary = 1, 2 # alpha is the fraction of the first phase
@@ -72,10 +71,6 @@ function setup(algorithm::VOFPISO, state)
         alphaMinLocal = ScalarField(mesh),
     )
 
-    blend_properties!(rho, alpha, phases[main].rho, phases[secondary].rho)
-    blend_properties!(rhof, alphaf, phases[main].rho, phases[secondary].rho)
-    blend_properties!(nuf, alphaf, kinematic_viscosity(phases[main]), kinematic_viscosity(phases[secondary]))
-
     (; gh, ghf) = model.flow
     g = mp_model.gravity
     check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
@@ -114,7 +109,6 @@ function setup(algorithm::VOFPISO, state)
     rho1_val = phases[main].rho
     rho2_val = phases[secondary].rho
     mu1_val  = dynamic_viscosity(phases[main])
-    mu2_val  = dynamic_viscosity(phases[secondary])
 
     rho1f = FaceScalarField(mesh); initialise!(rho1f, rho1_val)
     rho2f = FaceScalarField(mesh); initialise!(rho2f, rho2_val)
@@ -152,7 +146,7 @@ function setup(algorithm::VOFPISO, state)
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_gf, mules, gh, ghf, gradU, U_eqn, p_eqn, ∇p_rgh,
         div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
-        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
         p_jump, body_jump, balanced, correction)
 end
@@ -160,13 +154,12 @@ courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flo
 
 derived!(solver::Bound{<:Union{CompressibleFamily,VOFPISO}}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
+# the mass flux and effective viscosity are made after the first alpha step, from the mixture of the new alpha
 function start!(solver::Bound{<:VOFPISO})
-    (; model, config, mdotf, rhoPhi, gradU, Uface) = solver
+    (; model, config, mdotf, gradU, Uface, ∇alpha) = solver
     flux!(mdotf, Uface)
-    rhof = model.material.rhof
-    @. rhoPhi.values = mdotf.values * rhof.values
+    grad!(∇alpha) # alphaf, from which the material derives the face mixture at start-up
     prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
-    derived!(solver)
     grad!(gradU) # for the stress term of the first time step
     nothing
 end
@@ -174,7 +167,7 @@ end
 function iterate!(solver::Bound{<:VOFPISO})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
-        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, mu2_val, rho1f, rho2f, ∇alpha,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
     (; alpha0, sources, div_alpha, div_mdotf, alpha_fluxf,
        alphaf_upwind, alphaf_HO, phiLf, phiAf,
@@ -216,9 +209,9 @@ function iterate!(solver::Bound{<:VOFPISO})
                    Pplus, Pminus, alpha_star, Rplus, Rminus,
                    alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, config)
 
-    # mixture property update from the new alpha
-    update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
-                               rho1_val, rho2_val, mu1_val, mu2_val, config)
+    update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
+    update_effective_viscosity!(model, nueff, mueff)
+    mass_flux!(mp_model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
 
     # Interface curvature for surface tension (VOF only)
     mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf_prep, vof.kappa,
@@ -227,7 +220,6 @@ function iterate!(solver::Bound{<:VOFPISO})
     # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
         div_slip_outer!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
-    update_models!(solver, AfterPhase())
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
     face_term!(mesh, pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
@@ -351,26 +343,9 @@ function antidiffusive_alpha_flux!(mesh, ::DriftFlux, phiAf, phiLf, mdotf, alpha
 end
 
 
-function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mueff,
-                                    rho1_val, rho2_val, mu1_val, mu2_val, config)
-    (; rho, rhof, nu, nuf) = model.material
-    (; alpha, alphaf) = model.flow
-
-    blend_mixture!(rho, nu, alpha, rho1_val, rho2_val, mu1_val, mu2_val)
-    blend_mixture!(rhof, nuf, alphaf, rho1_val, rho2_val, mu1_val, mu2_val)
-
-    update_effective_viscosity!(model, nueff, mueff)
-
-    blend_rhoPhi!(params(model.flow), rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
-    return nothing
-end
-
-blend_rhoPhi!(::DriftFlux, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
-    @. rhoPhi.values = mdotf.values * rhof.values
-
-blend_rhoPhi!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val) =
-    @. rhoPhi.values = alpha_fluxf.values * (rho1_val - rho2_val) + mdotf.values * rho2_val
-
+# the mass flux ρϕ: of the face mixture, or of the phase fluxes αϕ and (1 - α)ϕ of VOF's MULES step
+mass_flux!(::DriftFlux, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi = mdotf*rhof
+mass_flux!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi = alpha_fluxf*(ρ1 - ρ2) + mdotf*ρ2
 
 
 function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf,
@@ -387,29 +362,6 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     return nothing
 end
 
-
-"""
-    blend_properties!(property_field, alpha_field, property_0, property_1)
-
-Linearly blends a per-phase scalar property using the volume-fraction field:
-
-    property_field = property_0 * alpha + property_1 * (1 - alpha)
-"""
-function blend_properties!(property_field, alpha_field, property_0, property_1)
-    @. property_field.values = (property_0 * alpha_field.values) + (property_1 * (1.0 - alpha_field.values))
-    nothing
-end
-
-# mixture density ρ = ρ₀α + ρ₁(1 - α) and kinematic viscosity (μ₀α + μ₁(1 - α))/ρ in one pass
-blend_mixture!(rho, nu, alpha, rho_0, rho_1, mu_0, mu_1) =
-    launch!(_blend_mixture!, length(rho), rho, nu, alpha, rho_0, rho_1, mu_0, mu_1)
-
-@kernel inbounds=true function _blend_mixture!(rho, nu, alpha, rho_0, rho_1, mu_0, mu_1)
-    i = @index(Global)
-    a = alpha[i]
-    rho[i] = (rho_0 * a) + (rho_1 * (1.0 - a))
-    nu[i] = (mu_0 * a + mu_1 * (1.0 - a)) / rho[i]
-end
 
 
 """

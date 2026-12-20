@@ -555,7 +555,7 @@ slot(algorithm, a::At) = a.slot
 
 `model` bound with the names it owns suffixed by `scope` (`k` → `k_water`), and the names in `reads`
 read from the scoped fields (`U` → `U_water`); every other name it reads stays shared. Its code is
-unchanged: it uses the local names. A phase model in `turbulence = (water = ...,)` binds as one.
+unchanged: it uses the local names, and so do the boundary conditions and sources of the fields it owns.
 """
 struct Scoped{M,R<:Tuple} <: AbstractModifier
     scope::Symbol
@@ -568,3 +568,19 @@ _scoped(s::Scoped, l::Lagged) = Lagged(_scoped(s, l.name))
 fields(s::Scoped) = (f = fields(s.model); NamedTuple{map(n -> _scoped(s, n), keys(f))}(values(f)))
 dependencies(s::Scoped) = map(d -> registry_name(d) ∈ s.reads ? _scoped(s, d) : d, reads(s.model))
 local_names(s::Scoped, named) = local_names(s.model, NamedTuple{keys(fields(s.model))}(values(named)))
+
+# the region name of `n` read by a part (BC, source) of a field `owner` owns: scoped as the owner's own reads
+scoped_name(owner, n) = n
+scoped_name(owner, l::Lagged) = Lagged(scoped_name(owner, l.name))
+scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fields(s.model)) || m ∈ s.reads ? _scoped(s, m) : m)
+
+"""
+    model_parts(models)
+
+The parts of the case description `models` (`Physics`) whose fields a region holds. Default: none.
+"""
+model_parts(models) = ()
+# the part of `models` that owns the field `name`, or `nothing`
+field_owner(models, name::Symbol) = _owner(model_parts(models), name)
+_owner(::Tuple{}, name) = nothing
+_owner(ps::Tuple, name) = (p = params(first(ps)); haskey(fields(p), name) ? p : _owner(Base.tail(ps), name))

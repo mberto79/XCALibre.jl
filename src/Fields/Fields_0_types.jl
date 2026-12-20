@@ -285,6 +285,10 @@ parts(f::AbstractScalarField) = (f,)
 parts(f::AbstractVectorField) = (f.x, f.y, f.z)
 parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy, f.zz)
 parts(f::SymmetricTensorField) = (f.xx, f.xy, f.xz, f.yy, f.yz, f.zz)
+# the component names of `parts(f)`
+part_names(f::AbstractVectorField) = ("x", "y", "z")
+part_names(f::AbstractTensorField) = ("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz")
+part_names(f::SymmetricTensorField) = ("xx", "xy", "xz", "yy", "yz", "zz")
 # the zero field of the kind, size and backend of `f`
 Base.zero(f::F) where F<:Union{ScalarField,FaceScalarField,NodeScalarField} = F.name.wrapper(zero(f.values))
 Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(map(c -> zero(getfield(f, c)), fieldnames(F))...)

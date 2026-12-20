@@ -39,5 +39,20 @@ end
 Sets `y` to the distance of each cell to the nearest wall of `region` (the patches whose velocity condition is a wall),
 now and again after every change of the mesh geometry.
 """
-Calculate.wall_distance!(r::Region, y, method=Calculate.MeshWave()) = (m = region_mesh(r);
-    on_geometry!(r, () -> Calculate.wall_distance!(method, y, m, wall_patches(r.numerics.boundaries.U, m), r.numerics)))
+function Calculate.wall_distance!(r::Region, y, method=Calculate.MeshWave())
+    m, bcs = region_mesh(r), region_boundaries(r)
+    bcs isa NamedTuple && haskey(bcs, :U) || throw(ArgumentError(
+        "the wall distance needs the walls of a flow: this region has no conditions on `U`"))
+    on_geometry!(r, () -> Calculate.wall_distance!(method, y, m, wall_patches(bcs.U, m), r.numerics))
+end
+
+# the wall distance of the region: the field `y` a turbulence model keeps, else one computed once here and shared
+function wall_distance(r::Region)
+    y = lookup(r, :y)
+    y isa ScalarField && field_units(r, :y) == SI.distance && return y
+    get!(r.bound, (:wall_distance,)) do
+        y = ScalarField(region_mesh(r))
+        Calculate.wall_distance!(r, y)
+        y
+    end
+end

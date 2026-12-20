@@ -9,7 +9,7 @@ returns fresh arguments of `Simulation`, `(model, config, keywords)` (e.g. [`cav
   `row` is a `NamedTuple` of numbers with the same names on each call, `row_units` dimensions of some of them;
 - every field it declares in `fields(monitor)` is allocated by the simulation (`setup` allocates
   nothing), and `outputs` are `name => field` pairs of those fields, on the region's mesh;
-- a `table` is `label => column` pairs, written to one file per due step of an iteration schedule;
+- a `table` is `label => column` pairs, the columns of equal length on rank 0;
 - with state, `checkpoint_state` is a `NamedTuple` of numbers and arrays, and `restore_state!`
   puts back the state an update changed.
 """
@@ -37,13 +37,8 @@ function test_monitor(monitor::AbstractMonitor, case)
                 end
             end
             t = Driver.table(b, region)
-            if t !== nothing
-                @test t isa AbstractVector{<:Pair}
-                if sched.every isa Iterations && all(p -> p isa Union{Nothing,AtIteration}, (sched.start, sched.stop))
-                    dir = joinpath(sim.directory, "postProcessing", Driver.monitor_name(b))
-                    @test length(readdir(dir)) == length(_due_steps(sched, sim.clock.step))
-                end
-            end
+            t === nothing || @test t isa AbstractVector{<:Pair} &&
+                (!is_report_rank(region.domain) || allequal(length(last(c)) for c ∈ t))
             @test all(n -> !isnothing(Simulate.shared_field(region, n)), keys(Driver.fields(b)))
             for p ∈ Driver.outputs(b)
                 if Fields.location(last(p)) isa AtPatch # values on one patch, made by its row

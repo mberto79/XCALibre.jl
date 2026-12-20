@@ -22,7 +22,7 @@ import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
-    restart_data!, lookup, registry_names, field_units, user_sources, ddt_correction_of, frame_flux
+    restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows

@@ -277,7 +277,7 @@ function packed(tb; location=AtCell())
 end
 
 @testset "FeatureBuffer: every feature kind, owned columns, the serial matrix" begin
-    rows = on_backend(tb -> last(packed(tb)); rtol=1e-12)
+    on_backend(tb -> last(packed(tb)); rtol=1e-12)
     sim, X, _ = packed(TB)
     r, m = sim.region, sim.region.domain
     @test size(X.data) == (length(X.labels), n_owned_cells(m)) && eltype(X.data) == value_type(m)
@@ -287,12 +287,14 @@ end
     own(v) = Array(owned(m, v))
     H = Array(X.data)
     @test H[1, :] == own(sim[:p].values) && H[2, :] == own(U.x.values) && H[6, :] == own(G.xy.values)
-    @test all(==(1e-5), H[14, :]) && all(>(0), H[15, :]) && H[16, :] == own(m.cell_volume)
-    g = [SMatrix{3,3}(ntuple(k -> own(getfield(G, k).values)[i], 9)) for i ∈ axes(H, 2)]
+    @test all(==(value_type(m)(1e-5)), H[14, :]) && all(>(0), H[15, :]) && H[16, :] == own(m.cell_volume)
+    g = [SMatrix{3,3}(map(k -> own(getfield(G, k).values)[i], (:xx, :yx, :zx, :xy, :yy, :zy, :xz, :yz, :zz))) for i ∈ axes(H, 2)]
     @test H[17, :] ≈ magsqr.(symm.(g)) && H[18, :] ≈ magsqr.(skew.(g))
     P = pack!(FeatureBuffer(r, (:p,); location=AtPatch(:right)))
     @test vec(Array(P.data)) == Array(sim[:p].values)[Array(m.boundary_cellsID)[D.patch_faces(r, :right)]]
     @test_throws "wall_distance" FeatureBuffer(r, (:nosuch,))
+    @test_throws "not a tensor field" FeatureBuffer(r, (invariants(:p),))
+    @test_throws "a name or invariants" FeatureBuffer(r, ("p",))
 end
 
 # the learned-model template on this backend: its own test_model (CPU cavity) at include, then on this backend's channel

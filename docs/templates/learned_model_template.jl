@@ -27,7 +27,7 @@ end
 struct MixingLength{T}
     kappa::T
 end
-(n::MixingLength)(X) = (n.kappa .* X[3:3, :]).^2 .* sqrt.(2 .* X[1:1, :])
+(n::MixingLength)(X) = (eltype(X)(n.kappa) .* X[3:3, :]).^2 .* sqrt.(2 .* X[1:1, :])
 
 const FEATURES = (invariants(:gradU), :wall_distance)
 

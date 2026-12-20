@@ -18,6 +18,7 @@ end
 
 # `entries`: label => what gives its value in a cell (a cell field or a lazy one); `cells`: the cell of each column
 function FeatureBuffer(entries::Tuple, cells, mesh)
+    isempty(entries) && throw(ArgumentError("FeatureBuffer: give at least one feature"))
     data = KA.zeros(_get_backend(mesh), value_type(mesh), length(entries), length(cells))
     FeatureBuffer(data, map(last, entries), cells, String[first(e) for e ∈ entries])
 end
@@ -30,7 +31,7 @@ Gathers the features of `X` into `X.data` in one pass on the device of the mesh,
 function pack!(X::FeatureBuffer)
     (; data, sources, cells) = X
     foreach_cell(view(data, 1, :)) do j
-        _column!(data, sources, cells[j], j, 1)
+        _column!(data, sources, @inbounds(cells[j]), j, 1)
     end
     X
 end
@@ -38,7 +39,6 @@ end
 @inline _column!(data, ::Tuple{}, c, j, r) = nothing
 
 # the rows of the cell field named `n`: itself, or each component of a vector or tensor
-feature_rows(n, φ::Union{ScalarField,ConstantScalar,Pointwise}) = (String(n) => φ,)
-feature_rows(n, U::VectorField) = map(c -> "$n$c" => getfield(U, c), (:x, :y, :z))
-feature_rows(n, G::TensorField) = map(c -> "$n$c" => getfield(G, c), fieldnames(TensorField))
-feature_rows(n, φ) = throw(ArgumentError("the feature `$n` is a $(nameof(typeof(φ))): give a cell scalar, vector or tensor field"))
+feature_rows(n::Symbol, φ::Union{ScalarField,ConstantScalar,Pointwise}) = (String(n) => φ,)
+feature_rows(n::Symbol, φ::Union{VectorField,TensorField,SymmetricTensorField}) = map((c, f) -> "$n$c" => f, part_names(φ), parts(φ))
+feature_rows(n::Symbol, φ) = throw(ArgumentError("the feature `$n` is a $(nameof(typeof(φ))): give a cell scalar, vector or tensor field"))

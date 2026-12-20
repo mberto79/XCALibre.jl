@@ -175,7 +175,7 @@ function bind_model(model, region)
         region.declarations[n] = spec
     end
     mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
-    deps = map(n -> registered(region, registry_name(n), model), reads(model))
+    deps = map(d -> _dependency(d, region, model), reads(model))
     foreach((f, spec) -> _predicted(spec) && predicted!(region, f, spec.range), mine, own)
     mine = local_names(model, mine)
     n = length(region.equations)
@@ -212,7 +212,7 @@ behind(algorithm, models, i, d) = !isnothing(_later_solver(algorithm, models, i,
 function warn_lagged_reads(algorithm, models)
     for (i, m) ∈ enumerate(models), d ∈ values(reads(m.params))
         d isa Lagged && continue
-        o = _later_solver(algorithm, models, i, d)
+        o = _later_solver(algorithm, models, i, registry_name(d))
         a, b = model_name(m.params), isnothing(o) ? nothing : model_name(o.params)
         isnothing(o) || @warn "$a reads `$d`, which $b solves later in the same pass: it sees the value of the " *
             "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
@@ -220,9 +220,9 @@ function warn_lagged_reads(algorithm, models)
     end
 end
 
-# a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
-lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
-    something(shared_field(region, name), restart_field(region, name), Some(nothing))
+# a dependency of a model: a registry entry, or the bound gradient of `grad(:φ)`, shared with every reader
+_dependency(d, region, model) = registered(region, registry_name(d), model)
+_dependency(d::Equations.GradDescription{Symbol}, region, model) = first(Equations.dependency(d, region, Bindings(region), model))
 function registered(region, name, model)
     f = lookup(region, name)
     isnothing(f) || return f

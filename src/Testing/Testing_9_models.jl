@@ -45,7 +45,7 @@ function test_model(model, case=() -> model_case(model); steps=2)
             for b ∈ sim.algorithm.models
                 @test ModelFramework.fields(b.params) isa NamedTuple &&
                     all(s -> s isa Union{FieldSpec,ScalarSpec,PatchFieldSpec}, ModelFramework.fields(b.params))
-                @test all(d -> d isa Union{Symbol,ModelFramework.Lagged}, values(ModelFramework.reads(b.params)))
+                @test all(d -> d isa Union{Symbol,ModelFramework.Lagged,Equations.GradDescription{Symbol}}, values(ModelFramework.reads(b.params)))
                 st = Driver.checkpoint_state(b)
                 st === nothing || (Driver.restore_state!(b, st); @test isequal(Driver.checkpoint_state(b), st))
             end

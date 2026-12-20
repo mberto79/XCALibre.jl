@@ -14,6 +14,7 @@ using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Calculate
 using XCALibre.ModelPhysics
+import XCALibre.Equations
 using XCALibre.IOFormats
 
 include("ReferenceFrames_0_type_definition.jl")

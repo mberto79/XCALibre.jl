@@ -181,6 +181,25 @@ struct ToyTime <: D.TimeScheme end
 D.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*D.new_volume(vol)/step.dt
 D.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*D.old_volume(vol, 1)/step.dt
 
+# sources as a contributor writes them: pointwise with a gradient dependency, a vector Sp, a field source
+struct HeatSink{T} <: AbstractSource
+    c::T
+end
+XCALibre.ModelFramework.dependencies(::Type{<:HeatSink}) = (rho=:rho, gT=grad(:T))
+@inline XCALibre.ModelFramework.source(s::HeatSink, cell, data, step) = (s.c*data.gT[cell][1], -s.c*data.rho[cell])
+struct Drag{T} <: AbstractSource
+    c::T
+end
+@inline XCALibre.ModelFramework.source(s::Drag, cell, data, step) = (SVector(s.c, 0.0, 0.0), SVector(-s.c, -2s.c, -5s.c))
+struct Uniform <: AbstractFieldSource end
+XCALibre.ModelFramework.update!(::Uniform, S, data, clock) = (S.values .= 3.0; nothing)
+heater(x, t) = x[1] < 0.5 ? 500.0 : 0.0
+struct GradReader <: AbstractModel end
+XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
+XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
+with_sources(m, s) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
+with_models(m, models) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
+
 if TB.name === :cpu
     @testset "time scheme contract: a type with ddt_diagonal and ddt_source assembles (scalar, vector)" begin
         mesh = test_mesh_2d(4, 3)
@@ -653,6 +672,37 @@ if TB.name === :cpu
             @test all(i -> U[i][1:2] ≈ exact, eachindex(mesh.cells))
         end
         @test_throws ArgumentError Equation(Si(ConstantVector(1.0, 1.0, 1.0), ScalarField(mesh)) == 0; kw...)
+    end
+
+    @testset "user sources: Su V on the right, -Sp V on the diagonal; a 2D vector Sp shares the x, y diagonal; unknown field refused" begin
+        test_source(Drag(1.0); field=:U) # same specialisation as the rows below
+        function rows(case, name, srcs)
+            model, config, kw = case()
+            sim = Simulation(with_sources(model, NamedTuple{(name,)}((srcs,))), config; kw...)
+            e = only(filter(e -> e.name === name, sim.region.equations))
+            name === :U && (sim[:mdotf].values .= 0) # primed with NaN until start-up
+            assemble!(e)
+            m = e.mesh
+            b = name === :U ? (Array(e.eqn.equation.bx), Array(e.eqn.equation.by)) : (Array(e.eqn.equation.b),)
+            diag(dense(name === :U ? e.eqn.equation.A0 : e.eqn.equation.A)), b, m, sim
+        end
+        a0, b0, m, _ = rows(conduction_case, :T, ())
+        a1, b1, _, sim = rows(() -> (c = conduction_case(); (with_models(c[1], (GradReader(),)), c[2:3]...)), :T,
+            (HeatSink(2.0), Uniform(), heater))
+        V, x = m.cells.volume, m.cells.centre
+        gT = first(filter(s -> s isa D.PointSource, only(sim.region.equations).eqn.model.sources)).data.gT
+        @test only(filter(b -> b.params isa GradReader, sim.algorithm.models)).gT.result === gT # one gradient for every reader
+        @test a1 - a0 ≈ 2*8000 .* V
+        @test b1[1] - b0[1] ≈ [(2gT[i][1] + 3 + heater(x[i], 0.0))*V[i] for i ∈ eachindex(V)]
+        # Sp = -(1, 2, 5): z is not solved on a 2D mesh, so the shared diagonal is 2V and (2 - 1)V U_x is explicit
+        a0, b0, m, sim = rows(cavity_case, :U, ())
+        a1, b1, _, _ = rows(cavity_case, :U, (Drag(1.0),))
+        U = sim[:U]
+        @test a1 - a0 ≈ 2 .* V
+        @test b1[1] - b0[1] ≈ V .* (1 .+ U.x.values) && b1[2] ≈ b0[2]
+        model, config, kw = conduction_case()
+        @test_throws "the solved fields are T" Simulation(with_sources(model, (k = (heater,),)), config; kw...)
+        @test_throws "a source is a function" Simulation(with_sources(model, (T = (1.0,),)), config; kw...)
     end
 
     @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin

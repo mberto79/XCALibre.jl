@@ -18,7 +18,7 @@ using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, 
 using XCALibre.Solve
 using XCALibre.Solve: MinDt, MeanDt, MaxDt, AdaptiveTimeStepping
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density
+using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources
 import XCALibre.Simulate: first_pass, last_pass
 using XCALibre.Equations
 using XCALibre.ModelPhysics: Physics, declare, Steady

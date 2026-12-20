@@ -75,10 +75,10 @@ a new one the equation binds and refreshes before each assembly.
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
   a clock at time zero with the time step of `runtime`).
 - `petsc_options`: extra PETSc options on a distributed mesh.
-- `ddt_correction`: a momentum equation of a pressure–velocity coupling asks for the old levels and work
-  arrays of `ddt_correction!` (made only for a transient Time term), as a `NamedTuple`: `face_density` (the face
-  density of a corrected mass flux) or `volume_flux` (a corrected volume flux, weighed by the face value of `rD·ρ`; default: the mass flux of
-  the Divergence term).
+- `ddt_correction`: the old levels and work arrays of `ddt_correction!` (made only for a transient Time term), as a
+  `NamedTuple`: `face_density` (the face density of a corrected mass flux) or `volume_flux` (a corrected volume flux,
+  weighed by the face value of `rD·ρ`; default: the mass flux of the Divergence term); `nothing` for none. Default: what
+  the flow model of `region` declares for its momentum equation.
 """
 function Equation(model::Model; name=nothing, region=nothing, kwargs...)
     isnothing(name) || return _equation(model; name, region, kwargs...)
@@ -110,7 +110,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
         bounds=nothing, limit=nothing, clock=_clock(region, mesh, runtime),
-        petsc_options="", ddt_correction=nothing)
+        petsc_options="", ddt_correction=_ddt_of(region, name))
     unknown = _unknown(model, name)
     bcs = specialise(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
@@ -124,10 +124,13 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         FaceScalarField(mesh) : nothing
     ∇φ, gradients = any(t -> _reads_gradient(t, schemes), model.terms) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : (nothing, ())
-    terms = map(t -> _bind_term(t, schemes, (; common..., ∇φ, correction)), model.terms)
+    N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
+    terms = map(t -> _bind_term(t, schemes, (; common..., ∇φ, correction, solved=N)), model.terms)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
-    sources = model.sources
+    user, source_gradients = bind_sources(region, name, unknown, bindings, N)
+    gradients = (gradients..., source_gradients...)
+    sources = (model.sources..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs), (), ())
     eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown)
@@ -135,7 +138,6 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
     F = value_type(mesh)
-    N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
@@ -171,6 +173,9 @@ function _old_levels(term, region, name, old, rho_old)
     (source, ())
 end
 
+_ddt_of(region, name) = ddt_correction_of(region.models, name)
+_ddt_of(::Nothing, name) = nothing
+
 _clock(region, mesh, runtime) = region_clock(region, mesh)
 _clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=to_si(runtime, nothing, "`runtime`").dt[1])
 
@@ -200,6 +205,8 @@ _kind(x) = nameof(typeof(x))
 
 # the bound term; `b` holds the common keywords, the cell gradient ∇φ of the unknown and the face store of a correction
 _bind_term(t::Operator, schemes, b) = t
+_bind_term(t::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractVectorField,<:Any,Si}, schemes, b) =
+    Operator(SolvedPart{b.solved}(t.flux), t.phi, t.sign, t.type)
 function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, b)
     op = _lower(t.type, _flux(t.flux, b.mesh), t.phi, schemes, b)
     @set op.sign = t.sign
@@ -319,7 +326,8 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
     print(io, " == ")
     isempty(srcs) && print(io, "0")
     for (i, s) ∈ enumerate(srcs)
-        print(io, i == 1 ? (s.sign < 0 ? "-" : "") : (s.sign < 0 ? " - " : " + "), nameof(typeof(s)), "(…)")
+        neg = _sign(s) < 0
+        print(io, i == 1 ? (neg ? "-" : "") : (neg ? " - " : " + "), _source_string(s))
     end
     println(io)
     for t ∈ e.eqn.model.terms
@@ -336,6 +344,10 @@ end
 Base.show(io::IO, e::Equation) = print(io, "Equation(", e.name, ")")
 
 _term_string(kind) = string(kind, "(…)")
+_sign(s) = hasproperty(s, :sign) ? s.sign : 1
+_source_string(s) = string(nameof(typeof(s)), "(…)")
+_source_string(s::Union{PointSource,FieldSource}) = _source_string(s.src)
+_source_string(s::FunctionSource) = "f(x, t)"
 _relaxation_string(::Nothing) = "no relaxation"
 _relaxation_string(r) = string(nameof(typeof(r)), "()")
 # a ViscousStress term is bound as a Laplacian with the transpose stress among its explicit parts

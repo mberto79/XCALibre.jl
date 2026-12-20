@@ -112,3 +112,6 @@ rotating_frames(zones, mesh) = (hardware = (backend=_get_backend(mesh), workgrou
         radius_outer=Float64(z.radius_outer), hardware, mesh) for z ∈ zones]))
 _frames(::Val{2}, mesh, hardware, frames) = RotatingFrames2D(; hardware, mesh, frames)
 _frames(::Val{3}, mesh, hardware, frames) = RotatingFrames3D(; hardware, mesh, frames)
+
+# read by SIMPLE_MRF, not by the momentum equation
+Equations.bind_source(::Union{RotatingFrames2D,RotatingFrames3D}, region, b, φ, N) = nothing

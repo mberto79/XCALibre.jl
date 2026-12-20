@@ -107,6 +107,12 @@ compressible(d::Declared) = compressible(d.params)
 
 _declare(f::AbstractFlow, mesh) = prime!(Declared(f, mesh))
 
+# what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
+momentum_ddt(::AbstractIncompressible, m) = (;)
+momentum_ddt(::AbstractCompressible, m) = (; face_density=m.material.rhof)
+momentum_ddt(::AbstractMultiphase, m) = (; volume_flux=m.flow.mdotf)
+momentum_ddt(flow, m) = nothing
+
 # NEW SECTION: declared fields
 
 _pressure(::AbstractIncompressible) = SI.kinematic_pressure

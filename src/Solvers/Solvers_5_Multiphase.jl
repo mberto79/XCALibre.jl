@@ -85,7 +85,7 @@ function setup(algorithm::VOFPISO, state)
         viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(mp_model isa DriftFlux ? U_terms == -Source(extra_models[1]) : U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, ddt_correction=(; volume_flux=mdotf))
+        bindings)
 
     sigma = mp_model isa VOF ? params(model.material).sigma : zero(TF)
     kappaf = mp_model isa VOF ? FaceScalarField(mesh) : ConstantScalar(zero(TF))

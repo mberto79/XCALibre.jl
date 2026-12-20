@@ -21,8 +21,10 @@ import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
-    restart_data!
-using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress
+    restart_data!, lookup, user_sources, ddt_correction_of
+using XCALibre.ModelFramework: Lagged, registry_name, reads
+using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress,
+    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")
@@ -33,5 +35,6 @@ include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")
 include("Equations_6_ddt_correction.jl")
 include("Equations_7_rates.jl")
+include("Equations_8_sources.jl")
 
 end

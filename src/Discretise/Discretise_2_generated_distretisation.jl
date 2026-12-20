@@ -6,7 +6,7 @@ _flux_of(::Nothing) = nothing
 _flux_of(t) = t.flux
 
 # `extra` sources of one solve (the pressure gradient of a momentum solve) come first
-_assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., model.sources...)) # lowers Production
+_assembly_sources(model, extra) = map(assembly_source, (extra..., model.sources...))
 
 function discretise!(mesh,
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
@@ -41,7 +41,6 @@ end
     @inbounds begin
         # Define workitem cell and extract required fields
         faces_range = cells.faces_range[i]
-        volume = cells.volume[i]
 
 
         cIndex = diag_nz[i]
@@ -66,14 +65,11 @@ end
 
 
         ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, step, rho_prev)
-
-        nzval0[cIndex] = ac_sum + ac
-
-        # Call sources generated function
-        bx2, by2, bz2 = _vector_sources!(sources, volume, i)
-        bx[i] = _add_face_source(b1[1] + bx2, bf, 1)
-        by[i] = _add_face_source(b1[2] + by2, bf, 2)
-        bz[i] = _add_face_source(b1[3] + bz2, bf, 3)
+        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(SVector{3,F}))
+        nzval0[cIndex] = _with_diagonal(ac_sum + ac, as)
+        bx[i] = _add_face_source(b1[1] + b2[1], bf, 1)
+        by[i] = _add_face_source(b1[2] + b2[2], bf, 2)
+        bz[i] = _add_face_source(b1[3] + b2[3], bf, 3)
     end
 end
 
@@ -121,7 +117,6 @@ end
     @inbounds begin
         # Define workitem cell and extract required fields
         faces_range = cells.faces_range[i]
-        volume = cells.volume[i]
 
         cIndex = diag_nz[i]
 
@@ -144,10 +139,8 @@ end
         
         # Call scheme source generated function
         ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, step, rho_prev)
-        nzval[cIndex] = ac_sum + ac
-
-        # Call sources generated function
-        b2 = _sources!(sources, volume, i)
+        as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(F))
+        nzval[cIndex] = _with_diagonal(ac_sum + ac, as)
         b[i] = _add_face_source(b2 + b1, bf, 1)
     end
 end
@@ -189,22 +182,6 @@ end
 @inline _zero_source(phi::AbstractVectorField, F) = zero(SVector{3,F})
 @inline _add_source(B::Number, b, F) = B + F(b)
 @inline _add_source(B::SVector, b, F) = B .+ F.(b)
-
-@inline _sources!(sources, volume::F, cID) where F = _sources_fold(sources, zero(F), volume, cID)
-@inline _sources_fold(::Tuple{}, B, volume, cID) = B
-@inline function _sources_fold(sources::Tuple{Any,Vararg}, B::F, volume, cID) where F
-    (; field, sign) = first(sources)
-    _sources_fold(Base.tail(sources), B + F(sign*field[cID]*volume), volume, cID)
-end
-
-@inline _vector_sources!(sources, volume::F, cID) where F =
-    _vector_sources_fold(sources, zero(F), zero(F), zero(F), volume, cID)
-@inline _vector_sources_fold(::Tuple{}, Bx, By, Bz, volume, cID) = (Bx, By, Bz)
-@inline function _vector_sources_fold(sources::Tuple{Any,Vararg}, Bx::F, By::F, Bz::F, volume, cID) where F
-    (; field, sign) = first(sources)
-    _vector_sources_fold(Base.tail(sources), Bx + F(sign*field.x[cID]*volume),
-        By + F(sign*field.y[cID]*volume), Bz + F(sign*field.z[cID]*volume), volume, cID)
-end
 
 @kernel function set_nzval!(nzval::AbstractArray{T}) where T
     i = @index(Global)

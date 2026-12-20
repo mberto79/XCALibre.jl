@@ -53,7 +53,7 @@ function incompressible_setup(algorithm, state; source=nothing)
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
     U_eqn = Equation(source === nothing ? U_terms == 0 : U_terms == -Source(source);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings, petsc_options, ddt_correction=(;))
+        bindings, petsc_options)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,

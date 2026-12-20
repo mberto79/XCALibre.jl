@@ -2,12 +2,17 @@ export grad, face, node, Bindings, bind!
 
 """
     grad(φ; limited=true, buffer=nothing)
+    grad(name::Symbol; limited=true)
 
 Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns the bound `Grad`
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
 gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
+With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
+gradient bound once on the region and shared with every other reader.
 """
 grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ, limited, buffer)
+grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited, nothing)
+ModelFramework.registry_name(d::GradDescription{Symbol}) = d.field
 
 """
     face(φ; bcs=nothing, buffer=nothing)

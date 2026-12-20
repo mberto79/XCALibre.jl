@@ -1,4 +1,4 @@
-export AbstractOperator, AbstractSource, AbstractEquation   
+export AbstractOperator, AbstractSource, AbstractFieldSource, AbstractEquation, source
 export Operator, Source, Production, AbstractSourceTerm, source_field
 export Time, Laplacian, Divergence, ViscousStress, Si, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
@@ -7,7 +7,39 @@ export spindex, spindex_csc
 
 # ABSTRACT TYPES 
 
+"""
+    AbstractSource
+
+A source `S = Su + Sp·φ` of the equation of a solved field, given in `Physics(sources = (φ = (...),))`, with
+`Sp ≤ 0` for stability (`+ Si(D, φ)` on the left-hand side is the same with `D = -Sp`). Three forms:
+
+- a function `(x, t) -> Su` of the cell centre and the time (explicit);
+- a pointwise source, a subtype with `source(src, cell, data, step)` returning `(Su, Sp)`, run inside the assembly
+  kernel; `data` holds its `dependencies` by local name (`(nu = :nu, gT = grad(:T))`). On a vector field `Sp` may be
+  a number, a vector (one coefficient per component) or a 3×3 matrix (its diagonal implicit, the rest explicit);
+- a field source, an `AbstractFieldSource` with `update!(src, S, data, clock)` filling the explicit cell field `S`
+  before each assembly (batched work such as network inference).
+
+`test_source(src)` checks the contract (`XCALibre.Testing`); template `docs/templates/source_template.jl`.
+"""
 abstract type AbstractSource end
+
+"""
+    AbstractFieldSource <: AbstractSource
+
+A source that fills a whole cell field `S` with `update!(src, S, data, clock)` before each assembly of its
+equation; `S` is added explicitly, `+∫ S dV`.
+"""
+abstract type AbstractFieldSource <: AbstractSource end
+
+"""
+    source(src, cell, data, step)
+
+`(Su, Sp)` of the pointwise source `src` in cell `cell`, `S = Su + Sp·φ` per unit volume, `Sp ≤ 0`; `data`
+holds the dependencies of `src` by local name, `step` the time (`step.time`, `step.dt`).
+"""
+function source end
+
 abstract type AbstractOperator end
 abstract type AbstractEquation end
 

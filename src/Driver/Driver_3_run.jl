@@ -166,6 +166,7 @@ function _bind(region, algorithm, options, hardware, transient)
     foreach(m -> _check_slot(algorithm, m), region_models(region.models))
     models = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
     warn_lagged_reads(algorithm, models)
+    check_sources(region)
     solver = Bound(algorithm, (; parts..., models), region)
     foreach(((f, range),) -> predicted!(region, f, range), predicted(solver))
     dt_control = transient ? _launched(() -> time_step_control(solver), hardware) : nothing

@@ -99,6 +99,7 @@ assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
     foreach(grad!, e.gradients)
     cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
+    update_sources!(e.eqn.model.sources, e.clock)
     discretise!(e.mesh, e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
 end
 

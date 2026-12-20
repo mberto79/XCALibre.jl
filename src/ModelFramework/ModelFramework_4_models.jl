@@ -269,7 +269,8 @@ Supertype of models (turbulence, energy, user models). A model is a parameter st
 and implements:
 
 - `fields(model)`: what it owns, as `name = FieldSpec(...)` (or `ScalarSpec`, `PatchFieldSpec`).
-- `dependencies(model)` (optional): the registry names it reads from other components.
+- `dependencies(model)` (optional): the registry names it reads from other components; `grad(:φ)` gives the bound
+  gradient of φ (shared with every reader; `grad!` refreshes it).
 - `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
 - `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
@@ -292,7 +293,8 @@ fields(component) = (;)
     dependencies(component)
 
 The registry names a component reads from others: `(:U, :rho)`, or `(Uf = :U, ...)` to read one under
-another name. Define it on the type, or on the instance when the inputs depend on parameters. Default none.
+another name, `(gT = grad(:T),)` for the cell gradient of a field, bound once and shared with every reader (sources
+and models). Define it on the type, or on the instance when the inputs depend on parameters. Default none.
 """
 dependencies(component) = dependencies(typeof(component))
 dependencies(::Type) = ()

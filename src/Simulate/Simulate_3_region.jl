@@ -34,11 +34,12 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
     const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
     const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
+    const sourced::Set{Symbol} # fields whose user sources an equation took at bind
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
-    Pair{Symbol,Any}[], Pair{Symbol,Any}[])
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -192,6 +193,36 @@ Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the 
 """
 share!(r::Region, name::Symbol, field) = (push!(r.shared, name => field); field)
 shared_field(r::Region, name::Symbol) = (i = findfirst(p -> p.first === name, r.shared); isnothing(i) ? nothing : r.shared[i].second)
+
+# a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
+lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
+    something(shared_field(region, name), restart_field(region, name), Some(nothing))
+
+# NEW SECTION. User sources
+
+# what the face-flux ddt correction of the equation of `name` reads beyond its unknown, declared by the flow model:
+# `(; face_density)` or `(; volume_flux)`, `(;)` for none, `nothing` for no correction
+ddt_correction_of(models, name) = nothing
+
+# the sources the case gives (`Physics(sources=...)`), field name => tuple
+case_sources(models) = (;)
+
+# the user sources of `name`, taken by the equation (or operation) that solves it
+function user_sources(r::Region, name::Symbol)
+    s = Tuple(get(case_sources(r.models), name, ()))
+    isempty(s) || push!(r.sourced, name)
+    s
+end
+user_sources(::Nothing, name) = ()
+
+# every field given sources has an equation that took them
+function check_sources(r::Region)
+    solved = unique(e.name for e ∈ r.equations if hasproperty(e, :name))
+    for (n, s) ∈ pairs(case_sources(r.models))
+        isempty(s) || n ∈ r.sourced || throw(ArgumentError("sources given for `$n`, which no equation of the case solves; " *
+            "the solved fields are " * join(solved, ", ")))
+    end
+end
 
 # NEW SECTION. Fields carried from step to step
 

@@ -35,9 +35,9 @@ include("2_flows.jl")
 include("2_thermophysical_models.jl")
 include("2_laws.jl")
 
-include("Energy/Energy.jl")
-
 include("2_materials.jl")
+
+include("Energy/Energy.jl")
 
 include("Turbulence/Turbulence.jl")
 

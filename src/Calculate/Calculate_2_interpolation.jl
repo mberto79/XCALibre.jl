@@ -92,6 +92,9 @@ scheme's value. Boundary faces take the values of `bcs` at `time`; without `time
 cell value. `interpolate!(mesh, φf, φ)` is linear, with cell values on boundary faces.
 """
 interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing, ())
+# the face value of a constant is the constant, set at bind
+interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
+interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)

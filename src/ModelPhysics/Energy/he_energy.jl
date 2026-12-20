@@ -48,7 +48,7 @@ fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predic
     Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
     rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
-dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
+dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :gammaf, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 
 function setup(m::HeEnergy, state)
@@ -57,7 +57,6 @@ function setup(m::HeEnergy, state)
     isnothing(region.numerics.solvers.he.limit) || throw(Removed08("solvers.he = SolverSetup(limit=(Tmin, Tmax))",
         "give the temperature limits to the energy model, `$(nameof(typeof(m)))(T_limits=(Tmin, Tmax))`"))
     msh = mesh(region)
-    (; cp, gamma) = state
     keff = FaceScalarField(msh)
     divK = ScalarField(msh)
     dKdt = ScalarField(msh)
@@ -69,7 +68,7 @@ function setup(m::HeEnergy, state)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U))
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress)
+    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=material(region))
 end
 
 # the internal-energy equation has no kinetic-energy flux
@@ -83,21 +82,22 @@ _energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) =
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
-    (; he, T, cp, gamma, region, params) = m
+    (; he, params, gas) = m
     _conductivity!(params, m)
     _sources!(params, m)
     solve!(m.energy_eqn)
-    isnothing(params.T_limits) || clamp!(he.values, (energy(params, Tl, cp.values, gamma.values) for Tl ∈ params.T_limits)...)
+    isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, Tl) for Tl ∈ params.T_limits)...)
     temperature!(m)
 end
-temperature!(m) = (m.T.values .= temperature.(Ref(m.params), m.he.values, m.cp.values, m.gamma.values); nothing)
+# T from he, Newton from the current T where cₚ is a law
+temperature!(m) = (m.T.values .= temperature.(Ref(m.params), Ref(m.gas), m.he.values, m.T.values); nothing)
 
 # he where it does not yield T: T is what the case gives (initial value, initialise!, a restart holding T only)
 function start!(m::Bound{<:HeEnergy})
-    (; he, T, cp, gamma) = m
+    (; he, T, gas) = m
     e = m.params
     foreach_cell(he) do i
-        temperature(e, he[i], cp[i], gamma[i]) == T[i] || (he[i] = energy(e, T[i], cp[i], gamma[i]))
+        temperature(e, gas, he[i], T[i]) == T[i] || (he[i] = energy(e, gas, T[i]))
     end
 end
 
@@ -110,19 +110,23 @@ function kinetic_energy!(::SensibleEnthalpy, m)
     foreach_cell(i -> rhoK[i] = _rhoK(rho, U, i), rhoK)
 end
 @inline _rhoK(rho, U, i) = rho[i]*_kinetic(U[i])
-# ρh, ρK and p advanced: K follows the advanced U and h keeps ρ(h + K) - p, with ρh - p = ρh/γ - ρR·Tref
+# ρh, ρK and p advanced: K follows the advanced U and h keeps ρ(h + K) - p, so h - RT = s
 total_energy!(::InternalEnergy, m) = nothing
 function total_energy!(e::SensibleEnthalpy, m)
-    (; he, rhoK, rho, U, p, cp, gamma) = m
+    (; he, rhoK, rho, U, p, T, gas) = m
     foreach_cell(he) do i
-        γ = gamma[i]
-        he[i] = γ*(he[i] + (rhoK[i] - _rhoK(rho, U, i) - p[i])/rho[i] + cp[i]*(1 - 1/γ)*oftype(γ, e.Tref))
+        he[i] = advanced_enthalpy(e, gas, he[i] + (rhoK[i] - _rhoK(rho, U, i) - p[i])/rho[i], T[i])
     end
     kinetic_energy!(e, m)
 end
+# with a constant cₚ, h - RT = s is h = γ(s + R·Tref); else T solves e(T) = s + R·Tref, e the internal energy
+@inline advanced_enthalpy(e, gas::IdealGas{<:Real}, s, guess) =
+    (γ = _gamma(gas); γ*(s + gas.cp*(1 - 1/γ)*oftype(γ, e.Tref)))
+@inline advanced_enthalpy(e, gas, s, guess) =
+    energy(e, gas, temperature(InternalEnergy(e.Tref, nothing), gas, s + _R(gas)*oftype(s, e.Tref), guess))
 
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
-_conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gamma.values / m.Pr.values # keff/cv = mueff γ/Pr
+_conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gammaf.values / m.Pr.values # keff/cv = mueff γ/Pr
 
 # h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
 function _sources!(::SensibleEnthalpy, m)
@@ -158,17 +162,30 @@ function _sources!(::InternalEnergy, m)
     viscous_dissipation!(Phi, declared_view(region, mueff), gradU, region.numerics.boundaries.U, mesh(region)) # the momentum's cell μ_eff
 end
 
-# NEW SECTION: thermodynamics of he = c (T - Tref): c = cp for the enthalpy, cv = cp/γ for the internal energy
+# NEW SECTION: thermodynamics of he = ∫c dT from Tref: c = cₚ for the enthalpy, cᵥ for the internal energy
 
-capacity(::SensibleEnthalpy, cp, γ) = cp
-capacity(::InternalEnergy, cp, γ) = cp/γ
-@inline energy(e::HeEnergy, T, cp, γ) = capacity(e, cp, γ)*(T - oftype(T, e.Tref)) # Tref in the field precision
-@inline temperature(e::HeEnergy, he, cp, γ) = he/capacity(e, cp, γ) + oftype(he, e.Tref)
-# a FixedTemperature bound to the energy variable gives its face value from the model
-@inline (e::HeEnergy)(T, cp, γ) = energy(e, T, cp, γ)
+# the gas whose caloric law the energy equation reads
+material(region::Region) = ModelFramework.params(region.models.material)
+capacity(::SensibleEnthalpy, gas) = gas.cp
+capacity(::InternalEnergy, gas) = cv(gas)
+@inline energy(e::HeEnergy, gas, T) = integral(capacity(e, gas), oftype(T, e.Tref), T) # Tref in the field precision
+@inline temperature(e::HeEnergy, gas, he, guess) = inverse_integral(capacity(e, gas), oftype(he, e.Tref), he, oftype(he, guess))
 energy_variable(::HeEnergy) = :he
-# ψ = ρ/p of the ideal gas
-@inline compressibility(e::HeEnergy, he, cp, γ, R) = (c = capacity(e, cp, γ); c/(R*(he + c*oftype(he, e.Tref))))
+# ψ = ρ/p of the ideal gas; Newton from `guess` where cₚ is a law
+@inline compressibility(e::HeEnergy, gas, he, guess) = _compressibility(capacity(e, gas), e, gas, he, guess)
+@inline _compressibility(c::Real, e, gas, he, guess) = c/(_R(gas)*(he + c*oftype(he, e.Tref)))
+@inline _compressibility(c, e, gas, he, guess) = 1/(_R(gas)*temperature(e, gas, he, guess))
+
+"""
+    EnergyOf(energy, material)
+
+The energy-model variable of a temperature, `EnergyOf(e, gas)(T)`: what a `FixedTemperature` on `he` gives its face.
+"""
+struct EnergyOf{E,M}
+    energy::E
+    material::M
+end
+@inline (c::EnergyOf)(T) = energy(c.energy, c.material, T)
 
 """
     pressure_compressibility(energy, ψ, γ)
@@ -183,15 +200,15 @@ pressure_compressibility(::InternalEnergy, ψ, γ) = ψ
 
 # ψ at the cells and at the faces (he with its boundary values)
 function thermo_Psi!(model::Physics, Psi::ScalarField)
-    (; cp, gamma, R) = model.material
-    Psi.values .= compressibility.(Ref(model.energy.params), model.energy.he.values, cp.values, gamma.values, R.values)
+    (; he, T) = model.energy
+    Psi.values .= compressibility.(Ref(model.energy.params), Ref(ModelFramework.params(model.material)), he.values, T.values)
 end
 function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, config)
     (; hef, he) = model.energy
-    (; cp, gamma, R) = model.material
+    e = model.energy.params
     interpolate!(model.domain, hef, he)
     correct_boundaries!(model.domain, hef, he, config.boundaries.he, time)
-    Psif.values .= compressibility.(Ref(model.energy.params), hef.values, cp.values, gamma.values, R.values)
+    Psif.values .= compressibility.(Ref(e), Ref(ModelFramework.params(model.material)), hef.values, max(300, e.Tref))
 end
 
 # NEW SECTION: total enthalpy gradient and kinetic-energy face values

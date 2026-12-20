@@ -1174,7 +1174,8 @@ function setup(algorithm::Godunov, state)
     (; model, config) = state
     _check_godunov_bcs(config.boundaries)
     (; U, p, pf) = model.flow
-    (; rho, nu) = model.material
+    (; rho, nu, cp) = model.material
+    cp isa ConstantScalar || throw(ArgumentError("Godunov() takes a calorically perfect gas: give `IdealGas` a constant cp"))
     nu isa ConstantScalar || throw(ArgumentError("Godunov() takes a constant viscosity: " *
         "give `IdealGas(; nu=...)` a number"))
     mesh = model.domain

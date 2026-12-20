@@ -63,7 +63,7 @@ function iterate!(solver::Bound{<:CPISO})
     (; chi, chif, p0, drho_dt) = solver
     compressibility!(solver)
     chi.values .= pressure_compressibility.(Ref(model.energy.params), Psi.values, model.material.gamma.values)
-    chif.values .= pressure_compressibility.(Ref(model.energy.params), Psif.values, model.material.gamma.values)
+    chif.values .= pressure_compressibility.(Ref(model.energy.params), Psif.values, model.material.gammaf.values)
     copyto!(p0.values, p.values)
     @. rho.values = _density(Psi.values*p0.values)
     face_density!(solver)

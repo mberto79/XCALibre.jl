@@ -120,7 +120,7 @@ if !is_distributed(TB)
                     Zerogradient(:top)]), m)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
-            he.values .= MP.energy.(Ref(model.energy.params), T.values, model.material.cp.values, model.material.gamma.values)
+            he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
             Psif = FaceScalarField(m)
             MP.thermo_Psi!(model, Psif, 5.0, (; boundaries=bcs))
             # internal energy reads the same functor value as cv*T
@@ -129,7 +129,7 @@ if !is_distributed(TB)
         end
     end
 
-    @testset "laws: values in the precision of their input, cryogenic fits" begin
+    TB.name === :cpu && @testset "laws: values in the precision of their input, cryogenic fits" begin
         p = Polynomial(:T, (1, 2, 3))
         @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && XCALibre.dependencies(p) == (:T,)
         t = Tabulated(:x, (0, 1, 3), (1, 2, 0))
@@ -138,7 +138,28 @@ if !is_distributed(TB)
         c = MP.CRYOGENIC.steel.kappa
         @test cryogenic_properties(:steel).kappa(77.0) ≈ 10^sum(c[i]*log10(77.0)^(i - 1) for i ∈ eachindex(c)) rtol=1e-13
         @test_throws ArgumentError Newtonian(nu=p)
+        @test_throws ArgumentError IdealGas(cp=p, gamma=1.4, nu=1e-5)
+        gas = XCALibre.params(IdealGas(cp=Polynomial(:T, (950.0, 0.2)), R=287.0, nu=1e-5))
+        for e ∈ (SensibleEnthalpy(Tref=288.15), InternalEnergy(Tref=288.15)), T ∈ (250.0, 600.0)
+            he = MP.energy(e, gas, T)
+            @test MP.temperature(e, gas, he, 300.0) ≈ T rtol=1e-14
+            @test MP.compressibility(e, gas, he, 300.0) ≈ 1/(287.0T) rtol=1e-14
+        end
+        XCALibre.Testing.test_material(gas)
         XCALibre.Testing.test_material(ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...); T=(50.0, 250.0))
+    end
+
+    @testset "a constant cp given as a law: the law path of he, ψ, FixedTemperature and the midpoint advance" begin
+        gas = IdealGas(cp=Polynomial(:T, (1005.0,)), R=1005.0*(1 - 1/1.4), nu=1e-4)
+        function fields(mat, time_scheme)
+            model, config, kw = compressible(TB; iterations=3, material=mat, time_scheme)
+            sim = run!(Simulation(model, config; kw...))
+            [Array(sim[n].values) for n ∈ (:T, :p, :rho)]
+        end
+        for ts ∈ (nothing, CrankNicolson())
+            @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
+                nu=1e-4), ts)))
+        end
     end
 
     @testset "Sutherland viscosity; test_material" begin

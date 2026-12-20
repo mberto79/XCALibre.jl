@@ -15,7 +15,7 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
         specs = ModelFramework.fields(m)
         @test specs isa NamedTuple && all(s -> s isa FieldSpec && !s.solved, specs)
         deps = keys(ModelFramework.reads(m))
-        if !isempty(deps)
+        if !isempty(deps) || any(s -> !(s isa FieldSpec{ConstantScalar}), specs)
             mesh = test_mesh_2d(2, 2)
             own = getfield(ModelFramework.Declared(m, mesh), :fields) # constants set as at bind
             for t ∈ T
@@ -25,7 +25,7 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
                 @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
         end
-        for law ∈ _laws(m), t ∈ T
+        for law ∈ ModelPhysics.laws(m), t ∈ T
             x = map(_ -> t, ModelFramework.dependencies(law))
             @test law(x...) isa Float64 && isfinite(law(x...))
             @test law(Float32.(x)...) isa Float32
@@ -48,8 +48,3 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     end
 end
 
-# the laws among the parameters of a material, phases included
-_laws(x) = ()
-_laws(law::ModelPhysics.AbstractLaw) = (law,)
-_laws(x::Union{Tuple,NamedTuple}) = Tuple(l for v ∈ x for l ∈ _laws(v))
-_laws(m::AbstractMaterial) = _laws(Tuple(getfield(m, n) for n ∈ fieldnames(typeof(m))))

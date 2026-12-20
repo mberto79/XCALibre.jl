@@ -32,8 +32,8 @@ function check_physics(m::Physics)
         _refuse("a film flow (EFM) has no film energy model yet: give `energy = Isothermal()`")
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
-    mat isa IdealGas{<:Any,<:Any,<:Sutherland} && e === nothing &&
-        _refuse("Sutherland(...) reads T: give an energy model, $_GIVES_T")
+    mat !== nothing && :T ∈ ModelFramework.dependencies(mat) && e === nothing &&
+        _refuse("a law of the material reads T: give an energy model, $_GIVES_T")
     nothing
 end
 
@@ -177,7 +177,8 @@ function _bind_boundaries(boundaries, m::Physics)
 end
 bind_parts(bc, name, m) = bc
 bind_parts(bc::FixedTemperature, name, m) =
-    name === ModelPhysics.energy_variable(params(m.energy)) ? FixedTemperature(bc.patch, bc.value, params(m.energy)) : bc
+    name === ModelPhysics.energy_variable(params(m.energy)) ?
+        FixedTemperature(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material))) : bc
 _expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
 _expanded(expand, bcs::Tuple) = bcs # bound already
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""

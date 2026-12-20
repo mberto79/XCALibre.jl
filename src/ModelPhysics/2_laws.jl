@@ -5,7 +5,7 @@ export AbstractLaw, Polynomial, LogPolynomial, Tabulated, Sutherland, cryogenic_
 
 Supertype of property laws: a material property as a function of fields, evaluated pointwise as `law(x...)` in the
 precision of `x`. A law declares the fields it reads with `dependencies` (`Polynomial(:T, ...)` reads `T`); its
-material evaluates it in every cell. A law of the specific heat may define `antiderivative(law, x)` in closed form
+material evaluates it in every cell. A law of the specific heat may define `integral(law, a, b)` in closed form
 (the default integrates it numerically). `XCALibre.Testing.test_material` checks a material with laws.
 """
 abstract type AbstractLaw end
@@ -25,43 +25,65 @@ function evaluate!(f, law::AbstractLaw, m)
     end
 end
 
-# the fields read by every law among `xs` (materials, laws, constants, tuples of them)
-law_dependencies(x) = ()
-law_dependencies(law::AbstractLaw) = dependencies(law)
-law_dependencies(xs::Union{Tuple,NamedTuple}) = Tuple(unique!(Symbol[n for x ∈ xs for n ∈ law_dependencies(x)]))
+# the laws among `x`: a law, the parameters of a material or model (phases included), tuples of them
+laws(x) = ()
+laws(law::AbstractLaw) = (law,)
+laws(xs::Union{Tuple,NamedTuple}) = Tuple(l for x ∈ xs for l ∈ laws(x))
+laws(m::AbstractModel) = laws(Tuple(getfield(m, n) for n ∈ fieldnames(typeof(m))))
 
 _coefficients(x, cs) = map(c -> oftype(x, c), cs)
 
-# NEW SECTION: antiderivatives and their inverse (enthalpy from cₚ, temperature from enthalpy)
+# NEW SECTION: integrals and their inverse (enthalpy from cₚ, temperature from enthalpy)
 
 """
-    antiderivative(law, x)
+    integral(law, a, b)
 
-An antiderivative of `law` at `x`, ∫ law dx up to a constant of the law's choice; a constant `c` gives `c x`.
-By default 16-point Gauss-Legendre in `ln x` from the standard temperature 298.15 K (laws of a temperature).
+∫ₐᵇ law dx; a constant `c` gives `c (b - a)`. Laws define it in closed form where they have one; the default is
+16-point Gauss-Legendre in `ln x` (laws of a positive variable, a temperature).
 """
-antiderivative(c::Real, x) = c*x
-function antiderivative(law::AbstractLaw, x)
-    x0 = oftype(x, 298.15)
-    u = log(x/x0)/2 # ∫ₓ₀ˣ f dx = ∫₀^ln(x/x₀) f(x₀eᵛ)x₀eᵛ dv, nodes mapped from [-1, 1]
-    sum(ntuple(k -> (y = x0*exp(u*(1 + oftype(x, GL_NODES[k]))); oftype(x, GL_WEIGHTS[k])*law(y)*y), Val(16)))*u
+integral(c::Real, a, b) = oftype(b, c)*(b - a)
+# ∫ₐᵇ f dx = ∫₀^ln(b/a) f(a eᵛ) a eᵛ dv on 4 panels: 1e-12 for the cryogenic fits from 298.15 K down to 4 K
+function integral(law::AbstractLaw, a, b)
+    h = log(b/a)/8 # half a panel
+    sum(ntuple(Val(64)) do k
+        p, j = divrem(k - 1, 16)
+        y = a*exp(h*(2p + 1 + oftype(b, GL_NODES[j+1])))
+        oftype(b, GL_WEIGHTS[j+1])*law(y)*y
+    end)*h
 end
 
 const GL_NODES, GL_WEIGHTS = let J = SymTridiagonal(zeros(16), [k/sqrt(4k^2 - 1) for k ∈ 1:15]), E = eigen(J)
     Tuple(E.values), Tuple(2 .* E.vectors[1, :].^2)
 end
 
-# x with antiderivative(law, x) = y, by Newton from `guess`; a constant inverts exactly
-inverse_antiderivative(c::Real, y, guess) = y/c
-function inverse_antiderivative(law, y, guess)
+# b with integral(law, a, b) = y for a positive law: Newton from `guess`, halving a step that would leave x > 0,
+# until the step or the residual (quadrature round-off) is at round-off
+inverse_integral(c::Real, a, y, guess) = y/oftype(y, c) + a
+function inverse_integral(law, a, y, guess)
     x = guess
     for _ ∈ 1:50
-        dx = (antiderivative(law, x) - y)/law(x)
-        x -= dx
-        abs(dx) ≤ 4eps(abs(x)) && break
+        r = integral(law, a, x) - y
+        dx = r/law(x)
+        x = x - dx > 0 ? x - dx : x/2
+        (abs(dx) ≤ 4eps(abs(x)) || abs(r) ≤ 16eps(abs(y))) && break
     end
     x
 end
+
+"""
+    Offset(law, c)
+
+The law `law(x) + c`, written `law + c` or `law - c` (`cp - R`, the cᵥ of an ideal gas).
+"""
+struct Offset{L,C} <: AbstractLaw
+    law::L
+    c::C
+end
+Base.:+(law::AbstractLaw, c::Real) = Offset(law, c)
+Base.:-(law::AbstractLaw, c::Real) = Offset(law, -c)
+dependencies(::Type{<:Offset{L}}) where L = dependencies(L)
+(o::Offset)(x...) = o.law(x...) + oftype(first(x), o.c)
+integral(o::Offset, a, b) = integral(o.law, a, b) + oftype(b, o.c)*(b - a)
 
 """
     Polynomial(:T, coeffs)
@@ -71,10 +93,12 @@ The law `c₁ + c₂ T + c₃ T² + ...` of the field named first (`coeffs` in S
 struct Polynomial{V,C<:Tuple} <: AbstractLaw
     coeffs::C
 end
-Polynomial(v::Symbol, coeffs) = (c = Tuple(map(float, coeffs)); Polynomial{v,typeof(c)}(c))
+Polynomial(v::Symbol, coeffs) = (isempty(coeffs) && throw(ArgumentError("Polynomial takes one or more coefficients"));
+    c = Tuple(map(float, coeffs)); Polynomial{v,typeof(c)}(c))
 dependencies(::Type{<:Polynomial{V}}) where V = (V,)
 (law::Polynomial)(x) = evalpoly(x, _coefficients(x, law.coeffs))
-antiderivative(law::Polynomial, x) = x*evalpoly(x, ntuple(i -> oftype(x, law.coeffs[i])/i, length(law.coeffs)))
+integral(law::Polynomial, a, b) = _primitive(law, b) - _primitive(law, a)
+_primitive(law::Polynomial{V,C}, x) where {V,C} = x*evalpoly(x, ntuple(i -> oftype(x, law.coeffs[i])/i, Val(fieldcount(C))))
 
 """
     LogPolynomial(:T, coeffs)
@@ -85,7 +109,8 @@ fits (`cryogenic_properties`).
 struct LogPolynomial{V,C<:Tuple} <: AbstractLaw
     coeffs::C
 end
-LogPolynomial(v::Symbol, coeffs) = (c = Tuple(map(float, coeffs)); LogPolynomial{v,typeof(c)}(c))
+LogPolynomial(v::Symbol, coeffs) = (isempty(coeffs) && throw(ArgumentError("LogPolynomial takes one or more coefficients"));
+    c = Tuple(map(float, coeffs)); LogPolynomial{v,typeof(c)}(c))
 dependencies(::Type{<:LogPolynomial{V}}) where V = (V,)
 (law::LogPolynomial)(x) = exp10(evalpoly(log10(x), _coefficients(x, law.coeffs)))
 
@@ -115,13 +140,15 @@ function (law::Tabulated{V,N})(x) where {V,N}
     t = clamp((x - xs[i])/(xs[i+1] - xs[i]), zero(x), one(x))
     ys[i] + t*(ys[i+1] - ys[i])
 end
-# from xs[1]: the trapezia below x, then the part of the one holding x
-function antiderivative(law::Tabulated{V,N}, x) where {V,N}
+integral(law::Tabulated, a, b) = _primitive(law, b) - _primitive(law, a)
+# from xs[1]: the trapezia below x, the part of the one holding x and the constant ends
+function _primitive(law::Tabulated{V,N}, x) where {V,N}
     xs, ys = _coefficients(x, Tuple(law.xs)), _coefficients(x, Tuple(law.ys))
     F = zero(x)
     for i ∈ 1:N-1
-        a, b = max(xs[i], min(x, xs[i+1])), xs[i]
-        F += (a - b)*(ys[i] + law(a))/2
+        b = max(xs[i], min(x, xs[i+1]))
+        yb = ys[i] + (b - xs[i])/(xs[i+1] - xs[i])*(ys[i+1] - ys[i])
+        F += (b - xs[i])*(ys[i] + yb)/2
     end
     F + (x < xs[1] ? (x - xs[1])*ys[1] : zero(x)) + (x > xs[N] ? (x - xs[N])*ys[N] : zero(x))
 end
@@ -137,7 +164,6 @@ struct Sutherland{M,T,S} <: AbstractLaw
     S::S
 end
 Sutherland(; mu_ref, T_ref, S) = Sutherland(_float(mu_ref), _float(T_ref), _float(S))
-Adapt.@adapt_structure Sutherland
 dependencies(::Type{<:Sutherland}) = (:T,)
 units(::Type{<:Sutherland}) = (mu_ref=SI.dynamic_viscosity, T_ref=SI.temperature, S=SI.temperature_difference)
 function (law::Sutherland)(T)

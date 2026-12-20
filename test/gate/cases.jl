@@ -84,11 +84,11 @@ end
 # weakly compressible or compressible channel with a heated wall
 function compressible(tb; iterations, flow=WeaklyCompressible(), transient=true, dt=1e-4,
         energy=SensibleEnthalpy, turbulence=nothing, mesh=channel_mesh(), variant=false, relax=nothing,
-        time_scheme=nothing, algorithm=nothing, outer_loops=1, kw...)
-    cp, Tref, p0, T0 = 1005.0, 288.15, 100000.0, 300.0
+        time_scheme=nothing, algorithm=nothing, outer_loops=1,
+        material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), kw...)
+    Tref, p0, T0 = 288.15, 100000.0, 300.0
     dmesh = backend_mesh(tb, mesh)
-    model = Physics(time=transient ? Transient() : Steady(), flow=flow,
-        material=IdealGas(cp=cp, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), turbulence=turbulence,
+    model = Physics(time=transient ? Transient() : Steady(), flow=flow, material=material, turbulence=turbulence,
         energy=energy(Tref=Tref), domain=dmesh)
     bcs = (
         U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],

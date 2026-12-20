@@ -4,3 +4,8 @@
 * added: `test_material` checks the laws of a material and runs on materials with laws.
 * breaking: `MaterialCoefficients`, `material_coefficients`, `Aluminium()`, `Steel()` and `Copper()` are replaced by `cryogenic_properties(:aluminium)` (`:steel`, `:copper`), laws `cp` and `kappa`.
 * breaking: `IdealGas` takes the conductivity only as `kappa = PrandtlNumber(Pr)`.
+* added: `IdealGas(cp = <law>, R = ...)`, a thermally perfect gas: `he = ∫cₚ dT`, its inverse by Newton, `γ = cₚ/(cₚ - R)` per cell; `FixedTemperature`, `ψ` and midpoint steps read the same law.
+* added: `IdealGas` takes `R` instead of `gamma`.
+* added: Laws integrate (`integral`), in closed form for `Polynomial` and `Tabulated`; a law minus a constant is a law (`cp - R`).
+* changed: `IdealGas` declares the face field `gammaf`; `Godunov()` refuses a law of `cp`.
+* fixed: A law of `T` in a material with no energy model is refused at bind for every law, not only `Sutherland`.

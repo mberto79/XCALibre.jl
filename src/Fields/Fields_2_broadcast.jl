@@ -26,6 +26,7 @@ end
 @inline _bcargs(::Tuple{}, i) = ()
 
 _check_lengths(n, x::Number) = nothing
+_check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing
 _check_lengths(n, bc::Broadcast.Broadcasted) = foreach(a -> _check_lengths(n, a), bc.args)
 _check_lengths(n, x) = length(x) == n ||
     throw(DimensionMismatch("field broadcast over $n entries meets an argument of length $(length(x))"))

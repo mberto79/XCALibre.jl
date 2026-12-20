@@ -123,7 +123,8 @@ fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f), _flux(f)).
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
     gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
-    Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance))
+    Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance),
+    mdotf=work_field(FaceScalarField; units=SI.volume_flux))
 
 # a flux not yet computed (no run has stored one): what a continued run checks
 prime!(d::Declared{<:AbstractFlow}) = (hasproperty(d, :mdotf) && fill!(d.mdotf.values, NaN); d)

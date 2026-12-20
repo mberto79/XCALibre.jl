@@ -56,7 +56,7 @@ function setup(::FilmPISO, state)
     # Parabolic velocity profile correction (Meredith Eq 2 Dv): ∫u² dy = (6/5) h ū²
     profile_factor = TF(6) / TF(5)
 
-    mdotf = FaceScalarField(mesh)
+    mdotf = model.flow.mdotf # the region's face flux: InletOutlet reads its sign
     filmSurfaceFlux = FaceScalarField(mesh)
     divSurfaceFlux = Div(filmSurfaceFlux; mesh, result=surfaceFluxDiv)
     PLf = FaceScalarField(mesh)

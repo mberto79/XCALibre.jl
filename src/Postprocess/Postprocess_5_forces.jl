@@ -42,19 +42,25 @@ function row(m::Forces, region)
     (Fpx=pressure[1], Fpy=pressure[2], Fpz=pressure[3], Fvx=viscous[1], Fvy=viscous[2], Fvz=viscous[3],
         Mx=moment[1], My=moment[2], Mz=moment[3])
 end
+row_units(::Forces, region) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.force, Fvy=SI.force, Fvz=SI.force,
+    Mx=SI.force*SI.distance, My=SI.force*SI.distance, Mz=SI.force*SI.distance)
 
 """
-    forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0])
+    forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0], units=false)
 
 The force on `patch` (or a tuple of patches) now, as [`Forces`](@ref) computes it: a `NamedTuple` with
-`pressure`, `viscous`, `moment` (about `point`), `patch` and `time`. Collective on a distributed mesh.
+`pressure`, `viscous`, `moment` (about `point`), `patch` and `time`, in SI; quantities with `units=true` (`using
+Unitful`). Collective on a distributed mesh.
 """
-function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0))
+function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), units::Bool=false)
     region = _region(sim)
     p = _patches(patch)
     rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
         to_si(point, SI.distance, "`point`")
-    (; patch=p, time=region.clock.time, _forces(_force_inputs(region, rho), region, p, p_ref, point)...)
+    F = _forces(_force_inputs(region, rho), region, p, p_ref, point)
+    q(x, d) = units ? with_units(x, d) : x
+    (; patch=p, time=q(region.clock.time, SI.time), pressure=q(F.pressure, SI.force), viscous=q(F.viscous, SI.force),
+        moment=q(F.moment, SI.force*SI.distance))
 end
 
 # today's Physics carries the fluid and turbulence models until models are bound parts
@@ -136,6 +142,9 @@ setup(m::SurfaceAverage, region) = SurfaceAverage(m.field, m.patch, m.weight, m.
     m.format, _boundary_values(region, m.field))
 update!(::SurfaceAverage, region) = nothing
 row(m::SurfaceAverage, region) = _named(_surface_average(m.state, region, m.patch, m.weight))
+row_units(m::SurfaceAverage, region) = _units_of(region, m.field, _named)
+# `name(x)` of a sample value of field `n`, each entry the field's dimension
+_units_of(region, n, name) = (d = field_units(region, n); map(_ -> d, name(_region_field(region, n) isa VectorField ? zero(SVector{3,Float64}) : 0.0)))
 
 _named(x::Number) = (mean=x,)
 _named(x::SVector{3}) = (x=x[1], y=x[2], z=x[3])

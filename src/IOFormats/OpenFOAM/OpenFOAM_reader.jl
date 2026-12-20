@@ -1,117 +1,247 @@
-# NEW SECTION. Field files written by this writer or by OpenFOAM: binary or ASCII, uniform or nonuniform
+# NEW SECTION. OpenFOAM dictionaries: the files this writer or OpenFOAM writes, binary or ASCII
 
-const _SPACE = (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'))
-_skip(b, i) = (while i <= length(b) && b[i] ∈ _SPACE; i += 1; end; i)
+# white space and comments
+function _skip(b, i)
+    while i <= length(b)
+        c = b[i]
+        if c ∈ (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'))
+            i += 1
+        elseif c == UInt8('/') && i < length(b) && b[i+1] == UInt8('/')
+            i = something(findnext(==(UInt8('\n')), b, i), length(b)) + 1
+        elseif c == UInt8('/') && i < length(b) && b[i+1] == UInt8('*')
+            r = findnext(b"*/", b, i + 2)
+            i = r === nothing ? length(b) + 1 : last(r) + 1
+        else
+            return i
+        end
+    end
+    i
+end
 
-# binary or not, and the scalar type of its binary lists, from the header
-function _foam_format(b)
-    head = String(b[1:min(end, 2048)])
+const _DELIMS = (UInt8(' '), UInt8('\t'), UInt8('\n'), UInt8('\r'), UInt8('{'), UInt8('}'), UInt8(';'), UInt8('('), UInt8(')'))
+
+# a keyword or quoted pattern from byte i, and the byte after it
+function _word(b, i)
+    if b[i] == UInt8('"')
+        j = findnext(==(UInt8('"')), b, i + 1)
+        return String(b[i:j]), j + 1
+    end
+    j = i
+    while j <= length(b) && b[j] ∉ _DELIMS; j += 1; end
+    String(b[i:j-1]), j
+end
+
+_unsupported(b, i, what) = error("$what (`$(String(b[i:min(end, i+20)]))`) is not read: give the values in the file")
+
+# the bytes of one entry's value from byte i to its `;` (binary lists stepped over by their size), and the byte after
+function _value_end(b, i, binary, S, I)
+    depth = 0
+    while i <= length(b)
+        i = _skip(b, i)
+        c = b[i]
+        c == UInt8('$') && _unsupported(b, i, "a macro")
+        if c == UInt8(';') && depth == 0
+            return i + 1
+        elseif c == UInt8('(')
+            depth += 1; i += 1
+        elseif c == UInt8(')')
+            depth -= 1; i += 1
+        elseif c == UInt8('{')
+            i = findnext(==(UInt8('}')), b, i) + 1
+        elseif binary && depth == 0 && _at(b, i, "List<")
+            j = findnext(==(UInt8('>')), b, i)
+            size = _element_size(String(b[i+5:j-1]), S, I)
+            k = _skip(b, j + 1)
+            n, k = _count(b, k)
+            k = _skip(b, k)
+            if b[k] == UInt8('(')
+                k + n*size + 1 <= length(b) && b[k + n*size + 1] == UInt8(')') ||
+                    error("a binary list of $n elements does not fit the file")
+                i = k + n*size + 2
+            else
+                i = k
+            end
+        else
+            _, i = _word(b, i)
+        end
+    end
+    error("an entry has no closing `;`")
+end
+_at(b, i, word) = i + ncodeunits(word) - 1 <= length(b) && view(b, i:i+ncodeunits(word)-1) == codeunits(word)
+_ncomponents(t) = t == "scalar" || t == "label" ? 1 : t == "vector" ? 3 : t == "symmTensor" ? 6 : t == "tensor" ? 9 :
+    error("a List<$t> is not read")
+_element_size(t, S, I) = _ncomponents(t) * (t == "label" ? sizeof(I) : sizeof(S))
+function _count(b, k)
+    j = k
+    while j <= length(b) && isdigit(Char(b[j])); j += 1; end
+    j == k ? (nothing, k) : (parse(Int, String(b[k:j-1])), j)
+end
+
+# the dictionary from byte i to its closing `}` or the end: key => a sub-dictionary or the byte range of a value
+function _foam_dict(b, i, binary, S, I)
+    d = Dict{String,Union{Dict,UnitRange{Int}}}()
+    while (i = _skip(b, i)) <= length(b)
+        b[i] == UInt8('}') && return d, i + 1
+        b[i] == UInt8('#') && _unsupported(b, i, "a directive")
+        key, i = _word(b, i)
+        i = _skip(b, i)
+        if b[i] == UInt8('{')
+            d[key], i = _foam_dict(b, i + 1, binary, S, I)
+        else
+            j = _value_end(b, i, binary, S, I)
+            d[key] = i:j-2
+            i = j
+        end
+    end
+    d, i
+end
+
+# a file's top dictionary: binary or not, and the scalar and label types of its binary lists from the header
+function foam_file(path)
+    b = read(path)
+    head = String(b[1:min(end, 4096)])
     binary = occursin(r"format\s+binary", head)
-    m = match(r"scalar=(\d+)", head)
-    binary, isnothing(m) || m[1] == "64" ? Float64 : Float32
+    s, l = match(r"scalar=(\d+)", head), match(r"label=(\d+)", head)
+    S = isnothing(s) || s[1] == "64" ? Float64 : Float32
+    I = isnothing(l) || l[1] == "32" ? Int32 : Int64
+    d, _ = _foam_dict(b, 1, binary, S, I)
+    (; b, d, binary, S)
 end
 
-# `m` values of element type `E` (an SVector) of the entry from byte i: `uniform v`, or `nonuniform List<..> k (...)`
-# binary or ASCII, or `k{v}`; the byte after it
-function _foam_entry(b, i, ::Type{E}, m, binary, ::Type{S}) where {E,S}
-    i = _skip(b, i)
-    if _at(b, i, "uniform")
-        j = findnext(==(UInt8(';')), b, i)
-        v = _ascii_values(String(b[i+7:j-1]), E)
-        return fill(only(v), m), j
-    end
-    _at(b, i, "nonuniform") && (i = findnext(==(UInt8('>')), b, i) + 1)
-    i = _skip(b, i)
-    k = i
-    while isdigit(Char(b[k])); k += 1; end
-    n = parse(Int, String(b[i:k-1]))
-    n == m || error("$n values where the mesh has $m")
-    k = _skip(b, k)
-    if b[k] == UInt8('{')
-        j = findnext(==(UInt8('}')), b, k)
-        return fill(only(_ascii_values(String(b[k+1:j-1]), E)), m), j + 1
-    end
-    if binary
-        raw = Vector{SVector{length(E),S}}(undef, n)
-        copyto!(reinterpret(UInt8, raw), 1, b, k + 1, n * sizeof(eltype(raw)))
-        return E.(raw), k + 1 + n * sizeof(eltype(raw)) + 1
-    end
-    j, depth = k, 0
-    while true
-        c = b[j]
-        depth += (c == UInt8('(')) - (c == UInt8(')'))
-        depth == 0 && break
-        j += 1
-    end
-    _ascii_values(String(b[k+1:j-1]), E), j + 1
-end
-_at(b, i, word) = i + ncodeunits(word) - 1 <= length(b) && String(b[i:i+ncodeunits(word)-1]) == word
-
-# elements written as numbers or `(x y z ...)` groups
-function _ascii_values(s, ::Type{E}) where E
-    x = parse.(eltype(E), split(replace(s, '(' => ' ', ')' => ' ')))
-    length(x) % length(E) == 0 || error("$(length(x)) numbers are not elements of $(length(E)) components")
-    [E(ntuple(c -> x[length(E)*(k - 1) + c], length(E))) for k ∈ 1:length(x) ÷ length(E)]
-end
-
-# the byte just after the keyword `key` (a whole word) from byte i
-function _after(b, key, i=1)
-    k = Vector{UInt8}(key)
-    while (r = findnext(k, b, i)) !== nothing
-        before = first(r) == 1 || b[first(r)-1] ∈ _SPACE
-        after = last(r) == length(b) || b[last(r)+1] ∈ (_SPACE..., UInt8('{'), UInt8(';'))
-        before && after && return last(r) + 1
-        i = last(r) + 1
+# a patch's dictionary: by name, else the first regular-expression key that matches it
+function _patch_entry(bf, name)
+    haskey(bf, name) && return bf[name]
+    for (k, v) ∈ bf
+        startswith(k, '"') && occursin(Regex("^(" * strip(k, '"') * ")\$"), name) && return v
     end
     nothing
 end
 
-# the `n` component arrays of a field file in `l`: the written cells, or every mesh face (a flipped face negated when
-# `oriented`), with values in the type `T`
-function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true, oriented=false) where T
-    b = read(path)
-    binary, S = _foam_format(b)
-    E = SVector{n,T}
-    i = _after(b, "internalField")
-    isnothing(i) && error("$path has no internalField")
-    vals, _ = try
-        _foam_entry(b, i, E, cell ? l.n_cells : l.n_internal, binary, S)
-    catch e
-        error("$path: internalField: ", e isa ErrorException ? e.msg : e, " ($(cell ? "cells" : "internal faces"))")
+# NEW SECTION. Values of an entry
+
+# `m` values of element type `E` (an SVector) of the entry in `r`: `uniform v`, or `nonuniform List<..> [k] (...)` binary or
+# ASCII, or `k{v}`
+function _foam_values(f, r, ::Type{E}, m) where E
+    b, i = f.b, _skip(f.b, first(r))
+    if _at(b, i, "uniform")
+        return fill(only(_ascii_values(String(b[i+7:last(r)]), E)), m)
     end
-    if !cell
-        start = _after(b, "boundaryField")
+    _at(b, i, "nonuniform") && (i = findnext(==(UInt8('>')), b, i) + 1)
+    n, k = _count(b, _skip(b, i))
+    k = _skip(b, k)
+    isnothing(n) || n == m || error("$n values where the mesh has $m")
+    b[k] == UInt8('{') && return fill(only(_ascii_values(String(b[k+1:findnext(==(UInt8('}')), b, k)-1]), E)), m)
+    b[k] == UInt8('(') || error("no list of values")
+    if f.binary
+        raw = Vector{SVector{length(E),f.S}}(undef, m)
+        copyto!(reinterpret(UInt8, raw), 1, b, k + 1, m * sizeof(eltype(raw)))
+        return E.(raw)
+    end
+    v = _ascii_values(String(b[k+1:last(r)]), E)
+    length(v) == m || error("$(length(v)) values where the mesh has $m")
+    v
+end
+
+# elements written as numbers or `(x y z ...)` groups
+function _ascii_values(s, ::Type{E}) where E
+    x = map(split(replace(s, '(' => ' ', ')' => ' '))) do w
+        v = tryparse(eltype(E), w)
+        isnothing(v) ? error("`$w` is not a number: give the values in the file") : v
+    end
+    length(x) % length(E) == 0 || error("$(length(x)) numbers are not elements of $(length(E)) components")
+    [E(ntuple(c -> x[length(E)*(k - 1) + c], length(E))) for k ∈ 1:length(x) ÷ length(E)]
+end
+
+# the `n` component arrays (in type `T`) of a field file in `l`: the written cells, or every mesh face (a flipped face
+# negated when `oriented`)
+function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true, oriented=false) where T
+    E = SVector{n,T}
+    comps = [Vector{T}(undef, cell ? l.n_cells : length(l.host.face_area)) for _ ∈ 1:n]
+    store!(ks, vals) = for (k, x) ∈ zip(ks, vals), c ∈ 1:n
+        cell ? (comps[c][k] = x[c]) : (comps[c][l.faces[k]] = oriented && l.flip[k] ? -x[c] : x[c])
+    end
+    try
+        f = foam_file(path)
+        haskey(f.d, "internalField") || error("no internalField")
+        store!(1:(cell ? l.n_cells : l.n_internal), _foam_values(f, f.d["internalField"], E, cell ? l.n_cells : l.n_internal))
+        cell && return comps
+        haskey(f.d, "boundaryField") || error("no boundaryField")
+        bf = f.d["boundaryField"]
         for p ∈ l.patches
             p.type == "empty" && continue
-            at = _after(b, p.name, start)
-            v = isnothing(at) ? nothing : _after(b, "value", at)
-            isnothing(v) && error("$path has no value of patch $(p.name)")
-            pv, _ = _foam_entry(b, v, E, length(p.faces), binary, S)
-            append!(vals, pv)
+            e = _patch_entry(bf, p.name)
+            e isa Dict && haskey(e, "value") || error("no value of patch $(p.name)")
+            store!(p.faces, _foam_values(f, e["value"], E, length(p.faces)))
         end
-    end
-    comps = [Vector{T}(undef, cell ? l.n_cells : length(l.host.face_area)) for _ ∈ 1:n]
-    for (k, x) ∈ enumerate(vals), c ∈ 1:n
-        cell ? (comps[c][k] = x[c]) : (comps[c][l.faces[k]] = oriented && l.flip[k] ? -x[c] : x[c])
+    catch e
+        e isa ErrorException ? error("$path: ", e.msg) : rethrow()
     end
     comps
 end
 
+# NEW SECTION. Time directories
+
 # step, time and dt of an output time directory (uniform/time)
 function read_foam_time(dir)
-    txt = read(joinpath(dir, "uniform", "time"), String)
-    get(key) = parse(Float64, match(Regex("\\b$key\\s+([^;\\s]+);"), txt)[1])
+    f = foam_file(joinpath(dir, "uniform", "time"))
+    get(key) = parse(Float64, strip(String(f.b[f.d[key]])))
     (step=Int(get("index")), time=get("value"), dt=get("deltaT"))
 end
 
-# the fields of `fields` (`name => field` pairs) the time directory `dir` holds as files, read in `l`: cell fields or
-# face fields (fluxes); the pairs read
+# the cell fields (or face fields: fluxes) of `fields` (`name => field` pairs) the time directory `dir` holds, read in
+# `l`; the pairs read
 function read_foam_fields!(dir, fields, l::FoamLayout; cell)
     filter(fields) do (name, f)
         path = joinpath(dir, String(name))
-        isfile(path) && (cell ? location(f) isa AtCell : isnothing(location(f))) || return false
-        vals = read_foam_field(path, Float64, length(Fields.parts(f)), l; cell, oriented=!cell)
-        foreach((c, v) -> copyto!(view(c.values, 1:length(v)), v), Fields.parts(f), vals)
+        isfile(path) && f isa (cell ? Union{ScalarField,VectorField,TensorField,SymmetricTensorField} :
+            Union{FaceScalarField,FaceVectorField}) || return false
+        parts = Fields.parts(f)
+        vals = read_foam_field(path, eltype(first(parts).values), length(parts), l; cell, oriented=!cell)
+        foreach((c, v) -> copyto!(view(c.values, 1:length(v)), v), parts, vals)
         true
+    end
+end
+
+# NEW SECTION. polyMesh files
+
+# the count opening the list of an OpenFOAM list file (points, owner, zones), or nothing
+function _foam_declared_count(path)
+    b = read(path)
+    i = _skip(b, 1)
+    while i <= length(b)
+        if b[i] == UInt8('{') # the FoamFile header
+            i = findnext(==(UInt8('}')), b, i) + 1
+        else
+            n, j = _count(b, i)
+            isnothing(n) || return _skip(b, j) <= length(b) && b[_skip(b, j)] == UInt8('(') ? n : nothing
+            _, i = _word(b, i)
+        end
+        i = _skip(b, i)
+    end
+    nothing
+end
+
+# the counts of points and faces of the polyMesh in `dir` against `mesh`'s nodes and faces; a message or nothing
+function _polyMesh_mismatch(dir, mesh)
+    npoints, nfaces = _foam_declared_count(joinpath(dir, "points")), _foam_declared_count(joinpath(dir, "owner"))
+    !isnothing(npoints) && npoints != length(mesh.nodes) && return "points declares $npoints points, the mesh has $(length(mesh.nodes)) nodes"
+    !isnothing(nfaces) && nfaces != length(mesh.faces) && return "owner declares $nfaces faces, the mesh has $(length(mesh.faces)) faces"
+    nothing
+end
+
+# whether `dir` holds the polyMesh of `l`: point count, face connectivity and patches (coordinates may be scaled; other
+# entries, such as patch types or zones, are the user's)
+function _foam_mesh_matches(dir, l::FoamLayout)
+    all(n -> isfile(joinpath(dir, n)), ("points", "faces", "owner", "neighbour", "boundary")) || return false
+    try
+        _foam_declared_count(joinpath(dir, "points")) == length(_point_values(l, l.host.node_coords)) || return false
+        owner, neighbour, patches = redirect_stdout(devnull) do
+            FoamMesh.read_owner(joinpath(dir, "owner"), Int, Float64), FoamMesh.read_neighbour(joinpath(dir, "neighbour"), Int, Float64),
+                FoamMesh.read_boundary(joinpath(dir, "boundary"), Int, Float64)
+        end
+        owner == _foam_owner(l) && filter(>(0), neighbour) == _foam_neighbour(l) && # padded entries (-1) are not faces
+            [(String(p.name), p.startFace, p.nFaces) for p ∈ patches] == [(p.name, first(p.faces), length(p.faces)) for p ∈ l.patches] # read_boundary counts from 1
+    catch
+        false
     end
 end

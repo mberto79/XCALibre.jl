@@ -217,20 +217,16 @@ end
 _initial_value!(n, v::FromFile, region) =
     isempty(_read_initial!(region, v, [n => region.fields[n]])) && throw(ArgumentError("FromFile: $(v.dir) has no file `$n`"))
 
-# the cell fields of `fields` the time directory holds, ghosts exchanged; a decomposed run reads its processor part
+# the cell fields of `fields` the time directory holds
 function _read_initial!(region, from, fields)
     m = Simulate.region_mesh(region)
-    mine, _ = Driver.checkpoint_parts(m)
-    d = rstrip(normpath(from.dir), '/')
-    dir = isempty(mine) ? d : joinpath(dirname(d), mine, basename(d))
+    dir = Driver.rank_part(m, from.dir)
     isdir(dir) || throw(ArgumentError("FromFile: no directory $dir"))
-    read = try
-        IOFormats.read_foam_fields!(dir, fields, IOFormats.FoamLayout(m); cell=true)
+    try
+        Driver.read_fields!(m, dir, fields; cell=true)
     catch e
         throw(ArgumentError("FromFile: " * sprint(showerror, e)))
     end
-    foreach(((_, f),) -> exchange!(m, f), read)
-    read
 end
 _copy_state!(n, φ, ψ) = nothing # a constant keeps its own value
 function _copy_state!(n, φ::Union{ScalarField,FaceScalarField,VectorField,FaceVectorField}, ψ)

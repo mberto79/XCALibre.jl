@@ -34,8 +34,9 @@ function describe(sim::Simulation)
         transient=sim.transient,
         outer_loops=sim.outer_loops,
         (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
-        fields=[_describe_field(name, f, name ∈ written, m, r.equations) for (name, f) ∈ pairs(r.fields)],
-        equations=[e.name for e ∈ r.equations], monitors=[_data(s.monitor) for s ∈ sim.monitors],
+        fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
+            for (name, f) ∈ pairs(r.fields)],
+        equations=[e.name for e ∈ r.equations], monitors=[(; _data(s.monitor)..., row_units=map(_unit_name, row_units(s.monitor, r))) for s ∈ sim.monitors],
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
@@ -65,6 +66,8 @@ function _field_role(name, f, written, equations)
     (; name, type=string(nameof(typeof(f))), location=_location_name(f), solved=isnothing(e) ? nothing : e.name,
         bounds=_bounds_name(e), written)
 end
+_unit_name(::Nothing) = nothing
+_unit_name(d::SI.Dimension) = string(d)
 _bounds_name(e) = !hasproperty(e, :bounds) || e.bounds === nothing ? nothing : string(nameof(typeof(e.bounds)))
 _location_name(f) = _location_name(Fields.location(f))
 _location_name(::ConstantScalar) = "uniform"
@@ -131,7 +134,7 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
     row("algorithm", "$(_kind(x.algorithm))$(x.transient ? ", transient" : ", steady")")
     row("equations", join(x.equations, ", "))
     println(io, "fields")
-    cols = [("name", f -> string(f.name)), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
+    cols = [("name", f -> string(f.name)), ("units", f -> something(f.units, "-")), ("location", f -> f.location), ("solved", f -> something(f.solved, "-")),
         ("bounds", f -> something(f.bounds, "-")), ("written", f -> f.written ? "yes" : "no"),
         ("min", f -> _range(f.min)), ("max", f -> _range(f.max))]
     cells = [[string(c(f)) for (_, c) ∈ cols] for f ∈ x.fields]

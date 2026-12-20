@@ -50,6 +50,9 @@ function row(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I}
     (f=allreduce(region, +, index > 0 ? @allowscalar(field.values[index]) : zero(eltype(field.values))),)
 end
 
+row_units(prb::Probe{F,O,I,<:VectorField}, region) where {F,O,I} = (d = field_units(region, prb.field); (fx=d, fy=d, fz=d))
+row_units(prb::Probe{F,O,I,<:ScalarField}, region) where {F,O,I} = (f=field_units(region, prb.field),)
+
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.
 function find_nearest_cell_index(centres, vector_coords, pmesh)

@@ -35,13 +35,22 @@ const mass_flux = Dimension(1, 0, -1)
 const surface_tension = Dimension(1, 0, -2)
 const heat_flux = Dimension(1, 0, -3)
 const acceleration = Dimension(0, 1, -2)
+const force = Dimension(1, 1, -2)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
 Base.:/(a::Dimension, b::Dimension) = Dimension(a.exponents .- b.exponents)
 const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
-Base.show(io::IO, d::Dimension) = print(io, d == dimensionless ? "-" :
-    join((e == 1 ? s : "$s^$e" for (s, e) ∈ zip(symbols, d.exponents) if e != 0), "*"))
+const names = (force => "N", force*distance => "N*m", pressure => "Pa", Dimension(1, 2, -3) => "W")
+# named (N, Pa), else base units as a fraction: `m^2/s`, `kg/(m*s)`
+function Base.show(io::IO, d::Dimension)
+    d == dimensionless && return print(io, "-")
+    i = findfirst(n -> n[1] == d, names)
+    i === nothing || return print(io, names[i][2])
+    part(sign) = [abs(e) == 1 ? s : "$s^$(abs(e))" for (s, e) ∈ zip(symbols, d.exponents) if sign*e > 0]
+    num, den = part(1), part(-1)
+    print(io, isempty(num) ? "1" : join(num, "*"), isempty(den) ? "" : length(den) == 1 ? "/$(only(den))" : "/($(join(den, "*")))")
+end
 
 # a difference of `dimension` (a temperature difference): no affine units (°C, °F)
 struct Difference
@@ -90,6 +99,8 @@ has_units(x::Union{Tuple,AbstractArray}) = any(has_units, x)
 has_units(x::AbstractArray{<:Real}) = false
 # the SI dimension of a quantity (XCALibreUnitfulExt), `nothing` for a bare number
 si_dimension(x) = nothing
+# SI value `x` of `dimension` as a quantity (XCALibreUnitfulExt)
+with_units(x, d) = throw(ArgumentError("quantities need Unitful: `using Unitful`"))
 
 """
     to_si(x, dimension, name)

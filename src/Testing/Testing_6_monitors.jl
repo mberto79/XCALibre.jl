@@ -6,7 +6,7 @@ returns fresh arguments of `Simulation`, `(model, config, keywords)` (e.g. [`cav
 
 - it binds: `setup` returns an `AbstractMonitor` and its `every`, `start` and `stop` are schedules;
 - in the run, its series has one line per due step of an iteration schedule (header aside), and
-  `row` is a `NamedTuple` of numbers with the same names on each call;
+  `row` is a `NamedTuple` of numbers with the same names on each call, `row_units` dimensions of some of them;
 - every field it declares in `fields(monitor)` is allocated by the simulation (`setup` allocates
   nothing), and `outputs` are `name => field` pairs of those fields, on the region's mesh;
 - with state, `checkpoint_state` is a `NamedTuple` of numbers and arrays, and `restore_state!`
@@ -27,6 +27,8 @@ function test_monitor(monitor::AbstractMonitor, case)
             if r !== nothing
                 @test r isa NamedTuple && all(v -> v isa Number, r)
                 @test keys(Driver.row(b, region)) == keys(r)
+                u = Driver.row_units(b, region) # labels only names of the row
+                @test u isa NamedTuple && keys(u) ⊆ keys(r) && all(d -> d isa Union{Nothing,SI.Dimension}, u)
                 if sched.every isa Iterations && all(p -> p isa Union{Nothing,AtIteration}, (sched.start, sched.stop))
                     lines = readlines(joinpath(sim.directory, s.file))
                     header = s.format isa TXT ? 0 : 1

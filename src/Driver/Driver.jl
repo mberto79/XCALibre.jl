@@ -9,7 +9,7 @@ using XCALibre.Multithread
 import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
-using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier
+using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
 import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
     allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
@@ -24,7 +24,7 @@ using XCALibre.Equations
 using XCALibre.ModelPhysics: Physics, declare, Steady
 using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
-    read_foam_field, read_foam_fields!, read_foam_time, write_foam_mesh, write_foam_labels, write_json
+    read_foam_field, read_foam_fields!, read_foam_time, _foam_mesh_matches, write_foam_mesh, write_foam_labels, write_json
 import TOML
 import DataAPI: describe # one function with DataFrames' describe
 using ScopedValues: with

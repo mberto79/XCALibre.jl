@@ -76,11 +76,3 @@ Driver.checkpoint_parts(dm::DistributedMesh) =
     ("processor$(dm.partition.rank)", ["processor$r" for r ∈ 0:dm.partition.nranks-1])
 Driver.global_numbers(dm::DistributedMesh) = (cells=Array(dm.orig_cells), faces=Array(dm.orig_faces))
 
-# every rank holds the same fields, so no rank waits in an exchange another skips
-function Driver.read_output!(dm::DistributedMesh, dir, fields; cell)
-    comm = getfield(dm, :comm)
-    have = count(((name, _),) -> isfile(joinpath(dir, String(name))), fields)
-    counts = MPI.Allgather(have, comm)
-    allequal(counts) || error("restart: $dir holds $have of the fields, other ranks $(join(unique(counts), " or "))")
-    invoke(Driver.read_output!, Tuple{Any,Any,Any}, dm, dir, fields; cell)
-end

@@ -1,37 +1,4 @@
 
-function _foam_declared_count(file_path)
-    header = open(io -> String(read(io, 16384)), file_path) # counts sit just after the header
-    header = replace(header, r"(?s)/\*.*?\*/" => " ")
-    header = replace(header, r"//[^\r\n]*" => " ")
-    count = nothing
-    depth = 0
-    for token ∈ eachmatch(r"\"(?:\\.|[^\"])*\"|[{}();]|[^\s{}();]+", header)
-        text = token.match
-        if text == "{"
-            depth += 1
-        elseif text == "}"
-            depth -= 1
-        elseif depth == 0
-            # the count is the integer opening the list, not the first integer in the file
-            text == "(" && return count
-            count = tryparse(Int, text)
-        end
-    end
-    return nothing
-end
-
-function _polyMesh_mismatch(polyMeshDir, mesh)
-    npoints = _foam_declared_count(joinpath(polyMeshDir, "points"))
-    nfaces = _foam_declared_count(joinpath(polyMeshDir, "owner"))
-    if !isnothing(npoints) && npoints != length(mesh.nodes)
-        return "points declares $npoints points, the mesh has $(length(mesh.nodes)) nodes"
-    end
-    if !isnothing(nfaces) && nfaces != length(mesh.faces)
-        return "owner declares $nfaces faces, the mesh has $(length(mesh.faces)) faces"
-    end
-    return nothing
-end
-
 # zones list cells, faces or points by number, so a renumbered mesh invalidates them
 function _warn_stale_zones(polyMeshDir)
     for name ∈ ("cellZones", "faceZones", "pointZones")

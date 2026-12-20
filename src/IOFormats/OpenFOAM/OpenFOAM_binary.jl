@@ -20,27 +20,6 @@ function _bin_list(io, v::AbstractVector)
     write(io, ')')
 end
 
-# every `nonuniform List<...>` of an OpenFOAM binary file, in file order
-function _read_foam_lists(path, ::Type{T}) where T
-    b = read(path)
-    tag = Vector{UInt8}("nonuniform List<")
-    out = Vector{T}[]
-    i = 1
-    while (r = findnext(tag, b, i)) !== nothing
-        j = findnext(==(UInt8('>')), b, last(r)) + 1
-        while isspace(Char(b[j])); j += 1; end
-        k = j
-        while isdigit(Char(b[k])); k += 1; end
-        n = parse(Int, String(b[j:k-1]))
-        while b[k] != UInt8('('); k += 1; end
-        v = Vector{T}(undef, n)
-        copyto!(reinterpret(UInt8, v), 1, b, k + 1, n * sizeof(T))
-        push!(out, v)
-        i = k + 1 + n * sizeof(T)
-    end
-    out
-end
-
 # NEW SECTION. A mesh as an OpenFOAM case
 
 const FoamPatch = @NamedTuple{name::String, faces::UnitRange{Int}, type::String, index::Int, extra::String}
@@ -222,16 +201,6 @@ function write_foam_point_field(path, comps, l::FoamLayout; location, units=noth
         foreach(p -> println(io, "\t", p.name, "\n\t{\n\t\ttype ", p.type == "patch" ? "calculated" : p.type, ";\n\t}"), l.patches)
         println(io, "}")
     end
-end
-
-# whether `dir` holds the polyMesh of `l`: its point count and face connectivity (other entries, such as patch types
-# or zones, are the user's)
-function _foam_mesh_matches(dir, l::FoamLayout)
-    all(n -> isfile(joinpath(dir, n)), ("points", "faces", "owner", "neighbour", "boundary")) || return false
-    _foam_declared_count(joinpath(dir, "points")) == length(_point_values(l, l.points)) || return false
-    owner = FoamMesh.read_owner(joinpath(dir, "owner"), Int, Float64)
-    neighbour = FoamMesh.read_neighbour(joinpath(dir, "neighbour"), Int, Float64)
-    owner == _foam_owner(l) && filter(>(0), neighbour) == _foam_neighbour(l) # padded entries (-1) are not faces
 end
 
 # OpenFOAM utilities refuse a field without the entry; an undeclared field is written dimensionless

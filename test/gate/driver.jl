@@ -429,7 +429,7 @@ if TB.name === :cpu
     @testset "units: $kind" for (kind, good, si, bad, named) ∈ (
             ("scalar", () -> to_si(Newtonian(nu=15u"mm^2/s"), nothing, "the material").nu, 1.5e-5,
                 () -> to_si(Newtonian(nu=1u"Pa*s"), nothing, "the material"), "the material `nu` is given in Pa s, " *
-                "which is not a unit of m^2*s^-1 (a quantity per unit mass: divide by the density)"),
+                "which is not a unit of m^2/s (a quantity per unit mass: divide by the density)"),
             ("vector", () -> to_si(Dirichlet(:left, [36, 0, 0]u"km/hr"), SI.velocity, "U").value, [10.0, 0, 0],
                 () -> to_si(Dirichlet(:left, [36, 0, 0]u"km"), SI.velocity, "U"), "U `value`"),
             ("vector mixing quantities and numbers", () -> to_si(Box([0, 0, 0]u"mm", [1, 2, 3]u"mm"; inside=1u"m/s"),
@@ -450,6 +450,14 @@ if TB.name === :cpu
                 () -> UNV2D_mesh(unv; unit=u"s"), "not a length"))
         @test good() == si
         @test_throws named bad()
+    end
+
+    @testset "units: labels name N and Pa, else base units as a fraction; forces(...; units=true) are quantities" begin
+        @test string.((SI.force, SI.pressure, SI.kinematic_viscosity, SI.dynamic_viscosity, SI.density, SI.dimensionless)) ==
+            ("N", "Pa", "m^2/s", "kg/(m*s)", "kg/m^3", "-")
+        sim = cd(() -> run!(bound(incompressible(TB; iterations=1))), mktempdir())
+        F, Fq = forces(sim, :bottom), forces(sim, :bottom; units=true)
+        @test ustrip.(u"N", Fq.viscous) == F.viscous && ustrip.(u"N*m", Fq.moment) == F.moment && Fq.time == F.time*u"s"
     end
 
     @testset "units: strict refuses a bare number, absolute temperatures warn when mixed" begin

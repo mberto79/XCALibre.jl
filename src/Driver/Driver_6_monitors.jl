@@ -19,6 +19,8 @@ driver updates on their region, each on its own schedule. A monitor implements (
 - `row(monitor, region)`: optional. A `NamedTuple` of numbers appended to the monitor's time series
   when its schedule fires; default `nothing`, no series. Every rank calls it: reduce with
   [`allreduce`](@ref).
+- `row_units(monitor, region)`: optional. The dimension (`SI.Dimension`) of entries of the row, by name,
+  labelling the series' header (`Fx [N]`) and `describe(sim)`; default none.
 - `outputs(monitor)`: optional. `name => field` pairs written with the results; default `()`.
 - `finish!(monitor, region)`: optional. At the end of each run, before the final write.
 - `checkpoint_state(monitor)` and `restore_state!(monitor, data)`: optional, both or neither. State
@@ -56,6 +58,14 @@ names every time; `nothing` (the default) for a monitor without a series. Called
 row(m::AbstractMonitor, region) = nothing
 
 """
+    row_units(monitor, region)
+
+The dimensions of entries of `monitor`'s row, `name => SI.Dimension` (a `NamedTuple`, any subset of the row's
+names), labelling the header of its series (`Fx [N]`, `Cd [-]`); `(;)` by default.
+"""
+row_units(m::AbstractMonitor, region) = (;)
+
+"""
     outputs(monitor)
 
 `name => field` pairs of `monitor` written with the results (an average, a Q-criterion); `()` by default.
@@ -63,7 +73,7 @@ row(m::AbstractMonitor, region) = nothing
 outputs(m::AbstractMonitor) = ()
 
 contract(::Type{<:AbstractMonitor}) = (required=(update!,),
-    optional=(fields, setup, row, outputs, finish!, checkpoint_state, restore_state!, accumulates))
+    optional=(fields, setup, row, row_units, outputs, finish!, checkpoint_state, restore_state!, accumulates))
 
 finish!(m::AbstractMonitor, region) = nothing
 
@@ -133,9 +143,10 @@ series_file(m) = joinpath("postProcessing", monitor_name(m) * _extension(series_
 _extension(::CSV) = ".csv"
 _extension(::TXT) = ".txt"
 _extension(::TextTable) = ".dat"
-_series_header(io, ::CSV, names) = println(io, join(("time", names...), ','))
-_series_header(io, ::TXT, names) = nothing
-_series_header(io, ::TextTable, names) = println(io, join(lpad.(("time", String.(names)...), _COLUMN), ' '))
+_label(n, d) = d === nothing ? String(n) : "$n [$d]"
+_series_header(io, ::CSV, labels) = println(io, join(labels, ','))
+_series_header(io, ::TXT, labels) = nothing
+_series_header(io, ::TextTable, labels) = println(io, join(lpad.(labels, _COLUMN), ' '))
 _series_line(io, ::CSV, t, vals) = println(io, join((t, vals...), ','))
 _series_line(io, ::TXT, t, vals) = println(io, join((t, vals...), ' '))
 _series_line(io, ::TextTable, t, vals) = println(io, join(lpad.(string.((t, vals...)), _COLUMN), ' '))
@@ -244,7 +255,8 @@ function _series_io!(s, sim, names)
     mkpath(dirname(path))
     s.io = open(path, s.append ? "a" : "w")
     s.append = true
-    position(s.io) == 0 && _series_header(s.io, s.format, names)
+    units = row_units(s.monitor, sim.region)
+    position(s.io) == 0 && _series_header(s.io, s.format, (_label(:time, SI.time), (_label(n, get(units, n, nothing)) for n ∈ names)...))
     s.io
 end
 

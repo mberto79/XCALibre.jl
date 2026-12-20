@@ -302,13 +302,32 @@ struct OutputRestart
     dir::String
 end
 
-# of `fields` (`name => field` pairs), those the OpenFOAM time directory `dir` holds: cell fields (ghosts exchanged)
-# or face fields; `(; step, time, dt)` of its uniform/time and `read`, the names read
-function read_output!(mesh, dir, fields; cell)
-    read = _on_ranks(() -> read_foam_fields!(dir, fields, FoamLayout(mesh); cell), mesh, "restart")
-    cell && isempty(read) && error("restart: $dir holds none of the fields of this simulation")
+# of `fields` (`name => field` pairs), those the OpenFOAM time directory `dir` holds (on a decomposed mesh its rank's
+# part): cell fields, ghosts exchanged, or face fields; the pairs read, the same on every rank. A polyMesh of the case
+# beside `dir` must be this mesh
+function read_fields!(mesh, dir, fields; cell)
+    l = FoamLayout(mesh)
+    read = _on_ranks(mesh, "reading $dir") do
+        pm = joinpath(dirname(rstrip(dir, '/')), "constant", "polyMesh")
+        isdir(pm) && !_foam_mesh_matches(pm, l) && error("$pm is not the mesh of this simulation")
+        read_foam_fields!(dir, fields, l; cell)
+    end
+    names = sort!([String(n) for (n, _) ∈ read])
+    combine_flags(mesh, UInt8(rank_broadcast(mesh, names, 1) != names)) == 0 ||
+        error("$dir: the ranks hold different fields")
     cell && foreach(((_, f),) -> exchange!(mesh, f), read)
-    (; read_foam_time(dir)..., read=Set{Symbol}(first.(read)))
+    read
+end
+
+# the time directory `dir` of this rank's part
+rank_part(mesh, dir) = (mine = first(checkpoint_parts(mesh)); d = rstrip(normpath(dir), '/');
+    isempty(mine) ? d : joinpath(dirname(d), mine, basename(d)))
+
+# read_fields! of an output time directory, with `(; step, time, dt)` of its uniform/time and `read`, the names read
+function read_output!(mesh, dir, fields; cell)
+    read = read_fields!(mesh, dir, fields; cell)
+    cell && isempty(read) && error("restart: $dir holds none of the fields of this simulation")
+    (; _on_ranks(() -> read_foam_time(dir), mesh, "restart")..., read=Set{Symbol}(first.(read)))
 end
 
 # before start!: the cell fields and the clock, without time history; the names read

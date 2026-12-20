@@ -24,10 +24,8 @@ end
 
 const FoamPatch = @NamedTuple{name::String, faces::UnitRange{Int}, type::String, index::Int, extra::String}
 
-# the cells 1:n_cells of a host mesh as an OpenFOAM case: internal faces in upper-triangular order (by lower cell, then
-# upper), each owned by its lower cell, then the patches; `flip` marks a face written against its mesh orientation
-# (nodes reversed, flux negated); `points` the mesh node of each written point; 2D written one cell thick with an
-# empty frontAndBack patch past the mesh faces
+# cells 1:n_cells as an OpenFOAM case: internal faces by (lower, upper) cell, then patches; `flip`: written reversed
+# (flux negated); `points`: mesh node per written point; 2D one cell thick with an empty frontAndBack patch
 struct FoamLayout{M}
     host::M
     n_cells::Int

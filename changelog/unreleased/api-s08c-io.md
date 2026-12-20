@@ -1,5 +1,5 @@
 * changed: `FOAMWriter` and `PFOAMWriter` are removed; `Output(format=OpenFOAM())` writes through one `FoamWriter`.
-* changed: `Output(format=OpenFOAM())` in serial writes OpenFOAM binary, the same writer as decomposed output and checkpoints: 2D meshes one cell thick with a `frontAndBack` empty patch, tensors and symmetric tensors, `phi` and `uniform/time`.
+* changed: Serial `Output(format=OpenFOAM())` writes binary through the decomposed and checkpoint writer: 2D meshes, tensors, `phi` and `uniform/time`.
 * fixed: OpenFOAM vector and tensor lists are counted in elements, not components; OpenFOAM utilities read them.
 * changed: An OpenFOAM case whose `constant/polyMesh` is the simulation's mesh keeps it (patch types, zones); another mesh there is replaced with a warning.
 * added: `FromFile(dir)` initial values from an OpenFOAM time directory (this writer's or OpenFOAM's, binary or ASCII), for every field or per field, serial or decomposed.

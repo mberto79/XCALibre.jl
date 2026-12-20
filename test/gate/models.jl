@@ -295,6 +295,23 @@ end
     @test_throws "wall_distance" FeatureBuffer(r, (:nosuch,))
 end
 
+# the learned-model template on this backend: its own test_model (CPU cavity) at include, then on this backend's channel
+const learned = Module(:learned_model_template)
+learned_model() = learned.LearnedViscosity(learned.MixingLength(0.41), learned.FEATURES)
+function learned_nut(tb)
+    sim = run!(bound(incompressible(tb; iterations=2, models=(learned_model(),))))
+    m, nut = sim.region.domain, sim[:nut_ml]
+    is_distributed(tb) && @test check_ghosts(m, nut) == 0
+    gather_cells(tb, m, nut.values)
+end
+
+@testset "learned model template: test_model and its inference on owned cells" begin
+    Base.include(learned, pkgdir(XCALibre, "docs", "templates", "learned_model_template.jl"))
+    test_model(learned_model(), () -> incompressible(TB; iterations=4, transient=true, models=(learned_model(),)))
+    nut = on_backend(learned_nut; rtol=1e-12)
+    @test all(isfinite, nut) && any(>(0), nut)
+end
+
 # NEW SECTION: host rows
 if TB.name === :cpu
     # G1: after a rebuilt setup, a restored snapshot repeats the steps that followed it, bitwise

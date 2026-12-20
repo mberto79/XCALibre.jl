@@ -112,7 +112,7 @@ end
 
 # density and face mass flux from the state equation, then what the first iteration reads
 function compressible_start!(solver)
-    (; model, config, mdotf, ∇p, gradU, nueff, mueff, Psi, Psif, Uface) = solver
+    (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
     mesh = model.domain
     (; rho, rhof) = model.material
     clock = solver.region.clock
@@ -124,7 +124,7 @@ function compressible_start!(solver)
     flux!(mesh, mdotf, Uface.result, rhof)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time, config)
-    update_effective_viscosity!(model, nueff, mueff)
+    derived!(solver)
     grad!(gradU) # for the stress term of the first iteration
     nothing
 end

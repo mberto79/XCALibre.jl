@@ -21,7 +21,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, max_dt, step_limits, params
-import XCALibre.ModelFramework: derived!
+import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, connection_distance, limiter_value, ddt_scheme,

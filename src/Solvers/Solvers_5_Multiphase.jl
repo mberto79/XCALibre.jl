@@ -157,7 +157,7 @@ function setup(algorithm::VOFPISO, state)
 end
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
 
-derived!(solver::Bound{<:Union{SteadyCompressible,VOFPISO}}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
+derived!(solver::Bound{<:Union{CompressibleFamily,VOFPISO}}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
 function start!(solver::Bound{<:VOFPISO})
     (; model, config, mdotf, rhoPhi, gradU, Uface) = solver

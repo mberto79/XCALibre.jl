@@ -249,8 +249,7 @@ function start_up!(sim, given)
     isnothing(given) || start_derived!(sim.algorithm, given)
 end
 
-# a model keeps the derived fields the case gave it all (start! refreshed their face views), derived! makes them
-# otherwise; the algorithm's derived! follows a field made, start! made its own from the fields given
+# derived! of a model unless the case gave its derived fields; the algorithm's after a field made (start! made its own)
 function start_derived!(solver, given)
     made = map(solver.models) do m
         d = derived_fields(m)

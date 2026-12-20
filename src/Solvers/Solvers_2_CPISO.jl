@@ -23,8 +23,8 @@ end
 
 predicted(solver::Bound{<:CPISO}) = (solver.mdotf => (-Inf, Inf), solver.mueff => (0, Inf), solver.nueff => (0, Inf),
     solver.gradU.result => nothing)
-# the properties of the state (ρ, ρU, ρhe): ψ, the pressure of the state equation, the face density and the viscosities
-function derived!(solver::Bound{<:CPISO})
+# after a midpoint advance of ρ, ρU, ρhe: ψ, the pressure of the state equation, the face density and the viscosities
+function advanced!(solver::Bound{<:CPISO})
     compressibility!(solver)
     @. solver.p.values = solver.model.material.rho.values/solver.Psi.values
     face_density!(solver)
@@ -53,7 +53,11 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, BeforeFlow())
 
     # ρ of the momentum time term from continuity with the step's first flux, dρ/dt = -∇·ṁ (OpenFOAM's rhoEqn)
-    first_pass(solver) && (div!(div_Hv); integrate!(solver.drho_dt, Base.broadcasted(-, div_Hv.result.values)))
+    if first_pass(solver)
+        div!(div_Hv)
+        integrate!(solver.drho_dt, Base.broadcasted(-, div_Hv.result.values))
+        exchange!(model.domain, rho)
+    end
     solve!(U_eqn, -∇p)
     # the pass linearises ρ about the state equation's ρ⁰ = ψp⁰ with the energy model's χ = ∂ρ/∂p, in cells and faces
     (; chi, chif, p0, drho_dt) = solver
@@ -105,5 +109,3 @@ function iterate!(solver::Bound{<:CPISO})
     update_models!(solver, AfterFlow())
     update_effective_viscosity!(model, solver.nueff, solver.mueff)
 end
-
-# molecular, effective and dynamic viscosities from the current fields

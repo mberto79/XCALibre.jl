@@ -10,9 +10,6 @@ every field it reads: volume fractions for a `TwoPhaseMixture`) and pressure `p`
 - where it answers them, `temperature` inverts `enthalpy`, `specific_heat` is d`enthalpy`/dT,
   `psi` is ∂`density`/∂p and `sound_speed` is positive.
 """
-# a name read as face values ends in f, the registry's convention (rhof, alphaf)
-_read_field(n, mesh) = endswith(string(n), "f") ? FaceScalarField(mesh) : ScalarField(mesh)
-
 function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     @testset "test_material $(nameof(typeof(m)))" begin
         specs = ModelFramework.fields(m)
@@ -51,3 +48,5 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     end
 end
 
+# a name read as face values ends in f, the registry's convention (rhof, alphaf)
+_read_field(n, mesh) = endswith(string(n), "f") ? FaceScalarField(mesh) : ScalarField(mesh)

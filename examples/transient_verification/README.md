@@ -17,7 +17,7 @@ Run one with, e.g., `julia --project=<env with XCALibre> heat_decay.jl`.
 | `shear_wave_les.jl` | `PISO`, `Smagorinsky` | time level of the eddy viscosity | CN at Δt/16 | 1.0 | 2.0 |
 | `oscillating_wall.jl` | `PISO` | time-dependent boundary values (`DirichletFunction`) | CN at Δt/16 | 1.0 | 2.0 |
 | `taylor_green_advected.jl` | `PISO` | convecting flux and pressure coupling | CN at Δt/16 | 1.0 | 2.0 |
-| `acoustic_wave_cpiso.jl` | `CPISO`, `Compressible`, `SensibleEnthalpy` | compressible time terms, `outer_loops` | CN at Δt/32 | see below | 2.0 |
+| `acoustic_wave_cpiso.jl` | `CPISO`, `Compressible`, `SensibleEnthalpy` | compressible time terms, `outer_loops` | CN at Δt/32 | 0.8 | 2.0 |
 
 Orders are those of the finest pairs of time steps. Notes:
 
@@ -28,9 +28,8 @@ Orders are those of the finest pairs of time steps. Notes:
   initial `nut`, so the driver derives ν_t of the initial field at start-up; a given `nut` is kept
   on the first step, which costs CrankNicolson its order.
 - `acoustic_wave_cpiso.jl`: CrankNicolson takes `outer_loops = 2` (each pass linearises the density
-  about its start, and the passes converge); Euler runs with one pass. The one-pass Euler error
-  stays near 1.8 Pa as Δt falls: a single pass converges to a solution that is off by an amount
-  independent of Δt. With `outer_loops = 4` the Euler error falls to 0.08 Pa at Δt/8.
+  about its start, and the passes converge); Euler runs with one pass, whose order approaches 1
+  (0.6, 0.8) at these time steps.
 
 Variable time-step patterns need an internal post-processing hook to prescribe the steps;
 `test/gate/time.jl` covers them.

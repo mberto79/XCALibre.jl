@@ -12,3 +12,4 @@
 * changed: `CPISO` refuses a steady run with a message pointing to `CSIMPLE`.
 * changed: `discretise!` takes the old levels as a tuple, `(φ,)`, also for a single level.
 * added: `advanced!(model)`, the derived fields after a midpoint step advanced the solved ones (default `derived!`); a case that gives `nut` keeps it on the first iteration, one that omits it gets ν_t (and the algorithm's ν_eff) from `derived!`.
+* fixed: `CPISO` predicts the density of the momentum time term from continuity on the first pass; a one-pass run no longer drops U∂ρ/∂t (Euler converges to the reference).

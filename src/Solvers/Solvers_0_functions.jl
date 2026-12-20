@@ -192,7 +192,7 @@ end
 # of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
 old_pressure_flux!(mesh, ::Nothing, args...) = nothing
 function old_pressure_flux!(mesh, op, d, rD, rDf, BCs, time)
-    iszero(cn_coefficient(op.state)) && return nothing
+    cn_coefficient(StepData(op.clock)) || return nothing
     (; w, wf) = d
     g = op.dgradp
     @. w.x.values = rD.values*g.x.values
@@ -207,7 +207,7 @@ end
 add_old_pressure_flux!(phi, ::Nothing, mask) = nothing
 function add_old_pressure_flux!(phi, op, mask)
     F = eltype(phi.values)
-    c = F(cn_coefficient(op.state))
+    c = F(cn_coefficient(StepData(op.clock)))
     iszero(c) && return nothing
     @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
     nothing

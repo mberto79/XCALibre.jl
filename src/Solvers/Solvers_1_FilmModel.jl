@@ -48,9 +48,8 @@ function setup(::FilmPISO, state)
     U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == Source(Ph) + Source(τθw);
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
     # h convection stays without the gradient: correct_film_flux2! rebuilds the conservative flux from the face weights
-    h_old = ScalarField(mesh)
     h_eqn = Equation(Time(h) + Divergence(h_divergence, filmVelocityFlux, h) - Laplacian(Df, h) == -Source(surfaceFluxDiv) + Source(Sm);
-        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit(), old=h_old)
+        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit(), old=old(h))
 
     capillaryDtFaces = KernelAbstractions.zeros(backend, TF, length(mesh.faces))
     phif = FaceScalarField(mesh)
@@ -109,7 +108,7 @@ function setup(::FilmPISO, state)
         (:phif_U => phif_U, :nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
 
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
-        filmVelocityFlux, Df, surfaceFluxDiv, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
+        filmVelocityFlux, Df, surfaceFluxDiv, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, Pg, capillaryDtFaces)
@@ -130,7 +129,7 @@ end
 
 function iterate!(solver::Bound{<:FilmPISO})
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
-        filmVelocityFlux, Df, h_old, phif, profile_factor, mdotf, filmSurfaceFlux,
+        filmVelocityFlux, Df, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, Δh, Δhf,
         w, wf, wcf, Hv, rD, rDf, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
         wetting_mode, Pg) = solver
@@ -139,8 +138,6 @@ function iterate!(solver::Bound{<:FilmPISO})
     (; boundaries) = config
     clock = solver.region.clock
     time = clock.time
-
-    copyto!(h_old.values, h.values) # h at the start of the step: the old level of every inner h solve
 
     solve!(U_eqn, -Source(h∇PL)) # H/a_P without the pressure force: the correctors add it
     project_vector_field_to_surface!(U, surfaceNormal, config)

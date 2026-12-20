@@ -11,7 +11,7 @@ _assembly_sources(model, extra) = map(s -> Source(s.field, s.sign), (extra..., m
 function discretise!(mesh,
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:VectorModel,M,E,S,P}
-    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
+    check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
 
     model = eqn.model
@@ -81,7 +81,7 @@ function discretise!(mesh,
     eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=_time_flux(eqn), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
-    prev = time_level!(find_term(Time, eqn.model.terms), prev, rho_prev, clock)
+    check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
 
     model = eqn.model
@@ -179,15 +179,14 @@ end
 
 # a vector unknown sums SVector sources (a term without one returns a scalar zero)
 @inline _scheme_source!(terms, cells::AbstractVector{<:Cell{F}}, cID, cIndex, prev, step, rho_prev) where F =
-    _scheme_source_fold(terms, zero(F), _zero_source(prev, F), cells, cID, cIndex, prev, step, rho_prev)
+    _scheme_source_fold(terms, zero(F), _zero_source(first(terms).phi, F), cells, cID, cIndex, prev, step, rho_prev)
 @inline _scheme_source_fold(::Tuple{}, AC, B, args...) = (AC, B)
 @inline function _scheme_source_fold(terms::Tuple{Any,Vararg}, AC::F, B, cells, cID, cIndex, prev, step, rho_prev) where F
     ac, b = scheme_source!(first(terms), cells, cID, cIndex, prev, step, rho_prev)
     _scheme_source_fold(Base.tail(terms), AC + F(ac), _add_source(B, b, F), cells, cID, cIndex, prev, step, rho_prev)
 end
-@inline _zero_source(prev, F) = zero(F)
-@inline _zero_source(prev::AbstractVectorField, F) = zero(SVector{3,F})
-@inline _zero_source(prev::Tuple, F) = _zero_source(first(prev), F)
+@inline _zero_source(phi, F) = zero(F)
+@inline _zero_source(phi::AbstractVectorField, F) = zero(SVector{3,F})
 @inline _add_source(B::Number, b, F) = B + F(b)
 @inline _add_source(B::SVector, b, F) = B .+ F.(b)
 

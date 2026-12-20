@@ -34,10 +34,11 @@ function setup(algorithm::PISO, state)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.flow.Uf)
     Hvface = FaceView(Hv; region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
-    clock = region.clock
-    predict!(region, mdotf, nueff, gradU.result; initial=() -> update_nueff!(nueff, model.material.nu, model.turbulence))
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
+
+predicted(solver::Bound{<:PISO}) = (solver.mdotf => nothing, solver.nueff => (0, Inf), solver.gradU.result => nothing)
+derived!(solver::Bound{<:PISO}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 

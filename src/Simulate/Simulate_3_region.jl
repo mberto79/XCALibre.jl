@@ -1,4 +1,4 @@
-export Region, field_units, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!
+export Region, field_units, NotAMeshError, AbstractBoundEquation, on_geometry!, cell_view!, old
 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
@@ -23,21 +23,21 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const views::Vector{Pair} # cell views of face coefficients, read when terms are bound
     const refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
     const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
-    const predicted::Vector{Union{AbstractField,Pair}} # fields and `lag => field` pairs registered by predict!
+    const predicted::Vector{Pair} # field => the range its predicted values are checked against (`nothing`: the sign test)
     const old_levels::Vector{Pair} # field => its old level, made by old()
-    const initial::Vector{Function} # set predicted fields from the initial state, registered by predict!
+    const rates::Vector{NamedTuple} # (phi, rho, rate, source) of the Time terms under a scheme that keeps a rate
     const step_start::Vector{Function} # registered by on_step_start!
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
     const bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
     const declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
-    const lagged::Vector{NamedTuple{(:field, :lag, :old)}} # (field, lag, old) of the solved model fields whose coefficients take the predicted value
     const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
+    const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Union{AbstractField,Pair}[], Pair[], Function[], Function[],
+    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], NamedTuple[], Function[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
-    NamedTuple{(:field, :lag, :old)}[], Pair{Symbol,Any}[])
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -108,30 +108,25 @@ height, zone masks). With `region = nothing` (an object made outside a simulatio
 on_geometry!(r::Region, f) = (f(); push!(r.refresh, f); nothing)
 on_geometry!(::Nothing, f) = (f(); nothing)
 
-"""
-    predict!(region, fields...; initial=nothing)
+# a field the driver predicts at the start of each step under a scheme with a predictor, its predicted values checked
+# against `range` (`nothing`: they keep the sign of the old level; a vector or a flux is not checked)
+predicted!(r::Region, field, range=nothing) = (any(p -> p.first === field, r.predicted) || push!(r.predicted, field => range); nothing)
 
-Declares fields read explicitly in a step (a face flux, an effective viscosity, a gradient result)
-that the driver predicts at the start of each step when the region's time scheme has a predictor
-(`CrankNicolson`, `BDF2`): it keeps their old level and extrapolates them linearly to the new time level,
-the first step excepted. `lag => field` puts the prediction of `field` into `lag` and leaves
-`field` as it is. `initial()` sets the fields from the initial state before the first step.
-"""
-function predict!(r::Region, fields...; initial=nothing)
-    append!(r.predicted, fields)
-    isnothing(initial) || push!(r.initial, initial)
-    nothing
-end
+# the region whose components are being bound: `old(φ)` in a setup takes its levels from it
+const BINDING = ScopedValues.ScopedValue{Any}(nothing)
 
 """
+    old(φ, k=1)
     old(region, φ, k=1)
 
-The old level `k` of `φ` in `region`: its value at the start of the current time step (`k = 1`,
-before any prediction) or `k - 1` steps before. Made on the first request; the driver keeps it in a
-transient run, and the first step of a run sets every level. A constant has no level and is
-returned as it is.
+The old level `k` of `φ`: its value at the start of the current time step (`k = 1`, before any
+prediction) or `k - 1` steps before. Made on the first request; the driver keeps it in a transient
+run, and the first step of a run sets every level. A constant has no level and is returned as it
+is. `old(φ)` is written in a model's or algorithm's `setup`, which binds it to the region being set up.
 """
 old(r::Region, φ, k::Integer) = k == 1 ? old(r, φ) : old(r, old(r, φ, k - 1)) # level k is level 1 of level k - 1
+old(φ::AbstractField, k::Integer=1) = (r = BINDING[]; r isa Region || throw(ArgumentError(
+    "old(φ) is written in a setup, which binds it to the region of the simulation; elsewhere give the region, old(region, φ)")); old(r, φ, k))
 function old(r::Region, φ)
     i = findfirst(p -> p.first === φ, r.old_levels)
     isnothing(i) || return r.old_levels[i].second
@@ -147,6 +142,15 @@ Registers `f()` with `region`, to run at the start of each time step after the c
 before the driver shifts and predicts the old levels: work that needs the finished step.
 """
 on_step_start!(r::Region, f) = (push!(r.step_start, f); nothing)
+
+# the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads, which
+# the driver fills at the start of each step from the old levels of `phi` and `rho` and the rate
+function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source)
+    restart_data!(r, name, rate)
+    old(r, phi); old(r, rho)
+    push!(r.rates, (; phi, rho, rate, source))
+    nothing
+end
 
 """
     output!(region, name, field)
@@ -199,7 +203,8 @@ _carried(_) = false
 
 `name => field` pairs of every field `region` carries from one step to the next: its cell and face fields, the
 restart data marked with `restart_data!`, then each field the driver keeps old levels of and those
-levels (`<name>_0`, `<name>_0_0`). A field without a name takes `level<i>`, its place in the list.
+levels (`<name>_0`, `<name>_0_0`). A field that is not the region's takes the name it has in the parts of the
+algorithm or model that made it (`name_parts!`), or else `level<i>`, its place in the list.
 """
 function state_fields(r::Region)
     list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
@@ -208,14 +213,23 @@ function state_fields(r::Region)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), r.restart)
     for (f, o) ∈ r.old_levels
-        name = add!(Symbol(:level, length(list) + 1), f)
+        i = findfirst(p -> p.second === f, r.names)
+        name = add!(isnothing(i) ? Symbol(:level, length(list) + 1) : r.names[i].first, f)
         add!(Symbol(name, :_0), o)
     end
     list
 end
 
-# predict!, old, on_step_start!, output! and restart_data! stay unexported: interim until models declare their fields (8b); predict! would clash
-# with StatsAPI
+# names the fields of `parts` (a gradient by its result), each by its key, unless named before
+function name_parts!(r::Region, parts::NamedTuple)
+    for (n, v) ∈ pairs(parts)
+        f = hasproperty(v, :result) && getproperty(v, :result) isa AbstractField ? v.result : v
+        f isa AbstractField && !any(p -> p.second === f, r.names) && push!(r.names, n => f)
+    end
+    nothing
+end
+
+# on_step_start!, output! and restart_data! stay unexported: framework hooks
 
 # the mesh and clock of an object bound with `region=`; outside a region, a clock at time zero
 region_mesh(r::Region) = mesh(r)

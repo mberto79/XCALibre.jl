@@ -66,9 +66,9 @@ a new one the equation binds and refreshes before each assembly.
 - `preconditioner`: an equation whose preconditioner is shared.
 - `bindings`: the `Bindings` of the solver, whose bound gradient of the unknown the terms use
   instead of making their own.
-- `old`, `rho_old`: the old level of the unknown and of the Time coefficient (default: the unknown
-  and the coefficient of the Time term). A scheme with more than one old level (`BDF2`) reads them
-  all from the region.
+- `old`, `rho_old`: an Euler Time term that reads these fields as the old level of the unknown and of its
+  coefficient instead of the levels the region keeps; outside a region the default is the unknown and the
+  coefficient as they are at assembly.
 - `bounds`: `NeighbourAverage()` to keep the unknown non-negative after each solve.
 - `limit`: `(min, max)` clamp of the unknown after each solve.
 - `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
@@ -86,18 +86,16 @@ function Equation(model::Model; name=nothing, region=nothing, kwargs...)
 end
 
 # the settings of an unknown found by its name in the region: its schemes, boundary conditions, solver and declared
-# bounds, the old level its model's lagged coefficients leave, the matrix storage the region's scalar equations share
+# bounds, the matrix storage the region's scalar equations share
 # and the gradients bound on the region
 function _from_region(r::Region, phi)
     name = findfirst(f -> f === phi, r.fields)
     isnothing(name) && throw(ArgumentError(
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
-    i = findfirst(l -> l.field === phi, r.lagged)
     spec = get(r.declarations, name, nothing)
     (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=n.solvers[name], runtime=n.runtime,
-        bounds=isnothing(spec) ? nothing : spec.bounds, old=isnothing(i) ? phi : r.lagged[i].old, storage=_shared(r, phi),
-        bindings=Bindings(r))
+        bounds=isnothing(spec) ? nothing : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
 _from_region(::Nothing, phi) = throw(ArgumentError(
     "Equation: give `name`, `bcs`, `schemes` and `solver`, or `region` to take them from the name of its unknown"))
@@ -142,27 +140,34 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, mesh, clock,
-        _old_levels(time_term, region, name, something(old, unknown),
-            isnothing(rho_old) ? Discretise._flux_of(time_term) : rho_old)..., limit,
+        _old_levels(time_term, region, name, old, rho_old)..., limit,
         _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
     register!(region, e)
-    foreach(((k, a),) -> restart_data!(region, Symbol(name, :_, k), a), Discretise.time_state_arrays(time_term))
     e
 end
 
-# the state of its Time term (until the time levels live in the region, 8b) and of the linear solver it
-# solves through (the seam's: PETSc's on a distributed mesh)
-checkpoint_state(e::Equation) = (; time=checkpoint_state(e.time_term), solver=checkpoint_state(e.seam.solver))
-restore_state!(e::Equation, data::NamedTuple) = (restore_state!(e.time_term, data.time);
-    restore_state!(e.seam.solver, data.solver))
+# the state of the linear solver it solves through (the seam's: PETSc's on a distributed mesh)
+checkpoint_state(e::Equation) = (; solver=checkpoint_state(e.seam.solver))
+restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.seam.solver, data.solver)
 
-# the old levels the Time term reads: given (one level), or all from the region's store
+# the old levels the Time term reads, from the region's store (one per previous level of its scheme), and of its
+# coefficient; under a scheme that keeps a rate, the source the driver makes of them and the rate. Outside a region
+# (or `old` given, Euler only) the one level given: by default the unknown and the coefficient as they are.
 function _old_levels(term, region, name, old, rho_old)
-    N = isnothing(term) ? 1 : previous_levels(Discretise.ddt_scheme(term.type))
-    N < 2 && return (old, rho_old)
-    isnothing(region) && throw(ArgumentError("equation $name: a $(_scheme_string(term.type)) Time term keeps $N old " *
-        "levels, which the driver of a region holds: bind it with `region=`"))
-    (ntuple(k -> Simulate.old(region, term.phi, k), N), ntuple(k -> Simulate.old(region, term.flux, k), N))
+    isnothing(term) && return ((), ())
+    s = Discretise.ddt_scheme(term.type)
+    N = previous_levels(s)
+    N == 0 && return ((), ())
+    if isnothing(region) || !isnothing(old) || s isa Euler
+        N == 1 && !keeps_rate(s) || throw(ArgumentError("equation $name: a $(_scheme_string(term.type)) Time term " *
+            "keeps its old levels in the driver of a region: bind it with `region=` and no `old`"))
+        return ((something(old, term.phi),), (something(rho_old, term.flux),))
+    end
+    levels = (ntuple(k -> Simulate.old(region, term.phi, k), N), ntuple(k -> Simulate.old(region, term.flux, k), N))
+    keeps_rate(s) || return levels
+    source = zero(term.phi)
+    keep_rate!(region, Symbol(name, :_ddt0), term.phi, term.flux, zero(term.phi), source)
+    (source, ())
 end
 
 _clock(region, mesh, runtime) = region_clock(region, mesh)

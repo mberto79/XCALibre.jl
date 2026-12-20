@@ -83,17 +83,14 @@ end
     s = ddt_scheme(term.type)
     vol = cells.volume[cID]
     ac = ddt_diagonal(s, term.flux[cID], vol, step)
-    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(Val(previous_levels(s)), prev, rho_prev, cID), nothing, vol, step)
+    b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
     ac, b
 end
 
-# the scheme a kernel sees; a scheme with step state adapts its Time operator to carry it
-@inline ddt_scheme(::Time{T,Nothing}) where T = ModelFramework._scheme_instance(T)
-@inline ddt_scheme(t::Time) = t.state
+@inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
-@inline _ρφ_olds(::Val{0}, prev, rho_prev, cID) = ()
-@inline _ρφ_olds(::Val{1}, prev, rho_prev, cID) = (rho_prev[cID]*prev[cID],)
-@inline _ρφ_olds(::Val{2}, prev, rho_prev, cID) = (rho_prev[1][cID]*prev[1][cID], rho_prev[2][cID]*prev[2][cID])
+# the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
+@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)
 
 # LAPLACIAN
 

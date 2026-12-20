@@ -80,12 +80,10 @@ _total_gradient(::InternalEnergy, args...) = nothing
 
 # dp/dt; d(ρK)/dt from ρK and ρⁿ½|Uⁿ|² (no old level of K: it would hold the predicted velocity's)
 _energy_rates(::InternalEnergy, args...) = nothing
-_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) = (p=rate(state.p, term; region, result=S_he),
-    K=rate(term; region, result=dKdt), K0=_kinetic_levels(term.type, state, region))
-_kinetic_levels(t::Time, state, region) = _kinetic_levels(Discretise.ddt_scheme(t), state, region)
-_kinetic_levels(::SteadyState, state, region) = nothing
-_kinetic_levels(s, state, region) =
-    ntuple(k -> (old(region, state.rho, k), old(region, state.U, k)), Discretise.previous_levels(s))
+_energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) = (p=rate(state.p; region, result=S_he),
+    K=rate(; region, result=dKdt), K0=_kinetic_levels(region.numerics.time, state))
+_kinetic_levels(::SteadyState, state) = nothing
+_kinetic_levels(s, state) = ntuple(k -> (old(state.rho, k), old(state.U, k)), Discretise.previous_levels(s))
 
 _kinetic_rate!(r, rho, K, ::Nothing) = nothing
 function _kinetic_rate!(r, rho, K, levels::Tuple{Any}) # one level, held in the result
@@ -128,7 +126,6 @@ function _sources!(::SensibleEnthalpy, m)
     kinetic_face!(mesh(region), Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
     @. Kf.values *= mdotf.values
     div!(Div(Kf; mesh=mesh(region), result=divK))
-    time_level!(energy_eqn.time_term, he, rho, energy_eqn.clock) # c of a Crank-Nicolson step
     _kinetic_rate!(rates.K, rho, K, rates.K0)
     ddt!(rates.p)
     viscous_work!(mesh(region), Phi, stress, gradU, Uf, mdotf, region.numerics.boundaries.U, region.clock.time)

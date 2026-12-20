@@ -226,7 +226,7 @@ shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); host_c
         full = run!(bound(sw_case(TB, 0.05, scheme; n=8)))
         sim = bound(sw_case(TB, 0.05, scheme; n=8))
         start_run!(sim); foreach(_ -> step!(sim), 1:4); finish!(sim)
-        @test run!(sim).clock.history == XCALibre.Discretise.previous_levels(scheme())
+        @test run!(sim).clock.history == XCALibre.Discretise.history_levels(scheme())
         @test sim[:U].x.values == full[:U].x.values && sim[:k].values == full[:k].values
         @test rebind!(sim, sim.region.domain).clock.history == 0
     end
@@ -301,6 +301,30 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
+end
+
+const STORE = test_mesh_2d(4, 1)
+# the store predicts a field φ(t) given at t⁰, t¹ (Δt = 1) to t² (Δt = r) under its check; the levels φ⁰, φ¹ and φ² = φ(1 + r)
+function predicted_level(f, range, φ; r=0.5)
+    region = Region(:main, STORE, Clock(), (;), nothing)
+    l = XCALibre.Driver.OldLevel(region, f; predictor=XCALibre.Discretise.LinearExtrapolation(),
+        check=XCALibre.Driver._check(f, range))
+    f.values .= φ(0); XCALibre.Driver.shift!(l, nothing, 1.0, true)
+    f.values .= φ(1); XCALibre.Driver.shift!(l, l.predictor, r, false)
+    Array(f.values), Array(XCALibre.Simulate.old(region, f).values), φ(1 + r)
+end
+
+TB.name === :cpu && @testset "predicted levels: the sign check keeps ω where it would reach zero" begin
+    ω, ω1, _ = predicted_level(ScalarField(STORE), nothing, t -> 2.0 - t; r=1.0)
+    @test all(==(1.0), ω) && all(==(1.0), ω1)
+end
+
+TB.name === :cpu && @testset "predicted levels: exact for linear $name across zero" for (name, f, bounds) ∈
+        (("signed scalar, range=(-Inf, Inf)", ScalarField(STORE), (-Inf, Inf)), ("mass flux", FaceScalarField(STORE), nothing))
+    x = collect(range(-1.0, 1.0; length=length(f.values)))
+    φ, _, exact = predicted_level(f, bounds, t -> x .- 0.8t)
+    @test any(<(0), exact .* (x .- 0.8))
+    @test φ ≈ exact atol=1e-14
 end
 
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)

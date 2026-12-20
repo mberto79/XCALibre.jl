@@ -247,8 +247,8 @@ struct BDF2 <: TimeScheme end
 
 # xⁿ⁺¹ ≈ xⁿ + (Δtⁿ/Δtⁿ⁻¹)(xⁿ - xⁿ⁻¹)
 struct LinearExtrapolation end
-@inline predicted(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
-@inline predicted(::Nothing, x, x0, r) = x
+@inline extrapolate(::LinearExtrapolation, x, x0, r) = x + r*(x - x0)
+@inline extrapolate(::Nothing, x, x0, r) = x
 
 # what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
 predictor(scheme) = nothing

@@ -94,7 +94,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     monitors = _launched(() -> _bind_monitors(monitors, region), hardware)
     stops = _stops(runtime, transient)
     _watch!(monitors, stops)
-    Simulation(region, solver, TimeLevels(region, transient), runtime, output, monitors, log, hardware, transient,
+    Simulation(region, solver, time_levels(region, solver, transient), runtime, output, monitors, log, hardware, transient,
         Int(outer_loops), stops, :ready, progress, String(directory), RunState(), options, due,
         _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
 end
@@ -159,15 +159,15 @@ end
 function _bind(region, algorithm, options, hardware, transient)
     _check_writes(typeof(algorithm), region)
     state = (; region, model=region.models, config=region.numerics, options...)
-    parts = _launched(() -> setup(algorithm, state), hardware)
+    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region), hardware)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
+    name_parts!(region, parts)
     foreach(m -> _check_slot(algorithm, m), region_models(region.models))
-    bound = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
-    models = map(first, bound)
+    models = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
     warn_lagged_reads(algorithm, models)
-    prepend!(region.initial, [() -> derived!(m) for m ∈ models]) # the algorithm's explicit terms read the derived fields
-    solver = Bound(algorithm, (; parts..., models, model_lags=map(last, bound)), region)
+    solver = Bound(algorithm, (; parts..., models), region)
+    foreach(((f, range),) -> predicted!(region, f, range), predicted(solver))
     dt_control = transient ? _launched(() -> time_step_control(solver), hardware) : nothing
     Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}((region.equations...,))
 end
@@ -296,7 +296,7 @@ end
     begin_step!(sim)
 
 Advances the clock by one step: the step count, the time step and the time. In a transient run it
-then starts the step of the region's old levels (`on_step_start!`, then shift and predict). Then
+then starts the step of the region's old levels (`on_step_start!`, the rates, then shift and predict). Then
 `begin_step!` of each model.
 """
 function begin_step!(sim::Simulation; dt=nothing)

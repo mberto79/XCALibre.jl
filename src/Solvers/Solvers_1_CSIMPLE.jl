@@ -66,12 +66,14 @@ function compressible_setup(algorithm, state; psi=nothing)
 
     pconv = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
     pterms = _compressible_pressure_terms(params(model.flow), rhorDf, pconv, p)
-    # correction(fvm::ddt(p)) means d(p)/d(t) - d(pold)/d(t)
+    # under Euler the pressure Time term reads the current p and ψ in every corrector, ψ(p - p of the corrector
+    # before)/Δt from the second on; the other schemes read the levels at the step start
+    current = config.time isa Euler ? (; old=p, rho_old=psi) : (;)
     p_eqn = Equation(
         (isnothing(psi) ? pterms : Time(psi, p) + pterms) == -Source(divHv);
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
-        limit=solvers.p.limit)
+        limit=solvers.p.limit, current...)
 
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)

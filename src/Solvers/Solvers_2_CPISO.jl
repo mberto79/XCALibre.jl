@@ -4,7 +4,7 @@ function setup(algorithm::CPISO, state)
     (; model, config) = state
     Psi = ScalarField(model.domain)
     base = compressible_setup(algorithm, state; psi=Psi)
-    restart_data!(state.region, :Psi, Psi) # the Crank–Nicolson old level reads it at the step start
+    restart_data!(state.region, :Psi, Psi) # the old level of the pressure Time term reads it at the step start
     mesh = model.domain
     (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
     config = base.config
@@ -16,13 +16,12 @@ function setup(algorithm::CPISO, state)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     rDf = FaceScalarField(mesh)
-    (; region) = state
-    clock = region.clock
-    # the old level of the pressure equation before anything changes rho or Psi
-    on_step_start!(region, () -> time_level!(p_eqn.time_term, p, Psi, clock))
-    predict!(region, mdotf, mueff, nueff, gradU.result; initial=() -> update_effective_viscosity!(model, nueff, mueff))
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf)
 end
+
+predicted(solver::Bound{<:CPISO}) = (solver.mdotf => nothing, solver.mueff => (0, Inf), solver.nueff => (0, Inf),
+    solver.gradU.result => nothing)
+derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
 supports(::Type{<:CPISO}, ::Union{CrankNicolson,BDF2}) = true
 

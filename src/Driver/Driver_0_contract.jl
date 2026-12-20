@@ -82,7 +82,7 @@ slots(::Type{<:AbstractAlgorithm}) = ()
 Updates the models whose slot is `slot`, in declared order. Called by the algorithm at each slot it supports.
 """
 function update_models!(solver::Bound, s::AbstractSlot)
-    _update!(s, solver.params, solver.models, solver.model_lags)
+    _update!(s, solver.params, solver.models)
     s === prepare_after(typeof(solver.params)) && prepare_boundaries!(solver.region)
     nothing
 end
@@ -96,11 +96,11 @@ prepares it at the start of each pass.
 """
 prepare_after(A::Type{<:AbstractAlgorithm}) = BeforeFlow() ∈ slots(A) ? BeforeFlow() : nothing
 
-_update!(s, algorithm, ::Tuple{}, ::Tuple{}) = nothing
-function _update!(s, algorithm, models::Tuple, lags::Tuple)
+_update!(s, algorithm, ::Tuple{}) = nothing
+function _update!(s, algorithm, models::Tuple)
     m = first(models)
-    slot(algorithm, m.params) === s && due(m) && (lag!(first(lags)); update!(m))
-    _update!(s, algorithm, Base.tail(models), Base.tail(lags))
+    slot(algorithm, m.params) === s && due(m) && update!(m)
+    _update!(s, algorithm, Base.tail(models))
 end
 
 first_pass(solver::Bound) = first_pass(solver.region.clock)
@@ -174,8 +174,8 @@ distributed_ready(::Type{ModelLoop}) = true
 # the models of a region (today's Physics: its turbulence and energy models)
 region_models(::Nothing) = ()
 
-# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, the old levels and predictions its fields
-# take under the time scheme, then what its setup returns
+# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, then what its setup
+# returns; under a time scheme with a predictor the driver predicts the fields it declares predicted
 function bind_model(model, region)
     own = fields(model)
     for (n, spec) ∈ pairs(own)
@@ -185,10 +185,10 @@ function bind_model(model, region)
     end
     mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
     deps = map(n -> registered(region, registry_name(n), model), reads(model))
-    lags = _lags!(region, own, mine)
+    foreach((f, spec) -> _predicted(spec) && predicted!(region, f, spec.range), mine, own)
     mine = local_names(model, mine)
     n = length(region.equations)
-    parts = setup(model, (; region, mine..., deps...))
+    parts = with(() -> setup(model, (; region, mine..., deps...)), BINDING => region)
     _check_every(model, view(region.equations, n+1:length(region.equations)))
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(model_name(model)), state) must return a NamedTuple, got $(typeof(parts))"))
@@ -196,9 +196,8 @@ function bind_model(model, region)
     clash = filter(n -> haskey(named, n) && parts[n] !== named[n], keys(parts))
     isempty(clash) || throw(ArgumentError("setup(::$(model_name(model)), state) returns $(join(clash, ", ")), " *
         "also names of its fields or dependencies: give them other names"))
-    m = Bound(model, merge(named, parts), region)
-    predict!(region, (f for (f, s) ∈ zip(mine, own) if _predicted(s) && !s.solved)..., (l.lag => l.field for l ∈ lags)...)
-    m, lags
+    name_parts!(region, parts)
+    Bound(model, merge(named, parts), region)
 end
 
 
@@ -240,24 +239,17 @@ function registered(region, name, model)
         join(keys(region.fields), ", ")))
 end
 
-# under a time scheme with a predictor, a solved field's coefficients take its prediction (the lag) and its Time term
-# the value at the step start (old)
-function _lags!(region, specs, fields)
-    p = predictor(time_scheme(region.numerics, true))
-    lags = isnothing(p) ? () : Tuple((field=fields[n], lag=zero(fields[n]), old=zero(fields[n])) # no prediction before the second step
-        for n ∈ keys(specs) if _predicted(specs[n]) && specs[n].solved)
-    append!(region.lagged, lags)
-    lags
-end
 _predicted(s::FieldSpec) = s.predicted
 _predicted(s) = false
 
-function lag!(lags)
-    foreach(lags) do l
-        copyto!(l.old.values, l.field.values)
-        @. l.field.values = ifelse(l.lag.values > 0, l.lag.values, l.old.values)
-    end
-end
+"""
+    predicted(solver)
+
+`field => range` pairs of what an algorithm reads explicitly from the flow state (the face flux, the effective
+viscosity, the velocity gradient), predicted by the driver with the fields the models declare; `range` checks the
+predicted values (`nothing`: they keep the sign of the old level; a vector or a flux is not checked). Default `()`.
+"""
+predicted(solver::Bound) = ()
 
 # Internal hooks of the driver, overloaded by algorithms that need them
 

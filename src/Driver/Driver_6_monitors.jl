@@ -194,7 +194,7 @@ cell_field(m, n, φ) = throw(ArgumentError("$(model_name(m)) reads the cell valu
     "$(nameof(typeof(φ))) here: give a cell scalar or vector field"))
 _resolved(spec, f, region) = spec
 _resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
-    s.predicted, units=something(s.units, field_units(region, n), Some(nothing)))
+    s.predicted, units=something(s.units, field_units(region, n), Some(nothing)), s.range)
 
 function _scheduled(m, region)
     (; every, start, stop) = monitor_schedule(m)

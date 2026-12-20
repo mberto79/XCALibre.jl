@@ -167,7 +167,7 @@ end
 
 # NEW SECTION: tensor diffusivity
 # ∇·(K∇φ), K a symmetric face tensor: the matrix takes the normal diffusivity n·K·n as a scalar Laplacian, the
-# cross diffusion (K n - (n·K·n) n)·(∇φ)_f A goes to the right-hand side (OpenFOAM's gaussLaplacianScheme)
+# cross diffusion (K n - (n·K·n) n)·(∇φ)_f A goes to the right-hand side
 
 """
     NormalDiffusivity(K, normals)

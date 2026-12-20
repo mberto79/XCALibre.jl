@@ -46,7 +46,7 @@ update!(::Bound{<:TotalEnergy}) = nothing
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
     hef=work_field(FaceScalarField; units=SI.specific_energy),
     Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
-    rhoK=work_field(ScalarField; units=SI.pressure),
+    rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
 dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :cp, :gamma, :Pr)
 slot(::HeEnergy) = AfterMomentum()
@@ -62,9 +62,6 @@ function setup(m::HeEnergy, state)
     divK = ScalarField(msh)
     dKdt = ScalarField(msh)
     Phi = ScalarField(msh) # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
-    # keep he when it already yields T (a continued run); rebuild it from a changed T
-    divK.values .= temperature.(Ref(m), he.values, cp.values, gamma.values) # divK as scratch, set in update! before use
-    divK.values == T.values || (he.values .= energy.(Ref(m), T.values, cp.values, gamma.values))
     g = _total_gradient(m, schemes.he, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
@@ -94,18 +91,34 @@ function update!(m::Bound{<:HeEnergy})
     temperature!(m)
 end
 temperature!(m) = (m.T.values .= temperature.(Ref(m.params), m.he.values, m.cp.values, m.gamma.values); nothing)
-# T from he; after a midpoint step advanced ρh, ρK and p, ρ(h + K) - p is kept: K is that of the advanced U and h takes
-# the rest (ρh - p = ρh/γ - ρR·Tref); at the start of a run, ρK of the initial state
-derived!(m::Bound{<:HeEnergy}) = (_total_energy!(m.params, m, iszero(m.region.clock.history)); temperature!(m))
-_total_energy!(::InternalEnergy, m, start) = nothing
-function _total_energy!(e::SensibleEnthalpy, m, start)
+
+# he where it does not yield T: T is what the case gives (initial value, initialise!, a restart holding T only)
+function start!(m::Bound{<:HeEnergy})
+    (; he, T, cp, gamma) = m
+    e = m.params
+    foreach_cell(he) do i
+        temperature(e, he[i], cp[i], gamma[i]) == T[i] || (he[i] = energy(e, T[i], cp[i], gamma[i]))
+    end
+end
+
+# T from he, with ρK of the state at the start of a run and, after a midpoint advance, the total energy kept
+derived!(m::Bound{<:HeEnergy}) =
+    (iszero(m.region.clock.history) ? kinetic_energy!(m.params, m) : total_energy!(m.params, m); temperature!(m))
+kinetic_energy!(::InternalEnergy, m) = nothing
+function kinetic_energy!(::SensibleEnthalpy, m)
+    (; rhoK, rho, U) = m
+    foreach_cell(i -> rhoK[i] = _rhoK(rho, U, i), rhoK)
+end
+@inline _rhoK(rho, U, i) = rho[i]*_kinetic(U[i])
+# ρh, ρK and p advanced: K follows the advanced U and h keeps ρ(h + K) - p, with ρh - p = ρh/γ - ρR·Tref
+total_energy!(::InternalEnergy, m) = nothing
+function total_energy!(e::SensibleEnthalpy, m)
     (; he, rhoK, rho, U, p, cp, gamma) = m
     foreach_cell(he) do i
-        ρK = rho[i]*_kinetic(U[i])
         γ = gamma[i]
-        start || (he[i] = γ*(he[i] + (rhoK[i] - ρK - p[i])/rho[i] + cp[i]*(1 - 1/γ)*oftype(γ, e.Tref)))
-        rhoK[i] = ρK
+        he[i] = γ*(he[i] + (rhoK[i] - _rhoK(rho, U, i) - p[i])/rho[i] + cp[i]*(1 - 1/γ)*oftype(γ, e.Tref))
     end
+    kinetic_energy!(e, m)
 end
 
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values

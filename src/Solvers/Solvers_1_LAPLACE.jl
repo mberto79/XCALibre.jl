@@ -31,7 +31,7 @@ function setup(::HeatConduction, state)
 end
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
-start!(solver::Bound{<:HeatConduction}) = (exchange!(solver.region, solver.model.energy.T); foreach(derived!, solver.models))
+start!(solver::Bound{<:HeatConduction}) = exchange!(solver.region, solver.model.energy.T)
 
 function iterate!(solver::Bound{<:HeatConduction})
     solve!(solver.T_eqn)

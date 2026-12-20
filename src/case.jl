@@ -201,12 +201,13 @@ function _initial!(region, initial)
     # the bind knows every part's fields; after it, the region does
     initial = map(n -> to_si(initial[n], get(UNIT_BIND[].fields, n, field_units(region, n)), "the initial value of `$n`"),
         NamedTuple{keys(initial)}(keys(initial)))
+    union!(region.given, keys(initial))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end
 function _initial!(region, from::FromSimulation)
     source = from.sim.region.fields
-    foreach(n -> haskey(source, n) && _copy_state!(n, region.fields[n], source[n]), keys(region.fields))
+    foreach(n -> haskey(source, n) && (push!(region.given, n); _copy_state!(n, region.fields[n], source[n])), keys(region.fields))
 end
 _copy_state!(n, φ, ψ) = nothing # a constant keeps its own value
 function _copy_state!(n, φ::Union{ScalarField,FaceScalarField,VectorField,FaceVectorField}, ψ)

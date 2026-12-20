@@ -268,6 +268,22 @@ if TB.name === :cpu
         @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
     end
 
+    @testset "start-up: derived! makes ν_t unless the case gives it" begin
+        model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega(), transient=true)
+        with_nut(nut) = Configuration(; c.algorithm, c.schemes, c.solvers, c.boundaries, c.time,
+            initial=(; Base.structdiff(c.initial, (; nut=0))..., (isnothing(nut) ? (;) : (; nut))...))
+        start_nut(cfg) = (sim = start_run!(Simulation(model, cfg; kw...)); nut = host_cells(TB, sim.region.domain, sim[:nut]); finish!(sim); nut)
+        @test all(==(3.0), start_nut(with_nut(3.0)))
+        @test all(≈(K_IN/W_IN), start_nut(with_nut(nothing)))
+    end
+
+    @testset "start-up: he from the T of initialise!" begin
+        sim = initialise!(bound(compressible(TB; iterations=1)), :T, 350.0)
+        start_run!(sim)
+        @test all(≈(1005.0*(350.0 - 288.15)), host_cells(TB, sim.region.domain, sim[:he]))
+        finish!(sim)
+    end
+
     # NEW SECTION: mesh changes (serial host meshes only)
     quiet(f) = redirect_stdout(f, devnull)
     grid(f...) = joinpath(pkgdir(XCALibre), f...)

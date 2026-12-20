@@ -15,7 +15,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, Declared, InSI, to_si, Removed08
-import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, slot, begin_step!, residuals, constants
+import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, start!, slot, begin_step!, residuals, constants
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

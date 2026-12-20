@@ -26,6 +26,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const predicted::Vector{Pair} # field => the range its predicted values are checked against (`nothing`: the sign test)
     const old_levels::Vector{Pair} # field => its old level, made by old()
     const densities::Vector{Pair} # field => the coefficient ρ of its Time term: a midpoint step advances ρφ
+    const given::Set{Symbol} # fields with an initial value from the case: their derived! is skipped at start-up
     const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result) of a rate()
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
@@ -35,7 +36,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], NamedTuple[],
+    _specialised(numerics, fields, domain), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[])
 nonvalue(@nospecialize(T::Type{<:Region})) = true

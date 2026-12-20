@@ -303,6 +303,16 @@ start-up, by the driver. Default: nothing.
 derived!(model) = nothing
 
 """
+    start!(component)
+
+What the first iteration reads, from the fields the case gave: an algorithm's first flux and gradients; a model's fields
+that follow from its given ones (`he` from `T`). Called by the driver on the first run of a simulation and after
+`rebind!`, the models' before the algorithm's; a later run continues from the state the last one left. Optional; the
+default does nothing.
+"""
+start!(component) = nothing
+
+"""
     begin_step!(model)
 
 Once per time step, before the first outer pass: for state of a model that is not a registry field.
@@ -472,6 +482,7 @@ _inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts)
 derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
 update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))
 begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
+start!(b::Bound{<:AbstractModifier}) = start!(_inner(b))
 residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))
 step_limits(b::Bound{<:AbstractModifier}) = step_limits(_inner(b))
 

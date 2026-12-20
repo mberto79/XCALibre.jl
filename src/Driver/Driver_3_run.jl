@@ -232,7 +232,9 @@ function start_run!(sim::Simulation)
         _launched(sim) do
             _put_fields!(sim, s) # start! computes from the restored fields what the restart source lacks
             prepare_boundaries!(sim.region)
+            foreach(start!, sim.algorithm.models)
             start!(sim.algorithm)
+            s isa Snapshot || start_derived!(sim.algorithm, isnothing(s) ? sim.region.given : Set{Symbol}())
         end
         _resume!(sim, s)
         _write_case!(sim)
@@ -244,6 +246,16 @@ function start_run!(sim::Simulation)
     sim.status = _limit_reached(sim) ? :max_iterations : :running
     sim
 end
+
+# a model keeps the derived fields the case gave it all (start! refreshed their face views); derived! makes them otherwise
+function start_derived!(solver, given)
+    foreach(m -> (d = derived_fields(m); !isempty(d) && all(∈(given), d)) || derived!(m), solver.models)
+    derived!(solver)
+end
+# the cell fields a model derives from its solved ones and predicts: what its derived! makes for the first iteration
+derived_fields(m) = (s = fields(m.params); Tuple(n for n ∈ keys(s) if _derived(s[n])))
+_derived(f::FieldSpec{F}) where F = !f.solved && f.predicted && F <: Union{ScalarField,VectorField}
+_derived(f) = false
 
 """
     step!(sim; dt=nothing)

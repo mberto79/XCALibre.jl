@@ -29,15 +29,6 @@ setup(a::AbstractAlgorithm, state) = throw(MissingMethodError(:setup, typeof(a),
     "Define `setup(algorithm::$(nameof(typeof(a))), state)` returning a NamedTuple of what `iterate!` uses."))
 
 """
-    start!(solver)
-
-Computes what the first iteration reads (first flux, gradients). Called by the driver on the first
-run of a simulation and after `rebind!`; a later run continues from the state at the end of the last
-iteration. Optional; the default does nothing.
-"""
-start!(solver::Bound) = nothing
-
-"""
     iterate!(solver)
 
 One outer pass of the algorithm. Required.

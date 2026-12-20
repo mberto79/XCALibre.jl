@@ -87,8 +87,8 @@ function ConstraintLevel(region::Region, f)
     ConstraintLevel(_components(f), _components(before))
 end
 
-# a region's levels, built at bind: under a scheme with a predictor `derive()` (the derived fields of the state) at a
-# cold start and after a midpoint step advanced the state; one pass per field with an old level that shifts it and, from the second step on, predicts it;
+# a region's levels, built at bind: `derive()` (the derived fields of the state) after a midpoint step advanced the state;
+# one pass per field with an old level that shifts it and, from the second step on, predicts it;
 # the rates and constraints of a midpoint scheme; `t_end`, tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
 struct TimeLevels{S,L,R,C,I,T}
     scheme::S
@@ -118,8 +118,7 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
         isnothing(p) ? nothing : derive, t_end)
 end
 
-# the levels of a bound region; at a cold start the derived fields of the models (the algorithm's explicit terms read
-# them), then the algorithm's own
+# the levels of a bound region; after an advance the derived fields of the models, then the algorithm's own
 time_levels(region, solver, transient) = TimeLevels(region, transient;
     derive=() -> (foreach(derived!, solver.models); derived!(solver)), constraints=constraints(solver))
 
@@ -127,7 +126,6 @@ time_levels(region, solver, transient) = TimeLevels(region, transient;
 # from the levels and rates; the clock at the evaluation time tⁿ⁺ᵅᶠ
 function start_step!(tl::TimeLevels, c::Clock)
     cold = c.history == 0
-    cold && !isnothing(tl.derive) && tl.derive()
     dt_prev = c.dt_prev
     c.history = min(c.history + 1, history_levels(tl.scheme))
     step = StepData(c)

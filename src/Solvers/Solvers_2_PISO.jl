@@ -37,7 +37,7 @@ function setup(algorithm::PISO, state)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
-predicted(solver::Bound{<:PISO}) = (solver.mdotf => nothing, solver.nueff => (0, Inf), solver.gradU.result => nothing)
+predicted(solver::Bound{<:PISO}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
 derived!(solver::Bound{<:PISO}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)

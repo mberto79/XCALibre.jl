@@ -209,7 +209,8 @@ algorithm or model that made it (`name_parts!`), or else `level<i>`, its place i
 function state_fields(r::Region)
     list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
     known(f) = findfirst(p -> p.second === f, list)
-    add!(name, f) = (isnothing(known(f)) && push!(list, name => f); list[known(f)].first)
+    taken(name) = any(p -> p.first === name, list)
+    add!(name, f) = (isnothing(known(f)) && push!(list, (taken(name) ? Symbol(:level, length(list) + 1) : name) => f); list[known(f)].first)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), r.restart)
     for (f, o) ∈ r.old_levels
@@ -220,11 +221,11 @@ function state_fields(r::Region)
     list
 end
 
-# names the fields of `parts` (a gradient by its result), each by its key, unless named before
+# names the fields of `parts` (a gradient by its result), each by its key, unless the field or the name is taken
 function name_parts!(r::Region, parts::NamedTuple)
     for (n, v) ∈ pairs(parts)
         f = hasproperty(v, :result) && getproperty(v, :result) isa AbstractField ? v.result : v
-        f isa AbstractField && !any(p -> p.second === f, r.names) && push!(r.names, n => f)
+        f isa AbstractField && !any(p -> p.second === f || p.first === n, r.names) && push!(r.names, n => f)
     end
     nothing
 end

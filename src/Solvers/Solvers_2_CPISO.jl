@@ -19,7 +19,7 @@ function setup(algorithm::CPISO, state)
     (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf)
 end
 
-predicted(solver::Bound{<:CPISO}) = (solver.mdotf => nothing, solver.mueff => (0, Inf), solver.nueff => (0, Inf),
+predicted(solver::Bound{<:CPISO}) = (solver.mdotf => (-Inf, Inf), solver.mueff => (0, Inf), solver.nueff => (0, Inf),
     solver.gradU.result => nothing)
 derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 

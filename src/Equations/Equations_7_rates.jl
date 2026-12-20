@@ -46,7 +46,4 @@ function _ddt!(s, r, q, q0)
     dt = r.clock.dt
     @. r.result.values = (a0*q - $(Base.broadcasted(OldSum(a), q0...)))/dt
 end
-function _ddt!(s::CrankNicolson, r, q, (q0,))
-    dt, c = Float64(r.clock.dt), Float64(Discretise.cn_coefficient(StepData(r.clock)))
-    @. r.result.values = (1 + c)*(q - q0)/dt - c*r.prev.values
-end
+_ddt!(s::CrankNicolson, r, q, (q0,)) = (@. r.result.values = next_rate($(Ref(s)), q, q0, r.prev.values, $(Ref(StepData(r.clock)))))

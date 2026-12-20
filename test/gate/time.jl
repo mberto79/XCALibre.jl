@@ -320,7 +320,7 @@ TB.name === :cpu && @testset "predicted levels: the sign check keeps ω where it
 end
 
 TB.name === :cpu && @testset "predicted levels: exact for linear $name across zero" for (name, f, bounds) ∈
-        (("signed scalar, range=(-Inf, Inf)", ScalarField(STORE), (-Inf, Inf)), ("mass flux", FaceScalarField(STORE), nothing))
+        (("signed scalar, range=(-Inf, Inf)", ScalarField(STORE), (-Inf, Inf)), ("mass flux, declared signed by the flow", FaceScalarField(STORE), (-Inf, Inf)))
     x = collect(range(-1.0, 1.0; length=length(f.values)))
     φ, _, exact = predicted_level(f, bounds, t -> x .- 0.8t)
     @test any(<(0), exact .* (x .- 0.8))

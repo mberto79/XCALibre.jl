@@ -22,7 +22,7 @@ using XCALibre.Calculate: wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, on_step_start!, keep_rate!,
     restart_data!
-using XCALibre.Discretise: connection, previous_levels, keeps_rate, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress
+using XCALibre.Discretise: connection, previous_levels, keeps_rate, next_rate, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress
 using XCALibre.Calculate
 
 include("Equations_0_types.jl")

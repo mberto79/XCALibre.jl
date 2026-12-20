@@ -28,10 +28,10 @@ struct RangeCheck{T}
     hi::T
 end
 @inline checked(::Nothing, x, xn) = x
-@inline checked(::SignCheck, x, xn) = ifelse(x*xn > 0, x, xn)
+@inline checked(::SignCheck, x, xn) = ifelse((x > 0 && xn > 0) || (x < 0 && xn < 0), x, xn) # x*xn underflows
 @inline checked(c::RangeCheck, x, xn) = ifelse(c.lo <= x <= c.hi, x, xn)
-_check(f::ScalarField, ::Nothing) = SignCheck()
-_check(f, ::Nothing) = nothing # vectors, tensors and face fields: fluxes change sign with the flow
+_check(f::Union{ScalarField,FaceScalarField}, ::Nothing) = SignCheck() # a face scalar: the face view of a cell scalar
+_check(f, ::Nothing) = nothing # vectors and tensors
 _check(f, (lo, hi)) = (T = eltype(first(_components(f))); RangeCheck(T(lo), T(hi)))
 
 # component arrays of a field, of its old levels (per component, the tuple of levels: old(φ), old(φ, 2), ...), the
@@ -144,7 +144,7 @@ end
         levels = first(old)
         x0 = first(levels)[i]
         _push_level!(levels, x, cold, i)
-        first(src)[i] = checked(check, extrapolate(p, x, x0, r), x)
+        isnothing(p) || (first(src)[i] = checked(check, extrapolate(p, x, x0, r), x))
     end
     _shift_at!(Base.tail(src), Base.tail(old), p, check, r, cold, i)
 end

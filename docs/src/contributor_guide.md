@@ -284,6 +284,7 @@ A monitor (`FieldAverage`, `Probe`, ...) computes something from a region during
 - `setup(monitor, region)`, optional: resolves fields (`region.fields`) and patches by name and allocates, once when the simulation is built; returns the monitor the driver keeps.
 - `row(monitor, region)`, optional: a `NamedTuple` of numbers, one line of its time series each time the schedule fires.
 - `outputs(monitor)`, optional: `name => field` pairs written with the results (cell, node or patch values).
+- `table(monitor, region)`, optional: `label => column` pairs (a sample of the cells, as `Sample` writes), written by the driver to `postProcessing/<name>/<step>.csv` when the schedule fires; every rank calls it, the columns are read on rank 0 (`gather(v, mesh)` collects the owned values of a cell array there in the serial cell order).
 - `row_units(monitor, region)`, optional: the `SI.Dimension` of entries of the row by name, which label the series header (`Fx [N]`) and `describe(sim)`; not collective.
 - `finish!(monitor, region)`, optional: at the end of each run, before the final write.
 - `checkpoint_state(monitor)` and `restore_state!(monitor, data)`, optional, both or neither: state that is not a field (the accumulated time weight of an average), as a `NamedTuple` of numbers and small arrays.
@@ -447,6 +448,25 @@ What a model can list in `dependencies`, by the part of the case that provides i
 | your models | the names of their `fields` |
 
 `describe(sim)` lists the registry of a bound simulation, with each read and the pass it sees.
+
+### A learned model
+
+A model whose `update!` runs a network reads its inputs through a `FeatureBuffer` made in `setup` and writes the
+owned cells of its field; `docs/templates/learned_model_template.jl` is one:
+
+```julia
+setup(m::LearnedViscosity, state) = (; X=FeatureBuffer(state.region, m.features))
+function update!(m::Bound{<:LearnedViscosity})
+    (; X, nut_ml, region) = m
+    pack!(X)                                         # one gather on the device
+    owned(region, nut_ml) .= vec(m.params.network(X.data))
+    exchange!(region, nut_ml)                        # a broadcast exchanges nothing
+end
+```
+
+The matrix has a column per owned cell, so the lengths match on any number of ranks, and no array leaves the
+device. `Sample(m.features; targets=(:nut,))` writes the training data from the same list, so training and inference
+read the same features. The template passes `test_model` on 1 and 2 ranks.
 
 ### Testing
 

@@ -258,6 +258,35 @@ Physics(
 RotatingZone
 ```
 
+## Learned models and training data
+---
+
+A trained network (Flux, Lux, ONNX: any callable on arrays on the device of the mesh) enters a case where its
+output belongs: a boundary condition on a patch (a `prepare!` that calls it, as the inlet of the `Flux.jl` example
+does), a field source on
+cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one feature layer:
+
+- `FeatureBuffer(region, names; location=AtCell())`, made once in a `setup`: the features `names`, one row each and
+  one column per owned cell, in the mesh float type on the device. A name is a field of the region (a vector or
+  tensor gives a row per component: `Ux`, `Uy`, `Uz`), `:wall_distance`, `:cell_volume` or `invariants(:gradU)` (the
+  rows `S:S` and `W:W` of the strain-rate and rotation tensors). `location=AtPatch(:inlet)` takes a column per face
+  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)`.
+- `pack!(X)` gathers them into `X.data` in one pass on the device; the network reads `X.data`.
+- `owned(region, φ) .= vec(net(X.data))` writes the result into the owned cells of a field, and
+  `exchange!(region, φ)` fills its ghost cells on a distributed mesh.
+
+The buffer holds physical values: a network scales its own inputs (a first layer), so the same trained network works
+in every case. Training data come from a run with the monitor `Sample`, given the same list of features:
+
+```julia
+features = (invariants(:gradU), :wall_distance)
+monitors = (Sample(features; targets=(:nut,), every=Iterations(100)),)
+```
+
+Each due step writes `postProcessing/sample/<step>.csv`: a header of the labels and a line per cell, in the cell
+order of the undecomposed mesh. Writing a learned model is described in the contributor guide
+([A learned model](@ref)).
+
 ## Units
 
 Every input with a physical dimension may be given with units from [Unitful.jl](https://github.com/PainterQubits/Unitful.jl): material properties, flow, energy and source parameters, boundary and initial values, `Runtime` times and schedules, and monitor references. They are converted to SI when the `Simulation` is bound, so the solution is the same as with SI numbers; a bare number is read as SI. Boundary and initial values take the dimension of their field.

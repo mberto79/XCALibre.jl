@@ -64,6 +64,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field |
 | `FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1))` | `FixedTemperature(:p, T0)`: the energy model gives the enthalpy |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
+| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics
 
@@ -116,6 +117,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `pressure_force(:p, p, rho)`, `viscous_force(:p, U, rho, ν, νt, U_BCs)` | `forces(sim, :p)` with `.pressure`, `.viscous`, `.moment`; or the `Forces(:p)` monitor |
 | `wall_shear_stress(:p, model, config)` | `wall_shear_stress(sim, :p)`: a `PatchField` of the traction with `values` and the mesh face range `faces` |
 | `stress_tensor(U, ν, νt, config)` | removed: form `-ν_eff (∇U + ∇Uᵀ)` from a gradient of `sim[:U]` if needed |
+| `owned_cells(v, mesh)` | `owned(mesh, v)` or `owned(region, φ)` |
 | `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim.region, sim[:φ])`, `volume_average(sim, :φ)` |
 | `model.turbulence isa Laminar` | `sim.region.models.turbulence` |
 | `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |

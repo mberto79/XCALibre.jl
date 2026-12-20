@@ -253,12 +253,12 @@ end
 
 function _table!(s, r, sim)
     t = table(s.monitor, r)
-    (t === nothing || !is_root(r)) && return
+    (t === nothing || isempty(t) || !is_root(r)) && return
     path = joinpath(sim.directory, "postProcessing", monitor_name(s.monitor), string(r.clock.step) * _extension(s.format))
     mkpath(dirname(path))
     open(path, "w") do io
         _series_header(io, s.format, first.(t))
-        foreach(j -> _line(io, s.format, map(c -> last(c)[j], t)), eachindex(last(first(t))))
+        foreach(j -> _line(io, s.format, (last(c)[j] for c ∈ t)), eachindex(last(first(t))))
     end
 end
 

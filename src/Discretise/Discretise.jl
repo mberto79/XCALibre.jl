@@ -15,10 +15,9 @@ using Statistics
 
 using XCALibre.Multithread
 using XCALibre.Mesh
-using XCALibre.Mesh: weight_delta_e, _host_mesh
+using XCALibre.Mesh: weight_delta_e, _host_mesh, owner_cells
 using XCALibre.Fields
-using XCALibre.Fields: feature_rows
-import XCALibre.Fields: FeatureBuffer
+import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name
 import XCALibre.ModelFramework: units, to_si

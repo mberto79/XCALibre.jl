@@ -16,8 +16,9 @@ struct FeatureBuffer{D,S,C}
     labels::Vector{String}
 end
 
-# `entries`: label => what gives its value in a cell (a cell field or a lazy one); `cells`: the cell of each column
-function FeatureBuffer(entries::Tuple, cells, mesh)
+# `rows(name)`: the label => source pairs of a feature (a source: a cell field or a lazy one); `cells`: the cell of each column
+function FeatureBuffer(rows, names, cells, mesh)
+    entries = mapreduce(rows, (a, b) -> (a..., b...), names; init=())
     isempty(entries) && throw(ArgumentError("FeatureBuffer: give at least one feature"))
     data = KA.zeros(_get_backend(mesh), value_type(mesh), length(entries), length(cells))
     FeatureBuffer(data, map(last, entries), cells, String[first(e) for e ∈ entries])
@@ -42,6 +43,7 @@ end
 @inline _column!(data, ::Tuple{}, c, j, r) = nothing
 
 # the rows of the cell field named `n`: itself, or each component of a vector or tensor
+feature_rows(m::AbstractMesh, ::Val{:cell_volume}) = ("cell_volume" => m.cell_volume,)
 feature_rows(n::Symbol, φ::Union{ScalarField,ConstantScalar,Pointwise}) = (String(n) => φ,)
 feature_rows(n::Symbol, φ::Union{VectorField,TensorField,SymmetricTensorField}) = map((c, f) -> "$n$c" => f, part_names(φ), parts(φ))
 feature_rows(n::Symbol, φ) = throw(ArgumentError("the feature `$n` is a $(nameof(typeof(φ))): give a cell scalar, vector or tensor field"))

@@ -15,6 +15,8 @@ _get_int(mesh) = eltype(mesh.cell_nodes)
 value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
+# the cell of each boundary face of `faces`
+owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3

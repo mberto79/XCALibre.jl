@@ -270,7 +270,8 @@ cells, a model's `update!` (a learned eddy viscosity) or a material law. They sh
   one column per owned cell, in the mesh float type on the device. A name is a field of the region (a vector or
   tensor gives a row per component: `Ux`, `Uy`, `Uz`), `:wall_distance`, `:cell_volume` or `invariants(:gradU)` (the
   rows `S:S` and `W:W` of the strain-rate and rotation tensors). `location=AtPatch(:inlet)` takes a column per face
-  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)`.
+  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)` takes
+  fields of the region and `:cell_volume` (the derived features are bound after the conditions).
 - `pack!(X)` gathers them into `X.data` in one pass on the device; the network reads `X.data`.
 - `owned(region, φ) .= vec(net(X.data))` writes the result into the owned cells of a field, and
   `exchange!(region, φ)` fills its ghost cells on a distributed mesh.

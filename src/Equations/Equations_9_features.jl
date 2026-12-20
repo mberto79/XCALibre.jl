@@ -22,13 +22,11 @@ tensor), `:wall_distance`, `:cell_volume` or `invariants(:gradU)`; an unknown na
 `location`: `AtCell()`, a column per owned cell, or `AtPatch(:name)`, a column per face of the patch with the values of
 its cell.
 """
-function FeatureBuffer(r::Region, names; location=AtCell())
-    entries = mapreduce(n -> feature_rows(r, n), (a, b) -> (a..., b...), names; init=())
-    FeatureBuffer(entries, feature_cells(r, location), region_mesh(r))
-end
+FeatureBuffer(r::Region, names; location=AtCell()) =
+    FeatureBuffer(n -> feature_rows(r, n), names, feature_cells(r, location), region_mesh(r))
 
 feature_rows(r::Region, n::Symbol) = feature_rows(r, Val(n))
-feature_rows(r::Region, ::Val{:cell_volume}) = ("cell_volume" => region_mesh(r).cell_volume,)
+feature_rows(r::Region, v::Val{:cell_volume}) = feature_rows(region_mesh(r), v)
 feature_rows(r::Region, ::Val{:wall_distance}) = ("wall_distance" => wall_distance(r),)
 function feature_rows(r::Region, ::Val{n}) where n
     φ = lookup(r, n)
@@ -44,5 +42,5 @@ function feature_rows(r::Region, i::Invariants)
 end
 
 feature_cells(r, ::AtCell) = Base.OneTo(n_owned_cells(region_mesh(r)))
-feature_cells(r, p::AtPatch) = view(region_mesh(r).boundary_cellsID, patch_faces(r, p.patch))
+feature_cells(r, p::AtPatch) = owner_cells(region_mesh(r), patch_faces(r, p.patch))
 feature_cells(r, l) = throw(ArgumentError("FeatureBuffer: the location is AtCell() or AtPatch(:name), got $l"))

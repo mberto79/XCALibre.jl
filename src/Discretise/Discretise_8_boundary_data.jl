@@ -134,18 +134,20 @@ end
 """
     FeatureBuffer(patch, names)
 
-In the `setup` of a boundary condition: the fields `names` of the region (a vector or tensor gives a row per component)
-on `patch`, a column per face with the values of its cell, resolved by name at bind; its `prepare!` calls `pack!`.
+In the `setup` of a boundary condition: the features `names` on `patch`, a column per face with the values of its
+cell, resolved by name at bind (a field of the region, a row per component of a vector or tensor, or `:cell_volume`;
+derived features such as `:wall_distance` are bound later, with the models); its `prepare!` calls `pack!`.
 """
 FeatureBuffer(p::PatchView, names) = PatchFeatures(p, Tuple(names))
-bind_storage(s, fields) = s
-function bind_storage(s::PatchFeatures, fields)
-    m, faces = getfield(s.patch, :mesh), getfield(s.patch, :faces)
-    entries = mapreduce(n -> feature_rows(n, _feature_field(fields, n)), (a, b) -> (a..., b...), s.names; init=())
-    FeatureBuffer(entries, view(m.boundary_cellsID, faces), m)
+bind_storage(s, fields, owner) = s
+function bind_storage(s::PatchFeatures, fields, owner)
+    m = getfield(s.patch, :mesh)
+    FeatureBuffer(n -> feature_rows(fields, m, scoped_name(owner, n)), s.names, owner_cells(m, getfield(s.patch, :faces)), m)
 end
-_feature_field(fields, n) = haskey(fields, n) ? fields[n] :
-    throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; its fields are $(join(keys(fields), ", "))"))
+feature_rows(fields::NamedTuple, m, n::Symbol) = n === :cell_volume ? feature_rows(m, Val(n)) : haskey(fields, n) ?
+    feature_rows(n, fields[n]) : throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; " *
+    "its fields are $(join(keys(fields), ", ")), and :cell_volume"))
+feature_rows(fields::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a patch: a feature is a name, got $n"))
 
 # NEW SECTION: binding the data
 
@@ -172,7 +174,7 @@ function _bind_data(bc, fields, mesh, name, owner, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     deps = map(d -> scoped_name(owner, d), reads(bc))
-    storage = map(s -> bind_storage(s, fields), setup(bc, PatchView(mesh, bc)))
+    storage = map(s -> bind_storage(s, fields, owner), setup(bc, PatchView(mesh, bc)))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"

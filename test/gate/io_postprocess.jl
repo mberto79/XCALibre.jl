@@ -455,7 +455,8 @@ end
     sim, files, lines = sampled(TB)
     @test files == ["2.csv", "4.csv"] && lines[1] == "Ux,Uy,Uz,wall_distance,p"
     @test [parse(Float64, split(l, ',')[5]) for l ∈ lines[2:end]] == gather_cells(TB, sim.region.domain, sim[:p])
-    on_backend(tb -> [SVector{5}(parse.(Float64, split(l, ','))) for l ∈ sampled(tb)[3][2:end]]; rtol=1e-12)
+    parsed(ls) = [SVector{5}(parse.(Float64, split(l, ','))) for l ∈ ls[2:end]]
+    on_backend(tb -> parsed(tb === TB ? lines : sampled(tb)[3]); rtol=1e-12)
 end
 
 @testset "monitor contract: a time schedule fires on flow time" begin

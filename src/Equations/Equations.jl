@@ -9,6 +9,7 @@ using StaticArrays
 
 using XCALibre.Multithread
 using XCALibre.Mesh
+using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
 using XCALibre.Fields: face_normals
 using XCALibre.ModelFramework

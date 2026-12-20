@@ -418,7 +418,7 @@ struct PressureLift{P,T} <: AbstractBoundary
     patch::P
     c::T
 end
-XCALibre.Discretise.setup(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U)), Ux=face_array(patch))
+XCALibre.Discretise.setup(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U, :cell_volume)), Ux=face_array(patch))
 XCALibre.Discretise.prepare!(bc::PressureLift, patch, data, clock) = (pack!(data.X); data.Ux .= bc.c .* view(data.X.data, 1, :))
 @inline XCALibre.Discretise.boundary_law(bc::PressureLift, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
 
@@ -432,8 +432,9 @@ XCALibre.Discretise.prepare!(bc::PressureLift, patch, data, clock) = (pack!(data
     lift = only(b for b ∈ bcs.U if b isa PressureLift)
     data = XCALibre.Discretise.patch_data(lift)
     cells = Array(m.boundary_cellsID)[patch_faces(lift)]
-    @test data.X.labels == ["p", "Ux", "Uy", "Uz"] && size(data.X.data) == (4, length(cells))
+    @test data.X.labels == ["p", "Ux", "Uy", "Uz", "cell_volume"] && size(data.X.data) == (5, length(cells))
     @test Array(data.X.data[1, :]) == Array(p.values)[cells] && all(==(0.5), Array(data.X.data[2, :]))
+    @test Array(data.X.data[5, :]) == Array(m.cell_volume)[cells]
     @test Array(data.Ux) == 2 .* Array(p.values)[cells]
     @test_throws "not a field of the region" XCALibre.Discretise.bind_data(bind_patches((U=[PressureLift(:top, 2.0),
         (Zerogradient(n) for n ∈ (:left, :right, :bottom))...],), m), (; U), m)

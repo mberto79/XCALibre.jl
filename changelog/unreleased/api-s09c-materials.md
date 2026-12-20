@@ -9,3 +9,5 @@
 * added: Laws integrate (`integral`), in closed form for `Polynomial` and `Tabulated`; a law minus a constant is a law (`cp - R`).
 * changed: `IdealGas` declares the face field `gammaf`; `Godunov()` refuses a law of `cp`.
 * fixed: A law of `T` in a material with no energy model is refused at bind for every law, not only `Sutherland`.
+* added: `Laplacian(K, φ)` with a symmetric tensor face coefficient (`FaceTensor`): the normal diffusivity `n·K·n` implicit, the cross diffusion explicit at interior, boundary and periodic faces.
+* added: `ConductingSolid(kappa = Orthotropic(kx, ky, kz; axes = Cartesian(e1, e2) | Cylindrical(axis, origin)))`; `face_conductivity(material, mesh)` gives the conduction coefficient.

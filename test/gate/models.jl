@@ -151,14 +151,14 @@ if !is_distributed(TB)
 
     @testset "a constant cp given as a law: the law path of he, ψ, FixedTemperature and the midpoint advance" begin
         gas = IdealGas(cp=Polynomial(:T, (1005.0,)), R=1005.0*(1 - 1/1.4), nu=1e-4)
-        function fields(mat, time_scheme)
-            model, config, kw = compressible(TB; iterations=3, material=mat, time_scheme)
+        function fields(mat, energy, time_scheme)
+            model, config, kw = compressible(TB; iterations=3, material=mat, energy, time_scheme)
             sim = run!(Simulation(model, config; kw...))
             [Array(sim[n].values) for n ∈ (:T, :p, :rho)]
         end
-        for ts ∈ (nothing, CrankNicolson())
-            @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
-                nu=1e-4), ts)))
+        for (e, ts) ∈ ((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing))
+            @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, e, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
+                nu=1e-4), e, ts)))
         end
     end
 
@@ -201,6 +201,24 @@ end
     T = on_backend(tb -> slab(tb, Polynomial(:T, (1.0, 0.5))); rtol=1e-10)
     @test maximum(abs, T .- slab_exact.(first.(SLAB.cells.centre))) < 3e-4 # second order: 2.1e-4, 5.4e-5 on 32 cells
     TB.name === :cpu && @test slab(TB, Tabulated(:T, (0.0, 4.0), (1.0, 3.0))) ≈ T rtol=1e-12
+end
+
+# an orthotropic κ on axes turned by 30°: T = 1 + x + 2y, linear, is the discrete solution on a uniform mesh with its
+# values on every patch, the cross diffusion at interior and boundary faces included
+const ORTHO = test_mesh_2d(6, 4; lengths=(1.0, 0.5))
+function ortho_slab(tb)
+    m = backend_mesh(tb, ORTHO)
+    kappa = Orthotropic(5.0, 0.5, 1.0; axes=Cartesian((cos(π/6), sin(π/6), 0.0), (-sin(π/6), cos(π/6), 0.0)))
+    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+            rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(laplacian=Corrected()),),
+        boundaries=(T=[DirichletFunction(n, (x, t, i) -> 1 + x[1] + 2x[2]) for n ∈ boundary_names(ORTHO)],), initial=(T=1.0,))
+    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=40), output=nothing))[:T])
+end
+
+@testset "orthotropic slab: a linear T is exact" begin
+    T = on_backend(ortho_slab; rtol=1e-10)
+    @test T ≈ [1 + c[1] + 2c[2] for c ∈ ORTHO.cells.centre] rtol=1e-10
 end
 
 # NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields

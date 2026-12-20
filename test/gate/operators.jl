@@ -298,6 +298,31 @@ if TB.name === :cpu
         @test all(<(0.2), order(Orthogonal())) # 0.14, 0.02
     end
 
+    # the same φ under ∇·(K∇φ), K orthotropic on axes turned by 30°: the cross diffusion keeps the second order
+    @testset "tensor Laplacian: second order on a sheared mesh; an isotropic tensor is the scalar Laplacian" begin
+        s, θ = 0.5, π/6
+        K = Orthotropic(2.0, 0.5, 1.0; axes=Cartesian((cos(θ), sin(θ), 0.0), (-sin(θ), cos(θ), 0.0)))
+        Kxx, Kxy, Kyy = K(SVector(0.0, 0.0, 0.0))[[1, 2, 5]]
+        φe(c) = sin(π*(c[1] - s*c[2]))*sin(π*c[2])
+        cc(c) = cos(π*(c[1] - s*c[2]))*cos(π*c[2])
+        divK∇φ(c) = -π^2*(Kxx*φe(c) - 2Kxy*(s*φe(c) + cc(c)) + Kyy*((1 + s^2)*φe(c) + 2s*cc(c)))
+        function solve(Γ, n)
+            mesh = test_mesh_2d(n, n; skew=s)
+            bcs = bind_patches((φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],), mesh).φ
+            φ, q = ScalarField(mesh), ScalarField(mesh)
+            q.values .= divK∇φ.(mesh.cells.centre)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
+            e = Equation(-Laplacian(Γ(mesh), φ) == -Source(q); name=:φ, mesh, bcs, solver,
+                schemes=Schemes(laplacian=Corrected()), runtime=Runtime(iterations=1), grad=Grad(φ; mesh, bcs))
+            foreach(_ -> solve!(e), 1:40)
+            φ.values, mesh
+        end
+        err(n) = ((φ, mesh) = solve(m -> FaceTensor(K, m.faces), n); maximum(abs, φ .- φe.(mesh.cells.centre)))
+        @test log2(err(16)/err(32)) > 1.9 # 1.89, 1.96, 1.99 from 8 to 64 cells
+        iso = Orthotropic(3.0, 3.0, 3.0)
+        @test first(solve(m -> FaceTensor(iso, m.faces), 8)) ≈ first(solve(m -> ConstantScalar(3.0), 8)) rtol=1e-10
+    end
+
     @testset "residual kernel: b - Ax and |a_P x|, one pass for the outer residual and the Krylov stop norm" begin
         R, Dx = zeros(2), zeros(2)
         csr = ([1, 3, 5], [1, 2, 1, 2], [4.0, -1.0, 2.0, 3.0])

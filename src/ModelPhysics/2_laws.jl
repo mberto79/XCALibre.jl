@@ -44,12 +44,13 @@ _coefficients(x, cs) = map(c -> oftype(x, c), cs)
 integral(c::Real, a, b) = oftype(b, c)*(b - a)
 # ∫ₐᵇ f dx = ∫₀^ln(b/a) f(a eᵛ) a eᵛ dv on 4 panels: 1e-12 for the cryogenic fits from 298.15 K down to 4 K
 function integral(law::AbstractLaw, a, b)
-    h = log(b/a)/8 # half a panel
-    sum(ntuple(Val(64)) do k
-        p, j = divrem(k - 1, 16)
-        y = a*exp(h*(2p + 1 + oftype(b, GL_NODES[j+1])))
-        oftype(b, GL_WEIGHTS[j+1])*law(y)*y
-    end)*h
+    h = log(b/a)/8 # half a panel; a, b > 0
+    F = zero(b)
+    for p ∈ 0:3, j ∈ 1:16
+        y = a*exp(h*(2p + 1 + oftype(b, GL_NODES[j])))
+        F += oftype(b, GL_WEIGHTS[j])*law(y)*y
+    end
+    F*h
 end
 
 const GL_NODES, GL_WEIGHTS = let J = SymTridiagonal(zeros(16), [k/sqrt(4k^2 - 1) for k ∈ 1:15]), E = eigen(J)

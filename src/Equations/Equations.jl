@@ -10,6 +10,7 @@ using StaticArrays
 using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.Fields: face_normals
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
 using XCALibre.Discretise
@@ -23,7 +24,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
     restart_data!, lookup, user_sources, ddt_correction_of, frame_flux
 using XCALibre.ModelFramework: Lagged, registry_name, reads
-using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress,
+using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
 using XCALibre.Calculate
 

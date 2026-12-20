@@ -327,6 +327,17 @@ end
     (μT*faces.normal[fID])*faces.area[fID]
 end
 
+# the gradients of the pair's two cells weighted as the transpose stress's, K of the parent face
+@inline function explicit_flux(
+    p::CrossDiffusion, t, bc::Union{PeriodicParent,Periodic}, cells::AbstractVector{<:Cell{TF}}, faces, cID, fID, i) where TF
+    pfID = bc.value.face_map[i]
+    pcID = faces.ownerCells[pfID][1]
+    delta, pdelta = faces.delta[fID], faces.delta[pfID]
+    w = pdelta/(delta + pdelta)
+    fP = bc isa PeriodicParent ? fID : pfID
+    cross_diffusion(p.K[fP], faces.normal[fID], w*p.grad[cID] + (one(w) - w)*p.grad[pcID], faces.area[fID])
+end
+
 # the pair's flux of a Laplacian term into cellID, as the periodic matrix row and explicit parts give it
 @inline function face_flux(term::Operator{F,P,I,<:Laplacian}, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) where {F,P,I}
     fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)

@@ -1,4 +1,5 @@
 export AbstractMaterial, Newtonian, IdealGas, ConductingSolid, TwoPhaseMixture, PrandtlNumber
+export Orthotropic, Cartesian, Cylindrical, face_conductivity
 
 """
     AbstractMaterial <: AbstractModel
@@ -63,14 +64,60 @@ function IdealGas(; cp, gamma=nothing, R=nothing, nu=nothing, mu=nothing, kappa=
     cp isa AbstractLaw && gamma !== nothing && throw(ArgumentError(
         "IdealGas with a law of cp takes the gas constant `R`: γ = cp/(cp - R) follows from it"))
     kappa isa PrandtlNumber || throw(ArgumentError("IdealGas takes the conductivity as `kappa = PrandtlNumber(Pr)`"))
-    IdealGas(cp, gamma, R, _float(nu), _float(mu), kappa)
+    IdealGas(_float(cp), _float(gamma), _float(R), _float(nu), _float(mu), kappa)
 end
+
+"""
+    Cartesian(e1=(1, 0, 0), e2=(0, 1, 0))
+
+Material axes fixed in space: `e1`, `e2` and `e3 = e1 × e2` (`e1`, `e2` orthonormal).
+"""
+struct Cartesian{V}
+    e1::V
+    e2::V
+end
+Cartesian(e1=(1.0, 0.0, 0.0), e2=(0.0, 1.0, 0.0)) = Cartesian(SVector{3}(float.(e1)), SVector{3}(float.(e2)))
+frame(a::Cartesian, x) = (e1 = oftype(x, a.e1); e2 = oftype(x, a.e2); hcat(e1, e2, e1 × e2))
+
+"""
+    Cylindrical(axis, origin)
+
+Material axes of a body of revolution: radial, tangential and `axis` at each point, about the line through `origin`.
+"""
+struct Cylindrical{V}
+    axis::V
+    origin::V
+end
+Cylindrical(axis, origin) = Cylindrical(normalize(SVector{3}(float.(axis))), SVector{3}(float.(origin)))
+units(::Type{<:Cylindrical}) = (origin=SI.length,)
+function frame(a::Cylindrical, x)
+    ez = oftype(x, a.axis)
+    r = x - oftype(x, a.origin)
+    r -= (r⋅ez)*ez
+    er = r/norm(r)
+    hcat(er, ez × er, ez)
+end
+
+"""
+    Orthotropic(kx, ky, kz; axes=Cartesian())
+
+A conductivity with the principal values `kx`, `ky`, `kz` along the material `axes` (`Cartesian(e1, e2)`, or
+`Cylindrical(axis, origin)`: radial, tangential, axial), the symmetric tensor `R diag(kx, ky, kz) Rᵀ`.
+"""
+struct Orthotropic{K,A}
+    k::K
+    axes::A
+end
+Orthotropic(kx, ky, kz; axes=Cartesian()) = Orthotropic(SVector{3}(float.((kx, ky, kz))), axes)
+units(::Type{<:Orthotropic}) = (k=SI.conductivity,)
+(o::Orthotropic)(x) = (R = frame(o.axes, x); R*Diagonal(oftype(x, o.k))*R')
 
 """
     ConductingSolid(; rho, cp, kappa)
 
 A solid of density `rho`, specific heat `cp` and conductivity `kappa`, each a constant or a law of `T`
-(`Polynomial(:T, ...)`, `Tabulated(:T, ...)`, `cryogenic_properties(:aluminium)`).
+(`Polynomial(:T, ...)`, `Tabulated(:T, ...)`, `cryogenic_properties(:aluminium)`); `kappa` may be
+`Orthotropic(kx, ky, kz; axes)`.
 """
 struct ConductingSolid{T,C,K} <: AbstractMaterial
     rho::T
@@ -115,13 +162,15 @@ fields(m::IdealGas) = (nu=work_field(_nu_type(m, ScalarField); units=SI.kinemati
     R=work_field(ConstantScalar; units=SI.specific_heat))
 constants(m::IdealGas) = merge(_constant(m.mu === nothing ? m.nu : nothing, :nu, :nuf), _constant(m.cp, :cp),
     _constant(m.cp isa Real ? _gamma(m) : nothing, :gamma, :gammaf), (Pr=m.kappa.Pr, R=_R(m)))
-fields(m::ConductingSolid) = (k=work_field(_law_type(m.kappa, ScalarField); units=SI.conductivity),
-    kf=work_field(_law_type(m.kappa, FaceScalarField); units=SI.conductivity),
+fields(m::ConductingSolid) = (_conductivity_fields(m.kappa)...,
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat),
     rho=work_field(_law_type(m.rho, ScalarField); units=SI.density),
     rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)))
-constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa, :k, :kf), _constant(m.cp, :cp),
+constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :k, :kf), _constant(m.cp, :cp),
     _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp))
+_conductivity_fields(kappa) = (k=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
+    kf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
+_conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read (face_conductivity)
 # the constants of a property under its names; none for a law
 _constant(c::Real, names...) = NamedTuple{names}(map(_ -> c, names))
 _constant(law, names...) = (;)
@@ -153,9 +202,7 @@ function _heat_capacity!(law, m)
     (; cp, gamma, gammaf) = m
     R = _R(m.params)
     evaluate!(cp, law, m)
-    foreach_cell(gamma) do i
-        @inbounds gamma[i] = cp[i]/(cp[i] - R)
-    end
+    @. gamma = _gamma(cp, R)
     interpolate!(mesh(m.region), gammaf, gamma)
 end
 
@@ -164,18 +211,31 @@ function derived!(m::Bound{<:ConductingSolid})
     (; rho, cp, kappa) = m.params
     evaluate!(m.rho, rho, m)
     evaluate!(m.cp, cp, m)
-    evaluate!(m.k, kappa, m)
-    interpolate_harmonic!(mesh(m.region), m.kf, m.k)
+    _conductivity!(kappa, m)
     rho isa Real && cp isa Real || @. m.rhocp = m.rho*m.cp
     nothing
 end
+
+_conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))
+_conductivity!(::Orthotropic, m) = nothing
+
+"""
+    face_conductivity(material, mesh)
+
+κ at the faces, the coefficient of a conduction `Laplacian`: the field `kf`, or an `Orthotropic` tensor at the face
+centres (`FaceTensor`).
+"""
+face_conductivity(material, mesh) = _face_conductivity(ModelFramework.params(material).kappa, material, mesh)
+_face_conductivity(kappa, m, mesh) = m.kf
+_face_conductivity(kappa::Orthotropic, m, mesh) = FaceTensor(kappa, mesh.faces)
 
 # NEW SECTION: pointwise answers
 
 _R(m::IdealGas) = m.R === nothing ? m.cp*(1 - 1/m.gamma) : m.R
 # γ of a constant cp, and at T
-_gamma(m::IdealGas) = m.gamma === nothing ? m.cp/(m.cp - m.R) : m.gamma
-_gamma(m::IdealGas, T) = m.cp isa Real ? _gamma(m) : (c = m.cp(T); c/(c - _R(m)))
+_gamma(cp::Real, R::Real) = cp/(cp - R)
+_gamma(m::IdealGas) = m.gamma === nothing ? _gamma(m.cp, m.R) : m.gamma
+_gamma(m::IdealGas, T) = m.cp isa Real ? _gamma(m) : _gamma(m.cp(T), _R(m))
 # cᵥ = cₚ - R: cₚ/γ for a constant cₚ, a law otherwise
 cv(m::IdealGas) = m.cp isa Real ? m.cp/_gamma(m) : m.cp - _R(m)
 density(m::IdealGas, p, T) = p/(_R(m)*T)

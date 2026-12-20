@@ -2,7 +2,7 @@ export AbstractField
 export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
-export AbstractTensorField, TensorField, T, SymmetricTensorField
+export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
 export NodeScalarField, NodeVectorField, NodeTensorField
 export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
@@ -224,6 +224,26 @@ Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t
     T.yz[i] = t[2,3]
     T.zz[i] = t[3,3]
 end
+
+"""
+    FaceTensor(K, faces)
+
+The tensor field `K(x)` at the centres of `faces` (`mesh.faces`), evaluated where it is read: the coefficient of a
+tensor `Laplacian`, an orthotropic conductivity. `K` is a function of the position (an `Orthotropic` material
+property) returning an `SMatrix{3,3}`.
+"""
+struct FaceTensor{K,F} <: AbstractTensorField
+    K::K
+    faces::F
+end
+Adapt.@adapt_structure FaceTensor
+Base.@propagate_inbounds Base.getindex(t::FaceTensor, i::Integer) = t.K(t.faces.centre[i])
+Base.length(t::FaceTensor) = length(t.faces.centre)
+Base.eachindex(t::FaceTensor) = eachindex(t.faces.centre)
+KA.get_backend(t::FaceTensor) = KA.get_backend(t.faces.centre)
+value_type(t::FaceTensor) = eltype(eltype(t.faces.centre))
+# the unit normals of the faces a face tensor lives on
+face_normals(t::FaceTensor) = t.faces.normal
 
 Base.length(t::AbstractTensorField) = length(t.xx)
 Base.eachindex(t::AbstractTensorField) = eachindex(t.xx)

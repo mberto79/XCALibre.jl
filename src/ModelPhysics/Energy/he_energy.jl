@@ -68,7 +68,7 @@ function setup(m::HeEnergy, state)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U))
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=material(region))
+    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=ModelFramework.params(region.models.material))
 end
 
 # the internal-energy equation has no kinetic-energy flux
@@ -86,7 +86,7 @@ function update!(m::Bound{<:HeEnergy})
     _conductivity!(params, m)
     _sources!(params, m)
     solve!(m.energy_eqn)
-    isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, Tl) for Tl ∈ params.T_limits)...)
+    isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, eltype(he.values)(Tl)) for Tl ∈ params.T_limits)...)
     temperature!(m)
 end
 # T from he, Newton from the current T where cₚ is a law
@@ -121,7 +121,7 @@ function total_energy!(e::SensibleEnthalpy, m)
 end
 # with a constant cₚ, h - RT = s is h = γ(s + R·Tref); else T solves e(T) = s + R·Tref, e the internal energy
 @inline advanced_enthalpy(e, gas::IdealGas{<:Real}, s, guess) =
-    (γ = _gamma(gas); γ*(s + gas.cp*(1 - 1/γ)*oftype(γ, e.Tref)))
+    (γ = _gamma(gas); γ*(s + _R(gas)*oftype(γ, e.Tref)))
 @inline advanced_enthalpy(e, gas, s, guess) =
     energy(e, gas, temperature(InternalEnergy(e.Tref, nothing), gas, s + _R(gas)*oftype(s, e.Tref), guess))
 
@@ -164,8 +164,6 @@ end
 
 # NEW SECTION: thermodynamics of he = ∫c dT from Tref: c = cₚ for the enthalpy, cᵥ for the internal energy
 
-# the gas whose caloric law the energy equation reads
-material(region::Region) = ModelFramework.params(region.models.material)
 capacity(::SensibleEnthalpy, gas) = gas.cp
 capacity(::InternalEnergy, gas) = cv(gas)
 @inline energy(e::HeEnergy, gas, T) = integral(capacity(e, gas), oftype(T, e.Tref), T) # Tref in the field precision

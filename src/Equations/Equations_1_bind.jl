@@ -225,6 +225,12 @@ function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)
     Operator(flux, phi, 1, Laplacian{Linear}(), _nonorthogonal(s, b.∇φ, b.correction))
 end
+# a tensor coefficient: the normal diffusivity in the matrix, the cross diffusion explicit
+function _lower(u::Unbound{Laplacian}, K::AbstractTensorField, phi, schemes, b)
+    s = something(u.scheme, schemes.laplacian)
+    Operator(NormalDiffusivity(K, face_normals(K)), phi, 1, Laplacian{Linear}(),
+        (_nonorthogonal(s, b.∇φ, b.correction)..., CrossDiffusion(K, b.∇φ)))
+end
 function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.divergence)
     isempty(requires(s)) ? Divergence(s, flux, phi) : Divergence(s, flux, phi, b.∇φ)
@@ -246,6 +252,7 @@ _orthogonal(t, schemes) = _diffusion(t, schemes) isa Orthogonal
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Divergence}}, schemes) =
     !isempty(requires(something(t.type.scheme, schemes.divergence)))
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}, schemes) = true
+_reads_gradient(t::Operator{<:AbstractTensorField,<:Any,<:Any,<:Unbound{Laplacian}}, schemes) = true
 _reads_gradient(t, schemes) = _diffusion(t, schemes) isa Corrected
 
 # the cell gradient of the unknown its terms read and those the equation refreshes before each assembly: the

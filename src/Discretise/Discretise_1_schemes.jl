@@ -165,6 +165,37 @@ end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
 @inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
 
+# NEW SECTION: tensor diffusivity
+# ∇·(K∇φ), K a symmetric face tensor: the matrix takes the normal diffusivity n·K·n as a scalar Laplacian, the
+# cross diffusion (K n - (n·K·n) n)·(∇φ)_f A goes to the right-hand side (OpenFOAM's gaussLaplacianScheme)
+
+"""
+    NormalDiffusivity(K, normals)
+
+`n·K·n` of the face tensor `K` at each face, the scalar coefficient a tensor Laplacian puts in the matrix.
+"""
+struct NormalDiffusivity{K,N} <: AbstractScalarField
+    K::K
+    normals::N
+end
+Adapt.@adapt_structure NormalDiffusivity
+Base.@propagate_inbounds Base.getindex(d::NormalDiffusivity, i::Integer) = (n = d.normals[i]; n⋅(d.K[i]*n))
+Base.length(d::NormalDiffusivity) = length(d.normals)
+
+# the explicit cross diffusion of a tensor Laplacian, from the cell gradient `grad` of the unknown
+struct CrossDiffusion{K,G}
+    K::K
+    grad::G
+end
+Adapt.@adapt_structure CrossDiffusion
+@inline cross_diffusion(K, n, ∇φ, area) = (Kn = K*n; ((Kn - (n⋅Kn)*n)⋅∇φ)*area)
+
+@inline function explicit_flux(p::CrossDiffusion, t, cells, faces, fID, ns)
+    o, n = faces.ownerCells[fID]
+    w = faces.weight[fID]
+    cross_diffusion(p.K[fID], faces.normal[fID], w*p.grad[o] + (one(w) - w)*p.grad[n], faces.area[fID])
+end
+
 @inline store_face_correction!(::Nothing, fID, value) = nothing
 @inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
 

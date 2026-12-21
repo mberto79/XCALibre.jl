@@ -28,8 +28,8 @@ exchange!(df::DistributedField) = (halo_exchange!(df.field, df.halo); nothing)
 # one halo schedule per mesh and message width, built at its first exchange and shared by every field
 _width(::AbstractScalarField) = 1
 _width(::AbstractVectorField) = 3
-_width(::Tuple{AbstractScalarField,AbstractVectorField}) = 4
 _width(::TensorField) = 9
+_width(t::Tuple) = sum(_width, t)
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
 exchange!(dm::DistributedMesh, x) = (halo_exchange!(x, _halo(dm, _width(x))); nothing)

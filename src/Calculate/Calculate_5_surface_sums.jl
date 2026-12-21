@@ -60,7 +60,8 @@ end
 
 The cell vectors `U` whose face components best fit the face flux `flux` (least squares over every face of a cell):
 `(Σ_f |S_f| n_f n_fᵀ) U = Σ_f flux_f n_f`. On a 2D mesh the in-plane system is solved and U_z = 0; a cell whose
-system is singular gets zero. `moments` holds the two sums and may be shared by several reconstructions.
+system is singular gets zero. `moments` holds the two sums and may be shared by several reconstructions. On a
+distributed mesh the ghost cells take their owners' `U`.
 """
 function reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), VectorField(mesh)))
     A, n = mesh.faces.area, mesh.faces.normal
@@ -68,6 +69,7 @@ function reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), Vector
     M, b = moments
     dims = Val(_mesh_dim(mesh))
     foreach_cell(i -> U[i] = _least_squares(M[i], b[i], dims), U)
+    exchange!(mesh, U) # a ghost's face list is partial
     nothing
 end
 

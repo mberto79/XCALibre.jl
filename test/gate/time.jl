@@ -367,7 +367,7 @@ end
     @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
 end
 
-# NEW SECTION: cpiso! midpoint schemes and BDF2 on the CPU and GPU (cpiso! is not distributed_ready: refused on MPI)
+# NEW SECTION: cpiso! midpoint schemes and BDF2
 # acoustic wave (Mach 10⁻³) at rest (2 passes) or in a Mach 0.3 flow (4: d(ρK)/dt lags the predictor's convection); scaled fields
 const AC = test_mesh_2d(32, 2; lengths=(1.0, 2/32))
 const AC_C = sqrt(1.4*287.0*300.0)

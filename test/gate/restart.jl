@@ -19,7 +19,7 @@ const EXTRA = [
     "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6),)), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),
-    "piso_monitors" => (cell(incompressible, 0, (transient=true,); distributed=false), K0, pp_2d),
+    "piso_monitors" => (cell(incompressible, 0, (transient=true,)), K0, pp_2d),
     "simple_hex_monitors" => (cell(channel_3d, 0), K0, pp_3d),
 ]
 # one cell per algorithm and model kind: restart is a property of the state a kind carries, and each kind costs its
@@ -52,7 +52,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
 @testset "snapshot, 10 steps, restore!, the same 10 steps: bitwise" begin
     for (name, (c, K, pp)) ∈ ROWS
-        (is_distributed(TB) && !c.distributed || !isempty(ONLY) && name ∉ ONLY) && continue
+        !isempty(ONLY) && name ∉ ONLY && continue
         model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
         F1, F2 = cd(shared_dir()) do
             sim = start_run!(Simulation(model, config; simkw..., monitors=something(pp, ())))
@@ -96,7 +96,7 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
 
 @testset "checkpoint at k, 2 steps more, a new Simulation restarts at k: its snapshot is the old one; it ends as the straight run" begin
     for (name, (c, K, pp)) ∈ ROWS
-        (is_distributed(TB) && !c.distributed || !isempty(ONLY) && name ∉ ONLY) && continue
+        !isempty(ONLY) && name ∉ ONLY && continue
         straight = shared_dir()
         F0 = cd(straight) do
             state_arrays(run!(case_on(c, K, pp)))

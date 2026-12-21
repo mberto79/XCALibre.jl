@@ -30,6 +30,7 @@ import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
 using XCALibre.Calculate
+using XCALibre.Calculate: face_term!, zero_boundary_faces!, connection_loop!, atomic_max!, atomic_min!
 
 include("Equations_0_types.jl")
 include("Equations_1_bind.jl")
@@ -41,5 +42,6 @@ include("Equations_6_ddt_correction.jl")
 include("Equations_7_rates.jl")
 include("Equations_8_sources.jl")
 include("Equations_9_features.jl")
+include("Equations_10_mules.jl")
 
 end

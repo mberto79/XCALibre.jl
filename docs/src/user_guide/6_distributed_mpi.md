@@ -729,36 +729,22 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 
 ## What is and is not supported
 
-Distributed today:
+Every algorithm, model and monitor runs on a distributed mesh, and a run matches the serial one to
+round-off, or to the linear-solver tolerance where an equation is solved: the SIMPLE, PISO and
+pressure-based compressible families, `Godunov`, `HeatConduction`, the film (`FilmPISO`) and
+multiphase (`VOFPISO`: `VOF` and `DriftFlux`) solvers, every RANS and LES turbulence model, every
+energy model, rotating zones, sources and `PotentialFlow()`. CPU and GPU backends, periodic patches,
+and results in OpenFOAM's decomposed layout that the usual tools reconstruct.
 
-- Steady and transient incompressible flow through the SIMPLE and PISO families, with rotating zones
-  (`RotatingZone`).
-- Steady and transient pressure-based compressible flow (`CSIMPLE`, `CSIMPLEC`, `CPISO`) of
-  `WeaklyCompressible` and `Compressible` fluids (`IdealGas`) with `SensibleEnthalpy` or `InternalEnergy`.
-- Heat conduction (`HeatConduction`), and `PotentialFlow()` for initialising a velocity field.
-- The explicit density-based algorithm `Godunov`, with every flux, reconstruction and
-  time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and `KOmegaSST`
-  turbulence, and the `Forces` monitor. Each rank updates its
-  own cells; the conserved state and the gradients the flux needs are exchanged at every stage, and
-  residuals, time steps and forces are reduced over all ranks, so a run matches the serial one to
-  round-off (to the linear-solver tolerance of `k` and `omega` with a turbulence model).
-- `Laminar`, `KOmega`, `KOmegaSST` and `KOmegaLKE` turbulence, including wall distance, and the `WALE` LES model.
-- CPU and GPU backends, periodic patches, and writing results in OpenFOAM's decomposed layout so
-  that the usual tools can reconstruct them.
+This holds because the framework operations exchange what they compute at fixed points (see
+"Halo exchanges" in the contributor guide): a model or algorithm built from them needs no
+distributed code of its own.
 
-Not distributed yet. These raise an error naming every missing piece, rather than silently giving a
-wrong answer: without a distributed linear-solve seam each rank would solve only its own block.
+Not supported:
 
-- The film model and the multiphase solver.
-- The LES models other than `WALE`, and `TotalEnergy` outside `Godunov`.
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.
 - GPU runs without a CUDA-enabled PETSc build (see [Setting up MPI and PETSc](@ref)).
 - AMD GPUs, because PETSc.jl cannot yet hand PETSc's HIP vectors back as device arrays.
-
-The supported set is declared by `distributed_ready` methods, for algorithms next to each algorithm
-and for models in `src/Solvers/Solvers_0_functions.jl`. They default to unsupported and are checked
-when the simulation is built, so a newly added algorithm or model is refused until it has been wired
-and tested.
 
 ## What to expect from parallel performance
 

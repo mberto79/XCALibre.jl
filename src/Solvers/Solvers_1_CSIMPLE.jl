@@ -41,7 +41,6 @@ built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa Union{WeaklyCompressible,Compressible}
 writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
 restart_flux(solver::Bound{<:CompressibleFamily}) = solver.mdotf
-distributed_ready(::Type{<:CompressibleFamily}) = true
 slots(::Type{<:CompressibleFamily}) = (BeforeFlow(), AfterMomentum(), AfterFlow())
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()

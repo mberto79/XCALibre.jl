@@ -112,6 +112,7 @@ function _face_values!(mesh, phif, phi, scheme, flux, grad)
     isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
+    read_ghosts!(mesh, phi)
     launch!(_interpolate_faces!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
 end
 

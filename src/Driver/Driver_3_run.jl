@@ -114,7 +114,6 @@ end
 # NEW SECTION. Support checked at bind
 
 function _check_support(A, region, transient)
-    is_distributed_mesh(region.domain) && _check_distributed(A, region.models)
     hasproperty(region.numerics, :time) && _check_time_scheme(A, region.numerics.time, transient)
     nothing
 end
@@ -126,13 +125,6 @@ function _check_writes(A, region)
     end
 end
 
-function _check_distributed(A, models)
-    gaps = (ifelse(distributed_ready(A), (), ("the $(nameof(A)) algorithm",))..., unready_models(A, models)...)
-    isempty(gaps) || throw(ArgumentError("Not supported on a distributed mesh: $(join(gaps, ", ")). " *
-        "Without its distributed linear-solve seam each rank would solve only its own block, and the result " *
-        "would be wrong without any error. Run this case on a single process, or see the distributed section " *
-        "of the documentation."))
-end
 
 function _check_time_scheme(A, s, transient)
     transient || s isa SteadyState || throw(ArgumentError(

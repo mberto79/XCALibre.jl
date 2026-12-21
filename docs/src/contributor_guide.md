@@ -130,7 +130,18 @@ foreach_cell
 wait_device
 ```
 
-On a distributed mesh, framework operations (`solve!`, `grad!`, `relax!`, `H!`, `inverse_diagonal!`, `bound!`) exchange the ghost cells of their results themselves. A hand-written kernel that fills a field on owned cells only, and is followed by a read of neighbour values, calls `exchange!(region, φ)` (or `exchange!(mesh, φ)`; `φ` a field, or a `(scalar, vector)` tuple sent as one message); it does nothing on a serial mesh. Fields hold their values only: an operation that needs the mesh takes it from the region or from the bound object it acts through (`Grad`, `FaceView`, `Equation`), and an unbound operation takes it as its first argument.
+### Halo exchanges
+
+On a distributed mesh each rank holds its owned cells and one layer of ghost cells, copies of the cells across its processor faces. A field is current on the ghosts when they hold their owners' values. Where this is restored is a fixed property of each framework operation, so a model or algorithm built from them needs no exchange of its own:
+
+* `solve!`, `relax!`, `bound!`, `grad!` (after the limiter), `H!`, `inverse_diagonal!`, `reconstruct!` and `mules!` exchange their result.
+* A face operation (`interpolate!`, `face_term!`) given a `Div` first exchanges its result: `div!` fills owned cells only.
+* Field broadcasts and `foreach_cell` run over owned and ghost cells and exchange nothing: current inputs give current results. `div!`, `surface_sum!`, `flux!` and `interpolate!` exchange nothing either; their cell results are complete on owned cells only.
+* Global values go through the reductions `global_sum`, `global_max`, `global_min` and `global_any` (one all-reduce each, the identity on a serial mesh).
+
+A hand-written kernel that fills a field from its cell's faces, followed by a read of that field at a neighbour, calls `exchange!(region, φ)` (or `exchange!(mesh, φ)`) in between. `φ` is a field or a tuple of fields, sent as one message; the call does nothing on a serial mesh. Before adding one, look for the framework operation that does the same work: it already exchanges.
+
+Fields hold their values only: an operation that needs the mesh takes it from the region or from the bound object it acts through (`Grad`, `FaceView`, `Equation`), and an unbound operation takes it as its first argument.
 
 ## Boundary conditions
 ---

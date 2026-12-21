@@ -25,6 +25,10 @@ Computes the bound divergence `d` from its face field. There is no halo exchange
 """
 div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
+# a face operation reading a divergence first gives its ghost cells their owners' values (div! fills owned cells only)
+read_ghosts!(mesh, d::Div) = exchange!(mesh, d.result)
+read_ghosts!(mesh, x) = nothing
+
 # Σ_f s ψ_f / V over the faces of each cell (ψ_f⋅S_f for face vectors)
 function _div!(φ, ψf, mesh)
     (; face_area, face_normal) = mesh

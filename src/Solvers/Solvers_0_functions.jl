@@ -193,25 +193,3 @@ function _H!(Hv, U_eqn::Equation)
     end
 end
 
-# NEW SECTION: distributed support
-# Opt-in: a model without a distributed solve seam would silently solve per-rank blocks.
-distributed_ready(::Any) = false
-distributed_ready(::Nothing) = true                 # a model the case does not define
-distributed_ready(::Union{Incompressible,WeaklyCompressible,Compressible}) = true
-distributed_ready(::PrescribedMotion) = true          # U and its flux from the geometry of each rank, ghosts included
-distributed_ready(::ConductingSolid) = true
-distributed_ready(::Union{Newtonian,IdealGas}) = true
-distributed_ready(::Isothermal) = true
-distributed_ready(::Union{Conduction,SensibleEnthalpy,InternalEnergy}) = true
-distributed_ready(::Laminar) = true
-distributed_ready(::KOmega) = true
-distributed_ready(::KOmegaSST) = true
-distributed_ready(::KOmegaLKE) = true
-distributed_ready(::WALE) = true
-distributed_ready(A::Type{<:AbstractAlgorithm}, m) = distributed_ready(m)
-distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready(A, d.params)
-
-function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
-    parts = (flow=model.flow, material=model.material, turbulence=model.turbulence, energy=model.energy)
-    Tuple("the $(nameof(typeof(params(m)))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
-end

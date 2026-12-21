@@ -74,6 +74,7 @@ end
 # `buf` may be a tuple of fields, `term` then a tuple of values
 function face_term!(mesh, buf, term, BCs, args...; partner=-)
     faces = mesh.faces
+    foreach(a -> read_ghosts!(mesh, a), args)
     launch!(_face_term!, length(faces), buf, term, faces, args)
     connection_loop!(_term_pair!, mesh, BCs, buf, term, partner, args)
 end

@@ -51,66 +51,35 @@ end
 
 # NEW SECTION: pack/unpack kernels
 
-@kernel function _pack!(buf, phi::AbstractScalarField, idx)
-    i = @index(Global)
-    @inbounds buf[i] = phi[idx[i]]
-end
+# a cell's entries as numbers: a scalar, the components of a vector or tensor, those of each field of a tuple in order
+@inline _entries(x, c) = _numbers(x[c])
+@inline _entries(t::Tuple, c) = _cat(map(f -> _entries(f, c), t)...)
+@inline _numbers(v::Number) = (v,)
+@inline _numbers(v::StaticArray) = Tuple(v)
+@inline _cat(a, b...) = (a..., _cat(b...)...)
+@inline _cat() = ()
 
-@kernel function _pack!(buf, U::AbstractVectorField, idx)
+# writes a cell's entries from buf after offset o; returns the offset past them
+@inline _store!(φ::AbstractScalarField, c, buf, o) = (φ[c] = buf[o + 1]; o + 1)
+@inline _store!(U::AbstractVectorField, c, buf, o) = (U[c] = SVector{3}(buf[o + 1], buf[o + 2], buf[o + 3]); o + 3)
+@inline _store!(t::TensorField, c, buf, o) = (t[c] = SMatrix{3,3}(ntuple(k -> buf[o + k], Val(9))); o + 9)
+@inline _store!(t::Tuple, c, buf, o) = _store!(Base.tail(t), c, buf, _store!(first(t), c, buf, o))
+@inline _store!(::Tuple{}, c, buf, o) = o
+
+@kernel function _pack!(buf, x, idx)
     i = @index(Global)
     @inbounds begin
-        u = U[idx[i]]
-        buf[3i-2] = u[1]; buf[3i-1] = u[2]; buf[3i] = u[3]
-    end
-end
-
-@kernel function _pack!(buf, f::Tuple{AbstractScalarField,AbstractVectorField}, idx)
-    i = @index(Global)
-    @inbounds begin
-        s, U = f
-        c = idx[i]
-        u = U[c]
-        buf[4i-3] = s[c]; buf[4i-2] = u[1]; buf[4i-1] = u[2]; buf[4i] = u[3]
-    end
-end
-
-@kernel function _pack!(buf, t::TensorField, idx)
-    i = @index(Global)
-    @inbounds begin
-        g = t[idx[i]]
-        o = 9i - 9
-        for k ∈ 1:9
-            buf[o + k] = g[k]
+        e = _entries(x, idx[i])
+        w = length(e)
+        for k ∈ 1:w
+            buf[w*(i - 1) + k] = e[k]
         end
     end
 end
 
-@kernel function _unpack!(phi::AbstractScalarField, buf, idx)
+@kernel function _unpack!(x, buf, idx)
     i = @index(Global)
-    @inbounds phi[idx[i]] = buf[i]
-end
-
-@kernel function _unpack!(U::AbstractVectorField, buf, idx)
-    i = @index(Global)
-    @inbounds U[idx[i]] = SVector{3}(buf[3i-2], buf[3i-1], buf[3i])
-end
-
-@kernel function _unpack!(f::Tuple{AbstractScalarField,AbstractVectorField}, buf, idx)
-    i = @index(Global)
-    @inbounds begin
-        s, U = f
-        c = idx[i]
-        s[c] = buf[4i-3]
-        U[c] = SVector{3}(buf[4i-2], buf[4i-1], buf[4i])
-    end
-end
-
-@kernel function _unpack!(t::TensorField, buf, idx)
-    i = @index(Global)
-    @inbounds begin
-        o = 9i - 9
-        t[idx[i]] = SMatrix{3,3}(ntuple(k -> buf[o + k], Val(9)))
-    end
+    @inbounds _store!(x, idx[i], buf, (i - 1)*_width(x))
 end
 
 # adjoint scatter: same owned cell may receive from several neighbours concurrently

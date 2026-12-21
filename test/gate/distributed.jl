@@ -1,11 +1,11 @@
 # Distributed: partitioning and partition files on the CPU; on 2-rank MPI halo exchange, decompositions, migration,
-# refusals, one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
+# one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
 # and failures on some ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, 3 ranks): test/distributed.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
-import XCALibre.Solvers: correct_mass_flux!, VOFPISO, FilmPISO, Godunov
+import XCALibre.Solvers: correct_mass_flux!
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -205,31 +205,6 @@ if TB.name === :mpi
         end
         barrier()
         @test occursin("different meshes", errmsg(() -> distribute(dir3; comm)))
-    end
-
-    # NEW SECTION: support checks
-    @testset "unsupported distributed combinations error; serial meshes are not refused" begin
-        M = channel_mesh()
-        dm = backend_mesh(TB, M)
-        phys(flow, material; domain=dm, time=Transient(), kw...) = declare(Physics(; time, flow, material, domain, kw...))
-        inc = phys(Incompressible(), Newtonian(nu=1e-3); time=Steady())
-        les = phys(Incompressible(), Newtonian(nu=1e-3); turbulence=Smagorinsky())
-        gas(nu) = IdealGas(nu=nu, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7))
-        wc = phys(WeaklyCompressible(), gas(1e-3); energy=SensibleEnthalpy(Tref=288.15), time=Steady())
-        gd(turbulence; domain=dm) = phys(Compressible(), gas(1e-5); turbulence, energy=TotalEnergy(), domain)
-        # the check of Simulation(region, algorithm), before setup
-        check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(CSIMPLE, wc), check(CPISO, wc),
-            check(Godunov, gd(nothing)), check(Godunov, gd(KOmegaSST()))))
-        @testset "$A refused" for (A, m) ∈ ((VOFPISO, inc), (FilmPISO, inc), (PISO, les), (Godunov, gd(Smagorinsky())),
-                (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
-            @test_throws ArgumentError check(A, m)
-        end
-        # the message names what is missing
-        @test all(s -> occursin(s, errmsg(() -> check(VOFPISO, les))), ("VOFPISO", "Smagorinsky"))
-        @test occursin("TotalEnergy", errmsg(() -> check(CSIMPLE, gd(nothing))))
-        serial = phys(Incompressible(), Newtonian(nu=1e-3); domain=M, time=Steady())
-        @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
 
     # NEW SECTION: SIMPLE on the ranks against the serial run

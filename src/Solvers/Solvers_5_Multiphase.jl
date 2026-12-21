@@ -52,24 +52,12 @@ function setup(algorithm::VOFPISO, state)
     phi_gf = FaceScalarField(mesh)
     extra_models = multiphase_extras(mp_model, mesh)
 
-    mules = (
-        alpha0        = old(alpha), # MULES starts from it on every pass
-        sources       = field_sources(state.region, :alpha, alpha),
-        div_alpha     = ScalarField(mesh),
-        div_mdotf     = ScalarField(mesh),
-        alpha_fluxf   = FaceScalarField(mesh),
-        alphaf_upwind = FaceScalarField(mesh),
-        alphaf_HO     = FaceScalarField(mesh),
-        phiLf         = FaceScalarField(mesh),
-        phiAf         = FaceScalarField(mesh),
-        Pplus         = ScalarField(mesh),
-        Pminus        = ScalarField(mesh),
-        alpha_star    = ScalarField(mesh),
-        Rplus         = ScalarField(mesh),
-        Rminus        = ScalarField(mesh),
-        alphaMaxLocal = ScalarField(mesh),
-        alphaMinLocal = ScalarField(mesh),
-    )
+    # the alpha fluxes and the mules! workspace
+    mules = (alpha0=old(alpha), # MULES starts from it on every pass
+        sources=field_sources(state.region, :alpha, alpha), bounds=mules_bounds(mp_model, TF),
+        alpha_fluxf=FaceScalarField(mesh), alphaf_upwind=FaceScalarField(mesh), alphaf_HO=FaceScalarField(mesh),
+        phiLf=FaceScalarField(mesh), phiAf=FaceScalarField(mesh),
+        (k => ScalarField(mesh) for k ∈ (:divϕ, :divψϕ, :ψstar, :Pplus, :Pminus, :Rplus, :Rminus, :ψmax, :ψmin))...)
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
@@ -133,7 +121,8 @@ function setup(algorithm::VOFPISO, state)
     end
     C_alpha = TF(interface_compression(mp_model, algorithm))
     vof = if mp_model isa VOF
-        (; nhatf_prep=FaceVectorField(mesh), kappa=ScalarField(mesh), grad_alpha_mag=ScalarField(mesh))
+        nhatf = FaceVectorField(mesh)
+        (; nhatf, kappa=Div(nhatf; mesh), grad_alpha_mag=ScalarField(mesh))
     else
         nothing
     end
@@ -170,10 +159,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
-    (; alpha0, sources, div_alpha, div_mdotf, alpha_fluxf,
-       alphaf_upwind, alphaf_HO, phiLf, phiAf,
-       Pplus, Pminus, alpha_star, Rplus, Rminus,
-       alphaMaxLocal, alphaMinLocal) = mules
+    (; sources, alpha_fluxf) = mules
     (; nuf, rho, rhof) = model.material
     (; alpha, alphaf, p_rgh) = model.flow
     (; boundaries) = config
@@ -204,18 +190,14 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Bounded alpha eqn. transport via MULES
     coefficients!(sources, clock)
-    advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
-                   alpha0, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiAf,
-                   alpha_fluxf, div_alpha, div_mdotf, sources,
-                   Pplus, Pminus, alpha_star, Rplus, Rminus,
-                   alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, boundaries.alpha)
+    advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, dt, time, boundaries.alpha)
 
     update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
     derived!(solver)
     mass_flux!(mp_model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
 
     # Interface curvature for surface tension (VOF only)
-    mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf_prep, vof.kappa,
+    mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf, vof.kappa,
         kappaf, vof.grad_alpha_mag, boundaries.alpha)
 
     # Drift flux divergence (DriftFlux only)
@@ -271,12 +253,9 @@ target_courant(::InterfaceCo, mode) = mode.max_alpha_courant
 
 @inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
 
-function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
-                        alpha_prev, alphaf_upwind, alphaf_HO, phirf, mixture, phiLf, phiAf,
-                        alpha_fluxf, div_alpha, div_mdotf, sources,
-                        Pplus, Pminus, alpha_star, Rplus, Rminus,
-                        alphaMaxLocal, alphaMinLocal, C_alpha, dt, time, BCs)
+function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, dt, time, BCs)
     (; alpha, alphaf) = model.flow
+    (; alpha0, sources, bounds, alpha_fluxf, alphaf_upwind, alphaf_HO, phiLf, phiAf) = mules
     mesh = model.domain
 
     alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
@@ -287,33 +266,16 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf,
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
     antidiffusive_alpha_flux!(mesh, mp_model, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
-
-    zero_boundary_faces!(phiAf, BCs)
-
-    div!(Div(mdotf; mesh=model.domain, result=div_mdotf))
-    mules_limit!(mp_model,
-                 phiAf, alpha_prev, phiLf, div_mdotf, sources,
-                 Pplus, Pminus, alpha_star, Rplus, Rminus,
-                 alphaMaxLocal, alphaMinLocal,
-                 dt, mesh, BCs)
-
-    @. alpha_fluxf.values = phiLf.values + phiAf.values
-    div!(Div(alpha_fluxf; mesh=model.domain, result=div_alpha))
-    explicit_solve!(alpha, alpha_prev, div_alpha, div_mdotf, sources, dt)
+    mules!(alpha, alpha_fluxf, alpha0, mdotf, phiLf, phiAf, bounds, sources, dt, mesh, BCs, mules)
 
     interpolate!(mesh, alphaf, alpha, TVD(VanLeer()), mdotf, BCs, time; grad=∇alpha)
     return nothing
 end
 
-# α = α⁰ - Δt(∇·(αϕ) - α⁰∇·ϕ) with the sources Su + Sp α, Sp implicit: α⁰∇·ϕ keeps a uniform α uniform where ∇·ϕ ≠ 0
-function explicit_solve!(α, α⁰, divαϕ, divϕ, sources, dt)
-    @. α.values = α⁰.values - dt*(divαϕ.values - α⁰.values*divϕ.values)
-    implicit_sources!(α, sources, dt)
-end
-
-# α = (α + Δt Su)/(1 - Δt Sp)
-implicit_sources!(α, ::Nothing, dt) = nothing
-implicit_sources!(α, s, dt) = (@. α.values = (α.values + dt*s.Su.values)/(1 - dt*s.Sp.values); nothing)
+# VOF: the extrema of α over each cell and its neighbours, so no isolated α = 1 cell appears; a drift-flux mixture:
+# [0, 1], so a uniform α does not freeze the anti-diffusive drift flux
+mules_bounds(::VOF, TF) = LocalExtrema(zero(TF), one(TF))
+mules_bounds(::DriftFlux, TF) = (zero(TF), one(TF))
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
 function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
@@ -348,12 +310,12 @@ mass_flux!(::DriftFlux, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi 
 mass_flux!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi = alpha_fluxf*(ρ1 - ρ2) + mdotf*ρ2
 
 
-function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf, grad_alpha_mag, BCs)
+function update_curvature!(model, ∇alpha, ∇alphaf, nhatf, kappa, kappaf, grad_alpha_mag, BCs)
     mesh = model.domain
     grad!(∇alpha)
     interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
-    interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs)
-    div!(Div(nhatf_prep; mesh, result=kappa))
+    interface_normal!(mesh, nhatf, ∇alphaf, BCs)
+    div!(kappa)
     G = ∇alpha.result
     foreach_cell(i -> grad_alpha_mag[i] = norm(G[i]), grad_alpha_mag)
     interpolate_weighted!(mesh, kappaf, kappa, grad_alpha_mag, BCs)
@@ -362,70 +324,6 @@ end
 
 # the hydrostatic head g⋅x at the points x (cell or face centres)
 head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
-
-# NEW SECTION: MULES
-
-# Zalesak limiter keeping α⁰ - Δt/V Σ_f (phiL + phiA)_f within bounds: R± the fractions of the in/out fluxes P±
-# a cell's room allows; a periodic pair limits as an interior face, other boundary faces carry no phiA
-function mules_limit!(mp_model::AbstractMultiphase, phiAf, alpha_prev, phiLf, divϕ, sources, Pplus, Pminus,
-        alpha_star, Rplus, Rminus, alphaMaxLocal, alphaMinLocal, dt, mesh, BCs)
-    mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, BCs)
-    surface_sum!((alpha_star, Pplus, Pminus), mesh) do f, s, i, j
-        a = s*phiAf[f]
-        (s*phiLf[f], max(-a, zero(a)), max(a, zero(a)))
-    end
-    V = mesh.cell_volume
-    foreach_cell(i -> alpha_star[i] = alpha_prev[i] - dt/V[i]*alpha_star[i], alpha_star)
-    @. alpha_star.values += dt*alpha_prev.values*divϕ.values
-    implicit_sources!(alpha_star, sources, dt)
-    Sp = _implicit_part(sources)
-    foreach_cell(alpha_star) do i
-        Rplus[i] = _fraction(_room(max(zero(dt), alphaMaxLocal[i] - alpha_star[i])*V[i]/dt, Sp, i, dt), Pplus[i])
-        Rminus[i] = _fraction(_room(max(zero(dt), alpha_star[i] - alphaMinLocal[i])*V[i]/dt, Sp, i, dt), Pminus[i])
-    end
-    face_term!(mesh, phiAf, _mules_limited, BCs, phiAf, Rplus, Rminus)
-end
-
-# a drift-flux mixture: [0, 1], so a uniform α does not freeze the anti-diffusive drift flux
-mules_set_bounds!(::DriftFlux, alphaMax, alphaMin, alpha, mesh, BCs) = (fill!(alphaMax.values, 1); fill!(alphaMin.values, 0))
-
-# VOF: the extrema of α over each cell and its neighbours, within [0, 1], so no isolated α = 1 cell appears
-function mules_set_bounds!(::VOF, alphaMax, alphaMin, alpha, mesh, BCs)
-    @. alphaMax.values = alpha.values
-    @. alphaMin.values = alpha.values
-    surface_sum!((f, s, i, j) -> (alpha[j], alpha[j]), (alphaMax, alphaMin), mesh; op=(max, min), init=identity,
-        boundary=nothing)
-    @. alphaMax.values = min(1, alphaMax.values)
-    @. alphaMin.values = max(0, alphaMin.values)
-    connection_loop!(_mules_widen_bounds!, mesh, BCs, alpha, alphaMax, alphaMin)
-end
-
-# a connection widens the bounds of each of its cells with the cell across
-@inline function _mules_widen_bounds!(fID, pfID, cID, pcID, transform, faces, cells, alpha_prev, alphaMaxLocal, alphaMinLocal)
-    _widen_bounds!(alphaMaxLocal, alphaMinLocal, cID, alpha_prev[pcID])
-    _widen_bounds!(alphaMaxLocal, alphaMinLocal, pcID, alpha_prev[cID])
-end
-
-@inline function _widen_bounds!(alphaMaxLocal, alphaMinLocal, cID, a)
-    atomic_max!(alphaMaxLocal.values, cID, min(one(a), a))
-    atomic_min!(alphaMinLocal.values, cID, max(zero(a), a))
-end
-
-_implicit_part(::Nothing) = nothing
-_implicit_part(s) = s.Sp
-# an implicit Sp scales the room α* leaves to its bounds by 1 - Δt Sp
-@inline _room(q, ::Nothing, i, dt) = q
-@inline _room(q, Sp, i, dt) = q*(1 - dt*Sp[i])
-# the fraction of the flux P the room Q allows
-@inline _fraction(Q, P) = P > eps(P) ? clamp(Q/P, zero(P), one(P)) : one(P)
-
-# boundary faces (c1 = c2) unlimited: only connections carry anti-diffusive flux there
-@inline function _mules_limited(fID, c1, c2, delta, faces, phiAf, Rplus, Rminus)
-    fA = phiAf[fID]
-    c1 == c2 && return fA
-    fA * (fA > 0 ? min(Rplus[c2], Rminus[c1]) : min(Rplus[c1], Rminus[c2]))
-end
-
 
 """
     compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
@@ -438,7 +336,7 @@ function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
     area = mesh.faces.area
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
-    phimax = maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)))
+    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area))), mesh)
     face_term!(mesh, phirf, _compression_flux, BCs, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 
@@ -460,15 +358,13 @@ Weighted face interpolation: `phif[f] = (phi_c1·w_c1 + phi_c2·w_c2) /
 (w_c1 + w_c2)`. With `w = |∇alpha|` it preserves kappa_f at interfaces and zeros
 it in bulk where kappa is noisy.
 """
-function interpolate_weighted!(mesh, phif::FaceScalarField, phi::ScalarField, weight_field::ScalarField, BCs)
+function interpolate_weighted!(mesh, phif::FaceScalarField, phi, weight_field::ScalarField, BCs)
     face_term!(mesh, phif, _weighted_value, BCs, phi, weight_field; partner=identity)
 end
 
 @inline function _weighted_value(fID, c1, c2, delta, faces, phi, w)
-    w1 = w.values[c1]
-    w2 = w.values[c2]
-    denom = w1 + w2 + eps(eltype(w.values))
-    (phi.values[c1] * w1 + phi.values[c2] * w2) / denom
+    w1, w2 = w[c1], w[c2]
+    (phi[c1] * w1 + phi[c2] * w2) / (w1 + w2 + eps(typeof(w1)))
 end
 
 """

@@ -228,9 +228,8 @@ end
 
 # NEW SECTION: the fingerprint cells
 
-# name => (case, iterations, keywords, distributed); a cell without a distributed path must refuse a
-# distributed mesh with an error
-cell(case, n, kw=(;); distributed=true) = (; case, n, kw, distributed)
+# name => (case, iterations, keywords)
+cell(case, n, kw=(;)) = (; case, n, kw)
 const CELLS = [
     "heat_steady" => cell(conduction, 6),
     "heat_transient_tri" => cell(conduction, 6, (transient=true, mesh=channel_mesh(cells=:tri))),
@@ -249,9 +248,9 @@ const CELLS = [
     "piso_komega" => cell(incompressible, 6, (turbulence=KOmega(), transient=true)),
     "piso_outer2_relax" => cell(incompressible, 6, (transient=true, outer_loops=2, relax=(0.7, 0.9, 0.8))),
     "piso_cn" => cell(incompressible, 6, (transient=true, time_scheme=CrankNicolson())),
-    "les_smagorinsky_nc0" => cell(les, 4; distributed=false),
+    "les_smagorinsky_nc0" => cell(les, 4),
     "les_wale" => cell(les, 4, (turbulence=WALE(),)),
-    "les_kequation_variant" => cell(les, 4, (turbulence=KEquation(), variant=true); distributed=false),
+    "les_kequation_variant" => cell(les, 4, (turbulence=KEquation(), variant=true)),
     "csimple_he_variant" => cell(compressible, 8, (flow=Compressible(), transient=false, variant=true)),
     "csimple_internal_nc0_pref" => cell(compressible, 8, (flow=Compressible(), transient=false, energy=InternalEnergy,
         algorithm=CSIMPLE(pref=100000.0))),
@@ -262,11 +261,11 @@ const CELLS = [
     "mrf" => cell(mrf, 8),
     "godunov_laminar" => cell(godunov, 10),
     "godunov_sst" => cell(godunov, 10, (turbulence=KOmegaSST(),)),
-    "film" => cell(film, 6; distributed=false),
-    "film_periodic" => cell(film, 6, (periodic=true,); distributed=false),
-    "vof" => cell(multiphase, 6; distributed=false),
-    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true); distributed=false),
-    "mixture" => cell(multiphase, 6, (mixture=true,); distributed=false),
+    "film" => cell(film, 6),
+    "film_periodic" => cell(film, 6, (periodic=true,)),
+    "vof" => cell(multiphase, 6),
+    "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true)),
+    "mixture" => cell(multiphase, 6, (mixture=true,)),
 ]
 
 # run-time post-processing of the fingerprint cells

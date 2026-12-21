@@ -2,7 +2,7 @@ export DistributedEqn
 
 # serial ModelEquation on the rank-local mesh plus its distributed solver, mesh and Partition; the
 # reference cell's local id is cached at construction, 0 when another rank owns it
-struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T}
+struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:DistributedMesh,P<:Partition,T,D}
     eqn::E
     solver::S
     mesh::M
@@ -10,9 +10,13 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:Distribut
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
+    diagonals::D              # each component's owned diagonal, for its final residual after the last solve
 end
-DistributedEqn(eqn, solver, dmesh::DistributedMesh) = DistributedEqn(eqn, solver, dmesh, getfield(dmesh, :partition), 1,
-    _ref_local(dmesh, 1), zeros(eltype(_nzval(_A(eqn))), 4 * _n_components(eqn, dmesh)))
+function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
+    p, nzval, n = getfield(dmesh, :partition), _nzval(_A(eqn)), _n_components(eqn, dmesh)
+    DistributedEqn(eqn, solver, dmesh, p, 1, _ref_local(dmesh, 1), zeros(eltype(nzval), 4n),
+        [similar(nzval, p.n_owned) for _ ∈ 1:n])
+end
 
 _n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
 _n_components(_, dmesh) = 1
@@ -39,29 +43,41 @@ end
 Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) = eqn
 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
-Equations._finish_components(deqn::DistributedEqn, e, results) = _reduce_residuals!(deqn, results)
+Equations._finish_components(deqn::DistributedEqn, e, results) =
+    _finish!(deqn, e.unknown, ntuple(k -> (XDir(), YDir(), ZDir())[k], length(results)), results)
 
 Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component) =
-    only(_reduce_residuals!(deqn, (_solve_local!(deqn, result, component),)))
+    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component),)))
 
-# the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves);
-# the final one needs the solution's ghosts, and this component's matrix, which the next one overwrites
+_slot(::Nothing) = 1
+_slot(dir) = dir.value
+
+# the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves); the
+# components differ in their diagonal only (boundary rows, relaxation), kept for the final residuals
 function _solve_local!(deqn, φ, component)
     r0 = _local_residual!(deqn, component)
     iterations, converged = _solve_owned!(deqn, φ, component)
-    exchange!(deqn.mesh, φ)
-    r0, _local_residual!(deqn, component), iterations, converged
+    _keep_diagonal!(deqn, _slot(component))
+    r0, iterations, converged
 end
 
-function _reduce_residuals!(deqn, results)
+# one exchange of the solution (a vector in one message), then each final residual with its component's diagonal
+# and one all-reduce for every residual; the matrix ends with the last component's diagonal, as it was solved
+function _finish!(deqn, φ, components, results)
+    exchange!(deqn.mesh, φ)
     red = deqn.red # scratch of this call
-    for k ∈ eachindex(results)
-        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], results[k][2]
+    for (k, c) ∈ enumerate(components)
+        _restore_diagonal!(deqn, _slot(c))
+        (red[4k - 3], red[4k - 2]), (red[4k - 1], red[4k]) = results[k][1], _local_residual!(deqn, c)
     end
     _allreduce!(deqn)
-    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]), results[k][3], results[k][4]),
-        length(results))
+    ntuple(k -> (Solve._scaled_residual(red[4k - 3], red[4k - 2]), Solve._scaled_residual(red[4k - 1], red[4k]),
+        results[k][2], results[k][3]), length(results))
 end
+
+_owned_diagonal(deqn) = view(_nzval(_A(deqn.eqn)), view(deqn.eqn.equation.diag_nz, 1:deqn.partition.n_owned))
+_keep_diagonal!(deqn, k) = (deqn.diagonals[k] .= _owned_diagonal(deqn); nothing)
+_restore_diagonal!(deqn, k) = (_owned_diagonal(deqn) .= deqn.diagonals[k]; nothing)
 
 # (iterations, converged) of the solve
 _solve_owned!(deqn, result, component) = begin

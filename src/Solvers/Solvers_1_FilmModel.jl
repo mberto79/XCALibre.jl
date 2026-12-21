@@ -240,7 +240,7 @@ end
 function update_film_pressure_fields!(mesh, Δh, hf, Δhf, P_hydrf, P_surf, P_surff, h, hBCs, rho, σ, gNormalf, time)
     surface_gradient!(mesh, Δh.flux, hf, h, hBCs, time)
     div!(Δh)
-    interpolate!(mesh, Δhf, Δh)
+    interpolate!(mesh, Δhf, Δh) # gives Δh its ghosts, which ∇P_surf then reads through P_surf
     @. P_surf = σ*Δh
     foreach_face(hf) do f
         P_hydrf[f] = rho*hf[f]*gNormalf[f]

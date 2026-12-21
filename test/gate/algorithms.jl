@@ -122,13 +122,14 @@ if TB.name === :cpu
     @testset "MULES predictor takes the boundary low-order flux" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
         model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; alpha0, ψstar, phiLf, divϕ) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; transport, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
+        (; ψstar, divϕ) = transport.work
         phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
         for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
             out[c1] += phiL[f]
             c1 == c2 || (out[c2] -= phiL[f])
         end
-        α⁰ = Array(alpha0.values)
+        α⁰ = Array(transport.old.values)
         predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(divϕ.values))
         @test maxdiff(Array(ψstar.values), predictor) < 1e-14
     end
@@ -144,8 +145,9 @@ if TB.name === :cpu
             a1 = copy(alpha.values)
             step!(sim)
             finish!(sim)
-            (; alpha0, divψϕ, divϕ) = sim.algorithm.mules
-            @test alpha0.values == a1 && alpha.values != a1
+            (; old, work) = sim.algorithm.mules.transport
+            (; divψϕ, divϕ) = work
+            @test old.values == a1 && alpha.values != a1
             @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(divψϕ.values - a1*divϕ.values))) < 1e-15
             @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
         end

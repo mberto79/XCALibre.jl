@@ -16,7 +16,6 @@ using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind
 using XCALibre.Discretise
 using XCALibre.Solve
-import XCALibre.Solve: relax!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
@@ -31,6 +30,7 @@ using XCALibre.Discretise: connection, previous_levels, keeps_rate, rate_part, d
     PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
 using XCALibre.Calculate
 using XCALibre.Calculate: face_term!, zero_boundary_faces!, connection_loop!, atomic_max!, atomic_min!
+import XCALibre.Calculate: limit!
 
 include("Equations_0_types.jl")
 include("Equations_1_bind.jl")

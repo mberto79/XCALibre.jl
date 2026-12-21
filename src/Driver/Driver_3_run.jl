@@ -241,11 +241,15 @@ end
 
 # what the first iteration reads: `given`, the fields the case or restart source gave (nothing: the whole state)
 function start_up!(sim, given)
+    exchange!(sim.region, cell_fields(sim.region))
     prepare_boundaries!(sim.region)
     foreach(start!, sim.algorithm.models)
     start!(sim.algorithm)
     isnothing(given) || start_derived!(sim.algorithm, given)
 end
+
+# a cell field set by hand on owned cells only reaches the ghosts before the first iteration reads them: one message
+cell_fields(region) = Tuple(φ for φ ∈ values(region.fields) if φ isa Union{ScalarField,VectorField})
 
 # derived! of a model unless the case gave its derived fields; the algorithm's after a field made (start! made its own)
 function start_derived!(solver, given)

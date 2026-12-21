@@ -116,7 +116,6 @@ function compressible_start!(solver)
     (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
     (; rho, rhof) = model.material
     clock = solver.region.clock
-    foreach(φ -> exchange!(model.domain, φ), (solver.U, solver.p, model.energy.he, model.energy.T)) # prime ghosts
     grad!(∇p)
     compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values

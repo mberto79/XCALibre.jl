@@ -458,7 +458,7 @@ export exchange!
     exchange!(mesh, φ)
 
 Fills the ghost cells of `φ` with their owners' values on a distributed `mesh` (or the mesh of a
-region); does nothing on a serial mesh. `φ` is a field or a tuple `(scalar, vector)`, sent as one
+region); does nothing on a serial mesh. `φ` is a field or a tuple of fields, sent as one
 message. Framework operations exchange their results themselves; call it only after a hand-written
 kernel that fills a field on owned cells and is followed by a read of neighbour values.
 """

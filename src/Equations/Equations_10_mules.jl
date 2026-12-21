@@ -1,4 +1,4 @@
-export mules!, LocalExtrema
+export MULES, mules!, LocalExtrema
 
 """
     LocalExtrema(lo, hi)
@@ -12,22 +12,46 @@ struct LocalExtrema{T}
 end
 
 """
-    mules!(ψ, ψϕ, ψ⁰, ϕ, ϕL, ϕA, bounds, sources, dt, mesh, bcs, work)
+    MULES(ψ; region, bcs, bounds, sources=nothing)
 
-Bounded explicit transport (MULES, Zalesak's flux limiter): `ψ = ψ⁰ - Δt(∇·ψϕ - ψ⁰∇·ϕ)` with the sources `Su + Sp ψ`
-(`Sp` implicit) of `sources` (or `nothing`). The face flux `ψϕ = ϕL + λϕA` is the low-order flux `ϕL` plus the
-anti-diffusive flux `ϕA` limited face by face (`λ ∈ [0, 1]`, written back to `ϕA`) so that `ψ` stays within `bounds`
-(a [`LocalExtrema`](@ref) or `(lo, hi)`). Boundary faces carry no `ϕA` but across a connection. `work` holds the
-cell fields `divϕ`, `divψϕ`, `ψstar`, `Pplus`, `Pminus`, `Rplus`, `Rminus`, `ψmax`, `ψmin`. On a distributed mesh the
-ghost cells take their owners' `ψ`.
+Bounded explicit transport of the cell field `ψ` (MULES, Zalesak's flux limiter), from its old level
+`old(ψ)`, run by [`mules!`](@ref): `bounds` is a [`LocalExtrema`](@ref) or `(lo, hi)`, `sources` the
+`Su + Sp ψ` of `ψ` (`Sp` implicit) or `nothing`. `flux` holds the limited face flux of the last step.
 """
-function mules!(ψ, ψϕ, ψ⁰, ϕ, ϕL, ϕA, bounds, sources, dt, mesh, bcs, work)
-    (; divϕ, divψϕ) = work
+struct MULES{F,O,Φ,B,S,BC,W,M,C}
+    ψ::F
+    old::O
+    flux::Φ
+    bounds::B
+    sources::S
+    bcs::BC
+    work::W
+    mesh::M
+    clock::C
+end
+function MULES(ψ; region, bcs, bounds, sources=nothing)
+    m = region_mesh(region)
+    work = NamedTuple(k => ScalarField(m) for k ∈ (:divϕ, :divψϕ, :ψstar, :Pplus, :Pminus, :Rplus, :Rminus, :ψmax, :ψmin))
+    MULES(ψ, old(region, ψ), FaceScalarField(m), bounds, sources, bcs, work, m, region.clock)
+end
+
+"""
+    mules!(m::MULES, ϕ, ϕL, ϕA)
+
+One step of `∂ψ/∂t + ∇·(ψϕ) - ψ∇·ϕ = Su + Sp ψ`: `ψ = ψ⁰ - Δt(∇·ψϕ - ψ⁰∇·ϕ)` with the face flux
+`ψϕ = ϕL + λϕA` (`m.flux`), the low-order flux `ϕL` plus the anti-diffusive flux `ϕA` limited face by face
+(`λ ∈ [0, 1]`, written back to `ϕA`) so that `ψ` stays within the bounds. Boundary faces carry no `ϕA` but
+across a connection. On a distributed mesh the ghost cells take their owners' `ψ`.
+"""
+function mules!(m::MULES, ϕ, ϕL, ϕA)
+    (; ψ, flux, sources, bcs, mesh) = m
+    ψ⁰, dt = m.old, m.clock.dt
+    (; divϕ, divψϕ) = m.work
     zero_boundary_faces!(ϕA, bcs)
     div!(Div(ϕ; mesh, result=divϕ))
-    mules_limit!(ϕA, ψ⁰, ϕL, divϕ, bounds, sources, dt, mesh, bcs, work)
-    @. ψϕ = ϕL + ϕA
-    div!(Div(ψϕ; mesh, result=divψϕ))
+    limit!(m, mesh, ϕA, ϕL, divϕ, dt)
+    @. flux = ϕL + ϕA
+    div!(Div(flux; mesh, result=divψϕ))
     @. ψ = ψ⁰ - dt*(divψϕ - ψ⁰*divϕ) # ψ⁰∇·ϕ keeps a uniform ψ uniform where ∇·ϕ ≠ 0
     implicit_sources!(ψ, sources, dt)
     exchange!(mesh, ψ)
@@ -38,16 +62,17 @@ implicit_sources!(ψ, ::Nothing, dt) = nothing
 implicit_sources!(ψ, s, dt) = (@. ψ = (ψ + dt*s.Su)/(1 - dt*s.Sp); nothing)
 
 # R± the fractions of the in/out anti-diffusive fluxes P± that the room of the predicted ψ* to its bounds allows
-function mules_limit!(ϕA, ψ⁰, ϕL, divϕ, bounds, sources, dt, mesh, bcs, work)
-    (; ψstar, Pplus, Pminus, Rplus, Rminus, ψmax, ψmin) = work
-    bounds!(ψmax, ψmin, bounds, ψ⁰, mesh, bcs)
+function limit!(m::MULES, mesh, ϕA, ϕL, divϕ, dt)
+    (; sources, bcs) = m
+    ψ⁰ = m.old
+    (; ψstar, Pplus, Pminus, Rplus, Rminus, ψmax, ψmin) = m.work
+    bounds!(ψmax, ψmin, m.bounds, ψ⁰, mesh, bcs)
     surface_sum!((ψstar, Pplus, Pminus), mesh) do f, s, i, j
         a = s*ϕA[f]
         (s*ϕL[f], max(-a, zero(a)), max(a, zero(a)))
     end
     V = mesh.cell_volume
-    foreach_cell(i -> ψstar[i] = ψ⁰[i] - dt/V[i]*ψstar[i], ψstar)
-    @. ψstar += dt*ψ⁰*divϕ
+    foreach_cell(i -> ψstar[i] = ψ⁰[i] - dt/V[i]*ψstar[i] + dt*ψ⁰[i]*divϕ[i], ψstar)
     implicit_sources!(ψstar, sources, dt)
     Sp = _implicit_part(sources)
     foreach_cell(ψstar) do i

@@ -261,10 +261,11 @@ if TB.name === :mpi
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
         U, p = sim[:U], sim[:p]
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
-        # ∇U (one width-9 message), Ux and Uy after their solves (each final residual reads its ghosts), rD with Hv,
-        # ∇p of the Corrected() pass (the equation's own, the caller may not have primed it), p after its solve, p after
-        # relaxation, ∇p; all-reduces: U's residuals, p's and the driver's stop flags. A new round is a regression.
-        @test rounds == (8, 3)
+        # ∇U (one width-9 message), U after its solve (one width-3 message, then each component's final residual), rD
+        # with Hv, ∇p of the Corrected() pass (the equation's own, the caller may not have primed it), p after its solve
+        # (relax! is pointwise on ghosts too), ∇p; all-reduces: U's residuals, p's (the algorithm's 2) and the driver's
+        # stop flags (once per step at the iteration boundary). A new round is a regression.
+        @test rounds == (6, 3)
         # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))

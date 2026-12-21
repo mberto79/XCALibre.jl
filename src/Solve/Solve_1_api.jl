@@ -1,5 +1,5 @@
 export SolverSetup, Runtime, Schemes, Adaptive
-export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
+export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn, PETSC_OPTIONS
 export is_distributed_mesh
@@ -411,24 +411,6 @@ end
 
     @inbounds begin
         a[i] = b[i]  
-    end
-end
-
-"""
-    relax!(mesh, phi, phi0, alpha)
-
-Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)` on `mesh`; ghost cells are exchanged.
-"""
-function relax!(mesh, phi, phi0, alpha)
-    launch!(explicit_relaxation!, length(phi), phi, phi0, alpha)
-    exchange!(mesh, phi)
-end
-
-@kernel function explicit_relaxation!(phi, phi0, alpha)
-    i = @index(Global)
-
-    @inbounds begin
-        phi[i] = phi0[i] + alpha*(phi[i] - phi0[i])
     end
 end
 

@@ -187,7 +187,8 @@ end
 
 # liquid film on an inclined plate: inlet left, outlet right
 function film(tb; iterations, periodic=false, energy=Isothermal(), kw...)
-    dmesh = backend_mesh(tb, test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1))
+    dmesh = backend_mesh(tb, test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1);
+        periodic_patches=periodic ? [(:bottom, :top)] : ())
     nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
     hN = (3*nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
     UN = 25.53e-5/0.51/hN
@@ -207,7 +208,7 @@ end
 function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
         laplacian=Corrected(), mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1),
         alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, initial=(;), algorithm=(;), kw...)
-    dmesh = backend_mesh(tb, mesh)
+    dmesh = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:left, :right)] : ())
     material = TwoPhaseMixture(sigma=mixture ? 0.0 : sigma, phase1=Newtonian(mu=1.0e-3, rho=1000.0),
         phase2=mixture ? Newtonian(mu=1.8e-5, rho=2500.0) : Newtonian(mu=1.8e-5, rho=1.2))
     flow = mixture ? DriftFlux(diameter=2.0e-4, gravity=gravity) : VOF(gravity=gravity)

@@ -64,9 +64,7 @@ end
 
 # what the first iteration reads
 function incompressible_start!(solver, Uface)
-    (; model, config, U, p, mdotf, ∇p, gradU) = solver
-    mesh = model.domain
-    exchange!(mesh, U); exchange!(mesh, p) # prime ghosts
+    (; model, config, mdotf, ∇p, gradU) = solver
     flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration

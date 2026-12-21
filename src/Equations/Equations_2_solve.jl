@@ -128,8 +128,8 @@ end
 
 Explicit relaxation of the unknown of an `Explicit()` equation towards its copy before the last
 `solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings, or the equation's
-`final_relax` (default 1) for the final corrector of a step (`final=true`); ghost cells are
-exchanged. With `α = 1` the solution is kept as it is.
+`final_relax` (default 1) for the final corrector of a step (`final=true`). Pointwise on owned and ghost cells,
+so a distributed unknown keeps current ghosts without an exchange. With `α = 1` the solution is kept as it is.
 """
 function relax!(e::Equation; final=false)
     e.relaxation isa Explicit || throw(ArgumentError(
@@ -138,7 +138,8 @@ function relax!(e::Equation; final=false)
     e.state.relaxable || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
     α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    isone(α) || relax!(e.mesh, e.unknown, e.presolve, α)
+    φ, φ⁰ = e.unknown.values, e.presolve
+    isone(α) || (@. φ = φ⁰ + α*(φ - φ⁰))
     e.state.relaxable = false
     nothing
 end

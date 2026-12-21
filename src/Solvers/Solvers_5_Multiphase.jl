@@ -52,12 +52,11 @@ function setup(algorithm::VOFPISO, state)
     phi_gf = FaceScalarField(mesh)
     extra_models = multiphase_extras(mp_model, mesh)
 
-    # the alpha fluxes and the mules! workspace
-    mules = (alpha0=old(alpha), # MULES starts from it on every pass
-        sources=field_sources(state.region, :alpha, alpha), bounds=mules_bounds(mp_model, TF),
-        alpha_fluxf=FaceScalarField(mesh), alphaf_upwind=FaceScalarField(mesh), alphaf_HO=FaceScalarField(mesh),
-        phiLf=FaceScalarField(mesh), phiAf=FaceScalarField(mesh),
-        (k => ScalarField(mesh) for k ∈ (:divϕ, :divψϕ, :ψstar, :Pplus, :Pminus, :Rplus, :Rminus, :ψmax, :ψmin))...)
+    # MULES starts from old(alpha) on every pass
+    mules = (transport=MULES(alpha; region=state.region, bcs=boundaries.alpha, bounds=mules_bounds(mp_model, TF),
+            sources=field_sources(state.region, :alpha, alpha)),
+        alphaf_upwind=FaceScalarField(mesh), alphaf_HO=FaceScalarField(mesh), phiLf=FaceScalarField(mesh),
+        phiAf=FaceScalarField(mesh))
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
@@ -159,7 +158,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
-    (; sources, alpha_fluxf) = mules
+    (; sources, flux) = mules.transport
     (; nuf, rho, rhof) = model.material
     (; alpha, alphaf, p_rgh) = model.flow
     (; boundaries) = config
@@ -190,11 +189,11 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Bounded alpha eqn. transport via MULES
     coefficients!(sources, clock)
-    advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, dt, time, boundaries.alpha)
+    advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, time, boundaries.alpha)
 
     update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
     derived!(solver)
-    mass_flux!(mp_model, rhoPhi, alpha_fluxf, mdotf, rhof, rho1_val, rho2_val)
+    mass_flux!(mp_model, rhoPhi, flux, mdotf, rhof, rho1_val, rho2_val)
 
     # Interface curvature for surface tension (VOF only)
     mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf, vof.kappa,
@@ -253,9 +252,9 @@ target_courant(::InterfaceCo, mode) = mode.max_alpha_courant
 
 @inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
 
-function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, dt, time, BCs)
+function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phirf, mixture, C_alpha, time, BCs)
     (; alpha, alphaf) = model.flow
-    (; alpha0, sources, bounds, alpha_fluxf, alphaf_upwind, alphaf_HO, phiLf, phiAf) = mules
+    (; transport, alphaf_upwind, alphaf_HO, phiLf, phiAf) = mules
     mesh = model.domain
 
     alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
@@ -266,7 +265,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phir
     @. phiLf.values = mdotf.values * alphaf_upwind.values
 
     antidiffusive_alpha_flux!(mesh, mp_model, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time)
-    mules!(alpha, alpha_fluxf, alpha0, mdotf, phiLf, phiAf, bounds, sources, dt, mesh, BCs, mules)
+    mules!(transport, mdotf, phiLf, phiAf)
 
     interpolate!(mesh, alphaf, alpha, TVD(VanLeer()), mdotf, BCs, time; grad=∇alpha)
     return nothing
@@ -336,7 +335,7 @@ function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
     area = mesh.faces.area
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
-    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area))), mesh)
+    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)); init=zero(TF)), mesh)
     face_term!(mesh, phirf, _compression_flux, BCs, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 

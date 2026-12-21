@@ -134,9 +134,10 @@ wait_device
 
 On a distributed mesh each rank holds its owned cells and one layer of ghost cells, copies of the cells across its processor faces. A field is current on the ghosts when they hold their owners' values. Where this is restored is a fixed property of each framework operation, so a model or algorithm built from them needs no exchange of its own:
 
-* `solve!`, `relax!`, `bound!`, `grad!` (after the limiter), `H!`, `inverse_diagonal!`, `reconstruct!` and `mules!` exchange their result.
+* `solve!` (a vector in one message), `bound!`, `grad!` (after the limiter), `H!`, `inverse_diagonal!`, `reconstruct!` and `mules!` exchange their result; `relax!` is pointwise and needs none.
+* The driver exchanges every cell field of a region once before the first iteration, so fields set by hand on owned cells reach the ghosts.
 * A face operation (`interpolate!`, `face_term!`) given a `Div` first exchanges its result: `div!` fills owned cells only.
-* Field broadcasts and `foreach_cell` run over owned and ghost cells and exchange nothing: current inputs give current results. `div!`, `surface_sum!`, `flux!` and `interpolate!` exchange nothing either; their cell results are complete on owned cells only.
+* Field broadcasts and `foreach_cell` run over owned and ghost cells and exchange nothing: current inputs give current results. `div!` and `surface_sum!` exchange nothing either: their cell results are complete on owned cells only.
 * Global values go through the reductions `global_sum`, `global_max`, `global_min` and `global_any` (one all-reduce each, the identity on a serial mesh).
 
 A hand-written kernel that fills a field from its cell's faces, followed by a read of that field at a neighbour, calls `exchange!(region, φ)` (or `exchange!(mesh, φ)`) in between. `φ` is a field or a tuple of fields, sent as one message; the call does nothing on a serial mesh. Before adding one, look for the framework operation that does the same work: it already exchanges.

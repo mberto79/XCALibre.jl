@@ -482,8 +482,6 @@ function start!(solver::Bound{<:Godunov})
     mesh = model.domain
     _, rhoU, rhoE = workspace.W
 
-    # prime ghosts with the owners' initial state (no-op serial)
-    exchange!(mesh, (p, U)); exchange!(mesh, T)
     @. rho = gas_density(p, T, R)
     foreach_cell(rho) do i
         rhoU[i] = rho[i] * U[i]

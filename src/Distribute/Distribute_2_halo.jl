@@ -1,6 +1,6 @@
 export HaloExchange, halo_exchange!
 
-# halo schedule with one buffer pair per neighbour (width 1 scalar, 3 vector, 4 both, 9 tensor) and
+# halo schedule with one buffer pair per neighbour (width: the component arrays of a message) and
 # persistent MPI requests bound to them, so repeat exchanges only start and wait
 struct HaloExchange{TF,VI,VB}
     comm::MPI.Comm
@@ -51,35 +51,24 @@ end
 
 # NEW SECTION: pack/unpack kernels
 
-# a cell's entries as numbers: a scalar, the components of a vector or tensor, those of each field of a tuple in order
-@inline _entries(x, c) = _numbers(x[c])
-@inline _entries(t::Tuple, c) = _cat(map(f -> _entries(f, c), t)...)
-@inline _numbers(v::Number) = (v,)
-@inline _numbers(v::StaticArray) = Tuple(v)
-@inline _cat(a, b...) = (a..., _cat(b...)...)
-@inline _cat() = ()
+# the component arrays of a field, or of each field of a tuple in order: a cell's entries of one message
+_arrays(x) = map(f -> f.values, parts(x))
+_arrays(t::Tuple) = (_arrays(first(t))..., _arrays(Base.tail(t))...)
+_arrays(::Tuple{}) = ()
 
-# writes a cell's entries from buf after offset o; returns the offset past them
-@inline _store!(φ::AbstractScalarField, c, buf, o) = (φ[c] = buf[o + 1]; o + 1)
-@inline _store!(U::AbstractVectorField, c, buf, o) = (U[c] = SVector{3}(buf[o + 1], buf[o + 2], buf[o + 3]); o + 3)
-@inline _store!(t::TensorField, c, buf, o) = (t[c] = SMatrix{3,3}(ntuple(k -> buf[o + k], Val(9))); o + 9)
-@inline _store!(t::Tuple, c, buf, o) = _store!(Base.tail(t), c, buf, _store!(first(t), c, buf, o))
-@inline _store!(::Tuple{}, c, buf, o) = o
+Base.@propagate_inbounds _load!(buf, a::Tuple, c, o) = (buf[o + 1] = first(a)[c]; _load!(buf, Base.tail(a), c, o + 1))
+_load!(buf, ::Tuple{}, c, o) = nothing
+Base.@propagate_inbounds _store!(a::Tuple, buf, c, o) = (first(a)[c] = buf[o + 1]; _store!(Base.tail(a), buf, c, o + 1))
+_store!(::Tuple{}, buf, c, o) = nothing
 
-@kernel function _pack!(buf, x, idx)
+@kernel function _pack!(buf, arrays, idx)
     i = @index(Global)
-    @inbounds begin
-        e = _entries(x, idx[i])
-        w = length(e)
-        for k ∈ 1:w
-            buf[w*(i - 1) + k] = e[k]
-        end
-    end
+    @inbounds _load!(buf, arrays, idx[i], length(arrays)*(i - 1))
 end
 
-@kernel function _unpack!(x, buf, idx)
+@kernel function _unpack!(arrays, buf, idx)
     i = @index(Global)
-    @inbounds _store!(x, idx[i], buf, (i - 1)*_width(x))
+    @inbounds _store!(arrays, buf, idx[i], length(arrays)*(i - 1))
 end
 
 # adjoint scatter: same owned cell may receive from several neighbours concurrently
@@ -130,7 +119,7 @@ function halo_exchange!(phi, H::HaloExchange)
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
-        launch!(_pack!, length(idx), H.send_bufs[k], phi, idx)
+        launch!(_pack!, length(idx), H.send_bufs[k], _arrays(phi), idx)
     end
     H.cuda_aware && wait_device(phi) # a staged copy to the host waits for the packs itself
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
@@ -139,7 +128,7 @@ function halo_exchange!(phi, H::HaloExchange)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.recv_bufs[k], H.host_recv[k])
         idx = H.recv_idx[k]
-        launch!(_unpack!, length(idx), phi, H.recv_bufs[k], idx)
+        launch!(_unpack!, length(idx), _arrays(phi), H.recv_bufs[k], idx)
     end
     MPI.Waitall(H.send_reqs)
     phi
@@ -156,7 +145,7 @@ function halo_exchange_adjoint!(phi, H::HaloExchange)
     end
     for k ∈ eachindex(H.neighbours)
         idx = H.recv_idx[k]
-        launch!(_pack!, length(idx), H.recv_bufs[k], phi, idx)
+        launch!(_pack!, length(idx), H.recv_bufs[k], _arrays(phi), idx)
         launch!(_zero!, length(idx), phi, idx)
     end
     H.cuda_aware && wait_device(phi)

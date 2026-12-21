@@ -21,6 +21,7 @@ struct FaceJump{F,B,G} <: AbstractJump
 end
 FaceJump(φ, φb) = FaceJump(φ, φb, nothing)
 FaceJump(∇φ::Grad) = FaceJump(∇φ.field, ∇φ.buffer, ∇φ)
+read_ghosts!(mesh, j::FaceJump) = read_ghosts!(mesh, j.field)
 Adapt.adapt_structure(to, J::FaceJump) = FaceJump(adapt(to, J.field), adapt(to, J.boundary), nothing)
 
 struct ScaledJump{C,J,T} <: AbstractJump

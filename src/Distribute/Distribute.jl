@@ -11,6 +11,7 @@ using XCALibre.FoamMesh
 import XCALibre.FoamMesh: read_neighbour
 import XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
+using XCALibre.Fields: parts
 using XCALibre.Multithread
 using XCALibre.ModelFramework
 using XCALibre.Discretise

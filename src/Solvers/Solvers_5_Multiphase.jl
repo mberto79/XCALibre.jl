@@ -448,13 +448,12 @@ end
 
 @inline function _compression_flux(fID, c1, c2, delta, faces, ∇alphaf, mdotf, C_alpha, phimax)
     area, normal = faces.area[fID], faces.normal[fID]
-    TF = typeof(area)
-    grad_alpha     = ∇alphaf[fID]
-    grad_alpha_mag = norm(grad_alpha)
-    nhat = grad_alpha_mag > TF(1.0e-8) / delta ? grad_alpha / grad_alpha_mag : zero(grad_alpha)
     compr_speed = min(C_alpha * _phi_over_S(mdotf[fID], area), phimax)
-    compr_speed * (nhat ⋅ (area * normal))
+    compr_speed * (interface_normal(∇alphaf[fID], delta) ⋅ (area * normal))
 end
+
+# the interface unit normal ∇α/|∇α|, zero below a noise floor of 1e-8 per cell distance
+@inline interface_normal(g, delta) = (m = norm(g); m > typeof(m)(1.0e-8) / delta ? g / m : zero(g))
 
 """
     interpolate_weighted!(mesh, phif, phi, weight_field, BCs)
@@ -482,16 +481,7 @@ Builds a face-normal unit vector field from the face-interpolated alpha grad.
 nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, BCs, ∇alphaf; partner=identity)
 
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
-@inline function _nhat(fID, c1, c2, delta, faces, ∇alphaf)
-    grad_alpha     = ∇alphaf[fID]
-    grad_alpha_mag = norm(grad_alpha)
-    noise_floor = 1e-8 / delta
-    if c1 == c2 || grad_alpha_mag < noise_floor
-        SVector(0.0, 0.0, 0.0)
-    else
-        grad_alpha / grad_alpha_mag
-    end
-end
+@inline _nhat(fID, c1, c2, delta, faces, ∇alphaf) = c1 == c2 ? zero(∇alphaf[fID]) : interface_normal(∇alphaf[fID], delta)
 
 # NEW SECTION: drift flux
 

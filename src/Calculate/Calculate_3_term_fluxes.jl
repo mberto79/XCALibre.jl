@@ -90,6 +90,7 @@ end
 function add_flux!(flux, term::Operator{F,P,S,<:Divergence}, φf) where {F,P,S}
     isempty(requires(term.type.scheme)) || throw(ArgumentError("the face flux of a $(typeof(term.type.scheme)) " *
         "divergence needs the cell gradient its matrix was assembled with"))
+    isnothing(φf.bcs) && throw(ArgumentError("add_flux! of a divergence needs the face values bound with their conditions"))
     m = φf.mesh
     launch!(_add_convective_flux!, length(flux), flux, term, φf.result, φf.bcs, m.cells, m.faces, m.boundary_cellsID)
 end

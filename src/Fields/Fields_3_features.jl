@@ -17,7 +17,7 @@ struct FeatureBuffer{D,S,C}
 end
 
 # `rows(name)`: the label => source pairs of a feature (a source: a cell field or a lazy one); `cells`: the cell of each column
-function FeatureBuffer(rows, names, cells, mesh)
+function FeatureBuffer(rows, names, cells, mesh::AbstractMesh)
     entries = mapreduce(rows, (a, b) -> (a..., b...), names; init=())
     isempty(entries) && throw(ArgumentError("FeatureBuffer: give at least one feature"))
     data = KA.zeros(_get_backend(mesh), value_type(mesh), length(entries), length(cells))

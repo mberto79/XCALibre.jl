@@ -6,7 +6,7 @@ using Setfield
 using Adapt
 using KernelAbstractions
 using GPUArrays
-using XCALibre.Multithread: _active_backend
+using XCALibre.Multithread: _active_backend, foreach_cell
 import XCALibre.Multithread: nonvalue, value_type
 # using CUDA, AMDGPU
 

@@ -105,6 +105,10 @@ end
         end
     else
         P, N = faces.ownerCells[f]
-        flux[f] += σF*face_value(term.type.scheme, OrientedFace(faces, cells, f, Int8(1)), F, CellPair(term.phi, nothing, P, N))
+        flux[f] += σF*convected_value(term, cells, faces, f, P, N)
     end
 end
+
+# the scheme's face value of the field of the divergence `term` at interior face f of owner P and neighbour N
+@inline convected_value(term, cells, faces, f, P, N) =
+    face_value(term.type.scheme, OrientedFace(faces, cells, f, Int8(1)), term.flux[f], CellPair(term.phi, nothing, P, N))

@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction
+export orient_faces!, compute_geometry!, radial_direction, cell_normals!
 
 # NEW SECTION. Face orientation
 
@@ -229,3 +229,32 @@ _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
 
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
 @inline radial_direction(r, a) = (ρ = r - (r⋅a)*a; iszero(ρ) ? ρ : normalize(ρ))
+
+"""
+    cell_normals!(n, mesh)
+
+The unit normal of each cell of a surface mesh into the vector field `n`, by Newell's method over the cell's nodes in
+order; `(0, 0, 1)` for a cell of fewer than three nodes or of zero area.
+"""
+function cell_normals!(n, mesh)
+    (; cells, cell_nodes, nodes) = mesh
+    foreach_cell(n) do i
+        n[i] = _newell_normal(cells[i].nodes_range, cell_nodes, nodes)
+    end
+end
+
+function _newell_normal(r, cell_nodes, nodes)
+    n = zero(nodes[cell_nodes[first(r)]].coords)
+    if length(r) >= 3
+        prev = cell_nodes[last(r)]
+        for k ∈ r
+            curr = cell_nodes[k]
+            p, q = nodes[prev].coords, nodes[curr].coords
+            n += SVector((p[2] - q[2])*(p[3] + q[3]), (p[3] - q[3])*(p[1] + q[1]), (p[1] - q[1])*(p[2] + q[2]))
+            prev = curr
+        end
+    end
+    m = sqrt(n ⋅ n)
+    m <= eps(one(m)) && return SVector(zero(m), zero(m), one(m))
+    n/m
+end

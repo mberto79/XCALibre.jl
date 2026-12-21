@@ -54,6 +54,21 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
+# ∂φ/∂n along the cell centres at face f of cell c1: to the cell c2 across, or to the face value φf on a boundary face
+@inline two_point_gradient(φ, φf, f, c1, c2, δ) = ((c1 == c2 ? φf[f] : φ[c2]) - φ[c1])/δ
+
+"""
+    map_patches!(g, φf, bcs, mesh)
+
+`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch.
+"""
+map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, bcs)
+
+@kernel inbounds=true function _map_patches!(g, φf, bcs)
+    f = @index(Global)
+    on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
+end
+
 # buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the
 # cell across and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value);
 # `buf` may be a tuple of fields, `term` then a tuple of values

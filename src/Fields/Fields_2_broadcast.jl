@@ -11,7 +11,8 @@ Base.broadcastable(f::AbstractField) = f
 Broadcast.materialize!(dest::AbstractField, bc::Broadcast.Broadcasted) = _field_broadcast!(dest, bc)
 Broadcast.materialize!(dest::AbstractField, x) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
 
-function _field_broadcast!(dest, bc)
+function _field_broadcast!(dest, bc0)
+    bc = _unref(bc0)
     _check_lengths(length(dest), bc)
     foreach_cell(dest) do i
         @inbounds dest[i] = _bceval(bc, i)
@@ -19,13 +20,19 @@ function _field_broadcast!(dest, bc)
     dest
 end
 
+# Ref-wrapped scalars (the function and Val of a literal power x^2) as their values, so a kernel captures values
+_unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
+_unref(x::Base.RefValue) = x[]
+_unref(x) = x
+
 @inline _bceval(x::Number, i) = x
+@inline _bceval(x::Union{Function,Val}, i) = x
 @inline _bceval(bc::Broadcast.Broadcasted, i) = bc.f(_bcargs(bc.args, i)...)
 @inline _bceval(x, i) = @inbounds x[i]
 @inline _bcargs(args::Tuple, i) = (_bceval(first(args), i), _bcargs(Base.tail(args), i)...)
 @inline _bcargs(::Tuple{}, i) = ()
 
-_check_lengths(n, x::Number) = nothing
+_check_lengths(n, x::Union{Number,Function,Val}) = nothing
 _check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing
 _check_lengths(n, bc::Broadcast.Broadcasted) = foreach(a -> _check_lengths(n, a), bc.args)
 _check_lengths(n, x) = length(x) == n ||

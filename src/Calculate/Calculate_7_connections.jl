@@ -21,7 +21,7 @@ function zero_boundary_faces!(phif, mesh)
 end
 @kernel inbounds=true function _zero_unpaired!(values, pair)
     f = @index(Global)
-    (isempty(pair) || iszero(pair[f])) && foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
+    is_paired(pair, f) || foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
 end
 
 # zero in the cells of the faces of each patch of BCs for which pred(patch) holds
@@ -43,13 +43,14 @@ end
 """
     map_patches!(g, φf, bcs, mesh)
 
-`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch.
+`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch. The faces
+of a connection are interior faces and keep their value.
 """
-map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, bcs)
+map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, bcs, mesh.connections.pair)
 
-@kernel inbounds=true function _map_patches!(g, φf, bcs)
+@kernel inbounds=true function _map_patches!(g, φf, bcs, pair)
     f = @index(Global)
-    on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
+    is_paired(pair, f) || on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
 # buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`face.P == face.N` on a boundary face)
@@ -65,7 +66,7 @@ end
 # the faces of a pair are left to the pair: an in-place term reads them unchanged there
 @kernel inbounds=true function _face_term!(buf, term, faces, cells, pair, args)
     fID = @index(Global)
-    fID <= length(pair) && !iszero(pair[fID]) || _store!(buf, fID, term(OrientedFace(faces, cells, fID, one(Int8)), args...))
+    is_paired(pair, fID) || _store!(buf, fID, term(OrientedFace(faces, cells, fID, one(Int8)), args...))
 end
 
 @inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)

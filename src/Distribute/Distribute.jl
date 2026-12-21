@@ -19,6 +19,7 @@ using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.ModelPhysics
 using XCALibre.Calculate
+using XCALibre.Calculate: connected_nodes, joined
 using XCALibre.Equations
 import XCALibre.Equations as Equations
 using XCALibre.Solvers

@@ -127,12 +127,12 @@ end
 # NEW SECTION: node values on every backend
 # on 2 ranks the top-left quadrant is rank 0's: its inner corner node touches a cell of rank 1 that is no ghost of rank 0
 const NODES = test_mesh_2d(8, 6; jitter=0.15)
-function node_values(tb)
-    m = if is_distributed(tb)
+function node_values(tb; periodic_patches=())
+    m = if is_distributed(tb) && isempty(periodic_patches)
         parts = [c[1] < 0.5 && c[2] > 0.5 ? 1 : 2 for c ∈ NODES.cell_centre]
         XCALibre.Distribute.extract_subdomain(NODES, parts, XCALibre.Distribute.MPI.Comm_rank(tb.comm) + 1; comm=tb.comm)
     else
-        backend_mesh(tb, NODES)
+        backend_mesh(tb, NODES; periodic_patches)
     end
     U = VectorField(m)
     copyto!(U.x.values, [φwave(c...) for c ∈ Array(m.cell_centre)])
@@ -150,14 +150,10 @@ function node_values(tb)
     [seen[k] for k ∈ sort!(collect(keys(seen)))]
 end
 
-@testset "node values: one per node across ranks, equal to serial" begin
-    r = on_backend(node_values; rtol=1e-13)
+@testset "node values: one per node across ranks, equal to serial ($periodic_patches connected)" for
+        periodic_patches ∈ ((), [(:bottom, :top)], [(:bottom, :top), (:left, :right)])
+    r = on_backend(tb -> node_values(tb; periodic_patches); rtol=1e-13)
     @test length(r) == length(NODES.node_coords)
-end
-
-is_distributed(TB) && @testset "node values with periodic pairs on ranks: refused" begin
-    m = backend_mesh(TB, QUAD; periodic_patches=[(:bottom, :top)])
-    @test_throws ArgumentError NodeView(ScalarField(m); mesh=m)
 end
 
 # A and b of Divergence(scheme, ...) on a uniform-flux quad mesh with a gradient of φ (host)
@@ -735,6 +731,8 @@ if TB.name === :cpu
         end
         linear(fID, pfID, wN) = ((P, N) = cellsof(fID, pfID); (1 - wN)*φ[P] + wN*φ[N])
         @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
+        bare = FaceView(φ; mesh=QUADP); interpolate!(bare) # a view without conditions takes the pairs too
+        @test all(((f, pf),) -> bare[f] == bare[pf] == φf[f], pairs)
     end
 
     # NEW SECTION: Equation and Bindings

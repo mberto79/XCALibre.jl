@@ -38,5 +38,7 @@ end
 
 # read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux named phi,
 # as region.fields.mdotf is the flux kept for a later run!(model, config)
-flow_restart_data!(region, mdotf, ∇p, gradU) =
-    foreach(((n, f),) -> restart_data!(region, n, f), (:phi => mdotf, :gradU => gradU.result, :gradp => ∇p.result))
+function flow_restart_data!(region, mdotf, ∇p, gradU)
+    restart_data!(region, :phi, mdotf; oriented=true)
+    foreach(((n, f),) -> restart_data!(region, n, f), (:gradU => gradU.result, :gradp => ∇p.result))
+end

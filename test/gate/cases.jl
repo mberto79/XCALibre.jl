@@ -186,8 +186,9 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
 end
 
 # liquid film on an inclined plate: inlet left, outlet right
-function film(tb; iterations, periodic=false, energy=Isothermal(), kw...)
-    dmesh = backend_mesh(tb, test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1);
+function film(tb; iterations, periodic=false, energy=Isothermal(), mesh=test_mesh_2d(12, 4; lengths=(0.05, 0.004), jitter=0.1),
+        ridge=x -> 0.0, kw...)
+    dmesh = backend_mesh(tb, mesh;
         periodic_patches=periodic ? [(:bottom, :top)] : ())
     nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
     hN = (3*nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
@@ -199,7 +200,7 @@ function film(tb; iterations, periodic=false, energy=Isothermal(), kw...)
         h=[Dirichlet(:left, 1.5hN), Extrapolated(:right), sides...])
     config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), h=tight(Bicgstab(), 1.0)),
         schemes=(U=Schemes(divergence=Upwind()), h=Schemes(divergence=LUST())), boundaries=bcs,
-        initial=(U=[UN, 0.0, 0.0], h=hN))
+        initial=(U=[UN, 0.0, 0.0], h=x -> hN*(1 + ridge(x))))
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
 

@@ -9,8 +9,7 @@ export NodeView
 The node values of the cell field `φ` (scalar, vector or tensor): `interpolate!(φn)` fills `φn.result`
 (a `NodeScalarField`, `NodeVectorField` or `NodeTensorField`), each node the mean of the cells around it
 (equal weights). Nodes of the connections of the mesh (periodic pairs) take the cells on both sides; on a
-distributed mesh a node takes the cells of every rank holding it, so `interpolate!` is collective there (with
-connections: not supported yet). A node has one value whichever side or rank
+distributed mesh a node takes the cells of every rank holding it, so `interpolate!` is collective there. A node has one value whichever side or rank
 computes it. `buffer` is the node field written (a new one if not given).
 """
 struct NodeView{F,R,W,M} <: AbstractField
@@ -81,10 +80,10 @@ end
     end
 end
 
-# nodes several ranks hold: summed over the ranks in one slot each of a mesh-wide list
+# nodes several ranks or both sides of a connection hold: summed in one slot each of a mesh-wide list
 function _shared_sums!(out, (; ids, slots, n), mesh)
     buf = zeros(eltype(out), n)
-    buf[slots] .= Array(out[ids])
+    foreach((s, v) -> buf[s] += v, slots, Array(out[ids]))
     buf = allreduce(mesh, +, buf)
     out[ids] = adapt(get_backend(out), buf[slots])
     nothing
@@ -103,11 +102,7 @@ end
 function NodeWeights(mesh)
     backend = _get_backend(mesh)
     shared = shared_nodes(mesh)
-    # a rank may hold a periodic node without its partner's cells; every rank holds the patch list, so all refuse
-    # before the first collective
-    isnothing(shared) || isempty(connected_patches(mesh)) || throw(ArgumentError(
-        "node values on a distributed mesh with periodic pairs are not supported yet: run in serial"))
-    groups = _periodic_groups(mesh)
+    groups = isnothing(shared) ? _node_groups(mesh) : nothing # on ranks the shared slots join the connections too
     w = NodeWeights(nothing, groups, shared)
     count = KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.nodes))
     unit = fill!(KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.cells)), 1)
@@ -119,25 +114,33 @@ end
 """
     shared_nodes(mesh)
 
-The nodes of `mesh` other ranks hold too, `(; ids, slots, n)`: local node ids, their slot in a
-mesh-wide list of `n` shared nodes; `nothing` on a mesh that is not distributed.
+The nodes of `mesh` other ranks or the far side of a connection hold too, `(; ids, slots, n)`: local node ids, their
+slot in a mesh-wide list of `n`, one slot for nodes joined by connections; `nothing` on a mesh that is not distributed.
 """
 shared_nodes(mesh) = nothing
 
-# nodes joined by the connections of `mesh`, matched across each pair's shift: groups of two or more (four on
-# an edge of a box periodic in two directions), as (ptr, members) on the backend
-function _periodic_groups(mesh)
+# (a, b) of the nodes the connections of `mesh` join, matched across each pair's shift
+function connected_nodes(mesh)
     c = adapt(CPU(), mesh.connections)
-    isempty(c) && return nothing
     coords, ranges, face_nodes = Array(mesh.node_coords), Array(mesh.face_nodes_range), Array(mesh.face_nodes)
-    root = collect(1:length(coords))
+    [(a, argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]]))
+        for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform) for a ∈ face_nodes[ranges[fID]]]
+end
+
+# per item of 1:n, one item standing for all those `pairs` join
+function joined(n, pairs)
+    root = collect(1:n)
     find(a) = root[a] == a ? a : (root[a] = find(root[a]))
-    for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform), a ∈ face_nodes[ranges[fID]]
-        b = argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]])
-        root[find(a)] = find(b)
-    end
+    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
+    find.(1:n)
+end
+
+# the joined nodes in groups of two or more (four on an edge of a box periodic in two directions), as (ptr, members)
+# on the backend
+function _node_groups(mesh)
+    isempty(mesh.connections) && return nothing
     groups = Dict{Int,Vector{Int}}()
-    foreach(a -> push!(get!(groups, find(a), Int[]), a), eachindex(root))
+    foreach(((a, r),) -> push!(get!(groups, r, Int[]), a), enumerate(joined(length(mesh.node_coords), connected_nodes(mesh))))
     members = [g for g ∈ values(groups) if length(g) > 1]
     TI = _get_int(mesh)
     ptr = TI.(cumsum([1; length.(members)]))

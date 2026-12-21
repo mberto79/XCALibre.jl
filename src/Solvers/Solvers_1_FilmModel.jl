@@ -105,8 +105,9 @@ function setup(::FilmPISO, state)
     update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
         boundaries.U, boundaries.h, time, phif_U, profile_factor)
     # the end of a step computes them for the next (start! only for the first)
+    foreach(((n, f),) -> restart_data!(state.region, n, f; oriented=true), (:mdotf => mdotf, :phif_U => phif_U))
     foreach(((n, f),) -> restart_data!(state.region, n, f),
-        (:phif_U => phif_U, :nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
+        (:nu_h => nu_h, :Ph => Ph, :h∇PL => h∇PL, :P_surf => P_surf, :P_surff => P_surff))
 
     (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
         filmVelocityFlux, Df, surfaceFluxDiv, phif, profile_factor, mdotf, filmSurfaceFlux,

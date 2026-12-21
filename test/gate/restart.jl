@@ -160,8 +160,10 @@ end
         write1("heat_steady")
         @test occursin(is_distributed(TB) ? "another mesh (cells:" : "another mesh (cells: 72 there, 144 here)",
             msg(() -> restart("heat_transient_tri")))
-        write1("simple_laminar")
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
+        write1("film")
+        @test oriented("mdotf") && oriented("phif_U") && !oriented("hf")
+        write1("simple_laminar")
         @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1

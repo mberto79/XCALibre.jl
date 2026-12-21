@@ -30,6 +30,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result) of a rate()
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
+    const fluxes::Vector{AbstractField} # the restart data that are face fluxes, signed by the face orientation
     const bound::IdDict{Tuple,AbstractField} # gradients and face views bound on the region, shared by its algorithm and models
     const declarations::Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}} # name => the FieldSpec of each field a model declares
     const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
@@ -39,7 +40,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain, models), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
-    Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[], AbstractField[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
@@ -170,21 +171,23 @@ an algorithm adds its work fields at write time (`output_fields`).
 output!(r::Region, name::Symbol, field) = (push!(r.output, name => field); nothing)
 
 """
-    restart_data!(region, name, field)
+    restart_data!(region, name, field; oriented=false)
 
 Marks `field` (or a tuple of arrays) as state `region` carries from one step to the next, under `name`:
 `snapshot` copies it and `restore!` puts it back. The cell and face fields of the region are restart
 data already; a component marks what else it cannot rebuild (a face flux, the running mean of a monitor).
+`oriented=true` for a face flux: its sign follows the face, so a file that reverses the face negates it.
 Until models declare their fields (stage 7a) the algorithm that allocates such a field marks it.
 """
-function restart_data!(r::Region, name::Symbol, field)
+function restart_data!(r::Region, name::Symbol, field; oriented=false)
     i = findfirst(p -> p.first === name, r.restart)
     taken = !isnothing(i) && r.restart[i].second !== field || haskey(r.fields, name) && r.fields[name] !== field
     taken && throw(ArgumentError("restart data $name: the region has another field of that name; give this one another name"))
     isnothing(i) && push!(r.restart, name => field)
+    oriented && !any(x -> x === field, r.fluxes) && push!(r.fluxes, field)
     nothing
 end
-restart_data!(::Nothing, name, field) = nothing
+restart_data!(::Nothing, name, field; oriented=false) = nothing
 
 # the field marked `name` with restart_data! (the face flux `phi`, a gradient `gradU`), or nothing
 function restart_field(r::Region, name::Symbol)

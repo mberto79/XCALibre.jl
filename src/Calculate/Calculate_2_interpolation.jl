@@ -48,12 +48,14 @@ function interpolate!(v::FaceView)
     nothing
 end
 
-# the boundary faces of φf from a boundary expression, or (nothing) the cell values
-Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) = nothing
+# the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
+Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =
+    isempty(mesh.connections) ? nothing : correct_boundaries!(mesh, φf, φ, (), time)
 function Discretise.correct_boundaries!(mesh, φf, φ, b::Pointwise, time)
     foreach_face(mesh.boundary_cellsID) do f
         @inbounds φf[f] = b[f]
     end
+    correct_boundaries!(mesh, φf, φ, nothing, time)
 end
 
 """

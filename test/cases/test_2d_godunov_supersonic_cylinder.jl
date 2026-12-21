@@ -127,14 +127,14 @@ end
         @testset "LTS + $label" begin
             run_godunov_test(
                 HLLC(), Upwind(), ts,
-                LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=20)
+                LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=20)
             )
         end
     end
 
     @testset "turbulence_dt option" begin
         for rule in (:min, :mean, :max)
-            lts = LocalTimeStepping(maxCo=0.5, turbulence_dt=rule)
+            lts = LocalTimeStepping(max_courant=0.5, turbulence_dt=rule)
             @test isbitstype(typeof(lts))   # needed to pass it to GPU kernels
             run_godunov_test(HLLC(), Upwind(), FEuler(), lts)
         end
@@ -144,7 +144,7 @@ end
     @testset "residuals and force history" begin
         config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK3()), solvers,
             schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev), initial)
-        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(maxCo=0.5)),
+        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(max_courant=0.5)),
             output = nothing, workgroup = workgroup, overwrite = true, progress = false,
             monitors = (Forces(:cylinder; every=Iterations(10)),)))
         for k in (:rho, :rhoU, :rhoE)
@@ -184,7 +184,7 @@ end
                Extrapolated(:top), Extrapolated(:bottom)])
     config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK2()), solvers,
         schemes=fields_schemes(Gauss()), boundaries=BCs, initial=(U = vel, p = p_inf, T = T_inf))
-    runtime = Runtime(iterations=150, dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=50))
+    runtime = Runtime(iterations=150, dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=50))
     sim = run!(Simulation(make_model(mesh_dev), config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
     @test all(isfinite, sim.log.rho.initial_residual)
     @test sim.log.rho.initial_residual[end] < sim.log.rho.initial_residual[1]

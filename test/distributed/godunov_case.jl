@@ -84,7 +84,7 @@ function box_case(mesh; iterations=10, output=nothing)
     config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL{MinMod}(), time_stepping=RK2()),
         solvers=(rho=(convergence=1e-15,), k=tight(), omega=tight()),
         schemes=(U=Schemes(), p=Schemes(), T=Schemes(), k=Schemes(), omega=Schemes()), boundaries=box_bcs(), initial=initial(true))
-    model, config, (; runtime=Runtime(; iterations, dt=LocalTimeStepping(maxCo=0.5)), output, workgroup=64, progress=false)
+    model, config, (; runtime=Runtime(; iterations, dt=LocalTimeStepping(max_courant=0.5)), output, workgroup=64, progress=false)
 end
 
 # difference relative to the largest value of the whole serial field (or history)

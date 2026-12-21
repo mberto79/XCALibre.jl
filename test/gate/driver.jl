@@ -523,6 +523,7 @@ if TB.name === :cpu
         @test_throws XCALibre.Removed08 Schemes(laplacian=Linear())
         @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
         @test_throws XCALibre.Removed08 SIMPLE_MRF()
+        @test_throws "give `max_courant=...`" LocalTimeStepping(maxCo=0.5)
         @test_throws "a rotating zone is a cell group" RotatingZone(:fan; omega=1, axis=(0, 0, 1), radius_outer=0.1)
     end
 end

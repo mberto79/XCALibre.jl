@@ -459,7 +459,7 @@ When each solver is built, rank 0 prints the configuration PETSc received:
 [ Info: PETSc solve [p]: KSP=cg PC=gamg atol=1.0e-6 rtol=0.01 itmax=1000 pc_gamg_agg_nsmooths=1 mg_levels_ksp_type=richardson ...
 ```
 
-The `petsc_options` keyword of `run!` passes a raw PETSc options string, which reaches every
+The `petsc_options` keyword of `Simulation` passes a raw PETSc options string, which reaches every
 solve. Use it for anything the list above does not cover. It overrides the mapped types, and it
 also names a type for a solver or preconditioner that has no mapping:
 

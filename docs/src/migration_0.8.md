@@ -89,7 +89,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 |---|---|
 | `Runtime(iterations=n, time_step=dt, write_interval=w)` | `Runtime(iterations=n, dt=dt)` with `Simulation(...; output = Output(every = Iterations(w)))`; `output = nothing` writes nothing. A steady run takes no `dt` |
 | `AdaptiveTimeStepping(...)` | `Runtime(dt = Adaptive(initial=dt0, max_courant=Co))` |
-| `LocalTimeStepping(...)` | `Runtime(dt = LocalTimeStepping(maxCo=..., ...))` |
+| `LocalTimeStepping(...)`, `LocalTimeStepping(maxCo=..., startCo=...)` | `Runtime(dt = LocalTimeStepping(max_courant=..., start_courant=...))` |
 | `run!(model, config; outer_loops=n)` | `Runtime(outer_loops = n)` |
 | `residuals = run!(model, config)` | `sim = run!(Simulation(model, config; runtime, output, workgroup))` |
 | `simple!(model, config)`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `multiphase!`, `filmModel!` | `run!(Simulation(model, config; ...))` with the algorithm in `Configuration` |

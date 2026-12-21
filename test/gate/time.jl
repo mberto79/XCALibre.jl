@@ -47,7 +47,7 @@ function ts_case(mode, U; time=Transient())
 end
 
 adaptive(; kw...) = Adaptive(; initial=0.01, max_courant=1.0, kw...)
-lts(rule=:min) = LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=4, turbulence_dt=rule)
+lts(rule=:min) = LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=4, turbulence_dt=rule)
 const CO = (ConvectiveCo(),)
 
 # mode, criteria, keywords, |U|, iteration, then the expected dt and Courant numbers (at the dt before the update)

@@ -37,8 +37,8 @@ end
 cases = [
     "global dt, FEuler, CFL 0.5" => (FEuler(), Adaptive(initial=1e-7, max_courant=0.5)),
     "global dt, RK2, CFL 0.5"    => (RK2(),    Adaptive(initial=1e-7, max_courant=0.5)),
-    "LTS, RK2, CFL 0.5"          => (RK2(),    LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=200)),
-    "LTS, RK3, CFL 1.0"          => (RK3(),    LocalTimeStepping(maxCo=1.0, startCo=0.1, ramp=200)),
+    "LTS, RK2, CFL 0.5"          => (RK2(),    LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=200)),
+    "LTS, RK3, CFL 1.0"          => (RK3(),    LocalTimeStepping(max_courant=1.0, start_courant=0.1, ramp=200)),
 ]
 for (name, (ts, ad)) in cases
     t = @elapsed res = run_case(ts, ad)

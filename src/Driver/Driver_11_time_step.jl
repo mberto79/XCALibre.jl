@@ -142,11 +142,11 @@ function update_dt!(ctrl, a::Adaptive, model, iteration)
     set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.max_grow)))
 end
 
-# cell steps cfl/λ, Courant number ramped from startCo to maxCo
+# cell steps cfl/λ, Courant number ramped from start_courant to max_courant
 function update_dt!(ctrl, a::LocalTimeStepping, model, iteration)
     TF = typeof(ctrl.dt)
     frac = a.ramp > 0 ? min(one(TF), TF(iteration - 1) / TF(a.ramp)) : one(TF)
-    cfl = TF(a.startCo + (a.maxCo - a.startCo) * frac)
+    cfl = TF(a.start_courant + (a.max_courant - a.start_courant) * frac)
     rate = ctrl.rate
     @. rate = cfl / (rate + TF(1e-30))
     ctrl.dt = cfl / (ctrl.max_rate[1] + TF(1e-30))

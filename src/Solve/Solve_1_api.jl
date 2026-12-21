@@ -141,7 +141,7 @@ struct MeanDt end
 struct MaxDt end
 
 """
-    LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
+    LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min)
 
 Local (per-cell) pseudo-time stepping for the explicit density-based solver
 (`Godunov()`). Pass it to `Runtime` as `dt` to converge
@@ -152,15 +152,15 @@ converged run does not depend on `dt` and the iterations are not a time history.
 
 # Input arguments
 
-- `maxCo::AbstractFloat`: Courant number of the cells (final value of the ramp).
-- `startCo::AbstractFloat`: Courant number of the first iteration.
+- `max_courant::AbstractFloat`: Courant number of the cells (final value of the ramp).
+- `start_courant::AbstractFloat`: Courant number of the first iteration.
 - `ramp::Integer`: number of iterations over which the Courant number grows linearly from
-  `startCo` to `maxCo` (`0` = no ramp). Useful to start from a uniform field.
+  `start_courant` to `max_courant` (`0` = no ramp). Useful to start from a uniform field.
 - `turbulence_dt::Symbol`: the implicit turbulence equations take one time step, the `:min` (default), `:mean` or `:max` of the cell time steps of the iteration.
 """
 struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
-    maxCo::F
-    startCo::F
+    max_courant::F
+    start_courant::F
     ramp::I
     turbulence_dt::R
 end
@@ -169,8 +169,12 @@ _turbulence_dt_rule(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() :
     throw(ArgumentError("`turbulence_dt` must be :min, :mean or :max, got :$s"))
 _turbulence_dt_rule(r::Union{MinDt,MeanDt,MaxDt}) = r
 
-function LocalTimeStepping(; maxCo=1.0, startCo=maxCo, ramp=0, turbulence_dt=:min)
-    LocalTimeStepping(float(maxCo), float(startCo), Int(ramp), _turbulence_dt_rule(turbulence_dt))
+function LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min, kwargs...)
+    for (old, new) in (:maxCo => :max_courant, :startCo => :start_courant)
+        haskey(kwargs, old) && throw(Removed08("LocalTimeStepping($old=...)", "give `$new=...`, named as in `Adaptive`"))
+    end
+    isempty(kwargs) || throw(ArgumentError("LocalTimeStepping has no keyword $(join(keys(kwargs), ", "))"))
+    LocalTimeStepping(float(max_courant), float(start_courant), Int(ramp), _turbulence_dt_rule(turbulence_dt))
 end
 
 # pseudo-time: every iteration sets dt from the cell steps before it is used

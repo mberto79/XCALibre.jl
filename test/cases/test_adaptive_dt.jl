@@ -1,4 +1,4 @@
-# Three cases (fixed dt; adaptive maxCo=0.25,0.5), iteration counts chosen so each ends near t=2.5 s.
+# Three cases (fixed dt; adaptive max_courant=0.25,0.5), iteration counts chosen so each ends near t=2.5 s.
 # Checks the mean outlet velocity magnitude is the same across cases despite different dt.
 
 

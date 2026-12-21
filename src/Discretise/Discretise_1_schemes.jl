@@ -203,6 +203,14 @@ end
 @inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
 @inline _explicit_sum(parts::Tuple, args...) =
     _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
+# the explicit flux of a Laplacian's parts as its last assembly gave it (a stored non-orthogonal correction is read
+# back: recomputed in another kernel it may round differently), for the face flux of the solved equation
+@inline assembled_flux(p::NonOrthogonal{G,Nothing}, t, cells, faces, fID) where G = explicit_flux(p, t, cells, faces, fID, 0)
+@inline assembled_flux(p::NonOrthogonal, t, cells, faces, fID) = @inbounds p.store[fID]
+@inline assembled_flux(p, t, cells, faces, fID) = explicit_flux(p, t, cells, faces, fID, 0)
+@inline _assembled_sum(::Union{Nothing,Tuple{}}, args...) = nothing
+@inline _assembled_sum(parts::Tuple, args...) =
+    _add_flux(assembled_flux(first(parts), args...), _assembled_sum(Base.tail(parts), args...))
 @inline _add_flux(a, b) = a + b
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b

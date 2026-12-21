@@ -92,9 +92,8 @@ function iterate!(solver::Bound{<:CPISO})
         solve!(p_eqn; reference=pref)
 
         # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-        params(model.flow) isa Compressible && (interpolate!(pface);
-            add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
+        params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=i == inner_loops)
         @. rho.values = _density(Psi.values*p0.values + chi.values*(p.values - p0.values)) # continuity's
         face_density!(solver)
     end

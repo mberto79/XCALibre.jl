@@ -22,8 +22,6 @@ function potential_flow!(
     potential_BCs = map(boundaries.p) do bc
         _potential_boundary(bc, zero(TF))
     end
-    potential_boundaries = (; boundaries..., p=potential_BCs)
-    potential_config = @set config.boundaries = potential_boundaries
 
     Phi = ScalarField(mesh)
     divphi = ScalarField(mesh)
@@ -46,7 +44,7 @@ function potential_flow!(
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
-    correct_mass_flux!(phif, Phi_eqn, potential_config)
+    correct_mass_flux!(phif, Phi_eqn, boundaries.U)
     moments = KernelAbstractions.allocate(backend, TF, length(mesh.cells), 9)
     reconstruct!(mesh, U, phif, moments)
     # a ghost cell has only part of its face list, so its reconstructed value is local-only

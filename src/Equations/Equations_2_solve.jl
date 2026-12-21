@@ -231,3 +231,20 @@ end
         )
     end
 end
+
+# NEW SECTION: cell views and face fluxes of a solved equation
+
+Solve.diagonal(e::Equation) = diagonal(e.eqn)
+Solve.row_sum(e::Equation) = row_sum(e.eqn)
+Solve.neighbour_sum(e::Equation, φ) = neighbour_sum(e.eqn, φ)
+Solve.rhs(e::Equation) = rhs(e.eqn)
+
+"""
+    add_flux!(flux, term, eqn::Equation; fixed=())
+
+Adds the face flux of the bound Laplacian `term` of the solved equation `eqn` at its unknown's values: the
+laws and connections of `eqn`'s conditions at its clock's time, lagged values from the cell values before the
+solve; `fixed` the conditions whose `fixes_value` keeps a lagged law from changing the flux (the velocity's).
+"""
+Calculate.add_flux!(flux, term, e::Equation; fixed=()) =
+    add_flux!(flux, term, e.mesh, e.bcs, e.clock.time; previous=e.reference, fixed)

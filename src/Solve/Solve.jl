@@ -2,6 +2,7 @@ module Solve
 
 using Adapt
 using Krylov
+using StaticArrays: SVector
 using Statistics
 using SparseArrays
 using LinearOperators
@@ -35,6 +36,7 @@ include("Solve_1_Krylov_solvers.jl")
 include("Solve_1_mixed_precision.jl")
 include("Solve_1_run_control.jl")
 include("Solve_1_api.jl")
+include("Solve_2_matrix_views.jl")
 include("AMG/AMG.jl")
 include("Solve_3_preconditioner_table.jl")
 

@@ -338,12 +338,12 @@ end
     cross_diffusion(p.K[fP], faces.normal[fID], w*p.grad[cID] + (one(w) - w)*p.grad[pcID], faces.area[fID])
 end
 
-# the pair's flux of a Laplacian term into cellID, as the periodic matrix row and explicit parts give it
+# the pair's flux of a Laplacian term into cellID, as the periodic matrix row (its coefficient's rounding too) and explicit parts give it
 @inline function face_flux(term::Operator{F,P,I,<:Laplacian}, bc::Union{PeriodicParent,Periodic}, cells, faces, cID, fID, i) where {F,P,I}
     fP, cP, cC = _periodic_pair(bc, faces, cID, fID, i)
     Ef_mag, Δ = connection_distance(faces, cells, fP, cP, cC, bc.value.transform)
     across = bc isa PeriodicParent ? cC : cP
-    _add_flux(term.flux[fP]*(Ef_mag/Δ)*(term.phi[across] - term.phi[cID]),
+    _add_flux((term.flux[fP]*Ef_mag)/Δ*(term.phi[across] - term.phi[cID]),
         _explicit_sum(term.grad, term, bc, cells, faces, cID, fID, i))
 end
 

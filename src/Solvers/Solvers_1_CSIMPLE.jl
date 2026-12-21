@@ -107,7 +107,8 @@ function setup(algorithm::SteadyCompressible, state)
     Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    (; base..., pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface)
+    consistent = algorithm isa CSIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)
+    (; base..., pf, S, rDt, Psi, Uface, Hvface, div_Hv, pface, consistent...)
 end
 
 # density and face mass flux from the state equation, then what the first iteration reads
@@ -167,9 +168,8 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     solve!(p_eqn; reference=pref)
 
     # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-    params(model.flow) isa Compressible && (interpolate!(pface);
-        add_pressure_convection_flux!(p_eqn.mesh, mdotf, pconv, p, pf, schemes.p.divergence))
-    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config)
+    params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
+    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, boundaries.U)
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 
     last_pass(solver) || return nothing
@@ -185,11 +185,11 @@ consistent_faces!(::CSIMPLE, solver) = nothing
 consistent_cells!(::CSIMPLE, solver) = nothing
 consistent_diagonal!(::CSIMPLEC, s) = consistent_inverse_diagonal!(s.rDt, s.rD, s.U_eqn)
 function consistent_faces!(::CSIMPLEC, s)
-    (; model, mdotf, rDt, rD, p, pf, pface) = s
+    (; model, mdotf, pface, ΔrDf, ∇ₙp) = s
     params(model.flow) isa Compressible || interpolate!(pface) # the compressible flux already did
-    consistent_flux!(pface.mesh, mdotf, model.material.rhof, rDt, rD, p, pf)
+    consistent_flux!(mdotf, model.material.rhof, ΔrDf, ∇ₙp)
 end
-consistent_cells!(::CSIMPLEC, s) = consistent_H!(s.Hv, s.rDt, s.rD, s.∇p, s.config)
+consistent_cells!(::CSIMPLEC, s) = consistent_H!(s.Hv, s.rDt, s.rD, s.∇p)
 
 function update_density!(solver::Bound{<:SteadyCompressible})
     (; model, Psi, Psif, p, pf) = solver

@@ -30,6 +30,7 @@ function dense(A)
     M
 end
 interior(mesh) = setdiff(eachindex(mesh.cells), mesh.boundary_cellsID)
+cells(v) = [v[i] for i ∈ 1:length(v)] # values of a lazy field
 
 const SECOND = (LinearUpwind(), Limited(LinearUpwind()), LUSTDC(), LUSTLU())
 const TRI = test_mesh_2d(10, 8; jitter=0.2, cells=:tri)
@@ -275,6 +276,41 @@ if TB.name === :cpu
         Ap, bp = system(1)
         @test maximum(abs, Am - A) < 1e-12 && maximum(abs, bm - b) < 1e-12
         @test Ap == -Am && bp == -bm
+    end
+
+    @testset "matrix views and term face fluxes: per cell Σ ns F_f = A φ - b (σ = ±1, corrected, every law kind)" begin
+        mesh = test_mesh_2d(6, 5; skew=0.4)
+        bcs = bind_patches((φ=[Dirichlet(:left, 2.0), Neumann(:right, 0.7), Dirichlet(:bottom, 1.0), Zerogradient(:top)],), mesh).φ
+        function sums(F) # cell_faces lists interior faces only
+            S = [sum(mesh.cell_nsign[k]*F[mesh.cell_faces[k]] for k ∈ mesh.cell_faces_range[i]; init=0.0) for i ∈ eachindex(mesh.cells)]
+            foreach(f -> S[mesh.boundary_cellsID[f]] += F[f], eachindex(mesh.boundary_cellsID))
+            S
+        end
+        for σ ∈ (1, -1)
+            φ = ScalarField(mesh); initialise!(mesh, φ, φwave)
+            Γ = FaceScalarField(mesh); Γ.values .= 1 .+ 0.5rand(length(Γ))
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0)
+            lap = Laplacian(Γ, φ)
+            e = Equation((σ > 0 ? lap : -lap) == 0; name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=Corrected()),
+                runtime=Runtime(iterations=1), grad=Grad(φ; mesh, bcs), relaxation=nothing)
+            EQ._assemble!(e, ())
+            apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
+            A, b = dense(e.eqn.equation.A), e.eqn.equation.b
+            @test cells(diagonal(e)) == [A[i, i] for i ∈ axes(A, 1)] && cells(row_sum(e)) ≈ vec(sum(A; dims=2)) && rhs(e) === b
+            @test cells(neighbour_sum(e, φ)) ≈ (A - Diagonal(A))*φ.values
+            F = FaceScalarField(mesh)
+            add_flux!(F, XCALibre.ModelFramework.find_term(Laplacian, e), e)
+            @test sums(F) ≈ A*φ.values - b
+        end
+    end
+
+    @testset "normal gradient of a linear field: (a⋅n)|S| on every face of an orthogonal mesh" begin
+        mesh = test_mesh_2d(5, 4)
+        a = SVector(0.3, -1.2, 0.0)
+        φ = ScalarField(mesh); φ.values .= [a⋅c for c ∈ mesh.cells.centre]
+        v = FaceView(φ; mesh)
+        v.result.values .= [a⋅c for c ∈ mesh.faces.centre]
+        @test cells(NormalGradient(v)) ≈ [a⋅n*A for (n, A) ∈ zip(mesh.faces.normal, mesh.faces.area)]
     end
 
     # φ = sin πx' sin πy, x' = x - s y, vanishes on the sheared square: its tangential gradient there is zero

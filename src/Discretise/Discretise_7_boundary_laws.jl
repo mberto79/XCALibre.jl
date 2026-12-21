@@ -318,7 +318,7 @@ fixes_value(::AbstractNeumann) = false
     ap = σ*(-(Γ*face.area/face.delta))
     ap*(φP - r.value)
 end
-@inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = -(Γ*face.area*r.g)
+@inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = σ*(Γ*face.area*r.g)
 @inline function boundary_flux(::LaggedValue, face, σ, Γ, φP, φ_prev, adjustable)
     adjustable || return nothing
     ap = σ*(-(Γ*face.area/face.delta))

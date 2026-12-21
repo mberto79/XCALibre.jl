@@ -241,7 +241,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
         solve!(p_eqn; reference=pref)
 
-        correct_mass_flux!(mdotf, p_eqn, config)
+        correct_mass_flux!(mdotf, p_eqn, boundaries.U)
         face_term!(mesh, ∇p_rghf_deconstructed, jump_flux, boundaries.p_rgh, p_jump) # Rhie-Chow face pressure gradient
         @. ∇p_rghf_deconstructed = (phi_gf - (∇p_rghf_deconstructed*rDf + correction))/(rDf + eps(eltype(rDf.values)))
         reconstruct!(mesh, ∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments)

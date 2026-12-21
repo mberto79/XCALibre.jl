@@ -34,68 +34,35 @@ Base.@propagate_inbounds _relative(ϕ, frame, i) = ϕ - frame[i]
 Base.@propagate_inbounds _times(ϕ, rhof, i) = ϕ*rhof[i]
 
 
-volumes(mesh) = [mesh.cells[i].volume for i ∈ eachindex(mesh.cells)]
-
 # INVERSE DIAGONAL CALCULATION
 
 # SIMPLEC (SIMPLE, CSIMPLE): rDt = V/(a_P + Σ a_N) does not shrink with the velocity relaxation
 # like rD = V/a_P; rows whose sum is not clearly positive keep rD; ghosts stale until the exchange
 function consistent_inverse_diagonal!(rDt, rD, U_eqn::Equation)
-    (; A, diag_nz) = U_eqn.eqn.equation
-    nzval, colval, rowptr = get_sparse_fields(A)
-    launch!(_consistent_inverse_diagonal!, length(rDt),
-        rDt, rD, nzval, rowptr, diag_nz, U_eqn.mesh.cells)
+    V, aP, Σa = U_eqn.mesh.cell_volume, diagonal(U_eqn), row_sum(U_eqn)
+    foreach_cell(rDt) do i
+        s = Σa[i]
+        rDt[i] = s > aP[i]/1000 ? V[i]/s : rD[i]
+    end
     exchange!(U_eqn.mesh, rDt)
 end
 
-@kernel function _consistent_inverse_diagonal!(rDt, rD, nzval, rowptr, diag_nz, cells)
-    i = @index(Global)
-    @inbounds begin
-        rowsum = zero(eltype(nzval))
-        for k ∈ rowptr[i]:(rowptr[i+1] - 1)
-            rowsum += nzval[k]
-        end
-        aP = nzval[diag_nz[i]]
-        rDt[i] = rowsum > aP/1000 ? cells[i].volume/rowsum : rD[i]
+# Face part of the consistent correction, ρ_f (rDt - rD)_f (p_N - p_P) gDiff: `ΔrDf` the face view of rDt - rD,
+# `∇ₙp` the normal gradient of p with its boundary values; rhof = nothing for incompressible (volumetric) fluxes
+function consistent_flux!(mdotf, rhof, ΔrDf, ∇ₙp)
+    interpolate!(ΔrDf)
+    foreach_face(mdotf) do f
+        mdotf[f] += _face_rho(rhof, f)*ΔrDf[f]*∇ₙp[f]
     end
 end
 
-# Face part of the consistent correction, ρ_f (rDt - rD)_f (p_N - p_P) gDiff_f, with the face
-# coefficient of the pressure Laplacian; boundary faces use the owner cell and the boundary
-# pressure in pf. rhof = nothing for incompressible (volumetric) fluxes.
-function consistent_flux!(mesh, mdotf, rhof, rDt, rD, p, pf)
-    (; faces, boundary_cellsID, face_gDiff) = mesh
-    launch!(_consistent_flux!, length(mdotf),
-        mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
-end
-
-@kernel function _consistent_flux!(mdotf, rhof, rDt, rD, p, pf, faces, boundary_cellsID, face_gDiff)
-    fID = @index(Global)
-    @uniform begin
-        n_bfaces = length(boundary_cellsID)
-    end
-    @inbounds begin
-        (; ownerCells, weight) = faces[fID]
-        rho = _face_rho(rhof, fID, weight)
-        if fID <= n_bfaces
-            c = boundary_cellsID[fID]
-            mdotf[fID] += rho*(rDt[c] - rD[c])*(pf[fID] - p[c])*face_gDiff[fID]
-        else
-            c1, c2 = ownerCells
-            drD = weight*(rDt[c1] - rD[c1]) + (one(weight) - weight)*(rDt[c2] - rD[c2])
-            mdotf[fID] += rho*drD*(p[c2] - p[c1])*face_gDiff[fID]
-        end
-    end
-end
-
-@inline _face_rho(rhof, fID, w) = rhof[fID]
-@inline _face_rho(::Nothing, fID, w) = one(w)
+@inline _face_rho(rhof, f) = rhof[f]
+@inline _face_rho(::Nothing, f) = true
 
 # Cell part of the consistent correction, H/a_P + (rDt - rD) ∇p, so that U = Hv - rDt ∇p.
-function consistent_H!(Hv, rDt, rD, ∇p, config)
-    gradp = ∇p.result
+function consistent_H!(Hv, rDt, rD, ∇p)
     foreach_cell(rD) do i
-        Hv[i] = Hv[i] + (rDt[i] - rD[i])*gradp[i]
+        Hv[i] = Hv[i] + (rDt[i] - rD[i])*∇p[i]
     end
 end
 
@@ -193,26 +160,13 @@ end
 
 `rD = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
 """
-inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal_owned!(rD, eqn); exchange!(eqn.mesh, rD); nothing)
+inverse_diagonal!(rD::ScalarField, eqn::Equation) = (_inverse_diagonal!(rD, eqn); exchange!(eqn.mesh, rD); nothing)
 
-function _inverse_diagonal_owned!(rD, eqn::Equation)
-    (; A, diag_nz) = eqn.eqn.equation
-    nzval, colval, rowptr = get_sparse_fields(A)
-    launch!(_inverse_diagonal!, length(rD), rD, nzval, colval, rowptr, diag_nz, eqn.mesh.cells)
-end
-
-@kernel function _inverse_diagonal!(rD, nzval, colval, rowptr, diag_nz, cells)
-    i = @index(Global)
-
-    @uniform begin
-        (; values) = rD
-    end
-
-    @inbounds begin
-        idx = diag_nz[i]
-        D = nzval[idx]
-        (; volume) = cells[i]
-        values[i] = volume / D
+# owned and ghost rows alike; the exchange makes the ghosts the owners' values
+function _inverse_diagonal!(rD, eqn::Equation)
+    V, aP = eqn.mesh.cell_volume, diagonal(eqn)
+    foreach_cell(rD) do i
+        rD[i] = V[i]/aP[i]
     end
 end
 
@@ -226,8 +180,8 @@ function face_coefficient!(rDf, rD, U_eqn, bcs)
 end
 
 # the face flux from the unrelaxed pressure solution, the velocity from the relaxed one
-function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=false)
-    correct_mass_flux!(mdotf, p_eqn, config)
+function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, Ubcs; final=false)
+    correct_mass_flux!(mdotf, p_eqn, Ubcs)
     relax!(p_eqn; final)
     grad!(∇p)
     correct_velocity!(U, Hv, ∇p, rD)
@@ -236,24 +190,8 @@ end
 ## VELOCITY CORRECTION
 
 # ghost U needs no exchange: Hv, ∇p and rD are exchanged and the update is pointwise
-correct_velocity!(U, Hv, ∇p, rD) = launch!(_correct_velocity!, length(U), U, Hv, ∇p, rD)
-
-@kernel function _correct_velocity!(U, Hv, ∇p, rD)
-    i = @index(Global)
-
-    @uniform begin
-        Ux, Uy, Uz = U.x, U.y, U.z
-        Hvx, Hvy, Hvz = Hv.x, Hv.y, Hv.z
-        dpdx, dpdy, dpdz = ∇p.x, ∇p.y, ∇p.z
-        rDvalues = rD.values
-    end
-
-    @inbounds begin
-        rDvalues_i = rDvalues[i]
-        Ux[i] = Hvx[i] - dpdx[i] * rDvalues_i
-        Uy[i] = Hvy[i] - dpdy[i] * rDvalues_i
-        Uz[i] = Hvz[i] - dpdz[i] * rDvalues_i
-    end
+correct_velocity!(U, Hv, ∇p, rD) = foreach_cell(U) do i
+    U[i] = Hv[i] - ∇p[i]*rD[i]
 end
 
 """
@@ -264,60 +202,19 @@ end
 source and the current velocity. The three-argument form also sets `rD = V/a_P` and exchanges
 both in one message.
 """
-H!(Hv, U_eqn::Equation) = (_H_owned!(Hv, U_eqn); exchange!(U_eqn.mesh, Hv); nothing)
+H!(Hv, U_eqn::Equation) = (_H!(Hv, U_eqn); exchange!(U_eqn.mesh, Hv); nothing)
 function H!(Hv, rD::ScalarField, U_eqn::Equation)
-    _inverse_diagonal_owned!(rD, U_eqn)
-    _H_owned!(Hv, U_eqn)
+    _inverse_diagonal!(rD, U_eqn)
+    _H!(Hv, U_eqn)
     exchange!(U_eqn.mesh, (rD, Hv))
     nothing
 end
 
-function _H_owned!(Hv, U_eqn::Equation)
-    (; cells, cell_neighbours) = U_eqn.mesh
-    (; A, bx, by, bz, diag_nz) = U_eqn.eqn.equation
-    nzval, colval, rowptr = get_sparse_fields(A)
-    launch!(_H!, length(cells), cells, cell_neighbours,
-        nzval, rowptr, colval, diag_nz, bx, by, bz, U_eqn.unknown, Hv)
-end
-
-# Pressure correction kernel
-@kernel function _H!(cells::AbstractArray{Cell{TF,SV,UR}}, cell_neighbours,
-    nzval, rowptr, colval, diag_nz, bx, by, bz, U, Hv) where {TF,SV,UR}
-    i = @index(Global)
-
-    @uniform begin
-        Ux, Uy, Uz = U.x, U.y, U.z
-        Hx, Hy, Hz = Hv.x, Hv.y, Hv.z
-    end
-
-    sumx = zero(TF)
-    sumy = zero(TF)
-    sumz = zero(TF)
-
-    @inbounds begin
-
-        start_index = rowptr[i]
-        end_index = rowptr[i+1] - 1
-        for nzi ∈ start_index:end_index
-            nID = colval[nzi]
-            val = nzval[nzi]
-            sumx += val * Ux[nID]
-            sumy += val * Uy[nID]
-            sumz += val * Uz[nID]
-        end
-
-        DIndex = diag_nz[i]
-
-        # remove diagonal contribution
-        D = nzval[DIndex]
-        sumx -= D*Ux[i]
-        sumy -= D*Uy[i]
-        sumz -= D*Uz[i]
-
-        rD = one(D)/D
-        Hx[i] = (bx[i] - sumx)*rD
-        Hy[i] = (by[i] - sumy)*rD
-        Hz[i] = (bz[i] - sumz)*rD
+# H/a_P = (b - Σ_N a_N U_N)/a_P
+function _H!(Hv, U_eqn::Equation)
+    b, ΣN, aP = rhs(U_eqn), neighbour_sum(U_eqn, U_eqn.unknown), diagonal(U_eqn)
+    foreach_cell(Hv) do i
+        Hv[i] = (b[i] - ΣN[i])*inv(aP[i])
     end
 end
 
@@ -342,27 +239,4 @@ distributed_ready(A::Type{<:AbstractAlgorithm}, d::Declared) = distributed_ready
 function unready_models(A::Type{<:AbstractAlgorithm}, model::Physics)
     parts = (flow=model.flow, material=model.material, turbulence=model.turbulence, energy=model.energy)
     Tuple("the $(nameof(typeof(params(m)))) $kind model" for (kind, m) ∈ pairs(parts) if !distributed_ready(A, m))
-end
-
-# Adds pconv_f p_f to mdotf with the face pressure of the scheme that discretises
-# Divergence(pconv, p) in the pressure matrix, so mdotf is the flux the pressure equation balances.
-# Boundary faces take the boundary pressure pf, as the matrix does.
-function add_pressure_convection_flux!(mesh, mdotf, pconv, p, pf, scheme::AbstractScheme)
-    isempty(requires(scheme)) || throw(ArgumentError(
-        "the pressure divergence scheme $(typeof(scheme)) needs a cell gradient of p, which the pressure equation does not compute"))
-    (; cells, faces, boundary_cellsID) = mesh
-    n_bfaces = length(boundary_cellsID)
-    @views @. mdotf.values[1:n_bfaces] += pconv.values[1:n_bfaces]*pf.values[1:n_bfaces]
-    launch!(_add_pressure_convection_flux!, length(faces) - n_bfaces,
-        mdotf, pconv, p, cells, faces, scheme, n_bfaces)
-end
-
-@kernel function _add_pressure_convection_flux!(mdotf, pconv, p, cells, faces, scheme, n_bfaces)
-    i = @index(Global)
-    fID = i + n_bfaces
-    @inbounds begin
-        cID1, cID2 = faces.ownerCells[fID]
-        F = pconv[fID]
-        mdotf[fID] += F*face_value(scheme, OrientedFace(faces, cells, fID, Int8(1)), F, CellPair(p, nothing, cID1, cID2))
-    end
 end

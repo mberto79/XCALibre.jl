@@ -62,7 +62,7 @@ function iterate!(solver::Bound{<:PISO})
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, config; final=i == inner_loops)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=i == inner_loops)
     end
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
 

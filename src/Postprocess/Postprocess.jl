@@ -11,6 +11,7 @@ using Adapt
 using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.Fields: parts
 using XCALibre.Calculate
 using XCALibre.Discretise
 using XCALibre.Discretise: boundary_stress

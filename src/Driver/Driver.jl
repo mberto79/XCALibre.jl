@@ -9,6 +9,7 @@ using XCALibre.Multithread
 import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.Fields: parts
 using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
 import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
@@ -16,6 +17,7 @@ using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSl
 using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source, next_rate,
     previous_levels, AlphaScheme, step_alphas, advance
 using XCALibre.Solve
+using XCALibre.Calculate: surface_sum!
 using XCALibre.Solve: MinDt, MeanDt, MaxDt, AdaptiveTimeStepping
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names

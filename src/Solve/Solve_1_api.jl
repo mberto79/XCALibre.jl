@@ -429,11 +429,11 @@ end
 Explicit under-relaxation `phi = phi0 + alpha*(phi - phi0)` on `mesh`; ghost cells are exchanged.
 """
 function relax!(mesh, phi, phi0, alpha)
-    launch!(explicit_relaxation_kernel!, length(phi), phi, phi0, alpha)
+    launch!(explicit_relaxation!, length(phi), phi, phi0, alpha)
     exchange!(mesh, phi)
 end
 
-@kernel function explicit_relaxation_kernel!(phi, phi0, alpha)
+@kernel function explicit_relaxation!(phi, phi0, alpha)
     i = @index(Global)
 
     @inbounds begin
@@ -454,10 +454,10 @@ function implicit_relaxation!(
     nzval = _nzval(A)
     diag_nz = phiEqn.equation.diag_nz
 
-    launch!(implicit_relaxation_kernel!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
+    launch!(_relax_diagonal!, length(b), colval, rowptr, nzval, diag_nz, b, field, alpha)
 end
 
-@kernel function implicit_relaxation_kernel!(colval, rowptr, nzval, diag_nz, b, field, alpha)
+@kernel function _relax_diagonal!(colval, rowptr, nzval, diag_nz, b, field, alpha)
     i = @index(Global)
     
     @inbounds begin

@@ -3,7 +3,7 @@
 Stores all fluid-specific constants required for the Helmholtz Equation of State,
 ancillary equations, and associated property calculations.
 """
-struct HelmholtzFluidConstants{T<:AbstractFloat,V<:AbstractVector}
+struct HelmholtzFluidConstants{T<:Real,V<:AbstractVector}
     T_c::T
     rho_c::T
     R_univ::T
@@ -32,63 +32,63 @@ Adapt.@adapt_structure HelmholtzFluidConstants
 
 ### Lambdas - functions that are useful for quick calculations of various properties
 
-function lambda_0_01(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_0_01(δ::F, τ::F, constants, fluid) where F <:Real
     return δ * d_alpha_0_d_delta(δ, τ, constants, fluid)
 end
-function lambda_0_02(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_0_02(δ::F, τ::F, constants, fluid) where F <:Real
     return (δ^2) * d2_alpha_0_d_delta2(δ, τ, constants, fluid)
 end
 
-function lambda_0_10(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_0_10(δ::F, τ::F, constants, fluid) where F <:Real
     return τ * d_alpha_0_d_tau(δ, τ, constants, fluid)
 end
-function lambda_0_20(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_0_20(δ::F, τ::F, constants, fluid) where F <:Real
     return (τ^2) * d2_alpha_0_d_tau2(δ, τ, constants, fluid)
 end
 
-function lambda_0_11(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_0_11(δ::F, τ::F, constants, fluid) where F <:Real
     return zero(F) # delta * tau * d2alpha_0 / ddelta*dtau
 end
 
 
 
 
-function lambda_r_01(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_r_01(δ::F, τ::F, constants, fluid) where F <:Real
     return δ * d_alpha_r_d_delta(δ, τ, constants, fluid)
 end
-function lambda_r_02(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_r_02(δ::F, τ::F, constants, fluid) where F <:Real
     return (δ^2) * d2_alpha_r_d_delta2(δ, τ, constants, fluid)
 end
 
-function lambda_r_10(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_r_10(δ::F, τ::F, constants, fluid) where F <:Real
     return τ * d_alpha_r_d_tau(δ, τ, constants, fluid)
 end
-function lambda_r_20(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_r_20(δ::F, τ::F, constants, fluid) where F <:Real
     return (τ^2) * d2_alpha_r_d_tau2(δ, τ, constants, fluid)
 end
 
-function lambda_r_11(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_r_11(δ::F, τ::F, constants, fluid) where F <:Real
     return δ * τ * d2_alpha_r_d_delta_d_tau(δ, τ, constants, fluid)
 end
 
 
 
 
-function lambda_total_01(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_total_01(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_01(δ, τ, constants, fluid) + lambda_r_01(δ, τ, constants, fluid)
 end
-function lambda_total_02(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_total_02(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_02(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
 end
 
-function lambda_total_10(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_total_10(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_10(δ, τ, constants, fluid) + lambda_r_10(δ, τ, constants, fluid)
 end
-function lambda_total_20(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_total_20(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_20(δ, τ, constants, fluid) + lambda_r_20(δ, τ, constants, fluid)
 end
 
-function lambda_total_11(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function lambda_total_11(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_11(δ, τ, constants, fluid) + lambda_r_11(δ, τ, constants, fluid)
 end
 
@@ -96,7 +96,7 @@ end
 ### CORE CALCULATIONS SECTION
 
 """Computes pressure (in Pa) for a given temperature (K) and molar density (mol/m^3)."""
-function compute_pressure(T::F, rho::F, constants, fluid) where F <: AbstractFloat
+function compute_pressure(T::F, rho::F, constants, fluid) where F <:Real
     (; T_c, rho_c, R_univ) = constants
     τ = T_c / T
     δ = rho / rho_c
@@ -106,13 +106,13 @@ function compute_pressure(T::F, rho::F, constants, fluid) where F <: AbstractFlo
 end
 
 """Computes the isochoric (constant volume) heat capacity in J/(mol*K)."""
-function c_v(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function c_v(δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     return -R_univ * lambda_total_20(δ, τ, constants, fluid)
 end
 
 """Computes the isobaric (constant pressure) heat capacity in J/(mol*K)."""
-function c_p(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function c_p(δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     cv_term = c_v(δ, τ, constants, fluid)
     numerator = (one(F) + lambda_total_01(δ, τ, constants, fluid) - lambda_total_11(δ, τ, constants, fluid))^2
@@ -121,7 +121,7 @@ function c_p(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
 end
 
 """Computes the isothermal compressibility in 1/Pa (required for thermal conductivity computation)."""
-function k_T(T::F, rho::F, constants, fluid) where F <: AbstractFloat
+function k_T(T::F, rho::F, constants, fluid) where F <:Real
     (; T_c, rho_c, R_univ) = constants
     τ = T_c / T
     δ = rho / rho_c
@@ -131,27 +131,27 @@ function k_T(T::F, rho::F, constants, fluid) where F <: AbstractFloat
 end
 
 """Computes the ideal-gas isochoric heat capacity (Cv0) in J/(mol*K) at a given temperature."""
-function cv0_calc(T::F, constants, fluid) where F <: AbstractFloat
+function cv0_calc(T::F, constants, fluid) where F <:Real
     (; T_c, R_univ) = constants
     τ = T_c / T
     return -R_univ * lambda_0_20(one(F), τ, constants, fluid)
 end
 
 """Computes the ideal-gas internal energy (u0) in J/mol at a given temperature."""
-function u0_calc(T::F, constants, fluid) where F <: AbstractFloat
+function u0_calc(T::F, constants, fluid) where F <:Real
     (; T_c, R_univ) = constants
     τ = T_c / T
     return R_univ * T * lambda_0_10(one(F), τ, constants, fluid)
 end
 
 """Computes the ideal-gas enthalpy (h0) in J/mol at a given temperature."""
-function h0_calc(T::F, constants, fluid) where F <: AbstractFloat
+function h0_calc(T::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     return u0_calc(T, constants, fluid) + R_univ * T
 end
 
 """Computes the total internal energy (ideal + residual) in J/mol."""
-function internal_energy_calc(T::F, δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function internal_energy_calc(T::F, δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     u_ideal = u0_calc(T, constants, fluid)
     u_residual = R_univ * T * lambda_r_10(δ, τ, constants, fluid)
@@ -159,7 +159,7 @@ function internal_energy_calc(T::F, δ::F, τ::F, constants, fluid) where F <: A
 end
 
 """Computes the total enthalpy (ideal + residual) in J/mol."""
-function enthalpy_calc(T::F, δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function enthalpy_calc(T::F, δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     h_ideal = h0_calc(T, constants, fluid)
     h_residual = R_univ * T * (lambda_r_10(δ, τ, constants, fluid) + lambda_r_01(δ, τ, constants, fluid))
@@ -167,7 +167,7 @@ function enthalpy_calc(T::F, δ::F, τ::F, constants, fluid) where F <: Abstract
 end
 
 """Computes the total entropy (ideal + residual) in J/(mol*K)."""
-function entropy_calc(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function entropy_calc(δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     term1 = lambda_total_10(δ, τ, constants, fluid)
     term2 = alpha_0(δ, τ, constants, fluid) + alpha_r(δ, τ, constants, fluid)
@@ -175,7 +175,7 @@ function entropy_calc(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
 end
 
 """Computes the isobaric expansion coefficient in 1/K."""
-function beta_calc(T::F, δ::F, τ::F, constants, fluid) where F <: AbstractFloat
+function beta_calc(T::F, δ::F, τ::F, constants, fluid) where F <:Real
     numerator = one(F) + lambda_r_01(δ, τ, constants, fluid) - lambda_r_11(δ, τ, constants, fluid)
     denominator = one(F) + F(2)*lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     
@@ -186,7 +186,7 @@ end
 
 
 """Computes the Gibbs free energy in J/mol for a given state."""
-function gibbs_free_energy(T::F, rho::F, constants, fluid) where F <: AbstractFloat
+function gibbs_free_energy(T::F, rho::F, constants, fluid) where F <:Real
     (; T_c, rho_c, R_univ) = constants
 
     τ = T_c / T
@@ -210,7 +210,7 @@ Iteratively solves for molar density (mol/m3) given a temperature (K) and pressu
 Uses the Newton-Raphson method with an initial guess `rho_guess`.
 """
 function find_density_advanced(T::F, P_target::F, rho_guess::F, constants, fluid;
-    max_iter=100, tol=1.0e-8) where F <: AbstractFloat
+    max_iter=100, tol=1.0e-8) where F <:Real
 
     (; T_c, p_c, rho_c, R_univ) = constants
     TOL = 1e-4
@@ -256,7 +256,7 @@ end
 
 
 """Calculates the saturation pressure (in Pa) for a given temperature using a simplified ancillary equation."""
-function vapour_pressure_ancillary(T::F, constants, fluid) where F <: AbstractFloat
+function vapour_pressure_ancillary(T::F, constants, fluid) where F <:Real
     (; T_c, p_c, vapour_N, vapour_k) = constants
 
     # Coefficients and exponents from Table 8
@@ -276,7 +276,7 @@ function vapour_pressure_ancillary(T::F, constants, fluid) where F <: AbstractFl
 end
 
 """Calculates the derivative of saturation pressure with respect to temperature (dPsat/dT) using the ancillary equation."""
-function dPsat_dT(T::F, p_pair::F, constants, fluid) where F <: AbstractFloat
+function dPsat_dT(T::F, p_pair::F, constants, fluid) where F <:Real
     (; T_c, vapour_N, vapour_k) = constants
     
     # Coefficients and exponents from Table 8
@@ -299,7 +299,7 @@ end
 
 
 """Iteratively solves for the saturation temperature (in K) for a given pressure (Pa) using the ancillary equation."""
-function find_saturation_temperature(P_target::F, constants, fluid; max_iter=100, tol=1.0e-7) where F <: AbstractFloat
+function find_saturation_temperature(P_target::F, constants, fluid; max_iter=100, tol=1.0e-7) where F <:Real
     (; T_c, p_c, T_triple, p_triple, vapour_N) = constants
     # Newton-Raphson method, similar to density
 
@@ -353,7 +353,7 @@ end
 Calculates saturation properties (pressure, liquid density, vapor density) at a given temperature.
 Uses a secant solver to find the pressure where the liquid and vapor Gibbs free energies are equal.
 """
-function find_saturation_properties(T::F, pressure::F, constants, fluid; max_iter=30, tol=1.0e-7) where F <: AbstractFloat
+function find_saturation_properties(T::F, pressure::F, constants, fluid; max_iter=30, tol=1.0e-7) where F <:Real
     (; T_c, rho_c, R_univ, liquid_multiplier) = constants
 
     if T >= T_c # Ensure the temperature is in the valid range (below critical)
@@ -430,7 +430,7 @@ end
 Computes a set of key thermodynamic properties from molar density and temperature,
 and converts them from molar to mass-specific units.
 """
-function params_computation(rho_mol::F, T::F, constants, fluid) where F <: AbstractFloat
+function params_computation(rho_mol::F, T::F, constants, fluid) where F <:Real
     (; T_c, rho_c, M, T_ref) = constants
 
     τ = T_c / T
@@ -467,7 +467,7 @@ end
 Main high-level wrapper. Determines the fluid phase (liquid, vapor, two-phase, or supercritical)
 and computes a comprehensive set of thermodynamic properties for the given state (T, P).
 """
-function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) where F <: AbstractFloat
+function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) where F <:Real
     
     (; T_c, rho_c, R_univ, M, T_ref, p_c, liquid_multiplier) = constants
 

@@ -22,13 +22,9 @@ contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
 struct ConvectiveCo <: CourantCriterion end
 
 function courant_rate!(rate, ::ConvectiveCo, model, config)
-    mesh = model.domain
-    launch!(_convective_rate!, length(rate), rate, model.flow.U, mesh.cells, Val(_mesh_dim(mesh)))
-end
-
-@kernel function _convective_rate!(rate, U, cells, dim)
-    i = @index(Global)
-    @inbounds rate[i] = norm(U[i]) / _cell_length(cells[i].volume, dim)
+    mesh, U = model.domain, model.flow.U
+    V, dim = mesh.cells.volume, Val(_mesh_dim(mesh))
+    foreach_cell(i -> rate[i] = norm(U[i])/_cell_length(V[i], dim), rate)
 end
 
 @inline _cell_length(volume, ::Val{2}) = sqrt(volume)
@@ -42,29 +38,10 @@ function face_flux end
 @inline cell_weight(::FluxCourant, cID) = true
 
 function courant_rate!(rate, c::FluxCourant, model, config)
-    (; cells, cell_faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = model.domain
-    launch!(_flux_rate!, length(rate), rate, c, cells, cell_faces)
-    launch!(_flux_rate_boundary!, length(boundary_cells), rate, c, cells, boundary_cells,
-        boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel inbounds=true function _flux_rate!(rate, c, cells, cell_faces)
-    i = @index(Global)
-    flux = zero(eltype(rate))
-    for k ∈ cells.faces_range[i]
-        flux += face_flux(c, cell_faces[k])
-    end
-    rate[i] = cell_weight(c, i) * flux / (2 * cells.volume[i])
-end
-
-@kernel inbounds=true function _flux_rate_boundary!(rate, c, cells, boundary_cells, ranges, bfaces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    flux = zero(eltype(rate))
-    for k ∈ ranges[j]
-        flux += face_flux(c, bfaces[k])
-    end
-    rate[cID] += cell_weight(c, cID) * flux / (2 * cells.volume[cID])
+    mesh = model.domain
+    surface_sum!((f, s, i, j) -> face_flux(c, f), rate, mesh)
+    V = mesh.cells.volume
+    foreach_cell(i -> rate[i] = cell_weight(c, i)*rate[i]/(2*V[i]), rate)
 end
 
 # NEW SECTION: time-step control

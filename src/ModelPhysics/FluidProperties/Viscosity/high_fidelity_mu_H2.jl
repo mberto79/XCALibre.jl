@@ -2,7 +2,7 @@ export mu_high_fidelity_H2
 
 ###Refer to "Correlation for the Viscosity of Normal Hydrogen Obtained from Symbolic Regression", 2013
 
-struct constants_mu_H2{T<:AbstractFloat,V<:AbstractVector}
+struct constants_mu_H2{T<:Real,V<:AbstractVector}
     M::T
     sigma::T
     epsilon_div_kb::T
@@ -16,7 +16,7 @@ Adapt.@adapt_structure constants_mu_H2
 
 
 
-function mu_0(T::F, constants::constants_mu_H2) where F <: AbstractFloat # so-called 'Zero-density Viscosity'
+function mu_0(T::F, constants::constants_mu_H2) where F <:Real # so-called 'Zero-density Viscosity'
     (; T_c, M, sigma, epsilon_div_kb, rho_sc, a, b) = constants
     
     Tstar = T / epsilon_div_kb
@@ -29,7 +29,7 @@ function mu_0(T::F, constants::constants_mu_H2) where F <: AbstractFloat # so-ca
 end
 
 
-function beta_mu(T::F, constants::constants_mu_H2) where F <: AbstractFloat # 'Second viscosity viral coefficient'
+function beta_mu(T::F, constants::constants_mu_H2) where F <:Real # 'Second viscosity viral coefficient'
     (; T_c, M, sigma, epsilon_div_kb, rho_sc, a, b) = constants
 
     Tstar = T / epsilon_div_kb
@@ -43,14 +43,14 @@ function beta_mu(T::F, constants::constants_mu_H2) where F <: AbstractFloat # 'S
 end
 
 
-function mu_1(T::F, constants::constants_mu_H2) where F <: AbstractFloat # 'The initial-density coefficient of viscosity'
+function mu_1(T::F, constants::constants_mu_H2) where F <:Real # 'The initial-density coefficient of viscosity'
     return mu_0(T, constants) * beta_mu(T, constants)
 end
 
 
 
 
-function mu_high_fidelity_H2(T::F, rho::F) where F <: AbstractFloat # End result
+function mu_high_fidelity_H2(T::F, rho::F) where F <:Real # End result
     constants = constants_mu_H2(
         F(2.01588),   # M
         F(0.297),     # sigma

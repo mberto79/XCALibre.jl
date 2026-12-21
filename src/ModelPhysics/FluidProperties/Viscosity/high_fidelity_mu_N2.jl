@@ -6,7 +6,7 @@ export mu_high_fidelity_N2
 
 # Constants for Nitrogen (N2)
 
-struct constants_mu_N2{T<:AbstractFloat,V<:AbstractVector}
+struct constants_mu_N2{T<:Real,V<:AbstractVector}
     M::T
     sigma::T
     epsilon_div_kb::T
@@ -21,7 +21,7 @@ end
 Adapt.@adapt_structure constants_mu_N2
 
 
-function mu_0_N2(T::F, constants::constants_mu_N2) where F <: AbstractFloat
+function mu_0_N2(T::F, constants::constants_mu_N2) where F <:Real
     (; M, sigma, epsilon_div_kb, b) = constants
     Tstar = T / epsilon_div_kb
     ln_Tstar = log(Tstar)
@@ -32,7 +32,7 @@ function mu_0_N2(T::F, constants::constants_mu_N2) where F <: AbstractFloat
     return ( F(0.0266958) * sqrt(M * T) ) / ( (sigma)^2 * omega )
 end
 
-function mu_r(δ::F, τ::F, constants::constants_mu_N2) where F <: AbstractFloat
+function mu_r(δ::F, τ::F, constants::constants_mu_N2) where F <:Real
     (; N_coeffs, t_coeffs, d_coeffs, l_coeffs) = constants
     residual_viscosity = zero(F)
 
@@ -55,7 +55,7 @@ function mu_r(δ::F, τ::F, constants::constants_mu_N2) where F <: AbstractFloat
     return residual_viscosity
 end
 
-function mu_high_fidelity_N2(T::F, rho::F) where F <: AbstractFloat
+function mu_high_fidelity_N2(T::F, rho::F) where F <:Real
 
     constants = constants_mu_N2(
         F(28.01348),   # M

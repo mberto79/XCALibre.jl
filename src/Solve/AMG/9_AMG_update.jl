@@ -36,7 +36,7 @@ function _refresh_finest_level_device!(hierarchy::AMGHierarchy, A)
     backend = hierarchy.backend
     dev = hierarchy.levels[1]
     _device_copyto!(backend, _nzval(dev.A), _nzval(A))
-    launch!(_amg_extract_diagonal_kernel!,
+    launch!(_amg_extract_diagonal!,
         length(dev.diagonal),
         dev.diagonal,
         dev.inv_diagonal,
@@ -150,12 +150,12 @@ outer_operator(::MatrixFreeHierarchy, A) = A
 
 # NEW SECTION
 
-@kernel function _amg_gather_kernel!(out, @Const(src), @Const(perm))
+@kernel function _amg_gather!(out, @Const(src), @Const(perm))
     k = @index(Global)
     @inbounds out[k] = src[perm[k]]
 end
 
-@kernel function _amg_scatter_kernel!(out, @Const(src), @Const(perm))
+@kernel function _amg_scatter!(out, @Const(src), @Const(perm))
     k = @index(Global)
     @inbounds out[perm[k]] = src[k]
 end
@@ -202,9 +202,9 @@ end
 
 function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AMG, r)
     n = hierarchy.nrows
-    launch!(_amg_gather_kernel!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
+    launch!(_amg_gather!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
     x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
-    launch!(_amg_scatter_kernel!, n, z, x_perm, hierarchy.cell_perm_device)
+    launch!(_amg_scatter!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end
 

@@ -48,10 +48,10 @@ function _node_values!(out, vals, w, mesh)
     nothing
 end
 
-_node_sums!(out, vals, mesh, scale) = launch!(_node_sums_kernel!, length(out), out, vals, mesh.node_cells_range,
+_node_sums!(out, vals, mesh, scale) = launch!(_sum_node_cells!, length(out), out, vals, mesh.node_cells_range,
     mesh.node_cells, n_owned_cells(mesh), scale)
 
-@kernel inbounds=true function _node_sums_kernel!(out, vals, cells_range, node_cells, nowned, scale)
+@kernel inbounds=true function _sum_node_cells!(out, vals, cells_range, node_cells, nowned, scale)
     n = @index(Global)
     s = zero(eltype(out))
     for j ∈ cells_range[n]
@@ -65,12 +65,12 @@ Base.@propagate_inbounds _scaled(s, scale, n) = s*scale[n]
 
 function _combine!(out, w, mesh)
     isnothing(w.shared) || _shared_sums!(out, w.shared, mesh)
-    isnothing(w.groups) || launch!(_group_sums_kernel!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members)
+    isnothing(w.groups) || launch!(_group_sums!, length(w.groups.ptr) - 1, out, w.groups.ptr, w.groups.members)
     nothing
 end
 
 # periodic partners take the sum of the group, groups are disjoint
-@kernel inbounds=true function _group_sums_kernel!(out, ptr, members)
+@kernel inbounds=true function _group_sums!(out, ptr, members)
     g = @index(Global)
     s = zero(eltype(out))
     for k ∈ ptr[g]:ptr[g+1]-1

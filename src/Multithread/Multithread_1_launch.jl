@@ -182,9 +182,9 @@ end
 # AcceleratedKernels passes the closure to a callee that is not inlined, so its captured
 # environment is copied to per-thread local memory. A kernel that calls it directly is
 # scalarised instead, which matters because closures here capture whole fields.
-_foreach_launch(f, arr, backend, s) = _foreach_kernel!(backend)(f; workgroupsize=s.gpu, ndrange=length(arr))
+_foreach_launch(f, arr, backend, s) = _foreach!(backend)(f; workgroupsize=s.gpu, ndrange=length(arr))
 
-@kernel inbounds=true function _foreach_kernel!(func)
+@kernel inbounds=true function _foreach!(func)
     i = @index(Global)
     @inline func(i)
 end

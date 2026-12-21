@@ -25,120 +25,16 @@ Computes the bound divergence `d` from its face field. There is no halo exchange
 """
 div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 
-# Divergence function definition
-
-function _div!(phi::ScalarField, psif::FaceVectorField, mesh)
-    (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(div_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
-    launch!(div_boundary_faces_contribution_kernel!, length(boundary_cells),
-        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+# Σ_f s ψ_f / V over the faces of each cell (ψ_f⋅S_f for face vectors)
+function _div!(φ, ψf, mesh)
+    (; face_area, face_normal) = mesh
+    surface_sum!((f, s, i, j) -> s*surface_flux(ψf, f, face_area, face_normal), φ, mesh)
+    V = mesh.cells.volume
+    @. φ = φ/V
 end
+@inline surface_flux(ψf::FaceScalarField, f, area, normal) = ψf[f]
+@inline surface_flux(ψf::FaceVectorField, f, area, normal) = ψf[f]⋅(area[f]*normal[f])
 
-# Divergence calculation kernel
-
-@kernel inbounds=true function div_kernel!(cells::AbstractArray{Cell{TF,SV,UR}}, F, cell_faces, cell_nsign, faces, phi, psif) where {TF,SV,UR}
-    i = @index(Global)
-    
-    @inbounds begin
-        # Extract required fields from cells structure
-        volume, faces_range = cells.volume[i], cells.faces_range[i]
-        
-        # Set work item scalar field value as zero
-        # phi.values[i] = 0.0 #zero(TF)
-        reduction = zero(TF)
-        # Loop over faces to iterate work item scalar field value 
-        for fi ∈ faces_range
-            # Extract face ID and corresponding normal direction
-            fID = cell_faces[fi]
-            nsign = cell_nsign[fi]
-
-            # Extract required fields from faces structure
-            area, normal = faces.area[fID], faces.normal[fID]
-
-            # Scalar field values calculation
-            Sf = area*normal
-            # Atomix.@atomic phi.values[i] += psif[fID]⋅Sf*nsign/volume
-            reduction += psif[fID]⋅Sf*nsign
-        end
-        phi.values[i] = reduction/volume # divide only once
-    end
-end
-
-# Boundary faces contribution kernel
-
-# each boundary cell adds its boundary faces in face order (no atomics: deterministic)
-@kernel function div_boundary_faces_contribution_kernel!(
-    faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    j = @index(Global)
-    
-    @inbounds begin
-        cID = boundary_cells[j]
-        volume = cells.volume[cID]
-        for k ∈ boundary_cell_faces_range[j]
-            i = boundary_cell_faces[k]
-            area, normal = faces.area[i], faces.normal[i]
-
-            # Boundary contribution calculation (boundary normals are correct by definition)
-            Sf = area*normal
-            phi.values[cID] += psif[i]⋅Sf/volume
-        end
-    end
-end
-
-# Divergence function definition - FaceScalarField
-
-function _div!(phi::ScalarField, psif::FaceScalarField, mesh)
-    (; cells, cell_nsign, cell_faces, faces) = mesh
-    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(div_noS_kernel!, length(cells), cells, value_type(mesh), cell_faces, cell_nsign, faces, phi, psif)
-    launch!(div_noS_boundary_faces_contribution_kernel!, length(boundary_cells),
-        faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-# Divergence calculation kernel - FaceScalarField
-
-@kernel function div_noS_kernel!(cells::AbstractArray{Cell{TF,SV,UR}}, F, cell_faces, cell_nsign, faces, phi, psif) where {TF,SV,UR}
-    i = @index(Global)
-    
-    @inbounds begin
-        # Extract required fields from cells structure
-        volume, faces_range = cells.volume[i], cells.faces_range[i]
-        
-        # Set work item scalar field value as zero
-        # phi.values[i] = 0.0 #zero(TF)
-        reduction = zero(TF)
-        # Loop over faces to iterate work item scalar field value 
-        for fi ∈ faces_range
-            # Extract face ID and corresponding normal direction
-            fID = cell_faces[fi]
-            nsign = cell_nsign[fi]
-
-            # Extract required fields from faces structure
-            area, normal = faces.area[fID], faces.normal[fID]
-
-            # Atomix.@atomic phi.values[i] += psif[fID]⋅Sf*nsign/volume
-            reduction += psif[fID]*nsign
-        end
-        phi.values[i] = reduction/volume # divide only once
-    end
-end
-
-# Boundary faces contribution kernel
-
-# each boundary cell adds its boundary faces in face order (no atomics: deterministic)
-@kernel function div_noS_boundary_faces_contribution_kernel!(
-    faces, cells, phi, psif, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    j = @index(Global)
-    
-    @inbounds begin
-        cID = boundary_cells[j]
-        volume = cells.volume[cID]
-        for k ∈ boundary_cell_faces_range[j]
-            phi.values[cID] += psif[boundary_cell_faces[k]]/volume
-        end
-    end
-end
 # NEW SECTION: viscous work
 
 """
@@ -150,82 +46,30 @@ momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundar
 no work.
 """
 function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, time)
-    (; cells, cell_faces, cell_nsign, faces, face_gDiff) = mesh
-    launch!(_viscous_work_cells!, length(cells), Phi.values, stress, mdotf.values, face_gDiff,
-        cells, cell_faces, cell_nsign, faces)
-    for BC ∈ U_BCs
-        _viscous_work_boundary!(Phi.values, stress, gradU.result, Uf, mdotf.values, BC, time, mesh)
+    (; cells, faces, face_gDiff) = mesh
+    U, ∇U, TF = stress.phi, gradU.result, eltype(faces.area)
+    surface_sum!(Phi, mesh) do f, s, i, j
+        i == j && return something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f, k,
+            time), U_BCs, f), zero(TF))
+        o, n = faces.ownerCells[f]
+        s*((mdotf[f] >= zero(TF) ? U[o] : U[n])⋅face_flux(stress, cells, faces, face_gDiff, f))
     end
+    V = cells.volume
+    @. Phi = Phi/V
     nothing
 end
 
-# each face flux is evaluated in its owner's orientation, so the two cells of a face see opposite forces
-@kernel inbounds=true function _viscous_work_cells!(
-    Phi, stress, mdotf, gDiff, cells::AbstractArray{Cell{TF,SV,UR}}, cell_faces, cell_nsign, faces
-    ) where {TF,SV,UR}
-    i = @index(Global)
-    U = stress.phi
-    work = zero(TF)
-    for fi ∈ cells.faces_range[i]
-        fID = cell_faces[fi]
-        o, n = faces.ownerCells[fID]
-        Uup = mdotf[fID] >= zero(TF) ? U[o] : U[n]
-        work += cell_nsign[fi]*(Uup⋅face_flux(stress, cells, faces, gDiff, fID))
-    end
-    Phi[i] = work/cells.volume[i]
+# U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch (k the face of the patch): the
+# interior-face flux of a periodic pair, its upwind velocity by the parent face's mass flux (at zero flux the parent
+# cell), so both faces of a pair use the same velocity and opposite forces; slip, symmetry and empty faces do no work
+@inline boundary_work(::Union{Slip,Symmetry,Empty}, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
+    zero(eltype(faces.area))
+@inline function boundary_work(bc::Union{Periodic,PeriodicParent}, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time)
+    parent = bc isa PeriodicParent
+    _, cP, cC = _periodic_pair(bc, faces, c, f, k)
+    z = zero(eltype(faces.area))
+    out = parent ? mdotf[f] >= z : -mdotf[bc.value.face_map[k]] > z
+    (out ? stress.phi[c] : stress.phi[parent ? cC : cP])⋅face_flux(stress, bc, cells, faces, c, f, k)
 end
-
-_viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, ::Union{Slip,Symmetry,Empty}, time, mesh) = nothing
-
-function _viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, BC::Union{Periodic,PeriodicParent}, time, mesh)
-    IDs_range = patch_faces(BC)
-    isempty(IDs_range) && return nothing
-    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(_viscous_work_periodic_kernel!, length(boundary_cells), Phi, stress, mdotf, BC, IDs_range,
-        cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-# Periodic face: the interior-face flux of the pair as the periodic momentum flux has it (coefficient and viscosity of
-# the parent face); the upwind cell follows the parent face's mass flux, so both faces of a pair use the same velocity
-# and opposite forces.
-@kernel inbounds=true function _viscous_work_periodic_kernel!(Phi, stress, mdotf, BC, IDs_range,
-    cells::AbstractArray{Cell{TF,SV,UR}}, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces
-    ) where {TF,SV,UR}
-    j = @index(Global)
-    cID = boundary_cells[j]
-    U = stress.phi
-    isparent = BC isa PeriodicParent
-    for k ∈ boundary_cell_faces_range[j]
-        fID = boundary_cell_faces[k]
-        fID ∈ IDs_range || continue
-        i = fID - first(IDs_range) + 1
-        _, cP, cC = _periodic_pair(BC, faces, cID, fID, i)
-        pcID = isparent ? cC : cP
-        force = face_flux(stress, BC, cells, faces, cID, fID, i)
-        # parent mass flux, positive out of the parent cell; at zero flux both faces take the parent cell
-        out = isparent ? mdotf[fID] >= zero(TF) : -mdotf[BC.value.face_map[i]] > zero(TF)
-        Uup = out ? U[cID] : U[pcID]
-        Phi[cID] += (Uup⋅force)/cells.volume[cID]
-    end
-end
-
-# one work item per boundary cell adds its faces of this patch in face order (deterministic)
-function _viscous_work_boundary!(Phi, stress, gradU, Uf, mdotf, BC, time, mesh)
-    IDs_range = patch_faces(BC)
-    isempty(IDs_range) && return nothing
-    (; cells, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    launch!(_viscous_work_boundary_kernel!, length(boundary_cells), Phi, stress.flux, gradU, stress.phi, Uf, BC, IDs_range,
-        cells, faces, time, boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-end
-
-@kernel inbounds=true function _viscous_work_boundary_kernel!(Phi, mueff, gradU, U, Uf, BC, IDs_range, cells, faces, time,
-    boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
-    j = @index(Global)
-    cID = boundary_cells[j]
-    for k ∈ boundary_cell_faces_range[j]
-        fID = boundary_cell_faces[k]
-        fID ∈ IDs_range || continue
-        τn = mueff[fID]*boundary_stress(BC, U[cID], gradU[cID], faces, fID, time)
-        Phi[cID] += (Uf[fID]⋅τn)*(faces.area[fID]/cells.volume[cID])
-    end
-end
+@inline boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
+    (Uf[f]⋅(stress.flux[f]*boundary_stress(bc, stress.phi[c], ∇U[c], faces, f, time)))*faces.area[f]

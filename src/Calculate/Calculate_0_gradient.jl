@@ -226,12 +226,12 @@ function correct_interpolation!(grad, phif, phi)
     # Set initial weight using the field storage type.
     weight = value_type(phif)(0.5)
 
-    launch!(correct_interpolation_kernel!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
+    launch!(_corrected_face_values!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
 end
 
 # Correct interpolation kernel definition
 
-@kernel inbounds=true function correct_interpolation_kernel!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
+@kernel inbounds=true function _corrected_face_values!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
     i = @index(Global)
     i += nbfaces # Set i such that it does not index boundary faces
 
@@ -301,8 +301,7 @@ end
 function _grad!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, BCs, time, config) where {F,R,I,M}
     interpolate!(grad.mesh, phif, phi)
     correct_boundaries!(grad.mesh, phif, phi, BCs, time)
-    _lsq_empty_faces!(grad.mesh, phif, phi, BCs)
-    least_squares!(grad, phif, phi, config)
+    least_squares!(grad, phif, phi, config, _empty_faces(BCs)) # empty patches carry no information
 end
 
 # Without BCs: boundary faces use the values already stored in the face field

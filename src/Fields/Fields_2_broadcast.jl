@@ -25,6 +25,8 @@ end
 struct Uniform{T}
     value::T
 end
+Uniform(x::Type{T}) where T = Uniform{Type{T}}(x)
+Adapt.@adapt_structure Uniform
 _unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
 _unref(x::Base.RefValue) = Uniform(x[])
 _unref(x) = x

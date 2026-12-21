@@ -275,10 +275,10 @@ cell_average!(values, hook, BCs, mesh) = false
 
 function _gather!(sums, counts, hook, bc, mesh)
     n = length(patch_cell_table(bc).cells)
-    n == 0 || launch!(_gather_kernel!, n, sums, counts, hook, bc, mesh.faces)
+    n == 0 || launch!(_gather_hook!, n, sums, counts, hook, bc, mesh.faces)
 end
 
-@kernel function _gather_kernel!(sums, counts, hook, bc, faces)
+@kernel function _gather_hook!(sums, counts, hook, bc, faces)
     j = @index(Global)
     @inbounds begin
         table = patch_cell_table(bc)
@@ -296,12 +296,12 @@ end
 end
 
 function _average!(values, sums, counts, bc, mesh)
-    isempty(patch_faces(bc)) || launch!(_average_kernel!, length(patch_faces(bc)), values, sums, counts,
+    isempty(patch_faces(bc)) || launch!(_average_hook!, length(patch_faces(bc)), values, sums, counts,
         mesh.boundary_cellsID, first(patch_faces(bc)))
 end
 
 # the write is the same from every face of a cell; a cell without a contribution keeps its value
-@kernel function _average_kernel!(values, sums, counts, boundary_cellsID, start)
+@kernel function _average_hook!(values, sums, counts, boundary_cellsID, start)
     i = @index(Global)
     @inbounds begin
         cID = boundary_cellsID[i + start - 1]
@@ -331,7 +331,7 @@ function cell_constraints!(eqn, BCs::Tuple, mesh)
     _gather(ConstraintHook(), BCs) === nothing && return nothing
     A, b = _A(eqn), _b(eqn, nothing)
     _each_hook(ConstraintHook(), BCs) do bc
-        isempty(patch_faces(bc)) || launch!(_fix_row_kernel!, length(patch_faces(bc)),
+        isempty(patch_faces(bc)) || launch!(_fix_row!, length(patch_faces(bc)),
             _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, mesh.boundary_cellsID, first(patch_faces(bc)))
     end
     cell_average!(b, ConstraintHook(), BCs, mesh)
@@ -340,7 +340,7 @@ end
 cell_constraints!(eqn, BCs, mesh) = nothing
 
 # every face of a cell writes the same row
-@kernel function _fix_row_kernel!(rowptr, nzval, diag_nz, b, boundary_cellsID, start)
+@kernel function _fix_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start)
     i = @index(Global)
     @inbounds begin
         cID = boundary_cellsID[i + start - 1]

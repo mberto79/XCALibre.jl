@@ -2,7 +2,7 @@ export calculate_surface_tension
 
 ###Refer to "Recommended Correlations for the Surface Tension of Common Fluids", 2012
 
-struct SurfaceTensionProperties{T<:AbstractFloat, V<:AbstractVector}
+struct SurfaceTensionProperties{T<:Real, V<:AbstractVector}
     T_c::T   # Critical temperature
     σ_coeffs::V
     n_coeffs::V
@@ -24,7 +24,7 @@ function get_surface_tension_properties(::N2)
 end
 
 
-function calculate_surface_tension(fluid::HelmholtzEnergyFluid, T::F) where F <: AbstractFloat
+function calculate_surface_tension(fluid::HelmholtzEnergyFluid, T::F) where F <:Real
     properties = get_surface_tension_properties(fluid)
 
     if !(properties.T_min <= T <= properties.T_max)

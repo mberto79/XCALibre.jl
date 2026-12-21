@@ -68,7 +68,7 @@ function _limit_cells!(lim, ∇φ, φ::ScalarField)
     (; cells, cell_neighbours, cell_faces, faces) = mesh
     power = value_type(mesh)(_cell_length_power(mesh))
     (; x, y, z) = ∇φ.result
-    launch!(_limit_cells_kernel!, length(cells), lim, power, x, y, z, φ, cells, cell_neighbours, cell_faces, faces)
+    launch!(_cell_limiter!, length(cells), lim, power, x, y, z, φ, cells, cell_neighbours, cell_faces, faces)
 end
 
 function _limit_cells!(lim, ∇φ, φ::VectorField)
@@ -77,12 +77,12 @@ function _limit_cells!(lim, ∇φ, φ::VectorField)
     power = value_type(mesh)(_cell_length_power(mesh))
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇φ.result
     n = length(cells)
-    launch!(_limit_cells_kernel!, n, lim, power, xx, xy, xz, φ.x, cells, cell_neighbours, cell_faces, faces)
-    launch!(_limit_cells_kernel!, n, lim, power, yx, yy, yz, φ.y, cells, cell_neighbours, cell_faces, faces)
-    launch!(_limit_cells_kernel!, n, lim, power, zx, zy, zz, φ.z, cells, cell_neighbours, cell_faces, faces)
+    launch!(_cell_limiter!, n, lim, power, xx, xy, xz, φ.x, cells, cell_neighbours, cell_faces, faces)
+    launch!(_cell_limiter!, n, lim, power, yx, yy, yz, φ.y, cells, cell_neighbours, cell_faces, faces)
+    launch!(_cell_limiter!, n, lim, power, zx, zy, zz, φ.z, cells, cell_neighbours, cell_faces, faces)
 end
 
-@kernel function _limit_cells_kernel!(lim, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
+@kernel function _cell_limiter!(lim, power, x, y, z, F, cells, cell_neighbours, cell_faces, faces)
     cID = @index(Global)
 
     @inbounds begin

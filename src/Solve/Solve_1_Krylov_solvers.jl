@@ -127,9 +127,9 @@ function _inv_abs_diagonal_data!(dinv::Vector, nzval, dptr)
     end
 end
 function _inv_abs_diagonal_data!(dinv, nzval, dptr)
-    launch!(_inv_abs_diagonal_kernel!, length(dinv), dinv, nzval, dptr)
+    launch!(_inv_abs_diagonal_at!, length(dinv), dinv, nzval, dptr)
 end
-@kernel function _inv_abs_diagonal_kernel!(dinv, @Const(nzval), @Const(dptr))
+@kernel function _inv_abs_diagonal_at!(dinv, @Const(nzval), @Const(dptr))
     i = @index(Global)
     @inbounds dinv[i] = convert(eltype(dinv), inv(abs(nzval[dptr[i]])))
 end
@@ -144,9 +144,9 @@ function _scale_rows_data!(y::Vector, x, nzval, dptr, inv)
     end
 end
 function _scale_rows_data!(y, x, nzval, dptr, inv)
-    launch!(_scale_rows_kernel!, length(y), y, x, nzval, dptr, inv)
+    launch!(_scale_row!, length(y), y, x, nzval, dptr, inv)
 end
-@kernel function _scale_rows_kernel!(y, @Const(x), @Const(nzval), @Const(dptr), inv)
+@kernel function _scale_row!(y, @Const(x), @Const(nzval), @Const(dptr), inv)
     i = @index(Global)
     @inbounds y[i] = _scale_row(x[i], nzval[dptr[i]], inv)
 end
@@ -175,11 +175,11 @@ end
 # residual that solves meet in practice, and keeps threaded runs bit-reproducible
 function _fallback_shadow!(c)
     data = c isa XVector ? parent(c) : c
-    launch!(_fallback_shadow_kernel!, length(data), data)
+    launch!(_fallback_shadow_at!, length(data), data)
     return c
 end
 
-@kernel function _fallback_shadow_kernel!(c)
+@kernel function _fallback_shadow_at!(c)
     i = @index(Global)
     @inbounds c[i] = convert(eltype(c), 0.5f0 + Float32((i*40503) & 65535)/65536f0)
 end

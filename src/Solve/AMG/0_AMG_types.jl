@@ -419,7 +419,6 @@ mutable struct AMGHierarchy{LD,LH,CC,B,RP,CP} <: AbstractAMGHierarchy
     colval_ref::Base.RefValue{Any}
     pattern_hash::UInt64
     transfer_csc::Vector{Any}
-    galerkin_caches::Vector{Any}
     is_symmetric::Bool
     operator_complexity::Float64
     grid_complexity::Float64
@@ -511,7 +510,6 @@ function _empty_hierarchy(backend, ::Type{T}, ::Type{TS}=T, ::Type{TI}=Int) wher
         Ref{Any}(nothing),
         Ref{Any}(nothing),
         UInt64(0),
-        Any[],
         Any[],
         true,
         1.0,

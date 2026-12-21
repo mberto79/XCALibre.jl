@@ -1,7 +1,7 @@
 ### PREPARATORY FUNCTIONS
 
 
-function alpha_0(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function alpha_0(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; a_coeffs) = constants
     summations = ( a_coeffs[4] * (τ^(-one(F))) ) + ( a_coeffs[5] * (τ^(-F(2))) ) + ( a_coeffs[6] * (τ^(-F(3))) )
 
@@ -11,22 +11,22 @@ function alpha_0(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
 end
 
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::N2) where F <:Real
     return one(F) / δ
 end
 
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <:Real
     return -one(F) / (δ^2)
 end
 
 
-function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; a_coeffs) = constants
     last_term = (a_coeffs[7]*a_coeffs[8])/(exp(a_coeffs[8]*τ)-one(F))
     return (a_coeffs[1]/τ) + a_coeffs[3] - (a_coeffs[4]/(τ^2)) - ((F(2)*a_coeffs[5])/(τ^3)) - ((F(3)*a_coeffs[6])/(τ^4)) + last_term
 end
 
-function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d2_alpha_0_d_tau2(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; a_coeffs) = constants
     exponent_term = exp(a_coeffs[8]*τ)
     last_term = (a_coeffs[7]*(a_coeffs[8]^2)*exponent_term)/((exponent_term-one(F))^2)
@@ -38,7 +38,7 @@ end
 
 
 ### Residual Part
-function alpha_r(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function alpha_r(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -64,7 +64,7 @@ function alpha_r(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
 end
 
 
-function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -92,7 +92,7 @@ function d_alpha_r_d_tau(δ::F, τ::F, constants, fluid::N2) where F <: Abstract
     return term1 + term2 + term3
 end
 
-function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -121,7 +121,7 @@ function d_alpha_r_d_delta(δ::F, τ::F, constants, fluid::N2) where F <: Abstra
 end
 
 
-function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -148,7 +148,7 @@ function d2_alpha_r_d_tau2(δ::F, τ::F, constants, fluid::N2) where F <: Abstra
     return term1 + term2 + term3
 end
 
-function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -177,7 +177,7 @@ function d2_alpha_r_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <: Abst
 end
 
 
-function d2_alpha_r_d_delta_d_tau(δ::F, τ::F, constants, fluid::N2) where F <: AbstractFloat
+function d2_alpha_r_d_delta_d_tau(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; N, d, t, p, α, β, γ, D) = constants
     term1 = zero(F)
     term2 = zero(F)
@@ -207,7 +207,7 @@ end
 
 
 
-function EOS_wrapper_N2(fluid::HelmholtzEnergyFluid, T::F, pressure::F) where F <: AbstractFloat
+function EOS_wrapper_N2(fluid::HelmholtzEnergyFluid, T::F, pressure::F) where F <:Real
     constants = HelmholtzFluidConstants(
         F(126.192),     # T_c
         F(11.1839e3),   # rho_c, multiplied by e3 for convenience

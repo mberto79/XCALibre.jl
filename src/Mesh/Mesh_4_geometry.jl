@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction, tangential, cell_normals!
+export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!
 
 # NEW SECTION. Face orientation
 
@@ -79,7 +79,7 @@ function _provisional_faces(mesh::Mesh2)
     TF = value_type(mesh)
     ends = [(nodes[face_nodes[f.nodes_range[1]]].coords, nodes[face_nodes[f.nodes_range[2]]].coords)
         for f ∈ mesh.faces]
-    [(b - a) × SVector{3,TF}(0, 0, 1) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
+    [edge_normal(a, b) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
 end
 
 function _centre_estimates(mesh::Mesh3, centres)
@@ -162,7 +162,7 @@ function _face_geometry!(mesh::Mesh2)
     for (fID, face) ∈ enumerate(faces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         area = norm(b - a)
-        normal = ((b - a)/area) × SVector{3,TF}(0, 0, 1)
+        normal = edge_normal(a, b)/area
         faces[fID] = _face(face, (a + b)/2, normal, face.e, area, face.delta, face.weight)
     end
 end
@@ -227,6 +227,8 @@ end
 _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
     ((face.ownerCells[1], 1), (face.ownerCells[2], -1))
 
+# the normal (b - a) × ẑ of the edge from `a` to `b` of a 2D mesh, of the edge's length
+@inline edge_normal(a, b) = (b - a) × SVector{3,eltype(a)}(0, 0, 1)
 # the part of `v` tangential to the plane of unit normal `n`
 @inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis

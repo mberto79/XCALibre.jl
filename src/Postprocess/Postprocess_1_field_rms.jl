@@ -30,7 +30,7 @@ _bound(m::FieldRMS, φ, region) = FieldRMS(m.field, m.name, (shared_field(region
     m.start, m.stop, m.every, Ref(0.0), φ)
 
 _accumulate!(r::FieldRMS, α) =
-    foreach((m, v, s, x) -> _rms!(m, v, s, x, α), _components(r.mean), _components(r.var), _components(r.rms), _components(r.source))
+    foreach((m, v, s, x) -> _rms!(m, v, s, x, α), parts(r.mean), parts(r.var), parts(r.rms), parts(r.source))
 
 # weighted Welford update, d from the old mean; the incremental form keeps Float32 accurate over 1e6 samples
 function _rms!(m, v, s, x, α)

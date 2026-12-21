@@ -17,7 +17,7 @@ function apply_boundary_conditions!(mesh, eqn, BCs, component, time)
 
     # one work item per boundary cell adds its faces in face order: each matrix row and source entry
     # is written by one work item only, so the assembly does not depend on the thread count
-    launch!(apply_boundary_conditions_kernel!, length(boundary_cells),
+    launch!(_cell_rows!, length(boundary_cells),
         shared(BCs), model.terms, faces, cells, boundary_cellsID, boundary_cells,
         boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
     _dependent_rows!(dependent(BCs), model.terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
@@ -30,13 +30,13 @@ function _dependent_rows!(BCs::Tuple, terms, faces, cells, boundary_cellsID, col
     component, time)
     BC = first(BCs)
     n = length(patch_cell_table(BC).cells)
-    n == 0 || launch!(_dependent_rows_kernel!, n, BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval,
+    n == 0 || launch!(_patch_cell_rows!, n, BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval,
         diag_nz, b, component, time)
     _dependent_rows!(Base.tail(BCs), terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
         component, time)
 end
 
-@kernel function _dependent_rows_kernel!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
+@kernel function _patch_cell_rows!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
     component, time)
     j = @index(Global)
     table = patch_cell_table(BC)
@@ -46,7 +46,7 @@ end
     end
 end
 
-@kernel function apply_boundary_conditions_kernel!(
+@kernel function _cell_rows!(
     BCs, terms, faces, cells, boundary_cellsID, boundary_cells,
     boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
     j = @index(Global)

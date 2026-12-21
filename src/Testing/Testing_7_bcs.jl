@@ -56,9 +56,10 @@ function _bc_checks(bc, vector, user, schemes, TF)
     f1 = face(first(patch_faces(b)))
     φP = vector ? SVector{3,TF}(1, -0.5, 0.25) : TF(1.5)
     @testset "law" begin
-        @test (@inferred boundary_law(b, f1, data, step)) isa BoundaryResponse
-        @test _allocations(boundary_law, b, f1, data, step) == 0
-        rs = [(face(f), boundary_law(b, face(f), data, step)) for f ∈ patch_faces(b)]
+        ldata = law_reads_data(b) ? data : nothing # a law that reads no data gets none in the shared kernel
+        @test (@inferred boundary_law(b, f1, ldata, step)) isa BoundaryResponse
+        @test _allocations(boundary_law, b, f1, ldata, step) == 0
+        rs = [(face(f), boundary_law(b, face(f), ldata, step)) for f ∈ patch_faces(b)]
         @test all(((f, r),) -> _finite(face_value(b, r, φP, f)) && _finite(normal_gradient(b, r, φP, f)), rs)
         has_cell_source(b) && @test (@inferred cell_source(b, Production(ScalarField(mesh)), f1, data)) isa TF
         has_cell_constraint(b) && @test (@inferred cell_constraint(b, f1, data)) isa TF

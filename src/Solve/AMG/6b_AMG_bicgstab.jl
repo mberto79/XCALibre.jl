@@ -2,17 +2,17 @@
 # `Cg()` refuses and `Richardson()` solves without acceleration (~5x the cycles).
 # See "AMG solver" in the user guide for when to select it.
 
-@kernel function _amg_bicg_p_kernel!(p, r, v, beta, omega)
+@kernel function _amg_bicg_p!(p, r, v, beta, omega)
     i = @index(Global)
     @inbounds p[i] = r[i] + beta * (p[i] - omega * v[i])
 end
 
-@kernel function _amg_bicg_s_kernel!(s, r, v, alpha)
+@kernel function _amg_bicg_s!(s, r, v, alpha)
     i = @index(Global)
     @inbounds s[i] = r[i] - alpha * v[i]
 end
 
-@kernel function _amg_bicg_update_kernel!(x, r, y, z, s, t, alpha, omega)
+@kernel function _amg_bicg_update!(x, r, y, z, s, t, alpha, omega)
     i = @index(Global)
     @inbounds begin
         x[i] += alpha * y[i] + omega * z[i]
@@ -21,13 +21,13 @@ end
 end
 
 _bicg_p!(h, p, r, v, beta, omega) =
-    (launch!(_amg_bicg_p_kernel!, length(p), p, r, v, beta, omega); p)
+    (launch!(_amg_bicg_p!, length(p), p, r, v, beta, omega); p)
 
 _bicg_s!(h, s, r, v, alpha) =
-    (launch!(_amg_bicg_s_kernel!, length(s), s, r, v, alpha); s)
+    (launch!(_amg_bicg_s!, length(s), s, r, v, alpha); s)
 
 _bicg_update!(h, x, r, y, z, s, t, alpha, omega) =
-    (launch!(_amg_bicg_update_kernel!, length(x), x, r, y, z, s, t,
+    (launch!(_amg_bicg_update!, length(x), x, r, y, z, s, t,
                          alpha, omega); x)
 
 # Right-preconditioned: `x` and `r` take the same `y`/`z` that were applied, so `r == b - A*x`

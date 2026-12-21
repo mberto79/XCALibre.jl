@@ -1,7 +1,7 @@
 export Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
-# Outlet backflow a stagnant ghost; viscous Wall heat flux is selected by bc_T (Dirichlet isothermal, Neumann/physical adiabatic).
+# Outlet backflow a stagnant ghost; the viscous wall heat flux is κ ∂T/∂n of the law of bc_T.
 # NEW SECTION: Flux scheme selector types
 
 """Rusanov (Local Lax-Friedrichs) flux scheme."""
@@ -210,12 +210,12 @@ end
 # F_f of face f between cells L and R at distance δ (L == R: a boundary face, by the conditions of its patch);
 # `g` holds the gas state, its gradients and the conditions of each patch
 @inline function numerical_flux(f, L, R, δ, faces, g)
-    face = faces[f]
-    L == R || return map(-, inviscid_flux(g, face, L, R, δ), viscous_flux(g, face, f, L, R, δ))
+    L == R || return map(-, inviscid_flux(g, faces[f], L, R, δ), viscous_flux(g, faces[f], f, L, R, δ))
     F = on_patch(g.patches, f) do c, i
+        face = BoundaryFace(faces, f, L, i)
         map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, face, L, i), viscous_flux(c.U, c.T, g, face, f, L, i))
     end
-    something(F, _no_flux(face.area))
+    something(F, _no_flux(faces.area[f]))
 end
 
 @inline _no_flux(a) = (zero(a), zero(SVector{3,typeof(a)}), zero(a))
@@ -323,16 +323,16 @@ end
 @inline function viscous_flux(bc_U, bc_T, g, face, f, c, i)
     kf = g.kappa_eff[f]
     viscous_flux(shear_stress(g.mueff[f], g.gradU[c], face.normal), g.Uf[f],
-        wall_heat_flux(bc_T, kf, g.T, g.faces, f, c, i, g.time), face.area)
+        wall_heat_flux(bc_T, kf, g.T, face, g.time), face.area)
 end
 
 # no-slip wall: two-point gradient (U_wall-U_cell)/δ⊗n, orthogonal, avoids thin-cell amplification
 @inline function viscous_flux(bc_U::Wall, bc_T, g, face, f, c, i)
     (; area, normal, delta) = face
     TF = typeof(area)
-    U_wall = SVector{3,TF}(TF(bc_U.value[1]), TF(bc_U.value[2]), TF(bc_U.value[3]))
+    U_wall = SVector{3,TF}(bc_U.value)
     τn = shear_stress(g.mueff[f], (U_wall - g.U[c]) / delta * normal', normal)
-    viscous_flux(τn, U_wall, wall_heat_flux(bc_T, g.kappa_eff[f], g.T, g.faces, f, c, i, g.time), area)
+    viscous_flux(τn, U_wall, wall_heat_flux(bc_T, g.kappa_eff[f], g.T, face, g.time), area)
 end
 
 # Slip/Symmetry: zero shear + adiabatic → no viscous flux
@@ -340,13 +340,13 @@ end
 
 # NEW SECTION: Wall heat flux, by the energy condition
 
-# κ ∂T/∂n (positive into the domain) that the law of the energy condition gives at boundary face f of cell c
-@inline function wall_heat_flux(bc_T, kf, T, faces, f, c, i, time)
-    face = BoundaryFace(faces, f, c, i)
-    heat_flux(boundary_law(bc_T, face, patch_data(bc_T), (; time)), kf, T[c], face)
-end
-@inline heat_flux(r::DiffusiveFlux, kf, TP, face) = oftype(kf, r.q)
-@inline heat_flux(r, kf, TP, face) = kf*normal_gradient(r, TP, face)
+# κ ∂T/∂n (positive into the domain) that the law of the energy condition gives at boundary face `face`; none on a
+# periodic face, whose flux is the pair's
+@inline wall_heat_flux(bc_T, kf, T, face, time) =
+    heat_flux(bc_T, boundary_law(bc_T, face, patch_data(bc_T), (; time)), kf, T[face.cell], face)
+@inline heat_flux(bc, r::DiffusiveFlux, kf, TP, face) = oftype(kf, r.q)
+@inline heat_flux(bc, r, kf, TP, face) = kf*something(normal_gradient(bc, r, TP, face), zero(kf))
+@inline heat_flux(bc, ::Nothing, kf, TP, face) = zero(kf)
 
 # NEW SECTION: acoustic Courant number
 
@@ -556,7 +556,7 @@ function residual!(solver, time)
     (; R, F) = workspace
     patches = map((U, p, T) -> (; U, p, T), bcs.U, bcs.p, bcs.T)
     g = (; flux=flux_scheme, recon=recon_scheme, rho=model.material.rho, U, p, T=model.energy.T, gradRho, gradU, gradP,
-        gradT, Uf, mueff, kappa_eff, gamma, R=R_gas, time, patches, faces=mesh.faces)
+        gradT, Uf, mueff, kappa_eff, gamma, R=R_gas, time, patches)
     face_term!(mesh, F, numerical_flux, bcs.U, g)
     surface_sum!((f, s, i, j) -> map(x -> s*x[f], F), R, mesh)
 end

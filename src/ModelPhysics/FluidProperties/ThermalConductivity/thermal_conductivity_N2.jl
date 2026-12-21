@@ -3,7 +3,7 @@ export thermal_conductivity_N2
 ###Refer to "Viscosity and Thermal Conductivity Equations for Nitrogen, Oxygen, Argon, and Air", 2004
 
 
-struct constants_k_N2{T<:AbstractFloat,V<:AbstractVector}
+struct constants_k_N2{T<:Real,V<:AbstractVector}
     T_c::T
     rho_c::T
     P_CRIT::T
@@ -34,7 +34,7 @@ end
 Adapt.@adapt_structure constants_k_N2
 
 
-function mu_0_N2_supplementary(T::F, constants::constants_k_N2) where F <: AbstractFloat
+function mu_0_N2_supplementary(T::F, constants::constants_k_N2) where F <:Real
     (; M, sigma, epsilon_k, b) = constants
     
     Tstar = T / epsilon_k
@@ -47,7 +47,7 @@ function mu_0_N2_supplementary(T::F, constants::constants_k_N2) where F <: Abstr
 end
 
 
-function lambda0_N2(T::F, constants::constants_k_N2) where F <: AbstractFloat
+function lambda0_N2(T::F, constants::constants_k_N2) where F <:Real
     (; T_c, N_L0, t_L0) = constants
     
     tau = T_c / T
@@ -62,7 +62,7 @@ function lambda0_N2(T::F, constants::constants_k_N2) where F <: AbstractFloat
 end
 
 
-function lambda_r_N2(rho::F, T::F, constants::constants_k_N2) where F <: AbstractFloat
+function lambda_r_N2(rho::F, T::F, constants::constants_k_N2) where F <:Real
     (; T_c, rho_c, N_LR, t_LR, d_LR, l_LR) = constants
 
     tau = T_c / T
@@ -88,7 +88,7 @@ end
 
 
 
-function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_N2) where F <: AbstractFloat
+function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_N2) where F <:Real
     (; T_c, rho_c, P_CRIT, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B, M) = constants
     # This piece of code is copied from Hydrogen file, it is just rearranged differently in the paper
 
@@ -110,7 +110,7 @@ function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_N2) where F <
     return term1 * term2
 end
 
-function omega_0(rho::F, T::F, xi::F, constants::constants_k_N2) where F <: AbstractFloat
+function omega_0(rho::F, T::F, xi::F, constants::constants_k_N2) where F <:Real
     (; T_c, rho_c, P_CRIT, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B, M) = constants
 
     rho_c = rho_c * M
@@ -126,7 +126,7 @@ function omega_0(rho::F, T::F, xi::F, constants::constants_k_N2) where F <: Abst
     return (F(2)/pi) * (one(F) - exp(exponent_term))
 end
 
-function omega(rho::F, T::F, xi::F, cp::F, cv::F, constants::constants_k_N2) where F <: AbstractFloat
+function omega(rho::F, T::F, xi::F, cp::F, cv::F, constants::constants_k_N2) where F <:Real
     (; T_c, rho_c, P_CRIT, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
 
     xi_div_qD = xi / qD
@@ -141,7 +141,7 @@ function omega(rho::F, T::F, xi::F, cp::F, cv::F, constants::constants_k_N2) whe
 end
 
 function lambda_c_N2(rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F, constants::constants_k_N2) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F, constants::constants_k_N2) where F <:Real
 
     cp = cp * F(1.0e3)
     cv = cv * F(1.0e3)
@@ -169,7 +169,7 @@ end
 
 
 function thermal_conductivity_N2(rho::F, T::F, cp::F, cv::F, kT::F, 
-    kT_ref::F, nu_bar::F) where F <: AbstractFloat
+    kT_ref::F, nu_bar::F) where F <:Real
 
     constants = constants_k_N2(
         F(126.192),     # T_c (K)

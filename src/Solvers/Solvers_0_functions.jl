@@ -1,4 +1,4 @@
-export flux!, update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_correction!
+export update_nueff!, inverse_diagonal!, H!, correct_velocity!, ddt_correction!
 
 ## UPDATE EFFECTIVE VISCOSITY
 
@@ -7,31 +7,6 @@ update_nueff!(nueff, nu, turbulence) = (nutf = _nutf(turbulence); @. nueff.value
 # ν_t of a turbulence model on faces; zero without one
 _nutf(turbulence) = turbulence.nutf
 _nutf(::Nothing) = ConstantScalar(false)
-
-
-## FLUX CALCULATION
-
-"""
-    flux!(mdotf, φf::FaceView[, rhof])
-
-Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
-(times `rhof` when given).
-"""
-flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result, nothing, v.frame))
-flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof, v.frame))
-
-# (ψ_f⋅S_f - frame_f) ρ_f: relative to the frame flux when given, times ρ_f when given
-function flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing)
-    (; face_area, face_normal) = mesh
-    v = phif.values
-    foreach_face(phif) do i
-        @inbounds v[i] = _times(_relative(psif[i] ⋅ (face_area[i]*face_normal[i]), frame, i), rhof, i)
-    end
-end
-@inline _relative(ϕ, ::Nothing, i) = ϕ
-Base.@propagate_inbounds _relative(ϕ, frame, i) = ϕ - frame[i]
-@inline _times(ϕ, ::Nothing, i) = ϕ
-Base.@propagate_inbounds _times(ϕ, rhof, i) = ϕ*rhof[i]
 
 
 # INVERSE DIAGONAL CALCULATION

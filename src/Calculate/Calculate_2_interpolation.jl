@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_harmonic!, face_flux!
+export interpolate!, interpolate_harmonic!, face_flux!, flux!
 export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
@@ -112,10 +112,10 @@ function _face_values!(mesh, phif, phi, scheme, flux, grad)
     isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
-    launch!(_face_values_kernel!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
+    launch!(_interpolate_faces!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
 end
 
-@kernel inbounds=true function _face_values_kernel!(phif, phi, scheme, flux, grad, faces, cells)
+@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells)
     fID = @index(Global)
     c1, c2 = faces.ownerCells[fID]
     phif[fID] = c1 == c2 ? phi[c1] :
@@ -176,6 +176,30 @@ end
         fvals[i] = 2*((phi1*phi2)/(phi1+phi2))
     end
 end
+
+# NEW SECTION: the flux of face values
+
+"""
+    flux!(mdotf, φf::FaceView[, rhof])
+
+Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
+(times `rhof` when given).
+"""
+flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result, nothing, v.frame))
+flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof, v.frame))
+
+# (ψ_f⋅S_f - frame_f) ρ_f: relative to the frame flux when given, times ρ_f when given
+function flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing)
+    (; face_area, face_normal) = mesh
+    v = phif.values
+    foreach_face(phif) do i
+        @inbounds v[i] = _times(_relative(psif[i] ⋅ (face_area[i]*face_normal[i]), frame, i), rhof, i)
+    end
+end
+@inline _relative(ϕ, ::Nothing, i) = ϕ
+Base.@propagate_inbounds _relative(ϕ, frame, i) = ϕ - frame[i]
+@inline _times(ϕ, ::Nothing, i) = ϕ
+Base.@propagate_inbounds _times(ϕ, rhof, i) = ϕ*rhof[i]
 
 # NEW SECTION: the flux of a velocity given pointwise
 

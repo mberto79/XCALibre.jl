@@ -74,8 +74,7 @@ _location_name(::ConstantScalar) = "uniform"
 _location_name(::AtCell) = "cell"
 _location_name(::AtNode) = "node"
 _location_name(::Nothing) = "face"
-_cell_arrays(f::ScalarField) = (f.values,)
-_cell_arrays(f::VectorField) = (f.x.values, f.y.values, f.z.values)
+_cell_arrays(f::Union{ScalarField,VectorField}) = map(c -> c.values, parts(f))
 _cell_arrays(f) = ()
 
 # the git commit of the package source, `nothing` outside a git checkout

@@ -147,7 +147,7 @@ function _foam_geometry(m::Mesh2, l)
     faces = map(enumerate(l.faces)) do (k, f)
         a, b = label[m.face_nodes[m.face_nodes_range[f]]]
         q = [a, b, b + N, a + N]
-        n = cross(xy[b] - xy[a], SVector(0, 0, 1))
+        n = edge_normal(xy[a], xy[b])
         (dot(n, m.face_normal[f]) < 0) == l.flip[k] ? q : reverse(q)
     end
     for c ∈ 1:l.n_cells

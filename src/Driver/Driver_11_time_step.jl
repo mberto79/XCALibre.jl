@@ -63,10 +63,8 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     const volume::TF # of the owned cells of every rank
 end
 
-# explicit=true: dt is never held above the stability limit by min_shrink, and LTS is allowed;
-# monitor=false: no Courant numbers under fixed dt (nothing to adapt, nothing reported);
-# mode: the runtime's (`Adaptive`, `LocalTimeStepping` or nothing for a fixed step);
-# dt: the current step, the clock's in a simulation (a rebound run continues it)
+# explicit: dt never held above the stability limit by min_shrink, LTS allowed; monitor=false: no Courant numbers
+# under a fixed dt; dt: the clock's step, so a rebound run continues it
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
         monitor::Bool=true)
     _check_mode(mode, criteria, limits, explicit)

@@ -49,7 +49,7 @@ _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
-    cs = f isa Union{ScalarField,VectorField} ? _components(f) : ()
+    cs = f isa Union{ScalarField,VectorField} ? arrays(f) : ()
     own = n_owned_cells(m)
     lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
     hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]

@@ -51,11 +51,6 @@ end
 
 # NEW SECTION: pack/unpack kernels
 
-# the component arrays of a field, or of each field of a tuple in order: a cell's entries of one message
-_arrays(x) = map(f -> f.values, parts(x))
-_arrays(t::Tuple) = (_arrays(first(t))..., _arrays(Base.tail(t))...)
-_arrays(::Tuple{}) = ()
-
 Base.@propagate_inbounds _load!(buf, a::Tuple, c, o) = (buf[o + 1] = first(a)[c]; _load!(buf, Base.tail(a), c, o + 1))
 _load!(buf, ::Tuple{}, c, o) = nothing
 Base.@propagate_inbounds _store!(a::Tuple, buf, c, o) = (first(a)[c] = buf[o + 1]; _store!(Base.tail(a), buf, c, o + 1))
@@ -114,12 +109,13 @@ _mpi_recv_buf(H, k) = H.cuda_aware ? H.recv_bufs[k] : H.host_recv[k]
 # fills ghosts of phi with the owners' values; receives are started before packing
 function halo_exchange!(phi, H::HaloExchange)
     HALO_COUNT[] += 1
+    a = arrays(phi)
     # MPI uses device buffers outside stream order: kernels still reading recv_bufs end first
     H.cuda_aware && wait_device(phi)
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
-        launch!(_pack!, length(idx), H.send_bufs[k], _arrays(phi), idx)
+        launch!(_pack!, length(idx), H.send_bufs[k], a, idx)
     end
     H.cuda_aware && wait_device(phi) # a staged copy to the host waits for the packs itself
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
@@ -128,7 +124,7 @@ function halo_exchange!(phi, H::HaloExchange)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.recv_bufs[k], H.host_recv[k])
         idx = H.recv_idx[k]
-        launch!(_unpack!, length(idx), _arrays(phi), H.recv_bufs[k], idx)
+        launch!(_unpack!, length(idx), a, H.recv_bufs[k], idx)
     end
     MPI.Waitall(H.send_reqs)
     phi
@@ -145,7 +141,7 @@ function halo_exchange_adjoint!(phi, H::HaloExchange)
     end
     for k ∈ eachindex(H.neighbours)
         idx = H.recv_idx[k]
-        launch!(_pack!, length(idx), H.recv_bufs[k], _arrays(phi), idx)
+        launch!(_pack!, length(idx), H.recv_bufs[k], arrays(phi), idx)
         launch!(_zero!, length(idx), phi, idx)
     end
     H.cuda_aware && wait_device(phi)

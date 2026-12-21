@@ -49,7 +49,7 @@ function mules!(m::MULES, ϕ, ϕL, ϕA)
     (; divϕ, divψϕ) = m.work
     zero_boundary_faces!(ϕA, bcs)
     div!(Div(ϕ; mesh, result=divϕ))
-    limit!(m, mesh, ϕA, ϕL, divϕ, dt)
+    limit!(m, mesh, ϕA, ϕL)
     @. flux = ϕL + ϕA
     div!(Div(flux; mesh, result=divψϕ))
     @. ψ = ψ⁰ - dt*(divψϕ - ψ⁰*divϕ) # ψ⁰∇·ϕ keeps a uniform ψ uniform where ∇·ϕ ≠ 0
@@ -62,10 +62,10 @@ implicit_sources!(ψ, ::Nothing, dt) = nothing
 implicit_sources!(ψ, s, dt) = (@. ψ = (ψ + dt*s.Su)/(1 - dt*s.Sp); nothing)
 
 # R± the fractions of the in/out anti-diffusive fluxes P± that the room of the predicted ψ* to its bounds allows
-function limit!(m::MULES, mesh, ϕA, ϕL, divϕ, dt)
+function limit!(m::MULES, mesh, ϕA, ϕL)
     (; sources, bcs) = m
-    ψ⁰ = m.old
-    (; ψstar, Pplus, Pminus, Rplus, Rminus, ψmax, ψmin) = m.work
+    ψ⁰, dt = m.old, m.clock.dt
+    (; divϕ, ψstar, Pplus, Pminus, Rplus, Rminus, ψmax, ψmin) = m.work
     bounds!(ψmax, ψmin, m.bounds, ψ⁰, mesh, bcs)
     surface_sum!((ψstar, Pplus, Pminus), mesh) do f, s, i, j
         a = s*ϕA[f]

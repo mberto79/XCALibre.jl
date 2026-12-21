@@ -96,7 +96,7 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         layout = _layout(sim)
         fluxes = _fluxes(sim)
         info = map(state_fields(sim.region)) do (n, f)
-            comps = map(Array, _components(f))
+            comps = map(Array, arrays(f))
             cell = _on_cells(f, layout)
             oriented = any(x -> x === f, fluxes)
             write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name, oriented)
@@ -108,7 +108,7 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         open(io -> TOML.print(io, _manifest(sim, layout, info)), joinpath(meta, "manifest.toml"), "w")
         if ck === nothing || !ck.mesh_written
             write_foam_mesh(base, layout)
-            _write_global_numbers(joinpath(base, "constant", "polyMesh"), _numbers(_mesh(sim), layout), layout)
+            _write_global_numbers(joinpath(base, "constant", "polyMesh"), _numbers(_mesh(sim)), layout)
             ck === nothing || (ck.mesh_written = true)
         end
     end
@@ -160,7 +160,9 @@ cells it owns (numbered first), which a checkpoint records; `nothing` on one ran
 global_numbers(mesh) = nothing
 
 # global numbers of every rank count: on one rank the mesh's own
-_numbers(mesh, l) = something(global_numbers(mesh), (cells=1:l.n_cells, faces=1:length(l.host.face_area), owned=l.n_cells))
+_numbers(mesh) = _numbers(global_numbers(mesh), mesh)
+_numbers(g, mesh) = g
+_numbers(::Nothing, mesh) = (cells=1:length(mesh.cells), faces=1:length(mesh.faces), owned=length(mesh.cells))
 
 # cells from 0; faces from 1, signed by orientation, as OpenFOAM's procAddressing; faces only when numbered
 function _write_global_numbers(dir, g, l)
@@ -206,7 +208,7 @@ function _manifest(@nospecialize(sim), layout, fields)
     c = sim.clock
     Dict("version" => _version(), "julia" => string(VERSION), "ranks" => n_ranks(_mesh(sim)), "step" => c.step, "time" => Float64(c.time),
         "mesh" => _fingerprint(layout.host, global_numbers(_mesh(sim))), "fields" => fields, "numerics" => _numerics(sim),
-        "owned_cells" => _numbers(_mesh(sim), layout).owned)
+        "owned_cells" => _numbers(_mesh(sim)).owned)
 end
 
 function _fingerprint(m, global_numbers)
@@ -279,10 +281,12 @@ function _restart_source(sim)
     path, step, written = found
     root = joinpath(sim.directory, path)
     dir = joinpath(root, mine, step)
-    cells = written == parts ? 0 : allreduce(_mesh(sim), +, _numbers(_mesh(sim), _layout(sim)).owned)
+    here = _numbers(_mesh(sim))
+    counts = written == parts ? nothing :
+        (cells=allreduce(_mesh(sim), +, here.owned), faces=allreduce(_mesh(sim), max, maximum(here.faces; init=0)))
     _on_ranks(sim, "restart") do
         if written != parts
-            _checkpoint_snapshot(sim, [joinpath(root, p, step) for p ∈ written], cells)
+            _checkpoint_snapshot(sim, [joinpath(root, p, step) for p ∈ written], here, counts)
         elseif isfile(joinpath(dir, "uniform", "xcalibre", "manifest.toml"))
             _checkpoint_snapshot(sim, dir)
         elseif isfile(joinpath(dir, "uniform", "time"))
@@ -309,12 +313,13 @@ end
 
 # the parts checkpoint `step` under `root` was written in, as its manifest says; this run's for OpenFOAM output
 function _written_parts(root, step, parts)
-    p = findfirst(p -> isdir(joinpath(root, p, step)), (first(parts), "", "processor0"))
-    p === nothing && return parts
-    manifest = joinpath(root, (first(parts), "", "processor0")[p], step, "uniform", "xcalibre", "manifest.toml")
-    isfile(manifest) || return parts
-    n = TOML.parsefile(manifest)["ranks"]
-    n == 1 ? [""] : ["processor$r" for r ∈ 0:n-1]
+    for p ∈ (first(parts), "", "processor0")
+        manifest = joinpath(root, p, step, "uniform", "xcalibre", "manifest.toml")
+        isfile(manifest) || continue
+        n = TOML.parsefile(manifest)["ranks"]
+        return n == 1 ? [p] : ["processor$r" for r ∈ 0:n-1]
+    end
+    parts
 end
 
 _manifest_of(dir) = TOML.parsefile(joinpath(dir, "uniform", "xcalibre", "manifest.toml"))
@@ -326,22 +331,30 @@ function _checkpoint_snapshot(@nospecialize(sim), dir::AbstractString)
         "written on $(manifest["ranks"]) rank(s), this run has $(n_ranks(_mesh(sim)))"))
     _check_mesh(sim, dir, manifest)
     l = _layout(sim)
-    _checkpoint_snapshot(sim, dir, manifest, (n, info) -> read_foam_field(joinpath(dir, n), _FLOATS[info["type"]],
-        info["components"], l; cell=info["location"] == "cell", oriented=get(info, "oriented", false)))
+    _checkpoint_snapshot(sim, dir, manifest) do n, info
+        read_foam_field(joinpath(dir, n), _FLOATS[info["type"]], info["components"], l; cell=info["location"] == "cell",
+            oriented=get(info, "oriented", false))
+    end
 end
 
-# a checkpoint of another rank count, in the parts `dirs`: each field gathered by global number; `cells` the run's
-function _checkpoint_snapshot(@nospecialize(sim), dirs::Vector, cells)
+# a checkpoint of another rank count, in the parts `dirs`: each field gathered by global number (`here` this rank's,
+# `counts` the run's cells and faces); the solvers start afresh on the new partition
+function _checkpoint_snapshot(@nospecialize(sim), dirs::Vector, here, counts)
+    all(>(0), here.faces) || throw(ArgumentError("restart: this mesh numbers its faces only on its ranks (a decomposed " *
+        "OpenFOAM case), so it restarts only from a checkpoint of its own rank count"))
     parts = map(_part_numbers, dirs)
-    written = sum(p -> p.owned, parts)
-    written == cells || throw(ArgumentError("restart: the checkpoint $(first(dirs)) was written on another mesh " *
-        "(cells: $written there, $cells here)"))
-    here = _numbers(_mesh(sim), _layout(sim))
-    _checkpoint_snapshot(sim, first(dirs), _manifest_of(first(dirs)), function (n, info)
+    written = (cells=sum(p -> p.owned, parts), faces=maximum(p -> maximum(abs, p.faces; init=0), parts))
+    for k ∈ (:cells, :faces)
+        written[k] == counts[k] || throw(ArgumentError("restart: the checkpoint $(first(dirs)) was written on another " *
+            "mesh ($k: $(written[k]) there, $(counts[k]) here)"))
+    end
+    s = _checkpoint_snapshot(sim, first(dirs), _manifest_of(first(dirs)); solvers=false) do n, info
         cell = info["location"] == "cell"
         read_foam_parts(joinpath.(dirs, n), _FLOATS[info["type"]], info["components"], parts, cell ? here.cells : here.faces;
             cell, oriented=get(info, "oriented", false))
-    end)
+    end
+    push!(sim.state.notes, "restart: written on $(length(dirs)) rank(s), fields gathered by global number; solvers set up afresh")
+    s
 end
 
 # a part's global numbers, as its checkpoint wrote them
@@ -354,14 +367,14 @@ function _part_numbers(dir)
     (cells=read_foam_labels(files[1]) .+ 1, faces=read_foam_labels(files[2]), owned)
 end
 
-# `read(name, info)` the component arrays of a field of the checkpoint
-function _checkpoint_snapshot(@nospecialize(sim), dir, manifest, read)
+# `read(name, info)` the component arrays of a field of the checkpoint; `solvers`, their state restored too
+function _checkpoint_snapshot(read, @nospecialize(sim), dir, manifest; solvers=true)
     meta = joinpath(dir, "uniform", "xcalibre")
     fields = state_fields(sim.region)
     append!(sim.state.notes, _check_manifest(sim, dir, manifest, fields))
     info = Dict(f["name"] => f for f ∈ manifest["fields"])
     data = Pair{Symbol,Tuple}[n => _read_field(read, String(n), info[String(n)], f) for (n, f) ∈ fields]
-    Snapshot(data, _state(sim, TOML.parsefile(joinpath(meta, "state.toml")), meta))
+    Snapshot(data, _state(sim, TOML.parsefile(joinpath(meta, "state.toml")), meta; solvers))
 end
 
 # NEW SECTION. Restart from OpenFOAM output: fields and loop position, no other state
@@ -427,14 +440,14 @@ _resume!(sim, ::Nothing) = nothing
 
 const _FLOATS = Dict("Float64" => Float64, "Float32" => Float32, "Float16" => Float16)
 function _read_field(read, name, info, f)
-    target = _components(f)
+    target = arrays(f)
     length(target) == info["components"] || throw(ArgumentError(
         "restart: $name has $(info["components"]) components, the field here $(length(target))"))
     Tuple(map((c, t) -> convert(Vector{eltype(t)}, c), read(name, info), target))
 end
 
 # run_state as written, in the types of this simulation's; schedules continue from the restored clock
-function _state(@nospecialize(sim), raw, meta)
+function _state(@nospecialize(sim), raw, meta; solvers=true)
     t = run_state(sim)
     clock = _from(t.clock, _entry(raw, :clock), meta)
     due = map(d -> _due_after(d, clock), sim.due)
@@ -443,8 +456,9 @@ function _state(@nospecialize(sim), raw, meta)
         "restart: the checkpoint has $(length(ms)) monitor(s), this simulation $(length(sim.monitors))"))
     monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta),
         series=_from(m.series, _entry(r, :series), meta)), sim.monitors, Tuple(ms), t.monitors)
-    vals = (; (k => _from(t[k], _entry(raw, k), meta) for k ∈ keys(t) if k ∉ (:clock, :due, :monitors))...,
-        clock, due, monitors)
+    kept = solvers ? (:clock, :due, :monitors) : (:clock, :due, :monitors, :equations) # solver state belongs to a partition
+    vals = (; (k => _from(t[k], _entry(raw, k), meta) for k ∈ keys(t) if k ∉ kept)...,
+        (solvers ? (;) : (; t.equations))..., clock, due, monitors)
     NamedTuple{keys(t)}(map(k -> vals[k], keys(t)))
 end
 

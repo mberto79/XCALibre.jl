@@ -44,6 +44,7 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 function _least_squares!(grad, J, skip=())
     (; mesh, result) = grad
     (; cells, faces) = mesh
+    read_ghosts!(mesh, J)
     surface_sum!(result, mesh) do f, s, i, j
         d, w = lsq_offset(cells, faces, f, i, j)
         t = _lsq_term(w, i == j ? jump(J, f, i) : jump(J, f, i, j), d)

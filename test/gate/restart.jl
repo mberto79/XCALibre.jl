@@ -37,7 +37,7 @@ _host(x::AbstractArray) = Array(x)
 _host(x) = x
 # what the 10 steps after the snapshot produce
 function after(sim, K)
-    fields = Dict(n => map(Array, DR._components(f)) for (n, f) ∈ SI.state_fields(sim.region))
+    fields = Dict(n => map(Array, XCALibre.Fields.arrays(f)) for (n, f) ∈ SI.state_fields(sim.region))
     series = Dict(n => (s.step[s.step .> K], s.initial_residual[s.step .> K], s.iterations[s.step .> K])
         for (n, s) ∈ sim.log.series)
     monitors = map(m -> map(_host, something(DR.checkpoint_state(m.monitor), (;))), sim.monitors)
@@ -89,7 +89,7 @@ function case_on(c, K, pp; iterations=K + 10, kw...)
     model, config, simkw = c.case(TB; iterations, c.kw...)
     Simulation(model, config; simkw..., output=Output(), monitors=something(pp, ()), kw...)
 end
-state_arrays(sim) = Dict(n => map(Array, DR._components(f)) for (n, f) ∈ SI.state_fields(sim.region))
+state_arrays(sim) = Dict(n => map(Array, XCALibre.Fields.arrays(f)) for (n, f) ∈ SI.state_fields(sim.region))
 series_files(dir) = Dict(f => read(joinpath(dir, f)) for f ∈ ["residuals.csv"; joinpath.("postProcessing",
     isdir(joinpath(dir, "postProcessing")) ? readdir(joinpath(dir, "postProcessing")) : String[])] if isfile(joinpath(dir, f)))
 report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l ∈ eachline(joinpath(dir, "log.txt")) if occursin(r"^\s*\d+\s", l)]

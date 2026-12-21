@@ -9,8 +9,6 @@ end
 
 # NEW SECTION. Old levels kept by the driver
 
-_components(f) = map(c -> c.values, parts(f))
-_components(::ConstantScalar) = ()
 
 # the check of a predicted value x against the value φⁿ it was extrapolated from; where it fails φⁿ is kept
 struct SignCheck end # a cell scalar: the sign of φⁿ, and not zero
@@ -23,7 +21,7 @@ end
 @inline checked(c::RangeCheck, x, xn) = ifelse(c.lo <= x <= c.hi, x, xn)
 _check(f::Union{ScalarField,FaceScalarField}, ::Nothing) = SignCheck() # a face scalar: the face view of a cell scalar
 _check(f, ::Nothing) = nothing # vectors and tensors
-_check(f, (lo, hi)) = (T = eltype(first(_components(f))); RangeCheck(T(lo), T(hi)))
+_check(f, (lo, hi)) = (T = eltype(first(arrays(f))); RangeCheck(T(lo), T(hi)))
 
 # a field with its old levels, as the scheme predicts, checks and advances it
 struct OldLevel{S,O,P,C,A,R}
@@ -35,10 +33,10 @@ struct OldLevel{S,O,P,C,A,R}
     rho::R          # (ρ, ρⁿ) of its Time term, `nothing` for unit density
 end
 function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
-    levels = map(_components, _levels(region, old(region, f)))
+    levels = map(arrays, _levels(region, old(region, f)))
     ρ = conserved_density(region, f)
     rho = isnothing(ρ) ? nothing : (ρ.values, old(region, ρ).values)
-    OldLevel(_components(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))), predictor, check, alpha, rho)
+    OldLevel(arrays(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))), predictor, check, alpha, rho)
 end
 _alpha((αm, αf, γ), ::Val{:f}) = αf
 _alpha((αm, αf, γ), ::Val{:m}) = αm
@@ -59,8 +57,8 @@ struct RateLevel{Q,R,QO,RO,D,B}
     rate::D
     source::B
 end
-RateLevel(region, r) = RateLevel(_components(r.phi), r.rho, _components(old(region, r.phi)), old(region, r.rho),
-    _components(r.rate), _components(r.source))
+RateLevel(region, r) = RateLevel(arrays(r.phi), r.rho, arrays(old(region, r.phi)), old(region, r.rho),
+    arrays(r.rate), arrays(r.source))
 
 # a field an algorithm solves as a constraint (incompressible pressure): under a midpoint scheme it stays at tⁿ⁺ᵅᶠ
 # from step to step, `before` holding it there while the field holds the value written at tⁿ⁺¹
@@ -72,7 +70,7 @@ function ConstraintLevel(region::Region, f)
     name = Symbol(findfirst(g -> g === f, region.fields), :_before)
     before = something(restart_field(region, name), zero(f)) # a rebind keeps it
     restart_data!(region, name, before)
-    ConstraintLevel(_components(f), _components(before))
+    ConstraintLevel(arrays(f), arrays(before))
 end
 
 # a region's levels, built at bind; `derive()` after a midpoint advance; `t_end` is tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
@@ -90,7 +88,7 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
     t_end = Ref(region.clock.time)
     previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), nothing, t_end)
     p = predictor(scheme)
-    listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(_components(q.first)))
+    listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(arrays(q.first)))
     extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range)), listed)
     rates = Tuple(r.result for r ∈ region.rates if !hasproperty(r, :source))
     deeper = Base.IdSet{Any}(q.second for q ∈ region.old_levels) # levels of another field shift with it

@@ -225,7 +225,8 @@ function read_foam_parts(paths, ::Type{T}, n, parts, here; cell, oriented) where
     for (path, p) ∈ zip(paths, parts)
         g = cell ? view(p.cells, 1:p.owned) : p.faces
         vals = _written_values(path, SVector{n,T}; cell)
-        length(vals) >= length(g) || error("$path: $(length(vals)) values where its part numbers $(length(g))")
+        length(vals) == length(cell ? p.cells : p.faces) || error("$path: $(length(vals)) values where its part numbers " *
+            "$(length(cell ? p.cells : p.faces))")
         for k ∈ eachindex(g)
             j = abs(g[k])
             i = j <= length(at) ? at[j] : 0

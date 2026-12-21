@@ -26,10 +26,10 @@ const DistributedField = Union{DistributedScalarField,DistributedVectorField}
 exchange!(df::DistributedField) = (halo_exchange!(df.field, df.halo); nothing)
 
 # one halo schedule per mesh and message width, built at its first exchange and shared by every field
-_width(x) = length(_arrays(x))
+_width(x) = length(arrays(x))
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
-exchange!(dm::DistributedMesh, x) = (halo_exchange!(x, _halo(dm, _width(x))); nothing)
+exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); nothing)
 
 # ghost centres are verbatim copies, so delegation alone leaves ghosts consistent
 initialise!(df::DistributedField, value) = initialise!(df.field, value)

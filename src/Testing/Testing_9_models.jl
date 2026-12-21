@@ -76,4 +76,4 @@ function _g1(case, steps)
     ref, again
 end
 _steps!(sim, n) = foreach(_ -> sim.status === :running && step!(sim), 1:n)
-_carried(sim) = [n => map(Array, Driver._components(f)) for (n, f) ∈ Simulate.state_fields(sim.region)]
+_carried(sim) = [n => map(Array, Fields.arrays(f)) for (n, f) ∈ Simulate.state_fields(sim.region)]

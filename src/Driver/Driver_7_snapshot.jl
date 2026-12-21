@@ -17,10 +17,6 @@ end
 Base.show(io::IO, s::Snapshot) = print(io, "Snapshot(step=", s.state.clock.step, ", time=", s.state.clock.time,
     ", ", length(s.fields), " fields)")
 
-# component arrays of a field or of a tuple of arrays (state kept outside the registry until 8b)
-_components(a::AbstractArray) = (a,)
-_components(t::Tuple) = t
-
 """
     run_state(sim)
 
@@ -52,7 +48,7 @@ schedules and the log. Taken between steps (before `start_run!`, between `step!`
 written in between are not changed.
 """
 snapshot(@nospecialize(sim::Simulation)) = _launched(sim) do
-    Snapshot(Pair{Symbol,Tuple}[n => map(copy, _components(f)) for (n, f) ∈ state_fields(sim.region)],
+    Snapshot(Pair{Symbol,Tuple}[n => map(copy, arrays(f)) for (n, f) ∈ state_fields(sim.region)],
         deepcopy(run_state(sim)))
 end
 
@@ -88,7 +84,7 @@ end
 # the fields given: the case's, none of a snapshot's state is derived again
 _put_fields!(sim, ::Nothing) = sim.region.given
 _put_fields!(@nospecialize(sim), s::Snapshot) = (_launched(sim) do
-    foreach(((_, f), (_, a)) -> foreach(copyto!, _components(f), a), state_fields(sim.region), s.fields)
+    foreach(((_, f), (_, a)) -> foreach(copyto!, arrays(f), a), state_fields(sim.region), s.fields)
 end; nothing)
 
 # a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,

@@ -21,7 +21,6 @@ struct FaceJump{F,B,G} <: AbstractJump
 end
 FaceJump(φ, φb) = FaceJump(φ, φb, nothing)
 FaceJump(∇φ::Grad) = FaceJump(∇φ.field, ∇φ.buffer, ∇φ)
-read_ghosts!(mesh, j::FaceJump) = read_ghosts!(mesh, j.field)
 Adapt.adapt_structure(to, J::FaceJump) = FaceJump(adapt(to, J.field), adapt(to, J.boundary), nothing)
 
 struct ScaledJump{C,J,T} <: AbstractJump
@@ -62,6 +61,10 @@ refresh!(J::FaceJump) = (isnothing(J.source) || grad!(J.source); nothing)
 refresh!(J::ScaledJump) = refresh!(J.jump)
 refresh!(J::JumpSum) = foreach(refresh!, J.jumps)
 
+read_ghosts!(mesh, J::FaceJump) = read_ghosts!(mesh, J.field)
+read_ghosts!(mesh, J::ScaledJump) = read_ghosts!(mesh, J.jump)
+read_ghosts!(mesh, J::JumpSum) = foreach(j -> read_ghosts!(mesh, j), J.jumps)
+
 _grad_result(::AbstractJump, mesh) = VectorField(mesh)
 _grad_buffer(::AbstractJump, mesh) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
@@ -85,6 +88,7 @@ struct CorrectedJump{J,G,C}
     cells::C
 end
 Adapt.@adapt_structure CorrectedJump
+read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 
 """
     jump_flux(fID, c1, c2, delta, faces, J)

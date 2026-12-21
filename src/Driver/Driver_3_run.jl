@@ -249,7 +249,7 @@ function start_up!(sim, given)
 end
 
 # a cell field set by hand on owned cells only reaches the ghosts before the first iteration reads them: one message
-cell_fields(region) = Tuple(φ for φ ∈ values(region.fields) if φ isa Union{ScalarField,VectorField})
+cell_fields(region) = Tuple(φ for φ ∈ values(region.fields) if φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField})
 
 # derived! of a model unless the case gave its derived fields; the algorithm's after a field made (start! made its own)
 function start_derived!(solver, given)

@@ -1,4 +1,4 @@
-export ForceCoefficients, YPlus, Courant, FlowRate, MassBalance, FieldMinMax, VolumeAverage, MomentumFlux
+export ForceCoefficients, YPlus, FlowRate, MassBalance, FieldMinMax, VolumeAverage, MomentumFlux
 
 # NEW SECTION. Force coefficients
 
@@ -93,35 +93,6 @@ row_units(::YPlus, region) = (min=SI.dimensionless, mean=SI.dimensionless, max=S
 _extreme(region, op, v) = allreduce(region, op, isempty(v) ? _neutral(op, eltype(v)) : reduce(op, v))
 _neutral(::typeof(min), T) = typemax(T)
 _neutral(::typeof(max), T) = typemin(T)
-
-"""
-    Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
-
-Monitor of the maximum and volume-weighted mean cell Courant number `|U| Δt / Δx`, with `Δx = V^(1/d)` (the
-convective criterion of `Adaptive` time steps). Columns `max`, `mean`; series `postProcessing/courant.csv`.
-"""
-struct Courant{E,S,B,N,O} <: AbstractMonitor
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-end
-Courant(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV()) = Courant(every, start, stop, name, format)
-update!(::Courant, region) = nothing
-function row(::Courant, region)
-    m = mesh(region)
-    U, cells, dt = _region_field(region, :U), m.cells, region.clock.dt
-    d = _mesh_dim(m)
-    range = 1:n_owned_cells(m)
-    Co = patch_values(c -> norm(U[c])*dt/_cell_length(cells[c].volume, d), range, m.faces.area)
-    V = allreduce_sum(region, patch_sum(c -> cells[c].volume, range, m.faces.area))
-    (max=_extreme(region, max, Co), mean=allreduce_sum(region, patch_sum(c -> Co[c]*cells[c].volume, range, Co))/V)
-end
-
-row_units(::Courant, region) = (max=SI.dimensionless, mean=SI.dimensionless)
-
-_cell_length(V, d) = d == 2 ? sqrt(V) : V^(one(V)/3)
 
 # NEW SECTION. Flow through patches
 

@@ -38,7 +38,7 @@ restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 function incompressible_setup(algorithm, state)
     (; model, config) = state
     petsc_options = get(state, :petsc_options, nothing)
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
     mesh = model.domain
 
@@ -52,11 +52,11 @@ function incompressible_setup(algorithm, state)
     U_terms = Time(U) + Divergence(mdotf, U) -
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
     U_eqn = Equation(U_terms == 0;
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
         bindings, petsc_options)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
-        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
 
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
@@ -72,14 +72,13 @@ function incompressible_start!(solver, Uface)
     flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term of the first iteration
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
+    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
     derived!(solver)
     nothing
 end
 
 function setup(algorithm::SIMPLEFamily, state)
     (; model, config) = state
-    check_steady_runtime(model, config.runtime)
     base = incompressible_setup(algorithm, state)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU) = base

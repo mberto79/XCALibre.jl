@@ -46,19 +46,6 @@ Adapt.@adapt_structure PeriodicValue
 end
 Adapt.Adapt.@adapt_structure LinearTransform
 
-adapt_value(value::PeriodicValue, mesh) = begin
-    I = _get_int(mesh)
-    F = value_type(mesh)
-    (; patchID, transform, face_map, isparent)  = value
-    (; distance) = transform
-    @allowscalar PeriodicValue(
-        I(patchID), 
-        LinearTransform(SVector{3,F}(distance)), 
-        I.(face_map), 
-        isparent
-    )
-end
-
 struct PeriodicConnectivity{I}
     i::I
     j::I
@@ -72,8 +59,7 @@ function construct_periodic(mesh, backend, patch1::Symbol, patch2::Symbol; tol=1
 
     # Get Patch Indices
     boundary_info = boundary_map(mesh)
-    idx1 = boundary_index(boundary_info, patch1)
-    idx2 = boundary_index(boundary_info, patch2)
+    idx1, idx2 = _get_int(mesh).(boundary_index.(Ref(boundary_info), (patch1, patch2)))
     
     global_ids1 = boundaries[idx1].IDs_range
     global_ids2 = boundaries[idx2].IDs_range

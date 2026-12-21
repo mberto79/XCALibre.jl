@@ -17,8 +17,7 @@ function test_monitor(monitor::AbstractMonitor, case)
     @testset "test_monitor $(nameof(typeof(monitor)))" begin
         cd(mktempdir()) do
             sim = bound(case(); monitors=(monitor,))
-            @test length(sim.monitors) == 1
-            s = only(sim.monitors)
+            s = first(sim.monitors) # a transient run with output adds the default Courant after the user's monitors
             b, region = s.monitor, sim.region
             @test b isa AbstractMonitor
             sched = Driver.monitor_schedule(b)

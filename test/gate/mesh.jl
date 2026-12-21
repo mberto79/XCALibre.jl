@@ -13,8 +13,7 @@ const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM 
 
 # NEW SECTION: wall distance
 wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
-    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), runtime=Runtime(iterations=1),
-    hardware=backend_hardware(tb), boundaries=(;))
+    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), boundaries=(;))
 
 function wall_y(tb, mesh, walls; method=MeshWave())
     m = backend_mesh(tb, mesh)
@@ -131,8 +130,7 @@ figures(r) = Float64[r.dim, r.cells, r.faces, last.(r.patches)..., r.bounding_bo
 
         @testset "DILU diagonal extraction on an empty matrix" begin
             D = Float64[]
-            XCALibre.Solve.extract_diagonal!(D, Int[], sparsecsr(Int[], Int[], Float64[], 0, 0),
-                (; hardware=(backend=CPU(), workgroup=32)))
+            XCALibre.Solve.extract_diagonal!(D, Int[], sparsecsr(Int[], Int[], Float64[], 0, 0))
             @test isempty(D)
         end
     end

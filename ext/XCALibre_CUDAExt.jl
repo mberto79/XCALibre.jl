@@ -99,10 +99,10 @@ Preconditioner{DILU}(Agpu::SPARSEGPU{F,I}) where {F,I} = begin
     Preconditioner{DILU,typeof(Agpu),typeof(P),typeof(S)}(Agpu,P,S)
 end
 
-update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh, config) where {M<:SPARSEGPU,PT,S} =
+update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} =
 begin
     KernelAbstractions.copyto!(CPU(), P.storage.A.nzval, P.A.nzVal)
-    XCALibre.Solve.update_dilu_diagonal!(P, mesh, config)
+    XCALibre.Solve.update_dilu_diagonal!(P, mesh)
     nothing
 end
 
@@ -136,7 +136,7 @@ function ldiv_ic0!(S, x, y, z)
     return y
 end
 
-update_preconditioner!(P::Preconditioner{IC0GPU,M,PT,S},  mesh, config) where {M<:SPARSEGPU,PT,S} = 
+update_preconditioner!(P::Preconditioner{IC0GPU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} = 
 begin
     P.storage.P.nzVal .= P.A.nzVal
     ic02!(P.storage.P)
@@ -169,7 +169,7 @@ function ldiv_ilu0!(S, x, y, z)
     return y
 end
 
-update_preconditioner!(P::Preconditioner{ILU0GPU,M,PT,S},  mesh, config) where {M<:SPARSEGPU,PT,S} = 
+update_preconditioner!(P::Preconditioner{ILU0GPU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} = 
 begin
     P.storage.P.nzVal .= P.A.nzVal
     ilu02!(P.storage.P)
@@ -195,7 +195,7 @@ end
 import XCALibre.Solve: _matvec!, _residual!, _prolongate_add!, _amg_jacobi!,
     _amg_finalize_device_levels, _amg_finalize_transfer_plans, _refresh_coarse_level!,
     _level_jacobi_omega, 
-    _amg_weighted_diagonal_correction_kernel!, AMGHierarchy, AbstractAMGHierarchy, AMGLevel, AMGMatrixCSR, Jacobi,
+    _amg_weighted_diagonal_correction!, AMGHierarchy, AbstractAMGHierarchy, AMGLevel, AMGMatrixCSR, Jacobi,
     AMGRAPPlanCPU, _refresh_coarse_operators!, _refresh_level_device!, _refresh_coarse_cpu!,
     refresh_hierarchy!, _sync_device_levels_numeric!, _build_coarse_inverse!,
     _build_host_coarse_inverse!, Direct
@@ -244,7 +244,7 @@ function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel
     for _ in 1:loops
         _residual!(hierarchy, level.tmp, A, level.x, b)
         launch!(
-            _amg_weighted_diagonal_correction_kernel!,
+            _amg_weighted_diagonal_correction!,
             length(level.x), level.x, level.tmp, level.inv_diagonal, omega
         )
     end

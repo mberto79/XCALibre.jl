@@ -31,7 +31,7 @@ function setup(model::KEquation, state)
     Dk = Pointwise((ρ, k, d) -> ce*ρ*sqrt(k)/d, rho, k, Δ)
     divU = Pointwise((ρ, g) -> twoThirds*ρ*tr(g), rho, G.result)
     μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
-    on_geometry!(region, () -> delta!(Δ, m, region.numerics))
+    on_geometry!(region, () -> delta!(Δ, m, first(region.numerics.boundaries)))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
     (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end

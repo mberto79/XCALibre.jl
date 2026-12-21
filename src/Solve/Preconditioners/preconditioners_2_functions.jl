@@ -5,7 +5,7 @@ set_preconditioner(PT::T, eqn) where T<:PreconditionerType = begin
     Preconditioner{T}(eqn.equation.A, eqn.equation.diag_nz)
 end
 
-function update_preconditioner!(P::Preconditioner{NormDiagonal,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
+function update_preconditioner!(P::Preconditioner{NormDiagonal,M,PT,S}, mesh) where {M<:AbstractSparseArray,PT,S}
     A = P.A
     nzval_array = _nzval(A)
     colptr_array = _rowptr(A)
@@ -27,7 +27,7 @@ end
     # end
 end
 
-function update_preconditioner!(P::Preconditioner{Jacobi,M,PT,S}, mesh, config) where {M<:AbstractSparseArray,PT,S}
+function update_preconditioner!(P::Preconditioner{Jacobi,M,PT,S}, mesh) where {M<:AbstractSparseArray,PT,S}
     (; dinv, diag_nz) = P.storage
     launch!(update_Jacobi!, length(dinv), _nzval(P.A), diag_nz, dinv)
 end
@@ -56,9 +56,9 @@ end
 end
 
 
-update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh, config) where {M<:AbstractSparseArray,PT,S} =
+update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh) where {M<:AbstractSparseArray,PT,S} =
 begin
-    update_dilu_diagonal!(P, mesh, config)
+    update_dilu_diagonal!(P, mesh)
     nothing
 end
 

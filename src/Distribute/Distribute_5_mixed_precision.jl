@@ -15,15 +15,15 @@ struct MixedPETScSolver{S,V,R} <: AbstractDistributedSolver
     root::Bool
 end
 
-_distributed_solver(::FullPrecision, eqn, dmesh, setup, config; kwargs...) =
+_distributed_solver(::FullPrecision, eqn, dmesh, setup; kwargs...) =
     PETScSolver(eqn, dmesh, setup; kwargs...)
 
-_distributed_solver(p::Solve.AbstractMixedPrecision, eqn, dmesh, setup, config; kwargs...) =
+_distributed_solver(p::Solve.AbstractMixedPrecision, eqn, dmesh, setup; kwargs...) =
     throw(ArgumentError("$p on a distributed mesh: PETSc has no $(Solve._storage_type(p)) build; use MixedF32()"))
 
-function _distributed_solver(::MixedF32, eqn, dmesh, setup, config; kwargs...)
+function _distributed_solver(::MixedF32, eqn, dmesh, setup; kwargs...)
     T = Float32
-    (; backend) = config.hardware
+    backend = get_backend(_nzval(_A(eqn)))
     n = getfield(dmesh, :partition).n_owned
     nzval = similar(_nzval(_A(eqn)), T)
     copyto!(nzval, _nzval(_A(eqn)))

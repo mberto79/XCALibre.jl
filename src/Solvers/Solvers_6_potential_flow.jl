@@ -29,7 +29,7 @@ function potential_flow!(
     clock = Clock(TF; time=time_value)
     gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
     Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
-        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p, runtime=config.runtime,
+        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p,
         relaxation=nothing, correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
 
     if from_rest # the initial flux comes from the boundary conditions only

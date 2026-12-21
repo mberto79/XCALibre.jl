@@ -1,8 +1,5 @@
 export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
 
-# the config the internal assembly and boundary kernels still take
-_config(e::Equation) = (; hardware=launch_config(e.unknown).hardware)
-
 Base.:-(g::Grad) = Source(g, -1)
 
 """
@@ -42,15 +39,14 @@ end
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
     t0 = device_time(e.unknown)
-    config = _config(e)
     _corrector_pass!(e)
     _assemble!(e, extra)
     apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, e.clock.time)
-    setReference!(e.seam, reference, 1, config)
+    setReference!(e.seam, reference, 1)
     _relax_matrix!(e, e.unknown, nothing)
     cell_constraints!(e.eqn, e.bcs, e.mesh)
     _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, config), e, t0)
+    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
@@ -68,8 +64,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
 end
 
 function _component!(e, φ, dir, first)
-    config = _config(e)
-    update_equation!(e.eqn, config)
+    update_equation!(e.eqn)
     apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time)
     _relax_matrix!(e, φ, dir)
     first && _update_preconditioner!(e)
@@ -82,11 +77,11 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir, _config(e))
+_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir)
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
-_update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh, _config(e))
+_update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh)
 _update_preconditioner!(seam, e) = nothing # the distributed solver preconditions itself
 
 """
@@ -100,7 +95,7 @@ function _assemble!(e, extra)
     foreach(grad!, e.gradients)
     cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
     update_sources!(e.eqn.model.sources, e.clock)
-    discretise!(e.mesh, e.eqn, e.old, _config(e); rho_prev=e.rho_old, e.clock, extra)
+    discretise!(e.mesh, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
 end
 
 """
@@ -113,8 +108,8 @@ relax_matrix!(e::Equation{<:AbstractScalarField}) = _relax_matrix!(e, e.unknown,
 
 _relax_matrix!(e, φ, dir) = _relax_matrix!(e.relaxation, e, φ, dir)
 _relax_matrix!(::DiagonalDominance, e, φ, dir) =
-    implicit_relaxation_diagdom!(e.eqn, φ.values, e.setup.relax, dir, _config(e))
-_relax_matrix!(::Implicit, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.setup.relax, dir, _config(e))
+    implicit_relaxation_diagdom!(e.eqn, φ.values, e.setup.relax, dir)
+_relax_matrix!(::Implicit, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.setup.relax, dir)
 _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 
 """
@@ -125,7 +120,7 @@ Solves the assembled scalar equation `eqn` with its solver settings and returns 
 function linsolve!(e::Equation{<:AbstractScalarField})
     t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing, _config(e)), e, t0)
+    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
 end
 
 """

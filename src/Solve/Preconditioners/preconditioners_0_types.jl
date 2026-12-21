@@ -133,7 +133,7 @@ is_ldiv(precon::Preconditioner{T,M,P,S}) where {T,M,P,S} = T <: LDIVPrecondition
 # held by an equation whose workspace (mixed precision, AMG) owns its preconditioner
 struct InertPreconditioner <: PreconditionerType end
 _inert_preconditioner() = Preconditioner{InertPreconditioner,Nothing,Nothing,Nothing}(nothing, nothing, nothing)
-update_preconditioner!(::Preconditioner{InertPreconditioner}, mesh, config) = nothing
+update_preconditioner!(::Preconditioner{InertPreconditioner}, mesh) = nothing
 
 Preconditioner{NormDiagonal}(A::AbstractSparseArray{F,I}) where {F,I} = begin
     backend = get_backend(A)

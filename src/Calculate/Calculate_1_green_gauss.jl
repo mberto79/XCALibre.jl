@@ -2,7 +2,7 @@ export green_gauss!
 
 # Green gauss for FaceScalarField
 
-function green_gauss!(grad::Grad{S,F,R,I,M}, phif, config) where {S,F,R<:VectorField,I,M}
+function green_gauss!(grad::Grad{S,F,R,I,M}, phif) where {S,F,R<:VectorField,I,M}
     (; x, y, z) = grad.result
     (; mesh) = grad
     (; faces, cells, cell_faces, cell_nsign) = mesh
@@ -74,7 +74,7 @@ end
 # Green gauss for FaceVectorField
 
 function green_gauss!(
-    grad::Grad{S,F,R,I,M}, psif, config) where {S,F,R<:TensorField,I,M}
+    grad::Grad{S,F,R,I,M}, psif) where {S,F,R<:TensorField,I,M}
 
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = grad.result
     (; mesh) = grad

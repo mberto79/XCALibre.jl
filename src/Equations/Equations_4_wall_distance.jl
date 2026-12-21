@@ -2,13 +2,13 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     (; iterations) = method
     is_report_rank(mesh) && @info "Calculating wall distance (Poisson)..."
     new_config = wall_distance_config(mesh, walls, config)
-    (; solvers, schemes, boundaries, runtime) = new_config
+    (; solvers, schemes, boundaries) = new_config
     TF = value_type(mesh)
     clock = Clock(TF) # time 0
 
     phi = ScalarField(mesh)
     phi_eqn = Equation(-Laplacian(ConstantScalar(1.0), phi) == Source(ConstantScalar(1.0));
-        name=:y, mesh, bcs=boundaries.y, schemes=schemes.y, solver=solvers.y, runtime,
+        name=:y, mesh, bcs=boundaries.y, schemes=schemes.y, solver=solvers.y,
         relaxation=Explicit(), clock)
     phiGrad = Grad(phi; mesh, scheme=schemes.y.gradient, bcs=boundaries.y, clock)
     grad!(phiGrad)

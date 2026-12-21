@@ -18,20 +18,20 @@ self_order(u1, u2, u4) = cn_order([maxdiff(u1, u2), maxdiff(u2, u4)])
 struct UniformRate <: CourantCriterion
     rate::Float64
 end
-courant_rate!(rate, c::UniformRate, model, config) = (rate .= c.rate; nothing)
-target_courant(::UniformRate, adaptive) = adaptive.maxAlphaCo
+courant_rate!(rate, c::UniformRate, model) = (rate .= c.rate; nothing)
+target_courant(::UniformRate, adaptive) = adaptive.max_alpha_courant
 
 struct FixedBound <: TimeStepLimit
     dt::Float64
 end
-max_time_step(l::FixedBound, model, config) = l.dt
+max_time_step(l::FixedBound, model) = l.dt
 
 # steps dt/2, dt, 3dt/2, dt/2, ... (mean dt)
 struct Steps{F} <: AbstractTimeStepping
     dt::F
 end
 initial_time_step(s::Steps) = s.dt/2
-update_dt!(ctrl, s::Steps, model, config, iteration) = set_time_step!(ctrl, s.dt/2*mod1(iteration, 3))
+update_dt!(ctrl, s::Steps, model, iteration) = set_time_step!(ctrl, s.dt/2*mod1(iteration, 3))
 
 # NEW SECTION: dt-mode contract on every backend
 # unit square, Δx = 0.1: |U| = 2 gives a convective rate of 20 in every cell
@@ -40,10 +40,10 @@ const TS_MESH = backend_mesh(TB, test_mesh_2d(10, 10))
 function ts_case(mode, U; time=Transient())
     model = declare(Physics(time=time, flow=Incompressible(), material=Newtonian(nu=1e-3), domain=TS_MESH))
     U isa Function ? initialise!(TS_MESH, model.flow.U, U) : initialise!(model.flow.U, U isa Number ? [U, 0.0, 0.0] : U)
-    # the numerics a region holds
-    config = Configuration(solvers=(;), schemes=(;), boundaries=(;), hardware=backend_hardware(TB),
-        runtime=Runtime(; iterations=1, dt=mode))
-    model, config
+    # the numerics a region holds, and the mode and first step of its runtime
+    config = Configuration(solvers=(;), schemes=(;), boundaries=(;))
+    rt = Runtime(; iterations=1, dt=mode)
+    model, config, (; rt.mode, dt=rt.dt[1])
 end
 
 adaptive(; kw...) = Adaptive(; initial=0.01, max_courant=1.0, kw...)
@@ -66,36 +66,36 @@ const TS_ROWS = [
 ]
 
 @testset "time-step modes: $name" for (name, mode, criteria, kw, U, it, dt, co) ∈ TS_ROWS
-    model, config = ts_case(mode, U)
-    ctrl = TimeStepControl(criteria, model, config; kw...)
-    @test update_time_step!(ctrl, model, config, it) === ctrl
+    model, config, rt = ts_case(mode, U)
+    ctrl = TimeStepControl(criteria, model; rt..., kw...)
+    @test update_time_step!(ctrl, model, it) === ctrl
     @test all(courant_numbers(ctrl) .≈ co)
     @test time_step(ctrl) ≈ dt
     c = cell_time_step(ctrl)
     @test all(≈(dt), c isa Number ? (c,) : gather_cells(TB, TS_MESH, c))
     @test terms_dt(ctrl, model.domain) ≈ dt # the step the Time terms read
     if TB.name === :cpu
-        @test (@inferred update_time_step!(ctrl, model, config, it)) === ctrl
-        @test (@allocated update_time_step!(ctrl, model, config, it)) < 2_048
+        @test (@inferred update_time_step!(ctrl, model, it)) === ctrl
+        @test (@allocated update_time_step!(ctrl, model, it)) < 2_048
     end
 end
 
-# a standalone transient equation takes the time step of its runtime, which stays on the host on every backend
-function standalone_heat(tb; runtime=Runtime(iterations=1, dt=0.01))
+# a standalone transient equation takes the time step of its clock, which stays on the host on every backend
+function standalone_heat(tb; clock=Clock(Float64; dt=0.01))
     m = backend_mesh(tb, test_mesh_2d(10, 10))
     T = ScalarField(m)
     initialise!(m, T, (x, y, z) -> sin(pi*x))
     bcs = bind_patches((T=[Dirichlet(:left, 0.0), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],), m).T
     eqn = Equation(Time(T) - Laplacian(ConstantScalar(0.1), T) == 0; name=:T, mesh=m, bcs,
-        schemes=Schemes(time=Euler(), laplacian=Corrected()), solver=cn_tight(Cg()), runtime)
+        time=Euler(), schemes=Schemes(laplacian=Corrected()), solver=cn_tight(Cg()), clock)
     foreach(_ -> solve!(eqn), 1:3)
     host_cells(tb, m, T)
 end
 
-@testset "standalone equation: Euler step from its runtime" begin
+@testset "standalone equation: Euler step from its clock" begin
     T = on_backend(standalone_heat; rtol=1e-8)
     @test 0 < maximum(T) < 1 # three steps of decay
-    TB.name === :cpu && @test_throws ArgumentError standalone_heat(TB; runtime=nothing) # no time step: not Inf
+    TB.name === :cpu && @test_throws ArgumentError standalone_heat(TB; clock=Clock(Float64)) # no time step: not Inf
 end
 
 # face-flux Courant rates ½Σ|φf|/V count boundary faces: a uniform flow along x gives |U|/Δx in every cell, as ConvectiveCo
@@ -108,18 +108,18 @@ end
     alpha.values .= 0.5
     c = name === :film ? FilmCo(phif, hf, 1e-6) : InterfaceCo(alpha, phif)
     rate = similar(alpha.values)
-    courant_rate!(rate, c, model, config)
+    courant_rate!(rate, c, model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
-    courant_rate!(rate, ConvectiveCo(), model, config)
+    courant_rate!(rate, ConvectiveCo(), model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
 end
 
 # the step of the implicit turbulence equations under local time stepping: min, mean or max over all ranks
 @testset "local time stepping, turbulence_dt = :$rule" for (rule, f) ∈ ((:min, minimum), (:mean, x -> sum(x)/length(x)),
         (:max, maximum))
-    model, config = ts_case(lts(rule), (x, y, z) -> SVector(1 + 20x*y, 0.0, 0.0))
-    ctrl = TimeStepControl(CO, model, config; explicit=true)
-    update_time_step!(ctrl, model, config, 5)
+    model, config, rt = ts_case(lts(rule), (x, y, z) -> SVector(1 + 20x*y, 0.0, 0.0))
+    ctrl = TimeStepControl(CO, model; rt..., explicit=true)
+    update_time_step!(ctrl, model, 5)
     c = gather_cells(TB, TS_MESH, cell_time_step(ctrl))
     @test time_step(ctrl) ≈ minimum(c) && minimum(c) < maximum(c)
     @test terms_dt(ctrl, model.domain) ≈ f(c)
@@ -127,17 +127,17 @@ end
 
 if TB.name === :cpu
     @testset "time-step control: host checks" begin
-        model, config = ts_case(0.01, 2.0)
-        quiet = TimeStepControl(CO, model, config; monitor=false)
-        update_time_step!(quiet, model, config, 2)
+        model, config, rt = ts_case(0.01, 2.0)
+        quiet = TimeStepControl(CO, model; rt..., monitor=false)
+        update_time_step!(quiet, model, 2)
         @test only(courant_numbers(quiet)) == 0 # fixed dt, not monitored: not evaluated
-        model, config = ts_case(lts(), 2.0)
-        @test_throws ArgumentError TimeStepControl(CO, model, config) # implicit
-        @test_throws ArgumentError TimeStepControl((ConvectiveCo(), UniformRate(1.0)), model, config; explicit=true)
+        model, config, rt = ts_case(lts(), 2.0)
+        @test_throws ArgumentError TimeStepControl(CO, model; rt...) # implicit
+        @test_throws ArgumentError TimeStepControl((ConvectiveCo(), UniformRate(1.0)), model; rt..., explicit=true)
         @test isnothing(Runtime(iterations=1, dt=1e-3).mode)
         @test_throws UndefKeywordError Adaptive(max_courant=0.5)
         # steady runs: an integer counter, no mode
-        steady(mode) = ((m, c) = ts_case(mode, 2.0; time=Steady()); check_steady_runtime(m, c.runtime))
+        steady(mode) = check_steady_runtime(first(ts_case(mode, 2.0; time=Steady())), Runtime(iterations=1, dt=mode))
         @test_logs steady(1)
         @test_logs (:warn, r"iteration counter") steady(0.5)
         @test_throws ArgumentError steady(adaptive())

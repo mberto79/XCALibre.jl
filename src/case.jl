@@ -1,6 +1,6 @@
 using XCALibre.ModelFramework: UNIT_BIND, UnitBind, units, warn_mixed_temperatures
 using ScopedValues: with
-using XCALibre.Driver: host_dt, default_algorithm, Output, accepts, built_on, writes, restart_flux
+using XCALibre.Driver: host_dt, default_algorithm, Output, accepts, built_on, writes, restart_flux, check_steady_runtime
 using XCALibre.Simulate: output!, field_units, Region, Clock
 using XCALibre.ModelFramework: Declared, fields, params
 using XCALibre.ModelPhysics: declare
@@ -81,17 +81,12 @@ temperature).
 function Driver.Simulation(model::Physics, config::Configuration; runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false)
-    config.runtime === nothing || throw(ArgumentError(
-        "Configuration takes no runtime: give it to the simulation, `Simulation(model, config; runtime=Runtime(...))`"))
     runtime === nothing && throw(ArgumentError("give the run settings, `Simulation(model, config; runtime=Runtime(...))`"))
-    config.hardware === nothing || throw(ArgumentError(
-        "Configuration takes no hardware: put the mesh on the backend, `Physics(; domain=adapt(backend, mesh), ...)`, and give `Simulation(model, config; workgroup)`"))
-    mesh = model.domain
-    hardware = Simulate.Hardware(backend=backend === nothing ? Mesh._get_backend(mesh) : backend, workgroup=something(workgroup, AutoTune()))
+    launch = launch_settings(something(backend, Mesh._get_backend(model.domain)), something(workgroup, AutoTune()))
     time = something(config.time, default_time(model.time))
     case = Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries, config.initial, time)
-    Driver._launched(hardware) do
-        case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory, progress,
+    Driver._launched(launch) do
+        case_simulation(model, case; runtime, launch, output, monitors, checkpoint, restart, directory, progress,
             overwrite, options=(; petsc_options), strict_units)
     end
 end
@@ -101,7 +96,7 @@ default_time(::Steady) = SteadyState()
 
 # the simulation of a case: its inputs in SI, the parts declared and bound, its initial values applied, its algorithm
 # set up
-function case_simulation(model, case; runtime, hardware, output, monitors, checkpoint, restart, directory=pwd(),
+function case_simulation(model, case; runtime, launch, output, monitors, checkpoint, restart, directory=pwd(),
         progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing, strict_units=false)
     with(UNIT_BIND => UnitBind(strict_units)) do
         model = declare(model)
@@ -115,13 +110,13 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
         algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
             "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
         check_algorithm(model, algorithm)
+        Driver.explicit(typeof(algorithm)) || check_steady_runtime(model, runtime)
         mesh = model.domain
         TF = value_type(mesh)
         transient = model.time isa Transient
         # the initial values (user functions) stay out of the region's type: each would compile the run again
-        numerics = Configuration(; algorithm, schemes=with_time(case.schemes, case.time), case.solvers,
-            boundaries=_bind_boundaries(case.boundaries, model), case.time,
-            runtime=_region_runtime(runtime), hardware)
+        numerics = Configuration(; algorithm, case.schemes, case.solvers,
+            boundaries=_bind_boundaries(case.boundaries, model), case.time)
         fields = ModelPhysics.physics_fields(model)
         region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)
         flow = params(model.flow)
@@ -130,7 +125,7 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
         end
         _initial!(region, case.initial)
         output === nothing || foreach(((n, f),) -> output!(region, n, f), something(written, _written(model)))
-        sim = Simulation(region, algorithm; runtime, options, transient, hardware, progress, output, monitors, checkpoint,
+        sim = Simulation(region, algorithm; runtime, options, transient, launch, progress, output, monitors, checkpoint,
             restart, overwrite, directory, outer_loops=something(outer_loops, runtime.control.outer_loops))
         flux = restart_flux(sim.algorithm)
         sim.output === nothing || flux === missing || # output that is a restart source
@@ -140,10 +135,6 @@ function case_simulation(model, case; runtime, hardware, output, monitors, check
     end
 end
 
-# the run settings the region's numerics hold: the stop rules stay with the driver, so changing them reuses the
-# compiled solver
-_region_runtime(r::Runtime) = Runtime(r.iterations, r.dt, r.write_interval, r.mode, nothing)
-
 # the fields each part marks for output
 _written(m::Physics) = Iterators.flatten(map(_declared_output, (m.flow, m.material, m.turbulence, m.energy, m.models...)))
 _declared_output(::Nothing) = ()
@@ -152,11 +143,6 @@ _declared_output(d::Declared) =
 _declared_output(m) = ()
 
 # NEW SECTION: numerics bound to the mesh
-
-# `Configuration(time=...)` gives every field its time scheme
-with_time(schemes::NamedTuple, time) = map(s -> with_time(s, time), schemes)
-with_time(s::Schemes, time) = Schemes(time, s.divergence, s.laplacian, s.gradient, s.limiter)
-with_time(s, time) = s # the schemes of a density-based algorithm (Godunov) have no time scheme
 
 # the conditions of each field on the patches of the mesh, periodic pairs made into their two coupled patches,
 # each bound to the parts it reads

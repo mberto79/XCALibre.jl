@@ -16,7 +16,7 @@ BK === :mpi && (using MPI, PETSc; MPI.Initialized() || MPI.Init()) # a persisten
 const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "fingerprints.jl", "restart.jl", "conventions.jl", "distributed.jl"]
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
-const TB = BK === :cuda ? TestBackend(:cuda, Hardware(backend=CUDABackend(), workgroup=32)) :
+const TB = BK === :cuda ? TestBackend(:cuda, CUDABackend()) :
     BK === :mpi ? TestBackend(:mpi; comm=MPI.COMM_WORLD) : TestBackend(:cpu)
 const DEVICE_VERSION = BK === :cuda ? string(CUDA.runtime_version(), " ", CUDA.name(CUDA.device())) : nothing
 BLAS.set_num_threads(BK === :mpi ? 4 : 8)

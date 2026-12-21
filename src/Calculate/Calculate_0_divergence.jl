@@ -48,10 +48,10 @@ no work.
 function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, time)
     (; cells, faces, face_gDiff) = mesh
     U, ∇U, TF = stress.phi, gradU.result, eltype(faces.area)
-    surface_sum!(Phi, mesh) do f, s, i, j
-        i == j && return something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f, k,
-            time), U_BCs, f), zero(TF))
-        o, n = faces.ownerCells[f]
+    boundary(f, s, i, j) = something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f,
+        k, time), U_BCs, f), zero(TF))
+    surface_sum!(Phi, mesh; boundary) do f, s, i, j
+        o, n = s > 0 ? (i, j) : (j, i)
         s*((mdotf[f] >= zero(TF) ? U[o] : U[n])⋅face_flux(stress, cells, faces, face_gDiff, f))
     end
     V = cells.volume

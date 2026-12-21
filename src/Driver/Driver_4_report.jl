@@ -13,7 +13,7 @@ function _header(sim)
     m = _mesh(sim)
     ncells = global_sum(n_owned_cells(m), m)
     patches = join(map(b -> b.name, _boundaries(m)), ", ")
-    backend = sim.hardware === nothing ? "" : string(nameof(typeof(sim.hardware.backend)), ", ")
+    backend = string(nameof(typeof(_get_backend(_mesh(sim)))), ", ")
     algo = nameof(typeof(sim.algorithm.params))
     """
     XCALibre $(_version()) · Julia $(VERSION) · $(backend)$(Threads.nthreads()) threads · $(n_ranks(m)) rank(s)

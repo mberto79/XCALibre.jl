@@ -19,7 +19,7 @@ function setup(::SweptConduction, state)
     (; rhocp, kf) = model.material
     T_eqn = Equation(Time(rhocp, T) - Laplacian(kf, T) == 0;
         name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes.T,
-        solver=config.solvers.T, runtime=config.runtime)
+        solver=config.solvers.T)
     (; T_eqn)
 end
 

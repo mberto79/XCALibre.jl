@@ -23,7 +23,6 @@ using XCALibre.ModelFramework: _A, _nzval, _rowptr, _colval
 using XCALibre.Solve
 using XCALibre.Equations
 using XCALibre.Simulate
-using XCALibre.Simulate: Hardware
 using XCALibre.ModelPhysics
 using XCALibre.Driver
 using XCALibre.Distribute
@@ -36,7 +35,7 @@ using Accessors: @set
 
 export test_mesh_2d, test_mesh_3d, test_scheme, check_conventions, CONVENTION_RULES
 export test_algorithm, conduction_case, cavity_case, bound, test_monitor, test_bc, test_material, test_model, model_case, test_source
-export Hardware, TestBackend, backend_mesh, backend_hardware, gather_cells, is_distributed
+export TestBackend, backend_mesh, gather_cells, is_distributed
 
 include("Testing_1_meshes.jl")
 include("Testing_2_schemes.jl")

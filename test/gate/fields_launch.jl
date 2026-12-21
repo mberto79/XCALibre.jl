@@ -125,7 +125,7 @@ if TB.name === :cpu
         @test_throws ArgumentError launch!(_axpy!, NC, 1.0, 2.0)
         @test_throws DimensionMismatch b .= FaceScalarField(M)
         @test LAUNCH[] == LaunchSettings()
-        with_launch(Hardware(backend=CPU(static=true), workgroup=AutoTune())) do
+        with_launch(CPU(static=true), AutoTune()) do
             @test LAUNCH[] == LaunchSettings(0, LaunchSettings().gpu, true)
         end
         @test launch_settings(CPU(), 64) == LaunchSettings(64, LaunchSettings().gpu, false)

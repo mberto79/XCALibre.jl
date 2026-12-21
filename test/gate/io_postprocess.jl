@@ -270,7 +270,7 @@ function pp_run(tb)
     dir = shared_dir(tb)
     sim = cd(() -> quietly(() -> Simulation(model, config; runtime=Runtime(iterations=NSTEP, dt=DT), output=nothing,
         monitors=pp)), dir)
-    bms = [s.monitor for s ∈ sim.monitors]
+    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor isa Courant)]
     rec.Q[] = bms[5].Q
     cd(() -> quietly(() -> run!(sim)), dir)
     m, bms, dir, sim
@@ -326,7 +326,7 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
     for (F, rtol) ∈ ((Float64, 1e-12), (Float32, 1e-3))
         m = backend_mesh(TB, convert_mesh_float(PP_MESH, F))
         U, p, ids = VectorField(m), ScalarField(m), cell_ids(TB, m)
-        region = Region(:main, m, Clock(F), (; U, p), (hardware=backend_hardware(TB),))
+        region = Region(:main, m, Clock(F), (; U, p), (;))
         a, r, rs = bind.((FieldAverage(:U; name="a"), FieldRMS(:p; name="r"), ReynoldsStress(:U)), Ref(region))
         for (k, dt) ∈ enumerate(ACC_DT)
             region.clock.dt = dt
@@ -479,7 +479,7 @@ if TB.name === :cpu
         @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
-        region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
         @test_throws "flow case" setup(Qcriterion(:U), region)
         XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
         q = bind(Qcriterion(:U), region)
@@ -491,7 +491,7 @@ if TB.name === :cpu
         a, x0, ω, w = normalize(SVector(1.0, 2.0, 2.0)), SVector(0.3, 0.4, 0.0), 2.0, 0.5
         U = VectorField(PP_MESH)
         foreach(i -> U[i] = ω*a × (PP_MESH.cell_centre[i] - x0) + w*a, eachindex(U.x.values))
-        region = Region(:main, PP_MESH, Clock(Float64), (; U), (hardware=backend_hardware(TB),))
+        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
         m = bind(CylindricalVelocity(:U; axis=2a, origin=x0), region)
         update!(m, region)
         r(i) = (d = PP_MESH.cell_centre[i] - x0; norm(d - (d ⋅ a)*a))
@@ -744,7 +744,7 @@ function q_of(m, bcs, U0, scheme=Gauss())
     g = Grad(U; mesh=m, bcs, scheme)
     grad!(g)
     map((AtCell(), AtNode())) do location
-        r = Region(:main, m, Clock(Float64), (; U), (hardware=backend_hardware(TB), boundaries=(; U=bcs)))
+        r = Region(:main, m, Clock(Float64), (; U), (; boundaries=(; U=bcs)))
         XCALibre.Simulate.restart_data!(r, :gradU, g.result)
         q = bind(Qcriterion(:U; location), r)
         update!(q, r)

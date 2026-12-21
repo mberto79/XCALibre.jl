@@ -22,7 +22,7 @@ function fingerprint(sim)
         "clock" => (sim.clock.step, sim.clock.time))
 end
 
-devsync() = (KernelAbstractions.synchronize(TB.hardware.backend); is_distributed(TB) && D.MPI.Barrier(TB.comm))
+devsync() = (KernelAbstractions.synchronize(TB.backend); is_distributed(TB) && D.MPI.Barrier(TB.comm))
 
 function run_cell(case, n, kw)
     model, config, simkw = case(TB; iterations=n, kw...)
@@ -49,9 +49,9 @@ const COMMIT = let d = pkgdir(XCALibre)
     isempty(readchomp(`git -C $d status --porcelain -- src`)) ? sha : sha * "+src-changes"
 end
 _meta() = Dict{String,Any}("commit" => COMMIT, "julia" => string(VERSION), "backend" => string(TB.name), "threads" => Threads.nthreads(),
-    "ranks" => is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1, "workgroup" => TB.hardware.workgroup,
+    "ranks" => is_distributed(TB) ? D.MPI.Comm_size(TB.comm) : 1,
     "device" => DEVICE_VERSION)
-const _MATCH_KEYS = ("julia", "threads", "ranks", "workgroup", "device")
+const _MATCH_KEYS = ("julia", "threads", "ranks", "device")
 
 _rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 _ref_path(name) = joinpath(REF_DIR, string(TB.name), is_distributed(TB) ? "$(name)_rank$(_rank()).jls" : "$name.jls")

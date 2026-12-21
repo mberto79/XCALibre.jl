@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!
+export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!, extent_along
 
 # NEW SECTION. Face orientation
 
@@ -261,4 +261,15 @@ function _newell_normal(r, cell_nodes, nodes)
     m = sqrt(n ⋅ n)
     m <= eps(one(m)) && return SVector(zero(m), zero(m), one(m))
     n/m
+end
+
+# NEW SECTION. Extent
+
+# max(x⋅n) - min(x⋅n) over the nodes, n a unit vector: the distance between the two Empty planes of a one-cell-thick
+# mesh, wherever it sits relative to the origin
+function extent_along(mesh, n::SVector{3,F}) where F
+    (; node_coords) = mesh
+    lo = mapreduce(x -> x ⋅ n, min, node_coords; init=typemax(F))
+    hi = mapreduce(x -> x ⋅ n, max, node_coords; init=typemin(F))
+    hi - lo
 end

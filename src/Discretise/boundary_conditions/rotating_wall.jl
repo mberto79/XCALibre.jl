@@ -24,18 +24,14 @@ units(::Type{<:RotatingWallValue}) = (centre=SI.distance, axis=SI.dimensionless,
 
 @inline (value::RotatingWallValue)(face) = -value.omega*(face.centre - value.centre) × value.axis
 
-adapt_value(value::RotatingWallValue, mesh) = begin
-    F = value_type(mesh)
-    (; centre, axis, omega) = value
-    @assert length(centre) == 3 "Centre must be provided as a vector e.g. [0,0,0]"
-    @assert length(axis) == 3 "axis must be provided as a vector e.g. [1,0,0]"
-    RotatingWallValue(centre=SVector{3,F}(centre), axis=SVector{3,F}(normalize(SVector{3}(float.(axis)))), omega=F(omega))
-end
+convert_value(::Type{E}, v::RotatingWallValue) where E =
+    (F = eltype(E); RotatingWallValue(SVector{3,F}(v.centre), SVector{3,F}(v.axis), F(v.omega)))
 
 function RotatingWall(name::Symbol; centre, axis, rpm=nothing, omega=nothing)
     (rpm === nothing) == (omega === nothing) && throw(ArgumentError("RotatingWall takes one of `omega` (rad/s) and `rpm`"))
     has_units(rpm) && throw(ArgumentError("RotatingWall: `rpm` is a number of revolutions per minute; give a quantity as `omega` (omega=100u\"rpm\")"))
-    RotatingWall(name, RotatingWallValue(centre, axis, omega === nothing ? InSI(2π*rpm/60) : omega))
+    length(centre) == 3 && length(axis) == 3 || throw(ArgumentError("RotatingWall: give `centre` and `axis` as 3-vectors"))
+    RotatingWall(name, RotatingWallValue(centre, normalize(SVector{3}(float.(axis))), omega === nothing ? InSI(2π*rpm/60) : omega))
 end
 
 @inline boundary_law(bc::RotatingWall, face, data, step) = Value(bc.value(face))

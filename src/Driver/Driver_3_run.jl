@@ -30,7 +30,7 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
+mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
     region::R
     algorithm::A
     levels::TL
@@ -38,7 +38,7 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
     output::Any
     monitors::Any
     log::L
-    hardware::H
+    launch::LS # the LaunchSettings of its kernels, nothing for the defaults
     transient::Bool
     outer_loops::Int
     stop_when::Tuple
@@ -70,7 +70,7 @@ Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.
 
 """
     Simulation(region, algorithm; runtime, options=(;), transient=false, outer_loops=1, output=nothing,
-        monitors=nothing, hardware=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing,
+        monitors=nothing, launch=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing,
         overwrite=false)
 
 Binds `algorithm` on `region`: calls `setup(algorithm, state)`, where `state` holds the region, its
@@ -82,23 +82,23 @@ checkpoint directory) continues the run from one when it starts. With output on,
 the files of another run (`log.txt`, `case.json`) is an error unless the run restarts or `overwrite=true`.
 """
 function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
-        transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, hardware=nothing,
+        transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, launch=nothing,
         progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing, overwrite::Bool=false)
     n = max_outer_loops(typeof(algorithm))
     outer_loops <= n || throw(ArgumentError(
         "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
-    solver, log = _bind(region, algorithm, options, hardware, transient)
+    solver, log = _bind(region, algorithm, options, launch, transient, _mode(runtime))
     _check_overwrite(region, output, directory, restart, overwrite)
-    output = _launched(() -> _open(output, region, directory), hardware) # after setup: a refused case writes nothing
+    output = _launched(() -> _open(output, region, directory), launch) # after setup: a refused case writes nothing
     c = region.clock
     due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
         checkpoint=due_from(_every(checkpoint), c))
-    monitors = _launched(() -> _bind_monitors(monitors, region), hardware)
+    monitors = _launched(() -> _bind_monitors(with_courant(monitors, solver.dt_control, output), region), launch)
     stops = _stops(runtime, transient)
     _watch!(monitors, stops)
-    Simulation(region, solver, time_levels(region, solver, transient), runtime, output, monitors, log, hardware, transient,
+    Simulation(region, solver, time_levels(region, solver, transient), runtime, output, monitors, log, launch, transient,
         Int(outer_loops), stops, :ready, progress, String(directory), RunState(), options, due,
         _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
 end
@@ -115,8 +115,7 @@ end
 
 function _check_support(A, region, transient)
     is_distributed_mesh(region.domain) && _check_distributed(A, region.models)
-    hasproperty(region.numerics, :schemes) &&
-        _check_time_schemes(A, _time_schemes(region.numerics.schemes), transient)
+    hasproperty(region.numerics, :time) && _check_time_scheme(A, region.numerics.time, transient)
     nothing
 end
 
@@ -135,19 +134,10 @@ function _check_distributed(A, models)
         "of the documentation."))
 end
 
-# the explicit terms are taken at the time level of one scheme, shared by all fields
-function _check_time_schemes(A, schemes, transient)
-    for s ∈ schemes
-        transient || s isa SteadyState || throw(ArgumentError(
-            "$(nameof(typeof(s))) needs a transient run: a steady run has no time levels; use SteadyState"))
-    end
-    for s ∈ schemes
-        supports(A, s) || throw(ArgumentError(
-            "$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))
-    end
-    kinds = unique(s for s ∈ schemes if !(s isa SteadyState))
-    length(kinds) > 1 && throw(ArgumentError(
-        "$(join(kinds, " and ")) cannot be combined: use the same time scheme for every field"))
+function _check_time_scheme(A, s, transient)
+    transient || s isa SteadyState || throw(ArgumentError(
+        "$(nameof(typeof(s))) needs a transient run: a steady run has no time levels; use SteadyState"))
+    supports(A, s) || throw(ArgumentError("$(nameof(A)) does not support the time scheme $(nameof(typeof(s))); use Euler"))
     nothing
 end
 
@@ -160,29 +150,40 @@ function _check_slot(algorithm, model)
 end
 
 # the run log holds the equations bound with `region=` during setup
-function _bind(region, algorithm, options, hardware, transient)
+function _bind(region, algorithm, options, launch, transient, mode)
     _check_writes(typeof(algorithm), region)
     state = (; region, model=region.models, config=region.numerics, options...)
-    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region), hardware)
+    petsc = PETSC_OPTIONS => get(options, :petsc_options, "")
+    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region, petsc), launch)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
     name_parts!(region, parts)
     foreach(m -> _check_slot(algorithm, m), region_models(region.models))
-    models = _launched(() -> map(m -> bind_model(m, region), region_models(region.models)), hardware)
+    models = _launched(() -> with(() -> map(m -> bind_model(m, region), region_models(region.models)), petsc), launch)
     warn_lagged_reads(algorithm, models)
+    _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
     solver = Bound(algorithm, (; parts..., models), region)
     foreach(((f, range),) -> predicted!(region, f, range), predicted(solver))
-    dt_control = transient ? _launched(() -> time_step_control(solver), hardware) : nothing
+    dt_control = transient ? _launched(() -> time_step_control(solver, mode), launch) : nothing
     Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}((region.equations...,))
 end
 
-_launched(f, hardware) = hardware === nothing ? f() : with_launch(f, hardware)
-_launched(f, sim::Simulation) = _launched(f, sim.hardware)
+# per-equation PETSc options name the equations of the region
+_check_petsc_keys(o, region) = nothing
+function _check_petsc_keys(o::NamedTuple, region)
+    names = (:all, (e.name for e ∈ region.equations if hasproperty(e, :name))...)
+    bad = setdiff(keys(o), names)
+    isempty(bad) || throw(ArgumentError("petsc_options: no equation named $(join(bad, ", ")); give one of $(join(names, ", "))"))
+end
+
+_launched(f, launch) = launch === nothing ? f() : with_launch(f, launch)
+_launched(f, sim::Simulation) = _launched(f, sim.launch)
 
 # NEW SECTION. Run settings
 
 _iterations(sim) = sim.runtime.iterations
+_mode(runtime) = hasproperty(runtime, :mode) ? runtime.mode : nothing
 _control(sim) = sim.runtime.control
 _report_schedule(runtime) = hasproperty(runtime, :control) ? runtime.control.report : Iterations(10)
 _output_on(sim) = sim.output !== nothing

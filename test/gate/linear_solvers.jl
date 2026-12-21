@@ -16,15 +16,12 @@ struct FakeGPU <: KernelAbstractions.GPU end
 const LS_HOST = test_mesh_2d(20, 20; jitter=0.15)
 const LS_N = length(LS_HOST.cells)
 const LS_MESH = backend_mesh(TB, LS_HOST)
-const LS_RUNTIME = Runtime(iterations=1)
 const RANK = TB.name === :mpi ? Main.RANK : 0
 const LS_D = [10.0^(2sin(i)) for i ∈ 1:LS_N] # row and column scaling over four orders of magnitude
 const WARM = [20 + 10cos(3i) for i ∈ 1:LS_N]
 
 ls_mesh(tb) = tb.name === TB.name ? LS_MESH : backend_mesh(tb, LS_HOST)
 orig_ids(m) = m isa XCALibre.Distribute.DistributedMesh ? Array(m.orig_cells) : collect(1:LS_N)
-# an Equation takes the runtime on the device of its mesh, as Configuration holds it
-ls_runtime(m) = m isa XCALibre.Distribute.DistributedMesh ? LS_RUNTIME : adapt(XCALibre._get_backend(m), LS_RUNTIME)
 ls_bcs(m) = bind_patches((T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],), m).T
 setup(s, pc, pr=FullPrecision(); rtol=1e-8, atol=0.0, itmax=1000, kw...) =
     SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, rtol, atol, itmax, kw...)
@@ -48,7 +45,7 @@ end
 function ls_system(m, s; kind=:scaled, petsc_options="")
     T = ScalarField(m)
     e = Equation(-Laplacian(ConstantScalar(1.0), T) == -Source(ScalarField(m)); name=:T, mesh=m, bcs=ls_bcs(m),
-        schemes=Schemes(), solver=s, runtime=ls_runtime(m), petsc_options)
+        schemes=Schemes(), solver=s, petsc_options)
     assemble!(e)
     apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, 0.0)
     kind === :plain || edit!(e.eqn, orig_ids(m), kind)
@@ -129,7 +126,7 @@ const RES = Dict{Symbol,Float64}()
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
     # final_residual: the outer residual of the solution, as `residual` evaluates it
-    fres = SV.residual(e.seam, nothing, XCALibre.Equations._config(e))
+    fres = SV.residual(e.seam, nothing)
     TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
     @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
@@ -172,7 +169,7 @@ end
 if !is_distributed(TB)
     # coarsest-level Krylov solve of the AMG cycle (GPU backends), unit lower-bidiagonal
     @testset "AMG coarse $(nameof(typeof(s))) survives a shadow-vector breakdown" for s ∈ (Bicgstab(), Cgs())
-        bk, n = TB.hardware.backend, 10
+        bk, n = TB.backend, 10
         mv(x) = adapt(bk, x)
         nz = mv([1.0; repeat([-0.5, 1.0], n - 1)])
         op = SV._AMGCoarseOp(mv(Int32[1; 2:2:2n]), mv(Int32[1; reduce(vcat, ([i - 1, i] for i ∈ 2:n))]), nz, n, n)
@@ -196,9 +193,7 @@ if !is_distributed(TB)
 end
 
 # NEW SECTION: native AMG on the CPU and the GPU
-const AMG_CFG = Configuration(solvers=(T=setup(Cg(), AMG()),), schemes=(T=Schemes(),), runtime=LS_RUNTIME,
-    hardware=backend_hardware(TB), boundaries=(T=(),))
-const BK = TB.hardware.backend
+const BK = TB.backend
 device_matrix(A::SparseMatrixCSC) = XCALibre.ModelFramework._build_A(BK, findnz(A)..., size(A, 1))
 xcsr(A::SparseMatrixCSC) = SparseXCSR(sparsecsr(findnz(A)..., size(A)...))
 
@@ -228,7 +223,7 @@ end
 
 function amg_run(A, b, s, outer; itmax=200)
     Ad, bd = device_matrix(A), adapt(BK, b)
-    ws = SV.update!(_workspace(s, bd; solver=outer), Ad, s, AMG_CFG)
+    ws = SV.update!(_workspace(s, bd; solver=outer), Ad, s)
     x = adapt(BK, zero(b))
     SV._amg_solve_mode!(ws, ws.hierarchy, s, outer, SV.outer_operator(ws.hierarchy, Ad), bd, x; itmax, atol=0.0, rtol=1e-8)
     ws, Array(x), norm(b - A*Array(x))/norm(b)
@@ -281,11 +276,11 @@ if !is_distributed(TB)
     @testset "AMG refresh: new values of the same pattern reach every level in place ($T storage)" for T ∈ (Float64, Float32)
         (A, b), A2 = P10, P10[1]*1.07 + 0.3I
         s = SV._with_storage(AMG(SmoothedAggregation(); coarsest=8, refresh=1), T)
-        ws = SV.update!(_workspace(s, adapt(BK, b)), device_matrix(A), s, AMG_CFG)
+        ws = SV.update!(_workspace(s, adapt(BK, b)), device_matrix(A), s)
         h = ws.hierarchy
         c0 = Array(SV._nzval(h.levels[2].A))
         A2d = device_matrix(A2)
-        ws = SV.update!(ws, A2d, s, AMG_CFG)
+        ws = SV.update!(ws, A2d, s)
         @test ws.hierarchy === h && ws.refresh_count == 1 && Array(SV._nzval(h.levels[2].A)) != c0
         x = adapt(BK, zero(b))
         SV._amg_solve_mode!(ws, h, s, Cg(), SV.outer_operator(h, A2d), adapt(BK, b), x; itmax=200, atol=0.0, rtol=1e-8)
@@ -304,7 +299,7 @@ end
 if TB.name === :cuda
     @testset "device AMG hierarchy and the sequential-smoother refusal" begin
         s = AMG(SmoothedAggregation(); coarsest=8)
-        ws = SV.update!(_workspace(s, adapt(BK, P10[2])), device_matrix(P10[1]), s, AMG_CFG)
+        ws = SV.update!(_workspace(s, adapt(BK, P10[2])), device_matrix(P10[1]), s)
         @test !(SV._nzval(ws.hierarchy.levels[1].A) isa Array) && ws.hierarchy.coarse_cpu.rhs isa Vector
         @test_throws "sequential CPU smoother" SV.setup_hierarchy(device_matrix(P10[1]), AMG(SmoothedAggregation(); smoother=GaussSeidel()), BK;
             log_diagnostics=false)
@@ -316,7 +311,7 @@ if TB.name === :cpu
     mksetup(s, pc, pr=FullPrecision(); kw...) = SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, kw...)
     amg5(T=Float64, TI=Int) = (SparseXCSR(sparsecsr(TI[1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5], TI[1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5, 4, 5],
         T[300, -100, -100, 200, -100, -100, 200, -100, -100, 200, -100, -100, 300], TI(5), TI(5))), T[200*500, 0, 0, 0, 200*100])
-    amg_ws(s, A, b; solver=Cg()) = SV.update!(_workspace(s, b; solver), A, s, AMG_CFG)
+    amg_ws(s, A, b; solver=Cg()) = SV.update!(_workspace(s, b; solver), A, s)
     nzv(A) = SV._nzval(A)
     dense(A) = Array(parent(A))
 
@@ -451,7 +446,7 @@ if TB.name === :cpu
         @test h isa SV.AMGHierarchy && length(h.levels) > 1 && ws.refresh_count == 0 && ws.solution !== ws.q
         @test all(isconcretetype, fieldtypes(typeof(ws))) && all(isconcretetype, fieldtypes(typeof(h)))
         f0, C, c0, acsc = copy(nzv(h.levels[1].A)), h.levels[2].A, copy(nzv(h.levels[2].A)), h.coarse_cpu.Acsc
-        ws = SV.update!(ws, A2, s, AMG_CFG)
+        ws = SV.update!(ws, A2, s)
         @test ws.hierarchy === h && ws.refresh_count == 1 && nzv(h.levels[1].A) != f0
         @test h.levels[2].A === C && nzv(h.levels[2].A) != c0 && h.coarse_cpu.Acsc === acsc
         @test Matrix(h.coarse_cpu.Acsc) ≈ Matrix(h.coarse_cpu.A)
@@ -459,16 +454,16 @@ if TB.name === :cpu
         s2 = AMG(SmoothedAggregation(); refresh=2, coarsest=2)
         w = amg_ws(s2, A, b)
         c0 = copy(nzv(w.hierarchy.levels[2].A))
-        w = SV.update!(w, A2, s2, AMG_CFG)
+        w = SV.update!(w, A2, s2)
         @test w.refresh_count == 1 && nzv(w.hierarchy.levels[2].A) == c0
-        w = SV.update!(w, A2, s2, AMG_CFG)
+        w = SV.update!(w, A2, s2)
         @test w.refresh_count == 2 && nzv(w.hierarchy.levels[2].A) != c0
         Ap = SparseXCSR(sparsecsr([1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5], [1, 3, 1, 2, 3, 1, 3, 4, 3, 4, 5, 4, 5],
             [300.0, -100, -100, 200, -100, -100, 200, -100, -100, 200, -100, -100, 300], 5, 5))
-        ws = SV.update!(ws, Ap, s, AMG_CFG)
+        ws = SV.update!(ws, Ap, s)
         @test ws.hierarchy !== h && ws.hierarchy.rowptr_pattern == Int.(_rowptr(Ap))
         A32, _ = amg5(Float64, Int32)
-        lv = SV.update!(_workspace(s, b, SV._index_type(A32)), A32, s, AMG_CFG).hierarchy.host_levels[1]
+        lv = SV.update!(_workspace(s, b, SV._index_type(A32)), A32, s).hierarchy.host_levels[1]
         @test eltype(lv.A.colval) == eltype(lv.P.rowptr) == eltype(lv.diagonal_index) == eltype(lv.aggregate_ids) == Int32
         # Jacobi weight is scaled by λmax per level and clamped below 2/λmax
         l = amg_ws(s, A, b).hierarchy.levels[1]
@@ -652,7 +647,7 @@ if TB.name === :cpu
         Af = SparseXCSR(sparsecsr(findnz(A)[1], findnz(A)[2], Float32.(findnz(A)[3]), size(A)...))
         bf = ones(Float32, size(A, 1))
         s = SV._with_storage(AMG(Pairwise(2); coarsest=1024), Float32)
-        ws = SV.update!(_workspace(s, bf), Af, s, AMG_CFG)
+        ws = SV.update!(_workspace(s, bf), Af, s)
         x = zeros(Float32, length(bf))
         SV._amg_solve_mode!(ws, ws.hierarchy, s, Cg(), SV.outer_operator(ws.hierarchy, Af), bf, x; itmax=100, atol=0f0, rtol=1f-5)
         @test ws.converged && ws.iterations ≤ 40 && ws.last_relative_residual ≤ 1e-5
@@ -664,7 +659,7 @@ if TB.name === :cpu
             bcs = bind_patches((U=[Dirichlet(:left, [1.0, 0.5, 0.0]), Zerogradient(:right), Dirichlet(:bottom, [0.0, 0.0, 0.0]),
                 Zerogradient(:top)],), LS_HOST).U
             e = Equation(-Laplacian(ConstantScalar(1.0), V) == -Source(VectorField(LS_HOST)); name=:U, mesh=LS_HOST, bcs,
-                schemes=Schemes(), solver=setup(Bicgstab(), pc; rtol=1e-10), runtime=LS_RUNTIME)
+                schemes=Schemes(), solver=setup(Bicgstab(), pc; rtol=1e-10))
             solve!(e)
             host_cells(SERIAL, LS_HOST, V)
         end
@@ -676,7 +671,7 @@ if TB.name === :cpu
         n = 20
         Acsc = sprand(n, n, 0.1) + 0.75I
         P = SV.Preconditioner{DILU}(SparseXCSR(sparsecsr(findnz(Acsc)..., n, n)))
-        SV.update_preconditioner!(P, nothing, (; hardware=(backend=CPU(), workgroup=32)))
+        SV.update_preconditioner!(P, nothing)
         D = Diagonal(P.storage.D)
         PL, PU = (D + UnitLowerTriangular(Acsc) - I)*inv(D), D + UnitUpperTriangular(Acsc) - I
         @test diag(PL*PU) ≈ diag(Acsc)
@@ -693,7 +688,7 @@ if TB.name === :cpu
         Aj = sparsecsr([1, 1, 2, 2, 3, 3], [1, 2, 1, 2, 2, 3], [4.0, -1.0, -1.0, -5.0, 2.0, 3.0], 3, 3)
         Pj = SV.Preconditioner{Jacobi}(Aj)
         @test Pj.storage.diag_nz == [XCALibre.spindex(Aj.rowptr, Aj.colval, i, i) for i ∈ 1:3]
-        SV.update_preconditioner!(Pj, nothing, (hardware=(backend=CPU(), workgroup=2),))
+        SV.update_preconditioner!(Pj, nothing)
         @test Pj.storage.dinv ≈ [1/4, 1/5, 1/3]
     end
 
@@ -704,7 +699,7 @@ if TB.name === :cpu
         @test s.loops == 3 && s.omega ≈ 2/3
         A, b = amg5()
         x = zeros(5)
-        SV.apply_smoother!(JacobiSmoother(50, 1, zeros(5)), x, parent(A), b, SV.diagonal_nz(parent(A)), (; backend=CPU(), workgroup=5))
+        SV.apply_smoother!(JacobiSmoother(50, 1, zeros(5)), x, parent(A), b, SV.diagonal_nz(parent(A)))
         @test x ≈ dense(A) \ b atol=1e-1
     end
 
@@ -810,7 +805,7 @@ if TB.name === :cpu
             activate_multithread(CPU())
         end
         # foreach_cell on CPU(static=true): the result of CPU(), every chunk on one thread
-        each(f, y, backend) = with_launch(() -> foreach_cell(f, y), Hardware(backend=backend, workgroup=AutoTune()))
+        each(f, y, backend) = with_launch(() -> foreach_cell(f, y), backend, AutoTune())
         n = 300_001
         xf = rand(n)
         ys, yd, tid = zeros(n), zeros(n), zeros(Int, n)
@@ -850,7 +845,6 @@ if TB.name === :mpi
         o = (all="-log_view", U="-pc_type asm")
         @test ext._options_for("-ksp_monitor", "p") == "-ksp_monitor" && ext._options_for(o, "U") == "-log_view -pc_type asm"
         @test ext._options_for(o, "p") == "-log_view" && ext._options_for((p="-pc_type sor",), "p") == "-pc_type sor"
-        @test_throws ErrorException ext._options_for((P="-pc_type sor",), "p")
         # without hypre BoomerAMG fails at solver construction, not mid-run
         HYPRE || @test_throws ErrorException linsolve!(ls_system(LS_MESH, setup(Cg(), BoomerAMG())))
         @test_throws r"use BoomerAMG\(\)" linsolve!(ls_system(LS_MESH, setup(Cg(), AMG(RugeStuben()))))

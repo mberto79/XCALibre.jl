@@ -17,17 +17,14 @@ distributed_ready(::Type{HeatConduction}) = true
 
 function setup(::HeatConduction, state)
     (; model, config) = state
-    petsc_options = get(state, :petsc_options, nothing)
-    check_steady_runtime(model, config.runtime)
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; T, Tf) = model.energy
     (; rhocp, rhocpf) = model.material
     source_field = ScalarField(model.domain)
     convection = convection_flux(lookup(state.region, :mdotf), rhocpf, model.domain)
     terms = convected(Time(rhocp, T) - Laplacian(face_conductivity(model.material, model.domain), T), convection, T)
     T_eqn = Equation(terms == -Source(source_field);
-        name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, runtime, relaxation=nothing,
-        petsc_options)
+        name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, relaxation=nothing)
     interpolate!(model.domain, Tf, T)
     (; T_eqn, model, convection)
 end

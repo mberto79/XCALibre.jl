@@ -49,7 +49,7 @@ default_algorithm(::PressureBased, ::Transient) = CPISO()
 # shared by CSIMPLE and CPISO; `ddt`: a transient pressure equation's ρ = ρ⁰ + χ(p - p⁰), χ(p - p⁰) implicit
 function compressible_setup(algorithm, state; ddt=nothing)
     (; model, config) = state
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
     (; rho) = model.material
     mesh = model.domain
@@ -64,7 +64,7 @@ function compressible_setup(algorithm, state; ddt=nothing)
 
     U_eqn = Equation(
         Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, model.material.nu, model.turbulence)) == 0;
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
         bindings, petsc_options)
 
     pconv = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
@@ -72,7 +72,7 @@ function compressible_setup(algorithm, state; ddt=nothing)
     p_eqn = Equation(
         (isnothing(ddt) ? pterms == -Source(divHv) :
             Time{Increment(config.time)}(ddt.chi, p) + pterms == -Source(divHv) - Source(ddt.drho_dt.result));
-        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
+        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings, petsc_options,
         limit=solvers.p.limit, (isnothing(ddt) ? (;) : (; old=ddt.p0, rho_old=ddt.chi))...)
 
@@ -92,12 +92,11 @@ _compressible_pressure_terms(::Compressible, rhorDf, pconv, p) = -Laplacian(rhor
 function compressibility!(solver)
     (; model, Psi, Psif, config) = solver
     thermo_Psi!(model, Psi)
-    thermo_Psi!(model, Psif, solver.region.clock.time, config)
+    thermo_Psi!(model, Psif, solver.region.clock.time, config.boundaries)
 end
 
 function setup(algorithm::SteadyCompressible, state)
     (; model, config) = state
-    check_steady_runtime(model, config.runtime)
     base = compressible_setup(algorithm, state)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU, rD) = base
@@ -126,7 +125,7 @@ function compressible_start!(solver)
     @. rhof.values = Psif.values * solver.pf.values
     flux!(mdotf, Uface, rhof)
     derived!(ModelPhysics.material(solver))
-    prime_face_nut!(model, config.boundaries, clock.time, config)
+    prime_face_nut!(model, config.boundaries, clock.time)
     derived!(solver)
     grad!(gradU) # for the stress term of the first iteration
     nothing

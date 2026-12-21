@@ -338,13 +338,6 @@ end
 end
 Adapt.@adapt_structure KWallFunctionValue
 
-adapt_value(value::KWallFunctionValue, mesh) = begin
-    F = value_type(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    KWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
-            )
-end
 KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
     yPlusLam = y_plus_laminar(E, kappa)
     KWallFunction(name, KWallFunctionValue(
@@ -365,14 +358,6 @@ end
     yPlusLam::F
 end
 Adapt.@adapt_structure OmegaWallFunctionValue
-
-adapt_value(value::OmegaWallFunctionValue, mesh) = begin
-    F = value_type(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    OmegaWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
-            )
-end
 
 OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
     yPlusLam = y_plus_laminar(E, kappa)
@@ -398,14 +383,6 @@ end
 end
 Adapt.Adapt.@adapt_structure NutWallFunctionValue
 
-adapt_value(value::NutWallFunctionValue, mesh) = begin
-    F = value_type(mesh)
-    (; kappa, beta1, cmu, B, E, yPlusLam) = value
-    NutWallFunctionValue{F}(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam
-            )
-end
-
 NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
     yPlusLam = y_plus_laminar(E, kappa)
     NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
@@ -423,11 +400,9 @@ end
 end
 Adapt.@adapt_structure NutMixingLengthWallFunctionValue
 
-adapt_value(value::NutMixingLengthWallFunctionValue, mesh) = begin
-    F = value_type(mesh)
-    (; kappa, E, yPlusLam) = value
-    NutMixingLengthWallFunctionValue{F}(kappa=kappa, E=E, yPlusLam=yPlusLam)
-end
+# the wall-function constants in the precision of the field
+convert_value(::Type{E}, v::V) where {E,V<:Union{KWallFunctionValue,OmegaWallFunctionValue,NutWallFunctionValue,
+    NutMixingLengthWallFunctionValue}} = Base.typename(V).wrapper(map(eltype(E), ntuple(i -> getfield(v, i), fieldcount(V)))...)
 
 NutMixingLengthWallFunction(name::Symbol; kappa=0.41, E=9.8) = begin
     yPlusLam = y_plus_laminar(E, kappa)

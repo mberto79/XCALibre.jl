@@ -1,5 +1,5 @@
-export KernelView, LaunchSettings, LAUNCH, launch_settings
-export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config, wait_device, device_time, sum2
+export KernelView, LaunchSettings, LAUNCH, launch_settings, with_launch
+export launch!, foreach_cell, foreach_face, check_kernel_args, wait_device, device_time, sum2
 
 """
     KernelView()
@@ -26,11 +26,20 @@ LaunchSettings(; cpu=1024, gpu=32, static=false) = LaunchSettings(cpu, gpu, stat
 
 const LAUNCH = ScopedValue(LaunchSettings())
 
-# today's Hardware(backend, workgroup) mapped to the scoped settings
+# a backend and workgroup (`AutoTune()` or an integer) as the scoped settings
 launch_settings(backend::CPU, workgroup::Integer) = LaunchSettings(Int(workgroup), LaunchSettings().gpu, backend.static)
 launch_settings(backend::CPU, ::AutoTune) = LaunchSettings(0, LaunchSettings().gpu, backend.static)
 launch_settings(backend, workgroup::Integer) = LaunchSettings(LaunchSettings().cpu, Int(workgroup), false)
 launch_settings(backend, ::AutoTune) = LaunchSettings()
+
+"""
+    with_launch(f, settings::LaunchSettings)
+    with_launch(f, backend, workgroup)
+
+Runs `f()` with the launch settings (workgroup, static CPU schedule) of `settings`, or of `backend` and `workgroup`.
+"""
+with_launch(f::F, s::LaunchSettings) where F = with(f, LAUNCH => s)
+with_launch(f::F, backend, workgroup) where F = with_launch(f, launch_settings(backend, workgroup))
 
 # the CPU workgroup; 0 (from `AutoTune()`) gives one chunk per thread
 _cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? cld(max(n, 1), Threads.nthreads()) : s.cpu
@@ -56,8 +65,6 @@ _same_backend(b::B, ::B) where B = b
 # the array whose indices a pass over a field visits; extended for fields in Fields
 kernel_index_array(x::AbstractArray) = x
 
-# the config that kernels not yet launched through launch! still take (boundary conditions)
-launch_config(x) = (; hardware=(; backend=kernel_backend(x)))
 
 # NEW SECTION: capture check
 

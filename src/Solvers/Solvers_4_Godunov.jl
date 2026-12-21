@@ -210,7 +210,7 @@ end
 # F_f of face f between cells L and R at distance δ (L == R: a boundary face, by the conditions of its patch);
 # `g` holds the gas state, its gradients and the conditions of each patch
 @inline function numerical_flux(f, L, R, δ, faces, g)
-    L == R || return map(-, inviscid_flux(g, faces[f], L, R, δ), viscous_flux(g, faces[f], f, L, R, δ))
+    L == R || return (face = faces[f]; map(-, inviscid_flux(g, face, L, R, δ), viscous_flux(g, face, f, L, R, δ)))
     F = on_patch(g.patches, f) do c, i
         face = BoundaryFace(faces, f, L, i)
         map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, face, L, i), viscous_flux(c.U, c.T, g, face, f, L, i))
@@ -356,7 +356,7 @@ struct AcousticCo{V} <: CourantCriterion
     nu_eff::V
 end
 
-function courant_rate!(rate, c::AcousticCo, model, config)
+function courant_rate!(rate, c::AcousticCo, model)
     mesh = model.domain
     (; U, p) = model.flow
     rho, nu_eff, gamma = model.material.rho, c.nu_eff, model.material.gamma.values
@@ -495,7 +495,7 @@ function start!(solver::Bound{<:Godunov})
     end
 
     face_values!(solver, solver.region.clock.time)
-    prime_face_nut!(model, solver.config.boundaries, solver.region.clock.time, solver.config)
+    prime_face_nut!(model, solver.config.boundaries, solver.region.clock.time)
     derived!(solver)
     grad!(gradU)
     grad!(gradT)
@@ -516,7 +516,7 @@ function iterate!(solver::Bound{<:Godunov})
     all(isfinite, norms) || return nothing
 
     # 3. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
-    update_time_step!(dt_control, model, solver.config, clock.step)
+    update_time_step!(dt_control, model, clock.step)
     dt = landed_step(dt_control, clock, cell_time_step(dt_control))
     terms = landed_step(dt_control, clock, terms_dt(dt_control, mesh))
     clock.dt_prev = clock.taken == 1 ? terms : clock.dt

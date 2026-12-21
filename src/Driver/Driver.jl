@@ -1,7 +1,7 @@
 module Driver
 
 using Printf
-using LinearAlgebra: norm
+using LinearAlgebra: norm, dot
 import ProgressMeter
 import ProgressMeter: finish! # one function: scripts that also use ProgressMeter see no clash
 
@@ -18,7 +18,7 @@ using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, 
     previous_levels, AlphaScheme, step_alphas, advance
 using XCALibre.Solve
 using XCALibre.Calculate: surface_sum!
-using XCALibre.Solve: MinDt, MeanDt, MaxDt, AdaptiveTimeStepping
+using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
 import XCALibre.Simulate: first_pass, last_pass
@@ -30,6 +30,7 @@ using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing,
 import TOML
 import DataAPI: describe # one function with DataFrames' describe
 using ScopedValues: with
+using Accessors: @set
 using KernelAbstractions
 
 export run!

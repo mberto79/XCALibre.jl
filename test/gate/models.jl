@@ -122,7 +122,7 @@ if !is_distributed(TB)
             (; he, T) = model.energy
             he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
             Psif = FaceScalarField(m)
-            MP.thermo_Psi!(model, Psif, 5.0, (; boundaries=bcs))
+            MP.thermo_Psi!(model, Psif, 5.0, bcs)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
             @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
@@ -344,8 +344,8 @@ if TB.name === :cpu
         foreach(i -> inplace[i] = bound_cell(inplace, i), 1:n)
         @test inplace != BND_REF
         phi = ScalarField(BND)
-        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), Hardware(backend=CPU(),
-            workgroup=w)); phi.values == BND_REF), (1, 3, 16, n))
+        @test all(w -> (phi.values .= BND_PHI; with_launch(() -> MP.bound!(BND, phi), CPU(), w);
+            phi.values == BND_REF), (1, 3, 16, n))
 
         (; cells, faces, cell_faces, cell_neighbours) = BND
         g0 = [SVector(20sin(7c[1]), 15cos(9c[2]), 0.0) for c ∈ cells.centre]
@@ -362,7 +362,7 @@ if TB.name === :cpu
         g = Grad(phi; mesh=BND, limiter=MFaceBased(), bcs=Prefilled())
         function limited(w)
             foreach(((k, c),) -> getfield(g.result, c).values .= getindex.(g0, k), enumerate((:x, :y, :z)))
-            with_launch(() -> limit!(g), Hardware(backend=CPU(), workgroup=w))
+            with_launch(() -> limit!(g), CPU(), w)
             [g[i] for i ∈ 1:n]
         end
         serial = limited(n)
@@ -441,8 +441,8 @@ if TB.name === :cpu
     function viscous_work(γ, μ; moving=false, slip=false, updown=1)
         Uw = moving ? γ*0.01 : 0.0
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
-        bcs = bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U
         U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
+        bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
         gradU = Grad(U; mesh=VWM, bcs=Prefilled())
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
         Uf = FaceVectorField(VWM)
@@ -635,7 +635,7 @@ if TB.name === :cpu
         initialise!(DUmDt, [0.0, 0.0, 0.0])
         c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard
-            XCALibre.Solvers.compute_Ur!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
+            XCALibre.Solvers.drift_velocity!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
         end
         @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
         @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))

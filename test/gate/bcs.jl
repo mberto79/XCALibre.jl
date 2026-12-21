@@ -7,7 +7,6 @@ tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), con
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
 const BP = XCALibre.Discretise.BoundPatch
-const HOST = (hardware=Hardware(backend=CPU(), workgroup=1024),)
 
 # face IDs of patch `name` on a host, GPU or distributed mesh
 mesh_patch_faces(mesh, name) = (b = get_boundaries(mesh.boundaries); b[findfirst(p -> p.name === name, b)].IDs_range)
@@ -240,12 +239,9 @@ end
 
 # -∇·∇φ = 0 assembled with BCs and solved directly
 function nf_laplace(mesh, BCs; time)
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),),
-        schemes=(T=Schemes(laplacian=Corrected()),), runtime=Runtime(iterations=1),
-        hardware=HOST.hardware, boundaries=(T=BCs,))
     T = ScalarField(mesh)
     model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, BCs)
-    discretise!(mesh, model, (T,), config)
+    discretise!(mesh, model, (T,))
     apply_boundary_conditions!(mesh, model, BCs, nothing, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
 end
@@ -369,6 +365,8 @@ end
                 @test S.wall_heat_flux(bs, 0.03, T, bf, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
                 @test S.wall_heat_flux(b0, 0.03, T, bf, 2.0) == 0.0
                 @test S.wall_heat_flux(FixedHeatFlux(BP(4, top), 50.0), 0.03, T, bf, 2.0) == 50.0
+                @test S.wall_heat_flux(Empty(BP(4, top), 0), 0.03, T, bf, 2.0) == 0.0
+                @test S.heat_flux(zg, nothing, 0.03, 300.0, bf) == 0.0 # a periodic face: the pair's flux
             end
         end
     end
@@ -460,14 +458,11 @@ const ROBIN_LIMITS = (
         [Dirichlet(:left, 50.0), Neumann(:right, 2.0), Dirichlet(:bottom, 10.0), Zerogradient(:top)]))
 
 # assembled `terms(T) == 0` with boundary conditions `bcs`
-function robin_equation(mesh, bcs, schemes, terms; fields=(;))
+function robin_equation(mesh, bcs, terms; fields=(;))
     bcs = XCALibre.Discretise.bind_data(bind_patches((T=bcs,), mesh), fields, mesh).T
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0),),
-        schemes=(T=schemes,), runtime=Runtime(iterations=1), hardware=HOST.hardware,
-        boundaries=(T=bcs,))
     T = ScalarField(mesh)
     eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh, bcs)
-    discretise!(mesh, eqn, (T,), config; clock=Clock(Float64; dt=1.0))
+    discretise!(mesh, eqn, (T,); clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
     eqn.equation
 end
@@ -488,25 +483,25 @@ end
             mesh = test_mesh_2d(3, 3; integer_type=Int64) # unit square: cell width 1/3, boundary δ = 1/6
             lap = T -> -Laplacian{Linear}(ConstantScalar(1.0), T)
             (_, robin, reference), (_, robin_div, reference_div) = ROBIN_LIMITS
-            r, d = (robin_equation(mesh, bcs, Schemes(), lap) for bcs ∈ (robin, reference))
+            r, d = (robin_equation(mesh, bcs, lap) for bcs ∈ (robin, reference))
             @test r.A.parent ≈ d.A.parent
             @test r.b ≈ d.b
 
             # a = b = 1 on the left: ap = Γ A a/(a δ + b); cell 1 (left-bottom) adds right and top faces, Γ A/δ = 1
             mixed = [Robin(:left, a=1.0, b=1.0, value=100.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
-            m = robin_equation(mesh, mixed, Schemes(), lap)
+            m = robin_equation(mesh, mixed, lap)
             @test m.A.parent[1, 1] ≈ 1.0 + 1.0 + (1/3)/(1/6 + 1.0)
 
             mdotf = FaceScalarField(mesh)
             mdotf.values .= [(-1)^i*0.1*i for i ∈ eachindex(mdotf.values)]
             for scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Upwind()))
-                r, d = (robin_equation(mesh, bcs, Schemes(divergence=scheme),
+                r, d = (robin_equation(mesh, bcs,
                     T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin_div, reference_div))
                 @test r.A.parent ≈ d.A.parent
                 @test r.b ≈ d.b
             end
             for scheme ∈ (SteadyState, Euler)
-                r, d = (robin_equation(mesh, bcs, Schemes(time=scheme()),
+                r, d = (robin_equation(mesh, bcs,
                     T -> Time{scheme}(T) - Laplacian{Linear}(ConstantScalar(1.0), T)) for bcs ∈ (robin, reference))
                 @test r.A.parent ≈ d.A.parent
                 @test r.b ≈ d.b
@@ -525,7 +520,7 @@ end
                 mdotf.values .= [Ux*n[1]*a for (n, a) ∈ zip(mesh.faces.normal, mesh.faces.area)]
                 ref = [n === inlet ? Dirichlet(n, 5.0) : Outlet(n) for n ∈ (:left, :right, :bottom, :top)]
                 for scheme ∈ (Linear(), Upwind())
-                    r, d = (robin_equation(mesh, bcs, Schemes(divergence=scheme),
+                    r, d = (robin_equation(mesh, bcs,
                         T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, mdotf))
                         for bcs ∈ (io, ref))
                     @test r.A.parent ≈ d.A.parent
@@ -690,25 +685,25 @@ if TB.name === :cpu
             grad = Grad(ScalarField(mesh); mesh, bcs=Prefilled(), buffer=phif)
             div_psi = Div(psif; mesh)
             divergence = div_psi.result
-            with_launch(() -> (grad!(grad); div!(div_psi)), Hardware(backend=CPU(), workgroup=1))
+            with_launch(() -> (grad!(grad); div!(div_psi)), CPU(), 1)
             rx, ry, rd = copy(grad.result.x.values), copy(grad.result.y.values), copy(divergence.values)
             @test rx ≈ gx rtol=1e-12
             @test ry ≈ gy rtol=1e-12
             @test rd ≈ dv rtol=1e-12
             @test all(1:repeats) do _
                 all(BA_WORKGROUPS) do workgroup
-                    with_launch(() -> (grad!(grad); div!(div_psi)), Hardware(backend=CPU(), workgroup=workgroup))
+                    with_launch(() -> (grad!(grad); div!(div_psi)), CPU(), workgroup)
                     grad.result.x.values == rx && grad.result.y.values == ry && divergence.values == rd
                 end
             end
 
             phi = ScalarField(mesh); phi.values .= ba_noise(ncells, 4)
             lsq = Grad(phi; mesh, scheme=LeastSquares(), bcs=Prefilled(), buffer=phif)
-            with_launch(() -> grad!(lsq), Hardware(backend=CPU(), workgroup=ncells))
+            with_launch(() -> grad!(lsq), CPU(), ncells)
             lx = copy(lsq.result.x.values)
             @test all(1:repeats) do _
                 all(BA_WORKGROUPS) do workgroup
-                    with_launch(() -> grad!(lsq), Hardware(backend=CPU(), workgroup=workgroup))
+                    with_launch(() -> grad!(lsq), CPU(), workgroup)
                     lsq.result.x.values == lx
                 end
             end

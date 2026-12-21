@@ -28,7 +28,7 @@ function setup(algorithm::VOFPISO, state)
     (; model, config) = state
     moving_frame(state.region) && throw(ArgumentError("VOFPISO takes no rotating zone: the interface " *
         "transport in a moving frame is not verified; use PISO for a single-phase flow"))
-    (; solvers, schemes, runtime, boundaries) = config
+    (; solvers, schemes, boundaries) = config
     (; U, p) = model.flow
     (; alpha, alphaf, p_rgh, p_rghf) = model.flow
     (; rho, nu) = model.material
@@ -80,7 +80,7 @@ function setup(algorithm::VOFPISO, state)
     U_terms = Time(rho, U) + Divergence(rhoPhi, U) -
         viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(mp_model isa DriftFlux ? U_terms == -Source(extra_models[1]) : U_terms == 0;
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
         bindings)
 
     sigma = mp_model isa VOF ? params(model.material).sigma : zero(TF)
@@ -94,7 +94,7 @@ function setup(algorithm::VOFPISO, state)
 
     # p_rgh takes the pressure schemes; it is not under-relaxed
     p_eqn = Equation(-Laplacian(rDf, p_rgh) == -Source(divHv);
-        name=:p_rgh, region=state.region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh, runtime,
+        name=:p_rgh, region=state.region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh,
         relaxation=nothing, correctors=algorithm.ncorrectors, grad=Ψ)
 
     div_Hv = Div(mdotf; mesh, result=divHv)
@@ -160,7 +160,7 @@ function start!(solver::Bound{<:VOFPISO})
     flux!(mdotf, Uface)
     grad!(∇alpha) # alphaf
     update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time, config)
+    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
     grad!(gradU) # for the stress term of the first time step
     nothing
 end
@@ -194,7 +194,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         @. U_prev.z.values = U.z.values
         grad!(∇U)
         material_derivative!(DUmDt, U, U_prev, ∇U, dt)
-        compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
+        drift_velocity!(Ur, alpha, rho, g_vec, DUmDt,
                     ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(dynamic_viscosity(phases[main])),
                     diameter, tau_d_field)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t)
@@ -220,7 +220,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
-        div_slip_outer!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
+        drift_stress_divergence!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
     face_term!(mesh, pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
@@ -257,7 +257,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     derived!(solver)
 end
 
-# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to maxAlphaCo
+# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_alpha_courant
 
 struct InterfaceCo{A,F} <: FluxCourant
     alpha::A
@@ -265,7 +265,7 @@ struct InterfaceCo{A,F} <: FluxCourant
 end
 Adapt.@adapt_structure InterfaceCo
 
-target_courant(::InterfaceCo, mode) = mode.maxAlphaCo
+target_courant(::InterfaceCo, mode) = mode.max_alpha_courant
 @inline face_flux(c::InterfaceCo, fID) = abs(c.mdotf[fID])
 @inline cell_weight(c::InterfaceCo, cID) = nearInterface(c.alpha[cID])
 
@@ -352,7 +352,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
     mesh = model.domain
     grad!(∇alpha)
     interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
-    nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs)
+    interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs)
     div!(Div(nhatf_prep; mesh, result=kappa))
     G = ∇alpha.result
     foreach_cell(i -> grad_alpha_mag[i] = norm(G[i]), grad_alpha_mag)
@@ -393,7 +393,8 @@ mules_set_bounds!(::DriftFlux, alphaMax, alphaMin, alpha, mesh, BCs) = (fill!(al
 function mules_set_bounds!(::VOF, alphaMax, alphaMin, alpha, mesh, BCs)
     @. alphaMax.values = alpha.values
     @. alphaMin.values = alpha.values
-    surface_sum!((f, s, i, j) -> (alpha[j], alpha[j]), (alphaMax, alphaMin), mesh; op=(max, min), init=identity)
+    surface_sum!((f, s, i, j) -> (alpha[j], alpha[j]), (alphaMax, alphaMin), mesh; op=(max, min), init=identity,
+        boundary=nothing)
     @. alphaMax.values = min(1, alphaMax.values)
     @. alphaMin.values = max(0, alphaMin.values)
     connection_loop!(_mules_widen_bounds!, mesh, BCs, alpha, alphaMax, alphaMin)
@@ -471,11 +472,11 @@ end
 end
 
 """
-    nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs)
+    interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs)
 
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
-nhat_prep!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, BCs, ∇alphaf; partner=identity)
+interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, BCs, ∇alphaf; partner=identity)
 
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
 @inline _nhat(fID, c1, c2, delta, faces, ∇alphaf) = c1 == c2 ? zero(∇alphaf[fID]) : interface_normal(∇alphaf[fID], delta)
@@ -490,7 +491,7 @@ end
 
 # the drift velocity of the dispersed phase: Schiller-Naumann drag against the buoyancy of the relative acceleration
 # g - DU/Dt, per unit fraction of the continuous phase
-function compute_Ur!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
+function drift_velocity!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
     foreach_cell(Ur) do i
         Ur[i] = _drift_velocity(Ur[i], alpha[i], rho[i], rho1[i], rho2[i], mu1[i], tau_d[i], d, g - DUmDt[i])
     end
@@ -514,7 +515,7 @@ end
 turbulent_dispersion!(Ur, alpha, ∇alpha, ::Union{Nothing,Declared{<:Laminar}}, Sc_t) = nothing
 
 # ∇⋅(c (U_r⋅S) U_r)/V per cell, c = α(1 - α)(ρ₁ + ρ₂)/ρ on the faces: the drift stress of the mixture momentum
-function div_slip_outer!(mesh, vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf)
+function drift_stress_divergence!(mesh, vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf)
     A, n, V = mesh.faces.area, mesh.faces.normal, mesh.cell_volume
     surface_sum!(vector, mesh) do f, s, i, j
         u, α = Urf[f], alphaf[f]

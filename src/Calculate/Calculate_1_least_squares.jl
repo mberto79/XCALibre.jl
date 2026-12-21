@@ -37,36 +37,28 @@ end
 
 # NEW SECTION: gradients
 
-least_squares!(grad::Grad{LeastSquares,F,R,I,M}, phif, phi, config, skip=()) where {F,R<:VectorField,I<:LSQGeometry,M} =
-    _least_squares!(grad, FaceJump(phi, phif), skip)
+least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(grad, FaceJump(phi, phif), skip)
 
-# G⁻¹ Σ w d J_f over a cell's faces but the `skip` face ranges: the gradient whose face differences fit the jumps J
+# G⁻¹ Σ w J_f dᵀ over a cell's faces but the `skip` face ranges: the gradient whose face differences fit the jumps J
+# (∇ψ[a,b] = ∂ψ_a/∂x_b for a vector ψ)
 function _least_squares!(grad, J, skip=())
     (; mesh, result) = grad
     (; cells, faces) = mesh
     surface_sum!(result, mesh) do f, s, i, j
         d, w = lsq_offset(cells, faces, f, i, j)
-        i == j && _in(f, skip) ? zero(d) : w*(i == j ? jump(J, f, i) : jump(J, f, i, j))*d
+        t = _lsq_term(w, i == j ? jump(J, f, i) : jump(J, f, i, j), d)
+        i == j && _in(f, skip) ? zero(t) : t
     end
     Ginv = grad.correctors.Ginv
-    foreach_cell(i -> result[i] = Ginv[i]*result[i], result)
+    foreach_cell(i -> result[i] = _lsq_solve(Ginv[i], result[i]), result)
     exchange!(mesh, result)
     nothing
 end
+
+@inline _lsq_term(w, J::Number, d) = w*J*d
+@inline _lsq_term(w, J::AbstractVector, d) = w*(J*d')
+@inline _lsq_solve(Ginv, r::AbstractVector) = Ginv*r
+@inline _lsq_solve(Ginv, r::AbstractMatrix) = r*Ginv
 
 @inline _in(fID, ::Tuple{}) = false
 @inline _in(fID, ranges::Tuple) = fID ∈ first(ranges) || _in(fID, Base.tail(ranges))
-
-# ∇ψ = (Σ w (ψ_f - ψ_P) dᵀ) G⁻¹, ψ_f the neighbour value or the boundary face value
-function least_squares!(grad::Grad{LeastSquares,F,R,I,M}, psif, psi, config, skip=()) where {F,R<:TensorField,I<:LSQGeometry,M}
-    (; mesh, result) = grad
-    (; cells, faces) = mesh
-    surface_sum!(result, mesh) do f, s, i, j
-        d, w = lsq_offset(cells, faces, f, i, j)
-        i == j && _in(f, skip) ? zero(psi[i]*d') : w*(((i == j ? psif[f] : psi[j]) - psi[i])*d')
-    end
-    Ginv = grad.correctors.Ginv
-    foreach_cell(i -> result[i] = result[i]*Ginv[i], result)
-    exchange!(mesh, result)
-    nothing
-end

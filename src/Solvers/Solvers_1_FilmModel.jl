@@ -16,7 +16,7 @@ output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
 
 function setup(::FilmPISO, state)
     (; model, config) = state
-    (; solvers, schemes, boundaries, runtime) = config
+    (; solvers, schemes, boundaries) = config
     (; U, h, Uf, hf) = model.flow
     coeffs = params(model.flow)
     (; rho, nu) = model.material
@@ -47,10 +47,10 @@ function setup(::FilmPISO, state)
     end
 
     U_eqn = Equation(Time(h, U) + Divergence(phif_U, U) + Si(nu_h, U) == Source(Ph) + Source(τθw);
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime)
+        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U)
     # h convection stays without the gradient: film_flux! rebuilds the conservative flux from the face weights
     h_eqn = Equation(Time(h) + Divergence(h_divergence, filmVelocityFlux, h) - Laplacian(Df, h) == -Source(surfaceFluxDiv) + Source(Sm);
-        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, runtime, relaxation=Explicit())
+        name=:h, region=state.region, bcs=boundaries.h, schemes=schemes.h, solver=solvers.h, relaxation=Explicit())
 
     capillaryDtFaces = FaceScalarField(mesh)
     phif = FaceScalarField(mesh)
@@ -374,7 +374,7 @@ struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit
     coeffs::C
 end
 
-function max_time_step(l::CapillaryLimit, model, config)
+function max_time_step(l::CapillaryLimit, model)
     (; h_crit, capillary_dt) = l.coeffs; σ = l.coeffs.sigma
     TF = eltype(l.dt_faces.values)
     σ > 0 || return TF(Inf)

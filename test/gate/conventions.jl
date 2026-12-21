@@ -16,9 +16,9 @@ const OLD_FORMS = ("deprecations.jl",)
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 122,
-    mesh_read = 67, # from stage 2: no new reads
-    hardware_unpack = 1,
+    hardware_argument = 63,
+    mesh_read = 66, # from stage 2: no new reads
+    hardware_unpack = 0,
     untyped_lookup = 11,
     nested_index = 0,
     periodic = 2, # stage 12 (connections) removes the rest
@@ -176,18 +176,16 @@ end
 CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     QUICK = scheme_template.QUICK
     mesh = test_mesh_2d(6, 5; skew=0.2)
-    config = Configuration(solvers=nothing, schemes=nothing, boundaries=nothing, hardware=Hardware(backend=CPU(), workgroup=4),
-        runtime=Runtime(iterations=1))
-    BCs = bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
-        Zerogradient(:right), Symmetry(:top)],), mesh)
+    U, gradU = VectorField(mesh), TensorField(mesh)
+    BCs = XCALibre.Discretise.specialise(bind_patches((U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
+        Zerogradient(:right), Symmetry(:top)],), mesh), (; U), mesh)
     mdotf = FaceScalarField(mesh)
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
-    U, gradU = VectorField(mesh), TensorField(mesh)
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
         eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
-        discretise!(mesh, eqn, (U,), config)
-        update_equation!(eqn, config)
+        discretise!(mesh, eqn, (U,))
+        update_equation!(eqn)
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end

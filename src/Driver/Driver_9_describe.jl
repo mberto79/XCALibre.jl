@@ -27,7 +27,7 @@ function describe(sim::Simulation)
     n = r.numerics
     written = Set(first.(r.output))
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
-        backend=sim.hardware === nothing ? "CPU" : string(nameof(typeof(sim.hardware.backend))),
+        backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
         threads=Threads.nthreads(), ranks=n_ranks(m),
         mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
         models=_data(r.models), algorithm=_data(sim.algorithm.params), update_order=_update_order(sim.algorithm),
@@ -49,7 +49,7 @@ _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
-    cs = _cell_arrays(f)
+    cs = f isa Union{ScalarField,VectorField} ? _components(f) : ()
     own = n_owned_cells(m)
     lo = [global_min(Float64(minimum(view(c, 1:own))), m) for c ∈ cs]
     hi = [-global_min(-Float64(maximum(view(c, 1:own))), m) for c ∈ cs]
@@ -74,8 +74,6 @@ _location_name(::ConstantScalar) = "uniform"
 _location_name(::AtCell) = "cell"
 _location_name(::AtNode) = "node"
 _location_name(::Nothing) = "face"
-_cell_arrays(f::Union{ScalarField,VectorField}) = map(c -> c.values, parts(f))
-_cell_arrays(f) = ()
 
 # the git commit of the package source, `nothing` outside a git checkout
 function _commit()

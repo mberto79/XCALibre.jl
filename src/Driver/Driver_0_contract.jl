@@ -265,11 +265,12 @@ constraints(solver::Bound) = ()
 step_dt(solver::Bound) = nothing
 
 """
-    time_step_control(solver)
+    time_step_control(solver, mode)
 
 The time-step control of a transient run, built by the driver at bind from the algorithm's
-`courant_criteria` and `time_step_limits` and every model's `max_dt`; `solver.dt_control`.
+`courant_criteria` and `time_step_limits`, every model's `max_dt` and the runtime's `mode` (`Adaptive`,
+`LocalTimeStepping` or `nothing`); `solver.dt_control`.
 """
-time_step_control(solver) = nothing
+time_step_control(solver, mode) = nothing
 # the algorithm sets the clock time itself, inside its iteration (explicit solvers)
 sets_time(solver::Bound) = false

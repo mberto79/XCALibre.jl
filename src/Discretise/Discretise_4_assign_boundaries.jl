@@ -25,7 +25,7 @@ function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     ))
 end
 
-# each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh float type; in
+# each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh precision; in
 # patch order, so the conditions of several fields pair patch by patch
 bind_patches(BCs, mesh) = sort!(Any[bind_patch(bc, mesh) for bc ∈ BCs]; by=patch_index)
 
@@ -36,18 +36,13 @@ function bind_patch(bc, mesh)
     i = findfirst(b -> b.name == name, boundaries)
     i === nothing && error(""""$name" is not a recognised boundary name""")
     bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
-    hasproperty(bc, :value) ? (@set bc.value = adapt_value(bc.value, mesh)) : bc
+    hasproperty(bc, :value) ? (@set bc.value = convert_value(_own_element(value_type(mesh), bc.value), bc.value)) : bc
 end
+# the element of a value in its own shape (a 3-vector or a number); `specialise` then fits it to its field
+_own_element(F, v::AbstractVector) = SVector{3,F}
+_own_element(F, v) = F
 _patch_name(name::Symbol, boundaries) = name
 _patch_name(p::BoundPatch, boundaries) = boundaries[p.index].name
-
-adapt_value(value::Number, mesh) = value_type(mesh)(value)
-adapt_value(value::AbstractVector, mesh) = begin
-    F = value_type(mesh)
-    @assert length(value) == 3 "Vectors must have 3 components"
-    SVector{3,F}(value)
-end
-adapt_value(value::Function, mesh) = value
 
 # NEW SECTION: field element type and kernel view
 
@@ -68,8 +63,8 @@ end
 
 convert_value(::Type{E}, x::Number) where E<:Number = convert(E, x)
 convert_value(::Type{E}, x::Number) where E<:SVector = iszero(x) ? zero(E) : throw(BoundaryValueError(x, E))
-convert_value(::Type{E}, x::SVector) where E<:SVector = convert(E, x)
-convert_value(::Type{E}, x::SVector) where E<:Number = throw(BoundaryValueError(x, E))
+convert_value(::Type{E}, x::AbstractVector) where E<:SVector = length(x) == 3 ? E(x) : throw(BoundaryValueError(x, E))
+convert_value(::Type{E}, x::AbstractVector) where E<:Number = throw(BoundaryValueError(x, E))
 convert_value(E, x) = x
 
 # the BCs of field `name` specialised to its element type; a mismatch names the BC, the field and the patch

@@ -9,7 +9,7 @@ _flux_of(t) = t.flux
 _assembly_sources(model, extra) = map(assembly_source, (extra..., model.sources...))
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:VectorModel,M,E,S,P}
     check_clock(find_term(Time, eqn.model.terms), clock)
     step = StepData(clock)
@@ -26,7 +26,7 @@ function discretise!(mesh,
     nzval0 = _nzval(A0)
     (; diag_nz, face_nz) = eqn.equation
 
-    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0, config)
+    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
@@ -74,7 +74,7 @@ end
 end
 
 function discretise!(mesh,
-    eqn::ModelEquation{T,M,E,S,P}, prev, config; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
+    eqn::ModelEquation{T,M,E,S,P}, prev; rho_prev=(_time_flux(eqn),), clock=Clock(value_type(mesh)), extra=()
     ) where {T<:ScalarModel,M,E,S,P}
 
     check_clock(find_term(Time, eqn.model.terms), clock)
@@ -90,7 +90,7 @@ function discretise!(mesh,
     nzval = _nzval(A)
     (; diag_nz, face_nz) = eqn.equation
 
-    _pattern_extended(nzval, mesh) && fill_nzval!(nzval, config)
+    _pattern_extended(nzval, mesh) && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_scalar_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
@@ -101,7 +101,7 @@ end
 # boundary condition added entries (periodic) or two faces share a cell pair; only then is a reset needed
 _pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
 
-fill_nzval!(nzval, config) = begin
+fill_nzval!(nzval) = begin
     z = zero(eltype(nzval))
     foreach_cell(nzval) do i
         nzval[i] = z
@@ -192,7 +192,7 @@ end
 end
 
 # Reset main equation to reuse in segregated solver
-function update_equation!(eqn::ModelEquation{T,M,E,S,P}, config) where {T<:VectorModel,M,E,S,P}
+function update_equation!(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P}
     # Sparse array and b accessor call
     A = _A(eqn)
     A0 = _A0(eqn)

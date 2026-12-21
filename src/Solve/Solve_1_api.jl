@@ -1,17 +1,17 @@
 export SolverSetup, Runtime, Schemes, Adaptive
 export relax!, implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export wrap_eqn
+export wrap_eqn, PETSC_OPTIONS
 export is_distributed_mesh
 export is_report_rank
 export global_any, global_sum, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
-# A mode gives its first time step with initial_time_step(mode) (default: field `dt`).
+# A mode gives its first time step with initial_time_step(mode) (default: field `initial`).
 abstract type AbstractTimeStepping end
 
-initial_time_step(mode::AbstractTimeStepping) = mode.dt
+initial_time_step(mode::AbstractTimeStepping) = mode.initial
 
 struct SolverSetup{
     F<:Real,
@@ -117,22 +117,22 @@ set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup
 _set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
 
-struct AdaptiveTimeStepping{T,F<:Real} <: AbstractTimeStepping
-    dt::T
-    maxCo::F
-    maxAlphaCo::F
-    minShrink::F
-    maxGrow::F
-end
+"""
+    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
 
-# the mode `Adaptive(...)` makes; `minShrink` is not applied by Godunov, whose step never exceeds the CFL limit
-AdaptiveTimeStepping(;
-    dt,
-    maxCo=0.75,
-    maxAlphaCo=0.5,
-    minShrink=0.1,
-    maxGrow=1.2
-) = AdaptiveTimeStepping(float(dt), promote(maxCo, maxAlphaCo, minShrink, maxGrow)...)
+A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
+`max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
+`min_shrink` is not applied by an explicit algorithm (Godunov), whose step never exceeds its stability limit.
+"""
+struct Adaptive{T,F<:Real} <: AbstractTimeStepping
+    initial::T
+    max_courant::F
+    max_alpha_courant::F
+    min_shrink::F
+    max_grow::F
+end
+Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
+    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow)...)
 
 # The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
 # and can be passed to GPU kernels.
@@ -228,19 +228,9 @@ function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write
     Runtime(iterations, [_first_dt(step)], typeof(iterations)(-1), _mode(step), control)
 end
 
-"""
-    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
-
-A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
-`max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
-"""
-Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
-    AdaptiveTimeStepping(; dt=initial, maxCo=max_courant, maxAlphaCo=max_alpha_courant, minShrink=min_shrink,
-        maxGrow=max_grow)
-
 units(::Type{<:Runtime}) = (dt=SI.time,)
 units(::Type{<:RunControl}) = (end_time=SI.time,)
-units(::Type{<:AdaptiveTimeStepping}) = (dt=SI.time,)
+units(::Type{<:Adaptive}) = (initial=SI.time,)
 
 _stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
 _stop_when(s::Tuple) = (foreach(_stop_when, s); s)
@@ -254,28 +244,27 @@ _mode(::Union{Number,InSI}) = nothing
 _mode(mode::AbstractTimeStepping) = mode
 
 """
-    Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+    Schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
 
 The discretisation schemes of one field, given per field name in `Configuration(schemes=(U=Schemes(...), ...))`.
 
 # Inputs
 
-- `time`: time scheme of an equation bound alone (`SteadyState()`, `Euler()`, `CrankNicolson()`, `BDF2()`); a case
-  sets it for every field with `Configuration(time=...)`
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
 """
-struct Schemes{T,D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
-    time::T
+struct Schemes{D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
     divergence::D
     laplacian::L
     gradient::G
     limiter::Lim
 end
-Schemes(; time=SteadyState(), divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) =
-    Schemes(_scheme(time), _scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+function Schemes(; time=nothing, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+    time === nothing || throw(Removed08("Schemes(time=...)", "give `Configuration(time=...)`, one time scheme for the case"))
+    Schemes(_scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+end
 
 _scheme(s::AbstractScheme) = s
 _scheme(::Type{S}) where S<:AbstractScheme = throw(Removed08("the scheme type $(nameof(S)) in Schemes", "give the instance, $(nameof(S))()"))
@@ -286,30 +275,28 @@ _laplacian_scheme(s) = _scheme(s)
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
 # initial one of x₀ independent of the solve
-function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component, config)
-    res = residual(phiEqn, component, config)
-    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component, config)
-    res, residual(phiEqn, component, config), iterations, converged
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component)
+    res = residual(phiEqn, component)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component)
+    res, residual(phiEqn, component), iterations, converged
 end
 
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component, config)
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
 
     (; itmax, atol, rtol) = setup
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
     (; x) = solver
-    
-    (; hardware) = config
     (; values) = result
     
     A = _A(phiEqn)
     opA = A
     b = _b(phiEqn, component)
 
-    r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x, hardware)
+    r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x)
 
     (; R, Fx, diag_nz) = phiEqn.equation
     bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
@@ -333,17 +320,17 @@ function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component,
     end
 
     converged = _krylov_converged(solver)
-    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, config)
+    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations)
     return iterations, converged
 end
 
-function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component, config)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
-    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz, config.hardware)
-    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, config, mesh)
-    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, config)
+    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
+    iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, mesh)
+    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations)
     return iterations, converged
 end
 
@@ -363,7 +350,7 @@ function _warn_unconverged(name, reason, iterations, rnorm, norm_name, setup, id
 end
 
 # serial solves report ‖D⁻¹(b - Ax)‖₂ of the returned iterate, formed in the scratch array R
-function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, config)
+function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations)
     (; A, R, diag_nz) = eqn.equation
     launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
         get_values(get_phi(eqn), component), _b(eqn, component))
@@ -379,19 +366,19 @@ _component_tag(::ZDir) = "z component"
 
 # ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in R for CG's target and BiCGStab's shadow; GMRES and CGS take it
 # from their own first residual. Without a smoother R holds b - Ax₀ from `residual`, scaled in place
-function _stop_norm!(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, hardware)
+function _stop_norm!(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x)
     (; A, R, diag_nz) = eqn.equation
     launch!(_jacobi_scale!, length(R), R, _nzval(A), diag_nz)
     _norm_R(R, x)
 end
-function _stop_norm!(smoother, solver::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x, hardware)
+function _stop_norm!(smoother, solver::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x)
     (; A, R, diag_nz) = eqn.equation
-    apply_smoother!(smoother, x0, A, b, diag_nz, hardware)
+    apply_smoother!(smoother, x0, A, b, diag_nz)
     launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
     _norm_R(R, x)
 end
-_stop_norm!(smoother, solver, eqn, x0, b, x, hardware) =
-    (apply_smoother!(smoother, x0, _A(eqn), b, eqn.equation.diag_nz, hardware); nothing)
+_stop_norm!(smoother, solver, eqn, x0, b, x) =
+    (apply_smoother!(smoother, x0, _A(eqn), b, eqn.equation.diag_nz); nothing)
 _norm_R(R, x) = (r0 = _like_workspace(x, R); sqrt(Krylov.kdotr(length(R), r0, r0)))
 
 @kernel function _jacobi_scale!(R, @Const(nzval), @Const(dptr))
@@ -445,7 +432,7 @@ end
 
 # Prepare variables for kernel and call
 function implicit_relaxation!(
-    phiEqn::E, field, alpha, component, config) where E<:ModelEquation
+    phiEqn::E, field, alpha, component) where E<:ModelEquation
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -472,7 +459,7 @@ end
 
 # Prepare variables for kernel and call
 function implicit_relaxation_diagdom!(
-    phiEqn::E, field, alpha, component, config) where E<:ModelEquation
+    phiEqn::E, field, alpha, component) where E<:ModelEquation
     # Extract sparse matrix properties and values
     A = _A(phiEqn)
     b = _b(phiEqn, component)
@@ -509,7 +496,7 @@ end
 end
 
 
-function setReference!(pEqn::E, pRef, cellID, config) where E<:ModelEquation
+function setReference!(pEqn::E, pRef, cellID) where E<:ModelEquation
     if pRef === nothing
         return nothing
     else
@@ -528,7 +515,7 @@ end
     end
 end
 
-function residual(eqn, component, config)
+function residual(eqn, component)
     (; A, R, Fx) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
@@ -568,7 +555,10 @@ end
 # linear-solve seam: an Equation solves through solve_system! on its wrapped eqn. Serial = identity;
 # Distribute overrides for DistributedMesh (DistributedEqn + PETScSolver). Extra kwargs (petsc_options)
 # are ignored serially.
-wrap_eqn(eqn, mesh, setup, config; kwargs...) = eqn
+wrap_eqn(eqn, mesh, setup; kwargs...) = eqn
+
+# the case's petsc_options (a String, or a NamedTuple by equation name), set while a simulation binds its equations
+const PETSC_OPTIONS = ScopedValue{Any}("")
 
 
 # mesh-kind predicate: Distribute overrides for DistributedMesh. mesh is concrete in bodies so

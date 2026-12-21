@@ -1,24 +1,15 @@
 # NEW SECTION. Time scheme of a region
 
-_time_schemes(s::Schemes) = (s.time,)
-_time_schemes(schemes) = Tuple(s.time for s ∈ values(schemes) if s isa Schemes)
-
-# one scheme per region, the one of every field with a time term (checked at bind); until 7c read from Schemes(time=...)
+# one scheme per region; a transient region made without `Configuration` numerics (a model test) steps with Euler
 function time_scheme(numerics, transient)
     transient || return SteadyState()
-    hasproperty(numerics, :schemes) || return Euler()
-    schemes = _time_schemes(numerics.schemes)
-    i = findfirst(s -> !(s isa SteadyState), schemes)
-    isnothing(i) ? Euler() : schemes[i]
+    s = hasproperty(numerics, :time) ? numerics.time : SteadyState()
+    s isa SteadyState ? Euler() : s
 end
 
 # NEW SECTION. Old levels kept by the driver
 
-_components(f::Union{ScalarField,FaceScalarField}) = (f.values,)
-_components(f::Union{VectorField,FaceVectorField}) = (f.x.values, f.y.values, f.z.values)
-_components(f::TensorField) = (f.xx.values, f.xy.values, f.xz.values, f.yx.values,
-    f.yy.values, f.yz.values, f.zx.values, f.zy.values, f.zz.values)
-_components(f::SymmetricTensorField) = (f.xx.values, f.xy.values, f.xz.values, f.yy.values, f.yz.values, f.zz.values)
+_components(f) = map(c -> c.values, parts(f))
 _components(::ConstantScalar) = ()
 
 # the check of a predicted value x against the value φⁿ it was extrapolated from; where it fails φⁿ is kept

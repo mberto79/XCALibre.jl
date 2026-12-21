@@ -189,24 +189,24 @@ end
 
 # x += d per correction until ‖D⁻¹(b - Ax)‖ ≤ atol + rtol·‖D⁻¹(b - Ax₀)‖, one unless rtol is below what the
 # low precision attains; returns the total Krylov iterations, whether the target was met, and why not
-function mixed_solve!(ws::MixedWorkspace, A, b, values, setup, config, mesh)
+function mixed_solve!(ws::MixedWorkspace, A, b, values, setup, mesh)
     (; atol, rtol) = setup
     inner_rtol = max(rtol, _attainable_rtol(ws.precision))
     if inner_rtol == rtol && _trusts_inner_stop(ws.precision)
-        its, _ = _mixed_correction!(ws, A, b, values, inner_rtol, nothing, setup, config, mesh)
+        its, _ = _mixed_correction!(ws, A, b, values, inner_rtol, nothing, setup, mesh)
         # a zero residual returns before the Krylov solve
         converged = iszero(its) || _krylov_converged(ws.krylov)
         return its, converged, ws.krylov.stats.status
     end
-    iterations, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, 0.0, setup, config, mesh)
+    iterations, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, 0.0, setup, mesh)
     target = _stop_target(atol, rtol, rnorm)
     for _ ∈ 2:MAX_REFINEMENTS
-        its, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, target, setup, config, mesh)
+        its, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, target, setup, mesh)
         iterations += its
         rnorm ≤ target && return iterations, true, ""
     end
     # the last correction is checked without solving again
-    _, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, target, setup, config, mesh; solve=false)
+    _, rnorm = _mixed_correction!(ws, A, b, values, inner_rtol, target, setup, mesh; solve=false)
     iterations, rnorm ≤ target, _refinement_reason()
 end
 
@@ -227,7 +227,7 @@ _correction_tol(atol, rtol, target, rnorm) =
 _skips_correction(rnorm, target, setup) =
     rnorm ≤ (isnothing(target) || iszero(target) ? _stop_target(setup.atol, setup.rtol, rnorm) : target)
 
-function _mixed_correction!(ws::MixedWorkspace{MixedF32}, A, b, values, rtol, target, setup, config, mesh;
+function _mixed_correction!(ws::MixedWorkspace{MixedF32}, A, b, values, rtol, target, setup, mesh;
         solve=true)
     (; itmax, atol) = setup
     n = length(values)
@@ -236,7 +236,7 @@ function _mixed_correction!(ws::MixedWorkspace{MixedF32}, A, b, values, rtol, ta
     rnorm = Float64(norm(ws.dinv))
     (!solve || _skips_correction(rnorm, target, setup)) && return 0, rnorm
     # A is unchanged by later corrections of the same solve
-    (isnothing(target) || iszero(target)) && update_preconditioner!(ws.P, mesh, config)
+    (isnothing(target) || iszero(target)) && update_preconditioner!(ws.P, mesh)
     atol_c, rtol_c = Float32.(_correction_tol(atol, rtol, target, rnorm))
     scale = (; nzval=ws.nzval, dptr=ws.dptr, tmp=ws.dinv)
     kw = (; _stop_kwargs(ws.krylov, ws.P, scale, atol_c, rtol_c, Float32(rnorm))..., itmax=itmax, history=false)
@@ -250,7 +250,7 @@ end
 # scaling to unit diagonal fits Float16's range; half-width rounding perturbs A by more than the
 # smallest eigenvalues of a pressure matrix, so the diagonal is compensated to keep A's action on
 # constant fields, and the minimal-residual step keeps the full-precision residual from growing
-function _mixed_correction!(ws::MixedWorkspace{MixedF16}, A, b, values, rtol, target, setup, config, mesh;
+function _mixed_correction!(ws::MixedWorkspace{MixedF16}, A, b, values, rtol, target, setup, mesh;
         solve=true)
     (; itmax, atol) = setup
     rowptr, colval, nzval = _rowptr(A), _colval(A), _nzval(A)
@@ -287,7 +287,7 @@ function _step_length(ws, A, d)
     iszero(den) ? zero(den) : dot(ws.rfull, ad)/den
 end
 
-mixed_solve!(ws, A, b, values, setup, config, mesh) =
+mixed_solve!(ws, A, b, values, setup, mesh) =
     throw(ArgumentError("mixed precision is not yet supported by this solver or equation"))
 
 # casts A while forming r = b - Ax and w = D⁻¹r in full precision

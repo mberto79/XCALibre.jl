@@ -27,28 +27,21 @@ config = Configuration(
 )
 ```
 """
-struct Configuration{A,SC,SL,I,TM,RT,HW}
+struct Configuration{A,SC,SL,I,TM}
     algorithm::A
     schemes::SC
     solvers::SL
     boundaries # untyped: a case's conditions (closures, patch order) do not respecialise the driver and solvers
     initial::I
     time::TM
-    runtime::RT # the run settings the region's numerics hold, from Simulation(...; runtime)
-    hardware::HW
 end
 Adapt.@adapt_structure Configuration
 
 function Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing, runtime=nothing,
         hardware=nothing, postprocess=nothing)
-    postprocess === nothing || throw(ArgumentError("Configuration takes no postprocess: give the monitors to the " *
-        "simulation, `Simulation(model, config; runtime, monitors=(...))`"))
-    Configuration(algorithm, schemes, solvers, boundaries, initial, time, runtime, hardware)
+    runtime === nothing || throw(Removed08("Configuration(runtime=...)", "give `Simulation(model, config; runtime)`"))
+    hardware === nothing || throw(Removed08("Configuration(hardware=...)",
+        "put the mesh on the backend, `adapt(backend, mesh)`, and give `Simulation(model, config; workgroup)`"))
+    postprocess === nothing || throw(Removed08("Configuration(postprocess=...)", "give `Simulation(model, config; monitors=(...))`"))
+    Configuration(algorithm, schemes, solvers, boundaries, initial, time)
 end
-
-# the backend and workgroup kernels launch with, from Simulation(...; backend, workgroup)
-@kwdef struct Hardware{B,W}
-    backend::B
-    workgroup::W
-end
-Adapt.@adapt_structure Hardware

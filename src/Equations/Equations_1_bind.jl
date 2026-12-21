@@ -40,7 +40,7 @@ Base.getproperty(e::Equation, s::Symbol) = s === :stats ? getfield(e, :state).st
 
 """
     Equation(description; region, kwargs...)
-    Equation(description; name, region, bcs, schemes, solver, runtime, kwargs...)
+    Equation(description; name, region, bcs, schemes, solver, kwargs...)
 
 Binds an equation description. Without `name` the unknown is found among the fields of `region` and its
 name gives the schemes, boundary conditions, solver settings and declared bounds, and the scalar equations
@@ -55,7 +55,7 @@ a new one the equation binds and refreshes before each assembly.
 - `name`: name of the unknown, used in messages and `show`.
 - `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`): the mesh, the boundary conditions, schemes and
   solver settings of the unknown.
-- `runtime`: the run settings; outside a simulation the default clock takes its time step.
+- `time`: the time scheme of its Time term, the region's (`Configuration(time=...)`); `SteadyState()` outside a region.
 - `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
 - `final_relax`: factor of `relax!(eqn; final=true)`, the final corrector of a step (default 1, none).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
@@ -73,7 +73,7 @@ a new one the equation binds and refreshes before each assembly.
 - `limit`: `(min, max)` clamp of the unknown after each solve.
 - `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
-  a clock at time zero with the time step of `runtime`).
+  a clock at time zero with unit time step).
 - `petsc_options`: extra PETSc options on a distributed mesh.
 - `ddt_correction`: the old levels and work arrays of `ddt_correction!` (made only for a transient Time term), as a
   `NamedTuple`: `face_density` (the face density of a corrected mass flux) or `volume_flux` (a corrected volume flux,
@@ -94,7 +94,7 @@ function _from_region(r::Region, phi)
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
     spec = get(r.declarations, name, nothing)
-    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=n.solvers[name], runtime=n.runtime,
+    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=n.solvers[name],
         bounds=isnothing(spec) ? nothing : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
 _from_region(::Nothing, phi) = throw(ArgumentError(
@@ -106,11 +106,11 @@ function _shared(r, phi::AbstractScalarField)
 end
 
 function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
-        solver, runtime=nothing,
+        solver, time=_time_scheme(region),
         relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
-        bounds=nothing, limit=nothing, clock=_clock(region, mesh, runtime),
-        petsc_options="", ddt_correction=_ddt_of(region, name))
+        bounds=nothing, limit=nothing, clock=region_clock(region, mesh),
+        petsc_options=PETSC_OPTIONS[], ddt_correction=_ddt_of(region, name))
     unknown = _unknown(model, name)
     bcs = specialise(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
@@ -125,7 +125,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     ∇φ, gradients = any(t -> _reads_gradient(t, schemes), model.terms) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : (nothing, ())
     N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
-    terms = map(t -> _bind_term(t, schemes, (; common..., ∇φ, correction, solved=N)), model.terms)
+    terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction, solved=N)), model.terms)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
     user, source_gradients = bind_sources(region, name, unknown, bindings, N)
@@ -134,7 +134,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs), (), ())
     eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown)
-    seam = wrap_eqn(eqn, mesh, solver, launch_config(unknown); petsc_options, label=String(name))
+    seam = wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
     F = value_type(mesh)
@@ -176,8 +176,9 @@ end
 _ddt_of(region, name) = ddt_correction_of(region.models, name)
 _ddt_of(::Nothing, name) = nothing
 
-_clock(region, mesh, runtime) = region_clock(region, mesh)
-_clock(::Nothing, mesh, runtime::Runtime) = Clock(value_type(mesh); dt=to_si(runtime, nothing, "`runtime`").dt[1])
+# a region made without `Configuration` numerics (a model test) runs steady
+_time_scheme(r::Region) = hasproperty(r.numerics, :time) ? r.numerics.time : SteadyState()
+_time_scheme(::Nothing) = SteadyState()
 
 # the unknown is the field of every term
 function _unknown(model, name)
@@ -218,9 +219,9 @@ _flux(::One, mesh) = ConstantScalar(one(_get_int(mesh)))
 # `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
 # face fluxes of a term of another model's equation (the work of the momentum stress)
 bind_term(t::Operator, schemes, region, ∇φ) = _bind_term(t, schemes, (; region, mesh=region_mesh(region),
-    clock=region.clock, ∇φ, correction=nothing, solved=t.phi isa AbstractVectorField ? _mesh_dim(region_mesh(region)) : 1))
+    clock=region.clock, time=_time_scheme(region), ∇φ, correction=nothing, solved=t.phi isa AbstractVectorField ? _mesh_dim(region_mesh(region)) : 1))
 
-_lower(::Unbound{Time}, flux, phi, schemes, b) = Time{schemes.time}(flux, phi)
+_lower(::Unbound{Time}, flux, phi, schemes, b) = Time{b.time}(flux, phi)
 function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.laplacian)
     Operator(flux, phi, 1, Laplacian{Linear}(), _nonorthogonal(s, b.∇φ, b.correction))

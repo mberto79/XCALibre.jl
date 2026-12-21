@@ -16,7 +16,7 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: with_launch, moving_frame, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup
+using XCALibre.Simulate: moving_frame, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
@@ -49,7 +49,7 @@ using XCALibre.Driver: first_pass, last_pass
 import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
     max_time_step
 using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
-    landed_step, cell_time_step, terms_dt, courant_numbers, check_steady_runtime
+    landed_step, cell_time_step, terms_dt, courant_numbers
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")

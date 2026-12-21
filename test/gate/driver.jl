@@ -285,7 +285,7 @@ if TB.name === :cpu
         nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
         sim = Simulation(model, with_boundaries(c; nut); kw...)
         bcs = sim.region.numerics.boundaries
-        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5, sim.region.numerics)
+        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5)
         @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
     end
 
@@ -304,6 +304,9 @@ if TB.name === :cpu
         @test all(==(3.0), nut) && nueff ≈ 1e-5 + 3.0
         nut, nueff = started(with_nut(nothing))
         @test all(≈(K_IN/W_IN), nut) && nueff ≈ 1e-5 + K_IN/W_IN
+        # per-equation petsc_options name flow and model equations
+        @test Simulation(model, c; kw..., petsc_options=(all="", p="", k="", omega="")) isa Simulation
+        @test_throws "no equation named P" Simulation(model, c; kw..., petsc_options=(P="",))
     end
 
     @testset "start-up: he from the T of initialise!" begin
@@ -478,7 +481,7 @@ if TB.name === :cpu
     # the same case given with units and in bare SI numbers; strict_units refuses the bare one
     @testset "units: a case with and without units is the same" begin
         _, config, _ = incompressible(TB; iterations=2, transient=true)
-        schemes = map(s -> Schemes(SteadyState(), s.divergence, s.laplacian, s.gradient, s.limiter), config.schemes)
+        (; schemes) = config
         # unit values whose SI value is exactly the bare one
         function channel(units; kw...)
             v(quantity, bare) = units ? quantity : bare
@@ -509,10 +512,9 @@ if TB.name === :cpu
         model, config, kw = cavity_case()
         @test_throws XCALibre.Removed08 run!(model, config)
         @test_throws "give `flow` and `material`" Physics(; time=Steady(), fluid=nothing, domain=model.domain)
-        @test_throws "Simulation(model, config; runtime" Simulation(model, Configuration(; config.schemes, config.solvers,
-            config.boundaries, runtime=kw.runtime); kw...)
-        @test_throws "adapt(backend, mesh)" Simulation(model, Configuration(; config.schemes, config.solvers,
-            config.boundaries, hardware=:cpu); kw...)
+        @test_throws "Simulation(model, config; runtime" Configuration(; config.schemes, config.solvers,
+            config.boundaries, runtime=kw.runtime)
+        @test_throws "adapt(backend, mesh)" Configuration(; config.schemes, config.solvers, config.boundaries, hardware=:cpu)
         @test_throws "give the run settings" Simulation(model, config)
         @test_throws "monitors=" Configuration(; config.schemes, config.solvers, config.boundaries, postprocess=())
         @test_throws "`cAlpha` to `VOFPISO`" VOF(sigma=0.07, cAlpha=1.0, gravity=[0, -9.81, 0])

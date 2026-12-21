@@ -693,6 +693,11 @@ if TB.name === :cpu
         @test Pj.storage.diag_nz == [XCALibre.spindex(Aj.rowptr, Aj.colval, i, i) for i ∈ 1:3]
         SV.update_preconditioner!(Pj, nothing)
         @test Pj.storage.dinv ≈ [1/4, 1/5, 1/3]
+        # rebuilt before each solve, the vector of every diagonal preconditioner of one size can be one
+        pool, A3 = IdDict(), SparseXCSR(Aj)
+        work(make, key) = get!(make, pool, key)
+        Ps = (SV.Preconditioner{Jacobi}(A3; work), SV.Preconditioner{NormDiagonal}(A3; work), SV.Preconditioner{DILU}(A3; work))
+        @test Ps[1].storage.dinv === Ps[2].storage === Ps[3].storage.D && length(pool) == 1
     end
 
     @testset "JacobiSmoother" begin

@@ -112,9 +112,9 @@ end
 
 # the preconditioner of a SolverSetup: built on the equation's matrix in full precision, inert
 # under mixed precision, whose workspace builds its own
-set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup.precision, setup, eqn, args...)
-_set_preconditioner(::FullPrecision, setup, eqn, args...) = set_preconditioner(setup.preconditioner, eqn, args...)
-_set_preconditioner(::AbstractMixedPrecision, setup, eqn) = _inert_preconditioner()
+set_preconditioner(setup::SolverSetup, eqn, args...; kw...) = _set_preconditioner(setup.precision, setup, eqn, args...; kw...)
+_set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_preconditioner(setup.preconditioner, eqn, args...; kw...)
+_set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
 
 """
     Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)

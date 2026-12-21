@@ -196,9 +196,9 @@ end
 # AMG keeps its own preconditioner, so the equation holds an inert one that nothing refreshes;
 # BoomerAMG lives in PETSc, and its serial workspace check stops the run
 const _AMGSetup = SolverSetup{F,I,S1,S2,<:AMG} where {F,I,S1,S2}
-_set_preconditioner(::FullPrecision, setup::_AMGSetup, eqn, args...) = _inert_preconditioner()
-_set_preconditioner(::MixedF32, setup::_AMGSetup, eqn) = _inert_preconditioner()
-set_preconditioner(::Union{AMG,BoomerAMG}, eqn, args...) = _inert_preconditioner()
+_set_preconditioner(::FullPrecision, setup::_AMGSetup, eqn, args...; kw...) = _inert_preconditioner()
+_set_preconditioner(::MixedF32, setup::_AMGSetup, eqn; kw...) = _inert_preconditioner()
+set_preconditioner(::Union{AMG,BoomerAMG}, eqn, args...; kw...) = _inert_preconditioner()
 
 _workspace(::FullPrecision, setup::_AMGSetup, eqn, b) =
     _workspace(setup.preconditioner, b, _index_type(_A(eqn)); solver=setup.solver)

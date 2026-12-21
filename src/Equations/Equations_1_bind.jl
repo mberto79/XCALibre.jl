@@ -326,7 +326,9 @@ _reference(needed, presolve, correctors, phi) = !needed ? nothing :
 # serial linear-solver workspace and preconditioner (shared with `preconditioner`, an equation); a
 # distributed mesh solves through PETSc, which has its own (method in Distribute)
 function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
-    P = isnothing(preconditioner) ? set_preconditioner(solver, eqn) : preconditioner.eqn.preconditioner
+    # rebuilt before each solve: the equations of a region share its vectors
+    work(make, key) = pooled(make, region, (Preconditioner, key...))
+    P = isnothing(preconditioner) ? set_preconditioner(solver, eqn; work) : preconditioner.eqn.preconditioner
     ModelEquation(eqn.type, eqn.model, eqn.equation, _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
 

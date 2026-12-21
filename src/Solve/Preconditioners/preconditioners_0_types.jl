@@ -135,11 +135,15 @@ struct InertPreconditioner <: PreconditionerType end
 _inert_preconditioner() = Preconditioner{InertPreconditioner,Nothing,Nothing,Nothing}(nothing, nothing, nothing)
 update_preconditioner!(::Preconditioner{InertPreconditioner}, mesh) = nothing
 
-Preconditioner{NormDiagonal}(A::AbstractSparseArray{F,I}) where {F,I} = begin
-    backend = get_backend(A)
+# a vector the preconditioner rebuilds before each solve: `work(make, key)` may give equations solving one at a time
+# one to share
+_work(::Nothing, A, m) = (nz = _nzval(A); KernelAbstractions.zeros(_active_backend(get_backend(nz)), eltype(nz), m))
+_work(work, A, m) = work(() -> _work(nothing, A, m), (typeof(_nzval(A)), m))
+
+Preconditioner{NormDiagonal}(A::AbstractSparseArray{F,I}, diag_nz=nothing; work=nothing) where {F,I} = begin
     m, n = size(A)
     m == n || throw("Matrix not square")
-    S = KernelAbstractions.zeros(_active_backend(backend), F, m)
+    S = _work(work, A, m)
     P = diagonal_operator(S)
     Preconditioner{NormDiagonal,typeof(A),typeof(P),typeof(S)}(A,P,S)
 end
@@ -152,13 +156,12 @@ end
 Adapt.@adapt_structure JacobiStorage
 
 # diag_nz: the equation's diagonal map when there is one, so the preconditioner holds no copy
-Preconditioner{T}(A, diag_nz) where T = Preconditioner{T}(A)
+Preconditioner{T}(A, diag_nz; work=nothing) where T = Preconditioner{T}(A)
 
-Preconditioner{Jacobi}(A::AbstractSparseArray{F,I}, diag_nz=diagonal_nz(A)) where {F,I} = begin
-    backend = get_backend(A)
+Preconditioner{Jacobi}(A::AbstractSparseArray{F,I}, diag_nz=diagonal_nz(A); work=nothing) where {F,I} = begin
     m, n = size(A)
     m == n || throw("Matrix not square")
-    dinv = KernelAbstractions.zeros(_active_backend(backend), F, m)
+    dinv = _work(work, A, m)
     S = JacobiStorage(dinv, diag_nz)
     P = diagonal_operator(dinv)
     Preconditioner{Jacobi,typeof(A),typeof(P),typeof(S)}(A,P,S)
@@ -172,13 +175,11 @@ struct DILUprecon{M,V,VI}
 end
 Adapt.@adapt_structure DILUprecon
 
-Preconditioner{DILU}(A::SparseXCSR{N,F,I}) where {N,F,I} = begin
+Preconditioner{DILU}(A::SparseXCSR{N,F,I}, Di=diagonal_nz(A); work=nothing) where {N,F,I} = begin
     m, n = size(A)
     m == n || throw("Matrix not square")
     Acsr = parent(A)
-    D = zeros(F, m)
-    Di = zeros(I, m)
-    diagonal_indices!(Di, Acsr)
+    D = _work(work, A, m)
     S = DILUprecon(Acsr, D, Di)
     P = S
     Preconditioner{DILU,typeof(Acsr),typeof(P),typeof(S)}(Acsr,P,S)

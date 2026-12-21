@@ -220,30 +220,55 @@ Model{TN,SN}(terms::T, sources::S) where {TN,SN,T,S} = begin
     Model{TN,SN,T,S}(terms, sources)
 end
 
-# Linear system matrix equation
+# NEW SECTION: linear-system storage
 
-# _build_A(backend::CPU, i, j, v, n) = sparsecsr(i, j, v, n, n)
-# _build_opA(A::SparseMatricesCSR.SparseMatrixCSR) = LinearOperator(A)
-
-_build_A(backend::CPU, i, j, v, n) = begin
-    A = SparseXCSR(sparsecsr(i, j, v, n, n))
-    backend.static ? first_touch(A) : A
-end
+_build_A(backend::CPU, i, j, v, n) = (A = SparseXCSR(sparsecsr(i, j, v, n, n)); backend.static ? first_touch(A) : A)
 _build_opA(A::SparseXCSR) = A
 
-## ORIGINAL STRUCTURE PARAMETERISED FOR GPU
+# a matrix of the pattern of `A` holding `nzval`: the index arrays are shared, not copied
+with_values(A::SparseXCSR{Bi}, nzval) where Bi = (B = parent(A); SparseXCSR(SparseMatrixCSR{Bi}(B.m, B.n, B.rowptr, B.colval, nzval)))
+
+# the CSR pattern of the matrices of a mesh with the cells its boundary conditions couple, and the nzval index of
+# A[i,i] (`diag_nz`) and of A[owner, neighbour] (`face_nz`, indexed like mesh.cell_neighbours); every matrix built
+# on it shares these arrays
+struct Sparsity{M,VI<:AbstractVector}
+    A::M
+    diag_nz::VI
+    face_nz::VI
+end
+
+function Sparsity(mesh::AbstractMesh, BCs)
+    mesh_temp = adapt(CPU(), mesh)
+    i, j, _ = sparse_matrix_connectivity(mesh_temp)
+    i, j = extend_matrix(mesh, BCs, i, j)
+    _check_index_capacity(eltype(i), length(j) + 1, "the matrix entry count")
+    backend = _get_backend(mesh)
+    A = _build_A(backend, i, j, zeros(value_type(mesh), length(j)), length(mesh.cells))
+    Sparsity(A, nz_index_maps(mesh_temp, A, backend)...)
+end
+
+Base.:(==)(a::Sparsity, b::Sparsity) = size(a.A) == size(b.A) &&
+    Array(_rowptr(a.A)) == Array(_rowptr(b.A)) && Array(_colval(a.A)) == Array(_colval(b.A))
+
+# a matrix of zeros on the pattern
+# first touch places host values with the threads that assemble them (`CPU(static=true)`)
+new_matrix(s::Sparsity) = with_values(s.A, first_touch(zero(_nzval(s.A))))
+
+# scratch of the residual of a solve, (R, Fx): shared by the equations of a region, which solve one at a time
+residual_scratch(mesh) = (b = _get_backend(mesh); n = length(mesh.cells); T = value_type(mesh);
+    (KernelAbstractions.zeros(b, T, n), KernelAbstractions.zeros(b, T, n)))
+
 struct ScalarEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP} <: AbstractEquation
     A::ASA
     opA::OP
     b::VTf
     R::VTf
     Fx::VTf
-    diag_nz::VTi  # nzval index of A[i,i]
-    face_nz::VTi  # nzval index of A[owner, neighbour], indexed like mesh.cell_neighbours
+    diag_nz::VTi
+    face_nz::VTi
 end
 Adapt.@adapt_structure ScalarEquation
 
-# Catch all function for fields that do not extend matrix
 # a required contract function a component does not define
 # a 0.7 user form removed in 0.8: the error names its replacement (docs/src/migration_0.8.md)
 struct Removed08 <: Exception
@@ -279,29 +304,12 @@ end
 
 function _extend_matrix end
 
-ScalarEquation(mesh::AbstractMesh, BCs) = begin
-    nCells = length(mesh.cells)
-    Tf = value_type(mesh)
-    mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
-    i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
-    i, j = extend_matrix(mesh, BCs, i, j)
-    _check_index_capacity(eltype(i), length(j) + 1, "the matrix entry count")
-    v = zeros(Tf, length(j))
-    backend = _get_backend(mesh)
-    # A = _convert_array!(sparse(i, j, v), backend)
-    A = _build_A(backend, i, j, v, nCells)
-    diag_nz, face_nz = nz_index_maps(mesh_temp, A, backend)
-    ScalarEquation(
-        A,
+_zeros(s::Sparsity) = (nz = _nzval(s.A); KernelAbstractions.zeros(get_backend(nz), eltype(nz), length(s.diag_nz)))
 
-       _build_opA(A),
-
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        diag_nz,
-        face_nz
-        )
+ScalarEquation(mesh::AbstractMesh, BCs) = ScalarEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
+function ScalarEquation(s::Sparsity, (R, Fx))
+    A = new_matrix(s)
+    ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
 struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP} <: AbstractEquation
@@ -318,34 +326,15 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
 end
 Adapt.@adapt_structure VectorEquation
 
-VectorEquation(mesh::AbstractMesh, BCs) = begin
-    nCells = length(mesh.cells)
-    Tf = value_type(mesh)
-    mesh_temp = adapt(CPU(), mesh) # WARNING: Temp solution 
-    i, j, v = sparse_matrix_connectivity(mesh_temp) # This needs to be a kernel
-    i, j = extend_matrix(mesh, BCs, i, j)
-    _check_index_capacity(eltype(i), length(j) + 1, "the matrix entry count")
-    v = zeros(Tf, length(j))
-    backend = _get_backend(mesh)
-
-    A = _build_A(backend, i, j, v, nCells)
-    A0 = _build_A(backend, i, j, v, nCells)
-    diag_nz, face_nz = nz_index_maps(mesh_temp, A, backend)
-    VectorEquation(
-        A0,
-        A,
-
-        _build_opA(A),
-
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        KernelAbstractions.zeros(backend, Tf, nCells),
-        diag_nz,
-        face_nz
-        )
+VectorEquation(mesh::AbstractMesh, BCs) = VectorEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
+function VectorEquation(s::Sparsity, (R, Fx))
+    A = new_matrix(s)
+    VectorEquation(new_matrix(s), A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
+
+# the pattern and residual scratch an equation was built on
+sparsity(eq::AbstractEquation) = Sparsity(eq.A, eq.diag_nz, eq.face_nz)
+residual_scratch(eq::AbstractEquation) = (eq.R, eq.Fx)
 
 Base.show(io::IO, model_eqn::AbstractEquation) = begin
     output = "Equation storage ready!"

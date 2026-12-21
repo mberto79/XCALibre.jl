@@ -38,7 +38,7 @@ Distribute.petsc_device_info(::CuArray) =
      vec=(create=:VecCreateMPICUDAWithArray, place=:VecCUDAPlaceArray, reset=:VecCUDAResetArray))
 
 import XCALibre.ModelFramework: _nzval, _rowptr, _colval, get_sparse_fields, 
-                                _build_A, _build_opA
+                                _build_A, _build_opA, with_values
 
 _build_A(backend::BACKEND, i, j, v, n) = begin
     A = sparse(i, j, v, n, n)
@@ -46,6 +46,7 @@ _build_A(backend::BACKEND, i, j, v, n) = begin
 end
 
 _build_opA(A::SPARSEGPU) = A # KP.KrylovOperator(A) is failing!?
+with_values(A::SPARSEGPU, nzval) = SPARSEGPU{eltype(nzval),eltype(A.rowPtr)}(A.rowPtr, A.colVal, nzval, A.dims)
 @inline _nzval(A::SPARSEGPU) = A.nzVal
 @inline _rowptr(A::SPARSEGPU) = A.rowPtr
 @inline _colval(A::SPARSEGPU) = A.colVal
@@ -67,8 +68,7 @@ _m(A::SPARSEGPU) = A.dims[1]
 _n(A::SPARSEGPU) = A.dims[2]
 
 # cuSPARSE SpMV for MixedF32; the half-width precisions build their own operator
-XCALibre.Solve._lowprecision_operator(A::SPARSEGPU, nzval::CuVector{T}) where T<:Float32 =
-    SPARSEGPU{T,eltype(A.rowPtr)}(A.rowPtr, A.colVal, nzval, A.dims)
+XCALibre.Solve._lowprecision_operator(A::SPARSEGPU, nzval::CuVector{T}) where T<:Float32 = with_values(A, nzval)
 
 _amg_setup_backend(::BACKEND) = CPU()
 

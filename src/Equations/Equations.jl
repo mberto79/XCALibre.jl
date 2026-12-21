@@ -14,7 +14,7 @@ using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
 using XCALibre.Fields: face_normals
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch
+using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch, with_new_matrix
 using XCALibre.Discretise
 using XCALibre.Solve
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!

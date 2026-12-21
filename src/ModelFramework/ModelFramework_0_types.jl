@@ -250,8 +250,8 @@ end
 Base.:(==)(a::Sparsity, b::Sparsity) = typeof(a.A) == typeof(b.A) && size(a.A) == size(b.A) &&
     Array(_rowptr(a.A)) == Array(_rowptr(b.A)) && Array(_colval(a.A)) == Array(_colval(b.A))
 
-# a matrix of zeros on the pattern
-new_matrix(s::Sparsity) = with_values(s.A, zeros_like(_nzval(s.A)))
+# the pattern with a matrix of its own, of zeros, for a further equation
+with_new_matrix(s::Sparsity) = Sparsity(with_values(s.A, zeros_like(_nzval(s.A))), s.diag_nz, s.face_nz)
 
 # scratch of the residual of a solve, (R, Fx): shared by the equations of a region, which solve one at a time
 residual_scratch(mesh) = (b = _get_backend(mesh); n = length(mesh.cells); T = value_type(mesh);
@@ -307,7 +307,7 @@ _zeros(s::Sparsity) = zeros_like(_nzval(s.A), length(s.diag_nz))
 
 ScalarEquation(mesh::AbstractMesh, BCs) = ScalarEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
 function ScalarEquation(s::Sparsity, (R, Fx))
-    A = new_matrix(s)
+    A = s.A
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
@@ -327,7 +327,7 @@ Adapt.@adapt_structure VectorEquation
 
 VectorEquation(mesh::AbstractMesh, BCs) = VectorEquation(Sparsity(mesh, BCs), residual_scratch(mesh), mesh)
 function VectorEquation(s::Sparsity, (R, Fx), mesh)
-    A = new_matrix(s)
+    A = s.A
     VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
         Stash(component_entries(s, mesh); like=_nzval(A)))
 end

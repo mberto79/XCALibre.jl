@@ -311,7 +311,7 @@ function _system_parts(r::Region, mesh, bcs)
     isempty(eqs) && return _system_parts(nothing, mesh, bcs)
     s = Sparsity(mesh, bcs)
     i = findfirst(eq -> sparsity(eq) == s, eqs)
-    (isnothing(i) ? s : sparsity(eqs[i]), residual_scratch(first(eqs)))
+    (isnothing(i) ? s : with_new_matrix(sparsity(eqs[i])), residual_scratch(first(eqs)))
 end
 
 _first_dir(::AbstractScalarField) = ()

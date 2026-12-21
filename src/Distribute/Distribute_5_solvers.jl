@@ -124,7 +124,6 @@ end
 
 # NEW SECTION: reduction + mesh seams (extend the serial identities from Solvers)
 
-Solve.is_distributed_mesh(::DistributedMesh) = true
 Solve.is_report_rank(dm::DistributedMesh) = MPI.Comm_rank(getfield(dm, :comm)) == 0
 Solve.global_any(flag::Bool, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(Int(flag), max, getfield(dm, :comm)) > 0)

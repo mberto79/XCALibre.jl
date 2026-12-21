@@ -2,7 +2,6 @@ export SolverSetup, Runtime, Schemes, Adaptive
 export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn, PETSC_OPTIONS
-export is_distributed_mesh
 export is_report_rank
 export global_any, global_sum, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
@@ -546,10 +545,6 @@ wrap_eqn(eqn, mesh, setup; kwargs...) = eqn
 # the case's petsc_options (a String, or a NamedTuple by equation name), set while a simulation binds its equations
 const PETSC_OPTIONS = ScopedValue{Any}("")
 
-
-# mesh-kind predicate: Distribute overrides for DistributedMesh. mesh is concrete in bodies so
-# calls constant-fold — used to skip Krylov precond/workspace setup and rank-0-only reporting.
-@inline is_distributed_mesh(mesh) = false
 
 # true where solver progress/@info should print: always serial, only rank 0 when distributed
 @inline is_report_rank(mesh) = true

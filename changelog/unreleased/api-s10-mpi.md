@@ -4,3 +4,4 @@
 * changed: `reconstruct!` exchanges its result; `interpolate!` and face operations fill the ghosts of a `Div` they read; `relax!` is pointwise and exchanges nothing.
 * changed: A vector solve exchanges its result in one message after all components; SIMPLE takes 6 exchanges and 3 all-reduces per iteration (was 8 and 3).
 * added: A checkpoint restarts on any number of ranks, one included: fields are gathered by global cell and face number (not on a decomposed OpenFOAM mesh).
+* removed: `is_distributed_mesh`, unused since operations dispatch on the mesh type.

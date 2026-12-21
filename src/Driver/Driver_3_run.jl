@@ -18,6 +18,8 @@ mutable struct RunState
 end
 RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[], String[])
 
+# what only the driver reads (run settings, output, monitors, schedules, checkpointing) is not a type parameter:
+# changing it reuses the compiled driver loop
 """
     Simulation
 
@@ -28,8 +30,6 @@ with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After
 `sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
 `:non_finite`) and `run_summary(sim)`.
 """
-# what only the driver reads (run settings, output, monitors, schedules, checkpointing) is not a type parameter:
-# changing it reuses the compiled driver loop
 mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,H}
     region::R
     algorithm::A

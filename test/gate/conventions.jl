@@ -29,6 +29,7 @@ const CONVENTION_BUDGET = (
     io_leak = 14,
     geometry_leak = 1,
     duplicate_definition = 4,
+    detached_docstring = 0,
 )
 
 CPU_RUN && @testset "coding rules" begin
@@ -82,6 +83,9 @@ CPU_RUN && @testset "coding rules" begin
             v(a, b) = cross(a, b)
             w1(a, b) = a*b + a/b - b
             w2(a, b) = a*b + a/b - b
+            "doc"
+            # c
+            y(a) = a
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))

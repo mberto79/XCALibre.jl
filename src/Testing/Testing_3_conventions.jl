@@ -20,6 +20,7 @@ const CONVENTION_RULES = (
     io_leak = "file-system call (`open`, `mkpath`, `isfile`, `readdir`, ...) outside src/IOFormats, src/Driver and the mesh readers: use or add an IO operation there",
     geometry_leak = "geometry formula (`cross`) outside src/Mesh: use or add a geometry operation there",
     duplicate_definition = "one-line definition whose body another function already has: one home for the formula, the other composes it",
+    detached_docstring = "string alone at top level: a comment between a docstring and its definition detaches it; put the comment above the docstring",
 )
 
 # rules checked only in files under one of these directories
@@ -94,6 +95,8 @@ function _walk(f, ex, line)
 end
 
 function _rule(e::Expr)
+    body = e.head === :module ? e.args[3].args : e.head === :toplevel ? e.args : ()
+    any(a -> a isa String || a isa Expr && a.head === :string, body) && return :detached_docstring
     e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
     e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
     e.head === :macrocall && e.args[1] === Symbol("@kernel") && return :solver_kernel

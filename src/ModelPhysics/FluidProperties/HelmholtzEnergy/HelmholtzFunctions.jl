@@ -204,11 +204,11 @@ function gibbs_free_energy(T::F, rho::F, constants, fluid) where F <: AbstractFl
 end
 
 
+# Advanced function that accounts for discontinuities
 """
 Iteratively solves for molar density (mol/m3) given a temperature (K) and pressure (Pa).
 Uses the Newton-Raphson method with an initial guess `rho_guess`.
 """
-# Advanced function that accounts for discontinuities
 function find_density_advanced(T::F, P_target::F, rho_guess::F, constants, fluid;
     max_iter=100, tol=1.0e-8) where F <: AbstractFloat
 

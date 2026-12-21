@@ -7,3 +7,4 @@
 * added: `surface_sum!(g, result, mesh; op, init)`, a reduction over the faces of each cell, and `reconstruct!(mesh, U, flux)`, the cell vectors fitting a face flux.
 * changed: `VOFPISO` refuses a rotating zone; interface transport in a moving frame is not verified.
 * fixed: Periodic pairs of a `-Divergence` term with `Upwind`, `LUST` or `LUSTLU` now upwind by the flux, as interior faces do.
+* fixed: The help of `Simulation`, `Region`, `Equation`, `Bound`, `DistributedMesh` and `Configuration` shows their docstrings again; `check_conventions` flags a docstring detached by a comment.

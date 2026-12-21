@@ -1,5 +1,6 @@
 export Equation
 
+# mutable: passed by reference, like Bound (inline copies slow native compilation)
 """
     Equation{U,...}
 
@@ -8,7 +9,6 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-# mutable: passed by reference, like Bound (inline copies slow native compilation)
 mutable struct Equation{U,E,D,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
     const name::Symbol
     const unknown::U

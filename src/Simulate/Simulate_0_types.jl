@@ -27,12 +27,11 @@ config = Configuration(
 )
 ```
 """
-# boundaries untyped: a case's conditions (closures, patch order) do not respecialise the driver and solvers
 struct Configuration{A,SC,SL,I,TM,RT,HW}
     algorithm::A
     schemes::SC
     solvers::SL
-    boundaries
+    boundaries # untyped: a case's conditions (closures, patch order) do not respecialise the driver and solvers
     initial::I
     time::TM
     runtime::RT # the run settings the region's numerics hold, from Simulation(...; runtime)

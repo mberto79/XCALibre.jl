@@ -360,6 +360,7 @@ function max_dt end
 
 # NEW SECTION: bound components
 
+# mutable: held and passed by reference, as inline copies of large immutables make native compilation superlinear
 """
     Bound{A}
 
@@ -367,7 +368,6 @@ A bound model or algorithm: `.params` (the parameter struct, coefficients in the
 simulation), `.region` (mesh, clock), its own and declared fields by name and every object its `setup`
 returned, as properties.
 """
-# mutable: held and passed by reference, as inline copies of large immutables make native compilation superlinear
 mutable struct Bound{A,N<:NamedTuple,R}
     const params::A
     const parts::N

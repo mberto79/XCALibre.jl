@@ -262,6 +262,14 @@ using XCALibre.Testing
 test_algorithm(MyAlgorithm(), () -> cavity_case(transient=true); outer_loops=(1, 2))
 ```
 
+An iteration is written with the operations of the framework, not kernels or mesh connectivity:
+
+- The matrix of a solved equation: `diagonal(eqn)` (a_P), `row_sum(eqn)` (a_P + Σ a_N), `neighbour_sum(eqn, φ)` (Σ a_N φ_N) and `rhs(eqn)` (b), lazy cell fields (`src/Solve/Solve_2_matrix_views.jl`). H/a_P, rD = V/a_P and SIMPLEC's V/(a_P + Σ a_N) are compositions of them: `Hv[i] = (b[i] - ΣN[i])/aP[i]` in a `foreach_cell` body.
+- Face fluxes of assembled terms: `add_flux!(flux, term, eqn)` adds the flux of a Laplacian term as its matrix balances it, per cell Σ_f = Aφ - b: the non-orthogonal correction as last assembled, the pairs of connections and the boundary laws; the pressure correction of the mass flux is `add_flux!(mdotf, find_term(Laplacian, p_eqn), p_eqn; fixed=Ubcs)`. `add_flux!(flux, term, φf)` does the same for a `Divergence` term. `NormalGradient(φf)` is (φ_N - φ_P)·gDiff per face, lazy.
+- Sums over the faces of each cell: `surface_sum!(g, result, mesh; op=+, init=zero)` reduces `g(f, s, i, j)` (face, outward sign, cell, cell across) over the interior and then the boundary faces of each cell; `result` and `g` may be tuples, `op=(max, min)` with `init=identity` gives neighbour extrema. MULES (the low-order predictor, P⁺ and P⁻, the local bounds) and the drift-stress divergence are written with it. `reconstruct!(mesh, U, flux)` is the least-squares cell vector of a face flux.
+- `Multithread.sum2(f, g, a, b)` is two sums in one reduction (one device synchronisation), as `residual` uses.
+- `restart_flux(solver)` names the face flux written with the results so that they restart a run exactly (`solver.mdotf`), `nothing` for an algorithm without one.
+
 Periodic patches join their faces in pairs (connections): a pair is an interior face whose two cells sit on either side of the seam. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(mesh, φf, φ, scheme, flux, bcs[, time]; grad)` (with `time`, boundary faces take the values of `bcs`; the `bcs` argument goes in stage 12); face terms that difference the two cells of a face from `face_term!`; a value per interior face from the oriented face and its two cells from `interior_face_values!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
 
 Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.

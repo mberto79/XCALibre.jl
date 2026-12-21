@@ -3,6 +3,7 @@ export Region, field_units, NotAMeshError, AbstractBoundEquation, on_geometry!, 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
 
+# mutable: passed by reference, like Bound (inline copies slow native compilation)
 """
     Region{D,C}
 
@@ -12,7 +13,6 @@ the fields by name, the numerics (schemes, solver settings, boundary conditions)
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
-# mutable: passed by reference, like Bound (inline copies slow native compilation)
 mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const name::Symbol
     const domain::D

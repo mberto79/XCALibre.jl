@@ -251,8 +251,7 @@ Base.:(==)(a::Sparsity, b::Sparsity) = typeof(a.A) == typeof(b.A) && size(a.A) =
     Array(_rowptr(a.A)) == Array(_rowptr(b.A)) && Array(_colval(a.A)) == Array(_colval(b.A))
 
 # a matrix of zeros on the pattern
-# first touch places host values with the threads that assemble them (`CPU(static=true)`)
-new_matrix(s::Sparsity) = with_values(s.A, first_touch(zero(_nzval(s.A))))
+new_matrix(s::Sparsity) = with_values(s.A, zeros_like(_nzval(s.A)))
 
 # scratch of the residual of a solve, (R, Fx): shared by the equations of a region, which solve one at a time
 residual_scratch(mesh) = (b = _get_backend(mesh); n = length(mesh.cells); T = value_type(mesh);
@@ -304,7 +303,7 @@ end
 
 function _extend_matrix end
 
-_zeros(s::Sparsity) = (nz = _nzval(s.A); KernelAbstractions.zeros(_active_backend(get_backend(nz)), eltype(nz), length(s.diag_nz)))
+_zeros(s::Sparsity) = zeros_like(_nzval(s.A), length(s.diag_nz))
 
 ScalarEquation(mesh::AbstractMesh, BCs) = ScalarEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
 function ScalarEquation(s::Sparsity, (R, Fx))

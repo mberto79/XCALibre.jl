@@ -229,4 +229,5 @@ end
 Sets field `name` of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
 `x -> ...` (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or, for `U`, `PotentialFlow()`.
 """
-Fields.initialise!(sim::Simulation, name::Symbol, value) = (_initial!(sim.region, NamedTuple{(name,)}((value,))); sim)
+Fields.initialise!(sim::Simulation, name::Symbol, value) =
+    (Driver._launched(() -> _initial!(sim.region, NamedTuple{(name,)}((value,))), sim); sim)

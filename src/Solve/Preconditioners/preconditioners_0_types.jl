@@ -137,7 +137,7 @@ update_preconditioner!(::Preconditioner{InertPreconditioner}, mesh) = nothing
 
 # a vector the preconditioner rebuilds before each solve: `work(make, key)` may give equations solving one at a time
 # one to share
-_work(::Nothing, A, m) = (nz = _nzval(A); KernelAbstractions.zeros(_active_backend(get_backend(nz)), eltype(nz), m))
+_work(::Nothing, A, m) = zeros_like(_nzval(A), m)
 _work(work, A, m) = work(() -> _work(nothing, A, m), (typeof(_nzval(A)), m))
 
 Preconditioner{NormDiagonal}(A::AbstractSparseArray{F,I}, diag_nz=nothing; work=nothing) where {F,I} = begin

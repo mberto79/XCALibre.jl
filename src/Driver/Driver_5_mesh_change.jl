@@ -62,7 +62,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     restore_state!(solver.dt_control, checkpoint_state(sim.algorithm.dt_control)) # not the clock's landed step
     foreach(s -> s.monitor isa Courant && (s.monitor = _bind_courant(s.monitor, solver.dt_control)), sim.monitors)
     foreach(_keep!, (region.restart, region.shared, region.declarations), (r.restart, r.shared, r.declarations)) # the monitors'
-    levels = time_levels(region, solver, sim.transient)
+    levels = _launched(() -> time_levels(region, solver, sim.transient), sim)
     typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
     sim.region, sim.algorithm, sim.log, sim.levels = region, solver, log, levels

@@ -98,7 +98,7 @@ function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, optio
     monitors = _launched(() -> _bind_monitors(with_courant(monitors, solver.dt_control, output), region), launch)
     stops = _stops(runtime, transient)
     _watch!(monitors, stops)
-    Simulation(region, solver, time_levels(region, solver, transient), runtime, output, monitors, log, launch, transient,
+    Simulation(region, solver, _launched(() -> time_levels(region, solver, transient), launch), runtime, output, monitors, log, launch, transient,
         Int(outer_loops), stops, :ready, progress, String(directory), RunState(), options, due,
         _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
 end

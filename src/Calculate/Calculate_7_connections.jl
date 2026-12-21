@@ -35,16 +35,6 @@ end
     φ[boundary_cellsID[IDs_range[i]]] = 0
 end
 
-# the shift of every connection of `mesh` must be perpendicular to `v`, else an ArgumentError naming `what`
-function check_shift_perpendicular(mesh, v, what)
-    for s ∈ unique(t.distance for t ∈ Array(mesh.connections.transform))
-        abs(s⋅v) <= sqrt(eps(eltype(s)))*norm(s)*norm(v) || throw(ArgumentError(
-            "the periodic patch pair shifted by $(Vector(s)) is not perpendicular to $what $(Vector(v)): " *
-            "both faces of a pair take one value of $what, exact only across a shift perpendicular to it"))
-    end
-    nothing
-end
-
 # NEW SECTION: face terms that difference the two cells of a face
 
 # ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face

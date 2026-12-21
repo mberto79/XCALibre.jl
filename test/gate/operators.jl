@@ -317,11 +317,12 @@ if TB.name === :cpu
     end
 
     @testset "convective face flux: per cell Σ ns F_f = A φ - b across a periodic pair ($scheme, σ = $σ)" for
-            scheme ∈ (Linear(), Upwind(), LUST()), σ ∈ (1, -1)
+            scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Linear())), σ ∈ (1, -1)
         mesh = connect(test_mesh_2d(6, 5; skew=0.4), [(:left, :right)])
         bcs = bind_patches((φ=[Periodic(:left, :right), Dirichlet(:bottom, 1.0), Zerogradient(:top)],), mesh).φ
         φ = ScalarField(mesh); initialise!(mesh, φ, φwave)
         F = FaceScalarField(mesh); F.values .= rand(length(F)) .- 0.5
+        F.values[mesh.connections.partner] .= .-F.values[mesh.connections.face]
         div = Divergence(F, φ)
         e = Equation((σ > 0 ? div : -div) == 0; name=:φ, mesh, bcs, schemes=Schemes(divergence=scheme),
             solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0),
@@ -332,7 +333,8 @@ if TB.name === :cpu
         φf = FaceView(φ; mesh, bcs); interpolate!(φf)
         G = FaceScalarField(mesh)
         add_flux!(G, XCALibre.ModelFramework.find_term(Divergence, e), φf)
-        @test outward_sums(mesh, G) ≈ A*φ.values - b
+        D = bounded(scheme) ? σ*outward_sums(mesh, F) : zero(b) # the bounded diagonal is no face flux
+        @test outward_sums(mesh, G) - D .* φ.values ≈ A*φ.values - b
     end
 
     @testset "surface sums: Σ_f s S_f = 0 and the face count per closed cell; neighbour extrema with op and init" begin
@@ -712,6 +714,8 @@ if TB.name === :cpu
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
             φf[fID] ≈ φsf[f] && φf[pfID] == φf[fID]
         end
+        ∇φ, ∇φs = map(ψ -> (∇ψ = Grad(ψ; mesh, scheme=LeastSquares(), bcs); grad!(∇ψ); host_cells(SERIAL, mesh, ∇ψ.result)), (φ, φs))
+        @test maxdiff(∇φ, ∇φs[to]) < 1e-12*scale(∇φ)
     end
 
     # on a jittered seam a pair's linear value takes the interior-face weight, from the normal distances to both centres

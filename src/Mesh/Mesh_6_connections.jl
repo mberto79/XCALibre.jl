@@ -18,15 +18,16 @@ face `face[k]` to its partner face `partner[k]`, a point beside the owning face 
 beside the partner. `pair[f]` of boundary face `f` is `k` on an owning face, `-k` on a partner face and 0 elsewhere.
 Operators treat a pair as one interior face between the two cells; the patches stay in `mesh.boundaries`.
 """
-struct Connections{VI,VT}
+struct Connections{VI,VT,P}
     face::VI
     partner::VI
     transform::VT
     pair::VI
-    patches::Vector{NTuple{2,Symbol}} # (owning, partner) patch of each connection, host only
+    patches::P # (owning, partner) patch names of each connection, host only (`nothing` in a kernel)
 end
-Adapt.adapt_structure(to, c::Connections) = Connections(adapt(to, c.face), adapt(to, c.partner), adapt(to, c.transform),
-    adapt(to, c.pair), c.patches)
+Adapt.adapt_structure(to, c::Connections) = _adapt_pairs(to, c, c.patches)
+Adapt.adapt_structure(to::KernelView, c::Connections) = _adapt_pairs(to, c, nothing)
+_adapt_pairs(to, c, patches) = Connections(adapt(to, c.face), adapt(to, c.partner), adapt(to, c.transform), adapt(to, c.pair), patches)
 
 Base.:(==)(a::Connections, b::Connections) = all(f -> getfield(a, f) == getfield(b, f), fieldnames(Connections))
 Base.length(c::Connections) = length(c.face)

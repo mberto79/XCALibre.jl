@@ -104,12 +104,6 @@ if TB.name === :cpu
         @test maximum(norm, host_cells(TB, model.domain, sim[:U])) < 1e-12
     end
 
-    # both faces of a periodic pair take the parent's g·h, exact for g ⊥ shift
-    @testset "multiphase refuses gravity along a periodic shift" begin
-        model, config, kw = multiphase(TB; iterations=1, periodic=true, gravity=[1.0, -9.81, 0.0])
-        @test_throws ArgumentError Simulation(model, config; kw...)
-    end
-
     # the low-order alpha flux of a periodic pair is upwind: water leaving through the seam into air stays ≤ 1
     @testset "VOF alpha bounded across a periodic seam" begin
         model, config, kw = multiphase(TB; iterations=5, periodic=true)
@@ -177,12 +171,14 @@ if TB.name === :cpu
     end
 
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
-    # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away
-    @testset "$name column across a periodic seam moves as away from it" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+    # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away, gravity along the
+    # shift included (p is periodic there, p_rgh is not: a closed box, as a fixed p_rgh depends on x)
+    @testset "$name column across a periodic seam moves as away from it, g = $gravity" for
+            (name, mixture) ∈ (("VOF", false), ("mixture", true)), (gravity, closed) ∈ (([0.0, -9.81, 0.0], false), ([3.0, -9.81, 0.0], true))
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1))
         function solution(x0)
-            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh, mixture,
-                alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
+            model, config, kw = multiphase(TB; iterations=5, periodic=true, mesh, mixture, gravity, closed,
+                algorithm=closed ? (pref=0.0,) : (;), alpha=(x, y, z) -> x0 < x < x0 + 0.05 && y < 0.06 ? 1.0 : 0.0)
             sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
             host_cells(TB, model.domain, sim[:U]), host_cells(TB, model.domain, sim[:alpha])
         end
@@ -190,7 +186,7 @@ if TB.name === :cpu
         cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
         shifted = [cell[key(c.centre - SVector(0.025, 0.0, 0.0))] for c ∈ mesh.cells]
         (Useam, aseam), (Umid, amid) = solution(0.0), solution(0.025)
-        @test maxdiff(Umid, Useam[shifted]) < 1e-12*scale(Umid)
+        @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
         @test maxdiff(amid, aseam[shifted]) < 1e-12
     end
 end

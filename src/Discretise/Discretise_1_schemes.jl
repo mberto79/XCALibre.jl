@@ -333,11 +333,16 @@ end
 # no getproperty inside: nested getproperty calls defeat GPU inference
 @inline _pair_property(f, ::Val{:weight}) =
     weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))[1]
+@inline _pair_property(f, ::Val{:shift}) = getfield(f, :transform).distance
 @inline _pair_property(f, ::Val{:id}) = getfield(f, :fID)
 @inline _pair_property(f, ::Val{:P}) = getfield(f, :P)
 @inline _pair_property(f, ::Val{:N}) = getfield(f, :N)
 @inline _pair_property(f, ::Val{:delta}) = norm(_centre_N(f) - _centre_P(f))
 @inline _pair_property(f, ::Val{:e}) = getfield(f, :faces).e[getfield(f, :fID)]
+
+# false on a boundary face; the two cells of a pair may be one cell (a mesh one cell wide)
+@inline joins_cells(face::OrientedFace) = face.P != face.N
+@inline joins_cells(::ConnectionFace) = true
 
 # cell values of P (owner) and N (neighbour), loaded when read
 struct CellPair{PH,G,IP,IN}

@@ -60,7 +60,6 @@ function setup(algorithm::VOFPISO, state)
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
-    check_shift_perpendicular(mesh, g, "gravity") # g·h of a parent face serves both faces of its pair
     on_geometry!(state.region, () -> (head!(gh, g, mesh.cell_centre); head!(ghf, g, mesh.faces.centre)))
 
 
@@ -72,11 +71,12 @@ function setup(algorithm::VOFPISO, state)
 
     sigma = mp_model isa VOF ? params(model.material).sigma : zero(TF)
     kappaf = mp_model isa VOF ? FaceScalarField(mesh) : ConstantScalar(zero(TF))
-    # the face jump p_rgh balances: Δp_rgh + gh_f Δρ + σκ_f Δα (κ = ∇⋅n̂, n̂ along ∇α); at rest it is zero on every face
+    # the face jump p_rgh balances: Δp_rgh + gh_f Δρ + σκ_f Δα (κ = ∇⋅n̂, n̂ along ∇α); at rest it is zero on every face.
+    # Across a connection it is p, not p_rgh, that is periodic: gh of the cell across is off by g⋅shift
     # ρ = ρ₁α + ρ₂(1 - α): Δρ from α, whose face values interpolate as those of p_rgh
     p_jump = FaceJump(∇p_rgh)
     Δρ = phases[main].rho - phases[secondary].rho
-    body_jump = Δρ*(ghf*FaceJump(alpha, alphaf)) + sigma*(kappaf*FaceJump(alpha, alphaf))
+    body_jump = Δρ*(ghf*FaceJump(alpha, alphaf)) + sigma*(kappaf*FaceJump(alpha, alphaf)) + ShiftJump(rho, g)
     Ψ = Grad(p_jump + body_jump; region=state.region, scheme=LeastSquares(), bcs=boundaries.p_rgh)
 
     # p_rgh takes the pressure schemes; it is not under-relaxed

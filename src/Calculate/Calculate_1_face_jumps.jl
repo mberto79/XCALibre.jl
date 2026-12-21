@@ -1,4 +1,4 @@
-export FaceJump, corrected, jump_flux
+export FaceJump, ShiftJump, corrected, jump_flux
 
 abstract type AbstractJump end
 
@@ -22,6 +22,19 @@ end
 FaceJump(φ, φb) = FaceJump(φ, φb, nothing)
 FaceJump(∇φ::Grad) = FaceJump(∇φ.field, ∇φ.buffer, ∇φ)
 Adapt.adapt_structure(to, J::FaceJump) = FaceJump(adapt(to, J.field), adapt(to, J.boundary), nothing)
+
+"""
+    ShiftJump(φ, v)
+
+What the jump of `φ v⋅x` across a connection lacks because the position `x` is not periodic: `φ_N v⋅s`, `s` the shift
+of the pair, and zero on every other face. With `p = p_rgh + ρ g⋅x` periodic, `ShiftJump(ρ, g)` lets gravity act
+along the shift.
+"""
+struct ShiftJump{F,V} <: AbstractJump
+    field::F
+    vector::V
+end
+Adapt.@adapt_structure ShiftJump
 
 struct ScaledJump{C,J,T} <: AbstractJump
     coefficient::C
@@ -51,14 +64,18 @@ _unscaled(J) = J
 _terms(J::JumpSum) = J.jumps
 _terms(J::AbstractJump) = (J,)
 
-@inline jump(J::FaceJump, fID, P, N) = J.field[N] - J.field[P]
-@inline jump(J::ScaledJump, fID, P, N) = _scale(J, fID, jump(J.jump, fID, P, N))
-@inline jump(J::JumpSum, fID, P, N) = _sum(jump, J.jumps, fID, P, N)
-@inline jump(J::FaceJump, fID, P) = J.boundary[fID] - J.field[P]
-@inline jump(J::ScaledJump, fID, P) = _scale(J, fID, jump(J.jump, fID, P))
+# across a face from its cell P to N; `boundary_jump` to the boundary value of a face of cell P
+@inline jump(J::FaceJump, face) = J.field[face.N] - J.field[face.P]
+@inline jump(J::ScaledJump, face) = _scale(J, face.id, jump(J.jump, face))
+@inline jump(J::JumpSum, face) = _sum(jump, J.jumps, face)
+@inline jump(J::ShiftJump, face) = zero(J.field[face.P])
+@inline jump(J::ShiftJump, face::ConnectionFace) = (φ = J.field[face.N]; φ*oftype(φ, J.vector⋅face.shift))
+@inline boundary_jump(J::FaceJump, fID, P) = J.boundary[fID] - J.field[P]
+@inline boundary_jump(J::ScaledJump, fID, P) = _scale(J, fID, boundary_jump(J.jump, fID, P))
+@inline boundary_jump(J::JumpSum, fID, P) = _sum(boundary_jump, J.jumps, fID, P)
+@inline boundary_jump(J::ShiftJump, fID, P) = zero(J.field[P])
 # in the precision of the field: a Float64 factor (σ, Δρ) must not promote a Float32 jump
 @inline _scale(J::ScaledJump, fID, v) = oftype(v, J.factor*_coefficient(J.coefficient, fID))*v
-@inline jump(J::JumpSum, fID, P) = _sum(jump, J.jumps, fID, P)
 
 @inline _coefficient(::Nothing, fID) = true
 @inline _coefficient(c, fID) = c[fID]
@@ -67,10 +84,12 @@ _terms(J::AbstractJump) = (J,)
 
 # boundary values read from a gradient's face buffer are refreshed with that gradient
 refresh!(J::FaceJump) = (isnothing(J.source) || grad!(J.source); nothing)
+refresh!(::ShiftJump) = nothing
 refresh!(J::ScaledJump) = refresh!(J.jump)
 refresh!(J::JumpSum) = foreach(refresh!, J.jumps)
 
 read_ghosts!(mesh, J::FaceJump) = read_ghosts!(mesh, J.field)
+read_ghosts!(mesh, ::ShiftJump) = nothing # a rank owns both cells of its pairs
 read_ghosts!(mesh, J::ScaledJump) = read_ghosts!(mesh, J.jump)
 read_ghosts!(mesh, J::JumpSum) = foreach(j -> read_ghosts!(mesh, j), J.jumps)
 
@@ -106,9 +125,9 @@ read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 taking its pair's cells and distance), zero on a boundary face. A [`corrected`](@ref) jump adds its non-orthogonal
 correction on interior faces.
 """
-@inline jump_flux(face, J) = face.P == face.N ? zero(face.area) :
-    orthogonal_coefficient(face.normal, face.e, face.area, face.delta)*jump(J, face.id, face.P, face.N)
+@inline jump_flux(face, J) = joins_cells(face) ?
+    orthogonal_coefficient(face.normal, face.e, face.area, face.delta)*jump(J, face) : zero(face.area)
 @inline jump_flux(face, J::CorrectedJump) = _corrected(face, J, jump_flux(face, J.jump))
 @inline _corrected(face::OrientedFace, J, flux) =
-    face.P == face.N ? flux : flux + nonorthogonal_flux(getfield(face, :faces)[face.id], J.cells, J.grad, one(flux))
+    joins_cells(face) ? flux + nonorthogonal_flux(getfield(face, :faces)[face.id], J.cells, J.grad, one(flux)) : flux
 @inline _corrected(face::ConnectionFace, J, flux) = flux

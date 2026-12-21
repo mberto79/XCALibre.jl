@@ -205,7 +205,7 @@ end
 
 # water column collapsing in a closed box open at the top; a VOF or, with `mixture`, a drift-flux flow
 # `periodic`: left and right periodic; `variant`: second-order momentum convection
-function multiphase(tb; iterations, mixture=false, periodic=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
+function multiphase(tb; iterations, mixture=false, periodic=false, closed=false, variant=false, gravity=[0.0, -9.81, 0.0], sigma=0.072,
         laplacian=Corrected(), mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1),
         alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, initial=(;), algorithm=(;), kw...)
     dmesh = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:left, :right)] : ())
@@ -215,8 +215,8 @@ function multiphase(tb; iterations, mixture=false, periodic=false, variant=false
     model = Physics(time=Transient(), flow=flow, material=material, domain=dmesh)
     w = [0.0, 0.0, 0.0]
     lr = periodic ? (Periodic(:left, :right),) : nothing
-    bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), Zerogradient(:top)],
-        p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), Dirichlet(:top, 0.0)],
+    bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), closed ? Wall(:top, w) : Zerogradient(:top)],
+        p_rgh=[(periodic ? lr : zg(:left, :right))..., Zerogradient(:bottom), closed ? Zerogradient(:top) : Dirichlet(:top, 0.0)],
         alpha=[(periodic ? lr : zg(:left, :right))..., zg(:bottom, :top)...])
     Usch = variant ? Schemes(divergence=LinearUpwind(), limiter=MFaceBased(), laplacian=laplacian) :
         Schemes(divergence=Upwind(), laplacian=laplacian)

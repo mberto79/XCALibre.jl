@@ -104,33 +104,31 @@ end
         _explicit_sum(term.grad, term, s, cells, faces))
 end
 
-# convection: schemes without pair coefficients of their own take those of Upwind, LUSTDC and LUSTLU those of LUST
-@inline pair_terms(term::Operator{F,P,I,<:Divergence}, s, w) where {F,P,I} = _pair_divergence(term.type.scheme, term, s, w)
-@inline _pair_divergence(::Union{Linear,Upwind,LUST}, term, s, w) = _pair_row!(s, w, pair_coefficients(term, s)...)
-@inline _pair_divergence(::LUSTDC, term, s, w) = pair_terms(_lust(term), s, w)
-@inline function _pair_divergence(::LUSTLU, term, s, w)
-    ap, bp = pair_terms(_lust(term), s, w)
-    ap, bp + _lustlu_source(term, term.grad, s, w.cells, w.faces, w.component)
-end
-@inline _pair_divergence(scheme, term, s, w) = pair_terms(_upwind(term), s, w)
-# the diagonal term of a bounded scheme, -σ times this side's outward flux
-@inline function _pair_divergence(b::Bounded, term, s, w)
-    ap, bp = pair_terms(_with_scheme(term, b.scheme), s, w)
-    F = term.sign*term.flux[s.face.id]
-    ap - (s.owning ? F : -F), bp
-end
+# the scheme of a pair's matrix rows: those with a correction, but LUSTLU, take LUST or Upwind as on boundary faces
+@inline pair_scheme(s::Union{Linear,Upwind,LUST,LUSTLU}) = s
+@inline pair_scheme(::LUSTDC) = LUST()
+@inline pair_scheme(::ConvectionScheme) = Upwind()
+@inline pair_scheme(b::Bounded) = Bounded(pair_scheme(b.scheme))
 
-# the convection coefficients (a_P, a_C) of the owning cell P and the cell across C at a pair, a_P φ_P + a_C φ_C its
-# flux out of P: σF times the scheme's weights, upwind by the flux F itself, as on interior faces
-@inline pair_coefficients(term, s) = _pair_coefficients(term.type.scheme, term.sign, term.flux[s.face.id],
-    () -> face_weights(Linear(), s.face, nothing))
-@inline _pair_coefficients(::Linear, σ, F, weights) = (mdot = σ*F; (w, wn) = weights(); (mdot*w, mdot*wn))
-@inline _pair_coefficients(::Upwind, σ, F, weights) = (σ*max(F, zero(F)), -σ*max(-F, zero(F))) # flow leaves P, C
-@inline function _pair_coefficients(::LUST, σ, F, weights)
-    acLinear, anLinear = _pair_coefficients(Linear(), σ, F, weights)
-    acUpwind, anUpwind = _pair_coefficients(Upwind(), σ, F, weights)
-    TF = typeof(F)
-    TF(0.75)*acLinear + TF(0.25)*acUpwind, TF(0.75)*anLinear + TF(0.25)*anUpwind
+# the rows of an interior face: both sides take the flux out of the owning cell, a bounded scheme's diagonal and the
+# correction their own share of it
+@inline function pair_terms(term::Operator{F,P,I,<:Divergence}, s, w) where {F,P,I}
+    scheme = pair_scheme(term.type.scheme)
+    flux = term.flux[s.face.id]
+    ϕ = term.sign*flux
+    ap, bp = _pair_row!(s, w, pair_coefficients(term, s)...)
+    out = s.owning ? ϕ : -ϕ
+    ap - (bounded(scheme) ? out : zero(out)), has_correction(scheme) ? -out*_pair_correction(scheme, term, s, flux, w) : bp
+end
+@inline _pair_correction(scheme, term, s, flux, w) = pick(face_correction(scheme, s.face, flux,
+    CellPair(term.phi, term.grad, s.face.P, s.face.N)), w.component)
+
+# (a_P, a_C) of a pair, a_P φ_P + a_C φ_C its convective flux out of the owning cell P
+@inline function pair_coefficients(term, s)
+    flux = term.flux[s.face.id]
+    wP, wN = face_weights(pair_scheme(term.type.scheme), s.face, flux)
+    ϕ = term.sign*flux
+    ϕ*wP, ϕ*wN
 end
 
 # the pair's flux of a term out of the owning cell, sign included, as its matrix rows give it
@@ -149,16 +147,3 @@ end
     flux[s.partner] -= Δ
     nothing
 end
-
-# LUSTLU: the explicit correction of the upwind quarter; both sides take the flux of the owning face, and each adds
-# the correction to its own cell
-@inline function _lustlu_source(term, grad, s, cells::AbstractVector{<:Cell{TF}}, faces, component) where TF
-    fP, cP, fC, cC = s.face.id, s.face.P, s.partner, s.face.N
-    flux = term.sign*term.flux[fP] # out of the owning cell
-    fU, uID = term.flux[fP] > zero(flux) ? (fP, cP) : (fC, cC) # upwind by the flux itself, as on interior faces
-    δ = _component(reconstruct(grad[uID], faces.centre[fU] - cells.centre[uID]), component)
-    source = -flux*TF(0.25)*δ # into the owning cell
-    s.owning ? source : -source
-end
-@inline _component(δ, ::Nothing) = δ
-@inline _component(δ, component) = δ[component.value]

@@ -22,7 +22,7 @@ using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
     face_flux, boundary_stress, _assembled_sum, boundary_flux, Periodic, is_paired, pair_side, add_pair_flux!,
-    own_cell, other_cell
+    own_cell, other_cell, joins_cells
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

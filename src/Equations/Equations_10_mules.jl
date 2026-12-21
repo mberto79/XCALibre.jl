@@ -51,7 +51,7 @@ function mules!(m::MULES, ϕ, ϕL, ϕA)
     (; ψ, flux, sources, bcs, mesh) = m
     ψ⁰, dt = m.old, m.clock.dt
     (; divϕ, divψϕ) = m.work
-    zero_boundary_faces!(ϕA, bcs)
+    zero_boundary_faces!(ϕA, mesh)
     div!(Div(ϕ; mesh, result=divϕ))
     limit!(m, mesh, ϕA, ϕL)
     @. flux = ϕL + ϕA
@@ -84,7 +84,7 @@ function limit!(m::MULES, mesh, ϕA, ϕL)
         Rminus[i] = _fraction(_room(max(zero(dt), ψstar[i] - ψmin[i])*V[i]/dt, Sp, i, dt), Pminus[i])
     end
     exchange!(mesh, (Rplus, Rminus)) # a face reads the cell across it
-    face_term!(mesh, ϕA, _limited, bcs, ϕA, Rplus, Rminus)
+    face_term!(mesh, ϕA, _limited, ϕA, Rplus, Rminus)
 end
 
 bounds!(ψmax, ψmin, (lo, hi)::Tuple, ψ, mesh, bcs) = (fill!(ψmax.values, hi); fill!(ψmin.values, lo))
@@ -95,7 +95,7 @@ function bounds!(ψmax, ψmin, b::LocalExtrema, ψ, mesh, bcs)
     surface_sum!((f, s, i, j) -> (ψ[j], ψ[j]), (ψmax, ψmin), mesh; op=(max, min), init=identity, boundary=nothing)
     @. ψmax = min(b.hi, ψmax)
     @. ψmin = max(b.lo, ψmin)
-    connection_loop!(_widen_bounds!, mesh, bcs, ψ, ψmax, ψmin, b)
+    connection_loop!(_widen_bounds!, mesh, ψ, ψmax, ψmin, b)
 end
 
 # a connection widens the bounds of each of its cells with the cell across
@@ -118,8 +118,8 @@ _implicit_part(s) = s.Sp
 @inline _fraction(Q, P) = P > eps(P) ? clamp(Q/P, zero(P), one(P)) : one(P)
 
 # boundary faces (c1 = c2) unlimited: only connections carry anti-diffusive flux there
-@inline function _limited(fID, c1, c2, delta, faces, ϕA, Rplus, Rminus)
-    fA = ϕA[fID]
+@inline function _limited(face, ϕA, Rplus, Rminus)
+    fA, c1, c2 = ϕA[face.id], face.P, face.N
     c1 == c2 && return fA
     fA * (fA > 0 ? min(Rplus[c2], Rminus[c1]) : min(Rplus[c1], Rminus[c2]))
 end

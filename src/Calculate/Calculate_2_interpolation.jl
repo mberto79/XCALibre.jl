@@ -101,14 +101,14 @@ interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
-    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
 
 # the periodic boundary values are overwritten by the connections' values
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
     correct_boundaries!(mesh, phif, phi, bcs, time)
-    connection_loop!(_scheme_pair!, mesh, bcs, phif, phi, scheme, flux, grad)
+    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
 
 function _face_values!(mesh, phif, phi, scheme, flux, grad)

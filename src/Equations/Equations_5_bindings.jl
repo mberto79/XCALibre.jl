@@ -29,8 +29,7 @@ face(φ::AbstractField; bcs=nothing, buffer=nothing) = FaceDescription(φ, bcs, 
 
 Description of the node values of the cell field `φ` (scalar, vector or tensor; a field of the bindings
 or any other, such as a gradient). `bind!` returns the bound `NodeView`, whose `interpolate!` fills
-it: each node the mean of the cells around it, across the periodic pairs of the bindings' boundary
-conditions and the ranks. `buffer` is the node field written (a new one if not given).
+it: each node the mean of the cells around it, across the connections of the mesh and the ranks. `buffer` is the node field written (a new one if not given).
 """
 node(φ::AbstractField; buffer=nothing) = NodeDescription(φ, buffer)
 
@@ -68,7 +67,7 @@ function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))
 end
 bind!(b::Bindings, d::NodeDescription) =
-    get!(() -> NodeView(d.field; b.common..., bcs=b.boundaries, _buffer(d.buffer)...), b.bound, _key(b, d))
+    get!(() -> NodeView(d.field; b.common..., _buffer(d.buffer)...), b.bound, _key(b, d))
 bind!(b::Bindings, d::DivDescription) =
     get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
 

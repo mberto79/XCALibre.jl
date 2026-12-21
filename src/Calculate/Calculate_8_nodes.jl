@@ -3,14 +3,14 @@ export NodeView
 # NEW SECTION: node values of cell fields
 
 """
-    NodeView(φ; region, bcs=(), buffer)
-    NodeView(φ; mesh, bcs=(), buffer)
+    NodeView(φ; region, buffer)
+    NodeView(φ; mesh, buffer)
 
 The node values of the cell field `φ` (scalar, vector or tensor): `interpolate!(φn)` fills `φn.result`
 (a `NodeScalarField`, `NodeVectorField` or `NodeTensorField`), each node the mean of the cells around it
-(equal weights). Nodes of the periodic pairs in `bcs` (a tuple of boundary conditions or
-the region's `boundaries`) take the cells on both sides; on a distributed mesh a node takes the cells of
-every rank holding it, so `interpolate!` is collective there (with periodic pairs: an error until 0.8.0). A node has one value whichever side or rank
+(equal weights). Nodes of the connections of the mesh (periodic pairs) take the cells on both sides; on a
+distributed mesh a node takes the cells of every rank holding it, so `interpolate!` is collective there (with
+connections: not supported yet). A node has one value whichever side or rank
 computes it. `buffer` is the node field written (a new one if not given).
 """
 struct NodeView{F,R,W,M} <: AbstractField
@@ -19,8 +19,8 @@ struct NodeView{F,R,W,M} <: AbstractField
     weights::W
     mesh::M
 end
-NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, bcs=(), buffer=_node_buffer(φ, mesh)) =
-    NodeView(φ, buffer, NodeWeights(mesh, bcs), mesh)
+NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, buffer=_node_buffer(φ, mesh)) =
+    NodeView(φ, buffer, NodeWeights(mesh), mesh)
 _node_buffer(::AbstractScalarField, mesh) = NodeScalarField(mesh)
 _node_buffer(::AbstractVectorField, mesh) = NodeVectorField(mesh)
 _node_buffer(::AbstractTensorField, mesh) = NodeTensorField(mesh)
@@ -100,14 +100,14 @@ struct NodeWeights{V,G,S}
     shared::S
 end
 
-function NodeWeights(mesh, bcs)
+function NodeWeights(mesh)
     backend = _get_backend(mesh)
     shared = shared_nodes(mesh)
-    # a rank may hold a periodic node without its partner's cells: wrong values with no sign until stage 12 connections;
-    # decided from the BCs alone, so every rank refuses before the first collective
-    isnothing(shared) || all(isnothing ∘ connection, _bc_list(bcs)) || throw(ArgumentError(
+    # a rank may hold a periodic node without its partner's cells; every rank holds the patch list, so all refuse
+    # before the first collective
+    isnothing(shared) || isempty(connected_patches(mesh)) || throw(ArgumentError(
         "node values on a distributed mesh with periodic pairs are not supported yet: run in serial"))
-    groups = _periodic_groups(mesh, _bc_list(bcs))
+    groups = _periodic_groups(mesh)
     w = NodeWeights(nothing, groups, shared)
     count = KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.nodes))
     unit = fill!(KernelAbstractions.zeros(backend, value_type(mesh), length(mesh.cells)), 1)
@@ -115,10 +115,6 @@ function NodeWeights(mesh, bcs)
     _combine!(count, w, mesh)
     NodeWeights(map(c -> c > 0 ? inv(c) : zero(c), count), groups, w.shared)
 end
-
-_bc_list(bcs::NamedTuple) = Tuple(Iterators.flatten(values(bcs)))
-_bc_list(::Nothing) = ()
-_bc_list(bcs) = Tuple(bcs)
 
 """
     shared_nodes(mesh)
@@ -128,20 +124,17 @@ mesh-wide list of `n` shared nodes; `nothing` on a mesh that is not distributed.
 """
 shared_nodes(mesh) = nothing
 
-# nodes joined by the periodic pairs of `bcs`, matched across each pair's shift: groups of two or more (four on
+# nodes joined by the connections of `mesh`, matched across each pair's shift: groups of two or more (four on
 # an edge of a box periodic in two directions), as (ptr, members) on the backend
-function _periodic_groups(mesh, bcs)
-    pairs = unique(c -> first(c[1]), Iterators.filter(!isnothing, map(connection, bcs)))
-    isempty(pairs) && return nothing
+function _periodic_groups(mesh)
+    c = adapt(CPU(), mesh.connections)
+    isempty(c) && return nothing
     coords, ranges, face_nodes = Array(mesh.node_coords), Array(mesh.face_nodes_range), Array(mesh.face_nodes)
     root = collect(1:length(coords))
     find(a) = root[a] == a ? a : (root[a] = find(root[a]))
-    for (IDs, face_map, transform) ∈ pairs
-        fmap, shift = Array(face_map), transform.distance
-        for (i, fID) ∈ enumerate(IDs), a ∈ face_nodes[ranges[fID]]
-            b = argmin(b -> norm(coords[b] - coords[a] - shift), face_nodes[ranges[fmap[i]]])
-            root[find(a)] = find(b)
-        end
+    for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform), a ∈ face_nodes[ranges[fID]]
+        b = argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]])
+        root[find(a)] = find(b)
     end
     groups = Dict{Int,Vector{Int}}()
     foreach(a -> push!(get!(groups, find(a), Int[]), a), eachindex(root))

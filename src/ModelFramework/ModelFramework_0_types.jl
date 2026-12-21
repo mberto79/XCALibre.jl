@@ -228,7 +228,7 @@ _build_opA(A::SparseXCSR) = A
 # a matrix of the pattern of `A` holding `nzval`: the index arrays are shared, not copied
 with_values(A::SparseXCSR{Bi}, nzval) where Bi = (B = parent(A); SparseXCSR(SparseMatrixCSR{Bi}(B.m, B.n, B.rowptr, B.colval, nzval)))
 
-# the CSR pattern of the matrices of a mesh with the cells its boundary conditions couple, and the nzval index of
+# the CSR pattern of the matrices of a mesh, its connections included, and the nzval index of
 # A[i,i] (`diag_nz`) and of A[owner, neighbour] (`face_nz`, indexed like mesh.cell_neighbours); every matrix built
 # on it shares these arrays
 struct Sparsity{M,VI<:AbstractVector}
@@ -237,10 +237,9 @@ struct Sparsity{M,VI<:AbstractVector}
     face_nz::VI
 end
 
-function Sparsity(mesh::AbstractMesh, BCs)
+function Sparsity(mesh::AbstractMesh)
     mesh_temp = adapt(CPU(), mesh)
     i, j, _ = sparse_matrix_connectivity(mesh_temp)
-    i, j = extend_matrix(mesh, BCs, i, j)
     _check_index_capacity(eltype(i), length(j) + 1, "the matrix entry count")
     backend = _get_backend(mesh)
     A = _build_A(backend, i, j, zeros(value_type(mesh), length(j)), length(mesh.cells))
@@ -285,27 +284,9 @@ end
 Base.showerror(io::IO, e::MissingMethodError) =
     print(io, "MissingMethodError: $(nameof(e.T)) does not implement `$(e.f)`. ", e.hint)
 
-"""
-    couples_cells(bc)
-
-Optional trait of a boundary condition: `true` when it couples its cells to cells that are not their face
-neighbours (a periodic pair); it then defines `_extend_matrix(bc, mesh, i, j)`, returning the row and column
-indices with its entries added. Default `false`.
-"""
-couples_cells(bc) = false
-
-function extend_matrix(mesh, BCs, i, j)
-    for BC ∈ BCs
-        couples_cells(BC) && ((i, j) = _extend_matrix(BC, mesh, i, j))
-    end
-    return i, j
-end
-
-function _extend_matrix end
-
 _zeros(s::Sparsity) = zeros_like(_nzval(s.A), length(s.diag_nz))
 
-ScalarEquation(mesh::AbstractMesh, BCs) = ScalarEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
+ScalarEquation(mesh::AbstractMesh) = ScalarEquation(Sparsity(mesh), residual_scratch(mesh))
 function ScalarEquation(s::Sparsity, (R, Fx))
     A = s.A
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
@@ -325,7 +306,7 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
 end
 Adapt.@adapt_structure VectorEquation
 
-VectorEquation(mesh::AbstractMesh, BCs) = VectorEquation(Sparsity(mesh, BCs), residual_scratch(mesh), mesh)
+VectorEquation(mesh::AbstractMesh) = VectorEquation(Sparsity(mesh), residual_scratch(mesh), mesh)
 function VectorEquation(s::Sparsity, (R, Fx), mesh)
     A = s.A
     VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
@@ -333,7 +314,7 @@ function VectorEquation(s::Sparsity, (R, Fx), mesh)
 end
 
 # nzval positions the boundary conditions and relaxation of a component may change: every diagonal and every
-# entry of a boundary-cell row (a periodic pair adds to them), so a law left off a list cannot give a wrong matrix
+# entry of a boundary-cell row (a connection adds to them), so a law left off a list cannot give a wrong matrix
 function component_entries(s::Sparsity, mesh)
     rowptr = Array(_rowptr(s.A))
     kept = falses(rowptr[end] - 1)
@@ -370,6 +351,12 @@ function sparse_matrix_connectivity(mesh::AbstractMesh)
             push!(i, cID) # cell index (row)
             push!(j, neighbour) # neighbour index (column)
         end
+    end
+    c = mesh.connections # a pair joins its two cells as an interior face does
+    for (f, p) ∈ zip(c.face, c.partner)
+        a, b = mesh.boundary_cellsID[f], mesh.boundary_cellsID[p]
+        push!(i, a, b)
+        push!(j, b, a)
     end
     v = zeros(TF, length(i))
     return i, j, v

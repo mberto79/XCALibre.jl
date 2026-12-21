@@ -221,9 +221,8 @@ end
 
 function total_enthalpy_grad(s::Schemes, he, K, mesh, region, bcs)
     isempty(requires(s.divergence)) && return nothing
-    Kbcs = filter(is_connection, bcs)
-    rawK = Grad(K; region, mesh, scheme=s.gradient, bcs=Kbcs)
-    ∇K = s.limiter isa NoLimiter ? rawK : Grad(K; region, mesh, scheme=s.gradient, limiter=s.limiter, bcs=Kbcs, raw=rawK)
+    rawK = Grad(K; region, mesh, scheme=s.gradient, bcs=())
+    ∇K = s.limiter isa NoLimiter ? rawK : Grad(K; region, mesh, scheme=s.gradient, limiter=s.limiter, bcs=(), raw=rawK)
     TotalEnthalpyGrad(Grad(he; region, mesh, scheme=s.gradient, bcs), ∇K, ScalarField(mesh))
 end
 

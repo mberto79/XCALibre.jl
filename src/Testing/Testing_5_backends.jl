@@ -22,11 +22,11 @@ is_distributed(tb::TestBackend) = tb.comm !== nothing
     backend_mesh(tb::TestBackend, mesh; periodic_patches=())
 
 `mesh` on the backend of `tb`: itself on the CPU, adapted to a GPU, distributed over the ranks of
-`tb.comm` (pairs in `periodic_patches` stay on one rank).
+`tb.comm`, with the patch pairs `periodic_patches` connected (on one rank each).
 """
 backend_mesh(tb::TestBackend, mesh; periodic_patches=()) = is_distributed(tb) ?
     Distribute.distribute(Distribute.MPI.Comm_rank(tb.comm) == 0 ? mesh : nothing; comm=tb.comm, periodic_patches) :
-    adapt(tb.backend, mesh)
+    adapt(tb.backend, isempty(periodic_patches) ? mesh : connect(mesh, collect(periodic_patches)))
 
 """
     gather_cells(tb::TestBackend, mesh, values)

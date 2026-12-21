@@ -1,8 +1,6 @@
 
 potential_condition(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
-potential_condition(bc::Periodic, value) = bc
-potential_condition(bc::PeriodicParent, value) = bc
-potential_condition(bc, value) = Zerogradient(bc.patch, value)
+potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
 
 # divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic
 # stays periodic, else zero gradient); `from_rest` corrects the flux of the velocity conditions only, else the

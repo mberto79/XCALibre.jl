@@ -41,13 +41,15 @@ as its matrix balances it: per cell, Σ_f of the outward fluxes is the row's `A 
 """
 function add_flux!(flux, term::Operator{F,P,S,<:Laplacian}, mesh, bcs, time; previous=nothing, fixed=()) where {F,P,S}
     (; cells, faces, face_gDiff, boundary_cellsID) = mesh
-    launch!(_add_flux!, length(flux), flux, term, bcs, fixed, previous, cells, faces, face_gDiff, boundary_cellsID, time)
+    launch!(_add_flux!, length(flux), flux, term, bcs, mesh.connections, fixed, previous, cells, faces, face_gDiff,
+        boundary_cellsID, time)
 end
 
-@kernel inbounds=true function _add_flux!(flux, term, bcs, fixed, previous, cells, faces, gDiff, bcells, time)
+@kernel inbounds=true function _add_flux!(flux, term, bcs, connections, fixed, previous, cells, faces, gDiff, bcells, time)
     f = @index(Global)
     if f <= length(bcells)
         c = bcells[f]
+        is_paired(connections.pair, f) ? add_pair_flux!(flux, term, connections, cells, faces, bcells, f) :
         on_patch(bcs, f) do bc, i
             _face_flux!(bc, flux, term, cells, faces, c, f, i) do bc
                 face = BoundaryFace(faces, f, c, i)
@@ -74,14 +76,8 @@ end
     start <= f <= stop ? g(first(bcs), f - start + 1) : on_patch(g, Base.tail(bcs), f)
 end
 
-# a connection's parent face adds the pair's flux to both faces; elsewhere `law(bc)`, the face's flux or nothing
-@inline _face_flux!(law, bc::AbstractPeriodic, flux, term, cells, faces, c, f, i) = nothing
-@inline function _face_flux!(law, bc::PeriodicParent, flux, term, cells, faces, c, f, i)
-    Δ = pair_flux(term, bc, cells, faces, c, f, i)
-    @inbounds flux[f] += Δ
-    @inbounds flux[bc.value.face_map[i]] -= Δ
-    nothing
-end
+# `law(bc)`, the face's flux or nothing; a connected patch's faces take their pair's flux (add_pair_flux!)
+@inline _face_flux!(law, bc::Periodic, flux, term, cells, faces, c, f, i) = nothing
 @inline _face_flux!(law, bc, flux, term, cells, faces, c, f, i) = _add!(flux, f, law(bc))
 
 # fixes_value of the condition in `bcs` on face f; true where there is none
@@ -92,14 +88,16 @@ function add_flux!(flux, term::Operator{F,P,S,<:Divergence}, φf) where {F,P,S}
         "divergence needs the cell gradient its matrix was assembled with"))
     isnothing(φf.bcs) && throw(ArgumentError("add_flux! of a divergence needs the face values bound with their conditions"))
     m = φf.mesh
-    launch!(_add_convective_flux!, length(flux), flux, term, φf.result, φf.bcs, m.cells, m.faces, m.boundary_cellsID)
+    launch!(_add_convective_flux!, length(flux), flux, term, φf.result, φf.bcs, m.connections, m.cells, m.faces,
+        m.boundary_cellsID)
 end
 
-@kernel inbounds=true function _add_convective_flux!(flux, term, φf, bcs, cells, faces, bcells)
+@kernel inbounds=true function _add_convective_flux!(flux, term, φf, bcs, connections, cells, faces, bcells)
     f = @index(Global)
     F = term.flux[f]
     σF = term.sign*F
     if f <= length(bcells)
+        is_paired(connections.pair, f) ? add_pair_flux!(flux, term, connections, cells, faces, bcells, f) :
         on_patch(bcs, f) do bc, i
             _face_flux!(_ -> σF*φf[f], bc, flux, term, cells, faces, bcells[f], f, i)
         end
@@ -109,6 +107,7 @@ end
     end
 end
 
-# the scheme's face value of the field of the divergence `term` at interior face f of owner P and neighbour N
-@inline convected_value(term, cells, faces, f, P, N) =
-    face_value(term.type.scheme, OrientedFace(faces, cells, f, Int8(1)), term.flux[f], CellPair(term.phi, nothing, P, N))
+# the scheme's face value of the field of the divergence `term` at interior face f of owner P and neighbour N, or at `face`
+@inline convected_value(term, cells, faces, f, P, N) = convected_value(term, OrientedFace(faces, cells, f, Int8(1)))
+@inline convected_value(term, face) =
+    face_value(term.type.scheme, face, term.flux[face.id], CellPair(term.phi, nothing, face.P, face.N))

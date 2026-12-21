@@ -33,6 +33,8 @@ const REMOVED_08 = (
     var"godunov!" = "godunov!(model, config)" => "run!(Simulation(model, config; runtime)) with `algorithm = Godunov(...)` in Configuration",
     assign = "assign(region=mesh, bcs)" => "give the boundary conditions unbound, `boundaries = (U = [...], p = [...])`: Simulation binds them",
     construct_periodic = "construct_periodic(mesh, backend, :a, :b)" => "give `Periodic(:a, :b)` in the boundary list of each field",
+    periodic_pair = "periodic_pair(Periodic(:a, :b), mesh)" => "connect the mesh, `connect(mesh, [(:a, :b)])`; its operators read `mesh.connections`",
+    PeriodicParent = "PeriodicParent(...)" => "give `Periodic(:a, :b)` in the boundary list of each field",
     var"setField_Box!" = "setField_Box!(...)" => "give `initial = (alpha = Box(lo, hi; inside=v),)` in Configuration",
     var"setField_Circle2D!" = "setField_Circle2D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",
     var"setField_Sphere3D!" = "setField_Sphere3D!(...)" => "give `initial = (alpha = Sphere(centre, radius; inside=v),)` in Configuration",

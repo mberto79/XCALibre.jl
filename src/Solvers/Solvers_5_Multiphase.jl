@@ -60,7 +60,7 @@ function setup(algorithm::VOFPISO, state)
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
-    check_shift_perpendicular(boundaries.p_rgh, g, "gravity") # g·h of a parent face serves both faces of its pair
+    check_shift_perpendicular(mesh, g, "gravity") # g·h of a parent face serves both faces of its pair
     on_geometry!(state.region, () -> (head!(gh, g, mesh.cell_centre); head!(ghf, g, mesh.faces.centre)))
 
 
@@ -203,7 +203,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         drift_stress_divergence!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho_sum, mixture.Urf)
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
-    face_term!(mesh, pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
+    face_term!(mesh, pressure_force_face, jump_flux, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
     reconstruct!(mesh, ∇p_rgh.result, pressure_force_face, moments)
 
     solve!(U_eqn, -∇p_rgh)
@@ -214,7 +214,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         H!(Hv, U_eqn)
         flux!(mdotf, Hvface)
         ddt_correction!(mdotf, rD, rDf, U_eqn)
-        face_term!(mesh, phi_gf, jump_flux, boundaries.p_rgh, body_jump) # body-force flux -rD_f A_f ∂J/∂n
+        face_term!(mesh, phi_gf, jump_flux, body_jump) # body-force flux -rD_f A_f ∂J/∂n
         @. phi_gf = -phi_gf*rDf
         @. mdotf.values += phi_gf.values
         div!(div_Hv)
@@ -222,7 +222,7 @@ function iterate!(solver::Bound{<:VOFPISO})
         solve!(p_eqn; reference=pref)
 
         correct_mass_flux!(mdotf, p_eqn, boundaries.U)
-        face_term!(mesh, ∇p_rghf_deconstructed, jump_flux, boundaries.p_rgh, p_jump) # Rhie-Chow face pressure gradient
+        face_term!(mesh, ∇p_rghf_deconstructed, jump_flux, p_jump) # Rhie-Chow face pressure gradient
         @. ∇p_rghf_deconstructed = (phi_gf - (∇p_rghf_deconstructed*rDf + correction))/(rDf + eps(eltype(rDf.values)))
         reconstruct!(mesh, ∇p_rghf_reconstructed, ∇p_rghf_deconstructed, moments)
         @. U = Hv + rD*∇p_rghf_reconstructed
@@ -279,7 +279,7 @@ function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
     interpolate!(mesh, Urf, Ur, Linear(), nothing, BCs)
     grad!(∇Ur)
     interpolate!(mesh, Urf, Ur, TVD(VanLeer()), mdotf, BCs; grad=∇Ur)
-    zero_boundary_faces!(Urf, BCs)
+    zero_boundary_faces!(Urf, mesh)
 end
 
 function alpha_compression_flux!(mesh, ::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
@@ -334,15 +334,15 @@ function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
     phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)); init=zero(TF)), mesh)
-    face_term!(mesh, phirf, _compression_flux, BCs, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
+    face_term!(mesh, phirf, _compression_flux, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
 end
 
 @inline _phi_over_S(phi, area) = abs(phi) / (area + eps(typeof(phi)))
 
-@inline function _compression_flux(fID, c1, c2, delta, faces, ∇alphaf, mdotf, C_alpha, phimax)
-    area, normal = faces.area[fID], faces.normal[fID]
-    compr_speed = min(C_alpha * _phi_over_S(mdotf[fID], area), phimax)
-    compr_speed * (interface_normal(∇alphaf[fID], delta) ⋅ (area * normal))
+@inline function _compression_flux(face, ∇alphaf, mdotf, C_alpha, phimax)
+    area, normal, f = face.area, face.normal, face.id
+    compr_speed = min(C_alpha * _phi_over_S(mdotf[f], area), phimax)
+    compr_speed * (interface_normal(∇alphaf[f], face.delta) ⋅ (area * normal))
 end
 
 # the interface unit normal ∇α/|∇α|, zero below a noise floor of 1e-8 per cell distance
@@ -356,10 +356,11 @@ Weighted face interpolation: `phif[f] = (phi_c1·w_c1 + phi_c2·w_c2) /
 it in bulk where kappa is noisy.
 """
 function interpolate_weighted!(mesh, phif::FaceScalarField, phi, weight_field::ScalarField, BCs)
-    face_term!(mesh, phif, _weighted_value, BCs, phi, weight_field; partner=identity)
+    face_term!(mesh, phif, _weighted_value, phi, weight_field; partner=identity)
 end
 
-@inline function _weighted_value(fID, c1, c2, delta, faces, phi, w)
+@inline function _weighted_value(face, phi, w)
+    c1, c2 = face.P, face.N
     w1, w2 = w[c1], w[c2]
     (phi[c1] * w1 + phi[c2] * w2) / (w1 + w2 + eps(typeof(w1)))
 end
@@ -369,10 +370,10 @@ end
 
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
-interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, BCs, ∇alphaf; partner=identity)
+interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, ∇alphaf; partner=identity)
 
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
-@inline _nhat(fID, c1, c2, delta, faces, ∇alphaf) = c1 == c2 ? zero(∇alphaf[fID]) : interface_normal(∇alphaf[fID], delta)
+@inline _nhat(face, ∇alphaf) = face.P == face.N ? zero(∇alphaf[face.id]) : interface_normal(∇alphaf[face.id], face.delta)
 
 # NEW SECTION: drift flux
 

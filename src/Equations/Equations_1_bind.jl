@@ -143,7 +143,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, mesh, clock,
         _old_levels(time_term, region, name, old, rho_old)..., limit,
-        _ddt_correction(ddt_correction, name, time_term, terms, region, mesh, bcs), state)
+        _ddt_correction(ddt_correction, name, time_term, terms, region, mesh), state)
     register!(region, e)
     e
 end
@@ -297,21 +297,18 @@ function _check_correctors(name, correctors, grad, terms)
     nothing
 end
 
-_storage(::Union{Nothing,Own}, phi::AbstractScalarField, mesh, bcs, region) = ScalarEquation(_system_parts(region, mesh, bcs)...)
-_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs, region) = VectorEquation(_system_parts(region, mesh, bcs)..., mesh)
+_storage(::Union{Nothing,Own}, phi::AbstractScalarField, mesh, bcs, region) = ScalarEquation(_system_parts(region, mesh)...)
+_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs, region) = VectorEquation(_system_parts(region, mesh)..., mesh)
 _storage(e::Equation, phi, mesh, bcs, region) = _storage(e.eqn, phi, mesh, bcs, region)
 _storage(e::ModelEquation, phi, mesh, bcs, region) = e.equation
 _storage(e::AbstractEquation, phi, mesh, bcs, region) = e
 
-# the sparsity pattern and residual scratch of a new matrix storage: those of the region's equations, the pattern
-# when equal (a periodic pair extends it)
-_system_parts(::Nothing, mesh, bcs) = (Sparsity(mesh, bcs), residual_scratch(mesh))
-function _system_parts(r::Region, mesh, bcs)
+# the sparsity pattern and residual scratch of a new matrix storage: those of the region's equations on its mesh
+_system_parts(::Nothing, mesh) = (Sparsity(mesh), residual_scratch(mesh))
+function _system_parts(r::Region, mesh)
     eqs = [e.eqn.equation for e ∈ r.equations if e isa Equation]
-    isempty(eqs) && return _system_parts(nothing, mesh, bcs)
-    s = Sparsity(mesh, bcs)
-    i = findfirst(eq -> sparsity(eq) == s, eqs)
-    (isnothing(i) ? s : with_new_matrix(sparsity(eqs[i])), residual_scratch(first(eqs)))
+    (isempty(eqs) || mesh !== region_mesh(r)) && return _system_parts(nothing, mesh)
+    (with_new_matrix(sparsity(first(eqs))), residual_scratch(first(eqs)))
 end
 
 _first_dir(::AbstractScalarField) = ()

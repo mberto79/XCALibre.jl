@@ -10,7 +10,7 @@ _patch_bc(BCs, ID) = begin
 end
 _shear_patch_bc(BCs, ID, patch) = _check_shear_patch(_patch_bc(BCs, ID), patch)
 _check_shear_patch(BC, patch) = BC
-_check_shear_patch(BC::Union{Periodic,PeriodicParent,Empty}, patch) = throw(ArgumentError(
+_check_shear_patch(BC::Union{Periodic,Empty}, patch) = throw(ArgumentError(
     "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear"))
 
 """

@@ -16,12 +16,12 @@ const OLD_FORMS = ("deprecations.jl",)
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 63,
+    hardware_argument = 61,
     mesh_read = 66, # from stage 2: no new reads
     hardware_unpack = 0,
     untyped_lookup = 11,
     nested_index = 0,
-    periodic = 2, # stage 12 (connections) removes the rest
+    periodic = 0,
     solver_kernel = 0, # solvers and models as maths (stage 9b)
     mesh_traversal = 0,
     case_name = 53, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
@@ -72,7 +72,7 @@ CPU_RUN && @testset "coding rules" begin
                 phi.mesh
             end
             m!(x) = x[@index(Global)]
-            p(bc::PeriodicParent) = bc
+            p(bc::Periodic) = bc
             @kernel function q!(x)
                 i = @index(Global)
             end
@@ -183,7 +183,7 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
+        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh)
         discretise!(mesh, eqn, (U,))
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])

@@ -91,8 +91,8 @@ if TB.name === :cpu
         model, config, kw = case(TB; iterations=1, periodic=true)
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         rDf = Array(sim.algorithm.rDf.values)
-        bc = first(b for b ∈ sim.region.numerics.boundaries.U if b isa PeriodicParent)
-        @test rDf[collect(patch_faces(bc))] == rDf[Array(bc.value.face_map)]
+        c = XCALibre.Simulate.mesh(sim.region).connections
+        @test !isempty(c) && rDf[Array(c.face)] == rDf[Array(c.partner)]
     end
 
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance

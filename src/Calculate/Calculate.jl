@@ -16,11 +16,13 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient
 using XCALibre.Fields
+using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
-using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, pair_flux, _periodic_pair, boundary_stress, _assembled_sum, boundary_flux, AbstractPeriodic
+using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
+    face_flux, boundary_stress, _assembled_sum, boundary_flux, Periodic, is_paired, pair_side, add_pair_flux!,
+    own_cell, other_cell
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

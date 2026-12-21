@@ -541,9 +541,8 @@ if TB.name === :cpu
 
     # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
     @testset "kinetic-energy gradient across a periodic seam" begin
-        mesh = test_mesh_2d(12, 10)
-        lr = D.periodic_pair(Periodic(:left, :right), mesh)
-        bcs = bind_patches((he=[lr..., Zerogradient(:bottom), Zerogradient(:top)],), mesh)
+        mesh = connect(test_mesh_2d(12, 10), [(:left, :right)])
+        bcs = bind_patches((he=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
         g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.he)

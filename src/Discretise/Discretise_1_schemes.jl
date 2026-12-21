@@ -304,6 +304,40 @@ end
 @inline _face_property(f, ::Val{:dPN}) = _field(f, :cells).centre[_other(f)] - _field(f, :cells).centre[_owner(f)]
 @inline _face_property(f, ::Val{:normal}) = _field(f, :ns)*_field(f, :faces).normal[_field(f, :fID)]
 @inline _face_property(f, ::Val{:area}) = _field(f, :faces).area[_field(f, :fID)]
+@inline _face_property(f, ::Val{:id}) = _field(f, :fID)
+@inline _face_property(f, ::Val{:P}) = _owner(f)
+@inline _face_property(f, ::Val{:N}) = _other(f)
+@inline _face_property(f, ::Val{:delta}) = _field(f, :faces).delta[_field(f, :fID)]
+@inline _face_property(f, ::Val{:e}) = _field(f, :ns)*_field(f, :faces).e[_field(f, :fID)]
+
+# a face pair seen from the owning face's cell P (face fID) as an interior face to the cell across N, moved back by
+# `transform`: the properties of `OrientedFace`, with the weight defined as for an interior face
+struct ConnectionFace{FS,CS,I,C,T}
+    faces::FS
+    cells::CS
+    fID::I
+    P::C
+    N::C
+    transform::T
+end
+@inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
+@inline _centre_N(f) = getfield(f, :cells).centre[getfield(f, :N)] - getfield(f, :transform).distance
+@inline _face_centre(f) = getfield(f, :faces).centre[getfield(f, :fID)]
+@inline _centre_P(f) = getfield(f, :cells).centre[getfield(f, :P)]
+@inline _normal(f) = getfield(f, :faces).normal[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:dP}) = _face_centre(f) - _centre_P(f)
+@inline _pair_property(f, ::Val{:dN}) = _face_centre(f) - _centre_N(f)
+@inline _pair_property(f, ::Val{:dPN}) = _centre_N(f) - _centre_P(f)
+@inline _pair_property(f, ::Val{:normal}) = _normal(f)
+@inline _pair_property(f, ::Val{:area}) = getfield(f, :faces).area[getfield(f, :fID)]
+# no getproperty inside: nested getproperty calls defeat GPU inference
+@inline _pair_property(f, ::Val{:weight}) =
+    weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))[1]
+@inline _pair_property(f, ::Val{:id}) = getfield(f, :fID)
+@inline _pair_property(f, ::Val{:P}) = getfield(f, :P)
+@inline _pair_property(f, ::Val{:N}) = getfield(f, :N)
+@inline _pair_property(f, ::Val{:delta}) = norm(_centre_N(f) - _centre_P(f))
+@inline _pair_property(f, ::Val{:e}) = getfield(f, :faces).e[getfield(f, :fID)]
 
 # cell values of P (owner) and N (neighbour), loaded when read
 struct CellPair{PH,G,IP,IN}

@@ -21,7 +21,7 @@ _transient(::Nothing) = false
 _transient(t) = !(Discretise.ddt_scheme(t.type) isa SteadyState)
 
 _ddt_correction(::Nothing, args...) = nothing
-function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh, bcs)
+function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh)
     _transient(time_term) || return nothing
     isnothing(region) && throw(ArgumentError("equation $name: ddt_correction needs `region=`, whose driver keeps the old levels"))
     s = Discretise.ddt_scheme(time_term.type)
@@ -35,18 +35,12 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
     mask[nb+1:end] .= true
-    parents, partners = _get_int(mesh)[], _get_int(mesh)[]
-    for BC ∈ bcs
-        c = connection(BC)
-        isnothing(c) && continue
-        IDs_range, face_map, _ = c
-        mask[IDs_range] .= true
-        append!(parents, IDs_range); append!(partners, Array(face_map))
-    end
+    c = mesh.connections
+    mask[Array(c.face)] .= true
     backend = _get_backend(mesh)
     U = time_term.phi
     # wf and phi live inside one call (ddt_coefficients!, ddt_correction!); phiw is read by every corrector
     DdtCorrection(s, levels(U), rhos, m0, coefficients, VectorField(mesh),
         Calculate.face_work(region, U, mesh), FaceScalarField(mesh), Calculate.face_work(region, U.x, mesh), adapt(backend, mask),
-        (adapt(backend, parents), adapt(backend, partners)), frame_flux(region))
+        (c.face, c.partner), frame_flux(region))
 end

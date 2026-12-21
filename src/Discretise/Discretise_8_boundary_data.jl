@@ -10,7 +10,7 @@ swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`
 defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `setup`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
 `kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
-`carries_shear`, `fixes_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
+`carries_shear`, `connects`, `fixes_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
 """
 function check_bc(bc::AbstractBoundary)
     B = typeof(bc)
@@ -25,7 +25,7 @@ end
 
 contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
+    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, upwind_biased, foam_patch_type))
 
 # NEW SECTION: dependencies and hooks of a boundary condition
 

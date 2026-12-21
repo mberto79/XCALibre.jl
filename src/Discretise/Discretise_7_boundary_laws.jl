@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, foam_patch_type
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, connects, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -294,6 +294,14 @@ wall_patches(bcs, mesh) = Tuple(get_boundaries(mesh.boundaries)[patch_index(bc)]
 `false` for a condition whose faces carry no wall shear (mirror, periodic and empty patches).
 """
 carries_shear(bc) = true
+
+"""
+    connects(bc)
+
+`true` for the marker of a patch whose faces the mesh connects (`connect`): the operators take the face pairs of
+`mesh.connections` there, not the condition.
+"""
+connects(bc) = false
 
 """
     foam_patch_type(bc)

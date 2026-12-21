@@ -100,16 +100,15 @@ Adapt.@adapt_structure CorrectedJump
 read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 
 """
-    jump_flux(fID, c1, c2, delta, faces, J)
+    jump_flux(face, J)
 
-`A_f ∂J/∂n` of the face jump `J` at a face of `face_term!` (owner `c1`, cell across `c2`, distance `delta`):
-over `n⋅d` as a Laplacian's implicit part, a connection taking its pair distance, zero on a boundary face.
-A [`corrected`](@ref) jump adds its non-orthogonal correction on interior faces.
+`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part (a connection
+taking its pair's cells and distance), zero on a boundary face. A [`corrected`](@ref) jump adds its non-orthogonal
+correction on interior faces.
 """
-@inline jump_flux(fID, c1, c2, delta, faces, J) = c1 == c2 ? zero(eltype(faces.area)) :
-    orthogonal_coefficient(faces.normal[fID], faces.e[fID], faces.area[fID], delta)*jump(J, fID, c1, c2)
-@inline function jump_flux(fID, c1, c2, delta, faces, J::CorrectedJump)
-    flux = jump_flux(fID, c1, c2, delta, faces, J.jump)
-    c1 != c2 && faces.ownerCells[fID][2] == c2 || return flux
-    flux + nonorthogonal_flux(faces[fID], J.cells, J.grad, one(flux))
-end
+@inline jump_flux(face, J) = face.P == face.N ? zero(face.area) :
+    orthogonal_coefficient(face.normal, face.e, face.area, face.delta)*jump(J, face.id, face.P, face.N)
+@inline jump_flux(face, J::CorrectedJump) = _corrected(face, J, jump_flux(face, J.jump))
+@inline _corrected(face::OrientedFace, J, flux) =
+    face.P == face.N ? flux : flux + nonorthogonal_flux(getfield(face, :faces)[face.id], J.cells, J.grad, one(flux))
+@inline _corrected(face::ConnectionFace, J, flux) = flux

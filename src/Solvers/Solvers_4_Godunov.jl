@@ -209,11 +209,12 @@ end
 
 # F_f of face f between cells L and R at distance δ (L == R: a boundary face, by the conditions of its patch);
 # `g` holds the gas state, its gradients and the conditions of each patch
-@inline function numerical_flux(f, L, R, δ, faces, g)
-    L == R || return interior_flux(g, faces[f], f, L, R, δ)
+@inline function numerical_flux(face, g)
+    f, L, R, faces = face.id, face.P, face.N, getfield(face, :faces)
+    L == R || return interior_flux(g, face, f, L, R, face.delta)
     F = on_patch(g.patches, f) do c, i
-        face = BoundaryFace(faces, f, L, i)
-        map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, face, L, i), viscous_flux(c.U, c.T, g, face, f, L, i))
+        b = BoundaryFace(faces, f, L, i)
+        map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, b, L, i), viscous_flux(c.U, c.T, g, b, f, L, i))
     end
     something(F, _no_flux(faces.area[f]))
 end
@@ -551,7 +552,7 @@ function residual!(solver, time)
     patches = map((U, p, T) -> (; U, p, T), bcs.U, bcs.p, bcs.T)
     g = (; flux=flux_scheme, recon=recon_scheme, rho=model.material.rho, U, p, T=model.energy.T, gradRho, gradU, gradP,
         gradT, Uf, mueff, kappa_eff, gamma, R=R_gas, time, patches)
-    face_term!(mesh, F, numerical_flux, bcs.U, g)
+    face_term!(mesh, F, numerical_flux, g)
     surface_sum!((f, s, i, j) -> map(x -> s*x[f], F), R, mesh)
 end
 

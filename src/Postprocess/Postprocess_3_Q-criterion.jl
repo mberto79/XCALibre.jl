@@ -37,8 +37,7 @@ end
 fields(q::Qcriterion{<:Any,AtCell}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(ScalarField; units=SI.frequency^2),))
 fields(q::Qcriterion{<:Any,AtNode}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(NodeScalarField; units=SI.frequency^2),))
 _work(q::Qcriterion{<:Any,AtCell}, U, gradU, region) = gradU
-_work(q::Qcriterion{<:Any,AtNode}, U, gradU, region) = NodeView(gradU; region, bcs=hasproperty(region.numerics, :boundaries) ?
-    region.numerics.boundaries : ())
+_work(q::Qcriterion{<:Any,AtNode}, U, gradU, region) = NodeView(gradU; region)
 
 # ½(|Ω|² - |S|²) of a velocity gradient
 q_criterion(G) = (magsqr(skew(G)) - magsqr(symm(G)))/2

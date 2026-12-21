@@ -1,31 +1,28 @@
-# NEW SECTION: connection loop over face pairs joining two patches (periodic today); stage 12 moves the pairs to the mesh
+# NEW SECTION: connection loop over the face pairs of `mesh.connections`
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair on `mesh`: face
-# fID of cell cID on the patch that owns the pairs, its partner face pfID of cell pcID across
-function connection_loop!(pair, mesh, BCs, φ, args...)
-    (; faces, cells) = mesh
-    map(BC -> _connection_launch!(connection(BC), pair, faces, cells, φ, args), BCs)
+# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair of `mesh`: the owning face fID
+# of cell cID, its partner face pfID of cell pcID across
+function connection_loop!(pair, mesh, φ, args...)
+    c = mesh.connections
+    isempty(c) || launch!(_connection_loop!, length(c), pair, mesh.faces, mesh.cells, c, (φ, args...))
     nothing
 end
 
-_connection_launch!(::Nothing, pair, faces, cells, φ, args) = nothing
-_connection_launch!((IDs_range, face_map, transform), pair, faces, cells, φ, args) = launch!(
-    _connection_loop!, length(IDs_range), pair, faces, cells, IDs_range, face_map, transform, (φ, args...))
-
-@kernel inbounds=true function _connection_loop!(pair, faces, cells, IDs_range, face_map, transform, args)
-    i = @index(Global)
-    fID = IDs_range[i]
-    pfID = face_map[i]
-    pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], transform, faces, cells, args...)
+@kernel inbounds=true function _connection_loop!(pair, faces, cells, c, args)
+    k = @index(Global)
+    fID, pfID = c.face[k], c.partner[k]
+    pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], c.transform[k], faces, cells, args...)
 end
 
 # zero on boundary faces; a connection is an interior face
-function zero_boundary_faces!(phif, BCs)
-    for BC ∈ BCs
-        is_connection(BC) || _zero_faces!(phif, patch_faces(BC))
-    end
+function zero_boundary_faces!(phif, mesh)
+    pair = mesh.connections.pair
+    launch!(_zero_unpaired!, length(mesh.boundary_cellsID), arrays(phif), pair)
 end
-_zero_faces!(phif::FaceScalarField, r) = fill!(view(phif.values, r), 0)
+@kernel inbounds=true function _zero_unpaired!(values, pair)
+    f = @index(Global)
+    (isempty(pair) || iszero(pair[f])) && foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
+end
 
 # zero in the cells of the faces of each patch of BCs for which pred(patch) holds
 function zero_patch_cells!(pred, φ::ScalarField, mesh, BCs)
@@ -37,14 +34,10 @@ end
     i = @index(Global)
     φ[boundary_cellsID[IDs_range[i]]] = 0
 end
-_zero_faces!(psif::FaceVectorField, r) = foreach(c -> _zero_faces!(c, r), (psif.x, psif.y, psif.z))
 
-# the shift of every connection in BCs must be perpendicular to `v`, else an ArgumentError naming `what`
-function check_shift_perpendicular(BCs, v, what)
-    for BC ∈ BCs
-        c = connection(BC)
-        isnothing(c) && continue
-        s = c[3].distance
+# the shift of every connection of `mesh` must be perpendicular to `v`, else an ArgumentError naming `what`
+function check_shift_perpendicular(mesh, v, what)
+    for s ∈ unique(t.distance for t ∈ Array(mesh.connections.transform))
         abs(s⋅v) <= sqrt(eps(eltype(s)))*norm(s)*norm(v) || throw(ArgumentError(
             "the periodic patch pair shifted by $(Vector(s)) is not perpendicular to $what $(Vector(v)): " *
             "both faces of a pair take one value of $what, exact only across a shift perpendicular to it"))
@@ -54,8 +47,8 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-# ∂φ/∂n along the cell centres at face f of cell c1: to the cell c2 across, or to the face value φf on a boundary face
-@inline two_point_gradient(φ, φf, f, c1, c2, δ) = ((c1 == c2 ? φf[f] : φ[c2]) - φ[c1])/δ
+# ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face
+@inline two_point_gradient(φ, φf, face) = ((face.P == face.N ? φf[face.id] : φ[face.N]) - φ[face.P])/face.delta
 
 """
     map_patches!(g, φf, bcs, mesh)
@@ -69,25 +62,24 @@ map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.
     on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
-# buf = term(fID, c1, c2, delta, faces, args...) per face (c1 = c2 on a boundary face); a connection takes the
-# cell across and the pair's cell distance, its partner face `partner` of that value (`-` flux, `identity` value);
+# buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`face.P == face.N` on a boundary face)
+# or the `ConnectionFace` of a pair, whose partner face takes `partner` of the value (`-` flux, `identity` value);
 # `buf` may be a tuple of fields, `term` then a tuple of values
-function face_term!(mesh, buf, term, BCs, args...; partner=-)
-    faces = mesh.faces
+function face_term!(mesh, buf, term, args...; partner=-)
+    (; faces, cells) = mesh
     foreach(a -> read_ghosts!(mesh, a), args)
-    launch!(_face_term!, length(faces), buf, term, faces, args)
-    connection_loop!(_term_pair!, mesh, BCs, buf, term, partner, args)
+    launch!(_face_term!, length(faces), buf, term, faces, cells, mesh.connections.pair, args)
+    connection_loop!(_term_pair!, mesh, buf, term, partner, args)
 end
 
-@kernel inbounds=true function _face_term!(buf, term, faces, args)
+# the faces of a pair are left to the pair: an in-place term reads them unchanged there
+@kernel inbounds=true function _face_term!(buf, term, faces, cells, pair, args)
     fID = @index(Global)
-    c1, c2 = faces.ownerCells[fID]
-    _store!(buf, fID, term(fID, c1, c2, faces.delta[fID], faces, args...))
+    fID <= length(pair) && !iszero(pair[fID]) || _store!(buf, fID, term(OrientedFace(faces, cells, fID, one(Int8)), args...))
 end
 
 @inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)
-    _, Δ = connection_distance(faces, cells, fID, cID, pcID, transform)
-    v = term(fID, cID, pcID, Δ, faces, args...)
+    v = term(ConnectionFace(faces, cells, fID, cID, pcID, transform), args...)
     _store!(buf, fID, v)
     _store!(buf, pfID, _each(partner, v))
 end

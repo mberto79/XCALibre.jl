@@ -16,7 +16,7 @@ using Statistics
 using XCALibre.Multithread
 using XCALibre.Multithread: stash!
 using XCALibre.Mesh
-using XCALibre.Mesh: weight_delta_e, _host_mesh, owner_cells
+using XCALibre.Mesh: weight_delta_e, owner_cells
 using XCALibre.Fields
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
@@ -52,7 +52,6 @@ include("boundary_conditions/zerogradient.jl")
 include("boundary_conditions/outlet.jl")
 include("boundary_conditions/neumannFunction.jl")
 include("boundary_conditions/periodic.jl")
-include("boundary_conditions/periodic_interpolation.jl")
 include("boundary_conditions/symmetry.jl")
 include("boundary_conditions/wall.jl")
 include("boundary_conditions/rotating_wall.jl")
@@ -60,5 +59,6 @@ include("boundary_conditions/slip.jl")
 include("boundary_conditions/robin.jl")
 include("boundary_conditions/inletOutlet.jl")
 include("boundary_conditions/wall_functions.jl")
+include("Discretise_10_connections.jl")
 
 end

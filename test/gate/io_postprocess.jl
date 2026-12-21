@@ -754,9 +754,8 @@ end
 u_seam(x, y, z) = SVector(cospi(2x)*y, sinpi(2x) + y^2, 0.0)
 
 TB.name === :cpu && @testset "Qcriterion across a periodic seam: cells and nodes as on the doubled domain, every gradient scheme" begin
-    P, W = test_mesh_2d(6, 4), test_mesh_2d(12, 4; lengths=(2.0, 1.0))
-    pb = bind_patches((U=[XCALibre.Discretise.periodic_pair(Periodic(:left, :right), P)..., Zerogradient(:bottom),
-        Zerogradient(:top)],), P).U
+    P, W = connect(test_mesh_2d(6, 4), [(:left, :right)]), test_mesh_2d(12, 4; lengths=(2.0, 1.0))
+    pb = bind_patches((U=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), P).U
     wb = bind_patches((U=[Zerogradient(s) for s ∈ SIDES],), W).U
     near(pts, x) = argmin(i -> norm(pts[i] - x), eachindex(pts))
     shift(x) = x[1] < 0.5 ? x + SVector(1.0, 0.0, 0.0) : x # the seam is the middle of the doubled domain

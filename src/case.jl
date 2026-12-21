@@ -99,7 +99,7 @@ default_time(::Steady) = SteadyState()
 function case_simulation(model, case; runtime, launch, output, monitors, checkpoint, restart, directory=pwd(),
         progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing, strict_units=false)
     with(UNIT_BIND => UnitBind(strict_units)) do
-        model = declare(model)
+        model = declare(_connected(model, case.boundaries))
         merge!(UNIT_BIND[].fields, _field_units(model))
         runtime, output, monitors, checkpoint, algorithm = map((runtime, output, monitors, checkpoint, case.algorithm),
             ("`runtime`", "`output`", "the monitors", "`checkpoint`", "the algorithm")) do x, n
@@ -144,25 +144,26 @@ _declared_output(m) = ()
 
 # NEW SECTION: numerics bound to the mesh
 
-# the conditions of each field on the patches of the mesh, periodic pairs made into their two coupled patches,
-# each bound to the parts it reads
+# the model on its domain with the periodic pairs of `boundaries` connected (a domain connecting them already kept)
+function _connected(m::Physics, boundaries)
+    pairs = unique(p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair)
+    [(p.patch1, p.patch2) for p ∈ pairs] == connected_patches(m.domain) && return m
+    domain = connect(m.domain, [(p.patch1, p.patch2, p.tol) for p ∈ pairs])
+    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)
+end
+
+# the conditions of each field on the patches of the mesh, each bound to the parts it reads
 function _bind_boundaries(boundaries, m::Physics)
-    pairs = Dict{PeriodicPair,Tuple}()
-    expand(p::PeriodicPair) = get!(() -> periodic_pair(p, m.domain), pairs, p)
-    expand(bc) = (bc,)
     dims = UNIT_BIND[].fields
     in_si(n, bcs::AbstractVector) = [to_si(bc, get(dims, n, nothing), "the condition of `$n`$(_on(bc))") for bc ∈ bcs]
     in_si(n, bcs::Tuple) = bcs
-    bcs = Discretise.bind_patches(map(bcs -> _expanded(expand, bcs), NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries),
-        values(boundaries)))), m.domain)
+    bcs = Discretise.bind_patches(NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries), values(boundaries))), m.domain)
     NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
 end
 bind_parts(bc, name, m) = bc
 bind_parts(bc::FixedTemperature, name, m) =
     name === ModelPhysics.energy_variable(params(m.energy)) ?
         FixedTemperature(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material))) : bc
-_expanded(expand, bcs::AbstractVector) = [bc for b ∈ bcs for bc ∈ expand(b)]
-_expanded(expand, bcs::Tuple) = bcs # bound already
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 
 # the dimension of each field the parts of a declared model own, by name

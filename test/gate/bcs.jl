@@ -152,12 +152,11 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Zerogradient(BP(1, fID:fID), 0.0),),
-            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
+        p_term = (t = Laplacian{Linear}(pressure_flux, phi); XCALibre.ModelFramework.Operator(t.flux, t.phi, 1.0, t.type))
+        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
         @test corrected_flux[fID] ≈ expected_correction
         initialise!(corrected_flux, 0.0)
-        XCALibre.Solvers._boundary_mass_flux!((extrapolated,), (Dirichlet(BP(1, fID:fID), wall_value),),
-            corrected_flux, phi, previous, pressure_flux, 1.0, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
+        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
         @test iszero(corrected_flux[fID])
 
         mdot = FaceScalarField(mesh)

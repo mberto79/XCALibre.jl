@@ -610,7 +610,7 @@ if TB.name === :cpu
         end
         U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
         initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
-        XCALibre.Solvers.compute_DUmDt!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
+        XCALibre.Solvers.material_derivative!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
         @test all(isapprox.(DUmDt.y.values, 10; rtol=1e-10))
 
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81

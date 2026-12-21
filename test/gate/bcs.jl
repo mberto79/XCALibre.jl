@@ -362,8 +362,8 @@ end
                 @test S.ghost_pressure(b0, face, pL, n, 2.0, i) == S.ghost_pressure(zg, face, pL, n, 2.0, i)
                 @test S.ghost_temperature(b0, face, TL, 2.0, i) == S.ghost_temperature(zg, face, TL, 2.0, i)
                 cID = boundary_cellsID[fID]
-                @test S.wall_heat_flux(bs, 0.03, nothing, T, faces, n, δ, cID, fID, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
-                @test S.wall_heat_flux(b0, 0.03, nothing, T, faces, n, δ, cID, fID, 2.0) == 0.0
+                @test S.wall_heat_flux(bs, 0.03, nothing, T, face, cID, i, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
+                @test S.wall_heat_flux(b0, 0.03, nothing, T, face, cID, i, 2.0) == 0.0
             end
         end
     end

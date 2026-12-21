@@ -48,7 +48,7 @@ end
     f = @index(Global)
     if f <= length(bcells)
         c = bcells[f]
-        _on_patch(bcs, f) do bc, i
+        on_patch(bcs, f) do bc, i
             _face_flux!(bc, flux, term, cells, faces, c, f, i) do bc
                 face = BoundaryFace(faces, f, c, i)
                 r = boundary_law(bc, face, patch_data(bc), (; time))
@@ -68,10 +68,10 @@ end
 @inline _times(σ, v) = σ*v
 
 # g(bc, i) for the condition in `bcs` whose patch holds boundary face f, i the face's index in the patch
-@inline _on_patch(g, ::Tuple{}, f) = nothing
-@inline function _on_patch(g, bcs::Tuple, f)
+@inline on_patch(g, ::Tuple{}, f) = nothing
+@inline function on_patch(g, bcs::Tuple, f)
     (; start, stop) = patch_faces(first(bcs))
-    start <= f <= stop ? g(first(bcs), f - start + 1) : _on_patch(g, Base.tail(bcs), f)
+    start <= f <= stop ? g(first(bcs), f - start + 1) : on_patch(g, Base.tail(bcs), f)
 end
 
 # a connection's parent face adds the pair's flux to both faces; elsewhere `law(bc)`, the face's flux or nothing
@@ -85,7 +85,7 @@ end
 @inline _face_flux!(law, bc, flux, term, cells, faces, c, f, i) = _add!(flux, f, law(bc))
 
 # fixes_value of the condition in `bcs` on face f; true where there is none
-@inline _fixes_value(bcs, f) = something(_on_patch((bc, _) -> fixes_value(bc), bcs, f), true)
+@inline _fixes_value(bcs, f) = something(on_patch((bc, _) -> fixes_value(bc), bcs, f), true)
 
 function add_flux!(flux, term::Operator{F,P,S,<:Divergence}, φf) where {F,P,S}
     isempty(requires(term.type.scheme)) || throw(ArgumentError("the face flux of a $(typeof(term.type.scheme)) " *
@@ -100,7 +100,7 @@ end
     F = term.flux[f]
     σF = term.sign*F
     if f <= length(bcells)
-        _on_patch(bcs, f) do bc, i
+        on_patch(bcs, f) do bc, i
             _face_flux!(_ -> σF*φf[f], bc, flux, term, cells, faces, bcells[f], f, i)
         end
     else

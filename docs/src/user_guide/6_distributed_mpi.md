@@ -401,6 +401,11 @@ says so); a steady or Euler run continues exactly as the uninterrupted one. Seri
 the same way. For an exact restart of any run, serial or distributed, use checkpoints
 (`checkpoint=Checkpoint(...)`, `restart=LatestCheckpoint()`, see [Restarting simulations](@ref)).
 
+A checkpoint restarts on any number of ranks, one included: a run on a different count reads every
+part of the checkpoint and takes each cell and face value by its global number, so a case started
+on 2 ranks can continue on 16, or a serial run on a cluster. Restart from OpenFOAM output needs the
+rank count it was written on.
+
 ## Launching
 
 Install MPI.jl's launcher once. It resolves the same MPI binary that the package itself uses:
@@ -734,7 +739,8 @@ round-off, or to the linear-solver tolerance where an equation is solved: the SI
 pressure-based compressible families, `Godunov`, `HeatConduction`, the film (`FilmPISO`) and
 multiphase (`VOFPISO`: `VOF` and `DriftFlux`) solvers, every RANS and LES turbulence model, every
 energy model, rotating zones, sources and `PotentialFlow()`. CPU and GPU backends, periodic patches,
-and results in OpenFOAM's decomposed layout that the usual tools reconstruct.
+results in OpenFOAM's decomposed layout that the usual tools reconstruct, and checkpoints that
+restart on another number of ranks.
 
 This holds because the framework operations exchange what they compute at fixed points (see
 "Halo exchanges" in the contributor guide): a model or algorithm built from them needs no

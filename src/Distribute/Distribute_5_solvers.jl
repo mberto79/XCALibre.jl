@@ -41,7 +41,7 @@ end
 
 # bound-equation seams: PETSc preconditions and keeps its workspace; each solve returns its local residual
 # sums, reduced after the last component with one all-reduce
-Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown) = eqn
+Equations._with_solver(::DistributedMesh, eqn, solver, preconditioner, unknown, region) = eqn
 
 Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(deqn, φ, dir)
 Equations._finish_components(deqn::DistributedEqn, e, results) =

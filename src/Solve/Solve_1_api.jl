@@ -110,6 +110,9 @@ function _workspace(precision::AbstractMixedPrecision, setup, eqn, b)
     MixedWorkspace(precision, setup.solver, setup.preconditioner, _A(eqn), b, eqn.equation.diag_nz)
 end
 
+# a full-precision Krylov solve keeps nothing in its workspace between solves: equations may share one
+shares_workspace(setup::SolverSetup) = setup.precision isa FullPrecision && setup.solver isa Union{Cg,Cgs,Bicgstab,Gmres}
+
 # the preconditioner of a SolverSetup: built on the equation's matrix in full precision, inert
 # under mixed precision, whose workspace builds its own
 set_preconditioner(setup::SolverSetup, eqn, args...) = _set_preconditioner(setup.precision, setup, eqn, args...)
@@ -359,7 +362,7 @@ function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterati
         get_values(get_phi(eqn), component), _b(eqn, component))
     tag = _component_tag(component)
     _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
-        "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(eqn.solver), tag))
+        "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(get_phi(eqn)), tag))
 end
 
 _component_tag(::Nothing) = ""

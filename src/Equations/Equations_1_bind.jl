@@ -133,7 +133,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     sources = (model.sources..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs, region), (), ())
-    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown)
+    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     seam = wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
@@ -325,10 +325,24 @@ _reference(needed, presolve, correctors, phi) = !needed ? nothing :
 
 # serial linear-solver workspace and preconditioner (shared with `preconditioner`, an equation); a
 # distributed mesh solves through PETSc, which has its own (method in Distribute)
-function _with_solver(mesh, eqn, solver, preconditioner, unknown)
+function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     P = isnothing(preconditioner) ? set_preconditioner(solver, eqn) : preconditioner.eqn.preconditioner
-    ModelEquation(eqn.type, eqn.model, eqn.equation, _workspace(solver, eqn, _first_dir(unknown)...), P)
+    ModelEquation(eqn.type, eqn.model, eqn.equation, _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
+
+# one Krylov workspace per solver type, precision, array type and size in a region: its equations solve one at a time
+# and start from their unknowns
+function _shared_workspace(region::Region, setup, eqn, dir...)
+    b = _b(eqn, dir...)
+    Solve.shares_workspace(setup) || return _workspace(setup, eqn, dir...)
+    for e ∈ region.equations
+        e isa Equation && Solve.shares_workspace(e.setup) && typeof(e.setup.solver) == typeof(setup.solver) || continue
+        c = _b(e.eqn, _first_dir(e.unknown)...)
+        typeof(c) == typeof(b) && length(c) == length(b) && return e.eqn.solver
+    end
+    _workspace(setup, eqn, dir...)
+end
+_shared_workspace(::Nothing, setup, eqn, dir...) = _workspace(setup, eqn, dir...)
 
 _like(phi::ScalarField) = similar(phi.values)
 _like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector unknown is not supported"))

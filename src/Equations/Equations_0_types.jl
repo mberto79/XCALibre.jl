@@ -106,10 +106,10 @@ its `grad!` takes without computing the raw one. An
 `ViscousStress` term use. Objects bound with `region=` take its mesh and clock and register their
 geometry refresh with it.
 """
-struct Bindings{K,S,B,N}
+struct Bindings{K,S,N}
     common::K # (; region, mesh, clock), given to every bound object
     schemes::S
-    boundaries::B
+    boundaries # untyped, as Configuration.boundaries
     fields::N
     bound::IdDict{Tuple,AbstractField} # keyed by `_key(b, description)`
 end

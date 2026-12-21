@@ -14,13 +14,13 @@ the region's mesh and clock, whose time the time-dependent boundary values read,
 data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
 gradient.
 """
-struct Grad{S<:AbstractScheme,F,R,I,M,L,B,FB,W,C,G} <: AbstractField
+struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
     field::F
     result::R
     correctors::I
     mesh::M
     limiter::L
-    bcs::B
+    bcs # untyped, as Configuration.boundaries
     buffer::FB
     work::W
     clock::C
@@ -30,7 +30,7 @@ function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
         a(g.work), g.clock, a(g.raw))
-    Grad{S,map(typeof, args)...}(args...)
+    Grad{S}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
 Base.transpose(g::Grad) = T(g)
@@ -64,7 +64,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
     Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer, limiter_work(limiter, mesh), clock, raw)
 end
-Grad{S}(args...) where S = Grad{S,map(typeof, args)...}(args...)
+Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
 _raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
 _raw_buffer(raw, φ, mesh) = raw.buffer

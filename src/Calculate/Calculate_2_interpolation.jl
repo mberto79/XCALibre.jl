@@ -16,10 +16,10 @@ values, which the boundary faces take. Without `bcs` boundary faces take the cel
 mesh and clock, whose time the time-dependent boundary values read, and for a vector its `frame_flux`, which
 `flux!` subtracts; outside a simulation give `mesh` (and `clock`).
 """
-struct FaceView{F,R,B,M,C,FR} <: AbstractField
+struct FaceView{F,R,M,C,FR} <: AbstractField
     field::F
     result::R
-    bcs::B
+    bcs # untyped, as Configuration.boundaries
     mesh::M
     clock::C
     frame::FR

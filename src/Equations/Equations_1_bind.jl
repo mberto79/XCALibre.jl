@@ -9,13 +9,13 @@ description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k
 and solved with `solve!`.
 """
 # mutable: passed by reference, like Bound (inline copies slow native compilation)
-mutable struct Equation{U,E,D,TT,B,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
+mutable struct Equation{U,E,D,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
     const name::Symbol
     const unknown::U
     const eqn::E          # ModelEquation assembled in place
     const seam::D         # the same equation (serial) or its DistributedEqn (distributed mesh)
     const time_term::TT
-    const bcs::B
+    const bcs # untyped, as Configuration.boundaries
     const setup::SS
     const relaxation::R
     const final_relax::F  # relax! factor of the final corrector of a step

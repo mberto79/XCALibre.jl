@@ -134,7 +134,7 @@ end
 # NEW SECTION. Values of an entry
 
 # `m` values of element type `E` (an SVector) of the entry in `r`: `uniform v`, or `nonuniform List<..> [k] (...)` binary or
-# ASCII, or `k{v}`
+# ASCII, or `k{v}`; `m = nothing`, a binary list of any length
 function _entry_values(f, r, ::Type{E}, m) where E
     b, i = f.b, _skip(f.b, first(r))
     _at(b, i, "uniform") && return fill(only(_ascii_values(String(b[i+7:last(r)]), E)), m)
@@ -143,6 +143,7 @@ function _entry_values(f, r, ::Type{E}, m) where E
         if f.binary
             t, n, k, _ = _binary_list(b, i, f.S, f.I)
             _ncomponents(t) == length(E) || error("a List<$t> where elements of $(length(E)) components were expected")
+            m = something(m, n)
             n == m || error("$n values where the mesh has $m")
             k === nothing && return _entry_values(f, i+6+ncodeunits(t):last(r), E, m) # `n{v}`
             raw = Vector{SVector{length(E),f.S}}(undef, m)
@@ -197,6 +198,49 @@ function read_foam_field(path, ::Type{T}, n, l::FoamLayout; cell=true, oriented=
     end
     comps
 end
+
+# NEW SECTION. A case written in parts, read by global number
+
+# a field file's values in written order: its cells, or its internal faces and then those of each patch with values
+function _written_values(path, ::Type{E}; cell) where E
+    f = foam_file(path)
+    v = _entry_values(f, f.d["internalField"], E, nothing)
+    cell && return v
+    bf = f.d["boundaryField"]
+    for k ∈ bf.keys
+        e = bf[k]
+        e isa FoamDict && haskey(e, "value") && append!(v, _entry_values(f, e["value"], E, nothing))
+    end
+    v
+end
+
+# the `n` component arrays (type `T`) of the field files `paths` of a case written in parts, at the cells or faces of
+# global numbers `here`: `parts[i]` the global numbers of part i in written order (`cells`, the `owned` first; `faces`,
+# negative where written flipped, as OpenFOAM's procAddressing); an `oriented` value is negated on a flipped face
+function read_foam_parts(paths, ::Type{T}, n, parts, here; cell, oriented) where T
+    at = zeros(Int, maximum(here; init=0))
+    at[here] = eachindex(here)
+    comps = [Vector{T}(undef, length(here)) for _ ∈ 1:n]
+    found = falses(length(here))
+    for (path, p) ∈ zip(paths, parts)
+        g = cell ? view(p.cells, 1:p.owned) : p.faces
+        vals = _written_values(path, SVector{n,T}; cell)
+        length(vals) >= length(g) || error("$path: $(length(vals)) values where its part numbers $(length(g))")
+        for k ∈ eachindex(g)
+            j = abs(g[k])
+            i = j <= length(at) ? at[j] : 0
+            i == 0 && continue
+            s = oriented && g[k] < 0 ? -one(T) : one(T)
+            foreach(c -> comps[c][i] = s*vals[k][c], 1:n)
+            found[i] = true
+        end
+    end
+    all(found) || error("$(count(!, found)) of the $(cell ? "cells" : "faces") here are in no part of $(dirname(first(paths)))")
+    comps
+end
+
+# a labelList file written by write_foam_labels
+read_foam_labels(path) = Int.(only(FoamMesh._foam_binary(path, :label)))
 
 # NEW SECTION. Time directories
 

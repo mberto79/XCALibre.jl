@@ -75,5 +75,5 @@ initialise_writer(::VTK, dm::DistributedMesh) =
 
 Driver.checkpoint_parts(dm::DistributedMesh) =
     ("processor$(dm.partition.rank)", ["processor$r" for r ∈ 0:dm.partition.nranks-1])
-Driver.global_numbers(dm::DistributedMesh) = (cells=Array(dm.orig_cells), faces=Array(dm.orig_faces))
+Driver.global_numbers(dm::DistributedMesh) = (cells=Array(dm.orig_cells), faces=Array(dm.orig_faces), owned=dm.partition.n_owned)
 

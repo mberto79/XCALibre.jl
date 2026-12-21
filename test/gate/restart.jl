@@ -129,6 +129,28 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
     end
 end
 
+# fields gathered by global cell and face number: the run continues as the straight serial run to round-off
+@testset "a checkpoint restarts on another rank count: 2 -> 1 and 1 -> 2" begin
+    is_distributed(TB) || return
+    c, K = first(Dict(EXTRA)["piso_komega_cn"]), K0
+    rank = D.MPI.Comm_rank(TB.comm)
+    case(tb; kw...) = (cs = c.case(tb; iterations=K + 4, c.kw...); Simulation(cs[1], cs[2]; cs[3]..., kw...))
+    upto(sim, n) = (start_run!(sim); for _ ∈ 1:n; step!(sim); end; finish!(sim))
+    cells(sim, tb) = Dict(n => host_cells(tb, sim.region.domain, sim[n]) for n ∈ (:U, :p, :k, :omega))
+    near(a, b) = all(n -> maxdiff(a[n], b[n]) <= 1e-9*scale(a[n]), keys(a))
+    on2, on1 = shared_dir(), shared_dir()
+    cd(() -> upto(case(TB; checkpoint=Checkpoint(every=Iterations(K))), K), on2)
+    if rank == 0
+        F0 = cd(() -> cells(run!(case(SERIAL)), SERIAL), mktempdir())
+        from2 = cd(() -> run!(case(SERIAL; restart=joinpath(on2, "checkpoints", "$K"))), mktempdir())
+        @test from2.clock.step == K + 4 && near(cells(from2, SERIAL), F0)
+        cd(() -> upto(case(SERIAL; checkpoint=Checkpoint(every=Iterations(K))), K), on1)
+    end
+    F0 = D.MPI.bcast(rank == 0 ? F0 : nothing, TB.comm; root=0)
+    from1 = cd(() -> run!(case(TB; restart=joinpath(on1, "checkpoints", "$K"))), shared_dir())
+    @test from1.clock.step == K + 4 && near(cells(from1, TB), F0)
+end
+
 @testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged; the flux is oriented" begin
     cells = Dict(CELLS)
     write1(name) = finish!(step!(start_run!(case_on(cells[name], 1, nothing; checkpoint=Checkpoint(every=Iterations(1)),

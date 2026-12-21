@@ -35,11 +35,12 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
     const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
     const sourced::Set{Symbol} # fields whose user sources an equation took at bind
+    const pool::IdDict{Any,Any} # key => work array whose values live inside one framework call (pooled)
 end
 Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
     _specialised(numerics, fields, domain, models), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
-    Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}())
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -110,6 +111,11 @@ height, zone masks). With `region = nothing` (an object made outside a simulatio
 """
 on_geometry!(r::Region, f) = (f(); push!(r.refresh, f); nothing)
 on_geometry!(::Nothing, f) = (f(); nothing)
+
+# the region's work array for `key`, made by `make()` once: its values live inside one framework call (the face values
+# of a gradient or a flux, a limiter's work), so the calls that share it never nest; a new one outside a region
+pooled(make, r::Region, key) = get!(make, r.pool, key)
+pooled(make, ::Nothing, key) = make()
 
 # a field the driver predicts at the start of each step under a scheme with a predictor, its predicted values checked
 # against `range` (`nothing`: they keep the sign of the old level; a vector or a flux is not checked)

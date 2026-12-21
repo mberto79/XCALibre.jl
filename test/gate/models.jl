@@ -418,13 +418,15 @@ if TB.name === :cpu
         cellvalues(p) = [p[i] for i ∈ eachindex(γ)]
         @test cellvalues(rans.νω.field) ≈ nu .+ σω .* γ .* kn ./ ωn rtol=1e-12
         @test cellvalues(rans.νk.field) ≈ nu .+ σk .* γ .* kn ./ ωn rtol=1e-12
-        (nueffkL, nueffk, nueffω) = (rans.νkL.result, rans.νk.result, rans.νω.result)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
-        @test all(f -> nueffkL.values[f] ≈ nu && nueffk.values[f] ≈ nu && nueffω.values[f] ≈ nu, wall) # k = kl = 0
         c = LKEM.boundary_cellsID[inlet]
-        @test nueffk.values[inlet] ≈ nu .+ σk .* γ[c] .* k ./ ω rtol=1e-12
-        @test nueffω.values[inlet] ≈ nu .+ σω .* γ[c] .* k ./ ω rtol=1e-12
-        @test nueffkL.values[inlet] ≈ nu .+ σkL .* sqrt(kl) .* y[c] rtol=1e-12
+        # the three diffusivities share one face buffer: each is checked right after its interpolation
+        for (ν, boundary) ∈ ((rans.νk, nu .+ σk .* γ[c] .* k ./ ω), (rans.νω, nu .+ σω .* γ[c] .* k ./ ω),
+                (rans.νkL, nu .+ σkL .* sqrt(kl) .* y[c]))
+            interpolate!(ν)
+            @test all(f -> ν.result.values[f] ≈ nu, wall) # k = kl = 0
+            @test ν.result.values[inlet] ≈ boundary rtol=1e-12
+        end
         # the production per unit νt S² = 2 dev(S):dev(S) is the double contraction 2∇U:dev(S), not a matrix product
         Pk = cellvalues(rans.S2)
         Sd(g) = 0.5*(g + g') - tr(g)/3*I

@@ -66,7 +66,7 @@ read_ghosts!(mesh, J::ScaledJump) = read_ghosts!(mesh, J.jump)
 read_ghosts!(mesh, J::JumpSum) = foreach(j -> read_ghosts!(mesh, j), J.jumps)
 
 _grad_result(::AbstractJump, mesh) = VectorField(mesh)
-_grad_buffer(::AbstractJump, mesh) = nothing
+face_work(region, ::AbstractJump, mesh=nothing) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
 specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
 _grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =

@@ -97,8 +97,7 @@ function setup(algorithm::VOFPISO, state)
     rho2_val = phases[secondary].rho
     mu1_val  = dynamic_viscosity(phases[main])
 
-    rho1f = FaceScalarField(mesh); initialise!(rho1f, rho1_val)
-    rho2f = FaceScalarField(mesh); initialise!(rho2f, rho2_val)
+    rho_sum = TF(rho1_val) + TF(rho2_val) # ρ₁ + ρ₂ of the drift stress
 
     ∇alpha  = Grad(alpha, schemes.alpha; region=state.region, bcs=boundaries.alpha, buffer=alphaf)
     ∇alphaf = FaceVectorField(mesh)
@@ -128,13 +127,13 @@ function setup(algorithm::VOFPISO, state)
     phirf  = FaceScalarField(mesh)
     Hv     = VectorField(mesh)
     Uface  = FaceView(U; region=state.region, bcs=boundaries.U, buffer=model.flow.Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, Hv))
     rD     = ScalarField(mesh)
 
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff,
         divHv, phi_gf, mules, gh, ghf, gradU, U_eqn, p_eqn, ∇p_rgh,
         div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
-        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho_sum, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
         p_jump, body_jump, balanced, correction)
 end
@@ -156,7 +155,7 @@ end
 function iterate!(solver::Bound{<:VOFPISO})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
-        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho1f, rho2f, ∇alpha,
+        pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho_sum, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
     (; sources, flux) = mules.transport
     (; nuf, rho, rhof) = model.material
@@ -201,7 +200,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
-        drift_stress_divergence!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho1f, rho2f, mixture.Urf)
+        drift_stress_divergence!(mesh, mixture.div_slip_momentum, alphaf, rhof, rho_sum, mixture.Urf)
 
     isnothing(p_eqn.correction) || grad!(p_eqn.grad) # Ψ of this step's ρ, α and κ
     face_term!(mesh, pressure_force_face, jump_flux, boundaries.p_rgh, balanced) # A_f ∂J/∂n of Δp_rgh + gh_f Δρ + σκ_f Δα
@@ -409,11 +408,11 @@ end
 turbulent_dispersion!(Ur, alpha, ∇alpha, ::Union{Nothing,Declared{<:Laminar}}, Sc_t) = nothing
 
 # ∇⋅(c (U_r⋅S) U_r)/V per cell, c = α(1 - α)(ρ₁ + ρ₂)/ρ on the faces: the drift stress of the mixture momentum
-function drift_stress_divergence!(mesh, vector::VectorField, alphaf, rhof, rho1f, rho2f, Urf)
+function drift_stress_divergence!(mesh, vector::VectorField, alphaf, rhof, rho_sum, Urf)
     A, n, V = mesh.faces.area, mesh.faces.normal, mesh.cell_volume
     surface_sum!(vector, mesh) do f, s, i, j
         u, α = Urf[f], alphaf[f]
-        c = α*(1 - α)*(rho1f[f] + rho2f[f])/(rhof[f] + eps(α))
+        c = α*(1 - α)*rho_sum/(rhof[f] + eps(α))
         (c*(u⋅n[f])*A[f]*s)*u
     end
     foreach_cell(i -> vector[i] = vector[i]/V[i], vector)

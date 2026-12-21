@@ -85,7 +85,7 @@ function setup(algorithm::SIMPLEFamily, state)
     rD = ScalarField(mesh)
     rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U)
+    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, Hv))
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     div_Hv = Div(mdotf; mesh, result=divHv)
     consistent = algorithm isa SIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)

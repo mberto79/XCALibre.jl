@@ -9,7 +9,7 @@ struct LSQGeometry{T} # G⁻¹ per cell, a SymmetricTensorField
 end
 Adapt.@adapt_structure LSQGeometry
 
-_lsq_geometry(mesh) = LSQGeometry(SymmetricTensorField(mesh))
+_lsq_geometry(mesh, region) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh)); g)
 
 @inline _lsq_weight(d2::T) where T = d2 > zero(T) ? inv(d2) : zero(T)
 

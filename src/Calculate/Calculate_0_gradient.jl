@@ -8,10 +8,10 @@ export grad!, source!
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
 computes and limits it. A raw gradient has `limiter=NoLimiter()`; a limited gradient bound over the
 raw gradient `raw` of the same field limits a copy of it, so the field's gradient is computed once. `buffer` is the
-face field the boundary values are written to (a new one if not given); with `bcs=Prefilled()` the
-caller fills it and `grad!` uses it as it is. With `region=` (inside a simulation) the gradient takes
-the region's mesh and clock, whose time the time-dependent boundary values read, and its mesh-derived
-data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
+face field the boundary values are written to (if not given, the region's face work array, whose values
+last only until `grad!` returns); with `bcs=Prefilled()` the caller fills it and `grad!` uses it as it is.
+With `region=` (inside a simulation) the gradient takes the region's mesh and clock, whose time the
+time-dependent boundary values read, and its mesh-derived data is refreshed by `update_geometry!`; outside one give `mesh` (and `clock`). `∇φ.result` holds the
 gradient.
 """
 struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
@@ -46,28 +46,26 @@ struct Prefilled end
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
 _grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
-function _grad_correctors(::Type{LeastSquares}, mesh, region)
-    g = _lsq_geometry(mesh)
-    on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh))
-    g
-end
+# G⁻¹ is of the mesh only: one per region, refreshed with its geometry
+_grad_correctors(::Type{LeastSquares}, mesh, region::Region) =
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region).Ginv, region.bound, (LSQGeometry,)))
+_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing) = _lsq_geometry(mesh, nothing)
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
-_grad_buffer(::ScalarField, mesh) = FaceScalarField(mesh)
-_grad_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 
 function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
-        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, mesh),
+        limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, region, mesh),
         clock=region_clock(region, mesh))
     S = typeof(scheme)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
-    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer, limiter_work(limiter, mesh), clock, raw)
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer,
+        pooled(() -> limiter_work(limiter, mesh), region, (limiter_work, typeof(limiter))), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
-_raw_buffer(::Nothing, φ, mesh) = _grad_buffer(φ, mesh)
-_raw_buffer(raw, φ, mesh) = raw.buffer
+_raw_buffer(::Nothing, φ, region, mesh) = face_work(region, φ, mesh)
+_raw_buffer(raw, φ, region, mesh) = raw.buffer
 
 # the gradient scheme and limiter of a field's `Schemes`, until gradients bind by field name
 Grad(φ, schemes::Schemes; bcs, kw...) =

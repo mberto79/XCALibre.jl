@@ -29,7 +29,7 @@ using XCALibre.Discretise: bind_patches, OrientedFace, CellPair, connection, con
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate
-using XCALibre.Calculate: atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
+using XCALibre.Calculate: face_work, atomic_min!, atomic_max!, connection_loop!, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
     convected_value,
     check_shift_perpendicular
 using XCALibre.Equations

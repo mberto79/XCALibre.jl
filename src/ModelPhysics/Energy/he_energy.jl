@@ -45,10 +45,10 @@ update!(::Bound{<:TotalEnergy}) = nothing
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
     hef=work_field(FaceScalarField; units=SI.specific_energy),
-    Tf=work_field(FaceScalarField; units=SI.temperature), K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
+    K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
     rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
-dependencies(::Type{<:HeEnergy}) = (:U, :p, :rho, :mdotf, :mueff, :gammaf, :Pr)
+dependencies(::Type{<:HeEnergy}) = (:U, :Uf, :p, :rho, :mdotf, :mueff, :gammaf, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 
 function setup(m::HeEnergy, state)
@@ -66,7 +66,7 @@ function setup(m::HeEnergy, state)
         Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
-    gradU = bind!(region, grad(state.U))
+    gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
     (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=ModelFramework.params(region.models.material))
 end

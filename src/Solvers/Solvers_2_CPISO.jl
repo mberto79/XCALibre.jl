@@ -14,7 +14,7 @@ function setup(algorithm::CPISO, state)
     (; Uf, pf) = model.flow
     S = StrainRate(gradU, transpose(gradU), U)
     Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U)
+    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, base.Hv))
     div_Hv = Div(mdotf; mesh, result=divHv)
     pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
     rDf = FaceScalarField(mesh)

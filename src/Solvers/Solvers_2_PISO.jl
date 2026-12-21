@@ -32,7 +32,7 @@ function setup(algorithm::PISO, state)
     Hv = VectorField(mesh)
     rD = ScalarField(mesh)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.flow.Uf)
-    Hvface = FaceView(Hv; region, bcs=boundaries.U)
+    Hvface = FaceView(Hv; region, bcs=boundaries.U, buffer=face_work(region, Hv))
     div_Hv = Div(mdotf; mesh, result=divHv)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end

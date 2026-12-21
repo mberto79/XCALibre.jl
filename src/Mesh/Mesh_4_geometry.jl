@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction, cell_normals!
+export orient_faces!, compute_geometry!, radial_direction, tangential, cell_normals!
 
 # NEW SECTION. Face orientation
 
@@ -227,8 +227,10 @@ end
 _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
     ((face.ownerCells[1], 1), (face.ownerCells[2], -1))
 
+# the part of `v` tangential to the plane of unit normal `n`
+@inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
-@inline radial_direction(r, a) = (ρ = r - (r⋅a)*a; iszero(ρ) ? ρ : normalize(ρ))
+@inline radial_direction(r, a) = (ρ = tangential(r, a); iszero(ρ) ? ρ : normalize(ρ))
 
 """
     cell_normals!(n, mesh)
@@ -244,7 +246,7 @@ function cell_normals!(n, mesh)
 end
 
 function _newell_normal(r, cell_nodes, nodes)
-    n = zero(nodes[cell_nodes[first(r)]].coords)
+    n = zero(fieldtype(eltype(nodes), :coords))
     if length(r) >= 3
         prev = cell_nodes[last(r)]
         for k ∈ r

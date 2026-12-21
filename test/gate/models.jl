@@ -328,6 +328,15 @@ if TB.name === :cpu
         test_model(TotalEnergy(), () -> godunov(TB; iterations=4))
     end
 
+    @testset "every built-in source passes test_source" begin
+        RF = XCALibre.ReferenceFrames
+        frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
+        for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
+                (RF.RothalpyWork(nothing, frame), :he, () -> compressible(TB; iterations=4)))
+            test_source(src; field, case)
+        end
+    end
+
     @testset "schedule independence: bound! and the MFaceBased limiter" begin
         n = length(BND_PHI)
         @test any(BND_PHI[i] < 0 && any(j -> BND_PHI[j] < 0, nbrs(BND, i)) for i ∈ 1:n)

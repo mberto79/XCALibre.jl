@@ -226,7 +226,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 @inline face_value(r::Mixed, φP, face) = (d = face.delta; (r.v*d + r.b*φP)/(r.a*d + r.b))
 @inline face_value(::Union{DiffusiveFlux,LaggedValue}, φP, face) = φP
 @inline face_value(::Tangential, φP::Number, face) = φP
-@inline face_value(::Tangential, UP::SVector, face) = (n = face.normal; UP - (UP⋅n)*n)
+@inline face_value(::Tangential, UP::SVector, face) = tangential(UP, face.normal)
 
 # a condition may override the face value of its response
 @inline face_value(bc, r, φP, face) = face_value(r, φP, face)

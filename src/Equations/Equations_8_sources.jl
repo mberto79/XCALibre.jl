@@ -7,7 +7,7 @@ function bind_sources(region, name, phi, bindings, N)
     b = something(bindings, Bindings(region))
     owner = field_owner(region.models, name)
     bound = filter(!isnothing, map(s -> bind_source(s, region, b, phi, N, owner), srcs))
-    (map(first, bound), Tuple(g for x ∈ bound for g ∈ last(x)))
+    (map(first, bound), Tuple(unique(objectid, (g for x ∈ bound for g ∈ last(x)))))
 end
 bind_sources(::Nothing, name, phi, bindings, N) = ((), ())
 
@@ -54,7 +54,8 @@ function dependency(n::Union{Symbol,Lagged}, region, b, reader)
         "lacks; it has " * join(keys(region.fields), ", ")))
     (f, false)
 end
-# the gradient its owner binds and refreshes (an algorithm's), else one of the reader's own, which it refreshes
+# the gradient its owner binds and refreshes (an algorithm's), else the one its readers share, each refreshing it before
+# it reads (correct whatever their order)
 function dependency(d::GradDescription{Symbol}, region, b, reader)
     φ = get(region.fields, d.field, nothing)
     φ isa Union{ScalarField,VectorField} || throw(ArgumentError("$(nameof(typeof(reader))) reads grad(:$(d.field)), " *
@@ -62,7 +63,8 @@ function dependency(d::GradDescription{Symbol}, region, b, reader)
         join((n for (n, f) ∈ pairs(region.fields) if f isa Union{ScalarField,VectorField}), ", ")))
     g = grad(φ; d.limited)
     found = _find(b, g)
-    isnothing(found) ? (bound_grad(b, g), true) : (found, false)
+    isnothing(found) || return (found, false)
+    (get!(() -> bound_grad(b, g), b.bound, (:reader, _key(b, g)...)), true)
 end
 
 # NEW SECTION: sources of a field solved outside an Equation

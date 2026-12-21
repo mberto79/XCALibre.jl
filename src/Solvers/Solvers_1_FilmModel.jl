@@ -210,8 +210,6 @@ end
 
 # NEW SECTION: film geometry and fields
 
-# the tangential part of v on a surface of normal n
-@inline tangential(v, n) = v - (v ⋅ n)*n
 # the normal n turned against gravity G
 @inline against(G, n) = G ⋅ n > zero(n[1]) ? -n : n
 
@@ -220,7 +218,7 @@ function film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, G)
     cell_normals!(surfaceNormal, mesh)
     foreach_cell(surfaceNormal) do i
         n = against(G, surfaceNormal[i])
-        t = G - (G ⋅ n)*n
+        t = tangential(G, n)
         surfaceNormal[i] = n
         gravityTangent[i] = sqrt(t ⋅ t) <= eps(one(t[1])) ? zero(G) : t
     end
@@ -388,7 +386,7 @@ end
 
 # shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx, on wetted interior faces thicker than h_crit
 @inline capillary_time_step(f, c1, c2, δ, faces, hf, wf, rho, σ, h_crit) =
-    c1 != c2 && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / (4 * pi^2 * σ * max(hf[f], h_crit))) :
+    c1 != c2 && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / ((2 * oftype(δ, π))^2 * σ * max(hf[f], h_crit))) :
     oftype(hf[f], Inf)
 
 # U = H/a_P + h rD ∇_s P / ρ on the surface, with the hydrostatic and surface-tension pressures

@@ -25,8 +25,9 @@ function validate_boundary_coverage(field_name, assigned_bcs, boundaries)
     ))
 end
 
-# each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh float type
-bind_patches(BCs, mesh) = Any[bind_patch(bc, mesh) for bc ∈ BCs]
+# each BC with its patch name swapped for the patch's index and faces in `mesh`, its value in the mesh float type; in
+# patch order, so the conditions of several fields pair patch by patch
+bind_patches(BCs, mesh) = sort!(Any[bind_patch(bc, mesh) for bc ∈ BCs]; by=patch_index)
 
 function bind_patch(bc, mesh)
     check_bc(bc)

@@ -82,7 +82,7 @@ function row(m::YPlus, region)
     τ = _traction(s, region, m.patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, m.patch)))
     τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
     yplus = PatchField(region, m.patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
-        d.faces.delta[fID]*sqrt(norm(t - (t ⋅ n)*n))/nu[d.owner[fID]]))
+        d.faces.delta[fID]*sqrt(norm(tangential(t, n)))/nu[d.owner[fID]]))
     s.last[] = yplus
     (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
 end

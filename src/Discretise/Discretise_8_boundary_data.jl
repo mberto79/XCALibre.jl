@@ -1,4 +1,4 @@
-export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value
+export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
 
 # NEW SECTION: the contract of a boundary condition
 
@@ -25,7 +25,7 @@ end
 
 contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
+    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, fixes_value, upwind_biased, foam_patch_type))
 
 # NEW SECTION: dependencies and hooks of a boundary condition
 
@@ -34,7 +34,8 @@ contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(depe
 
 The fields the law and hooks of `bc` read, as `(name = :field, ...)` or `(:field, ...)`. Bind resolves them
 by field name into the `data` that `boundary_law`, `prepare!` and the cell hooks receive. Define it on the
-type (or the instance); default none. A BC with dependencies is applied in launches of its own.
+type (or the instance); default none. A BC whose law reads its data is applied in launches of its own; one whose data
+only its cell hooks read defines `law_reads_data(::Type{<:MyBC}) = false` and stays in the shared kernel.
 """
 dependencies(::Type{<:AbstractBoundary}) = ()
 
@@ -200,11 +201,15 @@ end
 _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
     which(setup, Tuple{typeof(bc),Any}) !== which(setup, Tuple{AbstractBoundary,Any})
 
-# a BC with data is applied in launches of its own; the others share one kernel
-depends(bc) = !(patch_data(bc) isa Nothing)
+# a BC whose law reads its data is applied in launches of its own; the others share one kernel, without their data
+# (read by the cell hooks only), so its arguments do not grow
+law_reads_data(::Type{<:AbstractBoundary}) = true
+law_reads_data(bc) = law_reads_data(typeof(bc))
+depends(bc) = !(patch_data(bc) isa Nothing) && law_reads_data(bc)
 shared(::Tuple{}) = ()
 shared(t::Tuple) = (_shared(first(t))..., shared(Base.tail(t))...)
-@inline _shared(bc) = depends(bc) ? () : (_unbound(bc),)
+@inline _shared(bc) = depends(bc) ? () : (_law_view(bc),)
+@inline _law_view(bc) = patch_data(bc) isa Nothing ? _unbound(bc) : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
 # the type-level part of check_bound, at every launch: free for a BC without dependencies
 @inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(
     "$(nameof(typeof(bc))) on patch $(patch_index(bc)) reads fields it was not bound to; see `bind_data`"))

@@ -73,7 +73,7 @@ function _bc_checks(bc, vector, user, schemes, TF)
         _fill!(φ, φP)
         @test all(_finite, _assembled(mesh, s, mdotf, sp, φ, bcs, clock))
     end
-    c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], data, step)
+    c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], law_reads_data(b) ? data : nothing, step)
     c === nothing || @testset "constant solution kept" begin
         mdotf.values .= zero(TF)
         sp.values .= zero(TF)

@@ -345,6 +345,21 @@ if TB.name === :cpu
         surface_sum!((f, s, i, j) -> (φ[j], φ[j]), (hi, lo), mesh; op=(max, min), init=identity)
         around(i) = [φ.values[i]; [φ.values[c == i ? d : c] for k ∈ mesh.cells[i].faces_range for (c, d) ∈ (mesh.faces[mesh.cell_faces[k]].ownerCells,)]]
         @test hi.values == maximum.(around.(eachindex(φ.values))) && lo.values == minimum.(around.(eachindex(φ.values)))
+        nb = [count(==(i), mesh.boundary_cellsID) for i ∈ eachindex(N.values)]
+        surface_sum!((f, s, i, j) -> 1.0, N, mesh; boundary=nothing) # interior faces only
+        @test N.values == [length(c.faces_range) for c ∈ mesh.cells]
+        surface_sum!((f, s, i, j) -> 1.0, N, mesh; boundary=(f, s, i, j) -> 10.0)
+        @test N.values == [length(c.faces_range) for c ∈ mesh.cells] .+ 10nb
+    end
+
+    @testset "map_patches!: each boundary face by the condition of its patch, interior faces untouched" begin
+        mesh = test_mesh_2d(5, 4)
+        bcs = bind_patches((φ=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), mesh).φ
+        φf = FaceScalarField(mesh); φf.values .= 2.0
+        XCALibre.Calculate.map_patches!((bc, v, f) -> bc isa Dirichlet ? v + bc.value : -v, φf, bcs, mesh)
+        left = mesh.boundaries[findfirst(b -> b.name == :left, mesh.boundaries)].IDs_range
+        nbf = length(mesh.boundary_cellsID)
+        @test all(==(3.0), φf.values[left]) && all(==(-2.0), φf.values[setdiff(1:nbf, left)]) && all(==(2.0), φf.values[nbf+1:end])
     end
 
     @testset "normal gradient of a linear field: (a⋅n)|S| on every face of an orthogonal mesh" begin

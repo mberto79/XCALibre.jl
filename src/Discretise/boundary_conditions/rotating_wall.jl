@@ -31,6 +31,7 @@ function RotatingWall(name::Symbol; centre, axis, rpm=nothing, omega=nothing)
     (rpm === nothing) == (omega === nothing) && throw(ArgumentError("RotatingWall takes one of `omega` (rad/s) and `rpm`"))
     has_units(rpm) && throw(ArgumentError("RotatingWall: `rpm` is a number of revolutions per minute; give a quantity as `omega` (omega=100u\"rpm\")"))
     length(centre) == 3 && length(axis) == 3 || throw(ArgumentError("RotatingWall: give `centre` and `axis` as 3-vectors"))
+    iszero(axis) && throw(ArgumentError("RotatingWall: `axis` is zero"))
     RotatingWall(name, RotatingWallValue(centre, normalize(SVector{3}(float.(axis))), omega === nothing ? InSI(2π*rpm/60) : omega))
 end
 

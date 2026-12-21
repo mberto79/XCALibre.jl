@@ -13,9 +13,12 @@ function delta!(Δ, mesh, bcs)
     foreach_cell(i -> Δ[i] = (V[i]/distance)^power, Δ)
 end
 
-delta_scaling(mesh::Mesh2, bcs) = (F = value_type(mesh); (one(F), F(0.5))) # XCALibre's 2D "flat" mesh
+# by the dimension, so a distributed mesh keeps its global reductions
+delta_scaling(mesh, bcs) = delta_scaling(Val(_mesh_dim(mesh)), mesh, bcs)
+delta_scaling(::Val{2}, mesh, bcs) = (F = value_type(mesh); (one(F), F(0.5))) # XCALibre's 2D "flat" mesh
 
-function delta_scaling(mesh::Mesh3, bcs)
+# every cell of a one-cell-thick mesh touches both Empty planes, so a rank's extent along their normal is the thickness
+function delta_scaling(::Val{3}, mesh, bcs)
     F = value_type(mesh)
     i = findfirst(bc -> bc isa Empty, bcs)
     isnothing(i) && return one(F), F(1/3)

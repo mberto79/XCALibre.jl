@@ -37,7 +37,6 @@ restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 # fields, equations and the turbulence model shared by SIMPLE and PISO
 function incompressible_setup(algorithm, state)
     (; model, config) = state
-    petsc_options = get(state, :petsc_options, nothing)
     (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
     mesh = model.domain
@@ -53,11 +52,11 @@ function incompressible_setup(algorithm, state)
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
     U_eqn = Equation(U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
-        bindings, petsc_options)
+        bindings)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
-        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, petsc_options)
+        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p)
 
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,

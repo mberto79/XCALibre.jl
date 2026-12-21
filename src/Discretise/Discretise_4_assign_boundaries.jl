@@ -36,7 +36,10 @@ function bind_patch(bc, mesh)
     i = findfirst(b -> b.name == name, boundaries)
     i === nothing && error(""""$name" is not a recognised boundary name""")
     bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
-    hasproperty(bc, :value) ? (@set bc.value = convert_value(_own_element(value_type(mesh), bc.value), bc.value)) : bc
+    hasproperty(bc, :value) || return bc
+    _naming_patch(bc, mesh, "") do
+        @set bc.value = convert_value(_own_element(value_type(mesh), bc.value), bc.value)
+    end
 end
 # the element of a value in its own shape (a 3-vector or a number); `specialise` then fits it to its field
 _own_element(F, v::AbstractVector) = SVector{3,F}
@@ -74,13 +77,16 @@ specialise(bcs, φ, mesh, name=:field) = bcs
 specialise(bcs::NamedTuple, fields::NamedTuple, mesh) =
     NamedTuple{keys(bcs)}(map(k -> haskey(fields, k) ? specialise(bcs[k], fields[k], mesh, k) : bcs[k], keys(bcs)))
 _specialise(bcs, ::Nothing, mesh, name) = bcs
-_specialise(bcs, E, mesh, name) = map(bcs) do bc
+_specialise(bcs, E, mesh, name) = map(bc -> _naming_patch(() -> specialise(bc, E), bc, mesh, " on field `$name`"), bcs)
+
+# a BoundaryValueError of `f()` as an error naming the BC and its patch
+function _naming_patch(f, bc, mesh, on)
     try
-        specialise(bc, E)
+        f()
     catch e
         e isa BoundaryValueError || rethrow()
         patch = _patch_name(bc.patch, get_boundaries(mesh.boundaries))
-        throw(ArgumentError("$(nameof(typeof(bc)))(:$patch) on field `$name`: a value $(e.value) does not fit a field of $(e.E)"))
+        throw(ArgumentError("$(nameof(typeof(bc)))(:$patch)$on: a value $(e.value) does not fit a field of $(e.E)"))
     end
 end
 

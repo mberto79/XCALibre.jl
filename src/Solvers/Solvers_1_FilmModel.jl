@@ -253,7 +253,7 @@ function update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, 
     interpolate!(mesh, Uf, U)
     correct_boundaries!(mesh, Uf, U, UBCs, time)
     flux!(mesh, mdotf, Uf)
-    map_patches!((bc, F, f) -> film_boundary_flux(bc, F), mdotf, hBCs, mesh)
+    map_patches!((bc, F, f) -> admitted_flux(bc, F), mdotf, hBCs, mesh)
     wetted_flux!(mesh, filmVelocityFlux, mdotf, w, wf)
     foreach_face(phif) do f
         F = filmVelocityFlux[f]*hf[f]
@@ -304,9 +304,9 @@ nonnegative!(h) = @. h = ifelse(h < zero(h), zero(h), h)
 # NEW SECTION: film fluxes at the boundaries
 
 # film flux through a boundary: as computed where h is fixed, none through walls and symmetry planes, outflow elsewhere
-@inline film_boundary_flux(::AbstractDirichlet, F) = F
-@inline film_boundary_flux(::Union{Wall,Symmetry}, F) = zero(F)
-@inline film_boundary_flux(bc, F) = max(F, zero(F))
+@inline admitted_flux(::AbstractDirichlet, F) = F
+@inline admitted_flux(::Union{Wall,Symmetry}, F) = zero(F)
+@inline admitted_flux(bc, F) = max(F, zero(F))
 
 # where h is fixed, a correction flux does not reverse the reference flux and the total flux keeps its sign
 @inline limit_correction(::AbstractDirichlet, F, ref) = ifelse(ref < zero(ref), min(F, -ref), ifelse(ref > zero(ref), max(F, -ref), zero(F)))
@@ -341,7 +341,7 @@ function film_flux!(mesh, phif, filmSurfaceFlux, Df, h_eqn, hf, w, wf, hBCs)
     convection = find_term(Divergence, h_eqn)
     face_term!(mesh, phif, film_face_flux, (), phif, convection, filmSurfaceFlux, Df, h_eqn.unknown, hf, hBCs, mesh.cells)
     wetted_flux!(mesh, phif, phif, w, wf)
-    map_patches!((bc, F, f) -> film_boundary_flux(bc, limit_total(bc, F, convection.flux[f])), phif, hBCs, mesh)
+    map_patches!((bc, F, f) -> admitted_flux(bc, limit_total(bc, F, convection.flux[f])), phif, hBCs, mesh)
 end
 
 @inline function film_face_flux(f, c1, c2, δ, faces, phif, convection, S, Df, h, hf, hBCs, cells)

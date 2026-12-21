@@ -345,7 +345,7 @@ end
 @inline wall_heat_flux(bc_T, kf, T, face, time) =
     heat_flux(bc_T, boundary_law(bc_T, face, patch_data(bc_T), (; time)), kf, T[face.cell], face)
 @inline heat_flux(bc, r::DiffusiveFlux, kf, TP, face) = oftype(kf, r.q)
-@inline heat_flux(bc, r, kf, TP, face) = kf*something(normal_gradient(bc, r, TP, face), zero(kf))
+@inline heat_flux(bc, r, kf, TP, face) = kf*oftype(kf, something(normal_gradient(bc, r, TP, face), zero(kf)))
 @inline heat_flux(bc, ::Nothing, kf, TP, face) = zero(kf)
 
 # NEW SECTION: acoustic Courant number

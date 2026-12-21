@@ -361,7 +361,7 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf_prep, kappa, kappaf
 end
 
 # the hydrostatic head g⋅x at the points x (cell or face centres)
-head!(gh, g, x) = foreach_cell(i -> gh[i] = g⋅x[i], gh)
+head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
 
 # NEW SECTION: MULES
 

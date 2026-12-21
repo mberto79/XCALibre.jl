@@ -25,20 +25,23 @@ end
 struct Uniform{T}
     value::T
 end
-Uniform(x::Type{T}) where T = Uniform{Type{T}}(x)
 Adapt.@adapt_structure Uniform
+# a type argument (`convert.(Float32, φ)`) as a field-free struct: a `Type` field is not isbits
+struct UniformType{T} end
+Uniform(::Type{T}) where T = UniformType{T}()
 _unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
 _unref(x::Base.RefValue) = Uniform(x[])
 _unref(x) = x
 
 @inline _bceval(x::Number, i) = x
 @inline _bceval(x::Uniform, i) = x.value
+@inline _bceval(::UniformType{T}, i) where T = T
 @inline _bceval(bc::Broadcast.Broadcasted, i) = bc.f(_bcargs(bc.args, i)...)
 @inline _bceval(x, i) = @inbounds x[i]
 @inline _bcargs(args::Tuple, i) = (_bceval(first(args), i), _bcargs(Base.tail(args), i)...)
 @inline _bcargs(::Tuple{}, i) = ()
 
-_check_lengths(n, x::Union{Number,Uniform}) = nothing
+_check_lengths(n, x::Union{Number,Uniform,UniformType}) = nothing
 _check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing
 _check_lengths(n, bc::Broadcast.Broadcasted) = foreach(a -> _check_lengths(n, a), bc.args)
 _check_lengths(n, x) = length(x) == n ||

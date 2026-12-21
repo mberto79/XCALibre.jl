@@ -169,10 +169,10 @@ function _bind(region, algorithm, options, launch, transient, mode)
     Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}((region.equations...,))
 end
 
-# per-equation PETSc options name the equations of the region
+# per-equation PETSc options name an equation of the region or one with its own solver settings (the wall distance)
 _check_petsc_keys(o, region) = nothing
 function _check_petsc_keys(o::NamedTuple, region)
-    names = (:all, (e.name for e ∈ region.equations if hasproperty(e, :name))...)
+    names = unique((:all, keys(region.numerics.solvers)..., (e.name for e ∈ region.equations if hasproperty(e, :name))...))
     bad = setdiff(keys(o), names)
     isempty(bad) || throw(ArgumentError("petsc_options: no equation named $(join(bad, ", ")); give one of $(join(names, ", "))"))
 end

@@ -89,9 +89,10 @@ function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
 end
 
 # the step and the Courant numbers it was set from are carried to the next step
-checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant)
+checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant, c.mean_courant)
 function restore_state!(c::TimeStepControl, data::NamedTuple)
     c.dt, c.max_rate, c.courant = data.dt, data.max_rate, data.courant
+    c.mean_courant = get(data, :mean_courant, c.mean_courant) # older checkpoints hold none
     nothing
 end
 
@@ -270,7 +271,7 @@ function row(m::Courant, region)
         ntuple(identity, length(c.criteria)), c.criteria)
     NamedTuple{_flat(names)}(_flat(map(tuple, c.courant, c.mean_courant)))
 end
-row_units(m::Courant, region) = NamedTuple{keys(row(m, region))}(map(_ -> SI.dimensionless, row(m, region)))
+row_units(m::Courant, region) = map(_ -> SI.dimensionless, row(m, region))
 
 # `InterfaceCo` gives `interface`
 courant_kind(c::CourantCriterion) = Symbol(lowercase(replace(string(nameof(typeof(c))), r"Co$" => "")))
@@ -284,6 +285,7 @@ function with_courant(monitors, ctrl, output)
     !isnothing(output) && _courant_default(ctrl) && !any(m -> m isa Courant, ms) ? (bound..., Courant(; control=ctrl)) : bound
 end
 _bind_courant(m, ::Nothing) = throw(ArgumentError("Courant() reads the time-step control of a transient run"))
-_bind_courant(m, ctrl) = @set m.control = ctrl
+_bind_courant(m, ctrl) = _courant_default(ctrl) ? (@set m.control = ctrl) : throw(ArgumentError(
+    "Courant(): this run computes no Courant numbers (an algorithm without Courant criteria, or one that reports none at a fixed dt)"))
 _courant_default(::Nothing) = false
 _courant_default(c::TimeStepControl) = !isempty(c.criteria) && (c.monitor || !isnothing(c.mode))

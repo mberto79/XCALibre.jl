@@ -8,7 +8,7 @@ struct DdtCorrection{T,U,R,M,C,V,W,S,K,P,F}
     rho0::R     # old levels of the Time coefficient
     m0::M       # old fluxes: of the mass flux, or of the volume flux
     coefficients::C # (rD·ρ, old(ρ, k)..., face rD·ρᵏ, old face densities of a mass flux); `nothing`: unit density
-    w::V        # scratch: rD·Σₖ aₖρᵏUᵏ/Δt
+    w::V        # rD·Σₖ aₖρᵏUᵏ/Δt
     wf::W
     phiw::S     # flux of the face-interpolated w
     phi::S
@@ -44,7 +44,9 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
         append!(parents, IDs_range); append!(partners, Array(face_map))
     end
     backend = _get_backend(mesh)
-    DdtCorrection(s, levels(time_term.phi), rhos, m0, coefficients, VectorField(mesh),
-        FaceVectorField(mesh), FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
+    U = time_term.phi
+    # wf and phi live inside one call (ddt_coefficients!, ddt_correction!); phiw is read by every corrector
+    DdtCorrection(s, levels(U), rhos, m0, coefficients, VectorField(mesh),
+        Calculate.face_work(region, U, mesh), FaceScalarField(mesh), Calculate.face_work(region, U.x, mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)), frame_flux(region))
 end

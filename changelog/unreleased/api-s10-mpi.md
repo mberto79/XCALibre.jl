@@ -3,4 +3,4 @@
 * added: `MULES(ψ; region, bcs, bounds, sources)` and `mules!(m, ϕ, ϕL, ϕA)` in Equations: bounded explicit transport with Zalesak's limiter, `LocalExtrema` or fixed bounds, distributed.
 * changed: `reconstruct!` exchanges its result; `interpolate!` and face operations fill the ghosts of a `Div` they read; `relax!` is pointwise and exchanges nothing.
 * changed: A vector solve exchanges its result in one message after all components; SIMPLE takes 6 exchanges and 3 all-reduces per iteration (was 8 and 3).
-* added: A checkpoint restarts on any number of ranks, one included: fields are gathered by global cell and face number.
+* added: A checkpoint restarts on any number of ranks, one included: fields are gathered by global cell and face number (not on a decomposed OpenFOAM mesh).

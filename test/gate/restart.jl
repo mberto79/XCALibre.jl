@@ -130,8 +130,7 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l âˆ
 end
 
 # fields gathered by global cell and face number: the run continues as the straight serial run to round-off
-@testset "a checkpoint restarts on another rank count: 2 -> 1 and 1 -> 2" begin
-    is_distributed(TB) || return
+is_distributed(TB) && @testset "a checkpoint restarts on another rank count: 2 -> 1 and 1 -> 2" begin
     c, K = first(Dict(EXTRA)["piso_komega_cn"]), K0
     rank = D.MPI.Comm_rank(TB.comm)
     case(tb; kw...) = (cs = c.case(tb; iterations=K + 4, c.kw...); Simulation(cs[1], cs[2]; cs[3]..., kw...))

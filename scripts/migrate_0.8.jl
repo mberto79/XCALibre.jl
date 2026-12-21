@@ -199,6 +199,7 @@ function rewrite!(s, tree)
         (m = match(r"^(Energy|RANS|LES)\{(\w+)\}$", c)) !== nothing && !_physics_kw(s, n) ? model!(s, n, m) :
         c == "FixedTemperature" ? fixed_temperature!(s, n) :
         c == "AdaptiveTimeStepping" ? adaptive!(s, n) :
+        c == "LocalTimeStepping" ? rename_keywords!(s, n, LOCAL) :
         c ∈ ("simple!", "piso!", "cpiso!", "csimple!", "laplace!", "godunov!", "multiphase!", "filmModel!") ?
             hand!(s, n, "$c(model, config; ...): give run!(Simulation(model, config; runtime, ...)) with the algorithm in Configuration") :
         startswith(c, "Divergence{") ? hand!(s, n, "$c: give the scheme instance, Divergence(flux, φ; scheme=...) in an Equation") :
@@ -287,8 +288,9 @@ _model_src(t) = replace(replace(t, r"^(RANS|LES|Energy)\{(\w+)\}" => s"\2"), r"\
 
 const ADAPTIVE = ("dt" => "initial", "maxCo" => "max_courant", "maxAlphaCo" => "max_alpha_courant",
     "minShrink" => "min_shrink", "maxGrow" => "max_grow")
-adaptive!(s, n) = (replace!(s, kids(n)[1], "Adaptive");
-    foreach(((a, b),) -> (k = kwnode(s, n, a)) === nothing || replace!(s, kids(k)[1], b), ADAPTIVE))
+const LOCAL = ("maxCo" => "max_courant", "startCo" => "start_courant")
+adaptive!(s, n) = (replace!(s, kids(n)[1], "Adaptive"); rename_keywords!(s, n, ADAPTIVE))
+rename_keywords!(s, n, names) = foreach(((a, b),) -> (k = kwnode(s, n, a)) === nothing || replace!(s, kids(k)[1], b), names)
 
 # FixedTemperature(patch, T=value, converter) -> FixedTemperature(patch, value): the energy model converts
 function fixed_temperature!(s, n)

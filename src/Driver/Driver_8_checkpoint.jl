@@ -151,12 +151,7 @@ one rank; `processor<r>` on a distributed mesh (OpenFOAM's decomposed case).
 """
 checkpoint_parts(mesh) = ("", [""])
 
-"""
-    global_numbers(mesh)
-
-`(; cells, faces, owned)`, the global number of each cell and face of this rank's part (host vectors) and the number of
-cells it owns (numbered first), which a checkpoint records; `nothing` on one rank.
-"""
+# (; cells, faces, owned): global numbers of this rank's cells (owned first) and faces, host vectors; nothing on one rank
 global_numbers(mesh) = nothing
 
 # global numbers of every rank count: on one rank the mesh's own
@@ -337,8 +332,7 @@ function _checkpoint_snapshot(@nospecialize(sim), dir::AbstractString)
     end
 end
 
-# a checkpoint of another rank count, in the parts `dirs`: each field gathered by global number (`here` this rank's,
-# `counts` the run's cells and faces); the solvers start afresh on the new partition
+# a checkpoint of another rank count in parts `dirs`, gathered by global number; the solvers start afresh
 function _checkpoint_snapshot(@nospecialize(sim), dirs::Vector, here, counts)
     all(>(0), here.faces) || throw(ArgumentError("restart: this mesh numbers its faces only on its ranks (a decomposed " *
         "OpenFOAM case), so it restarts only from a checkpoint of its own rank count"))

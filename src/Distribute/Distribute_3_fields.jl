@@ -30,6 +30,10 @@ _width(x) = length(arrays(x))
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
 exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); nothing)
+# at most 16 arrays a message: a longer tuple loses its element types in the pack kernels
+exchange!(dm::DistributedMesh, t::Tuple) = _width(t) <= 16 || length(t) == 1 ?
+    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); nothing) :
+    (exchange!(dm, t[1:end÷2]); exchange!(dm, t[end÷2+1:end]))
 
 # ghost centres are verbatim copies, so delegation alone leaves ghosts consistent
 initialise!(df::DistributedField, value) = initialise!(df.field, value)

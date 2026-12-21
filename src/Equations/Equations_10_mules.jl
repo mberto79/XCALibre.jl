@@ -10,6 +10,7 @@ struct LocalExtrema{T}
     lo::T
     hi::T
 end
+LocalExtrema(lo::Real, hi::Real) = LocalExtrema{promote_type(typeof(lo), typeof(hi))}(lo, hi)
 
 """
     MULES(ψ; region, bcs, bounds, sources=nothing)
@@ -32,8 +33,11 @@ end
 function MULES(ψ; region, bcs, bounds, sources=nothing)
     m = region_mesh(region)
     work = NamedTuple(k => ScalarField(m) for k ∈ (:divϕ, :divψϕ, :ψstar, :Pplus, :Pminus, :Rplus, :Rminus, :ψmax, :ψmin))
-    MULES(ψ, old(region, ψ), FaceScalarField(m), bounds, sources, bcs, work, m, region.clock)
+    MULES(ψ, old(region, ψ), FaceScalarField(m), _in(eltype(ψ.values), bounds), sources, bcs, work, m, region.clock)
 end
+# bounds in the precision of ψ
+_in(T, b::LocalExtrema) = LocalExtrema(T(b.lo), T(b.hi))
+_in(T, (lo, hi)::Tuple) = (T(lo), T(hi))
 
 """
     mules!(m::MULES, ϕ, ϕL, ϕA)

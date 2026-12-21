@@ -10,8 +10,8 @@ include(joinpath(@__DIR__, "cases.jl"))
 
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant
-_arrays(f::AbstractScalarField) = (_host(f.values),)
-_arrays(f::AbstractVectorField) = (_host(f.x.values), _host(f.y.values), _host(f.z.values))
+_arrays(f::Union{AbstractScalarField,AbstractVectorField}) = map(_host, XCALibre.Fields.arrays(f))
+_arrays(f::ConstantScalar) = (f.values,)
 _arrays(f) = ()
 
 function fingerprint(sim)

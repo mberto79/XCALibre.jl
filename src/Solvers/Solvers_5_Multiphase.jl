@@ -271,8 +271,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phir
     return nothing
 end
 
-# VOF: the extrema of α over each cell and its neighbours, so no isolated α = 1 cell appears; a drift-flux mixture:
-# [0, 1], so a uniform α does not freeze the anti-diffusive drift flux
+# VOF: local extrema, so no isolated α = 1 cell appears; drift flux: [0, 1], so a uniform α keeps its drift flux
 mules_bounds(::VOF, TF) = LocalExtrema(zero(TF), one(TF))
 mules_bounds(::DriftFlux, TF) = (zero(TF), one(TF))
 

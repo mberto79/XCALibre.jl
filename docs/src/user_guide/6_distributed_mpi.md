@@ -403,8 +403,9 @@ the same way. For an exact restart of any run, serial or distributed, use checkp
 
 A checkpoint restarts on any number of ranks, one included: a run on a different count reads every
 part of the checkpoint and takes each cell and face value by its global number, so a case started
-on 2 ranks can continue on 16, or a serial run on a cluster. Restart from OpenFOAM output needs the
-rank count it was written on.
+on 2 ranks can continue on 16, or a serial run on a cluster. A mesh read from a decomposed OpenFOAM
+case (`FOAMCase`) has no global face numbers, so its checkpoints, like restart from OpenFOAM output,
+need the rank count they were written on.
 
 ## Launching
 

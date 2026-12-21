@@ -290,7 +290,7 @@ parts(f::AbstractTensorField) = (f.xx, f.xy, f.xz, f.yx, f.yy, f.yz, f.zx, f.zy,
 parts(f::SymmetricTensorField) = (f.xx, f.xy, f.xz, f.yy, f.yz, f.zz)
 # the value arrays of the parts of a field, an array or each of a tuple, in order
 arrays(f::AbstractField) = map(c -> c.values, parts(f))
-arrays(::ConstantScalar) = ()
+arrays(::Union{ConstantScalar,ConstantVector}) = ()
 arrays(a::AbstractArray) = (a,)
 arrays(t::Tuple) = (arrays(first(t))..., arrays(Base.tail(t))...)
 arrays(::Tuple{}) = ()

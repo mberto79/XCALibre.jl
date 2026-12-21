@@ -214,9 +214,7 @@ function _written_values(path, ::Type{E}; cell) where E
     v
 end
 
-# the `n` component arrays (type `T`) of the field files `paths` of a case written in parts, at the cells or faces of
-# global numbers `here`: `parts[i]` the global numbers of part i in written order (`cells`, the `owned` first; `faces`,
-# negative where written flipped, as OpenFOAM's procAddressing); an `oriented` value is negated on a flipped face
+# field files `paths` of parts numbered `parts` (cells owned first, faces signed as procAddressing) at numbers `here`
 function read_foam_parts(paths, ::Type{T}, n, parts, here; cell, oriented) where T
     at = zeros(Int, maximum(here; init=0))
     at[here] = eachindex(here)

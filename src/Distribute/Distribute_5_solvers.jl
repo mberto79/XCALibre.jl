@@ -52,8 +52,7 @@ Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component) =
 _slot(::Nothing) = 1
 _slot(dir) = dir.value
 
-# the initial residual is taken on x₀, whose ghosts are current (fields are kept synced between solves); the
-# components differ in their diagonal only (boundary rows, relaxation), kept for the final residuals
+# the initial residual on x₀, whose ghosts are current; the components differ in their diagonal only, kept for later
 function _solve_local!(deqn, φ, component)
     r0 = _local_residual!(deqn, component)
     iterations, converged = _solve_owned!(deqn, φ, component)
@@ -61,8 +60,7 @@ function _solve_local!(deqn, φ, component)
     r0, iterations, converged
 end
 
-# one exchange of the solution (a vector in one message), then each final residual with its component's diagonal
-# and one all-reduce for every residual; the matrix ends with the last component's diagonal, as it was solved
+# one exchange, each final residual with its component's diagonal, one all-reduce; the last diagonal stays
 function _finish!(deqn, φ, components, results)
     exchange!(deqn.mesh, φ)
     red = deqn.red # scratch of this call
@@ -79,9 +77,9 @@ end
 _keep_diagonal!(deqn, k) = _keep!(deqn.diagonals, _nzval(_A(deqn.eqn)), k)
 _restore_diagonal!(deqn, k) = _restore!(deqn.diagonals, _nzval(_A(deqn.eqn)), k)
 _keep!(::Nothing, nzval, k) = nothing
-_keep!(d, nzval, k) = (d.values[k] .= view(nzval, d.at); nothing)
+_keep!(d, nzval, k) = (d.values[k] .= @inbounds(view(nzval, d.at)); nothing)
 _restore!(::Nothing, nzval, k) = nothing
-_restore!(d, nzval, k) = (view(nzval, d.at) .= d.values[k]; nothing)
+_restore!(d, nzval, k) = (@inbounds(view(nzval, d.at)) .= d.values[k]; nothing)
 
 # (iterations, converged) of the solve
 _solve_owned!(deqn, result, component) = begin

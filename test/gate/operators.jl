@@ -83,7 +83,7 @@ function stress_source(mu, gradU, BCs, t; cell=nothing)
         eqn = (Operator(mu, U, -1, Laplacian{Linear}(), parts) == Source(VectorField(m))) → VectorEquation(m, BCs)
         discretise!(m, eqn, (U,))
         map(((XDir(), :bx), (YDir(), :by), (ZDir(), :bz))) do (dir, b)
-            update_equation!(eqn)
+            XCALibre.Multithread.unstash!(eqn.equation.assembled, XCALibre.ModelFramework._nzval(eqn.equation.A))
             apply_boundary_conditions!(m, eqn, BCs, dir, t)
             copy(getproperty(eqn.equation, b))
         end
@@ -237,7 +237,7 @@ if TB.name === :cpu
         U = VectorField(mesh)
         veqn = (Time{ToyTime}(rho, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bind_patches((U=zg,), mesh).U)
         discretise!(mesh, veqn, (U0,); rho_prev=(rho0,), clock)
-        @test diag(dense(XCALibre.ModelFramework._A0(veqn))) ≈ 3rho.values .* V ./ dt
+        @test diag(dense(XCALibre.ModelFramework._A(veqn))) ≈ 3rho.values .* V ./ dt
         @test veqn.equation.bx ≈ 2rho0.values .* U0.x.values .* V ./ dt && veqn.equation.by ≈ 2rho0.values .* U0.y.values .* V ./ dt
         @test all(iszero, veqn.equation.bz)
     end
@@ -263,7 +263,7 @@ if TB.name === :cpu
             discretise!(mesh, eqn, (level(t1), level(t0)); rho_prev=(one_, one_), clock)
             @test dense(eqn.equation.A)*φ(t2) .- eqn.equation.b ≈ V .* rate
             discretise!(mesh, veqn, (vlevel(t1), vlevel(t0)); rho_prev=(one_, one_), clock)
-            @test dense(XCALibre.ModelFramework._A0(veqn))*φ(t2) .- veqn.equation.by ≈ V .* rate && all(iszero, veqn.equation.bx)
+            @test dense(XCALibre.ModelFramework._A(veqn))*φ(t2) .- veqn.equation.by ≈ V .* rate && all(iszero, veqn.equation.bx)
         end
     end
 
@@ -442,8 +442,8 @@ if TB.name === :cpu
             foreach(i -> gU[i] = G, eachindex(mesh.cells))
             eqn = (Divergence(scheme, mdotf, U, gU) == Source(VectorField(mesh))) → VectorEquation(mesh, ())
             discretise!(mesh, eqn, (U,))
-            (; A0, bx, by) = eqn.equation
-            residual(A0, U.x.values, bx), residual(A0, U.y.values, by), copy(get_sparse_fields(A0)[1])
+            (; A, bx, by) = eqn.equation
+            residual(A, U.x.values, bx), residual(A, U.y.values, by), copy(get_sparse_fields(A)[1])
         else
             φ, gφ = ScalarField(mesh), VectorField(mesh)
             initialise!(mesh, φ, (x, y, z) -> SLOPE⋅SVector(x, y, z) + 2.0); initialise!(gφ, [SLOPE...])
@@ -481,7 +481,7 @@ if TB.name === :cpu
             eqn = (Divergence(scheme, mdotf, U, TensorField(mesh)) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs)
             discretise!(mesh, eqn, (U,))
             map(((XDir(), U.x.values, :bx), (YDir(), U.y.values, :by))) do (dir, x, b)
-                update_equation!(eqn)
+                XCALibre.Multithread.unstash!(eqn.equation.assembled, XCALibre.ModelFramework._nzval(eqn.equation.A))
                 apply_boundary_conditions!(mesh, eqn, BCs, dir, 0.0)
                 rows(eqn.equation.A, x, getfield(eqn.equation, b))
             end
@@ -811,7 +811,7 @@ if TB.name === :cpu
             assemble!(e)
             m = e.mesh
             b = name === :U ? (Array(e.eqn.equation.bx), Array(e.eqn.equation.by)) : (Array(e.eqn.equation.b),)
-            diag(dense(name === :U ? e.eqn.equation.A0 : e.eqn.equation.A)), b, m, sim
+            diag(dense(e.eqn.equation.A)), b, m, sim
         end
         a0, b0, m, _ = rows(conduction_case, :T, ())
         hot = Box([0, 0, -1], [0.5, 0.5, 1])

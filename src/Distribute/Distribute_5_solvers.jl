@@ -75,8 +75,8 @@ function _finish!(deqn, φ, components, results)
 end
 
 # one component's matrix is the others' but for the diagonal
-_keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || keep!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
-_restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || restore!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
+_keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || stash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
+_restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || unstash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
 
 # (iterations, converged) of the solve
 _solve_owned!(deqn, result, component) = begin

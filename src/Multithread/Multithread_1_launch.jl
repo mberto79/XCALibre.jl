@@ -205,3 +205,19 @@ GPU; on the CPU Base's two sums, whose order the results keep.
 sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
 _sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
 _sum2(_, f::F, g::G, a, b) where {F,G} = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))
+
+# NEW SECTION: stash
+
+# the values of an array at fixed positions `at`: `stash!` copies them in, `unstash!` puts them back
+struct Stash{VI<:AbstractVector,VF<:AbstractVector}
+    at::VI
+    values::VF
+end
+Adapt.@adapt_structure Stash
+Stash(at; like) = Stash(at, similar(like, length(at)))
+stash!(s::Stash, a) = foreach_cell(s.values) do i
+    @inbounds s.values[i] = a[s.at[i]]
+end
+unstash!(s::Stash, a) = foreach_cell(s.values) do i
+    @inbounds a[s.at[i]] = s.values[i]
+end

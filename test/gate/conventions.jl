@@ -185,7 +185,6 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     function matrix(s)
         eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh, BCs.U)
         discretise!(mesh, eqn, (U,))
-        update_equation!(eqn)
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])
     end

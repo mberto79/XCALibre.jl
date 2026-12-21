@@ -23,7 +23,7 @@ function discretise!(mesh,
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
         face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev)
-    keep!(assembled, nzval)
+    stash!(assembled, nzval)
 end
 
 @kernel function _discretise_vector_model!(

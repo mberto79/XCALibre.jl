@@ -247,7 +247,7 @@ function Sparsity(mesh::AbstractMesh, BCs)
     Sparsity(A, nz_index_maps(mesh_temp, A, backend)...)
 end
 
-Base.:(==)(a::Sparsity, b::Sparsity) = size(a.A) == size(b.A) &&
+Base.:(==)(a::Sparsity, b::Sparsity) = typeof(a.A) == typeof(b.A) && size(a.A) == size(b.A) &&
     Array(_rowptr(a.A)) == Array(_rowptr(b.A)) && Array(_colval(a.A)) == Array(_colval(b.A))
 
 # a matrix of zeros on the pattern
@@ -304,7 +304,7 @@ end
 
 function _extend_matrix end
 
-_zeros(s::Sparsity) = (nz = _nzval(s.A); KernelAbstractions.zeros(get_backend(nz), eltype(nz), length(s.diag_nz)))
+_zeros(s::Sparsity) = (nz = _nzval(s.A); KernelAbstractions.zeros(_active_backend(get_backend(nz)), eltype(nz), length(s.diag_nz)))
 
 ScalarEquation(mesh::AbstractMesh, BCs) = ScalarEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
 function ScalarEquation(s::Sparsity, (R, Fx))
@@ -344,16 +344,6 @@ function component_entries(s::Sparsity, mesh)
     end
     adapt(_get_backend(mesh), eltype(s.diag_nz).(findall(kept)))
 end
-
-# the values of an array at the fixed positions `at`: `keep!` copies them in, `restore!` puts them back
-struct Stash{VI<:AbstractVector,VF<:AbstractVector}
-    at::VI
-    values::VF
-end
-Adapt.@adapt_structure Stash
-Stash(at; like) = Stash(at, similar(like, length(at)))
-keep!(s::Stash, a) = (s.values .= @inbounds(view(a, s.at)); nothing)
-restore!(s::Stash, a) = (@inbounds(view(a, s.at)) .= s.values; nothing)
 
 # the pattern and residual scratch an equation was built on
 sparsity(eq::AbstractEquation) = Sparsity(eq.A, eq.diag_nz, eq.face_nz)

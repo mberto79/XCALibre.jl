@@ -14,12 +14,13 @@ using SparseMatricesCSR
 using Statistics
 
 using XCALibre.Multithread
+using XCALibre.Multithread: stash!
 using XCALibre.Mesh
 using XCALibre.Mesh: weight_delta_e, _host_mesh, owner_cells
 using XCALibre.Fields
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, keep!, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name
+using XCALibre.ModelFramework: find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name
 import XCALibre.ModelFramework: units, to_si
 import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, reads, setup,
     begin_step!, source

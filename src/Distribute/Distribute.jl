@@ -13,6 +13,7 @@ import XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays
 using XCALibre.Multithread
+using XCALibre.Multithread: Stash, stash!, unstash!
 using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Solve
@@ -29,7 +30,7 @@ import XCALibre.Solvers
 import XCALibre.Calculate
 import XCALibre.Mesh: bounding_box
 import XCALibre.Mesh: _host_mesh, _mesh_quality, _mesh_report
-import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values, checkpoint_state, restore_state!, Stash, keep!, restore!
+import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, get_phi, get_values, checkpoint_state, restore_state!
 import XCALibre.Solve
 import XCALibre.Solve: solve_system!, residual, setReference!
 using XCALibre.IOFormats

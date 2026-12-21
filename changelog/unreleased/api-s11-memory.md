@@ -1,5 +1,5 @@
-* changed: Memory per cell down by about 17% on a SIMPLE + KOmega run (1918 to 1588 bytes per cell on 32³ hexahedra), results unchanged: equations of a region share one sparsity pattern, residual scratch, Krylov workspace (per solver, array type and size; not AMG or mixed precision) and preconditioner vector; no second momentum matrix (`A0`).
-* changed: A vector equation keeps its assembled diagonal and boundary-cell rows and puts them back before each further component, in place of three full matrix copies per momentum solve.
-* changed: Work arrays that live inside one call (the face values of a gradient without its own `buffer`, of `H/a_P` in the flux, of `ddt_correction!`, limiter work) come from one pool per region. `grad(φ; buffer)` names the buffer of face values read after `grad!`; a gradient bound before with another buffer is an error, and a jump sum refuses two gradients sharing one.
-* removed: `activate_multithread`; it gives an error naming its replacement: `Simulation(...; backend=CPU(static=true))` builds the case's arrays by first touch, `first_touch(mesh)` places the mesh, and `distribute` gives each MPI rank one BLAS thread.
-* removed: `update_equation!` and the `A0` matrix of `VectorEquation`; the face field `Tf` of the enthalpy and internal-energy models.
+* changed: Memory per cell down by about 17% (SIMPLE + KOmega, 32³ hexahedra), results unchanged: a region's equations share one sparsity pattern, residual scratch, Krylov workspace and preconditioner vector.
+* changed: A vector equation keeps its diagonal and boundary-cell rows between components, in place of three matrix copies per momentum solve.
+* changed: Work arrays that live inside one call come from one pool per region. `grad(φ; buffer)` names the face values a model reads after `grad!`.
+* removed: `activate_multithread`; give `Simulation(...; backend=CPU(static=true))` for NUMA first touch.
+* removed: `update_equation!`, the `A0` matrix of `VectorEquation` and the `Tf` face field of the enthalpy and internal-energy models.

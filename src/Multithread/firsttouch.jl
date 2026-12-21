@@ -1,10 +1,7 @@
 export FirstTouch, first_touch
 
 # NEW SECTION: NUMA placement by parallel first touch
-# a page lands in the NUMA domain of the thread that first writes it; KernelAbstractions'
-# zeros/copyto! on CPU(static=true) write chunk c from thread c, as the solver's loops read it
-
-# the CPU backend arrays are built with: static inside a run with `backend = CPU(static=true)`
+# a page lands in the NUMA domain of the thread that first writes it: CPU(static=true) writes chunk c from thread c, as the loops read it
 _active_backend(backend) = backend
 _active_backend(::CPU) = CPU(static=LAUNCH[].static)
 

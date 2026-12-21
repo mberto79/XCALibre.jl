@@ -10,7 +10,7 @@ mesh = UNV2D_mesh(mesh_file, scale=0.001)
 check_mesh(mesh)
 
 backend = CUDABackend(); workgroup = 32
-# backend = CPU(); workgroup = AutoTune(); activate_multithread(backend)
+# backend = CPU(); workgroup = AutoTune()
 
 mesh_dev = adapt(backend, mesh)
 

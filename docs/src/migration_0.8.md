@@ -8,7 +8,7 @@ Version 0.8 changes how a case is written. A case now has three parts. `Physics`
 - One name per thing: flows and materials (`Incompressible()`, `Newtonian(nu=...)`, `IdealGas(...)`, `ConductingSolid(...)`) replace `Fluid{...}` and `Solid{...}`; models are given plainly (`KOmegaSST()`, `SensibleEnthalpy()`), with ASCII keywords.
 - The algorithm is named in the `Configuration` (`SIMPLE()`, `PISO()`, `CSIMPLEC()`, `Godunov(...)`, ...) with its options; it is chosen from the physics when omitted.
 - Boundary conditions, initial values and periodic pairs are given unbound, per field; `initial` takes numbers, vectors, functions of the position, `Box`, `Sphere`, `PotentialFlow()`.
-- The backend is the mesh's; `Hardware` and `activate_multithread` are not needed.
+- The backend is the mesh's; `Hardware` and `activate_multithread` are removed.
 - Run length, time step and output are run settings: `Runtime(iterations, dt, end_time, stop_when, ...)`, `Output(...)`, monitors by field name (`FieldAverage(:U)`, `Probe(:p, x)`, `Forces(:wall)`).
 - Results: `sim[:U]`, `sim.log`, `forces(sim, :wall)`, `surface_average(sim, :p, :outlet)`; field files in `results/`, monitor files in `postProcessing/`.
 - Physical inputs may carry units (`using Unitful`); `strict_units=true` requires them.
@@ -27,7 +27,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 
 | 0.7 | 0.8 |
 |---|---|
-| `activate_multithread(backend)` | not needed: the CPU backend uses the threads Julia was started with (it stays for NUMA first touch with `CPU(static=true)`) |
+| `activate_multithread(backend)` | removed: the CPU backend uses the threads Julia was started with; for NUMA first touch give `backend = CPU(static=true)` to `Simulation`; MPI ranks take one BLAS thread each |
 | `hardware = Hardware(backend=b, workgroup=w)` | removed: the mesh's backend is used (`adapt(b, mesh)`); give `workgroup=w` to `Simulation` |
 | `Configuration(..., hardware=hardware)` | removed |
 

@@ -375,10 +375,12 @@ MPI was never initialised, so one guard serves both:
 Simulate.is_root() = !(MPI.Initialized() && !MPI.Finalized()) || is_root(MPI.COMM_WORLD)
 Simulate.is_root(comm::MPI.Comm) = MPI.Comm_rank(comm) == 0
 
-# non-root ranks: silence @info/@debug, keep @warn/@error so crashes still surface from any rank
-function quiet_nonroot!(comm)
+# @info on the root only; one BLAS thread, as the solvers run on Julia's threads and a BLAS pool per rank oversubscribes cores
+function start_rank!(comm)
+    MPI.Initialized() || MPI.Init()
     (MPI.Comm_size(comm) > 1 && MPI.Comm_rank(comm) != 0) &&
         global_logger(ConsoleLogger(stderr, Logging.Warn))
+    BLAS.set_num_threads(1)
     nothing
 end
 
@@ -410,8 +412,7 @@ A `constant/polyMesh` in the working directory holding `mesh` numbered different
 [`reorder_mesh!`](@ref)) is rewritten in the order of `mesh`, so decomposed output maps onto it.
 """
 function distribute(mesh; comm=MPI.COMM_WORLD, periodic_patches=())
-    MPI.Initialized() || MPI.Init()
-    quiet_nonroot!(comm)
+    start_rank!(comm)
     nranks = MPI.Comm_size(comm)
     rank = MPI.Comm_rank(comm)
     if nranks == 1
@@ -459,7 +460,7 @@ the mesh (any hashable value, e.g. the reader's arguments) whenever `dir` may ho
 MPI is initialised if it is not already.
 """
 function distribute(reader::Function; dir=nothing, key=nothing, comm=MPI.COMM_WORLD, periodic_patches=())
-    MPI.Initialized() || MPI.Init()
+    start_rank!(comm)
     if dir === nothing
         mesh = _on_all_ranks(() -> MPI.Comm_rank(comm) == 0 ? reader() : nothing, comm, "reader")
         return distribute(mesh; comm, periodic_patches)
@@ -513,8 +514,7 @@ Load an offline decomposition written by [`partition_mesh`](@ref): each rank rea
 its own `rank_<rank>.xdm` from `dir` (no rank-0 memory bottleneck).
 """
 function distribute(dir::AbstractString; comm=MPI.COMM_WORLD)
-    MPI.Initialized() || MPI.Init()
-    quiet_nonroot!(comm)
+    start_rank!(comm)
     rank = MPI.Comm_rank(comm)
     dm = _on_all_ranks(comm, "reading parts from $dir") do
         path = joinpath(dir, "rank_$rank.xdm")

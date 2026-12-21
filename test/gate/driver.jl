@@ -37,6 +37,8 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     s = run_summary(sim)
     @test s.status === :max_iterations && s.iterations == 20 && haskey(s.residuals, :T)
     TB.name === :cpu || @test_throws MeshChangeError update_geometry!(sim) # device or distributed mesh
+    # a static backend builds its arrays by first touch: where pages live changes, never values
+    TB.name === :cpu && @test temperature(TB, run!(bound(heat(TB); backend=CPU(static=true)))) == temperature(TB, sim)
 
     # configured with another Δt: step!(sim; dt) sets the step
     sim = start_run!(bound(heat(TB; dt=0.05)))

@@ -29,8 +29,7 @@ are built by one exchange with each neighbour across the processor patches. Run 
 the case has it, so `gather` returns fields in the undecomposed order; otherwise in rank-block order.
 """
 function distribute(case::FOAMCase{TI,TF}; comm=MPI.COMM_WORLD) where {TI,TF}
-    MPI.Initialized() || MPI.Init()
-    quiet_nonroot!(comm)
+    start_rank!(comm)
     rank, nranks = MPI.Comm_rank(comm), MPI.Comm_size(comm)
     nd = _nprocessor_dirs(case.dir)
     nd == nranks || error("$(case.dir) is decomposed into $nd processor directories but this run has " *

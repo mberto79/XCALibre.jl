@@ -14,7 +14,7 @@ grids_dir = "/home/humberto/Desktop/BFS_GRIDS"
 mesh = UNV3D_mesh(joinpath(grids_dir, "bfs_unv_tet_4mm.unv"), scale=0.001)
 
 # backend = CUDABackend(); workgroup = 32
-# backend = CPU(); workgroup = 1024; activate_multithread(backend)
+# backend = CPU(); workgroup = 1024
 backend = CPU(); workgroup = AutoTune()
 
 mesh_dev = adapt(backend, mesh)

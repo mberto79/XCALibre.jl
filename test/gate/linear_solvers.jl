@@ -793,20 +793,18 @@ if TB.name === :cpu
         hits = Int[]
         MT.with(() -> foreach_cell(i -> push!(hits, i), Int[]), LAUNCH => LaunchSettings(cpu=0))
         @test isempty(hits)
-        # first touch changes where pages live, never values; the backend given builds the fields
-        try
-            activate_multithread(CPU(static=true))
-            @test first_touch(a) == a && first_touch(a) !== a
-            B = SparseXCSR(sparsecsr([1:n; 1:n-1], [1:n; 2:n], rand(2n - 1), n, n))
-            Bt = first_touch(B)
-            @test typeof(Bt) == typeof(B) && Bt*a == B*a
-            m3 = test_mesh_3d(4, 4, 4)
-            m = first_touch(m3)
-            @test typeof(m) == typeof(m3) && all(getfield(m, f) == getfield(m3, f) for f ∈ fieldnames(typeof(m3)))
+        # first touch changes where pages live, never values; a run's static backend builds the fields
+        @test first_touch(a) == a && first_touch(a) !== a
+        B = SparseXCSR(sparsecsr([1:n; 1:n-1], [1:n; 2:n], rand(2n - 1), n, n))
+        Bt = first_touch(B)
+        @test typeof(Bt) == typeof(B) && Bt*a == B*a
+        m3 = test_mesh_3d(4, 4, 4)
+        m = first_touch(m3)
+        @test typeof(m) == typeof(m3) && all(getfield(m, f) == getfield(m3, f) for f ∈ fieldnames(typeof(m3)))
+        with_launch(CPU(static=true), AutoTune()) do
             @test XCALibre._get_backend(m3) === CPU(static=true) && ScalarField(m3).values == zeros(length(m3.cells))
-        finally
-            activate_multithread(CPU())
         end
+        @test XCALibre._get_backend(m3) === CPU()
         # foreach_cell on CPU(static=true): the result of CPU(), every chunk on one thread
         each(f, y, backend) = with_launch(() -> foreach_cell(f, y), backend, AutoTune())
         n = 300_001

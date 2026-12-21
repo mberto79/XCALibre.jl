@@ -58,7 +58,8 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     dt::TF
     max_rate::NTuple{N,TF}
     courant::NTuple{N,TF}
-    mean_courant::NTuple{N,TF} # volume mean
+    mean::Bool # volume means too, for a bound Courant monitor (one all-reduce more per step)
+    mean_courant::NTuple{N,TF}
     const volume::TF # of the owned cells of every rank
 end
 
@@ -75,7 +76,7 @@ function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple
     dt = TF(dt)
     zs = map(_ -> zero(TF), criteria)
     volume = global_sum(sum(owned(mesh, mesh.cells.volume)), mesh)
-    ctrl = TimeStepControl(criteria, limits, mode, explicit, monitor, rate, dt, zs, zs, zs, volume)
+    ctrl = TimeStepControl(criteria, limits, mode, explicit, monitor, rate, dt, zs, zs, false, zs, volume)
     _limit_dt!(ctrl, model)
     return ctrl
 end
@@ -114,7 +115,7 @@ _cell_time_step(ctrl, mode) = ctrl.dt
 # Courant numbers at the current dt, then the dt of `iteration` from the mode and the limits
 function update_time_step!(ctrl::TimeStepControl, model, iteration::Integer)
     if ctrl.monitor || !isnothing(ctrl.mode)
-        rates = map(c -> _rates!(ctrl.rate, c, model), ctrl.criteria)
+        rates = map(c -> _rates!(ctrl.rate, c, model, ctrl.mean), ctrl.criteria)
         ctrl.max_rate = map(first, rates)
         ctrl.courant = map(λ -> λ * ctrl.dt, ctrl.max_rate)
         ctrl.mean_courant = map(r -> last(r) * ctrl.dt / ctrl.volume, rates)
@@ -124,12 +125,12 @@ function update_time_step!(ctrl::TimeStepControl, model, iteration::Integer)
     return ctrl
 end
 
-# the largest cell rate and the volume integral of the rates, over the owned cells of every rank
-function _rates!(rate, criterion, model)
+# the largest cell rate and, if `mean`, the volume integral of the rates, over the owned cells of every rank
+function _rates!(rate, criterion, model, mean)
     courant_rate!(rate, criterion, model)
     mesh = model.domain
     r = owned(mesh, rate)
-    global_max(maximum(r), mesh), global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh)
+    global_max(maximum(r), mesh), mean ? global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh) : zero(eltype(r))
 end
 
 
@@ -282,10 +283,11 @@ _flat(t::Tuple) = reduce((a, b) -> (a..., b...), t; init=())
 function with_courant(monitors, ctrl, output)
     ms = monitors === nothing ? () : monitors isa AbstractMonitor ? (monitors,) : Tuple(monitors)
     bound = map(m -> m isa Courant ? _bind_courant(m, ctrl) : m, ms)
-    !isnothing(output) && _courant_default(ctrl) && !any(m -> m isa Courant, ms) ? (bound..., Courant(; control=ctrl)) : bound
+    default = !isnothing(output) && _courant_default(ctrl) && !any(m -> m isa Courant, ms)
+    default ? (bound..., _bind_courant(Courant(), ctrl)) : bound
 end
 _bind_courant(m, ::Nothing) = throw(ArgumentError("Courant() reads the time-step control of a transient run"))
-_bind_courant(m, ctrl) = _courant_default(ctrl) ? (@set m.control = ctrl) : throw(ArgumentError(
+_bind_courant(m, ctrl) = _courant_default(ctrl) ? (ctrl.mean = true; @set m.control = ctrl) : throw(ArgumentError(
     "Courant(): this run computes no Courant numbers (an algorithm without Courant criteria, or one that reports none at a fixed dt)"))
 _courant_default(::Nothing) = false
 _courant_default(c::TimeStepControl) = !isempty(c.criteria) && (c.monitor || !isnothing(c.mode))

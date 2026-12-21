@@ -210,7 +210,7 @@ end
 # F_f of face f between cells L and R at distance δ (L == R: a boundary face, by the conditions of its patch);
 # `g` holds the gas state, its gradients and the conditions of each patch
 @inline function numerical_flux(f, L, R, δ, faces, g)
-    L == R || return (face = faces[f]; map(-, inviscid_flux(g, face, L, R, δ), viscous_flux(g, face, f, L, R, δ)))
+    L == R || return interior_flux(g, faces[f], f, L, R, δ)
     F = on_patch(g.patches, f) do c, i
         face = BoundaryFace(faces, f, L, i)
         map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, face, L, i), viscous_flux(c.U, c.T, g, face, f, L, i))
@@ -218,6 +218,7 @@ end
     something(F, _no_flux(faces.area[f]))
 end
 
+@inline interior_flux(g, face, f, L, R, δ) = map(-, inviscid_flux(g, face, L, R, δ), viscous_flux(g, face, f, L, R, δ))
 @inline _no_flux(a) = (zero(a), zero(SVector{3,typeof(a)}), zero(a))
 @inline _wall_flux(p, area, normal) = (zero(p), p*area*normal, zero(p))
 

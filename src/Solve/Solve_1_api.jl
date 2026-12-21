@@ -538,7 +538,7 @@ function residual(eqn, component, config)
     nzval = _nzval(A)
     launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, values, b)
 
-    return _scaled_residual(sum(abs, R), sum(Fx))
+    return _scaled_residual(sum2(abs, identity, R, Fx)...)
 end
 
 _scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))

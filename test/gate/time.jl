@@ -375,7 +375,7 @@ ac_p0(x, y, z) = 101325.0*(1 + 1.4e-3cos(2pi*x))
 const AC_DT, AC_TEND = 4.4e-5, 32*4.4e-5
 
 function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy; mach=0.0)
-    m = backend_mesh(tb, AC)
+    m = backend_mesh(tb, AC; periodic_patches=[(:left, :right), (:bottom, :top)])
     pp = [Periodic(:left, :right), Periodic(:bottom, :top)]
     model = Physics(time=Transient(), flow=Compressible(), material=IdealGas(nu=1e-3, cp=1005.0, gamma=1.4),
         energy=energy(Tref=0.0), domain=m)
@@ -388,16 +388,14 @@ function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy; mach=0.0
         zip(gather_cells(tb, m, sim[:U].x.values), (gather_cells(tb, m, sim[f].values) for f ∈ (:p, :rho, :T))...)]
 end
 
-if TB.name !== :mpi
-    @testset "$scheme cpiso! $energy: acoustic wave at Mach $mach, outer_loops = $outer" for (scheme, energy, mach, outer) ∈
-            on_device([(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
-                for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)], (1, 6))
-        r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy; mach); rtol=1e-8)
-        if TB.name === :cpu
-            r2, r4 = (acoustic(TB, AC_DT/k, scheme, outer, energy; mach) for k ∈ (2, 4))
-            for k ∈ 1:4 # U, p, ρ, T
-                @test self_order((map(x -> x[k], r) for r ∈ (r1, r2, r4))...) > 1.9
-            end
+@testset "$scheme cpiso! $energy: acoustic wave at Mach $mach, outer_loops = $outer" for (scheme, energy, mach, outer) ∈
+        on_device([(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
+            for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)], (1, 6))
+    r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy; mach); rtol=1e-8)
+    if TB.name === :cpu
+        r2, r4 = (acoustic(TB, AC_DT/k, scheme, outer, energy; mach) for k ∈ (2, 4))
+        for k ∈ 1:4 # U, p, ρ, T
+            @test self_order((map(x -> x[k], r) for r ∈ (r1, r2, r4))...) > 1.9
         end
     end
 end

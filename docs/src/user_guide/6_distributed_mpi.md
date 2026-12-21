@@ -733,6 +733,8 @@ Distributed today:
 
 - Steady and transient incompressible flow through the SIMPLE and PISO families, with rotating zones
   (`RotatingZone`).
+- Steady and transient pressure-based compressible flow (`CSIMPLE`, `CSIMPLEC`, `CPISO`) of
+  `WeaklyCompressible` and `Compressible` fluids (`IdealGas`) with `SensibleEnthalpy` or `InternalEnergy`.
 - Heat conduction (`HeatConduction`), and `PotentialFlow()` for initialising a velocity field.
 - The explicit density-based algorithm `Godunov`, with every flux, reconstruction and
   time-stepping scheme, global and local time stepping, `Laminar`, `KOmega` and `KOmegaSST`
@@ -740,16 +742,15 @@ Distributed today:
   own cells; the conserved state and the gradients the flux needs are exchanged at every stage, and
   residuals, time steps and forces are reduced over all ranks, so a run matches the serial one to
   round-off (to the linear-solver tolerance of `k` and `omega` with a turbulence model).
-- `Laminar`, `KOmega` and `KOmegaSST` turbulence, including wall distance, and the `WALE` LES model.
+- `Laminar`, `KOmega`, `KOmegaSST` and `KOmegaLKE` turbulence, including wall distance, and the `WALE` LES model.
 - CPU and GPU backends, periodic patches, and writing results in OpenFOAM's decomposed layout so
   that the usual tools can reconstruct them.
 
 Not distributed yet. These raise an error naming every missing piece, rather than silently giving a
 wrong answer: without a distributed linear-solve seam each rank would solve only its own block.
 
-- Pressure-based compressible flow (`CSIMPLE`, `CPISO`), the film
-  model and the multiphase solver.
-- The `KOmegaLKE` transition model and the LES models other than `WALE`.
+- The film model and the multiphase solver.
+- The LES models other than `WALE`, and `TotalEnergy` outside `Godunov`.
 - Float32 with `BoomerAMG`, because the stock PETSc libraries include hypre at Float64 only.
 - GPU runs without a CUDA-enabled PETSc build (see [Setting up MPI and PETSc](@ref)).
 - AMD GPUs, because PETSc.jl cannot yet hand PETSc's HIP vectors back as device arrays.

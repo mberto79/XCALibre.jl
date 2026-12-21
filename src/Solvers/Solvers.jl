@@ -43,7 +43,7 @@ import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
 import XCALibre.Driver: run!, setup, start!, iterate!, predicted, constraints, built_on, accepts, writes, residuals, slots,
     update_models!, default_algorithm, max_outer_loops, step_dt, sets_time, supports, distributed_ready,
-    unready_models, output_fields, checkpoint_state, restore_state!
+    unready_models, output_fields, restart_flux, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
 import XCALibre.Driver: courant_criteria, time_step_limits, explicit, courant_rate!, face_flux, cell_weight, target_courant,
     max_time_step

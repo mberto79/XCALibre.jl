@@ -219,15 +219,15 @@ if TB.name === :mpi
         gd(turbulence; domain=dm) = phys(Compressible(), gas(1e-5); turbulence, energy=TotalEnergy(), domain)
         # the check of Simulation(region, algorithm), before setup
         check(A, m) = XCALibre.Driver._check_support(A, XCALibre.Driver.Region(:main, m.domain, Clock(), (;), nothing, m), false)
-        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(Godunov, gd(nothing)),
-            check(Godunov, gd(KOmegaSST()))))
-        @testset "$A refused" for (A, m) ∈ ((CSIMPLE, inc), (CPISO, inc), (VOFPISO, inc), (FilmPISO, inc),
-                (PISO, les), (SIMPLE, wc), (Godunov, gd(Smagorinsky())), (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
+        @test all(isnothing, (check(SIMPLE, inc), check(SIMPLEC, inc), check(PISO, inc), check(CSIMPLE, wc), check(CPISO, wc),
+            check(Godunov, gd(nothing)), check(Godunov, gd(KOmegaSST()))))
+        @testset "$A refused" for (A, m) ∈ ((VOFPISO, inc), (FilmPISO, inc), (PISO, les), (Godunov, gd(Smagorinsky())),
+                (Godunov, gd(WALE())), (CSIMPLE, gd(nothing)))
             @test_throws ArgumentError check(A, m)
         end
         # the message names what is missing
-        @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, les))), ("CSIMPLE", "Smagorinsky"))
-        @test all(s -> occursin(s, errmsg(() -> check(CSIMPLE, wc))), ("WeaklyCompressible", "SensibleEnthalpy"))
+        @test all(s -> occursin(s, errmsg(() -> check(VOFPISO, les))), ("VOFPISO", "Smagorinsky"))
+        @test occursin("TotalEnergy", errmsg(() -> check(CSIMPLE, gd(nothing))))
         serial = phys(Incompressible(), Newtonian(nu=1e-3); domain=M, time=Steady())
         @test check(CSIMPLE, serial) === nothing && check(Godunov, serial) === nothing
     end
@@ -295,7 +295,7 @@ if TB.name === :mpi
         np = max(1, length(m.procs))
         dtc = TimeStepControl((ConvectiveCo(),), model, cfg)
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg)),
+            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg.boundaries.U)),
             courant=alloc(() -> update_time_step!(dtc, model, cfg, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work

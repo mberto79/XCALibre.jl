@@ -34,34 +34,18 @@ function setup(q::Qcriterion, region)
     Qcriterion(q.field, q.name, q.location, q.start, q.stop, q.every, shared_field(region, Symbol(q.name)),
         _work(q, U, gradU, region))
 end
-fields(q::Qcriterion{<:Any,AtCell}) = NamedTuple{Symbol.(q.name, ("", :_S2, :_Ω2))}((FieldSpec(ScalarField; units=SI.frequency^2),
-    FieldSpec(ScalarField; output=false), FieldSpec(ScalarField; output=false)))
+fields(q::Qcriterion{<:Any,AtCell}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(ScalarField; units=SI.frequency^2),))
 fields(q::Qcriterion{<:Any,AtNode}) = NamedTuple{(Symbol(q.name),)}((FieldSpec(NodeScalarField; units=SI.frequency^2),))
-_work(q::Qcriterion{<:Any,AtCell}, U, gradU, region) = (; S2=shared_field(region, Symbol(q.name, :_S2)),
-    Ω2=shared_field(region, Symbol(q.name, :_Ω2)), S=StrainRate(gradU, transpose(gradU), U))
+_work(q::Qcriterion{<:Any,AtCell}, U, gradU, region) = gradU
 _work(q::Qcriterion{<:Any,AtNode}, U, gradU, region) = NodeView(gradU; region, bcs=hasproperty(region.numerics, :boundaries) ?
     region.numerics.boundaries : ())
 
-function update!(QC::Qcriterion{F,AtNode}, region) where F
-    interpolate!(QC.work)
-    launch!(_node_q!, length(QC.Q), QC.Q, QC.work.result)
-end
+# ½(|Ω|² - |S|²) of a velocity gradient
+q_criterion(G) = (magsqr(skew(G)) - magsqr(symm(G)))/2
 
-@kernel inbounds=true function _node_q!(Q, G)
-    i = @index(Global)
-    g = G[i]
-    S, Ω = (g + g')/2, (g - g')/2
-    Q[i] = (sum(abs2, Ω) - sum(abs2, S))/2
-end
+update!(QC::Qcriterion{F,AtNode}, region) where F = (interpolate!(QC.work); _q!(QC.Q, QC.work.result))
+update!(QC::Qcriterion, region) = _q!(QC.Q, QC.work)
 
-function update!(QC::Qcriterion, region)
-    (; S2, Ω2, S) = QC.work
-    config = region.numerics
-    magnitude2!(S2, S, config)
-    Ω = Vorticity(S.U, S.gradU)
-    magnitude2!(Ω2, Ω, config)
-    QC.Q.values .= 0.5 .* (Ω2.values .- S2.values)
-    return nothing
-end
+_q!(Q, G) = foreach_cell(i -> Q[i] = q_criterion(G[i]), Q)
 
 outputs(QC::Qcriterion) = (QC.name => QC.Q,)

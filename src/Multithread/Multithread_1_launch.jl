@@ -1,5 +1,5 @@
 export KernelView, LaunchSettings, LAUNCH, launch_settings
-export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config, wait_device, device_time
+export launch!, foreach_cell, foreach_face, check_kernel_args, launch_config, wait_device, device_time, sum2
 
 """
     KernelView()
@@ -188,3 +188,13 @@ _foreach_launch(f, arr, backend, s) = _foreach_kernel!(backend)(f; workgroupsize
     i = @index(Global)
     @inline func(i)
 end
+
+"""
+    sum2(f, g, a, b)
+
+`(Σ f(aᵢ), Σ g(bᵢ))` of two arrays of one length on their backend: one pass and one device synchronisation on a
+GPU; on the CPU Base's two sums, whose order the results keep.
+"""
+sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
+_sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
+_sum2(_, f, g, a, b) = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))

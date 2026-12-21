@@ -103,7 +103,7 @@ end
     end
 end
 
-# NEW SECTION: face compressibility and viscosity models off MPI (no distributed compressible path)
+# NEW SECTION: face compressibility and viscosity models, serial (the acoustic rows of time.jl cover CPISO on MPI)
 const TINY = test_mesh_2d(3, 3)
 if !is_distributed(TB)
     @testset "face compressibility evaluates energy boundary values at the solver time" begin

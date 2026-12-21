@@ -32,6 +32,7 @@ accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 distributed_ready(::Type{<:SIMPLEFamily}) = true
+restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 
 # fields, equations and the turbulence model shared by SIMPLE and PISO
 function incompressible_setup(algorithm, state)

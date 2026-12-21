@@ -222,12 +222,12 @@ end
 # Opt-in: a model without a distributed solve seam would silently solve per-rank blocks.
 distributed_ready(::Any) = false
 distributed_ready(::Nothing) = true                 # a model the case does not define
-distributed_ready(::Incompressible) = true
+distributed_ready(::Union{Incompressible,WeaklyCompressible,Compressible}) = true
 distributed_ready(::PrescribedMotion) = true          # U and its flux from the geometry of each rank, ghosts included
 distributed_ready(::ConductingSolid) = true
-distributed_ready(::Newtonian) = true
+distributed_ready(::Union{Newtonian,IdealGas}) = true
 distributed_ready(::Isothermal) = true
-distributed_ready(::Conduction) = true
+distributed_ready(::Union{Conduction,SensibleEnthalpy,InternalEnergy}) = true
 distributed_ready(::Laminar) = true
 distributed_ready(::KOmega) = true
 distributed_ready(::KOmegaSST) = true

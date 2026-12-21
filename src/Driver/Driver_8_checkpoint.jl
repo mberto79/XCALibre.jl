@@ -94,12 +94,14 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         rm(tmp; force=true, recursive=true)
         meta = mkpath(joinpath(tmp, "uniform", "xcalibre"))
         layout = _layout(sim)
+        fluxes = _fluxes(sim)
         info = map(state_fields(sim.region)) do (n, f)
             comps = map(Array, _components(f))
             cell = _on_cells(f, layout)
-            write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name)
+            oriented = any(x -> x === f, fluxes)
+            write_foam_field(joinpath(tmp, String(n)), comps, layout; cell, location=name, oriented)
             Dict("name" => String(n), "components" => length(comps), "type" => string(eltype(first(comps))),
-                "location" => cell ? "cell" : "face")
+                "location" => cell ? "cell" : "face", "oriented" => oriented)
         end
         bins = (dir=meta, n=Ref(0))
         open(io -> TOML.print(io, _toml(run_state(sim), bins)), joinpath(meta, "state.toml"), "w")
@@ -117,6 +119,13 @@ function write_checkpoint(@nospecialize(sim::Simulation))
         ck.last_wall = time()
     end
     joinpath(root, mine, name)
+end
+
+# the algorithm's face flux and its old levels: OpenFOAM reads them negated on the faces it orders reversed
+function _fluxes(@nospecialize(sim))
+    fluxes = Any[f for f ∈ (restart_flux(sim.algorithm),) if f isa AbstractField]
+    foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), sim.region.old_levels)
+    fluxes
 end
 
 # every part complete: renamed into place, then named in `latest`; a directory `latest` does not name is ignored
@@ -361,7 +370,8 @@ function _read_field(path, info, f, layout)
     target = _components(f)
     length(target) == info["components"] || throw(ArgumentError(
         "restart: $path has $(info["components"]) components, the field here $(length(target))"))
-    comps = read_foam_field(path, _FLOATS[info["type"]], info["components"], layout; cell=info["location"] == "cell")
+    comps = read_foam_field(path, _FLOATS[info["type"]], info["components"], layout; cell=info["location"] == "cell",
+        oriented=get(info, "oriented", false))
     Tuple(map((c, t) -> convert(Vector{eltype(t)}, c), comps, target))
 end
 

@@ -6,21 +6,9 @@ function _filter_width2(region, C)
 end
 
 function delta!(Δ, mesh, config)
-    (; cells) = mesh
     distance, power = delta_scaling(mesh, config.boundaries[1])
-    launch!(_delta!, length(cells), Δ, distance, power, cells)
-end
-
-@kernel function _delta!(Δ, distance, power, cells) # Add types in call to get float type at compile time
-    i = @index(Global)
-
-    @uniform begin
-        values = Δ.values
-    end
-
-    @inbounds begin
-        values[i] = (cells[i].volume/distance)^power
-    end
+    V = mesh.cell_volume
+    foreach_cell(i -> Δ[i] = (V[i]/distance)^power, Δ)
 end
 
 delta_scaling(mesh::Mesh2, BCs) = begin # XCALibre's 2D "flat" mesh
@@ -32,7 +20,8 @@ function delta_scaling(mesh::Mesh3, BCs) # Deal with 2D/3D FOAM grids
     scalar = ScalarFloat(mesh)
     for BC ∈ BCs
         if typeof(BC) <: Empty
-            n = SVector{3}(Array(get_normal(mesh, BC))) # copy from device
+            f = first(patch_faces(BC))
+            n = only(Array(mesh.face_normal[f:f])) # copy from device
             distance = extent_along(mesh, n)
             @info "LES Delta: Empty boundary found (ID $(patch_index(BC))). Treat as 2D"
             @info "LES Delta: Distance between Empty patches $distance"
@@ -49,22 +38,4 @@ function extent_along(mesh, n::SVector{3,F}) where F
     lo = mapreduce(x -> x ⋅ n, min, node_coords; init=typemax(F))
     hi = mapreduce(x -> x ⋅ n, max, node_coords; init=typemin(F))
     return hi - lo
-end
-
-function get_normal(mesh, BC)
-    (; faces) = mesh
-    backend = _get_backend(mesh)
-
-    n = KernelAbstractions.zeros(backend, value_type(mesh), 3)
-
-    launch!(_get_normal!, 1, n, faces, BC)
-    return n
-end
-
-@kernel function _get_normal!(n, faces, BC)
-    i = @index(Global)
-    ni = faces[patch_faces(BC)[1]].normal 
-    n[1] = ni[1]
-    n[2] = ni[2]
-    n[3] = ni[3]
 end

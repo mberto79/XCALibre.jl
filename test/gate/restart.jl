@@ -15,7 +15,7 @@ const EXTRA = [
     "piso_bdf2" => (cell(incompressible, 0, (transient=true, time_scheme=BDF2())), K0, nothing),
     "piso_komega_cn" => (cell(incompressible, 0, (turbulence=KOmega(), transient=true, time_scheme=CrankNicolson())), K0, nothing),
     "piso_adaptive" => (cell(incompressible, 0, (transient=true, dt=Adaptive(initial=2e-4, max_courant=0.3))), K0, nothing),
-    "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),); distributed=false), K0, nothing),
+    "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),)), K0, nothing),
     "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(maxCo=0.5, startCo=0.1, ramp=6),)), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),
@@ -129,7 +129,7 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l âˆ
     end
 end
 
-@testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged" begin
+@testset "restart checks the manifest: another mesh or a missing field is an error naming it; changed numerics are logged; the flux is oriented" begin
     cells = Dict(CELLS)
     write1(name) = finish!(step!(start_run!(case_on(cells[name], 1, nothing; checkpoint=Checkpoint(every=Iterations(1)),
         overwrite=true))))
@@ -140,6 +140,8 @@ end
         @test occursin(is_distributed(TB) ? "another mesh (cells:" : "another mesh (cells: 72 there, 144 here)",
             msg(() -> restart("heat_transient_tri")))
         write1("simple_laminar")
+        oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
+        @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
         @test restart("simple_orthogonal").clock.step == 1
         is_distributed(TB) && D.MPI.Comm_rank(TB.comm) != 0 ||

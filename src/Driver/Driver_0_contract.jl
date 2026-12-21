@@ -132,11 +132,19 @@ order, by default. An algorithm adds work fields or fields derived at write time
 """
 output_fields(solver::Bound, fields) = fields
 
+"""
+    restart_flux(solver)
+
+The face flux written with the results so that they restart the run exactly (`solver.mdotf`), `nothing`
+for an algorithm without one. Optional; by default (`missing`) the results are no restart source.
+"""
+restart_flux(solver::Bound) = missing
+
 # Internal until every framework operation is distributed (stage 10): whether an algorithm runs on a
 # distributed mesh, and the models of the region that do not, as "the <name> <kind> model" strings
 distributed_ready(::Type{<:AbstractAlgorithm}) = false
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
-    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, distributed_ready,
+    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, restart_flux, distributed_ready,
     courant_criteria, time_step_limits, explicit))
 unready_models(A, models) = ()
 
@@ -158,6 +166,7 @@ setup(::ModelLoop, state) = (;)
 iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
 supports(::Type{ModelLoop}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
 distributed_ready(::Type{ModelLoop}) = true
+restart_flux(::Bound{ModelLoop}) = nothing
 
 # NEW SECTION: binding models
 

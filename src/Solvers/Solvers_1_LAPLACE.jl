@@ -45,6 +45,7 @@ convect!(::Nothing) = nothing
 convect!(c) = (@. c.F = c.rhocpf*c.ϕ; div!(c.div))
 
 slots(::Type{HeatConduction}) = (AfterFlow(),)
+restart_flux(::Bound{<:HeatConduction}) = nothing
 start!(solver::Bound{<:HeatConduction}) = exchange!(solver.region, solver.model.energy.T)
 
 function iterate!(solver::Bound{<:HeatConduction})

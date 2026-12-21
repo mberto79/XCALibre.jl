@@ -422,6 +422,7 @@ end
 - `Equation(terms == sources; region)` binds an equation to the region: it takes the conditions, solver and schemes of its field from the case and is logged under that name. Terms: `Time`, `Divergence`, `Laplacian`, `Si` (implicit linear source), `Source`, `Production`.
 - `Pointwise(f, fields...)` is a coefficient written as the formula of other fields, evaluated where an equation reads it: no storage and no loop. Store a coefficient only when something else writes it (wall functions set `Pk`) or it must be read before a solve changes its operands (`Dk` reads ω before ω is solved).
 - `bind!(region, grad(U))` and `bind!(region, face(nut; ...))` are operators the region refreshes: gradients and face values with the right boundary treatment, on every backend and on many ranks.
+- The face values a gradient computes on the way live only inside `grad!`: they share one face array per region. A model that reads them afterwards names its own, `grad(k; buffer=kf)`.
 
 ### `update!`: each pass, at the model's slot
 

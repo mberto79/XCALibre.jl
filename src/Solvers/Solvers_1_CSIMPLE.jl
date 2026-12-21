@@ -53,6 +53,7 @@ function compressible_setup(algorithm, state; ddt=nothing)
     (; U, p, pf) = model.flow
     (; rho) = model.material
     mesh = model.domain
+    petsc_options = get(state, :petsc_options, nothing)
 
     bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
     mdotf = model.flow.mdotf
@@ -64,7 +65,7 @@ function compressible_setup(algorithm, state; ddt=nothing)
     U_eqn = Equation(
         Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, model.material.nu, model.turbulence)) == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, runtime,
-        bindings)
+        bindings, petsc_options)
 
     pconv = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
     pterms = _compressible_pressure_terms(params(model.flow), rhorDf, pconv, p)
@@ -72,7 +73,7 @@ function compressible_setup(algorithm, state; ddt=nothing)
         (isnothing(ddt) ? pterms == -Source(divHv) :
             Time{Increment(config.time)}(ddt.chi, p) + pterms == -Source(divHv) - Source(ddt.drho_dt.result));
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p, runtime,
-        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
+        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings, petsc_options,
         limit=solvers.p.limit, (isnothing(ddt) ? (;) : (; old=ddt.p0, rho_old=ddt.chi))...)
 
     nueff = FaceScalarField(mesh)
@@ -118,6 +119,7 @@ function compressible_start!(solver)
     (; model, config, mdotf, ∇p, gradU, Psi, Psif, Uface) = solver
     (; rho, rhof) = model.material
     clock = solver.region.clock
+    foreach(φ -> exchange!(model.domain, φ), (solver.U, solver.p, model.energy.he, model.energy.T)) # prime ghosts
     grad!(∇p)
     compressibility!(solver)
     @. rho.values = Psi.values * solver.p.values

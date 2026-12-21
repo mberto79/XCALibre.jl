@@ -121,9 +121,9 @@ function write_checkpoint(@nospecialize(sim::Simulation))
     joinpath(root, mine, name)
 end
 
-# the algorithm's face flux and its old levels: OpenFOAM reads them negated on the faces it orders reversed
+# the face flux (restart data `phi`) and its old levels: OpenFOAM reads them negated on the faces it orders reversed
 function _fluxes(@nospecialize(sim))
-    fluxes = Any[f for f ∈ (restart_flux(sim.algorithm),) if f isa AbstractField]
+    fluxes = Any[f for f ∈ (restart_field(sim.region, :phi),) if f isa AbstractField]
     foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), sim.region.old_levels)
     fluxes
 end

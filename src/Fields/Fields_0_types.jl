@@ -278,6 +278,9 @@ location(S::SymmetricTensorField) = location(S.xx) # cell or node, as its compon
 Adapt.adapt_structure(to, S::SymmetricTensorField) =
     _symmetric(adapt(to, S.xx), adapt(to, S.xy), adapt(to, S.xz), adapt(to, S.yy), adapt(to, S.yz), adapt(to, S.zz))
 SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
+# the upper triangle of a symmetric matrix
+Base.@propagate_inbounds Base.setindex!(S::SymmetricTensorField, t::SMatrix{3,3}, i::Integer) =
+    (S.xx[i], S.xy[i], S.xz[i], S.yy[i], S.yz[i], S.zz[i]) = (t[1,1], t[1,2], t[1,3], t[2,2], t[2,3], t[3,3])
 
 const _ComponentField = Union{VectorField,FaceVectorField,NodeVectorField,TensorField,NodeTensorField}
 # the scalar fields of `f`, tensors row by row; a symmetric tensor its six independent ones (OpenFOAM's symmTensor)

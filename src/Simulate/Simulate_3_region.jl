@@ -229,6 +229,8 @@ end
 # whether a source moves the frame of its cells (a rotating zone); frame_flux! adds its face flux
 moves_frame(src) = false
 function frame_flux! end
+# whether a source of the region's models moves a frame
+moving_frame(r) = any(moves_frame, Iterators.flatten(values(case_sources(r.models))))
 
 """
     frame_flux(region)
@@ -253,7 +255,7 @@ user_sources(::Nothing, name) = ()
 function check_sources(r::Region)
     solved = unique(e.name for e ∈ r.equations if hasproperty(e, :name))
     # a source moving the frame of its cells binds the frame flux once a velocity flux reads it
-    any(moves_frame, Iterators.flatten(values(case_sources(r.models)))) && !haskey(r.bound, (:frame_flux,)) &&
+    moving_frame(r) && !haskey(r.bound, (:frame_flux,)) &&
         throw(ArgumentError("a rotating zone needs face fluxes relative to its frame, which this algorithm does not " *
             "form: use SIMPLE, PISO, CSIMPLE or CPISO"))
     for (n, s) ∈ pairs(case_sources(r.models))

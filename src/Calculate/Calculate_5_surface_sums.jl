@@ -1,0 +1,82 @@
+export surface_sum!, reconstruct!
+
+# NEW SECTION: sums over the faces of each cell
+
+"""
+    surface_sum!(g, result, mesh; op=+, init=zero)
+
+Reduces over the faces `f` of each cell `i`: `result[i] = op(…op(init(result[i]), g(f, s, i, j))…)`, with `s` the
+sign that turns the normal of `f` out of `i` (`1` on a boundary face) and `j` the cell across (`i` on a boundary
+face). A cell's interior faces come first, then its boundary faces, each in face order. `result` and the values of
+`g` may be tuples, reduced elementwise (`op` too may be a tuple). No halo exchange.
+"""
+function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero) where {G,O,I}
+    (; cells, cell_faces, cell_nsign, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    launch!(_sum_cell_faces!, length(cells), result, g, op, init, cells.faces_range, cell_faces, cell_nsign,
+        faces.ownerCells)
+    launch!(_sum_patch_faces!, length(boundary_cells), result, g, op, boundary_cells, boundary_cell_faces_range,
+        boundary_cell_faces)
+    result
+end
+
+@kernel inbounds=true function _sum_cell_faces!(result, g, op, init, ranges, cell_faces, cell_nsign, ownerCells)
+    i = @index(Global)
+    acc = _each(init, _value(result, i))
+    for k ∈ ranges[i]
+        f = cell_faces[k]
+        c = ownerCells[f]
+        acc = _each(op, acc, g(f, cell_nsign[k], i, ifelse(c[1] == i, c[2], c[1])))
+    end
+    _store!(result, i, acc)
+end
+
+@kernel inbounds=true function _sum_patch_faces!(result, g, op, boundary_cells, ranges, boundary_cell_faces)
+    b = @index(Global)
+    i = boundary_cells[b]
+    acc = _value(result, i)
+    for k ∈ ranges[b]
+        acc = _each(op, acc, g(boundary_cell_faces[k], one(Int8), i, i))
+    end
+    _store!(result, i, acc)
+end
+
+@inline _value(r::Tuple, i) = map(x -> x[i], r)
+@inline _value(r, i) = r[i]
+@inline _store!(r::Tuple, i, v) = (map((x, y) -> x[i] = y, r, v); nothing)
+@inline _store!(r, i, v) = (r[i] = v; nothing)
+@inline _each(f, x::Tuple) = map(f, x)
+@inline _each(f, x) = f(x)
+@inline _each(op::Tuple, a::Tuple, b::Tuple) = map((o, x, y) -> o(x, y), op, a, b)
+@inline _each(op, a::Tuple, b::Tuple) = map(op, a, b)
+@inline _each(op, a, b) = op(a, b)
+
+# NEW SECTION: cell vectors from face fluxes
+
+"""
+    reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), VectorField(mesh)))
+
+The cell vectors `U` whose face components best fit the face flux `flux` (least squares over every face of a cell):
+`(Σ_f |S_f| n_f n_fᵀ) U = Σ_f flux_f n_f`. On a 2D mesh the in-plane system is solved and U_z = 0; a cell whose
+system is singular gets zero. `moments` holds the two sums and may be shared by several reconstructions.
+"""
+function reconstruct!(mesh, U, flux, moments=(SymmetricTensorField(mesh), VectorField(mesh)))
+    A, n = mesh.faces.area, mesh.faces.normal
+    surface_sum!((f, s, i, j) -> (A[f]*(n[f]*n[f]'), flux[f]*n[f]), moments, mesh)
+    M, b = moments
+    dims = Val(_mesh_dim(mesh))
+    foreach_cell(i -> U[i] = _least_squares(M[i], b[i], dims), U)
+    nothing
+end
+
+# the solution of M u = b, zero where M is singular to the precision of its diagonal
+function _least_squares(M, b, ::Val{3})
+    s = max(abs(M[1, 1]), abs(M[2, 2]), abs(M[3, 3]))
+    abs(det(M)) > eps(eltype(M))*s^3 ? M\b : zero(b)
+end
+
+function _least_squares(M, b, ::Val{2})
+    M2, b2 = SMatrix{2,2}(M[1, 1], M[1, 2], M[1, 2], M[2, 2]), SVector(b[1], b[2])
+    s = max(abs(M[1, 1]), abs(M[2, 2]))
+    u = abs(det(M2)) > eps(eltype(M))*s^2 ? M2\b2 : zero(b2)
+    SVector(u[1], u[2], zero(eltype(u)))
+end

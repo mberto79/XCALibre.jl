@@ -20,20 +20,6 @@ function imbalance(mesh, mdot)
     maximum(abs, net)/maximum(abs, mdot)
 end
 
-# NEW SECTION: reconstruction of a uniform velocity from its face flux
-# a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
-@testset "reconstruction from the face flux, boundary faces included: $name" for (name, mesh, E) ∈ (
-        ("2D", test_mesh_2d(6, 4; jitter=0.15), SVector(2.0, -1.0, 0.0)),
-        ("3D one cell thick", test_mesh_3d(6, 4, 1; jitter=0.15), SVector(2.0, -1.0, 0.5)))
-    m = backend_mesh(TB, mesh)
-    Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
-    initialise!(Uf, E)
-    flux!(m, phif, Uf)
-    moments = KernelAbstractions.allocate(TB.hardware.backend, Float64, length(m.cell_volume), 9)
-    XCALibre.Solvers.reconstruct!(m, U, phif, moments)
-    @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
-end
-
 # NEW SECTION: potential flow
 # jittered 3D channel, inflow and outflow fixed at [1, 0, 0], periodic bottom-top, slip back-front: U ≡ [1, 0, 0] is exact;
 # the potential is fixed nowhere, so pref pins a reference cell, the same global cell on every rank
@@ -515,12 +501,16 @@ is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame
     @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
 end
 
-is_distributed(TB) || @testset "rotating zone: refused by Godunov; rothalpy work on the enthalpy only" begin
+is_distributed(TB) || @testset "rotating zone: refused by Godunov and VOFPISO; rothalpy work on the enthalpy only" begin
     m, c, k = godunov(TB; iterations=1)
     zone = RotatingZone(:fan; omega=50, axis=(0, 0, 1), origin=(0.03, 0.01, 0))
     mesh = backend_mesh(TB, add_cellgroup!(channel_mesh(), :fan, Circle([0.03, 0.01], 0.008)))
     model = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, mesh)
     @test_throws "relative to its frame" Simulation(model, c; k...)
+    m, c, k = multiphase(TB; iterations=1, mesh=add_cellgroup!(test_mesh_2d(8, 8; lengths=(0.1, 0.1)), :fan, Circle([0.05, 0.05], 0.02)))
+    zone = RotatingZone(:fan; omega=5, axis=(0, 0, 1), origin=(0.05, 0.05, 0))
+    model = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, (U=(zone,),), m.models, m.domain)
+    @test_throws "takes no rotating zone" Simulation(model, c; k...)
     h, e = (first(zone_case(compressible; flow=Compressible(), energy)) for energy ∈ (SensibleEnthalpy, InternalEnergy))
     @test length(XCALibre.Simulate.implied_sources(zone, h, :he)) == 1 && isempty(XCALibre.Simulate.implied_sources(zone, e, :he))
 end

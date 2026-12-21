@@ -197,4 +197,4 @@ GPU; on the CPU Base's two sums, whose order the results keep.
 """
 sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
 _sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
-_sum2(_, f, g, a, b) = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))
+_sum2(_, f::F, g::G, a, b) where {F,G} = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))

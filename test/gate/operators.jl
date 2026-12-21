@@ -209,6 +209,20 @@ XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = n
 with_sources(m, s) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
 with_models(m, models) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
+
+# NEW SECTION: reconstruction of a cell vector from its face flux
+# a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
+@testset "reconstruction from the face flux, boundary faces included: $name" for (name, mesh, E) ∈ (
+        ("2D", test_mesh_2d(6, 4; jitter=0.15), SVector(2.0, -1.0, 0.0)),
+        ("3D one cell thick", test_mesh_3d(6, 4, 1; jitter=0.15), SVector(2.0, -1.0, 0.5)))
+    m = backend_mesh(TB, mesh)
+    Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
+    initialise!(Uf, E)
+    XCALibre.Solvers.flux!(m, phif, Uf)
+    reconstruct!(m, U, phif)
+    @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
+end
+
 if TB.name === :cpu
     @testset "time scheme contract: a type with ddt_diagonal and ddt_source assembles (scalar, vector)" begin
         mesh = test_mesh_2d(4, 3)
@@ -278,14 +292,16 @@ if TB.name === :cpu
         @test Ap == -Am && bp == -bm
     end
 
+    function outward_sums(mesh, F) # cell_faces lists interior faces only
+        S = [sum(mesh.cell_nsign[k]*F[mesh.cell_faces[k]] for k ∈ mesh.cell_faces_range[i]; init=0.0) for i ∈ eachindex(mesh.cells)]
+        foreach(f -> S[mesh.boundary_cellsID[f]] += F[f], eachindex(mesh.boundary_cellsID))
+        S
+    end
     @testset "matrix views and term face fluxes: per cell Σ ns F_f = A φ - b (σ = ±1, corrected, every law kind)" begin
         mesh = test_mesh_2d(6, 5; skew=0.4)
-        bcs = bind_patches((φ=[Dirichlet(:left, 2.0), Neumann(:right, 0.7), Dirichlet(:bottom, 1.0), Zerogradient(:top)],), mesh).φ
-        function sums(F) # cell_faces lists interior faces only
-            S = [sum(mesh.cell_nsign[k]*F[mesh.cell_faces[k]] for k ∈ mesh.cell_faces_range[i]; init=0.0) for i ∈ eachindex(mesh.cells)]
-            foreach(f -> S[mesh.boundary_cellsID[f]] += F[f], eachindex(mesh.boundary_cellsID))
-            S
-        end
+        bcs = bind_patches((φ=[Dirichlet(:left, 2.0), Neumann(:right, 0.7), Robin(:bottom; a=1.0, b=0.3, value=1.5),
+            FixedHeatFlux(:top, 0.4)],), mesh).φ
+        sums(F) = outward_sums(mesh, F)
         for σ ∈ (1, -1)
             φ = ScalarField(mesh); initialise!(mesh, φ, φwave)
             Γ = FaceScalarField(mesh); Γ.values .= 1 .+ 0.5rand(length(Γ))
@@ -302,6 +318,38 @@ if TB.name === :cpu
             add_flux!(F, XCALibre.ModelFramework.find_term(Laplacian, e), e)
             @test sums(F) ≈ A*φ.values - b
         end
+    end
+
+    @testset "convective face flux: per cell Σ ns F_f = A φ - b across a periodic pair ($scheme, σ = $σ)" for
+            scheme ∈ (Linear(), Upwind(), LUST()), σ ∈ (1, -1)
+        mesh = test_mesh_2d(6, 5; skew=0.4)
+        bcs = bind_patches((φ=[periodic_pair(Periodic(:left, :right), mesh)..., Dirichlet(:bottom, 1.0), Zerogradient(:top)],), mesh).φ
+        φ = ScalarField(mesh); initialise!(mesh, φ, φwave)
+        F = FaceScalarField(mesh); F.values .= rand(length(F)) .- 0.5
+        div = Divergence(F, φ)
+        e = Equation((σ > 0 ? div : -div) == 0; name=:φ, mesh, bcs, schemes=Schemes(divergence=scheme),
+            solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0),
+            runtime=Runtime(iterations=1), relaxation=nothing)
+        EQ._assemble!(e, ())
+        apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
+        A, b = dense(e.eqn.equation.A), e.eqn.equation.b
+        φf = FaceView(φ; mesh, bcs); interpolate!(φf)
+        G = FaceScalarField(mesh)
+        add_flux!(G, XCALibre.ModelFramework.find_term(Divergence, e), φf)
+        @test outward_sums(mesh, G) ≈ A*φ.values - b
+    end
+
+    @testset "surface sums: Σ_f s S_f = 0 and the face count per closed cell; neighbour extrema with op and init" begin
+        mesh = test_mesh_2d(5, 4; jitter=0.15)
+        A, n = mesh.faces.area, mesh.faces.normal
+        S, N = VectorField(mesh), ScalarField(mesh)
+        surface_sum!((f, s, i, j) -> (s*A[f]*n[f], 1.0), (S, N), mesh)
+        @test maximum(i -> norm(S[i]), eachindex(N.values)) < 1e-14 && N.values == [length(c.faces_range) + count(==(i), mesh.boundary_cellsID) for (i, c) ∈ enumerate(mesh.cells)]
+        φ = ScalarField(mesh); φ.values .= rand(length(φ.values))
+        hi, lo = ScalarField(mesh), ScalarField(mesh); hi.values .= φ.values; lo.values .= φ.values
+        surface_sum!((f, s, i, j) -> (φ[j], φ[j]), (hi, lo), mesh; op=(max, min), init=identity)
+        around(i) = [φ.values[i]; [φ.values[c == i ? d : c] for k ∈ mesh.cells[i].faces_range for (c, d) ∈ (mesh.faces[mesh.cell_faces[k]].ownerCells,)]]
+        @test hi.values == maximum.(around.(eachindex(φ.values))) && lo.values == minimum.(around.(eachindex(φ.values)))
     end
 
     @testset "normal gradient of a linear field: (a⋅n)|S| on every face of an orthogonal mesh" begin

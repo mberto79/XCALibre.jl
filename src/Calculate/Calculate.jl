@@ -20,7 +20,7 @@ using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: connection, is_connection, connection_distance, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, _periodic_pair, boundary_stress, _assembled_sum, boundary_flux, AbstractPeriodic
+    face_flux, pair_flux, _periodic_pair, boundary_stress, _assembled_sum, boundary_flux, AbstractPeriodic
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
@@ -41,6 +41,7 @@ include("Calculate_1_least_squares.jl")
 include("Calculate_2_interpolation.jl")
 include("Calculate_3_term_fluxes.jl")
 include("Calculate_4_wall_distance.jl")
+include("Calculate_5_surface_sums.jl")
 include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
 include("Calculate_8_nodes.jl")

@@ -319,6 +319,11 @@ fixes_value(::AbstractNeumann) = false
     ap*(φP - r.value)
 end
 @inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = σ*(Γ*face.area*r.g)
+@inline boundary_flux(r::DiffusiveFlux, face, σ, Γ, φP, φ_prev, adjustable) = σ*(r.q*face.area)
+@inline function boundary_flux(r::Mixed, face, σ, Γ, φP, φ_prev, adjustable)
+    coeff = Γ*face.area/(r.a*face.delta + r.b)
+    σ*(-coeff)*(r.a*φP - r.v)
+end
 @inline function boundary_flux(::LaggedValue, face, σ, Γ, φP, φ_prev, adjustable)
     adjustable || return nothing
     ap = σ*(-(Γ*face.area/face.delta))

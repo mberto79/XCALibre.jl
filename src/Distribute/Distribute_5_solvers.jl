@@ -92,7 +92,7 @@ function _local_residual!(deqn::DistributedEqn, component)
     _local_sums(deqn, R, Fx)
 end
 
-_local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; (sum(abs, view(R, 1:n)), sum(view(Fx, 1:n))))
+_local_sums(deqn, R, Fx) = (n = deqn.partition.n_owned; sum2(abs, identity, view(R, 1:n), view(Fx, 1:n)))
 
 _allreduce!(deqn) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce!(deqn.red, +, _comm(deqn)); nothing)
 

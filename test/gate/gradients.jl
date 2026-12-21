@@ -112,6 +112,9 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
         exact = [QUAD.faces.area[f]*(SVector(2.0, -0.7, 0.0)⋅QUAD.faces.normal[f]) for f ∈ inner]
         @test maximum(abs, fc[inner] .- exact) < 1e-10*maximum(abs, exact)
         @test maximum(abs, fo[inner] .- exact) > 1e-2*maximum(abs, exact)
+        a, b = ScalarField(QUAD), ScalarField(QUAD) # two gradients filling one face buffer, as a region's pooled one
+        ∇a = Grad(a; mesh=QUAD, bcs=())
+        @test_throws "share a face buffer" FaceJump(∇a) + FaceJump(Grad(b; mesh=QUAD, bcs=(), buffer=∇a.buffer))
     end
 
     @testset "$TF mesh keeps $TF results" for (TF, TI) ∈ ((Float32, Int32), (Float64, Int64))

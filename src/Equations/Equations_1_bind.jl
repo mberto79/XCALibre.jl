@@ -330,19 +330,13 @@ function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     ModelEquation(eqn.type, eqn.model, eqn.equation, _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
 
-# one Krylov workspace per solver type, precision, array type and size in a region: its equations solve one at a time
-# and start from their unknowns
-function _shared_workspace(region::Region, setup, eqn, dir...)
+# one Krylov workspace per solver type, array type and size in a region: its equations solve one at a time and start
+# from their unknowns
+function _shared_workspace(region, setup, eqn, dir...)
     b = _b(eqn, dir...)
-    Solve.shares_workspace(setup) || return _workspace(setup, eqn, dir...)
-    for e ∈ region.equations
-        e isa Equation && Solve.shares_workspace(e.setup) && typeof(e.setup.solver) == typeof(setup.solver) || continue
-        c = _b(e.eqn, _first_dir(e.unknown)...)
-        typeof(c) == typeof(b) && length(c) == length(b) && return e.eqn.solver
-    end
-    _workspace(setup, eqn, dir...)
+    Solve.shares_workspace(Solve._check_serial(setup)) || return _workspace(setup, eqn, dir...)
+    pooled(() -> _workspace(setup, eqn, dir...), region, (_workspace, typeof(setup.solver), typeof(b), length(b)))
 end
-_shared_workspace(::Nothing, setup, eqn, dir...) = _workspace(setup, eqn, dir...)
 
 _like(phi::ScalarField) = similar(phi.values)
 _like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector unknown is not supported"))

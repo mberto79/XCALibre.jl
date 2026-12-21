@@ -6,7 +6,8 @@ export grad, face, node, Bindings, bind!
 
 Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns the bound `Grad`
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
-gradient (no limiter). `buffer` is the face field for the boundary values (a new one if not given).
+gradient (no limiter). `buffer` is the face field for the boundary values, given when they are read after
+`grad!` (else the region's face work array); a gradient bound before with another buffer is an error.
 With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
 gradient the owner of the field refreshes, else one bound for and refreshed by the reader.
 """
@@ -47,7 +48,12 @@ Base.div(flux::Union{FaceScalarField,FaceVectorField}; result=nothing) = DivDesc
 The bound object of a `grad`, `face`, `node` or `div` description. An identical earlier request returns
 the same object.
 """
-bind!(b::Bindings, d::GradDescription) = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+function bind!(b::Bindings, d::GradDescription)
+    g = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+    isnothing(d.buffer) || g.buffer === d.buffer || throw(ArgumentError(
+        "grad($(_name(b, d.field))) is bound with another face buffer; the reader of its face values binds it first"))
+    g
+end
 
 # the gradient of a description with the schemes and conditions of its field, not kept in `b`
 function bound_grad(b::Bindings, d::GradDescription)

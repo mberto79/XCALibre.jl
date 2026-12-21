@@ -38,7 +38,16 @@ Adapt.@adapt_structure JumpSum
 Base.:*(c, J::AbstractJump) = ScaledJump(c, J, true)
 Base.:*(a::Number, J::AbstractJump) = ScaledJump(nothing, J, a)
 Base.:*(a::Number, J::ScaledJump) = ScaledJump(J.coefficient, J.jump, a*J.factor)
-Base.:+(a::AbstractJump, b::AbstractJump) = JumpSum((_terms(a)..., _terms(b)...))
+function Base.:+(a::AbstractJump, b::AbstractJump)
+    Js = (_terms(a)..., _terms(b)...)
+    # the boundary values of each gradient are read after all are refreshed: two gradients cannot share one face buffer
+    g = [J for J ∈ map(_unscaled, Js) if J isa FaceJump && !isnothing(J.source)]
+    any(((i, J),) -> any(K -> K.boundary === J.boundary && K.source !== J.source, g[1:i-1]), enumerate(g)) &&
+        throw(ArgumentError("the gradients of a jump sum share a face buffer: give each its own, `Grad(φ; buffer=...)`"))
+    JumpSum(Js)
+end
+_unscaled(J::ScaledJump) = _unscaled(J.jump)
+_unscaled(J) = J
 _terms(J::JumpSum) = J.jumps
 _terms(J::AbstractJump) = (J,)
 

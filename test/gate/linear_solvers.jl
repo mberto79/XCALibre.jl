@@ -344,6 +344,9 @@ if TB.name === :cpu
         @test_throws r"distribute\(mesh\)" SV._check_serial(mksetup(Cg(), BoomerAMG()))
         @test all(mksetup(s, pc).itmax == 1000 for (s, pc) ∈ ((Cg(), AMG()), (Cg(), BoomerAMG()), (Cg(), Jacobi())))
         @test mksetup(Cg(), Jacobi()).precision isa FullPrecision
+        # equations share a workspace only where it keeps nothing between solves (no AMG hierarchy, no mixed precision)
+        @test map(SV.shares_workspace, (mksetup(Cg(), Jacobi()), mksetup(Bicgstab(), DILU()), mksetup(Cg(), AMG()),
+            mksetup(Cg(), Jacobi(), MixedF32()), mksetup(Richardson(), AMG()))) == (true, true, false, false, false)
     end
 
     @testset "AMG settings: defaults, checks, storage" begin

@@ -10,11 +10,12 @@ struct DistributedEqn{E<:ModelEquation,S<:AbstractDistributedSolver,M<:Distribut
     ref_cell::Int
     ref_lid::Int
     red::Vector{T}            # local (num, den) of the initial and final residual per component, all-reduced in one call
-    diagonals::D              # a vector's owned diagonal per component, for its final residual after the last solve
+    diagonals::D              # a vector's owned diagonal per component (Stash), for its final residual after the last solve
 end
 function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
     p, nzval, n = getfield(dmesh, :partition), _nzval(_A(eqn)), _n_components(eqn, dmesh)
-    diagonals = n == 1 ? nothing : (at=eqn.equation.diag_nz[1:p.n_owned], values=[similar(nzval, p.n_owned) for _ ∈ 1:n])
+    at = eqn.equation.diag_nz[1:p.n_owned]
+    diagonals = n == 1 ? nothing : ntuple(_ -> Stash(at; like=nzval), n)
     DistributedEqn(eqn, solver, dmesh, p, 1, _ref_local(dmesh, 1), zeros(eltype(nzval), 4n), diagonals)
 end
 
@@ -74,12 +75,8 @@ function _finish!(deqn, φ, components, results)
 end
 
 # one component's matrix is the others' but for the diagonal
-_keep_diagonal!(deqn, k) = _keep!(deqn.diagonals, _nzval(_A(deqn.eqn)), k)
-_restore_diagonal!(deqn, k) = _restore!(deqn.diagonals, _nzval(_A(deqn.eqn)), k)
-_keep!(::Nothing, nzval, k) = nothing
-_keep!(d, nzval, k) = (d.values[k] .= @inbounds(view(nzval, d.at)); nothing)
-_restore!(::Nothing, nzval, k) = nothing
-_restore!(d, nzval, k) = (@inbounds(view(nzval, d.at)) .= d.values[k]; nothing)
+_keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || keep!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
+_restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || restore!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
 
 # (iterations, converged) of the solve
 _solve_owned!(deqn, result, component) = begin

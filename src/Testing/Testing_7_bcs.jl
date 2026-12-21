@@ -124,7 +124,7 @@ function _assemble(mesh, s, mdotf, sp, U::VectorField, bcs, clock)
     eqn = (_terms(s, mdotf, sp, U) == Source(VectorField(mesh))) → VectorEquation(mesh, bcs)
     discretise!(mesh, eqn, (U,); clock)
     map(((XDir(), :bx, U.x), (YDir(), :by, U.y), (ZDir(), :bz, U.z))) do (dir, b, c)
-        update_equation!(eqn)
+        restore!(eqn.equation.assembled, _nzval(_A(eqn)))
         apply_boundary_conditions!(mesh, eqn, bcs, dir, clock.time)
         _rows(_A(eqn), getproperty(eqn.equation, b), c.values)
     end

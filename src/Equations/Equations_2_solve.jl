@@ -64,7 +64,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
 end
 
 function _component!(e, φ, dir, first)
-    update_equation!(e.eqn)
+    first || restore!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
     apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time)
     _relax_matrix!(e, φ, dir)
     first && _update_preconditioner!(e)

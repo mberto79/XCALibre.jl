@@ -1,4 +1,4 @@
-export discretise!, update_equation!
+export discretise!
 
 # the coefficient of the Time term at the old level (`nothing` without a Time term)
 _time_flux(eqn) = _flux_of(find_term(Time, eqn.model.terms))
@@ -16,26 +16,19 @@ function discretise!(mesh,
 
     model = eqn.model
 
-    # Sparse array and b accessor call
-    A = _A(eqn)
-    A0 = _A0(eqn)
-    (; bx, by, bz) = eqn.equation
-
-    # Sparse array fields accessors
-    nzval = _nzval(A)
-    nzval0 = _nzval(A0)
-    (; diag_nz, face_nz) = eqn.equation
-
-    _pattern_extended(nzval0, mesh) && fill_nzval!(nzval0)
+    nzval = _nzval(_A(eqn))
+    (; bx, by, bz, diag_nz, face_nz, assembled) = eqn.equation
+    _pattern_extended(nzval, mesh) && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
-        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval0, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev)
+        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev)
+    keep!(assembled, nzval)
 end
 
 @kernel function _discretise_vector_model!(
     terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
-    nzval0::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev) where {F,TERMS,SRCS}
+    nzval::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev) where {F,TERMS,SRCS}
     i = @index(Global)
 
     @inbounds begin
@@ -57,16 +50,16 @@ end
 
 
             # Call scheme generated fucntion
-            ac, an = _scheme!(terms, nzval0, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)
+            ac, an = _scheme!(terms, nzval, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)
             ac_sum += ac
-            nzval0[nIndex] = an
+            nzval[nIndex] = an
             bf = _scheme_face_source!(terms, bf, cells, faces, i, nID, ns, fID)
         end
 
 
         ac, b1 = _scheme_source!(terms, cells, i, cIndex, prev, step, rho_prev)
         as, b2 = _sources!(sources, first(terms).phi, cells, i, step, zero(SVector{3,F}))
-        nzval0[cIndex] = _with_diagonal(ac_sum + ac, as)
+        nzval[cIndex] = _with_diagonal(ac_sum + ac, as)
         bx[i] = _add_face_source(b1[1] + b2[1], bf, 1)
         by[i] = _add_face_source(b1[2] + b2[2], bf, 2)
         bz[i] = _add_face_source(b1[3] + b2[3], bf, 3)
@@ -182,32 +175,3 @@ end
 @inline _zero_source(phi::AbstractVectorField, F) = zero(SVector{3,F})
 @inline _add_source(B::Number, b, F) = B + F(b)
 @inline _add_source(B::SVector, b, F) = B .+ F.(b)
-
-@kernel function set_nzval!(nzval::AbstractArray{T}) where T
-    i = @index(Global)
-
-    @inbounds begin
-        nzval[i] = zero(T)
-    end
-end
-
-# Reset main equation to reuse in segregated solver
-function update_equation!(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P}
-    # Sparse array and b accessor call
-    A = _A(eqn)
-    A0 = _A0(eqn)
-
-    # Sparse array fields accessors
-    nzval0 = _nzval(A0)
-    nzval = _nzval(A)
-
-    launch!(_update_equation!, length(nzval0), nzval, nzval0)
-end
-
-@kernel function _update_equation!(nzval, nzval0) 
-    i = @index(Global)
-
-    @inbounds begin
-        nzval[i] = nzval0[i]
-    end
-end

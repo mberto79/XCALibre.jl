@@ -1,5 +1,5 @@
 export get_phi
-export _A, _A0, _b
+export _A, _b
 export _nzval, _colval, _rowptr
 export get_sparse_fields
 export XDir, YDir, ZDir, get_values
@@ -55,9 +55,6 @@ end
 end
 
 # Access Vector Model Equation
-@inline _A0(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P} = begin
-    eqn.equation.A0
-end
 @inline _A(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P} = begin
     eqn.equation.A
 end

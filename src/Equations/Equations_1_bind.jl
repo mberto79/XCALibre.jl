@@ -298,7 +298,7 @@ function _check_correctors(name, correctors, grad, terms)
 end
 
 _storage(::Union{Nothing,Own}, phi::AbstractScalarField, mesh, bcs, region) = ScalarEquation(_system_parts(region, mesh, bcs)...)
-_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs, region) = VectorEquation(_system_parts(region, mesh, bcs)...)
+_storage(::Union{Nothing,Own}, phi::AbstractVectorField, mesh, bcs, region) = VectorEquation(_system_parts(region, mesh, bcs)..., mesh)
 _storage(e::Equation, phi, mesh, bcs, region) = _storage(e.eqn, phi, mesh, bcs, region)
 _storage(e::ModelEquation, phi, mesh, bcs, region) = e.equation
 _storage(e::AbstractEquation, phi, mesh, bcs, region) = e

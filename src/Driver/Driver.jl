@@ -11,7 +11,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays
 using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
-import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
+import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, restore!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
     allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source, next_rate,

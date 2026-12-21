@@ -312,8 +312,7 @@ function ScalarEquation(s::Sparsity, (R, Fx))
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
-struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP} <: AbstractEquation
-    A0::ASA
+struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, ST} <: AbstractEquation
     A::ASA
     opA::OP
     bx::VTf
@@ -323,14 +322,38 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     Fx::VTf
     diag_nz::VTi
     face_nz::VTi
+    assembled::ST # the assembled entries a component changes, put back before each further component
 end
 Adapt.@adapt_structure VectorEquation
 
-VectorEquation(mesh::AbstractMesh, BCs) = VectorEquation(Sparsity(mesh, BCs), residual_scratch(mesh))
-function VectorEquation(s::Sparsity, (R, Fx))
+VectorEquation(mesh::AbstractMesh, BCs) = VectorEquation(Sparsity(mesh, BCs), residual_scratch(mesh), mesh)
+function VectorEquation(s::Sparsity, (R, Fx), mesh)
     A = new_matrix(s)
-    VectorEquation(new_matrix(s), A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
+    VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
+        Stash(component_entries(s, mesh); like=_nzval(A)))
 end
+
+# nzval positions the boundary conditions and relaxation of a component may change: every diagonal and every
+# entry of a boundary-cell row (a periodic pair adds to them), so a law left off a list cannot give a wrong matrix
+function component_entries(s::Sparsity, mesh)
+    rowptr = Array(_rowptr(s.A))
+    kept = falses(rowptr[end] - 1)
+    kept[Array(s.diag_nz)] .= true
+    for c ∈ Array(mesh.boundary_cellsID), k ∈ rowptr[c]:rowptr[c + 1] - 1
+        kept[k] = true
+    end
+    adapt(_get_backend(mesh), eltype(s.diag_nz).(findall(kept)))
+end
+
+# the values of an array at the fixed positions `at`: `keep!` copies them in, `restore!` puts them back
+struct Stash{VI<:AbstractVector,VF<:AbstractVector}
+    at::VI
+    values::VF
+end
+Adapt.@adapt_structure Stash
+Stash(at; like) = Stash(at, similar(like, length(at)))
+keep!(s::Stash, a) = (s.values .= @inbounds(view(a, s.at)); nothing)
+restore!(s::Stash, a) = (@inbounds(view(a, s.at)) .= s.values; nothing)
 
 # the pattern and residual scratch an equation was built on
 sparsity(eq::AbstractEquation) = Sparsity(eq.A, eq.diag_nz, eq.face_nz)

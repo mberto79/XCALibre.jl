@@ -138,10 +138,7 @@ function predicted_flux!(solver::Bound{<:SIMPLEC})
     consistent_H!(Hv, rDt, rD, ∇p)
 end
 
-# the turbulence model, after the velocity correction
-
 # NEW SECTION: face flux corrections
 
-# the face flux of the pressure Laplacian after its solve: interior faces with the non-orthogonal correction,
-# connections and boundary laws; the compressible solvers add the pressure-convection flux themselves
+# the compressible solvers add the pressure-convection flux themselves
 correct_mass_flux!(mdotf, p_eqn::Equation, Ubcs) = add_flux!(mdotf, find_term(Laplacian, p_eqn), p_eqn; fixed=Ubcs)

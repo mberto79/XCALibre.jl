@@ -365,11 +365,8 @@ head!(gh, g, x) = foreach_cell(i -> gh[i] = g⋅x[i], gh)
 
 # NEW SECTION: MULES
 
-# Zalesak limiter of the anti-diffusive face flux phiAf (high-order less low-order flux) so that the explicit update
-# α = α⁰ - Δt/V Σ_f (phiL + phiA)_f stays within the bounds of mules_set_bounds!: the low-order predictor α* takes
-# the low-order flux of every face, boundary faces included; P⁺ and P⁻ are the anti-diffusive fluxes into and out of
-# a cell, R⁺ and R⁻ the fractions of them its room to the bounds allows. A connection (periodic pair) is limited as an
-# interior face, with the cell across the seam; other boundary faces carry no anti-diffusive flux.
+# Zalesak limiter keeping α⁰ - Δt/V Σ_f (phiL + phiA)_f within bounds: R± the fractions of the in/out fluxes P±
+# a cell's room allows; a periodic pair limits as an interior face, other boundary faces carry no phiA
 function mules_limit!(mp_model::AbstractMultiphase, phiAf, alpha_prev, phiLf, divϕ, sources, Pplus, Pminus,
         alpha_star, Rplus, Rminus, alphaMaxLocal, alphaMinLocal, dt, mesh, BCs)
     mules_set_bounds!(mp_model, alphaMaxLocal, alphaMinLocal, alpha_prev, mesh, BCs)

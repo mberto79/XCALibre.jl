@@ -160,6 +160,7 @@ Solve.global_any(flag::Bool, dm::DistributedMesh) =
 
 Solve.global_sum(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, +, getfield(dm, :comm)))
+Solve.global_sum!(v, dm::DistributedMesh) = copyto!(v, Solve.global_sum(Array(v), dm))
 
 Solve.global_min(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, min, getfield(dm, :comm)))

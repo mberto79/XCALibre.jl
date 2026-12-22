@@ -711,6 +711,19 @@ if TB.name === :cpu
         @test x ≈ dense(A) \ b atol=1e-1
     end
 
+    @testset "flexible GCR: the true residual across restarts, a direction that depends on the last ones ends it" for T ∈ (Float64, Float32)
+        K = T[i == j ? 4 : exp(-abs(i - j))*(1 + (i > j)/2) for i ∈ 1:40, j ∈ 1:40]
+        b, tol = ones(T, 40), T(1e-4)
+        gcr(direction, memory) = (ws = SV.FlexibleGCR(b, 40, memory); ws.r .= b;
+            (ws.x, SV.flexible_solve!((z, q, r, ρ) -> mul!(q, K, z .= direction(r)), ws, LS_HOST; rtol=tol, itmax=60)...))
+        x, _, reduction = gcr(r -> r ./ 4, 3)
+        @test reduction ≤ tol
+        @test norm(b - K*x)/norm(b) ≈ reduction rtol=1e-2
+        x, iterations, _ = gcr(r -> b, 5) # the same direction again
+        @test iterations == 1 && norm(b - K*x) ≤ norm(b)
+        @test_throws ArgumentError SV.FlexibleGCR(b, 40, 0)
+    end
+
     # serial Jacobi BiCGStab uses the shadow c = M⁻¹(b - Ax₀), as PETSc bcgs, not Krylov.jl's default c = b
     @testset "warm-started Jacobi Bicgstab takes the shadow M⁻¹(b - Ax₀)" begin
         A, b = HOST[:plain]

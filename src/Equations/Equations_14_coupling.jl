@@ -33,7 +33,7 @@ function assemble!(s::AssembledSystem, extra...; reference=nothing)
     end
     mesh = e.mesh
     D = map(d -> owned(mesh, d), arrays(s.diagonal)[eachindex(residuals)])
-    s.uniform = !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh)
+    s.uniform = length(D) == 1 || !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh)
     s.fresh = true
     residuals
 end

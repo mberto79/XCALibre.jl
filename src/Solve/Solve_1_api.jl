@@ -3,7 +3,7 @@ export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn, PETSC_OPTIONS
 export is_report_rank
-export global_any, global_sum, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
+export global_any, global_sum, global_sum!, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
 
 # time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
@@ -583,6 +583,7 @@ global_any(flag::Bool, mesh) = flag
 
 # sum over ranks of a number or array (e.g. a patch integral): serial identity, Distribute reduces
 global_sum(v, mesh) = v
+global_sum!(v, mesh) = v # an array of the backend, in place
 
 # minimum and maximum over ranks (e.g. a global time step): serial identity, Distribute reduces
 global_min(v, mesh) = v

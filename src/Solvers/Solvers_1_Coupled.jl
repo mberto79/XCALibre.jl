@@ -52,11 +52,6 @@ function setup(algorithm::Coupled, state)
         A=AssembledSystem(U_eqn), L=AssembledSystem(p_eqn))
 end
 
-constraints(solver::Bound{<:Coupled}) = (solver.p,)
-predicted(solver::Bound{<:Coupled}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
-
-start!(solver::Bound{<:Coupled}) = incompressible_start!(solver, solver.Uface)
-
 function iterate!(solver::Bound{<:Coupled})
     (; model, U, p, ∇p, gradU, U_eqn, p_eqn, U⁰, p⁰, ṁ, mdotf, krylov) = solver
     (; pref, rtol, itmax) = solver.params
@@ -75,7 +70,8 @@ function iterate!(solver::Bound{<:Coupled})
     @. U = U⁰ + U
     @. p = p⁰ + p
     grad!(∇p)
-    predicted_flux!(solver)
+    momentum_flux!(solver)
+    ddt_correction!(ṁ, solver.rD, solver.rDf, U_eqn)
     correct_mass_flux!(ṁ, p_eqn, solver.config.boundaries.U)
     @. mdotf = ṁ
     anchor!(mesh, p, pref)
@@ -92,11 +88,10 @@ end
 # NEW SECTION: the coupled operator, K(U, p) = (A U + V ∇p, V ∇⋅ṁ), ṁ = (U + rD ∇p)_f⋅S_f - rDf ∇ₙp A_f
 
 # the face flux of W = U + rD ∇p, the H/a_P of the segregated algorithms
-function predicted_flux!(solver::Bound{<:Coupled})
-    (; U, ∇p, U_eqn, rD, rDf, W, Wface, ṁ) = solver
+function momentum_flux!(solver)
+    (; U, ∇p, rD, W, Wface, ṁ) = solver
     @. W = U + rD*∇p
     flux!(ṁ, Wface)
-    ddt_correction!(ṁ, rD, rDf, U_eqn)
 end
 
 # assembles both equations at the current fields and leaves their residual b - K(U, p) in the Krylov solver, each row over the
@@ -106,7 +101,8 @@ function assemble_residual!(solver)
     grad!(∇p) # its conditions may be of another time than the last solve's
     momentum = assemble!(A, -∇p)
     face_coefficient!(rDf, rD, U_eqn, config.boundaries.U)
-    predicted_flux!(solver)
+    momentum_flux!(solver)
+    ddt_correction!(ṁ, rD, rDf, U_eqn)
     div!(div_ṁ)
     continuity = assemble!(L; reference=solver.params.pref)
     correct_mass_flux!(ṁ, p_eqn, config.boundaries.U)
@@ -125,9 +121,8 @@ power_scale(solver) = sqrt(global_sum(sum(a -> sum(abs, a), Base.front(pair(solv
 
 # q = K(U, p) at the values U, p and ∇p hold, without the old face fluxes of a transient run
 function apply_operator!(q, solver)
-    (; config, p_eqn, A, AU, U, V, ∇p, rD, W, Wface, ṁ, div_ṁ) = solver
-    @. W = U + rD*∇p
-    flux!(ṁ, Wface)
+    (; config, p_eqn, A, AU, U, V, ∇p, ṁ, div_ṁ) = solver
+    momentum_flux!(solver)
     correct_mass_flux!(ṁ, p_eqn, config.boundaries.U)
     div!(div_ṁ)
     div_ṁ.result .*= V
@@ -161,12 +156,12 @@ function precondition!(z, q, r, size, solver)
     solve!(A)
     @. W = U
     s .-= volume_divergence!(solver)
-    solve_pressure!(solver)
+    pressure_correction!(solver)
     product!(AU, A, W)
     @. W = W - rD/V*AU
     exchange!(model.domain, W)
     s .+= volume_divergence!(solver)
-    solve_pressure!(solver)
+    pressure_correction!(solver)
     @. U = U - W
     foreach(copyto!, columns(z, solver), pair(solver, U, p))
     apply_operator!(q, solver)
@@ -174,7 +169,7 @@ function precondition!(z, q, r, size, solver)
 end
 
 # L p = s and W = rD ∇p
-function solve_pressure!(solver)
+function pressure_correction!(solver)
     (; L, ∇p, ∇p⁰, rD, W) = solver
     solve!(L)
     grad!(∇p)
@@ -194,9 +189,8 @@ end
 
 # the owned values of the solved components of a velocity and a pressure, and the parts of a Krylov vector that hold them
 function pair(solver, U, p)
-    d = length(solver.U_eqn.stats)
-    n = length(solver.weight) ÷ (d + 1)
-    map(a -> view(a, 1:n), (arrays(U)[1:d]..., arrays(p)...))
+    components = arrays(U)[eachindex(solver.U_eqn.stats)]
+    map(a -> owned(solver.model.domain, a), (components..., arrays(p)...))
 end
 columns(v, solver) = eachcol(reshape(v, :, length(solver.U_eqn.stats) + 1))
 weighted!(q, solver, U, p) =

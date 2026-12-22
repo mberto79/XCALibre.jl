@@ -10,6 +10,7 @@ An explicit time integration of `∂(ρφ)/∂t V + R(φ) = 0`, given to an `Equ
 a `ScaledStage`.
 """
 abstract type AbstractIntegrator end
+contract(::Type{<:AbstractIntegrator}) = (required=(stages,), optional=())
 
 """
     FEuler()

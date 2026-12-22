@@ -4,7 +4,8 @@ const EXTENSION_POINTS = (algorithms=AbstractAlgorithm, monitors=AbstractMonitor
     time_schemes=TimeScheme, convection_schemes=ConvectionScheme, diffusion_schemes=DiffusionScheme,
     gradient_schemes=GradientScheme, gradient_limiters=GradientLimiter, sources=AbstractSource,
     courant_criteria=Driver.CourantCriterion, time_step_limits=Driver.TimeStepLimit,
-    linear_solvers=Solve.AbstractLinearSolver, preconditioners=PreconditionerType, materials=AbstractMaterial)
+    linear_solvers=Solve.AbstractLinearSolver, preconditioners=PreconditionerType, materials=AbstractMaterial,
+    integrators=AbstractIntegrator, state_fluxes=StateFlux)
 const PHYSICS_KEYWORDS = (time=AbstractTimeModel, flow=ModelPhysics.AbstractFlow, material=AbstractMaterial,
     turbulence=AbstractTurbulenceModel, energy=AbstractEnergyModel)
 

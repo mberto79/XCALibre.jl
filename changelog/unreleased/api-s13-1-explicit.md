@@ -8,3 +8,4 @@
 * added: `Godunov(reconstruction=...)` takes any convection scheme; `MUSCL(VanLeer())` is `TVD(VanLeer())`.
 * fixed: `Robin`, `InletOutlet` and `RotatingWall` conditions work with `Godunov`, and a heat flow through a `Slip` patch is kept.
 * fixed: Reading a large 2D mesh takes time proportional to its cells, no longer to their square.
+* fixed: The `convergence` of `rho`, `rhoU` or `rhoE` in `solvers` ends a steady `Godunov` run; it had no effect.

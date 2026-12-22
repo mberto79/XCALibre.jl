@@ -421,6 +421,8 @@ TB.name === :cpu && @testset "two fields with a flux of a user advance as their 
     stats = advance!(pair)
     @test occursin("state of a, b", sprint(show, MIME"text/plain"(), pair))
     @test_throws "no sources yet" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == Source(1.0); name=:W, bcs, schemes=nothing, kw...)
+    @test_throws "by quantity" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, limit=(0, 1), kw...)
+    @test_throws "advance!" solve!(pair)
     @test all(map((r, e) -> r.initial_residual ≈ advance!(e).initial_residual, stats, scalars))
     @test W.fields.a.values ≈ a.values rtol=1e-14
     @test W.fields.b.values ≈ b.values rtol=1e-14
@@ -438,6 +440,7 @@ end
 @testset "godunov! reconstruction gradients take the limiter of p" begin
     sim = bound(godunov(TB; iterations=1, plimiter=MFaceBased()))
     @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
+    @test map(n -> XCALibre.Equations.convergence(sim.algorithm.W_eqn, n), (:rho, :rhoU)) == (1e-15, Inf) # its own settings, by quantity
 end
 
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step

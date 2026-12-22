@@ -905,7 +905,7 @@ if TB.name === :cpu
         ek = (; kw..., solver=nothing, time=Euler(), clock=Clock(Float64; dt=1e-4))
         explicit = Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK4())
         @test occursin("RK4()", sprint(show, MIME"text/plain"(), explicit)) && advance!(explicit) isa SolveStats
-        @test_throws "advance!" solve!(explicit)
+        foreach(f -> (@test_throws "advance!" f(explicit)), (solve!, linsolve!, relax!))
         @test_throws "solve!" advance!(p_eqn)
         @test_throws "Time term" Equation(-Laplacian(one, p) == 0; ek..., integrator=RK2())
         @test_throws "solver settings" Equation(Time(p) - Laplacian(one, p) == 0; ek...)

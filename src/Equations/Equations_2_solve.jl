@@ -20,7 +20,7 @@ Returns the `SolveStats` of the solve: a tuple with one per solved component for
 and y on a 2D mesh, whose z component is not solved), those of the last pass for a pressure equation
 with correctors (every pass is kept in the log).
 """
-solve!(e::Equation; reference=nothing) = _solve!(e, (), reference)
+solve!(e::Equation; reference=nothing) = (_need_matrix(e); _solve!(e, (), reference))
 solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference=nothing) =
     _solve!(e, (source,), reference)
 
@@ -91,9 +91,10 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 (boundary conditions not included), after computing the gradients the equation bound for its terms.
 """
 assemble!(e::Equation) = _assemble!(e, ())
+_need_matrix(e) = _has_matrix(e) || throw(ArgumentError("equation $(e.name) is bound with an explicit integrator and has no " *
+    "matrix: advance it with `advance!`"))
 function _assemble!(e, extra, solved=())
-    _has_matrix(e) || throw(ArgumentError("equation $(e.name) is bound with an explicit integrator and has no matrix: " *
-        "advance it with `advance!`"))
+    _need_matrix(e)
     m = e.mesh
     _refresh!(e, m)
     discretise!(m, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
@@ -126,6 +127,7 @@ _relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
 Solves the assembled scalar equation `eqn` with its solver settings and returns its `SolveStats`.
 """
 function linsolve!(e::Equation{<:AbstractScalarField})
+    _need_matrix(e)
     t0 = device_time(e.unknown)
     _update_preconditioner!(e)
     _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
@@ -140,6 +142,7 @@ Explicit relaxation of the unknown of an `Explicit()` equation towards its copy 
 so a distributed unknown keeps current ghosts without an exchange. With `α = 1` the solution is kept as it is.
 """
 function relax!(e::Equation; final=false)
+    _need_matrix(e)
     e.relaxation isa Explicit || throw(ArgumentError(
         "relax!($(e.name)): only an equation bound with relaxation=Explicit() is relaxed explicitly; " *
         "$(nameof(typeof(e.relaxation)))() relaxes its matrix inside solve!"))

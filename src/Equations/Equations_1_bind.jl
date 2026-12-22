@@ -170,6 +170,8 @@ _solved(::AbstractVectorField, mesh) = _mesh_dim(mesh)
 _solved(W::StateField, mesh) = length(W.fields)
 
 # a state takes the conditions of the fields its terms read, by name, together on each patch
+_conditions(bcs, ::StateField, mesh, name) = throw(ArgumentError(
+    "equation $name: the conditions of a state are those of the fields its terms read, by name: `bcs=(; U=..., p=...)`"))
 _conditions(bcs, φ, mesh, name) = specialise(bcs, φ, mesh, name)
 function _conditions(bcs::NamedTuple, ::StateField, mesh, name)
     foreach(k -> foreach(bc -> check_bound(bc, mesh, k), bcs[k]), keys(bcs))
@@ -179,7 +181,11 @@ end
 # the limits of a state are those of its quantities, by name
 _bound_limit(limit, φ) = limit
 _bound_limit(::Nothing, ::StateField) = nothing
-_bound_limit(limit::NamedTuple, W::StateField) = map(k -> get(limit, k, nothing), keys(W.fields))
+function _bound_limit(limit, W::StateField)
+    limit isa NamedTuple && keys(limit) ⊆ keys(W.fields) || throw(ArgumentError(
+        "`limit` of a state gives (lo, hi) by quantity ($(join(keys(W.fields), ", "))), got $limit"))
+    map(k -> get(limit, k, nothing), keys(W.fields))
+end
 
 # the matrix, linear solver and preconditioner of an implicit equation, and what it solves through (itself, or PETSc on
 # a distributed mesh); an explicit one has none
@@ -211,7 +217,10 @@ end
 checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.seam.solver)) : nothing
 restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.seam.solver, data.solver)
 # the residual at which a steady run takes the equation as converged
-convergence(e::Equation) = isnothing(e.setup) ? 0 : e.setup.convergence
+convergence(e::Equation, name) = isnothing(e.setup) ? 0 : e.setup.convergence
+# a state has settings by quantity: those without are not tested, and with none at all the run goes on to its end
+convergence(e::Equation{<:StateField}, name) =
+    isnothing(e.setup) || isempty(e.setup) ? 0 : haskey(e.setup, name) ? e.setup[name].convergence : Inf
 
 # the old levels the Time term reads, from the region's store (one per previous level of its scheme), and of its
 # coefficient; under a scheme that keeps a rate, the source the driver makes of them and the rate. Outside a region

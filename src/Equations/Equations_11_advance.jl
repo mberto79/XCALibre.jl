@@ -24,7 +24,7 @@ end
 # R = init(R) + A φ - b of `terms` on the field φ with the conditions `bcs`, less `sources`; F takes the face fluxes
 function _balance!(R, φ, terms, sources, bcs, mesh, step, F; init=zero)
     g = (; φ, terms, bcs=_face_conditions(φ, bcs), step, gDiff=mesh.face_gDiff)
-    face_term!(mesh, F, balance_flux, g; boundary=boundary_balance_flux)
+    face_term!(mesh, F, balance_flux, g; boundary=true)
     surface_sum!((f, s, i, j) -> scaled(s, F[f]), R, mesh; init)
     foreach(t -> _bounded_sum!(R, t, mesh), terms)
     _cell_balance!(R, φ, terms, sources, mesh, step)
@@ -35,12 +35,9 @@ _face_conditions(::StateField, bcs) = bcs
 
 # Σ over the terms `g.terms` of `g.φ` of the flux out of the cell that owns `face`, at the current values
 @inline balance_flux(face, g) = sum_fluxes(g.terms, _each(zero, g.φ[face.P]), face, g.gDiff)
-@inline function boundary_balance_flux(face, g)
-    φP = g.φ[face.P]
-    F = on_patch(g.bcs, face.id) do bc, i
-        b = BoundaryFace(getfield(face, :faces), face.id, face.P, i)
-        patch_flux(g.terms, φP, bc, b, g.step)
-    end
+@inline function balance_flux(face::BoundaryFace, g)
+    φP = g.φ[face.cell]
+    F = on_patch((bc, i) -> patch_flux(g.terms, φP, bc, BoundaryFace(face.faces, face.index, face.cell, i), g.step), g.bcs, face.index)
     something(F, _each(zero, φP))
 end
 @inline sum_fluxes(::Tuple{}, F, face, gDiff) = F

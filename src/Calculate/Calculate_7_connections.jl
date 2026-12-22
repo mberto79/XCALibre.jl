@@ -53,24 +53,26 @@ end
 
 # buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`joins_cells(face)` false on a boundary face)
 # or the `ConnectionFace` of a pair, whose partner face takes `partner` of the value (`-` flux, `identity` value);
-# `buf` may be a tuple of fields, `term` then a tuple of values. With `boundary`, a boundary face takes `boundary(face, args...)`
-# in a kernel of its own: on a GPU the code of the conditions would slow every face
-function face_term!(mesh, buf, term, args...; partner=-, boundary=nothing)
+# `buf` may be a tuple of fields, `term` then a tuple of values. With `boundary=true` the
+# boundary faces are `BoundaryFace`s, in a kernel of their own: on a GPU the code of the conditions would slow every face
+function face_term!(mesh, buf, term, args...; partner=-, boundary=false)
     (; faces, cells) = mesh
     (; pair) = mesh.connections
     foreach(a -> read_ghosts!(mesh, a), args)
-    nb = isnothing(boundary) ? 0 : length(mesh.boundary_cellsID)
-    launch!(_face_term!, length(faces) - nb, buf, term, faces, cells, pair, nb, args)
-    isnothing(boundary) || launch!(_face_term!, nb, buf, boundary, faces, cells, pair, 0, args)
+    nb = boundary ? length(mesh.boundary_cellsID) : 0
+    launch!(_face_term!, length(faces) - nb, buf, term, owner_face, faces, cells, pair, nb, args)
+    boundary && launch!(_face_term!, nb, buf, term, boundary_face, faces, cells, pair, 0, args)
     connection_loop!(_term_pair!, mesh, buf, term, partner, args)
 end
 
 # the faces of a pair are left to the pair: an in-place term reads them unchanged there
-@kernel inbounds=true function _face_term!(buf, term, faces, cells, pair, offset, args)
+@kernel inbounds=true function _face_term!(buf, term, face_of::S, faces, cells, pair, offset, args) where S
     i = @index(Global)
     fID = i + offset
-    is_paired(pair, fID) || _store!(buf, fID, term(OrientedFace(faces, cells, fID, one(Int8)), args...))
+    is_paired(pair, fID) || _store!(buf, fID, term(face_of(faces, cells, fID), args...))
 end
+@inline owner_face(faces, cells, fID) = OrientedFace(faces, cells, fID, one(Int8))
+@inline boundary_face(faces, cells, fID) = BoundaryFace(faces, fID, faces.ownerCells[fID][1], nothing)
 
 @inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)
     v = term(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), args...)

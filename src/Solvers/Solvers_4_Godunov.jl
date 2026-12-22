@@ -27,7 +27,7 @@ end
 The explicit density-based algorithm of a `Compressible()` flow with `TotalEnergy()`, for supersonic flows with
 shocks: advances [ρ, ρU, ρE] with the Riemann solver `flux` (`Rusanov()`, `HLLC()`), the face reconstruction
 `reconstruction` (a convection scheme: `Upwind()`, or `MUSCL(limiter)` with `VanLeer()`, `MinMod()` or `Superbee()`) and the
-explicit integration `time_stepping` (`FEuler()`, `RK2()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
+explicit integration `time_stepping` (`FEuler()`, `RK2()`, `SSPRK3()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
 `Runtime(dt=LocalTimeStepping(...))` steps each cell with its own time step (steady problems).
 """
 @kwdef struct Godunov{F,R,T} <: AbstractAlgorithm
@@ -88,7 +88,8 @@ function setup(algorithm::Godunov, state)
         :kappa_eff => kappa_eff))
     gas = (; rho, U, p, T=T_field, gradRho, gradU, gradP, gradT, Uf, gamma=TF(model.material.gamma.values), R=TF(model.material.R.values))
     W_eqn = Equation(Time(W) + Flux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
-        name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing, integrator=algorithm.time_stepping,
+        name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
+        solver=NamedTuple{filter(∈(keys(W.fields)), keys(config.solvers))}(config.solvers), integrator=algorithm.time_stepping,
         limit=(; rho=(positive(zero(TF)), typemax(TF))))
     (; model, config, W, W_eqn, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,

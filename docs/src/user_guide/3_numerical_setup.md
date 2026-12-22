@@ -119,8 +119,9 @@ The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compres
 | | any convection scheme | its face value for a flux out of and into the cell gives the two states; `MUSCL(limiter)` is `TVD(limiter)` |
 | `time_stepping` | `FEuler()` | Explicit forward Euler, 1st order (default) |
 | | `RK2()` | Explicit 2-stage SSP Runge-Kutta, 2nd order |
+| | `SSPRK3()` | Explicit 3-stage SSP Runge-Kutta, 3rd order |
 
-The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=..., max_courant=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `max_grow` per iteration and is never above the CFL limit (`min_shrink` does not apply to this explicit algorithm). Only `rho` takes a `convergence` entry in `solvers`, there are no linear solvers. For example (see `examples/2D_cylinder_supersonic.jl`):
+The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=..., max_courant=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `max_grow` per iteration and is never above the CFL limit (`min_shrink` does not apply to this explicit algorithm). There are no linear solvers: `solvers` gives only the `convergence` at which a steady run ends, for any of `rho`, `rhoU` and `rhoE` (`solvers = (rho = (convergence = 1e-6,),)`); quantities left out are not tested. For example (see `examples/2D_cylinder_supersonic.jl`):
 
 ```julia
 algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())

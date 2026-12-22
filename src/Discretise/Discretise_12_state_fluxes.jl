@@ -23,6 +23,7 @@ abstract type StateFlux end
 The flux of a state through `face`, one per field; see `StateFlux`.
 """
 function state_flux end
+contract(::Type{<:StateFlux}) = (required=(state_flux,), optional=())
 
 # the flux of a term through a face between two cells, and through a boundary face by the conditions `c` of its patch
 @inline face_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, face, gDiff) = scaled(t.sign, state_flux(t.type, t.flux, t.grad, face))

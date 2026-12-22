@@ -96,7 +96,7 @@ _vertex_averages(mesh) = [sum(mesh.nodes[n].coords for n ∈ @view mesh.cell_nod
 _outward_signs(mesh::Mesh3, fIDs, normals, centres) = _outward_face_signs(
     [@view(mesh.face_nodes[mesh.faces[f].nodes_range]) for f ∈ fIDs], normals[fIDs], centres[fIDs])
 
-_outward_signs(mesh::Mesh2, fIDs, normals, centres) = _outward_edge_signs(mesh.nodes,
+_outward_signs(mesh::Mesh2, fIDs, normals, centres) = _outward_edge_signs(mesh.node_coords,
     [(mesh.face_nodes[mesh.faces[f].nodes_range[1]], mesh.face_nodes[mesh.faces[f].nodes_range[2]]) for f ∈ fIDs])
 
 # NEW SECTION. Geometry

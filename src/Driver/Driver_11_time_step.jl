@@ -256,11 +256,13 @@ end
 # the step after this one, the smallest the regions allow
 function next_time_step!(sim::Simulation)
     foreach(r -> _launched(() -> next_time_step!(r.algorithm), r), sim.runs)
-    length(sim.runs) == 1 || share_time_step!([(r.algorithm.dt_control, r.region.models) for r ∈ sim.runs if !isnothing(r.algorithm.dt_control)])
+    share_time_step!(sim.runs)
 end
 # a control without a Courant or error criterion does not grow its step, so only its limits count
 _holds_step(c::TimeStepControl) = isnothing(c.mode) || !isempty(c.criteria) || !isnothing(c.error)
-function share_time_step!(controls)
+function share_time_step!(runs)
+    length(runs) == 1 && return nothing
+    controls = [(r.algorithm.dt_control, r.region.models) for r ∈ runs if !isnothing(r.algorithm.dt_control)]
     isempty(controls) && return nothing
     held = [c.dt for (c, _) ∈ controls if _holds_step(c)]
     dt = minimum(isempty(held) ? [c.dt for (c, _) ∈ controls] : held)
@@ -307,7 +309,7 @@ function _accept_step!(e::ErrorControl, sim, before, tries)
     foreach(r -> _launched(() -> restart_sources!(r.levels, c), r), sim.runs)
     evaluate_at!(c, s)
     foreach((r, states) -> _launched(() -> restart_boundaries!(r.region, states), r), sim.runs, before.boundaries)
-    foreach((i, state) -> restore_state!(i.law, state), sim.interfaces, before.laws)
+    foreach((i, state) -> restore_sides!(i.sides, state), sim.interfaces, before.interfaces)
     false
 end
 note_error!(e::ErrorControl, error, dt) = ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, dt); nothing)
@@ -326,9 +328,9 @@ error_control(sim::Simulation) = error_control(first(sim.runs).algorithm)
 error_control(s::Bound) = _error_control(s.dt_control)
 _error_control(::Nothing) = nothing
 _error_control(c::TimeStepControl) = c.error
-# what a step changes, for one that may be taken again: the states of the boundary conditions and of the interface laws
+# what a step changes, for one that may be taken again: the states of the boundary conditions and of the interfaces
 retry_state(sim) = isnothing(error_control(sim)) ? nothing :
-    (boundaries=[deepcopy(boundary_states(region_boundaries(r.region))) for r ∈ sim.runs], laws=[deepcopy(checkpoint_state(i.law)) for i ∈ sim.interfaces])
+    (boundaries=[deepcopy(boundary_states(region_boundaries(r.region))) for r ∈ sim.runs], interfaces=[deepcopy(sides_state(i.sides)) for i ∈ sim.interfaces])
 
 # NEW SECTION: steady runs
 

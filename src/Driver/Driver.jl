@@ -22,7 +22,7 @@ using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
 import XCALibre.Simulate: first_pass, last_pass, is_root
-using XCALibre.Simulate: InterfaceSide, bind_interface!, send!, send_initial!, flux_sums, imbalance
+using XCALibre.Simulate: InterfaceSide, bind_interface!, send!, send_initial!, flux_sums, imbalance, sides_state, restore_sides!
 using XCALibre.Mesh: Conformal
 using XCALibre.Equations
 using XCALibre.Equations: convergence

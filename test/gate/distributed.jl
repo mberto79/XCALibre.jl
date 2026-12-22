@@ -22,6 +22,11 @@ const P3 = test_mesh_3d(6, 4, 4; jitter=0.1)
 
 # NEW SECTION: partitioning on the host
 if TB.name === :cpu
+    @testset "a mesh with fewer cells, or groups of joined cells, than parts stays whole" begin
+        mesh = test_mesh_2d(4, 1)
+        @test all(pairs -> partition_cells(mesh, 5 - length(pairs); cell_pairs=pairs) == ones(4), (Tuple{Int,Int}[], [(1, 4), (2, 3)]))
+    end
+
     @testset "partition_cells and extract_subdomain: $nparts parts" for nparts ∈ (1, 3)
         mesh = P3
         ncells, nb = length(mesh.cells), length(mesh.boundary_cellsID)

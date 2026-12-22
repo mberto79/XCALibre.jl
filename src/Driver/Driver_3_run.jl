@@ -156,6 +156,7 @@ function Simulation(runs::Vector{RegionRun}; runtime, interfaces=(), coupling=Pa
     clock = _shared_clock(runs)
     foreach(r -> _check_outer_loops(typeof(r.algorithm.params), outer_loops), runs)
     isempty(interfaces) || foreach(r -> _check_coupling(typeof(r.algorithm.params), coupling), runs)
+    share_time_step!(runs)
     region = first(runs).region
     _check_overwrite(region, output, directory, restart, overwrite)
     # after setup: a refused case writes nothing
@@ -179,7 +180,7 @@ function _check_outer_loops(A, outer_loops)
 end
 
 # an algorithm that advances its state in a pass takes one pass per step
-_check_coupling(A, coupling) = explicit(A) && coupling.iterations > 1 &&
+_check_coupling(A, coupling) = max_outer_loops(A) == 1 && coupling.iterations > 1 &&
     throw(ArgumentError("$(nameof(A)) advances the solution in each pass: it is coupled with Partitioned(iterations=1)"))
 
 # one clock and one time scheme for every region

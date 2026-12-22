@@ -65,14 +65,14 @@ BoundInterface(name, sides, i::Interface) =
     (bind_interface!(sides..., i.map); BoundInterface(name, sides, i.law, InterfaceLog(i.rtol), 0, Inf, (0.0, 0.0)))
 Base.show(io::IO, i::BoundInterface) = print(io, "BoundInterface(:", i.name, ", ",
     join((":$(s.region) => :$(s.patch)" for s ∈ i.sides), ", "), ")")
-checkpoint_state(i::BoundInterface) = (; log=checkpoint_state(i.log), law=checkpoint_state(i.law), i.passes, i.imbalance, i.flux)
-restore_state!(i::BoundInterface, s) = (restore_state!(i.log, s.log); restore_state!(i.law, s.law);
+checkpoint_state(i::BoundInterface) = (; log=checkpoint_state(i.log), sides_state(i.sides)..., i.passes, i.imbalance, i.flux)
+restore_state!(i::BoundInterface, s) = (restore_state!(i.log, s.log); restore_sides!(i.sides, s);
     (i.passes, i.imbalance, i.flux) = (s.passes, s.imbalance, s.flux); nothing)
 
 # NEW SECTION. The coupling loop
 
 # the regions in turn, each followed by what it sends, until the fluxes balance. First every side sends its state at the
-# start of the stage: with the predicted fields, and after a restart no state of its own to put back
+# start of the stage, with the predicted fields
 function couple!(sim::Simulation, stage)
     send_all!(sim)
     for k ∈ 1:sim.coupling.iterations

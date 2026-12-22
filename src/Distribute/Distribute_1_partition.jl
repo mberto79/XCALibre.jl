@@ -77,6 +77,7 @@ function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
             super[r] == 0 && (super[r] = (ns += 1))
             super[c] = super[r]
         end
+        ns < nparts && return ones(Int, n)
         (; cells, cell_neighbours) = mesh
         degree = zeros(Int, ns)
         for c ∈ 1:n, j ∈ cells[c].faces_range

@@ -24,31 +24,33 @@ coupled on the patches `sides`, run as a `@testset`:
   every face, `sent` with the names of `sends`;
 - a run of at most `iterations` ends with the fluxes of the two sides equal and opposite, within `rtol`;
 - the two sides in the other order give the same fields;
-- `restore_state!` gives another law the `checkpoint_state` of the one that ran.
+- `restore_state!` gives the laws of another run the `checkpoint_state` of those of this one.
 """
 function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions, sides=(:a => :right, :b => :left),
         iterations=400, rtol=1e-8)
-    run(sides, law) = cd(mktempdir()) do
-        run!(Simulation(; regions=regions(), interfaces=(tested=Interface(sides...; law, rtol),), output=nothing,
+    run(sides) = cd(mktempdir()) do
+        run!(Simulation(; regions=regions(), interfaces=(tested=Interface(sides...; law=deepcopy(law), rtol),), output=nothing,
             coupling=Partitioned(iterations=5), runtime=Runtime(; iterations)))
     end
     @testset "test_interface $(nameof(typeof(law)))" begin
         @test Simulate.coupled_fields(law) isa Tuple{Vararg{Symbol}} && Simulate.sends(law) isa Tuple{Vararg{Symbol}}
-        used = deepcopy(law)
-        sim = run(sides, used)
+        sim = run(sides)
         i = only(sim.interfaces)
         for s ∈ i.sides, c ∈ s.coupled
             _interface_checks(c.condition, mesh(s.bound))
         end
         @test sim.log.tested.imbalance[end] <= rtol
         @test isapprox(i.flux[1], -i.flux[2]; rtol=10rtol, atol=floatmin())
-        turned = run(reverse(sides), deepcopy(law))
+        turned = run(reverse(sides))
         same(x, y) = all(map((a, b) -> isapprox(a, b; rtol=100rtol, nans=true), _arrays(x), _arrays(y)))
         @test all(sides) do (region, _)
             all(n -> same(turned[region => n], sim[region => n]), Simulate.coupled_fields(law))
         end
-        fresh, state = deepcopy(law), deepcopy(Simulate.checkpoint_state(used))
-        @test (Simulate.restore_state!(fresh, state); isequal(Simulate.checkpoint_state(fresh), state))
+        laws(sim, sides) = [c.condition.law for s ∈ sides(only(sim.interfaces).sides) for c ∈ s.coupled]
+        for (used, other) ∈ zip(laws(sim, identity), laws(turned, reverse))
+            state = deepcopy(Simulate.checkpoint_state(used))
+            @test (Simulate.restore_state!(other, state); isequal(Simulate.checkpoint_state(other), state))
+        end
     end
 end
 

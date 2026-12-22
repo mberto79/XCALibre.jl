@@ -28,12 +28,14 @@ function describe(sim::Simulation)
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
         threads=Threads.nthreads(), ranks=n_ranks(m), transient=sim.transient, outer_loops=sim.outer_loops,
-        (length(parts) == 1 ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts))))...,
+        (length(parts) == 1 ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
+            interfaces=[_describe_interface(i) for i ∈ sim.interfaces], monitors=[_data(s.monitor) for s ∈ sim.monitors if s.owner === sim]))...,
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
 end
 
+_describe_interface(i) = (; i.name, sides=[(; s.region, s.patch) for s ∈ i.sides], law=_data(i.law), i.log.rtol)
 function _describe_region(sim, run)
     r = run.region
     m, n = mesh(r), r.numerics
@@ -133,6 +135,8 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
             row("region", name)
             _show_region(io, row, r, x.transient)
         end
+        foreach(i -> row("interface", "$(i.name) $(join(("$(s.region).$(s.patch)" for s ∈ i.sides), " - ")), $(something(_kind(i.law), "no law"))"), x.interfaces)
+        row("monitors", _monitor_kinds(x))
     else
         _show_region(io, row, x, x.transient)
     end
@@ -155,9 +159,11 @@ function _show_region(io, row, x, transient)
     line(r) = println(io, rstrip("  " * join(rpad.(r, widths), "  ")))
     line(first.(cols))
     foreach(line, cells)
-    row("monitors", isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", "))
+    row("monitors", _monitor_kinds(x))
 end
-Base.show(io::IO, d::Description) = print(io, "Description of a simulation (", length(NamedTuple(d).fields), " fields)")
+_monitor_kinds(x) = isempty(x.monitors) ? "-" : join((_kind(m) for m ∈ x.monitors), ", ")
+Base.show(io::IO, d::Description) = print(io, "Description of a simulation (",
+    haskey(d, :regions) ? "$(length(d.regions)) regions" : "$(length(d.fields)) fields", ")")
 _kind(v::NamedTuple) = haskey(v, :type) ? v.type : nothing
 _kind(v) = v === nothing ? nothing : string(v)
 _range(v::Number) = @sprintf("%.4g", v)

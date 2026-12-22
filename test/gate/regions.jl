@@ -103,6 +103,7 @@ end
     is_distributed(TB) && return
     wall = map(s -> Array(SI.values_on_patch(s, :T).values), only(sim.interfaces).sides)
     @test wall[1] ≈ wall[2] rtol=1e-8 # one surface temperature
+    @test all(iszero, Array(SI.values_on_patch(only(sim.interfaces).sides[1], :mdotf).values)) # a face field, at the faces of the wall
     (; he, keff) = sim.regions.fluid.fields
     faces = SI.patch_faces(sim.regions.fluid, :bottom)
     h = Array(SI.values_on_patch(only(sim.interfaces).sides[1], :he).values)
@@ -186,6 +187,20 @@ TB.name === :cpu && @testset "regions without an interface are runs of their own
     @test both.clock.time == flow.clock.time && cells(both, :fluid) == cells(flow, :fluid) && cells(both, :fluid, :U) == cells(flow, :fluid, :U)
 end
 
+struct StepCap <: AbstractModel
+    dt::Float64
+end
+XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{StepCap}) = nothing
+XCALibre.ModelFramework.max_dt(m::XCALibre.ModelFramework.Bound{StepCap}) = m.params.dt
+TB.name === :cpu && @testset "the first step is the smallest any region allows; describe names regions and interfaces" begin
+    (; a, b) = slab_regions(time=Transient())
+    (; time, material, energy, domain) = first(b)
+    sim = coupled((; a, b=(Physics(; time, material, energy, domain, models=(StepCap(5e-4),)), last(b))), joined(); iterations=2, dt=1e-3,
+        monitors=[InterfaceBalance(:wall)])
+    @test occursin("2 regions", string(describe(sim))) && occursin("wall a.right - b.left, ConjugateHeat", sprint(show, MIME("text/plain"), describe(sim)))
+    @test run!(sim).clock.time ≈ 1e-3
+end
+
 # the value of a field on the other side, copied; its name a type: a kernel takes no Symbol
 struct Follows{P,F} <: AbstractBoundary
     patch::P
@@ -203,6 +218,22 @@ XCALibre.boundary_law(::Follows, face, data, step) = Value(data.other[face.patch
     @test all(≈(390.0), Array(SI.values_on_patch(a, :T).values))
     @test all(≈(390.0), Array(last(only(b.received)).values)) # on ranks, not where they were sent from
     @test maximum(cells(sim, :b)) ≈ 300 + 90*3.5/4 rtol=1e-9
+end
+
+@testset "conditions that follow each other across an interface repeat after restore! and restart" begin
+    slabs = slab_regions(; time=Transient(), on_backend=on)
+    regions = (a=with(slabs.a, Follows(:right, :T)), b=with(slabs.b, Follows(:left, :T)))
+    dir = shared_dir()
+    case(; iterations=5, kw...) = coupled(regions, joined(law=nothing); iterations, dt=1e-2, coupling=Partitioned(), directory=dir, kw...)
+    sim = start_run!(case())
+    foreach(_ -> step!(sim), 1:3)
+    s = snapshot(sim)
+    foreach(_ -> step!(sim), 1:2)
+    at5 = state(sim)
+    @test (restore!(sim, s); step!(sim); step!(sim); isequal(state(sim), at5))
+    finish!(sim)
+    run!(case(iterations=3, checkpoint=Checkpoint(every=Iterations(3))))
+    @test isequal(state(run!(case(restart=LatestCheckpoint()))), at5)
 end
 
 # NEW SECTION: the contract and the errors of a case

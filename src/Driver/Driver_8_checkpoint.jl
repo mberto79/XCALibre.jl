@@ -481,10 +481,11 @@ function _state(@nospecialize(sim), raw, meta; solvers=true)
         "restart: the checkpoint has $(length(ms)) monitor(s), this simulation $(length(sim.monitors))"))
     monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta),
         series=_from(m.series, _entry(r, :series), meta)), sim.monitors, Tuple(ms), t.monitors)
-    written(s, d) = NamedTuple{keys(s)}(map(k -> k === :equations && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
-    regions = NamedTuple{keys(t.regions)}(map(n -> written(t.regions[n], _entry(_entry(raw, :regions), n)), keys(t.regions))) # solver state belongs to a partition
-    (; status=_from(t.status, _entry(raw, :status), meta), clock, due, monitors, regions,
-        interfaces=_from(t.interfaces, _entry(raw, :interfaces), meta), files=_from(t.files, _entry(raw, :files), meta))
+    # solver state and the values an interface received belong to a partition
+    written(s, d) = NamedTuple{keys(s)}(map(k -> k ∈ (:equations, :received) && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
+    named(k) = NamedTuple{keys(t[k])}(map(n -> written(t[k][n], _entry(_entry(raw, k), n)), keys(t[k])))
+    (; status=_from(t.status, _entry(raw, :status), meta), clock, due, monitors, regions=named(:regions),
+        interfaces=named(:interfaces), files=_from(t.files, _entry(raw, :files), meta))
 end
 
 # the next due point after `clock`, as due! leaves it at a step; a point passed is not due again

@@ -54,12 +54,7 @@ struct MassFlux end
 
 The faces of `patch` in the mesh of `region`, a range of face indices (empty on a rank that owns no face of it).
 """
-function patch_faces(r::Region, patch::Symbol)
-    bs = get_boundaries(mesh(r).boundaries)
-    i = findfirst(b -> b.name === patch, bs)
-    i === nothing && throw(ArgumentError("no patch $patch; the patches are $(join((b.name for b ∈ bs), ", "))"))
-    bs[i].IDs_range
-end
+patch_faces(r::Region, patch::Symbol) = patch_ids(mesh(r), patch)
 
 """
     surface_integral(region, patch, f; weight=Area())

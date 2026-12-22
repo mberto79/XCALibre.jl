@@ -109,6 +109,7 @@ function received!(sides, d::OtherSide, bc, mesh, label)
     last(s.received).second
 end
 # values like those of φ on the faces of a patch
+patch_field(φ, patch) = throw(ArgumentError("other_side reads scalar and vector fields, not a $(nameof(typeof(φ)))"))
 patch_field(φ::AbstractScalarField, patch) = ScalarField(face_array(patch))
 patch_field(φ::AbstractVectorField, patch) = VectorField(ntuple(_ -> ScalarField(face_array(patch)), 3)...)
 
@@ -178,9 +179,11 @@ end
 function _face_values!(φb, φ, bc, value, (; faces, boundary_cellsID), i0, time)
     length(φb) == 0 || foreach_face(φb) do i
         face = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i)
-        φb[i] = value(_face_value(bc, φ[face.cell], face, time), face.cell)
+        φb[i] = value(_face_value(bc, φ[_place(φ, face)], face, time), face.cell)
     end
 end
+@inline _place(φ, face) = face.cell
+@inline _place(::Union{FaceScalarField,FaceVectorField}, face) = face.index
 @inline _face_value(::Nothing, φP, face, time) = φP
 @inline _face_value(bc, φP, face, time) = face_value(bc, boundary_law(bc, face, patch_data(bc), (; time)), φP, face)
 
@@ -200,6 +203,20 @@ Takes the arrays `from` of the other patch to the arrays `to` of this one (`face
 function map_faces!(to, from, faces::FaceMap)
     a, b, source = arrays(to), arrays(from), faces.from
     isempty(source) || foreach_face(i -> _set_each!(a, map(x -> (@inbounds x[source[i]]), b), i), source)
+end
+
+# NEW SECTION: state
+
+# what a side read last and reads again as it sends: its conditions may give a value that follows the other side
+_received(s::InterfaceSide) = [(a for c ∈ s.coupled for a ∈ values(patch_data(c.condition).other))..., (a for (_, φ) ∈ s.received for a ∈ arrays(φ))...]
+_laws(sides) = (c.condition.law for s ∈ sides for c ∈ s.coupled)
+
+# the state of the coupling between the two sides: that of the law of each condition, the values last received
+sides_state(sides) = (; laws=Tuple(checkpoint_state(l) for l ∈ _laws(sides)),
+    received=BinaryState([Array(a) for s ∈ sides for a ∈ _received(s)]))
+function restore_sides!(sides, (; laws, received))
+    foreach(restore_state!, _laws(sides), laws)
+    foreach(copyto!, (a for s ∈ sides for a ∈ _received(s)), received[])
 end
 
 # NEW SECTION: the balance of the fluxes

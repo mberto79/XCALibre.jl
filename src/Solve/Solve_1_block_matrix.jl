@@ -54,6 +54,7 @@ end
 function expanded(B::BlockMatrix{N,F}) where {N,F}
     rowptr, colval = Array(B.rowptr), Array(B.colval)
     TI = eltype(colval)
+    _check_index_capacity(TI, N^2*length(colval), "the entries of a block matrix")
     i, j = TI[], TI[]
     for c ∈ 1:length(rowptr) - 1, r ∈ 1:N, k ∈ rowptr[c]:rowptr[c + 1] - 1, q ∈ 1:N
         push!(i, (c - 1)*N + r); push!(j, (colval[k] - 1)*N + q)
@@ -110,8 +111,8 @@ function block_solver(mesh, A::BlockMatrix, setup; label="", kwargs...)
     R = block_vector(A)
     BlockSolver(BlockJacobi(A), _workspace(setup.solver, R, eltype(A.rowptr)), R, _solve_name(setup, label))
 end
-check_block_setup(setup) = setup.preconditioner isa Jacobi && setup.precision isa FullPrecision && !(setup.solver isa Richardson) ||
-    throw(ArgumentError("a System is solved with Cg(), Cgs(), Bicgstab() or Gmres(), Jacobi() (the inverse of the cell blocks) and FullPrecision()"))
+check_block_setup(setup) = setup.preconditioner isa Jacobi && isnothing(setup.smoother) && setup.precision isa FullPrecision && !(setup.solver isa Richardson) ||
+    throw(ArgumentError("a System is solved with Cg(), Cgs(), Bicgstab() or Gmres(), Jacobi() (the inverse of the cell blocks), FullPrecision() and no smoother"))
 
 # (Σ|b - A x|, Σ|a_ii x_i|) of each unknown over the first `n` cells, the local part of `scaled_residuals`; R = b - A x
 residual_sums!(s::BlockSolver, A, b, x) = block_residual!(s.R, A, b, x, length(A.diag_nz))

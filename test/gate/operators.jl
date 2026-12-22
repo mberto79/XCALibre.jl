@@ -848,6 +848,8 @@ if TB.name === :cpu
         @test_throws "mark it" Equation(-Laplacian(one, u) - Laplacian(one, p) == 0; name=:u, mesh, bcs=u_eqn.bcs, schemes=Schemes(), solver=setup)
         @test_throws "bindings" Equation(-Laplacian(one, u) - Implicit(Laplacian(one, p)) == 0; name=:u, mesh, bcs=u_eqn.bcs, schemes=Schemes(), solver=setup)
         @test_throws "no mark" Explicit(Time(u))
+        @test_throws "every term is marked" Equation(-Implicit(Laplacian(one, p)) + Explicit(Laplacian(one, u)) == 0; name=:u, mesh, bcs=u_eqn.bcs, schemes=Schemes(), solver=setup)
+        @test occursin("of another unknown", sprint(show, MIME"text/plain"(), u_eqn))
     end
     @testset "Equation: bind checks, solve!, relax! and show" begin
         mesh = test_mesh_2d(8, 4)

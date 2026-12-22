@@ -30,10 +30,10 @@ import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: joins_cells, other_cell, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, scaled, shared, dependent, BoundaryFace, own_cell, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, StateFlux, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
-using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work
+using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work, cell_work
 import XCALibre.Calculate: limit!
 
 include("Equations_0_types.jl")

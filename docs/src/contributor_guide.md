@@ -240,8 +240,8 @@ A term takes a mark that says how it enters the solve:
 - `Implicit(term)` marks a term on another scalar unknown, whose schemes and boundary conditions it takes from the region or `bindings`. Solved alone, the equation reads it at the current values; in a `System` it is an off-diagonal block. A term on another field without a mark is an error.
 
 ```julia
-u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sfx, p)) == Source(fu); region)
-p_eqn = Equation(-Laplacian(ε, p) + Implicit(Divergence(Sfx, u)) == Source(fp); region)
+u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sfx, p; scheme=Linear())) == Source(fu); region)
+p_eqn = Equation(-Laplacian(ε, p) + Implicit(Divergence(Sfx, u; scheme=Linear())) == Source(fp); region)
 system = System(u_eqn, p_eqn; solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0))
 solve!(system; reference=(p=0.0,))     # SolveStats of each unknown by name
 ```

@@ -66,8 +66,8 @@ end
 _bounded_sum!(R, term, mesh) = nothing
 function _bounded_sum!(R, term::Operator{<:Any,<:Any,<:Any,<:Divergence{<:Bounded}}, mesh)
     flux, φ, σ = term.flux, term.phi, term.sign
-    pair(s) = (out = s.owning ? σ : -σ; -out*flux[s.face.id]*φ[own_cell(s)])
-    surface_sum!((f, s, i, j) -> -σ*s*flux[f]*φ[i], R, mesh; init=identity, boundary=nothing, pair)
+    surface_sum!((f, s, i, j) -> -σ*s*flux[f]*φ[i], R, mesh; init=identity, boundary=nothing,
+        pair=s -> -_bounded_part(term, s)*φ[own_cell(s)])
 end
 
 # the implicit and explicit parts of terms and sources in a cell
@@ -97,8 +97,6 @@ end
 stepper(integrator, φ, region, mesh) = Stepper(integrator,
     length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh))
 stepper(::Nothing, φ, region, mesh) = nothing
-# the cell work array of a region like φ, dead when the call that fills it returns
-cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
 
 """
     advance!(eqn; dt=clock.dt)

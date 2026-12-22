@@ -247,7 +247,10 @@ const Marked = Operator{<:Any,<:Any,<:Any,<:Union{Coupled,Deferred}}
 
 # the unknown is the field of every term without a mark
 function _unknown(model, name)
-    phi = model.terms[something(findfirst(t -> !(t isa Marked), model.terms), 1)].phi
+    own = findfirst(t -> !(t isa Marked), model.terms)
+    isnothing(own) && !all(t -> t.phi === model.terms[1].phi, model.terms) && throw(ArgumentError(
+        "equation $name: every term is marked and they act on different fields; the unknown is the field of a term without a mark"))
+    phi = model.terms[something(own, 1)].phi
     for t ∈ model.terms
         t.phi === phi || t isa Marked || throw(ArgumentError(
             "equation $name: every term must act on the same unknown; a $(_kind(t)) term acts on another field: mark it, " *
@@ -268,6 +271,7 @@ end
 
 # a vector or matrix coefficient of Si needs a vector unknown (one coefficient per component)
 _check_source_coefficient(name, t) = nothing
+_check_source_coefficient(name, t::Marked) = _check_source_coefficient(name, unmarked(t))
 _check_source_coefficient(name, ::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractScalarField,<:Any,Si}) =
     throw(ArgumentError("equation $name: Si takes a vector or matrix coefficient only on a vector unknown"))
 
@@ -443,6 +447,9 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
     for t ∈ e.eqn.model.terms
         println(io, "  ", rpad(_shown_kind(t), 11), _scheme_string(t.type))
     end
+    for c ∈ e.couplings, t ∈ c.terms
+        println(io, "  ", rpad(_shown_kind(t), 11), _scheme_string(t.type), " of another unknown, ", c.implicit ? "implicit in a System" : "explicit")
+    end
     println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
     println(io, _has_matrix(e) ? "  solver     $(nameof(typeof(e.setup.solver))), $(nameof(typeof(e.setup.preconditioner)))" *
         ", relax $(e.setup.relax), $(_relaxation_string(e.relaxation))" : "  integrator $(_integrator_string(e.stepper.integrator))",
@@ -467,4 +474,5 @@ _shown_kind(t) = t.type isa Laplacian && t.grad isa Tuple && any(p -> p isa Tran
 _scheme_string(t::Time{S}) where S = string(S isa Type ? nameof(S) : nameof(typeof(S)))
 _scheme_string(t::Laplacian{S}) where S = string(S isa Type ? nameof(S) : S)
 _scheme_string(t::Divergence) = string(t.scheme)
+_scheme_string(t::Deferred) = string(_scheme_string(t.kind), ", explicit")
 _scheme_string(t) = ""

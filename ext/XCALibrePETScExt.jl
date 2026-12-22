@@ -281,7 +281,8 @@ function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
     curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : "pbjacobi"), _pc_options(pc, setup.solver))
     raw = isempty(petsc_options) ? (;) : PETSc.parse_options(String.(split(petsc_options)))
     opts = merge(curated, raw)
-    stop_opts, mode = _stop_options(opts)
+    # the diagonal of a block system may be zero: with a preconditioner of the user's PETSc's own test decides
+    stop_opts, mode = block == 1 || opts.pc_type == "pbjacobi" ? _stop_options(opts) : ((;), :none)
     opts = merge(stop_opts, opts)
     isnothing(opts.ksp_type) && error("no PETSc mapping for solver $(typeof(setup.solver)); " *
         "name one with petsc_options=\"-ksp_type ...\"")
@@ -820,6 +821,7 @@ end
 
 # KSPGetResidualNorm is the norm the KSP monitored; this is ‖D⁻¹(b - Ax)‖₂ (b - Aᵀx when transposed)
 function _scaled_residual_norm(s::XPETScSolver, transpose)
+    LibPETSc.MatGetBlockSize(s.petsclib, s.A) == 1 || return Float64(LibPETSc.KSPGetResidualNorm(s.petsclib, s.ksp)) # D the cell blocks
     c = _work_vectors!(s)
     PR = real(s.petsclib.PetscScalar)
     val = Ref{PR}()

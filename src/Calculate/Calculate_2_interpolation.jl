@@ -32,7 +32,8 @@ _face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W.fields))
 
-# face values of φ written and read inside one call (`grad!`, `flux!`): the region's pooled face field of their kind
+# cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
+cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
 face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
 Base.broadcastable(v::FaceView) = v.result

@@ -53,17 +53,22 @@ end
 
 # buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`joins_cells(face)` false on a boundary face)
 # or the `ConnectionFace` of a pair, whose partner face takes `partner` of the value (`-` flux, `identity` value);
-# `buf` may be a tuple of fields, `term` then a tuple of values
-function face_term!(mesh, buf, term, args...; partner=-)
+# `buf` may be a tuple of fields, `term` then a tuple of values. With `boundary`, a boundary face takes `boundary(face, args...)`
+# in a kernel of its own: on a GPU the code of the conditions would slow every face
+function face_term!(mesh, buf, term, args...; partner=-, boundary=nothing)
     (; faces, cells) = mesh
+    (; pair) = mesh.connections
     foreach(a -> read_ghosts!(mesh, a), args)
-    launch!(_face_term!, length(faces), buf, term, faces, cells, mesh.connections.pair, args)
+    nb = isnothing(boundary) ? 0 : length(mesh.boundary_cellsID)
+    launch!(_face_term!, length(faces) - nb, buf, term, faces, cells, pair, nb, args)
+    isnothing(boundary) || launch!(_face_term!, nb, buf, boundary, faces, cells, pair, 0, args)
     connection_loop!(_term_pair!, mesh, buf, term, partner, args)
 end
 
 # the faces of a pair are left to the pair: an in-place term reads them unchanged there
-@kernel inbounds=true function _face_term!(buf, term, faces, cells, pair, args)
-    fID = @index(Global)
+@kernel inbounds=true function _face_term!(buf, term, faces, cells, pair, offset, args)
+    i = @index(Global)
+    fID = i + offset
     is_paired(pair, fID) || _store!(buf, fID, term(OrientedFace(faces, cells, fID, one(Int8)), args...))
 end
 

@@ -27,7 +27,7 @@ function state_flux end
 # the flux of a term through a face between two cells, and through a boundary face by the conditions `c` of its patch
 @inline face_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, face, gDiff) = scaled(t.sign, state_flux(t.type, t.flux, t.grad, face))
 @inline function patch_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, c, face, step)
-    laws = map(bc -> boundary_law(bc, face, patch_data(bc), (; step.time)), c)
+    laws = map(bc -> (@inline; boundary_law(bc, face, patch_data(bc), (; step.time))), c)
     scaled(t.sign, state_flux(t.type, t.flux, t.grad, face, c, laws))
 end
 

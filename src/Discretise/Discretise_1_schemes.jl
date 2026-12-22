@@ -465,8 +465,12 @@ The limiter function ``\psi(r)`` of `limiter`.
 requires(::TVD) = (CellGradient(),)
 has_correction(::TVD) = true
 @inline face_correction(s::TVD, face, flux, c) = ((φU, φD, g) = _upwind_downwind(face, flux, c); _tvd(s.limiter, φD - φU, g))
-# a vanishing Δ gives a non-finite ratio: upwind there
-@inline _tvd(l, Δ::Number, g) = (r = 2*g/Δ - one(Δ); isfinite(r) ? limiter_value(l, r)*Δ/2 : zero(Δ))
+# upwind where Δ vanishes: a uniform region skips the divisions, a tiny Δ gives a non-finite ratio
+@inline function _tvd(l, Δ::Number, g)
+    iszero(Δ) && return zero(Δ)
+    r = 2*g/Δ - one(Δ)
+    isfinite(r) ? limiter_value(l, r)*Δ/2 : zero(Δ)
+end
 @inline _tvd(l, Δ::SVector, g::SVector) = map((Δi, gi) -> _tvd(l, Δi, gi), Δ, g)
 
 # Limited: the face value of the wrapped scheme kept in the TVD region of the upwind cell

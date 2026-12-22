@@ -43,6 +43,7 @@ XCALibre.jl ships with algorithms for steady and transient simulations. A case p
 * [Steady incompressible flows](@ref XCALibre.Solvers.SIMPLE): `SIMPLE()`
 * [Steady weakly compressible and compressible flows](@ref XCALibre.Solvers.CSIMPLE): `CSIMPLE()`
 * [Transient incompressible flows](@ref XCALibre.Solvers.PISO): `PISO()`
+* [Steady and transient incompressible flows, velocity and pressure solved together](@ref XCALibre.Solvers.Coupled): `Coupled()`
 * [Transient weakly compressible and compressible flows](@ref XCALibre.Solvers.CPISO): `CPISO()`
 * [Density-based compressible flows with shock capturing](@ref XCALibre.Solvers.Godunov): `Godunov()`
 * [Heat conduction in solids](@ref XCALibre.Solvers.HeatConduction): `HeatConduction()`
@@ -73,7 +74,7 @@ The list of turbulence models available is expected to expand. The following tur
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * SteadyState - dummy scheme used to dispatch solvers for operation in steady mode
 * Euler - first order semi-implicit time scheme
-* CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, transient HeatConduction)
+* CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, Coupled, transient HeatConduction, implicit Godunov)
 
 ### Simple API for transport equations
 

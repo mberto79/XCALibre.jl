@@ -289,30 +289,38 @@ _solve_path(setup) = setup.precision
 
 function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
 
-    (; itmax, atol, rtol) = setup
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
     (; x) = solver
     (; values) = result
     
     A = _A(phiEqn)
-    opA = A
     b = _b(phiEqn, component)
 
     r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x)
 
+    # R and Fx are scratch once `residual` has summed them
     (; R, Fx, diag_nz) = phiEqn.equation
-    bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
+    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
+    iterations, converged = _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations)
+    return iterations, converged
+end
+
+# (iterations, converged) of A x = b from x₀ = values, which take the solution; R holds D⁻¹(b - A x₀) of norm r0
+# (`nothing`: the solver takes the target from its own first residual)
+function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+    (; itmax, atol, rtol) = setup
+    (; x) = solver
     # x₀ already meets the target: Krylov.jl's iterate would be stale
     !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
-    # R and Fx are scratch once `residual` has summed them
-    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
+    bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
-    krylov_solve!(solver, opA, bw, x0; _shadow(solver, phiEqn, x)..., kw...)
+    krylov_solve!(solver, A, bw, x0; _shadow(solver, R, x)..., kw...)
     iterations = Krylov.iteration_count(solver)
     # values still hold x₀: re-solve from there with a dense shadow in R, whose shadow role is over
     if _broke_down(solver, itmax)
-        krylov_solve!(solver, opA, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
+        krylov_solve!(solver, A, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
         iterations += Krylov.iteration_count(solver)
     end
 
@@ -322,9 +330,7 @@ function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
         launch!(_copy!, length(values), values, x)
     end
 
-    converged = _krylov_converged(solver)
-    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations)
-    return iterations, converged
+    iterations, _krylov_converged(solver)
 end
 
 function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component)
@@ -392,8 +398,8 @@ end
 # BiCGStab shadow vector D⁻¹(b - Ax₀), Krylov.jl's initial residual under M = D⁻¹ (as PETSc bcgs with
 # Jacobi): its default c = b suits only a zero initial guess, and warm-started iterates degraded as
 # steady runs converged
-_shadow(solver, eqn, x) = (;)
-_shadow(::BicgstabWorkspace, eqn, x) = (; c=_like_workspace(x, eqn.equation.R))
+_shadow(solver, R, x) = (;)
+_shadow(::BicgstabWorkspace, R, x) = (; c=_like_workspace(x, R))
 
 @kernel function _initial_residual!(
         R, @Const(rowptr), @Const(colval), @Const(nzval), @Const(dptr), @Const(x), @Const(b))

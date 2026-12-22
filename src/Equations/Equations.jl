@@ -12,15 +12,15 @@ using XCALibre.Multithread: unstash!
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
-using XCALibre.Fields: face_normals
+using XCALibre.Fields: face_normals, parts
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch, with_new_matrix
+using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch, with_new_matrix
 using XCALibre.Discretise
 using XCALibre.Solve
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
-using XCALibre.Calculate: wall_distance_config, normal_distance!
+using XCALibre.Calculate: _face_buffer, wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
     restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux, pooled
@@ -28,7 +28,7 @@ using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: joins_cells, other_cell, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
-    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!, has_cell_constraint,
+    PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
     face_flux, shared, dependent, BoundaryFace, own_cell, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources,
     ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
@@ -47,5 +47,6 @@ include("Equations_7_rates.jl")
 include("Equations_8_sources.jl")
 include("Equations_9_features.jl")
 include("Equations_10_mules.jl")
+include("Equations_12_system.jl")
 
 end

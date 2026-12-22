@@ -73,12 +73,14 @@ end
 
 # NEW SECTION: the residual of an equation without its matrix
 # every scheme with every kind of law, periodic pairs, corrected diffusion, implicit and explicit sources
-const RESIDUAL_ROWS = [("scalar, $s", s, false) for s ∈ (Bounded(LinearUpwind()), Upwind(), Linear(), LUST(), SECOND..., Bounded(Linear()), Bounded(LUSTDC()))]
-push!(RESIDUAL_ROWS, ("vector with the viscous stress, Linear", Linear(), true), ("vector with the viscous stress, bounded",
-    Bounded(LinearUpwind()), true))
+const RESIDUAL_ROWS = [("scalar, $s", s, false, false) for s ∈ (Bounded(LinearUpwind()), Upwind(), Linear(), LUST(), SECOND..., Bounded(Linear()), Bounded(LUSTDC()))]
+push!(RESIDUAL_ROWS, ("scalar, every term explicit", Bounded(LinearUpwind()), false, true),
+    ("vector with the viscous stress, every term explicit", Bounded(LUST()), true, true),
+    ("vector with the viscous stress, Linear", Linear(), true, false), ("vector with the viscous stress, bounded",
+    Bounded(LinearUpwind()), true, false))
 
 # (residual!, A φ - b of the assembled and boundary rows) per cell and component
-function residual_and_rows(tb, scheme, vector)
+function residual_and_rows(tb, scheme, vector, explicit)
     m = backend_mesh(tb, QUAD; periodic_patches=vector ? () : [(:bottom, :top)])
     ϕ = face_flux(m, uflow)
     Γ = FaceScalarField(m); face_flux!(Γ, m, c -> SVector(0.0, 0.0, 0.0)); Γ.values .+= 0.3
@@ -90,7 +92,8 @@ function residual_and_rows(tb, scheme, vector)
     D, S = ScalarField(m), zero(φ)
     initialise!(m, D, νwave); initialise!(m, S, vector ? Uwave : φwave)
     diffusion = vector ? ViscousStress(Γ, φ) : Laplacian(Γ, φ)
-    e = Equation(Time(φ) + Divergence(ϕ, φ) - diffusion + Si(D, φ) == Source(S); name=:φ, mesh=m, bcs, relaxation=nothing,
+    space = Divergence(ϕ, φ) - diffusion + Si(D, φ)
+    e = Equation(Time(φ) + (explicit ? Explicit(space) : space) == Source(S); name=:φ, mesh=m, bcs, relaxation=nothing,
         schemes=Schemes(divergence=scheme, laplacian=Corrected(), gradient=Gauss()), time=SteadyState(),
         solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0))
     exchange!(m, φ)
@@ -106,10 +109,47 @@ function residual_and_rows(tb, scheme, vector)
         ((gather_cells(tb, m, R.values),), (rows(φ, nothing),))
 end
 
-@testset "residual! is A φ - b of the assembled rows: $name" for (name, scheme, vector) ∈ on_device(RESIDUAL_ROWS, (1, lastindex(RESIDUAL_ROWS)))
-    R, rows = residual_and_rows(TB, scheme, vector)
+@testset "residual! is A φ - b of the assembled rows: $name" for (name, row...) ∈ on_device(RESIDUAL_ROWS, (1, lastindex(RESIDUAL_ROWS)))
+    R, rows = residual_and_rows(TB, row...)
     foreach((r, a) -> (@test r ≈ a rtol=1e-12), R, rows)
-    on_backend(tb -> residual_and_rows(tb, scheme, vector)[1][1]; rtol=1e-12)
+    on_backend(tb -> residual_and_rows(tb, row...)[1][1]; rtol=1e-12)
+end
+
+# NEW SECTION: a system of two unknowns
+# -ν∇²u + ∂p/∂x = fu, ∂u/∂x - ε∇²p + p = fp: the pressure-velocity saddle point with its stabilisation
+const uex, pex = (x, y, z) -> 1 + 2x - y, (x, y, z) -> 2 - 3x + 0.5y
+function saddle(tb, mesh; solver=Gmres(), viscosity=0.05)
+    m = backend_mesh(tb, mesh)
+    u, p, fu, fp = ntuple(_ -> ScalarField(m), 4)
+    fill!(fu.values, -3.0); initialise!(m, fp, (x...) -> 2 + pex(x...))
+    ν, ε, Sx = FaceScalarField(m), FaceScalarField(m), face_flux(m, c -> SVector(1.0, 0.0, 0.0))
+    fill!(ν.values, viscosity); fill!(ε.values, 0.02)
+    at(f) = (x, t, i) -> f(x...)
+    boundaries = bind_patches((u=patch_bcs(mesh, n -> DirichletFunction(n, at(uex))),
+        p=[Neumann(:left, 3.0), Neumann(:right, -3.0), DirichletFunction(:bottom, at(pex)), DirichletFunction(:top, at(pex))]), m)
+    schemes = (u=Schemes(divergence=Linear()), p=Schemes(divergence=Linear()))
+    bindings = Bindings(; mesh=m, schemes, boundaries, fields=(; u, p))
+    setup = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax=1.0, rtol=1e-13, atol=1e-13)
+    eqkw(name) = (; name, mesh=m, bcs=boundaries[name], schemes=schemes[name], solver=setup, bindings, relaxation=nothing)
+    u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sx, p)) == Source(fu); eqkw(:u)...)
+    p_eqn = Equation(-Laplacian(ε, p) + Si(ConstantScalar(1.0), p) + Implicit(Divergence(Sx, u)) == Source(fp); eqkw(:p)..., storage=u_eqn)
+    (; m, u, p, u_eqn, p_eqn, setup)
+end
+
+@testset "System: $name" for (name, mesh, solver) ∈ on_device((("linear u and p exactly in one solve", test_mesh_2d(12, 10), Gmres()),
+        ("distorted cells, both residuals vanish", QUAD, Bicgstab()), ("triangles, both residuals vanish", TRI, Gmres())), (1,))
+    function solved(tb)
+        (; m, u, p, u_eqn, p_eqn, setup) = saddle(tb, mesh; solver)
+        system = System(u_eqn, p_eqn; solver=setup)
+        foreach(_ -> solve!(system), 1:(name[1] == 'l' ? 1 : 40)) # the corrections of distorted cells are explicit
+        R = map(e -> gather_cells(tb, m, residual!(ScalarField(m), e).values), (u_eqn, p_eqn))
+        gather_cells(tb, m, u.values), gather_cells(tb, m, p.values), R, solve!(system)
+    end
+    u, p, R, stats = solved(TB)
+    @test maximum(maximum.(abs, R)) < 1e-11
+    name[1] == 'l' && @test maximum(abs, u .- [uex(c.centre...) for c ∈ mesh.cells]) + maximum(abs, p .- [pex(c.centre...) for c ∈ mesh.cells]) < 1e-9
+    @test stats.p.converged && stats.p.final_residual < 1e-9
+    on_backend(tb -> solved(tb)[1:2]; rtol=1e-9)
 end
 
 # NEW SECTION: explicit viscous stress and viscous work on every backend
@@ -793,6 +833,22 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: Equation and Bindings
+    @testset "System: the segregated solve reaches the same values; checks and show" begin
+        mesh = test_mesh_2d(12, 10)
+        (; u, p, u_eqn, p_eqn, setup) = saddle(TB, mesh; viscosity=1.0) # contracts: k²/(ν k²(1 + ε k²)) < 1
+        foreach(_ -> (solve!(u_eqn); solve!(p_eqn)), 1:60)
+        lagged = map(copy, (u.values, p.values))
+        block = System(u_eqn, p_eqn; solver=setup)
+        solve!(block)
+        @test maxdiff((u.values, p.values), lagged) < 1e-9
+        @test_throws "Jacobi()" System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), preconditioner=DILU(), convergence=1e-8, relax=1.0))
+        @test_throws "two or more" System(u_eqn; solver=setup)
+        @test occursin("System of u, p", sprint(show, MIME"text/plain"(), block))
+        one = ConstantScalar(1.0)
+        @test_throws "mark it" Equation(-Laplacian(one, u) - Laplacian(one, p) == 0; name=:u, mesh, bcs=u_eqn.bcs, schemes=Schemes(), solver=setup)
+        @test_throws "bindings" Equation(-Laplacian(one, u) - Implicit(Laplacian(one, p)) == 0; name=:u, mesh, bcs=u_eqn.bcs, schemes=Schemes(), solver=setup)
+        @test_throws "no mark" Explicit(Time(u))
+    end
     @testset "Equation: bind checks, solve!, relax! and show" begin
         mesh = test_mesh_2d(8, 4)
         p, q, s = ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
@@ -987,6 +1043,9 @@ if TB.name === :cpu
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
         @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
+        explicit = Equation(Time(U) + Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, bindings=b4,
+            integrator=RK2(), time=Euler())
+        @test explicit.gradients === (r4, bind!(b4, grad(U))) # its stages have no other owner to refresh them
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         own = eq(nothing)
         @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad

@@ -121,7 +121,7 @@ end
     ϕ = term.sign*flux
     ap, bp = _pair_row!(s, w, pair_coefficients(term, s)...)
     out = s.owning ? ϕ : -ϕ
-    ap - (bounded(scheme) ? out : zero(out)), has_correction(scheme) ? -out*_pair_correction(scheme, term, s, flux, w) : bp
+    ap - _bounded_part(term, s), has_correction(scheme) ? -out*_pair_correction(scheme, term, s, flux, w) : bp
 end
 @inline _pair_correction(scheme, term, s, flux, w) = pick(face_correction(scheme, s.face, flux,
     CellPair(term.phi, term.grad, s.face.P, s.face.N)), w.component)
@@ -133,6 +133,19 @@ end
     ϕ = term.sign*flux
     ϕ*wP, ϕ*wN
 end
+
+# a deferred term: this side's flux and the diagonal of a bounded scheme at the current values
+@inline function pair_terms(term::Operator{F,P,I,<:Deferred}, s, w) where {F,P,I}
+    t = unmarked(term)
+    z, flux = zero(eltype(w.nzval)), face_flux(t, s.face, nothing)
+    isnothing(flux) && return z, z
+    out = s.owning ? flux : -flux
+    z, pick(_bounded_part(t, s)*term.phi[own_cell(s)] - out, w.component)
+end
+# the diagonal coefficient a bounded scheme takes away on this side of the pair
+@inline _bounded_part(t, s) = zero(eltype(getfield(s.face, :faces).area))
+@inline _bounded_part(t::Operator{F,P,I,<:Divergence{<:Bounded}}, s) where {F,P,I} =
+    (ϕ = t.sign*t.flux[s.face.id]; s.owning ? ϕ : -ϕ)
 
 @inline face_flux(term::Operator{F,P,I,<:Laplacian}, face::ConnectionFace, gDiff) where {F,P,I} =
     term.sign*face_flux(term, PairSide(face, true), getfield(face, :cells), getfield(face, :faces))

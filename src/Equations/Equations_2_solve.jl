@@ -55,7 +55,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
     U = e.unknown
     _assemble!(e, extra)
-    results = _finish_components(e.seam, e, _components!(e, U, Val(_mesh_dim(e.mesh))))
+    results = _finish_components(e.seam, e, _components!(e, U, Val(length(e.stats))))
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
@@ -91,12 +91,13 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 (boundary conditions not included), after computing the gradients the equation bound for its terms.
 """
 assemble!(e::Equation) = _assemble!(e, ())
-function _assemble!(e, extra)
+function _assemble!(e, extra, solved=())
     _has_matrix(e) || throw(ArgumentError("equation $(e.name) is bound with an explicit integrator and has no matrix: " *
         "advance it with `advance!`"))
     m = e.mesh
     _refresh!(e, m)
     discretise!(m, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
+    foreach(c -> _is_block(c, solved) || _lag!(e, c, m), e.couplings)
 end
 # what its terms and sources read, made from the current fields
 function _refresh!(e, mesh)

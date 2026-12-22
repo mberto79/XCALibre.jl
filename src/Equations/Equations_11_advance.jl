@@ -13,23 +13,22 @@ extra explicit source, as in `solve!`; `buffer` the face field that takes the fl
 """
 function residual!(R, e::Equation, extra::AbstractSourceTerm...; buffer=nothing)
     m = e.mesh
-    F = isnothing(buffer) ? _face_like(e.unknown, m) : buffer
+    F = isnothing(buffer) ? _face_buffer(e.unknown, m) : buffer
     _refresh!(e, m)
-    terms = _without_time(e.eqn.model.terms)
-    step = StepData(e.clock)
-    g = (; φ=e.unknown, terms, bcs=(shared(e.bcs)..., dependent(e.bcs)...), step, gDiff=m.face_gDiff)
-    face_term!(m, F, balance_flux, g)
-    surface_sum!((f, s, i, j) -> s*F[f], R, m)
-    foreach(t -> _bounded_sum!(R, t, m), terms)
-    _cell_balance!(R, e.unknown, terms, _assembly_sources(e.eqn.model, extra), m, step)
+    terms, step = map(unmarked, filter(!_is_time, e.eqn.model.terms)), StepData(e.clock)
+    _balance!(R, e.unknown, terms, _assembly_sources(e.eqn.model, extra), e.bcs, m, step, F)
+    foreach(c -> _balance!(R, c, m, step, F; init=identity), e.couplings)
     R
 end
 
-_face_like(::AbstractScalarField, mesh) = FaceScalarField(mesh)
-_face_like(::AbstractVectorField, mesh) = FaceVectorField(mesh)
-
-_without_time(::Tuple{}) = ()
-_without_time(terms::Tuple) = ((_is_time(first(terms)) ? () : (first(terms),))..., _without_time(Base.tail(terms))...)
+# R = init(R) + A φ - b of `terms` on the field φ with the conditions `bcs`, less `sources`; F takes the face fluxes
+function _balance!(R, φ, terms, sources, bcs, mesh, step, F; init=zero)
+    g = (; φ, terms, bcs=(shared(bcs)..., dependent(bcs)...), step, gDiff=mesh.face_gDiff)
+    face_term!(mesh, F, balance_flux, g)
+    surface_sum!((f, s, i, j) -> s*F[f], R, mesh; init)
+    foreach(t -> _bounded_sum!(R, t, mesh), terms)
+    _cell_balance!(R, φ, terms, sources, mesh, step)
+end
 
 # Σ over the terms `g.terms` of `g.φ` of the flux out of the cell that owns `face`, at the current values
 @inline function balance_flux(face, g)
@@ -77,8 +76,8 @@ end
 
 # NEW SECTION: explicit time integration
 
-# what an equation with an explicit integrator keeps: φⁿ, the residual and the face fluxes, work of the region its
-# equations share
+# what an equation with an explicit integrator keeps: φⁿ (the unknown itself when a single stage reads it), the residual
+# and the face fluxes, both work of the region its equations share
 struct Stepper{I,W,F}
     integrator::I
     start::W
@@ -86,13 +85,10 @@ struct Stepper{I,W,F}
     fluxes::F
 end
 stepper(integrator, φ, region, mesh) = Stepper(integrator,
-    pooled(() -> _cell_like(φ, mesh), region, (stepper, :start, _kind_of(φ))),
-    pooled(() -> _cell_like(φ, mesh), region, (stepper, :residual, _kind_of(φ))), face_work(region, φ, mesh))
+    length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh))
 stepper(::Nothing, φ, region, mesh) = nothing
-_kind_of(::AbstractScalarField) = :scalar
-_kind_of(::AbstractVectorField) = :vector
-_cell_like(::AbstractScalarField, mesh) = ScalarField(mesh)
-_cell_like(::AbstractVectorField, mesh) = VectorField(mesh)
+# the cell work array of a region like φ, dead when the call that fills it returns
+cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, φ isa AbstractVectorField))
 
 """
     advance!(eqn; dt=clock.dt)
@@ -114,47 +110,49 @@ the start; a step whose residual is not finite is not taken.
 """
 advance!(e::Equation; kw...) = advance!(() -> nothing, e; kw...)
 function advance!(between, e::Equation; dt=e.clock.dt)
-    s = e.stepper
+    s, φ, m, clock = e.stepper, e.unknown, e.mesh, e.clock
+    dt isa Number && (dt = value_type(m)(dt))
     isnothing(s) && throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *
         "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
-    t0, clock, φ, m = device_time(e.unknown), e.clock, e.unknown, e.mesh
+    t0 = device_time(φ)
     αf = step_alphas(ddt_scheme(e.time_term.type), StepData(clock))[2]
-    now = clock.time
-    start = now - αf*clock.dt
-    steps, stats = stages(s.integrator), e.stats
-    φ0 = length(steps) == 1 ? φ : copyto!(s.start, φ)
-    for (k, stage) ∈ enumerate(steps)
-        clock.time = start + oftype(now, stage.from)*clock.dt
-        k == 1 || between()
-        residual!(s.residual, e; buffer=s.fluxes)
-        if k == 1
-            stats = _advance_stats(rms(s.residual, e), e, t0)
-            all(r -> isfinite(r.initial_residual), stats) || break
+    now, step = clock.time, dt isa Number ? dt : clock.dt
+    start = now - αf*step
+    stats = e.stats
+    s.start === φ || copyto!(s.start, φ)
+    try
+        for (k, stage) ∈ enumerate(stages(s.integrator))
+            clock.time = start + oftype(now, stage.from)*step
+            k == 1 || between()
+            residual!(s.residual, e; buffer=s.fluxes)
+            if k == 1
+                stats = _advance_stats(rms(s.residual, m, length(stats)), e, t0)
+                all(r -> isfinite(r.initial_residual), stats) || break
+            end
+            _update_stage!(stage, φ, s.start, s.residual, e.time_term.flux, only(e.rho_old), αf, dt, m.cells.volume, Val(length(stats)))
+            exchange!(m, φ)
+            _apply_bounds!(e.bounds, e)
+            _limit!(e.limit, φ)
         end
-        _update_stage!(stage, φ, φ0, s.residual, e.time_term.flux, only(e.rho_old), αf, dt, m.cells.volume)
-        _limit!(e.limit, φ)
-        isnothing(e.bounds) ? exchange!(m, φ) : _apply_bounds!(e.bounds, e)
+    finally
+        clock.time = now
     end
-    clock.time = now
     stats = map(r -> (@set r.seconds = device_time(φ) - t0), stats)
     _keep!(e.state, stats)
     length(stats) == 1 ? only(stats) : stats
 end
 
-function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V)
+function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V, solved)
     s = in_precision(eltype(V), stage)
     foreach_cell(φ) do i
-        @inbounds φ[i] = stage_value(s, φ0[i], φ[i], R[i], stage_densities(s, ρ0[i], ρ[i], αf), cell_dt(dt, i), V[i])
+        @inbounds φ[i] = stage_value(s, φ0[i], φ[i], solved_part(solved, R[i]), stage_densities(s, ρ0[i], ρ[i], αf), cell_dt(dt, i), V[i])
     end
 end
 
-# the root mean square over the cells of every rank of each solved component, in one reduction
-function rms(R, e::Equation)
-    parts, m = solved_components(R, e.state), e.mesh
-    sums = global_sum([(sum(abs2, owned(m, x)) for x ∈ parts)..., n_owned_cells(m)], m)
-    ntuple(k -> sqrt(sums[k]/sums[end]), length(parts))
+# the root mean square over the cells of every rank of the first `n` components, in one reduction
+function rms(R, mesh, n)
+    sums = global_sum([(sum(abs2, owned(mesh, x)) for x ∈ parts(R)[1:n])..., n_owned_cells(mesh)], mesh)
+    ntuple(k -> sqrt(sums[k]/sums[end]), n)
 end
-solved_components(R::AbstractScalarField, ::EquationState{1}) = (R,)
-solved_components(R::AbstractVectorField, ::EquationState{N}) where N = (R.x, R.y, R.z)[1:N]
 
 _advance_stats(norms, e, t0) = map(r -> (F = typeof(r); SolveStats(r, F(NaN), 0, true, device_time(e.unknown) - t0)), norms)

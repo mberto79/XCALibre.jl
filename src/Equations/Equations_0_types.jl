@@ -13,16 +13,34 @@ struct DiagonalDominance end
     Implicit()
 
 Matrix relaxation `a_P ← a_P/α`, `b ← b + (1 - α) a_P φ`, `α` being `relax` of the solver settings.
+
+    Implicit(term)
+
+Marks a term of an equation that acts on another unknown, `Implicit(Divergence(Sf, p))` in the equation of `u`: an
+off-diagonal block when both equations are solved in one `System`, else evaluated at the current values.
 """
 struct Implicit end
+Implicit(term::Union{Operator,TermSum}) = _mark(Coupled, term)
 
 """
     Explicit()
 
 No matrix relaxation: `solve!` keeps a copy of the unknown before the solve, and `relax!(eqn)`
 blends the solution towards it, `φ ← φ₀ + α(φ - φ₀)`. Used by pressure equations.
+
+    Explicit(term)
+
+Marks a term evaluated at the current values, on the right-hand side of the solve: of the unknown itself (an explicit
+convection beside an implicit diffusion) or of another one.
 """
 struct Explicit end
+Explicit(term::Union{Operator,TermSum}) = _mark(Deferred, term)
+
+_mark(M, s::TermSum) = TermSum(map(t -> _mark(M, t), s.terms))
+_mark(M, t::Operator{<:Any,<:Any,<:Any,<:Union{Coupled,Deferred}}) = throw(ArgumentError("a term takes one mark, `Implicit` or `Explicit`"))
+_mark(M, t::Operator{<:Any,<:Any,<:Any,<:Union{Time,Unbound{Time}}}) =
+    throw(ArgumentError("a Time term takes no mark: `integrator=` advances the equation explicitly"))
+_mark(M, t::Operator) = @set t.type = M(t.type)
 
 const RelaxationMode = Union{DiagonalDominance,Implicit,Explicit,Nothing}
 

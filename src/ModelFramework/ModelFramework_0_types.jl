@@ -115,6 +115,19 @@ Si(flux, phi) = Operator(
 
 # DESCRIPTIONS
 
+# marks on the kind of a term: `Coupled`, implicit in another unknown of a `System`; `Deferred`, evaluated at the current
+# values and moved to the right-hand side
+struct Coupled{K}
+    kind::K
+end
+struct Deferred{K}
+    kind::K
+end
+Adapt.adapt_structure(to, m::Union{Coupled,Deferred}) = m
+
+@inline unmarked(t::Operator) = t
+@inline unmarked(t::Operator{<:Any,<:Any,<:Any,<:Union{Coupled,Deferred}}) = Operator(t.flux, t.phi, t.sign, t.type.kind, t.grad)
+
 """
     One()
 

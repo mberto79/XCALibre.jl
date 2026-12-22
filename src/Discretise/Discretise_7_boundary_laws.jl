@@ -127,6 +127,11 @@ upwind_biased(::Linear) = false
     a, b = lower_term(t.type, t, bc, r, face, i)
     T(a), T(b)
 end
+@inline function lower_term(::Deferred, t, bc, r, face, i)
+    t = unmarked(t)
+    a, b = lower_term(t.type, t, bc, r, face, i)
+    zero(a), b - a*owner(t.phi, face, i)
+end
 @inline lower_term(::Union{Time,Si}, t, bc, r, face, i) = (z = zero(_float(face)); (z, z))
 @inline function lower_term(op::Laplacian, t, bc, r, face, i)
     a, b = lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi, i)

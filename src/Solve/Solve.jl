@@ -2,7 +2,7 @@ module Solve
 
 using Adapt
 using Krylov
-using StaticArrays: SVector
+using StaticArrays: SVector, SMatrix
 using Statistics
 using SparseArrays
 using LinearOperators
@@ -24,7 +24,7 @@ using XCALibre.Mesh
 import XCALibre.Mesh: n_owned_cells
 using XCALibre.Fields
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, InSI, Removed08
+using XCALibre.ModelFramework: Sparsity, find_term, InSI, Removed08
 import XCALibre.ModelFramework: units
 using XCALibre.Discretise
 
@@ -33,6 +33,7 @@ using XCALibre.Discretise
 
 include("Preconditioners/Preconditioners.jl")
 include("Smoothers/Smoothers.jl")
+include("Solve_1_block_matrix.jl")
 include("Solve_1_Krylov_solvers.jl")
 include("Solve_1_mixed_precision.jl")
 include("Solve_1_run_control.jl")

@@ -119,6 +119,29 @@ function Solve.setReference!(deqn::DistributedEqn, pRef, cellID)
     nothing
 end
 
+# NEW SECTION: block systems
+
+# a block matrix through PETSc: `A` holds its entries row by row, the unknowns of a cell in consecutive rows
+struct PETScBlockSolver{S,M,V} <: AbstractDistributedSolver
+    petsc::S
+    A::M
+    R::V
+    n_owned::Int
+end
+function Solve.block_solver(dmesh::DistributedMesh, B::BlockMatrix, setup; petsc_options="", label="")
+    Solve.check_block_setup(setup)
+    A = Solve.expanded(B)
+    PETScBlockSolver(PETScSolver(A, dmesh, setup; petsc_options, label, block=Solve.block_size(B)), A, block_vector(B),
+        getfield(dmesh, :partition).n_owned)
+end
+Solve.residual_sums!(s::PETScBlockSolver, B, b, x) = Solve.block_residual!(s.R, B, b, x, s.n_owned)
+function Solve.solve_block!(s::PETScBlockSolver, B, b, x, setup)
+    Solve.expand!(_nzval(s.A), B)
+    passemble!(s.petsc, _nzval(s.A), b)
+    psolve!(s.petsc, x)
+    piterations(s.petsc), pconverged(s.petsc)
+end
+
 # NEW SECTION: reduction + mesh seams (extend the serial identities from Solvers)
 
 Solve.is_report_rank(dm::DistributedMesh) = MPI.Comm_rank(getfield(dm, :comm)) == 0

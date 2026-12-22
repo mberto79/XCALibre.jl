@@ -363,6 +363,16 @@ end
     _add_flux((ϕ*wP)*c.φ_owner + (ϕ*wN)*c.φ_neighbour, has_correction(s) ? ϕ*face_correction(s, face, flux, c) : nothing)
 end
 
+# a deferred term gives its flux and cell part at the current values, a φ - b evaluated, to the right-hand side
+@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)
+    aP, aN, b = face_coeffs(unmarked(term), face, P, N, gDiff)
+    zero(aP), zero(aN), _add_flux(-(aP*term.phi[P] + aN*term.phi[N]), b)
+end
+@inline function cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, cells, cID, prev, step, rho_prev)
+    a, b = cell_coeffs(unmarked(term), cells, cID, prev, step, rho_prev)
+    zero(a), b .- a*term.phi[cID]
+end
+
 """
     check_scheme(scheme::ConvectionScheme)
 

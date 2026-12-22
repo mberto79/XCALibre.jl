@@ -216,7 +216,7 @@ relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solv
 - The code that changes a field refreshes its shared gradient; `grad!` always computes and nothing is tracked. `pressure_correction!` refreshes ∇p after relaxing p, and the solver refreshes the bound ∇U right after the velocity correction (its face values are `momentum.Uf`). Turbulence models read ∇U; a model computes the gradients of its own fields where it uses them. The driver computes no gradient.
 - A gradient that feeds a face value (a convection correction, a MUSCL state, any ``\phi_P + \nabla\phi \cdot \mathbf{d}``) takes the limiter of its field's `Schemes`: bind it with `grad(φ)` or build it with `Grad(φ, schemes.φ; ...)`. Gradients read only at cells (sources, cross-diffusion, the wall distance, post-processed fields) take what their use needs, often the raw gradient.
 - `node(φ)` binds the node values of a cell field (scalar, vector or tensor, a named field or any other such as a gradient) as a `NodeView`; `interpolate!(φn)` fills it, each node the mean of the cells around it, across periodic pairs and ranks (collective on a distributed mesh). Only a per-node normaliser is stored: equal weights need no weight per cell-node pair. Node fields (`NodeScalarField`, `NodeVectorField`, `NodeTensorField`) are written as point data by every writer (VTK) or point fields (OpenFOAM): a writer sorts its fields by `Fields.location`, `AtCell()`, `AtNode()` or `AtPatch(patch)` (values on one boundary patch, such as a `PatchField`: OpenFOAM patch values, a VTK `.vtp` surface). An operation a monitor, model or source needs belongs here, not in the component.
-- Errors are raised at bind: more than one `Time` term, terms on different unknowns, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.
+- Errors are raised at bind: more than one `Time` term, a term on another unknown without a mark, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.
 - `residual!(R, eqn)` evaluates ``A\phi - b`` of an equation at the current values without assembling a matrix. A term states its face flux once: `face_coeffs(term, face, P, N, gDiff)` gives the matrix its two coefficients and explicit part, `face_flux(term, face, gDiff)` the same flux evaluated, `cell_coeffs(term, cells, i, ...)` the part of the cell itself.
 - `show(eqn)` prints the equation, its schemes, boundary conditions and solver settings, and the residuals of the last solve. `assemble!`, `relax_matrix!` and `linsolve!` run the steps of `solve!` one at a time.
 
@@ -231,6 +231,22 @@ end
 ```
 
 `FEuler()`, `RK2()` (Heun) and `SSPRK3()` are time accurate and strong-stability-preserving; `RK3()`, `RK4()` and `RK5()` are Jameson's multistage schemes for steady problems. The time step must satisfy the Courant and diffusion limits of the scheme; `dt=` takes an array for a step per cell. An equation is explicit whatever the time scheme of the run, which the other equations keep. A new integrator is a subtype of `AbstractIntegrator` with `stages(integrator)`.
+
+### Explicit terms and coupled systems
+
+A term takes a mark that says how it enters the solve:
+
+- `Explicit(term)` evaluates it at the current values, on the right-hand side: `Time(k) + Explicit(Divergence(mdotf, k)) - Laplacian(Γ, k) == S` keeps an implicit diffusion with an explicit convection.
+- `Implicit(term)` marks a term on another scalar unknown, whose schemes and boundary conditions it takes from the region or `bindings`. Solved alone, the equation reads it at the current values; in a `System` it is an off-diagonal block. A term on another field without a mark is an error.
+
+```julia
+u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sfx, p)) == Source(fu); region)
+p_eqn = Equation(-Laplacian(ε, p) + Implicit(Divergence(Sfx, u)) == Source(fp); region)
+system = System(u_eqn, p_eqn; solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0))
+solve!(system; reference=(p=0.0,))     # SolveStats of each unknown by name
+```
+
+`System` stores one block of ``N \times N`` coefficients per pair of neighbouring cells on the sparsity pattern of its equations; `Jacobi()` inverts the diagonal block of each cell, and a distributed mesh solves the same matrix through PETSc. The coefficients of a term are those at the current values: a product of two unknowns is linear in the unknown the term acts on. A system pays where the coupling makes the segregated passes slow or unstable.
 
 ## Implementing new convection schemes
 

@@ -217,9 +217,10 @@ end
 # solver, and every rank wraps in the same order, so the collective destroys match
 const _LIVE = Dict{String,Any}()
 
-function PETScSolver(eqn, dmesh::DistributedMesh, setup; label="", kwargs...)
+PETScSolver(eqn, dmesh::DistributedMesh, setup; kwargs...) = PETScSolver(_A(eqn), dmesh, setup; kwargs...)
+function PETScSolver(A::AbstractMatrix, dmesh::DistributedMesh, setup; label="", kwargs...)
     isempty(label) || _release!(pop!(_LIVE, label, nothing))
-    s = _with_julia_signals(() -> _petsc_solver(eqn, dmesh, setup; label, kwargs...))
+    s = _with_julia_signals(() -> _petsc_solver(A, dmesh, setup; label, kwargs...))
     isempty(label) || (_LIVE[label] = s)
     s
 end
@@ -235,17 +236,17 @@ function _release!(s)
 end
 
 # float_type/nzval: a MixedF32 solve selects the Float32 PETSc library and assembles
-# from a Float32 copy of the matrix values; fields stay in the mesh's float type
-function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
+# from a Float32 copy of the matrix values; fields stay in the mesh's float type. The rows of a cell are `block`
+# consecutive ones, its unknowns
+function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
         comm=getfield(dmesh, :comm), petsc_options="", label="", float_type=value_type(dmesh),
         nzval=nothing, report=true)
     petsc_options = _options_for(petsc_options, label)
     part = dmesh.partition
     TF = float_type
-    A = _A(eqn)
     nzval = something(nzval, _nzval(A))
     rowptr, colval = _host(_rowptr(A)), _host(_colval(A))
-    n = part.n_owned
+    n = block*part.n_owned
     # owned rows are the contiguous CSR prefix, so the COO values are nzval[1:nnz_owned] in place;
     # ghost rows are garbage and never shipped
     nnz_owned = Int(rowptr[n+1]) - 1
@@ -267,16 +268,17 @@ function _petsc_solver(eqn, dmesh::DistributedMesh, setup;
         "and PETSc's own preferences in this project environment, or run on the CPU backend. " *
         "See the distributed simulations page of the documentation.")
     device_solve && _gpu_comm!(petsclib, petsc_options, comm)
-    l2g = part.local_to_global
+    l2g = block == 1 ? part.local_to_global : [block*(g - 1) + k for g ∈ part.local_to_global for k ∈ 1:block]
     sync = device_solve ? dev.sync : nothing
     Amat, fill = device_solve ?
         _coo_matrix(petsclib, comm, dev.mat, rowptr, colval, l2g, n, N, nnz_owned) :
         _split_matrix(petsclib, comm, _rowptr(A), _colval(A), nzval, l2g, n, N)
+    block == 1 || _set_block_size!(petsclib, Amat, block)
     _set_values!(petsclib, Amat, nzval, sync, fill)
     vec = device_solve ? dev.vec : _HOST_VEC
     x, b = (_vec_without_array(petsclib, comm, n, N, vec.create) for _ ∈ 1:2)
     pc = _petsc_pc(setup.preconditioner)
-    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=_pc_type(pc)), _pc_options(pc, setup.solver))
+    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : "pbjacobi"), _pc_options(pc, setup.solver))
     raw = isempty(petsc_options) ? (;) : PETSc.parse_options(String.(split(petsc_options)))
     opts = merge(curated, raw)
     stop_opts, mode = _stop_options(opts)
@@ -343,7 +345,7 @@ end
 
 # every path stops when ‖D⁻¹(b - Ax)‖₂ ≤ atol + rtol·‖D⁻¹(b - Ax₀)‖₂ (PETSc's own test takes the max of the
 # two), with the serial GMRES restart. How the KSP meets ‖D⁻¹r‖:
-# :monitored  Jacobi, left-preconditioned: the KSP's norm is ‖D⁻¹r‖ (pc_jacobi_abs)
+# :monitored  Jacobi, left-preconditioned: the KSP's norm is ‖D⁻¹r‖ (pc_jacobi_abs), D the cell blocks for pbjacobi
 # :rowscale   PCs that commute with row scaling (block ILU, SOR): D⁻¹A·x = D⁻¹b, right-preconditioned
 # :shell      bcgs/gmres with AMG or ICC PCs, which need A itself: the KSP's operator is D⁻¹A, matrix-free
 #             over A, and a shell PC applies P(A)·D, the serial right preconditioner
@@ -358,7 +360,7 @@ function _stop_options(opts)
     (ksp_type == "preonly" || get(opts, :ksp_norm_type, "") == "none") && return merge(restart, jacobi), :none
     own = !(haskey(opts, :ksp_pc_side) || haskey(opts, :ksp_norm_type))
     (own && ksp_type ∈ ("cg", "bcgs", "cgs", "gmres")) || return merge(restart, jacobi), :explicit
-    pc_type == "jacobi" &&
+    pc_type ∈ ("jacobi", "pbjacobi") &&
         return merge(restart, jacobi, (; ksp_pc_side="left", ksp_norm_type="preconditioned")), :monitored
     ksp_type == "cg" && return (; ksp_norm_type="natural"), :explicit
     # cgs unwinds a right preconditioner over the whole iterate, warm start included
@@ -659,6 +661,15 @@ function _split_matrix(petsclib, comm, rowptr, colval, nzval, l2g, n, N)
     lib = Base.Libc.Libdl.dlopen(petsclib.petsc_library)
     Amat, _SplitFill(Ad, Ao, rowptr, colval, n, nnz_o,
         Base.Libc.Libdl.dlsym(lib, :MatSeqAIJGetArrayWrite), Base.Libc.Libdl.dlsym(lib, :MatSeqAIJRestoreArrayWrite))
+end
+
+# the unknowns of a cell as one block, in the matrix and in its diagonal part, which pbjacobi inverts
+function _set_block_size!(petsclib, A, block)
+    set, Ad = _petsc_sym(petsclib, :MatSetBlockSize), Ref(C_NULL)
+    ok = _ccall_int(set, A.ptr, petsclib.PetscInt(block)) == 0 &&
+        ccall(_petsc_sym(petsclib, :MatGetDiagonalBlock), Cint, (Ptr{Cvoid}, Ptr{Ptr{Cvoid}}), A.ptr, Ad) == 0 &&
+        _ccall_int(set, Ad[], petsclib.PetscInt(block)) == 0
+    ok || error("PETSc: MatSetBlockSize failed")
 end
 
 # PETSc reads the values where they live (host or device) through its COO map; no staging copy

@@ -5,8 +5,8 @@ export FirstTouch, first_touch
 _active_backend(backend) = backend
 _active_backend(::CPU) = CPU(static=LAUNCH[].static)
 
-# zeros of the element type and backend of `a`, first-touched in a static run
-zeros_like(a, n=length(a)) = KernelAbstractions.zeros(_active_backend(get_backend(a)), eltype(a), n)
+# zeros of the backend and, by default, the element type of `a`, first-touched in a static run
+zeros_like(a, n=length(a), T=eltype(a)) = KernelAbstractions.zeros(_active_backend(get_backend(a)), T, n)
 
 """
     FirstTouch()

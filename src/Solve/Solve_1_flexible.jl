@@ -40,7 +40,7 @@ function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
             _orthogonalise!(z, q, ws, k, mesh)
             qq, qr = images(q)
         end
-        isfinite(qr) && qq > (100*eps(typeof(ρ)))^2*removed || break # q depends on Q
+        isfinite(qq) && isfinite(qr) && qq > (100*eps(typeof(ρ)))^2*removed || break # q depends on Q
         β = inv(sqrt(qq))
         α = qr*β
         @. q *= β

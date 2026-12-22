@@ -180,7 +180,7 @@ end
     dU = hcat(-U, one(SMatrix{3,3,typeof(ρ),9}), o)/ρ
     dT = vcat(SVector(U⋅U/2 - g.p[i]/((g.gamma - one(ρ))*ρ)), -U, SVector(one(ρ)))*((g.gamma - one(ρ))/(g.R*ρ))
     dτ = s*μ[f]*area/δ*(dU + n*(n'*dU)/3)
-    -vcat(zero(dT'), dτ, U'*dτ + q*κ[f]*area/δ*dT')
+    -vcat(zero(dT'), dτ, (dτ'*U + q*κ[f]*area/δ*dT)') # a sum of vectors: that of two adjoints does not compile on a GPU
 end
 @inline function state_jacobian(::ViscousFlux, flux, g, face)
     (; P, N, id, normal, delta, area) = face

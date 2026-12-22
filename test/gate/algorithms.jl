@@ -460,7 +460,7 @@ if TB.name === :cpu
         refusal(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "" end
         mesh = test_mesh_2d(4, 1)
         model, config, kw = incompressible(TB; iterations=1)
-        @test occursin(r"use PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
+        @test occursin(r"use Coupled\(\) or PISO\(\) or SIMPLE\(\)", refusal(() -> Simulation(model, Accessors.@set(config.algorithm = CSIMPLE()); kw...)))
         bind(; k...) = refusal(() -> Simulation(Physics(; time=Steady(), domain=mesh, k...), config; kw...))
         air = IdealGas(cp=1005.0, gamma=1.4, nu=1e-5, kappa=PrandtlNumber(0.7))
         @test occursin("needs a solved flow", bind(turbulence=KOmega()))

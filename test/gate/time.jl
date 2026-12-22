@@ -228,14 +228,16 @@ function sw_case(tb, dt, scheme; n=round(Int, 1.2/dt))
     model, config, (runtime=Runtime(iterations=n, dt=Steps(dt)), output=nothing)
 end
 
-shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); host_cells(tb, sim.region.domain, sim[:U])) # from nut = 0
+shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); # from nut = 0
+    map(f -> host_cells(tb, sim.region.domain, sim[f]), (:U, :k, :omega)))
 
 # the midpoint form loses some order across the abrupt step changes of Steps(dt) (ratios 2, 1.5, ...)
 @testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈
         on_device(((CrankNicolson(), 1.8), (BDF2(), 1.9), (TRBDF2(), 1.9)), 1)
-    U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
+    r1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
-        @test self_order(U1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme)) > order
+        r = (r1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme))
+        @test all(k -> self_order((x[k] for x ∈ r)...) > order, 1:3)
         # a second run! continues the prediction with the step history of the first (k-omega lag copies included)
         full = run!(bound(sw_case(TB, 0.05, scheme; n=8)))
         sim = bound(sw_case(TB, 0.05, scheme; n=8))
@@ -332,7 +334,7 @@ function sound_wave(tb, dt, time, outer_loops)
         solvers=NamedTuple{(:W, :k, :omega)}(ntuple(_ -> cn_tight(Bicgstab()), 3)),
         schemes=NamedTuple{(:U, :p, :T, :k, :omega)}(ntuple(_ -> Schemes(), 5)),
         boundaries=NamedTuple{(:U, :p, :T, :k, :omega, :nut)}(ntuple(_ -> [Periodic(:left, :right), Periodic(:bottom, :top)], 6)),
-        initial=(U=x -> [0.3 + (s(x) - 1), 0.0, 0.0], p=x -> s(x)^gamma/gamma, T=x -> s(x)^(gamma - 1)/gamma,
+        initial=(U=x -> SVector(s(x) - 0.7, 0.0, 0.0), p=x -> s(x)^gamma/gamma, T=x -> s(x)^(gamma - 1)/gamma,
             k=x -> 1e-2*(1 + 0.5cospi(2x[1])), omega=x -> 5.0*(1 + 0.3sinpi(2x[1])), nut=2e-3))
     sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, 0.4/dt), dt, outer_loops), output=nothing))
     map(f -> host_cells(tb, mesh, f), (sim.region.fields.rho, sim[:U].x, sim[:p], sim[:k], sim[:omega]))

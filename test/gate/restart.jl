@@ -33,7 +33,7 @@ const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "s
     "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
 const CPU_KIND_CELLS = ("simple_lke_variant",)
 # restart-only variants compile solvers nothing else uses: the device runs those with state of their own
-const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "simple_amg", "piso_monitors")
+const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "simple_amg", "piso_monitors")
 const ROWS = [[name => (c, K0, nothing) for (name, c) ∈ CELLS if name ∈ KIND_CELLS || TB.name === :cpu && name ∈ CPU_KIND_CELLS];
     [r for r ∈ EXTRA if TB.name === :cpu || first(r) ∈ DEVICE_EXTRA]]
 const ONLY = split(get(ENV, "XCAL_CELLS", ""), ',', keepempty=false) # row names, for a partial run

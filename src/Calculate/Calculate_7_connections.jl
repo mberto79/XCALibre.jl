@@ -46,7 +46,7 @@ of a connection are interior faces and keep their value.
 """
 map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, unconnected(bcs))
 
-@kernel inbounds=true function _map_patches!(g, φf, bcs)
+@kernel inbounds=true function _map_patches!(g::G, φf, bcs) where G
     f = @index(Global)
     on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end

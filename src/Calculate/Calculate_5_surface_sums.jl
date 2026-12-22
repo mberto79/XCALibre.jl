@@ -33,7 +33,8 @@ end
 @inline _boundary_term(::Nothing, f, s, i, j) = nothing
 @inline _boundary_term(boundary, f, s, i, j) = boundary(f, s, i, j)
 
-@kernel inbounds=true function _sum_cell_faces!(result, g, op, init, ranges, cell_faces, cell_nsign, ownerCells)
+# `op` and `init` are only passed on here: without a type parameter each cell would dispatch on them
+@kernel inbounds=true function _sum_cell_faces!(result, g, op::O, init::I, ranges, cell_faces, cell_nsign, ownerCells) where {O,I}
     i = @index(Global)
     acc = _each(init, _value(result, i))
     for k ∈ ranges[i]
@@ -44,7 +45,7 @@ end
     _store!(result, i, acc)
 end
 
-@kernel inbounds=true function _sum_patch_faces!(result, g, op, boundary_cells, ranges, boundary_cell_faces)
+@kernel inbounds=true function _sum_patch_faces!(result, g, op::O, boundary_cells, ranges, boundary_cell_faces) where O
     b = @index(Global)
     i = boundary_cells[b]
     acc = _value(result, i)

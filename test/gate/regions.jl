@@ -1,7 +1,6 @@
-# Regions and interfaces: two slabs against the analytic solution and against one mesh, a flow over a plate, three regions
-# with two interfaces and their files, restart, regions without an interface, conditions that read the other side, the
-# contract of a law and the errors of a case. On cuda and mpi one row per kernel family; on mpi one region has its
-# one cell on rank 0.
+# Regions and interfaces: analytic slabs, one mesh against two, a flow over a plate, three regions with files and restart,
+# conditions that read the other side, the contract of a law, the errors of a case. On cuda and mpi one row per kernel
+# family; on mpi one region has its one cell on rank 0.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.Driver as DR
 import XCALibre.Simulate as SI

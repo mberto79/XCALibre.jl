@@ -51,10 +51,9 @@ map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.
     on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
-# buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`joins_cells(face)` false on a boundary face)
-# or the `ConnectionFace` of a pair, whose partner face takes `partner` of the value (`-` flux, `identity` value);
-# `buf` may be a tuple of fields, `term` then a tuple of values. With `boundary=true` the
-# boundary faces are `BoundaryFace`s, in a kernel of their own: on a GPU the code of the conditions would slow every face
+# buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face
+# takes `partner` of the value (`-` flux, `identity` value); `buf` may be a tuple of fields. With `boundary=true` boundary
+# faces are `BoundaryFace`s in a kernel of their own: on a GPU the code of the conditions would slow every face
 function face_term!(mesh, buf, term, args...; partner=-, boundary=false)
     (; faces, cells) = mesh
     (; pair) = mesh.connections

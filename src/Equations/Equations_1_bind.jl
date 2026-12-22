@@ -222,15 +222,16 @@ convergence(e::Equation, name) = isnothing(e.setup) ? 0 : e.setup.convergence
 convergence(e::Equation{<:StateField}, name) =
     isnothing(e.setup) || isempty(e.setup) ? 0 : haskey(e.setup, name) ? e.setup[name].convergence : Inf
 
-# the old levels the Time term reads, from the region's store (one per previous level of its scheme), and of its
-# coefficient; under a scheme that keeps a rate, the source the driver makes of them and the rate. Outside a region
-# (or `old` given, Euler only) the one level given: by default the unknown and the coefficient as they are.
 # an explicit equation reads its unknown itself and the density at the start of the step
 function _start_density(term, region, name, rho_old)
     isnothing(term) && throw(ArgumentError("equation $name: an explicit integrator needs a Time term"))
     kept = !isnothing(region) && !(Discretise.ddt_scheme(term.type) isa SteadyState)
     (something(rho_old, kept ? Simulate.old(region, term.flux) : term.flux),)
 end
+
+# the old levels the Time term reads, from the region's store (one per previous level of its scheme), and of its
+# coefficient; under a scheme that keeps a rate, the source the driver makes of them and the rate. Outside a region
+# (or `old` given, Euler only) the one level given: by default the unknown and the coefficient as they are.
 function _old_levels(term, region, name, old, rho_old)
     isnothing(term) && return ((), ())
     s = Discretise.ddt_scheme(term.type)

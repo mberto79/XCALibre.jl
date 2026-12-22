@@ -3,10 +3,9 @@ export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
 # NEW SECTION: what a term gives the row of a cell
-# face_coeffs(term, face, P, N, gDiff) -> (a_P, a_N, b): the flux of the term out of cell P through an interior `face`
-# (an `OrientedFace` from P) is a_P φ_P + a_N φ_N - b, b `nothing` without an explicit part
-# cell_coeffs(term, cells, P, prev, step, rho_prev) -> (a, b): the term's part of the cell itself is a φ_P - b
-# face_flux(term, face, gDiff): the flux through `face` out of its cell P at the current φ, the explicit form of the first
+# face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
+# cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
+# face_flux: the flux through a face out of its cell P at the current φ, the explicit form of the first
 
 # NEW SECTION: time scheme contract
 

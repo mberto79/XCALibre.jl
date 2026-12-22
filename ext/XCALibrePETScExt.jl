@@ -347,7 +347,7 @@ end
 
 # every path stops when ‖D⁻¹(b - Ax)‖₂ ≤ atol + rtol·‖D⁻¹(b - Ax₀)‖₂ (PETSc's own test takes the max of the
 # two), with the serial GMRES restart. How the KSP meets ‖D⁻¹r‖:
-# :monitored  Jacobi, left-preconditioned: the KSP's norm is ‖D⁻¹r‖ (pc_jacobi_abs), D the cell blocks for pbjacobi
+# :monitored  Jacobi, left-preconditioned: the KSP's norm is ‖D⁻¹r‖ (pc_jacobi_abs)
 # :rowscale   PCs that commute with row scaling (block ILU, SOR): D⁻¹A·x = D⁻¹b, right-preconditioned
 # :shell      bcgs/gmres with AMG or ICC PCs, which need A itself: the KSP's operator is D⁻¹A, matrix-free
 #             over A, and a shell PC applies P(A)·D, the serial right preconditioner

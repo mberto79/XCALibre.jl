@@ -5,8 +5,8 @@ export HaloExchange, halo_exchange!
 struct HaloExchange{TF,VI,VB}
     comm::MPI.Comm
     neighbours::Vector{Int}
-    send_idx::Vector{VI}          # owned cell ids to pack, per neighbour (backend arrays)
-    recv_idx::Vector{VI}          # ghost cell ids to fill, per neighbour
+    send_idx::Vector{VI}          # entries to pack, per neighbour (backend arrays): owned cells
+    recv_idx::Vector{VI}          # entries to fill, per neighbour: ghost cells
     send_bufs::Vector{VB}
     recv_bufs::Vector{VB}
     host_send::Vector{Vector{TF}} # staging mirrors; empty when cuda_aware
@@ -24,27 +24,30 @@ _halo_type(mesh) = HaloExchange{value_type(mesh), typeof(_halo_index(mesh, 0)), 
 
 # cuda_aware=false forces host staging on a GPU mesh (path comparison / non-aware MPI); the
 # CUDA-awareness query is answered only after MPI.Init, so it is made in the body
-function HaloExchange(dmesh::DistributedMesh, width::Integer; comm=getfield(dmesh, :comm),
+function HaloExchange(dmesh::DistributedMesh, width::Integer; kw...)
+    procs = getfield(dmesh, :procs)
+    HaloExchange(dmesh, width, [pp.neighbour for pp ∈ procs], [pp.send_cells for pp ∈ procs], [pp.recv_ghosts for pp ∈ procs]; kw...)
+end
+# the entries `sends[k]` go to rank `neighbours[k]` and `recvs[k]` come from it
+function HaloExchange(dmesh::DistributedMesh, width::Integer, neighbours, sends, recvs; comm=getfield(dmesh, :comm),
         cuda_aware::Union{Nothing,Bool}=nothing)
     MPI.Initialized() || MPI.Init()
     cuda_aware = something(cuda_aware, _get_backend(dmesh) isa KernelAbstractions.CPU || MPI.has_cuda())
     TF = value_type(dmesh)
-    procs = getfield(dmesh, :procs)
     on_mesh(v) = copyto!(_halo_index(dmesh, length(v)), v)
-    send_idx = [on_mesh(pp.send_cells) for pp ∈ procs]
-    recv_idx = [on_mesh(pp.recv_ghosts) for pp ∈ procs]
-    send_bufs = [_halo_buffer(dmesh, width*length(pp.send_cells)) for pp ∈ procs]
-    recv_bufs = [_halo_buffer(dmesh, width*length(pp.recv_ghosts)) for pp ∈ procs]
-    host_send = Vector{TF}[Vector{TF}(undef, cuda_aware ? 0 : width*length(pp.send_cells)) for pp ∈ procs]
-    host_recv = Vector{TF}[Vector{TF}(undef, cuda_aware ? 0 : width*length(pp.recv_ghosts)) for pp ∈ procs]
-    send_reqs, recv_reqs = MPI.MultiRequest(length(procs)), MPI.MultiRequest(length(procs))
-    for (k, pp) ∈ enumerate(procs)
-        MPI.Send_init(cuda_aware ? send_bufs[k] : host_send[k], pp.neighbour, _tag(width), comm, send_reqs[k])
-        MPI.Recv_init(cuda_aware ? recv_bufs[k] : host_recv[k], pp.neighbour, _tag(width), comm, recv_reqs[k])
+    buffer(v) = _halo_buffer(dmesh, width*length(v))
+    staging(v) = Vector{TF}(undef, cuda_aware ? 0 : width*length(v))
+    send_idx, recv_idx = map(on_mesh, sends), map(on_mesh, recvs)
+    send_bufs, recv_bufs = map(buffer, sends), map(buffer, recvs)
+    host_send, host_recv = Vector{TF}[staging(v) for v ∈ sends], Vector{TF}[staging(v) for v ∈ recvs]
+    send_reqs, recv_reqs = MPI.MultiRequest(length(neighbours)), MPI.MultiRequest(length(neighbours))
+    for (k, rank) ∈ enumerate(neighbours)
+        MPI.Send_init(cuda_aware ? send_bufs[k] : host_send[k], rank, _tag(width), comm, send_reqs[k])
+        MPI.Recv_init(cuda_aware ? recv_bufs[k] : host_recv[k], rank, _tag(width), comm, recv_reqs[k])
     end
     MPI.add_finalize_hook!(() -> (MPI.free(send_reqs); MPI.free(recv_reqs))) # MPI warns on unfreed persistent requests
     H = _halo_type(dmesh)
-    H(comm, Int[pp.neighbour for pp ∈ procs], fieldtype(H, :send_idx)(send_idx), fieldtype(H, :recv_idx)(recv_idx),
+    H(comm, Vector{Int}(neighbours), fieldtype(H, :send_idx)(send_idx), fieldtype(H, :recv_idx)(recv_idx),
         fieldtype(H, :send_bufs)(send_bufs), fieldtype(H, :recv_bufs)(recv_bufs), host_send, host_recv,
         send_reqs, recv_reqs, Int(width), cuda_aware)
 end
@@ -106,28 +109,29 @@ _tag(width::Integer) = 10width
 _mpi_send_buf(H, k) = H.cuda_aware ? H.send_bufs[k] : H.host_send[k]
 _mpi_recv_buf(H, k) = H.cuda_aware ? H.recv_bufs[k] : H.host_recv[k]
 
-# fills ghosts of phi with the owners' values; receives are started before packing
-function halo_exchange!(phi, H::HaloExchange)
+# fills ghosts of phi with the owners' values
+halo_exchange!(phi, H::HaloExchange) = halo_exchange!(phi, phi, H)
+# the entries H names of `to` from those of `from` on their ranks; receives are started before packing
+function halo_exchange!(to, from, H::HaloExchange)
     HALO_COUNT[] += 1
-    a = arrays(phi)
     # MPI uses device buffers outside stream order: kernels still reading recv_bufs end first
-    H.cuda_aware && wait_device(phi)
+    H.cuda_aware && wait_device(from)
     MPI.Startall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         idx = H.send_idx[k]
-        launch!(_pack!, length(idx), H.send_bufs[k], a, idx)
+        launch!(_pack!, length(idx), H.send_bufs[k], arrays(from), idx)
     end
-    H.cuda_aware && wait_device(phi) # a staged copy to the host waits for the packs itself
+    H.cuda_aware && wait_device(from) # a staged copy to the host waits for the packs itself
     H.cuda_aware || foreach(copyto!, H.host_send, H.send_bufs)
     MPI.Startall(H.send_reqs)
     MPI.Waitall(H.recv_reqs)
     for k ∈ eachindex(H.neighbours)
         H.cuda_aware || copyto!(H.recv_bufs[k], H.host_recv[k])
         idx = H.recv_idx[k]
-        launch!(_unpack!, length(idx), a, H.recv_bufs[k], idx)
+        launch!(_unpack!, length(idx), arrays(to), H.recv_bufs[k], idx)
     end
     MPI.Waitall(H.send_reqs)
-    phi
+    to
 end
 
 # transpose of halo_exchange!: ghost cotangents accumulate into their owners, ghosts are zeroed

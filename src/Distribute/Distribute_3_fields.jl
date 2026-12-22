@@ -88,6 +88,9 @@ end
 
 # NEW SECTION: nodes several ranks hold
 
+# what each rank gives, on every rank
+_allgather(x, comm) = MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0)
+
 # every node a rank shares lies on one of its processor faces, or on a connection whose far side another rank may
 # hold; ranks match nodes by their coordinates, copied unchanged from the undecomposed mesh
 function Calculate.shared_nodes(dm::DistributedMesh)
@@ -95,7 +98,7 @@ function Calculate.shared_nodes(dm::DistributedMesh)
     pairs = connected_nodes(dm)
     ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], Iterators.flatten(pairs))))
     comm = getfield(dm, :comm)
-    everywhere(x) = reduce(vcat, MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0))
+    everywhere(x) = reduce(vcat, _allgather(x, comm))
     list = sort!(unique(everywhere(coords[ids])))
     place = Dict(k => i for (i, k) ∈ enumerate(list))
     slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere([(coords[a], coords[b]) for (a, b) ∈ pairs])])

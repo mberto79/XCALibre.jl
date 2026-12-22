@@ -184,7 +184,7 @@ _rewrap(::NodeArrays{T}, c) where T = NodeArrays{T, typeof(c[1]), typeof(c[2])}(
 _columns(x::FaceArrays) = (x.nodes_range, x.ownerCells, x.centre, x.normal, x.e, x.area, x.delta, x.weight)
 _columns(x::CellArrays) = (x.centre, x.volume, x.nodes_range, x.faces_range)
 _columns(x::NodeArrays) = (x.coords, x.cells_range)
-_columns(v::AbstractVector{T}) where T = ntuple(i -> map(e -> getfield(e, i), v), Val(fieldcount(T)))
+_columns(v::AbstractVector{T}) where T = ntuple(i -> fieldtype(T, i)[getfield(e, i) for e ∈ v], Val(fieldcount(T))) # typed also when empty
 
 _soa(x::ElementArrays) = x
 _soa(x::AbstractVector{<:Face2D}) = FaceArrays{Face2D}(_columns(x)...)
@@ -455,7 +455,8 @@ abstract type AbstractWriter end
     VTK(; binary=true)
 
 VTK output: binary `.vtu` files (appended raw data) by default; `binary=false` writes ASCII (`.vtk` in 2D,
-`.vtu` in 3D). Distributed runs always write binary, one `.vtu` piece per rank listed in a `.pvtu` file.
+`.vtu` in 3D). Distributed runs always write binary, one `.vtu` piece per rank listed in a `.pvtu` file; so do runs with
+several regions, a folder for each and a `.vtm` file per write that opens them together.
 """
 struct VTK <: AbstractWriter
     binary::Bool

@@ -1,4 +1,4 @@
-export LinearTransform, connect, connected_patches
+export LinearTransform, connect, connected_patches, Conformal
 
 """
     LinearTransform(distance)
@@ -91,27 +91,78 @@ function match_faces(mesh, a::Symbol, b::Symbol; tol=1e-7)
     shift = sum(centres_b)/n - sum(centres_a)/n
     @info "Translating patches by $shift"
     targets = centres_a .+ Ref(shift)
-    # sort both sides along the axis of largest extent, then search a window of width tol
+    matches = match_points(targets, centres_b; tol)
+    i = findfirst(iszero, matches)
+    isnothing(i) || error("Periodic mismatch at face $i.\nTarget: $(targets[i])\nNo match found closer than tolerance $tol")
+    TI[ids_b[j] for j ∈ matches], shift
+end
+
+# the index in `points` of the one nearest each target, closer than `tol`; 0 where there is none
+function match_points(targets, points; tol)
+    matches = zeros(Int, length(targets))
+    (isempty(targets) || isempty(points)) && return matches
+    # both sorted along the axis of largest extent, then a search of a window of width tol
     axis = argmax(maximum(targets) - minimum(targets))
-    pa, pb = sortperm(targets; by=p -> p[axis]), sortperm(centres_b; by=p -> p[axis])
-    sorted_b = centres_b[pb]
-    partners = zeros(TI, n)
+    order, sorted = sortperm(points; by=p -> p[axis]), sort(points; by=p -> p[axis])
     start = 1
-    for (i, ia) ∈ enumerate(pa)
-        t = targets[ia]
-        while start <= n && sorted_b[start][axis] < t[axis] - tol
+    for i ∈ sortperm(targets; by=p -> p[axis])
+        t = targets[i]
+        while start <= length(sorted) && sorted[start][axis] < t[axis] - tol
             start += 1
         end
-        best, best_j = Inf, 0
-        for j ∈ start:n
-            sorted_b[j][axis] - t[axis] > tol && break
-            d = norm(t - sorted_b[j])
-            d < best && ((best, best_j) = (d, j))
+        best = oftype(tol, Inf)
+        for j ∈ start:length(sorted)
+            sorted[j][axis] - t[axis] > tol && break
+            d = norm(t - sorted[j])
+            d < tol && d < best && ((best, matches[i]) = (d, order[j]))
         end
-        best_j != 0 && best < tol || error("Periodic mismatch at face $i.\nTarget: $t\nNo match found closer than tolerance $tol")
-        partners[ia] = ids_b[pb[best_j]]
     end
-    partners, shift
+    matches
+end
+
+# NEW SECTION: the faces of a patch across an interface between two meshes
+
+"""
+    Conformal(; tol=1e-3)
+
+The face map of an interface whose two patches have the same faces: each face takes the one of the other patch whose
+centre is closer than `tol` times the size of the smallest face, facing it.
+"""
+@kwdef struct Conformal
+    tol::Float64 = 1e-3
+end
+
+# the values of the other patch on the faces of this one: face i takes that of its face from[i]
+struct FaceMap{VI}
+    from::VI
+end
+
+"""
+    face_map(how, to, faces, from, faces_from)
+
+The map that brings a value per face of the patch `faces_from` of the mesh `from` to the patch `faces` of the mesh `to`
+(`map_faces!`). `how` is the `map` of the interface. On distributed meshes the two faces may be on two ranks.
+"""
+function face_map(how::Conformal, to, faces, from, faces_from)
+    matches = facing_faces(how, patch_geometry(to, faces), patch_geometry(from, faces_from))
+    all(!iszero, matches) || throw(ArgumentError(no_facing_face(count(iszero, matches), length(matches))))
+    FaceMap(copyto!(similar(to.boundary_cellsID, length(matches)), matches))
+end
+no_facing_face(n, total) = "$n of $total faces have no face of the other patch on them: a " *
+    "Conformal() interface takes two patches with the same faces, in the same place and facing each other"
+
+# the geometry of a patch on the host; `size` the length of its smallest face
+function patch_geometry(mesh, faces)
+    on_host(a) = Array(view(a, faces))
+    (; centres=on_host(mesh.faces.centre), normals=on_host(mesh.faces.normal), areas=on_host(mesh.faces.area),
+        dim=_mesh_dim(mesh))
+end
+# the face of `b` on each face of `a`, 0 where there is none or it does not face it
+function facing_faces(how::Conformal, a, b)
+    isempty(a.areas) && return Int[]
+    matches = match_points(a.centres, b.centres; tol=how.tol*Float64(minimum(a.areas))^(1/(a.dim - 1)))
+    faces_it(i, j) = a.normals[i]⋅b.normals[j] < -0.99 && isapprox(a.areas[i], b.areas[j]; rtol=0.01)
+    [j != 0 && faces_it(i, j) ? j : 0 for (i, j) ∈ enumerate(matches)]
 end
 
 # the face IDs of patch `name`

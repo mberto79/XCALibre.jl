@@ -52,7 +52,7 @@ end
 
 function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
     n = length(mesh.cells)
-    nparts == 1 && return ones(Int, n)
+    (nparts == 1 || n < nparts) && return ones(Int, n) # a region too small to cut: the other ranks hold none of it
     parts = if isempty(cell_pairs)
         Int.(Metis.partition(build_dual_graph(mesh), nparts; alg=:KWAY))
     else
@@ -149,11 +149,10 @@ struct _PartIndex{TI}
     mark::Vector{TI}
 end
 
-function _PartIndex(mesh, parts)
+function _PartIndex(mesh, parts, nparts=maximum(parts))
     TI = _get_int(mesh)
     (; faces, boundary_cellsID, nodes) = mesh
     ncells = length(mesh.cells)
-    nparts = maximum(parts)
     n_bfaces = length(boundary_cellsID)
     cell_ptr, cell_list = _bucket(1:ncells, nparts, c -> parts[c])
     part_counts = diff(cell_ptr)
@@ -352,7 +351,7 @@ end
 function decompose(mesh, nparts::Integer; periodic_patches=())
     parts = partition_cells(mesh, nparts;
         cell_pairs=periodic_cell_pairs(mesh, periodic_patches))
-    index = _PartIndex(mesh, parts)
+    index = _PartIndex(mesh, parts, nparts)
     [extract_subdomain(mesh, parts, r; index) for r ∈ 1:nparts]
 end
 
@@ -420,7 +419,7 @@ function _distribute(mesh; comm, periodic_patches)
         rank == 0 || return nothing
         _sync_polyMesh_order(mesh)
         parts = partition_cells(mesh, nranks; cell_pairs=periodic_cell_pairs(mesh, periodic_patches))
-        parts, _PartIndex(mesh, parts)
+        parts, _PartIndex(mesh, parts, nranks)
     end
     if rank == 0
         parts, index = prep

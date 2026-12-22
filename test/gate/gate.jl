@@ -1,6 +1,6 @@
 # Fast gate: cpu, then the other backends together (default cpu cuda mpi); results in <out>/<backend>.txt.
 #   julia --project=<env> test/gate/gate.jl [--out=dir] [--warm] [backends...] [-- theme files...]
-# --warm sends the cpu run to the warm session (dev/jl.sock); budgets 60 s per theme file, 180 s per run.
+# --warm sends the cpu run to the warm session (dev/jl.sock) and ends it before the other backends, which need its memory; budgets 60 s per theme file, 180 s per run.
 using MPI, Printf, Sockets
 
 args = copy(ARGS)
@@ -23,9 +23,10 @@ julia = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=n
 cmd(bk) = bk == "mpi" ? `$(MPI.mpiexec()) -n 2 $julia -t 4 $runner mpi $themes` : `$julia -t 8 $runner $bk $themes`
 
 const FILE_BUDGET, CPU_BUDGET = 60.0, 180.0 # s, warm cpu: tests that outgrow them are fixed like failures
+warm_session() = connect(joinpath(@__DIR__, "..", "..", "dev", "jl.sock"))
 # one request to the warm session: the run's output goes to `logfile`, XCAL_* settings go with it
 function warm_run(logfile)
-    s = connect(joinpath(@__DIR__, "..", "..", "dev", "jl.sock"))
+    s = warm_session()
     env = ["$k=$v" for (k, v) ∈ ENV if startswith(k, "XCAL_")]
     write(s, join([abspath(logfile); env; themes], "\n"), "\n\n")
     reply = readline(s); close(s)
@@ -62,6 +63,7 @@ pre = isempty(others) ? nothing : run(pipeline(`$julia -e "using XCALibre, MPI, 
     stdout=devnull, stderr=joinpath(out, "precompile.txt")); wait=false)
 "cpu" ∈ backends && (run_backend("cpu") || push!(failed, "cpu"))
 isnothing(pre) || wait(pre)
+warm && !isempty(others) && (s = warm_session(); write(s, "QUIT\n\n"); readline(s); close(s))
 low = Ref(Inf) # least available memory while the backends run together
 sampler = @async while low[] >= 0
     low[] = min(low[], available_gb()); sleep(2)

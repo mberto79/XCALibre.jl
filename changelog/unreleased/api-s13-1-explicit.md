@@ -7,3 +7,4 @@
 * added: `StateField` advances several fields as one unknown, with the flux terms `Flux` and `ViscousFlux` of a compressible gas; `Godunov` solves one such equation.
 * added: `Godunov(reconstruction=...)` takes any convection scheme; `MUSCL(VanLeer())` is `TVD(VanLeer())`.
 * fixed: `Robin`, `InletOutlet` and `RotatingWall` conditions work with `Godunov`, and a heat flow through a `Slip` patch is kept.
+* fixed: Reading a large 2D mesh takes time proportional to its cells, no longer to their square.

@@ -182,8 +182,8 @@ boundary_distance(a::SVector{3,TF}, b::SVector{3,TF}, p::SVector{3,TF}) where TF
 
 # Orientation from cell topology (exact for any closed cell), not from estimated centres.
 # Returns (signs, ok): signs[i] = +1 if face i in stored order points out of the cell, else -1;
-# ok = false when the faces do not close up. 2D: edges[i] = (a, b), outward along (b - a) × k.
-function _outward_edge_signs(coords, edges)
+# ok = false when the faces do not close up. 2D: edges[i] = (a, b), outward along (b - a) × k; `nodes` are nodes or positions.
+function _outward_edge_signs(nodes, edges)
     n = length(edges)
     signs = zeros(Int8, n)
     n >= 3 || return signs, false
@@ -203,16 +203,18 @@ function _outward_edge_signs(coords, edges)
         found || return signs, false
     end
     head == start || return signs, false
-    area2 = zero(eltype(coords[edges[1][1]]))
+    area2 = zero(eltype(_position(nodes[edges[1][1]])))
     @inbounds for j in 1:n
         a, b = signs[j] > 0 ? edges[j] : (edges[j][2], edges[j][1])
-        pa, pb = coords[a], coords[b]
+        pa, pb = _position(nodes[a]), _position(nodes[b])
         area2 += pa[1]*pb[2] - pb[1]*pa[2]
     end
     area2 == zero(area2) && return signs, false
     area2 < zero(area2) && (signs .= -signs)
     return signs, true
 end
+_position(n::Node) = n.coords
+_position(x) = x
 
 # 3D: face_nodes[i] = node IDs of face i in stored order, area_vectors[i] its area vector (right-
 # hand rule on that order) and centres[i] its centre. In a closed cell every edge belongs to two

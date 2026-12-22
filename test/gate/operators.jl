@@ -224,7 +224,8 @@ end
 const NODES = test_mesh_2d(8, 6; jitter=0.15)
 function node_values(tb; periodic_patches=())
     m = if is_distributed(tb) && isempty(periodic_patches)
-        parts = [c[1] < 0.5 && c[2] > 0.5 ? 1 : 2 for c ∈ NODES.cell_centre]
+        n = XCALibre.Distribute.MPI.Comm_size(tb.comm) # four ranks take a quadrant each
+        parts = [min(n, 1 + (c[1] > 0.5) + 2(c[2] < 0.5)) for c ∈ NODES.cell_centre]
         XCALibre.Distribute.extract_subdomain(NODES, parts, XCALibre.Distribute.MPI.Comm_rank(tb.comm) + 1; comm=tb.comm)
     else
         backend_mesh(tb, NODES; periodic_patches)

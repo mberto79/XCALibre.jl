@@ -127,14 +127,6 @@ function connected_nodes(mesh)
         for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform) for a ∈ face_nodes[ranges[fID]]]
 end
 
-# per item of 1:n, one item standing for all those `pairs` join
-function joined(n, pairs)
-    root = collect(1:n)
-    find(a) = root[a] == a ? a : (root[a] = find(root[a]))
-    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
-    find.(1:n)
-end
-
 # the joined nodes in groups of two or more (four on an edge of a box periodic in two directions), as (ptr, members)
 # on the backend
 function _node_groups(mesh)

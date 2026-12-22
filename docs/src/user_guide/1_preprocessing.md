@@ -111,6 +111,45 @@ XCALibre.Mesh.Cylinder
 XCALibre.Mesh.Cone
 ```
 
+## Face groups and baffles
+---
+
+A face group names faces inside the mesh, as a cell group names cells. The name is a label: the faces stay ordinary
+interior faces, the flow crosses them and the results are those of the mesh without the name. A face belongs to one
+group at most.
+
+* In a UNV file, a group of faces (3D) or edges (2D) on the outside of the mesh is a patch, which takes a boundary
+  condition for each field; one inside the mesh is a face group. Every outer face must be in a group.
+* `add_facegroup!` names faces of any mesh by a shape (a face is in when its centre is; use a thin `Box`), a function
+  or a list of face indices.
+
+`add_baffle` turns a face group into a wall of zero thickness: each face becomes two boundary faces, one per side, in
+the patch of the group's name, and one condition holds on both sides.
+
+```julia
+mesh = UNV3D_mesh("tank.unv")
+add_facegroup!(mesh, :plate, Box([0.499, 0, 0], [0.501, 0.5, 1])) # not needed when the file names the faces
+facegroups(mesh)                 # [:plate => (faces = 128, area = 0.5)]
+mesh = add_baffle(mesh, :plate)  # a new mesh, with the patch :plate
+mesh_dev = adapt(backend, mesh)
+```
+
+Then give `:plate` a condition for each field, such as `Wall(:plate, [0, 0, 0])` on `U`. Groups and baffles are made
+before the mesh is adapted to a backend or distributed. A group of the file with outer and interior faces is an error
+when the case is set up: `add_baffle` makes one patch of them all, or take the interior faces out of the group.
+
+A name never splits a mesh into regions. For a case with several regions, such as conjugate heat transfer, export one
+mesh per region: in Salome, build the mesh on the partitioned geometry so that the faces between the solids match, put
+the volumes of each region in a group, make a mesh of each group with *Copy Mesh*, name the shared faces in both, and
+export each to its own UNV file.
+
+```@docs; canonical=false
+add_facegroup!
+facegroups
+facegroup
+add_baffle
+```
+
 ## Backend selection
 ---
 

@@ -14,7 +14,7 @@ using SparseMatricesCSR
 
 using XCALibre.Multithread
 using XCALibre.Mesh
-using XCALibre.Mesh: orthogonal_coefficient
+using XCALibre.Mesh: orthogonal_coefficient, joined
 using XCALibre.Fields
 using XCALibre.Fields: field_kind
 using XCALibre.Fields: arrays

@@ -152,7 +152,11 @@ function add_cellgroup!(mesh, name::Symbol, cells::AbstractVector{<:Integer})
     _add_group!(mesh, name, members)
 end
 
+# a mesh is named on the host before it is distributed: the partitioner gives each rank, ghosts included, its part
+_on_serial_mesh(mesh, what) = nothing
+
 function _add_group!(mesh, name, members)
+    _on_serial_mesh(mesh, "cell group :$name")
     groups, names = mesh.cell_group, mesh.groups
     name ∈ names && throw(ArgumentError("cell group :$name exists already"))
     g = Array(groups)

@@ -20,5 +20,6 @@ include("Mesh_3_check.jl")
 include("Mesh_4_geometry.jl")
 include("Mesh_5_cellgroups.jl")
 include("Mesh_6_connections.jl")
+include("Mesh_7_facegroups.jl")
 
 end

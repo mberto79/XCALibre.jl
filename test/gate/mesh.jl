@@ -587,3 +587,143 @@ grouped(mesh) = add_cellgroup!(deepcopy(mesh), :fan, FAN)
         end
     end
 end
+
+# NEW SECTION: face groups and baffles
+import XCALibre.Distribute as D
+using XCALibre: UNV2, UNV3
+
+# the interior faces between the cells of either side of x = 0.5, up to y = `top`: the plate
+between(m, top) = [f for f ∈ length(m.boundary_cellsID)+1:length(m.faces) if m.face_centre[f][2] < top &&
+    xor((m.cell_centre[c][1] < 0.5 for c ∈ m.face_ownerCells[f])...)]
+plated(mesh; top=2.0) = (m = deepcopy(mesh); add_facegroup!(m, :plate, between(m, top)))
+# the sum of the outward face areas of each cell, 0 when it is closed
+function open_area(m)
+    S = [zero(SVector{3,Float64}) for _ ∈ m.cells]
+    for (f, o) ∈ enumerate(m.face_ownerCells)
+        S[o[1]] += m.face_normal[f]*m.face_area[f]
+        f > length(m.boundary_cellsID) && (S[o[2]] -= m.face_normal[f]*m.face_area[f])
+    end
+    maximum(norm, S)
+end
+same_mesh(a, b) = all(k -> k === :face_groups || getfield(a, k) == getfield(b, k), fieldnames(typeof(a)))
+side(m) = (φ = ScalarField(m); copyto!(φ.values, [x[1] < 0.5 ? 1.0 : 2.0 for x ∈ Array(m.cell_centre)]); φ)
+node_values(m, φ) = (v = NodeView(φ; mesh=m); interpolate!(v); Array(v.result.values))
+const PLATED = (d2=test_mesh_2d(8, 6), d3=test_mesh_3d(4, 4, 3), tri=test_mesh_2d(8, 6; cells=:tri))
+
+# two cells side by side, from the groups of a mesh file; faces 1:n are the outer ones, n+1 the one between the cells
+function two_cells(dim, groups)
+    flat = [(0,0,0), (1,0,0), (2,0,0), (0,1,0), (1,1,0), (2,1,0)]
+    if dim == 2
+        faces = [[1,2], [2,3], [3,6], [6,5], [5,4], [4,1], [2,5]]
+        elements = [UNV2.Element(i, length(n), copy(n)) for (i, n) ∈ enumerate([faces; [[1,2,5,4], [2,3,6,5]]])]
+        return UNV2.build_mesh([UNV2.Point(SVector{3,Float64}(p)) for p ∈ flat], elements,
+            [UNV2.BoundaryLoader(String(n), 0, collect(f)) for (n, f) ∈ groups], Int, Float64)
+    end
+    faces = [[1,2,5,4], [2,3,6,5], [7,8,11,10], [8,9,12,11], [1,2,8,7], [2,3,9,8], [4,5,11,10], [5,6,12,11], [1,4,10,7], [3,6,12,9], [2,5,11,8]]
+    UNV3.build_mesh([UNV3.Point(SVector{3,Float64}(p)) for p ∈ [flat; [(x, y, 1) for (x, y, _) ∈ flat]]], [UNV3.Face(i, 4, n) for (i, n) ∈ enumerate(faces)],
+        [UNV3.Cell_UNV(i, 8, n) for (i, n) ∈ enumerate([[1,2,5,4,7,8,11,10], [2,3,6,5,8,9,12,11]])],
+        [UNV3.BoundaryElement(String(n), 0, collect(f)) for (n, f) ∈ groups], Int, Float64)
+end
+
+TB.name === :cpu && @testset "named faces of a mesh file, $(dim)D" for (dim, n) ∈ ((2, 6), (3, 10))
+    plain, named = two_cells(dim, [:walls => 1:n]), two_cells(dim, [:walls => 1:n, :shared => [n+1]])
+    @test same_mesh(plain, named) && open_area(named) < 1e-12
+    @test facegroups(named) == [:shared => (faces=1, area=1.0)] && facegroup(named, :shared) == [n + 1]
+    mixed = two_cells(dim, [:walls => 1:n-1, :plate => [n, n+1]])
+    @test [b.name => length(b.IDs_range) for b ∈ mixed.boundaries] == [:walls => n - 1, :plate => 1]
+    bcs(names...) = (T=[Dirichlet(name, 1.0) for name ∈ names],)
+    @test_throws "add_baffle(mesh, :plate)" bind_patches(bcs(:walls, :plate), mixed)
+    @test_throws "add_baffle(mesh, :shared)" bind_patches(bcs(:walls, :shared), named)
+    m = add_baffle(mixed, :plate)
+    @test [b.IDs_range for b ∈ m.boundaries] == [1:n-1, n:n+2] && isempty(m.face_groups) && open_area(m) < 1e-12
+    @test length(bind_patches(bcs(:walls, :plate), m).T) == 2 && isempty(m.cell_faces)
+    @test_throws "1 outer faces of the mesh are in no group" two_cells(dim, [:walls => 1:n-1])
+    @test_throws "in group :walls already" two_cells(dim, [:walls => 1:n, :inlet => [n]])
+end
+
+TB.name === :cpu && @testset "face groups are labels: one per face, listed, kept by every copy of the mesh" begin
+    m = plated(PLATED.d3; top=0.5)
+    faces, centres(m) = facegroup(m, :plate), sort(m.face_centre[facegroup(m, :plate)])
+    @test facegroups(m) == [:plate => (faces=6, area=0.5)] && same_mesh(m, PLATED.d3)
+    thin = add_facegroup!(deepcopy(PLATED.d3), :plate, Box([0.49, 0, 0], [0.51, 0.5, 1]))
+    @test facegroup(thin, :plate) == faces
+    @test_throws "belong to :plate already" add_facegroup!(m, :other, faces[1:2])
+    @test_throws "exists already" add_facegroup!(m, :plate, faces)
+    @test_throws "it takes interior faces" add_facegroup!(m, :outer, [1])
+    @test_throws "no interior face has its centre in Sphere" add_facegroup!(m, :none, Sphere([5, 5, 5], 0.1))
+    @test_throws "the mesh has :plate" add_baffle(m, :plte)
+    @test_throws "before connecting" add_baffle(connect(m, [(:left, :right)]), :plate)
+    @test facegroup(XCALibre.Mesh.convert_mesh_float(m, Float32), :plate) == faces
+    long = plated(RQ)
+    @test XCALibre.Mesh._reorder_mesh!(deepcopy(long), :rcm) !== nothing && centres(reorder_mesh!(deepcopy(long))) == centres(long)
+    parts = D.decompose(m, 3)
+    @test sort(reduce(vcat, [centres(dm.mesh) for dm ∈ parts])) ⊇ centres(m) && sum(dm -> only(facegroups(dm))[2].faces, parts) == 6
+    @test_throws "before distributing it" add_baffle(parts[1], :plate)
+    back = D._read_part_file(D._write_xdm(joinpath(mktempdir(), "p.xdm"), parts[1].mesh, parts[1]), 3)
+    @test back.mesh.face_groups == parts[1].mesh.face_groups
+end
+
+TB.name === :cpu && @testset "two baffles that meet: groups renumbered, written and read back" begin
+    # the other group follows the faces the baffle moves; a baffled mesh is written and read as any other
+    both = add_baffle(add_facegroup!(plated(PLATED.d3; top=0.5), :shelf, Box([0, 0.49, 0], [0.4, 0.51, 1])), :plate)
+    @test length(facegroup(both, :shelf)) == 6 && all(f -> f > length(both.boundary_cellsID) && both.face_centre[f][2] ≈ 0.5, facegroup(both, :shelf))
+    again = add_baffle(both, :shelf) # meets the plate in a corner
+    @test open_area(again) < 1e-12 && length(again.boundary_cellsID) == length(both.boundary_cellsID) + 12
+    cd(mktempdir()) do
+        back = redirect_stdout(() -> (XCALibre.initialise_writer(OpenFOAM(), again); FOAM3D_mesh(joinpath("constant", "polyMesh"))), devnull)
+        @test [b.IDs_range for b ∈ back.boundaries] == [b.IDs_range for b ∈ again.boundaries] && length(back.nodes) == length(again.nodes) &&
+            back.cell_volume ≈ again.cell_volume && open_area(back) < 1e-12
+    end
+end
+
+TB.name === :cpu && @testset "a baffle, $name: closed cells, both sides in the patch, nodes apart but on its free edge" for (name, mesh) ∈ pairs(PLATED)
+    for (top, free) ∈ ((2.0, 0), (0.6, name === :d3 ? 4 : 1))
+        named = plated(mesh; top)
+        m, plate = add_baffle(named, :plate), facegroup(named, :plate)
+        on = m.boundaries[end].IDs_range
+        @test m.boundaries[end].name === :plate && length(on) == 2length(plate) && length(m.faces) == length(mesh.faces) + length(plate)
+        @test open_area(m) < 1e-12 && m.cell_volume == mesh.cell_volume && m.cell_centre == mesh.cell_centre
+        @test sort(m.face_centre[on]) == sort(repeat(mesh.face_centre[plate], 2)) && norm(sum(m.face_normal[on])) < 1e-12
+        @test all(f -> (m.face_centre[f] - m.cell_centre[m.boundary_cellsID[f]]) ⋅ m.face_normal[f] > 0, on)
+        # stored geometry is what the nodes and orientation give
+        again = XCALibre.Mesh.compute_geometry!(deepcopy(m))
+        @test all(k -> all(isapprox.(getfield(m, k), getfield(again, k); atol=1e-12)), (:face_normal, :face_delta, :face_weight, :face_e, :face_centre))
+        touched = unique(reduce(vcat, [mesh.face_nodes[mesh.face_nodes_range[f]] for f ∈ plate]))
+        @test length(m.nodes) == length(mesh.nodes) + length(touched) - free
+        @test count(v -> v ∉ (1.0, 2.0), node_values(m, side(m))) == (top > 1 ? 0 : count(v -> v ∉ (1.0, 2.0), node_values(mesh, side(mesh))) - length(touched) + free)
+    end
+end
+
+@testset "a plate that cuts the domain: each side solved alone, node values apart, on ranks that hold both sides" begin
+    m = backend_mesh(TB, add_baffle(plated(test_mesh_2d(8, 6; jitter=0.1)), :plate))
+    if is_distributed(TB) # rows of cells: every rank has cells on both sides
+        n = D.MPI.Comm_size(TB.comm)
+        m = D._migrate(m, [clamp(floor(Int, n*x[2]), 0, n - 1) for x ∈ m.cell_centre[1:m.partition.n_owned]])
+    end
+    nodes = node_values(m, side(m))
+    @test all(v -> v ≈ 1 || v ≈ 2 || v == 0, nodes) # 0: a node of ghost cells only
+    model, config, kw = conduction_case(; transient=false, mesh=m, iterations=40)
+    T = [Dirichlet(:left, 10.0), Dirichlet(:right, 20.0), Zerogradient(:bottom), Zerogradient(:top), Zerogradient(:plate)]
+    sim = run!(Simulation(model, Configuration(; config.solvers, config.schemes, boundaries=(; T)); kw...))
+    @test host_cells(TB, m, sim[:T]) ≈ 10 .* host_cells(TB, m, side(m)) rtol=1e-6
+end
+
+TB.name === :mpi && @testset "face groups and nodes follow a repartition that cuts a chain of cells around a node: $name" for
+        (name, serial) ∈ ((; plate=add_baffle(plated(PLATED.d2; top=0.6), :plate), none=PLATED.d2, solid=add_baffle(plated(PLATED.d3; top=0.6), :plate)) |> pairs)
+    serial = add_facegroup!(deepcopy(serial), :lid, x -> x[2] ≈ 0.5)
+    m = backend_mesh(TB, serial)
+    n = D.MPI.Comm_size(TB.comm)
+    # checkerboard: every chain around a node leaves the rank
+    dest(x) = mod(sum(floor.(Int, x.*(length(serial.boundaries) > 5 ? (4, 4, 3) : (8, 6, 1)))), n)
+    moved = D._migrate(m, [dest(x) for x ∈ m.cell_centre[1:m.partition.n_owned]])
+    total(m) = D.MPI.Allreduce(only(facegroups(m))[2].faces, +, TB.comm)
+    @test total(m) == total(moved) == length(facegroup(serial, :lid)) && all(f -> moved.face_centre[f][2] ≈ 0.5, facegroup(moved.mesh, :lid))
+    # a rank holds a node once: as many nodes as the serial mesh has around the cells it was given
+    held = unique(n for c ∈ moved.orig_cells[1:moved.partition.n_owned] for n ∈ serial.cell_nodes[serial.cell_nodes_range[c]])
+    @test length(moved.node_coords) == length(held)
+    # and the node values are the serial ones
+    φ, ψ = ScalarField(moved), ScalarField(serial)
+    copyto!(φ.values, moved.orig_cells); copyto!(ψ.values, 1:length(serial.cells))
+    by_cell(m, v, cells) = [sort([(m.node_coords[n], round(v[n]; digits=8)) for n ∈ m.cell_nodes[m.cell_nodes_range[c]]]) for c ∈ cells]
+    @test by_cell(moved, node_values(moved, φ), 1:moved.partition.n_owned) == by_cell(serial, node_values(serial, ψ), moved.orig_cells[1:moved.partition.n_owned])
+end

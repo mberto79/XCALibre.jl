@@ -5,13 +5,13 @@ export mesh_info
 # layout: magic, header (Int64 per key), mesh block (raw isbits arrays), partition block (empty
 # when serial); one code path for both kinds, only the format number is checked for layout
 const _XDM_MAGIC = b"XCALMESH"
-const _XDM_FORMAT = 3
+const _XDM_FORMAT = 4
 const _XDM_BOM = 0x0102030405060708
 const _XDM_KEYS = (:bom, :format, :xcalibre_major, :xcalibre_minor, :xcalibre_patch,
     :julia_major, :julia_minor, :julia_patch, :kind, :dim, :TI, :TF,
     :nranks, :rank, :n_owned, :n_ghost,
     :ncells, :ncell_nodes, :ncell_faces, :nfaces, :nface_nodes, :nboundaries, :nboundary_name_bytes,
-    :nnodes, :nnode_cells, :nbfaces, :ngroups, :ngroup_name_bytes,
+    :nnodes, :nnode_cells, :nbfaces, :ngroups, :ngroup_name_bytes, :nface_groups, :nface_group_name_bytes,
     :row_start, :row_end, :nprocs, :nproc_faces, :nproc_send, :nproc_recv,
     :source_cells, :source_nodes, :source_hash, :key_hash)
 const _XDM_KINDS = (:serial, :partitioned)
@@ -41,6 +41,7 @@ function _xdm_header(mesh, part, source, key)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')
     groups = join(string.(mesh.groups), '\n')
+    face_groups = join(string.(first.(mesh.face_groups)), '\n')
     p = part === nothing ? nothing : getfield(part, :partition)
     procs = part === nothing ? ProcessorPatch{Vector{TI}}[] : getfield(part, :procs)
     ncells = length(mesh.cells)
@@ -50,11 +51,11 @@ function _xdm_header(mesh, part, source, key)
         p === nothing ? ncells : p.n_owned, p === nothing ? 0 : p.n_ghost,
         ncells, length(mesh.cell_nodes), length(mesh.cell_faces), length(mesh.faces), length(mesh.face_nodes),
         length(mesh.boundaries), sizeof(names), length(mesh.nodes), length(mesh.node_cells),
-        length(mesh.boundary_cellsID), length(mesh.groups), sizeof(groups),
+        length(mesh.boundary_cellsID), length(mesh.groups), sizeof(groups), length(mesh.face_groups), sizeof(face_groups),
         p === nothing ? 1 : p.row_start, p === nothing ? ncells : p.row_end, length(procs),
         sum(pp -> length(pp.faces), procs; init=0), sum(pp -> length(pp.send_cells), procs; init=0),
         sum(pp -> length(pp.recv_ghosts), procs; init=0), source..., _key_hash(key))
-    NamedTuple{_XDM_KEYS}(Int64.(vals)), names, groups
+    NamedTuple{_XDM_KEYS}(Int64.(vals)), names, groups, face_groups
 end
 
 function _xdm_write_array(io, v, ::Type{T}) where T
@@ -67,9 +68,11 @@ function _xdm_read_array(io, ::Type{T}, n) where T
     read!(io, v)
 end
 
+_xdm_read_names(io, n, bytes) = n == 0 ? Symbol[] : Symbol.(split(String(read(io, bytes)), '\n'))
+
 # mesh arrays in header order, then the partition block when `part` is a DistributedMesh
 function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), key=nothing)
-    h, names, groups = _xdm_header(mesh, part, source, key)
+    h, names, groups, face_groups = _xdm_header(mesh, part, source, key)
     TI = _get_int(mesh)
     T = _xdm_types(h.dim, TI, value_type(mesh))
     open(path, "w") do io
@@ -87,6 +90,9 @@ function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), ke
         _xdm_write_array(io, mesh.boundary_cellsID, TI)
         _xdm_write_array(io, mesh.cell_group, TI)
         write(io, groups)
+        write(io, face_groups)
+        _xdm_write_array(io, TI[length(faces) for (_, faces) ∈ mesh.face_groups], TI)
+        foreach(((_, faces),) -> _xdm_write_array(io, faces, TI), mesh.face_groups)
         part === nothing && return
         p = getfield(part, :partition)
         procs = getfield(part, :procs)
@@ -137,16 +143,19 @@ function _read_xdm_body(io, h)
     cell_nsign = _xdm_read_array(io, Int8, h.ncell_faces)
     faces = _xdm_read_array(io, T.face, h.nfaces)
     face_nodes = _xdm_read_array(io, TI, h.nface_nodes)
-    names = h.nboundaries == 0 ? String[] : split(String(read(io, h.nboundary_name_bytes)), '\n')
+    names = _xdm_read_names(io, h.nboundaries, h.nboundary_name_bytes)
     ranges = _xdm_read_array(io, UnitRange{TI}, h.nboundaries)
-    boundaries = [Boundary(Symbol(n), r) for (n, r) ∈ zip(names, ranges)]
+    boundaries = [Boundary(n, r) for (n, r) ∈ zip(names, ranges)]
     nodes = _xdm_read_array(io, T.node, h.nnodes)
     node_cells = _xdm_read_array(io, TI, h.nnode_cells)
     boundary_cellsID = _xdm_read_array(io, TI, h.nbfaces)
     cell_group = _xdm_read_array(io, TI, h.ncells)
-    groups = h.ngroups == 0 ? Symbol[] : Symbol.(split(String(read(io, h.ngroup_name_bytes)), '\n'))
+    groups = _xdm_read_names(io, h.ngroups, h.ngroup_name_bytes)
+    face_groups = _xdm_read_names(io, h.nface_groups, h.nface_group_name_bytes)
+    lengths = _xdm_read_array(io, TI, h.nface_groups)
     mesh = T.mesh(cells, cell_nodes, cell_faces, cell_neighbours, cell_nsign, faces, face_nodes,
-        boundaries, nodes, node_cells, boundary_cellsID, cell_group, groups)
+        boundaries, nodes, node_cells, boundary_cellsID, cell_group, groups,
+        Pair{Symbol,Vector{TI}}[name => _xdm_read_array(io, TI, n) for (name, n) ∈ zip(face_groups, lengths)])
     h.kind == 0 && return mesh
     nlocal = h.n_owned + h.n_ghost
     l2g = _xdm_read_array(io, GlobalInt, nlocal)

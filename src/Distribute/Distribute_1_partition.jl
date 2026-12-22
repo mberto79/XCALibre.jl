@@ -277,33 +277,15 @@ function extract_subdomain(mesh, parts, part::Integer; comm=MPI.COMM_WORLD, inde
         push!(new_faces, face)
     end
 
-    # node_cells: invert local cell_nodes
-    counts = zeros(Int, length(local_nodes))
-    for cell ∈ new_cells, j ∈ cell.nodes_range
-        counts[new_cell_nodes[j]] += 1
-    end
-    stops = cumsum(counts)
-    starts = stops .- counts .+ 1
-    new_node_cells = zeros(TI, isempty(stops) ? 0 : stops[end])
-    fill_pos = copy(starts)
-    for (li, cell) ∈ enumerate(new_cells), j ∈ cell.nodes_range
-        nid = new_cell_nodes[j]
-        new_node_cells[fill_pos[nid]] = li
-        fill_pos[nid] += 1
-    end
-    new_nodes = eltype(nodes)[]
-    for (i, n) ∈ enumerate(local_nodes)
-        node = nodes[n]
-        @reset node.cells_range = UnitRange{TI}(starts[i], stops[i])
-        push!(new_nodes, node)
-    end
+    new_node_cells, node_ranges = cells_of_nodes(new_cell_nodes, [c.nodes_range for c ∈ new_cells], length(local_nodes))
+    new_nodes = eltype(nodes)[Node(nodes[n].coords, r) for (n, r) ∈ zip(local_nodes, node_ranges)]
 
     new_boundary_cellsID = TI[g2l[boundary_cellsID[f]] for f ∈ bfaces]
 
     lmesh = _mesh_like(mesh,
         new_cells, new_cell_nodes, new_cell_faces, new_cell_neighbours, new_cell_nsign,
         new_faces, new_face_nodes, new_boundaries, new_nodes, new_node_cells, new_boundary_cellsID,
-        mesh.cell_group[local_cells], copy(mesh.groups))
+        mesh.cell_group[local_cells], copy(mesh.groups), _renumbered(mesh.face_groups, f2l))
 
     # global block renumbering: new id = part offset + position within part (orig order)
     l2g = GlobalInt[offs[parts[c]] + pos[c] for c ∈ local_cells]

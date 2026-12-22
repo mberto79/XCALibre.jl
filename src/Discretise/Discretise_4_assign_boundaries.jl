@@ -2,6 +2,7 @@ export specialise, kernel_view
 
 # the conditions of each field bound to the patches of `mesh`; every patch takes one per field
 function bind_patches(boundaries::NamedTuple, mesh)
+    check_face_groups(mesh)
     bound = map(bcs -> Tuple(bind_patches(bcs, mesh)), boundaries)
     foreach((n, bcs) -> validate_boundary_coverage(n, bcs, get_boundaries(mesh.boundaries)), keys(bound), values(bound))
     foreach((n, bcs) -> validate_connections(n, bcs, mesh), keys(bound), values(bound))
@@ -46,7 +47,8 @@ function bind_patch(bc, mesh)
     boundaries = get_boundaries(mesh.boundaries)
     name = _patch_name(bc.patch, boundaries)
     i = findfirst(b -> b.name == name, boundaries)
-    i === nothing && error(""""$name" is not a recognised boundary name""")
+    i === nothing && error("\"$name\" is not a recognised boundary name", !has_facegroup(mesh, name) ? "" :
+        ": it names interior faces, which the flow crosses. `mesh = add_baffle(mesh, :$name)` makes them a wall")
     bc = @set bc.patch = BoundPatch(_get_int(mesh)(i), boundaries[i].IDs_range)
     hasproperty(bc, :value) || return bc
     _naming_patch(bc, mesh, "") do

@@ -52,20 +52,21 @@ end
 
 # the mesh from the reader's output; XCALibre.Testing builds its meshes through this too
 function build_mesh(points, elements, boundaryElements, ::Type{TI}, ::Type{TF}) where {TI,TF}
-    bfaces = total_boundary_faces(boundaryElements)
-    cells, faces, nodes, boundaries = generate(points, elements, boundaryElements, bfaces)
+    nodes = generate_nodes(first_2d_element(elements), elements, points)
+    patches, interior = classify_faces([Symbol(b.name) => b.elements for b ∈ boundaryElements],
+        e -> elements[e].vertices, n -> nodes[n].neighbourCells)
+    bfaces = sum(length ∘ last, patches; init=0)
+    cells, faces, boundaries = generate(elements, patches, Float64)
     connect!(cells, faces, nodes, boundaries, bfaces)
-    mesh = Mesh2(cells, faces, boundaries, nodes)
-    Mesh.convert_mesh_float(update_mesh_format(mesh, TI, Float64), TF)
+    check_outer_faces([faces[f].nodesID for f ∈ bfaces+1:length(faces) if allequal(faces[f].ownerCells)], n -> nodes[n].coords)
+    mesh = update_mesh_format(Mesh2(cells, faces, boundaries, nodes), TI, Float64)
+    name_interior_faces!(mesh, [name => [elements[e].vertices for e ∈ es] for (name, es) ∈ interior])
+    Mesh.convert_mesh_float(mesh, TF)
 end
 
-function generate(points::Vector{Point{TF}}, elements, boundaryElements, bfaces) where TF
+function generate(elements, patches, ::Type{TF}) where TF
     first_element = first_2d_element(elements)
-    nodes = generate_nodes(first_element, elements, points)
-    faces = generate_faces(bfaces, first_element, elements, boundaryElements, TF)
-    cells = generate_cells(first_element, elements, TF)
-    boundaries = generate_boundaries(boundaryElements, elements)
-    return cells, faces, nodes, boundaries
+    generate_cells(first_element, elements, TF), generate_faces(first_element, elements, patches, TF), generate_boundaries(patches, elements)
 end
 
 function connect!(cells, faces, nodes, boundaries, bfaces)
@@ -81,14 +82,6 @@ function scalePoints!(points::Vector{Point{TF}}, scaleFactor) where TF
         point = @set point.xyz = point.xyz*scaleFactor
         points[i] = point
     end
-end
-
-function total_boundary_faces(boundaryElements::Vector{BoundaryLoader{TI}}) where TI
-    sum = zero(TI)
-    @inbounds for boundary ∈ boundaryElements
-        sum += length(boundary.elements)
-    end
-    return sum
 end
 
 function first_2d_element(elements::Vector{Element{TI}}) where TI
@@ -120,13 +113,12 @@ function generate_nodes(first_element, elements::Vector{Element{TI}}, points::Ve
    return nodes
 end
 
-function generate_faces(bfaces, first_element, elements::Vector{Element{TI}}, 
-    boundaryElements, TF) where {TI}
+function generate_faces(first_element, elements::Vector{Element{TI}}, patches, TF) where {TI}
     faces = Face2D{TI,TF}[]
 
     # Generate boundary faces
-    @inbounds for boundary ∈ boundaryElements
-        @inbounds for elementi ∈ boundary.elements
+    @inbounds for (_, patch) ∈ patches
+        @inbounds for elementi ∈ patch
             face = Face2D(TI,TF)
             vertex1 = elements[elementi].vertices[1]
             vertex2 = elements[elementi].vertices[2]
@@ -189,14 +181,11 @@ function generate_cells(first_element, elements::Vector{Element{TI}}, TF) where 
     return cells
 end
 
-function generate_boundaries(
-    boundaryElements::Vector{BoundaryLoader{TI}}, elements
-    ) where TI
+function generate_boundaries(patches, elements::Vector{Element{TI}}) where TI
     boundaries = Boundary{TI}[]
-    @inbounds for boundaryElement ∈ boundaryElements
-        name = Symbol(boundaryElement.name)
+    @inbounds for (name, patch) ∈ patches
         boundary = Boundary(name, Vector{TI}[], TI[], TI[])
-        @inbounds for elementID ∈ boundaryElement.elements
+        @inbounds for elementID ∈ patch
             nodesID = elements[elementID].vertices
             push!(boundary.nodesID, nodesID)
             # push!(boundary.nodesID, nodesID...)

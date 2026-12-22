@@ -101,6 +101,7 @@ function _reorder_mesh!(mesh, method)
     end
     boundary_cell_faces!(mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces,
         mesh.boundary_cellsID)
+    mesh.face_groups .= _renumbered(mesh.face_groups, ifperm)
     c = mesh.connections
     if !isempty(c)
         c.face .= ifperm[c.face]

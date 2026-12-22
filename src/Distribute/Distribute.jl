@@ -7,6 +7,7 @@ using Logging
 using KernelAbstractions, Atomix
 import Adapt
 using XCALibre.Mesh
+using XCALibre.Mesh: joined, cells_of_nodes, _renumbered
 using XCALibre.FoamMesh
 import XCALibre.FoamMesh: read_neighbour
 import XCALibre.Mesh: weight_delta_e
@@ -19,7 +20,7 @@ using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.ModelPhysics
 using XCALibre.Calculate
-using XCALibre.Calculate: connected_nodes, joined
+using XCALibre.Calculate: connected_nodes
 using XCALibre.Equations
 import XCALibre.Equations as Equations
 using XCALibre.Solvers

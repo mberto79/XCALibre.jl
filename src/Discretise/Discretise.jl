@@ -16,7 +16,7 @@ using Statistics
 using XCALibre.Multithread
 using XCALibre.Multithread: stash!
 using XCALibre.Mesh
-using XCALibre.Mesh: weight_delta_e, owner_cells
+using XCALibre.Mesh: weight_delta_e, owner_cells, check_face_groups, has_facegroup
 using XCALibre.Fields
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework

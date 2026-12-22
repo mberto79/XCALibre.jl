@@ -68,20 +68,24 @@ function _build_UNV3D_mesh_core(points, efaces, cells_UNV, boundaryElements, ::T
 
     node_cells, node_cells_range = _build_node_to_cell_map(n_points, n_cells, cells_UNV, I)
 
-    total_faces, n_bfaces, all_owners, face_nodes, face_nodes_range, boundary_cellsID = 
-        _identify_and_concatenate_faces(cells_UNV, boundaryElements, efaces, node_cells, node_cells_range, n_cells, I)
+    cells_of(n) = view(node_cells, node_cells_range[n])
+    patches, interior = classify_faces([Symbol(b.name) => b.facesID for b ∈ boundaryElements], f -> efaces[f].nodesID, cells_of)
+
+    total_faces, n_bfaces, all_owners, face_nodes, face_nodes_range, boundary_cellsID =
+        _identify_and_concatenate_faces(cells_UNV, patches, efaces, cells_of, n_cells, I)
+    check_outer_faces([face_nodes[face_nodes_range[f]] for (f, o) ∈ enumerate(all_owners) if iszero(o[2])], n -> points[n].xyz)
 
     cell_faces_vec, cell_faces_range, cell_neigh_vec, cell_nsign_vec = 
         _build_cell_to_face_map(n_cells, total_faces, all_owners, n_bfaces, I)
 
     mesh = _construct_mesh_entities(
-        points, cells_UNV, boundaryElements, 
+        points, cells_UNV, patches,
         node_cells, node_cells_range, face_nodes, face_nodes_range, all_owners,
         cell_faces_vec, cell_faces_range, cell_neigh_vec, cell_nsign_vec, boundary_cellsID, 
         total_faces, n_points, n_cells, I, F
     )
 
-    Mesh.compute_geometry!(Mesh.orient_faces!(mesh))
+    name_interior_faces!(Mesh.compute_geometry!(Mesh.orient_faces!(mesh)), [name => [efaces[f].nodesID for f ∈ fs] for (name, fs) ∈ interior])
 end
 
 # ==============================================================================
@@ -112,32 +116,18 @@ function _build_node_to_cell_map(n_points, n_cells, cells_UNV, ::Type{I}) where 
     return node_cells, node_cells_range
 end
 
-function _identify_and_concatenate_faces(cells_UNV, boundaryElements, efaces, node_cells, node_cells_range, n_cells, ::Type{I}) where I
-    n_bfaces = sum(b -> length(b.facesID), boundaryElements)
+function _identify_and_concatenate_faces(cells_UNV, patches, efaces, cells_of, n_cells, ::Type{I}) where I
+    n_bfaces = sum(length ∘ last, patches; init=0)
     bface_nodes_list = Vector{Vector{I}}(undef, n_bfaces)
     boundary_cellsID = Vector{I}(undef, n_bfaces)
     bface_keys = Dict{NTuple{4, I}, I}()
     sizehint!(bface_keys, n_bfaces)
 
     f_idx = 1
-    for boundary in boundaryElements
-        for b_idx in boundary.facesID
+    for (_, faces) in patches
+        for b_idx in faces
             nIDs = efaces[b_idx].nodesID
-            owner = I(0)
-            
-            rng = node_cells_range[nIDs[1]]
-            @inbounds for ptr in rng[1]:rng[end]
-                cID = node_cells[ptr]
-                match = true
-                c_nodes = cells_UNV[cID].nodesID
-                for id in nIDs
-                    if !(id in c_nodes)
-                        match = false; break
-                    end
-                end
-                if match; owner = I(cID); break; end
-            end
-            boundary_cellsID[f_idx] = owner
+            boundary_cellsID[f_idx] = only(cells_beside(nIDs, cells_of))
             
             # The key is sorted ONLY for hashing. 
             if length(nIDs) == 3
@@ -268,19 +258,13 @@ function _build_cell_to_face_map(n_cells, total_faces, all_owners, n_bfaces, ::T
     return cell_faces_vec, cell_faces_range, cell_neigh_vec, cell_nsign_vec
 end
 
-function _construct_mesh_entities(points, cells_UNV, boundaryElements, 
+function _construct_mesh_entities(points, cells_UNV, patches,
                                   node_cells, node_cells_range, face_nodes, face_nodes_range, all_owners,
                                   cell_faces_vec, cell_faces_range, cell_neigh_vec, cell_nsign_vec, boundary_cellsID,
                                   total_faces, n_points, n_cells, ::Type{I}, ::Type{F}) where {I, F}
 
-    boundaries = Vector{Boundary{Symbol, UnitRange{I}}}(undef, length(boundaryElements))
-    let cursor = I(1)
-        for i in eachindex(boundaryElements)
-            len = length(boundaryElements[i].facesID)
-            boundaries[i] = Boundary(Symbol(boundaryElements[i].name), cursor:(cursor + I(len) - I(1)))
-            cursor += I(len)
-        end
-    end
+    stops = cumsum(length(faces) for (_, faces) in patches)
+    boundaries = [Boundary(name, UnitRange{I}(stop - length(faces) + 1, stop)) for ((name, faces), stop) in zip(patches, stops)]
 
     proto_node = Node(SVector{3, F}(zero(F),zero(F),zero(F)), I(1):I(0))
     nodes = Vector{typeof(proto_node)}(undef, n_points)

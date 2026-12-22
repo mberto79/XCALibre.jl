@@ -91,6 +91,27 @@ function boundary_cell_faces!(cells, ranges, faces, owners)
     cells, ranges, faces
 end
 
+# the cells around each node, ascending: (cells, range of each node in it)
+function cells_of_nodes(cell_nodes::Vector{TI}, cell_nodes_range, nnodes) where TI
+    count = zeros(TI, nnodes)
+    foreach(r -> foreach(n -> count[n] += one(TI), view(cell_nodes, r)), cell_nodes_range)
+    stops = cumsum(count)
+    ranges = UnitRange{TI}.(stops .- count .+ one(TI), stops)
+    cells, cursor = Vector{TI}(undef, isempty(stops) ? 0 : last(stops)), stops .- count
+    for (c, r) ∈ enumerate(cell_nodes_range), n ∈ view(cell_nodes, r)
+        cells[cursor[n] += one(TI)] = c
+    end
+    cells, ranges
+end
+
+# per item of 1:n, one item standing for all those `pairs` join
+function joined(n, pairs)
+    root = collect(1:n)
+    find(a) = root[a] == a ? a : (root[a] = find(root[a]))
+    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
+    find.(1:n)
+end
+
 _like(::Array, x::Array) = x
 _like(a, x) = copyto!(similar(a, eltype(x), length(x)), x)
 
@@ -382,7 +403,7 @@ function _rebuild_mesh_float(mesh::Mesh3, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh3(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
 end
 
 function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
@@ -392,7 +413,7 @@ function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
     Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.

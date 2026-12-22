@@ -119,14 +119,12 @@ function compute_geometry!(mesh::Union{Mesh2,Mesh3})
         cells[cID] = Cell(centres[cID], volumes[cID], cell.nodes_range, cell.faces_range)
     end
     for (fID, face) ∈ enumerate(faces)
-        C1 = centres[face.ownerCells[1]]
-        weight, delta, e = if fID <= n_bfaces
-            weight_delta_e(face.centre - C1, face.normal,
-                _boundary_distance(mesh, @view(face_nodes[face.nodes_range]), face.centre, C1))
-        else
-            C2 = centres[face.ownerCells[2]]
-            weight_delta_e(face.centre - C1, face.centre - C2, C2 - C1, face.normal)
+        if fID <= n_bfaces
+            faces[fID] = _boundary_face(mesh, face, @view(face_nodes[face.nodes_range]))
+            continue
         end
+        C1, C2 = centres[face.ownerCells[1]], centres[face.ownerCells[2]]
+        weight, delta, e = weight_delta_e(face.centre - C1, face.centre - C2, C2 - C1, face.normal)
         faces[fID] = _face(face, face.centre, face.normal, e, face.area, delta, weight)
     end
     update_face_gDiff!(mesh)
@@ -136,6 +134,13 @@ _face(f::Face3D, centre, normal, e, area, delta, weight) =
     Face3D(f.nodes_range, f.ownerCells, centre, normal, e, area, delta, weight)
 _face(f::Face2D, centre, normal, e, area, delta, weight) =
     Face2D(f.nodes_range, f.ownerCells, centre, normal, e, area, delta, weight)
+
+# a boundary face with its weight, delta and e, from the centre of its cell
+function _boundary_face(mesh, face, nIDs)
+    C = mesh.cell_centre[face.ownerCells[1]]
+    weight, delta, e = weight_delta_e(face.centre - C, face.normal, _boundary_distance(mesh, nIDs, face.centre, C))
+    _face(face, face.centre, face.normal, e, face.area, delta, weight)
+end
 
 _boundary_distance(mesh::Mesh3, nIDs, centre, p) = boundary_distance(mesh.nodes, nIDs, centre, p)
 _boundary_distance(mesh::Mesh2, nIDs, centre, p) =

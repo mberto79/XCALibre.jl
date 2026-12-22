@@ -68,9 +68,8 @@ Base.getproperty(dm::DistributedMesh, s::Symbol) =
 Base.propertynames(dm::DistributedMesh) =
     (_DM_FIELDS..., propertynames(getfield(dm, :mesh))...)
 
-# cell groups are named on the serial mesh, which the partitioner carries to ghost cells
-Mesh._add_group!(::DistributedMesh, name, members) = throw(ArgumentError("add cell group :$name to the serial " *
-    "mesh before distributing it: the partitioner gives ghost cells their group"))
+Mesh._on_serial_mesh(::DistributedMesh, what) = throw(ArgumentError("add $what to the serial mesh before distributing it: " *
+    "the partitioner gives every rank its part"))
 
 # NEW SECTION: GPU adaptation
 

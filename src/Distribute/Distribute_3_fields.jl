@@ -99,8 +99,19 @@ function Calculate.shared_nodes(dm::DistributedMesh)
     ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], Iterators.flatten(pairs))))
     comm = getfield(dm, :comm)
     everywhere(x) = reduce(vcat, _allgather(x, comm))
-    list = sort!(unique(everywhere(coords[ids])))
+    # ranks hold the same node where they hold the same face at it: coordinates alone would join the sides of a baffle
+    owners, gid = Array(dm.face_ownerCells), Array(dm.partition.local_to_global)
+    Key = Tuple{GlobalInt,GlobalInt,eltype(coords)}
+    keys_of = Dict(n => Key[] for n ∈ ids)
+    for p ∈ dm.procs, f ∈ p.faces, n ∈ face_nodes[ranges[f]]
+        push!(keys_of[n], (minmax(gid[owners[f]]...)..., coords[n]))
+    end
+    foreach(((n, ks),) -> isempty(ks) && push!(ks, (-1 - MPI.Comm_rank(comm), n, coords[n])), keys_of)
+    links = Tuple{Key,Key}[(first(keys_of[n]), k) for n ∈ ids for k ∈ Iterators.drop(keys_of[n], 1)]
+    append!(links, ((first(keys_of[a]), first(keys_of[b])) for (a, b) ∈ pairs))
+    list = sort!(unique(everywhere(reduce(vcat, (keys_of[n] for n ∈ ids); init=Key[]))))
     place = Dict(k => i for (i, k) ∈ enumerate(list))
-    slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere([(coords[a], coords[b]) for (a, b) ∈ pairs])])
-    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[slot[place[coords[i]]] for i ∈ ids], n=length(list))
+    slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere(links)])
+    nodes = Dict(r => i for (i, r) ∈ enumerate(sort!(unique(slot))))
+    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[nodes[slot[place[first(keys_of[i])]]] for i ∈ ids], n=length(nodes))
 end

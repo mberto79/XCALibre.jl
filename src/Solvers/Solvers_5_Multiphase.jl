@@ -10,7 +10,7 @@ end
 
 built_on(::Type{<:VOFPISO}) = :flow
 accepts(::Type{<:VOFPISO}, flow) = flow isa AbstractMultiphase
-slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterFlow())
+slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterMomentum(), AfterFlow())
 default_algorithm(::AbstractMultiphase, ::Transient) = VOFPISO()
 
 multiphase_extras(::VOF, mesh) = ()
@@ -57,6 +57,7 @@ function setup(algorithm::VOFPISO, state)
             sources=field_sources(state.region, :alpha, alpha)),
         alphaf_upwind=FaceScalarField(mesh), alphaf_HO=FaceScalarField(mesh), phiLf=FaceScalarField(mesh),
         phiAf=FaceScalarField(mesh))
+    share!(state.region, :alpha_flux, mules.transport.flux) # read by the energy model
 
     (; gh, ghf) = model.flow
     g = mp_model.gravity
@@ -148,6 +149,7 @@ function start!(solver::Bound{<:VOFPISO})
     grad!(∇alpha) # alphaf
     update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
     prime_face_nut!(model, config.boundaries, solver.region.clock.time)
+    foreach(ModelPhysics.diffusivity!, solver.models)
     grad!(gradU) # for the stress term of the first time step
     nothing
 end
@@ -207,6 +209,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     reconstruct!(mesh, ∇p_rgh.result, pressure_force_face, moments)
 
     solve!(U_eqn, -∇p_rgh)
+    update_models!(solver, AfterMomentum()) # with the fluxes of the α step, before the pressure changes ϕ
 
     face_coefficient!(rDf, rD, U_eqn, boundaries.U)
 
@@ -258,7 +261,8 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phir
 
     alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha)
 
-    interpolate!(mesh, alphaf_upwind, alpha, Upwind(), mdotf, BCs, time)
+    # upwind of the old level on every pass: bounded while the inflow Courant number is below 1
+    interpolate!(mesh, alphaf_upwind, transport.old, Upwind(), mdotf, BCs, time)
     interpolate!(mesh, alphaf_HO, alpha, TVD(VanLeer()), mdotf, BCs, time; grad=∇alpha)
 
     @. phiLf.values = mdotf.values * alphaf_upwind.values

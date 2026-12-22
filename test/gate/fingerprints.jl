@@ -92,7 +92,7 @@ const SERIAL_RTOL = 1e-7
 # off the CPU one cell per kernel family (algorithm, model, energy form, mesh kind): the device and halo paths
 const DEVICE_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_lke_variant",
     "simple_periodic", "simple_hex", "piso_komega", "piso_cn", "les_smagorinsky_nc0", "les_wale", "les_kequation_variant",
-    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture")
+    "csimple_he_variant", "csimple_internal_nc0_pref", "cpiso_he", "mrf", "godunov_sst", "film", "vof", "mixture", "vof_melting")
 
 # NEW SECTION: written files
 # XCAL_FILES=<dir>: each cell reruns writing every WRITE_EVERY steps in each format of this backend; every file but

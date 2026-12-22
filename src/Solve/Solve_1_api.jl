@@ -328,7 +328,8 @@ end
 # (iterations, converged) of A x = b from x₀ = values, which take the solution; R holds D⁻¹(b - A x₀) of norm r0
 # (`nothing`: the solver takes the target from its own first residual)
 function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
-    (; itmax, atol, rtol) = setup
+    (; itmax) = setup
+    atol, rtol = map(eltype(values), (setup.atol, setup.rtol)) # tolerances may come in another precision
     (; x) = solver
     # x₀ already meets the target: Krylov.jl's iterate would be stale
     !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true

@@ -4,3 +4,9 @@
 * fixed: UNV meshes with a named face inside the mesh, an outer face in no group or a face in two groups left cells open without a message.
 * changed: UNV readers refuse outer faces in no group and faces in two groups.
 * changed: Partition files (`rank_<r>.xdm`) carry the face groups: regenerate them with `partition_mesh`.
+* added: Two-phase flows (`VOF`, `DriftFlux`) take `energy = SensibleEnthalpy(Tref=...)`: the temperature of the mixture, with `cp` and `kappa` given per phase as numbers or laws of `T`.
+* added: `Newtonian(...; melting=Melting(T_solidus, T_liquidus, L))`: a phase that melts and freezes, with its liquid fraction `f_l`.
+* added: `ConjugateHeat()` couples a two-phase region.
+* fixed: With `outer_loops` of 3 or more the volume fraction of `VOFPISO` could leave [0, 1] at large density ratios.
+* fixed: The conductivity between two cells of unequal size weights them by their distances to the face.
+* fixed: Solver tolerances given in Float64 are accepted on a Float32 mesh.

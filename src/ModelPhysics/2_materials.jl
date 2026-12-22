@@ -1,4 +1,4 @@
-export AbstractMaterial, Newtonian, IdealGas, ConductingSolid, TwoPhaseMixture, PrandtlNumber
+export AbstractMaterial, Newtonian, Melting, IdealGas, ConductingSolid, TwoPhaseMixture, PrandtlNumber
 export Orthotropic, Cartesian, Cylindrical, face_conductivity
 
 """
@@ -15,21 +15,46 @@ abstract type AbstractMaterial <: AbstractModel end
 
 """
     Newtonian(; nu, rho=1.0)
-    Newtonian(; mu, rho=1.0)
+    Newtonian(; mu, rho=1.0, cp=nothing, kappa=nothing, melting=nothing)
 
-A Newtonian fluid of constant kinematic viscosity `nu`, or dynamic viscosity `mu`, and density `rho`.
+A Newtonian fluid of constant kinematic viscosity `nu`, or dynamic viscosity `mu`, and density `rho`. As a phase of a
+`TwoPhaseMixture` with an energy equation it has the specific heat `cp` and the conductivity `kappa`; `mu`, `cp` and
+`kappa` may then be laws of `T`, and the phase may melt (`melting=Melting(...)`).
 """
-struct Newtonian{N,M,R} <: AbstractMaterial
+struct Newtonian{N,M,R,C,K,L} <: AbstractMaterial
     nu::N
     mu::M
     rho::R
+    cp::C
+    kappa::K
+    melting::L
 end
-function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0))
+function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0), cp=nothing, kappa=nothing, melting=nothing)
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("Newtonian takes one of `nu` and `mu`"))
-    any(x -> x isa AbstractLaw, (nu, mu, rho)) && throw(ArgumentError(
-        "Newtonian takes constant properties: an incompressible flow has no temperature for a law to read"))
-    Newtonian(_float(nu), _float(mu), _float(rho))
+    any(x -> x isa AbstractLaw, (nu, rho)) && throw(ArgumentError(
+        "Newtonian takes a constant density and `nu`: give a viscosity that varies as a law `mu`"))
+    Newtonian(map(_float, (nu, mu, rho, cp, kappa))..., melting)
 end
+
+"""
+    Melting(; T_solidus, T_liquidus, L)
+
+The melting of a phase, which takes up the latent heat `L` between `T_solidus` and `T_liquidus`: its liquid fraction rises
+linearly from 0 to 1. A pure substance takes a narrow range about its melting temperature.
+"""
+struct Melting{T,H}
+    T_solidus::T
+    T_liquidus::T
+    L::H
+end
+function Melting(; T_solidus, T_liquidus, L)
+    T_solidus < T_liquidus || throw(ArgumentError("Melting takes T_solidus < T_liquidus: for a pure substance, a narrow " *
+        "range about its melting temperature"))
+    Melting(promote(_float(T_solidus), _float(T_liquidus))..., _float(L))
+end
+units(::Type{<:Melting}) = (T_solidus=SI.temperature, T_liquidus=SI.temperature, L=SI.specific_energy)
+@inline _melting_range(m, T) = (oftype(T, m.T_solidus), oftype(T, m.T_liquidus))
+@inline liquid_fraction(m::Melting, T) = ((Ts, Tl) = _melting_range(m, T); clamp((T - Ts)/(Tl - Ts), zero(T), one(T)))
 kinematic_viscosity(m::Newtonian) = m.nu === nothing ? m.mu/m.rho : m.nu
 dynamic_viscosity(m::Newtonian) = m.mu === nothing ? m.nu*m.rho : m.mu
 
@@ -143,7 +168,8 @@ end
 function TwoPhaseMixture(; sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
     all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
-        "TwoPhaseMixture takes Newtonian phases: a two-phase flow has no temperature for a law to read"))
+        "TwoPhaseMixture takes Newtonian phases (of constant density)"))
+    count(p -> p.melting !== nothing, values(phases)) == 2 && throw(ArgumentError("TwoPhaseMixture: one of its phases may melt"))
     TwoPhaseMixture(NamedTuple(phases), _float(sigma))
 end
 
@@ -180,16 +206,18 @@ _conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces
 # the constants of a property under its names; none for a law
 _constant(c::Real, names...) = NamedTuple{names}(map(_ -> c, names))
 _constant(law, names...) = (;)
-fields(::TwoPhaseMixture) = (rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
+fields(m::TwoPhaseMixture) = (_mixture_conductivity(m)..., rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
-units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density)
+_mixture_conductivity(m) = conducts(m) ? (k=work_field(ScalarField; units=SI.conductivity),) : (;)
+units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density, cp=SI.specific_heat,
+    kappa=SI.conductivity)
 units(::Type{<:IdealGas}) = (cp=SI.specific_heat, gamma=SI.dimensionless, R=SI.specific_heat, nu=SI.kinematic_viscosity,
     mu=SI.dynamic_viscosity, kappa=SI.conductivity)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)
 units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)
 
 # a material reads the fields its laws read
-dependencies(m::AbstractMaterial) = Tuple(unique!(Symbol[n for law ∈ laws(m) for n ∈ dependencies(law)]))
+dependencies(m::AbstractMaterial) = _laws_read(m)
 
 update!(m::Bound{<:AbstractMaterial}) = derived!(m)
 
@@ -217,24 +245,38 @@ function derived!(m::Bound{<:ConductingSolid})
     nothing
 end
 
-dependencies(::TwoPhaseMixture) = (:alpha, :alphaf)
+# the energy equation solves T after the material reads it
+function dependencies(m::TwoPhaseMixture)
+    phases = values(m.phases)
+    cell, face = _laws_read(map(dynamic_viscosity, phases)), _laws_read(map(p -> p.kappa, phases))
+    lags(names) = NamedTuple{names}(map(lagged, names))
+    (; alpha=:alpha, alphaf=:alphaf, lags(Tuple(union(cell, face)))..., lags(map(_at_faces, cell))...)
+end
+_laws_read(properties) = Tuple(unique!(Symbol[n for law ∈ laws(properties) for n ∈ dependencies(law)]))
+_at_faces(name) = Symbol(name, :f)
 slot(::TwoPhaseMixture) = AfterPhase()
 
 # a property of the phases in the fraction α of the first
-@inline blend(a, b, α) = a*α + b*(1 - α)
+@inline blend(a, b, α) = oftype(α, a)*α + oftype(α, b)*(1 - α)
 # the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
 function derived!(m::Bound{<:TwoPhaseMixture})
     phases = values(m.params.phases)
-    _mixture!(m.rho, m.nu, m.alpha, phases...)
-    _mixture!(m.rhof, m.nuf, m.alphaf, phases...)
+    _mixture!(m.rho, m.nu, m.alpha, phases..., law -> law_inputs(law, m))
+    _mixture!(m.rhof, m.nuf, m.alphaf, phases..., law -> law_inputs(law, m, _at_faces))
+    conducts(m.params) && blend!(m.k, m.alpha, map(p -> p.kappa, phases), m)
     nothing
 end
-function _mixture!(rho, nu, α, a, b)
+function blend!(f, α, (a, b), m)
+    xa, xb = law_inputs(a, m), law_inputs(b, m)
+    foreach_cell(i -> f[i] = blend(value_at(a, xa, i), value_at(b, xb, i), α[i]), f)
+end
+function _mixture!(rho, nu, α, a, b, inputs)
     ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
+    xa, xb = inputs(μa), inputs(μb)
     # one launch for both: the mixture is updated on every pass
     foreach_cell(rho) do i
         rho[i] = blend(ρa, ρb, α[i])
-        nu[i] = blend(μa, μb, α[i])/rho[i]
+        nu[i] = blend(value_at(μa, xa, i), value_at(μb, xb, i), α[i])/rho[i]
     end
 end
 
@@ -271,6 +313,49 @@ temperature(m::CaloricMaterial, h, guess=300.0) = inverse_integral(m.cp, _refere
 specific_heat(m::CaloricMaterial, T) = oftype(T, value_at(m.cp, (T,), 1))
 _reference(::Real, T) = zero(T)
 _reference(law, T) = oftype(T, 298.15)
+
+# NEW SECTION: the enthalpy of two phases at one temperature
+
+conducts(m::TwoPhaseMixture) = all(p -> p.kappa !== nothing, values(m.phases))
+melting(m::TwoPhaseMixture) = something(map(p -> p.melting, values(m.phases))..., Some(nothing))
+
+# h of a phase from Tref, its cₚ, and its heat capacity where it melts
+@inline enthalpy(m::Newtonian, T, Tref) = integral(m.cp, oftype(T, Tref), T) + _latent_heat(m.melting, T)
+@inline specific_heat(m::Newtonian, T) = oftype(T, value_at(m.cp, (T,), 1))
+@inline apparent_heat(m::Newtonian, T) = specific_heat(m, T) + _latent_slope(m.melting, T)
+@inline _latent_heat(::Nothing, T) = zero(T)
+@inline _latent_heat(m, T) = oftype(T, m.L)*liquid_fraction(m, T)
+@inline _latent_slope(::Nothing, T) = zero(T)
+@inline _latent_slope(m, T) = ((Ts, Tl) = _melting_range(m, T); Ts <= T <= Tl ? oftype(T, m.L)/(Tl - Ts) : zero(T))
+
+# ρq of the mixture for a specific quantity q(phase) of the phases
+@inline function _per_volume(q::F, m, α) where F
+    a, b = values(m.phases)
+    blend(oftype(α, a.rho)*q(a), oftype(α, b.rho)*q(b), α)
+end
+@inline density(m::TwoPhaseMixture, α) = _per_volume(p -> one(α), m, α)
+@inline enthalpy_density(m::TwoPhaseMixture, α, T, Tref) = _per_volume(p -> enthalpy(p, T, Tref), m, α)
+@inline heat_capacity(m::TwoPhaseMixture, α, T) = _per_volume(p -> specific_heat(p, T), m, α)
+@inline apparent_capacity(m::TwoPhaseMixture, α, T) = _per_volume(p -> apparent_heat(p, T), m, α)
+is_linear(m::TwoPhaseMixture) = isnothing(melting(m)) && all(p -> p.cp isa Real, values(m.phases))
+
+# T of the enthalpy ρh of the mixture: below, in and above the melting range the enthalpy is that of a law of the heat capacity
+@inline function temperature(m::TwoPhaseMixture, α, ρh, Tref, guess)
+    a, b = values(m.phases)
+    c = weighted_sum(a.cp, b.cp, oftype(α, a.rho)*α, oftype(α, b.rho)*(1 - α))
+    λ = _per_volume(p -> _latent(p.melting, α), m, α)
+    _temperature(melting(m), c, λ, ρh, oftype(ρh, Tref), guess)
+end
+@inline _latent(::Nothing, α) = zero(α)
+@inline _latent(m, α) = oftype(α, m.L)
+@inline _temperature(::Nothing, c, λ, H, Tref, guess) = inverse_integral(c, Tref, H, guess)
+@inline function _temperature(m, c, λ, H, Tref, guess)
+    Ts, Tl = _melting_range(m, H)
+    Hs, Hl = integral(c, Tref, Ts), integral(c, Tref, Tl) + λ
+    H <= Hs && return inverse_integral(c, Tref, H, guess)
+    H >= Hl && return inverse_integral(c, Tref, H - λ, guess)
+    inverse_integral(c + λ/(Tl - Ts), Ts, H - Hs, clamp(guess, Ts, Tl))
+end
 
 # the bound material of an algorithm, whose properties its start reads
 material(solver::Bound) = _material(solver.models...)

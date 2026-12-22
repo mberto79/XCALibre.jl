@@ -16,7 +16,7 @@ Checks the parts of `physics` against each other: a missing or mismatched part i
 lists the valid choices.
 """
 function check_physics(m::Physics)
-    flow, mat, e = params(m.flow), params(m.material), params(m.energy)
+    flow, mat, e = params(m.flow), params(m.material), _solved_energy(params(m.energy))
     ModelPhysics.check_time_model(m.time, params(m.turbulence))
     m.turbulence === nothing || params(m.turbulence) isa Laminar || flow !== nothing && !(flow isa PrescribedMotion) ||
         _refuse("a turbulence model needs a solved flow: give `flow = Incompressible()` or another flow")
@@ -30,11 +30,28 @@ function check_physics(m::Physics)
         _refuse("a $(nameof(typeof(flow)))() flow needs an energy model that gives T: $_GIVES_T")
     flow isa EFM && e !== nothing &&
         _refuse("a film flow (EFM) has no film energy model yet: give `energy = Isothermal()`")
+    flow isa AbstractMultiphase && _check_mixture_energy(e, flow, mat)
+    flow isa AbstractIncompressible && e !== nothing &&
+        _refuse("a $(nameof(typeof(flow)))() flow has no energy equation: give `energy = Isothermal()`")
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
-    mat !== nothing && :T ∈ ModelFramework.dependencies(mat) && e === nothing &&
+    mat !== nothing && :T ∈ values(map(ModelFramework.registry_name, ModelFramework.reads(mat))) && e === nothing &&
         _refuse("a law of the material reads T: give an energy model, $_GIVES_T")
     nothing
+end
+
+_solved_energy(e) = e
+_solved_energy(::Isothermal) = nothing # as declared
+
+_check_mixture_energy(::Nothing, flow, mat) = nothing
+_check_mixture_energy(e, flow, mat) = _refuse("a $(nameof(typeof(flow))) flow takes `energy = SensibleEnthalpy(Tref=...)`, not $(nameof(typeof(e)))()")
+function _check_mixture_energy(e::Union{SensibleEnthalpy,ModelPhysics.MixtureEnthalpy}, flow, mat)
+    for (name, p) ∈ pairs(mat.phases)
+        p.cp === nothing || p.kappa === nothing || continue
+        _refuse("the energy equation needs cp and kappa of each phase: give `$name = Newtonian(...; cp, kappa)`")
+    end
+    flow isa DriftFlux && any(p -> p.mu isa AbstractLaw, values(mat.phases)) &&
+        _refuse("the drag of a DriftFlux flow takes a constant viscosity of each phase")
 end
 
 """

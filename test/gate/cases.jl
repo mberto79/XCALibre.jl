@@ -231,6 +231,28 @@ function multiphase(tb; iterations, mixture=false, periodic=false, closed=false,
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
 
+# metal and gas in a closed box, at rest or falling, with their energy; `walls`: conditions of T by patch, else insulated
+const METAL = (rho=7000.0, mu=5e-3, cp=700.0, kappa=30.0)
+const LAWS = (; METAL..., cp=Polynomial(:T, (500.0, 0.2)), kappa=Tabulated(:T, [300.0, 1700.0], [15.0, 35.0]),
+    mu=Tabulated(:T, [1700.0, 2500.0], [6e-3, 2e-3]))
+const GAS = (rho=1.0, mu=2e-5, cp=1500.0, kappa=0.03)
+const STEEL = Melting(T_solidus=1650.0, T_liquidus=1700.0, L=2.7e5)
+function metal_box(tb; iterations, mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1), metal=METAL, gas=GAS, melting=nothing,
+        Tref=300.0, alpha=x -> x[1] < 0.05 && x[2] < 0.06, T=350.0, walls=(;), gravity=(0.0, -9.81, 0.0), flow=VOF(; gravity),
+        sources=(;), dt=1e-3, kw...)
+    closed(bc) = [bc(b.name) for b ∈ mesh.boundaries]
+    model = Physics(; time=Transient(), flow, energy=SensibleEnthalpy(; Tref), domain=backend_mesh(tb, mesh), sources,
+        material=TwoPhaseMixture(metal=Newtonian(; metal..., melting), gas=Newtonian(; gas...)))
+    linear(solver) = SolverSetup(; solver, preconditioner=Jacobi(), rtol=0.0, atol=1e-12, itmax=1000, convergence=1e-12, relax=1.0)
+    upwind = Schemes(divergence=Upwind())
+    config = Configuration(; algorithm=VOFPISO(pref=0.0), schemes=(U=upwind, p=Schemes(), p_rgh=Schemes(), alpha=upwind, T=upwind),
+        solvers=(U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
+        boundaries=(U=closed(p -> Wall(p, [0.0, 0.0, 0.0])), p_rgh=closed(Zerogradient), alpha=closed(Zerogradient),
+            T=closed(p -> haskey(walls, p) ? Dirichlet(p, walls[p]) : Zerogradient(p))),
+        initial=(p=0.0, U=[0.0, 0.0, 0.0], alpha=x -> Float64(alpha(x)), T=T isa Real ? T : x -> T(x)))
+    model, config, simulation(; iterations, dt, kw...)
+end
+
 # NEW SECTION: the fingerprint cells
 
 # name => (case, iterations, keywords)
@@ -272,6 +294,7 @@ const CELLS = [
     "vof" => cell(multiphase, 6),
     "vof_periodic_variant" => cell(multiphase, 6, (periodic=true, variant=true)),
     "mixture" => cell(multiphase, 6, (mixture=true,)),
+    "vof_melting" => cell(metal_box, 6, (metal=LAWS, melting=STEEL, T=x -> x[2] < 0.03 ? 1900.0 : 1640.0, outer_loops=2)),
 ]
 
 # run-time post-processing of the fingerprint cells

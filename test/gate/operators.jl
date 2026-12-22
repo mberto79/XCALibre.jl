@@ -835,7 +835,7 @@ if TB.name === :cpu
         k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
         k.values .= 2 .+ φ.values
         interpolate_harmonic!(QUADP, kf, k)
-        @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); kf[f] == kf[pf] ≈ 2k[P]*k[N]/(k[P] + k[N])), pairs)
+        @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); wN = normal_weight(f, pf); kf[f] ≈ kf[pf] ≈ 1/(wN/k[P] + (1 - wN)/k[N])), pairs) # in series
         ∇ₙ = NormalGradient(bare)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)

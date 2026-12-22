@@ -162,7 +162,8 @@ end
 ## HARMONIC SCALAR INTERPOLATION
 
 interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField) = face_term!(mesh, phif, _harmonic, phi; partner=identity)
-@inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; 2*((a*b)/(a + b)))
+# in series over the two distances to the face, w that of N over their sum
+@inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; w = face.weight; (a*b)/(w*a + (1 - w)*b))
 
 # NEW SECTION: the flux of face values
 

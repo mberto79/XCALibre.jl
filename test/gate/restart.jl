@@ -30,7 +30,7 @@ const EXTRA = [
 # one cell per algorithm and model kind: restart is a property of the state a kind carries, and each kind costs its
 # own compile (cpu) or device and halo work (cuda, mpi); the cpu adds LKE, the one model state the device rows leave out
 const KIND_CELLS = ("heat_steady", "simple_laminar", "simple_komega_variant", "simplec_sst_wallfn", "simple_hex", "piso_komega",
-    "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture")
+    "piso_cn", "les_wale", "csimple_he_variant", "cpiso_he", "mrf", "godunov_laminar", "film", "vof", "mixture", "vof_melting")
 const CPU_KIND_CELLS = ("simple_lke_variant",)
 # restart-only variants compile solvers nothing else uses: the device runs those with state of their own
 const DEVICE_EXTRA = ("piso_adaptive", "godunov_lts", "godunov_sst_trbdf2", "simple_amg", "piso_monitors")

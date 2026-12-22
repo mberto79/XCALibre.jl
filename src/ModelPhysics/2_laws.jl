@@ -11,8 +11,8 @@ material evaluates it in every cell. A law of the specific heat may define `inte
 abstract type AbstractLaw end
 
 # a property given as a constant or a law: its value in cell i, from the fields `x` the law reads
-law_inputs(::Real, m) = ()
-law_inputs(law::AbstractLaw, m) = map(n -> getproperty(m, n), dependencies(law))
+law_inputs(::Real, m, at=identity) = ()
+law_inputs(law::AbstractLaw, m, at=identity) = map(n -> getproperty(m, at(n)), dependencies(law))
 @inline value_at(c::Real, x, i) = c
 @inline value_at(law::AbstractLaw, x, i) = law(map(xi -> @inbounds(xi[i]), x)...)
 
@@ -86,6 +86,19 @@ Base.:-(law::AbstractLaw, c::Real) = Offset(law, -c)
 dependencies(o::Offset) = dependencies(o.law)
 (o::Offset)(x...) = o.law(x...) + oftype(first(x), o.c)
 integral(o::Offset, a, b) = integral(o.law, a, b) + oftype(b, o.c)*(b - a)
+
+# wa a + wb b of two laws or constants (the heat capacity of a mixture)
+struct WeightedSum{A,B,W} <: AbstractLaw
+    a::A
+    b::B
+    wa::W
+    wb::W
+end
+@inline weighted_sum(a::Real, b::Real, wa, wb) = oftype(wa, a)*wa + oftype(wb, b)*wb
+@inline weighted_sum(a, b, wa, wb) = WeightedSum(a, b, wa, wb)
+dependencies(s::WeightedSum) = Tuple(union(map(dependencies, laws((s.a, s.b)))...))
+@inline (s::WeightedSum)(x) = weighted_sum(value_at(s.a, (x,), 1), value_at(s.b, (x,), 1), s.wa, s.wb)
+@inline integral(s::WeightedSum, a, b) = weighted_sum(integral(s.a, a, b), integral(s.b, a, b), s.wa, s.wb)
 
 """
     Polynomial(:T, coeffs)

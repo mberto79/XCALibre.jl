@@ -5,7 +5,7 @@ export ConjugateHeat
 
 Heat conducted across an `Interface`: the two sides take one face temperature and one heat flux, `q = H (T₂ - T₁)`,
 from the temperatures of the two cells and the conductance `1/H = δ₁/k₁ + δ₂/k₂` between them, `k` with its turbulent
-part in a flow. A region is a solid (`Conduction()`) or a compressible flow (`SensibleEnthalpy`, `InternalEnergy`).
+part in a flow. A region is a solid (`Conduction()`) or a compressible or two-phase flow (`SensibleEnthalpy`, `InternalEnergy`).
 `dT_ref` (K) sets the flux `H dT_ref` below which the imbalance does not count: that of an isothermal start.
 """
 struct ConjugateHeat{T,S} <: AbstractInterfaceLaw
@@ -34,7 +34,7 @@ end
 dependencies(law::ConjugateHeat{<:Any,ConductionSide{Nothing}}, side) = (T=:T, k=:kf)
 dependencies(law::ConjugateHeat{<:Any,<:ConductionSide}, side) = (T=:T,)
 @inline cell_conductance(s::ConductionSide, face, data) = normal_conductivity(s.kappa, face, data)/face.delta
-@inline normal_conductivity(::Nothing, face, data) = data.k[face.index]
+@inline normal_conductivity(::Nothing, face, data) = (k = data.k[face.index]; max(k, floatmin(k))) # zero before the first update
 @inline normal_conductivity(kappa, face, data) = (n = face.normal; n⋅(kappa(face.centre)*n))
 @inline heat_exchange(s::ConductionSide, face, data, h, T) = Mixed(h, normal_conductivity(s.kappa, face, data), h*T)
 
@@ -57,9 +57,10 @@ end
 bind_side(law::ConjugateHeat, side, model, patch) =
     ConjugateHeat(law.dT_ref, conducting_side(ModelFramework.params(model.energy), ModelFramework.params(model.material), patch))
 conducting_side(e::HeEnergy, material, patch) = EnthalpySide(e, material)
+conducting_side(::MixtureEnthalpy, material, patch) = ConductionSide(nothing)
 conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
 conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() couples a solid (Conduction()) or a compressible " *
-    "flow (SensibleEnthalpy, InternalEnergy); this region has energy = $(nameof(typeof(e)))()"))
+    "or two-phase flow (SensibleEnthalpy, InternalEnergy); this region has energy = $(nameof(typeof(e)))()"))
 _tensor(kappa, patch) = nothing
 # the tangential flux of a tensor inclined to the patch is not in the balance of the two cells
 function _tensor(kappa::Orthotropic, patch)

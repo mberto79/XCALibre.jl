@@ -341,32 +341,42 @@ end
             end
         end
 
-        # density-based solver: ghosts mirror φ_P + g δ (temperature ghost is the face value), heat flux κ g or the fixed q
-        @testset "ghost states and wall heat flux" begin
-            S = XCALibre.Discretise
+        # the terms of a gas state: every condition gives its ghost state and heat flow by its law
+        @testset "boundary fluxes of a gas state" begin
+            D = XCALibre.Discretise
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
             top = mesh_patch_faces(mesh, :top)
-            bs, bv = NeumannFunction(BP(4, top), nf_gs), NeumannFunction(BP(4, top), nf_gv_ghost)
-            b0, b0v = NeumannFunction(BP(4, top), nf_zero), NeumannFunction(BP(4, top), nf_zero3)
-            zg = Zerogradient(BP(4, top), 0)
-            T = ScalarField(mesh); T.values .= 300.0
-            UL, pL, TL, n = SVector(1.0, 2.0, 0.0), 1.0e5, 300.0, SVector(0.0, 1.0, 0.0)
+            U, T, p, rho = VectorField(mesh), ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
+            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= 1.2
+            gradU = TensorField(mesh)
+            Uf = FaceVectorField(mesh); initialise!(Uf, [1.0, 2.0, 0.0])
+            κ = fill(0.03, length(faces))
+            g = (; U, T, p, rho, gradU, Uf, gamma=1.4, R=287.0)
+            step = (; time=2.0)
+            W = StateField((; rho, rhoU=U, rhoE=p))
+            inviscid, viscous = Flux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
+            flux(t, face, bcs...) = D.patch_flux(t, NamedTuple{(:U, :p, :T)}(bcs), face, step)
+            P = BP(4, top)
+            zg, wall = Zerogradient(P, 0), Wall(P, SVector(0.0, 0.0, 0.0))
+            bv, bs = NeumannFunction(P, nf_gv_ghost), NeumannFunction(P, nf_gs)
+            γ, UP, pP, TP = 1.4, U[1], 1.0e5, 300.0
             for (i, fID) ∈ enumerate(top)
-                face, δ, c = faces[fID], faces.delta[fID], faces.centre[fID]
-                @test S.ghost_velocity(bv, face, UL, n, 2.0, i) ≈ UL + 2δ*nf_gv_ghost(c, 2.0, i)
-                @test S.ghost_pressure(bs, face, pL, n, 2.0, i) ≈ pL + 2δ*nf_gs(c, 2.0, i)
-                @test S.ghost_temperature(bs, face, TL, 2.0, i) ≈ TL + δ*nf_gs(c, 2.0, i)
-                @test S.ghost_velocity(b0v, face, UL, n, 2.0, i) == S.ghost_velocity(zg, face, UL, n, 2.0, i)
-                @test S.ghost_pressure(b0, face, pL, n, 2.0, i) == S.ghost_pressure(zg, face, pL, n, 2.0, i)
-                @test S.ghost_temperature(b0, face, TL, 2.0, i) == S.ghost_temperature(zg, face, TL, 2.0, i)
-                cID = boundary_cellsID[fID]
-                bf = XCALibre.Discretise.BoundaryFace(faces, fID, cID, i)
-                @test S.wall_heat_flux(bs, 0.03, T, bf, 2.0) ≈ 0.03*nf_gs(c, 2.0, i)
-                @test S.wall_heat_flux(b0, 0.03, T, bf, 2.0) == 0.0
-                @test S.wall_heat_flux(FixedHeatFlux(BP(4, top), 50.0), 0.03, T, bf, 2.0) == 50.0
-                @test S.wall_heat_flux(Empty(BP(4, top), 0), 0.03, T, bf, 2.0) == 0.0
-                @test S.heat_flux(zg, nothing, 0.03, 300.0, bf) == 0.0 # a periodic face: the pair's flux
+                face = D.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
+                (; delta, centre, area, normal) = face
+                gs = nf_gs(centre, 2.0, i)
+                # velocity and pressure mirrored about the face value, the temperature the face value itself
+                pR = pP + 2delta*gs
+                ghost = D.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
+                    D.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
+                @test all(flux(inviscid, face, bv, bs, bs) .≈ ghost)
+                @test flux(inviscid, face, wall, bs, bs) == (0.0, pP*area*normal, 0.0)
+                @test flux(inviscid, face, Slip(P, 0), bs, bs) == (0.0, pP*area*normal, 0.0)
+                @test flux(inviscid, face, zg, Robin(P, (; a=1.0, b=0.0, value=2.0e5)), zg) == flux(inviscid, face, zg, Dirichlet(P, 2.0e5), zg)
+                for (bc, q) ∈ ((bs, 0.03*gs), (NeumannFunction(P, nf_zero), 0.0), (FixedHeatFlux(P, 50.0), 50.0),
+                        (Empty(P, 0), 0.0), (Dirichlet(P, 310.0), 0.03*10/delta), (Robin(P, (; a=1.0, b=0.0, value=310.0)), 0.03*10/delta))
+                    @test last(flux(viscous, face, zg, zg, bc)) ≈ q*area
+                end
             end
         end
     end

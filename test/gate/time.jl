@@ -401,6 +401,29 @@ end
     @test times ≈ Float64[s.from*clock.dt - clock.dt for s ∈ stages(integrator)[2:end]] && clock.time == 0 # the clock stands at the end of the step
 end
 
+# a flux of a user on two fields advanced as one unknown, against the framework's scalar equations: upwind transport of each
+struct CarriedPair <: XCALibre.Discretise.StateFlux end
+XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face) = (q = flux[face.id]; map(x -> q*x, ifelse(q >= 0, g.W[face.P], g.W[face.N])))
+XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face, c, laws) =
+    map((bc, r, φ) -> flux[face.index]*face_value(bc, r, φ[face.cell], face), values(c), values(laws), values(g.W.fields))
+
+TB.name === :cpu && @testset "two fields with a flux of a user advance as their scalar equations" begin
+    m = test_mesh_2d(6, 5; jitter=0.15)
+    flux, clock = FaceScalarField(m), Clock(Float64; dt=0.1)
+    flux.values .= 0.02 .* sin.(1:length(flux))
+    a, b = ScalarField(m), ScalarField(m)
+    initialise!(m, a, (x, y, z) -> 1 + x*y); initialise!(m, b, (x, y, z) -> cos(3x))
+    W = copyto!(StateField((; a=zero(a), b=zero(b))), StateField((; a, b)))
+    bcs = bind_patches((a=patch_bcs(m, Zerogradient), b=[Dirichlet(:left, 2.0), Neumann(:right, 0.3), Dirichlet(:top, 1.0), Zerogradient(:bottom)]), m)
+    kw = (; mesh=m, time=Euler(), clock, integrator=RK2())
+    pair = Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, kw...)
+    scalars = map((φ, name) -> Equation(Time(φ) + Divergence(flux, φ) == 0; name, bcs=bcs[name], schemes=Schemes(divergence=Upwind()), kw...), (a, b), (:a, :b))
+    stats = advance!(pair)
+    @test all(map((r, e) -> r.initial_residual ≈ advance!(e).initial_residual, stats, scalars))
+    @test W.fields.a.values ≈ a.values rtol=1e-14
+    @test W.fields.b.values ≈ b.values rtol=1e-14
+end
+
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)
 godunov_lts(tb) = (sim = run!(bound(godunov(tb; iterations=10, dt=lts()))); host_cells(tb, sim.region.domain, sim[:rho]))
 

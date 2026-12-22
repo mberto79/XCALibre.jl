@@ -248,6 +248,19 @@ solve!(system; reference=(p=0.0,))     # SolveStats of each unknown by name
 
 `System` stores one block of ``N \times N`` coefficients per pair of neighbouring cells on the sparsity pattern of its equations; `Jacobi()` inverts the diagonal block of each cell, and a distributed mesh solves the same matrix through PETSc. The coefficients of a term are those at the current values: a product of two unknowns is linear in the unknown the term acts on. A system pays where the coupling makes the segregated passes slow or unstable.
 
+### Several fields as one unknown
+
+A `StateField` holds the conserved fields of a system of conservation laws, `W[i]` the tuple of their values in a cell, and an `Equation` with an `integrator` advances them together. This is the whole of the `Godunov` algorithm's equation:
+
+```julia
+W = StateField((; rho, rhoU, rhoE))
+W_eqn = Equation(Time(W) + Flux(HLLC(), MUSCL(VanLeer()), W, gas) - ViscousFlux(μf, κf, W, gas) == 0;
+    name=:W, region, bcs=(; U, p, T), integrator=RK2(), limit=(; rho=(1e-10, Inf)))
+advance!(() -> primitives!(gas, W), W_eqn; dt)   # `dt` a number or one per cell
+```
+
+`gas` names the primitive fields, gradients and constants the fluxes read; the function given to `advance!` brings them up to date before each stage after the first. `bcs` holds the conditions of the primitives, and a term reads those of a patch together. A flux of your own is a type with two methods of `XCALibre.Discretise.state_flux`: `state_flux(::MyFlux, flux, gas, face)` between the cells `face.P` and `face.N`, and `state_flux(::MyFlux, flux, gas, face, c, laws)` at a boundary face, with the conditions `c` and their laws; each returns one flux per field of the state.
+
 ## Implementing new convection schemes
 
 A convection scheme gives the face value of the transported field seen from the cell ``P`` of the matrix row, for the flux ``\dot{m}`` leaving ``P``: ``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``. A new scheme is a singleton type and a few methods (see `?ConvectionScheme`):

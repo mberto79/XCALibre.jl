@@ -1,26 +1,12 @@
-export Rusanov, HLLC, MUSCL, Flux, ViscousFlux
+export Rusanov, HLLC, Flux, ViscousFlux
 
-# BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
-# Outlet backflow a stagnant ghost; the viscous wall heat flux is κ ∂T/∂n of the law of bc_T.
-# NEW SECTION: Flux scheme selector types
+# NEW SECTION: Riemann solvers a user picks
 
 """Rusanov (Local Lax-Friedrichs) flux scheme."""
 struct Rusanov end
 
 """HLLC (Harten-Lax-van Leer Contact) flux scheme."""
 struct HLLC end
-
-# NEW SECTION: Spatial reconstruction types
-
-"""
-    MUSCL{L}()
-
-2nd-order MUSCL reconstruction with slope limiter `L` (a `FluxLimiter`: VanLeer, MinMod, or Superbee).
-Set via `Godunov(reconstruction=MUSCL{VanLeer}())`.
-"""
-struct MUSCL{L}
-    MUSCL{L}() where L = new{L}()
-end
 
 # NEW SECTION: An ideal gas in conserved variables
 
@@ -36,83 +22,6 @@ end
     p = positive((γ - one(γ))*(ρE - ρ*(U⋅U/2)))
     U, p, positive(p/(ρ*R))
 end
-
-# NEW SECTION: MUSCL reconstruction of the face states
-
-# Scalar MUSCL reconstruction using pre-computed gradient projections onto dLR = delta*e.
-# Returns reconstructed face values (left, right) with TVD slope limiter.
-@inline function _muscl_scalar(lim, φL::TF, φR::TF, projL::TF, projR::TF) where TF
-    Δ = φR - φL
-    abs(Δ) < TF(1e-30) && return φL, φR
-    rL   = TF(2) * projL / Δ - one(TF)
-    rR   = TF(2) * projR / Δ - one(TF)
-    half = TF(0.5)
-    return φL + half * limiter_value(lim, rL) * Δ,
-           φR - half * limiter_value(lim, rR) * Δ
-end
-
-"""1st-order reconstruction — returns cell-centred values unchanged."""
-@inline face_states(::Upwind, rhoL, rhoR, UL, UR, pL, pR, args...) = rhoL, rhoR, UL, UR, pL, pR
-
-"""
-2nd-order MUSCL reconstruction with slope limiter `L`.
-Slope ratio (Darwish & Moukalled): r = 2*(∇φ·dLR)/Δ − 1.
-Velocity components reconstructed via gradU * dLR (matrix–vector product).
-ρ and p clamped to positive floor to prevent NaN in sqrt(γp/ρ).
-"""
-@inline function face_states(
-    ::MUSCL{L},
-    rhoL::TF, rhoR::TF,
-    UL::SV,   UR::SV,
-    pL::TF,   pR::TF,
-    gradRhoL, gradRhoR,
-    gradUL,   gradUR,
-    gradPL,   gradPR,
-    dLR
-) where {TF, SV<:SVector{3,TF}, L}
-    lim = L()
-    rhoLf, rhoRf = _muscl_scalar(lim, rhoL, rhoR, gradRhoL ⋅ dLR, gradRhoR ⋅ dLR)
-    pLf, pRf = _muscl_scalar(lim, pL, pR, gradPL ⋅ dLR, gradPR ⋅ dLR)
-    # gradU is SMatrix{3,3} (M[i,j]=∂U_i/∂x_j); M*dLR projects each component
-    projUL = gradUL * dLR
-    projUR = gradUR * dLR
-    UxLf, UxRf = _muscl_scalar(lim, UL[1], UR[1], projUL[1], projUR[1])
-    UyLf, UyRf = _muscl_scalar(lim, UL[2], UR[2], projUL[2], projUR[2])
-    UzLf, UzRf = _muscl_scalar(lim, UL[3], UR[3], projUL[3], projUR[3])
-    return positive(rhoLf), positive(rhoRf),
-           SVector{3,TF}(UxLf, UyLf, UzLf), SVector{3,TF}(UxRf, UyRf, UzRf),
-           positive(pLf), positive(pRf)
-end
-
-# NEW SECTION: Ghost states of the boundary conditions
-
-# velocity: the image 2U_b - U of a fixed value, the mirror of a symmetry plane, else the cell value
-@inline ghost_velocity(bc::Union{Wall,AbstractDirichlet}, U::SV, n) where SV = 2*SV(bc.value) - U
-@inline ghost_velocity(bc::Union{Symmetry,Slip}, U, n) = U - 2*(U ⋅ n)*n
-@inline ghost_velocity(bc::AbstractBoundary, U, n) = U
-
-# pressure: the image of a fixed value, else the cell value
-@inline ghost_pressure(bc::Dirichlet, p::TF, n) where TF = 2*TF(bc.value) - p
-@inline ghost_pressure(bc::AbstractBoundary, p, n) = p
-
-# temperature: a fixed value itself, not its image (unstable at high Mach, where the stagnation temperature of the cell
-# far exceeds T_b), else the cell value
-@inline ghost_temperature(bc::Union{Dirichlet,FixedTemperature}, T::TF) where TF = TF(bc.value)
-@inline ghost_temperature(bc::AbstractBoundary, T) = T
-
-# at face i and `time`: conditions given as functions of position and time; a prescribed normal gradient g mirrors
-# velocity and pressure about the face (face value φ + gδ), the temperature ghost is that face value
-@inline ghost_velocity(bc, face, U, n, time, i) = ghost_velocity(bc, U, n)
-@inline ghost_pressure(bc, face, p, n, time, i) = ghost_pressure(bc, p, n)
-@inline ghost_temperature(bc, face, T, time, i) = ghost_temperature(bc, T)
-@inline at_face(bc, face, time, i, ::Type{TF}) where TF = bc.value(face.centre, TF(time), i)
-@inline ghost_velocity(bc::DirichletFunction, face, U::SV, n, time, i) where SV = 2*SV(at_face(bc, face, time, i, eltype(SV))) - U
-@inline ghost_pressure(bc::DirichletFunction, face, p::TF, n, time, i) where TF = 2*TF(at_face(bc, face, time, i, TF)) - p
-@inline ghost_temperature(bc::DirichletFunction, face, T::TF, time, i) where TF = TF(at_face(bc, face, time, i, TF))
-@inline ghost_velocity(bc::NeumannFunction, face, U::SV, n, time, i) where SV =
-    U + 2*eltype(SV)(face.delta)*SV(at_face(bc, face, time, i, eltype(SV)))
-@inline ghost_pressure(bc::NeumannFunction, face, p::TF, n, time, i) where TF = p + 2*TF(face.delta)*TF(at_face(bc, face, time, i, TF))
-@inline ghost_temperature(bc::NeumannFunction, face, T::TF, time, i) where TF = T + TF(face.delta)*TF(at_face(bc, face, time, i, TF))
 
 # NEW SECTION: Riemann solvers: the flux (ρ, ρU, ρE)·n A between a left and a right state
 
@@ -155,21 +64,26 @@ end
 
 # NEW SECTION: the terms of the equation of a gas state: inviscid and viscous flux
 
-struct Flux{S,R}
+# a flux of a `StateField`: `state_flux` between two cells and at a boundary face
+abstract type StateFlux end
+
+struct Flux{S,R} <: StateFlux
     scheme::S
     reconstruction::R
 end
-struct ViscousFlux end
+struct ViscousFlux <: StateFlux end
 
 """
     Flux(scheme, reconstruction, W, gas)
 
 The divergence of the inviscid flux of the conserved state `W = (ρ, ρU, ρE)`, a `StateField`, in an explicit equation:
-the Riemann solver `scheme` (`Rusanov()`, `HLLC()`) between the face states that `reconstruction` gives. `gas` holds
-the primitives `rho`, `U`, `p`, `T`, the gradients `gradRho`, `gradU`, `gradP` and the constants `gamma` and `R`. The
-equation takes the boundary conditions of `U`, `p` and `T`, which each patch reads together.
+the Riemann solver `scheme` (`Rusanov()`, `HLLC()`) between the values that the convection scheme `reconstruction`
+(`Upwind()`, `MUSCL(VanLeer())`) gives for a flux out of and into the cell. `gas` holds the primitives `rho`, `U`, `p`,
+`T`, the gradients `gradRho`, `gradU`, `gradP` and the constants `gamma` and `R`. The equation takes the boundary
+conditions of `U`, `p` and `T`, which each patch reads together.
 """
-Flux(scheme, reconstruction, W::StateField, gas) = Operator(nothing, W, 1, Flux(scheme, reconstruction), gas)
+Flux(scheme, reconstruction, W::StateField, gas) =
+    (check_scheme(reconstruction); Operator(nothing, W, 1, Flux(scheme, reconstruction), gas))
 
 """
     ViscousFlux(μ, κ, W, gas)
@@ -179,142 +93,100 @@ conductivity `κ`; `gas` holds `U`, `T`, `gradU`, `gradT` and the face velocity 
 """
 ViscousFlux(μ, κ, W::StateField, gas) = Operator((; μ, κ), W, 1, ViscousFlux(), gas)
 
-const StateFlux = Union{Flux,ViscousFlux}
-
 # the flux of a term through a face between two cells, and through a boundary face by the conditions `c` of its patch
-@inline face_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, face, gDiff) = scaled(t.sign, state_flux(t.type, t, t.grad, face))
-@inline patch_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, c, face, step) =
-    scaled(t.sign, state_flux(t.type, t, (; t.grad..., step.time), c, face))
-
-@inline _no_flux(a) = (zero(a), zero(SVector{3,typeof(a)}), zero(a))
-@inline _wall_flux(p, area, normal) = (zero(p), p*area*normal, zero(p))
-
-# the Riemann flux between the reconstructed states either side of an interior face
-@inline function state_flux(s::Flux, t, g, face)
-    (; area, normal, e, delta) = face
-    L, R = face.P, face.N
-    rhoL, rhoR, UL, UR, pL, pR = face_states(s.reconstruction, g.rho[L], g.rho[R], g.U[L], g.U[R], g.p[L], g.p[R],
-        g.gradRho[L], g.gradRho[R], g.gradU[L], g.gradU[R], g.gradP[L], g.gradP[R], delta*e)
-    riemann_flux(s.scheme, UL, UR, pL, pR, rhoL, rhoR, normal, area, g.gamma)
+@inline face_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, face, gDiff) = scaled(t.sign, state_flux(t.type, t.flux, t.grad, face))
+@inline function patch_flux(t::Operator{<:Any,<:Any,<:Any,<:StateFlux}, c, face, step)
+    laws = map(bc -> boundary_law(bc, face, patch_data(bc), (; step.time)), c)
+    scaled(t.sign, state_flux(t.type, t.flux, t.grad, face, c, laws))
 end
 
-@inline state_flux(s::Flux, t, g, c, face) = inviscid_flux(s.scheme, c.U, c.p, c.T, g, face, face.cell, face.patch_index)
+# the values of a scheme either side of a face: for a flux out of its owner, and into it
+@inline function face_states(s, φ, ∇φ, face)
+    c, out = CellPair(φ, ∇φ, face.P, face.N), one(face.area)
+    face_value(s, face, out, c), face_value(s, face, -out, c)
+end
+# the value a condition and its law give at boundary face `face`
+@inline face_value(bc, law, φ::AbstractField, face) = (φP = φ[face.cell]; convert(typeof(φP), face_value(bc, law, φP, face)))
 
-# Impermeable walls (Wall, Slip, Symmetry): exact Euler wall flux, U·n=0 → F=(0, p*n*A, 0). A Riemann solve with a
-# mirror ghost (U_R=-U_L) injects spurious tangential momentum ∝ a*ρ*|U_tang|, causing velocity blow-up at supersonic walls.
-@inline inviscid_flux(scheme, bc_U::Union{Wall,Slip,Symmetry}, bc_p, bc_T, g, face, c, i) =
-    _wall_flux(g.p[c], face.area, face.normal)
-
-# Outlet: outflow (un_L > 0) UR=UL, so with Zerogradient bc_p/bc_T L=R and the flux is exact. Backflow (un_L ≤ 0): stagnant
-# ghost UR=0 at the bc_p/bc_T thermodynamic state, which avoids the wall-flux pressure lock-up (p*n*A feedback loop).
-@inline function inviscid_flux(scheme, bc_U::Outlet, bc_p, bc_T, g, face, c, i)
-    UL = g.U[c]
-    ghost_flux(scheme, bc_p, bc_T, g, face, c, i, UL ⋅ face.normal <= zero(face.area) ? zero(UL) : UL)
+@inline function state_flux(s::Flux, _, g, face)
+    UL, UR = face_states(s.reconstruction, g.U, g.gradU, face)
+    pL, pR = map(positive, face_states(s.reconstruction, g.p, g.gradP, face))
+    ρL, ρR = map(positive, face_states(s.reconstruction, g.rho, g.gradRho, face))
+    riemann_flux(s.scheme, UL, UR, pL, pR, ρL, ρR, face.normal, face.area, g.gamma)
 end
 
-# Characteristic far field (U, p and T all Dirichlet: free stream): boundary state from the normal Riemann invariants,
-# with the exact physical flux of that state
-@inline function inviscid_flux(scheme, bc_U::AbstractDirichlet,
-        bc_p::Union{Dirichlet,DirichletFunction}, bc_T::Union{Dirichlet,FixedTemperature,DirichletFunction}, g, face, c, i)
-    (; area, normal) = face
-    TF = typeof(area)
-    gamma = g.gamma
-    gm1 = gamma - one(TF)
-    UL, pL, rhoL = g.U[c], g.p[c], g.rho[c]
+const FarField = NamedTuple{(:U,:p,:T),<:Tuple{Value,Value,Value}}
 
-    # free stream from the BCs (ghost = 2 q_bc - q_L for U and p; T ghost is T_bc)
-    U_inf = TF(0.5) * (UL + ghost_velocity(bc_U, face, UL, normal, g.time, i))
-    p_inf = positive(TF(0.5) * (pL + ghost_pressure(bc_p, face, pL, normal, g.time, i)))
-    T_inf = positive(ghost_temperature(bc_T, face, g.T[c], g.time, i))
-    rho_inf = gas_density(p_inf, T_inf, g.R)
-    a_inf   = sound_speed(gamma, p_inf, rho_inf)
+@inline function state_flux(s::Flux, _, g, face, c, laws)
+    n, U = face.normal, g.U[face.cell]
+    # a stagnant ghost in backflow: the wall flux p n A would lock the pressure up
+    c.U isa Outlet && return ghost_flux(s.scheme, g, face, c, laws, U ⋅ n <= zero(face.area) ? zero(U) : U)
+    # the exact flux of an impermeable face: a mirrored ghost injects tangential momentum ∝ a ρ |U_t| at supersonic walls
+    (impermeable(c.U) || laws.U isa Tangential) && return pressure_flux(g.p[face.cell], n, face.area)
+    laws isa FarField && return far_field_flux(g, face, c, laws)
+    Ub = face_value(c.U, laws.U, g.U, face)
+    abs(Ub ⋅ n) <= oftype(face.area, 1e-10) && return pressure_flux(g.p[face.cell], n, face.area)
+    ghost_flux(s.scheme, g, face, c, laws, 2*Ub - U)
+end
+@inline pressure_flux(p, n, area) = (zero(p), p*area*n, zero(p))
 
-    un_i = UL ⋅ normal
-    a_i  = sound_speed(gamma, pL, rhoL)
-    un_inf = U_inf ⋅ normal
+# the Riemann flux against a ghost state: velocity UR, the pressure mirrored about its face value, the temperature the face
+# value itself (its mirror is unstable at high Mach, where the stagnation temperature of the cell far exceeds T_b)
+@inline function ghost_flux(scheme, g, face, c, laws, UR)
+    P = face.cell
+    pR = positive(2*face_value(c.p, laws.p, g.p, face) - g.p[P])
+    TR = positive(face_value(c.T, laws.T, g.T, face))
+    riemann_flux(scheme, g.U[P], UR, g.p[P], pR, g.rho[P], positive(gas_density(pR, TR, g.R)), face.normal, face.area, g.gamma)
+end
 
-    if un_inf >= a_inf || un_i >= a_i       # supersonic outflow
-        Ub, pb, rhob = UL, pL, rhoL
-    elseif un_inf <= -a_inf || un_i <= -a_i # supersonic inflow
-        Ub, pb, rhob = U_inf, p_inf, rho_inf
+# the exact flux of the state that the normal Riemann invariants of the cell and of the free stream (U, p, T given) meet in
+@inline function far_field_flux(g, face, c, laws)
+    P, n, γ = face.cell, face.normal, g.gamma
+    U, p, ρ = g.U[P], g.p[P], g.rho[P]
+    U∞ = face_value(c.U, laws.U, g.U, face)
+    p∞ = positive(face_value(c.p, laws.p, g.p, face))
+    ρ∞ = gas_density(p∞, positive(face_value(c.T, laws.T, g.T, face)), g.R)
+    un, un∞, a, a∞ = U ⋅ n, U∞ ⋅ n, sound_speed(γ, p, ρ), sound_speed(γ, p∞, ρ∞)
+    if un∞ >= a∞ || un >= a # supersonic outflow
+        Ub, pb, ρb = U, p, ρ
+    elseif un∞ <= -a∞ || un <= -a # supersonic inflow
+        Ub, pb, ρb = U∞, p∞, ρ∞
     else
-        Rp = un_i + 2 * a_i / gm1
-        Rm = un_inf - 2 * a_inf / gm1
-        un_b = TF(0.5) * (Rp + Rm)
-        a_b  = positive(TF(0.25) * gm1 * (Rp - Rm))
-        if un_b >= zero(TF)                 # outflow: entropy and tangential velocity from the interior
-            Ut   = UL - un_i * normal
-            rhob = rhoL * (a_b / a_i)^(2 / gm1)
-        else                                # inflow: from the free stream
-            Ut   = U_inf - un_inf * normal
-            rhob = rho_inf * (a_b / a_inf)^(2 / gm1)
-        end
-        Ub = Ut + un_b * normal
-        pb = rhob * a_b^2 / gamma
+        m = γ - one(γ)
+        R⁺, R⁻ = un + 2a/m, un∞ - 2a∞/m
+        unb, ab = (R⁺ + R⁻)/2, positive(m*(R⁺ - R⁻)/4)
+        # entropy and tangential velocity from the side the flow comes from
+        Us, uns, ρs, as = unb >= zero(unb) ? (U, un, ρ, a) : (U∞, un∞, ρ∞, a∞)
+        ρb = ρs*(ab/as)^(2/m)
+        Ub, pb = Us + (unb - uns)*n, ρb*ab^2/γ
     end
-    scaled(area, euler_flux(rhob, Ub, pb, total_energy(rhob, Ub, pb, gamma), normal))
+    scaled(face.area, euler_flux(ρb, Ub, pb, total_energy(ρb, Ub, pb, γ), n))
 end
 
-# any other condition (a Dirichlet ghost UR = 2U_b - UL makes the face mean U_b): the exact wall flux where the face is
-# impermeable (|un_face| ≤ 1e-10, a tangential prescription), else a Riemann solve against the ghost state
-@inline function inviscid_flux(scheme, bc_U, bc_p, bc_T, g, face, c, i)
-    UL, TF = g.U[c], typeof(face.area)
-    UR = ghost_velocity(bc_U, face, UL, face.normal, g.time, i)
-    abs(TF(0.5) * ((UL + UR) ⋅ face.normal)) <= TF(1e-10) && return _wall_flux(g.p[c], face.area, face.normal)
-    ghost_flux(scheme, bc_p, bc_T, g, face, c, i, UR)
-end
+# the viscous flux of the traction τ·n, the face velocity it works on and the heat flow Q through the face
+@inline viscous_flux(τn, Uf, Q, area) = (zero(area), τn*area, (Uf ⋅ τn)*area + Q)
+@inline traction(μ, ∇Un, ∇U, n) = μ*(∇Un + dev2(∇U')*n)
 
-# the Riemann flux between cell c and the ghost state of velocity UR and the pressure and temperature ghosts
-@inline function ghost_flux(scheme, bc_p, bc_T, g, face, c, i, UR)
-    pL = g.p[c]
-    pR = positive(ghost_pressure(bc_p, face, pL, face.normal, g.time, i))
-    TR = positive(ghost_temperature(bc_T, face, g.T[c], g.time, i))
-    riemann_flux(scheme, g.U[c], UR, pL, pR, g.rho[c], positive(gas_density(pR, TR, g.R)), face.normal, face.area, g.gamma)
-end
-
-# τ·n of the face velocity gradient ∇U, and the viscous flux (0, τ·n A, (U·τ·n + q) A) it carries with the heat flux q
-@inline shear_stress(μ, ∇U, n) = μ*((∇U + ∇U')*n - (2*one(μ))/3*tr(∇U)*n)
-@inline viscous_flux(τn, Uf, q, area) = (zero(area), τn*area, (Uf ⋅ τn + q)*area)
-
-# interior face: ∇φ·n ≈ (φ_R-φ_L)/δ*(e·n) + ∇φ_f·(n-(e·n)*e), ∇φ_f the mean of the two cells
-@inline function state_flux(::ViscousFlux, t, g, face)
-    (; area, normal, e) = face
-    f, L, R, δ = face.id, face.P, face.N, face.delta
-    TF = typeof(area)
-    ∇U = TF(0.5) * (g.gradU[L] + g.gradU[R])
-    ∇T = TF(0.5) * (g.gradT[L] + g.gradT[R])
+# ∇φ·n of a face between two cells: their difference along e, the rest of n from the mean gradient ∇φf
+@inline function normal_gradient(φ::AbstractField, ∇φf, face)
+    (; e, normal) = face
     en = e ⋅ normal
-    d = normal - en * e
-    ∇Un = (g.U[R] - g.U[L]) / δ * en + ∇U * d
-    τn = t.flux.μ[f] * (∇Un + ∇U' * normal - (2*one(TF))/3 * tr(∇U) * normal)
-    ∇Tn = (g.T[R] - g.T[L]) / δ * en + ∇T ⋅ d
-    viscous_flux(τn, TF(0.5) * (g.U[L] + g.U[R]), t.flux.κ[f] * ∇Tn, area)
+    (φ[face.N] - φ[face.P])/face.delta*en + reconstruct(∇φf, normal - en*e)
+end
+@inline mean_value(φ, face) = (φ[face.P] + φ[face.N])/2
+
+@inline function state_flux(::ViscousFlux, (; μ, κ), g, face)
+    f, area = face.id, face.area
+    ∇U = mean_value(g.gradU, face)
+    τn = traction(μ[f], normal_gradient(g.U, ∇U, face), ∇U, face.normal)
+    viscous_flux(τn, mean_value(g.U, face), κ[f]*normal_gradient(g.T, mean_value(g.gradT, face), face)*area, area)
 end
 
-@inline state_flux(::ViscousFlux, t, g, c, face) = (f = face.index; viscous_flux(c.U, c.T, t.flux.μ[f], t.flux.κ[f], g, face, f, face.cell))
-
-# boundary face: the cell gradient (a two-point 1/δ correction amplifies stresses at thin cells); heat flux by bc_T
-@inline function viscous_flux(bc_U, bc_T, μ, κ, g, face, f, c)
-    viscous_flux(shear_stress(μ, g.gradU[c], face.normal), g.Uf[f],
-        wall_heat_flux(bc_T, κ, g.T, face, g.time), face.area)
+@inline function state_flux(::ViscousFlux, (; μ, κ), g, face, c, laws)
+    f, P, n, area = face.index, face.cell, face.normal, face.area
+    # the law's gradient at a wall only: elsewhere its 1/δ amplifies the stress of a thin cell
+    ∇U = iswall(c.U) ? normal_gradient(laws.U, g.U[P], face)*n' : g.gradU[P]
+    τn = carries_shear(c.U) ? traction(μ[f], ∇U*n, ∇U, n) : zero(n)
+    Q = something(boundary_flux(laws.T, face, one(area), κ[f], g.T[P], nothing, false), zero(area))
+    viscous_flux(τn, g.Uf[f], oftype(area, Q), area)
 end
-
-# no-slip wall: two-point gradient (U_wall-U_cell)/δ⊗n, orthogonal, avoids thin-cell amplification
-@inline function viscous_flux(bc_U::Wall, bc_T, μ, κ, g, face, f, c)
-    (; area, normal, delta) = face
-    TF = typeof(area)
-    U_wall = SVector{3,TF}(bc_U.value)
-    τn = shear_stress(μ, (U_wall - g.U[c]) / delta * normal', normal)
-    viscous_flux(τn, U_wall, wall_heat_flux(bc_T, κ, g.T, face, g.time), area)
-end
-
-# Slip/Symmetry: zero shear + adiabatic → no viscous flux
-@inline viscous_flux(bc_U::Union{Slip,Symmetry}, bc_T, μ, κ, g, face, f, c) = _no_flux(face.area)
-
-# NEW SECTION: Wall heat flux, by the energy condition
-
-# κ ∂T/∂n (positive into the domain) that the law of the energy condition gives at boundary face `face`
-@inline wall_heat_flux(bc_T, kf, T, face, time) =
-    heat_flux(bc_T, boundary_law(bc_T, face, patch_data(bc_T), (; time)), kf, T[face.cell], face)
-@inline heat_flux(bc, r::DiffusiveFlux, kf, TP, face) = oftype(kf, r.q)
-@inline heat_flux(bc, r, kf, TP, face) = kf*oftype(kf, something(normal_gradient(bc, r, TP, face), zero(kf)))

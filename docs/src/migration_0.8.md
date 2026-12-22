@@ -77,7 +77,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(mdotf, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), mdotf, φ)` |
 | `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
 | `Schemes(time=Euler)` for each field | `Configuration(time=Euler())`, one time scheme for the case (default `Euler()` when transient). In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
-| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` |
+| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())`; `MUSCL{VanLeer}()` still works |
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
 | `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `FilmPISO` |
 | `run!(model, config; consistent=true)` | `algorithm = CSIMPLEC()` (or `SIMPLEC()`) |

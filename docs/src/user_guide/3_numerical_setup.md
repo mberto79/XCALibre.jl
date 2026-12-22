@@ -106,23 +106,24 @@ The gradient of a ghost cell is taken from its owner on distributed meshes. An o
 ---
 #### Density-based (`Godunov`) algorithm
 
-The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compressible()` flow with `energy = TotalEnergy()`) advances the conservative variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Its inviscid fluxes are set with three keywords of `Godunov`, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
+The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compressible()` flow with `energy = TotalEnergy()`) advances the conserved variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Every boundary condition gives its ghost state and wall heat flow by its law, `Robin` and `InletOutlet` included. Its inviscid fluxes are set with three keywords of `Godunov`, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
 
 | **Keyword** | **Options** | **Description** |
 |:-------|:------------|:------------|
 | `flux` | `Rusanov()` | Local Lax-Friedrichs flux, most dissipative and robust (default) |
 | | `HLLC()` | Harten-Lax-van Leer flux with contact restoration, sharper contacts and boundary layers |
 | `reconstruction` | `Upwind()` | 1st order, cell-centred values |
-| | `MUSCL{VanLeer}()` | 2nd order MUSCL, smooth TVD limiter |
-| | `MUSCL{MinMod}()` | 2nd order MUSCL, most diffusive TVD limiter |
-| | `MUSCL{Superbee}()` | 2nd order MUSCL, least diffusive TVD limiter |
+| | `MUSCL(VanLeer())` | 2nd order MUSCL, smooth TVD limiter |
+| | `MUSCL(MinMod())` | 2nd order MUSCL, most diffusive TVD limiter |
+| | `MUSCL(Superbee())` | 2nd order MUSCL, least diffusive TVD limiter |
+| | any convection scheme | its face value for a flux out of and into the cell gives the two states; `MUSCL(limiter)` is `TVD(limiter)` |
 | `time_stepping` | `FEuler()` | Explicit forward Euler, 1st order (default) |
 | | `RK2()` | Explicit 2-stage SSP Runge-Kutta, 2nd order |
 
 The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=..., max_courant=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `max_grow` per iteration and is never above the CFL limit (`min_shrink` does not apply to this explicit algorithm). Only `rho` takes a `convergence` entry in `solvers`, there are no linear solvers. For example (see `examples/2D_cylinder_supersonic.jl`):
 
 ```julia
-algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())
+algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())
 schemes = (U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
 ```
 

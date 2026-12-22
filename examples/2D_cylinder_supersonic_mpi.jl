@@ -32,7 +32,7 @@ schemes = (
     U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
 runtime = Runtime(iterations=2000,
     dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=200))
-config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = RK2(), reconstruction = MUSCL{VanLeer}()))
+config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = RK2(), reconstruction = MUSCL(VanLeer())))
 
 
 # residuals and forces are reduced over the ranks, so every rank holds the same values

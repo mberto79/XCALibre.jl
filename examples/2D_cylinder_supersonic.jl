@@ -89,8 +89,8 @@ runtime = Runtime(
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf),
-    # flux: HLLC() or Rusanov(); time_stepping: FEuler() or RK2(); reconstruction: Upwind(), MUSCL{VanLeer}(), MUSCL{MinMod}(), MUSCL{Superbee}()
-    algorithm = Godunov(flux = HLLC(), time_stepping = FEuler(), reconstruction = MUSCL{VanLeer}())
+    # flux: HLLC() or Rusanov(); time_stepping: FEuler() or RK2(); reconstruction: Upwind(), MUSCL(VanLeer()), MUSCL(MinMod()), MUSCL(Superbee())
+    algorithm = Godunov(flux = HLLC(), time_stepping = FEuler(), reconstruction = MUSCL(VanLeer()))
 )
 
 GC.gc(true)

@@ -180,7 +180,7 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
     initial = (U=[Uinf, 0.0, 0.0], p=p0, T=T0)
     rans && (solvers = (; solvers..., k=tight(Bicgstab(), 1.0), omega=tight(Bicgstab(), 1.0));
         schemes = (; schemes..., k=Schemes(), omega=Schemes()); initial = (; initial..., k=k_in, omega=w_in, nut=k_in/w_in))
-    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL{VanLeer}(), time_stepping=rans ? FEuler() : RK2())
+    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=rans ? FEuler() : RK2())
     config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial)
     model, config, simulation(; iterations, dt, kw...)
 end

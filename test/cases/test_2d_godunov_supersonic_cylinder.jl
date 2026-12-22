@@ -106,12 +106,12 @@ end
         ("Rusanov+Upwind",          Rusanov(), Upwind(),          FEuler(), 1e-7,    Gauss()),
         ("HLLC+Upwind",             HLLC(),    Upwind(),          FEuler(), 1e-7,    Gauss()),
         ("HLLC+default recon",      HLLC(),    nothing,           FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL{MinMod}(),   FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL{Superbee}(), FEuler(), 1e-7,    Gauss()),
-        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL{VanLeer}(),  FEuler(), 1e-7,    LeastSquares()),
-        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL{VanLeer}(),  RK2(),    1e-7,    Gauss()),
-        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL{VanLeer}(),  FEuler(), Adaptive(initial=1e-7, max_courant=0.3), Gauss()),
+        ("HLLC+MUSCL{VanLeer}",     HLLC(),    MUSCL(VanLeer()),  FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{MinMod}",      HLLC(),    MUSCL(MinMod()),   FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL{Superbee}",    HLLC(),    MUSCL(Superbee()), FEuler(), 1e-7,    Gauss()),
+        ("HLLC+MUSCL+LeastSquares", HLLC(),    MUSCL(VanLeer()),  FEuler(), 1e-7,    LeastSquares()),
+        ("HLLC+MUSCL+RK2",          HLLC(),    MUSCL(VanLeer()),  RK2(),    1e-7,    Gauss()),
+        ("HLLC+MUSCL+adaptive",     HLLC(),    MUSCL(VanLeer()),  FEuler(), Adaptive(initial=1e-7, max_courant=0.3), Gauss()),
     ]
     for (label, flux, recon, ts, time_step, gradient) in cases
         @testset "$label" begin
@@ -155,19 +155,6 @@ end
         F = series("forces_cylinder")
         @test length(F) == 4 && all(f -> all(isfinite, (f.Fpx, f.Fpy, f.Fpz)), F)
     end
-end
-
-# ── Robin BCs are rejected ──────────────────────────────────────────────────
-@testset "Robin BC unsupported" begin
-    BCs = (
-            U = [Dirichlet(:inlet, velocity), Zerogradient(:outlet), Dirichlet(:cylinder, noflow), Slip(:top), Slip(:bottom)],
-            p = [Dirichlet(:inlet, p_inf), Robin(:outlet, a=0.0, b=1.0), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
-            T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet), Zerogradient(:cylinder), Zerogradient(:top), Zerogradient(:bottom)],
-            nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder), Symmetry(:top), Symmetry(:bottom)]
-        )
-    config = Configuration(; algorithm=Godunov(), solvers, schemes=fields_schemes(Gauss()), boundaries=BCs, initial)
-    @test_throws "Robin boundary conditions on `p`" run!(Simulation(make_model(mesh_dev), config;
-        runtime = Runtime(iterations=1, dt=1e-7), output = nothing, workgroup = workgroup, overwrite = true))
 end
 
 # ── Characteristic far field (U, p, T all Dirichlet), subsonic free stream ──

@@ -26,7 +26,7 @@ end
 
 The explicit density-based algorithm of a `Compressible()` flow with `TotalEnergy()`, for supersonic flows with
 shocks: advances [ρ, ρU, ρE] with the Riemann solver `flux` (`Rusanov()`, `HLLC()`), the face reconstruction
-`reconstruction` (`Upwind()`, or `MUSCL{L}()` with the slope limiter `L` `VanLeer`, `MinMod` or `Superbee`) and the
+`reconstruction` (a convection scheme: `Upwind()`, or `MUSCL(limiter)` with `VanLeer()`, `MinMod()` or `Superbee()`) and the
 explicit integration `time_stepping` (`FEuler()`, `RK2()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
 `Runtime(dt=LocalTimeStepping(...))` steps each cell with its own time step (steady problems).
 """
@@ -46,30 +46,14 @@ max_outer_loops(::Type{<:Godunov}) = 1
 courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
 explicit(::Type{<:Godunov}) = true
 
-# the MUSCL face states read the gradients of ρ and p
-recon_gradients!(::Upwind, gradRho, gradP) = nothing
-recon_gradients!(recon, gradRho, gradP) = (grad!(gradRho); grad!(gradP))
-
 function update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
     @. mueff.values     = rhof.values * nueff.values
     @. kappa_eff.values = mueff.values * cp_val / Pr_val
 end
 
-# Robin and InletOutlet have no ghost-state/heat-flux method here; the generic fallbacks would silently treat them as zero-gradient
-function _check_godunov_bcs(boundaries)
-    for name ∈ (:U, :p, :T)
-        haskey(boundaries, name) || continue
-        for bc ∈ boundaries[name]
-            bc isa Union{Robin,InletOutlet} && throw(ArgumentError(
-                "$(nameof(typeof(bc))) boundary conditions on `$name` are not supported by the density-based (Godunov) solver"))
-        end
-    end
-end
-
 function setup(algorithm::Godunov, state)
     (; model, config) = state
     (; schemes, boundaries) = config
-    _check_godunov_bcs(boundaries)
     (; U, p, Uf, pf) = model.flow
     (; rho, nu, cp) = model.material
     cp isa ConstantScalar || throw(ArgumentError("Godunov() takes a calorically perfect gas: give `IdealGas` a constant cp"))
@@ -88,7 +72,7 @@ function setup(algorithm::Godunov, state)
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
 
-    # MUSCL reconstruction gradients (gradU reused from StrainRate); ρ has no schemes and takes p's
+    # gradients of the reconstruction (gradU reused from StrainRate); ρ has no schemes and takes p's
     gradRho = Grad(rho, schemes.p; region=state.region, bcs=Prefilled(), buffer=model.material.rhof) # rhof set by the caller
     gradP   = Grad(p, schemes.p; region=state.region, bcs=boundaries.p, buffer=pf)
 
@@ -112,7 +96,7 @@ function setup(algorithm::Godunov, state)
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing, integrator=algorithm.time_stepping,
         limit=(; rho=(positive(zero(TF)), typemax(TF))))
     (; model, config, W, W_eqn, S, gradU, gradT, gradRho, gradP, nueff, mueff,
-        kappa_eff, mdotf, nu_eff, recon_scheme=algorithm.reconstruction, gas.gamma, R_gas=gas.R,
+        kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
         cp_val=TF(model.material.cp.values), Pr_val=TF(model.material.Pr.values))
 end
 
@@ -125,7 +109,7 @@ end
 
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
 function start!(solver::Bound{<:Godunov})
-    (; model, W, gradU, gradT, gradRho, gradP, recon_scheme, gamma) = solver
+    (; model, W, gamma) = solver
     (; U, p) = model.flow
     (; rho, R) = model.material
     (; T) = model.energy
@@ -141,14 +125,12 @@ function start!(solver::Bound{<:Godunov})
     face_values!(solver, solver.region.clock.time)
     prime_face_nut!(model, solver.config.boundaries, solver.region.clock.time)
     derived!(solver)
-    grad!(gradU)
-    grad!(gradT)
-    recon_gradients!(recon_scheme, gradRho, gradP)
+    gradients!(solver)
     nothing
 end
 
 function iterate!(solver::Bound{<:Godunov})
-    (; model, W_eqn, gradU, gradT, gradRho, gradP, dt_control, recon_scheme) = solver
+    (; model, W_eqn, dt_control) = solver
     mesh = model.domain
     clock = solver.region.clock
 
@@ -168,9 +150,7 @@ function iterate!(solver::Bound{<:Godunov})
     # 3. Primitives, face values and mass flux of W^{n+1}, and their gradients read by the turbulence update
     primitive!(solver)
     face_values!(solver, time)
-    grad!(gradU)
-    grad!(gradT)
-    recon_gradients!(recon_scheme, gradRho, gradP)
+    gradients!(solver)
 
     # 4. Turbulence update
     update_models!(solver, AfterFlow())
@@ -208,14 +188,21 @@ function face_values!(solver, time)
     flux!(mesh, mdotf, Uf, rhof)
 end
 
+# the gradients of the viscous flux, and those the reconstruction reads
+function gradients!(solver)
+    (; gradU, gradT, gradRho, gradP, reconstruction) = solver
+    grad!(gradU)
+    grad!(gradT)
+    isempty(requires(reconstruction)) || (grad!(gradRho); grad!(gradP))
+    nothing
+end
+
 # the primitives, face values, gradients and thermal coefficients of an intermediate stage
 function stage_state!(solver, time)
-    (; model, gradU, gradRho, gradP, gradT, nueff, mueff, kappa_eff, recon_scheme, cp_val, Pr_val) = solver
+    (; model, nueff, mueff, kappa_eff, cp_val, Pr_val) = solver
     primitive!(solver)
     face_values!(solver, time)
-    grad!(gradT)
-    grad!(gradU)
-    recon_gradients!(recon_scheme, gradRho, gradP)
+    gradients!(solver)
     update_thermo_coeffs!(mueff, kappa_eff, model.material.rhof, nueff, cp_val, Pr_val)
 end
 

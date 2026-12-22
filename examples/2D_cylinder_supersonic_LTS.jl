@@ -30,7 +30,7 @@ function run_case(time_stepping, adaptive; iterations=4000)
     schemes = (
         U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
     runtime = Runtime(iterations=iterations, dt=adaptive)
-    config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = time_stepping, reconstruction = MUSCL{VanLeer}()))
+    config = Configuration(solvers=(rho=(convergence=1e-15,),), schemes=schemes, boundaries=BCs, initial = (U = velocity, p = p_inf, T = T_inf), algorithm = Godunov(flux = HLLC(), time_stepping = time_stepping, reconstruction = MUSCL(VanLeer())))
     return run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 end
 

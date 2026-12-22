@@ -38,7 +38,7 @@ tight() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e
 initial(sst) = (U=[g_U, 0.0, 0.0], p=g_p, T=g_T, (sst ? (k=g_k, omega=g_w, nut=g_k/g_w) : (;))...)
 
 # (model, config, keywords of Simulation); the force on the cylinder every 5 iterations
-function godunov_case(mesh; sst=false, iterations=30, flux=HLLC(), reconstruction=MUSCL{VanLeer}(),
+function godunov_case(mesh; sst=false, iterations=30, flux=HLLC(), reconstruction=MUSCL(VanLeer()),
         time_stepping=RK2(), dt=1e-7, gradient=Gauss())
     model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=sst ? KOmegaSST() : nothing,
         energy=TotalEnergy(), domain=mesh)
@@ -81,7 +81,7 @@ end
 function box_case(mesh; iterations=10, output=nothing)
     model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=KOmegaSST(), energy=TotalEnergy(),
         domain=mesh)
-    config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL{MinMod}(), time_stepping=RK2()),
+    config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL(MinMod()), time_stepping=RK2()),
         solvers=(rho=(convergence=1e-15,), k=tight(), omega=tight()),
         schemes=(U=Schemes(), p=Schemes(), T=Schemes(), k=Schemes(), omega=Schemes()), boundaries=box_bcs(), initial=initial(true))
     model, config, (; runtime=Runtime(; iterations, dt=LocalTimeStepping(max_courant=0.5)), output, workgroup=64, progress=false)

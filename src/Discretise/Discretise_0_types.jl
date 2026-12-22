@@ -3,7 +3,7 @@ export TimeScheme, InterpolationScheme, ConvectionScheme, DiffusionScheme, Gradi
 export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
 export patch_index, patch_faces
 export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
-export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD
+export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
@@ -106,8 +106,7 @@ struct LinearUpwind <: ConvectionScheme end
 @doc raw"""
     FluxLimiter
 
-A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD` and
-`MUSCL`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
+A limiter function ``\psi(r)`` of the ratio ``r`` of consecutive differences, used by `TVD`. A limiter is a singleton `struct MyLimiter <: FluxLimiter end` with
 `limiter_value(::MyLimiter, r)`; it is TVD when ``0 \le \psi(r) \le \min(2r, 2)``.
 """
 abstract type FluxLimiter end
@@ -130,11 +129,14 @@ cells ``U`` and ``D`` and ``\Delta = \phi_D - \phi_U``, the face value is
 ``r = 2 (\nabla\phi)_U \cdot (\mathbf{x}_D - \mathbf{x}_U)/\Delta - 1``, the ratio of `Limited`.
 It lies between ``\phi_U`` and ``\phi_D`` and is second order on smooth fields away from extrema.
 The matrix holds the upwind coefficients and the limited part is added explicitly, so the cell
-gradient is required.
+gradient is required. `MUSCL(limiter)` is the same scheme, the usual name where it gives the states either side of a
+face to a Riemann solver (`Godunov(reconstruction=MUSCL(VanLeer()))`).
 """
 struct TVD{L<:FluxLimiter} <: ConvectionScheme
     limiter::L
 end
+TVD{L}() where L = TVD(L())
+const MUSCL = TVD
 
 @doc raw"""
     Limited(scheme::ConvectionScheme)

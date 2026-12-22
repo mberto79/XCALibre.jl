@@ -318,6 +318,32 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end
 
+# a sound wave of finite amplitude on a stream in a periodic gas: godunov! solved implicitly at Courant numbers 2 to 0.5, each
+# pass a linearised solve whose Jacobian leaves out the second-order part of the reconstruction
+const SOUND = test_mesh_2d(40, 1; lengths=(1.0, 0.025))
+function sound_wave(tb, dt, time, outer_loops)
+    mesh, gamma = backend_mesh(tb, SOUND; periodic_patches=[(:left, :right), (:bottom, :top)]), 1.4
+    model = Physics(time=Transient(), flow=Compressible(), energy=TotalEnergy(), domain=mesh,
+        material=IdealGas(cp=gamma/(gamma - 1), gamma=gamma, nu=1e-3, kappa=PrandtlNumber(0.7))) # ρ = a = 1 at rest
+    s(x) = 1 + 0.05*sinpi(2x[1])
+    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=LinearUpwind(), time_stepping=Implicit()), time,
+        solvers=(W=cn_tight(Bicgstab()),), schemes=(U=Schemes(), p=Schemes(), T=Schemes()),
+        boundaries=NamedTuple{(:U, :p, :T)}(ntuple(_ -> [Periodic(:left, :right), Periodic(:bottom, :top)], 3)),
+        initial=(U=x -> [0.3 + (s(x) - 1), 0.0, 0.0], p=x -> s(x)^gamma/gamma, T=x -> s(x)^(gamma - 1)/gamma))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, 0.4/dt), dt, outer_loops), output=nothing))
+    map(f -> host_cells(tb, mesh, f), (sim.region.fields.rho, sim[:U].x, sim[:p]))
+end
+@testset "$scheme godunov!: sound wave, outer_loops = $n, order $order" for (scheme, n, order) ∈
+        on_device(((TRBDF2(), 2, 2), (ESDIRK3(), 3, 3)), 1)
+    r1 = on_backend(tb -> sound_wave(tb, 0.05, scheme, n); rtol=1e-6)
+    if TB.name === :cpu
+        r = (r1, sound_wave(TB, 0.025, scheme, n), sound_wave(TB, 0.0125, scheme, n))
+        for k ∈ 1:3
+            @test self_order((x[k] for x ∈ r)...) > order - 0.2
+        end
+    end
+end
+
 # NEW SECTION: the error of a step
 # the second-order solution against the companion of third: C Δt³, and 3/4 of it against two steps of Δt/2
 TB.name === :cpu && @testset "TRBDF2: the estimated error against step doubling, order 3" begin

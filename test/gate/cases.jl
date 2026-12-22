@@ -162,7 +162,8 @@ function mrf(tb; iterations, kw...)
 end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
-function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e-6, plimiter=NoLimiter(), kw...)
+function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e-6, plimiter=NoLimiter(),
+        time_scheme=nothing, kw...) # `time_scheme`: that of the implicit solver
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
@@ -180,8 +181,10 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
     initial = (U=[Uinf, 0.0, 0.0], p=p0, T=T0)
     rans && (solvers = (; solvers..., k=tight(Bicgstab(), 1.0), omega=tight(Bicgstab(), 1.0));
         schemes = (; schemes..., k=Schemes(), omega=Schemes()); initial = (; initial..., k=k_in, omega=w_in, nut=k_in/w_in))
-    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=rans ? FEuler() : RK2())
-    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial)
+    implicit = !isnothing(time_scheme)
+    implicit && (solvers = (; solvers..., W=tight(Bicgstab(), 1.0)))
+    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=implicit ? Implicit() : rans ? FEuler() : RK2())
+    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial, time=time_scheme)
     model, config, simulation(; iterations, dt, kw...)
 end
 

@@ -24,11 +24,16 @@ end
 """
     Godunov(; flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())
 
-The explicit density-based algorithm of a `Compressible()` flow with `TotalEnergy()`, for supersonic flows with
+The density-based algorithm of a `Compressible()` flow with `TotalEnergy()`, for supersonic flows with
 shocks: advances [ρ, ρU, ρE] with the Riemann solver `flux` (`Rusanov()`, `HLLC()`), the face reconstruction
 `reconstruction` (a convection scheme: `Upwind()`, or `MUSCL(limiter)` with `VanLeer()`, `MinMod()` or `Superbee()`) and the
 explicit integration `time_stepping` (`FEuler()`, `RK2()`, `SSPRK3()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
 `Runtime(dt=LocalTimeStepping(...))` steps each cell with its own time step (steady problems).
+
+`time_stepping=Implicit()` solves the state at the new time instead, under the time scheme of the case (`Configuration(time=...)`:
+`Euler()`, `BDF2()`, `TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`), so the step is not bound by the acoustic Courant number. Each outer
+pass is a linearised solve of [ρ, ρU, ρE] with the settings `solvers.W` (a Krylov solver with `Jacobi()`);
+`Runtime(outer_loops=n)` sets how many a step (or stage) takes.
 """
 @kwdef struct Godunov{F,R,T} <: AbstractAlgorithm
     flux::F = Rusanov()
@@ -40,11 +45,16 @@ built_on(::Type{<:Godunov}) = :flow
 accepts(::Type{<:Godunov}, flow) = flow isa Compressible
 writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
 slots(::Type{<:Godunov}) = (AfterFlow(),)
+const ImplicitGodunov = Godunov{<:Any,<:Any,Implicit}
 sets_time(::Bound{<:Godunov}) = true
-# each pass is a full explicit update that advances the clock
+sets_time(::Bound{<:ImplicitGodunov}) = false
+# each explicit pass is a full update that advances the clock
 max_outer_loops(::Type{<:Godunov}) = 1
+max_outer_loops(::Type{<:ImplicitGodunov}) = typemax(Int)
+supports(::Type{<:ImplicitGodunov}, ::Union{BDF2,MultistageScheme}) = true
 courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
 explicit(::Type{<:Godunov}) = true
+explicit(::Type{<:ImplicitGodunov}) = false
 
 function setup(algorithm::Godunov, state)
     (; model, config) = state
@@ -89,12 +99,16 @@ function setup(algorithm::Godunov, state)
     gas = (; rho, U, p, T=T_field, gradRho, gradU, gradP, gradT, Uf, gamma=TF(model.material.gamma.values), R=TF(model.material.R.values))
     W_eqn = Equation(Time(W) + InviscidFlux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
-        solver=NamedTuple{filter(∈(keys(W.fields)), keys(config.solvers))}(config.solvers), integrator=algorithm.time_stepping,
+        _state_settings(algorithm.time_stepping, W, config.solvers)...,
         limit=(; rho=(positive(zero(TF)), typemax(TF))))
     (; model, config, W, W_eqn, S, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
         cp_val=TF(model.material.cp.values), Pr_val=TF(model.material.Pr.values))
 end
+
+# the convergence of each quantity, for a state without a matrix
+_state_settings(integrator, W, solvers) = (; solver=NamedTuple{filter(∈(keys(W.fields)), keys(solvers))}(solvers), integrator)
+_state_settings(::Implicit, W, solvers) = (; solver=get(solvers, :W, nothing))
 
 # effective viscosity and thermal conductivity
 function derived!(solver::Bound{<:Godunov})
@@ -148,11 +162,22 @@ function iterate!(solver::Bound{<:Godunov})
     # 2. Advance W^n → W^{n+1} by the stages of the integrator; the driver stops on a non-finite residual
     stats = advance!(() -> stage_state!(solver, clock.time), W_eqn; dt)
     all(r -> isfinite(r.initial_residual), stats) || return nothing
+    update_gas!(solver, time)
+end
 
+# a linearised solve of W at the time of the step or stage
+function iterate!(solver::Bound{<:ImplicitGodunov})
+    time = solver.region.clock.time
+    first_pass(solver) && (gas_state!(solver, time); derived!(solver)) # the conditions are of another time than the last solve's
+    stats = solve!(solver.W_eqn)
+    all(r -> isfinite(r.initial_residual), stats) || return nothing
+    update_gas!(solver, time)
+end
+
+# what follows from a new state
+function update_gas!(solver, time)
     # 3. Primitives, face values and mass flux of W^{n+1}, and their gradients read by the turbulence update
-    primitive!(solver)
-    face_values!(solver, time)
-    gradients!(solver)
+    gas_state!(solver, time)
 
     # 4. Turbulence update
     update_models!(solver, AfterFlow())
@@ -162,6 +187,8 @@ function iterate!(solver::Bound{<:Godunov})
     nothing
 end
 
+# the primitives, face values and gradients of the conserved state
+gas_state!(solver, time) = (primitive!(solver); face_values!(solver, time); gradients!(solver))
 # U, p and T of the conserved state
 function primitive!(solver)
     (; model, W, gamma, R_gas) = solver
@@ -199,13 +226,8 @@ function gradients!(solver)
     nothing
 end
 
-# the primitives, face values, gradients and thermal coefficients of an intermediate stage
-function stage_state!(solver, time)
-    primitive!(solver)
-    face_values!(solver, time)
-    gradients!(solver)
-    diffusivities!(solver, solver.model.material.rhof)
-end
+# the same and the thermal coefficients of an intermediate stage
+stage_state!(solver, time) = (gas_state!(solver, time); diffusivities!(solver, solver.model.material.rhof))
 
 # the time-step control
 checkpoint_state(s::Bound{<:Godunov}) = (; dt_control=checkpoint_state(s.dt_control))

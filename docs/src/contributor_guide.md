@@ -262,12 +262,15 @@ advance!(() -> primitives!(gas, W), W_eqn; dt)   # `dt` a number or one per cell
 `gas` names the primitive fields, gradients and constants the fluxes read; the function given to `advance!` brings them up to date before each stage after the first. `bcs` holds the bound conditions of the primitives (those of the region, `XCALibre.Simulate.region_boundaries(region)`), and a flux reads those of a patch together. A flux of your own is a type with two methods of `state_flux` (see `?StateFlux`), and its term is an `Operator`:
 
 ```julia
-import XCALibre: state_flux
+import XCALibre: state_flux, state_jacobian
 struct ShallowWater <: StateFlux end                        # W = (h, hU), `data` holds h, U and g
 state_flux(::ShallowWater, flux, data, face) = ...          # between the cells face.P and face.N
 state_flux(::ShallowWater, flux, data, face, c, laws) = ... # at a boundary face, from its conditions and their laws
+state_jacobian(::ShallowWater, flux, data, face) = ...      # optional: (∂F/∂W_P, ∂F/∂W_N), and ∂F/∂W_P at a boundary face
 Equation(Time(W) + Operator(nothing, W, 1, ShallowWater(), data) == 0; name=:W, region, bcs, schemes=nothing, integrator=RK2())
 ```
+
+Without an `integrator` the equation takes `solver=` and is solved at the new time with `solve!(W_eqn)`: one linearised step per call, `(V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R)`, whose matrix is made of the `state_jacobian` of its fluxes. A simplified Jacobian changes how fast the calls converge, not the solution. The time scheme is that of the region.
 
 A state takes no source terms yet.
 

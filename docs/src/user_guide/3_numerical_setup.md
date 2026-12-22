@@ -120,7 +120,7 @@ The gradient of a ghost cell is taken from its owner on distributed meshes. An o
 ---
 #### Density-based (`Godunov`) algorithm
 
-The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compressible()` flow with `energy = TotalEnergy()`) advances the conserved variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above. Every boundary condition gives its ghost state and wall heat flow by its law, `Robin` and `InletOutlet` included. Its inviscid fluxes are set with three keywords of `Godunov`, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
+The density-based algorithm (`algorithm = Godunov(...)`, for a `Compressible()` flow with `energy = TotalEnergy()`) advances the conserved variables ``[\rho, \rho\mathbf{U}, \rho E]`` and does not use the divergence, Laplacian or time schemes above, except the time schemes with `time_stepping=Implicit()`. Every boundary condition gives its ghost state and wall heat flow by its law, `Robin` and `InletOutlet` included. Its inviscid fluxes are set with three keywords of `Godunov`, while the `gradient` of `U`, `p` and `T` is used for the viscous fluxes and for the reconstruction. The `MUSCL` reconstruction reads the gradients of `U`, `p` and ρ limited with the `limiter` of `U` and `p` (ρ takes that of `p`), before its own slope limiter.
 
 | **Keyword** | **Options** | **Description** |
 |:-------|:------------|:------------|
@@ -134,6 +134,7 @@ The explicit density-based algorithm (`algorithm = Godunov(...)`, for a `Compres
 | `time_stepping` | `FEuler()` | Explicit forward Euler, 1st order (default) |
 | | `RK2()` | Explicit 2-stage SSP Runge-Kutta, 2nd order |
 | | `SSPRK3()` | Explicit 3-stage SSP Runge-Kutta, 3rd order |
+| | `Implicit()` | the state is solved at the new time under `Configuration(time=...)` |
 
 The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=..., max_courant=...)`, adjusted every iteration from the CFL condition (convective plus diffusive wave speeds): it grows by at most `max_grow` per iteration and is never above the CFL limit (`min_shrink` does not apply to this explicit algorithm). There are no linear solvers: `solvers` gives only the `convergence` at which a steady run ends, for any of `rho`, `rhoU` and `rhoE` (`solvers = (rho = (convergence = 1e-6,),)`); quantities left out are not tested. For example (see `examples/2D_cylinder_supersonic.jl`):
 
@@ -141,6 +142,17 @@ The time step is fixed with `Runtime(dt=Δt)` or, with `dt=Adaptive(initial=...,
 algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())
 schemes = (U = Schemes(gradient=Gauss()), p = Schemes(gradient=Gauss()), T = Schemes(gradient=Gauss()))
 ```
+
+With `time_stepping=Implicit()` the step is not bound by the acoustic Courant number. The time scheme is that of the case, `Euler()` (default), `BDF2()`, `TRBDF2()`, `ESDIRK3()` or `ESDIRK4()`, and turbulence equations take the same stages. Each outer pass solves [ρ, ρU, ρE] together, linearised about the last pass, with a Krylov solver set in `solvers.W`:
+
+```julia
+algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=Implicit())
+solvers = (W = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-3),)
+config = Configuration(; algorithm, solvers, schemes, boundaries, initial, time=TRBDF2())
+runtime = Runtime(iterations=1000, dt=1e-5, outer_loops=2)
+```
+
+The matrix holds the first-order part of the reconstruction. With `Upwind()` a pass reduces the residual by about three orders, with a linear second-order scheme (`LinearUpwind()`) by one to two, so 2 passes keep second order in time and 3 to 4 the order of the ESDIRK schemes. A slope limiter that switches between passes (`MUSCL`) lets the later passes gain only about a factor of two each. `dt=Adaptive(tolerance=...)` works as for the other algorithms; `max_courant` then refers to the acoustic Courant number.
 
 For steady problems the explicit solver converges much faster with local (per-cell) pseudo-time stepping, `Runtime(...; dt=LocalTimeStepping(max_courant=1.0, start_courant=0.2, ramp=200))`: each cell advances with its own time step from the spectral radius of its faces, `dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, and the Courant number is ramped from `start_courant` to `max_courant` over `ramp` iterations. Converged fields do not depend on the time step. The multistage schemes `RK3()`, `RK4()` and `RK5()` (Jameson, low storage) allow a larger Courant number and are meant for this use; implicit turbulence equations use the smallest cell time step. The log holds the L2 norms of the density, momentum and energy residuals (`sim.log.rho`, `sim.log.rhoU`, `sim.log.rhoE`); a `Forces(:wall; every=Iterations(50))` monitor records the force history. See `examples/2D_cylinder_supersonic_LTS.jl`.
 

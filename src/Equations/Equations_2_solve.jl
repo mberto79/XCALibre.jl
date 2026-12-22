@@ -77,7 +77,8 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
-_component_solve!(seam, e, φ, dir) = solve_system!(e.mesh, seam, e.setup, φ, dir)
+_component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
+_linear_solve!(e, φ, dir) = solve_system!(e.mesh, e.seam, e.setup, φ, dir)
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
@@ -130,7 +131,7 @@ function linsolve!(e::Equation{<:AbstractScalarField})
     _need_matrix(e)
     t0 = device_time(e.unknown)
     _update_preconditioner!(e)
-    _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
+    _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
 end
 
 """

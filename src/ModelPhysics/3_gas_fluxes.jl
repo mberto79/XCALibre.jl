@@ -144,6 +144,54 @@ end
     scaled(face.area, euler_flux(ρb, Ub, pb, total_energy(ρb, Ub, pb, γ), n))
 end
 
+# NEW SECTION: the Jacobians of the implicit equation, of the first-order inviscid flux and the thin-layer viscous flux
+
+# f(A) of the Jacobian A = ∂(F·n)/∂W of the Euler flux, by its eigenvalues: u_n, and u_n ± a of the sound waves (R±, L±)
+@inline pressure_jacobian(U, γ) = (γ - one(γ))*vcat(SVector(U⋅U/2), -U, SVector(one(γ))) # ∂p/∂W
+@inline function euler_jacobian(f, (ρ, U, p), n, γ)
+    un, a, H, o = U ⋅ n, sound_speed(γ, p, ρ), (total_energy(ρ, U, p, γ) + p)/ρ, one(p)
+    dp, dm = pressure_jacobian(U, γ), a*vcat(SVector(-un), n, SVector(zero(p)))
+    sound(s) = (f(un + s*a) - f(un))/(2a^2)*vcat(SVector(o), U + s*a*n, SVector(H + s*a*un))*(dp + s*dm)'
+    f(un)*one(SMatrix{5,5,typeof(p),25}) + sound(o) + sound(-o)
+end
+# the matrix of the dissipation of a Riemann solver between two states: λI, and |A| where the contact is resolved
+@inline dissipation(::Rusanov, w, n, γ) = euler_jacobian(λ -> abs(w[2] ⋅ n) + sound_speed(γ, w[3], w[1]), w, n, γ)
+@inline dissipation(::HLLC, w, n, γ) = euler_jacobian(abs, w, n, γ)
+@inline gas_state(g, i) = (positive(g.rho[i]), g.U[i], positive(g.p[i]))
+@inline function state_jacobian(s::InviscidFlux, _, g, face)
+    n, γ, wP, wN = face.normal, g.gamma, gas_state(g, face.P), gas_state(g, face.N)
+    half, D = face.area/2, dissipation(s.scheme, map((a, b) -> (a + b)/2, wP, wN), n, γ)
+    half*(euler_jacobian(identity, wP, n, γ) + D), half*(euler_jacobian(identity, wN, n, γ) - D)
+end
+# the pressure on an impermeable face, elsewhere the part of the flux that leaves the cell
+@inline function state_jacobian(::InviscidFlux, _, g, face, c, laws)
+    P, n, area = face.cell, face.normal, face.area
+    o = zero(area)
+    impermeable(c.U) || laws.U isa Tangential || return area*euler_jacobian(λ -> max(λ, o), gas_state(g, P), n, g.gamma)
+    vcat(SVector(o), area*n, SVector(o))*pressure_jacobian(g.U[P], g.gamma)'
+end
+
+# ∂/∂W of the viscous flux out of a cell whose U and T fall to a fixed value over the distance δ; s and q are one or zero,
+# whether the face carries the stress and the heat flow
+@inline function thin_layer_jacobian((; μ, κ), g, i, f, n, δ, area, s, q)
+    ρ, U = g.rho[i], g.U[i]
+    o = zero(SVector{3,typeof(ρ)})
+    dU = hcat(-U, one(SMatrix{3,3,typeof(ρ),9}), o)/ρ
+    dT = vcat(SVector(U⋅U - g.p[i]/((g.gamma - one(ρ))*ρ) - U⋅U/2), -U, SVector(one(ρ)))*((g.gamma - one(ρ))/(g.R*ρ))
+    dτ = s*μ[f]*area/δ*(dU + n*(n'*dU)/3)
+    -vcat(zero(dT'), dτ, U'*dτ + q*κ[f]*area/δ*dT')
+end
+@inline function state_jacobian(::ViscousFlux, flux, g, face)
+    (; P, N, id, normal, delta, area) = face
+    o = one(area)
+    thin_layer_jacobian(flux, g, P, id, normal, delta, area, o, o), -thin_layer_jacobian(flux, g, N, id, normal, delta, area, o, o)
+end
+@inline function state_jacobian(::ViscousFlux, flux, g, face, c, laws)
+    o, z = one(face.area), zero(face.area)
+    thin_layer_jacobian(flux, g, face.cell, face.index, face.normal, face.delta, face.area,
+        ifelse(iswall(c.U) && laws.U isa Value, o, z), ifelse(laws.T isa Value, o, z))
+end
+
 # the viscous flux of the traction τ·n, the face velocity it works on and the heat flow Q through the face
 @inline viscous_flux(τn, Uf, Q, area) = (zero(area), τn*area, (Uf ⋅ τn)*area + Q)
 

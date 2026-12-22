@@ -18,6 +18,7 @@ const EXTRA = [
     "piso_komega_trbdf2_adaptive" => (cell(incompressible, 0, (turbulence=KOmega(), transient=true, time_scheme=TRBDF2(),
         dt=Adaptive(initial=2e-4, max_courant=Inf, max_grow=5.0, tolerance=1e-4))), K0, nothing),
     "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),)), K0, nothing),
+    "godunov_sst_trbdf2" => (cell(godunov, 0, (turbulence=KOmegaSST(), time_scheme=TRBDF2(), dt=1e-5, outer_loops=2)), K0, nothing),
     "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6),)), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),

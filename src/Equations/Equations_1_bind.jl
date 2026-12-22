@@ -194,8 +194,6 @@ function _system(::Nothing, bound, unknown, mesh, bcs, region; name, solver, sto
     eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     eqn, wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
 end
-_system(::Nothing, bound, ::StateField, mesh, bcs, region; name, kw...) =
-    throw(ArgumentError("equation $name: a StateField is advanced with an explicit `integrator`"))
 _system(::AbstractIntegrator, bound, unknown, mesh, bcs, region; kw...) =
     (ModelEquation(nothing, bound, nothing, (), ()), nothing)
 
@@ -214,13 +212,17 @@ function _check_integration(integrator, solver, name, bcs, relaxation, corrector
 end
 
 # the state of the linear solver it solves through (the seam's: PETSc's on a distributed mesh)
+checkpoint_state(e::Equation{<:StateField}) = nothing
 checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.seam.solver)) : nothing
 restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.seam.solver, data.solver)
 # the residual at which a steady run takes the equation as converged
 convergence(e::Equation, name) = isnothing(e.setup) ? 0 : e.setup.convergence
 # a state has settings by quantity: those without are not tested, and with none at all the run goes on to its end
 convergence(e::Equation{<:StateField}, name) =
-    isnothing(e.setup) || isempty(e.setup) ? 0 : haskey(e.setup, name) ? e.setup[name].convergence : Inf
+    _quantity_convergence(e.setup, name)
+_quantity_convergence(::Nothing, name) = 0
+_quantity_convergence(s::SolverSetup, name) = s.convergence
+_quantity_convergence(s::NamedTuple, name) = isempty(s) ? 0 : haskey(s, name) ? s[name].convergence : Inf
 
 # an explicit equation reads its unknown itself and the density at the start of the step
 function _start_density(term, region, name, rho_old)

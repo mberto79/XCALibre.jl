@@ -12,13 +12,13 @@ using XCALibre.Multithread: unstash!
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
-using XCALibre.Fields: face_normals, parts, field_kind
+using XCALibre.Fields: face_normals, parts, field_kind, arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch, with_new_matrix
+using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix
 using XCALibre.Discretise
 using XCALibre.Solve
 import XCALibre.Discretise: patch_flux
-import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
+import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: _each, _face_buffer, wall_distance_config, normal_distance!
@@ -30,7 +30,7 @@ import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: check_bound, joins_cells, other_cell, previous_levels, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, ddt_diagonal, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
 using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work, cell_work
@@ -49,5 +49,6 @@ include("Equations_8_sources.jl")
 include("Equations_9_features.jl")
 include("Equations_10_mules.jl")
 include("Equations_12_system.jl")
+include("Equations_13_state.jl")
 
 end

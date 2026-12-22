@@ -69,11 +69,11 @@ end
 # the implicit and explicit parts of terms and sources in a cell
 _cell_balance!(R, φ, terms, sources, mesh, step) =
     isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,StateFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
-function _add_cells!(R, φ, terms, sources, cells, step)
+function _add_cells!(R, φ, terms, sources, cells, step, prev=(), rho_prev=())
     foreach_cell(R) do i
         @inbounds begin
             z, F = zero(φ[i]), typeof(step.dt)
-            a, b = _cell_fold(terms, zero(F), z, cells, i, (), step, ())
+            a, b = _cell_fold(terms, zero(F), z, cells, i, prev, step, rho_prev)
             as, bs = _sources!(sources, φ, cells, i, step, z)
             R[i] += _with_diagonal(a, as)*φ[i] - (b + bs)
         end

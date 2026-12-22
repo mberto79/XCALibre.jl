@@ -2,11 +2,6 @@ export face_coeffs, cell_coeffs, nonorthogonal_flux
 export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
-# NEW SECTION: what a term gives the row of a cell
-# face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
-# cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
-# face_flux: the flux through a face out of its cell P at the current φ, the explicit form of the first
-
 # NEW SECTION: time scheme contract
 
 @doc raw"""
@@ -70,6 +65,8 @@ end
 @inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
     (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 
+# face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
+# cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
 # TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
 @inline face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, P, N, gDiff) = (z = zero(eltype(gDiff)); (z, z, nothing))
 @inline function cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Time}, cells, cID, prev, step, rho_prev)
@@ -347,6 +344,7 @@ end
 end
 
 # Γ_f A_f ∂φ/∂n out of the owner of an interior face, the difference of the two cells and the explicit parts
+# face_flux: the flux through a face out of its cell P at the current φ, the explicit form of the first
 @inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
     fID, cells, faces = getfield(face, :fID), getfield(face, :cells), getfield(face, :faces)
     o, n = faces.ownerCells[fID]

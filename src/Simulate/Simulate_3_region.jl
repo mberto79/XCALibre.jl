@@ -38,8 +38,9 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const sourced::Set{Symbol} # fields whose user sources an equation took at bind
     const pool::IdDict{Any,Any} # key => work array whose values live inside one framework call (pooled)
 end
-Region(name, domain, clock, fields, numerics, models=nothing) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain, models), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
+# `sides`: those of the interfaces the region is on
+Region(name, domain, clock, fields, numerics, models=nothing; sides=()) = Region(name, domain, clock, fields,
+    _specialised(numerics, fields, domain, models, sides), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], AbstractField[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
@@ -56,10 +57,10 @@ field_units(r::Region, n::Symbol) = (s = get(r.declarations, n, nothing); s isa 
 field_units(r::Region, φ::AbstractField) =
     (n = isbits(φ) ? nothing : findfirst(f -> f === φ, r.fields); isnothing(n) ? nothing : field_units(r, n))
 # each field's boundary conditions in its element type with their data, the fields found by name
-_specialised(numerics, fields, mesh, models) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
-    (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models), fields, mesh)) : numerics
+_specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
+    (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models, sides), fields, mesh)) : numerics
 # a region without fields (today's force and wall-shear queries) binds no boundary data
-_bound_data(bcs, fields, mesh, models) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models)
+_bound_data(bcs, fields, mesh, models, sides) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
 prepare_boundaries!(r::Region) = prepare_boundaries!(region_boundaries(r), r.domain, r.clock)

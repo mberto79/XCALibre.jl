@@ -124,6 +124,7 @@ function compressible_start!(solver)
     derived!(ModelPhysics.material(solver))
     prime_face_nut!(model, config.boundaries, clock.time)
     derived!(solver)
+    foreach(ModelPhysics.diffusivity!, solver.models)
     grad!(gradU) # for the stress term of the first iteration
     nothing
 end

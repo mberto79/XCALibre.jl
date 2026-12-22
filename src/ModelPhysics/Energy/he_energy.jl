@@ -47,17 +47,16 @@ fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predic
     hef=work_field(FaceScalarField; units=SI.specific_energy),
     K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
     rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
-    S_he=work_field(ScalarField; units=SI.pressure*SI.frequency))
+    S_he=work_field(ScalarField; units=SI.pressure*SI.frequency), keff=work_field(FaceScalarField; units=SI.dynamic_viscosity))
 dependencies(::Type{<:HeEnergy}) = (:U, :Uf, :p, :rho, :mdotf, :mueff, :gammaf, :Pr)
 slot(::HeEnergy) = AfterMomentum()
 
 function setup(m::HeEnergy, state)
-    (; he, T, K, S_he, rho, mdotf, region) = state
+    (; he, T, K, S_he, keff, rho, mdotf, region) = state
     (; schemes, boundaries) = region.numerics
     isnothing(region.numerics.solvers.he.limit) || throw(Removed08("solvers.he = SolverSetup(limit=(Tmin, Tmax))",
         "give the temperature limits to the energy model, `$(nameof(typeof(m)))(T_limits=(Tmin, Tmax))`"))
     msh = mesh(region)
-    keff = FaceScalarField(msh)
     divK = ScalarField(msh)
     dKdt = ScalarField(msh)
     Phi = ScalarField(msh) # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
@@ -68,7 +67,7 @@ function setup(m::HeEnergy, state)
     rates = _energy_rates(m, energy_eqn.time_term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
-    (; energy_eqn, keff, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=ModelFramework.params(region.models.material))
+    (; energy_eqn, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=ModelFramework.params(region.models.material))
 end
 
 # the internal-energy equation has no kinetic-energy flux
@@ -83,7 +82,7 @@ _energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) =
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
     (; he, params, gas) = m
-    _conductivity!(params, m)
+    diffusivity!(m)
     _sources!(params, m)
     solve!(m.energy_eqn)
     isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, eltype(he.values)(Tl)) for Tl ∈ params.T_limits)...)
@@ -125,6 +124,9 @@ end
 @inline advanced_enthalpy(e, gas, s, guess) =
     energy(e, gas, temperature(InternalEnergy(e.Tref, nothing), gas, s + _R(gas)*oftype(s, e.Tref), guess))
 
+# the diffusivity of he at the faces, keff/c
+diffusivity!(m) = nothing
+diffusivity!(m::Bound{<:HeEnergy}) = _conductivity!(m.params, m)
 _conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
 _conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gammaf.values / m.Pr.values # keff/cv = mueff γ/Pr
 
@@ -276,3 +278,12 @@ function viscous_dissipation!(Phi::ScalarField, mu, gradU, U_BCs, mesh)
     zero_patch_cells!(BC -> BC isa Union{Slip,Symmetry}, Phi, mesh, U_BCs) # no shear stress at the patch
 end
 
+# NEW SECTION: the temperature at a face, from the condition of the energy variable
+
+face_source(m::Physics, name::Symbol) = _face_source(ModelFramework.params(m.energy), m, name)
+_face_source(e, m, name) = name, (φf, cell) -> φf
+function _face_source(e::HeEnergy, m, name)
+    name === :T || return name, (φf, cell) -> φf
+    gas, T = ModelFramework.params(m.material), m.energy.T
+    :he, (ef, cell) -> temperature(e, gas, ef, T[cell])
+end

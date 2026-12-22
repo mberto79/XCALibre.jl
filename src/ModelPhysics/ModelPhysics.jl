@@ -25,7 +25,10 @@ using XCALibre.Equations: rate, ddt!, bind_term
 using XCALibre.Simulate: old, mesh, declared_view
 import XCALibre.Equations: bound!
 using XCALibre.Discretise: CellPair, matrix_scheme, face_states, scaled, mean_value, traction, boundary_flux, patch_data
-import XCALibre.Discretise: state_flux, state_jacobian
+import XCALibre.Discretise: state_flux, state_jacobian, explicit_flux
+using XCALibre.Discretise: CrossDiffusion
+using XCALibre.Simulate: AbstractInterfaceLaw, InterfaceCondition
+import XCALibre.Simulate: coupled_fields, boundary_laws, sends, sent, coupled_flux, flux_scale, bind_side, face_source
 using XCALibre.Calculate: interior_face_values!, zero_patch_cells!, viscous_work!
 import XCALibre.Calculate: grad!
 using XCALibre.Simulate

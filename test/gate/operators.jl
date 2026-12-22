@@ -71,6 +71,47 @@ end
     end
 end
 
+# NEW SECTION: the residual of an equation without its matrix
+# every scheme with every kind of law, periodic pairs, corrected diffusion, implicit and explicit sources
+const RESIDUAL_ROWS = [("scalar, $s", s, false) for s ∈ (Bounded(LinearUpwind()), Upwind(), Linear(), LUST(), SECOND..., Bounded(Linear()), Bounded(LUSTDC()))]
+push!(RESIDUAL_ROWS, ("vector with the viscous stress, Linear", Linear(), true), ("vector with the viscous stress, bounded",
+    Bounded(LinearUpwind()), true))
+
+# (residual!, A φ - b of the assembled and boundary rows) per cell and component
+function residual_and_rows(tb, scheme, vector)
+    m = backend_mesh(tb, QUAD; periodic_patches=vector ? () : [(:bottom, :top)])
+    ϕ = face_flux(m, uflow)
+    Γ = FaceScalarField(m); face_flux!(Γ, m, c -> SVector(0.0, 0.0, 0.0)); Γ.values .+= 0.3
+    laws = vector ? [Dirichlet(:left, [1.0, 0.5, 0.0]), Outlet(:right), Symmetry(:top), Wall(:bottom, [0.2, 0.0, 0.0])] :
+        [Robin(:left; a=1.0, b=0.3, value=1.5), Neumann(:right, 0.7), Periodic(:bottom, :top)]
+    bcs = bind_patches((φ=laws,), m).φ
+    φ = vector ? VectorField(m) : ScalarField(m)
+    initialise!(m, φ, vector ? Uwave : φwave)
+    D, S = ScalarField(m), zero(φ)
+    initialise!(m, D, νwave); initialise!(m, S, vector ? Uwave : φwave)
+    diffusion = vector ? ViscousStress(Γ, φ) : Laplacian(Γ, φ)
+    e = Equation(Time(φ) + Divergence(ϕ, φ) - diffusion + Si(D, φ) == Source(S); name=:φ, mesh=m, bcs, relaxation=nothing,
+        schemes=Schemes(divergence=scheme, laplacian=Corrected(), gradient=Gauss()), time=SteadyState(),
+        solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0))
+    exchange!(m, φ)
+    R = residual!(zero(φ), e)
+    function rows(x, dir)
+        assemble!(e)
+        apply_boundary_conditions!(m, e.eqn, e.bcs, dir, 0.0)
+        r, a, aN, b = ScalarField(m), diagonal(e), neighbour_sum(e, x), vector ? getfield(e.eqn.equation, (:bx, :by)[dir.value]) : rhs(e)
+        foreach_cell(i -> (@inbounds r[i] = a[i]*x[i] + aN[i] - b[i]; nothing), r)
+        gather_cells(tb, m, r.values)
+    end
+    vector ? (map(x -> gather_cells(tb, m, x.values), (R.x, R.y)), (rows(φ.x, XDir()), rows(φ.y, YDir()))) :
+        ((gather_cells(tb, m, R.values),), (rows(φ, nothing),))
+end
+
+@testset "residual! is A φ - b of the assembled rows: $name" for (name, scheme, vector) ∈ on_device(RESIDUAL_ROWS, (1, lastindex(RESIDUAL_ROWS)))
+    R, rows = residual_and_rows(TB, scheme, vector)
+    foreach((r, a) -> (@test r ≈ a rtol=1e-12), R, rows)
+    on_backend(tb -> residual_and_rows(tb, scheme, vector)[1][1]; rtol=1e-12)
+end
+
 # NEW SECTION: explicit viscous stress and viscous work on every backend
 inflow(x, t, i) = SVector{3}((1 + t)*4x[2]*(1 - x[2]), 0.1*t*x[2], 0.0)
 zero_wall(x, t, i) = SVector{3}(0.0, 0.0, 0.0)
@@ -802,6 +843,17 @@ if TB.name === :cpu
         # a convection scheme that needs a gradient gets one; its face correction is never dropped
         c_eqn = Equation(Divergence(FaceScalarField(mesh), p) - Laplacian(one, p) == 0; kw..., schemes=Schemes(divergence=LinearUpwind()))
         @test c_eqn.eqn.model.terms[1].grad isa Grad
+        # an explicit equation: its Time term is integrated, it has no matrix, and each kind names the call of the other
+        ek = (; kw..., solver=nothing, time=Euler(), clock=Clock(Float64; dt=1e-4))
+        explicit = Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK4())
+        @test occursin("RK4()", sprint(show, MIME"text/plain"(), explicit)) && advance!(explicit) isa SolveStats
+        @test_throws "advance!" solve!(explicit)
+        @test_throws "solve!" advance!(p_eqn)
+        @test_throws "Time term" Equation(-Laplacian(one, p) == 0; ek..., integrator=RK2())
+        @test_throws "solver settings" Equation(Time(p) - Laplacian(one, p) == 0; ek...)
+        @test_throws "relaxation" Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK2(), relaxation=Explicit())
+        walls = bind_patches((p = [OmegaWallFunction(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), mesh).p
+        @test_throws "OmegaWallFunction" Equation(Time(p) - Laplacian(one, p) == 0; ek..., bcs=walls, integrator=RK2())
     end
 
     @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin

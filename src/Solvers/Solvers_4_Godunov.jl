@@ -1,4 +1,4 @@
-export Godunov, Rusanov, HLLC, FEuler, RK2, RK3, RK4, RK5, MUSCL
+export Godunov, Rusanov, HLLC, MUSCL
 
 # BC dispatch keys on bc_U: inviscid Wall/Slip/Symmetry use the exact Euler wall flux F=(0, p·n·A, 0), Dirichlet ghost UR=2*U_bc-UL,
 # Outlet backflow a stagnant ghost; the viscous wall heat flux is κ ∂T/∂n of the law of bc_T.
@@ -22,56 +22,15 @@ struct MUSCL{L}
     MUSCL{L}() where L = new{L}()
 end
 
-# NEW SECTION: Explicit time stepping: the stages of each scheme
+# NEW SECTION: explicit time stepping
 
-"""Forward Euler (1st order) explicit time stepping."""
-struct FEuler end
-
-"""
-SSP-RK2 / Heun's method (2nd order) explicit time stepping.
-  W^(1)   = W^n   - (dt/V)*R(W^n)
-  W^(2)   = W^(1) - (dt/V)*R(W^(1))
-  W^{n+1} = 0.5*(W^n + W^(2))
-"""
-struct RK2 end
-
-"""
-Multistage Runge-Kutta schemes of Jameson (low storage, optimised for steady-state convergence):
-  W^(0) = W^n,  W^(k) = W^n - α_k*(dt/V)*R(W^(k-1)),  W^{n+1} = W^(N)
-with `RK3()` α = (0.1481, 0.4, 1), `RK4()` α = (1/4, 1/3, 1/2, 1) and `RK5()`
-α = (1/4, 1/6, 3/8, 1/2, 1). They extend the stability limit (CFL up to ≈ N-1) and are meant for
-steady problems together with `LocalTimeStepping`; they are not time accurate. Viscous fluxes and
-turbulence are evaluated with the fields at the start of the step in every stage.
-"""
-struct RKJST{N} end
-const RK3 = RKJST{3}
-const RK4 = RKJST{4}
-const RK5 = RKJST{5}
-_rk_alpha(::RKJST{3}) = (0.1481, 0.4, 1.0)
-_rk_alpha(::RKJST{4}) = (1/4, 1/3, 1/2, 1.0)
-_rk_alpha(::RKJST{5}) = (1/4, 1/6, 3/8, 1/2, 1.0)
-
-stages(::FEuler) = 1
-stages(::RK2) = 2
-stages(::RKJST{N}) where N = N
-
-# W^(k) of a cell from W^n (w0), W^(k-1) (w) and R(W^(k-1)) (r), with time step dt and volume V
-@inline stage(::FEuler, k, w0, w, r, dt, V) = w - dt/V*r
-@inline stage(::RK2, k, w0, w, r, dt, V) = k == 1 ? w - dt/V*r : (w0 + (w - dt/V*r))/2
-@inline stage(s::RKJST, k, w0, w, r, dt, V) = w0 - oftype(dt, _rk_alpha(s)[k])*dt/V*r
-
-# time step of cell i: a scalar (global dt) or a per-cell array (local time stepping)
-@inline _dt_at(dt::Number, i) = dt
-@inline _dt_at(dt::AbstractArray, i) = @inbounds dt[i]
-
-# the conserved state W = (ρ, ρU, ρE) at stage k of `scheme` in every cell; the density stays positive
-function stage!(scheme, k, W, W0, R, dt, V)
+# the conserved state W = (ρ, ρU, ρE) after the stage `s` in every cell; the density stays positive
+function stage!(s, W, W0, R, dt, V)
+    s, ones = in_precision(eltype(V), s), (true, true, true) # W is conserved: no density
     (ρ, ρU, ρE), (ρ0, ρU0, ρE0), (Rρ, RρU, RρE) = W, W0, R
     foreach_cell(ρ) do i
-        Δt, Vi = _dt_at(dt, i), V[i]
-        ρ[i] = positive(stage(scheme, k, ρ0[i], ρ[i], Rρ[i], Δt, Vi))
-        ρU[i] = stage(scheme, k, ρU0[i], ρU[i], RρU[i], Δt, Vi)
-        ρE[i] = stage(scheme, k, ρE0[i], ρE[i], RρE[i], Δt, Vi)
+        W1 = stage_value(s, (ρ0[i], ρU0[i], ρE0[i]), (ρ[i], ρU[i], ρE[i]), (Rρ[i], RρU[i], RρE[i]), ones, cell_dt(dt, i), V[i])
+        ρ[i], ρU[i], ρE[i] = positive(W1[1]), W1[2], W1[3]
     end
 end
 
@@ -502,7 +461,7 @@ function iterate!(solver::Bound{<:Godunov})
     clock = solver.region.clock
 
     # 1. Compute R(W^n)
-    residual!(solver, clock.time)
+    face_residual!(solver, clock.time)
 
     # 2. L2 residuals (before conservative update); the driver stops on a non-finite one
     norms .= _residual_norms(workspace.R, mesh, n_global)
@@ -519,10 +478,10 @@ function iterate!(solver::Bound{<:Godunov})
 
     # 4. Advance W^n → W^{n+1} by the stages of the time scheme
     (; W, W0, R) = workspace
-    stages(time_scheme) > 1 && foreach(copyto!, W0, W)
-    for k ∈ 1:stages(time_scheme)
-        k > 1 && (stage_state!(solver, time); residual!(solver, time))
-        stage!(time_scheme, k, W, W0, R, dt, mesh.cells.volume)
+    length(stages(time_scheme)) == 1 ? (W0 = W) : foreach(copyto!, W0, W)
+    for (k, s) ∈ enumerate(stages(time_scheme))
+        k > 1 && (stage_state!(solver, time); face_residual!(solver, time))
+        stage!(s, W, W0, R, dt, mesh.cells.volume)
     end
 
     # 5. Primitives, face values and mass flux of W^{n+1}, and their gradients read by the turbulence update
@@ -541,7 +500,7 @@ function iterate!(solver::Bound{<:Godunov})
 end
 
 # R_i = Σ_f s_f F_f: the numerical fluxes of the faces summed over the faces of each cell
-function residual!(solver, time)
+function face_residual!(solver, time)
     (; model, workspace, gradU, gradT, gradRho, gradP, mueff, kappa_eff, flux_scheme, recon_scheme, gamma, R_gas) = solver
     (; U, p, Uf) = model.flow
     bcs = solver.config.boundaries

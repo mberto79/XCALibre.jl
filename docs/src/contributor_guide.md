@@ -217,7 +217,20 @@ relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solv
 - A gradient that feeds a face value (a convection correction, a MUSCL state, any ``\phi_P + \nabla\phi \cdot \mathbf{d}``) takes the limiter of its field's `Schemes`: bind it with `grad(φ)` or build it with `Grad(φ, schemes.φ; ...)`. Gradients read only at cells (sources, cross-diffusion, the wall distance, post-processed fields) take what their use needs, often the raw gradient.
 - `node(φ)` binds the node values of a cell field (scalar, vector or tensor, a named field or any other such as a gradient) as a `NodeView`; `interpolate!(φn)` fills it, each node the mean of the cells around it, across periodic pairs and ranks (collective on a distributed mesh). Only a per-node normaliser is stored: equal weights need no weight per cell-node pair. Node fields (`NodeScalarField`, `NodeVectorField`, `NodeTensorField`) are written as point data by every writer (VTK) or point fields (OpenFOAM): a writer sorts its fields by `Fields.location`, `AtCell()`, `AtNode()` or `AtPatch(patch)` (values on one boundary patch, such as a `PatchField`: OpenFOAM patch values, a VTK `.vtp` surface). An operation a monitor, model or source needs belongs here, not in the component.
 - Errors are raised at bind: more than one `Time` term, terms on different unknowns, `correctors > 0` with an `Orthogonal()` Laplacian or without `grad=`. `relax!` on an equation that is not `Explicit()`, or twice without a solve, is an error.
+- `residual!(R, eqn)` evaluates ``A\phi - b`` of an equation at the current values without assembling a matrix. A term states its face flux once: `face_coeffs(term, face, P, N, gDiff)` gives the matrix its two coefficients and explicit part, `face_flux(term, face, gDiff)` the same flux evaluated, `cell_coeffs(term, cells, i, ...)` the part of the cell itself.
 - `show(eqn)` prints the equation, its schemes, boundary conditions and solver settings, and the residuals of the last solve. `assemble!`, `relax_matrix!` and `linsolve!` run the steps of `solve!` one at a time.
+
+### Explicit integration
+
+`Equation(Time(ρ, φ) + Divergence(mdotf, φ) - Laplacian(Γ, φ) == S; region, integrator=SSPRK3())` binds an equation without matrix, preconditioner or solver settings; `advance!(eqn)` takes the time step in the stages of the integrator, and reads and writes the same fields as `solve!`. The function given to it runs before each stage after the first, to update what the terms read:
+
+```julia
+advance!(φ_eqn) do
+    flux!(φ_face)       # any flux or property that depends on φ, at the stage
+end
+```
+
+`FEuler()`, `RK2()` (Heun) and `SSPRK3()` are time accurate and strong-stability-preserving; `RK3()`, `RK4()` and `RK5()` are Jameson's multistage schemes for steady problems. The time step must satisfy the Courant and diffusion limits of the scheme; `dt=` takes an array for a step per cell. An equation is explicit whatever the time scheme of the run, which the other equations keep. A new integrator is a subtype of `AbstractIntegrator` with `stages(integrator)`.
 
 ## Implementing new convection schemes
 

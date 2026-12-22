@@ -346,6 +346,61 @@ TB.name === :cpu && @testset "advanced levels: the sign check keeps k at tⁿ⁺
     @test all(≈(0.6), k.values)
 end
 
+# NEW SECTION: explicit integration of an equation
+# transport with an inlet value that varies in time, solved alone in a run by an explicit integrator, no solver settings
+struct Transported{I} <: XCALibre.ModelFramework.AbstractModel
+    integrator::I
+end
+XCALibre.ModelFramework.fields(::Transported) = (phi=FieldSpec(ScalarField),)
+function XCALibre.ModelFramework.setup(m::Transported, (; phi, region))
+    flux = FaceScalarField(region.domain)
+    flux.values .= getindex.(region.domain.faces.normal, 1) .* region.domain.faces.area
+    (; eqn=Equation(Time(phi) + Divergence(flux, phi) - Laplacian(ConstantScalar(0.01), phi) == 0; region, m.integrator))
+end
+XCALibre.ModelFramework.update!(m::Bound{<:Transported}) = advance!(m.eqn)
+
+function transported(tb, integrator, dt; time=Euler(), tend=0.2)
+    m = backend_mesh(tb, HEAT)
+    config = Configuration(solvers=(;), schemes=(phi=Schemes(divergence=Linear()),), time=time, initial=(phi=x -> sin(3x[1]),),
+        boundaries=(phi=[DirichletFunction(:left, (x, t, i) -> sin(8t)), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],))
+    sim = run!(Simulation(Physics(time=Transient(), domain=m, models=(Transported(integrator),)), config;
+        runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
+    TB.name === :cpu && @test length(sim.log.phi.initial_residual) == round(Int, tend/dt) && all(isfinite, sim.log.phi.initial_residual)
+    host_cells(tb, m, sim[:phi])
+end
+
+@testset "explicit $integrator: order $order, stages at their times, whatever the time scheme of the run" for (integrator, order) ∈
+        on_device(((FEuler(), 1), (RK2(), 2), (SSPRK3(), 3)), 3)
+    T1 = on_backend(tb -> transported(tb, integrator, 0.02); rtol=1e-10)
+    if TB.name === :cpu
+        exact = transported(TB, SSPRK3(), 0.00125)
+        error(φ) = maximum(abs, φ - exact)
+        @test log2(error(T1)/error(transported(TB, integrator, 0.01))) ≈ order atol=0.25
+        # a midpoint scheme neither predicts nor advances the unknown, and its clock stands at tⁿ⁺ᵅᶠ
+        @test transported(TB, integrator, 0.02; time=CrankNicolson()) ≈ T1 rtol=1e-13
+    end
+end
+
+# ρⁿ⁺¹ from continuity: a uniform φ is a solution of the step, and of every stage when ρ is linear over it
+@testset "explicit stages under a varying density: uniform φ kept ($integrator, $(nameof(K)))" for (integrator, K) ∈
+        on_device(((FEuler(), ScalarField), (RK2(), VectorField), (SSPRK3(), ScalarField), (SSPRK3(), VectorField), (RK3(), ScalarField),
+        (RK5(), ScalarField)), ())
+    m = test_mesh_2d(6, 5; jitter=0.15)
+    flux, φ, ρ0 = FaceScalarField(m), K(m), ScalarField(m)
+    value = K === ScalarField ? 2.5 : SVector(2.5, -1.0, 0.0)
+    initialise!(m, φ, (x, y, z) -> value)
+    flux.values .= 0.02 .* sin.(1:length(flux)); ρ0.values .= 1 .+ 0.3 .* cos.(1:length(ρ0))
+    ρ, clock = zero(ρ0), Clock(Float64; dt=0.1)
+    surface_sum!((f, s, i, j) -> -s*flux[f], ρ, m)
+    ρ.values .= ρ0.values .+ clock.dt .* ρ.values ./ m.cell_volume
+    eqn = Equation(Time(ρ, φ) + Divergence(flux, φ) == 0; name=:φ, mesh=m, bcs=bind_patches((φ=patch_bcs(m, Zerogradient),), m).φ,
+        schemes=Schemes(divergence=Upwind()), time=Euler(), rho_old=ρ0, clock, integrator)
+    times = Float64[]
+    advance!(() -> push!(times, clock.time), eqn)
+    @test all(i -> isapprox(φ[i], value; rtol=1e-14), 1:length(φ))
+    @test times ≈ Float64[s.from*clock.dt - clock.dt for s ∈ stages(integrator)[2:end]] && clock.time == 0 # the clock stands at the end of the step
+end
+
 # NEW SECTION: godunov! local time stepping (cell time steps in the explicit stages)
 godunov_lts(tb) = (sim = run!(bound(godunov(tb; iterations=10, dt=lts()))); host_cells(tb, sim.region.domain, sim[:rho]))
 

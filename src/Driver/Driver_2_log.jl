@@ -78,7 +78,7 @@ function _record_equation!(log::RunLog{F}, step, e) where F
     log.seconds += sum(stats -> first(stats).seconds, history)
     ok = true
     for (k, name) ∈ enumerate(names)
-        s = _series!(log, name, e.setup.convergence)
+        s = _series!(log, name, convergence(e))
         its = 0
         for stats ∈ history
             st = stats[k]

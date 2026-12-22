@@ -28,14 +28,17 @@ using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: joins_cells, other_cell, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
-    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!
+    PointSource, FunctionSource, FieldSource, SolvedPart, update_sources!, source_coefficients!, has_cell_constraint,
+    face_flux, shared, dependent, BoundaryFace, own_cell, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources,
+    ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
-using XCALibre.Calculate: face_term!, zero_boundary_faces!
+using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work
 import XCALibre.Calculate: limit!
 
 include("Equations_0_types.jl")
 include("Equations_1_bind.jl")
 include("Equations_2_solve.jl")
+include("Equations_11_advance.jl")
 include("Equations_3_viscous_stress.jl")
 include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")

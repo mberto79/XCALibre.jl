@@ -29,7 +29,7 @@ struct OldLevel{S,O,P,C,A,R}
     old::O          # per component, the levels old(φ), old(φ, 2), ...
     predictor::P    # `nothing`: the levels are only kept
     check::C        # of the predicted and advanced values
-    alpha::A        # advanced with α_f (`Val(:f)`, solved at tⁿ⁺ᵅᶠ) or α_m (`Val(:m)`, a rate at tⁿ⁺ᵅᵐ)
+    alpha::A        # advanced with α_f (`Val(:f)`, solved at tⁿ⁺ᵅᶠ), α_m (`Val(:m)`, a rate at tⁿ⁺ᵅᵐ) or not (`Val(:end)`, at tⁿ⁺¹)
     rho::R          # (ρ, ρⁿ) of its Time term, `nothing` for unit density
 end
 function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
@@ -40,6 +40,7 @@ function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
 end
 _alpha((αm, αf, γ), ::Val{:f}) = αf
 _alpha((αm, αf, γ), ::Val{:m}) = αm
+_alpha((αm, αf, γ), ::Val{:end}) = one(αf)
 
 # a level and the levels kept of it in turn (old(φ, k + 1) is the old level of old(φ, k))
 function _levels(region, o)
@@ -88,11 +89,13 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
     t_end = Ref(region.clock.time)
     previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), nothing, t_end)
     p = predictor(scheme)
-    listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(arrays(q.first)))
+    # an explicit equation starts from φⁿ and ends at tⁿ⁺¹: its unknown is neither predicted nor advanced
+    explicit = Base.IdSet{Any}(e.unknown for e ∈ region.equations if e isa Equation && !isnothing(e.stepper))
+    listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(arrays(q.first)) && q.first ∉ explicit)
     extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range)), listed)
     rates = Tuple(r.result for r ∈ region.rates if !hasproperty(r, :source))
     deeper = Base.IdSet{Any}(q.second for q ∈ region.old_levels) # levels of another field shift with it
-    kept = Tuple(OldLevel(region, f; alpha=any(r -> r === f, rates) ? Val(:m) : Val(:f)) for (f, _) ∈ region.old_levels
+    kept = Tuple(OldLevel(region, f; alpha=f ∈ explicit ? Val(:end) : any(r -> r === f, rates) ? Val(:m) : Val(:f)) for (f, _) ∈ region.old_levels
         if f ∉ deeper && !any(q -> q.first === f, listed))
     sources = Tuple(RateLevel(region, r) for r ∈ region.rates if hasproperty(r, :source))
     held = scheme isa AlphaScheme ? map(f -> ConstraintLevel(region, f), constraints) : ()
@@ -186,7 +189,7 @@ end
 end
 
 # xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ under the field's check; with a density ρφ advances, x with α ρⁿ⁺¹/ρⁿ⁺ᵅ
-function advance!(l::OldLevel, α)
+function advance!(l::OldLevel, α::Real)
     isone(α) && return nothing
     x = first(l.src)
     launch!(_advance!, length(x), l.src, map(first, l.old), l.check, eltype(x)(α), l.rho)
@@ -199,7 +202,7 @@ end
 @inline _alpha_at(::Nothing, α, i) = α
 @inline _alpha_at((ρ, ρ0), α, i) = @inbounds α*advance(ρ[i], ρ0[i], α)/ρ[i]
 
-function advance!(l::ConstraintLevel, w)
+function advance!(l::ConstraintLevel, w::Real)
     x = first(l.src)
     launch!(_extrapolate!, length(x), l.src, l.before, eltype(x)(w))
 end

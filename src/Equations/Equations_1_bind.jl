@@ -9,7 +9,7 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-mutable struct Equation{U,E,D,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: AbstractBoundEquation
+mutable struct Equation{U,E,D,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,ST,N,F} <: AbstractBoundEquation
     const name::Symbol
     const unknown::U
     const eqn::E          # ModelEquation assembled in place
@@ -32,6 +32,7 @@ mutable struct Equation{U,E,D,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,N,F} <: Abstr
     const rho_old::RO
     const limit::L
     const ddt::DC         # what ddt_correction! reads (`nothing` when not asked or not transient)
+    const stepper::ST     # its explicit integrator and stage work (`nothing`: solved implicitly, with a matrix)
     const state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
@@ -75,6 +76,8 @@ a new one the equation binds and refreshes before each assembly.
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
   a clock at time zero with unit time step).
 - `petsc_options`: extra PETSc options on a distributed mesh.
+- `integrator`: an explicit integrator (`FEuler()`, `RK2()`, `SSPRK3()`, ...): the equation has no matrix and takes no
+  `solver`, and is advanced with `advance!`. Needs a Time term.
 - `ddt_correction`: the old levels and work arrays of `ddt_correction!` (made only for a transient Time term), as a
   `NamedTuple`: `face_density` (the face density of a corrected mass flux) or `volume_flux` (a corrected volume flux,
   weighed by the face value of `rD·ρ`; default: the mass flux of the Divergence term); `nothing` for none. Default: what
@@ -94,26 +97,28 @@ function _from_region(r::Region, phi)
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
     spec = get(r.declarations, name, nothing)
-    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=n.solvers[name],
+    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=get(n.solvers, name, nothing),
         bounds=isnothing(spec) ? nothing : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
 _from_region(::Nothing, phi) = throw(ArgumentError(
     "Equation: give `name`, `bcs`, `schemes` and `solver`, or `region` to take them from the name of its unknown"))
 _shared(r, phi) = nothing
+_has_matrix(e) = e isa Equation && isnothing(e.stepper)
 function _shared(r, phi::AbstractScalarField)
-    i = findfirst(e -> e isa Equation && e.unknown isa AbstractScalarField, r.equations)
+    i = findfirst(e -> _has_matrix(e) && e.unknown isa AbstractScalarField, r.equations)
     isnothing(i) ? nothing : r.equations[i]
 end
 
 function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
-        solver, time=_time_scheme(region),
-        relaxation::RelaxationMode=DiagonalDominance(), final_relax=1, correctors::Integer=0, grad=nothing,
+        solver=nothing, integrator::Union{Nothing,AbstractIntegrator}=nothing, time=_time_scheme(region),
+        relaxation::RelaxationMode=isnothing(integrator) ? DiagonalDominance() : nothing, final_relax=1, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
         bounds=nothing, limit=nothing, clock=region_clock(region, mesh),
         petsc_options=PETSC_OPTIONS[], ddt_correction=_ddt_of(region, name))
     unknown = _unknown(model, name)
     bcs = specialise(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
+    _check_integration(integrator, solver, name, bcs, relaxation, correctors)
     correctors > 0 && any(t -> _orthogonal(t, schemes), model.terms) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
@@ -124,6 +129,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         FaceScalarField(mesh) : nothing
     ∇φ, gradients = any(t -> _reads_gradient(t, schemes), model.terms) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : (nothing, ())
+    isnothing(integrator) || isnothing(∇φ) || (gradients = (∇φ,)) # every stage reads it anew, whoever bound it
     N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
     terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction, solved=N)), model.terms)
     time_term = _time_term(name, terms...)
@@ -132,9 +138,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     gradients = (gradients..., source_gradients...)
     sources = (model.sources..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
-    eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs, region), (), ())
-    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
-    seam = wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
+    eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
     F = value_type(mesh)
@@ -142,19 +146,53 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, mesh, clock,
-        _old_levels(time_term, region, name, old, rho_old)..., limit,
-        _ddt_correction(ddt_correction, name, time_term, terms, region, mesh), state)
+        (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
+            ((), _start_density(time_term, region, name, rho_old)))..., limit,
+        _ddt_correction(isnothing(integrator) ? ddt_correction : nothing, name, time_term, terms, region, mesh),
+        stepper(integrator, unknown, region, mesh), state)
     register!(region, e)
     e
 end
 
+# the matrix, linear solver and preconditioner of an implicit equation, and what it solves through (itself, or PETSc on
+# a distributed mesh); an explicit one has none
+function _system(::Nothing, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
+    eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs, region), (), ())
+    eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
+    eqn, wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
+end
+_system(::AbstractIntegrator, bound, unknown, mesh, bcs, region; kw...) =
+    (ModelEquation(_model_kind(unknown), bound, nothing, (), ()), nothing)
+
+function _check_integration(::Nothing, solver, name, args...)
+    isnothing(solver) && throw(ArgumentError("equation $name has no solver settings: give `solver=` (`solvers=($name=...,)` " *
+        "in `Configuration`), or an explicit `integrator=`"))
+    nothing
+end
+function _check_integration(integrator, solver, name, bcs, relaxation, correctors)
+    isnothing(relaxation) && correctors == 0 || throw(ArgumentError(
+        "equation $name: an explicit integrator takes no `relaxation` or `correctors`"))
+    i = findfirst(has_cell_constraint, bcs)
+    isnothing(i) || throw(ArgumentError("equation $name: $(nameof(typeof(bcs[i]))) fixes the values of its wall cells in the " *
+        "matrix; solve the equation implicitly (no `integrator`)"))
+    nothing
+end
+
 # the state of the linear solver it solves through (the seam's: PETSc's on a distributed mesh)
-checkpoint_state(e::Equation) = (; solver=checkpoint_state(e.seam.solver))
+checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.seam.solver)) : nothing
 restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.seam.solver, data.solver)
+# the residual at which a steady run takes the equation as converged
+convergence(e::Equation) = isnothing(e.setup) ? 0 : e.setup.convergence
 
 # the old levels the Time term reads, from the region's store (one per previous level of its scheme), and of its
 # coefficient; under a scheme that keeps a rate, the source the driver makes of them and the rate. Outside a region
 # (or `old` given, Euler only) the one level given: by default the unknown and the coefficient as they are.
+# an explicit equation reads its unknown itself and the density at the start of the step
+function _start_density(term, region, name, rho_old)
+    isnothing(term) && throw(ArgumentError("equation $name: an explicit integrator needs a Time term"))
+    kept = !isnothing(region) && !(Discretise.ddt_scheme(term.type) isa SteadyState)
+    (something(rho_old, kept ? Simulate.old(region, term.flux) : term.flux),)
+end
 function _old_levels(term, region, name, old, rho_old)
     isnothing(term) && return ((), ())
     s = Discretise.ddt_scheme(term.type)
@@ -306,7 +344,7 @@ _storage(e::AbstractEquation, phi, mesh, bcs, region) = e
 # the sparsity pattern and residual scratch of a new matrix storage: those of the region's equations on its mesh
 _system_parts(::Nothing, mesh) = (Sparsity(mesh), residual_scratch(mesh))
 function _system_parts(r::Region, mesh)
-    eqs = [e.eqn.equation for e ∈ r.equations if e isa Equation]
+    eqs = [e.eqn.equation for e ∈ r.equations if _has_matrix(e)]
     (isempty(eqs) || mesh !== region_mesh(r)) && return _system_parts(nothing, mesh)
     (with_new_matrix(sparsity(first(eqs))), residual_scratch(first(eqs)))
 end
@@ -360,8 +398,8 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
         println(io, "  ", rpad(_shown_kind(t), 11), _scheme_string(t.type))
     end
     println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
-    println(io, "  solver     ", nameof(typeof(e.setup.solver)), ", ", nameof(typeof(e.setup.preconditioner)),
-        ", relax ", e.setup.relax, ", ", _relaxation_string(e.relaxation),
+    println(io, _has_matrix(e) ? "  solver     $(nameof(typeof(e.setup.solver))), $(nameof(typeof(e.setup.preconditioner)))" *
+        ", relax $(e.setup.relax), $(_relaxation_string(e.relaxation))" : "  integrator $(_integrator_string(e.stepper.integrator))",
         e.correctors > 0 ? ", correctors $(e.correctors)" : "",
         isnothing(e.bounds) ? "" : ", bounds $(nameof(typeof(e.bounds)))()")
     print(io, "  last solve ", join((@sprintf("residual %.3e -> %.3e", s.initial_residual, s.final_residual)
@@ -374,6 +412,8 @@ _sign(s) = hasproperty(s, :sign) ? s.sign : 1
 _source_string(s) = string(nameof(typeof(s)), "(…)")
 _source_string(s::Union{PointSource,FieldSource}) = _source_string(s.src)
 _source_string(s::FunctionSource) = "f(x, t)"
+_integrator_string(s) = string(nameof(typeof(s)), "()")
+_integrator_string(::RKJST{N}) where N = "RK$N()"
 _relaxation_string(::Nothing) = "no relaxation"
 _relaxation_string(r) = string(nameof(typeof(r)), "()")
 # a ViscousStress term is bound as a Laplacian with the transpose stress among its explicit parts

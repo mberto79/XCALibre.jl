@@ -38,15 +38,15 @@ end
 
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
-    t0 = device_time(e.unknown)
+    t0, m = device_time(e.unknown), e.mesh
     _corrector_pass!(e)
     _assemble!(e, extra)
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, nothing, e.clock.time)
+    apply_boundary_conditions!(m, e.eqn, e.bcs, nothing, e.clock.time)
     setReference!(e.seam, reference, 1)
     _relax_matrix!(e, e.unknown, nothing)
-    cell_constraints!(e.eqn, e.bcs, e.mesh)
+    cell_constraints!(e.eqn, e.bcs, m)
     _update_preconditioner!(e)
-    stats = _stats(solve_system!(e.mesh, e.seam, e.setup, e.unknown, nothing), e, t0)
+    stats = _stats(solve_system!(m, e.seam, e.setup, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
@@ -92,10 +92,17 @@ Assembles the terms and sources of the bound equation `eqn` into its matrix and 
 """
 assemble!(e::Equation) = _assemble!(e, ())
 function _assemble!(e, extra)
+    _has_matrix(e) || throw(ArgumentError("equation $(e.name) is bound with an explicit integrator and has no matrix: " *
+        "advance it with `advance!`"))
+    m = e.mesh
+    _refresh!(e, m)
+    discretise!(m, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
+end
+# what its terms and sources read, made from the current fields
+function _refresh!(e, mesh)
     foreach(grad!, e.gradients)
-    cell_sources!(e.eqn.model.sources, e.bcs, e.mesh)
+    cell_sources!(e.eqn.model.sources, e.bcs, mesh)
     update_sources!(e.eqn.model.sources, e.clock)
-    discretise!(e.mesh, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
 end
 
 """
@@ -158,7 +165,7 @@ function _corrector_pass!(e::Equation)
 end
 
 _apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, e.eqn.equation.Fx)
+_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _has_matrix(e) ? e.eqn.equation.Fx : e.stepper.residual.values)
 
 _limit!(::Nothing, phi) = nothing
 _limit!((lo, hi), phi) = clamp!(phi.values, lo, hi)

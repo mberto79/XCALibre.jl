@@ -24,7 +24,7 @@ using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Dec
 import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
-using XCALibre.Discretise: bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
+using XCALibre.Discretise: in_precision, stage_value, cell_dt, bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
     ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

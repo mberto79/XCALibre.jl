@@ -290,10 +290,22 @@ function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component)
     res, residual(phiEqn, component), iterations, converged
 end
 
+"""
+    solve_from_zero!(mesh, eqn, setup, φ, component; fresh=true)
+
+Solves the assembled system of `eqn` for `φ` from zero with its right-hand side as it is, and returns the iterations and
+whether it converged; no residual is taken. `fresh=false`: the matrix is that of the last solve, whose preconditioner is kept.
+"""
+function solve_from_zero!(mesh, eqn::ModelEquation, setup, φ, component; fresh=true)
+    fill!(φ.values, 0)
+    copyto!(eqn.equation.R, _b(eqn, component)) # b - A x₀, as `residual` leaves it
+    _solve_system!(_solve_path(setup), mesh, eqn, setup, φ, component; fresh)
+end
+
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; fresh=true)
 
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
@@ -309,7 +321,7 @@ function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component)
     (; R, Fx, diag_nz) = phiEqn.equation
     scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
     iterations, converged = _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
-    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations)
+    converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, values)
     return iterations, converged
 end
 
@@ -339,13 +351,13 @@ function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
     iterations, _krylov_converged(solver)
 end
 
-function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; fresh=true)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
     iterations, converged, reason = mixed_solve!(phiEqn.solver, A, b, values, setup, mesh)
-    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations)
+    converged || _warn_unconverged(phiEqn, setup, component, reason, iterations, values)
     return iterations, converged
 end
 
@@ -365,10 +377,10 @@ function _warn_unconverged(name, reason, iterations, rnorm, norm_name, setup, id
 end
 
 # serial solves report ‖D⁻¹(b - Ax)‖₂ of the returned iterate, formed in the scratch array R
-function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations)
+function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterations, values)
     (; A, R, diag_nz) = eqn.equation
     launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz,
-        get_values(get_phi(eqn), component), _b(eqn, component))
+        values, _b(eqn, component))
     tag = _component_tag(component)
     _warn_unconverged(_solve_name(setup, tag), reason, iterations, norm(R),
         "‖D⁻¹(b - Ax)‖₂", setup, (:unconverged_solve, objectid(get_phi(eqn)), tag))
@@ -511,6 +523,11 @@ end
         nzval[cIndex] += nzval[cIndex]
     end
 end
+
+# φ shifted so that it takes the value `ref` in cell `cellID`, an original global cell id; nothing without `ref`
+anchor!(mesh, φ, ::Nothing, cellID=1) = nothing
+anchor!(mesh, φ, ref, cellID=1) = (v = φ.values; v .+= convert(eltype(v), ref) - cell_value(mesh, v, cellID); nothing)
+cell_value(mesh, v, cellID) = sum(view(v, cellID:cellID))
 
 function residual(eqn, component)
     (; A, R, Fx) = eqn.equation

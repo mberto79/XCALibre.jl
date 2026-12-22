@@ -38,15 +38,11 @@ end
 
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
-    t0, m = device_time(e.unknown), e.mesh
+    t0 = device_time(e.unknown)
     _corrector_pass!(e)
     _assemble!(e, extra)
-    apply_boundary_conditions!(m, e.eqn, e.bcs, nothing, e.clock.time)
-    setReference!(e.seam, reference, 1)
-    _relax_matrix!(e, e.unknown, nothing)
-    cell_constraints!(e.eqn, e.bcs, m)
-    _update_preconditioner!(e)
-    stats = _stats(solve_system!(m, e.seam, e.setup, e.unknown, nothing), e, t0)
+    _component_system!(e, e.unknown, nothing, true; reference)
+    stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
@@ -63,12 +59,17 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     stats
 end
 
-function _component!(e, φ, dir, first)
+_component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.seam, e, φ, dir))
+
+# the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
+function _component_system!(e, φ, dir, first; reference=nothing)
+    m = e.mesh
     first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
-    apply_boundary_conditions!(e.mesh, e.eqn, e.bcs, dir, e.clock.time)
+    apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
+    setReference!(e.seam, reference, 1)
     _relax_matrix!(e, φ, dir)
+    cell_constraints!(e.eqn, e.bcs, m)
     first && _update_preconditioner!(e)
-    _component_solve!(e.seam, e, φ, dir)
 end
 
 # the z component of a 2D mesh is not solved and has no statistics
@@ -78,7 +79,7 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
 _component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
-_linear_solve!(e, φ, dir) = solve_system!(e.mesh, e.seam, e.setup, φ, dir)
+_linear_solve!(e, φ, dir, solve! = solve_system!; kwargs...) = solve!(e.mesh, e.seam, e.setup, φ, dir; kwargs...)
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)

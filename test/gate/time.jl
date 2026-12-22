@@ -246,15 +246,15 @@ shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); host_c
     end
 end
 
-# PISO, advected Taylor-Green vortex in a periodic box: convection and pressure coupling (the face flux predicted to
+# advected Taylor-Green vortex in a periodic box: convection and pressure coupling (the face flux predicted to
 # tⁿ⁺¹ and ddt_correction!), constant and varying steps; both end at t = 0.24
 const TG = test_mesh_2d(24, 24)
-function tgv(tb, dt, scheme, steps, outer_loops=1)
+function tgv(tb, algorithm, dt, scheme, steps, outer_loops=1)
     pairs = [(:left, :right), (:bottom, :top)]
     m = backend_mesh(tb, TG; periodic_patches=pairs)
     pp = [Periodic(a, b) for (a, b) ∈ pairs]
     model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=0.01), domain=m)
-    config = Configuration(algorithm=PISO(pref=0.0), time=scheme, solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
+    config = Configuration(; algorithm, time=scheme, solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
         schemes=(U=Schemes(), p=Schemes()), boundaries=(U=pp, p=pp),
         initial=(U=x -> SVector(1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0), p=0.0))
     sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, 0.24/dt), dt=steps ? Steps(dt) : dt, outer_loops),
@@ -264,13 +264,15 @@ end
 
 # CrankNicolson p reaches order 1.26 only under varying steps (journal); it is run at constant steps. The coefficients the
 # momentum equation lags gain an order per pass
-@testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps, order $order" for (scheme, steps, order) ∈
-        on_device(((CrankNicolson(), false, 2), (GeneralizedAlpha(0.5), false, 2), (BDF2(), false, 2), (BDF2(), true, 2),
-            (TRBDF2(), true, 2), (ESDIRK3(), false, 3)), (4, 5))
-    r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps, order - 1); rtol=1e-6)
+const TG_PISO, TG_COUPLED = PISO(pref=0.0), Coupled(pref=0.0, rtol=1e-10, itmax=100)
+@testset "$scheme $(nameof(typeof(algorithm))): advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps, order $order" for
+        (algorithm, scheme, steps, order) ∈ on_device(((TG_PISO, CrankNicolson(), false, 2), (TG_PISO, GeneralizedAlpha(0.5), false, 2),
+            (TG_PISO, BDF2(), false, 2), (TG_PISO, BDF2(), true, 2), (TG_PISO, TRBDF2(), true, 2), (TG_PISO, ESDIRK3(), false, 3),
+            (TG_COUPLED, TRBDF2(), true, 2)), (4, 5))
+    r1 = on_backend(tb -> tgv(tb, algorithm, 0.04, scheme, steps, order - 1); rtol=1e-6)
     if TB.name === :cpu
         # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94)
-        r = [tgv(TB, dt, scheme, steps, order - 1) for dt ∈ (0.02, 0.01, 0.005)]
+        r = [tgv(TB, algorithm, dt, scheme, steps, order - 1) for dt ∈ (0.02, 0.01, 0.005)]
         for k ∈ 1:2 # U, p
             @test self_order((x[k] for x ∈ r)...) > order - 0.1
         end

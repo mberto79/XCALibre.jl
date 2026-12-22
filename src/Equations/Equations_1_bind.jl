@@ -68,7 +68,7 @@ the region (or of `bindings`), whose boundary conditions and schemes they take.
   `FaceJump` balanced with it (p_rgh with gravity); with `grad` a `Corrected()` Laplacian keeps its
   correction per face (`correction`) for the flux correction of a pressure–velocity coupling.
 - `storage`: `nothing` (new storage), `Own()`, or an equation whose matrix storage is shared.
-- `preconditioner`: an equation whose preconditioner is shared.
+- `preconditioner`: an equation whose preconditioner is shared, or `Own()` for one kept while other equations are solved.
 - `bindings`: the `Bindings` of the solver, whose bound gradient of the unknown the terms use
   instead of making their own.
 - `old`, `rho_old`: an Euler Time term that reads these fields as the old level of the unknown and of its
@@ -428,8 +428,8 @@ _reference(needed, presolve, correctors, phi) = !needed ? nothing :
 # distributed mesh solves through PETSc, which has its own (method in Distribute)
 function _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     # rebuilt before each solve: the equations of a region share its vectors
-    work(make, key) = pooled(make, region, (Preconditioner, key...))
-    P = isnothing(preconditioner) ? set_preconditioner(solver, eqn; work) : preconditioner.eqn.preconditioner
+    work(make, key) = pooled(make, preconditioner isa Own ? nothing : region, (Preconditioner, key...))
+    P = preconditioner isa Union{Nothing,Own} ? set_preconditioner(solver, eqn; work) : preconditioner.eqn.preconditioner
     ModelEquation(eqn.type, eqn.model, eqn.equation, _shared_workspace(region, solver, eqn, _first_dir(unknown)...), P)
 end
 

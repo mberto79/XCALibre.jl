@@ -3,7 +3,7 @@ module XCALibrePETScExt
 using XCALibre, MPI, PETSc
 using PETSc: LibPETSc
 using XCALibre.Distribute
-import XCALibre.Distribute: PETScSolver, passemble!, psolve!, psolve_transpose!, piterations, pconverged,
+import XCALibre.Distribute: PETScSolver, passemble!, prhs!, psolve!, psolve_transpose!, piterations, pconverged,
     _parallel_partition
 import XCALibre.ModelFramework: _A, _b, _rowptr, _colval, _nzval, checkpoint_state, restore_state!
 using XCALibre.ModelFramework: BinaryState
@@ -703,9 +703,10 @@ passemble!(s::XPETScSolver, eqn, partition; component=nothing) =
 
 function passemble!(s::XPETScSolver, nzval::AbstractVector, b::AbstractVector)
     _set_matrix!(s, nzval)
-    s.bptr[] = _raw_ptr(b)
-    s
+    _maybe_freeze_pc!(s)
+    prhs!(s, b)
 end
+prhs!(s::XPETScSolver, b) = (s.bptr[] = _raw_ptr(b); s)
 
 function _set_matrix!(s::XPETScSolver, nzval)
     _set_values!(s.petsclib, s.A, nzval, s.sync, s.fill)
@@ -761,7 +762,7 @@ function _with_placed(f, s::XPETScSolver, x)
     x
 end
 
-# rebuild the PC every `setup_every` solves; apply the frozen (cheap-to-apply) hierarchy in between.
+# rebuild the PC every `setup_every` matrices; apply the frozen (cheap-to-apply) hierarchy in between.
 # Krylov still uses the updated matrix, so it converges to the current system's solution.
 function _maybe_freeze_pc!(s::XPETScSolver)
     s.setup_every <= 1 && return
@@ -787,7 +788,6 @@ function restore_state!(s::XPETScSolver, data::NamedTuple)
 end
 
 function psolve!(s::XPETScSolver, x::AbstractVector)
-    _maybe_freeze_pc!(s)
     _with_placed(_solve_with_retries, s, x)
     _report_unconverged(s)
     x

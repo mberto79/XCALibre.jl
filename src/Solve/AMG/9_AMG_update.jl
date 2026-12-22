@@ -104,13 +104,13 @@ end
 
 _solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
 
-function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component)
+function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true)
     (; itmax, atol, rtol) = setup
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    update!(workspace, A, solver, mesh)
+    fresh && update!(workspace, A, solver, mesh)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
     x = workspace.solution
     copyto!(x, values)
@@ -124,7 +124,7 @@ function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component)
 
     copyto!(values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
-        workspace.iterations)
+        workspace.iterations, values)
     return workspace.iterations, workspace.converged
 end
 

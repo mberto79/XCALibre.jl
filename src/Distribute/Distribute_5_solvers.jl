@@ -78,9 +78,16 @@ end
 _keep_diagonal!(deqn, k) = isnothing(deqn.diagonals) || stash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
 _restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || unstash!(deqn.diagonals[k], _nzval(_A(deqn.eqn)))
 
+function Solve.solve_from_zero!(mesh, deqn::DistributedEqn, setup, φ, component; fresh=true)
+    fill!(φ.values, 0)
+    result = _solve_owned!(deqn, φ, component; fresh)
+    exchange!(mesh, φ)
+    result
+end
+
 # (iterations, converged) of the solve
-_solve_owned!(deqn, result, component) = begin
-    passemble!(deqn.solver, deqn.eqn, deqn.partition; component)
+_solve_owned!(deqn, result, component; fresh=true) = begin
+    fresh ? passemble!(deqn.solver, deqn.eqn, deqn.partition; component) : prhs!(deqn.solver, _b(deqn.eqn, component))
     psolve!(deqn.solver, result.values)
     piterations(deqn.solver), pconverged(deqn.solver)
 end
@@ -118,6 +125,9 @@ function Solve.setReference!(deqn::DistributedEqn, pRef, cellID)
     lid == 0 || setReference!(deqn.eqn, pRef, lid)
     nothing
 end
+
+Solve.cell_value(dm::DistributedMesh, v, cellID) =
+    (i = _ref_local(dm, cellID); global_sum(i == 0 ? zero(eltype(v)) : sum(view(v, i:i)), dm))
 
 # NEW SECTION: block systems
 

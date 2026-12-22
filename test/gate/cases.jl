@@ -245,6 +245,7 @@ const CELLS = [
     "simple_orthogonal" => cell(incompressible, 8, (laplacian=Orthogonal(),)),
         "simple_komega_variant" => cell(incompressible, 8, (turbulence=KOmega(), variant=true)),
     "simplec_sst_wallfn" => cell(incompressible, 8, (turbulence=KOmegaSST(), wallfn=true, algorithm=SIMPLEC())),
+    "coupled_sst_wallfn" => cell(incompressible, 8, (turbulence=KOmegaSST(), wallfn=true, algorithm=Coupled(), relax=(0.95, 1.0, 0.6))),
     "simple_lke_variant" => cell(incompressible, 8, (turbulence=KOmegaLKE(Tu=0.01), variant=true)),
     "simple_periodic" => cell(periodic_channel, 8),
     "simple_hex" => cell(channel_3d, 6),

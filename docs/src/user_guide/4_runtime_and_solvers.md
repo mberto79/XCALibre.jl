@@ -164,6 +164,20 @@ config = Configuration(algorithm = SIMPLEC(); schemes, solvers, boundaries, init
 
 The transient algorithms have no consistent variant.
 
+`Coupled()` solves momentum and continuity of an `Incompressible` flow together instead of one after the other. Each pass linearises the convection and solves for `U` and `p` with a flexible Krylov method, whose preconditioner is a momentum solve and two pressure solves with the settings of `solvers.U` and `solvers.p`. Its Krylov iterations per pass do not grow with the mesh, and a steady run takes far fewer passes than with `SIMPLEC`. On a lid-driven cavity at Re = 1000 (8 CPU threads) the time to the same residual was 0.5 of that of `SIMPLEC` on 128² cells and 0.37 on 256² (0.26 on a GPU); on small meshes the segregated algorithms are as fast. Suggested settings:
+
+```julia
+solvers = (
+    U = SolverSetup(solver = Bicgstab(), preconditioner = AMG(), convergence = 1e-6, relax = 0.99, rtol = 0.3),
+    p = SolverSetup(solver = Cg(), preconditioner = AMG(), convergence = 1e-6, relax = 1.0, rtol = 0.1))
+config = Configuration(algorithm = Coupled(); schemes, solvers, boundaries, initial)
+```
+
+- The pressure takes `relax = 1`; any other value is an error. Lower the relaxation of `U` (0.9 to 0.95) when the residuals stall, as they can on non-orthogonal meshes with a second-order convection scheme, whose explicit corrections are lagged by a pass.
+- `rtol` (default 0.3) is the reduction of the coupled residual per pass. A transient run with one pass per step solves each step only as tightly as this: use `rtol = 1e-3` or less. There is no splitting error to correct, so no pressure correctors.
+- It keeps two vectors of `U` and `p` for each of `memory` iterations (default 15): 960 bytes per cell in 3D with `Float64`.
+- With tight inner solves and at the same relaxation of `U`, the solution is that of `SIMPLE`.
+
 ## Restarting simulations
 ---
 

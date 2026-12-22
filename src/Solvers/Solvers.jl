@@ -28,12 +28,12 @@ using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
     ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment, PredictedScheme
 using XCALibre.Solve
-using XCALibre.Solve: _index_type
+using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
 using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
     convected_value
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
 using XCALibre.IOFormats
@@ -54,6 +54,7 @@ using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepCon
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")
 include("Solvers_1_SIMPLE.jl")
+include("Solvers_1_Coupled.jl")
 include("Solvers_1_LAPLACE.jl")
 include("Solvers_1_CSIMPLE.jl")
 include("Solvers_2_PISO.jl")
@@ -64,7 +65,7 @@ include("Solvers_6_potential_flow.jl")
 include("Solvers_1_FilmModel.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
-units(::Type{<:Union{SIMPLE,SIMPLEC,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
+units(::Type{<:Union{SIMPLE,SIMPLEC,Coupled,PISO,CSIMPLE,CSIMPLEC,CPISO}}) = (pref=SI.of(:p),)
 units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
 
 end

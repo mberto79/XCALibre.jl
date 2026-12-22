@@ -33,8 +33,8 @@ slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 
-# fields, equations and the turbulence model shared by SIMPLE and PISO
-function incompressible_setup(algorithm, state)
+# fields, equations and the turbulence model shared by SIMPLE, PISO and Coupled
+function incompressible_setup(state; ncorrectors=0, preconditioner=nothing)
     (; model, config) = state
     (; solvers, schemes, boundaries) = config
     (; U, p, pf) = model.flow
@@ -51,11 +51,11 @@ function incompressible_setup(algorithm, state)
         viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
     U_eqn = Equation(U_terms == 0;
         name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
-        bindings)
+        preconditioner, bindings)
     p_eqn = Equation(
         -Laplacian(rDf, p) == -Source(divHv);
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
-        relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p)
+        relaxation=Explicit(), correctors=ncorrectors, grad=∇p, preconditioner)
 
     flow_restart_data!(state.region, mdotf, ∇p, gradU)
     (; model, config, U, p, mdotf, nueff, rDf, divHv,
@@ -75,7 +75,7 @@ end
 
 function setup(algorithm::SIMPLEFamily, state)
     (; model, config) = state
-    base = incompressible_setup(algorithm, state)
+    base = incompressible_setup(state; algorithm.ncorrectors)
     mesh = model.domain
     (; U, p, mdotf, divHv, gradU) = base
     (; boundaries) = base.config

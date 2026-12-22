@@ -43,7 +43,7 @@ restore_state!(s::MixedPETScSolver, data::NamedTuple) = restore_state!(s.petsc, 
 
 # as Solve.mixed_solve!: corrections until the global residual meets rtol, a single one unless rtol is
 # below what Float32 attains; returns the total iterations and whether the target was met
-function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component) where E
+function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component; fresh=true) where E
     s = deqn.solver
     if _inner_rtol(s) == s.rtol
         _, its = _correct!(deqn, result, component, nothing)

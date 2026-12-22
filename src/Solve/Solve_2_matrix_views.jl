@@ -85,3 +85,4 @@ end
 Adapt.@adapt_structure RightHandSide
 Base.@propagate_inbounds Base.getindex(b::RightHandSide, i::Integer) = SVector(b.x[i], b.y[i], b.z[i])
 Base.length(b::RightHandSide) = length(b.x)
+Fields.arrays(b::RightHandSide) = (b.x, b.y, b.z)

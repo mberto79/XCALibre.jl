@@ -22,7 +22,7 @@ restart_flux(solver::Bound{<:PISO}) = solver.mdotf
 
 function setup(algorithm::PISO, state)
     (; model, config) = state
-    base = incompressible_setup(algorithm, state)
+    base = incompressible_setup(state; algorithm.ncorrectors)
     mesh = model.domain
     (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn) = base
     config = base.config
@@ -39,7 +39,7 @@ end
 
 constraints(solver::Bound{<:PISO}) = (solver.p,)
 predicted(solver::Bound{<:PISO}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
-derived!(solver::Bound{<:Union{SIMPLEFamily,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
+derived!(solver::Bound{<:Union{SIMPLEFamily,Coupled,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
 start!(solver::Bound{<:PISO}) = incompressible_start!(solver, solver.Uface)
 

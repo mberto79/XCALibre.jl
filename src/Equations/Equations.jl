@@ -8,7 +8,7 @@ using Printf
 using StaticArrays
 
 using XCALibre.Multithread
-using XCALibre.Multithread: unstash!
+using XCALibre.Multithread: Stash, stash!, unstash!
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
@@ -17,6 +17,7 @@ using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix
 using XCALibre.Discretise
 using XCALibre.Solve
+using XCALibre.Solve: solve_from_zero!, residual
 import XCALibre.Discretise: patch_flux
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
@@ -50,5 +51,6 @@ include("Equations_9_features.jl")
 include("Equations_10_mules.jl")
 include("Equations_12_system.jl")
 include("Equations_13_state.jl")
+include("Equations_14_coupling.jl")
 
 end

@@ -258,6 +258,32 @@ function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1, zone=false)
     [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, sim[:U].x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
+# steady channel on sheared cells with an outlet that reads the flow direction and a symmetry plane, whose rows differ in the
+# components of U
+const COUPLED_CHANNEL = test_mesh_2d(12, 8; lengths=(1.5, 1.0), jitter=0.2)
+function coupled_channel(tb, algorithm, relax)
+    m = backend_mesh(tb, COUPLED_CHANNEL)
+    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=0.01), domain=m)
+    solver(s, relax) = SolverSetup(; solver=s, preconditioner=Jacobi(), convergence=1e-10, relax, rtol=0.1, atol=1e-14, itmax=500)
+    config = Configuration(; algorithm, solvers=(U=solver(Bicgstab(), 0.8), p=solver(Cg(), relax)),
+        schemes=(U=Schemes(divergence=LinearUpwind()), p=Schemes()), initial=(U=[1.0, 0.0, 0.0], p=0.0),
+        boundaries=(U=[Dirichlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
+            p=[Zerogradient(:left), Dirichlet(:right, 3.0), Wall(:bottom), Symmetry(:top)]))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=400), output=nothing))
+    @test sim.status === :converged
+    (host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])), sim.clock.step
+end
+
+@testset "Coupled: the steady solution of SIMPLE in fewer passes" begin
+    on_backend(tb -> first(coupled_channel(tb, Coupled(), 1.0)); rtol=1e-7)
+    if TB.name === :cpu
+        ((U, p), passes), ((Uˢ, pˢ), passesˢ) = coupled_channel(TB, Coupled(), 1.0), coupled_channel(TB, SIMPLE(), 0.2)
+        @test maximum(norm, U .- Uˢ) < 1e-8 && maximum(abs, p .- pˢ) < 1e-8
+        @test passes < passesˢ
+        @test_throws "a `relax` of 1" coupled_channel(TB, Coupled(), 0.3)
+    end
+end
+
 const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
     if alg === :piso || TB.name !== :mpi && !(s isa Union{CrankNicolson,TRBDF2})]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
@@ -450,7 +476,7 @@ if TB.name === :cpu
     # the cell names give the solver each case runs: the parts propose it, or the case names it
     @testset "every fingerprint case runs the algorithm its name gives" begin
         today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
-            "piso" => PISO, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
+            "piso" => PISO, "coupled" => Coupled, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
             "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
         for (name, c) ∈ CELLS
             model, config, _ = c.case(TB; iterations=1, c.kw...)

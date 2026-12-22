@@ -61,7 +61,8 @@ function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     dt = eltype(flux.values)(clock.dt)
     (; phiw, phi, mask, pairs) = d
     a0, a = _old_weights(d.scheme, clock, typeof(dt))
-    C, M = _old_face_flux(d.coefficients, d, rDf, a0, a)
+    C, Mⁿ = _old_face_flux(d.coefficients, d, rDf, a0, a)
+    M = _add_stage_flux(d.sources, Mⁿ, d, rDf, a0, dt)
     @. phi.values = ifelse(mask, face_flux_weight(C, dt, a0)*(M/dt - phiw.values), zero(dt))
     @. flux.values += phi.values
     parents, partners = pairs
@@ -77,6 +78,9 @@ function _old_face_flux((_, _, faces, rhofs), d, rDf, a0, a)
     Base.broadcasted(old_face_coefficient, Ref(a), a0, c...),
         Base.broadcasted(OldSum(a), map((cₖ, ϕ) -> Base.broadcasted(*, cₖ, ϕ), c, _volume_fluxes(d.m0, rhofs, d.frame))...)
 end
+# and the rates of the flux at the stages before, Δt·source - a₀ṁⁿ
+_add_stage_flux(::Nothing, M, d, rDf, a0, dt) = M
+_add_stage_flux(s, M, d, rDf, a0, dt) = Base.broadcasted((M, r, q, m) -> M + r*(dt*q - a0*m), M, rDf.values, s.flux.values, only(d.m0).values)
 _volume_fluxes(m0, rhofs, frame) = map(ϕ -> _absolute(ϕ, frame), _volume_fluxes(m0, rhofs))
 _volume_fluxes(m0, ::Nothing) = map(m -> m.values, m0)
 _volume_fluxes(m0, rhofs) = map((m, ρ) -> Base.broadcasted(/, m.values, ρ.values), m0, rhofs)
@@ -105,21 +109,20 @@ ddt_coefficients!(mesh, ::Nothing, rD, rDf, BCs, clock) = nothing
 function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock)
     dt = eltype(rDf.values)(clock.dt)
     (; w, wf, phiw) = d
-    a = last(_old_weights(d.scheme, clock, typeof(dt)))
-    r = map(ρ -> ρ.values, d.rho0)
-    _old_momentum!(w.x.values, rD, a, r, map(U -> U.x.values, d.U0), dt)
-    _old_momentum!(w.y.values, rD, a, r, map(U -> U.y.values, d.U0), dt)
-    _old_momentum!(w.z.values, rD, a, r, map(U -> U.z.values, d.U0), dt)
+    _old_momentum!(d.sources, w, rD, d, last(_old_weights(d.scheme, clock, typeof(dt))), dt)
     interpolate!(mesh, wf, w)
     correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
     _face_coefficients!(mesh, d.coefficients, rD)
 end
 
-function _old_momentum!(w, rD, a, r, U, dt)
-    ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ, u), r, U)...)
-    @. w = rD.values*ρU/dt
+function _old_momentum!(::Nothing, w, rD, d, a, dt)
+    foreach(arrays(w), map(arrays, d.U0)...) do x, us...
+        ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ.values, u), d.rho0, us)...)
+        @. x = rD.values*ρU/dt
+    end
 end
+_old_momentum!(s, w, rD, d, a, dt) = foreach((x, b) -> (@. x = rD.values*b), arrays(w), arrays(s.momentum))
 
 # θ_f of the face memory e = ṁⁿ - (ρU)ⁿ_f·S, which evolves as e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt: Schur-stable
 # iff g·a₀ < 1 (a₀ = a₁ - |a₂|); with x = Δt/(a₀ρ_f·rD_f) < 1 only where the spatial a_P < 0, θ_f = x/(2 - x) gives

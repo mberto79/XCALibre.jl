@@ -25,7 +25,8 @@ rate(; region, result) = (s = region.numerics.time; Rate(s, nothing, nothing, re
 
 _bound(s, q, region) = (q, ntuple(k -> old(region, q, k), previous_levels(s)))
 _bound(::SteadyState, q, region) = (nothing, nothing)
-_rate_history(s, region, result) = keeps_rate(s) ? (keep_rate!(region, result); old(region, result)) : nothing
+_rate_history(s, region, result) = keeps_rate(s) ? keep_rate!(region, result) : nothing
+_rate_history(::MultistageScheme, region, result) = keep_rate!(region, result, zero(result))
 
 """
     ddt!(r)

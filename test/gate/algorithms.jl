@@ -258,8 +258,8 @@ function cavity(tb, dt, scheme, alg; tend=4.0, outer_loops=1, zone=false)
     [SVector(u, p) for (u, p) ∈ zip(gather_cells(tb, m, sim[:U].x.values), cpiso ? p .- sum(p)/length(p) : p)]
 end
 
-const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
-    if alg === :piso || TB.name !== :mpi && !(s isa CrankNicolson)]
+const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
+    if alg === :piso || TB.name !== :mpi && !(s isa Union{CrankNicolson,TRBDF2})]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
     outer_loops = scheme isa CrankNicolson ? 3 : 1
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg; outer_loops); rtol=alg === :piso ? 1e-8 : 1e-6)
@@ -280,7 +280,7 @@ if TB.name === :cpu
     # cells shrink fivefold along the flow, Linear convection, Courant number 1.2 in the smallest cells where a_P < V/Δt:
     # the face's old flux carried in full grew the face/cell mismatch by ≈ 1.3 per step (max|Ux| 1.3e8 after 500 steps);
     # BDF2 at θ_f = 1 or min(1, Δt/(ρ_f·rD_f)) too (max|Ux| 1e7, 2e6 after 500 steps)
-    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5))
+    @testset "Δt-consistent face flux stable on a graded mesh, $scheme" for scheme ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
         mesh = FOAM3D_mesh(pkgdir(XCALibre, "test/grids/OF_graded_channel/polyMesh"), scale=1)
         model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=mesh)
         bcs = (U=[Dirichlet(:inlet, [1.0, 0.0, 0.0]), Zerogradient(:outlet), Wall(:wall, [0.0, 0.0, 0.0]), Zerogradient(:top),

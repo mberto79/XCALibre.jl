@@ -14,8 +14,8 @@ using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
 import XCALibre.ModelFramework: setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
 using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
     allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
-using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source, next_rate,
-    previous_levels, AlphaScheme, step_alphas, advance
+using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, PredictedScheme, MultistageScheme, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source,
+    previous_levels, AlphaScheme, step_alphas, advance, stage_tableau, n_stages, tableau, next_rate, first_fraction, old_sum, OldSum
 using XCALibre.Solve
 using XCALibre.Calculate: surface_sum!
 using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive

@@ -281,11 +281,13 @@ function step!(sim::Simulation; dt=nothing)
     t0 = _device_time(sim)
     _launched(sim) do
         _held(sim) do
+            before = isnothing(dt) ? retry_state(sim) : nothing
             begin_step!(sim; dt)
-            for pass ∈ 1:sim.outer_loops
-                clock.pass = pass
-                isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(sim.region)
-                iterate!(solver)
+            solve_step!(sim)
+            tries = 1
+            while isnothing(dt) && !accept_step!(sim, before, tries)
+                tries += 1
+                solve_step!(sim)
             end
             end_step!(sim)
         end
@@ -299,6 +301,19 @@ function step!(sim::Simulation; dt=nothing)
         sim.status = _status(sim, flags, finite)
     end
     sim
+end
+
+# the passes of the algorithm, at each stage of the time scheme
+function solve_step!(sim::Simulation)
+    clock, solver = sim.clock, sim.algorithm
+    for stage ∈ 1:n_stages(sim.levels.scheme)
+        stage == 1 || next_stage!(sim.levels, clock, stage)
+        for pass ∈ 1:sim.outer_loops
+            clock.pass = pass
+            isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(sim.region)
+            iterate!(solver)
+        end
+    end
 end
 
 # Ctrl-C arriving inside `f` is held until `f` returns and noted, not thrown

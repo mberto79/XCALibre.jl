@@ -27,7 +27,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const old_levels::Vector{Pair} # field => its old level, made by old()
     const densities::Vector{Pair} # field => the coefficient ρ of its Time term: a midpoint step advances ρφ
     const given::Set{Symbol} # fields with an initial value from the case: their derived! is skipped at start-up
-    const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result) of a rate()
+    const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result, part) of a rate()
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
     const fluxes::Vector{AbstractField} # the restart data that are face fluxes, signed by the face orientation
@@ -152,14 +152,15 @@ conserved_density(r::Region, φ) = (i = findfirst(q -> q.first === φ, r.densiti
 
 # the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads, which
 # the driver fills at the start of each step from the old levels of `phi` and `rho` and the rate
-function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source)
-    restart_data!(r, name, rate)
+function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source; oriented=false)
+    restart_data!(r, name, rate; oriented)
     old(r, phi); old(r, rho)
     push!(r.rates, (; phi, rho, rate, source))
     nothing
 end
-# the result of a rate of an explicit quantity, evaluated at tⁿ⁺ᵅᵐ: the driver advances it to tⁿ⁺¹ with its old level
-keep_rate!(r::Region, result) = (old(r, result); push!(r.rates, (; result)); nothing)
+# the result of a rate of an explicit quantity and `part`, the rate before it that enters its evaluation: the old level the
+# driver advances the result with, or the driver's sum over the stages of a multi-stage step
+keep_rate!(r::Region, result, part=old(r, result)) = (old(r, result); push!(r.rates, (; result, part)); part)
 
 """
     output!(region, name, field)

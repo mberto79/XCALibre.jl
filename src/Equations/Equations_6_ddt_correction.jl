@@ -2,7 +2,7 @@
 
 # what ddt_correction! of a momentum equation reads, made at bind: old levels of its unknown, of its Time-term
 # coefficient and of its mass flux (`previous_levels` of the scheme), work arrays and the faces it corrects
-struct DdtCorrection{T,U,R,M,C,V,W,S,K,P,F}
+struct DdtCorrection{T,U,R,M,C,V,W,S,K,P,F,Q}
     scheme::T
     U0::U       # (old(U, 1), ...)
     rho0::R     # old levels of the Time coefficient
@@ -15,6 +15,7 @@ struct DdtCorrection{T,U,R,M,C,V,W,S,K,P,F}
     mask::K     # faces corrected: interior and the owning faces of connections
     pairs::P    # (owning, partner) face IDs of the connections; the partner takes -correction
     frame::F    # the frame flux the old fluxes are relative to (rotating zones), else nothing
+    sources::Q  # of a multi-stage scheme: the source arrays of ρU and of the flux at the stage, else nothing
 end
 
 _transient(::Nothing) = false
@@ -27,7 +28,8 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     s = Discretise.ddt_scheme(time_term.type)
     levels(φ) = ntuple(k -> old(region, φ, k), previous_levels(s))
     volume_flux, face_density = get(asked, :volume_flux, nothing), get(asked, :face_density, nothing)
-    m0 = levels(isnothing(volume_flux) ? find_term(Divergence, terms).flux : volume_flux)
+    flux = isnothing(volume_flux) ? find_term(Divergence, terms).flux : volume_flux
+    m0 = levels(flux)
     # volume fluxes take the face value of rD·ρᵏ, as H/a_P holds it: rD_f·ρ_f differs (density jumps, compressible flow)
     rhos = levels(time_term.flux)
     coefficients = isnothing(volume_flux) && isnothing(face_density) ? nothing :
@@ -42,5 +44,13 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     # wf and phi live inside one call (ddt_coefficients!, ddt_correction!); phiw is read by every corrector
     DdtCorrection(s, levels(U), rhos, m0, coefficients, VectorField(mesh),
         Calculate.face_work(region, U, mesh), FaceScalarField(mesh), Calculate.face_work(region, U.x, mesh), adapt(backend, mask),
-        (c.face, c.partner), frame_flux(region))
+        (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, U, flux))
+end
+
+# the flux as a quantity with a rate of its own beside that of ρU
+_stage_sources(s, region, name, U, flux) = nothing
+function _stage_sources(::MultistageScheme, region, name, U, flux)
+    source = zero(flux)
+    keep_rate!(region, Symbol(name, :_flux_ddt0), flux, ConstantScalar(one(eltype(flux.values))), zero(flux), source; oriented=true)
+    (; momentum=only(r.source for r ∈ region.rates if hasproperty(r, :phi) && r.phi === U), flux=source)
 end

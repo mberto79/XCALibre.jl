@@ -44,11 +44,43 @@ function courant_rate!(rate, c::FluxCourant, model)
     foreach_cell(i -> rate[i] = cell_weight(c, i)*rate[i]/(2*V[i]), rate)
 end
 
+# NEW SECTION: the error of a step
+
+# the last error estimate of a multi-stage scheme over the tolerance of `Adaptive`, that of the step before, and the step
+# it belongs to; an estimate of size O(Δt^order)
+mutable struct ErrorControl{T}
+    const tolerance::T
+    const order::Int
+    error::T
+    previous::T
+    dt::T
+    rejected::Int
+end
+error_control(mode, scheme, T) = nothing
+function error_control(a::Adaptive, scheme, T)
+    isfinite(a.tolerance) || return nothing
+    a.tolerance > 0 || throw(ArgumentError("Adaptive: `tolerance` must be positive, got $(a.tolerance)"))
+    scheme isa MultistageScheme || throw(ArgumentError("Adaptive(tolerance=...) needs a time scheme that estimates the error of " *
+        "a step, TRBDF2(), ESDIRK3() or ESDIRK4(); got $(nameof(typeof(scheme)))"))
+    ErrorControl{T}(a.tolerance, tableau(scheme).order, zero(T), zero(T), zero(T), 0)
+end
+# the step the last error allows, the proportional-integral controller of Kennedy and Carpenter; as it is without an error
+max_error_step(::Nothing) = Inf
+max_error_step(e::ErrorControl{T}) where T = iszero(e.error) ? T(Inf) :
+    e.dt*T(0.9)*e.error^T(-0.7/e.order)*(iszero(e.previous) ? e.error : e.previous)^T(0.4/e.order)
+# the smaller step of a rejected one
+retry_step(e::ErrorControl{T}, a::Adaptive) where T = e.dt*clamp(T(0.9)*e.error^T(-1/e.order), T(a.min_shrink), T(0.9))
+
+_error_state(::Nothing) = (0.0, 0.0, 0.0)
+_error_state(e::ErrorControl) = (e.error, e.previous, e.dt)
+_restore_error!(::Nothing, state) = nothing
+_restore_error!(e::ErrorControl, state) = ((e.error, e.previous, e.dt) = state; nothing)
+
 # NEW SECTION: time-step control
 
 # `dt` is the global time step (the time increment under LocalTimeStepping); `rate` holds the cell
 # time steps under LTS.
-mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
+mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N,E}
     const criteria::C
     const limits::L
     const mode::A
@@ -61,12 +93,13 @@ mutable struct TimeStepControl{C<:Tuple,L<:Tuple,A,V<:AbstractVector,TF<:Real,N}
     mean::Bool # volume means too, for a bound Courant monitor (one all-reduce more per step)
     mean_courant::NTuple{N,TF}
     const volume::TF # of the owned cells of every rank
+    const error::E # ErrorControl of a multi-stage scheme, or nothing
 end
 
 # explicit: dt never held above the stability limit by min_shrink, LTS allowed; monitor=false: no Courant numbers
 # under a fixed dt; dt: the clock's step, so a rebound run continues it
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
-        monitor::Bool=true)
+        monitor::Bool=true, scheme=nothing)
     _check_mode(mode, criteria, limits, explicit)
     TF = value_type(model.domain)
     mesh = model.domain
@@ -74,7 +107,8 @@ function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple
     dt = TF(dt)
     zs = map(_ -> zero(TF), criteria)
     volume = global_sum(sum(owned(mesh, mesh.cells.volume)), mesh)
-    ctrl = TimeStepControl(criteria, limits, mode, explicit, monitor, rate, dt, zs, zs, false, zs, volume)
+    ctrl = TimeStepControl(criteria, limits, mode, explicit, monitor, rate, dt, zs, zs, false, zs, volume,
+        error_control(mode, scheme, TF))
     _limit_dt!(ctrl, model)
     return ctrl
 end
@@ -88,10 +122,11 @@ function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
 end
 
 # the step and the Courant numbers it was set from are carried to the next step
-checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant, c.mean_courant)
+checkpoint_state(c::TimeStepControl) = (; c.dt, c.max_rate, c.courant, c.mean_courant, error=_error_state(c.error))
 function restore_state!(c::TimeStepControl, data::NamedTuple)
     c.dt, c.max_rate, c.courant = data.dt, data.max_rate, data.courant
     c.mean_courant = get(data, :mean_courant, c.mean_courant) # older checkpoints hold none
+    haskey(data, :error) && _restore_error!(c.error, data.error)
     nothing
 end
 
@@ -133,11 +168,12 @@ end
 
 
 update_dt!(ctrl, ::Nothing, model, iteration) = nothing
-update_dt!(ctrl::TimeStepControl{Tuple{}}, ::Adaptive, model, iteration) = nothing # model limits only
 
 function update_dt!(ctrl, a::Adaptive, model, iteration)
+    isempty(ctrl.criteria) && isnothing(ctrl.error) && return nothing # model limits only
     TF = typeof(ctrl.dt)
-    factor = minimum(map((c, Co) -> TF(target_courant(c, a)) / (Co + eps(TF)), ctrl.criteria, ctrl.courant))
+    factor = minimum(map((c, Co) -> TF(target_courant(c, a)) / (Co + eps(TF)), ctrl.criteria, ctrl.courant); init=TF(a.max_grow))
+    factor = min(factor, TF(max_error_step(ctrl.error)/ctrl.dt))
     shrink = ctrl.explicit ? zero(TF) : TF(a.min_shrink)
     set_time_step!(ctrl, ctrl.dt * clamp(factor, shrink, TF(a.max_grow)))
 end
@@ -213,7 +249,7 @@ function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
     limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
     A = typeof(s.params)
     TimeStepControl(courant_criteria(s), s.region.models; mode, limits, explicit=explicit(A),
-        monitor=!explicit(A), dt=s.region.clock.dt)
+        monitor=!explicit(A), dt=s.region.clock.dt, scheme=time_scheme(s.region.numerics, true))
 end
 
 # the step after this one, from its Courant numbers and the limits; an explicit algorithm sets its own as a step starts
@@ -225,6 +261,37 @@ _next_time_step!(c::TimeStepControl, s) = explicit(typeof(s.params)) ||
 step_dt(s::Bound{<:AbstractAlgorithm}) = _step_dt(s.dt_control, s.region.clock)
 _step_dt(::Nothing, clock) = nothing
 _step_dt(c::TimeStepControl, clock) = landed_step(c, clock)
+
+const MAX_TRIES = 10
+# whether the error of the step is within the tolerance of its control; if not, the step is started again with a smaller Δt
+accept_step!(sim::Simulation, before, tries) = _accept_step!(error_control(sim), sim, before, tries)
+_accept_step!(::Nothing, sim, before, tries) = true
+function _accept_step!(e::ErrorControl, sim, before, tries)
+    c = sim.clock
+    last_error, e.dt = e.error, c.dt
+    e.error = step_error(sim.levels, c, _mesh(sim))/e.tolerance
+    ctrl = sim.algorithm.dt_control
+    dt = retry_step(e, ctrl.mode)
+    e.error > 1 && tries == MAX_TRIES && _report_rank(sim) && @warn "step $(c.step): the estimated error stays above the tolerance " *
+        "after $tries smaller steps; are the linear solves converged well below it?" maxlog=1
+    if !(e.error > 1) || tries == MAX_TRIES # a non-finite error is that of a run about to stop
+        e.previous = last_error
+        return true
+    end
+    e.error = last_error
+    e.rejected += 1
+    set_time_step!(ctrl, dt)
+    restart_step!(sim.levels, c, dt)
+    bcs = region_boundaries(sim.region)
+    restore_boundary_states!(bcs, before)
+    begin_boundaries_step!(bcs, c)
+    false
+end
+error_control(sim::Simulation) = _error_control(sim.algorithm.dt_control)
+_error_control(::Nothing) = nothing
+_error_control(c::TimeStepControl) = c.error
+# what a step changes as it begins, for a step that may be taken again: the states of the boundary conditions
+retry_state(sim) = isnothing(error_control(sim)) ? nothing : deepcopy(boundary_states(region_boundaries(sim.region)))
 
 # NEW SECTION: steady runs
 

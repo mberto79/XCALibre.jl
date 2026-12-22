@@ -117,11 +117,16 @@ _set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_precondit
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
 
 """
-    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2)
+    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf)
 
 A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
 `max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
 `min_shrink` is not applied by an explicit algorithm (Godunov), whose step never exceeds its stability limit.
+
+`tolerance`, with a multi-stage time scheme (`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`), also holds the estimated error of a step:
+for each unknown with a time derivative its root mean square over that of the unknown, the largest of them. A step above the
+tolerance is taken again with a smaller Δt. `max_courant=Inf` leaves the step to the error alone. The linear solves need
+tolerances well below it.
 """
 struct Adaptive{T,F<:Real} <: AbstractTimeStepping
     initial::T
@@ -129,9 +134,10 @@ struct Adaptive{T,F<:Real} <: AbstractTimeStepping
     max_alpha_courant::F
     min_shrink::F
     max_grow::F
+    tolerance::F
 end
-Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2) =
-    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow)...)
+Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf) =
+    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow, tolerance)...)
 
 # The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
 # and can be passed to GPU kernels.

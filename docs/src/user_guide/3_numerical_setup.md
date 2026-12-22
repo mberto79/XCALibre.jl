@@ -28,6 +28,8 @@ print_tree(AbstractScheme) # hide
 | CrankNicolson | Second order midpoint scheme (implicit), undamped: `CrankNicolson()` |
 | GeneralizedAlpha | Second order generalized-α scheme (implicit): `GeneralizedAlpha(ρ∞)` damps the highest frequencies by ρ∞ per step |
 | BDF2 | Second order backward differentiation (implicit), damps stiff modes |
+| TRBDF2 | Second order in two implicit stages, damps stiff modes; estimates the error of a step |
+| ESDIRK3, ESDIRK4 | Third and fourth order in three and five implicit stages, damp stiff modes; estimate the error of a step |
 
 `CrankNicolson()` and `GeneralizedAlpha(ρ∞)` solve each step at ``t^{n+\alpha_f}``: every unknown, the equation of state, boundary values and sources are evaluated there, and the step ends by advancing each field to the new time level,
 
@@ -43,13 +45,25 @@ print_tree(AbstractScheme) # hide
 \left(\frac{\partial \rho\phi}{\partial t}\right)^{n+1} = \frac{1}{\Delta t^n}\left(\frac{1 + 2r}{1 + r}(\rho\phi)^{n+1} - (1 + r)(\rho\phi)^n + \frac{r^2}{1 + r}(\rho\phi)^{n-1}\right).
 ```
 
-- `PISO`, `CPISO` and transient `HeatConduction` accept the three second-order schemes; the other algorithms refuse them with an `ArgumentError`, and one scheme serves every field.
-- The first time step of a run, also after a `restart` from written results, is a backward-Euler step; a second `run!` and a restart from a checkpoint continue the history.
+`TRBDF2()`, `ESDIRK3()` and `ESDIRK4()` take a step in ``s`` implicit stages with one diagonal coefficient ``\gamma``. The outer passes are repeated at the time ``t^n + c_k\Delta t`` of each stage, so every equation, boundary value, source and model takes its stage values, and the last stage is the solution at ``t^{n+1}``:
+
+```math
+(\rho\phi)_k = (\rho\phi)^n + \Delta t\left(\sum_{j<k} a_{kj} F_j + \gamma F_k\right), \qquad F = \frac{\partial \rho\phi}{\partial t}, \quad F_1 = F^n.
+```
+
+- A step costs as many solves as it has stages (2, 3, 5) times `outer_loops`. `TRBDF2()` has about a sixth of the error of `BDF2()` at the same time step in an advected vortex.
+- The coefficients an equation takes from the last solution (the convecting flux, eddy viscosity) gain one order per outer pass: `TRBDF2()` keeps second order with one pass in `PISO`, `ESDIRK3()` needs `Runtime(outer_loops=2)` and `ESDIRK4()` 3 for their order in a nonlinear flow.
+- Each has an embedded solution of another order; their difference estimates the error of the step. `Adaptive(initial=Δt, tolerance=1e-4)` chooses the time step by it: a step whose error exceeds the tolerance is taken again with a smaller ``\Delta t``, and the run report counts them. The error is relative to the root mean square of each unknown, the largest counts, and the smaller of this step and that of `max_courant` is taken (`max_courant=Inf` for the error alone). Give the linear solvers tolerances well below it.
+
+All schemes above first order share these properties:
+
+- `PISO`, `CPISO` and transient `HeatConduction` accept them; the other algorithms refuse them with an `ArgumentError`, and one scheme serves every field.
+- The first time step of a run, also after a `restart` from written results, is a backward-Euler step (a multi-stage scheme takes one of its own order that needs no rate); a second `run!` and a restart from a checkpoint continue the history.
 - Terms treated explicitly (the convecting face flux, the eddy viscosity, the lagged coefficients of the turbulence equations) are extrapolated to the evaluation time from the two previous steps.
 - Incompressible pressure is a constraint, not a state: `PISO` keeps it at ``t^{n+\alpha_f}`` for the next step and writes ``p^{n+1}`` from its two last midpoint values. In `CPISO` pressure is a state and is advanced with the rest; `CrankNicolson()` leaves its stiff acoustic modes undamped, so `GeneralizedAlpha(ρ∞ < 1)` or `BDF2()` suits low-Mach compressible runs.
 - `CPISO` couples energy and pressure within each outer pass (the energy equation is solved after the pressure, with the continuity density), so 2 outer passes (`Runtime(outer_loops=2)`) give second order in an acoustic wave; with `SensibleEnthalpy` in a flow at Mach 0.3, 3 to 4 passes are needed.
 - `relax` below 1 changes the equations solved in each step and lowers the order.
-- With `dt=Adaptive(...)`, let the time step change gradually (`max_grow` and `min_shrink` close to 1).
+- With `dt=Adaptive(...)`, let the time step change gradually under `BDF2()` (`max_grow` and `min_shrink` close to 1); the multi-stage schemes take any change of step.
 ---
 #### Laplacian schemes
 

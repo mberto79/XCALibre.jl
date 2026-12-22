@@ -17,7 +17,7 @@ built_on(::Type{<:PISO}) = :flow
 accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
-supports(::Type{<:PISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
+supports(::Type{<:PISO}, ::PredictedScheme) = true
 restart_flux(solver::Bound{<:PISO}) = solver.mdotf
 
 function setup(algorithm::PISO, state)

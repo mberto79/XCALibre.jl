@@ -160,7 +160,7 @@ built_on(::Type{ModelLoop}) = nothing
 slots(::Type{ModelLoop}) = _SLOT_ORDER
 setup(::ModelLoop, state) = (;)
 iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
-supports(::Type{ModelLoop}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
+supports(::Type{ModelLoop}, ::PredictedScheme) = true
 restart_flux(::Bound{ModelLoop}) = nothing
 
 # NEW SECTION: binding models

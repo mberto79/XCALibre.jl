@@ -39,7 +39,7 @@ function face_density!(solver)
     @. solver.model.material.rhof.values = _density(solver.Psif.values*solver.pf.values)
 end
 
-supports(::Type{<:CPISO}, ::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = true
+supports(::Type{<:CPISO}, ::PredictedScheme) = true
 
 start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
 

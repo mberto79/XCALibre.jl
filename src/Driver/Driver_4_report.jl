@@ -75,6 +75,8 @@ function _footer(sim)
     eq = sim.log.seconds
     wall > 0 && println(io, "time   equations ", round(Int, 100min(eq/wall, 1)), "% · other ",
         round(Int, 100max(1 - eq/wall, 0)), "%")
+    e = isnothing(sim.algorithm.dt_control) ? nothing : sim.algorithm.dt_control.error
+    isnothing(e) || println(io, "steps  ", e.rejected, " taken again with a smaller Δt for the error tolerance")
     _output_on(sim) && println(io, "files  log.txt · residuals.csv · case.json")
     String(take!(io))
 end

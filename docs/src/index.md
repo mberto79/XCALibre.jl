@@ -73,7 +73,7 @@ The list of turbulence models available is expected to expand. The following tur
 * LeastSquares - inverse-distance weighted least-squares gradient scheme, exact for linear fields on skewed meshes
 * SteadyState - dummy scheme used to dispatch solvers for operation in steady mode
 * Euler - first order semi-implicit time scheme
-* CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation (PISO, CPISO, transient HeatConduction)
+* CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, transient HeatConduction)
 
 ### Simple API for transport equations
 

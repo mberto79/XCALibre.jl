@@ -7,7 +7,7 @@ export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
 export Orthogonal, Corrected, NoLimiter
-export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2
+export SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, MultistageScheme, TRBDF2, ESDIRK3, ESDIRK4
 export Gauss, Midpoint, LeastSquares
 
 # SUPPORTED DISCRETISATION SCHEMES 
@@ -262,6 +262,39 @@ two old levels and no rate; the first time step of a run is a backward-Euler ste
 """
 struct BDF2 <: TimeScheme end
 
+"""
+    MultistageScheme
+
+A time scheme of several implicit stages per step (ESDIRK): the driver repeats the outer passes at the time of each
+stage, so every equation, condition and model takes its stage values, and the last stage is the solution at tⁿ⁺¹.
+`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`; one of your own is a subtype with `tableau(scheme)`, `starting_tableau(scheme)`
+and `stage_diagonal(scheme)`.
+"""
+abstract type MultistageScheme <: TimeScheme end
+
+"""
+    TRBDF2()
+
+The trapezoidal rule to tⁿ + (2 - √2)Δt, then BDF2 to tⁿ⁺¹ (Bank et al.; Hosea and Shampine): two implicit stages with
+one diagonal, second order, L-stable. Its third-order companion estimates the error of the step, which
+`Adaptive(tolerance=...)` keeps within a tolerance.
+"""
+struct TRBDF2 <: MultistageScheme end
+
+"""
+    ESDIRK3()
+    ESDIRK4()
+
+The implicit schemes ARK3(2)4L[2]SA and ARK4(3)6L[2]SA of Kennedy and Carpenter: three and five implicit stages with one
+diagonal, third and fourth order, L-stable, each with an estimate of the error of the step (`Adaptive(tolerance=...)`).
+Coefficients an equation lags converge by one order per outer pass: `Runtime(outer_loops=2)` for third order in a
+nonlinear flow, 3 for fourth. The pressure of an incompressible flow falls to second order where a boundary velocity varies
+in time.
+"""
+struct ESDIRK3 <: MultistageScheme end
+@doc (@doc ESDIRK3)
+struct ESDIRK4 <: MultistageScheme end
+
 # a₀ρ(φ - φ⁰)/Δt about a level φ⁰ of the step: the implicit part of a quantity linearised in φ
 struct Increment{S<:TimeScheme} <: TimeScheme
     scheme::S
@@ -274,7 +307,9 @@ struct LinearExtrapolation end
 
 # what the driver keeps for a time scheme: the predictor of explicitly read fields and the number of old levels
 predictor(scheme) = nothing
-predictor(::Union{CrankNicolson,GeneralizedAlpha,BDF2}) = LinearExtrapolation()
+# the schemes above first order: the explicitly read fields are predicted
+const PredictedScheme = Union{CrankNicolson,GeneralizedAlpha,BDF2,MultistageScheme}
+predictor(::PredictedScheme) = LinearExtrapolation()
 previous_levels(scheme) = 1
 previous_levels(::SteadyState) = 0
 previous_levels(::BDF2) = 2

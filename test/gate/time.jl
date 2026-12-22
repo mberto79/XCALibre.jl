@@ -1,6 +1,6 @@
-# Time: dt-mode contract of TimeStepControl on every backend; Crank-Nicolson and BDF2 order 2 (conduction, PISO k-omega,
+# Time: dt-mode contract of TimeStepControl on every backend; the design order of every time scheme (conduction, PISO k-omega,
 # variable steps, moving wall, cpiso! acoustics, advected Taylor-Green vortex; skewed impulsive cavity bounded), godunov!
-# local time stepping, off the CPU equal to serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
+# local time stepping, the error estimate and rejected steps of the multi-stage schemes, off the CPU equal to serial; Clock, Runtime forms, steady checks and set-up errors on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
@@ -166,29 +166,33 @@ if TB.name === :cpu
     end
 end
 
-# NEW SECTION: Crank-Nicolson and BDF2 order 2 (off the CPU, the coarsest run equals serial)
+# NEW SECTION: design order of the time schemes (off the CPU, the coarsest run equals serial)
 # 1-D conduction, zero-gradient ends: cos(πx) is an exact eigenvector of the cell-centred Laplacian, so
 # T = 1 + cos(πx)exp(λₕt) is the exact semi-discrete solution
 const HEAT = test_mesh_2d(20, 1; lengths=(1.0, 0.1))
 const HEAT_λ = -(2 - 2cos(pi/20))*20^2
 heat0(x, y, z) = 1 + cos(pi*x)
 
-function heat(tb, dt, scheme; tend=0.05, rho=1.0, cp=1.0, kappa=1.0)
+function heat(tb, dt, scheme; tend=0.05, kw...)
+    sim = run!(heat_sim(tb, dt, scheme; iterations=round(Int, tend/dt), kw...))
+    host_cells(tb, sim.region.domain, sim[:T])
+end
+function heat_sim(tb, dt, scheme; iterations, rho=1.0, cp=1.0, kappa=1.0, boundaries=patch_bcs(HEAT, Zerogradient))
     m = backend_mesh(tb, HEAT)
     model = Physics(time=Transient(), material=ConductingSolid(; rho, cp, kappa), energy=Conduction(), domain=m)
     config = Configuration(solvers=(T=cn_tight(Cg()),), schemes=(T=Schemes(),), time=scheme,
-        boundaries=(T=patch_bcs(HEAT, Zerogradient),), initial=(T=x -> heat0(x...),))
-    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
-    host_cells(tb, m, sim[:T])
+        boundaries=(T=boundaries,), initial=(T=x -> heat0(x...),))
+    Simulation(model, config; runtime=Runtime(; iterations, dt), output=nothing)
 end
 
-@testset "$scheme conduction: decay rate and order" for scheme ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
+@testset "$scheme conduction: decay rate and order" for (scheme, order) ∈ ((CrankNicolson(), 2), (GeneralizedAlpha(0.5), 2),
+        (BDF2(), 2), (TRBDF2(), 2), (ESDIRK3(), 3), (ESDIRK4(), 4))
     T1 = on_backend(tb -> heat(tb, 0.005, scheme); rtol=1e-8)
     if TB.name === :cpu
         xc = [c[1] for c ∈ HEAT.cells.centre]
         exact = 1 .+ cos.(pi .* xc) .* exp(HEAT_λ*0.05)
         T2 = heat(TB, 0.0025, scheme)
-        @test cn_order([maximum(abs.(T .- exact)) for T ∈ (T1, T2)]) ≈ 2 atol=0.1
+        @test cn_order([maximum(abs.(T .- exact)) for T ∈ (T1, T2)]) ≈ order atol=0.1
         # the amplitude decays as exp(λₕ t_eff): t_eff/t is 2 if a step advances by 2Δt
         amp = sum((T2 .- 1) .* cos.(pi .* xc))/sum(cos.(pi .* xc).^2)
         @test log(amp)/(HEAT_λ*0.05) ≈ 1 atol=1e-3
@@ -227,7 +231,8 @@ end
 shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); host_cells(tb, sim.region.domain, sim[:U])) # from nut = 0
 
 # the midpoint form loses some order across the abrupt step changes of Steps(dt) (ratios 2, 1.5, ...)
-@testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈ on_device(((CrankNicolson(), 1.8), (BDF2(), 1.9)), 1)
+@testset "$scheme PISO: k-omega, variable steps, moving wall" for (scheme, order) ∈
+        on_device(((CrankNicolson(), 1.8), (BDF2(), 1.9), (TRBDF2(), 1.9)), 1)
     U1 = on_backend(tb -> shear_wave(tb, 0.05, scheme); rtol=1e-6)
     if TB.name === :cpu
         @test self_order(U1, shear_wave(TB, 0.025, scheme), shear_wave(TB, 0.0125, scheme)) > order
@@ -244,7 +249,7 @@ end
 # PISO, advected Taylor-Green vortex in a periodic box: convection and pressure coupling (the face flux predicted to
 # tⁿ⁺¹ and ddt_correction!), constant and varying steps; both end at t = 0.24
 const TG = test_mesh_2d(24, 24)
-function tgv(tb, dt, scheme, steps)
+function tgv(tb, dt, scheme, steps, outer_loops=1)
     pairs = [(:left, :right), (:bottom, :top)]
     m = backend_mesh(tb, TG; periodic_patches=pairs)
     pp = [Periodic(a, b) for (a, b) ∈ pairs]
@@ -252,20 +257,22 @@ function tgv(tb, dt, scheme, steps)
     config = Configuration(algorithm=PISO(pref=0.0), time=scheme, solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
         schemes=(U=Schemes(), p=Schemes()), boundaries=(U=pp, p=pp),
         initial=(U=x -> SVector(1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0), p=0.0))
-    sim = run!(Simulation(model, config; runtime=Runtime(iterations=round(Int, 0.24/dt), dt=steps ? Steps(dt) : dt),
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, 0.24/dt), dt=steps ? Steps(dt) : dt, outer_loops),
         output=nothing))
     host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])
 end
 
-# CrankNicolson p reaches order 1.26 only under varying steps (journal); it is run at constant steps
-@testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps" for (scheme, steps) ∈
-        on_device(((CrankNicolson(), false), (GeneralizedAlpha(0.5), false), (BDF2(), false), (BDF2(), true)), 4)
-    r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps); rtol=1e-6)
+# CrankNicolson p reaches order 1.26 only under varying steps (journal); it is run at constant steps. The coefficients the
+# momentum equation lags gain an order per pass
+@testset "$scheme PISO: advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps, order $order" for (scheme, steps, order) ∈
+        on_device(((CrankNicolson(), false, 2), (GeneralizedAlpha(0.5), false, 2), (BDF2(), false, 2), (BDF2(), true, 2),
+            (TRBDF2(), true, 2), (ESDIRK3(), false, 3)), (4, 5))
+    r1 = on_backend(tb -> tgv(tb, 0.04, scheme, steps, order - 1); rtol=1e-6)
     if TB.name === :cpu
         # levels Δt/2, Δt/4, Δt/8: the pair (Δt, Δt/2) is pre-asymptotic for BDF2 U at constant steps (1.89, then 1.94)
-        r = [tgv(TB, dt, scheme, steps) for dt ∈ (0.02, 0.01, 0.005)]
+        r = [tgv(TB, dt, scheme, steps, order - 1) for dt ∈ (0.02, 0.01, 0.005)]
         for k ∈ 1:2 # U, p
-            @test self_order((x[k] for x ∈ r)...) > 1.9
+            @test self_order((x[k] for x ∈ r)...) > order - 0.1
         end
     end
 end
@@ -288,7 +295,7 @@ function cavity(tb, scheme; n=100)
 end
 
 @testset "PISO $scheme: skewed impulsive cavity, bounded, no alternating pressure" for scheme ∈
-        on_device((BDF2(), CrankNicolson(), GeneralizedAlpha(0.5)), ())
+        on_device((BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2()), ())
     U, p, alternation = on_backend(tb -> cavity(tb, scheme); rtol=1e-6)
     @test maximum(u -> abs(u[1]), U) < 0.7 && maximum(abs, p) < 1.0 && only(alternation) < 2
 end
@@ -309,6 +316,57 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
+end
+
+# NEW SECTION: the error of a step
+# the second-order solution against the companion of third: C Δt³, and 3/4 of it against two steps of Δt/2
+TB.name === :cpu && @testset "TRBDF2: the estimated error against step doubling, order 3" begin
+    errors = map((0.01, 0.005)) do dt
+        sim = start_run!(heat_sim(TB, Adaptive(initial=dt, tolerance=1.0, max_grow=1.0), TRBDF2(); iterations=100))
+        step!(sim); step!(sim) # the first step of a run has no estimate
+        s = snapshot(sim)
+        step!(sim)
+        T = copy(sim[:T].values)
+        estimate = sim.algorithm.dt_control.error.error
+        restore!(sim, s)
+        step!(sim; dt=dt/2); step!(sim; dt=dt/2)
+        @test estimate ≈ 4/3*norm(T - sim[:T].values)/norm(T) rtol=0.02
+        finish!(sim)
+        estimate
+    end
+    @test log2(errors[1]/errors[2]) ≈ 3 atol=0.2
+end
+
+# the left end heats up within 0.002 at t = 0.03: steps are rejected there and none leaves a trace, as the accepted steps
+# taken alone give the same end; tolerance 1e-3 of ‖T‖
+pulse(x, t, i) = 2 + 3*tanh((t - 0.03)/0.002)
+heated() = [DirichletFunction(:left, pulse), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+@testset "adaptive steps by the estimated error: rejected steps leave no trace" begin
+    adaptive_heat(tb) = heat_sim(tb, Adaptive(initial=1e-3, tolerance=1e-3), TRBDF2(); iterations=40, boundaries=heated())
+    T, dts = on_backend(; rtol=1e-8) do tb
+        sim, times = start_run!(adaptive_heat(tb)), [0.0]
+        while sim.status === :running; step!(sim); push!(times, sim.clock.time); end
+        finish!(sim)
+        @test sim.algorithm.dt_control.error.rejected > 0
+        host_cells(tb, sim.region.domain, sim[:T]), diff(times)
+    end
+    @test minimum(dts[10:end]) < maximum(dts)/5
+    if TB.name === :cpu
+        sim = start_run!(adaptive_heat(TB))
+        foreach(dt -> step!(sim; dt), dts)
+        @test finish!(sim)[:T].values ≈ T rtol=1e-9
+        sim = start_run!(adaptive_heat(TB))
+        while iszero(sim.algorithm.dt_control.error.rejected); step!(sim); end
+        s = snapshot(sim) # right after a rejected step
+        T1, T2 = map(1:2) do _
+            restore!(sim, s)
+            for _ ∈ 1:10; step!(sim); end
+            copy(sim[:T].values)
+        end
+        @test T1 == T2
+        finish!(sim)
+        @test_throws "estimates the error" heat_sim(TB, Adaptive(initial=1e-3, tolerance=1e-3), BDF2(); iterations=1)
+    end
 end
 
 const STORE = test_mesh_2d(4, 1)
@@ -472,8 +530,8 @@ function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy; mach=0.0
 end
 
 @testset "$scheme cpiso! $energy: acoustic wave at Mach $mach, outer_loops = $outer" for (scheme, energy, mach, outer) ∈
-        on_device([(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
-            for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)], (1, 6))
+        on_device([[(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
+            for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)]; (TRBDF2(), SensibleEnthalpy, 0.3, 4)], (1, 6))
     r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy; mach); rtol=1e-8)
     if TB.name === :cpu
         r2, r4 = (acoustic(TB, AC_DT/k, scheme, outer, energy; mach) for k ∈ (2, 4))

@@ -48,18 +48,30 @@ function _levels(region, o)
     isnothing(i) ? (o,) : (o, _levels(region, region.old_levels[i].second)...)
 end
 
-# the rate a Time term keeps (per component) and the source array its assembly reads, with the arrays of ρφ and its
-# old level they are made from
+# the rates a Time term keeps (per component, that of the step before and those of the stages of a multi-stage step) and
+# the source array its assembly reads, with the arrays of ρφ and its old level they are made from
 struct RateLevel{Q,R,QO,RO,D,B}
     q::Q
     rho::R
     q0::QO
     rho0::RO
-    rate::D
+    rates::D
     source::B
 end
-RateLevel(region, r) = RateLevel(arrays(r.phi), r.rho, arrays(old(region, r.phi)), old(region, r.rho),
-    arrays(r.rate), arrays(r.source))
+function RateLevel(region, r, stages)
+    rates = (arrays(r.rate), ntuple(_ -> arrays(zero(r.rate)), stages - 1)...)
+    RateLevel(arrays(r.phi), r.rho, arrays(old(region, r.phi)), old(region, r.rho),
+        ntuple(c -> map(d -> d[c], rates), length(first(rates))), arrays(r.source))
+end
+
+# the rates of an explicit quantity (`rate(q)`) at the stages of a multi-stage step, and their sum its evaluation reads
+struct ResultLevel{R,D}
+    result::R
+    rates::D # the first the old level of the result
+    part::R
+end
+ResultLevel(region, r, stages) = ResultLevel(r.result.values,
+    (old(region, r.result).values, ntuple(_ -> zero(r.result).values, stages - 1)...), r.part.values)
 
 # a field an algorithm solves as a constraint (incompressible pressure): under a midpoint scheme it stays at tⁿ⁺ᵅᶠ
 # from step to step, `before` holding it there while the field holds the value written at tⁿ⁺¹
@@ -75,34 +87,40 @@ function ConstraintLevel(region::Region, f)
 end
 
 # a region's levels, built at bind; `derive()` after a midpoint advance; `t_end` is tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
-struct TimeLevels{S,L,R,C,I,T}
+struct TimeLevels{S,L,R,D,C,I,T}
     scheme::S
     levels::L      # one per field with an old level: shifted, predicted from the second step on
-    sources::R     # the rates of a midpoint scheme
+    sources::R     # the rates of the Time terms, under a scheme that keeps them
+    results::D     # those of explicit quantities, under a multi-stage scheme
     constraints::C # held at tⁿ⁺ᵅᶠ, written at tⁿ⁺¹
     derive::I
     t_end::T
+    t_start::T
 end
 
 function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints=())
     scheme = time_scheme(region.numerics, transient)
-    t_end = Ref(region.clock.time)
-    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), nothing, t_end)
+    t_end, t_start = Ref(region.clock.time), Ref(region.clock.time)
+    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), (), nothing, t_end, t_start)
     p = predictor(scheme)
     # an explicit equation starts from φⁿ and ends at tⁿ⁺¹: its unknown is neither predicted nor advanced
     explicit = Base.IdSet{Any}(e.unknown for e ∈ region.equations if e isa Equation && !isnothing(e.stepper))
+    isempty(explicit) || n_stages(scheme) == 1 || throw(ArgumentError("$(nameof(typeof(scheme))) solves each step in stages; " *
+        "an equation with an explicit `integrator` steps over the whole of it: use another time scheme"))
     listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(arrays(q.first)) && q.first ∉ explicit)
     extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range)), listed)
     rates = Tuple(r.result for r ∈ region.rates if !hasproperty(r, :source))
     deeper = Base.IdSet{Any}(q.second for q ∈ region.old_levels) # levels of another field shift with it
     kept = Tuple(OldLevel(region, f; alpha=f ∈ explicit ? Val(:end) : any(r -> r === f, rates) ? Val(:m) : Val(:f)) for (f, _) ∈ region.old_levels
         if f ∉ deeper && !any(q -> q.first === f, listed))
-    sources = Tuple(RateLevel(region, r) for r ∈ region.rates if hasproperty(r, :source))
+    M = n_stages(scheme)
+    sources = Tuple(RateLevel(region, r, M) for r ∈ region.rates if hasproperty(r, :source))
+    results = Tuple(ResultLevel(region, r, M) for r ∈ region.rates if M > 1 && hasproperty(r, :result))
     held = scheme isa AlphaScheme ? map(f -> ConstraintLevel(region, f), constraints) : ()
     # a field advanced as ρφ reads ρ at tⁿ⁺ᵅᶠ: it goes before ρ
     levels = (extrapolated..., kept...)
-    TimeLevels(scheme, (filter(l -> !isnothing(l.rho), levels)..., filter(l -> isnothing(l.rho), levels)...), sources, held,
-        isnothing(p) ? nothing : derive, t_end)
+    TimeLevels(scheme, (filter(l -> !isnothing(l.rho), levels)..., filter(l -> isnothing(l.rho), levels)...), sources, results, held,
+        isnothing(p) ? nothing : derive, t_end, t_start)
 end
 
 # the levels of a bound region; after an advance the derived fields of the models, then the algorithm's own
@@ -116,12 +134,12 @@ function start_step!(tl::TimeLevels, c::Clock)
     dt_prev = c.dt_prev
     c.history = min(c.history + 1, history_levels(tl.scheme))
     step = StepData(c)
-    αf = step_alphas(tl.scheme, step)[2]
+    αf = first_fraction(tl.scheme, step)
     r = αf*Float64(c.dt)/Float64(dt_prev)
     foreach(l -> shift!(l, cold ? nothing : l.predictor, r, cold), tl.levels)
     cold || foreach(l -> foreach(copyto!, l.src, l.before), tl.constraints)
-    foreach(l -> make_source!(l, tl.scheme, step), tl.sources)
-    tl.t_end[] = c.time
+    stage_sources!(tl, step, 1)
+    tl.t_end[], tl.t_start[] = c.time, c.time - c.dt
     isone(αf) || (c.time -= (1 - αf)*c.dt)
     nothing
 end
@@ -132,7 +150,7 @@ end_step!(tl::TimeLevels, c::Clock) = nothing
 function end_step!(tl::TimeLevels{<:AlphaScheme}, c::Clock)
     step = StepData(c)
     α = step_alphas(tl.scheme, step)
-    foreach(l -> update_rate!(l, tl.scheme, step), tl.sources)
+    foreach(l -> update_rate!(l, (one(step.dt),), tl.scheme, step), tl.sources)
     foreach(l -> advance!(l, _alpha(α, l.alpha)), tl.levels)
     αf = α[2]
     c.time = tl.t_end[]
@@ -144,20 +162,90 @@ function end_step!(tl::TimeLevels{<:AlphaScheme}, c::Clock)
     nothing
 end
 
-make_source!(l::RateLevel, s, step) =
-    launch!(_make_source!, length(first(l.q)), l.q0, l.rho0, l.rate, l.source, s, step)
-update_rate!(l::RateLevel, s, step) =
-    launch!(_update_rate!, length(first(l.q)), l.q, l.rho, l.q0, l.rho0, l.rate, s, step)
+# NEW SECTION. The stages of a multi-stage step
 
-# per component: the source from ρⁿφⁿ and rateⁿ; the rate at tⁿ⁺¹ from ρφ at tⁿ⁺ᵅᶠ
-@kernel function _make_source!(q0, rho0, rate, source, s, step)
-    i = @index(Global)
-    map((x0, d, b) -> (@inbounds b[i] = ddt_source(s, (rho0[i]*x0[i],), d[i], one(eltype(b)), step)), q0, rate, source)
+# before the solve of `stage`, the one before it solved: its rate kept, the fields read explicitly on the line from φⁿ
+# through its solution to the time of this one, and the sources made from the rates
+function next_stage!(tl::TimeLevels, c::Clock, stage)
+    step = StepData(c)
+    at = stage_tableau(tl.scheme, step).c
+    end_stage!(tl, step, stage - 1)
+    predict!(tl, at[stage - 1]/at[stage])
+    stage_sources!(tl, step, stage)
+    c.time = tl.t_end[] - oftype(c.dt, 1 - at[stage])*c.dt
+    nothing
 end
-@kernel function _update_rate!(q, rho, q0, rho0, rate, s, step)
-    i = @index(Global)
-    map((x, x0, d) -> (@inbounds d[i] = next_rate(s, rho[i]*x[i], rho0[i]*x0[i], d[i], step)), q, q0, rate)
+predict!(tl, α) = foreach(l -> isnothing(l.predictor) || advance!(l, α, nothing), tl.levels)
+# the rates of `stage`; that of the last, at tⁿ⁺¹, is the first of the next step
+function end_stage!(tl, step, stage)
+    a, into = rate_weights(tl.scheme, step, stage), mod1(stage + 1, n_stages(tl.scheme))
+    foreach(l -> update_rate!(l, a, tl.scheme, step, into), tl.sources)
+    foreach(l -> copyto!(l.rates[into], l.result), tl.results)
 end
+end_step!(tl::TimeLevels{<:MultistageScheme}, c::Clock) = end_stage!(tl, StepData(c), n_stages(tl.scheme))
+
+# the step again with the smaller `dt`: φⁿ and the rate at tⁿ are still held, and the line from φⁿ through the rejected
+# solution predicts the fields read explicitly
+function restart_step!(tl::TimeLevels, c::Clock, dt)
+    step = StepData(c)
+    αf = first_fraction(tl.scheme, step)
+    predict!(tl, c.dt/(αf*dt))
+    c.dt = dt
+    tl.t_end[] = tl.t_start[] + dt
+    stage_sources!(tl, StepData(c), 1)
+    c.time = tl.t_end[] - (1 - αf)*dt
+    nothing
+end
+
+# the largest over the Time terms of ‖Δt Σⱼ eⱼFⱼ/ρ‖/‖φ‖, the volume-weighted root mean squares, in one reduction
+function step_error(tl::TimeLevels, c::Clock, mesh)
+    step, M, V = StepData(c), n_stages(tl.scheme), mesh.cells.volume
+    a, e = rate_weights(tl.scheme, step, M), map(typeof(step.dt), stage_tableau(tl.scheme, step).e)
+    levels = filter(l -> length(first(l.q)) == length(V), tl.sources) # not the face fluxes
+    sums = map(levels) do l
+        launch!(_step_error!, length(V), l.q, l.rho, l.q0, l.rho0, l.rates, l.source, a, e, tl.scheme, step) # the sources are free here
+        map((l.source, l.q, l.q0)) do xs
+            sum(x -> mapreduce((x, v) -> v*x^2, +, owned(mesh, x), owned(mesh, V)), xs)
+        end
+    end
+    s = global_sum(collect(Iterators.flatten(sums)), mesh)
+    maximum(k -> (n = max(s[k + 1], s[k + 2]); iszero(n) ? n : sqrt(s[k]/n)), 1:3:length(s))
+end
+@kernel function _step_error!(q, rho, q0, rho0, rates, err, a, e, s, step)
+    i = @index(Global)
+    map(q, q0, rates, err) do x, x0, d, r
+        F = next_rate(s, @inbounds(rho[i]*x[i]), @inbounds(rho0[i]*x0[i]), _rate_sum(a, d, i), step)
+        @inbounds r[i] = step.dt*(_rate_sum(Base.front(e), d, i) + last(e)*F)/rho[i]
+    end
+end
+
+# NEW SECTION. The rates kept
+
+# the weights of the kept rates in the solve of `stage`: a one-stage scheme reads that of the step before
+rate_weights(s, step, stage) = (one(step.dt),)
+rate_weights(s::MultistageScheme, step, stage) = map(typeof(step.dt), stage_tableau(s, step).a[stage])
+
+function stage_sources!(tl::TimeLevels, step, stage)
+    a = rate_weights(tl.scheme, step, stage)
+    foreach(l -> make_source!(l, a, tl.scheme, step), tl.sources)
+    foreach(l -> l.part .= OldSum(a).(l.rates...), tl.results)
+end
+make_source!(l::RateLevel, a, s, step) =
+    launch!(_make_source!, length(first(l.q)), l.q0, l.rho0, l.rates, l.source, a, s, step)
+# the rate after the solve of `stage`, kept as the `into`-th
+update_rate!(l::RateLevel, a, s, step, into=1) =
+    launch!(_update_rate!, length(first(l.q)), l.q, l.rho, l.q0, l.rho0, l.rates, map(d -> d[into], l.rates), a, s, step)
+
+# per component: the source from ρⁿφⁿ and the rates kept; the rate at tⁿ⁺¹ (or of a stage) from ρφ at tⁿ⁺ᵅᶠ (or of it)
+@kernel function _make_source!(q0, rho0, rates, source, a, s, step)
+    i = @index(Global)
+    map((x0, d, b) -> (@inbounds b[i] = ddt_source(s, (rho0[i]*x0[i],), _rate_sum(a, d, i), one(eltype(b)), step)), q0, rates, source)
+end
+@kernel function _update_rate!(q, rho, q0, rho0, rates, target, a, s, step)
+    i = @index(Global)
+    map((x, x0, d, t) -> (@inbounds t[i] = next_rate(s, rho[i]*x[i], rho0[i]*x0[i], _rate_sum(a, d, i), step)), q, q0, rates, target)
+end
+@inline _rate_sum(a, rates, i) = old_sum(a, map(d -> (@inbounds d[i]), rates))
 
 # whole arrays, ghost cells included; one launch per field
 function shift!(l::OldLevel, p, r, cold)
@@ -189,10 +277,10 @@ end
 end
 
 # xⁿ⁺¹ from x at tⁿ⁺ᵅ and xⁿ under the field's check; with a density ρφ advances, x with α ρⁿ⁺¹/ρⁿ⁺ᵅ
-function advance!(l::OldLevel, α::Real)
+function advance!(l::OldLevel, α::Real, rho=l.rho)
     isone(α) && return nothing
     x = first(l.src)
-    launch!(_advance!, length(x), l.src, map(first, l.old), l.check, eltype(x)(α), l.rho)
+    launch!(_advance!, length(x), l.src, map(first, l.old), l.check, eltype(x)(α), rho)
 end
 @kernel function _advance!(src, old, check, α, rho)
     i = @index(Global)

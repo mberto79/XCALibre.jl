@@ -222,16 +222,20 @@ if TB.name === :cpu
     end
 
     @testset "BC begin_step! and its state through a snapshot" begin
-        model, c, kw = incompressible(TB; iterations=4, transient=true)
-        config = with_boundaries(c; probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)])
-        sim = start_run!(Simulation(model, config; kw...))
-        steps() = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
+        counted(; case_kw...) = ((model, c, kw) = incompressible(TB; transient=true, case_kw...);
+            start_run!(Simulation(model, with_boundaries(c; probe=[StepCount(b.name) for b ∈ get_boundaries(model.domain.boundaries)]); kw...)))
+        sim = counted(iterations=4)
+        steps(sim) = unique(reduce(vcat, (Array(patch_data(bc).n) for bc ∈ sim.region.numerics.boundaries.probe)))
         step!(step!(sim))
         s = snapshot(sim)
         step!(sim)
-        @test steps() == [3]
+        @test steps(sim) == [3]
         restore!(sim, s)
-        @test steps() == [2]
+        @test steps(sim) == [2]
+        finish!(sim)
+        sim = counted(iterations=20, time_scheme=TRBDF2(), dt=Adaptive(initial=2e-4, max_courant=Inf, max_grow=5.0, tolerance=1e-7))
+        while iszero(sim.algorithm.dt_control.error.rejected) && sim.clock.step < 19; step!(sim); end
+        @test sim.algorithm.dt_control.error.rejected > 0 && steps(sim) == [sim.clock.step] # a step taken again begins once
         finish!(sim)
     end
 
@@ -245,7 +249,7 @@ if TB.name === :cpu
         # time schemes checked at bind: Crank-Nicolson and BDF2 only where the algorithm declares them; a steady run takes
         # SteadyState only
         bind(algorithm; transient=true, time_scheme) = bound(incompressible(TB; iterations=1, transient, time_scheme, algorithm))
-        for s ∈ (CrankNicolson(), BDF2())
+        for s ∈ (CrankNicolson(), BDF2(), TRBDF2())
             @test XCALibre.Driver.supports(PISO, s) && !XCALibre.Driver.supports(SIMPLE, s)
             @test bind(PISO(); time_scheme=s) isa Simulation
             @test_throws ArgumentError bind(SIMPLE(); time_scheme=s)

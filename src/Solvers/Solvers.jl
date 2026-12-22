@@ -19,13 +19,14 @@ using XCALibre.Multithread
 using XCALibre.Simulate: moving_frame, Clock, on_geometry!, cell_view!, old, restart_data!, share!, lookup
 using XCALibre.Mesh
 using XCALibre.Fields
+using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Declared, max_dt, step_limits, params
 import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
-    ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment
+    ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment, PredictedScheme
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Calculate

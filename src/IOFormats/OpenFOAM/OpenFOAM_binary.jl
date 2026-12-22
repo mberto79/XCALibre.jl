@@ -114,27 +114,37 @@ function write_foam_mesh(dir, l::FoamLayout)
         end
         println(io, ")")
     end
-    write_cellzones(joinpath(pm, "cellZones"), l)
+    write_zones(pm, l, "cell", cell_zones(l))
+    write_zones(pm, l, "face", face_zones(l); rest=_no_flip)
     nothing
 end
 
-# the cell groups of the written cells as cellZones; no groups: no file
-function write_cellzones(file, l::FoamLayout)
-    m = l.host
+# the groups of the mesh, name => labels, as the `kind` (cell or face) zones; no groups: no file
+function write_zones(dir, l::FoamLayout, kind, groups; rest=_ -> "")
+    file = joinpath(dir, "$(kind)Zones")
     rm(file; force=true)
-    isempty(m.groups) && return nothing
+    isempty(groups) && return nothing
     open(file, "w") do io
-        println(io, _foam_header("regIOobject", polymesh_dir(l), "cellZones"; binary=false))
-        println(io, length(m.groups), "\n(")
-        for (k, name) ∈ enumerate(m.groups)
-            cells = findall(==(k), view(m.cell_group, 1:l.n_cells)) .- 1
-            println(io, name, "\n{\n    type cellZone;\ncellLabels List<label> ", length(cells), "\n(")
-            foreach(c -> println(io, c), cells)
-            println(io, ")\n;\n}")
+        println(io, _foam_header("regIOobject", polymesh_dir(l), basename(file); binary=false))
+        println(io, length(groups), "\n(")
+        for (name, labels) ∈ groups
+            println(io, name, "\n{\n    type $(kind)Zone;\n$(kind)Labels List<label> ", length(labels), "\n(")
+            foreach(i -> println(io, i - 1), labels)
+            println(io, ")\n;", rest(length(labels)), "\n}")
         end
         println(io, ")")
     end
 end
+
+# the cell groups of the written cells and the face groups of the written faces
+cell_zones(l::FoamLayout) = [name => findall(==(k), view(l.host.cell_group, 1:l.n_cells)) for (k, name) ∈ enumerate(l.host.groups)]
+function face_zones(l::FoamLayout)
+    place = zeros(Int, length(l.host.face_area))
+    place[l.faces] = eachindex(l.faces)
+    Mesh._renumbered(l.host.face_groups, place)
+end
+# a face group has no direction of its own: no face is flipped
+_no_flip(n) = "\n    flipMap List<bool> $(n == 0 ? "0()" : "$n{0}");"
 
 # points and the point labels of each written face, outward from its written owner
 function _foam_geometry(m::Mesh3, l)

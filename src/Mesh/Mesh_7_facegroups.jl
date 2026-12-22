@@ -37,8 +37,9 @@ mesh a face between two ranks counts on one of them).
 """
 function facegroups(mesh)
     n, A, owners = n_owned_cells(mesh), Array(mesh.face_area), Array(mesh.face_ownerCells)
+    first_cell(f) = argmin(c -> global_cell_index(mesh, c), owners[f])
     map(mesh.face_groups) do (name, faces)
-        own = filter(f -> owners[f][1] <= n, faces)
+        own = filter(f -> first_cell(f) <= n, faces)
         name => (faces=length(own), area=sum(A[own]; init=zero(eltype(A))))
     end
 end
@@ -100,14 +101,21 @@ end
 check_outer_faces(open, coords_of) = isempty(open) || throw(ArgumentError("$(length(open)) outer faces of the mesh are in no " *
     "group, the first at $(sum(coords_of, first(open))/length(first(open))): put each outer face in a group of the mesher, its patch"))
 
-# the interior faces of each name, given by their nodes, as face groups of the mesh
-function name_interior_faces!(mesh, interior)
+# the groups `name => nodes of each face` of a mesh file as name => faces of the mesh
+function faces_at(mesh, named)
     cells_of(n) = view(mesh.node_cells, mesh.node_cells_range[n])
     face_at(nodes) = only(f for f ∈ view(mesh.cell_faces, mesh.cell_faces_range[first(cells_beside(nodes, cells_of))])
         if issetequal(view(mesh.face_nodes, mesh.face_nodes_range[f]), nodes))
-    for (name, faces) ∈ interior
-        add_facegroup!(mesh, name, face_at.(faces))
-        @info "Face group :$name: $(length(faces)) interior faces, which the flow crosses. `add_baffle(mesh, :$name)` makes them a wall."
+    [name => face_at.(faces) for (name, faces) ∈ named]
+end
+
+# the interior faces of each name as a face group of the mesh; its outer faces are in a patch already
+function name_interior_faces!(mesh, named; message=true)
+    for (name, all_faces) ∈ named
+        faces = filter(>(length(mesh.boundary_cellsID)), all_faces)
+        isempty(faces) && continue
+        add_facegroup!(mesh, name, faces)
+        message && @info "Face group :$name: $(length(faces)) interior faces, which the flow crosses. `add_baffle(mesh, :$name)` makes them a wall."
     end
     mesh
 end
@@ -117,7 +125,7 @@ end
 """
     add_baffle(mesh, name) -> mesh
 
-A new mesh in which each interior face of the face group `name` ([`add_facegroup!`](@ref), or a named group of a UNV file)
+A new mesh in which each interior face of the face group `name` ([`add_facegroup!`](@ref), or a named group of a mesh file)
 is two boundary faces, one per side, in the patch `name`: a wall of zero thickness inside the mesh, whose condition holds
 on both sides. A group that also has outer faces joins their patch. The two sides share no node, except on a free edge
 of the baffle, so node values do not mix across it. Call it before the mesh is adapted to a backend or distributed.

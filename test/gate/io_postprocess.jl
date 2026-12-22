@@ -10,8 +10,6 @@ const CL = Base.CoreLogging
 quietly(f) = CL.with_logger(f, CL.NullLogger())
 rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
-shared_dir(tb) = is_distributed(tb) ? D.MPI.bcast(D.MPI.Comm_rank(tb.comm) == 0 ? mktempdir() : "", tb.comm; root=0) :
-    mktempdir()
 close_to(a, b; rtol) = maxdiff(a, b) <= rtol*scale(b)
 mean_of(xs) = sum(xs)/length(xs)
 const SIDES = (:left, :right, :bottom, :top)

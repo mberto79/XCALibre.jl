@@ -7,9 +7,9 @@ using Logging
 using KernelAbstractions, Atomix
 import Adapt
 using XCALibre.Mesh
-using XCALibre.Mesh: joined, cells_of_nodes, _renumbered
+using XCALibre.Mesh: joined, cells_of_nodes, _renumbered, name_interior_faces!
 using XCALibre.FoamMesh
-import XCALibre.FoamMesh: read_neighbour
+import XCALibre.FoamMesh: read_neighbour, polymesh, read_facezones
 import XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays

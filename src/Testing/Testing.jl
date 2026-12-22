@@ -38,7 +38,7 @@ using Accessors: @set
 export test_mesh_2d, test_mesh_3d, test_scheme, check_conventions, CONVENTION_RULES
 export test_algorithm, conduction_case, cavity_case, bound, test_monitor, test_bc, test_material, test_model, model_case, test_source
 export test_interface, slab_regions
-export TestBackend, backend_mesh, gather_cells, is_distributed
+export TestBackend, backend_mesh, gather_cells, is_distributed, shared_dir
 
 include("Testing_1_meshes.jl")
 include("Testing_2_schemes.jl")

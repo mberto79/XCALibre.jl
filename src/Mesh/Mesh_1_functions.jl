@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, n_owned_cells, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -15,6 +15,8 @@ _get_int(mesh) = eltype(mesh.cell_nodes)
 value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
+# mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
+global_cell_index(mesh, i) = i
 # the cell of each boundary face of `faces`
 owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
 _get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))

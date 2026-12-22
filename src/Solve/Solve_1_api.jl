@@ -609,5 +609,3 @@ on the other ranks). Collective on a distributed mesh.
 """
 gather(v::AbstractVector, mesh) = Array(owned(mesh, v))
 
-# mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
-global_cell_index(mesh, i) = i

@@ -663,6 +663,48 @@ TB.name === :cpu && @testset "face groups are labels: one per face, listed, kept
     @test back.mesh.face_groups == parts[1].mesh.face_groups
 end
 
+TB.name === :cpu && @testset "OpenFOAM faceZones and cellZones, ascii and binary, are face and cell groups" begin
+    m = add_facegroup!(plated(grouped(CUBE)), :lid, Box([0, 0.7, 0], [0.4, 0.8, 1]))
+    cd(mktempdir()) do
+        poly = joinpath("constant", "polyMesh")
+        read_back() = redirect_stdout(() -> FOAM3D_mesh(poly), devnull)
+        redirect_stdout(() -> XCALibre.initialise_writer(OpenFOAM(), m), devnull)
+        back = read_back()
+        @test facegroups(back) == facegroups(m) && cellgroups(back) == cellgroups(m)
+        @test all(g -> back.face_centre[facegroup(back, g)] ≈ m.face_centre[facegroup(m, g)], (:plate, :lid))
+        @test open_area(add_baffle(back, :plate)) < 1e-12
+        nb, nf = length(back.boundary_cellsID), length(back.faces)
+        # OpenFOAM counts from 0, the interior faces first; `1:n` are faces of the first patch, `inner` interior ones
+        foam(f) = f > nb ? f - nb - 1 : f + nf - nb - 1
+        inner = facegroup(back, :plate)[1:3]
+        list(io, binary, v, long) = (print(io, length(v), "("); binary ? write(io, (long ? Int64 : Int32).(v)) : join(io, v, ' '); print(io, ")"))
+        function write_file(file, kind, zones, binary; long=false)
+            open(joinpath(poly, file), "w") do io
+                println(io, "FoamFile\n{\n format $(binary ? "binary" : "ascii"); arch \"LSB;label=$(long ? 64 : 32);scalar=64\";\n}\n// * * //\n$(length(zones))\n(")
+                for (name, v) ∈ zones
+                    print(io, name, " // a (comment}\n{ type $(kind)Zone; ", long ? "flipMap List<bool> $(length(v)){1};\n" : "",
+                        "$(kind)Labels List<label> "); list(io, binary, v, long)
+                    println(io, ";\n}")
+                end
+                println(io, ")")
+            end
+        end
+        for binary ∈ (false, true), long ∈ (false, true)
+            write_file("cellZones", "cell", [:rotor => [3, 0], :none => Int[]], binary; long)
+            write_file("faceZones", "face", [:mixed => foam.([1; inner[1:2]]), :outer => foam.([2, 3]), :none => Int[], :one => foam.(inner[3:3])], binary; long)
+            z = read_back()
+            @test z.groups == [:rotor, :none] && cellgroup(z, :rotor) == [1, 4] && isempty(cellgroup(z, :none))
+            @test first.(z.face_groups) == [:mixed, :one] && facegroup(z, :mixed) == inner[1:2] && facegroup(z, :one) == inner[3:3]
+        end
+        write_file("faceZones", "face", [:a => foam.(inner), :b => foam.(inner[1:1])], false)
+        @test_throws "belong to :a already" read_back()
+        write_file("faceZones", "face", [:a => [nf]], false)
+        @test_throws "lists faces the mesh does not have" read_back()
+        write(joinpath(poly, "faceZones"), "FoamFile{format ascii;}\n1\n(a\n{type faceZone; faceLabels List<label> 3(1 2")
+        @test_throws "cut short" read_back()
+    end
+end
+
 TB.name === :cpu && @testset "two baffles that meet: groups renumbered, written and read back" begin
     # the other group follows the faces the baffle moves; a baffled mesh is written and read as any other
     both = add_baffle(add_facegroup!(plated(PLATED.d3; top=0.5), :shelf, Box([0, 0.49, 0], [0.4, 0.51, 1])), :plate)
@@ -710,14 +752,15 @@ end
 
 TB.name === :mpi && @testset "face groups and nodes follow a repartition that cuts a chain of cells around a node: $name" for
         (name, serial) ∈ ((; plate=add_baffle(plated(PLATED.d2; top=0.6), :plate), none=PLATED.d2, solid=add_baffle(plated(PLATED.d3; top=0.6), :plate)) |> pairs)
-    serial = add_facegroup!(deepcopy(serial), :lid, x -> x[2] ≈ 0.5)
+    serial = add_facegroup!(deepcopy(serial), :one, [length(serial.faces)]) # no face of it on some ranks
+    serial = add_facegroup!(serial, :lid, setdiff(findall(x -> x[2] ≈ 0.5, serial.face_centre), [length(serial.faces)]))
     m = backend_mesh(TB, serial)
     n = D.MPI.Comm_size(TB.comm)
     # checkerboard: every chain around a node leaves the rank
     dest(x) = mod(sum(floor.(Int, x.*(length(serial.boundaries) > 5 ? (4, 4, 3) : (8, 6, 1)))), n)
     moved = D._migrate(m, [dest(x) for x ∈ m.cell_centre[1:m.partition.n_owned]])
-    total(m) = D.MPI.Allreduce(only(facegroups(m))[2].faces, +, TB.comm)
-    @test total(m) == total(moved) == length(facegroup(serial, :lid)) && all(f -> moved.face_centre[f][2] ≈ 0.5, facegroup(moved.mesh, :lid))
+    total(m) = [D.MPI.Allreduce(g.faces, +, TB.comm) for (_, g) ∈ facegroups(m)]
+    @test total(m) == total(moved) == [1, length(facegroup(serial, :lid))] && all(f -> moved.face_centre[f][2] ≈ 0.5, facegroup(moved.mesh, :lid))
     # a rank holds a node once: as many nodes as the serial mesh has around the cells it was given
     held = unique(n for c ∈ moved.orig_cells[1:moved.partition.n_owned] for n ∈ serial.cell_nodes[serial.cell_nodes_range[c]])
     @test length(moved.node_coords) == length(held)
@@ -725,5 +768,17 @@ TB.name === :mpi && @testset "face groups and nodes follow a repartition that cu
     φ, ψ = ScalarField(moved), ScalarField(serial)
     copyto!(φ.values, moved.orig_cells); copyto!(ψ.values, 1:length(serial.cells))
     by_cell(m, v, cells) = [sort([(m.node_coords[n], round(v[n]; digits=8)) for n ∈ m.cell_nodes[m.cell_nodes_range[c]]]) for c ∈ cells]
+    # written per rank and read back, faces between ranks included
+    if serial isa Mesh3
+        dir = shared_dir(TB)
+        back = redirect_stdout(devnull) do
+            cd(() -> XCALibre.initialise_writer(OpenFOAM(), moved), dir)
+            D.distribute(D.FOAMCase(dir); comm=TB.comm)
+        end
+        @test total(back) == total(m) && first.(facegroups(back)) == [:one, :lid] && all(f -> back.face_centre[f][2] ≈ 0.5, facegroup(back.mesh, :lid)) &&
+            length(facegroup(back.mesh, :lid)) == length(facegroup(moved.mesh, :lid))
+        again = D._migrate(back, [dest(x + SVector(0.25, 0, 0)) for x ∈ back.cell_centre[1:back.partition.n_owned]])
+        @test total(again) == total(m)
+    end
     @test by_cell(moved, node_values(moved, φ), 1:moved.partition.n_owned) == by_cell(serial, node_values(serial, ψ), moved.orig_cells[1:moved.partition.n_owned])
 end

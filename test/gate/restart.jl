@@ -49,8 +49,6 @@ function after(sim, K)
     (; fields, series, monitors, clock=(sim.clock.step, sim.clock.time))
 end
 steps!(sim, n, K) = (for _ ∈ 1:n; step!(sim); end; after(sim, K))
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(D.MPI.Comm_rank(TB.comm) == 0 ? mktempdir() : "", TB.comm; root=0) :
-    mktempdir()
 # this rank's part of checkpoint `p`
 part(p) = is_distributed(TB) ? joinpath("checkpoints", "processor$(D.MPI.Comm_rank(TB.comm))", p) : joinpath("checkpoints", p)
 region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
@@ -59,7 +57,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     for (name, (c, K, pp)) ∈ ROWS
         !isempty(ONLY) && name ∉ ONLY && continue
         model, config, simkw = c.case(TB; iterations=K + 10, c.kw...)
-        F1, F2 = cd(shared_dir()) do
+        F1, F2 = cd(shared_dir(TB)) do
             sim = start_run!(Simulation(model, config; simkw..., monitors=something(pp, ())))
             for _ ∈ 1:K; step!(sim); end
             s = snapshot(sim)
@@ -102,11 +100,11 @@ report_lines(dir) = [replace(l, r"\s+[\d.]+ s/it\s+ETA -?\d+ s$" => "") for l �
 @testset "checkpoint at k, 2 steps more, a new Simulation restarts at k: its snapshot is the old one; it ends as the straight run" begin
     for (name, (c, K, pp)) ∈ ROWS
         !isempty(ONLY) && name ∉ ONLY && continue
-        straight = shared_dir()
+        straight = shared_dir(TB)
         F0 = cd(straight) do
             state_arrays(run!(case_on(c, K, pp)))
         end
-        split = shared_dir()
+        split = shared_dir(TB)
         r = cd(split) do
             sim = start_run!(case_on(c, K, pp; checkpoint=Checkpoint(every=Iterations(K))))
             for _ ∈ 1:K; step!(sim); end
@@ -142,7 +140,7 @@ is_distributed(TB) && @testset "a checkpoint restarts on another rank count: 2 -
     upto(sim, n) = (start_run!(sim); for _ ∈ 1:n; step!(sim); end; finish!(sim))
     cells(sim, tb) = Dict(n => host_cells(tb, sim.region.domain, sim[n]) for n ∈ (:U, :p, :k, :omega))
     near(a, b) = all(n -> maxdiff(a[n], b[n]) <= 1e-9*scale(a[n]), keys(a))
-    on2, on1 = shared_dir(), shared_dir()
+    on2, on1 = shared_dir(TB), shared_dir(TB)
     cd(() -> upto(case(TB; checkpoint=Checkpoint(every=Iterations(K))), K), on2)
     if rank == 0
         F0 = cd(() -> cells(run!(case(SERIAL)), SERIAL), mktempdir())
@@ -151,7 +149,7 @@ is_distributed(TB) && @testset "a checkpoint restarts on another rank count: 2 -
         cd(() -> upto(case(SERIAL; checkpoint=Checkpoint(every=Iterations(K))), K), on1)
     end
     F0 = D.MPI.bcast(rank == 0 ? F0 : nothing, TB.comm; root=0)
-    from1 = cd(() -> run!(case(TB; restart=joinpath(on1, "checkpoints", "$K"))), shared_dir())
+    from1 = cd(() -> run!(case(TB; restart=joinpath(on1, "checkpoints", "$K"))), shared_dir(TB))
     @test from1.clock.step == K + 4 && near(cells(from1, TB), F0)
 end
 
@@ -161,9 +159,9 @@ end
         overwrite=true))))
     restart(name) = finish!(start_run!(case_on(cells[name], 1, nothing; restart=LatestCheckpoint())))
     msg(f) = try f(); "" catch e; sprint(showerror, e) end
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         write1("heat_steady")
-        @test occursin(is_distributed(TB) ? "another mesh (cells:" : "another mesh (cells: 72 there, 144 here)",
+        @test occursin(is_distributed(TB) ? "another mesh (" : "another mesh (cells: 72 there, 144 here)",
             msg(() -> restart("heat_transient_tri")))
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
         write1("film")
@@ -179,7 +177,7 @@ end
         write(latest, replace(read(latest, String), r"julia = \"[^\"]*\"" => "julia = \"1.0.0\""))
         @test occursin("binary state written by Julia 1.0.0", msg(() -> restart("simple_orthogonal")))
     end
-    cd(shared_dir()) do # killed while writing: a directory left behind that `latest` does not name is ignored
+    cd(shared_dir(TB)) do # killed while writing: a directory left behind that `latest` does not name is ignored
         write1("heat_steady")
         mkpath(part(".2.tmp/uniform/xcalibre"))
         write(part(".2.tmp/T"), "partial")
@@ -195,7 +193,7 @@ end
         @test occursin("cut back to an earlier snapshot", msg(() -> restore!(sim, s2)))
         finish!(sim)
     end
-    cd(shared_dir()) do # a wall-time schedule polled at each step; keep=1 leaves the newest
+    cd(shared_dir(TB)) do # a wall-time schedule polled at each step; keep=1 leaves the newest
         sim = start_run!(case_on(cells["heat_steady"], 1, nothing; checkpoint=Checkpoint(every=WallTime(seconds=0), keep=1)))
         finish!(step!(step!(sim)))
         @test filter(d -> !isnothing(tryparse(Int, d)), readdir(part(""))) == ["2"]
@@ -266,7 +264,7 @@ end
 @testset "restart from OpenFOAM output retraces the straight run, FromFile starts from it: $name" for (name, transient, sst) ∈
         (TB.name === :cuda ? (("PISO", true, false),) : (("PISO", true, false), ("SIMPLE k-omega SST", false, true)))
     K, N = 4, 8
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         straight = run!(bound(restart_case(; transient, sst, iterations=N, every=Iterations(K))))
         resumed = run!(bound(restart_case(; transient, sst, iterations=N, every=nothing);
             restart=transient ? round(K*2e-4; digits=8) : K)) # restart=<time> of OpenFOAM output
@@ -291,7 +289,7 @@ end
         model, config, kw = restart_case(; transient, sst, iterations=N, every=nothing)
         from = FromFile(abspath(joinpath("results", last_time)))
         started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.time, config.boundaries,
-            initial=from); kw...), shared_dir()) # a new run, in its own directory
+            initial=from); kw...), shared_dir(TB)) # a new run, in its own directory
         @test all(n -> same(cells(started, n), cells(straight, n)), (:U, :p))
     end
 end

@@ -31,22 +31,26 @@ the case has it, so `gather` returns fields in the undecomposed order; otherwise
 function distribute(case::FOAMCase{TI,TF}; comm=MPI.COMM_WORLD) where {TI,TF}
     start_rank!(comm)
     rank, nranks = MPI.Comm_rank(comm), MPI.Comm_size(comm)
+    MPI.Barrier(comm) # a run that wrote the case may still be writing it on another rank
     nd = _nprocessor_dirs(case.dir)
     nd == nranks || error("$(case.dir) is decomposed into $nd processor directories but this run has " *
         "$nranks ranks; run under mpiexec -n $nd or decompose with numberOfSubdomains $nranks")
     poly = joinpath(case.dir, "processor$rank", "constant", "polyMesh")
-    mesh, orig = _on_all_ranks(comm, "reading $(case.dir)") do
+    mesh, orig, zones = _on_all_ranks(comm, "reading $(case.dir)") do
         mesh = redirect_stdout(devnull) do
-            FOAM3D_mesh(poly; scale=case.scale, integer_type=TI, float_type=Float64)
+            polymesh(poly, case.scale, TI)
         end
         addr = joinpath(poly, "cellProcAddressing")
         orig = isfile(addr) ? redirect_stdout(() -> read_neighbour(addr, GlobalInt, Float64), devnull) : nothing
         orig === nothing || length(orig) == length(mesh.cells) || error("$addr lists $(length(orig)) cells " *
             "but the mesh beside it has $(length(mesh.cells)); decompose the case again")
-        mesh, orig
+        mesh, orig, read_facezones(poly, mesh)
     end
     _common_groups!(mesh, comm)
     dm = _attach_ghosts(mesh, orig, rank, comm)
+    # named once the processor patches are interior faces
+    _on_all_ranks(() -> name_interior_faces!(getfield(dm, :mesh), zones; message=false), comm, "naming the face zones of $(case.dir)")
+    _common_face_groups!(getfield(dm, :mesh), first.(zones), comm)
     TF === Float64 && return dm
     DistributedMesh(convert_mesh_float(getfield(dm, :mesh), TF), getfield(dm, :partition),
         getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), comm)
@@ -55,11 +59,19 @@ end
 # every rank numbers the cell groups alike (the union of the ranks' cellZones in rank order), so a ghost's group
 # index means the same on both sides
 function _common_groups!(mesh, comm)
-    names = unique(reduce(vcat, MPI.bcast(MPI.gather(mesh.groups, comm; root=0), comm; root=0)))
+    names = _common_names(mesh.groups, comm)
     index = [0; Int[findfirst(==(n), names) for n ∈ mesh.groups]]
     mesh.cell_group .= index[mesh.cell_group .+ 1]
     append!(empty!(mesh.groups), names)
 end
+
+# and lists the same face groups, in the order of the zones, some with no face here
+function _common_face_groups!(mesh, zones, comm)
+    here = Dict(mesh.face_groups)
+    names = _common_names(zones, comm) ∩ _common_names(collect(Symbol, keys(here)), comm)
+    append!(empty!(mesh.face_groups), [name => get(here, name, _get_int(mesh)[]) for name ∈ names])
+end
+_common_names(names, comm) = unique(reduce(vcat, _allgather(names, comm)))
 
 # processor patches become interior faces (owned owner, ghost neighbour) in place, so face ids and the
 # normal out of the owned cell are kept; ghosts carry only interface faces and no nodes

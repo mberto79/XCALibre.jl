@@ -23,7 +23,6 @@ last_rank() = is_distributed(TB) ? D.MPI.Comm_size(TB.comm) - 1 : 0
 barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
 same_everywhere(x) = !is_distributed(TB) || allequal(D.MPI.Allgather(x, TB.comm))
 # one directory for every rank: STOP files and decomposed output
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 temperature(tb, sim) = host_cells(tb, sim.region.domain, sim[:T])
 region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
@@ -63,7 +62,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
     # or from its OpenFOAM output, every field or one; an OpenFOAM case in ASCII reads the same; a 2D run restarts
     # from its output and retraces the straight one
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         output = Output(format=OpenFOAM(), every=Iterations(10))
         run!(Simulation(model, config; kw..., output))
         dir = joinpath("results", "2.00000000")
@@ -85,7 +84,7 @@ end
 
 # NEW SECTION: stops
 @testset "stops end every rank on the same iteration" begin
-    cd(shared_dir()) do
+    cd(shared_dir(TB)) do
         sim = run!(bound(heat(TB; transient=false, iterations=200)))
         @test sim.status === :converged && sim.clock.step < 200 && same_everywhere(sim.clock.step)
         @test sim.log.T.initial_residual[end] <= sim.log.T.tolerance

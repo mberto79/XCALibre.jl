@@ -18,6 +18,10 @@ Base.show(io::IO, tb::TestBackend) = print(io, "TestBackend(:", tb.name, ")")
 
 is_distributed(tb::TestBackend) = tb.comm !== nothing
 
+# a new temporary directory, the same on every rank
+shared_dir(tb::TestBackend) = is_distributed(tb) ?
+    (MPI = Distribute.MPI; MPI.bcast(MPI.Comm_rank(tb.comm) == 0 ? mktempdir() : "", tb.comm; root=0)) : mktempdir()
+
 """
     backend_mesh(tb::TestBackend, mesh; periodic_patches=())
 

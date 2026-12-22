@@ -7,13 +7,12 @@ import XCALibre.Simulate as SI
 import XCALibre.Distribute as D
 
 on(m) = backend_mesh(TB, m)
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(D.MPI.Comm_rank(TB.comm) == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
 root() = !is_distributed(TB) || D.MPI.Comm_rank(TB.comm) == 0
 errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
 cells(sim, at, n=:T) = host_cells(TB, SI.mesh(DR.find_run(sim, at).region), sim[at => n])
 joined(; law=ConjugateHeat(), rtol=1e-10, kw...) = (wall=Interface(:a => :right, :b => :left; law, rtol, kw...),)
-coupled(regions, interfaces; iterations, coupling=Partitioned(iterations=30), directory=shared_dir(), output=nothing, dt=nothing, kw...) =
+coupled(regions, interfaces; iterations, coupling=Partitioned(iterations=30), directory=shared_dir(TB), output=nothing, dt=nothing, kw...) =
     Simulation(; regions, interfaces, coupling, directory, output, runtime=Runtime(; iterations, dt), kw...)
 
 # a region with one more condition of T
@@ -127,7 +126,7 @@ layered(; regions=layers(), output=nothing, iterations=6, dt=5e-3, kw...) = coup
 state(sim) = [n => map(Array, XCALibre.Fields.arrays(f)) for r ∈ sim.regions for (n, f) ∈ SI.state_fields(r)]
 
 @testset "three regions, two interfaces: a restart continues as the uninterrupted run; files by region" begin
-    straight, split = shared_dir(), shared_dir()
+    straight, split = shared_dir(TB), shared_dir(TB)
     sim = run!(layered(output=Output(every=Iterations(3)), directory=straight, checkpoint=Checkpoint(every=Iterations(3))))
     @test all(i -> i.imbalance <= 1e-8, sim.interfaces) && sim.log.inner.step == 1:6
     @test 300 < maximum(cells(sim, :joint)) < maximum(cells(sim, :core)) < 400
@@ -151,7 +150,7 @@ state(sim) = [n => map(Array, XCALibre.Fields.arrays(f)) for r ∈ sim.regions f
 end
 
 @testset "OpenFOAM output by region is a restart source" begin
-    dir = shared_dir()
+    dir = shared_dir(TB)
     a = run!(layered(output=Output(format=OpenFOAM(), every=Iterations(6)), directory=dir))
     TB.name === :cpu && @test all(r -> isfile(joinpath(dir, "results", "constant", r, "polyMesh", "points")) &&
         count(isfile, joinpath.(readdir(joinpath(dir, "results"); join=true), r, "T")) == 1, ("core", "joint", "shell"))
@@ -222,7 +221,7 @@ end
 @testset "conditions that follow each other across an interface repeat after restore! and restart" begin
     slabs = slab_regions(; time=Transient(), on_backend=on)
     regions = (a=with(slabs.a, Follows(:right, :T)), b=with(slabs.b, Follows(:left, :T)))
-    dir = shared_dir()
+    dir = shared_dir(TB)
     case(; iterations=5, kw...) = coupled(regions, joined(law=nothing); iterations, dt=1e-2, coupling=Partitioned(), directory=dir, kw...)
     sim = start_run!(case())
     foreach(_ -> step!(sim), 1:3)

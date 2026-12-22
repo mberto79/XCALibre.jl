@@ -10,7 +10,6 @@ import XCALibre.Solvers: correct_mass_flux!
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
 barrier() = D.MPI.Barrier(TB.comm)
-shared_dir() = D.MPI.bcast(rank() == 0 ? mktempdir() : "", TB.comm; root=0)
 fields_eq(a, b) = all(getfield(a, k) == getfield(b, k) for k ∈ fieldnames(typeof(a)))
 same_part(a, b) = fields_eq(getfield(a, :partition), getfield(b, :partition)) && a.orig_cells == b.orig_cells &&
     a.orig_faces == b.orig_faces && length(a.procs) == length(b.procs) && all(fields_eq.(a.procs, b.procs)) &&
@@ -182,7 +181,7 @@ if TB.name === :mpi
     @testset "offline, reader and keyed decompositions equal online" begin
         comm, M, M2 = TB.comm, channel_mesh(), test_mesh_2d(8, 8)
         on = backend_mesh(TB, M)
-        dir, dir2, dir3 = shared_dir(), shared_dir(), shared_dir()
+        dir, dir2, dir3 = shared_dir(TB), shared_dir(TB), shared_dir(TB)
         rank() == 0 && (partition_mesh(M, nranks(); dir); partition_mesh(M, nranks() + 1; dir=dir2))
         barrier()
         off = distribute(dir; comm)
@@ -310,14 +309,14 @@ if TB.name === :mpi
 
     @testset "a failure on some ranks errors on every rank" begin
         comm, last = TB.comm, nranks() - 1
-        dir = shared_dir()
+        dir = shared_dir(TB)
         @test fails_everywhere(() -> distribute(() -> error("reader failed"); comm))
         @test fails_everywhere(() -> distribute(() -> error("reader failed"); dir=joinpath(dir, "p"), comm))
         @test fails_everywhere(() -> distribute(rank() == 0 ? :not_a_mesh : nothing; comm))
         rank() == 0 && (partition_mesh(channel_mesh(), nranks(); dir); rm(joinpath(dir, "rank_$last.xdm")))
         barrier()
         @test fails_everywhere(() -> distribute(dir; comm))
-        cd(shared_dir()) do
+        cd(shared_dir(TB)) do
             case = channel_3d(TB; iterations=2)
             run!(bound(case; output=Output(format=OpenFOAM(), every=Iterations(2))))
             barrier()

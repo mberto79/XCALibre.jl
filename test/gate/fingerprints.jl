@@ -109,11 +109,10 @@ const PP_CELLS = ["pp_piso" => (cell(incompressible, 6, (transient=true,)), pp_2
 _is3d(m) = m isa Mesh3 || (m isa D.DistributedMesh && m.mesh isa Mesh3)
 # VTK has no decomposed writer; OpenFOAM on the 3D cells (2D files: io_postprocess)
 file_formats(model) = ((is_distributed(TB) ? () : (VTK(),))..., (_is3d(model.domain) ? (OpenFOAM(),) : ())...)
-shared_dir() = is_distributed(TB) ? D.MPI.bcast(_rank() == 0 ? mktempdir() : "", TB.comm; root=0) : mktempdir()
 
 function written_files(case, n, kw, format, pp)
     model, config, simkw = case(TB; iterations=n, kw...)
-    dir = shared_dir()
+    dir = shared_dir(TB)
     CL.with_logger(CL.NullLogger()) do
         cd(() -> run!(Simulation(model, config; simkw..., output=Output(; format, every=Iterations(WRITE_EVERY)),
             monitors=something(pp, ()))), dir)

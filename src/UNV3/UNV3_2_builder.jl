@@ -85,7 +85,8 @@ function _build_UNV3D_mesh_core(points, efaces, cells_UNV, boundaryElements, ::T
         total_faces, n_points, n_cells, I, F
     )
 
-    name_interior_faces!(Mesh.compute_geometry!(Mesh.orient_faces!(mesh)), [name => [efaces[f].nodesID for f ∈ fs] for (name, fs) ∈ interior])
+    Mesh.compute_geometry!(Mesh.orient_faces!(mesh))
+    name_interior_faces!(mesh, faces_at(mesh, [name => [efaces[f].nodesID for f ∈ fs] for (name, fs) ∈ interior]))
 end
 
 # ==============================================================================

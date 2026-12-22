@@ -60,7 +60,7 @@ function build_mesh(points, elements, boundaryElements, ::Type{TI}, ::Type{TF}) 
     connect!(cells, faces, nodes, boundaries, bfaces)
     check_outer_faces([faces[f].nodesID for f ∈ bfaces+1:length(faces) if allequal(faces[f].ownerCells)], n -> nodes[n].coords)
     mesh = update_mesh_format(Mesh2(cells, faces, boundaries, nodes), TI, Float64)
-    name_interior_faces!(mesh, [name => [elements[e].vertices for e ∈ es] for (name, es) ∈ interior])
+    name_interior_faces!(mesh, faces_at(mesh, [name => [elements[e].vertices for e ∈ es] for (name, es) ∈ interior]))
     Mesh.convert_mesh_float(mesh, TF)
 end
 

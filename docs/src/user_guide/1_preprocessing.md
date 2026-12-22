@@ -71,7 +71,8 @@ In this section we summarise the key limitations of the mesh loaders presented a
 * In 3D only hex, tet and prism elements are supported
 
 #### OpenFOAM mesh files
-* Only ASCII files are supported
+* ASCII and binary files are read, uncompressed
+* `cellZones` are read as cell groups and `faceZones` as face groups, also from a decomposed case; `pointZones` are ignored
 * Boundary groups (`inGroups`) are read and ignored, so they do not need to be deleted manually
 * Boundary information is not preserved (walls, symmetry, etc)
 * 2D setups are not currently supported (but will be)
@@ -95,7 +96,8 @@ mesh_dev = adapt(backend, mesh)
 The shapes are `Box`, `Sphere`, `Cylinder` and `Cone` (a frustum) in 3D, `Rectangle` and `Circle` (an annulus with
 `inner`) in 2D, combined with `∪`, `∩` and `setdiff`. `Box` and `Sphere` with `inside=` are also initial values
 (`initial=(T = Box(lo, hi; inside=350.0, outside=300.0),)`). OpenFOAM `cellZones` and UNV volume groups are read as
-cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())`, and as the cell array
+cell groups. Groups are written with the results: as `cellZones` by `Output(format=OpenFOAM())` (a `constant/polyMesh` that is the
+simulation mesh already stays as it is), and as the cell array
 `cellgroup` (the group's position in `cellgroups(mesh)`, 0 for none) in binary VTK files (the default). A distributed mesh carries its
 groups to every rank, ghost cells included.
 
@@ -120,6 +122,9 @@ group at most.
 
 * In a UNV file, a group of faces (3D) or edges (2D) on the outside of the mesh is a patch, which takes a boundary
   condition for each field; one inside the mesh is a face group. Every outer face must be in a group.
+* In an OpenFOAM mesh, the interior faces of each of the `faceZones` are a face group. Its outer faces are in a patch
+  already, so a zone with outer faces only (as `createBaffles` leaves) makes no group. The `flipMap` is not kept: a face
+  group has no direction.
 * `add_facegroup!` names faces of any mesh by a shape (a face is in when its centre is; use a thin `Box`), a function
   or a list of face indices.
 

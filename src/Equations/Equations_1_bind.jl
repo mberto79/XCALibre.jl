@@ -127,7 +127,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     isnothing(bounds) || unknown isa AbstractScalarField || throw(ArgumentError("equation $name: `bounds` are of a scalar unknown"))
     isnothing(limit) || !(unknown isa AbstractVectorField) || throw(ArgumentError("equation $name: `limit` is of a scalar unknown or a state"))
     unknown isa StateField && !(isempty(model.sources) && all(t -> _kind(t) === :Time || t.type isa StateFlux, model.terms)) && throw(ArgumentError(
-        "equation $name: a state takes `Time` and flux terms (`Flux`, `ViscousFlux` or a `StateFlux` of your own), no sources yet"))
+        "equation $name: a state takes `Time` and flux terms (`InviscidFlux`, `ViscousFlux` or a `StateFlux` of your own), no sources yet"))
     correctors > 0 && any(t -> _orthogonal(t, schemes), own) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))

@@ -254,7 +254,7 @@ A `StateField` holds the conserved fields of a system of conservation laws, `W[i
 
 ```julia
 W = StateField((; rho, rhoU, rhoE))
-W_eqn = Equation(Time(W) + Flux(HLLC(), MUSCL(VanLeer()), W, gas) - ViscousFlux(μf, κf, W, gas) == 0;
+W_eqn = Equation(Time(W) + InviscidFlux(HLLC(), MUSCL(VanLeer()), W, gas) - ViscousFlux(μf, κf, W, gas) == 0;
     name=:W, region, bcs=(; U=bcs.U, p=bcs.p, T=bcs.T), schemes=nothing, integrator=RK2(), limit=(; rho=(1e-10, Inf)))
 advance!(() -> primitives!(gas, W), W_eqn; dt)   # `dt` a number or one per cell
 ```

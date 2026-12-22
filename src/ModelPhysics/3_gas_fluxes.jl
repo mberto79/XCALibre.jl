@@ -1,4 +1,4 @@
-export Rusanov, HLLC, Flux, ViscousFlux
+export Rusanov, HLLC, InviscidFlux, ViscousFlux
 
 # NEW SECTION: Riemann solvers a user picks
 
@@ -62,14 +62,14 @@ end
 
 # NEW SECTION: the terms of the equation of a gas state: inviscid and viscous flux
 
-struct Flux{S,R} <: StateFlux
+struct InviscidFlux{S,R} <: StateFlux
     scheme::S
     reconstruction::R
 end
 struct ViscousFlux <: StateFlux end
 
 """
-    Flux(scheme, reconstruction, W, gas)
+    InviscidFlux(scheme, reconstruction, W, gas)
 
 The divergence of the inviscid flux of the conserved state `W = (ρ, ρU, ρE)`, a `StateField`, in an explicit equation:
 the Riemann solver `scheme` (`Rusanov()`, `HLLC()`) between the values that the convection scheme `reconstruction`
@@ -77,8 +77,8 @@ the Riemann solver `scheme` (`Rusanov()`, `HLLC()`) between the values that the 
 `T`, the gradients `gradRho`, `gradU`, `gradP` and the constants `gamma` and `R`. The equation takes the boundary
 conditions of `U`, `p` and `T`, which each patch reads together.
 """
-Flux(scheme, reconstruction, W::StateField, gas) =
-    (check_scheme(reconstruction); Operator(nothing, W, 1, Flux(scheme, reconstruction), gas))
+InviscidFlux(scheme, reconstruction, W::StateField, gas) =
+    (check_scheme(reconstruction); Operator(nothing, W, 1, InviscidFlux(scheme, reconstruction), gas))
 
 """
     ViscousFlux(μ, κ, W, gas)
@@ -88,7 +88,7 @@ conductivity `κ`; `gas` holds `U`, `T`, `gradU`, `gradT` and the face velocity 
 """
 ViscousFlux(μ, κ, W::StateField, gas) = Operator((; μ, κ), W, 1, ViscousFlux(), gas)
 
-@inline function state_flux(s::Flux, _, g, face)
+@inline function state_flux(s::InviscidFlux, _, g, face)
     UL, UR = face_states(s.reconstruction, g.U, g.gradU, face)
     pL, pR = map(positive, face_states(s.reconstruction, g.p, g.gradP, face))
     ρL, ρR = map(positive, face_states(s.reconstruction, g.rho, g.gradRho, face))
@@ -97,7 +97,7 @@ end
 
 const FarField = NamedTuple{(:U,:p,:T),<:Tuple{Value,Value,Value}}
 
-@inline function state_flux(s::Flux, _, g, face, c, laws)
+@inline function state_flux(s::InviscidFlux, _, g, face, c, laws)
     n, U = face.normal, g.U[face.cell]
     c.U isa Empty && return pressure_flux(zero(face.area), n, face.area) # none
     # a stagnant ghost in backflow: the wall flux p n A would lock the pressure up

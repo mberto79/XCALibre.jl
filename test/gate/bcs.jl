@@ -355,7 +355,7 @@ end
             g = (; U, T, p, rho, gradU, Uf, gamma=1.4, R=287.0)
             step = (; time=2.0)
             W = StateField((; rho, rhoU=U, rhoE=p))
-            inviscid, viscous = Flux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
+            inviscid, viscous = InviscidFlux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
             flux(t, face, bcs...) = D.patch_flux(t, NamedTuple{(:U, :p, :T)}(bcs), face, step)
             P = BP(4, top)
             zg, wall = Zerogradient(P, 0), Wall(P, SVector(0.0, 0.0, 0.0))

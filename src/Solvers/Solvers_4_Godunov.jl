@@ -87,7 +87,7 @@ function setup(algorithm::Godunov, state)
         :mueff => mueff,
         :kappa_eff => kappa_eff))
     gas = (; rho, U, p, T=T_field, gradRho, gradU, gradP, gradT, Uf, gamma=TF(model.material.gamma.values), R=TF(model.material.R.values))
-    W_eqn = Equation(Time(W) + Flux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
+    W_eqn = Equation(Time(W) + InviscidFlux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
         solver=NamedTuple{filter(∈(keys(W.fields)), keys(config.solvers))}(config.solvers), integrator=algorithm.time_stepping,
         limit=(; rho=(positive(zero(TF)), typemax(TF))))

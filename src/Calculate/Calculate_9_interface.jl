@@ -33,7 +33,8 @@ _lists(f::InterfaceFacets) = (f.centre, f.normal, f.area, f.cell)
 
 The facets of `φ = level` in the owned cells of this rank, in cell order. The centre of a facet is the mean of the points
 where `φ`, linear between two cells, takes the level; its normal is `-∇φ/|∇φ|`; its area is that of the faces between the
-two sides projected on the normal, so the areas of a plane add up to the plane's.
+two sides projected on the normal, so the areas of a plane add up to the plane's. On ranks `φ` needs its ghost cells: a
+solved field has them, one written in a loop takes `exchange!(region, φ)` first.
 """
 interface_facets!(r::Region, facets, φ, ∇φ) = interface_facets!(region_mesh(r), facets, φ, ∇φ)
 function interface_facets!(mesh::AbstractMesh, facets, φ, ∇φ)

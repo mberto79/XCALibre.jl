@@ -185,7 +185,7 @@ TB.name === :cpu && @testset "the recoil of the vapour raises the pressure in th
         dt=1e-6, iterations=5, models=(model,))), :T)
     cooled = cool(Float64, steel_vapour())
     @test argmin(cooled) ∈ 25:32 && maximum(cooled) < 3300 + 1e-6
-    @test cool(Float64, At(BeforeFlow(), steel_vapour())) == cooled
+    @test cool(Float64, Scoped(:a, At(BeforeFlow(), steel_vapour()))) == cooled
     @test cool(Float32, steel_vapour()) ≈ cooled rtol=1e-5
     @test occursin("the phases of the material are", errmsg(() -> two_phase(TB; POOL..., iterations=1, models=(Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),))))
 end
@@ -194,6 +194,7 @@ TB.name === :cpu && @testset "Evaporation keeps the contract; its sources join t
     test_model(steel_vapour(), () -> metal_box(TB; POOL..., open=(:top,), dt=1e-6, iterations=4, models=(steel_vapour(),)))
     physics = metal_box(TB; POOL..., iterations=1, models=(steel_vapour(),), sources=(T=ProportionalTo(:k),))[1]
     @test XCALibre.Simulate.case_sources(physics).T == (ProportionalTo(:k), ProportionalTo(:mdot_ev, -6.1e6))
+    @test XCALibre.ModelFramework.dependencies(Scoped(:a, steel_vapour(); reads=(:alpha,))).grad_alpha === grad(:alpha_a)
     @test sources(Scoped(:a, steel_vapour()), physics).T == ProportionalTo(:mdot_ev_a, -6.1e6)
     @test occursin("needs the flow VOF", errmsg(() -> two_phase(TB; POOL..., iterations=1, models=(steel_vapour(),), flow=DriftFlux(; STILL...))))
 end

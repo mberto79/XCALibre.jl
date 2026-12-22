@@ -542,6 +542,7 @@ due(b::Bound{<:AbstractModifier}) = due(_inner(b))
 # the name of a model in messages and in describe(sim): a modifier shows the model it wraps
 model_name(m) = string(nameof(typeof(m)))
 model_name(w::AbstractModifier) = model_name(w.model)
+_nested(w::AbstractModifier, field, name) = to_si(w, field, name) # a modifier in a modifier
 
 # the bound models that limit the time step: those with a `max_dt` method
 step_limits(m::Bound) = hasmethod(max_dt, Tuple{typeof(m)}) ? (m,) : ()
@@ -604,11 +605,16 @@ scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fie
 # what a scoped model feeds to other equations: its own fields, and the equations of the fields it reads, by their scoped names
 function sources(s::Scoped, physics)
     given = sources(s.model, physics)
-    NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(g -> _scoped_source(s, g), values(given)))
+    NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(n -> _scoped_source(s, n, given[n]), keys(given)))
 end
-_scoped_source(s, given) = given
-_scoped_source(s, given::Tuple) = map(g -> _scoped_source(s, g), given)
-_scoped_source(s, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
+_scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
+_scoped_source(s, equation, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
+# the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
+function _scoped_source(s, equation, given)
+    haskey(fields(s.model), equation) || all(d -> scoped_name(s, d) === d, values(reads(given))) || throw(ArgumentError(
+        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a ProportionalTo"))
+    given
+end
 
 """
     model_parts(models)

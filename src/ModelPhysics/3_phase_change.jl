@@ -28,7 +28,7 @@ const GAS_CONSTANT = 8.314462618
 """
     Evaporation(phase; T_boiling, L, molar_mass, p_boiling=101325.0, accommodation=0.82, recoil=0.54)
 
-The evaporation of the liquid `phase` (its name in the `TwoPhaseMixture`) of a two-phase flow with an energy equation,
+The evaporation of the liquid `phase` (its name in the `TwoPhaseMixture`) of a `VOF` flow with an energy equation,
 given in `Physics(models=(...,))`. The surface loses `accommodation p_s √(M/(2πRT))` (kg/(m² s), Hertz–Knudsen), with the
 vapour pressure `p_s = p_boiling exp(LM/R (1/T_boiling - 1/T))`. One rate `mdot_ev` (kg/(m³ s)) per outer pass feeds the
 volume fraction, continuity and the energy (`-L mdot_ev`); the vapour pushes on the surface with the recoil pressure

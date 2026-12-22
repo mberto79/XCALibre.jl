@@ -27,7 +27,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
     restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux, pooled
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
-import XCALibre.ModelFramework: scoped_name
+import XCALibre.ModelFramework: scoped_name, _scoped
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: check_bound, joins_cells, other_cell, previous_levels, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,

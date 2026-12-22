@@ -594,11 +594,13 @@ XCALibre.ModelFramework.sources(::Heater, physics) = (T=ProportionalTo(:q),)
 ```
 
 A model that works on the surface of a two-phase flow (`examples/laser_ray_tracer.jl`) has three operations, which run on
-every backend: `interface_facets!(region, facets, alpha, grad_alpha)` lists the pieces of the surface in the cells of this rank,
+every backend, on the storage `facets = interface_facets(region)` made in its `setup`:
+`interface_facets!(region, facets, alpha, grad_alpha)` lists the pieces of the surface in the cells of this rank,
 `gather!(region, facets)` gives every rank the whole list, and `sum_by_cell!(q, cell, value)` adds a list of values to
 their cells in an order that depends on neither threads nor ranks.
 
 ```@docs; canonical=false
+interface_facets
 interface_facets!
 gather!
 sum_by_cell!

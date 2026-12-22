@@ -5,7 +5,8 @@ export ConjugateHeat
 
 Heat conducted across an `Interface`: the two sides take one face temperature and one heat flux, `q = H (T₂ - T₁)`,
 from the temperatures of the two cells and the conductance `1/H = δ₁/k₁ + δ₂/k₂` between them, `k` with its turbulent
-part in a flow. A region is a solid (`Conduction()`) or a compressible or two-phase flow (`SensibleEnthalpy`, `InternalEnergy`).
+part in a flow. A region is a solid (`Conduction()`) or a flow: compressible (`SensibleEnthalpy`,
+`InternalEnergy`) or two-phase (`SensibleEnthalpy`).
 `dT_ref` (K) sets the flux `H dT_ref` below which the imbalance does not count: that of an isothermal start.
 """
 struct ConjugateHeat{T,S} <: AbstractInterfaceLaw
@@ -59,8 +60,8 @@ bind_side(law::ConjugateHeat, side, model, patch) =
 conducting_side(e::HeEnergy, material, patch) = EnthalpySide(e, material)
 conducting_side(::MixtureEnthalpy, material, patch) = ConductionSide(nothing)
 conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
-conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() couples a solid (Conduction()) or a compressible " *
-    "or two-phase flow (SensibleEnthalpy, InternalEnergy); this region has energy = $(nameof(typeof(e)))()"))
+conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() couples a solid (Conduction()), a compressible " *
+    "flow (SensibleEnthalpy, InternalEnergy) or a two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
 _tensor(kappa, patch) = nothing
 # the tangential flux of a tensor inclined to the patch is not in the balance of the two cells
 function _tensor(kappa::Orthotropic, patch)

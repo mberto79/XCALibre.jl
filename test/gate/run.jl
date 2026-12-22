@@ -13,7 +13,7 @@ end
 BK === :mpi && (using MPI, PETSc; MPI.Initialized() || MPI.Init()) # a persistent mpi session has initialised it
 
 # theme files in run order; one per theme, each runs on every backend
-const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "fingerprints.jl", "restart.jl", "conventions.jl", "distributed.jl"]
+const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "fingerprints.jl", "restart.jl", "regions.jl", "conventions.jl", "distributed.jl"]
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
 const TB = BK === :cuda ? TestBackend(:cuda, CUDABackend()) :

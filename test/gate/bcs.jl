@@ -40,7 +40,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     @test_throws XCALibre.ModelFramework.MissingMethodError bind_patches((p=[NoLawBC(:left, 0.0),
         Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), CT_MESH)
     @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
-        if Base.moduleroot(parentmodule(T)) === XCALibre && T !== Periodic)
+        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition)) # the law of an interface: test_interface
     for bc ∈ BC_KINDS
         test_bc(bc; vector=_vector_kind(bc), float_types=(Float64,))
     end

@@ -145,9 +145,8 @@ end
 
 # NEW SECTION: its preconditioner
 
-# z ≈ size K⁻¹r and q = K z, U and p holding z: the momentum solve for U, then the pressure from the Schur complement
-# S = K₂₂ - D A⁻¹V G, K₂₂ the Rhie-Chow part. With M = 1/a_P and L the Laplacian of the pressure equation, the commutator of A
-# with M gives S⁻¹ ≈ L⁻¹(K₂₂ - D M A M V G)L⁻¹, whose iterations do not grow with the mesh as those of S ≈ L (SIMPLE) do
+# z ≈ size K⁻¹r and q = K z, U and p holding z: a momentum solve, then the pressure from S = K₂₂ - D A⁻¹V G. M = 1/a_P and the
+# Laplacian L of the pressure equation give S⁻¹ ≈ L⁻¹(K₂₂ - D M A M V G)L⁻¹, whose iterations do not grow with the mesh
 function precondition!(z, q, r, size, solver)
     (; model, U, p, U_eqn, p_eqn, A, AU, W, V, rD, weight, K⁰) = solver
     s = rhs(p_eqn)

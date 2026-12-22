@@ -38,7 +38,8 @@ EXAMPLES_PAGES = Any[
     "04_2d-inflow-using-Flux.md",
     "05_2d-aerofoil-inflow-optimisation.md",
     "06_2d-laplace-solver.md",
-    "07_2d-bump-komegaSST.md"
+    "07_2d-bump-komegaSST.md",
+    "08_2d-conjugate-heat-transfer.md"
 ]
 
 makedocs(

@@ -315,6 +315,37 @@ Physics(
 )
 ```
 
+## Regions and interfaces
+---
+
+A simulation can hold several regions, each a `(Physics, Configuration)` pair with its own mesh, fields, schemes and solvers. `interfaces` join a patch of one region to a patch of another:
+
+```julia
+sim = Simulation(
+    regions = (fluid = (fluid, fluid_numerics), solid = (solid, solid_numerics)),
+    interfaces = (heated = Interface(:fluid => :wall, :solid => :outer; law=ConjugateHeat()),),
+    coupling = Partitioned(iterations=5),
+    runtime = Runtime(iterations=1000, dt=1e-3)
+)
+```
+
+- **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
+- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) and of compressible flows (`SensibleEnthalpy`, `InternalEnergy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities.
+- **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
+- **The coupling.** `Partitioned(iterations=n)` solves the regions up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`. One pass is enough for a steady run, which converges both together. In a transient run the imbalance left at the end of a step is an error in the energy exchanged: give enough iterations for `rtol` to be met, and follow it with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
+
+A name that several regions share is given with its region: `sim[:solid => :T]`, `sim.log.solid.T`, `monitors = [:fluid => Forces(:wall)]`. Each region writes to a folder of its name. The VTK output has one `.vtm` file per time with all regions, and the OpenFOAM output has the layout of a multi-region case (`<time>/<region>/T`).
+
+A condition of your own reads a field of the other region with [`other_side`](@ref) among its `dependencies`, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
+
+```@docs; canonical=false
+Interface
+ConjugateHeat
+Partitioned
+InterfaceBalance
+other_side
+```
+
 ## Boundary conditions
 ---
 

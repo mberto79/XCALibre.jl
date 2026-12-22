@@ -165,6 +165,34 @@ test_bc(MyBC(:inlet, 1.0))   # contract, law inferred and allocation-free, every
 
 A condition of a patch whose faces the mesh connects (`Periodic`) defines `connects(bc) = true` and no law: the operators take the face pairs of `mesh.connections` there (see *Face terms and fluxes*).
 
+A condition on a patch of an `Interface` reads a field of the other region with `dependencies(::Type{<:MyBC}) = (T_other=other_side(:T),)`, one value per face: `data.T_other[face.patch_index]`.
+
+## Interface laws
+---
+
+The law of an `Interface` is a subtype of `AbstractInterfaceLaw` (`?AbstractInterfaceLaw` has the contract; its functions are those of `XCALibre.Simulate`). It names the fields it couples, says what each side sends the other per face, gives the response of the field on each side as a boundary condition does, and gives the flux through a face into its region. The framework binds the condition on both patches, matches the faces, moves the values (also between ranks) and tests that the two fluxes cancel. A contact resistance `R` between two solids, for example:
+
+```julia
+using XCALibre.Testing
+import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, dependencies
+
+struct Contact{V} <: AbstractInterfaceLaw
+    R::V # m²K/W
+end
+coupled_fields(::Contact) = (:T,)
+dependencies(::Contact, side) = (T=:T, k=:kf)
+sends(::Contact) = (:r, :T) # the resistance from the cell to the face, and the temperature of the cell
+sent(::Contact, side, face, data) = (r=face.delta/data.k[face.index], T=data.T[face.cell])
+function boundary_laws(law::Contact, side, face, data)
+    h = 1/(oftype(face.delta, law.R) + data.other.r[face.patch_index])
+    Mixed(h, data.k[face.index], h*data.other.T[face.patch_index])
+end
+coupled_flux(law::Contact, side, face, data) = (data.other.T[face.patch_index] - data.T[face.cell]) /
+    (oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
+
+test_interface(Contact(0.1)) # on two conducting slabs
+```
+
 ## Time-step control
 ---
 

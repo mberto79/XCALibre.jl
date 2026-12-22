@@ -201,6 +201,7 @@ end
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
+@inline _add_flux(a::Tuple, b::Tuple) = map(_add_flux, a, b) # of a state, quantity by quantity
 @inline _signed(σ, ::Nothing) = nothing
 @inline _signed(σ, v) = σ*v
 

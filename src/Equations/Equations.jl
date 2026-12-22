@@ -12,15 +12,16 @@ using XCALibre.Multithread: unstash!
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
-using XCALibre.Fields: face_normals, parts
+using XCALibre.Fields: face_normals, parts, field_kind
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, sparsity, residual_scratch, with_new_matrix
 using XCALibre.Discretise
 using XCALibre.Solve
+import XCALibre.Discretise: patch_flux
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
-using XCALibre.Calculate: _face_buffer, wall_distance_config, normal_distance!
+using XCALibre.Calculate: _each, _face_buffer, wall_distance_config, normal_distance!
 using XCALibre.Simulate
 using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, old, keep_rate!,
     restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, ddt_correction_of, frame_flux, pooled
@@ -29,7 +30,7 @@ import XCALibre.ModelFramework: scoped_name
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: joins_cells, other_cell, previous_levels, keeps_rate, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, shared, dependent, BoundaryFace, own_cell, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources,
+    face_flux, StateFlux, scaled, shared, dependent, BoundaryFace, own_cell, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
 using XCALibre.Calculate
 using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work

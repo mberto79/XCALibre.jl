@@ -23,26 +23,36 @@ end
 
 # R = init(R) + A φ - b of `terms` on the field φ with the conditions `bcs`, less `sources`; F takes the face fluxes
 function _balance!(R, φ, terms, sources, bcs, mesh, step, F; init=zero)
-    g = (; φ, terms, bcs=(shared(bcs)..., dependent(bcs)...), step, gDiff=mesh.face_gDiff)
+    g = (; φ, terms, bcs=_face_conditions(φ, bcs), step, gDiff=mesh.face_gDiff)
     face_term!(mesh, F, balance_flux, g)
-    surface_sum!((f, s, i, j) -> s*F[f], R, mesh; init)
+    surface_sum!((f, s, i, j) -> scaled(s, F[f]), R, mesh; init)
     foreach(t -> _bounded_sum!(R, t, mesh), terms)
     _cell_balance!(R, φ, terms, sources, mesh, step)
 end
 
+_face_conditions(φ, bcs) = (shared(bcs)..., dependent(bcs)...)
+_face_conditions(::StateField, bcs) = bcs
+
 # Σ over the terms `g.terms` of `g.φ` of the flux out of the cell that owns `face`, at the current values
 @inline function balance_flux(face, g)
     φP = g.φ[face.P]
-    joins_cells(face) && return sum_fluxes(g.terms, zero(φP), face, g.gDiff)
+    z = _each(zero, φP)
+    joins_cells(face) && return sum_fluxes(g.terms, z, face, g.gDiff)
     F = on_patch(g.bcs, face.id) do bc, i
         b = BoundaryFace(getfield(face, :faces), face.id, face.P, i)
-        law_flux(g.terms, φP, bc, boundary_law(bc, b, patch_data(bc), (; g.step.time)), b)
+        patch_flux(g.terms, φP, bc, b, g.step)
     end
-    something(F, zero(φP))
+    something(F, z)
 end
 @inline sum_fluxes(::Tuple{}, F, face, gDiff) = F
 @inline sum_fluxes(terms::Tuple, F, face, gDiff) =
     sum_fluxes(Base.tail(terms), _add_flux(F, face_flux(first(terms), face, gDiff)), face, gDiff)
+
+# through a boundary face: a φ_P - b by the law of its condition; a state has the conditions of several fields on a patch,
+# read together by each term
+@inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, boundary_law(bc, face, patch_data(bc), (; step.time)), face)
+@inline patch_flux(terms::Tuple, φP::Tuple, c, face, step) =
+    foldl((F, t) -> _add_flux(F, patch_flux(t, c, face, step)), terms; init=_each(zero, φP))
 
 # a φ_P - b of the row a boundary law gives, each component of a vector with its own
 @inline function law_flux(terms, φP::Number, bc, r, face, i=nothing)
@@ -62,7 +72,7 @@ end
 
 # the implicit and explicit parts of terms and sources in a cell
 _cell_balance!(R, φ, terms, sources, mesh, step) =
-    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
+    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,StateFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
 function _add_cells!(R, φ, terms, sources, cells, step)
     foreach_cell(R) do i
         @inbounds begin
@@ -88,7 +98,7 @@ stepper(integrator, φ, region, mesh) = Stepper(integrator,
     length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh))
 stepper(::Nothing, φ, region, mesh) = nothing
 # the cell work array of a region like φ, dead when the call that fills it returns
-cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, φ isa AbstractVectorField))
+cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
 
 """
     advance!(eqn; dt=clock.dt)
@@ -126,13 +136,13 @@ function advance!(between, e::Equation; dt=e.clock.dt)
             k == 1 || between()
             residual!(s.residual, e; buffer=s.fluxes)
             if k == 1
-                stats = _advance_stats(rms(s.residual, m, length(stats)), e, t0)
+                stats = _advance_stats(rms(solved_groups(s.residual, length(stats)), m), e, t0)
                 all(r -> isfinite(r.initial_residual), stats) || break
             end
-            _update_stage!(stage, φ, s.start, s.residual, e.time_term.flux, only(e.rho_old), αf, dt, m.cells.volume, Val(length(stats)))
+            limit = isnothing(e.bounds) ? e.limit : nothing # bounds come first
+            _update_stage!(stage, φ, s.start, s.residual, e.time_term.flux, only(e.rho_old), αf, dt, m.cells.volume, Val(length(stats)), limit)
             exchange!(m, φ)
-            _apply_bounds!(e.bounds, e)
-            _limit!(e.limit, φ)
+            isnothing(e.bounds) || (_apply_bounds!(e.bounds, e); _limit!(e.limit, φ))
         end
     finally
         clock.time = now
@@ -142,17 +152,23 @@ function advance!(between, e::Equation; dt=e.clock.dt)
     length(stats) == 1 ? only(stats) : stats
 end
 
-function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V, solved)
+function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V, solved, limit)
     s = in_precision(eltype(V), stage)
     foreach_cell(φ) do i
-        @inbounds φ[i] = stage_value(s, φ0[i], φ[i], solved_part(solved, R[i]), stage_densities(s, ρ0[i], ρ[i], αf), cell_dt(dt, i), V[i])
+        @inbounds φ[i] = _limited(limit, stage_value(s, φ0[i], φ[i], solved_part(solved, R[i]), stage_densities(s, ρ0[i], ρ[i], αf), cell_dt(dt, i), V[i]))
     end
 end
+@inline _limited(::Nothing, x) = x
+@inline _limited((lo, hi)::Tuple, x::Number) = clamp(x, oftype(x, lo), oftype(x, hi))
+@inline _limited(limits::Tuple, x::Tuple) = map(_limited, limits, x)
 
-# the root mean square over the cells of every rank of the first `n` components, in one reduction
-function rms(R, mesh, n)
-    sums = global_sum([(sum(abs2, owned(mesh, x)) for x ∈ parts(R)[1:n])..., n_owned_cells(mesh)], mesh)
-    ntuple(k -> sqrt(sums[k]/sums[end]), n)
+# the root mean square over the cells of every rank of each group of components, in one reduction
+function rms(groups, mesh)
+    sums = global_sum([map(g -> sum(x -> sum(abs2, owned(mesh, x)), g), groups)..., n_owned_cells(mesh)], mesh)
+    ntuple(k -> sqrt(sums[k]/sums[end]), length(groups))
 end
+# what the statistics of an equation are of: its `n` solved components, or the quantities of a state
+solved_groups(R, n) = map(tuple, parts(R)[1:n])
+solved_groups(R::StateField, n) = map(parts, values(R.fields))
 
 _advance_stats(norms, e, t0) = map(r -> (F = typeof(r); SolveStats(r, F(NaN), 0, true, device_time(e.unknown) - t0)), norms)

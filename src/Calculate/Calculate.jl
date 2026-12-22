@@ -16,6 +16,7 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient
 using XCALibre.Fields
+using XCALibre.Fields: field_kind
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Removed08

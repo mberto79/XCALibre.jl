@@ -121,7 +121,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         petsc_options=PETSC_OPTIONS[], ddt_correction=_ddt_of(region, name))
     unknown = _unknown(model, name)
     own, others = _split_terms(model.terms, unknown)
-    bcs = specialise(bcs, unknown, mesh, name)
+    bcs = _conditions(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
     _check_integration(integrator, solver, name, bcs, relaxation, correctors)
     unknown isa AbstractVectorField && !(isnothing(bounds) && isnothing(limit)) && throw(ArgumentError(
@@ -137,7 +137,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     ∇φ, gradients = any(t -> _reads_gradient(t, schemes), own) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : (nothing, ())
     isnothing(integrator) || (gradients = _refreshed(∇φ)) # every stage reads it anew, whoever bound it
-    N = unknown isa AbstractVectorField ? _mesh_dim(mesh) : 1 # solved components
+    N = _solved(unknown, mesh)
     terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction, solved=N)), own)
     couplings = _couplings(others, unknown, name, bindings, region, mesh, clock, time)
     time_term = _time_term(name, terms...)
@@ -155,12 +155,27 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     e = Equation(name, unknown, eqn, seam, couplings, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
         gradients, correction, presolve, reference, bounds, mesh, clock,
         (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
-            ((), _start_density(time_term, region, name, rho_old)))..., limit,
+            ((), _start_density(time_term, region, name, rho_old)))..., _bound_limit(limit, unknown),
         _ddt_correction(isnothing(integrator) ? ddt_correction : nothing, name, time_term, terms, region, mesh),
         stepper(integrator, unknown, region, mesh), state)
     register!(region, e)
     e
 end
+
+# solved components, or quantities of a state
+_solved(::AbstractScalarField, mesh) = 1
+_solved(::AbstractVectorField, mesh) = _mesh_dim(mesh)
+_solved(W::StateField, mesh) = length(W.fields)
+
+# a state takes the conditions of the fields its terms read, by name, together on each patch
+_conditions(bcs, φ, mesh, name) = specialise(bcs, φ, mesh, name)
+_conditions(bcs::NamedTuple, ::StateField, mesh, name) =
+    map((c...) -> NamedTuple{keys(bcs)}(c), map(unconnected, values(bcs))...)
+
+# the limits of a state are those of its quantities, by name
+_bound_limit(limit, φ) = limit
+_bound_limit(::Nothing, ::StateField) = nothing
+_bound_limit(limit::NamedTuple, W::StateField) = map(k -> get(limit, k, nothing), keys(W.fields))
 
 # the matrix, linear solver and preconditioner of an implicit equation, and what it solves through (itself, or PETSc on
 # a distributed mesh); an explicit one has none
@@ -169,8 +184,10 @@ function _system(::Nothing, bound, unknown, mesh, bcs, region; name, solver, sto
     eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
     eqn, wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
 end
+_system(::Nothing, bound, ::StateField, mesh, bcs, region; name, kw...) =
+    throw(ArgumentError("equation $name: a StateField is advanced with an explicit `integrator`"))
 _system(::AbstractIntegrator, bound, unknown, mesh, bcs, region; kw...) =
-    (ModelEquation(_model_kind(unknown), bound, nothing, (), ()), nothing)
+    (ModelEquation(nothing, bound, nothing, (), ()), nothing)
 
 function _check_integration(::Nothing, solver, name, args...)
     isnothing(solver) && throw(ArgumentError("equation $name has no solver settings: give `solver=` (`solvers=($name=...,)` " *

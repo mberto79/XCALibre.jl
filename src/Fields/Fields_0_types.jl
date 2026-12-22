@@ -3,7 +3,7 @@ export ScalarFloat, ConstantScalar, ConstantVector
 export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
-export NodeScalarField, NodeVectorField, NodeTensorField
+export NodeScalarField, NodeVectorField, NodeTensorField, StateField
 export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
@@ -469,3 +469,28 @@ message. Framework operations exchange their results themselves; call it only af
 kernel that fills a field on owned cells and is followed by a read of neighbour values.
 """
 @inline exchange!(::Union{Mesh2,Mesh3}, x) = nothing
+
+# NEW SECTION: the state of several equations
+
+"""
+    StateField((; rho, rhoU, rhoE))
+
+Several cell fields advanced together as one unknown, the conserved state of a gas: `W[i]` is the tuple of their
+values in cell `i`, `W.fields` the fields by name.
+"""
+struct StateField{F<:NamedTuple} <: AbstractField
+    fields::F
+end
+Adapt.adapt_structure(to, W::StateField) = StateField(map(f -> adapt(to, f), W.fields))
+
+Base.@propagate_inbounds Base.getindex(W::StateField, i::Integer) = map(f -> f[i], values(W.fields))
+Base.@propagate_inbounds Base.setindex!(W::StateField, w::Tuple, i::Integer) = (map((f, x) -> (f[i] = x; nothing), values(W.fields), w); W)
+Base.zero(W::StateField) = StateField(map(zero, W.fields))
+Base.copyto!(a::StateField, b::StateField) = (foreach(copyto!, values(a.fields), values(b.fields)); a)
+parts(W::StateField) = _flat(map(parts, values(W.fields)))
+_flat(t::Tuple) = (first(t)..., _flat(Base.tail(t))...)
+_flat(::Tuple{}) = ()
+value_type(W::StateField) = value_type(first(W.fields))
+
+# what two fields share when a work array of one serves the other
+field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ)))

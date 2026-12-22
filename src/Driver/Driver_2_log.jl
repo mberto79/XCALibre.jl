@@ -55,9 +55,8 @@ function _series!(log::RunLog{F}, name::Symbol, tolerance) where F
     end
 end
 
-_component_names(name, ::NTuple{1}) = (name,)
-_component_names(name, ::NTuple{2}) = (Symbol(name, :x), Symbol(name, :y))
-_component_names(name, ::NTuple{3}) = (Symbol(name, :x), Symbol(name, :y), Symbol(name, :z))
+_component_names(name, φ, stats) = length(stats) == 1 ? (name,) : map(c -> Symbol(name, c), (:x, :y, :z))[1:length(stats)]
+_component_names(name, W::StateField, stats) = keys(W.fields)
 
 # moves the solves of this iteration from the equations into the log; returns false on a non-finite residual
 function record!(log::RunLog, solver, step::Int)
@@ -74,7 +73,7 @@ end
 function _record_equation!(log::RunLog{F}, step, e) where F
     history = e.state.history
     isempty(history) && return true
-    names = _component_names(e.name, first(history))
+    names = _component_names(e.name, e.unknown, first(history))
     log.seconds += sum(stats -> first(stats).seconds, history)
     ok = true
     for (k, name) ∈ enumerate(names)
@@ -118,6 +117,7 @@ end
 _extrema(::Nothing) = (NaN, NaN)
 _extrema(f) = (vals = _values(f); (minimum(vals), maximum(vals)))
 _values(f::AbstractScalarField) = f.values
+_values(W::StateField) = mapreduce(Array, vcat, arrays(W))
 _values(f::AbstractVectorField) = vcat(Array(f.x.values), Array(f.y.values), Array(f.z.values))
 
 # the latest reported residual of each quantity

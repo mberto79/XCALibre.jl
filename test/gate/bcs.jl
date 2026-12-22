@@ -343,7 +343,7 @@ end
 
         # density-based solver: ghosts mirror φ_P + g δ (temperature ghost is the face value), heat flux κ g or the fixed q
         @testset "ghost states and wall heat flux" begin
-            S = XCALibre.Solvers
+            S = XCALibre.Discretise
             mesh = test_mesh_2d(4, 4; integer_type=Int64)
             (; faces, boundary_cellsID) = mesh
             top = mesh_patch_faces(mesh, :top)

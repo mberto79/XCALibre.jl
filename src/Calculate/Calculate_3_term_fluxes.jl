@@ -66,7 +66,7 @@ end
         P, N = faces.ownerCells[f]
         σ = term.sign
         flux[f] += σ*(term.flux[f]*gDiff[f]*(term.phi[N] - term.phi[P]))
-        _add!(flux, f, _signed(σ, _assembled_sum(term.grad, term, cells, faces, f)))
+        _add!(flux, f, scaled(σ, _assembled_sum(term.grad, term, cells, faces, f)))
     end
 end
 @inline _add!(flux, f, ::Nothing) = nothing

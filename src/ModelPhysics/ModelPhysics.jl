@@ -24,7 +24,8 @@ using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term
 using XCALibre.Simulate: old, mesh, declared_view
 import XCALibre.Equations: bound!
-using XCALibre.Discretise: CellPair, matrix_scheme
+using XCALibre.Discretise: CellPair, matrix_scheme, face_states, scaled, mean_value, traction, boundary_flux, patch_data
+import XCALibre.Discretise: state_flux
 using XCALibre.Calculate: interior_face_values!, zero_patch_cells!, viscous_work!
 import XCALibre.Calculate: grad!
 using XCALibre.Simulate
@@ -36,6 +37,7 @@ include("2_thermophysical_models.jl")
 include("2_laws.jl")
 
 include("2_materials.jl")
+include("3_gas_fluxes.jl")
 
 include("Energy/Energy.jl")
 

@@ -274,7 +274,6 @@ row_units(m::Courant, region) = map(_ -> SI.dimensionless, row(m, region))
 
 # `InterfaceCo` gives `interface`
 courant_kind(c::CourantCriterion) = Symbol(lowercase(replace(string(nameof(typeof(c))), r"Co$" => "")))
-_flat(t::Tuple) = reduce((a, b) -> (a..., b...), t; init=())
 
 # the Courant monitors read the time-step control; a transient run with output whose control computes Courant numbers
 # adds one

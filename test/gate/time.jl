@@ -402,7 +402,7 @@ end
 end
 
 # a flux of a user on two fields advanced as one unknown, against the framework's scalar equations: upwind transport of each
-struct CarriedPair <: XCALibre.Discretise.StateFlux end
+struct CarriedPair <: StateFlux end
 XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face) = (q = flux[face.id]; map(x -> q*x, ifelse(q >= 0, g.W[face.P], g.W[face.N])))
 XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face, c, laws) =
     map((bc, r, φ) -> flux[face.index]*face_value(bc, r, φ[face.cell], face), values(c), values(laws), values(g.W.fields))
@@ -419,6 +419,8 @@ TB.name === :cpu && @testset "two fields with a flux of a user advance as their 
     pair = Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, kw...)
     scalars = map((φ, name) -> Equation(Time(φ) + Divergence(flux, φ) == 0; name, bcs=bcs[name], schemes=Schemes(divergence=Upwind()), kw...), (a, b), (:a, :b))
     stats = advance!(pair)
+    @test occursin("state of a, b", sprint(show, MIME"text/plain"(), pair))
+    @test_throws "no sources yet" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == Source(1.0); name=:W, bcs, schemes=nothing, kw...)
     @test all(map((r, e) -> r.initial_residual ≈ advance!(e).initial_residual, stats, scalars))
     @test W.fields.a.values ≈ a.values rtol=1e-14
     @test W.fields.b.values ≈ b.values rtol=1e-14

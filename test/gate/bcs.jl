@@ -367,11 +367,12 @@ end
                 gs = nf_gs(centre, 2.0, i)
                 # velocity and pressure mirrored about the face value, the temperature the face value itself
                 pR = pP + 2delta*gs
-                ghost = D.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
-                    D.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
+                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
+                    XCALibre.ModelPhysics.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
                 @test all(flux(inviscid, face, bv, bs, bs) .≈ ghost)
                 @test flux(inviscid, face, wall, bs, bs) == (0.0, pP*area*normal, 0.0)
                 @test flux(inviscid, face, Slip(P, 0), bs, bs) == (0.0, pP*area*normal, 0.0)
+                @test flux(inviscid, face, Empty(P, 0), Empty(P, 0), Empty(P, 0)) == (0.0, zero(normal), 0.0)
                 @test flux(inviscid, face, zg, Robin(P, (; a=1.0, b=0.0, value=2.0e5)), zg) == flux(inviscid, face, zg, Dirichlet(P, 2.0e5), zg)
                 for (bc, q) ∈ ((bs, 0.03*gs), (NeumannFunction(P, nf_zero), 0.0), (FixedHeatFlux(P, 50.0), 50.0),
                         (Empty(P, 0), 0.0), (Dirichlet(P, 310.0), 0.03*10/delta), (Robin(P, (; a=1.0, b=0.0, value=310.0)), 0.03*10/delta))

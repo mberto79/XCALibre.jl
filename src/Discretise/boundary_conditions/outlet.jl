@@ -8,8 +8,8 @@ Outlet boundary condition with backflow prevention.
 
 For the **density-based solver**, this behaves as a zero-gradient (extrapolated)
 outlet when flow is leaving the domain. When backflow is detected (interior normal
-velocity directed into the domain), an impermeable wall flux is applied to prevent
-spurious mass ingestion. This is equivalent to a one-way valve at the boundary.
+velocity directed into the domain), the flux is taken against fluid at rest at the pressure and
+temperature of their conditions, which prevents spurious mass ingestion.
 
 For **pressure-based solvers** (SIMPLE/PISO), this behaves identically to
 `Zerogradient` and applies to both scalar and vector fields.

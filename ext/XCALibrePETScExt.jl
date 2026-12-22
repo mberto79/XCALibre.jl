@@ -281,8 +281,9 @@ function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
     curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : "pbjacobi"), _pc_options(pc, setup.solver))
     raw = isempty(petsc_options) ? (;) : PETSc.parse_options(String.(split(petsc_options)))
     opts = merge(curated, raw)
-    # the diagonal of a block system may be zero: with a preconditioner of the user's PETSc's own test decides
-    stop_opts, mode = block == 1 || opts.pc_type == "pbjacobi" ? _stop_options(opts) : ((;), :none)
+    # the diagonal of a block system may be zero: with other options than ours PETSc's own test decides
+    stop_opts, mode = _stop_options(opts)
+    block == 1 || mode === :monitored || ((stop_opts, mode) = ((;), :none))
     opts = merge(stop_opts, opts)
     isnothing(opts.ksp_type) && error("no PETSc mapping for solver $(typeof(setup.solver)); " *
         "name one with petsc_options=\"-ksp_type ...\"")

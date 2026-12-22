@@ -24,7 +24,7 @@ using XCALibre.ModelFramework: find_term, History, restore_history!, landed, Dec
 import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
-using XCALibre.Discretise: positive, sound_speed, gas_density, total_energy, primitive, bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
+using XCALibre.Discretise: bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
     ddt_weights, OldSum, BoundaryFace, boundary_flux, unconnected, Increment
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
@@ -34,7 +34,7 @@ using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch,
 using XCALibre.Equations
 using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity
+using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames

@@ -311,6 +311,7 @@ patch_index(bc::AbstractBoundary) = _bound(bc, bc.patch).index
 patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the conditions of several fields on one patch
 patch_faces(c::NamedTuple) = patch_faces(first(c))
+patch_index(c::NamedTuple) = patch_index(first(c))
 # the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces

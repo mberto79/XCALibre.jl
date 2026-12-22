@@ -255,11 +255,21 @@ A `StateField` holds the conserved fields of a system of conservation laws, `W[i
 ```julia
 W = StateField((; rho, rhoU, rhoE))
 W_eqn = Equation(Time(W) + Flux(HLLC(), MUSCL(VanLeer()), W, gas) - ViscousFlux(μf, κf, W, gas) == 0;
-    name=:W, region, bcs=(; U, p, T), integrator=RK2(), limit=(; rho=(1e-10, Inf)))
+    name=:W, region, bcs=(; U=bcs.U, p=bcs.p, T=bcs.T), schemes=nothing, integrator=RK2(), limit=(; rho=(1e-10, Inf)))
 advance!(() -> primitives!(gas, W), W_eqn; dt)   # `dt` a number or one per cell
 ```
 
-`gas` names the primitive fields, gradients and constants the fluxes read; the function given to `advance!` brings them up to date before each stage after the first. `bcs` holds the conditions of the primitives, and a term reads those of a patch together. A flux of your own is a type with two methods of `XCALibre.Discretise.state_flux`: `state_flux(::MyFlux, flux, gas, face)` between the cells `face.P` and `face.N`, and `state_flux(::MyFlux, flux, gas, face, c, laws)` at a boundary face, with the conditions `c` and their laws; each returns one flux per field of the state.
+`gas` names the primitive fields, gradients and constants the fluxes read; the function given to `advance!` brings them up to date before each stage after the first. `bcs` holds the bound conditions of the primitives (those of the region, `XCALibre.Simulate.region_boundaries(region)`), and a flux reads those of a patch together. A flux of your own is a type with two methods of `state_flux` (see `?StateFlux`), and its term is an `Operator`:
+
+```julia
+import XCALibre: state_flux
+struct ShallowWater <: StateFlux end                        # W = (h, hU), `data` holds h, U and g
+state_flux(::ShallowWater, flux, data, face) = ...          # between the cells face.P and face.N
+state_flux(::ShallowWater, flux, data, face, c, laws) = ... # at a boundary face, from its conditions and their laws
+Equation(Time(W) + Operator(nothing, W, 1, ShallowWater(), data) == 0; name=:W, region, bcs, schemes=nothing, integrator=RK2())
+```
+
+A state takes no source terms yet.
 
 ## Implementing new convection schemes
 

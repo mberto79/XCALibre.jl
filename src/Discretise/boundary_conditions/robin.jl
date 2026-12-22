@@ -19,7 +19,7 @@ convert_value(::Type{E}, v::RobinValue) where E = RobinValue(map(eltype(E), (v.a
 """
     Robin <: AbstractBoundary
 
-Robin (mixed) boundary condition `a·φ + b·∇φ·n = value` for scalar fields. `a=1, b=0` recovers `Dirichlet` and `a=0, b=1` recovers `Neumann`. Not supported by the density-based (Godunov) solver (`run!` throws an `ArgumentError`).
+Robin (mixed) boundary condition `a·φ + b·∇φ·n = value` for scalar fields. `a=1, b=0` recovers `Dirichlet` and `a=0, b=1` recovers `Neumann`.
 
 # Inputs
 - `patch` name of the boundary patch, a symbol (e.g. `:inlet`)

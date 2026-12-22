@@ -46,11 +46,6 @@ max_outer_loops(::Type{<:Godunov}) = 1
 courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
 explicit(::Type{<:Godunov}) = true
 
-function update_thermo_coeffs!(mueff, kappa_eff, rhof, nueff, cp_val, Pr_val)
-    @. mueff.values     = rhof.values * nueff.values
-    @. kappa_eff.values = mueff.values * cp_val / Pr_val
-end
-
 function setup(algorithm::Godunov, state)
     (; model, config) = state
     (; schemes, boundaries) = config
@@ -102,21 +97,27 @@ end
 
 # effective viscosity and thermal conductivity
 function derived!(solver::Bound{<:Godunov})
-    (; model, nueff, mueff, kappa_eff, cp_val, Pr_val) = solver
-    update_nueff!(nueff, model.material.nu, model.turbulence)
-    update_thermo_coeffs!(mueff, kappa_eff, model.material.rhof, nueff, cp_val, Pr_val)
+    (; nu, rhof) = solver.model.material
+    update_nueff!(solver.nueff, nu, solver.model.turbulence)
+    diffusivities!(solver, rhof)
+end
+# at the density `rhof` and the viscosity ν + ν_t of the step
+function diffusivities!((; mueff, kappa_eff, nueff, cp_val, Pr_val), rhof)
+    @. mueff = rhof*nueff
+    @. kappa_eff = mueff*cp_val/Pr_val
+    nothing
 end
 
 # conserved state, face fields, gradients and viscous coefficients from the primitive fields
 function start!(solver::Bound{<:Godunov})
-    (; model, W, gamma) = solver
+    (; model, W, gamma, R_gas) = solver
     (; U, p) = model.flow
-    (; rho, R) = model.material
+    (; rho) = model.material
     (; T) = model.energy
     mesh = model.domain
     (; rhoU, rhoE) = W.fields
 
-    @. rho = gas_density(p, T, R)
+    @. rho = gas_density(p, T, R_gas)
     foreach_cell(rho) do i
         rhoU[i] = rho[i] * U[i]
         rhoE[i] = total_energy(rho[i], U[i], p[i], gamma)
@@ -199,11 +200,10 @@ end
 
 # the primitives, face values, gradients and thermal coefficients of an intermediate stage
 function stage_state!(solver, time)
-    (; model, nueff, mueff, kappa_eff, cp_val, Pr_val) = solver
     primitive!(solver)
     face_values!(solver, time)
     gradients!(solver)
-    update_thermo_coeffs!(mueff, kappa_eff, model.material.rhof, nueff, cp_val, Pr_val)
+    diffusivities!(solver, solver.model.material.rhof)
 end
 
 # the time-step control

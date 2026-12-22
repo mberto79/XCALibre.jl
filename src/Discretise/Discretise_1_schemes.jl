@@ -92,7 +92,7 @@ end
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, P, N, gDiff)
     fID, ns = getfield(face, :fID), getfield(face, :ns)
     a = term.sign*term.flux[fID]*gDiff[fID]
-    -a, a, _signed(-term.sign, _signed(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
+    -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
 end
 @inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence}}, cells, cID, prev, step, rho_prev) =
     (z = zero(step.dt); (z, z))
@@ -202,8 +202,9 @@ end
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
 @inline _add_flux(a::Tuple, b::Tuple) = map(_add_flux, a, b) # of a state, quantity by quantity
-@inline _signed(σ, ::Nothing) = nothing
-@inline _signed(σ, v) = σ*v
+@inline scaled(a, ::Nothing) = nothing
+@inline scaled(a, v) = a*v
+@inline scaled(a, F::Tuple) = map(f -> a*f, F)
 
 # DIVERGENCE
 
@@ -316,6 +317,7 @@ end
 @inline _pair_property(f, ::Val{:P}) = getfield(f, :P)
 @inline _pair_property(f, ::Val{:N}) = getfield(f, :N)
 @inline _pair_property(f, ::Val{:delta}) = norm(_centre_N(f) - _centre_P(f))
+# as the coefficients of a pair take it (`connection_distance`), so that a face jump balances the pressure term
 @inline _pair_property(f, ::Val{:e}) = getfield(f, :faces).e[getfield(f, :fID)]
 
 # false on a boundary face; the two cells of a pair may be one cell (a mesh one cell wide)

@@ -124,8 +124,10 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     bcs = _conditions(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
     _check_integration(integrator, solver, name, bcs, relaxation, correctors)
-    unknown isa AbstractVectorField && !(isnothing(bounds) && isnothing(limit)) && throw(ArgumentError(
-        "equation $name: `bounds` and `limit` are of a scalar unknown"))
+    isnothing(bounds) || unknown isa AbstractScalarField || throw(ArgumentError("equation $name: `bounds` are of a scalar unknown"))
+    isnothing(limit) || !(unknown isa AbstractVectorField) || throw(ArgumentError("equation $name: `limit` is of a scalar unknown or a state"))
+    unknown isa StateField && !(isempty(model.sources) && all(t -> _kind(t) === :Time || t.type isa StateFlux, model.terms)) && throw(ArgumentError(
+        "equation $name: a state takes `Time` and flux terms (`Flux`, `ViscousFlux` or a `StateFlux` of your own), no sources yet"))
     correctors > 0 && any(t -> _orthogonal(t, schemes), own) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
@@ -169,8 +171,10 @@ _solved(W::StateField, mesh) = length(W.fields)
 
 # a state takes the conditions of the fields its terms read, by name, together on each patch
 _conditions(bcs, φ, mesh, name) = specialise(bcs, φ, mesh, name)
-_conditions(bcs::NamedTuple, ::StateField, mesh, name) =
+function _conditions(bcs::NamedTuple, ::StateField, mesh, name)
+    foreach(k -> foreach(bc -> check_bound(bc, mesh, k), bcs[k]), keys(bcs))
     map((c...) -> NamedTuple{keys(bcs)}(c), map(unconnected, values(bcs))...)
+end
 
 # the limits of a state are those of its quantities, by name
 _bound_limit(limit, φ) = limit
@@ -431,7 +435,7 @@ _like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector
 # NEW SECTION: show
 
 function Base.show(io::IO, ::MIME"text/plain", e::Equation)
-    println(io, "Equation for ", e.name, " (", e.unknown isa AbstractVectorField ? "vector" : "scalar", ")")
+    println(io, "Equation for ", e.name, " (", _rank_string(e.unknown), ")")
     print(io, "  ")
     for (i, t) ∈ enumerate(e.eqn.model.terms)
         print(io, i == 1 ? (t.sign < 0 ? "-" : "") : (t.sign < 0 ? " - " : " + "), _term_string(_shown_kind(t)))
@@ -450,7 +454,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
     for c ∈ e.couplings, t ∈ c.terms
         println(io, "  ", rpad(_shown_kind(t), 11), _scheme_string(t.type), " of another unknown, ", c.implicit ? "implicit in a System" : "explicit")
     end
-    println(io, "  boundaries ", join((string(nameof(typeof(bc)), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
+    println(io, "  boundaries ", join((string(_condition_string(bc), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
     println(io, _has_matrix(e) ? "  solver     $(nameof(typeof(e.setup.solver))), $(nameof(typeof(e.setup.preconditioner)))" *
         ", relax $(e.setup.relax), $(_relaxation_string(e.relaxation))" : "  integrator $(_integrator_string(e.stepper.integrator))",
         e.correctors > 0 ? ", correctors $(e.correctors)" : "",
@@ -460,11 +464,16 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
 end
 Base.show(io::IO, e::Equation) = print(io, "Equation(", e.name, ")")
 
+_rank_string(φ::AbstractScalarField) = "scalar"
+_rank_string(φ::AbstractVectorField) = "vector"
+_rank_string(W::StateField) = "state of $(join(keys(W.fields), ", "))"
 _term_string(kind) = string(kind, "(…)")
 _sign(s) = hasproperty(s, :sign) ? s.sign : 1
 _source_string(s) = string(nameof(typeof(s)), "(…)")
 _source_string(s::Union{PointSource,FieldSource}) = _source_string(s.src)
 _source_string(s::FunctionSource) = "f(x, t)"
+_condition_string(bc) = string(nameof(typeof(bc)))
+_condition_string(c::NamedTuple) = join(map(_condition_string, values(c)), "/")
 _integrator_string(s) = string(nameof(typeof(s)), "()")
 _integrator_string(::RKJST{N}) where N = "RK$N()"
 _relaxation_string(::Nothing) = "no relaxation"

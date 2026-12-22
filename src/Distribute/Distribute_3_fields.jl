@@ -35,6 +35,8 @@ exchange!(dm::DistributedMesh, t::Tuple) = _width(t) <= 16 || length(t) == 1 ?
     (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); nothing) :
     (exchange!(dm, t[1:end÷2]); exchange!(dm, t[end÷2+1:end]))
 
+exchange!(dm::DistributedMesh, W::StateField) = exchange!(dm, values(W.fields))
+
 # ghost centres are verbatim copies, so delegation alone leaves ghosts consistent
 initialise!(df::DistributedField, value) = initialise!(df.field, value)
 initialise!(dm::DistributedMesh, df::DistributedField, f::Function) = initialise!(dm, df.field, f)

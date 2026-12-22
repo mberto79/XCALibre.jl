@@ -286,7 +286,9 @@ end
 # the viscous stress per unit viscosity through boundary face `fID`, (M_b + dev2(M_bᵀ))·n: the Laplacian and transpose
 # parts of the momentum boundary flux
 @inline boundary_stress(BC, Uc, Mc, faces, fID, time) =
-    (Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time); (Mb + dev2(Mb'))*faces.normal[fID])
+    (Mb = boundary_gradient(BC, Uc, Mc, faces, fID, time); n = faces.normal[fID]; traction(Mb*n, Mb, n))
+# the viscous stress per unit viscosity on a face of normal n, ∇Un = ∇U·n given apart: a face may know it better than ∇U
+@inline traction(∇Un, ∇U, n) = ∇Un + dev2(∇U')*n
 
 """
     iswall(bc)

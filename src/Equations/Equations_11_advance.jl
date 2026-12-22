@@ -124,7 +124,7 @@ function advance!(between, e::Equation; dt=e.clock.dt)
         "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
     t0 = device_time(φ)
     αf = step_alphas(ddt_scheme(e.time_term.type), StepData(clock))[2]
-    now, step = clock.time, dt isa Number ? dt : clock.dt
+    now, step = clock.time, dt isa Number ? dt : zero(clock.dt) # cells with steps of their own share no time inside the step
     start = now - αf*step
     stats = e.stats
     s.start === φ || copyto!(s.start, φ)

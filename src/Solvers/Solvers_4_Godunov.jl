@@ -168,7 +168,11 @@ end
 # a linearised solve of W at the time of the step or stage
 function iterate!(solver::Bound{<:ImplicitGodunov})
     time = solver.region.clock.time
-    first_pass(solver) && (gas_state!(solver, time); derived!(solver)) # the conditions are of another time than the last solve's
+    if first_pass(solver) # the conditions are of another time than the last solve's, the state of another try of the step
+        gas_state!(solver, time)
+        foreach(derived!, solver.models)
+        derived!(solver)
+    end
     stats = solve!(solver.W_eqn)
     all(r -> isfinite(r.initial_residual), stats) || return nothing
     update_gas!(solver, time)

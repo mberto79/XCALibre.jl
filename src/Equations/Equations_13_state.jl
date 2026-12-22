@@ -16,6 +16,7 @@ residual_scratch(s::StateSystem) = s.scratch
 function _system(::Nothing, bound, W::StateField, mesh, bcs, region; name, solver, petsc_options, kw...)
     all(t -> _is_time(t) || has_jacobian(t.type), bound.terms) || throw(ArgumentError(
         "equation $name: an implicit state needs the `state_jacobian` of each of its fluxes; or advance it with an explicit `integrator`"))
+    any(_is_time, bound.terms) || throw(ArgumentError("equation $name: an implicit state needs a `Time` term"))
     pattern, scratch = _system_parts(region, mesh)
     A = BlockMatrix{length(parts(W))}(pattern)
     system = StateSystem(A, block_vector(A), block_vector(A), pattern, scratch, cell_work(region, W), face_work(region, W, mesh))
@@ -63,7 +64,7 @@ end
 # ∂R/∂W + V a₀/Δt from the Jacobians of the fluxes through the faces of each cell, then of its boundary faces
 function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, step)
     (; nzval, rowptr, colval) = A
-    (; cells, faces, cell_faces, cell_neighbours, cell_nsign, connections, boundary_cellsID, boundary_cells, boundary_cell_faces_range,
+    (; cells, faces, cell_faces, cell_nsign, connections, boundary_cellsID, boundary_cells, boundary_cell_faces_range,
         boundary_cell_faces) = mesh
     fluxes, scheme = filter(!_is_time, terms), ddt_scheme(find_term(Time, terms).type)
     Discretise.fill_nzval!(nzval)

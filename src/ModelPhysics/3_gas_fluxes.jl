@@ -155,7 +155,7 @@ end
     f(un)*one(SMatrix{5,5,typeof(p),25}) + sound(o) + sound(-o)
 end
 # the matrix of the dissipation of a Riemann solver between two states: λI, and |A| where the contact is resolved
-@inline dissipation(::Rusanov, w, n, γ) = euler_jacobian(λ -> abs(w[2] ⋅ n) + sound_speed(γ, w[3], w[1]), w, n, γ)
+@inline dissipation(::Rusanov, (ρ, U, p), n, γ) = (abs(U ⋅ n) + sound_speed(γ, p, ρ))*one(SMatrix{5,5,typeof(p),25})
 @inline dissipation(::HLLC, w, n, γ) = euler_jacobian(abs, w, n, γ)
 @inline gas_state(g, i) = (positive(g.rho[i]), g.U[i], positive(g.p[i]))
 @inline function state_jacobian(s::InviscidFlux, _, g, face)
@@ -167,6 +167,7 @@ end
 @inline function state_jacobian(::InviscidFlux, _, g, face, c, laws)
     P, n, area = face.cell, face.normal, face.area
     o = zero(area)
+    c.U isa Empty && return zero(SMatrix{5,5,typeof(area),25})
     impermeable(c.U) || laws.U isa Tangential || return area*euler_jacobian(λ -> max(λ, o), gas_state(g, P), n, g.gamma)
     vcat(SVector(o), area*n, SVector(o))*pressure_jacobian(g.U[P], g.gamma)'
 end
@@ -177,7 +178,7 @@ end
     ρ, U = g.rho[i], g.U[i]
     o = zero(SVector{3,typeof(ρ)})
     dU = hcat(-U, one(SMatrix{3,3,typeof(ρ),9}), o)/ρ
-    dT = vcat(SVector(U⋅U - g.p[i]/((g.gamma - one(ρ))*ρ) - U⋅U/2), -U, SVector(one(ρ)))*((g.gamma - one(ρ))/(g.R*ρ))
+    dT = vcat(SVector(U⋅U/2 - g.p[i]/((g.gamma - one(ρ))*ρ)), -U, SVector(one(ρ)))*((g.gamma - one(ρ))/(g.R*ρ))
     dτ = s*μ[f]*area/δ*(dU + n*(n'*dU)/3)
     -vcat(zero(dT'), dτ, U'*dτ + q*κ[f]*area/δ*dT')
 end

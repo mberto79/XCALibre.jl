@@ -25,7 +25,7 @@ end
 # the one old level weighted as the new
 @inline ddt_source(s::Union{CrankNicolson,Increment}, ρφ_olds, rate_old, vol, step) =
     first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt))
-@inline ddt_source(s::GeneralizedAlpha, ρφ_olds, rate_old, vol, step) =
+@inline ddt_source(s::Union{GeneralizedAlpha,MultistageScheme}, ρφ_olds, rate_old, vol, step) =
     first(ddt_weights(s, step))*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt)) - rate_part(s, rate_old, step)*old_volume(vol, 1)
 @inline rate_part(s::GeneralizedAlpha, rate_old, step) = ((αm, _, γ) = step_alphas(s, step); (1 - αm/γ)*rate_old)
 
@@ -107,8 +107,6 @@ starting_tableau(::ESDIRK4) = Tableau(((), (0.0, 1/2), (0.0, 17/50, -1/25), (0.0
 keeps_rate(::MultistageScheme) = true
 @inline diagonal_weight(s, step) = oftype(step.dt, 1/stage_diagonal(s))
 @inline ddt_weights(s::MultistageScheme, step) = (c = diagonal_weight(s, step); (c, (c,)))
-@inline ddt_source(s::MultistageScheme, ρφ_olds, rate_old, vol, step) =
-    diagonal_weight(s, step)*(ρφ_olds[1]*(old_volume(vol, 1)/step.dt) + rate_old*old_volume(vol, 1))
 @inline rate_part(s::MultistageScheme, rate_old, step) = -diagonal_weight(s, step)*rate_old
 @inline next_rate(s::MultistageScheme, ρφ, ρφ_old, rate_old, step) = diagonal_weight(s, step)*((ρφ - ρφ_old)/step.dt - rate_old)
 

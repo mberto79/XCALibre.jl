@@ -44,12 +44,14 @@ function _ddt_correction(asked::NamedTuple, name, time_term, terms, region, mesh
     # wf and phi live inside one call (ddt_coefficients!, ddt_correction!); phiw is read by every corrector
     DdtCorrection(s, levels(U), rhos, m0, coefficients, VectorField(mesh),
         Calculate.face_work(region, U, mesh), FaceScalarField(mesh), Calculate.face_work(region, U.x, mesh), adapt(backend, mask),
-        (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, U, flux))
+        (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, U, flux, face_density))
 end
 
 # the flux as a quantity with a rate of its own beside that of ρU
-_stage_sources(s, region, name, U, flux) = nothing
-function _stage_sources(::MultistageScheme, region, name, U, flux)
+_stage_sources(s, region, name, U, flux, face_density) = nothing
+function _stage_sources(s::MultistageScheme, region, name, U, flux, face_density)
+    isnothing(face_density) || isnothing(frame_flux(region)) || throw(ArgumentError("$(nameof(typeof(s))) keeps the rate of the mass " *
+        "flux, which in a compressible flow with a rotating zone is relative to a moving density: use BDF2() or GeneralizedAlpha()"))
     source = zero(flux)
     keep_rate!(region, Symbol(name, :_flux_ddt0), flux, ConstantScalar(one(eltype(flux.values))), zero(flux), source; oriented=true)
     (; momentum=only(r.source for r ∈ region.rates if hasproperty(r, :phi) && r.phi === U), flux=source)

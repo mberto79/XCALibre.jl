@@ -184,12 +184,14 @@ function end_stage!(tl, step, stage)
 end
 end_step!(tl::TimeLevels{<:MultistageScheme}, c::Clock) = end_stage!(tl, StepData(c), n_stages(tl.scheme))
 
-# the step again with the smaller `dt`: φⁿ and the rate at tⁿ are still held, and the line from φⁿ through the rejected
-# solution predicts the fields read explicitly
+# the step again with the smaller `dt`: φⁿ and the rate at tⁿ are still held; the line from φⁿ through the rejected
+# solution predicts the fields read explicitly, the others start from φⁿ as in any step
 function restart_step!(tl::TimeLevels, c::Clock, dt)
     step = StepData(c)
     αf = first_fraction(tl.scheme, step)
     predict!(tl, c.dt/(αf*dt))
+    foreach(l -> isnothing(l.predictor) && foreach(copyto!, l.src, map(first, l.old)), tl.levels)
+    isnothing(tl.derive) || tl.derive()
     c.dt = dt
     tl.t_end[] = tl.t_start[] + dt
     stage_sources!(tl, StepData(c), 1)
@@ -198,12 +200,13 @@ function restart_step!(tl::TimeLevels, c::Clock, dt)
 end
 
 # the largest over the Time terms of ‖Δt Σⱼ eⱼFⱼ/ρ‖/‖φ‖, the volume-weighted root mean squares, in one reduction
-function step_error(tl::TimeLevels, c::Clock, mesh)
+function step_error!(tl::TimeLevels, c::Clock, mesh)
     step, M, V = StepData(c), n_stages(tl.scheme), mesh.cells.volume
     a, e = rate_weights(tl.scheme, step, M), map(typeof(step.dt), stage_tableau(tl.scheme, step).e)
     levels = filter(l -> length(first(l.q)) == length(V), tl.sources) # not the face fluxes
+    isempty(levels) && return zero(step.dt)
     sums = map(levels) do l
-        launch!(_step_error!, length(V), l.q, l.rho, l.q0, l.rho0, l.rates, l.source, a, e, tl.scheme, step) # the sources are free here
+        _step_error!(l, a, e, tl.scheme, step)
         map((l.source, l.q, l.q0)) do xs
             sum(x -> mapreduce((x, v) -> v*x^2, +, owned(mesh, x), owned(mesh, V)), xs)
         end
@@ -211,11 +214,15 @@ function step_error(tl::TimeLevels, c::Clock, mesh)
     s = global_sum(collect(Iterators.flatten(sums)), mesh)
     maximum(k -> (n = max(s[k + 1], s[k + 2]); iszero(n) ? n : sqrt(s[k]/n)), 1:3:length(s))
 end
-@kernel function _step_error!(q, rho, q0, rho0, rates, err, a, e, s, step)
-    i = @index(Global)
-    map(q, q0, rates, err) do x, x0, d, r
-        F = next_rate(s, @inbounds(rho[i]*x[i]), @inbounds(rho0[i]*x0[i]), _rate_sum(a, d, i), step)
-        @inbounds r[i] = step.dt*(_rate_sum(Base.front(e), d, i) + last(e)*F)/rho[i]
+# into the source array of the level, free once the last stage is solved
+function _step_error!((; q, rho, q0, rho0, rates, source), a, e, s, step)
+    foreach(q, q0, rates, source) do x, x0, d, r
+        foreach_cell(r) do i
+            @inbounds begin
+                F = next_rate(s, rho[i]*x[i], rho0[i]*x0[i], _rate_sum(a, d, i), step)
+                r[i] = step.dt*(_rate_sum(Base.front(e), d, i) + last(e)*F)/rho[i]
+            end
+        end
     end
 end
 

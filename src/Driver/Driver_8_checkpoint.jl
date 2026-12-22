@@ -419,7 +419,7 @@ function _put_fields!(sim, r::OutputRestart)
     end
     c.history = 0
     push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
-        (sim.transient ? "; no time history, the first step is backward Euler" : ""))
+        (sim.transient ? "; no time history, the first step is that of a new run" : ""))
     t.read
 end
 

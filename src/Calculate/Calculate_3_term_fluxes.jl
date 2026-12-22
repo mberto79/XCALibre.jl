@@ -66,13 +66,11 @@ end
         P, N = faces.ownerCells[f]
         σ = term.sign
         flux[f] += σ*(term.flux[f]*gDiff[f]*(term.phi[N] - term.phi[P]))
-        _add!(flux, f, _times(σ, _assembled_sum(term.grad, term, cells, faces, f)))
+        _add!(flux, f, _signed(σ, _assembled_sum(term.grad, term, cells, faces, f)))
     end
 end
 @inline _add!(flux, f, ::Nothing) = nothing
 @inline _add!(flux, f, v) = (@inbounds flux[f] += v; nothing)
-@inline _times(σ, ::Nothing) = nothing
-@inline _times(σ, v) = σ*v
 
 # g(bc, i) for the condition in `bcs` whose patch holds boundary face f, i the face's index in the patch
 @inline on_patch(g, ::Tuple{}, f) = nothing

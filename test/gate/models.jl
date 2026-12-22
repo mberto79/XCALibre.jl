@@ -496,7 +496,7 @@ if TB.name === :cpu
             term = Divergence(S, mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
-                ac, an = scheme!(term, nothing, cells, faces, nothing, n, 1, 0, 0, f, nothing, nothing)
+                ac, an, _ = XCALibre.Discretise.face_coeffs(term, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), o, n, mesh.face_gDiff)
                 mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end

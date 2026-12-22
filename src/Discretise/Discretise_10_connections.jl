@@ -1,10 +1,9 @@
 # NEW SECTION: matrix rows of the face pairs of `mesh.connections`
 
 # one side of a face pair: `face` the pair seen from its owning face (`face.P` its cell, `face.N` the cell across),
-# `partner` the partner face, `owning` true on the owning side. Both sides take the coefficients of the owning face
-struct PairSide{CF,I,B}
+# `owning` true on the owning side. Both sides take the coefficients of the owning face
+struct PairSide{CF,B}
     face::CF
-    partner::I
     owning::B
 end
 
@@ -21,7 +20,7 @@ end
     k = c.pair[fID]
     kk = abs(k)
     f, p = c.face[kk], c.partner[kk]
-    PairSide(ConnectionFace(faces, cells, f, boundary_cellsID[f], boundary_cellsID[p], c.transform[kk]), p, k > 0)
+    PairSide(ConnectionFace(faces, cells, f, p, boundary_cellsID[f], boundary_cellsID[p], c.transform[kk]), k > 0)
 end
 @inline is_paired(pair, fID) = fID <= length(pair) && !iszero(pair[fID])
 
@@ -30,8 +29,8 @@ end
     (phif[_own_face(s)] = face_value(Linear(), s.face, nothing, CellPair(phi, nothing, s.face.P, s.face.N)); nothing)
 
 # this side's face and cell, and the cell across
-@inline _own_face(s) = s.owning ? s.face.id : s.partner
-@inline _other_face(s) = s.owning ? s.partner : s.face.id
+@inline _own_face(s) = s.owning ? s.face.id : s.face.partner
+@inline _other_face(s) = s.owning ? s.face.partner : s.face.id
 @inline own_cell(s) = s.owning ? s.face.P : s.face.N
 @inline other_cell(s) = s.owning ? s.face.N : s.face.P
 # the point x beside the cell across, moved to this side
@@ -135,19 +134,15 @@ end
     ϕ*wP, ϕ*wN
 end
 
-# the pair's flux of a term out of the owning cell, sign included, as its matrix rows give it
-@inline pair_flux(term::Operator{F,P,I,<:Laplacian}, s, cells, faces) where {F,P,I} = term.sign*face_flux(term, s, cells, faces)
-@inline function pair_flux(term::Operator{F,P,I,<:Divergence}, s, cells, faces) where {F,P,I}
-    ac, an = pair_coefficients(term, s)
-    ac*term.phi[s.face.P] + an*term.phi[s.face.N]
-end
+@inline face_flux(term::Operator{F,P,I,<:Laplacian}, face::ConnectionFace, gDiff) where {F,P,I} =
+    term.sign*face_flux(term, PairSide(face, true), getfield(face, :cells), getfield(face, :faces))
 
 # the pair's flux out of the owning face, added to both faces of the pair by the owning face's work item
 @inline function add_pair_flux!(flux, term, c, cells, faces, boundary_cellsID, f)
     s = pair_side(c, faces, cells, boundary_cellsID, f)
     s.owning || return nothing
-    Δ = pair_flux(term, s, cells, faces)
+    Δ = face_flux(term, s.face, nothing)
     flux[f] += Δ
-    flux[s.partner] -= Δ
+    flux[s.face.partner] -= Δ
     nothing
 end

@@ -68,7 +68,7 @@ end
 end
 
 @inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)
-    v = term(ConnectionFace(faces, cells, fID, cID, pcID, transform), args...)
+    v = term(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), args...)
     _store!(buf, fID, v)
     _store!(buf, pfID, _each(partner, v))
 end

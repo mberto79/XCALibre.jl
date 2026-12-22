@@ -1,12 +1,12 @@
-export scheme!, scheme_source!, scheme_face_source!, nonorthogonal_flux
+export face_coeffs, cell_coeffs, nonorthogonal_flux
 export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
 
-#= NOTE:
-In source scheme the following indices are used and should be used with care:
-cID - Index of the cell outer loop. Use to index "b" 
-cIndex - Index of the cell based on sparse matrix. Use to index "nzval_array"
-=#
+# NEW SECTION: what a term gives the row of a cell
+# face_coeffs(term, face, P, N, gDiff) -> (a_P, a_N, b): the flux of the term out of cell P through an interior `face`
+# (an `OrientedFace` from P) is a_P φ_P + a_N φ_N - b, b `nothing` without an explicit part
+# cell_coeffs(term, cells, P, prev, step, rho_prev) -> (a, b): the term's part of the cell itself is a φ_P - b
+# face_flux(term, face, gDiff): the flux through `face` out of its cell P at the current φ, the explicit form of the first
 
 # NEW SECTION: time scheme contract
 
@@ -72,14 +72,8 @@ end
     (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 
 # TIME: one operator for every scheme; `prev` is the source array of a scheme that keeps a rate
-@inline function scheme!(
-    term::Operator{F,P,I,<:Time},
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step)  where {F,P,I}
-    z = zero(eltype(nzval_array))
-    z, z
-end
-@inline function scheme_source!(
-    term::Operator{F,P,I,<:Time}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I}
+@inline face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, P, N, gDiff) = (z = zero(eltype(gDiff)); (z, z, nothing))
+@inline function cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Time}, cells, cID, prev, step, rho_prev)
     s = ddt_scheme(term.type)
     vol = cells.volume[cID]
     ac = ddt_diagonal(s, term.flux[cID], vol, step)
@@ -94,22 +88,14 @@ end
 
 # LAPLACIAN
 
-@inline function scheme!(
-    term::Operator{F,P,I,Laplacian{Linear}}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
-    )  where {F,P,I}
-
-    ap = term.sign*term.flux[fID]*face_gDiff[fID]
-
-    # Increment sparse array
-    ac = -ap
-    an = ap
-    return ac, an
+# the explicit flux is evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
+@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, P, N, gDiff)
+    fID, ns = getfield(face, :fID), getfield(face, :ns)
+    a = term.sign*term.flux[fID]*gDiff[fID]
+    -a, a, _signed(-term.sign, _signed(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
 end
-@inline scheme_source!(
-    term::Operator{F,P,I,Laplacian{Linear}}, cells, cID, cIndex, prev, step, rho_prev)  where {F,P,I} = begin
-    0.0, 0.0
-end
+@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence}}, cells, cID, prev, step, rho_prev) =
+    (z = zero(step.dt); (z, z))
 
 # NEW SECTION: explicit face fluxes of a Laplacian
 # `grad` of a bound Laplacian: explicit parts whose face fluxes go to the right-hand side (assembly loop, boundary laws)
@@ -215,19 +201,8 @@ end
 @inline _add_flux(a, ::Nothing) = a
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
-
-# Γ_f A_f ∂φ/∂n of a Laplacian term through an interior face in its owner's orientation, without its sign: the
-# implicit part the matrix takes and the explicit parts its face source adds (the work of the momentum stress)
-@inline function face_flux(term::Operator{F,P,I,<:Laplacian}, cells, faces, gDiff, fID) where {F,P,I}
-    o, n = faces.ownerCells[fID]
-    _add_flux(term.flux[fID]*gDiff[fID]*(term.phi[n] - term.phi[o]), _explicit_sum(term.grad, term, cells, faces, fID, 0))
-end
-
-@inline has_face_source(::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}) where {F,P,I} = true
-
-# fluxes are evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
-@inline scheme_face_source!(term::Operator{F,P,I,<:Laplacian,<:Tuple{Any,Vararg}}, cells, faces, cID, nID, ns, fID
-    ) where {F,P,I} = -term.sign*(ns*_explicit_sum(term.grad, term, cells, faces, fID, ns))
+@inline _signed(σ, ::Nothing) = nothing
+@inline _signed(σ, v) = σ*v
 
 # DIVERGENCE
 
@@ -316,6 +291,7 @@ struct ConnectionFace{FS,CS,I,C,T}
     faces::FS
     cells::CS
     fID::I
+    partner::I
     P::C
     N::C
     transform::T
@@ -335,6 +311,7 @@ end
     weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))[1]
 @inline _pair_property(f, ::Val{:shift}) = getfield(f, :transform).distance
 @inline _pair_property(f, ::Val{:id}) = getfield(f, :fID)
+@inline _pair_property(f, ::Val{:partner}) = getfield(f, :partner)
 @inline _pair_property(f, ::Val{:P}) = getfield(f, :P)
 @inline _pair_property(f, ::Val{:N}) = getfield(f, :N)
 @inline _pair_property(f, ::Val{:delta}) = norm(_centre_N(f) - _centre_P(f))
@@ -358,34 +335,32 @@ end
 @inline _cell_property(c, ::Val{:∇φ_neighbour}) = getfield(c, :∇φ)[getfield(c, :N)]
 
 
-@inline function scheme!(
-    term::Operator{F,P,I,Divergence{S}},
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
-    ) where {F,P,I,S<:ConvectionScheme}
+@inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, P, N, gDiff)
     s = term.type.scheme
-    flux = term.flux[fID]*ns
+    flux = term.flux[getfield(face, :fID)]*getfield(face, :ns)
     ϕ = term.sign*flux
-    wP, wN = face_weights(s, OrientedFace(faces, cells, fID, ns), flux)
-    return ϕ*wP - (bounded(s) ? ϕ : zero(ϕ)), ϕ*wN
+    wP, wN = face_weights(s, face, flux)
+    b = has_correction(s) ? -ϕ*face_correction(s, face, flux, CellPair(term.phi, term.grad, P, N)) : nothing
+    ϕ*wP - (bounded(s) ? ϕ : zero(ϕ)), ϕ*wN, b
 end
 
-@inline scheme_source!(
-    term::Operator{F,P,I,Divergence{S}}, cells, cID, cIndex, prev, step, rho_prev
-    ) where {F,P,I,S<:ConvectionScheme} = (0.0, 0.0)
+# Γ_f A_f ∂φ/∂n out of the owner of an interior face, the difference of the two cells and the explicit parts
+@inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
+    fID, cells, faces = getfield(face, :fID), getfield(face, :cells), getfield(face, :faces)
+    o, n = faces.ownerCells[fID]
+    term.sign*_add_flux(term.flux[fID]*gDiff[fID]*(term.phi[n] - term.phi[o]), _explicit_sum(term.grad, term, cells, faces, fID, 0))
+end
+@inline face_flux(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, gDiff) = nothing
 
-# explicit contribution of an internal face (fID) of cell cID to the right-hand side; only operators
-# for which `has_face_source` holds are visited, all others compile to the original code
-@inline has_face_source(::Operator) = false
-@inline has_face_source(t::Operator{F,P,I,<:Divergence}) where {F,P,I} = has_correction(t.type.scheme)
-
-@inline function scheme_face_source!(
-    term::Operator{F,P,I,Divergence{S}}, cells, faces, cID, nID, ns, fID
-    ) where {F,P,I,S<:ConvectionScheme}
-    s = term.type.scheme
-    flux = term.flux[fID]*ns
+# the face flux times the scheme's face value, out of the cell P that owns the face (or the owning side of a pair);
+# the diagonal part of a bounded scheme belongs to a cell, not to its faces
+@inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, gDiff)
+    s = matrix_scheme(term.type.scheme, face)
+    flux = term.flux[face.id]
     ϕ = term.sign*flux
-    c = CellPair(term.phi, term.grad, cID, nID)
-    return -ϕ*face_correction(s, OrientedFace(faces, cells, fID, ns), flux, c)
+    wP, wN = face_weights(s, face, flux)
+    c = CellPair(term.phi, term.grad, face.P, face.N)
+    _add_flux((ϕ*wP)*c.φ_owner + (ϕ*wN)*c.φ_neighbour, has_correction(s) ? ϕ*face_correction(s, face, flux, c) : nothing)
 end
 
 """
@@ -518,21 +493,14 @@ has_correction(::LUSTLU) = true
 @inline face_correction(::LUSTLU, face, flux, c) =
     typeof(flux)(0.25)*face_correction(LinearUpwind(), face, flux, c)
 
-# Bounded: the wrapped scheme; the diagonal term is added by scheme!
+# Bounded: the wrapped scheme; `face_coeffs` adds the diagonal term
 requires(b::Bounded) = requires(b.scheme)
 has_correction(b::Bounded) = has_correction(b.scheme)
 @inline face_weights(b::Bounded, face, flux) = face_weights(b.scheme, face, flux)
 @inline face_correction(b::Bounded, face, flux, c) = face_correction(b.scheme, face, flux, c)
 
 # IMPLICIT SOURCE
-@inline function scheme!(
-    term::Operator{F,P,I,Si}, 
-    nzval_array, cells, faces, face_gDiff, nID, ns, cIndex, nIndex, fID, prev, step
-    )  where {F,P,I}
-    z = zero(eltype(nzval_array))
-    z, z
-end
-@inline scheme_source!(term::Operator{F,P,I,Si}, cells, cID, cIndex, prev, step, rho_prev) where {F,P,I} =
+@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,Si}, cells, cID, prev, step, rho_prev) =
     implicit_source(term.sign*term.flux[cID]*cells.volume[cID], term.phi, cID)
 
 # D·V of a cell: a number is implicit; on a vector unknown, a vector (per component) or a matrix shares one diagonal

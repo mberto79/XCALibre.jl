@@ -45,7 +45,7 @@ end
 """
     viscous_work!(mesh, Phi, stress, gradU, Uf, mdotf, U_BCs, time)
 
-Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the face flux of `stress`, the momentum stress term as the
+Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the face flux of `stress` without its sign, the momentum stress term as the
 momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundary faces use the velocity condition's
 `boundary_gradient` at `time`, periodic faces the interior-face flux of the pair; slip, symmetry and empty faces do
 no work.
@@ -59,7 +59,7 @@ function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, 
         something(on_patch((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
     surface_sum!(Phi, mesh; boundary, pair) do f, s, i, j
         o, n = s > 0 ? (i, j) : (j, i)
-        s*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, cells, faces, face_gDiff, f))
+        s*stress.sign*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, OrientedFace(faces, cells, f, Int8(1)), face_gDiff))
     end
     V = cells.volume
     @. Phi = Phi/V

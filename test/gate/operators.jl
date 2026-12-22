@@ -552,13 +552,14 @@ if TB.name === :cpu
         @test Limited(Bounded(LUST())) === Bounded(Limited(LUST()))
         @test requires(Limited(LUSTDC())) == (CellGradient(),)
         mdotf, φf = face_flux(UQUAD, _ -> U0), ScalarField(UQUAD)
+        f = length(faces)
+        corrected(t) = !isnothing(last(D.face_coeffs(t, D.OrientedFace(faces, cells, f, Int8(1)), faces.ownerCells[f]..., UQUAD.face_gDiff)))
         for s ∈ (Upwind(), Linear(), LUST(), Bounded(Upwind()), LUSTDC())
             term = Divergence(s, mdotf, φf)
-            @test D.has_face_source(term) == (s === LUSTDC())
-            s === LUSTDC() || @test D._face_source_init((term,), 0.0) === nothing
+            @test corrected(term) == (s === LUSTDC())
         end
-        @test D.has_face_source(Divergence(LinearUpwind(), mdotf, φf, VectorField(UQUAD)))
-        @test D.has_face_source(Divergence(LUSTLU(), mdotf, φf, VectorField(UQUAD)))
+        @test corrected(Divergence(LinearUpwind(), mdotf, φf, VectorField(UQUAD)))
+        @test corrected(Divergence(LUSTLU(), mdotf, φf, VectorField(UQUAD)))
         @test Divergence(LUSTDC(), mdotf, φf).grad === nothing
         @test_throws ArgumentError Divergence(LinearUpwind(), mdotf, φf) # missing gradient: an error, not first order
         @test_throws XCALibre.Removed08 Divergence{Upwind}(mdotf, φf)

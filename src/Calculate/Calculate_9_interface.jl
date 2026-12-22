@@ -2,13 +2,7 @@ export InterfaceFacets, interface_facets, interface_facets!, gather!, sum_by_cel
 
 # NEW SECTION: the facets of an interface
 
-"""
-    interface_facets(region; level=0.5)
-
-Storage for the surface `φ = level` of a cell field, filled by [`interface_facets!`](@ref): one facet per cell of the side
-`φ ≥ level` beside a cell below it, as the vectors `centre`, `normal` (unit, out of that side), `area` and `cell`, of
-`length(facets)` elements on the backend of the mesh.
-"""
+# a list of facets, one entry each in centre, normal, area and cell, and the work arrays that fill it
 struct InterfaceFacets{V,S,I,T,W}
     centre::V
     normal::V
@@ -17,6 +11,14 @@ struct InterfaceFacets{V,S,I,T,W}
     level::T
     work::W
 end
+
+"""
+    interface_facets(region; level=0.5)
+
+Storage for the surface `φ = level` of a cell field, filled by [`interface_facets!`](@ref): one facet per cell of the side
+`φ ≥ level` beside a cell below it, as the vectors `centre`, `normal` (unit, out of that side), `area` and `cell`, of
+`length(facets)` elements on the backend of the mesh.
+"""
 function interface_facets(mesh; level=0.5)
     T, backend = value_type(mesh), get_backend(mesh.cell_volume)
     list(E) = KernelAbstractions.zeros(backend, E, 0)

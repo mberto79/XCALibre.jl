@@ -35,7 +35,7 @@ function update_geometry!(region::Region)
     region
 end
 function update_geometry!(sim::Simulation)
-    _launched(() -> update_geometry!(sim.region), sim)
+    foreach(r -> _launched(() -> update_geometry!(r.region), r), sim.runs)
     sim.status === :running || (sim.status = :ready) # the stored flux was computed on the old faces
     sim
 end
@@ -45,27 +45,29 @@ end
 
 Binds the algorithm of `sim` again on `domain`: the region is rebuilt around the same fields and
 clock, `setup` runs again with the options `sim` was built with, and the old levels start afresh.
-Only the domain `sim` already holds is supported, with no field `map`; a `MeshChangeError`
+Only the domain `sim` already holds is supported, with no field `map`, and one region; a `MeshChangeError`
 otherwise. Call it between runs.
 """
 function rebind!(sim::Simulation, domain, map=nothing)
     sim.status === :running && throw(ArgumentError("rebind!: the run has started; call finish! first"))
-    r = sim.region
+    length(sim.runs) == 1 || throw(MeshChangeError(:rebind!, "a simulation of several regions is not supported yet"))
+    run = only(sim.runs)
+    r = run.region
     domain === r.domain || throw(MeshChangeError(:rebind!,
         "a new domain needs its fields mapped from the old one, which is not supported yet"))
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
     union!(region.given, r.given)
     append!(region.output, r.output)
-    solver, log = _bind(region, sim.algorithm.params, sim.options, sim.launch, sim.transient, _mode(sim.runtime))
-    log = RunLog(sim.log, getfield(log, :equations))
-    restore_state!(solver.dt_control, checkpoint_state(sim.algorithm.dt_control)) # not the clock's landed step
+    solver, log = _bind(region, run.algorithm.params, run.options, run.launch, sim.transient, _mode(sim.runtime))
+    log = RunLog(run.log, getfield(log, :equations))
+    restore_state!(solver.dt_control, checkpoint_state(run.algorithm.dt_control)) # not the clock's landed step
     foreach(s -> s.monitor isa Courant && (s.monitor = _bind_courant(s.monitor, solver.dt_control)), sim.monitors)
     foreach(_keep!, (region.restart, region.shared, region.declarations), (r.restart, r.shared, r.declarations)) # the monitors'
-    levels = _launched(() -> time_levels(region, solver, sim.transient), sim)
-    typeof((solver, log, levels)) === typeof((sim.algorithm, sim.log, sim.levels)) ||
+    levels = _launched(() -> time_levels(region, solver, sim.transient), run)
+    typeof((solver, log, levels)) === typeof((run.algorithm, run.log, run.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
-    sim.region, sim.algorithm, sim.log, sim.levels = region, solver, log, levels
+    run.region, run.algorithm, run.log, run.levels = region, solver, log, levels
     sim.clock.history = 0 # new old levels
     sim.status = :ready # new work arrays: the next run calls start! again
     sim

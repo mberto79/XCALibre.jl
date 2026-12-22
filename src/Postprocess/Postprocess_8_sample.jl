@@ -20,7 +20,7 @@ the `targets` (field names) of every cell, every `every` within the window `star
 `postProcessing/<name>/<step>.csv`, a header of the feature and target labels and a line per cell in the cell order of
 the undecomposed mesh; rank 0 writes it.
 """
-Sample(features; targets=(), name="sample", format=CSV(), start=nothing, stop=nothing, every=Iterations(1)) =
+Sample(features::Union{Tuple,AbstractVector}; targets=(), name="sample", format=CSV(), start=nothing, stop=nothing, every=Iterations(1)) =
     Sample(Tuple(features), Tuple(targets), String(name), format, start, stop, every, nothing, nothing)
 
 setup(s::Sample, region) = Sample(s.features, s.targets, s.name, s.format, s.start, s.stop, s.every,

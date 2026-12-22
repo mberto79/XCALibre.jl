@@ -5,7 +5,7 @@ export VTKWriter2D
 # NEW SECTION: collection of the written steps with their times (ParaView animates in physical time)
 
 # `file` lists XML files as a `.pvd` collection, legacy `.vtk` files as a `.vtk.series` (a `.pvd` takes XML
-# files only); `root` writes it (rank 0)
+# files only), several regions as one `.vtm` a step; `root` writes it (rank 0)
 struct Collection
     file::String
     extension::String
@@ -71,7 +71,8 @@ struct VTKWriter2D{H,F}
 end
 
 # one binary piece: the mesh arrays (points, then cells) and the cell group of each cell, as appended blocks, made once;
-# `ncells` owned cells; `parts` pieces of a distributed run (0 serial), `rank` this piece
+# `ncells` owned cells; `parts` pieces of a distributed run (0 serial), `rank` this piece; `region`, the folder of its
+# files with several regions
 const VTKArray = @NamedTuple{name::String, type::String, components::Int, bytes::Vector{UInt8}}
 struct VTKBinaryWriter
     npoints::Int
@@ -81,7 +82,28 @@ struct VTKBinaryWriter
     rank::Int
     parts::Int
     collection::Collection
+    region::String
 end
 
 add_to_collection!(w::Union{VTKWriter2D,VTKWriter3D,VTKBinaryWriter}, iteration, time) =
     add_to_collection!(w.collection, iteration, time)
+
+# the writers of the regions of a run: one entry a step, of several regions the multiblock file that opens them together
+function add_to_collection!(writers::AbstractVector, iteration, time)
+    length(writers) == 1 || write_multiblock(writers, iteration, time)
+    add_to_collection!(first(writers), iteration, time)
+end
+write_multiblock(writers, iteration, time) = nothing
+function write_multiblock(writers::AbstractVector{VTKBinaryWriter}, iteration, time)
+    c = first(writers).collection
+    c.root || return nothing
+    name = _vtk_name(iteration, time)
+    open(joinpath(dirname(c.file), name*c.extension), "w") do io
+        println(io, "<?xml version=\"1.0\"?>\n<VTKFile type=\"vtkMultiBlockDataSet\" version=\"1.0\">\n <vtkMultiBlockDataSet>")
+        foreach(((i, w),) -> println(io, "  <DataSet index=\"$(i - 1)\" name=\"$(w.region)\" file=\"$(w.region)/$name$(_extension(w))\"/>"),
+            enumerate(writers))
+        println(io, " </vtkMultiBlockDataSet>\n</VTKFile>")
+    end
+    nothing
+end
+_extension(w::VTKBinaryWriter) = w.parts > 0 ? ".pvtu" : ".vtu"

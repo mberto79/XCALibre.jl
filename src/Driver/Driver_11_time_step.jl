@@ -164,7 +164,7 @@ function _rates!(rate, criterion, model, mean)
     courant_rate!(rate, criterion, model)
     mesh = model.domain
     r = owned(mesh, rate)
-    global_max(maximum(r), mesh), mean ? global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh) : zero(eltype(r))
+    global_max(maximum(r; init=zero(eltype(r))), mesh), mean ? global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh) : zero(eltype(r))
 end
 
 
@@ -197,7 +197,7 @@ _terms_dt(ctrl, mode, mesh) = ctrl.dt
 _terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
-_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned(mesh, dt_cell)), mesh)
+_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned(mesh, dt_cell); init=zero(eltype(dt_cell))), mesh)
 function _reduce_dt(::MeanDt, dt_cell, dt_min, mesh)
     dt = owned(mesh, dt_cell)
     sums = global_sum([sum(dt), length(dt)], mesh)
@@ -253,7 +253,26 @@ function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
         monitor=!explicit(A), dt=s.region.clock.dt, scheme=time_scheme(s.region.numerics, true))
 end
 
-# the step after this one, from its Courant numbers and the limits; an explicit algorithm sets its own as a step starts
+# the step after this one, the smallest the regions allow
+function next_time_step!(sim::Simulation)
+    foreach(r -> _launched(() -> next_time_step!(r.algorithm), r), sim.runs)
+    length(sim.runs) == 1 || share_time_step!([(r.algorithm.dt_control, r.region.models) for r ∈ sim.runs if !isnothing(r.algorithm.dt_control)])
+end
+# a control without a Courant or error criterion does not grow its step, so only its limits count
+_holds_step(c::TimeStepControl) = isnothing(c.mode) || !isempty(c.criteria) || !isnothing(c.error)
+function share_time_step!(controls)
+    isempty(controls) && return nothing
+    held = [c.dt for (c, _) ∈ controls if _holds_step(c)]
+    dt = minimum(isempty(held) ? [c.dt for (c, _) ∈ controls] : held)
+    for (c, model) ∈ controls
+        set_time_step!(c, dt)
+        _limit_dt!(c, model)
+        dt = c.dt
+    end
+    foreach(((c, _),) -> set_time_step!(c, dt), controls)
+end
+
+# of one region, from its Courant numbers and the limits; an explicit algorithm sets its own as a step starts
 next_time_step!(s::Bound) = _next_time_step!(s.dt_control, s)
 _next_time_step!(::Nothing, s) = nothing
 _next_time_step!(c::TimeStepControl, s) = explicit(typeof(s.params)) ||
@@ -264,34 +283,52 @@ _step_dt(::Nothing, clock) = nothing
 _step_dt(c::TimeStepControl, clock) = landed_step(c, clock)
 
 const MAX_TRIES = 10
-# whether the error of the step is within the tolerance of its control; if not, the step is started again with a smaller Δt
-accept_step!(sim::Simulation, before, tries) = _accept_step!(error_control(sim), sim, before, tries)
+# whether the error of the step, the largest of the regions, is within the tolerance; if not, every region starts the
+# step again with a smaller Δt
+accept_step!(sim::Simulation, before, tries) = _accept_step!(error_control(sim), sim, before, tries)::Bool
 _accept_step!(::Nothing, sim, before, tries) = true
 function _accept_step!(e::ErrorControl, sim, before, tries)
-    c, ctrl = sim.clock, sim.algorithm.dt_control
+    c, ctrls = sim.clock, [r.algorithm.dt_control for r ∈ sim.runs]
+    ctrl = first(ctrls)
     c.history < 2 && return true # the scheme that starts a run has no estimate
-    error = step_error!(sim.levels, c, _mesh(sim))/e.tolerance
+    error = step_error!(sim)/e.tolerance
     error > 1 && tries == MAX_TRIES && _report_rank(sim) && @warn "step $(c.step): the estimated error stays above the tolerance " *
         "after $tries smaller steps; are the linear solves converged well below it?" maxlog=1
     if !(1 < error < Inf) || tries == MAX_TRIES # a non-finite error is that of a run about to stop
         # a step cut short to land on an output time says nothing of the next
-        c.dt < ctrl.dt || ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, c.dt))
+        c.dt < ctrl.dt || foreach(k -> note_error!(k.error, error, c.dt), ctrls)
         return true
     end
-    e.rejected += 1
-    set_time_step!(ctrl, retry_step(e, ctrl.mode, error, c.dt))
-    restart_step!(sim.levels, c, ctrl.dt)
-    bcs = region_boundaries(sim.region)
-    restore_boundary_states!(bcs, before)
-    begin_boundaries_step!(bcs, c)
-    foreach(q -> empty!(q.state.history), sim.region.equations) # the log holds the solves of the step taken
+    dt = retry_step(e, ctrl.mode, error, c.dt)
+    foreach(k -> (k.error.rejected += 1; set_time_step!(k, dt)), ctrls)
+    s = _scheme(sim)
+    foreach(r -> _launched(() -> restart_step!(r.levels, c, dt), r), sim.runs)
+    reopen_step!(c, dt)
+    foreach(r -> _launched(() -> restart_sources!(r.levels, c), r), sim.runs)
+    evaluate_at!(c, s)
+    foreach((r, states) -> _launched(() -> restart_boundaries!(r.region, states), r), sim.runs, before.boundaries)
+    foreach((i, state) -> restore_state!(i.law, state), sim.interfaces, before.laws)
     false
 end
-error_control(sim::Simulation) = _error_control(sim.algorithm.dt_control)
+note_error!(e::ErrorControl, error, dt) = ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, dt); nothing)
+# one reduction for every region
+function step_error!(sim)
+    s = mapreduce(r -> _launched(() -> error_sums!(r.levels, sim.clock, mesh(r.region)), r), vcat, sim.runs)
+    largest_error(isempty(s) ? s : global_sum(s, _mesh(sim)))
+end
+function restart_boundaries!(region, states)
+    bcs = region_boundaries(region)
+    restore_boundary_states!(bcs, states)
+    begin_boundaries_step!(bcs, region.clock)
+    foreach(q -> empty!(q.state.history), region.equations) # the log holds the solves of the step taken
+end
+error_control(sim::Simulation) = error_control(first(sim.runs).algorithm)
+error_control(s::Bound) = _error_control(s.dt_control)
 _error_control(::Nothing) = nothing
 _error_control(c::TimeStepControl) = c.error
-# what a step changes as it begins, for a step that may be taken again: the states of the boundary conditions
-retry_state(sim) = isnothing(error_control(sim)) ? nothing : deepcopy(boundary_states(region_boundaries(sim.region)))
+# what a step changes, for one that may be taken again: the states of the boundary conditions and of the interface laws
+retry_state(sim) = isnothing(error_control(sim)) ? nothing :
+    (boundaries=[deepcopy(boundary_states(region_boundaries(r.region))) for r ∈ sim.runs], laws=[deepcopy(checkpoint_state(i.law)) for i ∈ sim.interfaces])
 
 # NEW SECTION: steady runs
 
@@ -342,14 +379,10 @@ row_units(m::Courant, region) = map(_ -> SI.dimensionless, row(m, region))
 # `InterfaceCo` gives `interface`
 courant_kind(c::CourantCriterion) = Symbol(lowercase(replace(string(nameof(typeof(c))), r"Co$" => "")))
 
-# the Courant monitors read the time-step control; a transient run with output whose control computes Courant numbers
-# adds one
-function with_courant(monitors, ctrl, output)
-    ms = monitors === nothing ? () : monitors isa AbstractMonitor ? (monitors,) : Tuple(monitors)
-    bound = map(m -> m isa Courant ? _bind_courant(m, ctrl) : m, ms)
-    default = !isnothing(output) && _courant_default(ctrl) && !any(m -> m isa Courant, ms)
-    default ? (bound..., _bind_courant(Courant(), ctrl)) : bound
-end
+# a Courant monitor reads the time-step control of its region
+with_control(m, ctrl) = m
+watches(::Courant, r) = _courant_default(r.algorithm.dt_control)
+with_control(m::Courant, ctrl) = _bind_courant(m, ctrl)
 _bind_courant(m, ::Nothing) = throw(ArgumentError("Courant() reads the time-step control of a transient run"))
 _bind_courant(m, ctrl) = _courant_default(ctrl) ? (ctrl.mean = true; @set m.control = ctrl) : throw(ArgumentError(
     "Courant(): this run computes no Courant numbers (an algorithm without Courant criteria, or one that reports none at a fixed dt)"))

@@ -213,17 +213,19 @@ function _gpu_comm!(petsclib, opts, comm)
     nothing
 end
 
-# one live solver per equation label per process: a new wrap of a label ends the previous run's
+# one live solver per equation of a region per process: a new wrap of it ends the previous run's
 # solver, and every rank wraps in the same order, so the collective destroys match
 const _LIVE = Dict{String,Any}()
 
 PETScSolver(eqn, dmesh::DistributedMesh, setup; kwargs...) = PETScSolver(_A(eqn), dmesh, setup; kwargs...)
 function PETScSolver(A::AbstractMatrix, dmesh::DistributedMesh, setup; label="", kwargs...)
-    isempty(label) || _release!(pop!(_LIVE, label, nothing))
+    name = _in_region(label)
+    isempty(label) || _release!(pop!(_LIVE, name, nothing))
     s = _with_julia_signals(() -> _petsc_solver(A, dmesh, setup; label, kwargs...))
-    isempty(label) || (_LIVE[label] = s)
+    isempty(label) || (_LIVE[name] = s)
     s
 end
+_in_region(label) = (r = XCALibre.Solve.SOLVER_REGION[]; r === :main ? label : "$r.$label")
 
 _release!(::Nothing) = nothing
 function _release!(s)
@@ -332,14 +334,14 @@ function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
         pointer_from_objref(stop), C_NULL) == 0 || error("PETSc: KSPSetConvergenceTest failed")
     mode === :shell && _shell_pc!(petsclib, ksp, Amat, b, stop)
     extra = Base.structdiff(opts, (ksp_type=nothing, pc_type=nothing))
-    MPI.Comm_rank(comm) == 0 && @info "PETSc solve [$label]: KSP=$(opts.ksp_type) " *
+    MPI.Comm_rank(comm) == 0 && @info "PETSc solve [$(_in_region(label))]: KSP=$(opts.ksp_type) " *
         "PC=$(opts.pc_type) atol=$(TF(atol)) rtol=$(TF(rtol)) itmax=$(setup.itmax)" *
         (isempty(extra) ? "" : " " * join(("$k=$v" for (k, v) ∈ pairs(extra)), " "))
     setup_every = _pc_refresh(pc)
     XPETScSolver(petsclib, Amat, b, x, ksp, n, sync, fill, _petsc_sym(petsclib, vec.place),
         _petsc_sym(petsclib, vec.reset), Ref(C_NULL), setup_every, Ref(0), Ref(nzval),
         similar(nzval, setup_every > 1 ? length(nzval) : 0),
-        XCALibre.Solve._solve_name(setup, label), (atol=Float64(atol), rtol=Float64(rtol)), report,
+        XCALibre.Solve._solve_name(setup, _in_region(label)), (atol=Float64(atol), rtol=Float64(rtol)), report,
         MPI.Comm_rank(comm) == 0, Ref(0.0), Ref(0), stop)
 end
 

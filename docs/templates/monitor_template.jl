@@ -12,7 +12,7 @@ struct PeakTracker{E,S1,S2} <: AbstractMonitor
     stop::S2
     peak::Base.RefValue{Float64}
 end
-PeakTracker(field; every=Iterations(1), start=nothing, stop=nothing) = PeakTracker(field, every, start, stop, Ref(-Inf))
+PeakTracker(field::Symbol; every=Iterations(1), start=nothing, stop=nothing) = PeakTracker(field, every, start, stop, Ref(-Inf))
 
 # once, when the simulation is built: resolve the field by name, start afresh
 function setup(m::PeakTracker, region)

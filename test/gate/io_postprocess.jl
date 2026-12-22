@@ -512,7 +512,8 @@ if TB.name === :cpu
         @test_throws "cell scalar or vector" bind(FieldAverage(:nu), r)
         @test_throws "cell values of `Q`" bind(Probe(:Q, (0.5, 0.5, 0.0)), r)
         # two monitors of one name would share a file
-        @test_throws "two monitors are named probe_p" XCALibre.Driver._bind_monitors((Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)), r)
+        model, config, kw = cavity_case()
+        @test_throws "two monitors are named probe_p" Simulation(model, config; kw..., monitors=(Probe(:p, PROBE_AT), Probe(:p, 2PROBE_AT)))
         # transient files by time in the time's own precision, even a time equal to the iteration; steady by iteration
         @test XCALibre.IOFormats._vtk_name(4, 4*2f-4) == "time_0.0008" && XCALibre.IOFormats._vtk_name(3, 0.1 + 0.2) == "time_0.3"
         @test startswith(XCALibre.IOFormats._vtk_name(1, 1.0), "time_") && XCALibre.IOFormats._vtk_name(1, nothing) == "iteration_1"

@@ -11,14 +11,19 @@ _version() = string(something(pkgversion(parentmodule(@__MODULE__)), "dev"))
 
 function _header(sim)
     m = _mesh(sim)
-    ncells = global_sum(n_owned_cells(m), m)
-    patches = join(map(b -> b.name, _boundaries(m)), ", ")
     backend = string(nameof(typeof(_get_backend(_mesh(sim)))), ", ")
-    algo = nameof(typeof(sim.algorithm.params))
     """
     XCALibre $(_version()) · Julia $(VERSION) · $(backend)$(Threads.nthreads()) threads · $(n_ranks(m)) rank(s)
+    """ * join(_region_header(sim, r) for r ∈ sim.runs)
+end
+function _region_header(sim, r)
+    m = mesh(r.region)
+    ncells = global_sum(n_owned_cells(m), m)
+    patches = join(map(b -> b.name, _boundaries(m)), ", ")
+    (length(sim.runs) == 1 ? "" : "region $(r.region.name)
+") * """
     mesh   $(_dims(m))D, $ncells cells, $(length(_boundaries(m))) patches: $patches
-    model  $(sim.transient ? "transient" : "steady") · $algo
+    model  $(sim.transient ? "transient" : "steady") · $(nameof(typeof(r.algorithm.params)))
     """
 end
 _boundaries(m) = get_boundaries(m.boundaries) # host copy on a GPU mesh
@@ -26,13 +31,13 @@ _dims(m) = m isa Mesh3 ? 3 : 2
 
 function _open_files!(sim)
     st = sim.state
-    empty!(st.csv_names)
+    foreach(r -> empty!(r.csv_names), sim.runs)
     header = _header(sim) # collective on a distributed mesh
     _report_rank(sim) || return
     if _output_on(sim)
         mode = sim.clock.step > 0 ? "a" : "w"
         st.logio = open(joinpath(sim.directory, "log.txt"), mode)
-        st.csvio = open(joinpath(sim.directory, "residuals.csv"), mode)
+        foreach(r -> r.csvio = open(_residuals_file(sim, r), mode), sim.runs)
         print(st.logio, header)
         foreach(n -> println(st.logio, n), st.notes)
         flush(st.logio)
@@ -58,8 +63,13 @@ function _close_files!(sim)
         close(st.logio)
         st.logio = nothing
     end
-    st.csvio === nothing || (close(st.csvio); st.csvio = nothing)
+    foreach(r -> r.csvio === nothing || (close(r.csvio); r.csvio = nothing), sim.runs)
 end
+# residuals.csv of one region, in the folder of each of several
+_residuals_file(sim, r) = length(sim.runs) == 1 ? joinpath(sim.directory, "residuals.csv") :
+    joinpath(mkpath(joinpath(sim.directory, "postProcessing", _folder(sim, r))), "residuals.csv")
+# a logged quantity as the report names it
+_logged(sim, r, n) = length(sim.runs) == 1 ? n : Symbol(r.region.name, '.', n)
 _is_quiet(sim) = sim.state.bar !== nothing || sim.progress
 
 function _footer(sim)
@@ -68,11 +78,11 @@ function _footer(sim)
     io = IOBuffer()
     println(io, "status ", sim.status, " at iteration ", c.step, " · time ", c.time,
         " · wall time ", round(wall; digits=2), " s")
-    nf = sim.log.non_finite
+    nf = _non_finite(sim)
     nf === nothing || println(io, "non-finite residual of ", nf.name, " at iteration ", nf.step,
         " (field min ", nf.min, ", max ", nf.max, "); last regular write at iteration ",
         sim.state.last_write_step < 0 ? "none" : sim.state.last_write_step)
-    eq = sim.log.seconds
+    eq = sum(r -> r.log.seconds, sim.runs)
     wall > 0 && println(io, "time   equations ", round(Int, 100min(eq/wall, 1)), "% · other ",
         round(Int, 100max(1 - eq/wall, 0)), "%")
     e = error_control(sim)
@@ -80,14 +90,25 @@ function _footer(sim)
     _output_on(sim) && println(io, "files  log.txt · residuals.csv · case.json")
     String(take!(io))
 end
+# the first non-finite residual, `nothing` for none
+function _non_finite(sim)
+    i = findfirst(r -> r.log.non_finite !== nothing, sim.runs)
+    i === nothing && return nothing
+    r = sim.runs[i]
+    (; r.log.non_finite..., name=_logged(sim, r, r.log.non_finite.name))
+end
 
 function _report!(sim)
     st = sim.state
     c = sim.clock
-    log = sim.log
     _report_rank(sim) || return
-    vals = [(n, log.series[n].initial_residual[end]) for n ∈ log.names if log.series[n].step[end] == c.step]
-    _csv!(sim, vals)
+    vals = Tuple{Symbol,Float64}[]
+    for r ∈ sim.runs
+        now = _residuals_now(r.log, c.step)
+        _csv!(r, c, now)
+        append!(vals, ((_logged(sim, r, n), v) for (n, v) ∈ now))
+    end
+    append!(vals, ((i.name, i.imbalance) for i ∈ sim.interfaces))
     if st.bar !== nothing
         sv = [(:iter, string(c.step))]
         sim.transient && append!(sv, ((:dt, string(c.dt)), (:time, string(c.time))))
@@ -119,16 +140,18 @@ function _report_line(sim, vals)
     String(take!(io))
 end
 
-function _csv!(sim, vals)
-    io = sim.state.csvio
+_residuals_now(log, step) = [(n, log.series[n].initial_residual[end]) for n ∈ log.names if log.series[n].step[end] == step]
+
+function _csv!(r::RegionRun, c, vals)
+    io = r.csvio
     io === nothing && return
-    names = sim.state.csv_names
+    names = r.csv_names
     if isempty(names)
         append!(names, first.(vals))
         position(io) == 0 && println(io, join(["iteration"; "time"; String.(names)], ","))
     end
     cell(n) = (i = findfirst(v -> first(v) === n, vals); i === nothing ? "" : string(last(vals[i])))
-    println(io, sim.clock.step, ",", sim.clock.time, ",", join(map(cell, names), ","))
+    println(io, c.step, ",", c.time, ",", join(map(cell, names), ","))
     flush(io)
 end
 
@@ -137,8 +160,8 @@ end
 
 The outcome of a run as a `NamedTuple`: `status`, `iterations` (last step), `time`, `wall_time`,
 `residuals` (the latest of each logged quantity) and `non_finite` (where the first non-finite
-residual appeared, or `nothing`).
+residual appeared, or `nothing`). With several regions `residuals` holds those of each region under its name.
 """
 run_summary(sim::Simulation) = (; status=sim.status, iterations=sim.clock.step, time=sim.clock.time,
-    wall_time=time() - sim.state.wall0, residuals=isempty(sim.log.names) ? (;) : latest(sim.log),
-    non_finite=sim.log.non_finite)
+    wall_time=time() - sim.state.wall0, residuals=length(sim.runs) == 1 ? latest(sim.log) :
+        NamedTuple(r.region.name => latest(r.log) for r ∈ sim.runs), non_finite=_non_finite(sim))

@@ -1,4 +1,4 @@
-export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
+export check_bc, dependencies, other_side, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
 
 # NEW SECTION: the contract of a boundary condition
 
@@ -38,6 +38,19 @@ type (or the instance); default none. A BC whose law reads its data is applied i
 only its cell hooks read defines `law_reads_data(::Type{<:MyBC}) = false` and stays in the shared kernel.
 """
 dependencies(::Type{<:AbstractBoundary}) = ()
+
+"""
+    other_side(name; interface=nothing)
+
+In the `dependencies` of a boundary condition on a patch of an `Interface`, `(T_other = other_side(:T),)`: the values of
+the field `name` on the other side, at the faces of the patch, `data.T_other[face.patch_index]`. They are those of the
+last pass of the other region. On a patch of several interfaces, `interface` names one.
+"""
+other_side(name::Symbol; interface=nothing) = OtherSide(name, interface)
+struct OtherSide
+    field::Symbol
+    interface::Union{Nothing,Symbol}
+end
 
 # per-patch storage of `bc`, made once at bind (`face_array(patch)`, `FeatureBuffer(patch, names)`) and added to its data
 setup(bc::AbstractBoundary, patch) = (;)
@@ -162,16 +175,25 @@ CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backen
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
 # each field's BCs with their data: dependencies resolved by field name (scoped as the model of `models` that owns the
-# field), setup storage and the cell gather
-bind_data(bcs::NamedTuple, fields::NamedTuple, mesh, models=nothing) =
-    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k, field_owner(models, k)), keys(bcs)))
-function _bind_data(bcs::Tuple, fields, mesh, name, owner)
+# field), setup storage and the cell gather; `sides` those of the interfaces on the region
+bind_data(bcs::NamedTuple, fields::NamedTuple, mesh, models=nothing; sides=()) =
+    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k, field_owner(models, k), sides), keys(bcs)))
+function _bind_data(bcs::Tuple, fields, mesh, name, owner, sides)
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
-    map(bc -> _bind_data(bc, fields, mesh, name, owner, gather), bcs)
+    map(bc -> _bind_data(bc, fields, mesh, name, owner, sides, gather), bcs)
 end
-_bind_data(bcs, fields, mesh, name, owner) = bcs
+_bind_data(bcs, fields, mesh, name, owner, sides) = bcs
 
-function _bind_data(bc, fields, mesh, name, owner, gather)
+# a dependency of a BC: a field of its region, or the values of one across an interface
+function resolve(f, fields, sides, bc, mesh, label)
+    haskey(fields, f) || throw(ArgumentError("$label reads `$f`, not a field of the region; its fields are " *
+        join(keys(fields), ", ")))
+    fields[f]
+end
+resolve(d::OtherSide, fields, sides, bc, mesh, label) = received!(sides, d, bc, mesh, label)
+function received! end
+
+function _bind_data(bc, fields, mesh, name, owner, sides, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     deps = map(d -> scoped_name(owner, d), reads(bc))
@@ -179,13 +201,9 @@ function _bind_data(bc, fields, mesh, name, owner, gather)
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"
-    for f ∈ values(deps)
-        haskey(fields, f) || throw(ArgumentError("$label reads `$f`, not a field of the region; its fields are " *
-            join(keys(fields), ", ")))
-    end
     clash = intersect(keys(deps), keys(storage))
     isempty(clash) || throw(ArgumentError("$label: setup returns $(join(clash, ", ")), also names of its dependencies"))
-    data = merge(map(f -> fields[f], deps), storage, hooks)
+    data = merge(map(d -> resolve(d, fields, sides, bc, mesh, label), deps), storage, hooks)
     @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces))
 end
 

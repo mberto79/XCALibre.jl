@@ -25,7 +25,8 @@ end
 const FoamPatch = @NamedTuple{name::String, faces::UnitRange{Int}, type::String, index::Int, extra::String}
 
 # cells 1:n_cells as an OpenFOAM case: internal faces by (lower, upper) cell, then patches; `flip`: written reversed
-# (flux negated); `points`: mesh node per written point; 2D one cell thick with an empty frontAndBack patch
+# (flux negated); `points`: mesh node per written point; 2D one cell thick with an empty frontAndBack patch; `region`,
+# the folder of its mesh and fields in a case of several regions
 struct FoamLayout{M}
     host::M
     n_cells::Int
@@ -34,13 +35,18 @@ struct FoamLayout{M}
     n_internal::Int
     patches::Vector{FoamPatch}
     points::Vector{Int}
+    region::String
 end
+# the mesh directory of the layout in its case
+polymesh_dir(l::FoamLayout) = joinpath("constant", l.region, "polyMesh")
+# the folder of its fields in a time directory
+region_dir(l::FoamLayout, time) = isempty(l.region) ? time : joinpath(time, l.region)
 
 # the layout the OpenFOAM writer, the checkpoints and the readers share; `ghosts` (a decomposed mesh) every local cell
-function FoamLayout(mesh::AbstractMesh; ghosts=false)
+function FoamLayout(mesh::AbstractMesh; ghosts=false, region="")
     m = Mesh._host_mesh(mesh)
     nb, nf = length(m.boundary_cellsID), length(m.face_area)
-    FoamLayout(m, length(m.cell_volume), nb+1:nf, foam_patches(m), 1:length(m.node_coords))
+    FoamLayout(m, length(m.cell_volume), nb+1:nf, foam_patches(m), 1:length(m.node_coords); region)
 end
 
 # the mesh's own patches
@@ -48,7 +54,7 @@ foam_patches(m) = [(name=String(b.name), faces=Int(first(b.IDs_range)):Int(last(
     extra="") for (i, b) ∈ enumerate(m.boundaries)]
 
 # `internal` the mesh faces between written cells; `patches` with mesh faces, written in this order
-function FoamLayout(m, n_cells, internal, patches, points)
+function FoamLayout(m, n_cells, internal, patches, points; region="")
     owners(f) = m.face_ownerCells[f]
     internal = sort!(collect(internal); by = f -> minmax(owners(f)...))
     faces, written = copy(internal), FoamPatch[]
@@ -58,7 +64,7 @@ function FoamLayout(m, n_cells, internal, patches, points)
     end
     m isa Mesh2 && push!(written, (name="frontAndBack", faces=length(faces) .+ (1:2n_cells), type="empty", index=0, extra=""))
     flip = BitVector([(c = owners(f); c[1] > c[2]) for f ∈ faces])
-    FoamLayout(m, n_cells, faces, flip, length(internal), written, collect(Int, points))
+    FoamLayout(m, n_cells, faces, flip, length(internal), written, collect(Int, points), String(region))
 end
 
 _int(l::FoamLayout) = _get_int(l.host)
@@ -79,20 +85,20 @@ _foam_owner(l) = [[_owner(l, k) for k ∈ eachindex(l.faces)]; l.host isa Mesh2 
 _foam_neighbour(l) = [_neighbour(l, k) for k ∈ 1:l.n_internal]
 
 # a labelList file of the mesh integer type
-function write_foam_labels(path, values, l::FoamLayout; location="constant/polyMesh", note=nothing)
+function write_foam_labels(path, values, l::FoamLayout; location=polymesh_dir(l), note=nothing)
     I = _int(l)
     open(io -> (write(io, _foam_header("labelList", location, basename(path); label=8sizeof(I), note)); _bin_list(io, I.(values))),
         path, "w")
 end
 
-# constant/polyMesh of `l` under `dir`, binary, labels of the mesh integer type
+# the polyMesh of `l` under `dir`, binary, labels of the mesh integer type
 function write_foam_mesh(dir, l::FoamLayout)
     I = _int(l)
     TF = eltype(eltype(l.host.node_coords))
-    pm = mkpath(joinpath(dir, "constant", "polyMesh"))
+    pm = mkpath(joinpath(dir, polymesh_dir(l)))
     points, faces = _foam_geometry(l.host, l)
     note = "nPoints: $(length(points)) nCells: $(l.n_cells) nFaces: $(length(faces)) nInternalFaces: $(l.n_internal)"
-    hdr(class, object) = _foam_header(class, "constant/polyMesh", object; label=8sizeof(I), scalar=8sizeof(TF), note)
+    hdr(class, object) = _foam_header(class, polymesh_dir(l), object; label=8sizeof(I), scalar=8sizeof(TF), note)
     open(io -> (write(io, hdr("vectorField", "points")); _bin_list(io, points)), joinpath(pm, "points"), "w")
     offsets = I[0; cumsum(length.(faces))]
     open(io -> (write(io, hdr("faceCompactList", "faces")); _bin_list(io, offsets);
@@ -100,7 +106,7 @@ function write_foam_mesh(dir, l::FoamLayout)
     write_foam_labels(joinpath(pm, "owner"), _foam_owner(l) .- 1, l; note)
     write_foam_labels(joinpath(pm, "neighbour"), _foam_neighbour(l) .- 1, l; note)
     open(joinpath(pm, "boundary"), "w") do io
-        println(io, _foam_header("polyBoundaryMesh", "constant/polyMesh", "boundary"; binary=false))
+        println(io, _foam_header("polyBoundaryMesh", polymesh_dir(l), "boundary"; binary=false))
         println(io, length(l.patches), "\n(")
         for p ∈ l.patches
             println(io, p.name, "\n{\n    type            ", p.type, ";\n    nFaces          ", length(p.faces),
@@ -118,7 +124,7 @@ function write_cellzones(file, l::FoamLayout)
     rm(file; force=true)
     isempty(m.groups) && return nothing
     open(file, "w") do io
-        println(io, _foam_header("regIOobject", "constant/polyMesh", "cellZones"; binary=false))
+        println(io, _foam_header("regIOobject", polymesh_dir(l), "cellZones"; binary=false))
         println(io, length(m.groups), "\n(")
         for (k, name) ∈ enumerate(m.groups)
             cells = findall(==(k), view(m.cell_group, 1:l.n_cells)) .- 1
@@ -142,7 +148,7 @@ function _foam_geometry(m::Mesh2, l)
     xy = m.node_coords[l.points]
     label = _point_labels(l)
     N = length(xy)
-    dz = sqrt(minimum(m.cell_volume))
+    dz = isempty(m.cell_volume) ? one(eltype(m.cell_volume)) : sqrt(minimum(m.cell_volume))
     points = [xy; [p + SVector(0, 0, dz) for p ∈ xy]]
     faces = map(enumerate(l.faces)) do (k, f)
         a, b = label[m.face_nodes[m.face_nodes_range[f]]]

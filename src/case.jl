@@ -67,7 +67,9 @@ _material_hint(flow) = "Newtonian(...)"
 """
     Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
-    strict_units=false)
+        petsc_options="", strict_units=false, name=:main)
+    Simulation(; regions=(name = (model, config), ...), interfaces=(name = Interface(...), ...),
+        coupling=Partitioned(), runtime, settings...)
 
 Binds the case: creates the fields of every part of `model` on its mesh, applies `config.initial`, binds the
 boundary conditions and sets up the algorithm (`config.algorithm`, or `default_algorithm(model)`); `run!(sim)`
@@ -77,62 +79,154 @@ The backend is the mesh's: `backend=CPU(static=true)` and `workgroup` override i
 quantities (`using Unitful`) are converted to SI here, boundary and initial values in the dimension of their field;
 `strict_units=true` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute
 temperature).
+
+`regions` gives several cases that run together, each a `(model, config)` with its own mesh, fields, numerics and
+algorithm, solved in the order given: all steady or all transient, with one clock and the smallest time step they
+allow. `interfaces` couple their patches ([`Interface`](@ref)) and `coupling` ([`Partitioned`](@ref)) sets how often the
+regions are solved in a step. A field or patch that several regions have is named with its region, `sim[:solid => :T]`,
+`Forces(:fluid => :wall)`; each region writes to a folder of its name; `petsc_options` may give the options of each
+region under its name.
 """
-function Driver.Simulation(model::Physics, config::Configuration; runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
+Driver.Simulation(model::Physics, numerics::Configuration; name::Symbol=:main, settings...) =
+    Simulation(; regions=NamedTuple{(name,)}(((model, numerics),)), settings...)
+function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), coupling=Partitioned(), runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false)
     runtime === nothing && throw(ArgumentError("give the run settings, `Simulation(model, config; runtime=Runtime(...))`"))
-    launch = launch_settings(something(backend, Mesh._get_backend(model.domain)), something(workgroup, AutoTune()))
-    time = something(config.time, default_time(model.time))
-    case = Configuration(; config.algorithm, config.schemes, config.solvers, config.boundaries, config.initial, time)
-    Driver._launched(launch) do
-        case_simulation(model, case; runtime, launch, output, monitors, checkpoint, restart, directory, progress,
-            overwrite, options=(; petsc_options), strict_units)
+    _check_regions(regions)
+    _check_interfaces(interfaces, regions)
+    with(UNIT_BIND => UnitBind(strict_units)) do
+        runtime, output, checkpoint = map(to_si, (runtime, output, checkpoint), (nothing, nothing, nothing), ("`runtime`", "`output`", "`checkpoint`"))
+        interfaces = NamedTuple{keys(interfaces)}(map(i -> to_si(i, nothing, "the interfaces"), values(interfaces)))
+        model = first(first(regions))
+        TF = value_type(model.domain)
+        clock = Clock(TF; dt=host_dt(runtime, TF))
+        dims = Dict(name => UnitBind(UNIT_BIND[]) for name ∈ keys(regions))
+        launch = map(((m, _),) -> launch_settings(something(backend, Mesh._get_backend(m.domain)), something(workgroup, AutoTune())), regions)
+        in_region(f, name) = with(() -> Driver._launched(f, launch[name]), UNIT_BIND => dims[name])
+        # every region's fields are made before the conditions that read those of another
+        models = NamedTuple{keys(regions)}(map(name -> in_region(() -> declare_region(first(regions[name]), last(regions[name]).boundaries), name), keys(regions)))
+        joined = [name => _sides(name, i, models) for (name, i) ∈ pairs(interfaces)]
+        runs = Driver.RegionRun[in_region(name) do
+            bind_region(name, models[name], last(regions[name]), clock, [s for (_, ss) ∈ joined for s ∈ ss if s.region === name];
+                runtime, output, options=(; petsc_options=_petsc_options(petsc_options, name, regions)), launch=launch[name])
+        end for name ∈ keys(regions)]
+        interfaces = [in_region(() -> Driver.BoundInterface(name, sides, interfaces[name]), first(sides).region) for (name, sides) ∈ joined]
+        sim = Simulation(runs; runtime, interfaces, coupling, transient=model.time isa Transient, runtime.control.outer_loops, output,
+            monitors=_monitors_in_si(monitors, dims), progress, directory, checkpoint, restart, overwrite)
+        output === nothing || foreach(_attach_state!, runs)
+        warn_mixed_temperatures()
+        sim
     end
 end
 
 default_time(::Transient) = Euler()
 default_time(::Steady) = SteadyState()
 
-# the simulation of a case: its inputs in SI, the parts declared and bound, its initial values applied, its algorithm
-# set up
-function case_simulation(model, case; runtime, launch, output, monitors, checkpoint, restart, directory=pwd(),
-        progress=false, overwrite=false, options=(;), outer_loops=nothing, written=nothing, strict_units=false)
-    with(UNIT_BIND => UnitBind(strict_units)) do
-        model = declare(_connected(model, case.boundaries))
-        merge!(UNIT_BIND[].fields, _field_units(model))
-        runtime, output, monitors, checkpoint, algorithm = map((runtime, output, monitors, checkpoint, case.algorithm),
-            ("`runtime`", "`output`", "the monitors", "`checkpoint`", "the algorithm")) do x, n
-            to_si(x, nothing, n)
-        end
-        check_physics(model)
-        algorithm = something(algorithm, default_algorithm(model), Some(nothing))
-        algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
-            "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
-        check_algorithm(model, algorithm)
-        Driver.explicit(typeof(algorithm)) || check_steady_runtime(model, runtime)
-        mesh = model.domain
-        TF = value_type(mesh)
-        transient = model.time isa Transient
-        # the initial values (user functions) stay out of the region's type: each would compile the run again
-        numerics = Configuration(; algorithm, case.schemes, case.solvers,
-            boundaries=_bind_boundaries(case.boundaries, model), case.time)
-        fields = ModelPhysics.physics_fields(model)
-        region = Region(:main, mesh, Clock(TF; dt=host_dt(runtime, TF)), fields, numerics, model)
-        flow = params(model.flow)
-        flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
-            region.declarations[n] = spec
-        end
-        _initial!(region, case.initial)
-        output === nothing || foreach(((n, f),) -> output!(region, n, f), something(written, _written(model)))
-        sim = Simulation(region, algorithm; runtime, options, transient, launch, progress, output, monitors, checkpoint,
-            restart, overwrite, directory, outer_loops=something(outer_loops, runtime.control.outer_loops))
-        flux = restart_flux(sim.algorithm)
-        sim.output === nothing || flux === missing || # output that is a restart source
-            attach_state!(sim.output.writer, flux, region.clock; units=field_units(region, :mdotf))
-        warn_mixed_temperatures()
-        sim
+function _check_regions(regions)
+    isempty(regions) && _refuse("`regions` is empty: give `regions = (name = (model, config), ...)`")
+    all(r -> r isa Tuple{Physics,Configuration}, regions) || _refuse("each region is `name = (model, config)`, a Physics and a Configuration")
+    foreach(_check_name, keys(regions))
+    models = map(first, values(regions))
+    allequal(map(m -> m.time isa Transient, models)) || _refuse("the regions of a simulation are all steady or all transient")
+    allequal(map(m -> value_type(m.domain), models)) || _refuse("the meshes of the regions have one float type; given " *
+        join(map(m -> value_type(m.domain), models), ", "))
+    allequal(map(m -> Driver.n_ranks(m.domain), models)) || _refuse("the meshes of the regions are on the same ranks: distribute each one")
+end
+# a name is that of a folder too
+_check_name(n::Symbol) = occursin(r"^[\p{L}_][\p{L}\p{N}_-]*$", String(n)) ||
+    _refuse("$(repr(n)) cannot name a region: use letters, digits, `_` and `-`")
+
+# the options of each region under its name, or one set for all
+_petsc_options(o, name, regions) = o
+_petsc_options(o::NamedTuple, name, regions) = length(regions) > 1 && all(∈(keys(regions)), keys(o)) ? get(o, name, "") : o
+
+# a monitor in the dimensions of the fields of its region; one that names none, in those that every region agrees on
+_monitors_in_si(m::Union{Nothing,AbstractMonitor,Pair}, dims) = _monitors_in_si(isnothing(m) ? () : (m,), dims)
+_monitors_in_si(ms, dims) = map(m -> _monitor_in_si(m, dims), Tuple(ms))
+_monitor_in_si((name, m)::Pair, dims) = name => (haskey(dims, name) ? with(() -> to_si(m, nothing, "the monitors"), UNIT_BIND => dims[name]) : m)
+function _monitor_in_si(m, dims)
+    all = UnitBind(UNIT_BIND[])
+    mergewith!((a, b) -> a == b ? a : nothing, all.fields, (d.fields for d ∈ values(dims))...)
+    with(() -> to_si(m, nothing, "the monitors"), UNIT_BIND => all)
+end
+
+# the parts of a region with their fields
+function declare_region(model, boundaries)
+    model = declare(_connected(model, boundaries))
+    merge!(UNIT_BIND[].fields, _field_units(model))
+    model
+end
+
+# a region of a case for the driver: its inputs in SI, its conditions bound, those of the interfaces on its `sides` among
+# them, its initial values applied, its algorithm set up
+function bind_region(name, model, given::Configuration, clock, sides; runtime, output, options, launch)
+    algorithm = to_si(given.algorithm, nothing, "the algorithm")
+    check_physics(model)
+    algorithm = something(algorithm, default_algorithm(model), Some(nothing))
+    algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
+        "$(nameof(typeof(model.time))) case: give `Configuration(algorithm=...)`"))
+    check_algorithm(model, algorithm)
+    Driver.explicit(typeof(algorithm)) || check_steady_runtime(model, runtime)
+    # the initial values (user functions) stay out of the region's type: each would compile the run again
+    boundaries = _bind_boundaries(_with_interfaces(given.boundaries, model, sides), model)
+    numerics = Configuration(; algorithm, given.schemes, given.solvers, boundaries,
+        time=something(given.time, default_time(model.time)))
+    region = Region(name, model.domain, clock, ModelPhysics.physics_fields(model), numerics, model; sides)
+    foreach(s -> s.bound = region, sides)
+    flow = params(model.flow)
+    flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
+        region.declarations[n] = spec
     end
+    _initial!(region, given.initial)
+    output === nothing || foreach(((n, f),) -> output!(region, n, f), _written(model))
+    Driver.RegionRun(region, algorithm; runtime, options, transient=model.time isa Transient, launch)
+end
+
+# NEW SECTION: interfaces
+
+function _check_interfaces(interfaces, regions)
+    isempty(interfaces) || length(regions) > 1 || _refuse("an interface joins two regions: give `regions` with both")
+    foreach(_check_name, keys(interfaces))
+    shared = intersect(keys(interfaces), keys(regions))
+    isempty(shared) || _refuse("$(first(shared)) names a region and an interface: regions and interfaces share one set of names")
+    for (name, i) ∈ pairs(interfaces)
+        i isa Interface || _refuse("the interface $name is an `Interface(:region => :patch, :region => :patch; law)`, got $(typeof(i))")
+        for (region, patch) ∈ i.sides
+            haskey(regions, region) || _refuse("the interface $name joins the region $region, which the case does not have: it has " *
+                join(keys(regions), ", "))
+        end
+        allunique(first.(i.sides)) || _refuse("the interface $name joins two patches of the region $(first(first(i.sides))): connect them, " *
+            "`Periodic(a, b)`, or give two regions")
+    end
+end
+
+# the two sides of an interface, their conditions still to bind
+_sides(name, i::Interface, models) = Simulate.join_sides!(map((1, 2), i.sides) do k, (region, patch)
+    m = models[region]
+    Simulate.InterfaceSide(name, k, region, patch, i.law, m.domain, ModelPhysics.physics_fields(m))
+end...)
+
+# the conditions of a region with those of the interfaces on it, for the variables that solve the coupled fields
+function _with_interfaces(boundaries, model, sides)
+    given = boundaries
+    for s ∈ sides, field ∈ (isnothing(s.law) ? () : Simulate.coupled_fields(s.law))
+        name = first(Simulate.face_source(model, field))
+        push!(s.names, name)
+        bcs = get(given, name, AbstractBoundary[])
+        any(bc -> hasproperty(bc, :patch) && bc.patch === s.patch, bcs) && _refuse("the interface $(s.interface) gives `$name` on " *
+            "the patch $(s.patch) of the region $(s.region): remove the condition the case has there")
+        side = Simulate.Side{s.index,name}()
+        law = Driver._on_ranks(() -> Simulate.bind_side(s.law, side, model, Discretise.PatchView(model.domain, s.faces)), model.domain, "the interface $(s.interface)")
+        given = merge(given, NamedTuple{(name,)}(([bcs...; Simulate.InterfaceCondition(s.patch, law, side)],)))
+    end
+    given
+end
+
+# what the output holds beside the fields, so that it is a restart source
+function _attach_state!(run)
+    flux = restart_flux(run.algorithm)
+    flux === missing || attach_state!(run.output.writer, flux, run.region.clock; units=field_units(run.region, :mdotf))
 end
 
 # the fields each part marks for output
@@ -187,8 +281,10 @@ function _initial!(region, initial)
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end
+# the region of the same name, or that of a one-region run
+_region_of(sim, name) = (r = sim.regions; length(r) == 1 ? only(r) : Driver.find_run(sim, name).region)
 function _initial!(region, from::FromSimulation)
-    source = from.sim.region.fields
+    source = _region_of(from.sim, region.name).fields
     foreach(n -> haskey(source, n) && (push!(region.given, n); _copy_state!(n, region.fields[n], source[n])), keys(region.fields))
 end
 function _initial!(region, from::FromFile)
@@ -203,7 +299,8 @@ _initial_value!(n, v::FromFile, region) =
 function _read_initial!(region, from, fields)
     m = Simulate.region_mesh(region)
     try
-        Driver.read_fields!(m, Driver.rank_part(m, from.dir), fields; cell=true)
+        dir = Driver.rank_part(m, from.dir)
+        Driver.read_fields!(m, dir, fields; cell=true, region=Driver.region_folder(dir, region.name))
     catch e
         throw(ArgumentError("FromFile: " * sprint(showerror, e)))
     end
@@ -228,8 +325,11 @@ end
 """
     initialise!(sim::Simulation, name, value)
 
-Sets field `name` of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
+Sets field `name` (`:fluid => :T` with several regions) of a bound simulation, before `run!`: a number, a vector, a function of the cell centre
 `x -> ...` (`x::SVector{3}`), `Box(...)`, `Sphere(...)` or, for `U`, `PotentialFlow()`.
 """
-Fields.initialise!(sim::Simulation, name::Symbol, value) =
-    (Driver._launched(() -> _initial!(sim.region, NamedTuple{(name,)}((value,))), sim); sim)
+function Fields.initialise!(sim::Simulation, name::Union{Symbol,Pair{Symbol,Symbol}}, value)
+    region, n = Driver.of_region(Driver.has_field, sim, name)
+    Driver._launched(() -> _initial!(region, NamedTuple{(n,)}((value,))), Driver.find_run(sim, region.name))
+    sim
+end

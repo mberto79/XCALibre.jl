@@ -6,31 +6,33 @@ export snapshot, restore!
     Snapshot
 
 The state of a `Simulation` between two steps, held in memory (on the device of its fields): made by
-`snapshot(sim)`, put back by `restore!(sim, s)`. `fields`: `name => copies of the component arrays` of
-every field the region carries (`state_fields`); `state`: what is not a field, per component.
+`snapshot(sim)`, put back by `restore!(sim, s)`. `fields`: per region, `name => copies of the component arrays` of
+every field it carries (`state_fields`); `state`: what is not a field, per component.
 """
 struct Snapshot
-    fields::Vector{Pair{Symbol,Tuple}}
+    fields::Vector{Vector{Pair{Symbol,Tuple}}}
     state::NamedTuple
 end
 
 Base.show(io::IO, s::Snapshot) = print(io, "Snapshot(step=", s.state.clock.step, ", time=", s.state.clock.time,
-    ", ", length(s.fields), " fields)")
+    ", ", sum(length, s.fields), " fields)")
 
 """
     run_state(sim)
 
 What `sim` carries from one step to the next besides its fields, one entry per component: the clock,
-the schedules, the monitors, the algorithm and the equations (`checkpoint_state` of each), the log and
-the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
+the schedules, the monitors, by region its algorithm and equations (`checkpoint_state` of each) and log, by interface
+its log and the state of its law, and the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
 """
 function run_state(@nospecialize(sim::Simulation))
     c = sim.clock
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
-        algorithm=checkpoint_state(sim.algorithm), equations=_equations_state(sim.region.equations),
-        log=checkpoint_state(sim.log), files=_file_sizes(sim), _boundaries_state(boundary_states(region_boundaries(sim.region)))...)
+        regions=(; (r.region.name => region_state(r) for r ∈ sim.runs)...),
+        interfaces=(; (i.name => checkpoint_state(i) for i ∈ sim.interfaces)...), files=_file_sizes(sim))
 end
+region_state(@nospecialize(r::RegionRun)) = (; algorithm=checkpoint_state(r.algorithm), equations=_equations_state(r.region.equations),
+    log=checkpoint_state(r.log), _boundaries_state(boundary_states(region_boundaries(r.region)))...)
 _next(d::Due) = d.next
 _next(::Nothing) = nothing
 _boundaries_state(::Nothing) = (;)
@@ -47,10 +49,9 @@ schedules and the log. Taken between steps (before `start_run!`, between `step!`
 `restore!(sim, s)` returns `sim` to it, and the steps that follow repeat those taken after it. Files
 written in between are not changed.
 """
-snapshot(@nospecialize(sim::Simulation)) = _launched(sim) do
-    Snapshot(Pair{Symbol,Tuple}[n => map(copy, arrays(f)) for (n, f) ∈ state_fields(sim.region)],
+snapshot(@nospecialize(sim::Simulation)) =
+    Snapshot([Pair{Symbol,Tuple}[n => map(copy, arrays(f)) for (n, f) ∈ state_fields(r.region)] for r ∈ sim.runs],
         deepcopy(run_state(sim)))
-end
 
 """
     restore!(sim, s::Snapshot)
@@ -61,10 +62,10 @@ their length then. A run continues from it without starting afresh: the next ste
 face flux and old levels. Called between steps, in a run or between runs.
 """
 function restore!(@nospecialize(sim::Simulation), s::Snapshot)
-    fields = state_fields(sim.region)
-    first.(fields) == first.(s.fields) || throw(ArgumentError(
-        "restore!: the snapshot holds the fields $(join(first.(s.fields), ", ")), this simulation carries " *
-        join(first.(fields), ", ")))
+    names(fs) = [first.(f) for f ∈ fs]
+    carried = names(state_fields(r.region) for r ∈ sim.runs)
+    carried == names(s.fields) || throw(ArgumentError("restore!: the snapshot holds the fields " *
+        "$(join(Iterators.flatten(names(s.fields)), ", ")), this simulation carries $(join(Iterators.flatten(carried), ", "))"))
     _put_fields!(sim, s)
     st = s.state
     c = sim.clock
@@ -72,27 +73,33 @@ function restore!(@nospecialize(sim::Simulation), s::Snapshot)
     foreach((d, n) -> d === nothing || (d.next = n), sim.due, st.due)
     foreach((m, d) -> (m.due.next = d.due; restore_state!(m.monitor, d.state); restore_history!(m.series, d.series)),
         sim.monitors, st.monitors)
-    restore_state!(sim.algorithm, st.algorithm)
-    foreach(restore_state!, sim.region.equations, st.equations)
-    restore_state!(sim.log, st.log)
-    haskey(st, :boundaries) && restore_boundary_states!(region_boundaries(sim.region), st.boundaries)
+    foreach(restore_region!, sim.runs, st.regions)
+    foreach(restore_state!, sim.interfaces, st.interfaces)
     _cut_back!(sim, st.files)
     _restore_status!(sim, st.status)
     sim
 end
 
-# the fields given: the case's, none of a snapshot's state is derived again
-_put_fields!(sim, ::Nothing) = sim.region.given
-_put_fields!(@nospecialize(sim), s::Snapshot) = (_launched(sim) do
-    foreach(((_, f), (_, a)) -> foreach(copyto!, arrays(f), a), state_fields(sim.region), s.fields)
-end; nothing)
+function restore_region!(@nospecialize(r::RegionRun), st)
+    restore_state!(r.algorithm, st.algorithm)
+    foreach(restore_state!, r.region.equations, st.equations)
+    restore_state!(r.log, st.log)
+    haskey(st, :boundaries) && restore_boundary_states!(region_boundaries(r.region), st.boundaries)
+    nothing
+end
+
+# per region, the fields given: the case's, none (`nothing`) of a snapshot's state is derived again
+_put_fields!(sim, ::Nothing) = [r.region.given for r ∈ sim.runs]
+_put_fields!(@nospecialize(sim), s::Snapshot) = map(sim.runs, s.fields) do r, saved
+    foreach(((_, f), (_, a)) -> foreach(copyto!, arrays(f), a), state_fields(r.region), saved)
+end
 
 # a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,
 # not yet finished, whatever stop its last step met) or at the next
 function _restore_status!(sim, status)
     in_run = sim.state.sigint
     if status === :ready
-        in_run ? (_launched(() -> start_up!(sim, sim.region.given), sim); sim.status = :running) : (sim.status = :ready)
+        in_run ? (_start_up!(sim, _put_fields!(sim, nothing)); sim.status = :running) : (sim.status = :ready)
     else
         sim.status = in_run ? :running : status === :running ? :stopped : status
     end

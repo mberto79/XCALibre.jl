@@ -86,22 +86,20 @@ function ConstraintLevel(region::Region, f)
     ConstraintLevel(arrays(f), arrays(before))
 end
 
-# a region's levels, built at bind; `derive()` after a midpoint advance; `t_end` is tⁿ⁺¹ while the clock is at tⁿ⁺ᵅᶠ
-struct TimeLevels{S,L,R,D,C,I,T}
+# a region's levels, built at bind; `derive()` after a midpoint advance. The clock belongs to every region: what a step
+# does to it (open_step!, evaluate_at!, close_step!) is apart from what it does to the levels
+struct TimeLevels{S,L,R,D,C,I}
     scheme::S
     levels::L      # one per field with an old level: shifted, predicted from the second step on
     sources::R     # the rates of the Time terms, under a scheme that keeps them
     results::D     # those of explicit quantities, under a multi-stage scheme
     constraints::C # held at tⁿ⁺ᵅᶠ, written at tⁿ⁺¹
     derive::I
-    t_end::T
-    t_start::T
 end
 
 function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints=())
     scheme = time_scheme(region.numerics, transient)
-    t_end, t_start = Ref(region.clock.time), Ref(region.clock.time)
-    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), (), nothing, t_end, t_start)
+    previous_levels(scheme) == 0 && return TimeLevels(scheme, (), (), (), (), nothing)
     p = predictor(scheme)
     # an explicit equation starts from φⁿ and ends at tⁿ⁺¹: its unknown is neither predicted nor advanced
     explicit = Base.IdSet{Any}(e.unknown for e ∈ region.equations if e isa Equation && !isnothing(e.stepper))
@@ -120,40 +118,58 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
     # a field advanced as ρφ reads ρ at tⁿ⁺ᵅᶠ: it goes before ρ
     levels = (extrapolated..., kept...)
     TimeLevels(scheme, (filter(l -> !isnothing(l.rho), levels)..., filter(l -> isnothing(l.rho), levels)...), sources, results, held,
-        isnothing(p) ? nothing : derive, t_end, t_start)
+        isnothing(p) ? nothing : derive)
 end
 
 # the levels of a bound region; after an advance the derived fields of the models, then the algorithm's own
 time_levels(region, solver, transient) = TimeLevels(region, transient;
     derive=() -> (foreach(advanced!, solver.models); advanced!(solver)), constraints=constraints(solver))
 
-# at the start of a step: the levels shifted and predicted to tⁿ⁺ᵅᶠ, a constraint back at tⁿ⁺ᵅᶠ, then the sources made
-# from the levels and rates; the clock at the evaluation time tⁿ⁺ᵅᶠ
-function start_step!(tl::TimeLevels, c::Clock)
+# NEW SECTION. The clock through a step of time scheme `s`: at tⁿ⁺¹ as the step opens and closes, at the evaluation time
+# of its solve in between
+
+# whether the step is cold: no old level is valid yet
+function open_step!(c::Clock, s)
     cold = c.history == 0
-    dt_prev = c.dt_prev
-    c.history = min(c.history + 1, history_levels(tl.scheme))
+    c.history = min(c.history + 1, history_levels(s))
+    c.t_start, c.t_end = c.time - c.dt, c.time
+    cold
+end
+function evaluate_at!(c::Clock, s)
+    αf = first_fraction(s, StepData(c))
+    isone(αf) || (c.time = c.t_end - (1 - αf)*c.dt)
+    nothing
+end
+function evaluate_at!(c::Clock, s, stage)
+    c.time = c.t_end - oftype(c.dt, 1 - stage_tableau(s, StepData(c)).c[stage])*c.dt
+    nothing
+end
+# the step again with the smaller `dt`
+reopen_step!(c::Clock, dt) = (c.dt = dt; c.time = c.t_end = c.t_start + dt; nothing)
+close_step!(c::Clock, s) = nothing
+close_step!(c::Clock, ::AlphaScheme) = (c.time = c.t_end; nothing)
+
+# NEW SECTION. The levels through a step
+
+# at the start of a step: the levels shifted and predicted to tⁿ⁺ᵅᶠ, a constraint back at tⁿ⁺ᵅᶠ, then the sources made
+# from the levels and rates
+function start_step!(tl::TimeLevels, c::Clock, cold)
     step = StepData(c)
     αf = first_fraction(tl.scheme, step)
-    r = αf*Float64(c.dt)/Float64(dt_prev)
+    r = αf*Float64(c.dt)/Float64(c.dt_prev)
     foreach(l -> shift!(l, cold ? nothing : l.predictor, r, cold), tl.levels)
     cold || foreach(l -> foreach(copyto!, l.src, l.before), tl.constraints)
     stage_sources!(tl, step, 1)
-    tl.t_end[], tl.t_start[] = c.time, c.time - c.dt
-    isone(αf) || (c.time -= (1 - αf)*c.dt)
-    nothing
 end
 
 # at the end of a step of a midpoint scheme: the rates from the solution at tⁿ⁺ᵅᶠ, then every level advanced to tⁿ⁺¹,
-# the derived fields made from it and each constraint written there; the clock at tⁿ⁺¹
-end_step!(tl::TimeLevels, c::Clock) = nothing
-function end_step!(tl::TimeLevels{<:AlphaScheme}, c::Clock)
-    step = StepData(c)
+# the derived fields made from it and each constraint written there; `step`, from before the clock closed it
+end_step!(tl::TimeLevels, step, c::Clock) = nothing
+function end_step!(tl::TimeLevels{<:AlphaScheme}, step, c::Clock)
     α = step_alphas(tl.scheme, step)
     foreach(l -> update_rate!(l, (one(step.dt),), tl.scheme, step), tl.sources)
     foreach(l -> advance!(l, _alpha(α, l.alpha)), tl.levels)
     αf = α[2]
-    c.time = tl.t_end[]
     isone(αf) || tl.derive()
     # tⁿ⁺¹ from the two last evaluation times, tⁿ⁺ᵅᶠ and tⁿ⁻¹⁺ᵅᶠ (tⁿ after the backward-Euler first step)
     αf_prev = c.history > 2 ? αf : one(αf)
@@ -172,8 +188,6 @@ function next_stage!(tl::TimeLevels, c::Clock, stage)
     end_stage!(tl, step, stage - 1)
     predict!(tl, at[stage - 1]/at[stage])
     stage_sources!(tl, step, stage)
-    c.time = tl.t_end[] - oftype(c.dt, 1 - at[stage])*c.dt
-    nothing
 end
 predict!(tl, α) = foreach(l -> isnothing(l.predictor) || advance!(l, α, nothing), tl.levels)
 # the rates of `stage`; that of the last, at tⁿ⁺¹, is the first of the next step
@@ -182,38 +196,34 @@ function end_stage!(tl, step, stage)
     foreach(l -> update_rate!(l, a, tl.scheme, step, into), tl.sources)
     foreach(l -> copyto!(l.rates[into], l.result), tl.results)
 end
-end_step!(tl::TimeLevels{<:MultistageScheme}, c::Clock) = end_stage!(tl, StepData(c), n_stages(tl.scheme))
+end_step!(tl::TimeLevels{<:MultistageScheme}, step, c::Clock) = end_stage!(tl, step, n_stages(tl.scheme))
 
 # the step again with the smaller `dt`: φⁿ and the rate at tⁿ are still held; the line from φⁿ through the rejected
-# solution predicts the fields read explicitly, the others start from φⁿ as in any step
+# solution predicts the fields read explicitly, the others start from φⁿ as in any step. Then the sources, once the clock
+# has reopened the step
 function restart_step!(tl::TimeLevels, c::Clock, dt)
-    step = StepData(c)
-    αf = first_fraction(tl.scheme, step)
+    αf = first_fraction(tl.scheme, StepData(c))
     predict!(tl, c.dt/(αf*dt))
     foreach(l -> isnothing(l.predictor) && foreach(copyto!, l.src, map(first, l.old)), tl.levels)
     isnothing(tl.derive) || tl.derive()
-    c.dt = dt
-    tl.t_end[] = tl.t_start[] + dt
-    stage_sources!(tl, StepData(c), 1)
-    c.time = tl.t_end[] - (1 - αf)*dt
     nothing
 end
+restart_sources!(tl::TimeLevels, c::Clock) = stage_sources!(tl, StepData(c), 1)
 
-# the largest over the Time terms of ‖Δt Σⱼ eⱼFⱼ/ρ‖/‖φ‖, the volume-weighted root mean squares, in one reduction
-function step_error!(tl::TimeLevels, c::Clock, mesh)
+# per Time term, the volume-weighted sums of squares of Δt Σⱼ eⱼFⱼ/ρ, φ and φⁿ over this rank's cells
+function error_sums!(tl::TimeLevels, c::Clock, mesh)
     step, M, V = StepData(c), n_stages(tl.scheme), mesh.cells.volume
     a, e = rate_weights(tl.scheme, step, M), map(typeof(step.dt), stage_tableau(tl.scheme, step).e)
     levels = filter(l -> length(first(l.q)) == length(V), tl.sources) # not the face fluxes
-    isempty(levels) && return zero(step.dt)
     sums = map(levels) do l
         _step_error!(l, a, e, tl.scheme, step)
-        map((l.source, l.q, l.q0)) do xs
-            sum(x -> mapreduce((x, v) -> v*x^2, +, owned(mesh, x), owned(mesh, V)), xs)
-        end
+        map(xs -> sum(x -> _weighted_square(owned(mesh, x), owned(mesh, V)), xs), (l.source, l.q, l.q0))
     end
-    s = global_sum(collect(Iterators.flatten(sums)), mesh)
-    maximum(k -> (n = max(s[k + 1], s[k + 2]); iszero(n) ? n : sqrt(s[k]/n)), 1:3:length(s))
+    collect(typeof(step.dt), Iterators.flatten(sums))
 end
+_weighted_square(x, v) = isempty(x) ? zero(eltype(x)) : mapreduce((x, v) -> v*x^2, +, x, v) # a rank may own no cells
+# the largest over the Time terms of the ratio of their root mean squares, from the sums over the ranks
+largest_error(s) = maximum(k -> (n = max(s[k + 1], s[k + 2]); iszero(n) ? n : sqrt(s[k]/n)), 1:3:length(s); init=zero(eltype(s)))
 # into the source array of the level, free once the last stage is solved
 function _step_error!((; q, rho, q0, rho0, rates, source), a, e, s, step)
     foreach(q, q0, rates, source) do x, x0, d, r

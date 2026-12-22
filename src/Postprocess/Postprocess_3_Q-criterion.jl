@@ -20,7 +20,7 @@ window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written w
 mean of the cells around it), written as point data (VTK) or a point field (OpenFOAM); `AtCell()` in the cells.
 Outside the window the field keeps its last value (zero before `start`). Given to `Simulation(model, config; monitors=...)`.
 """
-function Qcriterion(field=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing,
+function Qcriterion(field::Union{Symbol,AbstractField}=:U; name="Q-criterion", start=nothing, stop=nothing, every=nothing,
         location::MeshLocation=AtNode())
     Qcriterion(_by_name(:Qcriterion, field), String(name), location, start, stop, every, nothing, nothing)
 end

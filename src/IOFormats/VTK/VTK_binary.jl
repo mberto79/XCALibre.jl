@@ -8,19 +8,19 @@ const _BYTE_ORDER = ENDIAN_BOM == 0x04030201 ? "LittleEndian" : "BigEndian"
 
 # binary .vtu of the first `ncells` cells; distributed (`parts` ranks): <name>/<name>_<rank>.vtu listed in <name>.pvtu by
 # rank 0; labels in the mesh integer type, points in its float type
-function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0)
+function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0, region="")
     nodes, cells, cell_nodes = (get_data(a, _get_backend(mesh)) for a ∈ (mesh.nodes, mesh.cells, mesh.cell_nodes))
     I = eltype(cell_nodes)
     owned = view(cells, 1:ncells)
-    points = collect(reinterpret(eltype(first(nodes).coords), [n.coords for n ∈ nodes]))
+    points = collect(reinterpret(value_type(mesh), [n.coords for n ∈ nodes]))
     conn = I[cell_nodes[i] - 1 for c ∈ owned for i ∈ c.nodes_range]
     offsets = I.(cumsum([length(c.nodes_range) for c ∈ owned]))
     arrays = VTKArray[_vtk_array("", 3, points), _vtk_array("connectivity", 1, conn), _vtk_array("offsets", 1, offsets),
         _vtk_array("types", 1, _cell_types(mesh, owned)), _polyhedra(mesh, ncells, I)...]
     groups = isempty(mesh.groups) ? VTKArray[] :
         [_vtk_array("cellgroup", 1, view(get_data(mesh.cell_group, _get_backend(mesh)), 1:ncells))]
-    ext = parts > 0 ? ".pvtu" : ".vtu"
-    VTKBinaryWriter(length(nodes), ncells, arrays, groups, rank, parts, Collection(ext; root=rank == 0))
+    ext = !isempty(region) ? ".vtm" : parts > 0 ? ".pvtu" : ".vtu"
+    VTKBinaryWriter(length(nodes), ncells, arrays, groups, rank, parts, Collection(ext; root=rank == 0), region)
 end
 
 _cell_types(::Mesh2, cells) = UInt8[(n = length(c.nodes_range); n == 3 ? 5 : n == 4 ? 9 : 7) for c ∈ cells]
@@ -56,8 +56,13 @@ _data_array(label, f::AbstractTensorField, n) =
 _data_array(label, f, n) = throw(ArgumentError("$label: a ScalarField, VectorField or TensorField is written, got $(typeof(f))"))
 _interleave(components, n) = vec(permutedims(reduce(hcat, (view(Array(c.values), 1:n) for c ∈ components))))
 
-function write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; suffix="")
-    name = _vtk_name(iteration, time)*suffix
+# `f()` in the folder of the writer's region
+_in_folder(f, w) = f()
+_in_folder(f, w::VTKBinaryWriter) = isempty(w.region) ? f() : cd(f, mkpath(w.region))
+
+write_results(iteration, time, mesh, w::VTKBinaryWriter, BCs, args...; suffix="") =
+    _in_folder(() -> _write_grid(_vtk_name(iteration, time)*suffix, w, args), w)
+function _write_grid(name, w, args)
     cells, points = by_location(args)
     data = (cells=[w.cell_arrays; [_data_array(label, field, w.ncells) for (label, field) ∈ cells]],
         points=[_data_array(label, field, w.npoints) for (label, field) ∈ points])
@@ -125,7 +130,7 @@ function write_patch_values(iteration, time, mesh, w::Union{VTKWriter2D,VTKWrite
     _, _, patches = by_location(args)
     for (label, pf) ∈ patches
         file = _vtk_name(iteration, time) * "_$(label)_$(location(pf).patch)$(_rank_suffix(w)).vtp"
-        _write_vtp(file, mesh, pf.faces, [_vtk_array(label, 1, Array(pf.values))])
+        _in_folder(() -> _write_vtp(file, mesh, pf.faces, [_vtk_array(label, 1, Array(pf.values))]), w)
     end
 end
 
@@ -133,7 +138,7 @@ end
 function _write_vtp(file, mesh, faces, arrays)
     backend = _get_backend(mesh)
     nodes, mfaces, face_nodes = map(a -> get_data(a, backend), (mesh.nodes, mesh.faces, mesh.face_nodes))
-    I, C = eltype(face_nodes), typeof(first(nodes).coords)
+    I, C = eltype(face_nodes), eltype(mesh.node_coords)
     ids = Vector{I}[face_nodes[mfaces[f].nodes_range] for f ∈ faces] # none on a rank without faces of the patch
     used = sort!(unique(reduce(vcat, ids; init=I[])))
     label = Dict(n => I(i - 1) for (i, n) ∈ enumerate(used))

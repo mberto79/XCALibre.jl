@@ -25,8 +25,8 @@ struct ForceCoefficients{F,U,A,L,R,D,E,S,B,O} <: AbstractMonitor
     name::String
     format::O
 end
-function ForceCoefficients(patch; Uref, Aref, lref=InSI(1.0), rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0),
-        drag=SVector(1.0, 0.0, 0.0), lift=SVector(0.0, 1.0, 0.0), every=Iterations(1), start=nothing, stop=nothing,
+function ForceCoefficients(patch::PatchNames; Uref, Aref, lref=InSI(1.0), rho=nothing, p_ref=0.0,
+        point=SVector(0.0, 0.0, 0.0), drag=SVector(1.0, 0.0, 0.0), lift=SVector(0.0, 1.0, 0.0), every=Iterations(1), start=nothing, stop=nothing,
         name=nothing, format=CSV())
     f = Forces(patch; rho, p_ref, point)
     n = something(name, "coefficients_" * join(_patches_of(f.patch), '_'))
@@ -35,6 +35,7 @@ end
 
 units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref=SI.distance)
 
+watches(m::ForceCoefficients, r) = watches(m.forces, r)
 function setup(m::ForceCoefficients, region)
     rho = something(m.forces.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
         throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a compressible run")))

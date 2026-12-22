@@ -41,8 +41,8 @@ gather(f::VectorField, dmesh::DistributedMesh; comm=getfield(dmesh, :comm), root
 
 # the owned cells as a decomposed OpenFOAM case: the faces to a ghost cell form one processor patch per neighbour rank;
 # `ghosts`, every local cell (a checkpoint's part: whole arrays come back as written)
-function IOFormats.FoamLayout(dm::DistributedMesh; ghosts=false)
-    ghosts && return IOFormats.FoamLayout(getfield(dm, :mesh))
+function IOFormats.FoamLayout(dm::DistributedMesh; ghosts=false, region="")
+    ghosts && return IOFormats.FoamLayout(getfield(dm, :mesh); region)
     m = _host_mesh(getfield(dm, :mesh))
     rank = dm.partition.rank
     nb, nf = length(m.boundary_cellsID), length(m.face_area)
@@ -53,23 +53,23 @@ function IOFormats.FoamLayout(dm::DistributedMesh; ghosts=false)
             "\n    myProcNo        $rank;\n    neighbProcNo    $(pp.neighbour);") for pp ∈ dm.procs]
     # points: only nodes of faces (the far nodes of ghost cells stay unwritten)
     points = sort!(unique(m.face_nodes[j] for r ∈ m.face_nodes_range for j ∈ r))
-    IOFormats.FoamLayout(m, dm.partition.n_owned, [f for f ∈ nb+1:nf if !isproc[f]], [IOFormats.foam_patches(m); procs], points)
+    IOFormats.FoamLayout(m, dm.partition.n_owned, [f for f ∈ nb+1:nf if !isproc[f]], [IOFormats.foam_patches(m); procs], points; region)
 end
 
-function initialise_writer(::OpenFOAM, dm::DistributedMesh)
+function initialise_writer(::OpenFOAM, dm::DistributedMesh, region="")
     rank = dm.partition.rank
     rank == 0 && touch("XCALibre.foam")
-    l = IOFormats.FoamLayout(dm)
+    l = IOFormats.FoamLayout(dm; region)
     dir = "processor$rank"
     IOFormats.write_foam_mesh(dir, l)
     # original cell ids, so reconstructPar and distribute(FOAMCase) recover the undecomposed order
-    IOFormats.write_foam_labels(joinpath(dir, "constant", "polyMesh", "cellProcAddressing"), Array(dm.orig_cells)[1:l.n_cells] .- 1, l)
+    IOFormats.write_foam_labels(joinpath(dir, IOFormats.polymesh_dir(l), "cellProcAddressing"), Array(dm.orig_cells)[1:l.n_cells] .- 1, l)
     IOFormats.FoamWriter(l, dir)
 end
 
 # VTK in a distributed run: binary pieces of the owned cells and a .pvtu, whatever `binary` says
-initialise_writer(::VTK, dm::DistributedMesh) =
-    VTKBinaryWriter(dm.mesh, dm.partition.n_owned; rank=dm.partition.rank, parts=dm.partition.nranks)
+initialise_writer(::VTK, dm::DistributedMesh, region="") =
+    VTKBinaryWriter(dm.mesh, dm.partition.n_owned; rank=dm.partition.rank, parts=dm.partition.nranks, region)
 
 # NEW SECTION: checkpoints and restart from decomposed output
 

@@ -1,7 +1,7 @@
 export SolverSetup, Runtime, Schemes, Adaptive
 export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
-export wrap_eqn, PETSC_OPTIONS
+export wrap_eqn, PETSC_OPTIONS, SOLVER_REGION
 export is_report_rank
 export global_any, global_sum, global_sum!, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
 export LocalTimeStepping
@@ -573,6 +573,8 @@ wrap_eqn(eqn, mesh, setup; kwargs...) = eqn
 
 # the case's petsc_options (a String, or a NamedTuple by equation name), set while a simulation binds its equations
 const PETSC_OPTIONS = ScopedValue{Any}("")
+# the region whose equations are being bound: two regions may solve equations of one name
+const SOLVER_REGION = ScopedValue(:main)
 
 
 # true where solver progress/@info should print: always serial, only rank 0 when distributed

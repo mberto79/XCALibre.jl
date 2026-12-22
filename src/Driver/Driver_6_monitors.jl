@@ -41,6 +41,9 @@ the `field` or `patch` it names; the field `format` selects `CSV()` (default), `
 """
 abstract type AbstractMonitor end
 
+# with several regions, `Forces(:fluid => :wall)` is `:fluid => Forces(:wall)`: a monitor and the region it watches
+(::Type{M})((region, x)::Pair{Symbol}, args...; kw...) where M<:AbstractMonitor = region => M(x, args...; kw...)
+
 """
     update!(monitor, region)
 
@@ -150,7 +153,7 @@ struct TextTable end
 const _COLUMN = 24 # the longest Float64 printed in full
 
 series_format(m) = _field_or(m, :format, CSV())
-series_file(m) = joinpath("postProcessing", monitor_name(m) * _extension(series_format(m)))
+series_file(m, folder="") = joinpath("postProcessing", folder, monitor_name(m) * _extension(series_format(m)))
 _extension(::CSV) = ".csv"
 _extension(::TXT) = ".txt"
 _extension(::TextTable) = ".dat"
@@ -169,6 +172,7 @@ _line(io, ::TextTable, vals) = println(io, join(lpad.(string.(vals), _COLUMN), '
 # the rows of a monitor `stop_when` reads are kept on every rank too
 mutable struct Scheduled{M,D<:Due,A,B,F}
     monitor::M
+    const owner::Any # the RegionRun it watches, or the Simulation for one that spans regions
     due::D
     start::A
     stop::B
@@ -180,18 +184,47 @@ mutable struct Scheduled{M,D<:Due,A,B,F}
     keep::Bool
 end
 
-_bind_monitors(::Nothing, region) = ()
-_bind_monitors(m::AbstractMonitor, region) = _bind_monitors((m,), region)
-function _bind_monitors(ms, region)
-    names = map(monitor_name, Tuple(ms))
-    allunique(names) || throw(ArgumentError("two monitors are named " *
-        "$(first(n for n ∈ names if count(==(n), names) > 1)) (their file and stop_when name): give one `name=`"))
-    map(m -> _scheduled(_bind_monitor(m, region), region), Tuple(ms))
+_monitor_list(::Nothing) = ()
+_monitor_list(m::Union{AbstractMonitor,Pair}) = (m,)
+_monitor_list(ms) = Tuple(ms)
+
+# each monitor bound on what it watches; a transient run with output adds a Courant monitor to each region whose control
+# computes Courant numbers
+function _bind_monitors(monitors, sim)
+    owned = map(m -> _owned(m, sim), _monitor_list(monitors))
+    default(r) = !isnothing(sim.output) && _courant_default(r.algorithm.dt_control) && !any(((m, o),) -> m isa Courant && o === r, owned)
+    owned = (owned..., (Courant() => r for r ∈ sim.runs if default(r))...)
+    files = map(((m, o),) -> series_file(m, _folder(sim, o)), owned)
+    allunique(files) || throw(ArgumentError("two monitors are named " *
+        "$(first(splitext(basename(first(f for f ∈ files if count(==(f), files) > 1))))) (their file and stop_when name): give one `name=`"))
+    map(owned) do (m, o)
+        o isa RegionRun || return _scheduled(_bind_monitor(m, sim), sim, o)
+        _launched(() -> _scheduled(_bind_monitor(with_control(m, o.algorithm.dt_control), o.region), sim, o), o)
+    end
 end
 
+# whether a monitor watches the whole simulation (an interface between its regions), which its functions then receive
+# in place of a region
+spans_regions(m::AbstractMonitor) = false
+
+# a monitor with the region it watches: the one named, or the one that has the fields and patches it names
+_owned((name, m)::Pair{Symbol}, sim) = (_check_monitor(m); m => find_run(sim, name))
+function _owned(m, sim)
+    _check_monitor(m)
+    spans_regions(m) && return m => sim
+    length(sim.runs) == 1 && return m => only(sim.runs)
+    found = filter(r -> watches(m, r), sim.runs)
+    length(found) == 1 && return m => only(found)
+    throw(ArgumentError("$(nameof(typeof(m))) ($(monitor_name(m))): $(isempty(found) ? "no region has" : "several regions have") " *
+        "what it watches; name its region, `:$(first(sim.runs).region.name) => $(nameof(typeof(m)))(...)`; the regions are $(_region_names(sim))"))
+end
+_check_monitor(m) = m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
+
+# whether region `r` has every field and patch `m` names
+watches(m::AbstractMonitor, r) = has_field(r.region, _field_or(m, :field, ())) && has_patch(r.region, _field_or(m, :patch, ()))
+
 function _bind_monitor(m, region)
-    m isa AbstractMonitor || throw(ArgumentError("a monitor is an AbstractMonitor, got $(typeof(m))"))
-    foreach(((n, s),) -> _declare!(region, n, s, m), pairs(fields(m)))
+    region isa Region && foreach(((n, s),) -> _declare!(region, n, s, m), pairs(fields(m)))
     bound = setup(m, region)
     bound isa AbstractMonitor || throw(ArgumentError(
         "setup(::$(nameof(typeof(m))), region) must return the monitor to keep, got $(typeof(bound))"))
@@ -219,11 +252,13 @@ _resolved(spec, f, region) = spec
 _resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
     s.predicted, units=something(s.units, field_units(region, n), Some(nothing)), s.range)
 
-function _scheduled(m, region)
+function _scheduled(m, sim, owner)
     (; every, start, stop) = monitor_schedule(m)
-    Scheduled(m, due_from(every, region.clock, _origin(every, start)), start, stop, series_file(m), series_format(m),
+    Scheduled(m, owner, due_from(every, sim.clock, _origin(every, start)), start, stop, series_file(m, _folder(sim, owner)), series_format(m),
         nothing, false, NamedTuple[], false)
 end
+_folder(::Simulation, ::Simulation) = ""
+_watched(s::Scheduled) = s.owner isa RegionRun ? s.owner.region : s.owner
 # a period counts from the start of its window when both are in iterations or both in time
 _origin(::Iterations, s::AtIteration) = s.n
 _origin(::TimeInterval, s::AtTime) = s.t
@@ -238,10 +273,8 @@ _point(s::AtIteration) = s.n
 _point(s::AtTime) = s.t
 
 # at the end of each step: accumulators every step of their window, the others when due; then the row
-function _update_monitors!(sim)
-    r = sim.region
-    foreach(s -> _update_monitor!(s, r, sim), sim.monitors)
-end
+_update_monitors!(sim) = foreach(s -> _on_owner(() -> _update_monitor!(s, _watched(s), sim), s), sim.monitors)
+_on_owner(f, s) = s.owner isa RegionRun ? _launched(f, s.owner) : f()
 function _update_monitor!(s::Scheduled, r, sim)
     c = r.clock
     _started(s.start, c) && !_stopped(s.stop, c) || return
@@ -254,7 +287,7 @@ end
 function _table!(s, r, sim)
     t = table(s.monitor, r)
     (t === nothing || isempty(t) || !is_root(r)) && return
-    path = joinpath(sim.directory, "postProcessing", monitor_name(s.monitor), string(r.clock.step) * _extension(s.format))
+    path = joinpath(sim.directory, first(splitext(s.file)), string(r.clock.step) * _extension(s.format))
     mkpath(dirname(path))
     open(path, "w") do io
         _series_header(io, s.format, first.(t))
@@ -279,22 +312,21 @@ function _series_io!(s, sim, names)
     s.io = open(path, s.append ? "a" : "w")
     s.append = true
     position(s.io) == 0 || return s.io
-    units = row_units(s.monitor, sim.region)
+    units = row_units(s.monitor, _watched(s))
     _series_header(s.io, s.format, (_label(:time, sim.transient ? SI.time : nothing), (_label(n, get(units, n, nothing)) for n ∈ names)...))
     s.io
 end
 
 _start_series!(sim) = foreach(s -> s.append |= sim.clock.step > 0, sim.monitors)
 _close_series(sim) = foreach(s -> s.io === nothing || (close(s.io); s.io = nothing), sim.monitors)
-_finish_monitors!(sim) = foreach(s -> finish!(s.monitor, sim.region), sim.monitors)
+_finish_monitors!(sim) = foreach(s -> _on_owner(() -> finish!(s.monitor, _watched(s)), s), sim.monitors)
 
 # fields of the monitors, written with the results through the output's writer
-function _write_monitor_outputs(sim, writer)
-    fields = mapreduce(s -> outputs(s.monitor), (a, b) -> (a..., b...), sim.monitors; init=())
+function _write_monitor_outputs(sim, run)
+    fields = mapreduce(s -> s.owner === run ? outputs(s.monitor) : (), (a, b) -> (a..., b...), sim.monitors; init=())
     isempty(fields) && return
-    r = sim.region
-    c = r.clock
-    save_postprocessing(c.step, output_time(sim), domain(r), writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
+    r = run.region
+    save_postprocessing(r.clock.step, output_time(sim), domain(r), run.output.writer, r.numerics.boundaries, ((String(n), f, field_units(r, Symbol(n))) for (n, f) ∈ fields)...)
 end
 
 # NEW SECTION. Stops on monitored values
@@ -312,7 +344,7 @@ function _watch!(monitors, stops)
 end
 
 # whether a stop is met: the residuals (Converged()) or the series of a monitor
-met(::Converged{Nothing}, sim) = converged(sim.log)
+met(::Converged{Nothing}, sim) = all(r -> converged(r.log), sim.runs) && all(i -> converged(i.log), sim.interfaces)
 function met(c::Converged{Symbol}, sim)
     v = _column(sim, c)
     length(v) >= c.window || return false

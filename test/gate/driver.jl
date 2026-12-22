@@ -150,7 +150,7 @@ XCALibre.Driver.setup(::OnePass, state) = (;)
 struct Recorder
     dirs::Vector{String}
 end
-XCALibre.Driver.write_output!(o::Recorder, sim) = push!(o.dirs, pwd())
+XCALibre.Driver.write_output!(o::Recorder, sim, run) = push!(o.dirs, pwd())
 
 struct PrepareCount{P} <: AbstractBoundary
     patch::P
@@ -209,7 +209,7 @@ if TB.name === :cpu
     end
 
     @testset "diverged on request" begin
-        log = XCALibre.Driver.RunLog{Float64}(())
+        log = XCALibre.Driver.RunLog{Float64}(:main, ())
         append!(XCALibre.Driver._series!(log, :p, 1e-6).initial_residual, [1e-3, 1e-2, 2.0])
         @test XCALibre.Driver.diverged(log, Diverged(growth=1e3, window=2))
         @test !XCALibre.Driver.diverged(log, Diverged(growth=1e4, window=2))
@@ -503,7 +503,7 @@ if TB.name === :cpu
         end
         a, b = channel(true; strict_units=true), channel(false)
         @test all(n -> host_cells(TB, a.region.domain, a[n]) == host_cells(TB, b.region.domain, b[n]), (:U, :p))
-        @test_throws "strict_units: give the material `nu` with units" channel(false; strict_units=true)
+        @test_throws "strict_units: give `runtime` `dt` with units" channel(false; strict_units=true)
     end
 end
 

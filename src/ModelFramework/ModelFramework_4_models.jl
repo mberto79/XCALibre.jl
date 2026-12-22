@@ -77,10 +77,12 @@ end
 # given, name => with units, for the warning when some have units and others not
 struct UnitBind
     strict::Bool
-    fields::Dict{Symbol,SI.Dimension}
+    fields::Dict{Symbol,Union{Nothing,SI.Dimension}}
     temperatures::Vector{Pair{String,Bool}}
 end
-UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,SI.Dimension}(), Pair{String,Bool}[])
+UnitBind(strict=false) = UnitBind(strict, Dict{Symbol,Union{Nothing,SI.Dimension}}(), Pair{String,Bool}[])
+# the bind of one region of a simulation: field dimensions of its own
+UnitBind(b::UnitBind) = UnitBind(b.strict, Dict{Symbol,Union{Nothing,SI.Dimension}}(), b.temperatures)
 const UNIT_BIND = ScopedValue(UnitBind())
 # outside a bind nothing is logged
 log_temperature(name, with_units) = (b = UNIT_BIND[]; b === UNIT_BIND.default || push!(b.temperatures, name => with_units); nothing)

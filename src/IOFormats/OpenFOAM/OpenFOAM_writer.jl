@@ -20,12 +20,12 @@ function _sync_polyMesh_order(mesh::Mesh3; dir="constant/polyMesh")
 end
 _sync_polyMesh_order(mesh; dir="constant/polyMesh") = nothing
 
-# `mesh` in constant/polyMesh (binary, upper-triangular face order) unless the polyMesh there already is this mesh, and
+# `mesh` in the polyMesh of `region` (binary, upper-triangular face order) unless the polyMesh there already is this mesh, and
 # an empty XCALibre.foam for ParaView; the writer of the time directories
-function initialise_writer(::OpenFOAM, mesh::AbstractMesh)
+function initialise_writer(::OpenFOAM, mesh::AbstractMesh, region="")
     touch("XCALibre.foam")
-    l = FoamLayout(mesh)
-    dir = joinpath("constant", "polyMesh")
+    l = FoamLayout(mesh; region)
+    dir = polymesh_dir(l)
     _foam_mesh_matches(dir, l) && return FoamWriter(l)
     isdir(dir) && (@warn "Replacing $dir, which is not the simulation mesh."; _warn_stale_zones(dir))
     write_foam_mesh(".", l)
@@ -39,9 +39,9 @@ foam_time_directory(iteration, time) = @sprintf "%.8f" time
 # fields in the time directory; post-processed fields (suffix "") with the patch types of p or U; the attached flux as
 # phi and the clock in uniform/time, so the output is a restart source
 function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffix=nothing)
-    timedir = foam_time_directory(iteration, time)
-    path = mkpath(joinpath(w.dir, timedir))
     l = w.layout
+    timedir = region_dir(l, foam_time_directory(iteration, time))
+    path = mkpath(joinpath(w.dir, timedir))
     cells, points = by_location(args)
     foreach(a -> write_foam_point_field(joinpath(path, a[1]), _host_parts(a[2]), l; location=timedir, units=_written_units(a)), points)
     for a ∈ cells
@@ -53,7 +53,7 @@ function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffi
     suffix == "" && return nothing
     w.flux[] === nothing || write_foam_field(joinpath(path, "phi"), _host_parts(w.flux[].field), l; cell=false,
         location=timedir, units=w.flux[].units, oriented=true)
-    w.clock[] === nothing || _write_uniform_time(path, timedir, iteration, time, w.clock[].dt)
+    w.clock[] === nothing || _write_uniform_time(w.dir, foam_time_directory(iteration, time), iteration, time, w.clock[].dt)
     nothing
 end
 
@@ -64,11 +64,12 @@ postprocess_suffix(::FoamWriter) = ""
 function write_patch_values(iteration, time, mesh, w::FoamWriter, args...)
     _, _, patches = by_location(args)
     isempty(patches) && return nothing
-    path = mkpath(joinpath(w.dir, foam_time_directory(iteration, time)))
+    timedir = region_dir(w.layout, foam_time_directory(iteration, time))
+    path = mkpath(joinpath(w.dir, timedir))
     for name ∈ unique(first.(patches))
         group = [a for a ∈ patches if a[1] == name]
         on_patch = Dict{String,Tuple{Vector{Float64}}}(String(location(a[2]).patch) => (Float64.(Array(a[2].values)),) for a ∈ group)
-        write_foam_field(joinpath(path, name), (zeros(w.layout.n_cells),), w.layout; location=basename(path),
+        write_foam_field(joinpath(path, name), (zeros(w.layout.n_cells),), w.layout; location=timedir,
             units=_written_units(first(group)), entry=(p, _) -> (type="calculated", body=""), on_patch)
     end
 end
@@ -76,8 +77,8 @@ end
 _host_parts(f) = map(c -> Float64.(Array(c.values)), Fields.parts(f))
 
 # the loop position a restart resumes from, in OpenFOAM's own uniform/time dictionary
-function _write_uniform_time(path, timedir, iteration, time, dt)
-    open(joinpath(mkpath(joinpath(path, "uniform")), "time"), "w") do io
+function _write_uniform_time(dir, timedir, iteration, time, dt)
+    open(joinpath(mkpath(joinpath(dir, timedir, "uniform")), "time"), "w") do io
         write(io, _foam_header("dictionary", "$timedir/uniform", "time"; binary=false))
         println(io, @sprintf("value           %.17g;", something(time, iteration)))
         println(io, "name            \"$timedir\";")

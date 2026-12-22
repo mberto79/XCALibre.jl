@@ -12,33 +12,42 @@ mutable struct RunState
     sigint::Bool            # the run changed exit_on_sigint
     bar::Any
     logio::Union{Nothing,IOStream}
-    csvio::Union{Nothing,IOStream}
-    csv_names::Vector{Symbol}
     notes::Vector{String}   # lines for the log after its header (a restart)
 end
-RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, nothing, Symbol[], String[])
+RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, String[])
 
-# what only the driver reads (run settings, output, monitors, schedules, checkpointing) is not a type parameter:
-# changing it reuses the compiled driver loop
-"""
-    Simulation
-
-A bound case: its region (mesh, fields, clock), the bound algorithm, the run settings, output,
-monitors and the log. Built with `Simulation(model, config)`, which binds without running, and run
-with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After the run:
-`sim[:U]` (a field), `sim.log.p.initial_residual` (one entry per iteration), `sim.clock.time`,
-`sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
-`:non_finite`) and `run_summary(sim)`.
-"""
-mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
+# a region with what the driver steps it with: its bound algorithm, old levels, log and, for writing, its bound output
+mutable struct RegionRun{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
     region::R
     algorithm::A
     levels::TL
+    log::L
+    const launch::LS # the LaunchSettings of its kernels, nothing for the defaults
+    const options::NamedTuple # keywords of the case for setup (petsc_options, forces)
+    output::Any
+    csvio::Union{Nothing,IOStream} # residuals.csv
+    const csv_names::Vector{Symbol}
+end
+
+"""
+    Simulation
+
+A bound case: its regions (mesh, fields, clock), each with its bound algorithm and log, the run settings, output and
+monitors. Built with `Simulation(model, config)` (one region) or `Simulation(; regions, interfaces)`, which bind
+without running, and run with `run!(sim)` or step by step with `start_run!`, `step!` and `finish!`. After the run:
+`sim[:U]` (a field), `sim.log.p.initial_residual` (one entry per iteration), `sim.clock.time`,
+`sim.status` (`:converged`, `:max_iterations`, `:stopped`, `:interrupted`, `:diverged`,
+`:non_finite`) and `run_summary(sim)`. With several regions `sim[:fluid => :T]`, `sim.log.fluid.T` and
+`sim.regions.fluid`; a name only one region has needs no region.
+"""
+mutable struct Simulation # no type parameters: the driver loop is compiled once, each region's part of it per region
+    const runs::Vector{RegionRun} # in the order of the coupling loop
+    const clock::Clock # that of every region
+    const interfaces::Any # a BoundInterface each
+    const coupling::Any # Partitioned
     runtime::Any
     output::Any
     monitors::Any
-    log::L
-    launch::LS # the LaunchSettings of its kernels, nothing for the defaults
     transient::Bool
     outer_loops::Int
     stop_when::Tuple
@@ -46,61 +55,145 @@ mutable struct Simulation{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
     progress::Bool
     directory::String
     state::RunState
-    options::NamedTuple # keywords of the case for setup (petsc_options, forces)
     due::NamedTuple # the schedules of the run (output, report, checkpoint) as their next due point
     checkpoint::Any
     restart::Any # nothing, LatestCheckpoint() or a checkpoint directory: read when the first run starts
 end
 
+const _OF_REGION = (:region, :algorithm, :levels, :launch, :options)
 function Base.getproperty(sim::Simulation, s::Symbol)
-    s === :clock && return getfield(sim, :region).clock
+    s === :regions && return NamedTuple(r.region.name => r.region for r ∈ sim.runs)
+    s === :log && return length(sim.runs) == 1 ? only(sim.runs).log : RunLogs(sim)
+    s ∈ _OF_REGION && return getfield(only_run(sim, s), s)
     getfield(sim, s)
 end
-Base.propertynames(::Simulation) = (fieldnames(Simulation)..., :clock)
-# a field of the region, of a monitor (`U_mean`) or restart data
-Base.getindex(sim::Simulation, name::Symbol) = _field(getfield(sim, :region), name)
+Base.propertynames(::Simulation) = (fieldnames(Simulation)..., :regions, :log, _OF_REGION...)
+only_run(sim, what) = length(sim.runs) == 1 ? only(sim.runs) : throw(ArgumentError("sim.$what is that of a one-region " *
+    "run; the regions of this one are $(_region_names(sim)): use sim.regions.$(first(sim.runs).region.name)"))
+_region_names(sim) = join((r.region.name for r ∈ sim.runs), ", ")
+
+# the logs of a run with several regions, by name
+struct RunLogs
+    logs::NamedTuple
+end
+RunLogs(sim::Simulation) = RunLogs((; (r.region.name => r.log for r ∈ sim.runs)..., (i.name => i.log for i ∈ sim.interfaces)...))
+Base.getproperty(l::RunLogs, s::Symbol) = (d = getfield(l, :logs); haskey(d, s) ? d[s] :
+    throw(ArgumentError("the log has no entry $s; it has $(join(keys(d), ", ")), each the log of a region or interface")))
+Base.propertynames(l::RunLogs) = keys(getfield(l, :logs))
+
+# a field of a region, of a monitor (`U_mean`) or restart data; a bare name is that of the one region that has it
+Base.getindex(sim::Simulation, name::Symbol) = _field(find_run(r -> !isnothing(lookup(r, name)), sim, name).region, name)
+Base.getindex(sim::Simulation, (region, name)::Pair{Symbol,Symbol}) = _field(find_run(sim, region).region, name)
 function _field(r, name)
     f = lookup(r, name)
-    isnothing(f) && throw(ArgumentError("the simulation has no field $name; it has $(join((keys(r.fields)..., first.(r.shared)...), ", "))"))
+    isnothing(f) && throw(ArgumentError("the $(r.name === :main ? "simulation" : "region $(r.name)") has no field $name; it has " *
+        join((keys(r.fields)..., first.(r.shared)...), ", ")))
     f
 end
 
-Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", nameof(typeof(sim.algorithm.params)),
+# the run of the region `name`
+function find_run(sim, name::Symbol)
+    i = findfirst(r -> r.region.name === name, sim.runs)
+    isnothing(i) && throw(ArgumentError("no region $name; the regions are $(_region_names(sim))"))
+    sim.runs[i]
+end
+# the run of the one region with `name` (a field or patch, for which `has(region)`); of one region, that region
+function find_run(has, sim, name)
+    length(sim.runs) == 1 && return only(sim.runs)
+    found = filter(r -> has(r.region), sim.runs)
+    length(found) == 1 && return only(found)
+    throw(ArgumentError(isempty(found) ? "no region has $(repr(name)); the regions are $(_region_names(sim))" :
+        "$(repr(name)) is in several regions: give one of $(join((":$(r.region.name) => $(repr(name))" for r ∈ found), ", "))"))
+end
+
+# the region a query is about and what it names there: `:fluid => :wall`, or a name only one region `has`
+of_region(has, r::Region, x) = r, x
+of_region(has, sim, (region, x)::Pair{Symbol}) = find_run(sim, region).region, x
+of_region(has, sim, x) = find_run(r -> has(r, x), sim, x).region, x
+has_field(r, x) = all(n -> !isnothing(lookup(r, n)), _symbols(x))
+has_patch(r, x) = (names = [b.name for b ∈ _boundaries(mesh(r))]; all(∈(names), _symbols(x)))
+_symbols(x::Symbol) = (x,)
+_symbols(x::Union{Tuple{Vararg{Symbol}},AbstractVector{Symbol}}) = x
+_symbols(x) = ()
+
+Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", join((nameof(typeof(r.algorithm.params)) for r ∈ sim.runs), ", "),
     ", status=:", sim.status, ", step=", sim.clock.step, ", time=", sim.clock.time, ")")
 
 """
-    Simulation(region, algorithm; runtime, options=(;), transient=false, outer_loops=1, output=nothing,
-        monitors=nothing, launch=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing,
-        overwrite=false)
+    RegionRun(region, algorithm; runtime, options=(;), transient=false, launch=nothing)
 
-Binds `algorithm` on `region`: calls `setup(algorithm, state)`, where `state` holds the region, its
-models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound
-with `region=` during it. `outer_loops` passes of the algorithm per step. `monitors`, a collection
-of `AbstractMonitor`s, are then set up on the region (`setup(monitor, region)`) and kept with their
-schedules. `checkpoint`, a `Checkpoint`, writes checkpoints; `restart` (`LatestCheckpoint()` or a
-checkpoint directory) continues the run from one when it starts. With output on, a `directory` holding
-the files of another run (`log.txt`, `case.json`) is an error unless the run restarts or `overwrite=true`.
+Binds `algorithm` on `region` for the driver: calls `setup(algorithm, state)`, where `state` holds the region, its
+models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound with `region=`
+during it.
 """
-function Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;),
-        transient::Bool=false, outer_loops::Integer=1, output=nothing, monitors=nothing, launch=nothing,
-        progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing, overwrite::Bool=false)
-    n = max_outer_loops(typeof(algorithm))
-    outer_loops <= n || throw(ArgumentError(
-        "$(nameof(typeof(algorithm))) takes at most outer_loops = $n (got $outer_loops)"))
+function RegionRun(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;), transient::Bool=false,
+        launch=nothing)
     _check_support(typeof(algorithm), region, transient)
     transient && iszero(region.clock.dt) && (region.clock.dt = runtime.dt[1]) # a clock made without a step
     solver, log = _bind(region, algorithm, options, launch, transient, _mode(runtime))
+    levels = _launched(() -> time_levels(region, solver, transient), launch)
+    RegionRun(region, solver, levels, log, launch, options, nothing, nothing, Symbol[])
+end
+
+"""
+    Simulation(region, algorithm; runtime, options=(;), transient=false, launch=nothing, settings...)
+    Simulation(runs; runtime, interfaces=[], coupling=nothing, transient=false, outer_loops=1, output=nothing,
+        monitors=nothing, progress=false, directory=pwd(), checkpoint=nothing, restart=nothing, overwrite=false)
+
+The simulation of bound regions (`RegionRun`s with one clock, in the order they are solved), or of `algorithm` bound on
+one. `interfaces` couple them, in the loop `coupling`. `outer_loops` passes of each algorithm per step. `monitors`, a
+collection of `AbstractMonitor`s, are set up on their region (`setup(monitor, region)`) and kept with their schedules. `checkpoint`, a `Checkpoint`, writes
+checkpoints; `restart` (`LatestCheckpoint()` or a checkpoint directory) continues the run from one when it starts. With
+output on, a `directory` holding the files of another run (`log.txt`, `case.json`) is an error unless the run restarts
+or `overwrite=true`.
+"""
+Simulation(region::Region, algorithm::AbstractAlgorithm; runtime, options::NamedTuple=(;), transient::Bool=false,
+        launch=nothing, settings...) =
+    Simulation(RegionRun[RegionRun(region, algorithm; runtime, options, transient, launch)]; runtime, transient, settings...)
+function Simulation(runs::Vector{RegionRun}; runtime, interfaces=(), coupling=Partitioned(), transient::Bool=false, outer_loops::Integer=1, output=nothing,
+        monitors=nothing, progress::Bool=false, directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing,
+        overwrite::Bool=false)
+    clock = _shared_clock(runs)
+    foreach(r -> _check_outer_loops(typeof(r.algorithm.params), outer_loops), runs)
+    isempty(interfaces) || foreach(r -> _check_coupling(typeof(r.algorithm.params), coupling), runs)
+    region = first(runs).region
     _check_overwrite(region, output, directory, restart, overwrite)
-    output = _launched(() -> _open(output, region, directory), launch) # after setup: a refused case writes nothing
-    c = region.clock
-    due = (output=due_from(_every(output), c), report=due_from(_report_schedule(runtime), c),
-        checkpoint=due_from(_every(checkpoint), c))
-    monitors = _launched(() -> _bind_monitors(with_courant(monitors, solver.dt_control, output), region), launch)
-    stops = _stops(runtime, transient)
-    _watch!(monitors, stops)
-    Simulation(region, solver, _launched(() -> time_levels(region, solver, transient), launch), runtime, output, monitors, log, launch, transient,
-        Int(outer_loops), stops, :ready, progress, String(directory), RunState(), options, due,
-        _checkpointing(checkpoint), _check_restart(region, checkpoint, restart))
+    # after setup: a refused case writes nothing
+    foreach(r -> r.output = _launched(() -> _open(output, r.region, directory, _folder(runs, r)), r), runs)
+    due = (output=due_from(_every(output), clock), report=due_from(_report_schedule(runtime), clock),
+        checkpoint=due_from(_every(checkpoint), clock))
+    sim = Simulation(runs, clock, interfaces, coupling, runtime, output, (), transient, Int(outer_loops), _stops(runtime, transient), :ready,
+        progress, String(directory), RunState(), due, _checkpointing(checkpoint), _check_restart(restart))
+    sim.monitors = _bind_monitors(monitors, sim)
+    _watch!(sim.monitors, sim.stop_when)
+    sim
+end
+
+# the folder of a region's files: its name with several regions
+_folder(runs, r) = length(runs) == 1 ? "" : String(r.region.name)
+_folder(sim::Simulation, r) = _folder(sim.runs, r)
+
+function _check_outer_loops(A, outer_loops)
+    n = max_outer_loops(A)
+    outer_loops <= n || throw(ArgumentError("$(nameof(A)) takes at most outer_loops = $n (got $outer_loops)"))
+end
+
+# an algorithm that advances its state in a pass takes one pass per step
+_check_coupling(A, coupling) = explicit(A) && coupling.iterations > 1 &&
+    throw(ArgumentError("$(nameof(A)) advances the solution in each pass: it is coupled with Partitioned(iterations=1)"))
+
+# one clock and one time scheme for every region
+function _shared_clock(runs)
+    clock = first(runs).region.clock
+    all(r -> r.region.clock === clock, runs) || throw(ArgumentError("the regions of a simulation share one clock"))
+    length(runs) == 1 && return clock
+    schemes = [r.levels.scheme for r ∈ runs]
+    allequal(schemes) || throw(ArgumentError("the regions step together with one time scheme; given " *
+        join(("$(r.region.name): $(nameof(typeof(s)))" for (r, s) ∈ zip(runs, schemes)), ", ")))
+    i = findfirst(r -> sets_time(r.algorithm), runs)
+    isnothing(i) || throw(ArgumentError("$(nameof(typeof(runs[i].algorithm.params))) of the region $(runs[i].region.name) sets the " *
+        "time step itself as it solves, so it runs alone: give a time integration that takes the step of the run (`Implicit()`)"))
+    clock
 end
 
 # the stops of `Runtime(stop_when=...)`; by default a steady run stops when converged
@@ -145,20 +238,20 @@ end
 function _bind(region, algorithm, options, launch, transient, mode)
     _check_writes(typeof(algorithm), region)
     state = (; region, model=region.models, config=region.numerics, options...)
-    petsc = PETSC_OPTIONS => get(options, :petsc_options, "")
-    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region, petsc), launch)
+    solving = (PETSC_OPTIONS => get(options, :petsc_options, ""), SOLVER_REGION => region.name)
+    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region, solving...), launch)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
     name_parts!(region, parts)
     foreach(m -> _check_slot(algorithm, m), region_models(region.models))
-    models = _launched(() -> with(() -> map(m -> bind_model(m, region), region_models(region.models)), petsc), launch)
+    models = _launched(() -> with(() -> map(m -> bind_model(m, region), region_models(region.models)), solving...), launch)
     warn_lagged_reads(algorithm, models)
     _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
     solver = Bound(algorithm, (; parts..., models), region)
     foreach(((f, range),) -> predicted!(region, f, range), predicted(solver))
     dt_control = transient ? _launched(() -> time_step_control(solver, mode), launch) : nothing
-    Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}((region.equations...,))
+    Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}(region.name, (region.equations...,))
 end
 
 # per-equation PETSc options name an equation of the region or one with its own solver settings (the wall distance)
@@ -169,8 +262,8 @@ function _check_petsc_keys(o::NamedTuple, region)
     isempty(bad) || throw(ArgumentError("petsc_options: no equation named $(join(bad, ", ")); give one of $(join(names, ", "))"))
 end
 
-_launched(f, launch) = launch === nothing ? f() : with_launch(f, launch)
-_launched(f, sim::Simulation) = _launched(f, sim.launch)
+_launched(f, launch) = launch === nothing || LAUNCH[] === launch ? f() : with_launch(f, launch)
+_launched(f, run::RegionRun) = _launched(f, run.launch)
 
 # NEW SECTION. Run settings
 
@@ -179,8 +272,9 @@ _mode(runtime) = hasproperty(runtime, :mode) ? runtime.mode : nothing
 _control(sim) = sim.runtime.control
 _report_schedule(runtime) = hasproperty(runtime, :control) ? runtime.control.report : Iterations(10)
 _output_on(sim) = sim.output !== nothing
-_mesh(sim) = mesh(sim.region)
+_mesh(sim) = mesh(first(sim.runs).region) # every region is on the same ranks
 _report_rank(sim) = is_report_rank(_mesh(sim))
+is_root(sim::Simulation) = _report_rank(sim)
 _device_time(sim) = device_time(_get_backend(_mesh(sim)))
 
 
@@ -227,7 +321,7 @@ function start_run!(sim::Simulation)
     if sim.status === :ready
         s = _restart_source(sim)
         sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
-        _launched(() -> start_up!(sim, _put_fields!(sim, s)), sim) # start! computes from the restored fields what the source lacks
+        _start_up!(sim, _put_fields!(sim, s)) # start! computes from the restored fields what the source lacks
         _resume!(sim, s)
         _write_case!(sim)
     end
@@ -239,13 +333,17 @@ function start_run!(sim::Simulation)
     sim
 end
 
-# what the first iteration reads: `given`, the fields the case or restart source gave (nothing: the whole state)
-function start_up!(sim, given)
-    exchange!(sim.region, cell_fields(sim.region))
-    prepare_boundaries!(sim.region)
-    foreach(start!, sim.algorithm.models)
-    start!(sim.algorithm)
-    isnothing(given) || start_derived!(sim.algorithm, given)
+# what the first iteration reads: `given`, per region, the fields the case or restart source gave (nothing: the whole state)
+function _start_up!(sim, given)
+    foreach(s -> _launched(() -> send_initial!(s), find_run(sim, s.region)), _sides(sim))
+    foreach((r, g) -> _launched(() -> start_up!(r.region, r.algorithm, g), r), sim.runs, given)
+end
+function start_up!(region, solver, given)
+    exchange!(region, cell_fields(region))
+    prepare_boundaries!(region)
+    foreach(start!, solver.models)
+    start!(solver)
+    isnothing(given) || start_derived!(solver, given)
 end
 
 # a cell field set by hand on owned cells only reaches the ghosts before the first iteration reads them: one message
@@ -272,47 +370,58 @@ _derived(f) = false
 One time step (one outer iteration of a steady run): clock, the algorithm's passes, log, report,
 monitors, stop checks and scheduled writes. `dt` replaces the time step of a transient run.
 """
-function step!(sim::Simulation; dt=nothing)
+step!(sim::Simulation; dt=nothing) = _launched(() -> _step!(sim, dt), first(sim.runs))
+function _step!(sim, dt)
     sim.status === :running || throw(ArgumentError("step!: the run is not running (status :$(sim.status))"))
-    isnothing(dt) || !sets_time(sim.algorithm) || throw(ArgumentError(
-        "step!: $(nameof(typeof(sim.algorithm.params))) sets its own time step; `dt` is not accepted"))
-    solver = sim.algorithm
-    clock = sim.clock
-    t0 = _device_time(sim)
-    _launched(sim) do
-        _held(sim) do
-            before = isnothing(dt) ? retry_state(sim) : nothing
-            begin_step!(sim; dt)
-            solve_step!(sim)
-            tries = 1
-            while isnothing(dt) && !accept_step!(sim, before, tries)
-                tries += 1
-                solve_step!(sim)
-            end
-            end_step!(sim)
-        end
-        finite = record!(sim.log, solver, clock.step)
-        sim.state.step_wall = _device_time(sim) - t0
-        _report!(sim)
-        _update_monitors!(sim)
-        flags = poll_stops(sim)
-        finite && _write!(sim, flags) # a non-finite step is written to failed/ at finish
-        finite && _checkpoint!(sim, flags)
-        sim.status = _status(sim, flags, finite)
+    for r ∈ sim.runs
+        isnothing(dt) || !sets_time(r.algorithm) || throw(ArgumentError(
+            "step!: $(nameof(typeof(r.algorithm.params))) sets its own time step; `dt` is not accepted"))
     end
+    t0 = _device_time(sim)
+    _held(sim) do
+        before = isnothing(dt) ? retry_state(sim) : nothing
+        begin_step!(sim; dt)
+        solve_step!(sim)
+        tries = 1
+        while isnothing(dt) && !accept_step!(sim, before, tries)
+            tries += 1
+            solve_step!(sim)
+        end
+        end_step!(sim)
+    end
+    finite = mapfoldl(r -> record!(r.log, r.algorithm, sim.clock.step)::Bool, &, sim.runs)
+    finite &= mapfoldl(i -> record!(i, sim.clock.step), &, sim.interfaces; init=true)
+    sim.state.step_wall = _device_time(sim) - t0
+    _report!(sim)
+    _update_monitors!(sim)
+    flags = poll_stops(sim)
+    finite && _write!(sim, flags) # a non-finite step is written to failed/ at finish
+    finite && _checkpoint!(sim, flags)
+    sim.status = _status(sim, flags, finite)
     sim
 end
 
-# the passes of the algorithm, at each stage of the time scheme
+_scheme(sim) = first(sim.runs).levels.scheme
+
+# the passes of the algorithms, at each stage of the time scheme
 function solve_step!(sim::Simulation)
-    clock, solver = sim.clock, sim.algorithm
-    for stage ∈ 1:n_stages(sim.levels.scheme)
-        stage == 1 || next_stage!(sim.levels, clock, stage)
-        for pass ∈ 1:sim.outer_loops
-            clock.pass = pass
-            isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(sim.region)
-            iterate!(solver)
-        end
+    s = _scheme(sim)
+    for stage ∈ 1:n_stages(s)
+        stage == 1 || next_stage!(sim, s, stage)
+        isempty(sim.interfaces) ? foreach(r -> _launched(() -> iterate_region!(r.region, r.algorithm, sim.outer_loops), r), sim.runs) :
+            couple!(sim, stage)
+    end
+end
+function next_stage!(sim::Simulation, s, stage)
+    foreach(r -> _launched(() -> next_stage!(r.levels, sim.clock, stage), r), sim.runs)
+    evaluate_at!(sim.clock, s, stage)
+end
+# `before`: the passes of the step already taken by the coupling loop
+function iterate_region!(region, solver, outer_loops, before=0)
+    for pass ∈ 1:outer_loops
+        region.clock.pass = before + pass
+        isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(region)
+        iterate!(solver)
     end
 end
 
@@ -332,28 +441,35 @@ end
     begin_step!(sim)
 
 Advances the clock by one step: the step count, the time step and the time. In a transient run it
-then starts the step of the region's old levels (shift and predict, to tⁿ⁺ᵅᶠ under a midpoint scheme). Then
-`begin_step!` of each model.
+then starts the step of each region's old levels (shift and predict, to tⁿ⁺ᵅᶠ under a midpoint scheme). Then
+`begin_step!` of each boundary condition and model.
 """
 function begin_step!(sim::Simulation; dt=nothing)
     c = sim.clock
-    solver = sim.algorithm
     c.step += 1
     c.taken += 1
     c.pass = 1
     c.passes = sim.outer_loops
     c.land = _next_time(sim.due.output)
-    sets_time(solver) || _advance_time!(sim, c, dt)
+    sets_time(first(sim.runs).algorithm) || _advance_time!(sim, c, dt)
     # also when the algorithm sets the time (Godunov, Euler only: no predictor reads the Δt it sets later)
-    sim.transient && start_step!(sim.levels, c)
-    begin_boundaries_step!(region_boundaries(sim.region), c)
+    sim.transient && start_step!(sim, _scheme(sim))
+    foreach(r -> _launched(() -> begin_region_step!(r.region, r.algorithm), r), sim.runs)
+end
+function start_step!(sim::Simulation, s)
+    c = sim.clock
+    cold = open_step!(c, s)
+    foreach(r -> _launched(() -> start_step!(r.levels, c, cold), r), sim.runs)
+    evaluate_at!(c, s)
+end
+function begin_region_step!(region, solver)
+    begin_boundaries_step!(region_boundaries(region), region.clock)
     foreach(begin_step!, solver.models)
-    nothing
 end
 
 function _advance_time!(sim, c, dt)
     if sim.transient
-        new_dt = something(dt, step_dt(sim.algorithm), c.dt)
+        new_dt = something(dt, step_dt(first(sim.runs).algorithm), c.dt) # that of every region (next_time_step!)
         c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
@@ -369,7 +485,16 @@ end
 After the last outer pass of a step: under a midpoint time scheme the levels advance to tⁿ⁺¹ (fields, rates and
 constraints, and the clock); then the time step of the next step, from this step's Courant numbers.
 """
-end_step!(sim::Simulation) = (sim.transient && end_step!(sim.levels, sim.clock); next_time_step!(sim.algorithm); nothing)
+function end_step!(sim::Simulation)
+    sim.transient && end_step!(sim, _scheme(sim))
+    next_time_step!(sim)
+end
+function end_step!(sim::Simulation, s)
+    c = sim.clock
+    step = StepData(c)
+    close_step!(c, s)
+    foreach(r -> _launched(() -> end_step!(r.levels, step, c), r), sim.runs)
+end
 
 function _limit_reached(sim)
     c = sim.clock
@@ -382,7 +507,7 @@ function _status(sim, flags, finite)
     finite || return :non_finite
     flags & STOP_INTERRUPT != 0 && return :interrupted
     flags & STOP_REQUESTED != 0 && return :stopped
-    any(s -> s isa Diverged && diverged(sim.log, s), sim.stop_when) && return :diverged
+    any(s -> s isa Diverged && any(r -> diverged(r.log, s), sim.runs), sim.stop_when) && return :diverged
     stops = filter(s -> !(s isa Diverged), sim.stop_when)
     !isempty(stops) && all(s -> met(s, sim), stops) && return :converged
     _limit_reached(sim) ? :max_iterations : :running
@@ -398,15 +523,13 @@ function finish!(sim::Simulation)
     st = sim.state
     sim.status === :running && (sim.status = :stopped)
     try
-        _launched(sim) do
-            _final_checkpoint!(sim)
-            _finish_monitors!(sim)
-            if _output_on(sim) && sim.clock.taken > 0
-                if sim.status === :non_finite
-                    _write_failed!(sim)
-                elseif st.last_write_step != sim.clock.step
-                    _write_now!(sim)
-                end
+        _final_checkpoint!(sim)
+        _finish_monitors!(sim)
+        if _output_on(sim) && sim.clock.taken > 0
+            if sim.status === :non_finite
+                _write_failed!(sim)
+            elseif st.last_write_step != sim.clock.step
+                _write_now!(sim)
             end
         end
     finally
@@ -523,7 +646,7 @@ struct Output{F,L,S,W}
     fields::L
     every::S
     directory::String
-    writer::W # made when the simulation is bound
+    writer::W # of one region, made when the simulation is bound
 end
 Output(; format=VTK(), fields=:default, every=nothing, directory="results") =
     Output(format, fields === :default ? fields : Tuple(fields), every, String(directory), nothing)
@@ -533,10 +656,10 @@ _every(o) = nothing
 _directory(o::Output) = o.directory
 _directory(o) = "."
 
-# the writer of the bound output, made in its directory (writers set up files there)
-_open(o, region, case) = o
-function _open(o::Output, region, case)
-    w = cd(() -> initialise_writer(o.format, domain(region)), mkpath(joinpath(case, o.directory)))
+# the output of one region with its writer, made in the output's directory (writers set up files there)
+_open(o, region, case, folder) = o
+function _open(o::Output, region, case, folder)
+    w = cd(() -> initialise_writer(o.format, domain(region), folder), mkpath(joinpath(case, o.directory)))
     Output(o.format, o.fields, o.every, o.directory, w)
 end
 
@@ -544,18 +667,17 @@ _marked(::Symbol, fields) = fields
 _marked(names::Tuple, fields) = filter(f -> first(f) ∈ names, fields)
 
 """
-    write_output!(output, sim)
+    write_output!(output, sim, run)
 
-Writes the fields of `sim` now, in the current directory. `nothing` writes nothing.
+Writes the fields of the region of `run`, a `RegionRun` of `sim`, now, in the current directory.
 """
-write_output!(::Nothing, sim) = nothing
-function write_output!(o::Output, sim)
-    r = sim.region
-    c = r.clock
-    fields = _marked(o.fields, output_fields(sim.algorithm, r.output))
-    write_results(c.step, output_time(sim), domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
-    _write_monitor_outputs(sim, o.writer)
+function write_output!(o::Output, sim, run)
+    r = run.region
+    fields = _marked(o.fields, output_fields(run.algorithm, r.output))
+    write_results(r.clock.step, output_time(sim), domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
+    _write_monitor_outputs(sim, run)
 end
+_write_regions!(sim) = foreach(r -> _launched(() -> write_output!(r.output, sim, r), r), sim.runs)
 
 # a WRITE request leaves the schedule as it is
 function _write!(sim, flags)
@@ -569,13 +691,13 @@ output_time(sim) = sim.transient ? sim.clock.time : nothing
 
 function _write_now!(sim)
     t = _device_time(sim)
-    cd(() -> write_output!(sim.output, sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
-    add_to_collection!(sim.output.writer, sim.clock.step, output_time(sim))
+    cd(() -> _write_regions!(sim), mkpath(joinpath(sim.directory, _directory(sim.output))))
+    add_to_collection!([r.output.writer for r ∈ sim.runs], sim.clock.step, output_time(sim))
     sim.state.write_seconds = _device_time(sim) - t
     sim.state.last_write_step = sim.clock.step
 end
 
 function _write_failed!(sim)
     dir = mkpath(joinpath(sim.directory, "failed"))
-    cd(() -> write_output!(sim.output, sim), dir)
+    cd(() -> _write_regions!(sim), dir)
 end

@@ -23,25 +23,27 @@ LogSeries{F}(tolerance) where F =
 """
     RunLog
 
-The log of a run, `sim.log`: one `LogSeries` per solved quantity, read as `sim.log.p`,
-`sim.log.Ux`; `names`, in the order first logged.
+The log of a region, `sim.log` (of several, `sim.log.fluid`): one `LogSeries` per solved quantity, read as
+`sim.log.p`, `sim.log.Ux`; `names`, in the order first logged. The region's own name, `sim.log.main`, is the log itself.
 """
 mutable struct RunLog{F<:Real,E}
+    const region::Symbol
     equations::E
     series::Dict{Symbol,LogSeries{F}}
     names::Vector{Symbol}
     non_finite::Union{Nothing,NamedTuple}
     seconds::Float64 # host time in solve! of all equations
 end
-RunLog{F}(equations) where F =
-    RunLog{F,typeof(equations)}(equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
+RunLog{F}(region, equations) where F =
+    RunLog{F,typeof(equations)}(region, equations, Dict{Symbol,LogSeries{F}}(), Symbol[], nothing, 0.0)
 # the record of `log` kept for the rebuilt `equations`
 RunLog(log::RunLog{F}, equations) where F =
-    RunLog{F,typeof(equations)}(equations, getfield(log, :series), getfield(log, :names), log.non_finite, log.seconds)
+    RunLog{F,typeof(equations)}(getfield(log, :region), equations, getfield(log, :series), getfield(log, :names), log.non_finite, log.seconds)
 
 function Base.getproperty(l::RunLog, s::Symbol)
     s ∈ fieldnames(RunLog) && return getfield(l, s)
     series = getfield(l, :series)
+    haskey(series, s) || s === getfield(l, :region) && return l
     haskey(series, s) || throw(ArgumentError("the log has no entry $s; it has $(join(getfield(l, :names), ", "))"))
     series[s]
 end
@@ -115,7 +117,7 @@ function _non_finite!(log::RunLog, step, name, field)
     log.non_finite = (; step, name, min=lo, max=hi)
 end
 _extrema(::Nothing) = (NaN, NaN)
-_extrema(f) = (vals = _values(f); (minimum(vals), maximum(vals)))
+_extrema(f) = (vals = _values(f); isempty(vals) ? (NaN, NaN) : (minimum(vals), maximum(vals)))
 _values(f::AbstractScalarField) = f.values
 _values(W::StateField) = mapreduce(Array, vcat, arrays(W))
 _values(f::AbstractVectorField) = vcat(Array(f.x.values), Array(f.y.values), Array(f.z.values))

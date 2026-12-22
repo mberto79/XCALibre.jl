@@ -145,7 +145,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
 
     inverse_diagonal!(rD, U_eqn)
     consistent_diagonal!(solver.params, solver)
-    interpolate!(U_eqn.mesh, rhorDf, rDt, Linear(), nothing, boundaries.U)
+    interpolate!(U_eqn.mesh, rhorDf, rDt)
     @. rhorDf.values *= rhof.values
 
     H!(Hv, U_eqn)

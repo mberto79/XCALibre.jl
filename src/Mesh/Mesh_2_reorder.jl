@@ -101,6 +101,12 @@ function _reorder_mesh!(mesh, method)
     end
     boundary_cell_faces!(mesh.boundary_cells, mesh.boundary_cell_faces_range, mesh.boundary_cell_faces,
         mesh.boundary_cellsID)
+    c = mesh.connections
+    if !isempty(c)
+        c.face .= ifperm[c.face]
+        c.partner .= ifperm[c.partner]
+        c.pair .= c.pair[view(fperm, 1:nbfaces)]
+    end
     # each neighbour is the other cell of the (reordered) face
     for (i, r) ∈ enumerate(cell_faces_range), j ∈ r
         o = face_ownerCells[mesh.cell_faces[j]]

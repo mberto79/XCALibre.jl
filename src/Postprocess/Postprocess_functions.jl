@@ -9,9 +9,8 @@ _patch_bc(BCs, ID) = begin
     error("No boundary condition found for boundary index $ID")
 end
 _shear_patch_bc(BCs, ID, patch) = _check_shear_patch(_patch_bc(BCs, ID), patch)
-_check_shear_patch(BC, patch) = BC
-_check_shear_patch(BC::Union{Periodic,Empty}, patch) = throw(ArgumentError(
-    "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear"))
+_check_shear_patch(BC, patch) = connects(BC) || BC isa Empty ? throw(ArgumentError(
+    "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear")) : BC
 
 """
     wall_shear_stress(sim, patch)

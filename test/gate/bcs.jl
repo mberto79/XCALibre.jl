@@ -69,8 +69,8 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     eqn = (Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
         VectorEquation(m)
     A = XCALibre.ModelFramework._A(eqn)
-    args = (eqn.model.terms, m.faces, m.cells, m.boundary_cellsID, XCALibre.ModelFramework._colval(A),
-        XCALibre.ModelFramework._rowptr(A), XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz, eqn.equation.bx, XDir(), 0.0)
+    args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
+        eqn.equation.bx, XDir(), 0.0)
     D = XCALibre.Discretise
     shared, io = D.shared(bcs), only(D.dependent(bcs))
     nb = length(m.boundary_cellsID)

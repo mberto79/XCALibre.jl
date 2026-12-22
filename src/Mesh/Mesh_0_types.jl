@@ -281,7 +281,7 @@ struct Mesh2{VV, VTF, VR, VO, VI, VS, VB, VG, VC} <: AbstractMesh
         face_gDiff, boundaries, nodes, node_cells, boundary_cellsID,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces,
         cell_group=_no_groups(cell_neighbours, length(cells)), groups=Symbol[],
-        connections=no_connections(cell_neighbours, length(boundary_cellsID), eltype(face_gDiff)))
+        connections=no_connections(cell_neighbours, eltype(face_gDiff)))
         c, f, n, s = _soa(cells), _soa(faces), _soa(nodes), _nsign(cell_nsign)
         fields = (c.centre, c.volume, c.nodes_range, c.faces_range, cell_nodes, cell_faces,
             cell_neighbours, s, f.nodes_range, f.ownerCells, f.centre, f.normal, f.e, f.area, f.delta,
@@ -392,7 +392,7 @@ struct Mesh3{VV, VTF, VR, VO, VI, VS, VB, VG, VC} <: AbstractMesh
         face_gDiff, boundaries, nodes, node_cells, boundary_cellsID,
         boundary_cells, boundary_cell_faces_range, boundary_cell_faces,
         cell_group=_no_groups(cell_neighbours, length(cells)), groups=Symbol[],
-        connections=no_connections(cell_neighbours, length(boundary_cellsID), eltype(face_gDiff)))
+        connections=no_connections(cell_neighbours, eltype(face_gDiff)))
         c, f, n, s = _soa(cells), _soa(faces), _soa(nodes), _nsign(cell_nsign)
         fields = (c.centre, c.volume, c.nodes_range, c.faces_range, cell_nodes, cell_faces,
             cell_neighbours, s, f.nodes_range, f.ownerCells, f.centre, f.normal, f.e, f.area, f.delta,

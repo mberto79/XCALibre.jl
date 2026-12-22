@@ -61,9 +61,10 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | 0.7 | 0.8 |
 |---|---|
 | `BCs = assign(region=mesh, (U = [...], p = [...]))` | `BCs = (U = [...], p = [...])`: `Simulation` binds them |
-| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field |
+| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
 | `FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1))` | `FixedTemperature(:p, T0)`: the energy model gives the enthalpy |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
+| `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
 | a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics

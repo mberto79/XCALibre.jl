@@ -247,18 +247,19 @@ _add!(a, b, σ) = foreach(c -> (x = getfield(a, c).values; x .+= σ .* getfield(
 _he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)
 _he_convection(scheme, mdotf, he, g) = Divergence(scheme, mdotf, he, g.h)
 
-# internal-face K with the face weights of the he scheme; its correction is that of h + K less that of h, so
+# K between two cells with the face weights of the he matrix; its correction is that of h + K less that of h, so
 # h ≫ K cancels no digits of K
 kinetic_face!(mesh, Kf, K, he, ::Nothing, mdotf, s) = interior_face_values!(mesh, Kf) do face, f, P, N
-    _kinetic_value(s, face, mdotf[f], K, P, N, () -> face_correction(s, face, mdotf[f], CellPair(K, nothing, P, N)))
+    sf = matrix_scheme(s, face)
+    _kinetic_value(sf, face, mdotf[f], K, P, N, () -> face_correction(sf, face, mdotf[f], CellPair(K, nothing, P, N)))
 end
 function kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
     grad!(g)
     H, ∇H, ∇h = Pointwise(+, he, K), Pointwise(+, g.h.result, g.K.result), g.h.result
     interior_face_values!(mesh, Kf) do face, f, P, N
-        F = mdotf[f]
-        _kinetic_value(s, face, F, K, P, N,
-            () -> face_correction(s, face, F, CellPair(H, ∇H, P, N)) - face_correction(s, face, F, CellPair(he, ∇h, P, N)))
+        F, sf = mdotf[f], matrix_scheme(s, face)
+        _kinetic_value(sf, face, F, K, P, N,
+            () -> face_correction(sf, face, F, CellPair(H, ∇H, P, N)) - face_correction(sf, face, F, CellPair(he, ∇h, P, N)))
     end
 end
 @inline function _kinetic_value(s, face, F, K, P, N, correction)

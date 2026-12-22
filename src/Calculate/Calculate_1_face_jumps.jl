@@ -69,7 +69,7 @@ _terms(J::AbstractJump) = (J,)
 @inline jump(J::ScaledJump, face) = _scale(J, face.id, jump(J.jump, face))
 @inline jump(J::JumpSum, face) = _sum(jump, J.jumps, face)
 @inline jump(J::ShiftJump, face) = zero(J.field[face.P])
-@inline jump(J::ShiftJump, face::ConnectionFace) = (φ = J.field[face.N]; φ*oftype(φ, J.vector⋅face.shift))
+@inline jump(J::ShiftJump, face::ConnectionFace) = (φ = J.field[face.N]; φ*(oftype(face.shift, J.vector)⋅face.shift))
 @inline boundary_jump(J::FaceJump, fID, P) = J.boundary[fID] - J.field[P]
 @inline boundary_jump(J::ScaledJump, fID, P) = _scale(J, fID, boundary_jump(J.jump, fID, P))
 @inline boundary_jump(J::JumpSum, fID, P) = _sum(boundary_jump, J.jumps, fID, P)

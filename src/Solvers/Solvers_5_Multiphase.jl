@@ -53,7 +53,7 @@ function setup(algorithm::VOFPISO, state)
     extra_models = multiphase_extras(mp_model, mesh)
 
     # MULES starts from old(alpha) on every pass
-    mules = (transport=MULES(alpha; region=state.region, bcs=boundaries.alpha, bounds=mules_bounds(mp_model, TF),
+    mules = (transport=MULES(alpha; region=state.region, bounds=mules_bounds(mp_model, TF),
             sources=field_sources(state.region, :alpha, alpha)),
         alphaf_upwind=FaceScalarField(mesh), alphaf_HO=FaceScalarField(mesh), phiLf=FaceScalarField(mesh),
         phiAf=FaceScalarField(mesh))
@@ -182,7 +182,7 @@ function iterate!(solver::Bound{<:VOFPISO})
                     ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(dynamic_viscosity(phases[main])),
                     diameter, tau_d_field)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t)
-        drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, boundaries.U)
+        drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf)
         flux!(mesh, Urdotf, Urf)
     end
 
@@ -196,7 +196,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     # Interface curvature for surface tension (VOF only)
     mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf, vof.kappa,
-        kappaf, vof.grad_alpha_mag, boundaries.alpha)
+        kappaf, vof.grad_alpha_mag)
 
     # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
@@ -256,7 +256,7 @@ function advance_alpha!(model, mp_model, ∇alpha, ∇alphaf, mdotf, mules, phir
     (; transport, alphaf_upwind, alphaf_HO, phiLf, phiAf) = mules
     mesh = model.domain
 
-    alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
+    alpha_compression_flux!(mesh, mp_model, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha)
 
     interpolate!(mesh, alphaf_upwind, alpha, Upwind(), mdotf, BCs, time)
     interpolate!(mesh, alphaf_HO, alpha, TVD(VanLeer()), mdotf, BCs, time; grad=∇alpha)
@@ -275,18 +275,18 @@ mules_bounds(::VOF, TF) = LocalExtrema(zero(TF), one(TF))
 mules_bounds(::DriftFlux, TF) = (zero(TF), one(TF))
 
 # drift face velocity: van Leer, none through a boundary face but a connection (gradient from the connection's value)
-function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf, BCs)
-    interpolate!(mesh, Urf, Ur, Linear(), nothing, BCs)
+function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf)
+    interpolate!(mesh, Urf, Ur)
     grad!(∇Ur)
-    interpolate!(mesh, Urf, Ur, TVD(VanLeer()), mdotf, BCs; grad=∇Ur)
+    interpolate!(mesh, Urf, Ur, TVD(VanLeer()), mdotf; grad=∇Ur)
     zero_boundary_faces!(Urf, mesh)
 end
 
-function alpha_compression_flux!(mesh, ::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs)
-    interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
-    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
+function alpha_compression_flux!(mesh, ::VOF, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha)
+    interpolate!(mesh, ∇alphaf, ∇alpha.result)
+    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha)
 end
-alpha_compression_flux!(mesh, ::DriftFlux, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha, BCs) = nothing
+alpha_compression_flux!(mesh, ::DriftFlux, phirf, ∇alphaf, ∇alpha, mdotf, C_alpha) = nothing
 
 # high-order alpha flux less the low-order one
 antidiffusive_alpha_flux!(mesh, ::VOF, phiAf, phiLf, mdotf, alphaf_HO, phirf, alpha, mixture, BCs, time) =
@@ -307,15 +307,15 @@ mass_flux!(::DriftFlux, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi 
 mass_flux!(::VOF, rhoPhi, alpha_fluxf, mdotf, rhof, ρ1, ρ2) = @. rhoPhi = alpha_fluxf*(ρ1 - ρ2) + mdotf*ρ2
 
 
-function update_curvature!(model, ∇alpha, ∇alphaf, nhatf, kappa, kappaf, grad_alpha_mag, BCs)
+function update_curvature!(model, ∇alpha, ∇alphaf, nhatf, kappa, kappaf, grad_alpha_mag)
     mesh = model.domain
     grad!(∇alpha)
-    interpolate!(mesh, ∇alphaf, ∇alpha.result, Linear(), nothing, BCs)
-    interface_normal!(mesh, nhatf, ∇alphaf, BCs)
+    interpolate!(mesh, ∇alphaf, ∇alpha.result)
+    interface_normal!(mesh, nhatf, ∇alphaf)
     div!(kappa)
     G = ∇alpha.result
     foreach_cell(i -> grad_alpha_mag[i] = norm(G[i]), grad_alpha_mag)
-    interpolate_weighted!(mesh, kappaf, kappa, grad_alpha_mag, BCs)
+    interpolate_weighted!(mesh, kappaf, kappa, grad_alpha_mag)
     return nothing
 end
 
@@ -323,13 +323,13 @@ end
 head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
 
 """
-    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
+    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha)
 
 Anti-diffusive compression face flux:
 
     phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
 """
-function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha, BCs)
+function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha)
     area = mesh.faces.area
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
@@ -349,13 +349,13 @@ end
 @inline interface_normal(g, delta) = (m = norm(g); m > typeof(m)(1.0e-8) / delta ? g / m : zero(g))
 
 """
-    interpolate_weighted!(mesh, phif, phi, weight_field, BCs)
+    interpolate_weighted!(mesh, phif, phi, weight_field)
 
 Weighted face interpolation: `phif[f] = (phi_c1·w_c1 + phi_c2·w_c2) /
 (w_c1 + w_c2)`. With `w = |∇alpha|` it preserves kappa_f at interfaces and zeros
 it in bulk where kappa is noisy.
 """
-function interpolate_weighted!(mesh, phif::FaceScalarField, phi, weight_field::ScalarField, BCs)
+function interpolate_weighted!(mesh, phif::FaceScalarField, phi, weight_field::ScalarField)
     face_term!(mesh, phif, _weighted_value, phi, weight_field; partner=identity)
 end
 
@@ -366,14 +366,14 @@ end
 end
 
 """
-    interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs)
+    interface_normal!(mesh, nhatf_prep, ∇alphaf)
 
 Builds a face-normal unit vector field from the face-interpolated alpha grad.
 """
-interface_normal!(mesh, nhatf_prep, ∇alphaf, BCs) = face_term!(mesh, nhatf_prep, _nhat, ∇alphaf; partner=identity)
+interface_normal!(mesh, nhatf_prep, ∇alphaf) = face_term!(mesh, nhatf_prep, _nhat, ∇alphaf; partner=identity)
 
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
-@inline _nhat(face, ∇alphaf) = face.P == face.N ? zero(∇alphaf[face.id]) : interface_normal(∇alphaf[face.id], face.delta)
+@inline _nhat(face, ∇alphaf) = joins_cells(face) ? interface_normal(∇alphaf[face.id], face.delta) : zero(∇alphaf[face.id])
 
 # NEW SECTION: drift flux
 

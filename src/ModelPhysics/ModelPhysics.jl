@@ -24,7 +24,7 @@ using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term
 using XCALibre.Simulate: old, mesh, declared_view
 import XCALibre.Equations: bound!
-using XCALibre.Discretise: CellPair
+using XCALibre.Discretise: CellPair, matrix_scheme
 using XCALibre.Calculate: interior_face_values!, zero_patch_cells!, viscous_work!
 import XCALibre.Calculate: grad!
 using XCALibre.Simulate

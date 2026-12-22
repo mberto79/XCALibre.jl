@@ -90,8 +90,8 @@ function discretise!(mesh,
         face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, b, prev, step, rho_prev)
 end
 
-# the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless a
-# boundary condition added entries (periodic) or two faces share a cell pair; only then is a reset needed
+# the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless the
+# connections added entries or two faces share a cell pair; only then is a reset needed
 _pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
 
 fill_nzval!(nzval) = begin

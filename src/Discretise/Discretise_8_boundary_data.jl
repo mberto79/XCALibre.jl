@@ -6,7 +6,7 @@ export check_bc, dependencies, prepare!, face_array, patch_data, bind_data, cell
     check_bc(bc)
 
 Checks the required part of the boundary-condition contract, as bind does: a field `patch` (the patch name,
-swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`. Optional, with documented
+swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`, unless `connects(bc)`. Optional, with documented
 defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `setup`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
 `kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
@@ -17,7 +17,7 @@ function check_bc(bc::AbstractBoundary)
     hasfield(B, :patch) || throw(ArgumentError("$(nameof(B)) has no field `patch`: a boundary condition is " *
         "`struct $(nameof(B)){P,V} <: AbstractBoundary; patch::P; value::V; end` (docs/templates/bc_template.jl)"))
     # a law may dispatch on the value type, which specialise sets after bind
-    isempty(methods(boundary_law, Tuple{Base.typename(B).wrapper,Any,Any,Any})) && throw(MissingMethodError(:boundary_law, B,
+    connects(bc) || !isempty(methods(boundary_law, Tuple{Base.typename(B).wrapper,Any,Any,Any})) || throw(MissingMethodError(:boundary_law, B,
         "Define `boundary_law(bc::$(nameof(B)), face, data, step)` returning a response (`Value`, `Gradient`, " *
         "`Mixed`, `DiffusiveFlux`, `Tangential` or `LaggedValue`); see docs/templates/bc_template.jl."))
     nothing
@@ -206,9 +206,9 @@ _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
 law_reads_data(::Type{<:AbstractBoundary}) = true
 law_reads_data(bc) = law_reads_data(typeof(bc))
 depends(bc) = !(patch_data(bc) isa Nothing) && law_reads_data(bc)
-shared(::Tuple{}) = ()
-shared(t::Tuple) = (_shared(first(t))..., shared(Base.tail(t))...)
-@inline _shared(bc) = depends(bc) ? () : (_law_view(bc),)
+shared(bcs) = map(_law_view, _independent(unconnected(bcs)))
+_independent(::Tuple{}) = ()
+_independent(t::Tuple) = (_if(!depends(first(t)), first(t))..., _independent(Base.tail(t))...)
 @inline _law_view(bc) = patch_data(bc) isa Nothing ? _unbound(bc) : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
 # the type-level part of check_bound, at every launch: free for a BC without dependencies
 @inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(

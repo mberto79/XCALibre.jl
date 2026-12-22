@@ -91,12 +91,11 @@ end
 function Calculate.shared_nodes(dm::DistributedMesh)
     ranges, face_nodes, coords = Array(dm.face_nodes_range), Array(dm.face_nodes), Array(dm.node_coords)
     pairs = connected_nodes(dm)
-    ids = sort!(unique(Iterators.flatten(((n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]),
-        Iterators.flatten(pairs)))))
+    ids = sort!(unique(Int[(n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]])...; collect(Iterators.flatten(pairs))]))
     comm = getfield(dm, :comm)
     everywhere(x) = reduce(vcat, MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0))
     list = sort!(unique(everywhere(coords[ids])))
     place = Dict(k => i for (i, k) ∈ enumerate(list))
     slot = joined(length(list), [(place[a], place[b]) for (a, b) ∈ everywhere([(coords[a], coords[b]) for (a, b) ∈ pairs])])
-    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=[slot[place[coords[i]]] for i ∈ ids], n=length(list))
+    (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[slot[place[coords[i]]] for i ∈ ids], n=length(list))
 end

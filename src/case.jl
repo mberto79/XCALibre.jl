@@ -146,8 +146,9 @@ _declared_output(m) = ()
 
 # the model on its domain with the periodic pairs of `boundaries` connected (a domain connecting them already kept)
 function _connected(m::Physics, boundaries)
-    pairs = unique(p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair)
-    (isempty(pairs) || [(p.patch1, p.patch2) for p ∈ pairs] == connected_patches(m.domain)) && return m
+    pairs = unique(p -> minmax(p.patch1, p.patch2),
+        [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair])
+    (isempty(pairs) || issetequal([minmax(p.patch1, p.patch2) for p ∈ pairs], [minmax(p...) for p ∈ connected_patches(m.domain)])) && return m
     domain = connect(m.domain, [(p.patch1, p.patch2, p.tol) for p ∈ pairs])
     Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)
 end

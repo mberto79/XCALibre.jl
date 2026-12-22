@@ -123,7 +123,7 @@ shared_nodes(mesh) = nothing
 function connected_nodes(mesh)
     c = adapt(CPU(), mesh.connections)
     coords, ranges, face_nodes = Array(mesh.node_coords), Array(mesh.face_nodes_range), Array(mesh.face_nodes)
-    [(a, argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]]))
+    Tuple{Int,Int}[(a, argmin(b -> norm(coords[b] - coords[a] - transform.distance), face_nodes[ranges[pfID]]))
         for (fID, pfID, transform) ∈ zip(c.face, c.partner, c.transform) for a ∈ face_nodes[ranges[fID]]]
 end
 

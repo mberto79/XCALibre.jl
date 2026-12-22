@@ -13,27 +13,26 @@ end
 LocalExtrema(lo::Real, hi::Real) = LocalExtrema{promote_type(typeof(lo), typeof(hi))}(lo, hi)
 
 """
-    MULES(ψ; region, bcs, bounds, sources=nothing)
+    MULES(ψ; region, bounds, sources=nothing)
 
 Bounded explicit transport of the cell field `ψ` (MULES, Zalesak's flux limiter), from its old level
 `old(ψ)`, run by [`mules!`](@ref): `bounds` is a [`LocalExtrema`](@ref) or `(lo, hi)`, `sources` the
 `Su + Sp ψ` of `ψ` (`Sp` implicit) or `nothing`. `flux` holds the limited face flux of the last step.
 """
-struct MULES{F,O,Φ,B,S,BC,W,M,C}
+struct MULES{F,O,Φ,B,S,W,M,C}
     ψ::F
     old::O
     flux::Φ
     bounds::B
     sources::S
-    bcs::BC
     work::W
     mesh::M
     clock::C
 end
-function MULES(ψ; region, bcs, bounds, sources=nothing)
+function MULES(ψ; region, bounds, sources=nothing)
     m = region_mesh(region)
     work = NamedTuple(k => ScalarField(m) for k ∈ (:divϕ, :divψϕ, :ψstar, :Pplus, :Pminus, :Rplus, :Rminus, :ψmax, :ψmin))
-    MULES(ψ, old(region, ψ), FaceScalarField(m), _in(eltype(ψ.values), bounds), sources, bcs, work, m, region.clock)
+    MULES(ψ, old(region, ψ), FaceScalarField(m), _in(eltype(ψ.values), bounds), sources, work, m, region.clock)
 end
 # bounds in the precision of ψ
 _in(T, b::LocalExtrema) = LocalExtrema(T(b.lo), T(b.hi))
@@ -48,7 +47,7 @@ One step of `∂ψ/∂t + ∇·(ψϕ) - ψ∇·ϕ = Su + Sp ψ`: `ψ = ψ⁰ - �
 across a connection. On a distributed mesh the ghost cells take their owners' `ψ`.
 """
 function mules!(m::MULES, ϕ, ϕL, ϕA)
-    (; ψ, flux, sources, bcs, mesh) = m
+    (; ψ, flux, sources, mesh) = m
     ψ⁰, dt = m.old, m.clock.dt
     (; divϕ, divψϕ) = m.work
     zero_boundary_faces!(ϕA, mesh)
@@ -67,10 +66,9 @@ implicit_sources!(ψ, s, dt) = (@. ψ = (ψ + dt*s.Su)/(1 - dt*s.Sp); nothing)
 
 # R± the fractions of the in/out anti-diffusive fluxes P± that the room of the predicted ψ* to its bounds allows
 function limit!(m::MULES, mesh, ϕA, ϕL)
-    (; sources, bcs) = m
-    ψ⁰, dt = m.old, m.clock.dt
+    sources, ψ⁰, dt = m.sources, m.old, m.clock.dt
     (; divϕ, ψstar, Pplus, Pminus, Rplus, Rminus, ψmax, ψmin) = m.work
-    bounds!(ψmax, ψmin, m.bounds, ψ⁰, mesh, bcs)
+    bounds!(ψmax, ψmin, m.bounds, ψ⁰, mesh)
     surface_sum!((ψstar, Pplus, Pminus), mesh) do f, s, i, j
         a = s*ϕA[f]
         (s*ϕL[f], max(-a, zero(a)), max(a, zero(a)))
@@ -87,9 +85,9 @@ function limit!(m::MULES, mesh, ϕA, ϕL)
     face_term!(mesh, ϕA, _limited, ϕA, Rplus, Rminus)
 end
 
-bounds!(ψmax, ψmin, (lo, hi)::Tuple, ψ, mesh, bcs) = (fill!(ψmax.values, hi); fill!(ψmin.values, lo))
+bounds!(ψmax, ψmin, (lo, hi)::Tuple, ψ, mesh) = (fill!(ψmax.values, hi); fill!(ψmin.values, lo))
 
-function bounds!(ψmax, ψmin, b::LocalExtrema, ψ, mesh, bcs)
+function bounds!(ψmax, ψmin, b::LocalExtrema, ψ, mesh)
     @. ψmax = ψ
     @. ψmin = ψ
     surface_sum!((f, s, i, j) -> (ψ[j], ψ[j]), (ψmax, ψmin), mesh; op=(max, min), init=identity, boundary=nothing)
@@ -117,9 +115,8 @@ _implicit_part(s) = s.Sp
 # the fraction of the flux P the room Q allows
 @inline _fraction(Q, P) = P > eps(P) ? clamp(Q/P, zero(P), one(P)) : one(P)
 
-# boundary faces (c1 = c2) unlimited: only connections carry anti-diffusive flux there
 @inline function _limited(face, ϕA, Rplus, Rminus)
     fA, c1, c2 = ϕA[face.id], face.P, face.N
-    c1 == c2 && return fA
+    joins_cells(face) || return fA
     fA * (fA > 0 ? min(Rplus[c2], Rminus[c1]) : min(Rplus[c1], Rminus[c2]))
 end

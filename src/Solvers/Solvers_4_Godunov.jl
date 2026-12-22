@@ -207,11 +207,11 @@ end
 
 # NEW SECTION: The numerical flux of a face: inviscid minus viscous
 
-# F_f of face f between cells L and R at distance δ (L == R: a boundary face, by the conditions of its patch);
+# F_f of face f between cells L and R at distance δ (a boundary face by the conditions of its patch);
 # `g` holds the gas state, its gradients and the conditions of each patch
 @inline function numerical_flux(face, g)
     f, L, R, faces = face.id, face.P, face.N, getfield(face, :faces)
-    L == R || return interior_flux(g, face, f, L, R, face.delta)
+    joins_cells(face) && return interior_flux(g, face, f, L, R, face.delta)
     F = on_patch(g.patches, f) do c, i
         b = BoundaryFace(faces, f, L, i)
         map(-, inviscid_flux(g.flux, c.U, c.p, c.T, g, b, L, i), viscous_flux(c.U, c.T, g, b, f, L, i))
@@ -342,13 +342,11 @@ end
 
 # NEW SECTION: Wall heat flux, by the energy condition
 
-# κ ∂T/∂n (positive into the domain) that the law of the energy condition gives at boundary face `face`; none on a
-# periodic face, whose flux is the pair's
+# κ ∂T/∂n (positive into the domain) that the law of the energy condition gives at boundary face `face`
 @inline wall_heat_flux(bc_T, kf, T, face, time) =
     heat_flux(bc_T, boundary_law(bc_T, face, patch_data(bc_T), (; time)), kf, T[face.cell], face)
 @inline heat_flux(bc, r::DiffusiveFlux, kf, TP, face) = oftype(kf, r.q)
 @inline heat_flux(bc, r, kf, TP, face) = kf*oftype(kf, something(normal_gradient(bc, r, TP, face), zero(kf)))
-@inline heat_flux(bc, ::Nothing, kf, TP, face) = zero(kf)
 
 # NEW SECTION: acoustic Courant number
 
@@ -549,7 +547,7 @@ function residual!(solver, time)
     bcs = solver.config.boundaries
     mesh = model.domain
     (; R, F) = workspace
-    patches = map((U, p, T) -> (; U, p, T), bcs.U, bcs.p, bcs.T)
+    patches = map((U, p, T) -> (; U, p, T), unconnected(bcs.U), unconnected(bcs.p), unconnected(bcs.T))
     g = (; flux=flux_scheme, recon=recon_scheme, rho=model.material.rho, U, p, T=model.energy.T, gradRho, gradU, gradP,
         gradT, Uf, mueff, kappa_eff, gamma, R=R_gas, time, patches)
     face_term!(mesh, F, numerical_flux, g)
@@ -583,7 +581,7 @@ function face_values!(solver, time)
     correct_boundaries!(mesh, pf, p, bcs.p, time)
     interpolate!(mesh, Tf, T)
     correct_boundaries!(mesh, Tf, T, bcs.T, time)
-    interpolate!(mesh, rhof, rho, Linear(), nothing, bcs.U) # across the periodic pairs of the flow
+    interpolate!(mesh, rhof, rho)
     flux!(mesh, mdotf, Uf, rhof)
 end
 

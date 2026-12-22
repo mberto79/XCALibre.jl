@@ -76,31 +76,32 @@ end
     ap, _explicit_rhs(bp, _explicit_sum(term.grad, term, s, w.cells, w.faces), term.sign, w.component)
 end
 
+# |S_f| ∂φ/∂n out of this side's cell, as the matrix rows of a unit diffusivity give it
+@inline pair_gradient(φ, s) = ((Ef_mag, Δ) = _distances(s); Ef_mag/Δ*(φ[other_cell(s)] - φ[own_cell(s)]))
+
+# the weight of this side's cell from the face distances, for the explicit stress and cross diffusion
+@inline _own_share(s, faces) = (δ = faces.delta[_own_face(s)]; δ′ = faces.delta[_other_face(s)]; δ′/(δ + δ′))
+
 @inline explicit_flux(::NonOrthogonal, t, s::PairSide, cells, faces) = nothing
 
 # Γ of the owning face, the product interpolated with face-distance weights: both faces take the same face tensor
 @inline function explicit_flux(p::TransposeStress, t, s::PairSide, cells, faces)
-    fID, pfID, cID, pcID = _own_face(s), _other_face(s), own_cell(s), other_cell(s)
-    delta, pdelta = faces.delta[fID], faces.delta[pfID]
-    w = pdelta/(delta + pdelta) # share of this side's cell
+    fID, cID, pcID, w = _own_face(s), own_cell(s), other_cell(s), _own_share(s, faces)
     μT = _stress_product(p.cell, t.flux, s.face.id, cID, pcID, w, dev2(p.grad[cID]'), dev2(p.grad[pcID]'))
     (μT*faces.normal[fID])*faces.area[fID]
 end
 
 # the gradients of the pair's two cells weighted as the transpose stress's, K of the owning face
 @inline function explicit_flux(p::CrossDiffusion, t, s::PairSide, cells, faces)
-    fID, pfID, cID, pcID = _own_face(s), _other_face(s), own_cell(s), other_cell(s)
-    delta, pdelta = faces.delta[fID], faces.delta[pfID]
-    w = pdelta/(delta + pdelta)
-    cross_diffusion(p.K[s.face.id], faces.normal[fID], w*p.grad[cID] + (one(w) - w)*p.grad[pcID], faces.area[fID])
+    fID, w = _own_face(s), _own_share(s, faces)
+    cross_diffusion(p.K[s.face.id], faces.normal[fID], w*p.grad[own_cell(s)] + (one(w) - w)*p.grad[other_cell(s)], faces.area[fID])
 end
 
 # the pair's flux of a Laplacian term into this side's cell, as its matrix row (its coefficient's rounding too) and
 # explicit parts give it
 @inline function face_flux(term::Operator{F,P,I,<:Laplacian}, s::PairSide, cells, faces) where {F,P,I}
     Ef_mag, Δ = _distances(s)
-    cID = own_cell(s)
-    _add_flux((term.flux[s.face.id]*Ef_mag)/Δ*(term.phi[other_cell(s)] - term.phi[cID]),
+    _add_flux((term.flux[s.face.id]*Ef_mag)/Δ*(term.phi[other_cell(s)] - term.phi[own_cell(s)]),
         _explicit_sum(term.grad, term, s, cells, faces))
 end
 
@@ -109,6 +110,9 @@ end
 @inline pair_scheme(::LUSTDC) = LUST()
 @inline pair_scheme(::ConvectionScheme) = Upwind()
 @inline pair_scheme(b::Bounded) = Bounded(pair_scheme(b.scheme))
+# the scheme whose face value the matrix balances at `face`
+@inline matrix_scheme(s, face) = s
+@inline matrix_scheme(s, ::ConnectionFace) = pair_scheme(s)
 
 # the rows of an interior face: both sides take the flux out of the owning cell, a bounded scheme's diagonal and the
 # correction their own share of it

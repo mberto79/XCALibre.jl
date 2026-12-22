@@ -703,8 +703,8 @@ if TB.name === :cpu
         g.y.values .= 0.3; gs.y.values .= 0.3
         mdotf = face_flux(mesh, _ -> U0)
         φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(mesh, φf, φ, s, mdotf, bcs; grad=g)
-        interpolate!(mesh, φsf, φs, s, mdotf, bcs; grad=gs)
+        interpolate!(mesh, φf, φ, s, mdotf; grad=g)
+        interpolate!(mesh, φsf, φs, s, mdotf; grad=gs)
         @test all(zip(mesh.connections.face, mesh.connections.partner)) do (fID, pfID)
             P, N = mesh.faces[fID].ownerCells[1], mesh.faces[pfID].ownerCells[1]
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
@@ -720,7 +720,7 @@ if TB.name === :cpu
         bcs = bind_patches((φ=[Zerogradient(:left), Zerogradient(:right), Periodic(:bottom, :top)],), QUADP).φ
         φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
-        interpolate!(QUADP, φf, φ, Linear(), nothing, bcs)
+        interpolate!(QUADP, φf, φ)
         c = QUADP.connections
         pairs = collect(zip(c.face, c.partner))
         cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
@@ -733,6 +733,21 @@ if TB.name === :cpu
         @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
         bare = FaceView(φ; mesh=QUADP); interpolate!(bare) # a view without conditions takes the pairs too
         @test all(((f, pf),) -> bare[f] == bare[pf] == φf[f], pairs)
+
+        # the values between two cells take the cell across: harmonic, normal gradient, kinetic energy with the he scheme
+        k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
+        k.values .= 2 .+ φ.values
+        interpolate_harmonic!(QUADP, kf, k)
+        @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); kf[f] == kf[pf] ≈ 2k[P]*k[N]/(k[P] + k[N])), pairs)
+        ∇ₙ = NormalGradient(bare)
+        @test all(pairs) do (f, pf)
+            P, N = cellsof(f, pf)
+            Δ = norm(cells[N].centre - only(unique(c.transform)).distance - cells[P].centre)
+            ∇ₙ[f] == -∇ₙ[pf] ≈ (φ[N] - φ[P])*faces[f].area/(abs(faces[f].normal⋅faces[f].e)*Δ)
+        end
+        up = face_flux(QUADP, _ -> SVector(0.0, 1.0, 0.0))
+        XCALibre.ModelPhysics.kinetic_face!(QUADP, Kf, k, φ, nothing, up, Upwind())
+        @test all(((f, pf),) -> Kf[f] == Kf[pf] == k[cellsof(f, pf)[up[f] >= 0 ? 1 : 2]], pairs)
     end
 
     # NEW SECTION: Equation and Bindings

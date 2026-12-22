@@ -85,11 +85,11 @@ _absolute(ϕ, frame) = Base.broadcasted(+, ϕ, frame.values)
 # the coefficient of θ_f from the old levels, whose face memory it bounds: each of a₁, |a₂| (BDF2) within Schur stability
 @inline old_face_coefficient(a, a0, c...) = max(OldSum(a)(c...), map((aₖ, cₖ) -> abs(aₖ)*cₖ, Base.tail(a), Base.tail(c))...)/a0
 
-_face_coefficients!(mesh, ::Nothing, rD, BCs) = nothing
-function _face_coefficients!(mesh, (rDρ, rhos, faces, _), rD, BCs)
+_face_coefficients!(mesh, ::Nothing, rD) = nothing
+function _face_coefficients!(mesh, (rDρ, rhos, faces, _), rD)
     foreach(rhos, faces) do ρ, f
         @. rDρ.values = rD.values*ρ.values
-        interpolate!(mesh, f, rDρ, Linear(), nothing, BCs)
+        interpolate!(mesh, f, rDρ)
     end
 end
 
@@ -113,7 +113,7 @@ function ddt_coefficients!(mesh, d::Equations.DdtCorrection, rD, rDf, BCs, clock
     interpolate!(mesh, wf, w)
     correct_boundaries!(mesh, wf, w, BCs, clock.time)
     flux!(mesh, phiw, wf)
-    _face_coefficients!(mesh, d.coefficients, rD, BCs)
+    _face_coefficients!(mesh, d.coefficients, rD)
 end
 
 function _old_momentum!(w, rD, a, r, U, dt)
@@ -147,10 +147,10 @@ end
 
 # NEW SECTION: pressure correction
 
-# rD = V/a_P and its face value, shared on the connections of `bcs`
+# rD = V/a_P and its face value
 function face_coefficient!(rDf, rD, U_eqn, bcs)
     inverse_diagonal!(rD, U_eqn)
-    interpolate!(U_eqn.mesh, rDf, rD, Linear(), nothing, bcs)
+    interpolate!(U_eqn.mesh, rDf, rD)
     ddt_coefficients!(U_eqn.mesh, U_eqn.ddt, rD, rDf, bcs, U_eqn.clock)
 end
 

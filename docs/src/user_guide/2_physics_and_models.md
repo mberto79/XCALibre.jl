@@ -483,6 +483,8 @@ U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 
 - `:top` and `:bottom` are the names of the two patches of the pair
 
+The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, on CPU, GPU and distributed meshes. Gravity may act along the shift of the pair (`VOF`, `DriftFlux`). Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`.
+
 ### `AbstractWallFunction` conditions
 
 `KWallFunction` provides a turbulent kinetic energy boundary condition for high-Reynolds models.

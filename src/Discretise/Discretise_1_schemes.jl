@@ -432,14 +432,8 @@ function Divergence(s::ConvectionScheme, flux, phi)
     Operator(flux, phi, 1, Divergence(s))
 end
 
-# the orthogonal part for both schemes: the equation adds the correction of `Corrected()`, and the
-# boundary conditions dispatch on `Laplacian{Linear}`
+# the orthogonal part for both schemes: the equation adds the correction of `Corrected()`
 Laplacian(::DiffusionScheme, flux, phi) = Laplacian{Linear}(flux, phi)
-
-# boundary faces of the deferred-correction schemes take these schemes' coefficients
-@inline _with_scheme(term::Operator, s) = Operator(term.flux, term.phi, term.sign, Divergence(s))
-@inline _upwind(term::Operator) = _with_scheme(term, bounded(term.type.scheme) ? Bounded(Upwind()) : Upwind())
-@inline _lust(term::Operator) = _with_scheme(term, LUST())
 
 # keep the correction within the TVD region, 0 ≤ δ/Δ ≤ min(r, 1), r = 2g/Δ - 1, so that the
 # face value lies between the upwind and downwind values and local extrema fall back to upwind

@@ -51,12 +51,13 @@ momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundar
 no work.
 """
 function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, time)
-    (; cells, faces, face_gDiff, boundary_cellsID, connections) = mesh
+    (; cells, faces, face_gDiff) = mesh
     U, ∇U, z = stress.phi, gradU.result, zero(eltype(faces.area)) # a captured type is not isbits
-    boundary(f, s, i, j) = is_paired(connections.pair, f) ?
-        pair_work(stress, mdotf, pair_side(connections, faces, cells, boundary_cellsID, f), cells, faces) :
-        something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f, k, time), U_BCs, f), z)
-    surface_sum!(Phi, mesh; boundary) do f, s, i, j
+    laws = unconnected(U_BCs)
+    pair(side) = pair_work(stress, mdotf, side, cells, faces)
+    boundary(f, s, i, j) =
+        something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f, k, time), laws, f), z)
+    surface_sum!(Phi, mesh; boundary, pair) do f, s, i, j
         o, n = s > 0 ? (i, j) : (j, i)
         s*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, cells, faces, face_gDiff, f))
     end
@@ -67,7 +68,7 @@ end
 
 # U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch (k the face of the patch);
 # slip, symmetry and empty faces do no work
-@inline boundary_work(::Union{Slip,Symmetry,Empty,Periodic}, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
+@inline boundary_work(::Union{Slip,Symmetry,Empty}, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
     zero(eltype(faces.area))
 @inline boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
     (Uf[f]⋅(stress.flux[f]*boundary_stress(bc, stress.phi[c], ∇U[c], faces, f, time)))*faces.area[f]

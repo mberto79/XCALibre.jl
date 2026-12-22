@@ -153,7 +153,7 @@ The optional functions have defaults (`contract(AbstractBoundary)`, `?check_bc`)
 
 - `dependencies(::Type{<:MyBC}) = (U=:U,)`: the fields the law reads, bound by name at the region and passed in `data`; `setup(bc, patch)` adds per-patch storage that `prepare!(bc, patch, data, clock)` fills at the start of every outer pass; `begin_step!`, `checkpoint_state` and `restore_state!` keep state across steps and restarts.
 - `cell_source`, `cell_constraint` and `cell_value` act on the cells next to the patch (wall functions: production, a fixed cell value, a cell average); the framework gathers and averages them over cells shared by several faces.
-- Traits: `impermeable`, `iswall`, `carries_shear`, `fixes_value`, `upwind_biased`, `foam_patch_type` (the OpenFOAM patch type written for the field).
+- Traits: `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `upwind_biased`, `foam_patch_type` (the OpenFOAM patch type written for the field).
 - `specialise(bc, E)` converts the value to the element type of the field; `kernel_view(bc)` gives the device form of what the law reads.
 
 Define these as methods of the framework's functions (`import XCALibre.Discretise: boundary_law, dependencies, setup, prepare!`); a function of the same name in your module is not called. `docs/templates/bc_template.jl` writes a total-pressure inlet this way. Check a condition with the conformance tests:
@@ -163,11 +163,7 @@ using XCALibre.Testing
 test_bc(MyBC(:inlet, 1.0))   # contract, law inferred and allocation-free, every lowering, constant solution, Float32
 ```
 
-Periodic patches keep their own matrix bodies, written with [`XCALibre.Discretise.@define_boundary`](@ref), until periodic pairs become connections.
-
-```@docs; canonical=false
-XCALibre.Discretise.@define_boundary
-```
+A condition of a patch whose faces the mesh connects (`Periodic`) defines `connects(bc) = true` and no law: the operators take the face pairs of `mesh.connections` there (see *Face terms and fluxes*).
 
 ## Time-step control
 ---
@@ -282,7 +278,7 @@ An iteration is written with the operations of the framework, not kernels or mes
 - `Multithread.sum2(f, g, a, b)` is two sums in one reduction (one device synchronisation), as `residual` uses.
 - `restart_flux(solver)` names the face flux written with the results so that they restart a run exactly (`solver.mdotf`), `nothing` for an algorithm without one.
 
-Periodic patches join their faces in pairs (connections): a pair is an interior face whose two cells sit on either side of the seam. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(mesh, φf, φ, scheme, flux, bcs[, time]; grad)` (with `time`, boundary faces take the values of `bcs`; the `bcs` argument goes in stage 12); face terms that difference the two cells of a face from `face_term!`; a value per interior face from the oriented face and its two cells from `interior_face_values!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
+Periodic patches join their faces in pairs, held by the mesh: `mesh.connections` gives the owning and partner face of each pair and the shift between them, set by `connect(mesh, [(:a, :b)])`, by `distribute(...; periodic_patches)` or when `Simulation` binds a case with `Periodic(:a, :b)`. A pair is an interior face whose two cells sit on either side of the seam, and the operators (assembly, interpolation, gradients, fluxes, node values) treat it so. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(mesh, φf, φ, scheme, flux[, bcs, time]; grad)` (with `bcs`, boundary faces take their values at `time`); face terms that difference the two cells of a face from `face_term!`; a value per interior face from the oriented face and its two cells from `interior_face_values!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
 
 Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 

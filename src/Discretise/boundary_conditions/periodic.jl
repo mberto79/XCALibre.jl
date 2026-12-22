@@ -19,15 +19,12 @@ struct PeriodicPair{T}
     tol::T
 end
 function patch_conditions(p::PeriodicPair, mesh)
-    (p.patch1, p.patch2) ∈ connected_patches(mesh) || throw(ArgumentError("the mesh does not connect the periodic " *
+    any(q -> minmax(q...) == minmax(p.patch1, p.patch2), connected_patches(mesh)) || throw(ArgumentError("the mesh does not connect the periodic " *
         "patches $(repr(p.patch1)) and $(repr(p.patch2)): `mesh = connect(mesh, [($(repr(p.patch1)), $(repr(p.patch2)))])`"))
     Periodic(p.patch1), Periodic(p.patch2)
 end
 to_si(p::PeriodicPair, field, name) = p
 
-# a connected patch: the operators treat its faces as the pairs of `mesh.connections`
 connects(::Periodic) = true
-@inline boundary_law(::Periodic, face, data, step) = nothing
-@inline _face_rows!(::Periodic, args...) = nothing
-@inline boundary_interpolation!(::Periodic, args...) = nothing
+contract(::Type{<:Periodic}) = (required=(connects,), optional=(foam_patch_type,))
 carries_shear(::Periodic) = false

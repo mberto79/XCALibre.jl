@@ -290,14 +290,14 @@ end
 
 # the wetting that carries capillary waves across a face: both cells wetted (the face value on a boundary face)
 capillary_wetting!(mesh, wcf, w, wf) =
-    face_term!(mesh, wcf, (face, w, wf) -> face.P == face.N ? wf[face.id] : min(w[face.P], w[face.N]), w, wf; partner=identity)
+    face_term!(mesh, wcf, (face, w, wf) -> joins_cells(face) ? min(w[face.P], w[face.N]) : wf[face.id], w, wf; partner=identity)
 
 # the face flux F times the wetting of its donor cell (the face wetting on a boundary face)
 wetted_flux!(mesh, dest, F, w, wf) = face_term!(mesh, dest, wetted, F, w, wf)
 @inline function wetted(face, F, w, wf)
-    f, c1, c2 = face.id, face.P, face.N
+    f = face.id
     Ff = F[f]
-    wetting = c1 == c2 ? wf[f] : w[ifelse(Ff >= zero(Ff), c1, c2)]
+    wetting = joins_cells(face) ? w[ifelse(Ff >= zero(Ff), face.P, face.N)] : wf[f]
     Ff*clamp(wetting, zero(wetting), one(wetting))
 end
 
@@ -349,7 +349,7 @@ end
 @inline function film_face_flux(face, phif, convection, S, Df, h, hf, hBCs)
     f = face.id
     diffusion = Df[f]*face.area*two_point_gradient(h, hf, face)
-    if face.P == face.N
+    if !joins_cells(face)
         fixed = on_patch((bc, i) -> bc isa AbstractDirichlet ? diffusion : zero(diffusion), hBCs, f)
         return phif[f] + S[f] - something(fixed, zero(diffusion))
     end
@@ -389,7 +389,7 @@ end
 
 # shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx, on wetted interior faces thicker than h_crit
 @inline capillary_time_step(face, hf, wf, rho, σ, h_crit) = (f = face.id; δ = face.delta;
-    face.P != face.N && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / ((2 * oftype(δ, π))^2 * σ * max(hf[f], h_crit))) :
+    joins_cells(face) && wf[f] > zero(wf[f]) && hf[f] > h_crit ? sqrt(rho * δ^4 / ((2 * oftype(δ, π))^2 * σ * max(hf[f], h_crit))) :
     oftype(hf[f], Inf))
 
 # U = H/a_P + h rD ∇_s P / ρ on the surface, with the hydrostatic and surface-tension pressures

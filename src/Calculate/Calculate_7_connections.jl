@@ -16,12 +16,10 @@ end
 
 # zero on boundary faces; a connection is an interior face
 function zero_boundary_faces!(phif, mesh)
-    pair = mesh.connections.pair
-    launch!(_zero_unpaired!, length(mesh.boundary_cellsID), arrays(phif), pair)
-end
-@kernel inbounds=true function _zero_unpaired!(values, pair)
-    f = @index(Global)
-    is_paired(pair, f) || foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
+    values, pair = arrays(phif), mesh.connections.pair
+    foreach_face(mesh.boundary_cellsID) do f
+        @inbounds is_paired(pair, f) || foreach(v -> (v[f] = zero(eltype(v)); nothing), values)
+    end
 end
 
 # zero in the cells of the faces of each patch of BCs for which pred(patch) holds
@@ -38,7 +36,7 @@ end
 # NEW SECTION: face terms that difference the two cells of a face
 
 # ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face
-@inline two_point_gradient(φ, φf, face) = ((face.P == face.N ? φf[face.id] : φ[face.N]) - φ[face.P])/face.delta
+@inline two_point_gradient(φ, φf, face) = ((joins_cells(face) ? φ[face.N] : φf[face.id]) - φ[face.P])/face.delta
 
 """
     map_patches!(g, φf, bcs, mesh)
@@ -46,14 +44,14 @@ end
 `φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch. The faces
 of a connection are interior faces and keep their value.
 """
-map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, bcs, mesh.connections.pair)
+map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, unconnected(bcs))
 
-@kernel inbounds=true function _map_patches!(g, φf, bcs, pair)
+@kernel inbounds=true function _map_patches!(g, φf, bcs)
     f = @index(Global)
-    is_paired(pair, f) || on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
+    on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
-# buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`face.P == face.N` on a boundary face)
+# buf = term(face, args...) per face, `face` an `OrientedFace` from its owner (`joins_cells(face)` false on a boundary face)
 # or the `ConnectionFace` of a pair, whose partner face takes `partner` of the value (`-` flux, `identity` value);
 # `buf` may be a tuple of fields, `term` then a tuple of values
 function face_term!(mesh, buf, term, args...; partner=-)

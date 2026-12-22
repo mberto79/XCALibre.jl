@@ -154,133 +154,22 @@ end
 
 ## Mid-point gradient calculation
 
-# Scalar field calculation definition
-
-function interpolate_midpoint!(mesh, phif::FaceScalarField, phi::ScalarField)
-    (; faces) = mesh
-    launch!(interpolate_midpoint_scalar!, length(faces), faces, phif, phi)
-end
-
-# Interpolate kernel for scalar field definition
-
-@kernel function interpolate_midpoint_scalar!(
-    faces, phif::FaceScalarField, phi::ScalarField)
-    i = @index(Global)
-
-    @inbounds begin
-        # Extract required fields from work item face and define ownerCell variables
-        ownerCells = faces.ownerCells[i]
-        c1 = ownerCells[1]
-        c2 = ownerCells[2]
-
-        # Interpolate calculation
-        phi1 = phi[c1]
-        half = typeof(phi1)(0.5)
-        phif[i] = half*(phi1 + phi[c2])
-    end
-end
-
-# Scalar field calculation definition
-
-function interpolate_midpoint!(mesh, phif::FaceVectorField, phi::VectorField)
-    (; faces) = mesh
-    launch!(interpolate_midpoint_vector!, length(faces), faces, phif, phi)
-end
-
-@kernel function interpolate_midpoint_vector!(
-    faces, psif::FaceVectorField, psi::VectorField)
-    fID = @index(Global)
-
-    @uniform begin
-        # Extract individual value vectors from vector field
-        (; x, y, z) = psif
-    end
-
-    @inbounds begin
-        # Retrieve face, weight and ownerCells for loop iteration
-        ownerCells = faces.ownerCells[fID]
-        c1 = ownerCells[1]; c2 = ownerCells[2]
-        
-        # Set values to interpolate between
-        psi1 = psi[c1]
-        psi2 = psi[c2]
-        weight = typeof(psi1[1])(0.5)
-        midpoint = weight*(psi1 + psi2)
-
-        # Interpolate calculation
-        x[fID] = midpoint[1]
-        y[fID] = midpoint[2]
-        z[fID] = midpoint[3]
-    end
-end
-
-# Correct interpolation function definition
-
-function correct_interpolation!(grad, phif, phi)
-    (; mesh) = grad
-    (; faces, cells) = mesh
-    nbfaces = length(mesh.boundary_cellsID)
-
-    # Set initial weight using the field storage type.
-    weight = value_type(phif)(0.5)
-
-    launch!(_corrected_face_values!, length(faces) - nbfaces, faces, cells, nbfaces, phi, weight, grad, phif)
-end
-
-# Correct interpolation kernel definition
-
-@kernel inbounds=true function _corrected_face_values!(faces, cells, nbfaces, phi, weight, grad, phif::Field) where {Field}
-    i = @index(Global)
-    i += nbfaces # Set i such that it does not index boundary faces
-
-    # Retrieve fields from work item face
-    ownerCells, centre = faces.ownerCells[i], faces.centre[i]
-    centre_face = centre
-    owner1 = ownerCells[1]
-    owner2 = ownerCells[2]
-
-    # Retrieve centre from work item cells and redefine variable name 
-    centre = cells.centre[owner1]
-    centre_cell1 = centre
-    centre = cells.centre[owner2]
-    centre_cell2 = centre
-
-    # Retrieve values between which to correct interpolation
-    phi1 = phi[owner1]
-    phi2 = phi[owner2]
-
-    ∇phi1 = grad[owner1]
-    ∇phi2 = grad[owner2]
-
-    # Define variables as per interpolation mathematics convention
-    rf = centre_face
-    rP = centre_cell1 
-    rN = centre_cell2
-
-    # Interpolate calculation
-    phifᵖ = weight*(phi1 + phi2)
-    ∇phi = weight*(∇phi1 + ∇phi2)
-    Ri = rf - weight*(rP + rN)
-
-    if Field <: AbstractScalarField
-        phif[i] = phifᵖ + ∇phi⋅Ri   # vector/vector => returns scalar
-    else
-        phif[i] = phifᵖ + ∇phi*Ri  # tensor/vector => returns vector
-    end
-      
-end
-
-function _grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time) where {F,R,I,M}
-    interpolate_midpoint!(grad.mesh, phif, phi)
-    correct_boundaries!(grad.mesh, phif, phi, BCs, time)
+# ½(φ_P + φ_N), then twice corrected to the face centre with the mean of the two cell gradients
+function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
+    (; mesh, result) = grad
+    half = value_type(phif)(0.5)
+    read_ghosts!(mesh, phi)
+    interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
+    correct_boundaries!(mesh, phif, phi, BCs, time)
     green_gauss!(grad, phif)
-
-    # Loop to run correction and green-gauss required number of times over all dimensions
-    for i ∈ 1:2
-        correct_interpolation!(grad, phif, phi)
+    for _ ∈ 1:2
+        exchange!(mesh, result)
+        interior_face_values!(mesh, phif) do face, f, P, N
+            half*(phi[P] + phi[N]) + reconstruct(half*(result[P] + result[N]), half*(face.dP + face.dN))
+        end
         green_gauss!(grad, phif)
     end
-    exchange!(grad.mesh, grad.result)
+    exchange!(mesh, result)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)

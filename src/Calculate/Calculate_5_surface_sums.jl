@@ -3,23 +3,31 @@ export surface_sum!, reconstruct!
 # NEW SECTION: sums over the faces of each cell
 
 """
-    surface_sum!(g, result, mesh; op=+, init=zero, boundary=g)
+    surface_sum!(g, result, mesh; op=+, init=zero, boundary=g, pair=nothing)
 
 Reduces over the faces `f` of each cell `i`: `result[i] = op(…op(init(result[i]), g(f, s, i, j))…)`, with `s` the
 sign that turns the normal of `f` out of `i` (`1` on a boundary face) and `j` the cell across (`i` on a boundary
 face). A cell's interior faces come first, then its boundary faces, each in face order; `boundary`, when given, takes
 the place of `g` on boundary faces, so the interior kernel holds none of its data (boundary conditions), and
-`boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `result` and
+`boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `pair(side)`, when
+given, takes that of `boundary` on the faces of `mesh.connections`, `side` the pair seen from cell `i`. `result` and
 the values of `g` may be tuples, reduced elementwise (`op` too may be a tuple). No halo exchange.
 """
-function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g) where {G,O,I,B}
+function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g, pair=nothing) where {G,O,I,B}
     # init=zero reads result[i] for its type only: a dead load the compiler drops
     (; cells, cell_faces, cell_nsign, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
     launch!(_sum_cell_faces!, length(cells), result, g, op, init, cells.faces_range, cell_faces, cell_nsign,
         faces.ownerCells)
-    isnothing(boundary) || launch!(_sum_patch_faces!, length(boundary_cells), result, boundary, op, boundary_cells,
+    isnothing(boundary) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(pair, boundary, mesh), op, boundary_cells,
         boundary_cell_faces_range, boundary_cell_faces)
     result
+end
+
+_or_pair(::Nothing, boundary, mesh) = boundary
+function _or_pair(pair::H, boundary::B, mesh) where {H,B}
+    (; connections, faces, cells, boundary_cellsID) = mesh
+    (f, s, i, j) -> is_paired(connections.pair, f) ? pair(pair_side(connections, faces, cells, boundary_cellsID, f)) :
+        boundary(f, s, i, j)
 end
 
 @kernel inbounds=true function _sum_cell_faces!(result, g, op, init, ranges, cell_faces, cell_nsign, ownerCells)

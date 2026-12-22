@@ -211,8 +211,12 @@ end
     max(ϕ, z), -min(ϕ, z)*owner(φ, face, i)
 end
 # own component implicit on outflow; the other components and an inflow explicit
-@inline lower(::Divergence, ::Tangential, face, ϕ, U::AbstractVectorField, i) =
-    _tangential_divergence(ϕ, (@inbounds U[face.cell]), face.normal, i)
+@inline function lower(::Divergence, ::Tangential, face, ϕ, U::AbstractVectorField, i)
+    UP, n = (@inbounds U[face.cell]), pick(face.normal, i)
+    Uₜ, a = pick(tangential(UP, face.normal), i), one(n) - n^2
+    outflow, inflow = max(ϕ, zero(ϕ)), min(ϕ, zero(ϕ))
+    outflow*a, -inflow*Uₜ - outflow*(Uₜ - pick(UP, i)*a)
+end
 
 # NEW SECTION: face values
 
@@ -299,9 +303,12 @@ carries_shear(bc) = true
     connects(bc)
 
 `true` for the marker of a patch whose faces the mesh connects (`connect`): the operators take the face pairs of
-`mesh.connections` there, not the condition.
+`mesh.connections` there, so it needs no `boundary_law`.
 """
 connects(bc) = false
+# the conditions whose laws give their faces
+unconnected(::Tuple{}) = ()
+unconnected(t::Tuple) = connects(first(t)) ? unconnected(Base.tail(t)) : (first(t), unconnected(Base.tail(t))...)
 
 """
     foam_patch_type(bc)

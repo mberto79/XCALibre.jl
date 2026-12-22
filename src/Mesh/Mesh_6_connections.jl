@@ -34,7 +34,7 @@ Base.length(c::Connections) = length(c.face)
 Base.isempty(c::Connections) = isempty(c.face)
 
 # no pairs (`pair` empty too): `like` an integer array of the mesh
-function no_connections(like, nb, ::Type{TF}) where TF
+function no_connections(like, ::Type{TF}) where TF
     Connections(similar(like, 0), similar(like, 0), adapt(get_backend(like), LinearTransform{SVector{3,TF}}[]),
         similar(like, 0), NTuple{2,Symbol}[])
 end
@@ -54,6 +54,7 @@ by the shift of the patch centroids, matched to those of `b` within `tol`. Repla
 shares its other arrays. A rank of a distributed mesh matches the faces it holds (`distribute` keeps pairs together).
 """
 function connect(mesh, pairs; tol=1e-7)
+    allunique(n for p ∈ pairs for n ∈ (p[1], p[2])) || throw(ArgumentError("connect: a patch belongs to one pair, in $pairs"))
     m = _host_mesh(mesh)
     TI, TF = _get_int(mesh), value_type(mesh)
     nb = length(m.boundary_cellsID)

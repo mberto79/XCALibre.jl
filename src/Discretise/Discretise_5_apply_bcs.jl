@@ -20,29 +20,24 @@ function apply_boundary_conditions!(mesh, eqn, BCs, component, time)
     launch!(_cell_rows!, length(boundary_cells),
         shared(BCs), mesh.connections, model.terms, faces, cells, boundary_cellsID, boundary_cells,
         boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
-    _dependent_rows!(dependent(BCs), model.terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-        component, time)
+    _dependent_rows!(dependent(BCs), model.terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time)
 end
 
 # a BC with data in a launch of its own, one work item per cell of its patch
 _dependent_rows!(::Tuple{}, args...) = nothing
-function _dependent_rows!(BCs::Tuple, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-    component, time)
+function _dependent_rows!(BCs::Tuple, args::Vararg{Any,N}) where N
     BC = first(BCs)
     n = length(patch_cell_table(BC).cells)
-    n == 0 || launch!(_patch_cell_rows!, n, BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval,
-        diag_nz, b, component, time)
-    _dependent_rows!(Base.tail(BCs), terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-        component, time)
+    n == 0 || launch!(_patch_cell_rows!, n, BC, args...)
+    _dependent_rows!(Base.tail(BCs), args...)
 end
 
-@kernel function _patch_cell_rows!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-    component, time)
+@kernel function _patch_cell_rows!(BC, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time)
     j = @index(Global)
     table = patch_cell_table(BC)
     @inbounds for k ∈ table.ranges[j]
-        _face_rows!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component, time,
-            table.faces[k], first(patch_faces(BC)))
+        _face_rows!(BC, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, table.faces[k],
+            first(patch_faces(BC)))
     end
 end
 
@@ -59,49 +54,36 @@ end
             nzval[diag_nz[cellID]] += AP
             b[cellID] += BP
         else
-            _patch_rows!(BCs, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component,
-                time, fID)
+            _patch_rows!(BCs, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, fID)
         end
     end
 end
 
 # the patch of face fID, found by recursion over the conditions; its terms are summed, then written to the row
 @inline _patch_rows!(::Tuple{}, args...) = nothing
-@inline function _patch_rows!(BCs::Tuple, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-    component, time, fID)
+@inline function _patch_rows!(BCs::Tuple, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, fID)
     BC = first(BCs)
     (; start, stop) = patch_faces(BC)
-    if start <= fID <= stop
-        _face_rows!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component, time,
-            fID, start)
-        return nothing
-    end
-    _patch_rows!(Base.tail(BCs), terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b,
-        component, time, fID)
+    start <= fID <= stop &&
+        return _face_rows!(BC, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, fID, start)
+    _patch_rows!(Base.tail(BCs), terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, fID)
 end
 
-@inline function _face_rows!(BC, terms, faces, cells, boundary_cellsID, colval, rowptr, nzval, diag_nz, b, component,
-    time, fID, start)
+@inline function _face_rows!(BC, terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time, fID, start)
     @inbounds begin
         cellID = boundary_cellsID[fID]
-        zcellID = diag_nz[cellID]
         face = BoundaryFace(faces, fID, cellID, fID - start + 1)
         r = boundary_law(BC, face, patch_data(BC), (; time))
         z = zero(eltype(nzval))
-        AP, BP = _sum_terms(z, z, BC, r, terms, face, (; colval, rowptr, nzval, zcellID, cells, time), component)
-        nzval[zcellID] += AP
+        AP, BP = _sum_terms(z, z, BC, r, terms, face, component)
+        nzval[diag_nz[cellID]] += AP
         b[cellID] += BP
     end
     nothing
 end
 
-@inline _sum_terms(AP, BP, BC, r, ::Tuple{}, face, old, component) = (AP, BP)
-@inline function _sum_terms(AP, BP, BC, r, terms::Tuple, face, old, component)
-    ap, bp = _term_coefficients(BC, r, first(terms), face, old, component)
-    _sum_terms(AP + oftype(AP, ap), BP + oftype(BP, bp), BC, r, Base.tail(terms), face, old, component)
+@inline _sum_terms(AP, BP, BC, r, ::Tuple{}, face, component) = (AP, BP)
+@inline function _sum_terms(AP, BP, BC, r, terms::Tuple, face, component)
+    ap, bp = lower(first(terms), BC, r, face, component)
+    _sum_terms(AP + oftype(AP, ap), BP + oftype(BP, bp), BC, r, Base.tail(terms), face, component)
 end
-
-# a condition without a law (`nothing`) keeps its functor bodies
-@inline _term_coefficients(BC, ::Nothing, term, face, old, component) = BC(term, old.colval, old.rowptr, old.nzval,
-    face.cell, old.zcellID, old.cells, getfield(face, :faces), face.index, face.patch_index, component, old.time)
-@inline _term_coefficients(BC, r, term, face, old, component) = lower(term, BC, r, face, component)

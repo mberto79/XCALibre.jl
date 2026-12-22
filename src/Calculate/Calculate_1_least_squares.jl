@@ -15,15 +15,12 @@ _lsq_geometry(mesh, region) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_g
 
 # w d dᵀ of an offset d of weight 1/|d|²
 @inline _lsq_square(d) = _lsq_weight(d ⋅ d)*(d*d')
-# a pair's offset or jump v, seen from its owning cell, seen from this side's cell
-@inline _from_side(s, v) = s.owning ? v : -v
 
 function _lsq_geometry!(G, mesh)
-    (; cells, faces, connections, boundary_cellsID) = mesh
-    boundary(f, s, i, j) = _lsq_square(is_paired(connections.pair, f) ?
-        (side = pair_side(connections, faces, cells, boundary_cellsID, f); _from_side(side, side.face.dPN)) :
-        faces.centre[f] - cells.centre[i])
-    surface_sum!((f, s, i, j) -> _lsq_square(cells.centre[j] - cells.centre[i]), G, mesh; boundary)
+    (; cells, faces) = mesh
+    boundary(f, s, i, j) = _lsq_square(faces.centre[f] - cells.centre[i])
+    pair(side) = _lsq_square(side.face.dPN)
+    surface_sum!((f, s, i, j) -> _lsq_square(cells.centre[j] - cells.centre[i]), G, mesh; boundary, pair)
     foreach_cell(i -> G[i] = _lsq_inverse(G[i]), G)
     G
 end
@@ -44,16 +41,14 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 # (∇ψ[a,b] = ∂ψ_a/∂x_b for a vector ψ)
 function _least_squares!(grad, J, skip=())
     (; mesh, result) = grad
-    (; cells, faces, connections, boundary_cellsID) = mesh
+    (; cells, faces) = mesh
     read_ghosts!(mesh, J)
-    boundary(f, s, i, j) = if is_paired(connections.pair, f)
-        side = pair_side(connections, faces, cells, boundary_cellsID, f)
-        _lsq_term(_from_side(side, jump(J, side.face)), _from_side(side, side.face.dPN))
-    else
+    function boundary(f, s, i, j)
         t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i])
         _in(f, skip) ? zero(t) : t
     end
-    surface_sum!(result, mesh; boundary) do f, s, i, j
+    pair(side) = _lsq_term(jump(J, side.face), side.face.dPN) # J d is the same from either side
+    surface_sum!(result, mesh; boundary, pair) do f, s, i, j
         _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i])
     end
     Ginv = grad.correctors.Ginv

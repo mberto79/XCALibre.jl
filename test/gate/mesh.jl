@@ -177,6 +177,17 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
             end
         end
 
+        @testset "connections: either order of a pair, one pair per patch, kept by reorder_mesh!" begin
+            joined(m) = Set(zip(m.connections.face, m.connections.partner))
+            m = connect(deepcopy(RQ), [(:bottom, :top)])
+            @test Set(reverse.(joined(connect(RQ, [(:top, :bottom)])))) == joined(m)
+            @test_throws ArgumentError connect(RQ, [(:bottom, :top), (:top, :bottom)])
+            @test length(bind_patches((φ=[Periodic(:top, :bottom), Zerogradient(:left), Zerogradient(:right)],), m).φ) == 4
+            pair = joined(connect(reorder_mesh!(deepcopy(RQ)), [(:bottom, :top)]))
+            reorder_mesh!(m)
+            @test joined(m) == pair && all(((k, f),) -> m.connections.pair[f] == k, enumerate(m.connections.face))
+        end
+
         tet = test_mesh_3d(12, 3, 3; jitter=0.15, cells=:tet)
         @testset "reorder_mesh! on a 3D mesh" begin
             reordered = deepcopy(tet)

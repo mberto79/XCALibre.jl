@@ -42,8 +42,7 @@ is_boundary(ownerCells::SVector{2,<:Integer}) = ownerCells[1] == ownerCells[2]
 is_boundary(face::Union{Face2D,Face3D}) = is_boundary(face.ownerCells)
 
 # Laplacian face coefficient: norm(((Sf.Sf)/(Sf.e))*e)/delta reduces to area/(|normal.e|*delta).
-# Boundary faces keep area/delta (delta is already the wall distance of the cell centre there),
-# as every @define_boundary Laplacian block does.
+# Boundary faces keep area/delta (delta is already the wall distance of the cell centre there).
 _gDiff(ownerCells, normal, e, area, delta) =
     is_boundary(ownerCells) ? (delta > zero(delta) ? area/delta : zero(delta)) : orthogonal_coefficient(normal, e, area, delta)
 

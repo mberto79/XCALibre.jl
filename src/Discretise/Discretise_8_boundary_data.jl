@@ -206,16 +206,12 @@ _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
 law_reads_data(::Type{<:AbstractBoundary}) = true
 law_reads_data(bc) = law_reads_data(typeof(bc))
 depends(bc) = !(patch_data(bc) isa Nothing) && law_reads_data(bc)
-shared(bcs) = map(_law_view, _independent(unconnected(bcs)))
-_independent(::Tuple{}) = ()
-_independent(t::Tuple) = (_if(!depends(first(t)), first(t))..., _independent(Base.tail(t))...)
+shared(bcs::Tuple) = map(_law_view, filter(bc -> !depends(bc), unconnected(bcs)))
+dependent(bcs::Tuple) = filter(depends, unconnected(bcs))
 @inline _law_view(bc) = patch_data(bc) isa Nothing ? _unbound(bc) : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
 # the type-level part of check_bound, at every launch: free for a BC without dependencies
 @inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(
     "$(nameof(typeof(bc))) on patch $(patch_index(bc)) reads fields it was not bound to; see `bind_data`"))
-dependent(::Tuple{}) = ()
-dependent(t::Tuple) = (_if(depends(first(t)), first(t))..., dependent(Base.tail(t))...)
-@inline _if(c, x) = c ? (x,) : ()
 
 patch_cell_table(bc) = _bound(bc, bc.patch).cells
 

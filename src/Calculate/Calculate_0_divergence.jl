@@ -56,7 +56,7 @@ function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, 
     laws = unconnected(U_BCs)
     pair(side) = pair_work(stress, mdotf, side, cells, faces)
     boundary(f, s, i, j) =
-        something(on_patch((bc, k) -> boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, i, f, k, time), laws, f), z)
+        something(on_patch((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
     surface_sum!(Phi, mesh; boundary, pair) do f, s, i, j
         o, n = s > 0 ? (i, j) : (j, i)
         s*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, cells, faces, face_gDiff, f))
@@ -66,11 +66,11 @@ function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, 
     nothing
 end
 
-# U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch (k the face of the patch);
+# U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch;
 # slip, symmetry and empty faces do no work
-@inline boundary_work(::Union{Slip,Symmetry,Empty}, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
+@inline boundary_work(::Union{Slip,Symmetry,Empty}, stress, ∇U, Uf, faces, c, f, time) =
     zero(eltype(faces.area))
-@inline boundary_work(bc, stress, ∇U, Uf, mdotf, cells, faces, c, f, k, time) =
+@inline boundary_work(bc, stress, ∇U, Uf, faces, c, f, time) =
     (Uf[f]⋅(stress.flux[f]*boundary_stress(bc, stress.phi[c], ∇U[c], faces, f, time)))*faces.area[f]
 # a pair: the interior-face flux, its velocity upwind by the owning face's mass flux (at zero flux the owning cell),
 # so both faces of a pair use the same velocity and opposite forces

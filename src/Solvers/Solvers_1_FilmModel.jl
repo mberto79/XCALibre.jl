@@ -87,7 +87,7 @@ function setup(::FilmPISO, state)
 
     mesh_boundaries = get_boundaries(mesh.boundaries)
     wetting_BCs = [
-        hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : Zerogradient(boundary.name)
+        hBC isa AbstractDirichlet ? Dirichlet(boundary.name, 1) : connects(hBC) ? hBC : Zerogradient(boundary.name)
         for (hBC, boundary) in zip(boundaries.h, mesh_boundaries)
     ]
     internal_BCs = (w = Tuple(bind_patches(wetting_BCs, mesh)),)
@@ -228,10 +228,9 @@ end
 
 # G·n_f, n_f the mean normal of the face's cells (the owner's on a boundary face)
 @inline function gravity_normal(face, n, G)
-    c1, c2 = face.P, face.N
-    nf = n[c1]
-    if c1 != c2
-        n2 = n[c2]
+    nf = n[face.P]
+    if joins_cells(face)
+        n2 = n[face.N]
         nf += ifelse(nf ⋅ n2 < zero(nf[1]), -n2, n2)
         m = sqrt(nf ⋅ nf)
         m > eps(m) && (nf /= m)

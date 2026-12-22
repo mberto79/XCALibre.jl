@@ -105,7 +105,7 @@ function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux; grad=nothing)
     connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
 
-# the periodic boundary values are overwritten by the connections' values
+# the pairs take the scheme's value in place of the linear one of `correct_boundaries!`
 function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
     correct_boundaries!(mesh, phif, phi, bcs, time)

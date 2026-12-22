@@ -15,8 +15,8 @@ const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM 
 wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
     convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), boundaries=(;))
 
-function wall_y(tb, mesh, walls; method=MeshWave())
-    m = backend_mesh(tb, mesh)
+function wall_y(tb, mesh, walls; method=MeshWave(), periodic_patches=())
+    m = backend_mesh(tb, mesh; periodic_patches)
     y = ScalarField(m)
     wall_distance!(method, y, m, walls, wall_config(tb))
     is_distributed(tb) && @test check_ghosts(m, y) == 0
@@ -37,6 +37,16 @@ const MW_RTOL = TB.name === :mpi ? 0.0 : 1e-12 # distributed MeshWave reads the 
         y = on_backend(tb -> wall_y(tb, TET, (:bottom, :left)); rtol=MW_RTOL)
         yexact = exact_wall_distance(TET, (:bottom, :left))
         @test all(y .>= yexact .* (1 - 1e-12)) && sum(y ./ yexact .- 1)/length(y) < 0.01
+    end
+
+    # a slanted wall continues across the periodic pair: y is the distance to its line, but near the ends without the pair
+    @testset "MeshWave across a periodic pair" begin
+        a = 0.5
+        mesh = test_mesh_2d(8, 8; skew=a)
+        line = [(x[1] - a*x[2])/sqrt(1 + a^2) for x ∈ mesh.cell_centre]
+        off(y) = maximum(abs, y .- line)/maximum(line)
+        alone, paired = wall_y(SERIAL, mesh, (:left,)), on_backend(tb -> wall_y(tb, mesh, (:left,); periodic_patches=[(:bottom, :top)]); rtol=MW_RTOL)
+        @test off(paired) < 0.02 < 0.1 < off(alone) # 1.1%: a cell at the seam starts from the wall faces of its own side
     end
 
     if TB.name === :cpu

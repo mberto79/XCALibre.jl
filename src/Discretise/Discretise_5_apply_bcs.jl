@@ -18,7 +18,7 @@ function apply_boundary_conditions!(mesh, eqn, BCs, component, time)
     # one work item per boundary cell adds its faces in face order: each matrix row and source entry
     # is written by one work item only, so the assembly does not depend on the thread count
     launch!(_cell_rows!, length(boundary_cells),
-        shared(BCs), mesh.connections, model.terms, faces, cells, boundary_cellsID, boundary_cells,
+        shared(BCs), mesh.connections, model.terms, faces, cells, boundary_cellsID,
         boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
     _dependent_rows!(dependent(BCs), model.terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time)
 end
@@ -42,7 +42,7 @@ end
 end
 
 @kernel function _cell_rows!(
-    BCs, connections, terms, faces, cells, boundary_cellsID, boundary_cells,
+    BCs, connections, terms, faces, cells, boundary_cellsID,
     boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
     j = @index(Global)
     @inbounds for k ∈ boundary_cell_faces_range[j]

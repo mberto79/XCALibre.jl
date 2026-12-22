@@ -5,7 +5,7 @@ function correct_boundaries!(mesh, phif, phi, BCs, time)
     (; faces, cells, boundary_cellsID, connections) = mesh
     launch!(_correct_boundaries!, length(boundary_cellsID), shared(BCs), connections, phif, phi, faces, cells,
         boundary_cellsID, time)
-    _dependent_faces!(dependent(BCs), phif, phi, faces, cells, boundary_cellsID, time)
+    _dependent_faces!(dependent(BCs), phif, phi, faces, boundary_cellsID, time)
     _cell_values!(phi, BCs, mesh)
 end
 
@@ -17,28 +17,28 @@ _cell_values!(phi, BCs, mesh) = nothing
     @inbounds if is_paired(connections.pair, fID)
         pair_value!(phif, phi, pair_side(connections, faces, cells, boundary_cellsID, fID))
     else
-        adjust_boundaries!(BCs, phif, phi, faces, cells, boundary_cellsID, time, fID)
+        adjust_boundaries!(BCs, phif, phi, faces, boundary_cellsID, time, fID)
     end
 end
 
 @inline adjust_boundaries!(::Tuple{}, args...) = nothing
-@inline function adjust_boundaries!(BCs::Tuple, phif, phi, faces, cells, boundary_cellsID, time, fID)
+@inline function adjust_boundaries!(BCs::Tuple, phif, phi, faces, boundary_cellsID, time, fID)
     BC = first(BCs)
     (; start, stop) = patch_faces(BC)
-    start <= fID <= stop && return boundary_interpolation!(BC, phif, phi, faces, cells, boundary_cellsID, time, fID)
-    adjust_boundaries!(Base.tail(BCs), phif, phi, faces, cells, boundary_cellsID, time, fID)
+    start <= fID <= stop && return boundary_interpolation!(BC, phif, phi, faces, boundary_cellsID, time, fID)
+    adjust_boundaries!(Base.tail(BCs), phif, phi, faces, boundary_cellsID, time, fID)
 end
 
 # a BC with data in a launch of its own over its faces
 _dependent_faces!(::Tuple{}, args...) = nothing
-function _dependent_faces!(BCs::Tuple, phif, phi, faces, cells, boundary_cellsID, time)
+function _dependent_faces!(BCs::Tuple, phif, phi, faces, boundary_cellsID, time)
     BC = first(BCs)
     r = patch_faces(BC)
-    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, faces, cells, boundary_cellsID, time, first(r))
-    _dependent_faces!(Base.tail(BCs), phif, phi, faces, cells, boundary_cellsID, time)
+    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, faces, boundary_cellsID, time, first(r))
+    _dependent_faces!(Base.tail(BCs), phif, phi, faces, boundary_cellsID, time)
 end
 
-@kernel function _patch_face_values!(BC, phif, phi, faces, cells, boundary_cellsID, time, start)
+@kernel function _patch_face_values!(BC, phif, phi, faces, boundary_cellsID, time, start)
     i = @index(Global)
-    @inbounds boundary_interpolation!(BC, phif, phi, faces, cells, boundary_cellsID, time, i + start - 1)
+    @inbounds boundary_interpolation!(BC, phif, phi, faces, boundary_cellsID, time, i + start - 1)
 end

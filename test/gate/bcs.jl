@@ -133,7 +133,7 @@ if TB.name === :cpu
         Uf = FaceVectorField(mesh)
         n = original.normal
         for bc ∈ (slip, symmetry)
-            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.faces, mesh.cells, mesh.boundary_cellsID, 0.0, fID)
+            XCALibre.Discretise.boundary_interpolation!(bc, Uf, U, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
             @test Uf[fID] ≈ U[cID] - dot(U[cID], n)*n
             @test dot(Uf[fID], n) ≈ 0.0 atol=10eps(Float64)
         end
@@ -141,7 +141,7 @@ if TB.name === :cpu
         phi = ScalarField(mesh)
         initialise!(phi, 7.0)
         phif = FaceScalarField(mesh)
-        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.cells, mesh.boundary_cellsID, 0.0, fID)
+        XCALibre.Discretise.boundary_interpolation!(symmetry, phif, phi, mesh.faces, mesh.boundary_cellsID, 0.0, fID)
         @test phif[fID] == phi[cID]
 
         ex_ap, ex_su = coef(extrapolated, bc_args(Laplacian{Linear}(ConstantScalar(2.0), phi), cID, mesh.cells, faces, fID, 1, nothing))

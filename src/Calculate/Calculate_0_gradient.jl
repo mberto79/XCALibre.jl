@@ -158,9 +158,9 @@ end
 function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
     (; mesh, result) = grad
     half = value_type(phif)(0.5)
-    read_ghosts!(mesh, phi)
-    interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
+    interpolate!(mesh, phif, phi)
     correct_boundaries!(mesh, phif, phi, BCs, time)
+    interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
     green_gauss!(grad, phif)
     for _ ∈ 1:2
         exchange!(mesh, result)

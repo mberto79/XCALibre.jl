@@ -91,7 +91,7 @@ end
 function Calculate.shared_nodes(dm::DistributedMesh)
     ranges, face_nodes, coords = Array(dm.face_nodes_range), Array(dm.face_nodes), Array(dm.node_coords)
     pairs = connected_nodes(dm)
-    ids = sort!(unique(Int[(n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]])...; collect(Iterators.flatten(pairs))]))
+    ids = sort!(unique!(append!(Int[n for p ∈ dm.procs for f ∈ p.faces for n ∈ face_nodes[ranges[f]]], Iterators.flatten(pairs))))
     comm = getfield(dm, :comm)
     everywhere(x) = reduce(vcat, MPI.bcast(MPI.gather(x, comm; root=0), comm; root=0))
     list = sort!(unique(everywhere(coords[ids])))

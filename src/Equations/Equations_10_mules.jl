@@ -90,21 +90,10 @@ bounds!(ψmax, ψmin, (lo, hi)::Tuple, ψ, mesh) = (fill!(ψmax.values, hi); fil
 function bounds!(ψmax, ψmin, b::LocalExtrema, ψ, mesh)
     @. ψmax = ψ
     @. ψmin = ψ
-    surface_sum!((f, s, i, j) -> (ψ[j], ψ[j]), (ψmax, ψmin), mesh; op=(max, min), init=identity, boundary=nothing)
+    pair(side) = (a = ψ[other_cell(side)]; (a, a))
+    surface_sum!((f, s, i, j) -> (ψ[j], ψ[j]), (ψmax, ψmin), mesh; op=(max, min), init=identity, boundary=nothing, pair)
     @. ψmax = min(b.hi, ψmax)
     @. ψmin = max(b.lo, ψmin)
-    connection_loop!(_widen_bounds!, mesh, ψ, ψmax, ψmin, b)
-end
-
-# a connection widens the bounds of each of its cells with the cell across
-@inline function _widen_bounds!(fID, pfID, cID, pcID, transform, faces, cells, ψ, ψmax, ψmin, b)
-    _widen!(ψmax, ψmin, cID, ψ[pcID], b)
-    _widen!(ψmax, ψmin, pcID, ψ[cID], b)
-end
-
-@inline function _widen!(ψmax, ψmin, cID, a, b)
-    atomic_max!(ψmax.values, cID, min(b.hi, a))
-    atomic_min!(ψmin.values, cID, max(b.lo, a))
 end
 
 _implicit_part(::Nothing) = nothing

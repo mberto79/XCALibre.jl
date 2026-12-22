@@ -34,6 +34,8 @@ end
 @inline _other_face(s) = s.owning ? s.partner : s.face.id
 @inline own_cell(s) = s.owning ? s.face.P : s.face.N
 @inline other_cell(s) = s.owning ? s.face.N : s.face.P
+# the point x beside the cell across, moved to this side
+@inline from_across(s, x) = (d = getfield(s.face, :transform).distance; s.owning ? x - d : x + d)
 @inline _distances(s) = (f = s.face; connection_distance(getfield(f, :faces), getfield(f, :cells), f.id, f.P, f.N,
     getfield(f, :transform)))
 
@@ -76,8 +78,8 @@ end
     ap, _explicit_rhs(bp, _explicit_sum(term.grad, term, s, w.cells, w.faces), term.sign, w.component)
 end
 
-# |S_f| ∂φ/∂n out of this side's cell, as the matrix rows of a unit diffusivity give it
-@inline pair_gradient(φ, s) = ((Ef_mag, Δ) = _distances(s); Ef_mag/Δ*(φ[other_cell(s)] - φ[own_cell(s)]))
+# Γ |S_f| ∂φ/∂n into this side's cell, in the operation order of its matrix row
+@inline diffusive_flux(Γ, φ, s) = ((Ef_mag, Δ) = _distances(s); (Γ*Ef_mag)/Δ*(φ[other_cell(s)] - φ[own_cell(s)]))
 
 # the weight of this side's cell from the face distances, for the explicit stress and cross diffusion
 @inline _own_share(s, faces) = (δ = faces.delta[_own_face(s)]; δ′ = faces.delta[_other_face(s)]; δ′/(δ + δ′))
@@ -100,9 +102,7 @@ end
 # the pair's flux of a Laplacian term into this side's cell, as its matrix row (its coefficient's rounding too) and
 # explicit parts give it
 @inline function face_flux(term::Operator{F,P,I,<:Laplacian}, s::PairSide, cells, faces) where {F,P,I}
-    Ef_mag, Δ = _distances(s)
-    _add_flux((term.flux[s.face.id]*Ef_mag)/Δ*(term.phi[other_cell(s)] - term.phi[own_cell(s)]),
-        _explicit_sum(term.grad, term, s, cells, faces))
+    _add_flux(diffusive_flux(term.flux[s.face.id], term.phi, s), _explicit_sum(term.grad, term, s, cells, faces))
 end
 
 # the scheme of a pair's matrix rows: those with a correction, but LUSTLU, take LUST or Upwind as on boundary faces

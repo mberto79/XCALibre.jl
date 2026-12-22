@@ -236,7 +236,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 @inline face_value(bc, r, φP, face) = face_value(r, φP, face)
 
 # conditions with a law: the face value of their response
-@inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, faces, cells, boundary_cellsID, time, fID)
+@inline function boundary_interpolation!(BC::AbstractBoundary, phif, phi, faces, boundary_cellsID, time, fID)
     @inbounds begin
         cID = boundary_cellsID[fID]
         face = BoundaryFace(faces, fID, cID, fID - patch_faces(BC).start + 1)
@@ -307,8 +307,7 @@ carries_shear(bc) = true
 """
 connects(bc) = false
 # the conditions whose laws give their faces
-unconnected(::Tuple{}) = ()
-unconnected(t::Tuple) = connects(first(t)) ? unconnected(Base.tail(t)) : (first(t), unconnected(Base.tail(t))...)
+unconnected(bcs::Tuple) = filter(bc -> !connects(bc), bcs)
 
 """
     foam_patch_type(bc)

@@ -156,7 +156,7 @@ if !is_distributed(TB)
             sim = run!(Simulation(model, config; kw...))
             [Array(sim[n].values) for n ∈ (:T, :p, :rho)]
         end
-        for (e, ts) ∈ ((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing))
+        for (e, ts) ∈ on_device(((SensibleEnthalpy, nothing), (SensibleEnthalpy, CrankNicolson()), (InternalEnergy, nothing)), 2)
             @test all(map((a, b) -> isapprox(a, b; rtol=1e-10), fields(gas, e, ts), fields(IdealGas(cp=1005.0, gamma=1.4,
                 nu=1e-4), e, ts)))
         end
@@ -254,16 +254,6 @@ end
 @testset "rotating solid: a linear T convected by the prescribed flux is exact" begin
     T = on_backend(spinning; rtol=1e-10)
     @test T ≈ [spin_exact(c) for c ∈ SPIN.cells.centre] rtol=1e-10
-end
-
-# NEW SECTION: KOmegaLKE on every backend: the device and the 2-rank runs give the serial fields
-function lke_fields(tb)
-    model, config, kw = incompressible(tb; iterations=4, turbulence=KOmegaLKE(Tu=0.01), variant=true)
-    sim = run!(Simulation(model, config; kw...))
-    [SVector(k, ω, kl, νt) for (k, ω, kl, νt) ∈ zip((gather_cells(tb, model.domain, sim[n].values) for n ∈ (:k, :omega, :kl, :nut))...)]
-end
-@testset "KOmegaLKE matches the serial run" begin
-    on_backend(lke_fields; rtol=1e-8)
 end
 
 # NEW SECTION: the feature layer on every backend

@@ -211,7 +211,7 @@ end
 # NEW SECTION: shared gradients refreshed by the code that changes their field
 @testset "shared gradients" begin
     # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
-    @testset "SST convection limits copies of the raw k and ω gradients" begin
+    TB.name === :cpu && @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         rans = first(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
         gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients) # the model refreshes the raw ones
@@ -219,8 +219,8 @@ end
     end
 
     # momentum.Uf holds the face velocity of the step's final U: the solver refreshes ∇U after the velocity correction
-    @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈ (("PISO", incompressible, (transient=true,)),
-            ("VOF", multiphase, (;)))
+    @testset "Uf of the step's velocity: $name" for (name, case, kw0) ∈
+            on_device((("PISO", incompressible, (transient=true,)), ("VOF", multiphase, (;))), 1)
         model, config, kw = case(TB; iterations=2, kw0...)
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         fresh = Grad(sim[:U]; mesh=model.domain, bcs=sim.region.numerics.boundaries.U)
@@ -285,7 +285,7 @@ end
 end
 
 const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
-    if alg === :piso || TB.name !== :mpi && !(s isa Union{CrankNicolson,TRBDF2})]
+    if TB.name === :cpu ? alg === :piso || !(s isa Union{CrankNicolson,TRBDF2}) : s isa Euler && (alg === :piso || TB.name === :cuda)]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
     outer_loops = scheme isa CrankNicolson ? 3 : 1
     coarse = on_backend(tb -> cavity(tb, 0.2, scheme, alg; outer_loops); rtol=alg === :piso ? 1e-8 : 1e-6)

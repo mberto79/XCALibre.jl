@@ -273,12 +273,12 @@ function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
     Amat, fill = device_solve ?
         _coo_matrix(petsclib, comm, dev.mat, rowptr, colval, l2g, n, N, nnz_owned) :
         _split_matrix(petsclib, comm, _rowptr(A), _colval(A), nzval, l2g, n, N)
-    block == 1 || _set_block_size!(petsclib, Amat, block)
+    block == 1 || _set_block_size!(petsclib, Amat, block, n)
     _set_values!(petsclib, Amat, nzval, sync, fill)
     vec = device_solve ? dev.vec : _HOST_VEC
     x, b = (_vec_without_array(petsclib, comm, n, N, vec.create) for _ ∈ 1:2)
     pc = _petsc_pc(setup.preconditioner)
-    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : "pbjacobi"), _pc_options(pc, setup.solver))
+    curated = merge((; ksp_type=_ksp_type(setup.solver), pc_type=block == 1 ? _pc_type(pc) : _block_pc_type(block)), _pc_options(pc, setup.solver))
     raw = isempty(petsc_options) ? (;) : PETSc.parse_options(String.(split(petsc_options)))
     opts = merge(curated, raw)
     # the diagonal of a block system may be zero: with other options than ours PETSc's own test decides
@@ -362,7 +362,7 @@ function _stop_options(opts)
     (ksp_type == "preonly" || get(opts, :ksp_norm_type, "") == "none") && return merge(restart, jacobi), :none
     own = !(haskey(opts, :ksp_pc_side) || haskey(opts, :ksp_norm_type))
     (own && ksp_type ∈ ("cg", "bcgs", "cgs", "gmres")) || return merge(restart, jacobi), :explicit
-    pc_type ∈ ("jacobi", "pbjacobi") &&
+    pc_type ∈ ("jacobi", "vpbjacobi") &&
         return merge(restart, jacobi, (; ksp_pc_side="left", ksp_norm_type="preconditioned")), :monitored
     ksp_type == "cg" && return (; ksp_norm_type="natural"), :explicit
     # cgs unwinds a right preconditioner over the whole iterate, warm start included
@@ -665,10 +665,16 @@ function _split_matrix(petsclib, comm, rowptr, colval, nzval, l2g, n, N)
         Base.Libc.Libdl.dlsym(lib, :MatSeqAIJGetArrayWrite), Base.Libc.Libdl.dlsym(lib, :MatSeqAIJRestoreArrayWrite))
 end
 
-# the unknowns of a cell as one block, in the matrix and in its diagonal part, which pbjacobi inverts
-function _set_block_size!(petsclib, A, block)
+# pbjacobi keeps the inverses of the first matrix for good (nothing resets the ones a SeqAIJ matrix holds); vpbjacobi
+# inverts the blocks at each set-up, up to a size of 7
+_block_pc_type(block) = block ≤ 7 ? "vpbjacobi" : "bjacobi"
+
+# the unknowns of a cell as one block, in the matrix and in its diagonal part
+function _set_block_size!(petsclib, A, block, n)
     set, Ad = _petsc_sym(petsclib, :MatSetBlockSize), Ref(C_NULL)
+    sizes = fill(petsclib.PetscInt(block), n ÷ block)
     ok = _ccall_int(set, A.ptr, petsclib.PetscInt(block)) == 0 &&
+        _ccall_int(_petsc_sym(petsclib, :MatSetVariableBlockSizes), A.ptr, sizes) == 0 &&
         ccall(_petsc_sym(petsclib, :MatGetDiagonalBlock), Cint, (Ptr{Cvoid}, Ptr{Ptr{Cvoid}}), A.ptr, Ad) == 0 &&
         _ccall_int(set, Ad[], petsclib.PetscInt(block)) == 0
     ok || error("PETSc: MatSetBlockSize failed")
@@ -889,6 +895,7 @@ end
 
 for T ∈ (Int32, Int64)
     @eval _ccall_int(f, obj, v::$T) = ccall(f, Cint, (Ptr{Cvoid}, $T), obj, v)
+    @eval _ccall_int(f, obj, v::Vector{$T}) = ccall(f, Cint, (Ptr{Cvoid}, $T, Ptr{$T}), obj, length(v), v)
 end
 
 # PETSc.jl's MatPartitioningApply wrapper discards the output IS, so the partitioner is called direct

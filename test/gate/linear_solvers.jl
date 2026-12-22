@@ -898,6 +898,19 @@ if TB.name === :mpi
         @test 1e-6R0 ≤ jacobi_res(:scaled, x) ≤ 1e-3R0 && isempty(w)
     end
 
+    @testset "a new matrix reaches a used preconditioner: $o" for o ∈ ("-pc_type jacobi", "-pc_type sor", "-pc_type bjacobi -sub_pc_type ilu")
+        few = setup(Bicgstab(), Jacobi(); rtol=0.0, itmax=3)
+        x = with_logger(NullLogger()) do
+            e = ls_system(LS_MESH, few; kind=:plain, petsc_options=o)
+            linsolve!(e)
+            edit!(e.eqn, orig_ids(LS_MESH), :scaled)
+            copyto!(e.unknown.values, WARM[orig_ids(LS_MESH)])
+            linsolve!(e)
+            gather_cells(TB, LS_MESH, e.unknown.values)
+        end
+        @test isequal(x, ls_solve(few; petsc_options=o)[2])
+    end
+
     @testset "transpose solve of the symmetric system" begin
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)

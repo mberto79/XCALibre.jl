@@ -2,6 +2,7 @@
 # round-off); matrices against hand values, scheme identities, stress exactness, boundary gradients, Equation and
 # Bindings checks, exact and periodic node values on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
+using Base.CoreLogging: with_logger, NullLogger
 const D = XCALibre.Discretise
 const EQ = XCALibre.Equations
 const MP = XCALibre.ModelPhysics
@@ -118,7 +119,7 @@ end
 # NEW SECTION: a system of two unknowns
 # -ν∇²u + ∂p/∂x = fu, ∂u/∂x - ε∇²p + p = fp: the pressure-velocity saddle point with its stabilisation
 const uex, pex = (x, y, z) -> 1 + 2x - y, (x, y, z) -> 2 - 3x + 0.5y
-function saddle(tb, mesh; solver=Gmres(), viscosity=0.05)
+function saddle(tb, mesh; solver=Gmres(), viscosity=0.05, itmax=1000)
     m = backend_mesh(tb, mesh)
     u, p, fu, fp = ntuple(_ -> ScalarField(m), 4)
     fill!(fu.values, -3.0); initialise!(m, fp, (x...) -> 2 + pex(x...))
@@ -129,11 +130,11 @@ function saddle(tb, mesh; solver=Gmres(), viscosity=0.05)
         p=[Neumann(:left, 3.0), Neumann(:right, -3.0), DirichletFunction(:bottom, at(pex)), DirichletFunction(:top, at(pex))]), m)
     schemes = (u=Schemes(divergence=Linear()), p=Schemes(divergence=Linear()))
     bindings = Bindings(; mesh=m, schemes, boundaries, fields=(; u, p))
-    setup = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax=1.0, rtol=1e-13, atol=1e-13)
+    setup = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax=1.0, rtol=1e-13, atol=1e-13, itmax)
     eqkw(name) = (; name, mesh=m, bcs=boundaries[name], schemes=schemes[name], solver=setup, bindings, relaxation=nothing)
     u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sx, p)) == Source(fu); eqkw(:u)...)
     p_eqn = Equation(-Laplacian(ε, p) + Si(ConstantScalar(1.0), p) + Implicit(Divergence(Sx, u)) == Source(fp); eqkw(:p)..., storage=u_eqn)
-    (; m, u, p, u_eqn, p_eqn, setup)
+    (; m, u, p, ν, u_eqn, p_eqn, setup)
 end
 
 @testset "System: $name" for (name, mesh, solver) ∈ on_device((("linear u and p exactly in one solve", test_mesh_2d(12, 10), Gmres()),
@@ -150,6 +151,19 @@ end
     name[1] == 'l' && @test maximum(abs, u .- [uex(c.centre...) for c ∈ mesh.cells]) + maximum(abs, p .- [pex(c.centre...) for c ∈ mesh.cells]) < 1e-9
     @test stats.p.converged && stats.p.final_residual < 1e-9
     on_backend(tb -> solved(tb)[1:2]; rtol=1e-9)
+end
+
+# three iterations from zero, so the iterate still carries the preconditioner
+@testset "System: a new matrix reaches its preconditioner" begin
+    bound(; kw...) = (c = saddle(TB, test_mesh_2d(12, 10); itmax=3, kw...); (; c..., system=System(c.u_eqn, c.p_eqn; solver=c.setup)))
+    three((; m, u, p, system)) = (foreach(φ -> fill!(φ.values, 0), (u, p)); solve!(system); map(φ -> gather_cells(TB, m, φ.values), (u, p)))
+    with_logger(NullLogger()) do
+        used = bound()
+        three(used)
+        fill!(used.ν.values, 5.0)
+        x = three(used)
+        @test isequal(x, three(bound(viscosity=5.0)))
+    end
 end
 
 # NEW SECTION: explicit viscous stress and viscous work on every backend

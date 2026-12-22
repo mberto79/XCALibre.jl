@@ -7,6 +7,7 @@ using Adapt
 using Atomix
 using KernelAbstractions
 import KernelAbstractions as KA
+import AcceleratedKernels as AK
 using GPUArrays
 
 using LinearAlgebra
@@ -23,7 +24,7 @@ using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
     face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, add_pair_flux!, scaled, diffusive_flux, from_across, connects,
-    own_cell, other_cell, joins_cells
+    own_cell, other_cell, _own_face, joins_cells
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
@@ -48,5 +49,6 @@ include("Calculate_5_surface_sums.jl")
 include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
 include("Calculate_8_nodes.jl")
+include("Calculate_9_interface.jl")
 
 end

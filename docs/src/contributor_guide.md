@@ -544,10 +544,10 @@ What a model can list in `dependencies`, by the part of the case that provides i
 | Provider | Names |
 |---|---|
 | flow (`flow=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density, in VOF and mixture and of a `PrescribedMotion`, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `alphaf` |
-| material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `gammaf`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `rhocp`, `rhocpf`, `k`, `kf` (not for an `Orthotropic` conductivity: `face_conductivity(material, mesh)`) |
+| material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `gammaf`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `rhocp`, `rhocpf`, `k`, `kf` (not for an `Orthotropic` conductivity: `face_conductivity(material, mesh)`); `TwoPhaseMixture` with `kappa`: `k` |
 | algorithm | `mueff` (CSIMPLE, CSIMPLEC, CPISO), `gradU`, `gradp` |
 | turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; SST and LKE: `y` (wall distance); LKE: `kl`; KEquation: `k` |
-| energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction) |
+| energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction); `T`, `Tf`, `he`, `rhoh`, `kf` and, where a phase melts, `f_l`, `alpha_solid` (two-phase flow) |
 | your models | the names of their `fields` |
 
 `describe(sim)` lists the registry of a bound simulation, with each read and the pass it sees.
@@ -582,6 +582,27 @@ test_model(MyModel(), () -> cavity_case(models=(MyModel(),)))  # a model reading
 `test_model` checks the declarations, runs the case, and checks that state is restart-complete (G1): after a few steps, taking a snapshot, rebuilding every `setup` (`rebind!`) and restoring the snapshot repeats the following steps bit for bit. `check_conventions("src/MyModel.jl")` checks the coding rules.
 
 A model wrapped as `Scoped(:water, model; reads=(:U,))` owns its fields under suffixed names (`k_water`); the boundary conditions and sources of those fields read the names the model reads, under the same scope, with no change to their code.
+
+### Models that act on other equations
+
+A model gives sources to the equations of other components with `sources(model, physics)`, keyed as the `sources` of
+`Physics`, so the user lists the model alone. `ProportionalTo(:q, c)` is `c` times a field the model computes:
+
+```julia
+XCALibre.ModelFramework.fields(::Heater) = (q=FieldSpec(ScalarField; solved=false),)
+XCALibre.ModelFramework.sources(::Heater, physics) = (T=ProportionalTo(:q),)
+```
+
+A model that works on the surface of a two-phase flow (`examples/laser_ray_tracer.jl`) has three operations, which run on
+every backend: `interface_facets!(region, facets, alpha, grad_alpha)` lists the pieces of the surface in the cells of this rank,
+`gather!(region, facets)` gives every rank the whole list, and `sum_by_cell!(q, cell, value)` adds a list of values to
+their cells in an order that depends on neither threads nor ranks.
+
+```@docs; canonical=false
+interface_facets!
+gather!
+sum_by_cell!
+```
 
 ## Implementing new material laws
 

@@ -77,7 +77,9 @@ function setup(algorithm::VOFPISO, state)
     # ρ = ρ₁α + ρ₂(1 - α): Δρ from α, whose face values interpolate as those of p_rgh
     p_jump = FaceJump(∇p_rgh)
     Δρ = phases[main].rho - phases[secondary].rho
-    body_jump = Δρ*(ghf*FaceJump(alpha, alphaf)) + sigma*(kappaf*FaceJump(alpha, alphaf)) + ShiftJump(rho, g)
+    surface = interface_pressure(mp_model, state.region, alpha)
+    body_jump = with_interface_pressure(Δρ*(ghf*FaceJump(alpha, alphaf)) + sigma*(kappaf*FaceJump(alpha, alphaf)) + ShiftJump(rho, g),
+        surface, FaceJump(alpha, alphaf))
     Ψ = Grad(p_jump + body_jump; region=state.region, scheme=LeastSquares(), bcs=boundaries.p_rgh)
 
     # p_rgh takes the pressure schemes; it is not under-relaxed
@@ -136,7 +138,7 @@ function setup(algorithm::VOFPISO, state)
         div_Hv, S, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho_sum, ∇alpha,
         ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Uface, Hvface, rD,
-        p_jump, body_jump, balanced, correction)
+        p_jump, body_jump, balanced, correction, surface)
 end
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
 
@@ -158,7 +160,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     (; model, config, mp_model, U, p, mdotf, rhoPhi, rDf, nueff, mueff, phi_gf, mules, gh,
         ghf, U_eqn, p_eqn, ∇p_rgh, div_Hv, ∇p_rghf_deconstructed, ∇p_rghf_reconstructed,
         pressure_force_face, moments, rho1_val, rho2_val, mu1_val, rho_sum, ∇alpha,
-        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction) = solver
+        ∇alphaf, mixture, C_alpha, vof, sigma, kappaf, phirf, Hv, Hvface, rD, gradU, p_jump, body_jump, balanced, correction, surface) = solver
     (; sources, flux) = mules.transport
     (; nuf, rho, rhof) = model.material
     (; alpha, alphaf, p_rgh) = model.flow
@@ -199,6 +201,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     # Interface curvature for surface tension (VOF only)
     mp_model isa VOF && update_curvature!(model, ∇alpha, ∇alphaf, vof.nhatf, vof.kappa,
         kappaf, vof.grad_alpha_mag)
+    interface_pressure!(surface, vof, clock, mesh)
 
     # Drift flux divergence (DriftFlux only)
     mp_model isa DriftFlux &&
@@ -321,6 +324,22 @@ function update_curvature!(model, ∇alpha, ∇alphaf, nhatf, kappa, kappaf, gra
     foreach_cell(i -> grad_alpha_mag[i] = norm(G[i]), grad_alpha_mag)
     interpolate_weighted!(mesh, kappaf, kappa, grad_alpha_mag)
     return nothing
+end
+
+# the sources `interface_pressure` (Pa) of a VOF flow, a pressure p_s on the first phase at its surface: the force p_s ∇α,
+# balanced on the faces by the pressure as σκ∇α is (a cell force would drive the light phase)
+interface_pressure(flow, region, alpha) = nothing
+function interface_pressure(::VOF, region, alpha)
+    sources = field_sources(region, :interface_pressure, alpha)
+    isnothing(sources) ? nothing : (; sources, face=FaceScalarField(region_mesh(region)))
+end
+with_interface_pressure(jump, ::Nothing, Δα) = jump
+with_interface_pressure(jump, surface, Δα) = jump + (-1)*(surface.face*Δα)
+interface_pressure!(::Nothing, vof, clock, mesh) = nothing
+function interface_pressure!(surface, vof, clock, mesh)
+    coefficients!(surface.sources, clock)
+    exchange!(mesh, surface.sources.Su)
+    interpolate_weighted!(mesh, surface.face, surface.sources.Su, vof.grad_alpha_mag)
 end
 
 # the hydrostatic head g⋅x at the points x (cell or face centres)

@@ -256,6 +256,8 @@ _laws_read(properties) = Tuple(unique!(Symbol[n for law ∈ laws(properties) for
 _at_faces(name) = Symbol(name, :f)
 slot(::TwoPhaseMixture) = AfterPhase()
 
+# the fraction of a phase, the first or the second, from that of the first
+@inline phase_fraction(first, α) = first ? α : 1 - α
 # a property of the phases in the fraction α of the first
 @inline blend(a, b, α) = oftype(α, a)*α + oftype(α, b)*(1 - α)
 # the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
@@ -318,6 +320,7 @@ _reference(law, T) = oftype(T, 298.15)
 
 conducts(m::TwoPhaseMixture) = all(p -> p.kappa !== nothing, values(m.phases))
 melting(m::TwoPhaseMixture) = something(map(p -> p.melting, values(m.phases))..., Some(nothing))
+melting_phase(m::TwoPhaseMixture) = findfirst(p -> p.melting !== nothing, values(m.phases))
 
 # h of a phase from Tref, its cₚ, and its heat capacity where it melts
 @inline enthalpy(m::Newtonian, T, Tref) = integral(m.cp, oftype(T, Tref), T) + _latent_heat(m.melting, T)

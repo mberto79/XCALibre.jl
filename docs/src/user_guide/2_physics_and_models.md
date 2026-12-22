@@ -69,7 +69,8 @@ Flows:
 
 Materials:
 
-- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity.
+- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. As a phase of a two-phase flow with an
+  energy equation it also takes `cp`, `kappa` and `melting` ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
@@ -186,7 +187,8 @@ XCALibre.components().physics.energy
 
 - `Isothermal()`: no energy equation (the default).
 - `SensibleEnthalpy(; Tref, T_limits=nothing)`: solves the sensible enthalpy `he` and derives the temperature
-  `T`; for `WeaklyCompressible` and `Compressible` flows with `SIMPLE`-family algorithms.
+  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In a two-phase flow it solves
+  the temperature of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `InternalEnergy(; Tref, T_limits=nothing)`: the same with the internal energy.
 - `TotalEnergy()`: the total energy of the density-based `Godunov` algorithm.
 - `Conduction()`: heat conduction in a `ConductingSolid`, solving `T`.
@@ -231,7 +233,8 @@ Physics(
 A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
 takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
 equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
-which MULES takes as `Su + Sp α`. Writing a new source is described in the contributor guide
+which MULES takes as `Su + Sp α`; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
+surface, balanced with the surface tension. Writing a new source is described in the contributor guide
 ([Implementing new sources](@ref)).
 
 ### Rotating zones
@@ -256,6 +259,44 @@ Physics(
 
 ```@docs; canonical=false
 RotatingZone
+```
+
+## Heat, melting and evaporation in two-phase flows
+---
+
+`energy = SensibleEnthalpy(Tref=...)` gives a `VOF` or `DriftFlux` flow an energy equation. Each phase then needs `cp` and
+`kappa`, numbers or laws of `T`; with `VOF`, `mu` may be a law too. The equation is solved for the temperature, so the
+schemes, solver, boundary conditions and sources go under `T`; it conserves the enthalpy the phases carry, latent heat
+included, and a uniform temperature stays uniform while phases of unequal `cp` move. A few `outer_loops` couple it to the
+flow. `T` takes no `Bounded` scheme.
+
+A phase melts with `melting=Melting(T_solidus=..., T_liquidus=..., L=...)`. `f_l` is its liquid fraction and
+`alpha_solid` the fraction of each cell its solid fills. The source `MushyZoneDarcy(C=...)` of `U` holds the solid still.
+`Evaporation(phase; ...)`, given in the `models` of a `VOF` flow, takes mass and latent heat from the surface of a phase and pushes on it with
+the recoil of the vapour; the gas expands, so the domain needs an opening.
+
+```julia
+steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=30.0,
+    melting=Melting(T_solidus=1650.0, T_liquidus=1700.0, L=2.7e5))
+argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
+Physics(
+    time = Transient(),
+    flow = VOF(gravity=(0.0, -9.81, 0.0)),
+    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    energy = SensibleEnthalpy(Tref=300.0),
+    sources = (U=MushyZoneDarcy(C=1e8),),
+    models = (Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),),
+    domain = mesh_dev
+)
+```
+
+`examples/2D_laser_melting.jl` adds a laser traced ray by ray over the surface
+(`examples/laser_ray_tracer.jl`), a model written as in the contributor guide.
+
+```@docs; canonical=false
+Melting
+MushyZoneDarcy
+Evaporation
 ```
 
 ## Learned models and training data
@@ -330,7 +371,7 @@ sim = Simulation(
 ```
 
 - **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
-- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) and of compressible flows (`SensibleEnthalpy`, `InternalEnergy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
+- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) and of compressible and two-phase flows (`SensibleEnthalpy`, `InternalEnergy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
 - **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
 - **The coupling.** `Partitioned(iterations=n)` solves the regions up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`. One pass is enough for a steady run, which converges both together. In a transient run the imbalance left at the end of a step is an error in the energy exchanged: give enough iterations for `rtol` to be met, and follow it with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
 

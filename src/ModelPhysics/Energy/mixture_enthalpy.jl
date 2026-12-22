@@ -16,7 +16,8 @@ fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, pre
     rhoh=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
     kf=work_field(FaceScalarField; units=SI.conductivity), _melt_fields(m.melting)...)
 _melt_fields(::Nothing) = (;)
-_melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),)
+_melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),
+    alpha_solid=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false))
 dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :k, :mdotf, :alpha_flux, :nutf)
 slot(::MixtureEnthalpy) = AfterMomentum()
 
@@ -50,7 +51,15 @@ function derived!(m::Bound{<:MixtureEnthalpy})
     interpolate!(m.Tface)
 end
 melt_fraction!(::Nothing, m) = nothing
-melt_fraction!(melting, m) = ((; f_l, T) = m; foreach_cell(i -> f_l[i] = liquid_fraction(melting, T[i]), f_l))
+# the liquid fraction of the phase that melts, and the fraction of the cell its solid fills
+function melt_fraction!(melting, m)
+    (; f_l, alpha_solid, T, alpha) = m
+    first = melting_phase(m.mixture) == 1
+    foreach_cell(f_l) do i
+        f_l[i] = liquid_fraction(melting, T[i])
+        alpha_solid[i] = phase_fraction(first, alpha[i])*(1 - f_l[i])
+    end
+end
 
 # κ between the cells and its turbulent part, of the cₚ of the phases (no eddy carries latent heat along ∇T)
 function diffusivity!(m::Bound{<:MixtureEnthalpy})

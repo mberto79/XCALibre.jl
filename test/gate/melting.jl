@@ -2,6 +2,7 @@
 # energy, conduction across the interface, the Stefan problem, the mushy zone, restart. On cuda and mpi one row per kernel family.
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
+include(pkgdir(XCALibre, "examples", "laser_ray_tracer.jl"))
 import XCALibre.ModelPhysics as MP
 
 errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
@@ -130,4 +131,83 @@ TB.name === :cpu && @testset "ConjugateHeat joins a two-phase region to a solid:
         law=ConjugateHeat(), rtol=1e-10),), coupling=Partitioned(iterations=50), runtime=Runtime(iterations=5, dt=1e9), output=nothing))
     q = 100/(0.1/30 + 0.1/3)
     @test collect(sim.interfaces[1].flux) ≈ [-0.01q, 0.01q] rtol=1e-6
+end
+
+metal_of(sim, flip) = flip ? 1 .- values_of(sim, :alpha) : values_of(sim, :alpha)
+
+# NEW SECTION: the mushy zone
+
+TB.name === :cpu && @testset "MushyZoneDarcy: its coefficient, whichever phase melts" begin
+    test_source(MushyZoneDarcy(C=1e6); field=:U, case=() -> metal_box(TB; iterations=1, melting=STEEL, T=1670.0))
+    C(f, solid) = XCALibre.ModelFramework.source(MushyZoneDarcy(C=1e6), 1, (f_l=[f], solid=[solid]), nothing)[2]
+    @test C(1.0, 0.0) == 0 && C(0.0, 1.0) ≈ -1e9 && C(0.5, 0.3*0.5) ≈ -1e6*0.3*0.25/0.126
+end
+
+@testset "a solid column stays, a molten one falls (gas first: $flip)" for flip ∈ on_device((false, true), 1:1)
+    fall(T) = (sim = run!(two_phase(TB; T, flip, melting=STEEL, iterations=20, sources=(U=MushyZoneDarcy(C=1e8),)));
+        maximum(norm.(host_cells(TB, sim.region.domain, sim[:U])) .* metal_of(sim, flip)))
+    @test fall(1600.0) < 1e-5 && fall(1750.0) > 0.05
+end
+
+# NEW SECTION: evaporation
+
+const POOL = (; STILL..., mesh=SQUARE, alpha=x -> x[2] < 0.05, T=3300.0)
+steel_vapour(; kw...) = Evaporation(:metal; T_boiling=3100.0, L=6.1e6, molar_mass=0.056, kw...)
+
+@testset "evaporation: the flux of a flat surface, the metal loses what evaporates, the gas makes room, T of no latent heat (gas first: $flip)" for flip ∈ on_device((false, true), 1:1)
+    sim = two_phase(TB; POOL..., flip, open=(:top,), dt=1e-6, iterations=5, outer_loops=2, models=(steel_vapour(L=1e-9, p_boiling=2e6),))
+    pₛ = 2e6 # without latent heat the vapour pressure is that of boiling
+    m, lost = sim.region.domain, 0.0
+    V = gather_cells(TB, m, m.cell_volume)
+    metal() = 7000.0*sum(metal_of(sim, flip) .* V)
+    XCALibre.Driver.start_run!(sim)
+    start = metal()
+    for step ∈ 1:5
+        XCALibre.Driver.step!(sim)
+        rate = sum(values_of(sim, :mdot_ev) .* V)
+        step == 1 && @test rate ≈ 0.1*0.82*pₛ*sqrt(0.056/(2π*8.314462618*3300)) rtol=1e-4
+        lost += rate*1e-6
+    end
+    @test start - metal() ≈ lost rtol=1e-8
+    @test lost > 1e-4 && all(a -> -1e-10 <= a <= 1 + 1e-10, values_of(sim, :alpha))
+    @test all(T -> isapprox(T, 3300; rtol=1e-8), values_of(sim, :T))
+end
+
+TB.name === :cpu && @testset "the recoil of the vapour raises the pressure in the metal; the latent heat cools the surface" begin
+    pₛ = 101325*exp(6.1e6*0.056/8.314462618*(1/3100 - 1/3300))
+    for flip ∈ (false, true)
+        sim = run!(two_phase(TB; POOL..., flip, iterations=3, models=(steel_vapour(accommodation=0.0),)))
+        p = values_of(sim, :p)
+        @test p[1] - p[end] ≈ 0.54pₛ rtol=1e-3
+        @test maximum(norm.(values_of(sim, :U))) < 1e-3
+    end
+    cool(TF, model) = values_of(run!(two_phase(TB; POOL..., mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), float_type=TF), open=(:top,),
+        dt=1e-6, iterations=5, models=(model,))), :T)
+    cooled = cool(Float64, steel_vapour())
+    @test argmin(cooled) ∈ 25:32 && maximum(cooled) < 3300 + 1e-6
+    @test cool(Float64, At(BeforeFlow(), steel_vapour())) == cooled
+    @test cool(Float32, steel_vapour()) ≈ cooled rtol=1e-5
+    @test occursin("the phases of the material are", errmsg(() -> two_phase(TB; POOL..., iterations=1, models=(Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),))))
+end
+
+TB.name === :cpu && @testset "Evaporation keeps the contract; its sources join the user's, scoped with the model" begin
+    test_model(steel_vapour(), () -> metal_box(TB; POOL..., open=(:top,), dt=1e-6, iterations=4, models=(steel_vapour(),)))
+    physics = metal_box(TB; POOL..., iterations=1, models=(steel_vapour(),), sources=(T=ProportionalTo(:k),))[1]
+    @test XCALibre.Simulate.case_sources(physics).T == (ProportionalTo(:k), ProportionalTo(:mdot_ev, -6.1e6))
+    @test sources(Scoped(:a, steel_vapour()), physics).T == ProportionalTo(:mdot_ev_a, -6.1e6)
+    @test occursin("needs the flow VOF", errmsg(() -> two_phase(TB; POOL..., iterations=1, models=(steel_vapour(),), flow=DriftFlux(; STILL...))))
+end
+
+# NEW SECTION: the laser of the examples
+
+@testset "rays in a V-groove of half angle $(θ)°: $bounces reflections each, absorbed and escaped power add up ($TF)" for (θ, bounces, TF) ∈
+        on_device([(45, 2, Float64), (30, 3, Float64), (45, 2, Float32)], [2])
+    s(x) = abs(x[1] - 0.05)*cosd(θ) - (x[2] - 0.02)*sind(θ) # the distance into the metal
+    laser = LaserRayTracer(power=1e3, spot_radius=0.004, position=t -> (0.06, 0.1, 0.0), direction=(0, -1, 0), absorptivity=0.3, rays=200)
+    sim = XCALibre.Driver.start_run!(two_phase(TB; STILL..., mesh=test_mesh_2d(64, 64; lengths=(0.1, 0.1), float_type=TF), iterations=1,
+        alpha=x -> clamp(0.5 + s(x)/0.005, 0, 1), models=(laser,)))
+    absorbed = sum(values_of(sim, :q_laser) .* 0.01/64^2)
+    escaped = sim[:escaped_power][]
+    @test absorbed + escaped ≈ 1e3 rtol=1e4eps(TF)
+    @test escaped ≈ 1e3*0.7^bounces rtol=1e4eps(TF)
 end

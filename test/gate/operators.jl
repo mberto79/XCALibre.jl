@@ -1078,3 +1078,37 @@ if TB.name === :cpu
         @test stress_part(U_eqn).cell === nuc && region.equations == [U_eqn]
     end
 end
+
+# NEW SECTION: the facets of an interface and sums by cell
+
+@testset "interface facets: the area, place and normal of a plane, also across periodic patches, gathered on every rank" begin
+    host = test_mesh_2d(7, 6; jitter=0.15)
+    mesh = backend_mesh(TB, host; periodic_patches=((:bottom, :top),))
+    y = [x[2] for x ∈ host.cell_centre]
+    φ, ∇φ, X = ScalarField(mesh), VectorField(mesh), mesh.cell_centre
+    foreach_cell(i -> φ[i] = 0.5 - (X[i][2] - 0.45), φ) # a plane at 0.45 and the jump of the seam
+    foreach_cell(i -> ∇φ[i] = SVector(0.0, X[i][2] < 0.9 && X[i][2] > 0.1 ? -1.0 : 1.0, 0.0), φ)
+    facets = interface_facets(mesh)
+    @test length(gather!(mesh, interface_facets!(mesh, facets, ∇φ.x, ∇φ))) == 0 # no surface
+    interface_facets!(mesh, facets, φ, ∇φ)
+    mine = length(facets)
+    @test all(>(0), Array(facets.cell))
+    gather!(mesh, facets)
+    centre, normal, area = map(Array, (facets.centre, facets.normal, facets.area))
+    plane = findall(n -> n[2] > 0, normal)
+    @test count(>(0), Array(facets.cell)) == mine && length(facets) == length(area)
+    @test sum(area[plane]) ≈ 1 && all(k -> centre[k][2] ≈ 0.45, plane)
+    @test sum(area) ≈ 2 && all(k -> k ∈ plane || abs(centre[k][2]) < 0.1, eachindex(area)) # the cells at the bottom see the top's below
+end
+
+@testset "sum_by_cell! adds in the order of the entries, whatever the backend; cell 0 is left out" begin
+    mesh = is_distributed(TB) ? test_mesh_2d(5, 5) : backend_mesh(TB, test_mesh_2d(5, 5))
+    q, U = ScalarField(mesh), VectorField(mesh)
+    cell = Int32[(7k^2) % 26 for k ∈ 1:4000]
+    value = [sin(k)*10.0^(k % 9) for k ∈ 1:4000]
+    on(x) = copyto!(similar(mesh.cell_volume, eltype(x), length(x)), x)
+    sum_by_cell!(q, on(cell), on(value))
+    sum_by_cell!(U, on(cell), on([SVector(v, -v, 0.0) for v ∈ value]))
+    expected = [foldl(+, value[cell .== c]; init=0.0) for c ∈ 1:25]
+    @test Array(q.values) == expected && Array(U.y.values) == -expected
+end

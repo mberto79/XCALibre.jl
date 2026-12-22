@@ -115,3 +115,24 @@ function Calculate.shared_nodes(dm::DistributedMesh)
     nodes = Dict(r => i for (i, r) ∈ enumerate(sort!(unique(slot))))
     (ids=Adapt.adapt(_get_backend(dm), _get_int(dm).(ids)), slots=Int[nodes[slot[place[first(keys_of[i])]]] for i ∈ ids], n=length(nodes))
 end
+
+# NEW SECTION: lists of every rank
+
+# the facets of all ranks in rank order, the cells of the others 0
+function Calculate.gather!(dm::DistributedMesh, facets::InterfaceFacets)
+    comm = getfield(dm, :comm)
+    (; centre, normal, area, cell) = facets
+    counts = MPI.Allgather(length(cell), comm)
+    mine = Array(cell)
+    foreach(list -> _gather_list!(list, counts, comm), (centre, normal, area))
+    all = zeros(eltype(mine), sum(counts))
+    first = sum(view(counts, 1:MPI.Comm_rank(comm)); init=0)
+    copyto!(all, first + 1, mine, 1, length(mine))
+    copyto!(resize!(cell, length(all)), all)
+    facets
+end
+function _gather_list!(list, counts, comm)
+    all = Vector{eltype(list)}(undef, sum(counts))
+    MPI.Allgatherv!(Array(list), MPI.VBuffer(all, counts), comm)
+    copyto!(resize!(list, length(all)), all)
+end

@@ -387,6 +387,54 @@ InterfaceBalance
 other_side
 ```
 
+## Components with ports
+---
+
+A part of a system that is not meshed (an engine cycle, a pump, a battery pack) is a *component*: a small model of your own that reads averages at patches of the regions and gives them conditions. It is given in `components`, and an `Interface` joins each of its *ports* to a patch:
+
+```julia
+sim = Simulation(
+    regions = (air = (air, numerics),),
+    components = (core = EngineCore(),), # ports :inlet and :nozzle
+    interfaces = (
+        intake = Interface(:air => :compressor_face, :core => :inlet; law=FlowPort(), map=Averaged(weight=MassFlux())),
+        exhaust = Interface(:core => :nozzle, :air => :nozzle; law=FlowPort(), map=Averaged())
+    ),
+    runtime = Runtime(iterations=1000)
+)
+```
+
+- **The law** says what crosses the port. `FlowPort()` joins a flow: the component reads `p`, `p0`, `T`, `T0`, the turbulence fields, the mass flow `mdot` and the flow of total enthalpy `H`, and sets a pressure (or with `control=:mass_flow` the mass flow) and the total temperature. `ConjugateHeat()` joins a wall: the component sets a temperature `T` and a conductance `h` and reads the heat flow `Q`. Neither patch takes a condition of its own for the fields the law couples.
+- **The map** `Averaged(; weight)` averages over the patch, by area or by mass flux. What a component sets is a number, or a function of the position for a profile.
+- **The order** of the interface is that of the flow: every flux is positive from its first side to its second. An outflow of the region is `:air => :face, :core => :inlet`, an inflow `:core => :nozzle, :air => :nozzle`.
+- **The coupling.** The components are updated at the start of each coupling pass, then the regions are solved. A steady run is converged once the regions, the residuals of the components and the imbalance of every interface are. `Interface(...; relax=0.5)` damps a coupling that oscillates.
+
+The named values of a component are read as fields are, `sim[:core => :mdot]`; they and its residuals are written to `postProcessing/core/values.csv`, and a restart takes them up. How to write a component is described in the contributor guide ([Components](@ref)); `examples/3D_nacelle_engine_core.jl` has a nacelle with a rotating fan around an engine core.
+
+```@docs; canonical=false
+Averaged
+FlowPort
+```
+
+## Radiation and outer walls
+---
+
+`ExternalWall` is the condition of a wall that loses heat to surroundings the case does not solve, by convection and radiation. `SurfaceRadiation` is a component that exchanges radiation between surfaces of one region or several across a transparent gap. The heat it gives each face, `:q_rad`, is added by the condition of the surface: `ConjugateHeat(extra_flux=:q_rad)` where the surface is an interface, `ExternalWall(...; extra_flux=:q_rad)` elsewhere:
+
+```julia
+sim = Simulation(
+    regions = (gas = (gas, gas_numerics), liner = (liner, liner_numerics)),
+    components = (radiation = SurfaceRadiation(patches=(:gas => :hot_wall, :gas => :liner), emissivity=(0.9, 0.7), T_environment=300.0),),
+    interfaces = (wall = Interface(:gas => :liner, :liner => :inner; law=ConjugateHeat(extra_flux=:q_rad)),),
+    runtime = Runtime(iterations=1000)
+)
+```
+
+```@docs; canonical=false
+SurfaceRadiation
+ExternalWall
+```
+
 ## Boundary conditions
 ---
 

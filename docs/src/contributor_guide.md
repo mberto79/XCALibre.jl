@@ -193,6 +193,28 @@ coupled_flux(law::Contact, side, face, data) = (data.other.T[face.patch_index] -
 test_interface(Contact(0.1)) # on two conducting slabs
 ```
 
+The flux a law gives a name with `flux_name` is a column of `InterfaceBalance`. A law that also works at the port of a component says with `sends(law, side)` what a `PortSide` gives, and with `maps(law) = (Averaged,)` that it works at ports only (`FlowPort` in `src/ModelPhysics/4_flow_port.jl`).
+
+## Components
+
+A model without a mesh that is coupled to patches of the regions is an `AbstractComponent` (`?AbstractComponent` has the contract, `docs/templates/component_template.jl` is a template that runs). It has the contract of a model: a parameter struct, `fields`, `setup`, `update!`, `residuals`. Beside them it names its `ports`, which it reads and sets in `update!`:
+
+```julia
+struct Pump{T} <: AbstractComponent
+    head::T # rise of the total pressure over the density (m²/s²)
+end
+ports(::Pump) = (:suction, :discharge)
+function update!(pump::Bound{<:Pump})
+    (; suction, discharge) = pump
+    set!(suction; mdot=discharge.mdot)                 # FlowPort(control=:mass_flow)
+    set!(discharge; p0=suction.p0 + pump.params.head)  # FlowPort()
+end
+```
+
+It runs on the host, once per coupling pass before the regions, with the same inputs on every rank. State it keeps between passes is a `ScalarSpec` of its `fields`, which checkpoints keep, or needs `checkpoint_state` and `restore_state!`. `begin_step!` starts a time step, `max_dt` limits it.
+
+A component that needs the faces of a patch rather than averages names the patches among its ports, `ports(c) = (:gas => :liner, :disc => :rim)`. It reads them in `component.patches` and gives data per face with a `PatchFieldSpec`, which a boundary condition reads with [`on_patch`](@ref) among its dependencies; `SurfaceRadiation` is an example. `XCALibre.Testing.test_component` runs a component in a case and checks its contract, that it repeats after `restore!` and that a restart continues it.
+
 ## Time-step control
 ---
 

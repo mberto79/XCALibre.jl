@@ -21,6 +21,12 @@ end
 cf_scalar(x, t, i) = 0.2*x[2] + t
 cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 
+# as a solid region binds it, and the fields it reads there
+const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
+    ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
+solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
+read_by(bc) = bc isa ExternalWall ? solid_fields(CT_MESH) : (;)
+
 # every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
     FixedTemperature(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
@@ -28,7 +34,7 @@ const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), Di
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
-    Robin(:left; a=2.0, b=0.5, value=1.5))
+    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL)
 const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry)
 _vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
     (hasproperty(bc, :value) && bc.value isa AbstractVector)
@@ -42,7 +48,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
         if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition)) # the law of an interface: test_interface
     for bc ∈ BC_KINDS
-        test_bc(bc; vector=_vector_kind(bc), float_types=(Float64,))
+        test_bc(bc; vector=_vector_kind(bc), fields=read_by(bc), float_types=(Float64,))
     end
     test_bc(Symmetry(:left); vector=false, float_types=(Float32,))
     test_bc(InletOutlet(:left, [1.0, 0.0, 0.0]); float_types=(Float32,))

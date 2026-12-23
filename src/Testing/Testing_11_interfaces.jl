@@ -40,7 +40,7 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
             _interface_checks(c.condition, mesh(s.bound))
         end
         @test sim.log.tested.imbalance[end] <= rtol
-        @test isapprox(i.flux[1], -i.flux[2]; rtol=10rtol, atol=floatmin())
+        @test all(((q, q_other),) -> isapprox(q, -q_other; rtol=10rtol, atol=floatmin()), i.fluxes)
         turned = run(reverse(sides))
         same(x, y) = all(map((a, b) -> isapprox(a, b; rtol=100rtol, nans=true), _arrays(x), _arrays(y)))
         @test all(sides) do (region, _)

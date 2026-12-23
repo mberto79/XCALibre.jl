@@ -125,7 +125,7 @@ function compressible_start!(solver)
     prime_face_nut!(model, config.boundaries, clock.time)
     derived!(solver)
     foreach(ModelPhysics.diffusivity!, solver.models)
-    grad!(gradU) # for the stress term of the first iteration
+    corrected_gradients!(solver) # for the stress term of the first iteration
     nothing
 end
 
@@ -171,7 +171,7 @@ function iterate!(solver::Bound{<:SteadyCompressible})
     # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
     params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, boundaries.U)
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
 
     last_pass(solver) || return nothing
     update_models!(solver, AfterFlow())

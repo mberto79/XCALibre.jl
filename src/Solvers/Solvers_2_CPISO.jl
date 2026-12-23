@@ -98,7 +98,7 @@ function iterate!(solver::Bound{<:CPISO})
         face_density!(solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
     # energy after pressure, with continuity's density and mass flux
     update_models!(solver, AfterMomentum())
 

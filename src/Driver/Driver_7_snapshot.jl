@@ -22,14 +22,15 @@ Base.show(io::IO, s::Snapshot) = print(io, "Snapshot(step=", s.state.clock.step,
 
 What `sim` carries from one step to the next besides its fields, one entry per component: the clock,
 the schedules, the monitors, by region its algorithm and equations (`checkpoint_state` of each) and log, by interface
-its log and the state of its law, and the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
+its log and the state of its law, by component its values, state and log, and the sizes of the series files (`log.txt`, `residuals.csv`, monitor files).
 """
 function run_state(@nospecialize(sim::Simulation))
     c = sim.clock
     (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
         regions=(; (r.region.name => region_state(r) for r ∈ sim.runs)...),
-        interfaces=(; (i.name => checkpoint_state(i) for i ∈ sim.interfaces)...), files=_file_sizes(sim))
+        interfaces=(; (i.name => checkpoint_state(i) for i ∈ sim.interfaces)...),
+        components=(; (c.name => checkpoint_state(c) for c ∈ sim.components)...), files=_file_sizes(sim))
 end
 region_state(@nospecialize(r::RegionRun)) = (; algorithm=checkpoint_state(r.algorithm), equations=_equations_state(r.region.equations),
     log=checkpoint_state(r.log), _boundaries_state(boundary_states(region_boundaries(r.region)))...)
@@ -75,6 +76,7 @@ function restore!(@nospecialize(sim::Simulation), s::Snapshot)
         sim.monitors, st.monitors)
     foreach(restore_region!, sim.runs, st.regions)
     foreach(restore_state!, sim.interfaces, st.interfaces)
+    foreach(restore_state!, sim.components, st.components)
     _cut_back!(sim, st.files)
     _restore_status!(sim, st.status)
     sim
@@ -109,9 +111,10 @@ end
 # NEW SECTION. State of the algorithm and of the log
 
 # the state of each part `setup` returned (a time-step control); equations are kept by the region
-function checkpoint_state(b::Bound)
+checkpoint_state(b::Bound) = parts_state(b, keys(getfield(b, :parts)))
+function parts_state(b, of)
     parts = getfield(b, :parts)
-    names = Tuple(k for k ∈ keys(parts) if !(parts[k] isa AbstractBoundEquation) && checkpoint_state(parts[k]) !== nothing)
+    names = Tuple(k for k ∈ of if !(parts[k] isa AbstractBoundEquation) && checkpoint_state(parts[k]) !== nothing)
     isempty(names) ? nothing : NamedTuple{names}(map(k -> checkpoint_state(parts[k]), names))
 end
 restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))

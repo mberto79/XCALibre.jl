@@ -165,6 +165,10 @@ Solve.global_sum!(v, dm::DistributedMesh) = copyto!(v, Solve.global_sum(Array(v)
 Solve.global_min(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, min, getfield(dm, :comm)))
 Simulate.allreduce(dm::DistributedMesh, op, x) = (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(x, op, getfield(dm, :comm)))
+function Simulate.allgather(dm::DistributedMesh, xs)
+    parts, rank = _allgather(xs, getfield(dm, :comm)), MPI.Comm_rank(getfield(dm, :comm))
+    reduce(vcat, parts), sum(length, view(parts, 1:rank); init=0) .+ eachindex(xs)
+end
 Simulate.rank_broadcast(dm::DistributedMesh, x, root) = MPI.bcast(x, getfield(dm, :comm); root=root - 1)
 Solve.n_owned_cells(dm::DistributedMesh) = getfield(dm, :partition).n_owned
 

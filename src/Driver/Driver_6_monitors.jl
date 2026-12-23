@@ -194,6 +194,7 @@ function _bind_monitors(monitors, sim)
     owned = map(m -> _owned(m, sim), _monitor_list(monitors))
     default(r) = !isnothing(sim.output) && _courant_default(r.algorithm.dt_control) && !any(((m, o),) -> m isa Courant && o === r, owned)
     owned = (owned..., (Courant() => r for r ∈ sim.runs if default(r))...)
+    isnothing(sim.output) || (owned = (owned..., (ComponentValues(c) => sim for c ∈ sim.components if has_values(c))...))
     files = map(((m, o),) -> series_file(m, _folder(sim, o)), owned)
     allunique(files) || throw(ArgumentError("two monitors are named " *
         "$(first(splitext(basename(first(f for f ∈ files if count(==(f), files) > 1))))) (their file and stop_when name): give one `name=`"))
@@ -344,7 +345,8 @@ function _watch!(monitors, stops)
 end
 
 # whether a stop is met: the residuals (Converged()) or the series of a monitor
-met(::Converged{Nothing}, sim) = all(r -> converged(r.log), sim.runs) && all(i -> converged(i.log), sim.interfaces)
+met(::Converged{Nothing}, sim) = all(r -> converged(r.log), sim.runs) && all(i -> converged(i.log), sim.interfaces) &&
+    all(settled, sim.components)
 function met(c::Converged{Symbol}, sim)
     v = _column(sim, c)
     length(v) >= c.window || return false

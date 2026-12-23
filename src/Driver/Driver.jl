@@ -11,9 +11,9 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays, _flat
 using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
-import XCALibre.ModelFramework: units, setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract
-using XCALibre.ModelFramework: Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
-    allocate, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
+import XCALibre.ModelFramework: units, setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, convergence
+using XCALibre.ModelFramework: AbstractComponent, ScalarSpec, PatchFieldSpec, NamedValue, ports, Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
+    allocate, _pairs, set!, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, PredictedScheme, MultistageScheme, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source,
     previous_levels, AlphaScheme, step_alphas, advance, stage_tableau, n_stages, tableau, next_rate, first_fraction, old_sum, OldSum
 using XCALibre.Solve
@@ -22,10 +22,9 @@ using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
 import XCALibre.Simulate: first_pass, last_pass, is_root
-using XCALibre.Simulate: InterfaceSide, bind_interface!, send!, send_initial!, flux_sums, imbalance, sides_state, restore_sides!
+using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!
 using XCALibre.Mesh: Conformal
 using XCALibre.Equations
-using XCALibre.Equations: convergence
 import XCALibre.Equations: advance!
 using XCALibre.ModelPhysics: Physics, declare, Steady, prescribed
 using XCALibre.ModelFramework: params
@@ -52,5 +51,6 @@ include("Driver_9_describe.jl")
 include("Driver_10_physics.jl")
 include("Driver_11_time_step.jl")
 include("Driver_12_interfaces.jl")
+include("Driver_13_components.jl")
 
 end

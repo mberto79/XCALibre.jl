@@ -63,7 +63,7 @@ _component_names(name, W::StateField, stats) = keys(W.fields)
 # moves the solves of this iteration from the equations into the log; returns false on a non-finite residual
 function record!(log::RunLog, solver, step::Int)
     finite = _record_equations!(log, step, log.equations...)
-    _record_residuals!(log, merge(residuals(solver), map(residuals, solver.models)...), step) && finite
+    mapfoldl(part -> _record_residuals!(log, part, step), &, (solver, solver.models...)) && finite
 end
 
 _record_equations!(log, step) = true
@@ -98,10 +98,10 @@ function _record_equation!(log::RunLog{F}, step, e) where F
     ok
 end
 
-function _record_residuals!(log::RunLog{F}, r::NamedTuple, step) where F
+function _record_residuals!(log::RunLog{F}, part, step) where F
     ok = true
-    for (name, v) ∈ pairs(r)
-        s = _series!(log, name, zero(F))
+    for (name, v) ∈ pairs(residuals(part))
+        s = _series!(log, name, convergence(part, name))
         push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, F(NaN)); push!(s.iterations, 0)
         if ok && !isfinite(v)
             ok = false

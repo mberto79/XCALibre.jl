@@ -1,4 +1,4 @@
-export allreduce, is_root, surface_integral, Area, MassFlux
+export allreduce, allgather, is_root, surface_integral, Area, MassFlux
 
 # NEW SECTION. Reductions over ranks, public to monitors, models, sources and boundary conditions
 
@@ -23,6 +23,15 @@ Base.broadcast(r::Region, x; root::Integer=1) = rank_broadcast(domain(r), x, roo
 Base.broadcast(r::Region, x::Number; root::Integer=1) = rank_broadcast(domain(r), x, root)
 Base.broadcast(r::Region, x::NTuple{N,Any}; root::Integer=1) where N = rank_broadcast(domain(r), x, root)
 rank_broadcast(domain, x, root) = x
+
+"""
+    allgather(region, xs) -> (all, mine)
+
+The vectors `xs` of the ranks of `region` joined in rank order, the same on every rank, and the range of those of this
+rank in it. Every rank must call it.
+"""
+allgather(r::Region, xs) = allgather(domain(r), xs)
+allgather(domain, xs) = xs, eachindex(xs)
 
 """
     is_root(region)

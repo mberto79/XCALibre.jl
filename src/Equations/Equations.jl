@@ -19,7 +19,7 @@ using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: solve_from_zero!, residual
 import XCALibre.Discretise: patch_flux
-import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
+import XCALibre.ModelFramework: find_term, convergence, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: _each, _face_buffer, wall_distance_config, normal_distance!

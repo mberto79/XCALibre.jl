@@ -37,12 +37,15 @@ const surface_tension = Dimension(1, 0, -2)
 const heat_flux = Dimension(1, 0, -3)
 const acceleration = Dimension(0, 1, -2)
 const force = Dimension(1, 1, -2)
+const power = Dimension(1, 2, -3)
+const heat_capacity = Dimension(1, 2, -2, -1)
+const heat_transfer_coefficient = Dimension(1, 0, -3, -1)
 
 Base.:^(d::Dimension, n::Integer) = Dimension(d.exponents .* n)
 Base.:*(a::Dimension, b::Dimension) = Dimension(a.exponents .+ b.exponents)
 Base.:/(a::Dimension, b::Dimension) = Dimension(a.exponents .- b.exponents)
 const symbols = ("kg", "m", "s", "K", "mol", "A", "cd")
-const names = (force => "N", force*distance => "N*m", pressure => "Pa", Dimension(1, 2, -3) => "W")
+const names = (force => "N", force*distance => "N*m", pressure => "Pa", power => "W")
 # named (N, Pa), else base units as a fraction: `m^2/s`, `kg/(m*s)`
 function Base.show(io::IO, d::Dimension)
     d == dimensionless && return print(io, "-")
@@ -222,14 +225,16 @@ ScalarSpec(T::Type=Float64) = ScalarSpec{T}()
 
 """
     PatchFieldSpec(patch, T=Float64)
+    PatchFieldSpec(patches, T=Float64)
 
 Declares face data a model owns on the faces of one boundary patch (a radiative heat flux on a wall):
-a vector with one value per face of `patch`, held by name in the registry.
+a vector with one value per face of `patch`, held by name in the registry. A component gives the patches it faces,
+`(:gas => :liner, :disc => :rim)`, and has a vector for each.
 """
-struct PatchFieldSpec{T}
-    patch::Symbol
+struct PatchFieldSpec{T,P}
+    patch::P
 end
-PatchFieldSpec(patch::Symbol, T::Type=Float64) = PatchFieldSpec{T}(patch)
+PatchFieldSpec(patch, T::Type=Float64) = PatchFieldSpec{T,typeof(patch)}(patch)
 
 # a named value: one number for every rank, read in kernels as the number
 mutable struct NamedValue{T}
@@ -254,10 +259,7 @@ registry kind (`FieldSpec`, `ScalarSpec`, `PatchFieldSpec`).
 """
 allocate(::FieldSpec{F}, mesh) where F = F(mesh)
 allocate(::ScalarSpec{T}, mesh) where T = NamedValue(zero(_value_type(T, mesh)))
-function allocate(s::PatchFieldSpec{T}, mesh) where T
-    b = mesh.boundaries[boundary_index(mesh.boundaries, s.patch)]
-    KernelAbstractions.zeros(_active_backend(mesh), _value_type(T, mesh), length(b.IDs_range))
-end
+allocate(s::PatchFieldSpec{T}, mesh) where T = KernelAbstractions.zeros(_get_backend(mesh), _value_type(T, mesh), length(patch_ids(mesh, s.patch)))
 # Float64 and an SVector without its element type take the value type of the simulation
 _value_type(::Type{Float64}, mesh) = value_type(mesh)
 _value_type(::Type{SVector{N}}, mesh) where N = SVector{N,value_type(mesh)}

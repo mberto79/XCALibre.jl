@@ -177,7 +177,7 @@ function bind_model(model, region)
             "of the region owns: give one of them a scope, Scoped(:name, model)"))
         region.declarations[n] = spec
     end
-    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], mesh(region)), keys(own)))
+    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], domain(region)), keys(own)))
     # a named value or patch field is no field of the region: read by name all the same
     foreach(n -> haskey(region.fields, n) || share!(region, n, mine[n]), keys(own))
     deps = map(d -> _dependency(d, region, model), reads(model))

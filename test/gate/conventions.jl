@@ -164,9 +164,9 @@ end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
 # the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template =
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template, component_template =
     Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
-    Module(:model_template), Module(:pde_template), Module(:source_template)
+    Module(:model_template), Module(:pde_template), Module(:source_template), Module(:component_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end
@@ -214,6 +214,9 @@ end
 
 CPU_RUN && @testset "source template runs" begin
     Base.include(source_template, joinpath(TEMPLATES, "source_template.jl"))
+end
+CPU_RUN && @testset "component template runs" begin
+    Base.include(component_template, joinpath(TEMPLATES, "component_template.jl"))
 end
 
 # three solves per pass are logged as one entry per step, with the iterations of all three; the step reports the

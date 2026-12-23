@@ -287,3 +287,21 @@ function _face_source(e::HeEnergy, m, name)
     gas, T = ModelFramework.params(m.material), m.energy.T
     :he, (ef, cell) -> temperature(e, gas, ef, T[cell])
 end
+
+# NEW SECTION: a gas along an isentrope; `nothing`, a fluid of constant density with its pressure over it
+
+@inline enthalpy(gas::EnergyOf, T) = energy(_enthalpy_of(gas), gas.material, T)
+@inline _enthalpy_of(gas) = SensibleEnthalpy(gas.energy.Tref, nothing)
+@inline specific_heat(gas::EnergyOf, T) = oftype(T, value_at(gas.material.cp, (T,), 1))
+
+# pressure and temperature after the enthalpy changes by dh at constant entropy: to the total state with dh = U²/2, from it
+# with dh = -U²/2; the heat capacity at the mean temperature
+@inline isentropic(::Nothing, p, T, dh) = (p + dh, T)
+@inline function isentropic(gas::EnergyOf, p, T, dh)
+    T₂ = adiabatic(gas, T, dh)
+    p*(T₂/T)^(specific_heat(gas, (T + T₂)/2)/oftype(T, _R(gas.material))), T₂
+end
+@inline adiabatic(gas::EnergyOf, T, dh) = temperature(_enthalpy_of(gas), gas.material, enthalpy(gas, T) + dh, T)
+# the kinetic energy of the flow from T0, at most that of a sonic one
+@inline subsonic(::Nothing, T0, K) = K
+@inline subsonic(gas, T0, K) = (c = specific_heat(gas, T0); γ = _gamma(c, oftype(c, _R(gas.material))); min(K, c*T0*(γ - 1)/(γ + 1)))

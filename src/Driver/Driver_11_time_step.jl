@@ -253,19 +253,21 @@ function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
         monitor=!explicit(A), dt=s.region.clock.dt, scheme=time_scheme(s.region.numerics, true))
 end
 
-# the step after this one, the smallest the regions allow
+# the step after this one, the smallest the regions and components allow
 function next_time_step!(sim::Simulation)
     foreach(r -> _launched(() -> next_time_step!(r.algorithm), r), sim.runs)
-    share_time_step!(sim.runs)
+    share_time_step!(sim.runs, sim.components)
 end
 # a control without a Courant or error criterion does not grow its step, so only its limits count
 _holds_step(c::TimeStepControl) = isnothing(c.mode) || !isempty(c.criteria) || !isnothing(c.error)
-function share_time_step!(runs)
-    length(runs) == 1 && return nothing
+function share_time_step!(runs, components=())
+    limits = [Float64(max_dt(m)) for c ∈ components for m ∈ step_limits(c.model)]
+    length(runs) == 1 && isempty(limits) && return nothing
     controls = [(r.algorithm.dt_control, r.region.models) for r ∈ runs if !isnothing(r.algorithm.dt_control)]
     isempty(controls) && return nothing
     held = [c.dt for (c, _) ∈ controls if _holds_step(c)]
     dt = minimum(isempty(held) ? [c.dt for (c, _) ∈ controls] : held)
+    dt = oftype(dt, minimum(limits; init=Float64(dt)))
     for (c, model) ∈ controls
         set_time_step!(c, dt)
         _limit_dt!(c, model)
@@ -310,6 +312,7 @@ function _accept_step!(e::ErrorControl, sim, before, tries)
     evaluate_at!(c, s)
     foreach((r, states) -> _launched(() -> restart_boundaries!(r.region, states), r), sim.runs, before.boundaries)
     foreach((i, state) -> restore_sides!(i.sides, state), sim.interfaces, before.interfaces)
+    foreach((k, state) -> (restore_values!(k, state); begin_step!(k.model)), sim.components, before.components)
     false
 end
 note_error!(e::ErrorControl, error, dt) = ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, dt); nothing)
@@ -328,9 +331,10 @@ error_control(sim::Simulation) = error_control(first(sim.runs).algorithm)
 error_control(s::Bound) = _error_control(s.dt_control)
 _error_control(::Nothing) = nothing
 _error_control(c::TimeStepControl) = c.error
-# what a step changes, for one that may be taken again: the states of the boundary conditions and of the interfaces
+# what a step changes, for one that may be taken again: the states of the boundary conditions, interfaces and components
 retry_state(sim) = isnothing(error_control(sim)) ? nothing :
-    (boundaries=[deepcopy(boundary_states(region_boundaries(r.region))) for r ∈ sim.runs], interfaces=[deepcopy(sides_state(i.sides)) for i ∈ sim.interfaces])
+    (boundaries=[deepcopy(boundary_states(region_boundaries(r.region))) for r ∈ sim.runs], interfaces=[deepcopy(sides_state(i.sides)) for i ∈ sim.interfaces],
+        components=[deepcopy(component_state(c)) for c ∈ sim.components])
 
 # NEW SECTION: steady runs
 

@@ -278,18 +278,20 @@ function _outward_face_signs(face_nodes, area_vectors, centres)
     return signs, true
 end
 
-function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
-    area_vector = SVector{3, TF}(0, 0, 0)
-    n_nodes = length(nIDs)
-    @inbounds for i in 1:n_nodes
-        inext = i == n_nodes ? 1 : i + 1
-        point = nodes[nIDs[i]].coords
-        next_point = nodes[nIDs[inext]].coords
-        area_vector += ((point - apex) × (next_point - apex))/TF(2)
+# of the polygon through the n points `point(i)`, by the triangles they form with `apex`
+@inline function area_vector(point::F, n, apex::SVector{3, TF}) where {F,TF<:Real}
+    vector = zero(apex)
+    for i in 1:n
+        vector += ((point(i) - apex) × (point(i == n ? 1 : i + 1) - apex))/TF(2)
     end
+    vector
+end
 
-    area = norm(area_vector)
-    normal = area > zero(TF) ? area_vector/area : SVector{3, TF}(0, 0, 0)
+function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
+    n_nodes = length(nIDs)
+    vector = area_vector(i -> (@inbounds nodes[nIDs[i]].coords), n_nodes, apex)
+    area = norm(vector)
+    normal = area > zero(TF) ? vector/area : SVector{3, TF}(0, 0, 0)
     centre_sum = SVector{3, TF}(0, 0, 0)
     projected_area = zero(TF)
     @inbounds for i in 1:n_nodes

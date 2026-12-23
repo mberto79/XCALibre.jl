@@ -1,4 +1,4 @@
-export orient_faces!, compute_geometry!, radial_direction, tangential, edge_normal, cell_normals!, extent_along
+export orient_faces!, compute_geometry!, radial_direction, circumferential_direction, tangential, edge_normal, cell_normals!, extent_along
 
 # NEW SECTION. Face orientation
 
@@ -237,6 +237,8 @@ _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
 @inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis
 @inline radial_direction(r, a) = (ρ = tangential(r, a); iszero(ρ) ? ρ : normalize(ρ))
+# the unit direction of a rotation about the unit axis `a`
+@inline circumferential_direction(r, a) = a × radial_direction(r, a)
 
 """
     cell_normals!(n, mesh)

@@ -75,7 +75,7 @@ function iterate!(solver::Bound{<:Coupled})
     correct_mass_flux!(ṁ, p_eqn, solver.config.boundaries.U)
     @. mdotf = ṁ
     anchor!(mesh, p, pref)
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
     seconds = device_time(U) - t0
     foreach((e, r) -> keep_stats!(e, r, iterations, reduction, reduction ≤ rtol, seconds), (U_eqn, p_eqn), residuals)
 

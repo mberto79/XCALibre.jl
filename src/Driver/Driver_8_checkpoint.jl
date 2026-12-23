@@ -474,6 +474,9 @@ end
 # run_state as written, in the types of this simulation's; schedules continue from the restored clock
 function _state(@nospecialize(sim), raw, meta; solvers=true)
     t = run_state(sim)
+    here, there = keys(t.components), keys(get(raw, "components", (;)))
+    issetequal(String.(here), there) || throw(ArgumentError("restart: the checkpoint holds the components $(join(there, ", ")), " *
+        "this simulation $(join(here, ", "))"))
     clock = _from(t.clock, _entry(raw, :clock), meta)
     due = map(d -> _due_after(d, clock), sim.due)
     ms = _entry(raw, :monitors)
@@ -482,10 +485,10 @@ function _state(@nospecialize(sim), raw, meta; solvers=true)
     monitors = map((s, r, m) -> (; due=_due_after(s.due, clock), state=_from(m.state, _entry(r, :state), meta),
         series=_from(m.series, _entry(r, :series), meta)), sim.monitors, Tuple(ms), t.monitors)
     # solver state and the values an interface received belong to a partition
-    written(s, d) = NamedTuple{keys(s)}(map(k -> k ∈ (:equations, :received) && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
+    written(s, d) = NamedTuple{keys(s)}(map(k -> k ∈ (:equations, :received, :fresh) && !solvers ? s[k] : _from(s[k], _entry(d, k), meta), keys(s)))
     named(k) = NamedTuple{keys(t[k])}(map(n -> written(t[k][n], _entry(_entry(raw, k), n)), keys(t[k])))
     (; status=_from(t.status, _entry(raw, :status), meta), clock, due, monitors, regions=named(:regions),
-        interfaces=named(:interfaces), files=_from(t.files, _entry(raw, :files), meta))
+        interfaces=named(:interfaces), components=named(:components), files=_from(t.files, _entry(raw, :files), meta))
 end
 
 # the next due point after `clock`, as due! leaves it at a step; a point passed is not due again

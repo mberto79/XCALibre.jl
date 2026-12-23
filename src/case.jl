@@ -86,7 +86,7 @@ _material_hint(flow) = "Newtonian(...)"
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false, name=:main)
     Simulation(; regions=(name = (model, config), ...), interfaces=(name = Interface(...), ...),
-        coupling=Partitioned(), runtime, settings...)
+        components=(name = component, ...), coupling=Partitioned(), runtime, settings...)
 
 Binds the case: creates the fields of every part of `model` on its mesh, applies `config.initial`, binds the
 boundary conditions and sets up the algorithm (`config.algorithm`, or `default_algorithm(model)`); `run!(sim)`
@@ -100,21 +100,25 @@ temperature).
 `regions` gives several cases that run together, each a `(model, config)` with its own mesh, fields, numerics and
 algorithm, solved in the order given: all steady or all transient, with one clock and the smallest time step they
 allow. `interfaces` couple their patches ([`Interface`](@ref)) and `coupling` ([`Partitioned`](@ref)) sets how often the
-regions are solved in a step. A field or patch that several regions have is named with its region, `sim[:solid => :T]`,
+regions are solved in a step. `components` are models without a mesh ([`AbstractComponent`](@ref)) whose ports the interfaces
+join to patches, `Interface(:fluid => :outlet, :core => :inlet; law, map=Averaged())`; they are updated at the start of each
+coupling pass. A field or patch that several regions have is named with its region, `sim[:solid => :T]`,
 `Forces(:fluid => :wall)`; each region writes to a folder of its name; `petsc_options` may give the options of each
 region under its name.
 """
 Driver.Simulation(model::Physics, numerics::Configuration; name::Symbol=:main, settings...) =
     Simulation(; regions=NamedTuple{(name,)}(((model, numerics),)), settings...)
-function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), coupling=Partitioned(), runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
+function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), components::NamedTuple=(;), coupling=Partitioned(), runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false)
     runtime === nothing && throw(ArgumentError("give the run settings, `Simulation(model, config; runtime=Runtime(...))`"))
     _check_regions(regions)
-    _check_interfaces(interfaces, regions)
+    _check_components(components, regions)
+    _check_interfaces(interfaces, regions, components)
     with(UNIT_BIND => UnitBind(strict_units)) do
         runtime, output, checkpoint = map(to_si, (runtime, output, checkpoint), (nothing, nothing, nothing), ("`runtime`", "`output`", "`checkpoint`"))
         interfaces = NamedTuple{keys(interfaces)}(map(i -> to_si(i, nothing, "the interfaces"), values(interfaces)))
+        components = NamedTuple{keys(components)}(map(c -> to_si(c, nothing, "the components"), values(components)))
         model = first(first(regions))
         TF = value_type(model.domain)
         clock = Clock(TF; dt=host_dt(runtime, TF))
@@ -124,12 +128,19 @@ function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), co
         # every region's fields are made before the conditions that read those of another
         models = NamedTuple{keys(regions)}(map(name -> in_region(() -> declare_region(first(regions[name]), last(regions[name]).boundaries), name), keys(regions)))
         joined = [name => _sides(name, i, models) for (name, i) ∈ pairs(interfaces)]
+        faced = map(c -> [Simulate.FacedPatch(region, patch, models[region].domain, ModelPhysics.physics_fields(models[region]))
+            for (region, patch) ∈ Driver.faced_patches(c)], components)
+        on_patch(spec, region) = in_region(() -> ModelFramework.allocate(spec, models[region].domain), region)
+        foreach((c, ps) -> Driver.patch_fields!(c, ps, on_patch), components, faced)
+        patches = Iterators.flatten((Iterators.flatten(ss for (_, ss) ∈ joined), faced...))
         runs = Driver.RegionRun[in_region(name) do
-            bind_region(name, models[name], last(regions[name]), clock, [s for (_, ss) ∈ joined for s ∈ ss if s.region === name];
+            bind_region(name, models[name], last(regions[name]), clock, [s for s ∈ patches if s isa Simulate.RegionPatch && s.region === name];
                 runtime, output, options=(; petsc_options=_petsc_options(petsc_options, name, regions)), launch=launch[name])
         end for name ∈ keys(regions)]
-        interfaces = [in_region(() -> Driver.BoundInterface(name, sides, interfaces[name]), first(sides).region) for (name, sides) ∈ joined]
-        sim = Simulation(runs; runtime, interfaces, coupling, transient=model.time isa Transient, runtime.control.outer_loops, output,
+        interfaces = [in_region(() -> Driver.BoundInterface(name, sides, interfaces[name]), Simulate.patch_side(sides).region) for (name, sides) ∈ joined]
+        components = [Driver.ComponentRun(name, c, Simulate.Port[p for (_, ss) ∈ joined for p ∈ ss if p isa Simulate.Port && p.component === name],
+            faced[name], first(models).domain, clock) for (name, c) ∈ pairs(components)]
+        sim = Simulation(runs; runtime, interfaces, components, coupling, transient=model.time isa Transient, runtime.control.outer_loops, output,
             monitors=_monitors_in_si(monitors, dims), progress, directory, checkpoint, restart, overwrite)
         output === nothing || foreach(_attach_state!, runs)
         warn_mixed_temperatures()
@@ -202,40 +213,72 @@ end
 
 # NEW SECTION: interfaces
 
-function _check_interfaces(interfaces, regions)
-    isempty(interfaces) || length(regions) > 1 || _refuse("an interface joins two regions: give `regions` with both")
+function _check_interfaces(interfaces, regions, components)
+    isempty(interfaces) || length(regions) + length(components) > 1 || _refuse("an interface joins two regions: give `regions` with both")
     foreach(_check_name, keys(interfaces))
-    shared = intersect(keys(interfaces), keys(regions))
-    isempty(shared) || _refuse("$(first(shared)) names a region and an interface: regions and interfaces share one set of names")
+    shared = intersect(keys(interfaces), (keys(regions)..., keys(components)...))
+    isempty(shared) || _refuse("$(first(shared)) names an interface and a region or component: they share one set of names")
     for (name, i) ∈ pairs(interfaces)
         i isa Interface || _refuse("the interface $name is an `Interface(:region => :patch, :region => :patch; law)`, got $(typeof(i))")
-        for (region, patch) ∈ i.sides
-            haskey(regions, region) || _refuse("the interface $name joins the region $region, which the case does not have: it has " *
-                join(keys(regions), ", "))
+        for (part, place) ∈ i.sides
+            haskey(regions, part) && continue
+            haskey(components, part) || _refuse("the interface $name joins the region $part, which the case does not have: it has " *
+                join((keys(regions)..., keys(components)...), ", "))
+            place ∈ Driver.port_names(components[part]) || _refuse("the interface $name joins the port $place of $part, whose ports are " *
+                join(Driver.port_names(components[part]), ", "))
         end
+        at_ports = count(((part, _),) -> haskey(components, part), i.sides)
+        at_ports == 2 && _refuse("the interface $name joins two ports: give the two components as one")
+        at_ports == 1 && !(i.map isa Averaged) && _refuse("the interface $name joins a patch to a port: give `map=Averaged()`")
+        at_ports == 1 && isnothing(i.law) && _refuse("the interface $name joins a patch to a port, which takes a law")
+        at_ports == 0 && i.map isa Averaged && _refuse("the interface $name joins two patches, which Averaged() does not do yet: match " *
+            "their faces with `map=Conformal()`, or put a component between them")
+        isnothing(i.law) || any(M -> i.map isa M, Simulate.maps(i.law)) || _refuse("the interface $name: $(nameof(typeof(i.law))) does not work " *
+            "with $(nameof(typeof(i.map)))(), only with $(join(("$(nameof(M))()" for M ∈ Simulate.maps(i.law)), ", ")), at the port of a component")
         allunique(first.(i.sides)) || _refuse("the interface $name joins two patches of the region $(first(first(i.sides))): connect them, " *
             "`Periodic(a, b)`, or give two regions")
+    end
+    joined = [side for i ∈ values(interfaces) for side ∈ i.sides]
+    for (name, c) ∈ pairs(components), port ∈ Driver.port_names(c)
+        n = count(==(name => port), joined)
+        n == 1 || _refuse((n == 0 ? "no interface joins" : "$n interfaces join") * " the port $port of the component $name: give one " *
+            "`Interface(:region => :patch, :$name => :$port; law, map=Averaged())`")
+    end
+end
+
+function _check_components(components, regions)
+    foreach(_check_name, keys(components))
+    shared = intersect(keys(components), keys(regions))
+    isempty(shared) || _refuse("$(first(shared)) names a region and a component: they share one set of names")
+    for (name, c) ∈ pairs(components)
+        c isa AbstractComponent || _refuse("the component $name is an AbstractComponent, got $(typeof(c))")
+        for (region, patch) ∈ Driver.faced_patches(c)
+            haskey(regions, region) || _refuse("the component $name faces $(repr(region => patch)), of no region of the case: it has " *
+                join(keys(regions), ", "))
+            b = [b.name for b ∈ Driver._boundaries(first(regions[region]).domain)]
+            patch ∈ b || _refuse("the component $name faces $(repr(region => patch)); the patches there are $(join(b, ", "))")
+        end
     end
 end
 
 # the two sides of an interface, their conditions still to bind
-_sides(name, i::Interface, models) = Simulate.join_sides!(map((1, 2), i.sides) do k, (region, patch)
-    m = models[region]
-    Simulate.InterfaceSide(name, k, region, patch, i.law, m.domain, ModelPhysics.physics_fields(m))
+_sides(name, i::Interface, models) = Simulate.join_sides!(map((1, 2), i.sides) do k, (part, place)
+    haskey(models, part) || return Simulate.Port(name, k, part, place, i.law, i.map)
+    m = models[part]
+    names = isnothing(i.law) ? () : Tuple(first(Simulate.face_source(m, f)) for f ∈ Simulate.coupled_fields(i.law, m))
+    Simulate.InterfaceSide(name, k, part, place, i.law, i.relax, m.domain, ModelPhysics.physics_fields(m), names)
 end...)
 
 # the conditions of a region with those of the interfaces on it, for the variables that solve the coupled fields
 function _with_interfaces(boundaries, model, sides)
     given = boundaries
-    for s ∈ sides, field ∈ (isnothing(s.law) ? () : Simulate.coupled_fields(s.law))
-        name = first(Simulate.face_source(model, field))
-        push!(s.names, name)
+    for s ∈ sides, (k, name) ∈ (s isa Simulate.InterfaceSide ? pairs(s.names) : ())
         bcs = get(given, name, AbstractBoundary[])
         any(bc -> hasproperty(bc, :patch) && bc.patch === s.patch, bcs) && _refuse("the interface $(s.interface) gives `$name` on " *
             "the patch $(s.patch) of the region $(s.region): remove the condition the case has there")
-        side = Simulate.Side{s.index,name}()
+        side = Simulate.side_type(s, k)
         law = Driver._on_ranks(() -> Simulate.bind_side(s.law, side, model, Discretise.PatchView(model.domain, s.faces)), model.domain, "the interface $(s.interface)")
-        given = merge(given, NamedTuple{(name,)}(([bcs...; Simulate.InterfaceCondition(s.patch, law, side)],)))
+        given = merge(given, NamedTuple{(name,)}(([bcs...; Simulate.InterfaceCondition(s.patch, law, side, Val(Simulate.sends(law, Simulate.side_type(s.other, k))))],)))
     end
     given
 end
@@ -276,6 +319,13 @@ bind_parts(bc, name, m) = bc
 bind_parts(bc::FixedTemperature, name, m) =
     name === ModelPhysics.energy_variable(params(m.energy)) ?
         FixedTemperature(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material))) : bc
+function bind_parts(bc::ModelPhysics.ExternalWall, name, m)
+    solved = first(Simulate.face_source(m, :T))
+    name === solved || _refuse("ExternalWall$(_on(bc)) is a condition of `$solved` in this region, not of `$name`")
+    at = Discretise.PatchView(m.domain, bc)
+    own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), params(m.material), at), m.domain, "ExternalWall$(_on(bc))")
+    ModelPhysics.ExternalWall(bc.patch, bc.value, bc.extra_flux, own)
+end
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 
 # the dimension of each field the parts of a declared model own, by name

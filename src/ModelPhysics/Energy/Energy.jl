@@ -25,6 +25,7 @@ include("he_energy.jl")
 include("mixture_enthalpy.jl")
 include("Conduction.jl")
 include("conjugate_heat.jl")
+include("surface_radiation.jl")
 
 
 

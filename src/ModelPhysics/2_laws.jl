@@ -53,9 +53,7 @@ function integral(law::AbstractLaw, a, b)
     F*h
 end
 
-const GL_NODES, GL_WEIGHTS = let J = SymTridiagonal(zeros(16), [k/sqrt(4k^2 - 1) for k ∈ 1:15]), E = eigen(J)
-    Tuple(E.values), Tuple(2 .* E.vectors[1, :].^2)
-end
+const GL_NODES, GL_WEIGHTS = map(Tuple, gauss_legendre(16))
 
 # b with integral(law, a, b) = y for a positive law: Newton from `guess`, halving a step that would leave x > 0,
 # until the residual (quadrature round-off) or the step is at round-off; a converged guess is returned unchanged

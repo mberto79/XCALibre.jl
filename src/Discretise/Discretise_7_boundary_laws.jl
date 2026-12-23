@@ -1,4 +1,4 @@
-export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue
+export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
 export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, connects, foam_patch_type
 
 # NEW SECTION: responses
@@ -52,12 +52,25 @@ struct DiffusiveFlux{Q} <: BoundaryResponse
 end
 
 """
-    Tangential()
+    Tangential(uₙ=0)
 
-On a vector field the face value is the owner value without its normal component; on a scalar it
+On a vector field the face value is the owner value with the normal component `uₙ` in place of its own; on a scalar it
 is the owner value, with an inflow treated explicitly.
 """
-struct Tangential <: BoundaryResponse end
+struct Tangential{T} <: BoundaryResponse
+    uₙ::T
+end
+Tangential() = Tangential(false)
+
+"""
+    Directed(d)
+
+On a vector field the face value has the direction `d` and the normal component of the owner value: a flow that enters under a
+pressure.
+"""
+struct Directed{V} <: BoundaryResponse
+    d::V
+end
 
 """
     LaggedValue()
@@ -102,6 +115,7 @@ function boundary_law end
 on the velocity).
 """
 impermeable(bc) = false
+impermeable(r::Tangential) = iszero(r.uₙ)
 
 """
     upwind_biased(scheme)
@@ -172,9 +186,9 @@ end
     (a - ϕ, b)
 end
 @inline lower_bounded(bc, ::Tangential, face, ϕ, φ::AbstractScalarField, i) = (zero(ϕ), zero(ϕ))
-@inline function lower_bounded(bc, ::Tangential, face, ϕ, U::AbstractVectorField, i)
+@inline function lower_bounded(bc, r::Tangential, face, ϕ, U::AbstractVectorField, i)
     n = face.normal
-    vn = ((@inbounds U[face.cell])⋅n)*n
+    vn = ((@inbounds U[face.cell])⋅n - r.uₙ)*n
     (zero(ϕ), ϕ*pick(vn, i))
 end
 
@@ -182,14 +196,15 @@ end
 @inline owner(φ, face, i) = pick((@inbounds φ[face.cell]), i)
 
 # response level: implicit diffusion, Γ the face diffusivity and σ the term's sign
+@inline diffusive_coefficient(σ, Γ, face) = σ*(-(Γ*face.area/face.delta))
 @inline function lower(::Laplacian, r::Value, face, σ, Γ, φ, i)
-    ap = σ*(-(Γ*face.area/face.delta))
+    ap = diffusive_coefficient(σ, Γ, face)
     ap, ap*pick(r.value, i)
 end
 @inline lower(::Laplacian, r::Gradient, face, σ, Γ, φ, i) = (zero(Γ), -σ*Γ*face.area*pick(r.g, i))
 @inline lower(::Laplacian, r::DiffusiveFlux, face, σ, Γ, φ, i) = (zero(Γ), -σ*pick(r.q, i)*face.area)
 @inline function lower(::Laplacian, ::LaggedValue, face, σ, Γ, φ, i)
-    ap = σ*(-(Γ*face.area/face.delta))
+    ap = diffusive_coefficient(σ, Γ, face)
     ap, ap*owner(φ, face, i)
 end
 @inline function lower(::Laplacian, r::Mixed, face, σ, Γ, φ, i)
@@ -197,9 +212,9 @@ end
     σ*(-coeff*r.a), σ*(-coeff*pick(r.v, i))
 end
 @inline lower(::Laplacian, ::Tangential, face, σ, Γ, φ::AbstractScalarField, i) = (zero(Γ), zero(Γ))
-# full coefficient on the diagonal for dominance; the deferred tangential value cancels at convergence
-@inline function lower(::Laplacian, r::Tangential, face, σ, Γ, U::AbstractVectorField, i)
-    ap = σ*(-(Γ*face.area/face.delta))
+# full coefficient on the diagonal for dominance; the deferred face value cancels at convergence
+@inline function lower(::Laplacian, r::Union{Tangential,Directed}, face, σ, Γ, U::AbstractVectorField, i)
+    ap = diffusive_coefficient(σ, Γ, face)
     ap, ap*pick(face_value(r, (@inbounds U[face.cell]), face), i)
 end
 
@@ -215,12 +230,13 @@ end
     z = zero(ϕ)
     max(ϕ, z), -min(ϕ, z)*owner(φ, face, i)
 end
-# own component implicit on outflow; the other components and an inflow explicit
-@inline function lower(::Divergence, ::Tangential, face, ϕ, U::AbstractVectorField, i)
-    UP, n = (@inbounds U[face.cell]), pick(face.normal, i)
-    Uₜ, a = pick(tangential(UP, face.normal), i), one(n) - n^2
-    outflow, inflow = max(ϕ, zero(ϕ)), min(ϕ, zero(ϕ))
-    outflow*a, -inflow*Uₜ - outflow*(Uₜ - pick(UP, i)*a)
+@inline lower(::Divergence, r::Directed, face, ϕ, U::AbstractVectorField, i) =
+    (zero(ϕ), -ϕ*pick(face_value(r, (@inbounds U[face.cell]), face), i))
+# full coefficient on the diagonal on outflow, its deferred part cancels at convergence; an inflow explicit
+@inline function lower(::Divergence, r::Tangential, face, ϕ, U::AbstractVectorField, i)
+    UP = @inbounds U[face.cell]
+    Ub, outflow, inflow = pick(face_value(r, UP, face), i), max(ϕ, zero(ϕ)), min(ϕ, zero(ϕ))
+    outflow, -inflow*Ub - outflow*(Ub - pick(UP, i))
 end
 
 # NEW SECTION: face values
@@ -235,7 +251,8 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
 @inline face_value(r::Mixed, φP, face) = (d = face.delta; (r.v*d + r.b*φP)/(r.a*d + r.b))
 @inline face_value(::Union{DiffusiveFlux,LaggedValue}, φP, face) = φP
 @inline face_value(::Tangential, φP::Number, face) = φP
-@inline face_value(::Tangential, UP::SVector, face) = tangential(UP, face.normal)
+@inline face_value(r::Tangential, UP::SVector, face) = tangential(UP, face.normal) + r.uₙ*face.normal
+@inline face_value(r::Directed, UP, face) = (n = face.normal; (UP⋅n)/(r.d⋅n)*r.d)
 
 # a condition may override the face value of its response
 @inline face_value(bc, r, φP, face) = face_value(r, φP, face)
@@ -260,10 +277,10 @@ the owner-cell value; `nothing` where the response gives none, so the owner-cell
 """
 @inline normal_gradient(r::Value, φP, face) = (convert(typeof(φP), r.value) - φP)/face.delta
 @inline normal_gradient(r::Gradient, φP, face) = convert(typeof(φP), expand(r.g, φP))
-@inline normal_gradient(r::Mixed, φP, face) = (face_value(r, φP, face) - φP)/face.delta
+@inline normal_gradient(r::Union{Mixed,Directed}, φP, face) = (face_value(r, φP, face) - φP)/face.delta
 @inline normal_gradient(::LaggedValue, φP, face) = zero(φP)
 @inline normal_gradient(::Tangential, φP::Number, face) = zero(φP)
-@inline normal_gradient(::Tangential, UP::SVector, face) = (n = face.normal; -(UP⋅n)*n/face.delta)
+@inline normal_gradient(r::Tangential, UP::SVector, face) = (n = face.normal; (r.uₙ - UP⋅n)*n/face.delta)
 @inline normal_gradient(r, φP, face) = nothing
 # a condition may override it, as for its face value
 @inline normal_gradient(bc, r, φP, face) = normal_gradient(r, φP, face)
@@ -336,7 +353,7 @@ fixes_value(::AbstractNeumann) = false
 # change of the face flux of an assembled Laplacian (σ, face diffusivity Γ) after its solve, φ_prev the
 # cell values before it (kept only where a lagged value needs them); `nothing`: none
 @inline function boundary_flux(r::Value, face, σ, Γ, φP, φ_prev, adjustable)
-    ap = σ*(-(Γ*face.area/face.delta))
+    ap = diffusive_coefficient(σ, Γ, face)
     ap*(φP - r.value)
 end
 @inline boundary_flux(r::Gradient, face, σ, Γ, φP, φ_prev, adjustable) = σ*(Γ*face.area*r.g)
@@ -347,7 +364,7 @@ end
 end
 @inline function boundary_flux(::LaggedValue, face, σ, Γ, φP, φ_prev, adjustable)
     adjustable || return nothing
-    ap = σ*(-(Γ*face.area/face.delta))
+    ap = diffusive_coefficient(σ, Γ, face)
     ap*(φP - (@inbounds φ_prev[face.cell]))
 end
 @inline boundary_flux(r, face, σ, Γ, φP, φ_prev, adjustable) = nothing

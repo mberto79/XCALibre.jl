@@ -29,7 +29,7 @@ with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, 
     @test sim.status === :converged
     @test sort(a) ≈ sort(400 .- q/kappa[1]*x(0.5, 5)) rtol=1e-9
     @test sort(b) ≈ sort(300 .+ q/kappa[2]*x(0.3, 4)) rtol=1e-9
-    @test collect(sim.interfaces[1].flux) ≈ [-0.1q, 0.1q] rtol=1e-8 # through a patch of area 0.1
+    @test collect(sim.interfaces[1].fluxes.Q) ≈ [-0.1q, 0.1q] rtol=1e-8 # through a patch of area 0.1
     @test sim.log.wall.imbalance[end] <= 1e-10
 end
 
@@ -92,7 +92,7 @@ end
         (energy, kappa) ∈ on_device([(SensibleEnthalpy(Tref=288.15), 0.1), (SensibleEnthalpy(Tref=288.15), 400.0), (InternalEnergy(Tref=288.15), 1.0)], [1])
     sim = run!(coupled((fluid=duct(; energy), solid=plate(; kappa)), (heated=Interface(:fluid => :bottom, :solid => :top; law=ConjugateHeat(), rtol=1e-8),);
         iterations=400, coupling=Partitioned(iterations=3)))
-    Q = sim.interfaces[1].flux
+    Q = sim.interfaces[1].fluxes.Q
     T = cells(sim, :solid)[1:12] # the row on the heated side
     @test sim.status === :converged
     @test Q[1] ≈ -Q[2] rtol=1e-7

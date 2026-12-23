@@ -165,6 +165,13 @@ function pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, Ubcs; final=false)
     correct_velocity!(U, Hv, ∇p, rD)
 end
 
+# the gradients of the corrected flow, read by the models and the next momentum solve; the face values of ∇U are
+# momentum.Uf, which a condition of p may read (a total pressure)
+function corrected_gradients!((; gradU, ∇p))
+    grad!(gradU)
+    any(bc -> depends(bc) && !isdisjoint(values(reads(bc)), (:U, :Uf)), ∇p.bcs) && grad!(∇p)
+end
+
 ## VELOCITY CORRECTION
 
 # ghost U needs no exchange: Hv, ∇p and rD are exchanged and the update is pointwise

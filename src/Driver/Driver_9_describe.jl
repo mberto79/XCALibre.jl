@@ -28,14 +28,17 @@ function describe(sim::Simulation)
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
         threads=Threads.nthreads(), ranks=n_ranks(m), transient=sim.transient, outer_loops=sim.outer_loops,
-        (length(parts) == 1 ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
-            interfaces=[_describe_interface(i) for i ∈ sim.interfaces], monitors=[_data(s.monitor) for s ∈ sim.monitors if s.owner === sim]))...,
+        (length(parts) == 1 && isempty(sim.components) ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
+            interfaces=[_describe_interface(i) for i ∈ sim.interfaces], components=NamedTuple(c.name => _describe_component(c) for c ∈ sim.components),
+            monitors=[_data(s.monitor) for s ∈ sim.monitors if s.owner === sim]))...,
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
 end
 
-_describe_interface(i) = (; i.name, sides=[(; s.region, s.patch) for s ∈ i.sides], law=_data(i.law), i.log.rtol)
+_describe_interface(i) = (; i.name, sides=[NamedTuple{(:region, :patch)}(place(s)) for s ∈ i.sides], law=_data(i.law), i.log.rtol)
+_describe_component(c) = (; model=_data(c.model.params), ports=[repr(p) for p ∈ _ports(c.model.params)],
+    values=NamedTuple(n => _data(v[]) for (n, v) ∈ pairs(_values(c))))
 function _describe_region(sim, run)
     r = run.region
     m, n = mesh(r), r.numerics
@@ -136,6 +139,7 @@ function Base.show(io::IO, ::MIME"text/plain", d::Description)
             _show_region(io, row, r, x.transient)
         end
         foreach(i -> row("interface", "$(i.name) $(join(("$(s.region).$(s.patch)" for s ∈ i.sides), " - ")), $(something(_kind(i.law), "no law"))"), x.interfaces)
+        foreach(((name, c),) -> row("component", "$name $(_kind(c.model)), ports $(join(c.ports, ", "))"), pairs(x.components))
         row("monitors", _monitor_kinds(x))
     else
         _show_region(io, row, x, x.transient)

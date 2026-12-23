@@ -15,7 +15,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, Declared, InSI, to_si, Removed08
-import XCALibre.ModelFramework: units, fields, dependencies, setup, update!, derived!, advanced!, start!, slot, begin_step!, residuals, constants, source, sources
+import XCALibre.ModelFramework: units, fields, dependencies, setup, ports, set!, checkpoint_state, restore_state!, update!, derived!, advanced!, start!, slot, begin_step!, residuals, constants, source, sources
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
@@ -24,11 +24,11 @@ using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term
 using XCALibre.Simulate: old, mesh, declared_view
 import XCALibre.Equations: bound!
-using XCALibre.Discretise: CellPair, matrix_scheme, face_states, scaled, mean_value, traction, boundary_flux, patch_data
-import XCALibre.Discretise: state_flux, state_jacobian, explicit_flux
-using XCALibre.Discretise: CrossDiffusion, Increment, bounded
-using XCALibre.Simulate: AbstractInterfaceLaw, InterfaceCondition
-import XCALibre.Simulate: coupled_fields, boundary_laws, sends, sent, coupled_flux, flux_scale, bind_side, face_source
+using XCALibre.Discretise: PatchView, CellPair, matrix_scheme, face_states, scaled, mean_value, traction, boundary_flux, patch_data
+import XCALibre.Discretise: boundary_law, convert_value, state_flux, state_jacobian, explicit_flux
+using XCALibre.Discretise: CrossDiffusion, Increment, bounded, inlet_outlet
+using XCALibre.Simulate: allgather, values_on_patch, AbstractInterfaceLaw, InterfaceCondition, Side, PortSide
+import XCALibre.Simulate: coupled_fields, boundary_laws, sends, sent, coupled_flux, flux_name, flux_scale, bind_side, face_source, maps, needs, starts_from, port_flux
 using XCALibre.Calculate: interior_face_values!, zero_patch_cells!, viscous_work!
 import XCALibre.Calculate: grad!
 using XCALibre.Simulate
@@ -46,6 +46,7 @@ include("Energy/Energy.jl")
 include("3_phase_change.jl")
 
 include("Turbulence/Turbulence.jl")
+include("4_flow_port.jl")
 
 include("FluidProperties/FluidProperties.jl")
 

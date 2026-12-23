@@ -24,11 +24,8 @@ InletOutlet(name::Symbol) = InletOutlet(name, 0)
 dependencies(::Type{<:InletOutlet}) = (mdotf=:mdotf,)
 
 # one response type for both directions, so no Union reaches the kernel
-@inline function boundary_law(bc::InletOutlet, face, data, step)
-    T = _float(face)
-    inflow = (@inbounds data.mdotf[face.index]) < zero(T)
-    inflow ? Mixed(one(T), zero(T), bc.value) : Mixed(zero(T), one(T), zero(bc.value))
-end
+@inline boundary_law(bc::InletOutlet, face, data, step) = inlet_outlet((@inbounds data.mdotf[face.index]), bc.value)
+@inline inlet_outlet(flux::T, value) where T = flux < zero(T) ? Mixed(one(T), zero(T), value) : Mixed(zero(T), one(T), zero(value))
 
 fixes_value(::InletOutlet) = false
 foam_patch_type(::InletOutlet) = :inletOutlet

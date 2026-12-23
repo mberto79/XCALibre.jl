@@ -103,7 +103,7 @@ const FarField = NamedTuple{(:U,:p,:T),<:Tuple{Value,Value,Value}}
     # a stagnant ghost in backflow: the wall flux p n A would lock the pressure up
     c.U isa Outlet && return ghost_flux(s.scheme, g, face, c, laws, U ⋅ n <= zero(face.area) ? zero(U) : U)
     # the exact flux of an impermeable face: a mirrored ghost injects tangential momentum ∝ a ρ |U_t| at supersonic walls
-    (impermeable(c.U) || laws.U isa Tangential) && return pressure_flux(g.p[face.cell], n, face.area)
+    (impermeable(c.U) || impermeable(laws.U)) && return pressure_flux(g.p[face.cell], n, face.area)
     laws isa FarField && return far_field_flux(g, face, c, laws)
     Ub = face_value(c.U, laws.U, g.U, face)
     laws.U isa Value && abs(Ub ⋅ n) <= oftype(face.area, 1e-10) && return pressure_flux(g.p[face.cell], n, face.area)
@@ -168,7 +168,7 @@ end
     P, n, area = face.cell, face.normal, face.area
     o = zero(area)
     c.U isa Empty && return zero(SMatrix{5,5,typeof(area),25})
-    impermeable(c.U) || laws.U isa Tangential || return area*euler_jacobian(λ -> max(λ, o), gas_state(g, P), n, g.gamma)
+    impermeable(c.U) || impermeable(laws.U) || return area*euler_jacobian(λ -> max(λ, o), gas_state(g, P), n, g.gamma)
     vcat(SVector(o), area*n, SVector(o))*pressure_jacobian(g.U[P], g.gamma)'
 end
 

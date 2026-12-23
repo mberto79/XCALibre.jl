@@ -1,4 +1,4 @@
-export check_bc, dependencies, other_side, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
+export check_bc, dependencies, other_side, on_patch, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
 
 # NEW SECTION: the contract of a boundary condition
 
@@ -50,6 +50,18 @@ other_side(name::Symbol; interface=nothing) = OtherSide(name, interface)
 struct OtherSide
     field::Symbol
     interface::Union{Nothing,Symbol}
+end
+
+"""
+    on_patch(name; optional=false)
+
+In the `dependencies` of a boundary condition, `(q = on_patch(:q_rad),)`: the face data `name` that a component of the
+simulation owns on the patch (`PatchFieldSpec`), at a face `data.q[face.patch_index]`. Where none gives it: an error, or with `optional` `data.q === nothing`.
+"""
+on_patch(name::Symbol; optional=false) = OnPatch(name, optional)
+struct OnPatch
+    name::Symbol
+    optional::Bool
 end
 
 # per-patch storage of `bc`, made once at bind (`face_array(patch)`, `FeatureBuffer(patch, names)`) and added to its data
@@ -191,7 +203,9 @@ function resolve(f, fields, sides, bc, mesh, label)
     fields[f]
 end
 resolve(d::OtherSide, fields, sides, bc, mesh, label) = received!(sides, d, bc, mesh, label)
+resolve(d::OnPatch, fields, sides, bc, mesh, label) = patch_values!(sides, d, bc, label)
 function received! end
+function patch_values! end
 
 function _bind_data(bc, fields, mesh, name, owner, sides, gather)
     p = bc.patch

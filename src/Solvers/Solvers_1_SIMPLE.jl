@@ -106,7 +106,7 @@ function iterate!(solver::Bound{<:SIMPLEFamily})
 
     solve!(p_eqn; reference=pref)
     pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config.boundaries.U)
-    grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
+    corrected_gradients!(solver)
 
     if last_pass(solver)
         update_models!(solver, AfterFlow())

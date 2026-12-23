@@ -92,9 +92,10 @@ function _footer(sim)
 end
 # the first non-finite residual, `nothing` for none
 function _non_finite(sim)
-    i = findfirst(r -> r.log.non_finite !== nothing, sim.runs)
+    logged = (sim.runs..., sim.components...)
+    i = findfirst(r -> r.log.non_finite !== nothing, logged)
     i === nothing && return nothing
-    r = sim.runs[i]
+    r = logged[i]
     (; r.log.non_finite..., name=_logged(sim, r, r.log.non_finite.name))
 end
 
@@ -109,6 +110,7 @@ function _report!(sim)
         append!(vals, ((_logged(sim, r, n), v) for (n, v) ∈ now))
     end
     append!(vals, ((i.name, i.imbalance) for i ∈ sim.interfaces))
+    append!(vals, ((_logged(sim, x, n), v) for x ∈ sim.components for (n, v) ∈ _residuals_now(x.log, c.step)))
     if st.bar !== nothing
         sv = [(:iter, string(c.step))]
         sim.transient && append!(sv, ((:dt, string(c.dt)), (:time, string(c.time))))
@@ -160,8 +162,8 @@ end
 
 The outcome of a run as a `NamedTuple`: `status`, `iterations` (last step), `time`, `wall_time`,
 `residuals` (the latest of each logged quantity) and `non_finite` (where the first non-finite
-residual appeared, or `nothing`). With several regions `residuals` holds those of each region under its name.
+residual appeared, or `nothing`). With several regions or components `residuals` holds those of each under its name.
 """
 run_summary(sim::Simulation) = (; status=sim.status, iterations=sim.clock.step, time=sim.clock.time,
-    wall_time=time() - sim.state.wall0, residuals=length(sim.runs) == 1 ? latest(sim.log) :
-        NamedTuple(r.region.name => latest(r.log) for r ∈ sim.runs), non_finite=_non_finite(sim))
+    wall_time=time() - sim.state.wall0, residuals=length(sim.runs) == 1 && isempty(sim.components) ? latest(only(sim.runs).log) :
+        NamedTuple(r.name => latest(r.log) for r ∈ (sim.runs..., sim.components...)), non_finite=_non_finite(sim))

@@ -63,6 +63,9 @@ _with_comm(dm::DistributedMesh, comm) = DistributedMesh(getfield(dm, :mesh), get
 Mesh.connect(dm::DistributedMesh, pairs; kw...) = DistributedMesh(Mesh.connect(getfield(dm, :mesh), pairs; kw...),
     getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
 
+Mesh._with_values(dm::DistributedMesh, ::Type{T}) where T = DistributedMesh(with_value_type(getfield(dm, :mesh), T),
+    getfield(dm, :partition), getfield(dm, :procs), getfield(dm, :orig_cells), getfield(dm, :orig_faces), getfield(dm, :comm))
+
 Base.getproperty(dm::DistributedMesh, s::Symbol) =
     s in _DM_FIELDS ? getfield(dm, s) : getproperty(getfield(dm, :mesh), s)
 Base.propertynames(dm::DistributedMesh) =

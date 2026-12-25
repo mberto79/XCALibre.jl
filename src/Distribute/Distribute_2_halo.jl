@@ -19,7 +19,7 @@ end
 
 # index and buffer arrays follow the mesh's own arrays, so a mesh fixes its halo type before any exchange
 _halo_index(mesh, n) = similar(mesh.cell_nodes, n)
-_halo_buffer(mesh, n) = similar(mesh.cell_volume, n)
+_halo_buffer(mesh, n) = similar(mesh.cell_volume, value_type(mesh), n)
 _halo_type(mesh) = HaloExchange{value_type(mesh), typeof(_halo_index(mesh, 0)), typeof(_halo_buffer(mesh, 0))}
 
 # cuda_aware=false forces host staging on a GPU mesh (path comparison / non-aware MPI); the

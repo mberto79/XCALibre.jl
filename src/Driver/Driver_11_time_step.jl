@@ -102,7 +102,7 @@ end
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
         monitor::Bool=true, scheme=nothing)
     _check_mode(mode, criteria, limits, explicit)
-    TF = value_type(model.domain)
+    TF = float_type(model.domain)
     mesh = model.domain
     rate = ScalarField(mesh).values
     dt = TF(dt)
@@ -164,7 +164,8 @@ function _rates!(rate, criterion, model, mean)
     courant_rate!(rate, criterion, model)
     mesh = model.domain
     r = owned(mesh, rate)
-    global_max(maximum(r; init=zero(eltype(r))), mesh), mean ? global_sum(dot(r, owned(mesh, mesh.cells.volume)), mesh) : zero(eltype(r))
+    λ = plain(maximum(r; init=zero(eltype(r))))
+    global_max(λ, mesh), mean ? global_sum(plain(dot(r, owned(mesh, mesh.cells.volume))), mesh) : zero(λ)
 end
 
 
@@ -197,17 +198,17 @@ _terms_dt(ctrl, mode, mesh) = ctrl.dt
 _terms_dt(ctrl, a::LocalTimeStepping, mesh) = typeof(ctrl.dt)(_reduce_dt(a.turbulence_dt, ctrl.rate, ctrl.dt, mesh))
 
 _reduce_dt(::MinDt, dt_cell, dt_min, mesh) = dt_min
-_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(maximum(owned(mesh, dt_cell); init=zero(eltype(dt_cell))), mesh)
+_reduce_dt(::MaxDt, dt_cell, dt_min, mesh) = global_max(plain(maximum(owned(mesh, dt_cell); init=zero(eltype(dt_cell)))), mesh)
 function _reduce_dt(::MeanDt, dt_cell, dt_min, mesh)
     dt = owned(mesh, dt_cell)
-    sums = global_sum([sum(dt), length(dt)], mesh)
+    sums = global_sum([plain(sum(dt)), length(dt)], mesh)
     return sums[1] / sums[2]
 end
 
 _limit_dt!(ctrl, model) = _limit_dt!(ctrl, ctrl.limits, model)
 _limit_dt!(ctrl, ::Tuple{}, model) = nothing
 function _limit_dt!(ctrl, limits::Tuple, model)
-    dt_max = global_min(minimum(map(l -> max_time_step(l, model), limits)), model.domain)
+    dt_max = global_min(minimum(map(l -> plain(max_time_step(l, model)), limits)), model.domain)
     dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing
 end

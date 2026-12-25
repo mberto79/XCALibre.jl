@@ -107,12 +107,15 @@ end
 
 # the linear solver of a block matrix on `mesh`: Krylov.jl's, or PETSc's on a distributed mesh (Distribute)
 function block_solver(mesh, A::BlockMatrix, setup; label="", kwargs...)
-    check_block_setup(setup)
+    check_block_setup(mesh, setup)
     R = block_vector(A)
     BlockSolver(BlockJacobi(A), _workspace(setup.solver, R, eltype(A.rowptr)), R, _solve_name(setup, label))
 end
-check_block_setup(setup) = setup.preconditioner isa Jacobi && isnothing(setup.smoother) && setup.precision isa FullPrecision && !(setup.solver isa Richardson) ||
-    throw(ArgumentError("a System is solved with Cg(), Cgs(), Bicgstab() or Gmres(), Jacobi() (the inverse of the cell blocks), FullPrecision() and no smoother"))
+function check_block_setup(mesh, setup)
+    refuse_derivatives(mesh, "a System or an implicit state")
+    setup.preconditioner isa Jacobi && isnothing(setup.smoother) && setup.precision isa FullPrecision && !(setup.solver isa Richardson) ||
+        throw(ArgumentError("a System is solved with Cg(), Cgs(), Bicgstab() or Gmres(), Jacobi() (the inverse of the cell blocks), FullPrecision() and no smoother"))
+end
 
 # (Σ|b - A x|, Σ|a_ii x_i|) of each unknown over the first `n` cells, the local part of `scaled_residuals`; R = b - A x
 residual_sums!(s::BlockSolver, A, b, x) = block_residual!(s.R, A, b, x, length(A.diag_nz))

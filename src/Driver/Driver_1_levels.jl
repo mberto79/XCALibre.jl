@@ -219,7 +219,7 @@ function error_sums!(tl::TimeLevels, c::Clock, mesh)
         _step_error!(l, a, e, tl.scheme, step)
         map(xs -> sum(x -> _weighted_square(owned(mesh, x), owned(mesh, V)), xs), (l.source, l.q, l.q0))
     end
-    collect(typeof(step.dt), Iterators.flatten(sums))
+    collect(typeof(step.dt), Iterators.map(plain, Iterators.flatten(sums)))
 end
 _weighted_square(x, v) = isempty(x) ? zero(eltype(x)) : mapreduce((x, v) -> v*x^2, +, x, v) # a rank may own no cells
 # the largest over the Time terms of the ratio of their root mean squares, from the sums over the ranks

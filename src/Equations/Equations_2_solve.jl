@@ -40,12 +40,15 @@ end
 function _pass!(e, extra, reference)
     t0 = device_time(e.unknown)
     _corrector_pass!(e)
-    _assemble!(e, extra)
-    _component_system!(e, e.unknown, nothing, true; reference)
+    assemble_system!(e, extra; reference)
     stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
     stats
 end
+
+# the system that a scalar equation solves, with its conditions, reference value and relaxation
+assemble_system!(e::Equation{<:AbstractScalarField}, extra=(); kw...) =
+    (_assemble!(e, extra); _component_system!(e, e.unknown, nothing, true; kw...))
 
 function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
@@ -62,12 +65,12 @@ end
 _component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.seam, e, φ, dir))
 
 # the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
-function _component_system!(e, φ, dir, first; reference=nothing)
+function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.relaxation)
     m = e.mesh
     first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
     apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
     setReference!(e.seam, reference, 1)
-    _relax_matrix!(e, φ, dir)
+    _relax_matrix!(relaxation, e, φ, dir)
     cell_constraints!(e.eqn, e.bcs, m)
     first && _update_preconditioner!(e)
 end

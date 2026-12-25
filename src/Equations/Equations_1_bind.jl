@@ -151,7 +151,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     presolve = relaxation isa Explicit ? _like(unknown) : nothing
     reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
-    F = value_type(mesh)
+    F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
         NTuple{N,SolveStats{F}}[])
     e = Equation(name, unknown, eqn, seam, couplings, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
@@ -191,8 +191,22 @@ end
 # a distributed mesh); an explicit one has none
 function _system(::Nothing, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     eqn = ModelEquation(_model_kind(unknown), bound, _storage(storage, unknown, mesh, bcs, region), (), ())
+    linear_solver(value_type(mesh), eqn, mesh, solver, preconditioner, unknown, region; petsc_options, label=String(name))
+end
+# `eqn` with its solver and preconditioner, and what it solves through; a number type that carries derivatives has a
+# method of its own (ForwardDiff extension)
+function linear_solver(::Type, eqn, mesh, solver, preconditioner, unknown, region; kw...)
     eqn = _with_solver(mesh, eqn, solver, preconditioner, unknown, region)
-    eqn, wrap_eqn(eqn, mesh, solver; petsc_options, label=String(name))
+    eqn, wrap_eqn(eqn, mesh, solver; kw...)
+end
+# a scalar system for φ on the pattern of `eqn`, with a matrix and a right-hand side of its own in the number type of
+# `mesh`, and what it solves through
+function similar_system(eqn, φ, mesh, solver; petsc_options="", label="")
+    (; A, diag_nz, face_nz) = eqn.equation
+    pattern = Sparsity(with_values(A, zeros_like(_nzval(A), length(_nzval(A)), value_type(mesh))), diag_nz, face_nz)
+    model = Model{1,0}((Si(ConstantScalar(one(value_type(mesh))), φ),), ())
+    system = ModelEquation(_model_kind(φ), model, ScalarEquation(pattern, residual_scratch(mesh)), (), ())
+    linear_solver(value_type(mesh), system, mesh, solver, nothing, φ, nothing; petsc_options, label)
 end
 _system(::AbstractIntegrator, bound, unknown, mesh, bcs, region; kw...) =
     (ModelEquation(nothing, bound, nothing, (), ()), nothing)

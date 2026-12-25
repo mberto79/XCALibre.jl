@@ -25,10 +25,9 @@ Solves `K x = ws.r` from zero into `ws.x`. `direction!(z, q, r, ρ)` gives an ap
 function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
     (; x, r, Z, Q) = ws
     memory = size(Z, 2)
-    size_of(v) = sqrt(global_sum(dot(v, v), mesh))
     fill!(x, 0)
     images(q) = global_sum([dot(q, q), dot(q, r)], mesh)
-    ρ₀ = ρ = ρᵗ = size_of(r) # ρᵗ: the last one summed from r, the others follow from α
+    ρ₀ = ρ = ρᵗ = global_norm(r, mesh) # ρᵗ: the last one summed from r, the others follow from α
     iterations = 0
     while iterations < itmax && ρ > rtol*ρ₀
         k = iterations % memory # restart: the basis is dropped, the residual is kept
@@ -48,7 +47,7 @@ function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
         @. x += α*z
         @. r -= α*q
         ρ² = ρ^2 - α^2 # q is of norm one and orthogonal to the new r
-        ρ = ρ² > ρᵗ^2/100 ? sqrt(ρ²) : (ρᵗ = size_of(r))
+        ρ = ρ² > ρᵗ^2/100 ? sqrt(ρ²) : (ρᵗ = global_norm(r, mesh))
         iterations += 1
     end
     iterations, ρ/ifelse(ρ₀ > 0, ρ₀, one(ρ₀))

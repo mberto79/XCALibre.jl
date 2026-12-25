@@ -283,10 +283,10 @@ _laplacian_scheme(s) = _scheme(s)
 
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
-# initial one of x₀ independent of the solve
-function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component)
+# initial one of x₀ independent of the solve; `fresh=false`: the matrix is that of the last solve
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; fresh=true)
     res = residual(phiEqn, component)
-    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh)
     res, residual(phiEqn, component), iterations, converged
 end
 
@@ -586,6 +586,8 @@ global_any(flag::Bool, mesh) = flag
 
 # sum over ranks of a number or array (e.g. a patch integral): serial identity, Distribute reduces
 global_sum(v, mesh) = v
+# ‖v‖₂ over all ranks, `v` the owned part of an array
+global_norm(v, mesh) = sqrt(global_sum(dot(v, v), mesh))
 global_sum!(v, mesh) = v # an array of the backend, in place
 
 # minimum and maximum over ranks (e.g. a global time step): serial identity, Distribute reduces

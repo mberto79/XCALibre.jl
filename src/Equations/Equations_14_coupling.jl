@@ -40,13 +40,13 @@ end
 
 """
     product!(y, s::AssembledSystem, φ)
+    product!(y, eqn, φ)
 
-`y = A φ`, `A` the matrix of `s` and `φ` a field like its unknown with current ghost cells.
+`y = A φ`, `A` the matrix of `s`, or of a scalar equation as it is assembled now, and `φ` a field like its unknown with current ghost cells.
 """
-function product!(y, s::AssembledSystem, φ)
-    ΣN, D = neighbour_sum(s.equation, φ), s.diagonal
-    foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i] .* φ[i]), y)
-end
+product!(y, s::AssembledSystem, φ) = _product!(y, neighbour_sum(s.equation, φ), s.diagonal, φ)
+product!(y, e::Equation{<:AbstractScalarField}, φ) = _product!(y, neighbour_sum(e, φ), diagonal(e), φ)
+_product!(y, ΣN, D, φ) = foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i] .* φ[i]), y)
 
 """
     solve!(s::AssembledSystem)

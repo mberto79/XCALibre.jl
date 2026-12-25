@@ -913,7 +913,7 @@ function _parallel_partition(dm::DistributedMesh, method, petsc_options)
         push!(rowptr, length(cols))
     end
     N, nnz = MPI.Allreduce([n, length(cols)], +, comm)
-    petsclib = _petsclib(value_type(dm), nnz)
+    petsclib = _petsclib(float_type(dm), nnz)
     PETSc.initialize(petsclib; options=String.(split(petsc_options)))
     _petsc_has_pkg(petsclib, string(method)) || error("repartition: this PETSc build has no $method; " *
         "use a PETSc configured with it (conda-forge's petsc has parmetis and ptscotch)")

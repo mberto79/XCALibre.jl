@@ -76,7 +76,7 @@ _common_names(names, comm) = unique(reduce(vcat, _allgather(names, comm)))
 # processor patches become interior faces (owned owner, ghost neighbour) in place, so face ids and the
 # normal out of the owned cell are kept; ghosts carry only interface faces and no nodes
 function _attach_ghosts(mesh::Mesh3, orig, rank, comm)
-    TI, TF = _get_int(mesh), value_type(mesh)
+    TI, TF = _get_int(mesh), float_type(mesh)
     (; cells, faces, boundaries, cell_faces, cell_neighbours, cell_nsign, boundary_cellsID) = mesh
     n_owned = length(cells)
     iproc = findall(b -> occursin(_PROC_PATCH, string(b.name)), boundaries)

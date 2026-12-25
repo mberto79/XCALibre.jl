@@ -8,13 +8,13 @@ using Printf
 using StaticArrays
 
 using XCALibre.Multithread
-using XCALibre.Multithread: Stash, stash!, unstash!
+using XCALibre.Multithread: Stash, stash!, unstash!, zeros_like, plain
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells
 using XCALibre.Fields
 using XCALibre.Fields: face_normals, parts, field_kind, arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix
+using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: solve_from_zero!, residual
@@ -41,6 +41,7 @@ include("Equations_0_types.jl")
 include("Equations_1_bind.jl")
 include("Equations_2_solve.jl")
 include("Equations_11_advance.jl")
+include("Equations_15_adjoint.jl")
 include("Equations_3_viscous_stress.jl")
 include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")

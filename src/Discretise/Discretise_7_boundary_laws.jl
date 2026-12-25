@@ -136,11 +136,7 @@ upwind_biased(::Linear) = false
 # (diagonal, right-hand side) of the owner row, in the operation order of the replaced bodies (bitwise)
 
 # term level: Time and implicit sources take nothing at a boundary face
-@inline function lower(t::Operator, bc, r, face, i)
-    T = _float(face)
-    a, b = lower_term(t.type, t, bc, r, face, i)
-    T(a), T(b)
-end
+@inline lower(t::Operator, bc, r, face, i) = lower_term(t.type, t, bc, r, face, i)
 @inline function lower_term(::Deferred, t, bc, r, face, i)
     t = unmarked(t)
     a, b = lower_term(t.type, t, bc, r, face, i)

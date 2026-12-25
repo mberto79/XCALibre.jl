@@ -56,7 +56,7 @@ shares its other arrays. A rank of a distributed mesh matches the faces it holds
 function connect(mesh, pairs; tol=1e-7)
     allunique(n for p ∈ pairs for n ∈ (p[1], p[2])) || throw(ArgumentError("connect: a patch belongs to one pair, in $pairs"))
     m = _host_mesh(mesh)
-    TI, TF = _get_int(mesh), value_type(mesh)
+    TI, TF = _get_int(mesh), float_type(mesh)
     nb = length(m.boundary_cellsID)
     face, partner, transform, pair = TI[], TI[], LinearTransform{SVector{3,TF}}[], zeros(TI, nb)
     for p ∈ pairs
@@ -81,7 +81,7 @@ that of `b`: the faces of `a` moved by it lie within `tol` of their partners. An
 """
 function match_faces(mesh, a::Symbol, b::Symbol; tol=1e-7)
     faces = mesh.faces
-    TI, TF = _get_int(mesh), value_type(mesh)
+    TI, TF = _get_int(mesh), float_type(mesh)
     ids_a, ids_b = patch_ids(mesh, a), patch_ids(mesh, b)
     n = length(ids_a)
     length(ids_b) == n || error("Periodic mismatch: patch $a has $n faces, but $b has $(length(ids_b))")

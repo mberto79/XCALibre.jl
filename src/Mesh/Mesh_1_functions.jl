@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -12,7 +12,21 @@ export validate_single_precision_mesh
 # export xf, yf, zf # access face centres
 
 _get_int(mesh) = eltype(mesh.cell_nodes)
-value_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+value_type(mesh::AbstractMesh) = _type(mesh.values)
+_type(::Val{T}) where T = T
+# number type of the geometry, the clock and the reports: that of the fields unless they carry derivatives
+float_type(mesh::AbstractMesh) = eltype(mesh.cell_volume)
+carries_derivatives(mesh) = value_type(mesh) !== float_type(mesh)
+refuse_derivatives(mesh, what) = carries_derivatives(mesh) &&
+    throw(ArgumentError("$what cannot carry derivatives (`value_type`): its fields are solved together, in plain numbers only"))
+
+"""
+    with_value_type(mesh, T)
+
+`mesh` with fields, coefficients and boundary values of number type `T` (a dual number, for derivatives); its geometry
+keeps its float type and every array is shared.
+"""
+with_value_type(mesh::AbstractMesh, ::Type{T}) where T<:Real = value_type(mesh) === T ? mesh : _with_values(mesh, T)
 # cells this rank updates and reduces over (owned cells first, then ghosts on a distributed mesh)
 n_owned_cells(mesh) = length(mesh.cells)
 # mesh-wide id of local cell i (its index in the undecomposed mesh): serial identity
@@ -332,7 +346,7 @@ mesh float type. On a distributed mesh the box encloses the nodes of all ranks.
 """
 function bounding_box(mesh::AbstractMesh)
     (; node_coords) = mesh
-    F = value_type(mesh)
+    F = float_type(mesh)
     inf = SVector{3,F}(typemax(F), typemax(F), typemax(F))
     pmin = reduce((a, b) -> min.(a, b), node_coords; init=inf)
     pmax = reduce((a, b) -> max.(a, b), node_coords; init=-inf)
@@ -392,9 +406,9 @@ end
 # Convert mesh to float type TF, but only after a cheap representability check.
 # Falls back to the original mesh (with a warning) if narrowing would be unsafe.
 function convert_mesh_float(mesh::AbstractMesh, ::Type{TF}) where {TF<:Real}
-    value_type(mesh) === TF && return mesh
+    float_type(mesh) === TF && return mesh
     if TF === Float32 && !float32_representable(mesh)
-        @warn "Mesh geometry is not reliably representable in Float32; keeping $(value_type(mesh)) mesh."
+        @warn "Mesh geometry is not reliably representable in Float32; keeping $(float_type(mesh)) mesh."
         return mesh
     end
     return _rebuild_mesh_float(mesh, TF)
@@ -443,7 +457,7 @@ end
 
 # Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
 function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    value_type(mesh) === Float32 || return mesh
+    float_type(mesh) === Float32 || return mesh
     float32_representable(mesh) && return mesh
     throw(ArgumentError("Single-precision mesh validation failed during $source: " *
         "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *

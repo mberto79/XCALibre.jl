@@ -72,7 +72,7 @@ _cell_balance!(R, φ, terms, sources, mesh, step) =
 function _add_cells!(R, φ, terms, sources, cells, step, prev=(), rho_prev=())
     foreach_cell(R) do i
         @inbounds begin
-            z, F = zero(φ[i]), typeof(step.dt)
+            z, F = zero(φ[i]), eltype(φ[i])
             a, b = _cell_fold(terms, zero(F), z, cells, i, prev, step, rho_prev)
             as, bs = _sources!(sources, φ, cells, i, step, z)
             R[i] += _with_diagonal(a, as)*φ[i] - (b + bs)
@@ -115,7 +115,7 @@ the start; a step whose residual is not finite is not taken.
 advance!(e::Equation; kw...) = advance!(() -> nothing, e; kw...)
 function advance!(between, e::Equation; dt=e.clock.dt)
     s, φ, m, clock = e.stepper, e.unknown, e.mesh, e.clock
-    dt isa Number && (dt = value_type(m)(dt))
+    dt isa Number && (dt = float_type(m)(dt))
     isnothing(s) && throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *
         "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
     t0 = device_time(φ)
@@ -158,7 +158,7 @@ end
 
 # the root mean square over the cells of every rank of each group of components, in one reduction
 function rms(groups, mesh)
-    sums = global_sum([map(g -> sum(x -> sum(abs2, owned(mesh, x)), g), groups)..., n_owned_cells(mesh)], mesh)
+    sums = global_sum([map(g -> sum(x -> plain(sum(abs2, owned(mesh, x))), g), groups)..., n_owned_cells(mesh)], mesh)
     ntuple(k -> sqrt(sums[k]/sums[end]), length(groups))
 end
 # what the statistics of an equation are of: its `n` solved components, or the quantities of a state

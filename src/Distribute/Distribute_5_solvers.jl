@@ -47,16 +47,16 @@ Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(de
 Equations._finish_components(deqn::DistributedEqn, e, results) =
     _finish!(deqn, e.unknown, ntuple(k -> (XDir(), YDir(), ZDir())[k], length(results)), results)
 
-Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component) =
-    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component),)))
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component; fresh=true) =
+    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component; fresh),)))
 
 _slot(::Nothing) = 1
 _slot(dir) = dir.value
 
 # the initial residual on x₀, whose ghosts are current; the components differ in their diagonal only, kept for later
-function _solve_local!(deqn, φ, component)
+function _solve_local!(deqn, φ, component; fresh=true)
     r0 = _local_residual!(deqn, component)
-    iterations, converged = _solve_owned!(deqn, φ, component)
+    iterations, converged = _solve_owned!(deqn, φ, component; fresh)
     _keep_diagonal!(deqn, _slot(component))
     r0, iterations, converged
 end
@@ -90,6 +90,18 @@ _solve_owned!(deqn, result, component; fresh=true) = begin
     fresh ? passemble!(deqn.solver, deqn.eqn, deqn.partition; component) : prhs!(deqn.solver, _b(deqn.eqn, component))
     psolve!(deqn.solver, result.values)
     piterations(deqn.solver), pconverged(deqn.solver)
+end
+
+# PETSc's transposed solve; no residuals, whose ghost columns would need the adjoint exchange
+function Equations.solve_transpose!(mesh, deqn::DistributedEqn, setup, λ, g)
+    setup.precision isa Solve.FullPrecision || throw(ArgumentError(
+        "the transposed solve on a distributed mesh is in full precision: give `precision=FullPrecision()`"))
+    GC.@preserve g begin # PETSc borrows it
+        passemble!(deqn.solver, _nzval(_A(deqn.eqn)), g)
+        psolve_transpose!(deqn.solver, λ.values)
+    end
+    exchange!(mesh, λ)
+    NaN, NaN, piterations(deqn.solver), pconverged(deqn.solver)
 end
 
 # all-reduces issued by the solver seams since load; budgeted per iteration in test/gate/distributed.jl
@@ -139,7 +151,7 @@ struct PETScBlockSolver{S,M,V} <: AbstractDistributedSolver
     n_owned::Int
 end
 function Solve.block_solver(dmesh::DistributedMesh, B::BlockMatrix, setup; petsc_options="", label="")
-    Solve.check_block_setup(setup)
+    Solve.check_block_setup(dmesh, setup)
     A = Solve.expanded(B)
     PETScBlockSolver(PETScSolver(A, dmesh, setup; petsc_options, label, block=Solve.block_size(B)), A, block_vector(B),
         getfield(dmesh, :partition).n_owned)
@@ -216,7 +228,7 @@ end
 # it), so each rank sends its wall faces that touch a processor-face node, packed as
 # [n_nodes, centre, node coordinates...], to all ranks.
 function Calculate.remote_wall_faces(dm::DistributedMesh, wall_faces)
-    TF = value_type(dm)
+    TF = float_type(dm)
     comm = getfield(dm, :comm)
     face_centre = Array(dm.face_centre)
     face_nodes_range = Array(dm.face_nodes_range)

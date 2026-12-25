@@ -21,7 +21,7 @@ using XCALibre.Multithread
 using ScopedValues: ScopedValue
 import XCALibre.Multithread: XVector, _foreach_chunk, _reduce_chunks, _active_backend, _acc_type, zeros_like
 using XCALibre.Mesh
-using XCALibre.Mesh: _check_index_capacity
+using XCALibre.Mesh: _check_index_capacity, refuse_derivatives
 import XCALibre.Mesh: n_owned_cells, global_cell_index
 using XCALibre.Fields
 using XCALibre.ModelFramework

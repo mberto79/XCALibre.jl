@@ -145,7 +145,7 @@ end
     (μT*faces.normal[fID])*faces.area[fID]
 end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
-@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = w*oftype(w, μc[o])*To + (one(w) - w)*oftype(w, μc[n])*Tn
+@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = (T = eltype(To); w*T(μc[o])*To + (one(w) - w)*T(μc[n])*Tn)
 
 # NEW SECTION: tensor diffusivity
 # ∇·(K∇φ), K a symmetric face tensor: the matrix takes the normal diffusivity n·K·n as a scalar Laplacian, the

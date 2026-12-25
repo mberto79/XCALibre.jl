@@ -12,7 +12,7 @@ function VTKBinaryWriter(mesh, ncells=length(mesh.cells); rank=0, parts=0, regio
     nodes, cells, cell_nodes = (get_data(a, _get_backend(mesh)) for a ∈ (mesh.nodes, mesh.cells, mesh.cell_nodes))
     I = eltype(cell_nodes)
     owned = view(cells, 1:ncells)
-    points = collect(reinterpret(value_type(mesh), [n.coords for n ∈ nodes]))
+    points = collect(reinterpret(float_type(mesh), [n.coords for n ∈ nodes]))
     conn = I[cell_nodes[i] - 1 for c ∈ owned for i ∈ c.nodes_range]
     offsets = I.(cumsum([length(c.nodes_range) for c ∈ owned]))
     arrays = VTKArray[_vtk_array("", 3, points), _vtk_array("connectivity", 1, conn), _vtk_array("offsets", 1, offsets),

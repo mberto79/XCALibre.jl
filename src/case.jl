@@ -84,7 +84,7 @@ _material_hint(flow) = "Newtonian(...)"
 """
     Simulation(model::Physics, config::Configuration; runtime, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
-        petsc_options="", strict_units=false, name=:main)
+        petsc_options="", strict_units=false, value_type=nothing, name=:main)
     Simulation(; regions=(name = (model, config), ...), interfaces=(name = Interface(...), ...),
         components=(name = component, ...), coupling=Partitioned(), runtime, settings...)
 
@@ -95,7 +95,9 @@ collection of monitors; `checkpoint` a `Checkpoint`; `restart` `LatestCheckpoint
 The backend is the mesh's: `backend=CPU(static=true)` and `workgroup` override it. Inputs given as
 quantities (`using Unitful`) are converted to SI here, boundary and initial values in the dimension of their field;
 `strict_units=true` makes a bare number for an input with a dimension an error (zero allowed, but for an absolute
-temperature).
+temperature). `value_type` is the number type of the fields, the coefficients and the boundary values, by default the float
+type of the mesh: `value_type=typeof(D)` with a parameter `D` that is a dual number of ForwardDiff.jl carries the
+derivatives with respect to it through the run.
 
 `regions` gives several cases that run together, each a `(model, config)` with its own mesh, fields, numerics and
 algorithm, solved in the order given: all steady or all transient, with one clock and the smallest time step they
@@ -110,9 +112,13 @@ Driver.Simulation(model::Physics, numerics::Configuration; name::Symbol=:main, s
     Simulation(; regions=NamedTuple{(name,)}(((model, numerics),)), settings...)
 function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), components::NamedTuple=(;), coupling=Partitioned(), runtime=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
-        petsc_options="", strict_units=false)
+        petsc_options="", strict_units=false, value_type=nothing)
     runtime === nothing && throw(ArgumentError("give the run settings, `Simulation(model, config; runtime=Runtime(...))`"))
     _check_regions(regions)
+    isnothing(value_type) || (regions = map(((m, c),) -> (_on_domain(m, with_value_type(m.domain, value_type)), c), regions))
+    any(r -> carries_derivatives(first(r).domain), regions) && !(isnothing(output) && isnothing(checkpoint) && isnothing(restart) &&
+        monitors ∈ (nothing, (), (;)) && isempty(interfaces) && isempty(components)) && _refuse("a run whose values carry derivatives writes and reads no " *
+        "files and couples no regions: give `output=nothing` and no `checkpoint`, `restart`, `monitors`, `interfaces` or `components`")
     _check_components(components, regions)
     _check_interfaces(interfaces, regions, components)
     with(UNIT_BIND => UnitBind(strict_units)) do
@@ -120,7 +126,7 @@ function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), co
         interfaces = NamedTuple{keys(interfaces)}(map(i -> to_si(i, nothing, "the interfaces"), values(interfaces)))
         components = NamedTuple{keys(components)}(map(c -> to_si(c, nothing, "the components"), values(components)))
         model = first(first(regions))
-        TF = value_type(model.domain)
+        TF = float_type(model.domain)
         clock = Clock(TF; dt=host_dt(runtime, TF))
         dims = Dict(name => UnitBind(UNIT_BIND[]) for name ∈ keys(regions))
         launch = map(((m, _),) -> launch_settings(something(backend, Mesh._get_backend(m.domain)), something(workgroup, AutoTune())), regions)
@@ -157,7 +163,7 @@ function _check_regions(regions)
     foreach(_check_name, keys(regions))
     models = map(first, values(regions))
     allequal(map(m -> m.time isa Transient, models)) || _refuse("the regions of a simulation are all steady or all transient")
-    allequal(map(m -> value_type(m.domain), models)) || _refuse("the meshes of the regions have one float type; given " *
+    allequal(map(m -> (value_type(m.domain), float_type(m.domain)), models)) || _refuse("the meshes of the regions have one float type; given " *
         join(map(m -> value_type(m.domain), models), ", "))
     allequal(map(m -> Driver.n_ranks(m.domain), models)) || _refuse("the meshes of the regions are on the same ranks: distribute each one")
 end
@@ -304,8 +310,9 @@ function _connected(m::Physics, boundaries)
         [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair])
     (isempty(pairs) || issetequal([minmax(p.patch1, p.patch2) for p ∈ pairs], [minmax(p...) for p ∈ connected_patches(m.domain)])) && return m
     domain = connect(m.domain, [(p.patch1, p.patch2, p.tol) for p ∈ pairs])
-    Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)
+    _on_domain(m, domain)
 end
+_on_domain(m::Physics, domain) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)
 
 # the conditions of each field on the patches of the mesh, each bound to the parts it reads
 function _bind_boundaries(boundaries, m::Physics)

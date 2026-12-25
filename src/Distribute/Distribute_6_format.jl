@@ -37,7 +37,7 @@ _key_hash(key) = key === nothing ? 0 : reinterpret(Int64, hash(key))
 _source(h) = (h.source_cells, h.source_nodes, h.source_hash, h.key_hash)
 
 function _xdm_header(mesh, part, source, key)
-    TI, TF = _get_int(mesh), value_type(mesh)
+    TI, TF = _get_int(mesh), float_type(mesh)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')
     groups = join(string.(mesh.groups), '\n')
@@ -74,7 +74,7 @@ _xdm_read_names(io, n, bytes) = n == 0 ? Symbol[] : Symbol.(split(String(read(io
 function _write_xdm(path, mesh, part=nothing; source=_mesh_fingerprint(mesh), key=nothing)
     h, names, groups, face_groups = _xdm_header(mesh, part, source, key)
     TI = _get_int(mesh)
-    T = _xdm_types(h.dim, TI, value_type(mesh))
+    T = _xdm_types(h.dim, TI, float_type(mesh))
     open(path, "w") do io
         write(io, _XDM_MAGIC)
         write(io, collect(values(h)))

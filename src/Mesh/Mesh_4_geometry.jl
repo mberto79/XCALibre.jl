@@ -69,14 +69,14 @@ end
 
 # area-weighted normals and centres of the faces in their stored node order
 function _provisional_faces(mesh::Mesh3)
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     geometry = [_face_geometry(mesh.nodes, @view(mesh.face_nodes[f.nodes_range]), TF) for f ∈ mesh.faces]
     [a*n for (n, a, _) ∈ geometry], [c for (_, _, c) ∈ geometry]
 end
 
 function _provisional_faces(mesh::Mesh2)
     (; nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     ends = [(nodes[face_nodes[f.nodes_range[1]]].coords, nodes[face_nodes[f.nodes_range[2]]].coords)
         for f ∈ mesh.faces]
     [edge_normal(a, b) for (a, b) ∈ ends], [(a + b)/2 for (a, b) ∈ ends]
@@ -153,7 +153,7 @@ end
 
 function _face_geometry!(mesh::Mesh3)
     (; faces, nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     for (fID, face) ∈ enumerate(faces)
         normal, area, centre = _face_geometry(nodes, @view(face_nodes[face.nodes_range]), TF)
         faces[fID] = _face(face, centre, normal, face.e, area, face.delta, face.weight)
@@ -162,7 +162,7 @@ end
 
 function _face_geometry!(mesh::Mesh2)
     (; faces, nodes, face_nodes) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     for (fID, face) ∈ enumerate(faces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         area = norm(b - a)
@@ -175,7 +175,7 @@ end
 # negative volume) gets a small positive estimate, with a warning
 function _cell_centroids(mesh::Mesh3)
     (; faces, boundary_cellsID) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     n_bfaces = length(boundary_cellsID)
     estimates = _centre_estimates(mesh, faces.centre)
     sums = fill(zero(SVector{3,TF}), length(estimates))
@@ -207,7 +207,7 @@ end
 # is its area
 function _cell_centroids(mesh::Mesh2)
     (; faces, nodes, face_nodes, boundary_cellsID) = mesh
-    TF = value_type(mesh)
+    TF = float_type(mesh)
     n_bfaces = length(boundary_cellsID)
     estimates = _vertex_averages(mesh)
     areas = zeros(TF, length(estimates))

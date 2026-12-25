@@ -30,6 +30,7 @@ restart_flux(solver::Bound{<:Coupled}) = solver.mdotf
 
 function setup(algorithm::Coupled, state)
     (; model, config, region) = state
+    refuse_derivatives(model.domain, "Coupled()")
     isone(config.solvers.p.relax) || throw(ArgumentError(
         "Coupled() solves the pressure together with the velocity: give `solvers.p` a `relax` of 1, not $(config.solvers.p.relax)"))
     base = incompressible_setup(state; preconditioner=Own())

@@ -121,7 +121,7 @@ function _migrate(dm::DistributedMesh, dest::Vector{Int})
     mesh = getfield(dm, :mesh)
     comm = getfield(dm, :comm)
     rank, nranks = MPI.Comm_rank(comm), MPI.Comm_size(comm)
-    TI, TF = _get_int(mesh), value_type(mesh)
+    TI, TF = _get_int(mesh), float_type(mesh)
     FT, CT, NT = eltype(mesh.faces), eltype(mesh.cells), eltype(mesh.nodes)
     length(dest) == getfield(dm, :partition).n_owned && all(d -> 0 <= d < nranks, dest) ||
         error("repartition: one destination rank in 0:$(nranks-1) per owned cell")

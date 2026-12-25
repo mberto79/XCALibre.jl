@@ -241,6 +241,16 @@ _build_opA(A::SparseXCSR) = A
 # a matrix of the pattern of `A` holding `nzval`: the index arrays are shared, not copied
 with_values(A::SparseXCSR{Bi}, nzval) where Bi = (B = parent(A); SparseXCSR(SparseMatrixCSR{Bi}(B.m, B.n, B.rowptr, B.colval, nzval)))
 
+# the values of Aᵀ on the pattern of `A`, which is symmetric
+function transpose_values!(nzval, A)
+    values, colval, rowptr = _nzval(A), _colval(A), _rowptr(A)
+    foreach_cell(view(rowptr, 1:length(rowptr) - 1)) do i
+        @inbounds for k ∈ rowptr[i]:(rowptr[i+1] - 1)
+            nzval[k] = values[spindex(rowptr, colval, colval[k], i)]
+        end
+    end
+end
+
 # the CSR pattern of the matrices of a mesh, its connections included, and the nzval index of
 # A[i,i] (`diag_nz`) and of A[owner, neighbour] (`face_nz`, indexed like mesh.cell_neighbours); every matrix built
 # on it shares these arrays
@@ -255,7 +265,8 @@ function Sparsity(mesh::AbstractMesh)
     i, j, _ = sparse_matrix_connectivity(mesh_temp)
     _check_index_capacity(eltype(i), length(j) + 1, "the matrix entry count")
     backend = _get_backend(mesh)
-    A = _build_A(backend, i, j, zeros(value_type(mesh), length(j)), length(mesh.cells))
+    A = _build_A(backend, i, j, zeros(float_type(mesh), length(j)), length(mesh.cells))
+    carries_derivatives(mesh) && (A = with_values(A, zeros_like(_nzval(A), length(j), value_type(mesh)))) # no device builds a matrix of them
     Sparsity(A, nz_index_maps(mesh_temp, A, backend)...)
 end
 

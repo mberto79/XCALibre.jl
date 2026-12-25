@@ -312,9 +312,9 @@ J(p) = sum(abs2, run!(transport(p))[:phi].values)
 ForwardDiff.gradient(J, [0.05, 2.0])
 ```
 
-A dual number never enters a linear solver: each solve is one of the values and one per derivative, `A ∂x = ∂b - ∂A x`, with the same matrix and preconditioner. The residual of the log is the largest of them, so a steady run converges when its derivatives have. [`adjoint_gradient`](@ref) gives the same gradient for a steady linear equation at the cost of one transposed solve ([`linsolve_transpose!`](@ref)), whatever the number of parameters. `examples/2D_transport_sensitivity.jl` compares both with differences.
+A dual number never enters a linear solver: each solve is one of the values and one per derivative, `A ∂x = ∂b - ∂A x`, with the same matrix and preconditioner. The residual of the log is the largest of them, so a steady run converges when its derivatives have. [`adjoint_gradient`](@ref) gives the same gradient for one steady equation at the cost of one transposed solve ([`linsolve_transpose!`](@ref)), whatever the number of parameters. With explicit terms (a non-orthogonal mesh, `LinearUpwind`, a limiter) the matrix is not the derivative of the equation: add `using Enzyme`, and [`residual_transpose`](@ref) supplies the exact one by a reverse pass through `residual!`, on the CPU or a GPU (with KernelAbstractions 0.9.48 or later), checked against dual numbers before it is used. `examples/2D_transport_sensitivity.jl` compares both with differences.
 
-The derivatives are first derivatives of the discrete solution, with the linear solves converged: give a transient run a tight `rtol`. Time steps carry none, so an adaptive run is differentiated at the steps it took. Files, monitors, interfaces, `Coupled()`, a `System` and an implicit state are refused.
+`ForwardDiff.hessian` gives second derivatives the same way. The derivatives are those of the discrete solution, with the linear solves converged: give a transient run a tight `rtol`. Time steps carry none, so an adaptive run is differentiated at the steps it took. Files, monitors, interfaces, `Coupled()`, a `System` and an implicit state are refused.
 
 What code has to hold to be differentiable:
 

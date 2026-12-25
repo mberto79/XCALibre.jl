@@ -45,6 +45,7 @@ struct FieldSource{S,F,D,G}
     data::D
     groups::G
 end
+Adapt.@adapt_structure FieldSource
 FieldSource(src, field, data) = FieldSource(src, field, data, nothing)
 
 # the sources of one assembly: Production lowered to Source, a field source to the Source of its field

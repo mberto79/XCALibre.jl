@@ -1,57 +1,9 @@
 # Derivatives of a run: dual numbers through a case (value_type), the transposed linear solve and the discrete adjoint,
 # each against central differences and against the other; what cannot carry them is refused.
-include(joinpath(@__DIR__, "common.jl"))
-using ForwardDiff
-import XCALibre.ModelFramework as MF
-import XCALibre.Simulate as SI
+include(joinpath(@__DIR__, "transport_case.jl"))
 using XCALibre.Equations: assemble_system!, product!
 
-on(m) = backend_mesh(TB, m)
-# one tag for every row: that of a closure would compile the case again for each
-seeded(p) = [ForwardDiff.Dual{:p}(x, ntuple(j -> 1.0*(j == k), length(p))) for (k, x) ∈ enumerate(p)]
-gradient(f, p) = collect(ForwardDiff.partials(f(seeded(p))))
-errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
-central(f, p; h=1e-5) = [(f(p .+ h .* (1:length(p) .== k)) - f(p .- h .* (1:length(p) .== k)))/2h for k ∈ eachindex(p)]
-
-# NEW SECTION: steady transport of a scalar, D and the inlet value its parameters
-
-struct Transport{T,I} <: AbstractModel
-    D::T
-    u::T
-    integrator::I
-end
-MF.fields(::Transport) = (phi=FieldSpec(ScalarField), mdotf=FieldSpec(FaceScalarField))
-function MF.setup(m::Transport, state)
-    (; phi, mdotf, region) = state
-    (; face_normal, face_area) = SI.mesh(region)
-    u = SVector(m.u, 0.0, 0.0)
-    mdotf.values .= dot.(Ref(u), face_normal) .* face_area
-    flux = Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi)
-    (; eqn=isnothing(m.integrator) ? Equation(flux == 0; region) : Equation(Time(phi) + flux == 0; region, m.integrator))
-end
-MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = solve!(m.eqn)
-MF.update!(m::MF.Bound{<:Transport}) = advance!(m.eqn)
-
-tight(; solver=Bicgstab(), preconditioner=Jacobi(), kw...) =
-    SolverSetup(; solver, preconditioner, convergence=1e-13, relax=1.0, rtol=1e-13, atol=1e-15, kw...)
-function transport(p, m; setup=tight(), output=nothing, u=1.0, integrator=nothing, right=0.0, initial=(;), runtime=Runtime(iterations=2), kw...)
-    D, φ_in = p
-    boundaries = (phi=[Dirichlet(:left, φ_in), Dirichlet(:right, right), Zerogradient(:bottom), Zerogradient(:top)],)
-    explicit = !isnothing(integrator)
-    Simulation(Physics(time=explicit ? Transient() : Steady(), domain=m, sources=explicit ? (phi=(x, t) -> D*x[1],) : (;), models=(Transport(promote(D, u)..., integrator),)),
-        Configuration(; solvers=(phi=setup,), schemes=(phi=Schemes(),), initial, boundaries);
-        runtime, output, value_type=eltype(p), kw...)
-end
-energy(φ, cell, p) = p[1]*φ^2*cell.volume
-function J(p, m; kw...)
-    sim = run!(transport(p, m; kw...))
-    V = m.cells.volume
-    SV = XCALibre.Solve
-    SV.global_sum(p[1]*sum(SV.owned(m, sim[:phi].values .^ 2 .* V)), m)
-end
-
 const FLAT = on(test_mesh_2d(12, 4; lengths=(1.0, 0.3)))
-const P0 = [0.2, 1.5]
 
 @testset "forward, adjoint and differences agree: $name" for (name, setup, u) ∈ on_device([
         ("Bicgstab, Jacobi", tight(), 1.0),
@@ -66,6 +18,18 @@ end
 @testset "an explicit integrator and a source of the parameters" begin
     kw = (integrator=SSPRK3(), runtime=Runtime(iterations=5, dt=1e-4))
     @test gradient(p -> J(p, FLAT; kw...), P0) ≈ central(p -> J(p, FLAT; kw...), P0) rtol=1e-7
+end
+
+TB.name === :cpu && @testset "second derivatives" begin
+    f(p) = J(p, FLAT)
+    for p ∈ (P0, [0.2, 0.0]) # and where the first derivatives vanish
+        @test ForwardDiff.hessian(f, p) ≈ stack(central(q -> gradient(f, q)[j], p) for j ∈ 1:2) rtol=1e-7
+    end
+end
+
+TB.name === :cpu && @testset "the adjoint reads the conditions at the time of the run" begin
+    boundaries(p) = (phi=[DirichletFunction(:left, (x, t, i) -> p[2]*min(t, 1.0)), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)],)
+    @test adjoint_gradient(p -> transport(p, FLAT; boundaries=boundaries(p)), energy, P0) ≈ gradient(p -> J(p, FLAT; boundaries=boundaries(p)), P0) rtol=1e-10
 end
 
 @testset "derivatives of the field equal those on the CPU" begin
@@ -126,11 +90,14 @@ if TB.name === :cpu
         @test contains(errmsg(() -> transport(d, FLAT; output=Output())), "output=nothing")
         @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(), dt=0.02, solver=Bicgstab())), "Coupled() cannot carry")
         @test contains(errmsg(() -> transport([ForwardDiff.Dual{:p}(Float32(x), 1f0) for x ∈ P0], FLAT)), "float type of the mesh")
+        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), runtime=Runtime(iterations=1, dt=1e-4)), energy, P0)), "steady equation")
         @test contains(errmsg(() -> adjoint_gradient(cavity, energy, [0.05, 1.0])), "of a scalar")
         @test contains(errmsg(() -> transport(d, FLAT; monitors=Probe(:phi, (0.5, 0.1, 0.0)))), "`monitors`")
         @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; setup=tight(rtol=1e-2)), energy, P0)), "converged run")
         skewed = test_mesh_2d(8, 8; jitter=0.2)
-        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed), energy, P0)), "not its derivative")
+        ENZYME = Base.get_extension(XCALibre, :XCALibreEnzymeExt) # loaded by adjoint.jl in a session that ran it
+        slow = Runtime(iterations=100)
+        isnothing(ENZYME) && @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed; runtime=slow, setup=tight(convergence=1e-10)), energy, P0)), "using Enzyme")
         @test contains(errmsg(() -> adjoint_gradient(1, 2)), "needs ForwardDiff")
     end
     @testset "a derivative that is only round-off is zero, and the run converges" begin

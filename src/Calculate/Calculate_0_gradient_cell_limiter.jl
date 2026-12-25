@@ -13,13 +13,13 @@ sets the strength: 1 limits fully, 0 not at all.
 """
 struct CellBased{T<:Real} <: GradientLimiter
     level::T
+    CellBased{T}(level) where T = new{T}(level)
 end
-Adapt.@adapt_structure CellBased
-CellBased() = CellBased(1.0)
-function CellBased(level)
-    (0 ≤ level ≤ 1) || error("CellBased limiter: `level` must be between 0 and 1, got $level")
-    return CellBased{typeof(float(level))}(float(level))
+function CellBased(level::Real=1.0)
+    0 ≤ level ≤ 1 || error("CellBased limiter: `level` must be between 0 and 1, got $level")
+    CellBased{typeof(float(level))}(level)
 end
+Adapt.adapt_structure(to, l::CellBased) = (level = adapt(to, l.level); CellBased{typeof(level)}(level))
 
 """
     limit!(limiter::GradientLimiter, ∇φ::Grad, φ, work)
@@ -66,7 +66,7 @@ _cell_length_power(mesh) = 1//_mesh_dim(mesh)
 function _limit_cells!(lim, ∇φ, φ::ScalarField)
     mesh = ∇φ.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = value_type(mesh)(_cell_length_power(mesh))
+    power = _cell_length_power(mesh)
     (; x, y, z) = ∇φ.result
     launch!(_cell_limiter!, length(cells), lim, power, x, y, z, φ, cells, cell_neighbours, cell_faces, faces)
 end
@@ -74,7 +74,7 @@ end
 function _limit_cells!(lim, ∇φ, φ::VectorField)
     mesh = ∇φ.mesh
     (; cells, cell_neighbours, cell_faces, faces) = mesh
-    power = value_type(mesh)(_cell_length_power(mesh))
+    power = _cell_length_power(mesh)
     (; xx, xy, xz, yx, yy, yz, zx, zy, zz) = ∇φ.result
     n = length(cells)
     launch!(_cell_limiter!, n, lim, power, xx, xy, xz, φ.x, cells, cell_neighbours, cell_faces, faces)
@@ -99,7 +99,7 @@ end
 
         grad0 = SVector{3}(x[cID], y[cID], z[cID])
         cc = cells.centre[cID]
-        cell = LimiterCell(cells.volume[cID], power)
+        cell = LimiterCell(cells.volume[cID], oftype(cells.volume[cID], power))
         limiter = one(phiP)
         ϵ = 10 * eps(phiP)
 

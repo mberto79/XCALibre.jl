@@ -11,7 +11,9 @@ over the cell. The Time term is left out, so `V ∂(ρφ)/∂t = -R`; relaxation
 function fixes belong to the matrix and are left out too. Ghost cells of the unknown must be current. `source` is an
 extra explicit source, as in `solve!`; `buffer` the face field that takes the fluxes.
 """
-function residual!(R, e::Equation, extra::AbstractSourceTerm...; buffer=nothing)
+residual!(R, e::Equation, extra::AbstractSourceTerm...; buffer=nothing) = _residual!(R, e, extra, buffer)
+# `e` an equation, or what this reads of one by the same names
+function _residual!(R, e, extra, buffer)
     m = e.mesh
     F = isnothing(buffer) ? _face_buffer(e.unknown, m) : buffer
     _refresh!(e, m)

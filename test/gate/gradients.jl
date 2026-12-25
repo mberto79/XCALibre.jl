@@ -162,11 +162,12 @@ end
 
 @testset "limiters" begin
     if TB.name === :cpu
-        @testset "Venkatakrishnan constructor" begin
+        @testset "the constructors check their number" begin
             @test Venkatakrishnan().K == 5.0
             @test Venkatakrishnan(1).K === 1.0
             @test Venkatakrishnan(0.5f0).K === 0.5f0
             @test_throws ErrorException Venkatakrishnan(-1.0)
+            @test_throws ErrorException CellBased(2.0)
         end
     end
 

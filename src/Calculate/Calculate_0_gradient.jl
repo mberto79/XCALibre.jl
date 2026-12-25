@@ -78,8 +78,9 @@ Computes the bound gradient `∇φ` from its field, boundary conditions and cloc
 limited gradient bound over a raw one copies the raw one and limits the copy, without computing the
 raw one: the caller refreshes the raw gradient first. The gradient is exchanged in parallel runs.
 """
-function grad!(∇φ::Grad)
-    _compute!(∇φ, ∇φ.raw, ∇φ.bcs)
+grad!(∇φ::Grad) = grad!(∇φ, ∇φ.bcs)
+function grad!(∇φ::Grad, bcs)
+    _compute!(∇φ, ∇φ.raw, bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
     nothing
 end

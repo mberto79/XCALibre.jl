@@ -5,10 +5,12 @@ using ForwardDiff: ForwardDiff, Dual, Partials, value, partials
 import XCALibre.Equations: linear_solver, similar_system, _update_preconditioner!, solve_transpose!, adjoint_gradient
 import XCALibre.Solve: solve_system!, setReference!
 import XCALibre.Multithread: plain
-using XCALibre.Equations: linsolve_transpose!, residual!, assemble_system!, product!
+using LinearAlgebra: dot
+using XCALibre.Equations: linsolve_transpose!, residual_transpose, residual!, assemble_system!, product!, transposed
+using XCALibre.Discretise: ddt_scheme
 using XCALibre.Simulate: prepare_boundaries!, exchange!
 using XCALibre.Mesh: with_value_type, n_owned_cells, global_cell_index, float_type
-using XCALibre.ModelFramework: _A, _b, _nzval, _colval, _rowptr
+using XCALibre.ModelFramework: Clock, _A, _b, _nzval, _colval, _rowptr
 using XCALibre.Multithread: foreach_cell
 using XCALibre.Solve: FullPrecision, global_sum, global_max, global_norm, owned, residual
 
@@ -30,8 +32,8 @@ end
 function linear_solver(::Type{<:Dual{T,V}}, eqn, mesh, solver, preconditioner, unknown, region; kw...) where {T,V}
     solver.precision isa FullPrecision || throw(ArgumentError(
         "derivatives are solved in full precision: give `precision=FullPrecision()`, got $(nameof(typeof(solver.precision)))"))
-    V === float_type(mesh) || throw(ArgumentError(
-        "the dual numbers hold $V and the mesh $(float_type(mesh)): give first derivatives, in the float type of the mesh"))
+    typeof(plain(zero(V))) === float_type(mesh) || throw(ArgumentError(
+        "the dual numbers hold $(typeof(plain(zero(V)))) and the mesh $(float_type(mesh)): give parameters of the float type of the mesh"))
     real = with_value_type(mesh, V)
     φ = ScalarField(real)
     twin, seam = similar_system(eqn, φ, real, solver; kw...)
@@ -46,29 +48,38 @@ function _update_preconditioner!(d::DualEqn, e)
     _update_preconditioner!(d.seam, d)
 end
 
-function solve_system!(mesh, d::DualEqn, setup, φ, component)
+function solve_system!(mesh, d::DualEqn, setup, φ, component; fresh=true)
     A, b, terms = _A(d.plain), _b(d.plain, nothing), d.plain.equation.Fx # scratch between solves
     _nzval(A) .= value.(_nzval(_A(d.eqn)))
     b .= value.(_b(d.eqn, component))
     d.φ.values .= value.(φ.values)
-    size = global_norm(owned(d.mesh, b), d.mesh)
-    stats = solve_system!(d.mesh, d.seam, setup, d.φ, nothing)
+    size = field_norm(d, b)
+    stats = solve_system!(d.mesh, d.seam, setup, d.φ, nothing; fresh)
     φ.values .= with_value.(φ.values, d.φ.values)
     for k ∈ 1:ForwardDiff.npartials(eltype(φ.values))
         tangent_rhs!(b, terms, _A(d.eqn), _b(d.eqn, component), φ.values, k)
-        left, all = global_norm(owned(d.mesh, b), d.mesh), global_norm(owned(d.mesh, terms), d.mesh)
-        if left ≤ 4eps(all) # round-off: its solution is zero, and its residual would never fall
-            φ.values .= with_partial.(φ.values, zero(left), k)
+        all = field_norm(d, terms)
+        if is_roundoff(field_norm(d, b), all) # its solution is zero, and its residual would never fall
+            φ.values .= with_partial.(φ.values, zero(all), k)
             continue
         end
-        s = size/all # in the size of the values, which `atol` is given for
-        s = isfinite(s) && s > 0 ? s : one(s)
+        s = unit_scale(size, all)
         b .*= s
         d.φ.values .= s .* partials.(φ.values, k)
         stats = worst(stats, solve_system!(d.mesh, d.seam, setup, d.φ, nothing; fresh=false))
         φ.values .= with_partial.(φ.values, d.φ.values ./ s, k)
     end
     stats
+end
+
+field_norm(e, x) = global_norm(owned(e.mesh, x), e.mesh)
+is_roundoff(left, all) = left ≤ 4eps(all)
+is_roundoff(::Dual, all) = false # its own derivatives may be more
+
+# what brings a right-hand side of size `b` to `size`, that of the run, for which `atol` is given
+function unit_scale(size, b)
+    s = plain(size)/plain(b)
+    isfinite(s) && s > 0 ? s : one(s)
 end
 
 # r = ∂ₖb - ∂ₖA x, and the sum of the sizes of its terms
@@ -97,18 +108,31 @@ worst(a, b) = (max(a[1], b[1]), max(a[2], b[2]), a[3] + b[3], a[4] && b[4])
 solve_transpose!(mesh, ::DualEqn, args...) = throw(ArgumentError(
     "the equation carries derivatives: solve its transpose in a case of plain numbers"))
 
-# NEW SECTION: the discrete adjoint of a steady linear equation
+# NEW SECTION: the discrete adjoint of a steady equation
 
-function adjoint_gradient(case, objective, p::AbstractVector)
+function adjoint_gradient(case, objective, p::AbstractVector; passes=1000)
+    # one tag for every case: that of a closure would compile the case again for each
+    config = ForwardDiff.GradientConfig(adjoint_gradient, p)
+    dual = case(eltype(config.duals).(p)) # before the run: a new case ends the PETSc solvers of the last one
     e = linear_equation(run!(case(p)))
     φ, λ = e.unknown, zero(e.unknown)
     assemble_system!(e; relaxation=nothing)
     check_solved(e)
-    linsolve_transpose!(λ, e, objective_derivative(objective, φ, e.mesh, p)).converged || throw(ArgumentError(
-        "adjoint_gradient: the transposed solve of equation $(e.name) has not converged; give a larger `itmax` or another preconditioner"))
-    # one tag for every case: that of a closure would compile the case again for each
-    config = ForwardDiff.GradientConfig(adjoint_gradient, p)
-    ForwardDiff.gradient(q -> lagrangian(linear_equation(case(q)), objective, φ, λ, q), p, config, Val(false))
+    g = objective_derivative(objective, φ, e.mesh, p)
+    v = direction(sin, e)
+    Jv = residual_derivative(linear_equation(dual, e.clock), φ, v)
+    if matrix_is_derivative(e, v, Jv)
+        s = unit_scale(field_norm(e, _b(e.eqn, nothing)), field_norm(e, g))
+        converged = linsolve_transpose!(λ, e, s .* g).converged
+        λ.values ./= s
+    else
+        Jᵀ = residual_transpose(e)
+        check_transpose(e, Jᵀ, v, Jv)
+        converged = solve_adjoint!(λ, e, Jᵀ, g, passes)
+    end
+    converged || throw(ArgumentError("adjoint_gradient: the adjoint of equation $(e.name) has not converged; give more `passes`, " *
+        "a larger `itmax`, another preconditioner or a smaller `relax`"))
+    ForwardDiff.gradient(q -> lagrangian(linear_equation(case(q), e.clock), objective, φ, λ, q), p, config, Val(false))
 end
 
 constants(p, φ) = copyto!(similar(φ.values, eltype(p), length(p)), p) # on the device of φ
@@ -128,36 +152,75 @@ function lagrangian(e, objective, φ, λ, p)
     global_sum(sum(owned(m, R)), m)
 end
 
-function linear_equation(sim)
+# the equation of `sim`, at the time of `clock`: a steady run counts its iterations in it
+function linear_equation(sim, clock=nothing)
     regions = values(sim.regions)
     r = first(regions)
     length(regions) == 1 && length(r.equations) == 1 && only(r.equations).unknown isa AbstractScalarField || throw(ArgumentError(
         "adjoint_gradient takes a case of one region with one equation, of a scalar"))
+    e = only(r.equations)
+    isnothing(e.stepper) && (isnothing(e.time_term) || ddt_scheme(e.time_term.type) isa SteadyState) || throw(ArgumentError(
+        "adjoint_gradient takes a steady equation, and $(e.name) is solved in time"))
+    isnothing(clock) || foreach(f -> setfield!(e.clock, f, getfield(clock, f)), fieldnames(Clock))
     prepare_boundaries!(r)
-    only(r.equations)
+    e
 end
 
-# R(φ + v) - R(φ) = A v only when the matrix holds the whole equation, and the equation is linear; and R(φ) = 0
 function check_solved(e)
-    φ, m = e.unknown, e.mesh
-    v = zero(φ)
-    size = 1 + global_max(maximum(abs, owned(m, φ); init=zero(eltype(φ.values))), m)
-    v.values .= size .* sin.(φ.values .+ eachindex(φ.values)) # no smooth field, whose explicit part could vanish
-    exchange!(m, v)
-    R = residual!(zero(φ), e)
-    φ0 = copy(φ.values)
-    φ.values .+= v.values
-    Rv = residual!(zero(φ), e)
-    φ.values .= φ0
-    Av = zero(φ)
-    product!(Av, e, v)
-    size_of(v) = global_norm(owned(m, v), m)
-    off, all = size_of(Rv.values .- R.values .- Av.values), size_of(Av.values)
-    off ≤ 1e4eps(max(all, size_of(R.values))) || throw(ArgumentError("the matrix of equation $(e.name) is not its derivative (they differ by " *
-        "$(round(100off/all; sigdigits=2)) %): it is not linear, or has explicit terms (non-orthogonal correction, deferred convection)"))
     left = residual(e.seam, nothing)
     left ≤ e.setup.convergence || throw(ArgumentError("adjoint_gradient needs a converged run: the residual of equation " *
         "$(e.name) is $(round(left; sigdigits=2)), its `convergence` $(e.setup.convergence); give more iterations or a smaller `rtol`"))
+end
+
+# a direction without the smoothness that could hide an explicit part
+function direction(f, e)
+    v = zero(e.unknown)
+    v.values .= f.(eachindex(v.values))
+    exchange!(e.mesh, v)
+    v
+end
+
+# J v = ∂R/∂φ v, from the residual of the equation `e` of a case in dual numbers
+function residual_derivative(e, φ, v)
+    e.unknown.values .= with_partial.(eltype(e.unknown.values).(φ.values), v.values, 1)
+    partials.(residual!(zero(e.unknown), e).values, 1)
+end
+
+# only when the matrix holds the whole equation, and the equation is linear
+function matrix_is_derivative(e, v, Jv)
+    Av = zero(e.unknown)
+    product!(Av, e, v)
+    field_norm(e, Jv .- Av.values) ≤ 1e4eps(field_norm(e, Av.values))
+end
+
+# Jᵀλ = g in passes with the matrix of the run, relaxed as it was: they converge when those of the run do
+function solve_adjoint!(λ, e, Jᵀ, g, passes)
+    m, setup, δ, r = e.mesh, e.setup, zero(λ), zero(λ)
+    assemble_system!(e)
+    size, α = field_norm(e, _b(e.eqn, nothing)), e.relaxation isa Explicit ? setup.relax : one(setup.relax)
+    system = transposed(e.eqn, δ, m, setup)
+    for pass ∈ 1:passes
+        product!(r, Jᵀ, λ)
+        r.values .= g .- r.values
+        left = field_norm(e, r.values)
+        left ≤ setup.convergence*field_norm(e, g) && return true
+        isfinite(left) || return false
+        s = unit_scale(size, left)
+        _b(system) .= s .* r.values
+        fill!(δ.values, 0)
+        solve_system!(m, system, setup, δ, nothing; fresh=pass == 1)
+        λ.values .+= α/s .* δ.values
+    end
+    false
+end
+
+# ⟨w, J v⟩ = ⟨Jᵀw, v⟩: a reverse pass that went wrong would say nothing
+function check_transpose(e, Jᵀ, v, Jv)
+    w, Jᵀw = direction(cos, e), zero(e.unknown)
+    product!(Jᵀw, Jᵀ, w)
+    a, b = dot(w.values, Jv), dot(Jᵀw.values, v.values)
+    abs(a - b) ≤ sqrt(eps(typeof(a)))*field_norm(e, w.values)*field_norm(e, Jv) || error("adjoint_gradient: the reverse pass of equation " *
+        "$(e.name) disagrees with dual numbers ($b, $a): not a gradient to trust; report it with the versions of Enzyme and Julia")
 end
 
 end

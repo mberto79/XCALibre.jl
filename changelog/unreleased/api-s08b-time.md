@@ -13,3 +13,5 @@
 * added: The film flow declares `mdotf`, so flux-dependent boundary conditions bind in film regions.
 * changed: `CPISO` refuses a steady run.
 * changed: `discretise!` takes the old levels as a tuple, `(φ,)`.
+* added: `flux_memory` of `PISO`, `CPISO` and `VOFPISO`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
+* changed: LES models take `NoFluxMemory()` by default. The large scales of decaying turbulence are 4 to 6% below experiment, instead of 21 to 30%.

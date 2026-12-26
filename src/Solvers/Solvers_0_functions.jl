@@ -52,17 +52,17 @@ Corrects the face `flux` of the interpolated `H/a_P` of the momentum equation `U
 `ddt_correction=`) for its old-time source: on interior faces and connections the face value
 `rDf·Σₖ aₖṁᵏ/Δt` replaces the interpolated `rD·Σₖ aₖρᵏUᵏ/Δt` (`aₖ` of the time scheme). Called in
 each pressure corrector, after `face_coefficient!` set `rD` and `rDf` (the face value of `rD` before any
-density factor). It does nothing in a steady run.
+density factor), and weighted by the `memory` of the equation. It does nothing in a steady run or with `NoFluxMemory()`.
 """
 ddt_correction!(flux, rD, rDf, U_eqn) = _ddt_correction!(U_eqn.ddt, flux, rDf, U_eqn.clock)
 
 _ddt_correction!(::Nothing, args...) = nothing
 function _ddt_correction!(d::Equations.DdtCorrection, flux, rDf, clock)
     dt = eltype(flux.values)(clock.dt)
-    (; phiw, phi, mask, pairs) = d
+    (; memory, phiw, phi, mask, pairs) = d
     a0, a = _old_weights(d.scheme, clock, typeof(dt))
     C, M = _old_face_flux(d.coefficients, d, rDf, a0, a)
-    @. phi.values = ifelse(mask, face_flux_weight(C, dt, a0)*(M/dt - phiw.values), zero(dt))
+    @. phi.values = ifelse(mask, flux_correction(memory, face_flux_weight(C, dt, a0), M/dt, phiw.values), zero(dt))
     @. flux.values += phi.values
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])

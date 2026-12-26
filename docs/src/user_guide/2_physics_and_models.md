@@ -166,6 +166,8 @@ LES models resolve unsteady eddies, so they need `time = Transient()`; `Physics`
 - `WALE(; C=0.325)`: the Wall-Adapting Local Eddy-viscosity model (Nicoud & Ducros, 1999); the eddy viscosity vanishes in pure shear and scales correctly near walls without damping functions.
 - `KEquation(; ck=0.094, ce=1.048)`: a one-equation model that solves the sub-grid kinetic energy `k`.
 
+With an LES model the faces keep no memory of their old flux, which would drain the large eddies; a DNS or an implicit LES asks for this with `flux_memory = NoFluxMemory()`: see [Memory of the face flux](4_runtime_and_solvers.md#Memory-of-the-face-flux).
+
 For example, an incompressible LES simulation with the `Smagorinsky` model:
 ```julia
 Physics(

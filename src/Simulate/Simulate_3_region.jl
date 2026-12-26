@@ -203,8 +203,8 @@ registry_names(r::Region) = unique((keys(r.fields)..., first.(r.shared)..., firs
 # NEW SECTION. User sources
 
 # what the face-flux ddt correction of the equation of `name` reads beyond its unknown, declared by the flow model:
-# `(; face_density)` or `(; volume_flux)`, `(;)` for none, `nothing` for no correction
-ddt_correction_of(models, name) = nothing
+# `(; face_density)` or `(; volume_flux)`, `(;)` for none, `nothing` for no correction; with the `memory` asked, or the model's
+ddt_correction_of(models, name, memory) = nothing
 
 # the sources the case gives (`Physics(sources=...)`), field name => tuple
 case_sources(models) = (;)

@@ -45,7 +45,8 @@ function _oriented(mesh, fID, ns)
     OrientedFace(mesh.faces, mesh.cells, fID, ns), P, N
 end
 
-_allocations(f, args...) = (f(args...); @allocated f(args...))
+# the result is not returned: Julia 1.10 would count its box
+_allocations(f::F, args::Vararg{Any,N}) where {F,N} = (f(args...); @allocated Base.donotdelete(f(args...)))
 
 function _consistency(s, mesh)
     TF = eltype(mesh.face_area)

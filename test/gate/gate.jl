@@ -32,6 +32,9 @@ function warm_run(logfile)
     startswith(reply, "OK")
 end
 
+# the failed rows of a log, for a run whose files are not kept
+failed_rows(lines) = [l for i ∈ findall(contains(r"Test Failed|Error During Test|signal|LoadError"), lines) for l ∈ lines[i:min(i+4, end)]]
+
 # cpu first (its serial results are the later backends' references), then cuda and mpi together
 function run_backend(bk)
     logfile = joinpath(out, "$bk.txt")
@@ -47,6 +50,7 @@ function run_backend(bk)
         end
         t > CPU_BUDGET && @printf("OVER BUDGET cpu run %.1f s (budget %.0f s warm)\n", t, CPU_BUDGET)
     end
+    ok || foreach(println, failed_rows(lines))
     @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
     ok
 end

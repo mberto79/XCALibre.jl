@@ -121,4 +121,4 @@ T = sim[:T].values
 
 rho = sim[:rho].values
 p = sim[:p].values
-@test rho ≈ p ./ (cp*(1 - 1/gamma) .* T) rtol=1e-3 # ρ is continuity's, T is solved after it
+@test rho ≈ p ./ (cp*(1 - 1/gamma) .* T) rtol=2e-4 # T is solved after ρ and p: the lag of one outer pass

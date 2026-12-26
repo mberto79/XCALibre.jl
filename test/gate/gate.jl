@@ -21,7 +21,7 @@ include("themes.jl")
 # most of the time of a test is compilation, so the host code is not optimised, but for the fingerprints, which compare
 # results bit for bit and record the time of an iteration, and the restarts, which compute for longer than they compile
 const OPTIMISED = ("fingerprints.jl", "restart.jl")
-const MEMORY = Dict("cpu" => 1.3, "cuda" => 2.1, "mpi" => 2.8) # GB that a job grows to
+const MEMORY = Dict("cpu" => 1.3, "cuda" => 2.1, "mpi" => 2.8) # GB that a job grows to, and half as much again where it runs every algorithm
 const SPARE, FLOOR = 2.5, 1.2 # GB left to the rest of the machine and to the files of the packages, which every process maps
 const STALLED = 10.0 # % of the last 10 s that every process waited for memory
 const SLOTS = max(2, Sys.CPU_THREADS ÷ 4)
@@ -79,6 +79,9 @@ function finish!(j)
     j.seconds > FILE_BUDGET && @printf("OVER BUDGET %s %s %.0f s (budget %.0f s)\n", j.backend, j.file, j.seconds, FILE_BUDGET)
 end
 
+# compiled now: when memory is short it would take minutes
+stop!(Job("cpu", "", run(`$(Base.julia_cmd()) --startup-file=no -e "sleep(60)"`; wait=false), 0.0, 0.0, false))
+
 t0 = time()
 # package images once, before the jobs ask for them together
 packages = filter(!isnothing ∘ Base.find_package, ["XCALibre", "MPI", "PETSc", "ForwardDiff", "Enzyme"])
@@ -93,8 +96,9 @@ files = isempty(themes) ? ALL_THEMES : themes
 pending = [Job(bk, f) for f ∈ files for bk ∈ backends]
 running, done = Job[], Job[]
 limit, low, stopped = available_gb() - SPARE, available_gb(), 0.0
-used() = sum(j -> MEMORY[j.backend], running; init=0.0)
-fits(j) = isempty(running) || length(running) < SLOTS && used() + MEMORY[j.backend] ≤ limit && !short_of_memory()
+memory(j) = MEMORY[j.backend]*(j.file ∈ OPTIMISED ? 1.5 : 1.0)
+used() = sum(memory, running; init=0.0)
+fits(j) = isempty(running) || length(running) < SLOTS && used() + memory(j) ≤ limit && !short_of_memory()
 # the other backends read what the cpu run of the file wrote
 ready(j) = j.backend == "cpu" || !any(k -> k.backend == "cpu" && k.file == j.file, [pending; running])
 while !isempty(pending) || !isempty(running)

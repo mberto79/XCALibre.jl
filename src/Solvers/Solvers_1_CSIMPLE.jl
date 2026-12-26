@@ -21,16 +21,18 @@ end
 end
 
 """
-    CPISO(; ncorrectors=0, pref=nothing, inner_loops=2)
+    CPISO(; ncorrectors=0, pref=nothing, inner_loops=2, flux_memory=nothing)
 
 Transient pressure-based coupling for `WeaklyCompressible` and `Compressible` fluids with a
 sensible enthalpy equation; `outer_loops` of `Runtime` repeats momentum, pressure and energy within
-a time step.
+a time step. `flux_memory`: how much of
+its old flux a face keeps, a [`FluxMemory`](@ref) (default: none for an LES model, full otherwise).
 """
-@kwdef struct CPISO{P} <: AbstractAlgorithm
+@kwdef struct CPISO{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     ncorrectors::Int = 0
     pref::P = nothing
     inner_loops::Int = 2
+    flux_memory::Y = nothing
 end
 
 const SteadyCompressible = Union{CSIMPLE,CSIMPLEC}

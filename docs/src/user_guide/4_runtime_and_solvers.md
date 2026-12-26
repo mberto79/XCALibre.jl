@@ -164,6 +164,40 @@ config = Configuration(algorithm = SIMPLEC(); schemes, solvers, boundaries, init
 
 The transient algorithms have no consistent variant.
 
+### Memory of the face flux
+
+`U` is stored in the cells, and mass is conserved by the fluxes through the faces. In a transient run the flux of the new step starts partly from the old velocity, which a face can take from its own old flux or from the cells around it. `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled` sets which:
+
+- `FullFluxMemory()`: its own old flux. This is the default, except with an LES model.
+- `NoFluxMemory()`: interpolated from the cells. This is the default with an LES model (`Smagorinsky`, `WALE`, `KEquation`).
+- `LimitedFluxMemory()`: its own old flux, reduced where it disagrees with the cells.
+
+```julia
+config = Configuration(algorithm = PISO(flux_memory = NoFluxMemory()); schemes, solvers, boundaries, initial)
+```
+
+The steady algorithms keep no old flux. The choice matters to a transient run in two ways:
+
+- **A transient run that settles to a steady state, or takes very small steps, needs the memory.** Without it the result depends on the time step, and the pressure starts to alternate from cell to cell as the step shrinks. In a lid-driven cavity (Re = 100, 32² cells) the pressure differs from that of the steady solver by:
+
+| **Time step** | **Full** | **Limited** | **None** |
+|:---|:---|:---|:---|
+| 0.02 | 2.2% | 1.0% | 1.6% |
+| 0.002 | 2.3% | 2.9% | 10% |
+| 0.0002 | 2.3% | 7.8% | 18% |
+
+- **LES is more accurate without it.** Viscosity keeps the face flux close to the cell velocity in a resolved flow. In coarse LES with `Linear()` convection little does, the two depart (15 to 30%), and the large eddies lose energy. In decaying isotropic turbulence (`WALE(C=0.5)`, `BDF2()`) the energy of the large scales, against experiment, is:
+
+| **Cells** | **Full** | **Limited** | **None** |
+|:---|:---|:---|:---|
+| 32³ | −30% | −15% | −6% |
+| 64³ | −21% | −8% | −4% |
+
+!!! warning "LES with a very small time step"
+    With `NoFluxMemory()` nothing couples the pressure of neighbouring cells as the time step goes to zero. If a Courant number far below 0.1 is needed, look at the pressure field for values that alternate from cell to cell, and use `LimitedFluxMemory()` if they do.
+
+A simulation without a turbulence model takes `FullFluxMemory()`. Give `NoFluxMemory()` for a DNS or an implicit LES.
+
 `Coupled()` solves momentum and continuity of an `Incompressible` flow together instead of one after the other. Each pass linearises the convection and solves for `U` and `p` with a flexible Krylov method, whose preconditioner is a momentum solve and two pressure solves with the settings of `solvers.U` and `solvers.p`. Its Krylov iterations per pass do not grow with the mesh, and a steady run takes far fewer passes than with `SIMPLEC`. On a lid-driven cavity at Re = 1000 (8 CPU threads) the time to the same residual was 0.5 of that of `SIMPLEC` on 128² cells and 0.37 on 256² (0.26 on a GPU); on small meshes the segregated algorithms are as fast. Suggested settings:
 
 ```julia
@@ -187,7 +221,7 @@ With `using ForwardDiff`, the derivatives of any result with respect to the inpu
 
 A `Simulation` keeps its fields and the state of its algorithm, so calling `run!(sim)` again continues the run: a run split into several `run!` calls (for example, to look at forces every few hundred iterations) retraces the uninterrupted run. A new `Simulation` starts afresh from its initial values.
 
-A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=Checkpoint(every=Iterations(1000), keep=2)` (or `every=WallTime(minutes=30)`) writes the state of the run under `checkpoints/<iteration>/`, and again when the run ends; `restart=LatestCheckpoint()` (or `restart="checkpoints/<iteration>"`) continues from it with the same iteration and time numbering, as if the run had not stopped. `log.txt`, `residuals.csv` and the monitor files are cut back to the checkpoint and continued. The resumed run repeats the uninterrupted one to the bit (on a distributed mesh, a PETSc `AMG(refresh>1)` preconditioner is rebuilt from the checkpoint and the run agrees to the solver tolerance); numerical settings other than the time scheme may be changed in between (the log lists them); the mesh may not. The number of ranks may: the fields are gathered by global cell and face number, and the run continues as the uninterrupted one to round-off (not on a mesh read from a decomposed OpenFOAM case, which has no global face numbers). A distributed run writes each rank's part under `checkpoints/processor<rank>/<iteration>/`; `latest` is updated only once every part is complete, so a run killed while writing leaves the previous checkpoint usable.
+A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=Checkpoint(every=Iterations(1000), keep=2)` (or `every=WallTime(minutes=30)`) writes the state of the run under `checkpoints/<iteration>/`, and again when the run ends; `restart=LatestCheckpoint()` (or `restart="checkpoints/<iteration>"`) continues from it with the same iteration and time numbering, as if the run had not stopped. `log.txt`, `residuals.csv` and the monitor files are cut back to the checkpoint and continued. The resumed run repeats the uninterrupted one to the bit (on a distributed mesh, a PETSc `AMG(refresh>1)` preconditioner is rebuilt from the checkpoint and the run agrees to the solver tolerance); numerical settings other than the time scheme and `flux_memory` may be changed in between (the log lists them); the mesh may not. The number of ranks may: the fields are gathered by global cell and face number, and the run continues as the uninterrupted one to round-off (not on a mesh read from a decomposed OpenFOAM case, which has no global face numbers). A distributed run writes each rank's part under `checkpoints/processor<rank>/<iteration>/`; `latest` is updated only once every part is complete, so a run killed while writing leaves the previous checkpoint usable.
 
 ```julia
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))

@@ -1,11 +1,17 @@
 export VOFPISO
 
-# two-phase VOF or drift-flux flow: MULES for alpha, then a p_rgh PISO step
-@kwdef struct VOFPISO{P,T} <: AbstractAlgorithm
+"""
+    VOFPISO(; ncorrectors=0, pref=nothing, inner_loops=3, cAlpha=1.0, flux_memory=nothing)
+
+Transient two-phase flow (`VOF` or `DriftFlux`): the volume fraction by MULES, then a PISO step for `U` and `p_rgh`.
+`ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref); `cAlpha`: interface compression of a VOF flow.
+"""
+@kwdef struct VOFPISO{P,T,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     pref::P = nothing
     inner_loops::Int = 3
     ncorrectors::Int = 0
-    cAlpha::T = 1.0 # interface compression (MULES) of a VOF flow
+    cAlpha::T = 1.0
+    flux_memory::Y = nothing
 end
 
 built_on(::Type{<:VOFPISO}) = :flow

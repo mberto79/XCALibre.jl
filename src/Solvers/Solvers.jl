@@ -34,7 +34,7 @@ using XCALibre.Calculate
 using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
     convected_value
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!
+using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory, flux_correction
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
 using XCALibre.IOFormats

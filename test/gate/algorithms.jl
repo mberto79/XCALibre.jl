@@ -296,6 +296,21 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(
     end
 end
 
+TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise, or as asked" begin
+    memory(case; kw...) = (ddt = bound(case(TB; iterations=1, kw...)).algorithm.U_eqn.ddt; isnothing(ddt) ? NoFluxMemory() : ddt.memory)
+    @test memory(les) isa NoFluxMemory && memory(les; flux_memory=FullFluxMemory()) isa FullFluxMemory
+    @test memory(incompressible; transient=true) isa FullFluxMemory && memory(compressible) isa FullFluxMemory
+    for A ∈ (PISO, Coupled, CPISO), m ∈ (LimitedFluxMemory(), NoFluxMemory())
+        @test memory(A === CPISO ? compressible : incompressible; transient=true, algorithm=A(flux_memory=m)) === m
+    end
+    @test memory(multiphase) isa FullFluxMemory && memory(multiphase; algorithm=(flux_memory=NoFluxMemory(),)) isa NoFluxMemory
+    correction(m, a, b) = XCALibre.Equations.flux_correction(m, 0.8, a, b)
+    @test correction(FullFluxMemory(), 1.0, 3.0) == -1.6
+    @test correction.(LimitedFluxMemory(), 1.0, [1.0, 0.75, 1.5, -1.0]) ≈ [0.0, 0.15, -0.2, 0.0]
+    @test correction.(LimitedFluxMemory(), 0.0, [0.0, 1.0]) == [0.0, 0.0] # a face at rest
+    @test_throws MethodError PISO(flux_memory=NoFluxMemory) # the type, not a value
+end
+
 # the old fluxes of the face correction are relative to the frame, its interpolated part absolute
 TB.name === :cpu && @testset "piso cavity with a rotating zone: steady state independent of Δt" begin
     coarse, fine = (cavity(TB, dt, Euler(), :piso; zone=true) for dt ∈ (0.2, 0.02))

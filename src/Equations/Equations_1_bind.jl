@@ -84,8 +84,8 @@ the region (or of `bindings`), whose boundary conditions and schemes they take.
   `solver`, and is advanced with `advance!`. Needs a Time term.
 - `ddt_correction`: the old levels and work arrays of `ddt_correction!` (made only for a transient Time term), as a
   `NamedTuple`: `face_density` (the face density of a corrected mass flux) or `volume_flux` (a corrected volume flux,
-  weighed by the face value of `rD·ρ`; default: the mass flux of the Divergence term); `nothing` for none. Default: what
-  the flow model of `region` declares for its momentum equation.
+  weighed by the face value of `rD·ρ`; default: the mass flux of the Divergence term) and `memory`, a [`FluxMemory`](@ref);
+  `nothing` for none. Default: what the flow model and the algorithm of `region` declare for its momentum equation.
 """
 function Equation(model::Model; name=nothing, region=nothing, kwargs...)
     isnothing(name) || return _equation(model; name, region, kwargs...)
@@ -266,7 +266,8 @@ function _old_levels(term, region, name, old, rho_old)
     (source, ())
 end
 
-_ddt_of(region, name) = ddt_correction_of(region.models, name)
+_ddt_of(region, name) = ddt_correction_of(region.models, name, _flux_memory(region.numerics))
+_flux_memory(numerics) = hasproperty(numerics, :algorithm) && hasproperty(numerics.algorithm, :flux_memory) ? numerics.algorithm.flux_memory : nothing
 _ddt_of(::Nothing, name) = nothing
 
 # a region made without `Configuration` numerics (a model test) runs steady

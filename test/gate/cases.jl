@@ -63,7 +63,7 @@ function incompressible(tb; iterations, turbulence=nothing, transient=false, dt=
 end
 
 # LES of a 3D channel: walls bottom and top, symmetry back and front
-function les(tb; iterations, turbulence=Smagorinsky(), variant=false, kw...)
+function les(tb; iterations, turbulence=Smagorinsky(), variant=false, flux_memory=variant ? LimitedFluxMemory() : nothing, kw...)
     dmesh = backend_mesh(tb, test_mesh_3d(6, 4, 4; lengths=(0.06, 0.02, 0.02), jitter=0.1))
     model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), turbulence=turbulence,
         domain=dmesh)
@@ -76,7 +76,7 @@ function les(tb; iterations, turbulence=Smagorinsky(), variant=false, kw...)
     sch = Schemes(divergence=Upwind())
     ksch = variant ? Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0)) : sch
     initial = (U=[U_IN, 0.0, 0.0], p=0.0, nut=0.0, (keq ? (; k=2e-5) : (;))...)
-    config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), k=tight(Bicgstab(), 1.0)),
+    config = Configuration(algorithm=PISO(; flux_memory), solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), k=tight(Bicgstab(), 1.0)),
         schemes=(U=sch, p=sch, k=ksch), boundaries=bcs, initial=initial)
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end

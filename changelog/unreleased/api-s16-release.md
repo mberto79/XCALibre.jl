@@ -8,3 +8,5 @@
 * added: the guide says how to bound the memory of the host in long GPU runs (`--heap-size-hint`).
 * changed: the documentation runs the code of its example pages when it is built, and no longer shows the lines meant to be hidden.
 * changed: `test/gate/gate.jl` runs every file on every backend in its own process, as many as fit in memory, in under 30 minutes; CI runs it in three parallel jobs (`XCAL_GATE_PART`).
+* added: `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
+* changed: LES models take `NoFluxMemory()` by default. The large scales of decaying turbulence are 4 to 6% below experiment, instead of 21 to 30%.

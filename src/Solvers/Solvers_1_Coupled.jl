@@ -1,7 +1,7 @@
 export Coupled
 
 """
-    Coupled(; pref=nothing, rtol=0.3, itmax=50, memory=15)
+    Coupled(; pref=nothing, rtol=0.3, itmax=50, memory=15, flux_memory=nothing)
 
 Coupled pressure–velocity solution of incompressible flow, steady or transient: each pass linearises the convection and solves
 momentum and continuity together for `U` and `p`, with the Rhie–Chow face flux implicit in both, by a flexible Krylov method to
@@ -13,13 +13,16 @@ A steady run needs far fewer passes than `SIMPLEC` and gains with the size of th
 solves each step as tightly as `rtol` asks, without a splitting error: give `rtol=1e-3` or less with one pass per step.
 
 `pref`: pressure in cell 1 for cases with no fixed-pressure boundary; `memory`: iterations between restarts, each keeping two
-vectors of `U` and `p`. The solution is that of `SIMPLE` and `PISO`.
+vectors of `U` and `p`. `flux_memory`, in a transient
+run: how much of its old flux a face keeps, a [`FluxMemory`](@ref) (default: none for an LES model, full otherwise). The solution
+is that of `SIMPLE` and `PISO`.
 """
-@kwdef struct Coupled{P} <: AbstractAlgorithm
+@kwdef struct Coupled{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     pref::P = nothing
     rtol::Float64 = 0.3
     itmax::Int = 50
     memory::Int = 15
+    flux_memory::Y = nothing
 end
 
 built_on(::Type{<:Coupled}) = :flow

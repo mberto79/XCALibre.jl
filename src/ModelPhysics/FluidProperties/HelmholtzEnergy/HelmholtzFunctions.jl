@@ -115,8 +115,8 @@ end
 function c_p(δ::F, τ::F, constants, fluid) where F <: AbstractFloat
     (; R_univ) = constants
     cv_term = c_v(δ, τ, constants, fluid)
-    numerator = (one(F) + lambda_total_01(δ, τ, constants, fluid) - lambda_total_11(δ, τ, constants, fluid))^2
-    denominator = one(F) + F(2) * lambda_total_01(δ, τ, constants, fluid) + lambda_total_02(δ, τ, constants, fluid)
+    numerator = (one(F) + lambda_r_01(δ, τ, constants, fluid) - lambda_r_11(δ, τ, constants, fluid))^2
+    denominator = one(F) + F(2) * lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     return cv_term + (R_univ * (numerator / denominator))
 end
 
@@ -445,7 +445,7 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <: Abstr
     enthalpy_mol = enthalpy_calc(T, δ, τ, constants, fluid)
     entropy_mol = entropy_calc(δ, τ, constants, fluid)
     
-    beta_mol = beta_calc(T, δ, τ, constants, fluid)
+    beta = beta_calc(T, δ, τ, constants, fluid)
 
     conversion_factor = one(F) / (M * F(1e3))
 
@@ -456,7 +456,6 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <: Abstr
     internal_energy = internal_energy_mol*conversion_factor
     enthalpy = enthalpy_mol*conversion_factor
     entropy = entropy_mol*conversion_factor
-    beta = beta_mol*conversion_factor # NOT TESTED!!!!!
 
     return rho, cv, cp, kT, kT_ref, internal_energy, enthalpy, entropy, beta
 end
@@ -544,7 +543,7 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
     latentHeat = enthalpy_vals[2] - enthalpy_vals[1] #enthalpy_V - enthalpy_L
 
     return rho_vals, cp_vals, cv_vals, kT_vals, 
-            kT_ref_vals, internal_energy_vals, enthalpy_vals, beta_vals, entropy_vals, latentHeat, T_sat#, m_lv, m_vl
+            kT_ref_vals, internal_energy_vals, enthalpy_vals, entropy_vals, beta_vals, latentHeat, T_sat#, m_lv, m_vl
 end
 
 

@@ -49,7 +49,7 @@ function setup(algorithm::VOFPISO, state)
 
     mdotf = model.flow.mdotf
     flow_restart_data!(state.region, mdotf, ∇p_rgh, gradU)
-    rhoPhi = FaceScalarField(mesh)
+    (; rhoPhi) = model.flow
     rDf = FaceScalarField(mesh)
     initialise!(rDf, 1.0)
     nueff = FaceScalarField(mesh)
@@ -117,12 +117,13 @@ function setup(algorithm::VOFPISO, state)
         diameter = mp_model.diameter
         tau_d = (rho2_val * diameter^2) / (18.0 * mu1_val + eps()) # assumes constant values for now
         Ur, Urf = VectorField(mesh), FaceVectorField(mesh)
-        restart_data!(state.region, :Ur, Ur) # the drift velocity of the step before
+        dUdt = rate(U; region=state.region, result=VectorField(mesh)) # of the step before, as Ur
+        restart_data!(state.region, :Ur, Ur)
+        restart_data!(state.region, :dUdt, dUdt.result)
         (; div_slip_momentum=extra_models[1], Sc_t=0.7, g_vec=g, diameter,
-            tau_d_field=ConstantScalar(tau_d), U_prev=VectorField(mesh), DUmDt=VectorField(mesh),
+            tau_d_field=ConstantScalar(tau_d), dUdt, DUDt=material_derivative(dUdt.result, U, gradU),
             Ur, Urf, ∇Ur=Grad(Ur; region=state.region, bcs=Prefilled(), buffer=Urf),
-            Urdotf=FaceScalarField(mesh), alphaf_drift=FaceScalarField(mesh),
-            ∇U=Grad(U; region=state.region, scheme=schemes.U.gradient, bcs=boundaries.U))
+            Urdotf=FaceScalarField(mesh), alphaf_drift=FaceScalarField(mesh))
     else
         nothing
     end
@@ -182,13 +183,8 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     grad!(∇alpha)
     if mp_model isa DriftFlux
-        (; U_prev, ∇U, DUmDt, Ur, Urf, ∇Ur, Urdotf, g_vec, diameter, tau_d_field, Sc_t) = mixture
-        @. U_prev.x.values = U.x.values
-        @. U_prev.y.values = U.y.values
-        @. U_prev.z.values = U.z.values
-        grad!(∇U)
-        material_derivative!(DUmDt, U, U_prev, ∇U, dt)
-        drift_velocity!(Ur, alpha, rho, g_vec, DUmDt,
+        (; DUDt, Ur, Urf, ∇Ur, Urdotf, g_vec, diameter, tau_d_field, Sc_t) = mixture
+        drift_velocity!(Ur, alpha, rho, g_vec, DUDt,
                     ConstantScalar(phases[main].rho), ConstantScalar(phases[secondary].rho), ConstantScalar(dynamic_viscosity(phases[main])),
                     diameter, tau_d_field)
         turbulent_dispersion!(Ur, alpha, ∇alpha, model.turbulence, Sc_t)
@@ -245,6 +241,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     @. p.values = p_rgh.values + (rho.values * gh.values)
 
     last_pass(solver) || return nothing
+    mp_model isa DriftFlux && ddt!(mixture.dUdt)
     update_models!(solver, AfterFlow())
     derived!(solver)
 end
@@ -406,17 +403,14 @@ interface_normal!(mesh, nhatf_prep, ∇alphaf) = face_term!(mesh, nhatf_prep, _n
 
 # NEW SECTION: drift flux
 
-# the material derivative DU/Dt = ∂U/∂t + (∇U)U, ∂U/∂t from the velocity of the step before
-function material_derivative!(DUDt, U, U⁰, ∇U, dt)
-    G = ∇U.result
-    foreach_cell(i -> DUDt[i] = (U[i] - U⁰[i])/dt + G[i]*U[i], DUDt)
-end
+# DU/Dt = ∂U/∂t + (∇U)U
+material_derivative(dUdt, U, ∇U) = Pointwise((a, G, u) -> a + G*u, dUdt, ∇U, U)
 
 # the drift velocity of the dispersed phase: Schiller-Naumann drag against the buoyancy of the relative acceleration
 # g - DU/Dt, per unit fraction of the continuous phase
-function drift_velocity!(Ur, alpha, rho, g, DUmDt, rho1, rho2, mu1, d, tau_d)
+function drift_velocity!(Ur, alpha, rho, g, DUDt, rho1, rho2, mu1, d, tau_d)
     foreach_cell(Ur) do i
-        Ur[i] = _drift_velocity(Ur[i], alpha[i], rho[i], rho1[i], rho2[i], mu1[i], tau_d[i], d, g - DUmDt[i])
+        Ur[i] = _drift_velocity(Ur[i], alpha[i], rho[i], rho1[i], rho2[i], mu1[i], tau_d[i], d, g - DUDt[i])
     end
 end
 

@@ -83,11 +83,10 @@ function couple!(sim::Simulation, stage)
     send_all!(sim)
     foreach(s -> s.fresh = true, fresh) # sent in full again once the components have given what their faces absorb
     for k ∈ 1:sim.coupling.iterations
-        sim.clock.passes = k*sim.outer_loops
         foreach(c -> update!(c, sim), sim.components)
         for r ∈ sim.runs
             _launched(r) do
-                iterate_region!(r.region, r.algorithm, sim.outer_loops, (k - 1)*sim.outer_loops)
+                iterate_region!(r.region, r.algorithm, sim.outer_loops, k)
                 foreach(s -> s isa InterfaceSide && s.region === r.region.name && send!(s), _sides(sim))
             end
         end

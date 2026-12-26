@@ -174,10 +174,14 @@ function _corrector_pass!(e::Equation)
 end
 
 _apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _has_matrix(e) ? e.eqn.equation.Fx : e.stepper.residual.values)
+_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _bound_work(e))
+_bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.stepper.residual.values, e.stepper.fluxes.values)
 
 _limit!(::Nothing, phi) = nothing
-_limit!((lo, hi), phi) = clamp!(phi.values, lo, hi)
+_limit!((lo, hi), phi) = (@. phi.values = clamp(phi.values, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
+# a limit is a number or a formula of cell fields
+_limit_value(x) = x
+_limit_value(x::Pointwise) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields)...)
 
 function _remove_source!(e::Equation{<:AbstractVectorField}, s)
     (; bx, by, bz) = e.eqn.equation
@@ -201,47 +205,21 @@ _stats(result, e, t0) = SolveStats(result..., device_time(e.unknown) - t0)
 # NEW SECTION: bounds
 
 """
-    bound!(mesh, field, work=similar(field.values))
+    bound!(mesh, field, work=(similar(field.values), similar(field.values)))
 
-Replaces negative values of `field` on `mesh` by the average of the positive values of their neighbours
-(read from a copy in `work`), then exchanges ghost cells.
+Replaces the negative values of `field` on `mesh` by the average of the positive values of their neighbours, those
+across a connection included, then exchanges ghost cells. `work` holds the sums and counts of the neighbours.
 """
-function bound!(mesh, field, work=similar(field.values))
-    (; values) = field
-    (; cells, cell_neighbours) = mesh
-    # Jacobi update: every cell reads its neighbours from the unbounded copy in `work`,
-    # so the result does not depend on the order in which cells are bounded.
-    copyto!(work, values)
-    launch!(_bound!, length(values), values, work, cells, cell_neighbours)
-    # a ghost cell sees only part of its neighbours, so it takes its owner's bounded value
-    exchange!(mesh, field)
-end
-
-@kernel function _bound!(values, unbounded, cells, cell_neighbours)
-    i = @index(Global)
-
-    sum_flux = zero(eltype(values))
-    sum_area = 0
-    average = zero(eltype(values))
-    @uniform mzero = eps(eltype(values)) # machine zero
-
-    @inbounds begin
-        for fi ∈ cells[i].faces_range
-            cID = cell_neighbours[fi]
-            sum_flux += max(unbounded[cID], mzero) # bounded sum
-            sum_area += 1
-        end
-        average = sum_flux/sum_area
-
-        vi = unbounded[i]
-        values[i] = max(
-            max(
-                vi,
-                average*signbit(vi)
-            ),
-            mzero
-        )
+function bound!(mesh, field, work=(similar(field.values), similar(field.values)))
+    small = eps(eltype(field.values))
+    # the neighbours are read before any cell changes, so the result does not depend on the order of the cells
+    neighbour_sum!((d, i, j) -> (max(field[j], small), one(small)), work, mesh)
+    total, count = work
+    foreach_cell(field) do i
+        average = total[i]/max(count[i], one(small))
+        field[i] = max(ifelse(signbit(field[i]), average, field[i]), small)
     end
+    exchange!(mesh, field) # a ghost sees only part of its neighbours
 end
 
 # NEW SECTION: cell views and face fluxes of a solved equation

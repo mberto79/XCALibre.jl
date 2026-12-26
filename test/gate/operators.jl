@@ -4,6 +4,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 using Base.CoreLogging: with_logger, NullLogger
 const D = XCALibre.Discretise
+const TI = XCALibre.TimeIntegration
 const EQ = XCALibre.Equations
 const MP = XCALibre.ModelPhysics
 
@@ -266,9 +267,9 @@ end
 
 # NEW SECTION: host matrices, scheme identities, stress exactness, equations
 # a time scheme as a contributor writes one: a type and the two contract functions
-struct ToyTime <: D.TimeScheme end
-D.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*D.new_volume(vol)/step.dt
-D.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*D.old_volume(vol, 1)/step.dt
+struct ToyTime <: TI.TimeScheme end
+TI.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*TI.new_volume(vol)/step.dt
+TI.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*TI.old_volume(vol, 1)/step.dt
 
 # sources as a contributor writes them: pointwise with a gradient dependency, a vector Sp, a field source
 struct HeatSink{T} <: AbstractSource

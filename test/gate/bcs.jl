@@ -25,11 +25,12 @@ cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
     ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
 solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
-read_by(bc) = bc isa ExternalWall ? solid_fields(CT_MESH) : (;)
+read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
 # every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
     FixedTemperature(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
+    FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
     Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),

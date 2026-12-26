@@ -49,7 +49,7 @@ Adapt.@adapt_structure FieldSource
 FieldSource(src, field, data) = FieldSource(src, field, data, nothing)
 
 # the sources of one assembly: Production lowered to Source, a field source to the Source of its field
-assembly_source(s::AbstractSourceTerm) = Source(s.field, s.sign)
+assembly_source(s::AbstractSourceTerm) = Source(source_field(s), s.sign)
 assembly_source(s::FieldSource) = Source(s.field, 1)
 assembly_source(s::PointSource) = s
 

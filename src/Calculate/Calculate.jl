@@ -18,13 +18,14 @@ using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient, joined
 using XCALibre.Fields
 using XCALibre.Fields: field_kind
-using XCALibre.Fields: arrays
+using XCALibre.Fields: arrays, parts
 using XCALibre.ModelFramework
+using XCALibre.TimeIntegration
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
     face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, add_pair_flux!, scaled, diffusive_flux, from_across, connects,
-    own_cell, other_cell, _own_face, joins_cells
+    own_cell, other_cell, _own_face, joins_cells, reconstruct
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

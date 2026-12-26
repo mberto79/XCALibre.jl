@@ -14,19 +14,22 @@ using XCALibre.Fields: parts, arrays, _flat
 using XCALibre.ModelFramework: find_term, Every, Time, AbstractModifier, SI
 import XCALibre.ModelFramework: units, setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, convergence
 using XCALibre.ModelFramework: AbstractComponent, ScalarSpec, PatchFieldSpec, NamedValue, ports, Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Declared,
-    allocate, _pairs, set!, Lagged, registry_name, landed, step_limits, BinaryState, History, restore_history!, MissingMethodError
-using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!, SteadyState, Euler, CrankNicolson, GeneralizedAlpha, BDF2, PredictedScheme, MultistageScheme, LinearExtrapolation, extrapolate, predictor, history_levels, keeps_rate, ddt_source,
-    previous_levels, AlphaScheme, step_alphas, advance, stage_tableau, n_stages, tableau, next_rate, first_fraction, old_sum, OldSum
+    allocate, _pairs, set!, Lagged, registry_name, step_limits, BinaryState, History, restore_history!, MissingMethodError
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: TimeLevels, StepWindow, PredictedScheme, AlphaScheme, tableau, n_stages, landed, open_step!, prediction_ratio!,
+    evaluate_at!, reopen_step!, close_step!, make_sources!, error_sums!, largest_error, extrapolated!, explicit!
+import XCALibre.TimeIntegration: end_step!, next_stage!, reject_step!
+using XCALibre.Discretise: ddt_scheme, begin_boundaries_step!, boundary_states, restore_boundary_states!
 using XCALibre.Solve
 using XCALibre.Calculate: surface_sum!
 using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, last_solved, predicted!, restart_data!, name_parts!, BINDING, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
+using XCALibre.Simulate: mesh, domain, old, restart_data!, name_parts!, BINDING, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, lookup, check_sources, registry_names
 import XCALibre.Simulate: first_pass, last_pass, is_root
 using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!
 using XCALibre.Mesh: Conformal
 using XCALibre.Equations
-import XCALibre.Equations: advance!
+using XCALibre.Equations: step_quantities!, starts_from_solves!
 using XCALibre.ModelPhysics: Physics, declare, Steady, prescribed
 using XCALibre.ModelFramework: params
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
@@ -40,7 +43,6 @@ using KernelAbstractions
 export run!
 
 include("Driver_0_contract.jl")
-include("Driver_1_levels.jl")
 include("Driver_2_log.jl")
 include("Driver_3_run.jl")
 include("Driver_4_report.jl")

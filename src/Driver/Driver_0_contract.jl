@@ -94,8 +94,8 @@ function _update!(s, algorithm, models::Tuple)
     _update!(s, algorithm, Base.tail(models))
 end
 
-first_pass(solver::Bound) = first_pass(solver.region.clock)
-last_pass(solver::Bound) = last_pass(solver.region.clock)
+first_pass(solver::Bound) = first_pass(solver.region)
+last_pass(solver::Bound) = last_pass(solver.region)
 
 """
     default_algorithm(part, time)
@@ -181,7 +181,7 @@ function bind_model(model, region)
     # a named value or patch field is no field of the region: read by name all the same
     foreach(n -> haskey(region.fields, n) || share!(region, n, mine[n]), keys(own))
     deps = map(d -> _dependency(d, region, model), reads(model))
-    foreach((f, spec) -> _predicted(spec) && predicted!(region, f, spec.range), mine, own)
+    foreach((f, spec) -> _predicted(spec) && extrapolated!(region.history, f, spec.range), mine, own)
     mine = local_names(model, mine)
     n = length(region.equations)
     parts = with(() -> setup(model, (; region, mine..., deps...)), BINDING => region)
@@ -238,28 +238,10 @@ end
 _predicted(s::FieldSpec) = s.predicted
 _predicted(s) = false
 
-"""
-    predicted(solver)
-
-`field => range` pairs of what an algorithm reads explicitly from the flow state (the face flux, the effective
-viscosity, the velocity gradient), predicted by the driver with the fields the models declare; `range` checks the
-predicted values (`nothing`: they keep the sign of the old level; a vector is not checked). Default `()`.
-"""
-predicted(solver::Bound) = ()
-
-"""
-    constraints(solver)
-
-The fields an algorithm solves as constraints rather than as states (incompressible pressure). Under a midpoint
-time scheme each stays at tⁿ⁺ᵅᶠ from step to step and is written at tⁿ⁺¹ from its two last values there, so an
-error of one step is not carried forward. Default `()`.
-"""
-constraints(solver::Bound) = ()
-
 # Internal hooks of the driver, overloaded by algorithms that need them
 
-# time step of the next step; `nothing` keeps the current one
-step_dt(solver::Bound) = nothing
+# time step of the next step, landing on the time `target`; `nothing` keeps the current one
+step_dt(solver::Bound, target) = nothing
 
 """
     time_step_control(solver, mode)
@@ -269,5 +251,3 @@ The time-step control of a transient run, built by the driver at bind from the a
 `LocalTimeStepping` or `nothing`); `solver.dt_control`.
 """
 time_step_control(solver, mode) = nothing
-# the algorithm sets the clock time itself, inside its iteration (explicit solvers)
-sets_time(solver::Bound) = false

@@ -1,5 +1,5 @@
 export AbstractFlow, AbstractIncompressible, AbstractCompressible, AbstractMultiphase
-export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation
+export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation, carrier, transport
 
 """
     AbstractFlow <: AbstractModel
@@ -166,6 +166,27 @@ continuity_variable(flow) = nothing
 momentum_density(::Union{AbstractCompressible,AbstractMultiphase}) = :rho
 momentum_density(flow) = nothing
 
+"""
+    carrier(region)
+
+The density and the face flux that carry a quantity per unit mass through `region`, `(; rho, rhof, flux)` with
+∂ρ/∂t + ∇⋅F = 0: unit density and the volume flux of an `Incompressible()` flow, else ρ (cells and faces) and the mass flux.
+"""
+carrier(r::Region) = carrier(ModelFramework.params(r.models.flow), r.models)
+carrier(::AbstractIncompressible, m) = (one = ConstantScalar(Base.one(value_type(m.domain))); (; rho=one, rhof=one, flux=m.flow.mdotf))
+carrier(::AbstractCompressible, m) = (; m.material.rho, m.material.rhof, flux=m.flow.mdotf)
+carrier(::AbstractMultiphase, m) = (; m.material.rho, m.material.rhof, flux=m.flow.rhoPhi)
+carrier(::PrescribedMotion, m) = carrier(Incompressible(), m)
+carrier(::Nothing, m) = throw(ArgumentError("nothing carries a quantity here: give the physics a `flow`"))
+
+"""
+    transport(region, φ)
+
+The rate and the convection of `φ`, a quantity per unit mass, by the flow of `region`: `Time(ρ, φ) + Divergence(F, φ)` with the
+pair of [`carrier`](@ref). The other terms of the equation take the same ρ.
+"""
+transport(r::Region, φ) = (c = carrier(r); Time(c.rho, φ) + Divergence(c.flux, φ))
+
 # what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
 ddt_correction(::AbstractIncompressible, m) = (;)
 ddt_correction(::AbstractCompressible, m) = (; face_density=m.material.rhof)
@@ -186,7 +207,7 @@ _pressure_based_fields(p, flux) = (U=FieldSpec(VectorField; units=SI.velocity), 
 fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f), _flux(f))...,
     alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
-    gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
+    rhoPhi=work_field(FaceScalarField; units=SI.mass_flux), gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
     Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance),
     mdotf=work_field(FaceScalarField; units=SI.volume_flux))

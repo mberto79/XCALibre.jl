@@ -45,6 +45,7 @@ without running, and run with `run!(sim)` or step by step with `start_run!`, `st
 mutable struct Simulation # no type parameters: the driver loop is compiled once, each region's part of it per region
     const runs::Vector{RegionRun} # in the order of the coupling loop
     const clock::Clock # that of every region
+    const window::StepWindow # the step it solves
     const interfaces::Any # a BoundInterface each
     const components::Any # a ComponentRun each
     const coupling::Any # Partitioned
@@ -128,6 +129,22 @@ _symbols(x) = ()
 Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", join((nameof(typeof(r.algorithm.params)) for r ∈ sim.runs), ", "),
     ", status=:", sim.status, ", step=", sim.clock.step, ", time=", sim.clock.time, ")")
 
+# one scheme per region; a transient region made without `Configuration` numerics (a model test) steps with Euler
+function time_scheme(numerics, transient)
+    transient || return SteadyState()
+    s = hasproperty(numerics, :time) ? numerics.time : SteadyState()
+    s isa SteadyState ? Euler() : s
+end
+# the quantities the equations of a bound region carry; what a midpoint advance derives: the derived fields of the
+# models, then the algorithm's own
+function time_levels(region, solver, transient)
+    h, s = region.history, time_scheme(region.numerics, transient)
+    equations = filter(e -> e isa Equation, region.equations)
+    foreach(e -> isnothing(e.stepper) || explicit!(h, e.unknown), equations)
+    s isa AlphaScheme && foreach(e -> starts_from_solves!(h, e), equations)
+    TimeLevels(h, s; derive=() -> (foreach(advanced!, solver.models); advanced!(solver)))
+end
+
 """
     RegionRun(region, algorithm; runtime, options=(;), transient=false, launch=nothing)
 
@@ -165,7 +182,6 @@ function Simulation(runs::Vector{RegionRun}; runtime, interfaces=(), components=
     clock = _shared_clock(runs)
     foreach(r -> _check_outer_loops(typeof(r.algorithm.params), outer_loops), runs)
     isempty(interfaces) && isempty(components) || foreach(r -> _check_coupling(typeof(r.algorithm.params), coupling), runs)
-    foreach(c -> _check_step_limit(c, runs), components)
     share_time_step!(runs, components)
     region = first(runs).region
     _check_overwrite(region, output, directory, restart, overwrite)
@@ -173,7 +189,7 @@ function Simulation(runs::Vector{RegionRun}; runtime, interfaces=(), components=
     foreach(r -> r.output = _launched(() -> _open(output, r.region, directory, _folder(runs, r)), r), runs)
     due = (output=due_from(_every(output), clock), report=due_from(_report_schedule(runtime), clock),
         checkpoint=due_from(_every(checkpoint), clock))
-    sim = Simulation(runs, clock, interfaces, components, coupling, runtime, output, (), transient, Int(outer_loops), _stops(runtime, transient), :ready,
+    sim = Simulation(runs, clock, StepWindow(clock), interfaces, components, coupling, runtime, output, (), transient, Int(outer_loops), _stops(runtime, transient), :ready,
         progress, String(directory), RunState(), due, _checkpointing(checkpoint), _check_restart(restart))
     sim.monitors = _bind_monitors(monitors, sim)
     _watch!(sim.monitors, sim.stop_when)
@@ -201,9 +217,6 @@ function _shared_clock(runs)
     schemes = [r.levels.scheme for r ∈ runs]
     allequal(schemes) || throw(ArgumentError("the regions step together with one time scheme; given " *
         join(("$(r.region.name): $(nameof(typeof(s)))" for (r, s) ∈ zip(runs, schemes)), ", ")))
-    i = findfirst(r -> sets_time(r.algorithm), runs)
-    isnothing(i) || throw(ArgumentError("$(nameof(typeof(runs[i].algorithm.params))) of the region $(runs[i].region.name) sets the " *
-        "time step itself as it solves, so it runs alone: give a time integration that takes the step of the run (`Implicit()`)"))
     clock
 end
 
@@ -254,13 +267,14 @@ function _bind(region, algorithm, options, launch, transient, mode)
     parts isa NamedTuple || throw(ArgumentError(
         "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
     name_parts!(region, parts)
+    solved = copy(region.equations) # by the algorithm itself
     foreach(m -> _check_slot(algorithm, m), region_models(region.models))
     models = _launched(() -> with(() -> map(m -> bind_model(m, region), region_models(region.models)), solving...), launch)
     warn_lagged_reads(algorithm, models)
     _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
     solver = Bound(algorithm, (; parts..., models), region)
-    foreach(((f, range),) -> predicted!(region, f, range), predicted(solver))
+    transient && foreach(e -> e isa Equation && step_quantities!(region.history, e), solved)
     dt_control = transient ? _launched(() -> time_step_control(solver, mode), launch) : nothing
     Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}(region.name, (region.equations...,))
 end
@@ -334,6 +348,7 @@ function start_run!(sim::Simulation)
         sim.restart = nothing # read once: a later start afresh (rebind!, update_geometry!) keeps its fields
         _start_up!(sim, _put_fields!(sim, s)) # start! computes from the restored fields what the source lacks
         _resume!(sim, s)
+        start_time_step!(sim, isnothing(s))
         _write_case!(sim)
     end
     Base.exit_on_sigint(false)
@@ -385,10 +400,6 @@ monitors, stop checks and scheduled writes. `dt` replaces the time step of a tra
 step!(sim::Simulation; dt=nothing) = _launched(() -> _step!(sim, dt), first(sim.runs))
 function _step!(sim, dt)
     sim.status === :running || throw(ArgumentError("step!: the run is not running (status :$(sim.status))"))
-    for r ∈ sim.runs
-        isnothing(dt) || !sets_time(r.algorithm) || throw(ArgumentError(
-            "step!: $(nameof(typeof(r.algorithm.params))) sets its own time step; `dt` is not accepted"))
-    end
     t0 = _device_time(sim)
     _held(sim) do
         before = isnothing(dt) ? retry_state(sim) : nothing
@@ -426,12 +437,13 @@ function solve_step!(sim::Simulation)
 end
 function next_stage!(sim::Simulation, s, stage)
     foreach(r -> _launched(() -> next_stage!(r.levels, sim.clock, stage), r), sim.runs)
-    evaluate_at!(sim.clock, s, stage)
+    evaluate_at!(sim.window, sim.clock, s, stage)
 end
-# `before`: the passes of the step already taken by the coupling loop
-function iterate_region!(region, solver, outer_loops, before=0)
+# `sweep`: the iteration of the coupling loop
+function iterate_region!(region, solver, outer_loops, sweep=1)
+    region.passes.last = sweep*outer_loops
     for pass ∈ 1:outer_loops
-        region.clock.pass = before + pass
+        region.passes.current = (sweep - 1)*outer_loops + pass
         isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(region)
         iterate!(solver)
     end
@@ -460,30 +472,28 @@ function begin_step!(sim::Simulation; dt=nothing)
     c = sim.clock
     c.step += 1
     c.taken += 1
-    c.pass = 1
-    c.passes = sim.outer_loops
-    c.land = _next_time(sim.due.output)
-    sets_time(first(sim.runs).algorithm) || _advance_time!(sim, c, dt)
-    # also when the algorithm sets the time (Godunov, Euler only: no predictor reads the Δt it sets later)
+    _advance_time!(sim, c, dt)
     sim.transient && start_step!(sim, _scheme(sim))
     foreach(r -> _launched(() -> begin_region_step!(r.region, r.algorithm), r), sim.runs)
     foreach(c -> begin_step!(c.model), sim.components)
 end
 function start_step!(sim::Simulation, s)
-    c = sim.clock
-    cold = open_step!(c, s)
-    ratio = prediction_ratio!(c, s)
-    foreach(r -> _launched(() -> start_step!(r.levels, c, ratio, cold), r), sim.runs)
-    evaluate_at!(c, s)
+    c, w = sim.clock, sim.window
+    cold = open_step!(w, c, s)
+    ratio = prediction_ratio!(w, c, s)
+    foreach(r -> _launched(() -> begin_step!(r.levels, c, ratio, cold), r), sim.runs)
+    evaluate_at!(w, c, s)
 end
 function begin_region_step!(region, solver)
     begin_boundaries_step!(region_boundaries(region), region.clock)
     foreach(begin_step!, solver.models)
 end
 
+# the time an adaptive step lands on: the next write or the end of the run
+_landing(sim) = min(_next_time(sim.due.output), something(_control(sim).end_time, Inf))
 function _advance_time!(sim, c, dt)
     if sim.transient
-        new_dt = something(dt, step_dt(first(sim.runs).algorithm), c.dt) # that of every region (next_time_step!)
+        new_dt = something(dt, step_dt(first(sim.runs).algorithm, _landing(sim)), c.dt) # that of every region (next_time_step!)
         c.dt_prev = c.history == 0 ? new_dt : c.dt
         c.dt = new_dt
         c.time += new_dt
@@ -506,8 +516,8 @@ end
 function end_step!(sim::Simulation, s)
     c = sim.clock
     step = StepData(c)
-    close_step!(c, s)
-    foreach(r -> _launched(() -> end_step!(r.levels, step, c), r), sim.runs)
+    close_step!(sim.window, c, s)
+    foreach(r -> _launched(() -> end_step!(r.levels, step, c, sim.window), r), sim.runs)
 end
 
 function _limit_reached(sim)
@@ -627,7 +637,7 @@ _period(s::TimeInterval) = s.t
 _after(s::Union{Iterations,TimeInterval}, c, origin) =
     origin + (max(fld(_position(s, c) - origin, _period(s)), -1) + 1)*_period(s)
 _after(::AtIteration, c, origin) = typemax(Int)
-# the time an adaptive step lands on: the next point of a time schedule
+# the next point of a time schedule
 _next_time(d::Due{<:Union{TimeInterval,AtTime}}) = d.next
 _next_time(d) = Inf
 _after(::AtTime, c, origin) = Inf

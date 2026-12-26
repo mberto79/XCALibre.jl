@@ -3,6 +3,13 @@ export Region, field_units, NotAMeshError, AbstractBoundEquation, on_geometry!, 
 # supertype of the bound equations a region logs
 abstract type AbstractBoundEquation end
 
+# the outer pass being solved, of those of the step
+mutable struct Passes
+    current::Int
+    last::Int
+end
+Passes() = Passes(1, 1)
+
 # mutable: passed by reference, like Bound (inline copies slow native compilation)
 """
     Region{D,C}
@@ -23,12 +30,8 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const views::Vector{Pair} # cell views of face coefficients, read when terms are bound
     const refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
     const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
-    const predicted::Vector{Pair} # field => the range its predicted values are checked against (`nothing`: the sign test)
-    const old_levels::Vector{Pair} # field => its old level, made by old()
-    const solved::Vector{Pair} # field => its value at the last solve of a midpoint scheme, made by last_solved()
-    const densities::Vector{Pair} # field => the coefficient ρ of its Time term: a midpoint step advances ρφ
+    const history::TimeHistory # what its equations carry from step to step
     const given::Set{Symbol} # fields with an initial value from the case: their derived! is skipped at start-up
-    const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result, part) of a rate()
     const output::Vector{Pair{Symbol,Any}} # name => field written with the results, in order, registered by output!
     const restart::Vector{Pair{Symbol,Any}} # name => field carried between steps beyond the cell fields, by restart_data!
     const fluxes::Vector{AbstractField} # the restart data that are face fluxes, signed by the face orientation
@@ -37,14 +40,24 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const shared::Vector{Pair{Symbol,Any}} # name => field an algorithm offers its models, by share!
     const names::Vector{Pair{Symbol,Any}} # name => field of the algorithm's and models' parts, for the checkpoint
     const sourced::Set{Symbol} # fields whose user sources an equation took at bind
+    const passes::Passes
     const pool::IdDict{Any,Any} # key => work array whose values live inside one framework call (pooled)
 end
 # `sides`: those of the interfaces the region is on
 Region(name, domain, clock, fields, numerics, models=nothing; sides=()) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain, models, sides), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
+    _specialised(numerics, fields, domain, models, sides), models, Pair[], Function[], AbstractBoundEquation[], TimeHistory(), Set{Symbol}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], AbstractField[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
-    Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), IdDict{Any,Any}())
+    Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), Passes(), IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
+
+"""
+    first_pass(region), last_pass(region)
+    first_pass(solver), last_pass(solver)
+
+Whether the current outer pass is the first or the last of the time step (both with one pass).
+"""
+first_pass(r::Region) = r.passes.current == 1
+last_pass(r::Region) = r.passes.current == r.passes.last
 
 """
     field_units(region, name)
@@ -120,10 +133,6 @@ on_geometry!(::Nothing, f) = (f(); nothing)
 pooled(make, r::Region, key) = get!(make, r.pool, key)
 pooled(make, ::Nothing, key) = make()
 
-# a field the driver predicts at the start of each step under a scheme with a predictor, its predicted values checked
-# against `range` (`nothing`: they keep the sign of the old level; a vector or a flux is not checked)
-predicted!(r::Region, field, range=nothing) = (any(p -> p.first === field, r.predicted) || push!(r.predicted, field => range); nothing)
-
 # the region whose components are being bound: `old(φ)` in a setup takes its levels from it
 const BINDING = ScopedValues.ScopedValue{Any}(nothing)
 
@@ -136,41 +145,12 @@ prediction) or `k - 1` steps before. Made on the first request; the driver keeps
 run, and the first step of a run sets every level. A constant has no level and is returned as it
 is. `old(φ)` is written in a model's or algorithm's `setup`, which binds it to the region being set up.
 """
-old(r::Region, φ, k::Integer) = k == 1 ? old(r, φ) : old(r, old(r, φ, k - 1)) # level k is level 1 of level k - 1
+old(r::Region, φ, k::Integer=1) = old(r.history, φ, k)
 old(φ::AbstractField, k::Integer=1) = (r = BINDING[]; r isa Region || throw(ArgumentError(
     "old(φ) is written in a setup, which binds it to the region of the simulation; elsewhere give the region, old(region, φ)")); old(r, φ, k))
-function old(r::Region, φ)
-    i = findfirst(p -> p.first === φ, r.old_levels)
-    isnothing(i) || return r.old_levels[i].second
-    o = φ isa ConstantScalar ? φ : zero(φ)
-    o === φ || push!(r.old_levels, φ => o)
-    o
-end
-
-# the value of φ where a midpoint scheme last solved it, before the advance to tⁿ⁺¹: kept by the driver from step to step
-function last_solved(r::Region, φ)
-    i = findfirst(p -> p.first === φ, r.solved)
-    isnothing(i) || return r.solved[i].second
-    push!(r.solved, φ => zero(φ))
-    last(r.solved).second
-end
-
-# the coefficient ρ of the Time term of φ, a cell field: ρφ is what a midpoint step advances (`nothing` for unit density)
-conserved!(r::Region, φ, ρ::ScalarField) = (any(q -> q.first === φ, r.densities) || push!(r.densities, φ => ρ); nothing)
-conserved!(r::Region, φ, ρ) = nothing
-conserved_density(r::Region, φ) = (i = findfirst(q -> q.first === φ, r.densities); isnothing(i) ? nothing : r.densities[i].second)
-
-# the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads, which
-# the driver fills at the start of each step from the old levels of `phi` and `rho` and the rate
-function keep_rate!(r::Region, name::Symbol, phi, rho, rate, source; oriented=false)
-    restart_data!(r, name, rate; oriented)
-    old(r, phi); old(r, rho)
-    push!(r.rates, (; phi, rho, rate, source))
-    nothing
-end
-# the result of a rate of an explicit quantity and `part`, the rate before it that enters its evaluation: the old level the
-# driver advances the result with, or the driver's sum over the stages of a multi-stage step
-keep_rate!(r::Region, result, part=old(r, result)) = (old(r, result); push!(r.rates, (; result, part)); part)
+# the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads
+keep_rate!(r::Region, name::Symbol, phi, rho, rate, source; oriented=false) =
+    (restart_data!(r, name, rate; oriented); keep_rate!(r.history, phi, rho, rate, source))
 
 """
     output!(region, name, field)
@@ -304,7 +284,7 @@ function state_fields(r::Region)
     add!(name, f) = (isnothing(known(f)) && push!(list, (taken(name) ? Symbol(:level, length(list) + 1) : name) => f); list[known(f)].first)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), r.restart)
-    for (kept, suffix) ∈ ((r.old_levels, :_0), (r.solved, :_solved)), (f, o) ∈ kept
+    for (kept, suffix) ∈ ((r.history.old, :_0), (r.history.solved, :_solved)), (f, o) ∈ kept
         i = findfirst(p -> p.second === f, r.names)
         name = add!(isnothing(i) ? Symbol(:level, length(list) + 1) : r.names[i].first, f)
         add!(Symbol(name, suffix), o)

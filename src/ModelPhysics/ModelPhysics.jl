@@ -26,7 +26,9 @@ using XCALibre.Simulate: old, mesh, declared_view
 import XCALibre.Equations: bound!
 using XCALibre.Discretise: PatchView, CellPair, matrix_scheme, face_states, scaled, mean_value, traction, boundary_flux, patch_data
 import XCALibre.Discretise: boundary_law, convert_value, state_flux, state_jacobian, explicit_flux
-using XCALibre.Discretise: CrossDiffusion, Increment, bounded, inlet_outlet
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: Increment
+using XCALibre.Discretise: CrossDiffusion, bounded, inlet_outlet
 using XCALibre.Simulate: allgather, values_on_patch, AbstractInterfaceLaw, InterfaceCondition, Side, PortSide
 import XCALibre.Simulate: coupled_fields, boundary_laws, sends, sent, coupled_flux, flux_name, flux_scale, bind_side, face_source, maps, needs, starts_from, port_flux
 using XCALibre.Calculate: interior_face_values!, zero_patch_cells!, viscous_work!

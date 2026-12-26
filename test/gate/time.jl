@@ -71,7 +71,7 @@ const TS_ROWS = [
     @test update_time_step!(ctrl, model, it) === ctrl
     @test all(courant_numbers(ctrl) .≈ co)
     @test time_step(ctrl) ≈ dt
-    c = cell_time_step(ctrl)
+    c = cell_time_step(ctrl, ctrl)
     @test all(≈(dt), c isa Number ? (c,) : gather_cells(TB, TS_MESH, c))
     @test terms_dt(ctrl, model.domain) ≈ dt # the step the Time terms read
     if TB.name === :cpu
@@ -120,7 +120,7 @@ end
     model, config, rt = ts_case(lts(rule), (x, y, z) -> SVector(1 + 20x*y, 0.0, 0.0))
     ctrl = TimeStepControl(CO, model; rt..., explicit=true)
     update_time_step!(ctrl, model, 5)
-    c = gather_cells(TB, TS_MESH, cell_time_step(ctrl))
+    c = gather_cells(TB, TS_MESH, cell_time_step(ctrl, ctrl))
     @test time_step(ctrl) ≈ minimum(c) && minimum(c) < maximum(c)
     @test terms_dt(ctrl, model.domain) ≈ f(c)
 end
@@ -145,7 +145,7 @@ if TB.name === :cpu
 
     @testset "Clock and StepData" begin
         c = Clock(Float32; time=1, dt=0.5)
-        @test c isa Clock{Float32} && c.step == 0 && c.taken == 0 && c.pass == 1
+        @test c isa Clock{Float32} && c.step == 0 && c.taken == 0
         s = StepData(c)
         @test isbits(s) && s.rdt == 2f0 && s.time == 1f0 && s.t_eval == s.time && s.history == c.history == 0
         @test StepData(Clock()).rdt == 0.0
@@ -251,7 +251,7 @@ shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); # from
         full = run!(bound(sw_case(TB, 0.05, scheme; n=8)))
         sim = bound(sw_case(TB, 0.05, scheme; n=8))
         start_run!(sim); foreach(_ -> step!(sim), 1:4); finish!(sim)
-        @test run!(sim).clock.history == XCALibre.Discretise.history_levels(scheme)
+        @test run!(sim).clock.history == XCALibre.TimeIntegration.history_levels(scheme)
         @test sim[:U].x.values == full[:U].x.values && sim[:k].values == full[:k].values
         @test rebind!(sim, sim.region.domain).clock.history == 0
     end
@@ -314,19 +314,19 @@ end
 
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     steady = bound(incompressible(TB; iterations=1))
-    @test isempty(steady.levels.levels) && isempty(steady.region.old_levels) && isnothing(steady.algorithm.U_eqn.ddt)
-    @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.old_levels) # energy rates
+    @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(steady.algorithm.U_eqn.ddt)
+    @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.history.old) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
     euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
-    @test length(euler.levels.levels) == 2 && all(l -> isnothing(l.predictor), euler.levels.levels)
+    @test length(euler.levels.carried) == 2 && all(q -> isnothing(q.start), euler.levels.carried)
     cn = bound(sw_case(TB, 0.05, CrankNicolson(); n=1))
     m0 = cn.algorithm.U_eqn.ddt.m0
-    @test only(first(only(l.old for l ∈ cn.levels.levels if first(l.src) === cn.algorithm.mdotf.values))) === only(m0).values
+    @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn.algorithm.mdotf.values))) === only(m0).values
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
     bdf = bound(sw_case(TB, 0.05, BDF2(); n=1))
     k, old = bdf[:k], XCALibre.Simulate.old
     @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
-    @test all(map(===, only(only(l.old for l ∈ bdf.levels.levels if first(l.src) === k.values)),
+    @test all(map(===, only(only(q.levels for q ∈ bdf.levels.carried if first(q.values) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end
 
@@ -411,13 +411,16 @@ end
 
 const STORE = test_mesh_2d(4, 1)
 # the store predicts a field φ(t) given at t⁰, t¹ (Δt = 1) to t² (Δt = r) under its check; the levels φ⁰, φ¹ and φ² = φ(1 + r)
+const TI = XCALibre.TimeIntegration
+function carried(f, range=nothing; history=TI.TimeHistory())
+    TI.extrapolated!(history, f, range)
+    only(TI.TimeLevels(history, BDF2()).carried)
+end
 function predicted_level(f, range, φ; r=0.5)
-    region = Region(:main, STORE, Clock(), (;), nothing)
-    l = XCALibre.Driver.OldLevel(region, f; predictor=XCALibre.Discretise.LinearExtrapolation(),
-        check=XCALibre.Driver._check(f, range))
-    f.values .= φ(0); XCALibre.Driver.shift!(l, 1.0, 1.0, true)
-    f.values .= φ(1); XCALibre.Driver.shift!(l, r, 1.0, false)
-    Array(f.values), Array(XCALibre.Simulate.old(region, f).values), φ(1 + r)
+    q = carried(f, range)
+    f.values .= φ(0); TI.shift!(q, 1.0, 1.0, true)
+    f.values .= φ(1); TI.shift!(q, r, 1.0, false)
+    Array(f.values), Array(only(only(q.levels))), φ(1 + r)
 end
 
 TB.name === :cpu && @testset "predicted levels: the sign check keeps ω where it would reach zero" begin
@@ -434,13 +437,12 @@ TB.name === :cpu && @testset "predicted levels: exact for linear $name across ze
 end
 
 TB.name === :cpu && @testset "advanced levels: the sign check keeps k at tⁿ⁺ᵅᶠ where the advance would make it negative" begin
-    region = Region(:main, STORE, Clock(), (;), nothing)
     k = ScalarField(STORE)
-    l = XCALibre.Driver.OldLevel(region, k; check=XCALibre.Driver._check(k, nothing))
-    k.values .= 1.0; XCALibre.Driver.shift!(l, 1.0, 1.0, true)
-    k.values .= 0.3; XCALibre.Driver.advance!(l, 0.5) # 1 + (0.3 - 1)/0.5 < 0
+    q = carried(k)
+    k.values .= 1.0; TI.shift!(q, 1.0, 1.0, true)
+    k.values .= 0.3; TI.advance!(q, 0.5) # 1 + (0.3 - 1)/0.5 < 0
     @test all(==(0.3), k.values)
-    k.values .= 0.8; XCALibre.Driver.advance!(l, 0.5)
+    k.values .= 0.8; TI.advance!(q, 0.5)
     @test all(≈(0.6), k.values)
 end
 

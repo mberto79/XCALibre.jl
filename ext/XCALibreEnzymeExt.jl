@@ -10,7 +10,8 @@ import XCALibre.Equations: residual_transpose, product!
 using XCALibre.Equations: _residual!, _is_time, _face_buffer
 using XCALibre.Discretise: has_cell_hook
 using XCALibre.Distribute: DistributedMesh
-using XCALibre.ModelFramework: Clock, unmarked
+using XCALibre.ModelFramework: unmarked
+using XCALibre.TimeIntegration
 
 # NEW SECTION: numbers held constant
 

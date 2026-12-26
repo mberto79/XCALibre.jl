@@ -37,8 +37,8 @@ units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref
 
 watches(m::ForceCoefficients, r) = watches(m.forces, r)
 function setup(m::ForceCoefficients, region)
-    rho = something(m.forces.rho, params(region.models.flow) isa AbstractIncompressible ? Float64(region.models.material.rho[1]) :
-        throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a compressible run")))
+    rho = something(m.forces.rho, isnothing(momentum_density(params(region.models.flow))) ? Float64(region.models.material.rho[1]) :
+        throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a flow of variable density")))
     ForceCoefficients(setup(m.forces, region), m.Uref, m.Aref, m.lref, rho, m.drag, m.lift, m.every, m.start, m.stop,
         m.name, m.format)
 end
@@ -169,15 +169,15 @@ MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, every=Iterations(1), start=n
     format=CSV()) = MomentumFlux(patch, p_ref, rho, every, start, stop, name, format, nothing)
 units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
 function setup(m::MomentumFlux, region)
-    kinematic = params(region.models.flow) isa AbstractIncompressible
+    kinematic = isnothing(momentum_density(params(region.models.flow)))
     rho = kinematic ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0
     MomentumFlux(m.patch, m.p_ref, rho, m.every, m.start, m.stop, m.name, m.format,
-        (U=_boundary_values(region, :U), p=_boundary_values(region, :p)))
+        (U=_boundary_values(region, :U), p=_boundary_values(region, :p), flux=carrier(region).flux))
 end
 update!(::MomentumFlux, region) = nothing
 function row(m::MomentumFlux, region)
-    foreach(s -> _set_boundary_values!(s, region), m.state)
-    Uf, pf, phi = m.state.U.φf, m.state.p.φf, _weights(MassFlux(), region)
+    foreach(s -> _set_boundary_values!(s, region), (m.state.U, m.state.p))
+    Uf, pf, phi = m.state.U.φf, m.state.p.φf, m.state.flux.values
     TF = eltype(phi)
     p_ref, rho = TF(m.p_ref), TF(m.rho)
     (; faces) = mesh(region)

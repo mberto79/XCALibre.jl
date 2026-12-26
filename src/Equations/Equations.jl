@@ -15,6 +15,9 @@ using XCALibre.Fields
 using XCALibre.Fields: face_normals, parts, field_kind, arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: previous_levels, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt,
+    Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: solve_from_zero!, residual
@@ -29,10 +32,10 @@ using XCALibre.Simulate: region_mesh, region_clock, declared_view, register!, ol
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name, _scoped
 import XCALibre.Fields: feature_rows, FeatureBuffer
-using XCALibre.Discretise: check_bound, joins_cells, other_cell, previous_levels, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
+using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, ddt_diagonal, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
-    ddt_scheme, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt
+    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    ddt_scheme
 using XCALibre.Calculate
 using XCALibre.Calculate: face_term!, zero_boundary_faces!, on_patch, face_work, cell_work
 import XCALibre.Calculate: limit!
@@ -47,6 +50,7 @@ include("Equations_4_wall_distance.jl")
 include("Equations_5_bindings.jl")
 include("Equations_6_ddt_correction.jl")
 include("Equations_7_rates.jl")
+include("Equations_16_explicit_reads.jl")
 include("Equations_8_sources.jl")
 include("Equations_9_features.jl")
 include("Equations_10_mules.jl")

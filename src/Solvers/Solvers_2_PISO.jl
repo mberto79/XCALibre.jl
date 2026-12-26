@@ -39,8 +39,6 @@ function setup(algorithm::PISO, state)
     (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
 end
 
-constraints(solver::Bound{<:Union{PISO,Coupled}}) = (solver.p,)
-predicted(solver::Bound{<:Union{PISO,Coupled}}) = (solver.mdotf => (-Inf, Inf), solver.nueff => (0, Inf), solver.gradU.result => nothing)
 derived!(solver::Bound{<:Union{SIMPLEFamily,Coupled,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
 
 start!(solver::Bound{<:Union{PISO,Coupled}}) = incompressible_start!(solver, solver.Uface)
@@ -64,7 +62,7 @@ function iterate!(solver::Bound{<:PISO})
         div!(div_Hv)
 
         solve!(p_eqn; reference=pref)
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=i == inner_loops)
+        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=last_pass(solver) && i == inner_loops)
     end
     corrected_gradients!(solver)
 

@@ -50,13 +50,6 @@ function ComponentRun(name, component, ports, patches, mesh, clock)
 end
 _logged(sim, c::ComponentRun, n) = Symbol(c.name, '.', n)
 
-# an algorithm that sets the time itself takes no limit from a component
-function _check_step_limit(c::ComponentRun, runs)
-    i = findfirst(r -> sets_time(r.algorithm), runs)
-    isnothing(i) || isempty(step_limits(c.model)) || throw(ArgumentError("the component $(c.name) limits the time step (`max_dt`), which " *
-        "$(nameof(typeof(runs[i].algorithm.params))) sets itself as it solves: give a time integration that takes the step of the run (`Implicit()`)"))
-end
-
 faces(c::ComponentRun, s) = any(p -> place(p) == place(s), c.patches)
 find_component(sim, name) = (i = findfirst(c -> c.name === name, sim.components); isnothing(i) ? nothing : sim.components[i])
 

@@ -60,10 +60,12 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
     S = typeof(scheme)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
     Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer,
-        pooled(() -> limiter_work(limiter, mesh), region, (limiter_work, typeof(limiter))), clock, raw)
+        _limiter_work(limiter, φ, region), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
+_limiter_work(::NoLimiter, φ, region) = nothing # φ may be no field: a sum of jumps
+_limiter_work(l, φ, region) = pooled(() -> limiter_work(l, φ), region, (limiter_work, typeof(l), field_kind(φ)))
 _raw_buffer(::Nothing, φ, region, mesh) = face_work(region, φ, mesh)
 _raw_buffer(raw, φ, region, mesh) = raw.buffer
 
@@ -102,6 +104,10 @@ _copy!(a::TensorField, b::TensorField) = foreach(n -> copyto!(getfield(a, n).val
 Limits the bound gradient `∇φ` in place with its limiter.
 """
 limit!(∇φ::Grad) = (limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work); nothing)
+
+# the gradient whose change over d is J|d|²: J dᵀ, G[a, b] = ∂φ_a/∂x_b
+@inline along(J::Number, d) = J*d
+@inline along(J::AbstractVector, d) = J*d'
 
 Base.getindex(grad::Grad{S,F,R,I,M}, i::Integer) where {S,F,R<:VectorField,I,M} = begin
     @inbounds SVector{3}(

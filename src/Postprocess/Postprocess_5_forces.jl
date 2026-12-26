@@ -70,7 +70,7 @@ function _force_inputs(region, rho; bound=false)
     model, config = region.models, region.numerics
     TF = value_type(mesh(region))
     (; U, p) = model.flow
-    kinematic = params(model.flow) isa AbstractIncompressible
+    kinematic = isnothing(momentum_density(params(model.flow)))
     rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt

@@ -202,21 +202,25 @@ Adapt.@adapt_structure Source
 Source(f) = Source(f, 1)
 
 """
+    Production(rho, field)
     Production(field)
 
-A `Source` tagged as the production of a transported quantity (e.g. `Pk` of the k equation),
-assembled exactly as `Source(field)`.
+The production of a transported quantity per unit mass (`Pk` of the k equation), the source `rho field`: a wall function
+sets `field` in its cells before each assembly.
 """
-struct Production{F,S} <: AbstractSourceTerm
+struct Production{R,F,S} <: AbstractSourceTerm
+    rho::R
     field::F
     sign::S
 end
 Adapt.@adapt_structure Production
-Production(f) = Production(f, 1)
+Production(rho, f) = Production(rho, f, 1)
+Production(f) = Production(ConstantScalar(one(value_type(f))), f)
 
 source_field(s::AbstractSourceTerm) = s.field
+source_field(s::Production) = Pointwise(*, s.rho, s.field)
 _flip(s::Source) = Source(s.field, -s.sign)
-_flip(s::Production) = Production(s.field, -s.sign)
+_flip(s::Production) = Production(s.rho, s.field, -s.sign)
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}

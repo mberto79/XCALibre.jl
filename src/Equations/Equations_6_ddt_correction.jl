@@ -85,5 +85,5 @@ function _stage_sources(s::MultistageScheme, region, name, U, flux, face_density
         "flux, which in a compressible flow with a rotating zone is relative to a moving density: use BDF2() or GeneralizedAlpha()"))
     source = zero(flux)
     keep_rate!(region, Symbol(name, :_flux_ddt0), flux, ConstantScalar(one(eltype(flux.values))), zero(flux), source; oriented=true)
-    (; momentum=only(r.source for r ∈ region.rates if hasproperty(r, :phi) && r.phi === U), flux=source)
+    (; momentum=rate_source(region.history, U), flux=source)
 end

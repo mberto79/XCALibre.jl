@@ -1,4 +1,4 @@
-export surface_sum!, reconstruct!
+export surface_sum!, neighbour_sum!, reconstruct!
 
 # NEW SECTION: sums over the faces of each cell
 
@@ -65,6 +65,19 @@ end
 @inline _each(op::Tuple, a::Tuple, b::Tuple) = map((o, x, y) -> o(x, y), op, a, b)
 @inline _each(op, a::Tuple, b::Tuple) = map(op, a, b)
 @inline _each(op, a, b) = op(a, b)
+
+"""
+    neighbour_sum!(g, result, mesh; op=+, init=zero)
+
+Reduces over the neighbours `j` of each cell `i`, those across a connection included, as `surface_sum!`:
+`result[i] = op(…op(init(result[i]), g(d, i, j))…)`, with `d` from the centre of `i` to the centre of their face.
+"""
+function neighbour_sum!(g::G, result, mesh; op=+, init=zero) where G
+    (; faces, cells) = mesh
+    offset(f, i) = faces.centre[f] - cells.centre[i]
+    surface_sum!((f, s, i, j) -> g(offset(f, i), i, j), result, mesh; op, init, boundary=nothing,
+        pair=side -> (i = own_cell(side); g(offset(_own_face(side), i), i, other_cell(side))))
+end
 
 # NEW SECTION: cell vectors from face fluxes
 

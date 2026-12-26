@@ -14,7 +14,7 @@ sngrad(Ui, Uw, delta, normal) = tangential(Ui - Uw, normal)/delta
 
 # NEW SECTION: KWallFunction, the production in the wall cell
 
-dependencies(::Type{<:KWallFunction}) = (rho=:rho, U=:U, Uf=:Uf, k=:k, nu=:nu)
+dependencies(::Type{<:KWallFunction}) = (U=:U, Uf=:Uf, k=:k, nu=:nu)
 @inline boundary_law(bc::KWallFunction, face, data, step) = Gradient(0)
 law_reads_data(::Type{<:KWallFunction}) = false
 
@@ -28,7 +28,7 @@ law_reads_data(::Type{<:KWallFunction}) = false
     yplus = y_plus(k, nuc, y, cmu)
     nutw = nut_wall(nuc, yplus, kappa, E)
     mag_grad_U = mag(sngrad(data.U[cID], data.Uf[face.index], face.delta, face.normal))
-    yplus > yPlusLam ? data.rho[cID]*(nuc + nutw)*mag_grad_U*dUdy : zero(T)
+    yplus > yPlusLam ? (nuc + nutw)*mag_grad_U*dUdy : zero(T)
 end
 
 # NEW SECTION: OmegaWallFunction, ω fixed in the wall cell

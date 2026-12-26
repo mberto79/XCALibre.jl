@@ -17,13 +17,13 @@ fields(::KEquation) = (
     k = FieldSpec(ScalarField; units=SI.specific_energy, bounds=NeighbourAverage()),
 )
 
-dependencies(::Type{<:KEquation}) = (:U, :rho, :rhof, :nuf, :mdotf)
+dependencies(::Type{<:KEquation}) = (:U, :nuf)
 
 function setup(model::KEquation, state)
-    (; k, nut, nutf, rho, mdotf, U, region) = state
+    (; k, nut, nutf, nuf, U, region) = state
     m = mesh(region)
     (; ce) = model
-    (; rhof, nuf) = state
+    (; rho, rhof) = carrier(region)
     Δ = ScalarField(m)
     G = bind!(region, grad(U))
     twoThirds = eltype(Δ.values)(2/3)
@@ -32,7 +32,7 @@ function setup(model::KEquation, state)
     divU = Pointwise((ρ, g) -> twoThirds*ρ*tr(g), rho, G.result)
     μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
     on_geometry!(region, () -> delta!(Δ, m, first(region.numerics.boundaries)))
-    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
+    k_eqn = Equation(transport(region, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
     (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 

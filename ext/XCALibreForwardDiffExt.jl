@@ -10,7 +10,8 @@ using XCALibre.Equations: linsolve_transpose!, residual_transpose, residual!, as
 using XCALibre.Discretise: ddt_scheme
 using XCALibre.Simulate: prepare_boundaries!, exchange!
 using XCALibre.Mesh: with_value_type, n_owned_cells, global_cell_index, float_type
-using XCALibre.ModelFramework: Clock, _A, _b, _nzval, _colval, _rowptr
+using XCALibre.TimeIntegration
+using XCALibre.ModelFramework: _A, _b, _nzval, _colval, _rowptr
 using XCALibre.Multithread: foreach_cell
 using XCALibre.Solve: FullPrecision, global_sum, global_max, global_norm, owned, residual
 

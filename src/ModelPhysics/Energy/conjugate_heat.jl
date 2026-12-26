@@ -111,7 +111,9 @@ conducting_side(::MixtureEnthalpy, material, patch) = ConductionSide(nothing)
 conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
 conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() and ExternalWall() take a solid (Conduction()), a compressible " *
     "flow (SensibleEnthalpy, InternalEnergy) or a two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
+conducts(energy) = energy isa Union{HeEnergy,MixtureEnthalpy,Conduction}
 _tensor(kappa, patch) = nothing
+_tensor(kappa::Orthotropic, ::Nothing) = kappa
 # the tangential flux of a tensor inclined to the patch is not in the balance of the two cells
 function _tensor(kappa::Orthotropic, patch)
     aligned(n, x) = (Kn = kappa(x)*n; norm(Kn - (n⋅Kn)*n) <= 1e-3*norm(Kn))

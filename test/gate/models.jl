@@ -42,9 +42,10 @@ function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     bcs = bind_patches((k=[n ∈ walls ? KWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).k
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
-    P = ScalarField(m)
-    D.cell_sources!((Production(P),), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
-    gather_cells(tb, m, P.values)
+    s, ρP = Production(model.material.rho, ScalarField(m)), ScalarField(m)
+    D.cell_sources!((s,), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
+    ρP .= source_field(s)
+    gather_cells(tb, m, ρP.values)
 end
 
 @testset "KWallFunction production: density, moving wall, junction average, empty patch" begin
@@ -595,7 +596,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: mixture slip velocity
-    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, DUm/Dt, Schiller-Naumann terminal slip" begin
+    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
         MF = XCALibre.ModelFramework
         mix = TwoPhaseMixture(water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
@@ -608,11 +609,7 @@ if TB.name === :cpu
             @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
             @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))
         end
-        U, U0, DUmDt = VectorField(mesh), VectorField(mesh), VectorField(mesh)
-        initialise!(U, [0.0, 0.2, 0.0]); initialise!(U0, [0.0, 0.1, 0.0])
-        XCALibre.Solvers.material_derivative!(DUmDt, U, U0, Grad(U; mesh, bcs=Prefilled()), 0.01)
-        @test all(isapprox.(DUmDt.y.values, 10; rtol=1e-10))
-
+        DUmDt = VectorField(mesh)
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
         tau = rho_d*d^2/(18mu_c)
         u = tau*(rho_d - rho_c)/rho_d*g # dilute limit: rho_m = rho_c; fixed point of the Schiller-Naumann drag
@@ -623,7 +620,6 @@ if TB.name === :cpu
         rho, Ur = ScalarField(mesh), VectorField(mesh)
         initialise!(alpha, 1 - 1e-3)
         rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
-        initialise!(DUmDt, [0.0, 0.0, 0.0])
         c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard
             XCALibre.Solvers.drift_velocity!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))

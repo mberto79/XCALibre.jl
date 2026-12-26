@@ -118,10 +118,3 @@ first_fraction(s::MultistageScheme, step) = oftype(step.dt, first(stage_tableau(
 
 # the valid levels a scheme keeps: old levels and, for a scheme that keeps one, the rate
 history_levels(scheme) = previous_levels(scheme) + keeps_rate(scheme)
-
-function check_clock(term, clock)
-    isnothing(term) || ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
-        "a $(nameof(typeof(ddt_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the " *
-        "equation with `region=` or `clock=`"))
-    nothing
-end

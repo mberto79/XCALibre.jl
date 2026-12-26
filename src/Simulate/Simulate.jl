@@ -5,8 +5,10 @@ using XCALibre.Fields
 import XCALibre.Fields: exchange!
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: first_pass, last_pass, Removed08, BinaryState
-export Clock, StepData # defined with the Time terms that read them
+using XCALibre.ModelFramework: Removed08, BinaryState
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: TimeHistory
+import XCALibre.TimeIntegration: old, keep_rate!
 using XCALibre.Discretise
 import XCALibre.Discretise: patch_faces, received!, patch_values!, boundary_law, setup
 using XCALibre.Discretise: bind_data, reads, OtherSide, OnPatch, BoundaryFace, patch_data

@@ -17,6 +17,7 @@ using XCALibre.UNV2
 using XCALibre.UNV3
 using XCALibre.Fields
 using XCALibre.ModelFramework
+using XCALibre.TimeIntegration
 using XCALibre.Discretise
 using XCALibre.Discretise: OrientedFace, CellPair, BoundaryFace, has_cell_source, has_cell_constraint, has_cell_value
 using XCALibre.ModelFramework: _A, _nzval, _rowptr, _colval

@@ -74,7 +74,8 @@ function compressible_setup(algorithm, state; ddt=nothing)
             Time{Increment(config.time)}(ddt.chi, p) + pterms == -Source(divHv) - Source(ddt.drho_dt.result));
         name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
         relaxation=Explicit(), correctors=algorithm.ncorrectors, grad=∇p, bindings,
-        limit=solvers.p.limit, (isnothing(ddt) ? (;) : (; old=ddt.p0, rho_old=ddt.chi))...)
+        (isnothing(ddt) ? (; limit=solvers.p.limit) :
+            (; limit=_positive_pressure(solvers.p.limit, ddt.p0), old=ddt.p0, rho_old=ddt.chi))...)
 
     nueff = FaceScalarField(mesh)
     Hv = VectorField(mesh)

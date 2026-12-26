@@ -46,9 +46,7 @@ accepts(::Type{<:Godunov}, flow) = flow isa Compressible
 writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
 slots(::Type{<:Godunov}) = (AfterFlow(),)
 const ImplicitGodunov = Godunov{<:Any,<:Any,Implicit}
-sets_time(::Bound{<:Godunov}) = true
-sets_time(::Bound{<:ImplicitGodunov}) = false
-# each explicit pass is a full update that advances the clock
+# each explicit pass is a full update
 max_outer_loops(::Type{<:Godunov}) = 1
 max_outer_loops(::Type{<:ImplicitGodunov}) = typemax(Int)
 supports(::Type{<:ImplicitGodunov}, ::Union{BDF2,MultistageScheme}) = true
@@ -146,23 +144,11 @@ function start!(solver::Bound{<:Godunov})
 end
 
 function iterate!(solver::Bound{<:Godunov})
-    (; model, W_eqn, dt_control) = solver
-    mesh = model.domain
     clock = solver.region.clock
-
-    # 1. Time step (adaptive CFL or fixed); local time stepping: time follows the smallest cell step
-    update_time_step!(dt_control, model, clock.step)
-    dt = landed_step(dt_control, clock, cell_time_step(dt_control))
-    terms = landed_step(dt_control, clock, terms_dt(dt_control, mesh))
-    clock.dt_prev = clock.taken == 1 ? terms : clock.dt
-    clock.dt = terms
-    clock.time += landed_step(dt_control, clock)
-    time = clock.time
-
-    # 2. Advance W^n → W^{n+1} by the stages of the integrator; the driver stops on a non-finite residual
-    stats = advance!(() -> stage_state!(solver, clock.time), W_eqn; dt)
+    # the driver stops on a non-finite residual
+    stats = advance!(() -> stage_state!(solver, clock.time), solver.W_eqn; dt=cell_time_step(solver.dt_control, clock))
     all(r -> isfinite(r.initial_residual), stats) || return nothing
-    update_gas!(solver, time)
+    update_gas!(solver, clock.time)
 end
 
 # a linearised solve of W at the time of the step or stage
@@ -180,13 +166,8 @@ end
 
 # what follows from a new state
 function update_gas!(solver, time)
-    # 3. Primitives, face values and mass flux of W^{n+1}, and their gradients read by the turbulence update
     gas_state!(solver, time)
-
-    # 4. Turbulence update
     update_models!(solver, AfterFlow())
-
-    # 5. Effective viscosity and thermal conductivity
     derived!(solver)
     nothing
 end

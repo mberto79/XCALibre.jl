@@ -36,7 +36,8 @@ function update_geometry!(region::Region)
 end
 function update_geometry!(sim::Simulation)
     foreach(r -> _launched(() -> update_geometry!(r.region), r), sim.runs)
-    sim.status === :running || (sim.status = :ready) # the stored flux was computed on the old faces
+    sim.clock.history = 0 # the old levels are of the cells and faces of the old geometry
+    sim.status === :running || (sim.status = :ready) # as the stored flux is
     sim
 end
 

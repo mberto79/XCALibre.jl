@@ -1,69 +1,5 @@
 export face_coeffs, cell_coeffs, nonorthogonal_flux
-export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
-
-# NEW SECTION: time scheme contract
-
-@doc raw"""
-    ddt_diagonal(scheme::TimeScheme, ρ, vol, step::StepData)
-
-Required for every time scheme. The diagonal coefficient of the `Time` term in the row of a
-cell, from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
-`old_volume(vol, k)`; one value on a fixed mesh) and the step data `step` (`dt`, `dt_prev`, `history`).
-"""
-function ddt_diagonal end
-
-@doc raw"""
-    ddt_source(scheme::TimeScheme, ρφ_olds, rate_old, vol, step::StepData)
-
-Required for every time scheme. The right-hand side of the `Time` term in the row of a cell, from
-the tuple of its previous levels `ρφ_olds = (ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(scheme)` long,
-and the rate of the step before (`rate_old`, read only by a scheme that `keeps_rate`). Values are
-numbers for a scalar unknown and `SVector`s for a vector one.
-"""
-function ddt_source end
-
-"""
-    keeps_rate(scheme::TimeScheme)
-
-`true` when the scheme keeps the rate of the step before: its source is filled once per step and
-the assembly reads it (default `false`).
-"""
-keeps_rate(scheme) = false
-
-contract(::Type{<:TimeScheme}) = (required=(ddt_diagonal, ddt_source), optional=(keeps_rate, previous_levels))
-
-# the cell volume at the new level and k levels back; a fixed mesh keeps one
-@inline new_volume(vol::Number) = vol
-@inline old_volume(vol::Number, k) = vol
-
-@inline ddt_diagonal(::SteadyState, ρ, vol, step) = zero(new_volume(vol))
-@inline ddt_source(::SteadyState, ρφ_olds, rate_old, vol, step) = zero(new_volume(vol))
-
-@inline ddt_diagonal(::Euler, ρ, vol, step) = ρ*(new_volume(vol)/step.dt)
-@inline ddt_source(::Euler, ρφ_olds, rate_old, vol, step) = ρφ_olds[1]*(old_volume(vol, 1)/step.dt)
-
-# ∂ρφ/∂t = (a₀ρφⁿ⁺¹ - Σₖ aₖρφₖ)/Δt for a scheme without a rate: the rates (ddt!) combine old levels with these weights
-@inline ddt_weights(::Euler, step) = (1, (1,))
-@inline function ddt_weights(::BDF2, step)
-    T = typeof(step.dt)
-    step.history < 2 && return (one(T), (one(T), zero(T))) # first step of a run: backward Euler
-    r = step.dt/step.dt_prev
-    ((1 + 2r)/(1 + r), (1 + r, -r^2/(1 + r)))
-end
-
-# Σₖ aₖxₖ, and its elementwise form over arrays of the levels
-@inline old_sum(a::Tuple{Any}, x::Tuple{Any}) = a[1]*x[1]
-@inline old_sum(a::Tuple, x::Tuple) = a[1]*x[1] + old_sum(Base.tail(a), Base.tail(x))
-struct OldSum{A}
-    a::A
-end
-@inline (s::OldSum)(x...) = old_sum(s.a, x)
-
-# the schemes with weights; grouped as Euler's, so the backward-Euler first step is Euler's to the bit
-@inline ddt_diagonal(s::Union{PredictedScheme,Increment}, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
-@inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
-    (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 
 # face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
 # cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
@@ -78,6 +14,13 @@ end
 end
 
 @inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
+
+function check_clock(term, clock)
+    isnothing(term) || ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
+        "a $(nameof(typeof(ddt_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the " *
+        "equation with `region=` or `clock=`"))
+    nothing
+end
 
 # the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
 @inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)

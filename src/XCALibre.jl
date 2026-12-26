@@ -14,6 +14,7 @@ include("UNV3/UNV3.jl")
 include("FoamMesh/FoamMesh.jl")
 include("Fields/Fields.jl")
 include("ModelFramework/ModelFramework.jl")
+include("TimeIntegration/TimeIntegration.jl")
 include("Discretise/Discretise.jl")
 include("Solve/Solve.jl")
 include("Simulate/Simulate.jl")
@@ -36,6 +37,7 @@ using Reexport
 @reexport using XCALibre.FoamMesh
 @reexport using XCALibre.Fields
 @reexport using XCALibre.ModelFramework
+@reexport using XCALibre.TimeIntegration
 @reexport using XCALibre.Discretise
 @reexport using XCALibre.Solve
 @reexport using XCALibre.Calculate

@@ -1,7 +1,7 @@
 using XCALibre.ModelFramework: UNIT_BIND, UnitBind, units, warn_mixed_temperatures
 using ScopedValues: with
 using XCALibre.Driver: host_dt, default_algorithm, Output, accepts, built_on, writes, restart_flux, check_steady_runtime
-using XCALibre.Simulate: output!, field_units, Region, Clock
+using XCALibre.Simulate: output!, field_units, Region
 using XCALibre.ModelFramework: Declared, fields, params
 using XCALibre.ModelPhysics: declare
 
@@ -332,6 +332,10 @@ function bind_parts(bc::ModelPhysics.ExternalWall, name, m)
     at = Discretise.PatchView(m.domain, bc)
     own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), params(m.material), at), m.domain, "ExternalWall$(_on(bc))")
     ModelPhysics.ExternalWall(bc.patch, bc.value, bc.extra_flux, own)
+end
+function bind_parts(bc::FixedHeatFlux, name, m)
+    ModelPhysics.conducts(params(m.energy)) && name === first(Simulate.face_source(m, :T)) || return bc
+    FixedHeatFlux(bc.patch, bc.value, ModelPhysics.conducting_side(params(m.energy), params(m.material), nothing))
 end
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 

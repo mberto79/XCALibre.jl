@@ -30,7 +30,7 @@ function _old_levels(term::Operator{<:Any,<:StateField}, region, name, old, rho_
 end
 
 # one Newton step of V ∂W/∂t + R(W) = 0: (V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R), W ← W + relax δW, ∂R/∂W that of the fluxes'
-# `state_jacobian`; the statistics hold the root mean square of the right-hand side
+# `state_jacobian`; the statistics hold the relative norm of the right-hand side
 function _solve!(e::Equation{<:StateField}, extra, reference)
     (; pattern, residual, fluxes) = e.eqn.equation
     blocks = e.method.seam
@@ -40,7 +40,7 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
     residual!(residual, e; buffer=fluxes)
     foreach((R, t, old, ρ_old) -> _add_cells!(R, t.phi, (t,), (), m.cells, step, old, ρ_old),
         values(residual.fields), values(_quantity_terms(e.levels.term, W)), e.levels.old, e.levels.coefficient)
-    norms = rms(solved_groups(residual, length(stats)), m)
+    norms = relative_residuals(residual, e, e.clock.dt, m)
     iterations, converged = 0, true
     if all(isfinite, norms) # else the driver stops the run
         _linearise!(matrix, e.eqn.model.terms, pattern, e.bcs, m, step)
@@ -83,20 +83,18 @@ function _linearise!((; nzval, diag_nz)::BlockMatrix, sources::NamedTuple, W, ce
         first_row += length(parts(φ))
     end
 end
+# whole: a matrix equation solves one diagonal for every component and defers the rest, a block holds each
 _source_blocks!(nzval, diag_nz, sources, φ, cells, step, row) = foreach_cell(diag_nz) do i
-    @inbounds begin
-        a = first(_sources!(sources, φ, cells, i, step, zero(φ[i])))
-        isnothing(a) || (nzval[diag_nz[i]] += _block_part(eltype(nzval), a, row))
+    @inbounds nzval[diag_nz[i]] -= cells.volume[i]*foldl(sources; init=zero(eltype(nzval))) do B, s
+        B + _block_part(eltype(nzval), last(coefficients(s, i, step)), row, Val(length(φ[i])))
     end
 end
-# the block `M` of zeros but for the coefficient `a` of the quantity whose first row follows row `r`
-@inline _block_part(::Type{M}, a, ::Val{r}) where {M,r} = M(ntuple(Val(length(M))) do k
+# the block `M` of zeros but for the coefficient `a` of the quantity of `n` components whose first row follows row `r`
+@inline _block_part(::Type{M}, a, ::Val{r}, ::Val{n}) where {M,r,n} = M(ntuple(Val(length(M))) do k
     i, j = mod1(k, size(M, 1)) - r, cld(k, size(M, 1)) - r
-    1 ≤ min(i, j) && max(i, j) ≤ _extent(a) ? eltype(M)(_coefficient(a, i, j)) : zero(eltype(M))
+    1 ≤ min(i, j) && max(i, j) ≤ n ? eltype(M)(_coefficient(a, i, j)) : zero(eltype(M))
 end)
-@inline _extent(a::Number) = 1
-@inline _extent(a) = size(a, 1)
-@inline _coefficient(a::Number, i, j) = a
+@inline _coefficient(a::Number, i, j) = i == j ? a : zero(a)
 @inline _coefficient(a::SVector, i, j) = i == j ? a[i] : zero(eltype(a))
 @inline _coefficient(a::SMatrix, i, j) = a[i, j]
 
@@ -131,7 +129,7 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
                 nzval[diag_nz[i]] += s.owning ? JP : -JN
                 nzval[spindex(rowptr, colval, i, other_cell(s))] += s.owning ? JN : -JP
             else
-                J = on_patch((c, p) -> sum_jacobians(fluxes, eltype(nzval), BoundaryFace(faces, f, i, p), c, step), bcs, f)
+                J = with_condition((c, p) -> sum_jacobians(fluxes, eltype(nzval), BoundaryFace(faces, f, i, p), c, step), bcs, f)
                 isnothing(J) || (nzval[diag_nz[i]] += J)
             end
         end

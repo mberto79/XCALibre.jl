@@ -23,7 +23,6 @@ k_inlet = 1
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu = nu, rho = 1.25),
     turbulence = KOmega(),
     domain = mesh_dev
@@ -71,41 +70,24 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
-        relax       = 1.0,
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
     )
 )
 
-runtime = Runtime(
-    iterations=1000, dt=0.01)
+time = Transient(dt=0.01, iterations=1000)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), time = Euler())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup)) # 36.90k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(10)), workgroup = workgroup)) # 36.90k allocs
 
 Fp = forces(sim, :wall).pressure
 Fv = forces(sim, :wall).viscous

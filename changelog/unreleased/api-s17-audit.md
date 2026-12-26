@@ -25,3 +25,15 @@
 * fixed: `HelmholtzEnergy` gives the specific heat `cp`, the expansion coefficient and the entropy correctly, in SI units.
 * added: `TwoPhaseMixture(N2(); p)`, the liquid and vapour of a real fluid at saturation.
 * removed: `StrainRate`, `Vorticity`, `Dev`, `Dev2`, `Sqr` and `MagSqr`; write `symm(∇U[i])`, `skew`, `dev`, `dev2` and `magsqr` where they are read.
+* breaking: the `time` of a `Simulation` says how a case advances, `Steady(iterations=n)` or `Transient(scheme; dt, end_time)`, in place of `Runtime`, `Physics(time=...)` and `Configuration(time=...)`.
+* breaking: `Steady(stop_when=Converged(1e-7; p=1e-5))` gives the residuals that end a run, previously `SolverSetup(convergence=...)`; `Settled(monitor, column; ...)` ends it when a monitored value settles.
+* breaking: conditions, schemes, solver and residuals of an energy equation are given under `T`, with every energy model; `Dirichlet` replaces `FixedTemperature`.
+* breaking: `Godunov` takes its time scheme from `Transient(RK2(); dt)`; a steady run marches in the pseudo-time of `Godunov(pseudo_time=LocalTimeStepping(...))`.
+* breaking: `SolverSetup(limit=...)` becomes `p_limits` of `CSIMPLE`, `CSIMPLEC` and `CPISO`; `max_alpha_courant` of `Adaptive` becomes `VOFPISO(max_interface_courant=...)`.
+* breaking: `TwoPhaseMixture(; tracked=:water, ...)` names the phase whose fraction is `alpha`.
+* added: `default` entries of `schemes` and `solvers` for every field without its own; an entry nothing reads is an error, an unused `divergence` a warning.
+* added: `SolverSetup()` without a `solver` takes `Cg()` for a symmetric equation and `Bicgstab()` otherwise.
+* changed: an elliptic equation, as the pressure of an incompressible flow, takes `AMG()` when no `preconditioner` is given: four times faster on 45 000 cells.
+* fixed: implicit `Godunov` steps take the source of every momentum component in their matrix; a `Bounded` scheme no longer changes the mass flux of `VOFPISO` at a boundary.
+* added: every condition of a scalar for the temperature of compressible flows, `Neumann`, `NeumannFunction`, `DirichletFunction`, `InletOutlet` and `Robin` included.
+* fixed: convection schemes with a gradient or a limiter keep their order across periodic patches, where they fell back to upwind.

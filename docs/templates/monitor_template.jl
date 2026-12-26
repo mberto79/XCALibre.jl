@@ -32,4 +32,4 @@ row_units(m::Bound{PeakTracker}) = (peak=field_units(m.region, m.params.field),)
 # binds, fires on its schedule, row and state round trip
 test_monitor(PeakTracker(:p; every=Iterations(2)), () -> cavity_case(transient=true, iterations=6))
 
-# in a case: Simulation(model, config; runtime, monitors=(PeakTracker(:p; every=Iterations(10)),))
+# in a case: Simulation(model, config; time, monitors=(PeakTracker(:p; every=Iterations(10)),))

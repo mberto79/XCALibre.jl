@@ -23,7 +23,7 @@ slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
     (; T, Tf, rhoh, kf, alpha, region) = state
-    (; schemes, time) = region.numerics
+    (; schemes) = region.numerics
     bounded(schemes.T.divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
         "the phases carry: give the convection scheme alone"))
     msh = mesh(region)
@@ -33,7 +33,7 @@ function setup(m::MixtureEnthalpy, state)
     F, Φ, E = (face(), face()), (face(), face()), face()
     stored, dalpha_dt = rate(rhoh; region, result=cell()), rate(alpha; region, result=cell())
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
-    T_eqn = Equation(Time{Increment(time)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
+    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
         == Source(defect) - Source(stored.result) - Source(divE.result); region, relaxation=nothing, old=T0, rho_old=C)
     (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, mixture=ModelFramework.params(region.models.material))
 end

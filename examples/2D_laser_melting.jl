@@ -20,9 +20,8 @@ steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=T
 argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
 
 model = Physics(
-    time = Transient(),
     flow = VOF(gravity=(0.0, -9.81, 0.0)),
-    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    material = TwoPhaseMixture(; tracked=:steel, sigma=1.8, steel, argon),
     energy = SensibleEnthalpy(Tref=300.0),
     sources = (U=MushyZoneDarcy(C=1e8),),
     models = (
@@ -34,10 +33,10 @@ model = Physics(
 
 # NEW SECTION: the numerics
 
-linear(solver) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-9, relax=1.0, rtol=1e-3, atol=1e-10)
+linear(solver) = SolverSetup(; solver, rtol=1e-3, atol=1e-10)
 walls = (:left, :right, :bottom)
 config = Configuration(
-    algorithm = VOFPISO(),
+    algorithm = VOFPISO(max_interface_courant=0.2),
     schemes = (U=Schemes(divergence=Upwind()), p=Schemes(), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
     solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
     boundaries = (
@@ -50,6 +49,6 @@ config = Configuration(
 )
 
 sim = Simulation(model, config;
-    runtime = Runtime(end_time=6e-4, dt=Adaptive(initial=1e-8, max_courant=0.3, max_alpha_courant=0.2), outer_loops=2, report=Iterations(200)),
-    output = Output(every=TimeInterval(5e-5)))
+    time = Transient(dt=Adaptive(initial=1e-8, max_courant=0.3), end_time=6e-4, outer_loops=2),
+    output = Output(every=TimeInterval(5e-5)), report = Iterations(200))
 run!(sim)

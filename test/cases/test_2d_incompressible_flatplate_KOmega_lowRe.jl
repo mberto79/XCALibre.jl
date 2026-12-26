@@ -24,7 +24,6 @@ k_inlet = 0.375
 ω_inlet = 1000
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     turbulence = KOmega(),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
@@ -65,43 +64,35 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind()),
+    p = Schemes(),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.3,
         rtol = 1e-2
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.3,
         rtol = 1e-1
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.3,
         rtol = 1e-1
     )
 )
 
-runtime = Runtime(iterations=60)
+time = Steady(iterations=60)
 
 # backend = CUDABackend(); workgroup = 32
 # backend = ROCBackend(); workgroup = 32
@@ -112,7 +103,7 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(60)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(60)), workgroup = workgroup, progress = false))
 
 ReL = Umag*L/nu
 Cd = 0.074/ReL^(1/5)

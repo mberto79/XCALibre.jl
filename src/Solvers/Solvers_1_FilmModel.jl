@@ -1,20 +1,30 @@
 export FilmPISO
 
-# film thickness and velocity of an EFM flow, coupled by `inner_loops` correctors per step
-@kwdef struct FilmPISO <: AbstractAlgorithm
+"""
+    FilmPISO(; inner_loops=2, max_capillary_courant=1.0, h_floor=1e-15)
+
+The thickness and velocity of an `EFM` flow, coupled by `inner_loops` correctors per step. The step is at most
+`max_capillary_courant` of that in which a capillary wave crosses a cell; `h_floor`: the least thickness (m) the wall friction
+divides by.
+"""
+@kwdef struct FilmPISO{C,L} <: AbstractAlgorithm
     inner_loops::Int = 2
+    max_capillary_courant::C = 1.0
+    h_floor::L = InSI(1e-15)
 end
+units(::Type{<:FilmPISO}) = (h_floor=SI.distance,)
 
 built_on(::Type{<:FilmPISO}) = :flow
 accepts(::Type{<:FilmPISO}, flow) = flow isa EFM
 default_algorithm(::EFM, ::Transient) = FilmPISO()
+supports(::Type{<:FilmPISO}, ::SteadyState) = false
 # each pass copies h to its old level and sets the time step
 max_outer_loops(::Type{<:FilmPISO}) = 1
 closes_pass(::Type{<:FilmPISO}) = true
 # the wetting field is written after the film's fields
 output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
 
-function setup(::FilmPISO, state)
+function setup(algorithm::FilmPISO, state)
     (; model, config) = state
     (; solvers, schemes, boundaries) = config
     (; U, h, Uf, hf) = model.flow
@@ -104,7 +114,7 @@ function setup(::FilmPISO, state)
         filmVelocityFlux, Df, surfaceFluxDiv, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, hface, Δh, P_surface,
         w, wf, wcf, m, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, Pg, capillaryDtFaces)
+        wetting_mode, h_floor=TF(algorithm.h_floor), Pg, capillaryDtFaces)
     film_state!(film) # the limits of the first time step read it
     Base.structdiff(film, (; film.region))
 end
@@ -120,13 +130,13 @@ function film_state!((; model, config, region, U, h, Uf, hf, coeffs, rho, phif_U
         boundaries.U, boundaries.h, time, phif_U, profile_factor)
 end
 courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
-time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs),)
+time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs, s.params.max_capillary_courant),)
 
 function start!(solver::Bound{<:FilmPISO})
-    (; nu_h, nu, h, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
+    (; nu_h, nu, h, h_floor, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
         gravityTangent, rho) = solver
     film_state!(solver)
-    @. nu_h = 3*nu/max(h, coeffs.h_floor)
+    @. nu_h = 3*nu/max(h, h_floor)
     @. PLf = Pg - P_hydrf - P_surff
     grad!(∇PL)
     grad!(∇w)
@@ -138,7 +148,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         filmVelocityFlux, Df, phif, profile_factor, mdotf, filmSurfaceFlux,
         divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, hface, Δh, P_surface,
         w, wf, wcf, m, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, Pg) = solver
+        wetting_mode, h_floor, Pg) = solver
     (; inner_loops) = solver.params
     mesh = model.domain
     (; boundaries) = config
@@ -187,7 +197,7 @@ function iterate!(solver::Bound{<:FilmPISO})
         film_flux!(phif, filmSurfaceFlux, h_eqn, w, wf, boundaries.h)
     end
 
-    @. nu_h = 3*nu/max(h, coeffs.h_floor)
+    @. nu_h = 3*nu/max(h, h_floor)
     @. PLf = Pg - P_hydrf - P_surff
 
     grad!(∇PL)
@@ -352,23 +362,23 @@ Adapt.@adapt_structure FilmCo
 
 @inline face_flux(c::FilmCo, fID) = abs(c.phif[fID]) / max(abs(c.hf[fID]), c.h_crit)
 
-# shallow-film capillary bound and the user cap coeffs.capillary_dt, both off when σ = 0
-struct CapillaryLimit{F,H,W,R,C} <: TimeStepLimit
+# shallow-film capillary bound, off when σ = 0
+struct CapillaryLimit{F,H,W,R,C,T} <: TimeStepLimit
     dt_faces::F
     hf::H
     wf::W
     rho::R
     coeffs::C
+    max_courant::T
 end
 
 function max_time_step(l::CapillaryLimit, model)
-    (; h_crit, capillary_dt) = l.coeffs; σ = l.coeffs.sigma
+    (; h_crit, sigma) = l.coeffs
     TF = eltype(l.dt_faces.values)
-    σ > 0 || return TF(Inf)
-    face_term!(model.domain, l.dt_faces, capillary_time_step, l.hf, l.wf, l.rho, σ, h_crit; partner=identity)
+    sigma > 0 || return TF(Inf)
+    face_term!(model.domain, l.dt_faces, capillary_time_step, l.hf, l.wf, l.rho, sigma, h_crit; partner=identity)
     dt_wave = minimum(l.dt_faces.values)
-    dt_max = isfinite(dt_wave) && dt_wave > 0 ? TF(dt_wave) : TF(Inf)
-    return capillary_dt > 0 ? min(dt_max, TF(capillary_dt)) : dt_max
+    isfinite(dt_wave) && dt_wave > 0 ? TF(l.max_courant*dt_wave) : TF(Inf)
 end
 
 # shallow-film capillary CFL from ω² = (σ h / ρ) k⁴, with k = 2π / Δx, on wetted interior faces thicker than h_crit

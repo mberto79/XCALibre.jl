@@ -4,7 +4,7 @@
 abstract type TimeStepLimit end
 contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
 
-# Mode (runtime.mode): update_dt!(ctrl, mode, model, iteration) sets, with set_time_step!, the dt of `iteration` from the
+# Mode (`Adaptive`, `LocalTimeStepping` or `nothing`): update_dt!(ctrl, mode, model, iteration) sets, with set_time_step!, the dt of `iteration` from the
 # Courant numbers of ctrl
 
 # NEW SECTION: time-step control
@@ -19,10 +19,10 @@ mutable struct TimeStepControl{C<:CourantNumbers,L<:Tuple,A,TF<:Real,E}
     dt::TF
 end
 
-# explicit: dt never held above the stability limit by min_shrink, LTS allowed; dt: the clock's step, so a rebound run continues it
+# explicit: dt never held above the stability limit by min_shrink; dt: the clock's step, so a rebound run continues it
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
         scheme=nothing, rate=ScalarField(model.domain).values)
-    _check_mode(mode, criteria, limits, explicit)
+    _check_mode(mode, criteria, limits)
     TF = float_type(model.domain)
     ctrl = TimeStepControl(CourantNumbers(criteria, model.domain, rate, TF(dt)), limits, mode, explicit,
         error_control(mode, scheme, TF), TF(dt))
@@ -30,9 +30,8 @@ function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple
     return ctrl
 end
 
-_check_mode(mode, criteria, limits, explicit) = nothing
-function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
-    explicit || throw(ArgumentError("LocalTimeStepping is only supported by the explicit density-based solver"))
+_check_mode(mode, criteria, limits) = nothing
+function _check_mode(::LocalTimeStepping, criteria, limits)
     length(criteria) == 1 && isempty(limits) ||
         throw(ArgumentError("LocalTimeStepping takes one Courant criterion and no time-step limits"))
     return nothing
@@ -114,9 +113,6 @@ end
 
 set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
 
-# the first time step of `runtime` (or that of the restart it read)
-host_dt(runtime, TF) = TF(runtime.dt[1])
-
 # NEW SECTION: the control of a transient algorithm, built by the driver at bind
 
 """
@@ -137,9 +133,6 @@ step with `max_dt`. Default none.
 """
 time_step_limits(solver::Bound) = ()
 
-# explicit time integration: the step is never held above the stability limit, and LocalTimeStepping is allowed
-explicit(::Type{<:AbstractAlgorithm}) = false
-
 # the step limit of a model with a `max_dt` method
 struct ModelLimit{M} <: TimeStepLimit
     model::M
@@ -148,9 +141,9 @@ max_time_step(l::ModelLimit, args...) = max_dt(l.model)
 
 function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
     limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
-    A, rate = typeof(s.params), ScalarField(domain(s.region))
+    rate, scheme = ScalarField(domain(s.region)), s.region.scheme
     mode isa LocalTimeStepping && restart_data!(s.region, :cell_dt, rate) # made at the end of a step for the next
-    ctrl = TimeStepControl(courant_criteria(s), s.region.models; mode, limits, rate=rate.values, explicit=explicit(A), dt=s.region.clock.dt, scheme=time_scheme(s.region.numerics, true))
+    ctrl = TimeStepControl(courant_criteria(s), s.region.models; mode, limits, rate=rate.values, explicit=scheme isa AbstractIntegrator, dt=s.region.clock.dt, scheme)
     s.region.cache[(CourantNumbers,)] = ctrl.courant # read by a Courant monitor
     ctrl
 end
@@ -194,17 +187,3 @@ _start_time_step!(c::TimeStepControl, s, afresh) =
 step_dt(s::Bound{<:AbstractAlgorithm}, target) = _step_dt(s.dt_control, s.region, target)
 _step_dt(::Nothing, region, target) = nothing
 _step_dt(c::TimeStepControl, region, target) = landed_step(c.mode, terms_dt(c, mesh(region)), region.clock, target)
-
-# NEW SECTION: steady runs
-
-# steady solvers read dt as an iteration counter; a time-stepping mode would be ignored
-check_steady_runtime(model, runtime) = _check_steady_runtime(model.time, runtime, model.domain)
-_check_steady_runtime(time, runtime, mesh) = nothing
-function _check_steady_runtime(::Steady, runtime, mesh)
-    isnothing(runtime.mode) || throw(ArgumentError(
-        "$(nameof(typeof(runtime.mode))) needs a Transient() model; a steady run takes no `dt`"))
-    dt = host_dt(runtime, Float64)
-    isinteger(dt) || !is_report_rank(mesh) ||
-        @warn "Steady run: `dt=$dt` is only an iteration counter; give none"
-    return nothing
-end

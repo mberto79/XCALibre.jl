@@ -152,7 +152,7 @@ end
 @inline _explicit_rhs(b, ::Nothing, σ, i) = b
 @inline _explicit_rhs(b, flux, σ, i) = b - σ*pick(flux, i)
 
-# the non-orthogonal correction stops at the boundary, as OpenFOAM's on uncoupled patches
+# the non-orthogonal correction stops at the boundary
 @inline explicit_flux(::NonOrthogonal, t, bc, r, face) = nothing
 # the cross diffusion reads the owner's gradient: K n - (n·K·n) n is tangential, so its normal part is not needed
 @inline explicit_flux(p::CrossDiffusion, t, bc, r, face) =

@@ -30,6 +30,7 @@ const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 built_on(::Type{<:SIMPLEFamily}) = :flow
 accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
+supports(::Type{<:SIMPLEFamily}, ::Euler) = false
 restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 
 setup(algorithm::SIMPLEFamily, state) =

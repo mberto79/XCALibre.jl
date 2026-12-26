@@ -11,7 +11,6 @@ backend = CPU(); workgroup = 1024
 mesh_dev = adapt(backend, mesh)
 
 model = Physics(
-    time = Steady(),
     material = ConductingSolid(kappa =10.0, rho = 1.0, cp = 1.0),
     energy = Conduction(),
     domain = mesh_dev
@@ -31,9 +30,6 @@ BCs = (
     )
 
 solvers = (T = SolverSetup(
-    solver         = Cg(),
-    preconditioner = Jacobi(),
-    convergence    = 1e-8,
     relax          = 0.8,
     rtol           = 1e-4,
     atol           = 1e-5
@@ -41,10 +37,10 @@ solvers = (T = SolverSetup(
 
 schemes = (T = Schemes(laplacian = Corrected()),)
 
-runtime = Runtime(iterations=20)
+time = Steady(iterations=20, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs)
 
 GC.gc(true)
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(20)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(20)), workgroup = workgroup))

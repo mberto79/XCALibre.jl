@@ -102,7 +102,8 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     return workspace
 end
 
-_solve_path(setup::SolverSetup{F,I,S1,S2,<:AMG}) where {F,I,S1,S2} = setup.preconditioner
+const AMGSetup = SolverSetup{S1,S2,<:AMG} where {S1,S2}
+_solve_path(setup::AMGSetup) = setup.preconditioner
 
 function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true)
     (; itmax, atol, rtol) = setup

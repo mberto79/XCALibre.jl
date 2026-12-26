@@ -72,6 +72,8 @@ _serial_rules(s) = (_solver_rule(s.solver, _solver_column(s.precision, s.precond
 _petsc_rules(s) = s.precision isa MixedF16 ? (Unsupported("MixedF16 has no distributed path"),) :
     (_solver_rule(s.solver, :petsc), _pc_rule(s.preconditioner, :petsc))
 
+_takes_amg(solver, precision) = !(precision isa MixedF16) && any(S -> solver isa S, SOLVER_PATHS[:amg])
+
 _unsupported(rules) = findfirst(r -> r isa Unsupported, rules)
 
 # SolverSetup refuses a setting only when no path can run it
@@ -195,12 +197,11 @@ end
 
 # AMG keeps its own preconditioner, so the equation holds an inert one that nothing refreshes;
 # BoomerAMG lives in PETSc, and its serial workspace check stops the run
-const _AMGSetup = SolverSetup{F,I,S1,S2,<:AMG} where {F,I,S1,S2}
-_set_preconditioner(::FullPrecision, setup::_AMGSetup, eqn, args...; kw...) = _inert_preconditioner()
-_set_preconditioner(::MixedF32, setup::_AMGSetup, eqn; kw...) = _inert_preconditioner()
+_set_preconditioner(::FullPrecision, setup::AMGSetup, eqn, args...; kw...) = _inert_preconditioner()
+_set_preconditioner(::MixedF32, setup::AMGSetup, eqn; kw...) = _inert_preconditioner()
 set_preconditioner(::Union{AMG,BoomerAMG}, eqn, args...; kw...) = _inert_preconditioner()
 
-_workspace(::FullPrecision, setup::_AMGSetup, eqn, b) =
+_workspace(::FullPrecision, setup::AMGSetup, eqn, b) =
     _workspace(setup.preconditioner, b, _index_type(_A(eqn)); solver=setup.solver)
-_workspace(::MixedF32, setup::_AMGSetup, eqn, b) =
+_workspace(::MixedF32, setup::AMGSetup, eqn, b) =
     _workspace(setup.preconditioner, b, _index_type(_A(eqn)); solver=setup.solver)

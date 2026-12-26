@@ -32,14 +32,14 @@ MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.meth
 MF.update!(m::MF.Bound{<:Transport}) = advance!(m.eqn)
 
 tight(; solver=Bicgstab(), preconditioner=Jacobi(), kw...) =
-    SolverSetup(; solver, preconditioner, convergence=1e-13, relax=1.0, rtol=1e-13, atol=1e-15, kw...)
-function transport(p, m; setup=tight(), output=nothing, u=1.0, integrator=nothing, right=0.0, initial=(;), schemes=Schemes(), runtime=Runtime(iterations=2),
+    SolverSetup(; solver, preconditioner, rtol=1e-13, atol=1e-15, kw...)
+function transport(p, m; setup=tight(), output=nothing, u=1.0, integrator=nothing, right=0.0, initial=(;), schemes=Schemes(), time=Steady(iterations=2, stop_when=Converged(1e-13)),
         relaxation=DiagonalDominance(), boundaries=(phi=[Dirichlet(:left, p[2]), Dirichlet(:right, right), Zerogradient(:bottom), Zerogradient(:top)],), kw...)
     D = p[1]
     explicit = !isnothing(integrator)
-    Simulation(Physics(time=explicit ? Transient() : Steady(), domain=m, sources=explicit ? (phi=(x, t) -> D*x[1],) : (;), models=(Transport(promote(D, u)..., integrator, relaxation),)),
+    Simulation(Physics(domain=m, sources=explicit ? (phi=(x, t) -> D*x[1],) : (;), models=(Transport(promote(D, u)..., integrator, relaxation),)),
         Configuration(; solvers=(phi=setup,), schemes=(phi=schemes,), initial, boundaries);
-        runtime, output, value_type=eltype(p), kw...)
+        time, output, value_type=eltype(p), kw...)
 end
 energy(φ, cell, p) = p[1]*φ^2*cell.volume
 function J(p, m; kw...)

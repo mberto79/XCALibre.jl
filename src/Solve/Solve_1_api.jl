@@ -1,103 +1,64 @@
-export SolverSetup, Runtime, Schemes, Adaptive
+export SolverSetup, Schemes
 export implicit_relaxation!, implicit_relaxation_diagdom!, setReference!
 export solve_system!
 export wrap_eqn, PETSC_OPTIONS, SOLVER_REGION
 export is_report_rank
 export global_any, global_sum, global_sum!, global_min, global_max, n_owned_cells, owned, gather, global_cell_index
-export LocalTimeStepping
 
-# time-stepping modes passed as `Runtime(dt=...)`; a number is a fixed time step.
-# A mode gives its first time step with initial_time_step(mode) (default: field `initial`).
-abstract type AbstractTimeStepping end
-
-initial_time_step(mode::AbstractTimeStepping) = mode.initial
-
-struct SolverSetup{
-    F<:Real,
-    I<:Integer,
-    S1<:AbstractLinearSolver,
-    S2<:Union{Nothing, AbstractSmoother},
-    PT<:PreconditionerType,
-    PR<:AbstractSolvePrecision
-    }
-    solver::S1
+struct SolverSetup{S1<:Union{Nothing,AbstractLinearSolver},S2<:Union{Nothing,AbstractSmoother},PT<:Union{Nothing,PreconditionerType},F<:Real,
+        A<:Union{Nothing,Real},PR<:AbstractSolvePrecision}
+    solver::S1 # nothing until bound: that of the equation
     smoother::S2
-    preconditioner::PT
-    convergence::F
+    preconditioner::PT # nothing until bound: that of the equation
     relax::F
-    limit::Union{Nothing, Tuple{F,F}}
-    itmax::I
-    atol::F
+    itmax::Int
+    atol::A # nothing until bound: that of the float type
     rtol::F
     precision::PR
 end
 
 """
-    SolverSetup(; 
-            # required keyword arguments 
+    SolverSetup(; solver=nothing, preconditioner=nothing, relax=1.0, rtol=0.1, atol=eps(T)^0.9, itmax=1000, smoother=nothing,
+        precision=FullPrecision())
 
-            solver::S, 
-            preconditioner::PT, 
-            convergence, 
-            relax,
+The settings of the linear solve of one field, given by name in `Configuration(solvers=(p=SolverSetup(...), ...))`.
 
-            # optional keyword arguments
-
-            float_type=Float64,
-            smoother=nothing,
-            limit=nothing,
-            itmax::Integer=1000, 
-            atol=(eps(float_type))^0.9,
-            rtol=float_type(1e-1),
-            precision=FullPrecision()
-
-        ) where {S,PT<:PreconditionerType} = begin
-
-            return SolverSetup(kwargs...)  
-    end
-
-This function is used to provide solver settings that will be used internally in XCALibre.jl. It returns a `SolverSetup` object with solver settings that are used internally by the flow solvers. 
-
-# Input arguments
-
-- `solver`: the outer iteration, one of `Cg()`, `Cgs()`, `Bicgstab()`, `Gmres()` (Krylov.jl, re-exported in XCALibre.jl) or `Richardson()` (with `AMG` only). `Gmres()` restarts every 30 iterations.
-- `preconditioner`: the method, e.g. `Jacobi()`, `DILU()`, `AMG(coarsening=SmoothAggregation())`, `BoomerAMG()`. Where a preconditioner is not available (e.g. `DILU` on a distributed mesh) a named substitute runs with a one-time warning; see the preconditioners section of the numerical setup page
-- `convergence`: residual target for this field that stops the outer (e.g. SIMPLE) iteration; it does not control the linear solver, which stops on `atol`, `rtol` and `itmax`. The residual, `Σ|b - Ax| / Σ|Aᵢᵢxᵢ|`, is taken on the field before the linear solve, so it does not depend on the solver settings.
-- `relax`: specifies the relaxation factor to be used e.g. set to 1 for no relaxation
-- `smoother`: specifies smoothing method to be applied before discretisation. `JacobiSmoother`: is currently the only choice (defaults to `nothing`)
-- `limit`: used in some solvers to bound the solution within these limits e.g. (min, max). It defaults to `nothing`
-- `itmax`: maximum number of iterations in a single solver pass (defaults to 1000). Also applies to PETSc solves.
-- `atol`: absolute tolerance of the linear solve, in the field's units (defaults to eps(float_type)^0.9).
-- `rtol`: relative tolerance of the linear solve (defaults to 1e-1). Every solver, preconditioner, precision and backend (including AMG and PETSc) stops when ‖D⁻¹(b - Ax)‖₂ ≤ `atol` + `rtol`·‖D⁻¹(b - Ax₀)‖₂, D = |diag(A)|: the size of a Jacobi correction, with `rtol` relative to that of the initial guess x₀ (the current field values), not to ‖b‖.
-- `float_type`: specifies the floating point type to be used by the solver. It is also used to estimate the absolute tolerance for the solver (defaults to `Float64`)
-- `precision`: precision of the linear solve, `FullPrecision()` (default), [`MixedF32`](@ref)`()` or [`MixedF16`](@ref)`()`.
+- `solver`: `Cg()`, `Cgs()`, `Bicgstab()`, `Gmres()` (restarted every 30 iterations) or, with `AMG` only, `Richardson()`. By
+  default `Cg()` for a symmetric equation (diffusion only) and `Bicgstab()` for any other.
+- `preconditioner`: `Jacobi()`, `DILU()`, `AMG(...)`, `BoomerAMG()`, ... By default `AMG()` for an elliptic equation (diffusion with no
+  time derivative, as the pressure of an incompressible flow) and `Jacobi()` for any other. Where one is not available (e.g.
+  `DILU` on a distributed mesh) a named substitute runs with a one-time warning; see the numerical setup page.
+- `relax`: the relaxation factor of an outer iteration, 1 for none.
+- `rtol`, `atol`, `itmax`: every solver, preconditioner, precision and backend stops when
+  ‖D⁻¹(b - Ax)‖₂ ≤ `atol` + `rtol`·‖D⁻¹(b - Ax₀)‖₂, D = |diag(A)|, or after `itmax` iterations: the size of a Jacobi correction, `atol`
+  in the units of the field (default: from the float type of the mesh) and `rtol` relative to that of the current field, not to ‖b‖.
+- `smoother`: a smoother applied before the solve, `JacobiSmoother(...)`.
+- `precision`: `FullPrecision()`, [`MixedF32`](@ref)`()` or [`MixedF16`](@ref)`()`.
 """
-SolverSetup(;
-        float_type=Float64,
-        solver, 
-        smoother::S2=nothing,
-        preconditioner, 
-        convergence, 
-        relax, 
-        limit=nothing,
-        itmax::I=1000,
-        atol=(eps(float_type))^0.9,
-        rtol=1e-1 |> float_type,
-        precision::PR=FullPrecision()
-        ) where{S2,I,PR} = begin
-        solver, preconditioner = _deprecated_amg_solver(solver, preconditioner)
-        preconditioner = _resolve_amg(preconditioner, solver, precision)
-        setup = SolverSetup{float_type,I,typeof(solver),S2,typeof(preconditioner),PR}(
-            solver, smoother,preconditioner, 
-            float_type(convergence), 
-            float_type(relax), 
-            limit,
-            itmax, 
-            float_type(atol),
-            float_type(rtol),
-            precision)
-        _check_any_path(setup)
+function SolverSetup(; solver=nothing, smoother=nothing, preconditioner=nothing, relax=1.0, itmax::Integer=1000, atol=nothing,
+        rtol=0.1, precision=FullPrecision(), kwargs...)
+    for (old, new) ∈ (:convergence => "give the residuals at which a run stops to its time, `Steady(iterations=n, stop_when=Converged(1e-7))`",
+            :limit => "give `p_limits=(min, max)` to the algorithm, `CSIMPLE(p_limits=...)`, or `T_limits` to the energy model",
+            :float_type => "the mesh sets the float type of the solve")
+        haskey(kwargs, old) && throw(Removed08("SolverSetup($old=...)", new))
     end
+    isempty(kwargs) || throw(ArgumentError("SolverSetup has no keyword $(join(keys(kwargs), ", "))"))
+    solver, preconditioner = _deprecated_amg_solver(solver, preconditioner)
+    relax, rtol = promote(float(relax), float(rtol))
+    complete = !isnothing(solver) && !isnothing(preconditioner)
+    complete && (preconditioner = _resolve_amg(preconditioner, solver, precision))
+    setup = SolverSetup(solver, smoother, preconditioner, relax, Int(itmax), atol, rtol, precision)
+    complete ? _check_any_path(setup) : setup
+end
+
+# the settings as an equation takes them: a solver and preconditioner for its matrix, the numbers in the float type `T` of its mesh
+function bound_setup(s::SolverSetup, T; symmetric::Bool, elliptic::Bool)
+    solver = something(s.solver, symmetric ? Cg() : Bicgstab())
+    preconditioner = something(s.preconditioner, elliptic && _takes_amg(solver, s.precision) ? AMG() : Jacobi())
+    s = SolverSetup(; solver, preconditioner, s.smoother, s.relax, s.itmax, s.atol, s.rtol, s.precision)
+    SolverSetup(s.solver, s.smoother, s.preconditioner, T(s.relax), s.itmax, T(something(s.atol, eps(T)^0.9)), T(s.rtol), s.precision)
+end
+bound_setup(::Nothing, T; kw...) = nothing
 
 # equation workspace honouring the setup's precision; checks the serial path (see PRECONDITIONER_PATHS)
 _workspace(setup::SolverSetup, eqn, dir...) =
@@ -115,142 +76,6 @@ end
 set_preconditioner(setup::SolverSetup, eqn, args...; kw...) = _set_preconditioner(setup.precision, setup, eqn, args...; kw...)
 _set_preconditioner(::FullPrecision, setup, eqn, args...; kw...) = set_preconditioner(setup.preconditioner, eqn, args...; kw...)
 _set_preconditioner(::AbstractMixedPrecision, setup, eqn; kw...) = _inert_preconditioner()
-
-"""
-    Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf)
-
-A time step that follows the Courant number, from `initial`: each step aims at `max_courant` (and
-`max_alpha_courant` across a multiphase interface), changing by a factor between `min_shrink` and `max_grow`.
-`min_shrink` is not applied by an explicit algorithm (Godunov), whose step never exceeds its stability limit.
-
-`tolerance`, with a multi-stage time scheme (`TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`), also holds the estimated error of a step:
-for each unknown with a time derivative its root mean square over that of the unknown, the largest of them. A step above the
-tolerance is taken again with a smaller Δt. `max_courant=Inf` leaves the step to the error alone. The linear solves need
-tolerances well below it.
-"""
-struct Adaptive{T,F<:Real} <: AbstractTimeStepping
-    initial::T
-    max_courant::F
-    max_alpha_courant::F
-    min_shrink::F
-    max_grow::F
-    tolerance::F
-end
-Adaptive(; initial, max_courant=0.75, max_alpha_courant=0.5, min_shrink=0.1, max_grow=1.2, tolerance=Inf) =
-    Adaptive(float(initial), promote(max_courant, max_alpha_courant, min_shrink, max_grow, tolerance)...)
-
-# The reduction rule is a singleton type, not a `Symbol`, so that `LocalTimeStepping` is `isbits`
-# and can be passed to GPU kernels.
-struct MinDt end
-struct MeanDt end
-struct MaxDt end
-
-"""
-    LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min)
-
-Local (per-cell) pseudo-time stepping for the explicit density-based solver
-(`Godunov()`). Pass it to `Runtime` as `dt` to converge
-steady problems faster: every cell advances with its own time step
-`dt_i = CFL / (0.5 Σ_f (|U_i·n_f| + a_i) A_f / V_i + ν_eff Σ_f A_f² / V_i²)`, so the result of a
-converged run does not depend on `dt` and the iterations are not a time history. It combines with
-`FEuler()`, `RK2()` and the multistage schemes `RK3()`, `RK4()`, `RK5()`.
-
-# Input arguments
-
-- `max_courant::AbstractFloat`: Courant number of the cells (final value of the ramp).
-- `start_courant::AbstractFloat`: Courant number of the first iteration.
-- `ramp::Integer`: number of iterations over which the Courant number grows linearly from
-  `start_courant` to `max_courant` (`0` = no ramp). Useful to start from a uniform field.
-- `turbulence_dt::Symbol`: the implicit turbulence equations take one time step, the `:min` (default), `:mean` or `:max` of the cell time steps of the iteration.
-"""
-struct LocalTimeStepping{F<:Real,I<:Integer,R<:Union{MinDt,MeanDt,MaxDt}} <: AbstractTimeStepping
-    max_courant::F
-    start_courant::F
-    ramp::I
-    turbulence_dt::R
-end
-
-_turbulence_dt_rule(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() : s === :max ? MaxDt() :
-    throw(ArgumentError("`turbulence_dt` must be :min, :mean or :max, got :$s"))
-_turbulence_dt_rule(r::Union{MinDt,MeanDt,MaxDt}) = r
-
-function LocalTimeStepping(; max_courant=1.0, start_courant=max_courant, ramp=0, turbulence_dt=:min, kwargs...)
-    for (old, new) in (:maxCo => :max_courant, :startCo => :start_courant)
-        haskey(kwargs, old) && throw(Removed08("LocalTimeStepping($old=...)", "give `$new=...`, named as in `Adaptive`"))
-    end
-    isempty(kwargs) || throw(ArgumentError("LocalTimeStepping has no keyword $(join(keys(kwargs), ", "))"))
-    LocalTimeStepping(float(max_courant), float(start_courant), Int(ramp), _turbulence_dt_rule(turbulence_dt))
-end
-
-# pseudo-time: every iteration sets dt from the cell steps before it is used
-initial_time_step(::LocalTimeStepping) = InSI(1.0)
-
-struct Runtime{I<:Integer,F,V<:AbstractVector{F}, A<:Union{Nothing, AbstractTimeStepping},C<:Union{Nothing,RunControl}}
-    iterations::I
-    dt::V
-    write_interval::I
-    mode::A
-    control::C
-end
-
-"""
-    Runtime(; iterations, dt=nothing, end_time=nothing, outer_loops=1, stop_at=nothing, stop_when=:default,
-        report=Iterations(10))
-
-How long and how a simulation runs, given to `Simulation(model, config; runtime=...)`.
-
-- `iterations`: the number of iterations (steady) or time steps (transient).
-- `dt`: the time step of a transient run: a number, `Adaptive(initial=..., max_courant=...)` to follow the
-  Courant number, or `LocalTimeStepping(...)` for the density-based solver. A steady run takes none.
-- `end_time`: transient runs stop at this time, or after `iterations` steps (if given) if that comes first.
-- `outer_loops`: passes of the algorithm within one time step, with the old levels unchanged.
-- `stop_at`: `WallTime(hours=...)` ends the run cleanly before a job limit.
-- `stop_when`: `Converged()` (the default of steady runs), `Converged(monitor, column; window, rtol)` and
-  `Below(monitor, column; tol)` on the series of a monitor, `Diverged(growth=1e3, window=50)` (opt-in), a
-  tuple of them (stops when every `Converged` and `Below` is met, or any `Diverged`), or `nothing`.
-  Transient runs do not stop on residuals unless asked.
-- `report`: how often a progress line is written to `log.txt`, `Iterations(n)` or `TimeInterval(t)`.
-
-A file named `STOP` in the working directory ends a run cleanly; a file named `WRITE` writes the fields
-and continues. Ctrl-C ends the run at the end of the current iteration.
-
-# Examples
-
-```julia
-runtime = Runtime(iterations=2000)                                          # steady
-runtime = Runtime(iterations=1000, dt=1e-3)                                 # fixed time step
-runtime = Runtime(iterations=1000, dt=Adaptive(initial=1e-4, max_courant=0.75), end_time=0.5)
-```
-"""
-function Runtime(; iterations::Union{Integer,Nothing}=nothing, dt=nothing, write_interval=nothing, time_step=nothing, adaptive=nothing,
-    outer_loops=1, end_time=nothing, stop_at=nothing, stop_when=:default, report=Iterations(10))
-    isnothing(adaptive) || throw(ArgumentError(
-        "`Runtime(adaptive=...)` was removed: give `dt=Adaptive(initial=..., max_courant=...)`"))
-    time_step === nothing || throw(ArgumentError("`Runtime(time_step=...)` was removed: give `dt` (none for a steady run)"))
-    write_interval === nothing || throw(ArgumentError("`Runtime(write_interval=n)` was removed: give " *
-        "`Simulation(model, config; output=Output(every=Iterations(n)))`, or `output=nothing`"))
-    outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
-    iterations === nothing && end_time === nothing && throw(ArgumentError("give `iterations`, or `end_time` for a transient run"))
-    iterations = something(iterations, typemax(Int))
-    control = RunControl(Int(outer_loops), end_time, stop_at, _stop_when(stop_when), report)
-    step = something(dt, InSI(1.0)) # a steady run counts iterations
-    Runtime(iterations, [_first_dt(step)], typeof(iterations)(-1), _mode(step), control)
-end
-
-units(::Type{<:Runtime}) = (dt=SI.time,)
-units(::Type{<:RunControl}) = (end_time=SI.time,)
-units(::Type{<:Adaptive}) = (initial=SI.time,)
-
-_stop_when(s::Union{Symbol,Nothing,Converged,Below,Diverged}) = s
-_stop_when(s::Tuple) = (foreach(_stop_when, s); s)
-_stop_when(s) = throw(ArgumentError("`stop_when` takes Converged(), Converged(monitor, column; ...), Below(...), " *
-    "Diverged(...) or a tuple of them, got $s"))
-
-_first_dt(dt::Number) = float(dt)
-_first_dt(dt::InSI) = dt
-_first_dt(mode::AbstractTimeStepping) = _first_dt(initial_time_step(mode))
-_mode(::Union{Number,InSI}) = nothing
-_mode(mode::AbstractTimeStepping) = mode
 
 """
     Schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
@@ -271,7 +96,7 @@ struct Schemes{D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:Gra
     limiter::Lim
 end
 function Schemes(; time=nothing, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
-    time === nothing || throw(Removed08("Schemes(time=...)", "give `Configuration(time=...)`, one time scheme for the case"))
+    time === nothing || throw(Removed08("Schemes(time=...)", "give one time scheme to the run, `Simulation(model, config; time=Transient(scheme; dt, end_time))`"))
     Schemes(_scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
 end
 

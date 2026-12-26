@@ -1,14 +1,11 @@
 export Physics, declare
-export AbstractTimeModel
-export Transient, Steady
 
 """
-    Physics(; time, domain, flow=nothing, material=nothing, turbulence=nothing, energy=Isothermal(),
+    Physics(; domain, flow=nothing, material=nothing, turbulence=nothing, energy=Isothermal(),
         sources=(;), models=())
 
-What is modelled in one region, as parameters only: the `Simulation` creates the fields at bind.
+What is modelled in one region, as parameters only: the `Simulation` creates the fields at bind and takes the `time` of the run.
 
-- `time`: `Steady()` or `Transient()`.
 - `domain`: the mesh, on its backend.
 - `flow`: `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(...)`, `DriftFlux(...)`,
   `EFM(...)`, `PrescribedMotion(...)` (a moving solid); none for a solid or a fluid at rest.
@@ -22,8 +19,7 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
 `structure` (solid mechanics) and per-phase `turbulence` and `energy` are reserved: bind refuses them until a
 structural model and a formulation with phases exist.
 """
-struct Physics{T,Fl,Ma,Tu,E,S,Mo,D}
-    time::T
+struct Physics{Fl,Ma,Tu,E,S,Mo,D}
     flow::Fl
     material::Ma
     turbulence::Tu
@@ -34,14 +30,16 @@ struct Physics{T,Fl,Ma,Tu,E,S,Mo,D}
 end
 Adapt.@adapt_structure Physics
 
-function Physics(; time, domain, flow=nothing, material=nothing, turbulence=nothing, energy=Isothermal(), sources=(;),
-        models=(), structure=nothing, kwargs...)
+function Physics(; domain, flow=nothing, material=nothing, turbulence=nothing, energy=Isothermal(), sources=(;),
+        models=(), structure=nothing, time=nothing, kwargs...)
+    time === nothing || throw(Removed08("Physics(time=...)", "give it to the run, `Simulation(model, config; time)`: `Steady(iterations=n)` or " *
+        "`Transient(scheme; dt, end_time)`"))
     structure === nothing || throw(ArgumentError("`structure` is reserved: XCALibre has no structural model yet"))
     any(x -> x isa NamedTuple, (turbulence, energy)) && throw(ArgumentError(
         "per-phase `turbulence` and `energy` are reserved: no multiphase formulation with phases exists yet; give one model"))
     isempty(kwargs) || throw(ArgumentError("Physics takes no $(join(keys(kwargs), ", ")): give `flow` and `material` " *
         "(0.7 `fluid`, `solid`, `momentum`; see docs/src/migration_0.8.md)"))
-    Physics(time, flow, material, turbulence, energy, map(_tuple, sources), Tuple(models), domain)
+    Physics(flow, material, turbulence, energy, map(_tuple, sources), Tuple(models), domain)
 end
 _tuple(s::Tuple) = s
 _tuple(s) = (s,)
@@ -53,30 +51,6 @@ end
 Simulate.source_keys(m::Physics, name) =
     !isnothing(m.flow) && name === continuity_variable(ModelFramework.params(m.flow)) ? (name, :continuity) : (name,)
 
-abstract type AbstractTimeModel end
-
-"""
-    Transient
-
-Transient model for Physics model API.
-
-### Examples
-- `Transient()`
-"""
-struct Transient <: AbstractTimeModel end
-Adapt.@adapt_structure Transient
-
-"""
-    Steady
-
-Steady model for Physics model API.
-
-### Examples
-- `Steady()`
-"""
-struct Steady <: AbstractTimeModel end
-Adapt.@adapt_structure Steady
-
 # NEW SECTION: declared physics
 
 """
@@ -87,13 +61,13 @@ region holds.
 """
 function declare(physics::Physics)
     m = in_si(physics)
-    Physics(m.time, _declare(m.flow, m.domain), _declare(m.material, m.domain),
+    Physics(_declare(m.flow, m.domain), _declare(m.material, m.domain),
         _declare(_turbulence(m.turbulence, m.flow), m.domain), _declare(_energy(m.energy, m.flow, m.material), m.domain), m.sources,
         map(x -> _declare(x, m.domain), m.models), m.domain)
 end
 
 # the parts of a description in SI; the mesh is in SI already
-in_si(m::Physics) = Physics(m.time, map((m.flow, m.material, m.turbulence, m.energy, m.sources, m.models),
+in_si(m::Physics) = Physics(map((m.flow, m.material, m.turbulence, m.energy, m.sources, m.models),
     ("flow", "material", "turbulence", "energy", "sources", "models")) do part, n
     to_si(part, nothing, "the $n")
 end..., m.domain)
@@ -105,7 +79,7 @@ _turbulence(::Nothing, flow) = Laminar() # the closure the flow asks for `nutf`
 _turbulence(t, flow) = t
 
 Base.show(io::IO, model::Physics) = print(io, "Physics(", join(("$k=$(_name(getfield(model, k)))"
-    for k ∈ (:time, :flow, :material, :turbulence, :energy) if getfield(model, k) !== nothing), ", "), ")")
+    for k ∈ (:flow, :material, :turbulence, :energy) if getfield(model, k) !== nothing), ", "), ")")
 _name(x::Declared) = _name(x.params)
 _name(x) = nameof(typeof(x))
 

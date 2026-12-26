@@ -3,7 +3,7 @@
 
 using XCALibre.Testing
 
-tight(solver, relax; preconditioner=Jacobi(), kw...) = SolverSetup(; solver, preconditioner, convergence=1e-15, relax,
+tight(solver, relax; preconditioner=Jacobi(), kw...) = SolverSetup(; solver, preconditioner, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
 const U_IN, K_IN, W_IN = 0.5, 0.01, 100.0
@@ -28,8 +28,8 @@ function channel_bcs(turbulence; wallfn=false)
 end
 
 # the keywords of Simulation of every case: the run length, no files
-simulation(; dt=nothing, iterations, outer_loops=1, kw...) =
-    (; runtime=Runtime(; iterations, dt, outer_loops), output=nothing, kw...)
+simulation(; dt=nothing, iterations, time_scheme=nothing, outer_loops=1, kw...) = (; output=nothing, kw...,
+    time=run_time(; dt, iterations, scheme=something(time_scheme, Euler()), outer_loops, stop_when=nothing))
 
 """
 Incompressible channel on `tb`; `variant=true` selects second-order convection with one limiter
@@ -38,7 +38,7 @@ per field.
 function incompressible(tb; iterations, turbulence=nothing, transient=false, dt=2e-4, time_scheme=nothing,
         mesh=channel_mesh(), dmesh=backend_mesh(tb, mesh), variant=false, laplacian=Corrected(), wallfn=false,
         relax=nothing, p_preconditioner=Jacobi(), models=(), algorithm=nothing, outer_loops=1, kw...)
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5),
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5),
         turbulence=turbulence, domain=dmesh, models=models)
     rans = turbulence !== nothing
     rU, rp, rt = something(relax, transient ? (1.0, 1.0, 1.0) : (0.7, 0.3, 0.6))
@@ -52,20 +52,18 @@ function incompressible(tb; iterations, turbulence=nothing, transient=false, dt=
     if rans
         solvers = (; solvers..., k=tight(Bicgstab(), rt), omega=tight(Bicgstab(), rt))
         schemes = (; schemes..., k=sch(:k), omega=sch(:omega))
-        turbulence isa Union{KOmegaSST,KOmegaLKE} && (solvers = (; solvers..., y=tight(Cg(), 1.0));
-            schemes = (; schemes..., y=Schemes()))
         turbulence isa KOmegaLKE && (solvers = (; solvers..., kl=tight(Bicgstab(), rt)); schemes = (; schemes..., kl=sch(:k)))
         initial = (; initial..., k=K_IN, omega=W_IN, nut=K_IN/W_IN, (turbulence isa KOmegaLKE ? (; kl=0.01K_IN) : (;))...)
     end
-    config = Configuration(; algorithm, solvers, schemes, time=time_scheme, boundaries=channel_bcs(turbulence; wallfn),
+    config = Configuration(; algorithm, solvers, schemes, boundaries=channel_bcs(turbulence; wallfn),
         initial)
-    model, config, simulation(; iterations, dt=transient ? dt : nothing, outer_loops, kw...)
+    model, config, simulation(; iterations, dt=transient ? dt : nothing, time_scheme, outer_loops, kw...)
 end
 
 # LES of a 3D channel: walls bottom and top, symmetry back and front
 function les(tb; iterations, turbulence=Smagorinsky(), variant=false, flux_memory=variant ? LimitedFluxMemory() : nothing, kw...)
     dmesh = backend_mesh(tb, test_mesh_3d(6, 4, 4; lengths=(0.06, 0.02, 0.02), jitter=0.1))
-    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), turbulence=turbulence,
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), turbulence=turbulence,
         domain=dmesh)
     w, s = (:bottom, :top), (Symmetry(:back), Symmetry(:front))
     bcs = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Zerogradient(:right), Wall.(w, Ref([0.0, 0.0, 0.0]))..., s...],
@@ -76,8 +74,8 @@ function les(tb; iterations, turbulence=Smagorinsky(), variant=false, flux_memor
     sch = Schemes(divergence=Upwind())
     ksch = variant ? Schemes(divergence=LinearUpwind(), limiter=Venkatakrishnan(5.0)) : sch
     initial = (U=[U_IN, 0.0, 0.0], p=0.0, nut=0.0, (keq ? (; k=2e-5) : (;))...)
-    config = Configuration(algorithm=PISO(; flux_memory), solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), k=tight(Bicgstab(), 1.0)),
-        schemes=(U=sch, p=sch, k=ksch), boundaries=bcs, initial=initial)
+    config = Configuration(algorithm=PISO(; flux_memory), solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0), (keq ? (; k=tight(Bicgstab(), 1.0)) : (;))...),
+        schemes=(U=sch, p=Schemes(), (keq ? (; k=ksch) : (;))...), boundaries=bcs, initial=initial)
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
 
@@ -88,16 +86,16 @@ function compressible(tb; iterations, flow=WeaklyCompressible(), transient=true,
         material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-4, kappa=PrandtlNumber(0.7)), kw...)
     Tref, p0, T0 = 288.15, 100000.0, 300.0
     dmesh = backend_mesh(tb, mesh)
-    model = Physics(time=transient ? Transient() : Steady(), flow=flow, material=material, turbulence=turbulence,
+    model = Physics(flow=flow, material=material, turbulence=turbulence,
         energy=energy(Tref=Tref), domain=dmesh)
     bcs = (
         U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
         p=[Extrapolated(:left), Dirichlet(:right, p0), Wall(:bottom), Symmetry(:top)],
-        he=[FixedTemperature(:left, T0), Extrapolated(:right), FixedTemperature(:bottom, 330.0), Symmetry(:top)])
+        T=[Dirichlet(:left, T0), Extrapolated(:right), Dirichlet(:bottom, 330.0), Symmetry(:top)])
     r = something(relax, transient ? 1.0 : 0.7)
-    solvers = (U=tight(Bicgstab(), r), p=tight(Cg(), transient ? 1.0 : 0.3), he=tight(Bicgstab(), r))
+    solvers = (U=tight(Bicgstab(), r), p=tight(Cg(), transient ? 1.0 : 0.3), T=tight(Bicgstab(), r))
     d2(lim) = variant ? Schemes(divergence=LinearUpwind(), limiter=lim) : Schemes(divergence=Upwind())
-    schemes = (rho=Schemes(), U=d2(MFaceBased()), p=Schemes(limiter=variant ? CellBased() : NoLimiter()), he=d2(CellBased()))
+    schemes = (U=d2(MFaceBased()), p=Schemes(limiter=variant ? CellBased() : NoLimiter()), T=d2(CellBased()))
     initial = (U=[U_IN, 0.0, 0.0], p=p0, T=T0, rho=p0/(287.0*T0))
     if turbulence !== nothing
         (; k, omega, nut) = channel_bcs(turbulence)
@@ -106,20 +104,20 @@ function compressible(tb; iterations, flow=WeaklyCompressible(), transient=true,
         schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()))
         initial = (; initial..., k=K_IN, omega=W_IN, nut=K_IN/W_IN)
     end
-    config = Configuration(; algorithm, solvers, schemes, time=time_scheme, boundaries=bcs, initial)
-    model, config, simulation(; iterations, dt=transient ? dt : nothing, outer_loops, kw...)
+    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial)
+    model, config, simulation(; iterations, dt=transient ? dt : nothing, time_scheme, outer_loops, kw...)
 end
 
 # heat conduction in a solid, `T` fixed on left and bottom
 function conduction(tb; iterations, transient=false, mesh=channel_mesh(), laplacian=Corrected(), time_scheme=nothing, kw...)
     dmesh = backend_mesh(tb, mesh)
-    model = Physics(time=transient ? Transient() : Steady(), material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0),
+    model = Physics(material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0),
         energy=Conduction(), domain=dmesh)
     names = boundary_names(mesh)
     T = [n === :left ? Dirichlet(n, 10.0) : n === :bottom ? Dirichlet(n, 20.0) : Zerogradient(n) for n ∈ names]
-    config = Configuration(solvers=(T=tight(Cg(), 1.0),), schemes=(T=Schemes(laplacian=laplacian),), time=time_scheme,
+    config = Configuration(solvers=(T=tight(Cg(), 1.0),), schemes=(T=Schemes(laplacian=laplacian),),
         boundaries=(; T), initial=(T=15.0,))
-    model, config, simulation(; iterations, dt=transient ? 0.1 : nothing, kw...)
+    model, config, simulation(; iterations, dt=transient ? 0.1 : nothing, time_scheme, kw...)
 end
 
 boundary_names(mesh) = Tuple(b.name for b ∈ mesh.boundaries)
@@ -128,7 +126,7 @@ boundary_names(mesh) = Tuple(b.name for b ∈ mesh.boundaries)
 function channel_3d(tb; iterations, cells=:hex, kw...)
     mesh = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), skew=0.1, jitter=0.1, cells)
     dmesh = backend_mesh(tb, mesh)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=dmesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), domain=dmesh)
     bcs = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]),
             Wall(:top, [0.0, 0.0, 0.0]), Symmetry(:back), Symmetry(:front)],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), Wall(:bottom), Wall(:top), Symmetry(:back), Symmetry(:front)])
@@ -141,7 +139,7 @@ end
 # channel periodic between bottom and top
 function periodic_channel(tb; iterations, kw...)
     dmesh = backend_mesh(tb, channel_mesh(); periodic_patches=[(:bottom, :top)])
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=dmesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), domain=dmesh)
     bcs = (U=[Dirichlet(:left, [U_IN, 0.1, 0.0]), Extrapolated(:right), Periodic(:bottom, :top)],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), Periodic(:bottom, :top)])
     config = Configuration(solvers=(U=tight(Bicgstab(), 0.7), p=tight(Cg(), 0.3)),
@@ -154,7 +152,7 @@ function mrf(tb; iterations, kw...)
     mesh = add_cellgroup!(test_mesh_2d(8, 8; lengths=(0.2, 0.2), jitter=0.1), :zone, Circle([0.1, 0.1], 0.06))
     dmesh = backend_mesh(tb, mesh)
     zone = RotatingZone(:zone; omega=10, axis=(0, 0, 1), origin=(0.1, 0.1, 0.0))
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), sources=(U=(zone,),), domain=dmesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), sources=(U=(zone,),), domain=dmesh)
     bcs = (U=[Wall(n, [0.0, 0.0, 0.0]) for n ∈ (:left, :right, :bottom, :top)], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)])
     config = Configuration(algorithm=SIMPLE(pref=0.0), solvers=(U=tight(Bicgstab(), 0.5), p=tight(Cg(), 0.3)),
         schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries=bcs, initial=(U=[0.0, 0.0, 0.0], p=0.0))
@@ -163,11 +161,11 @@ end
 
 # supersonic channel, density based; `turbulence` a RANS model with wall functions on the bottom wall
 function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e-6, plimiter=NoLimiter(),
-        time_scheme=nothing, kw...) # `time_scheme`: that of the implicit solver
+        time_scheme=isnothing(turbulence) ? RK2() : FEuler(), pseudo_time=LocalTimeStepping(), kw...)
     gamma, cp, T0, p0 = 1.4, 1005.0, 300.0, 101325.0
     Uinf = 1.2*sqrt(gamma*cp*(1 - 1/gamma)*T0)
     dmesh = backend_mesh(tb, channel_mesh())
-    model = Physics(time=Transient(), flow=Compressible(), material=IdealGas(cp=cp, gamma=gamma, nu=1e-5,
+    model = Physics(flow=Compressible(), material=IdealGas(cp=cp, gamma=gamma, nu=1e-5,
         kappa=PrandtlNumber(0.7)), turbulence=turbulence, energy=energy, domain=dmesh)
     bcs = (U=[Dirichlet(:left, [Uinf, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Slip(:top)],
         p=[Dirichlet(:left, p0), zg(:right, :bottom, :top)...], T=[Dirichlet(:left, T0), zg(:right, :bottom, :top)...])
@@ -176,16 +174,15 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
     rans && (bcs = (; bcs..., k=[Dirichlet(:left, k_in), Zerogradient(:right), Dirichlet(:bottom, 0.0), Zerogradient(:top)],
         omega=[Dirichlet(:left, w_in), Zerogradient(:right), OmegaWallFunction(:bottom), Zerogradient(:top)],
         nut=[Extrapolated(:left), Extrapolated(:right), NutWallFunction(:bottom), Zerogradient(:top)]))
-    solvers = (rho=(convergence=1e-15,),)
+    solvers = (;)
     schemes = (U=Schemes(), p=Schemes(limiter=plimiter), T=Schemes())
     initial = (U=[Uinf, 0.0, 0.0], p=p0, T=T0)
     rans && (solvers = (; solvers..., k=tight(Bicgstab(), 1.0), omega=tight(Bicgstab(), 1.0));
         schemes = (; schemes..., k=Schemes(), omega=Schemes()); initial = (; initial..., k=k_in, omega=w_in, nut=k_in/w_in))
-    implicit = !isnothing(time_scheme)
-    implicit && (solvers = (; solvers..., W=tight(Bicgstab(), 1.0)))
-    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=implicit ? nothing : rans ? FEuler() : RK2())
-    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial, time=time_scheme)
-    model, config, simulation(; iterations, dt, kw...)
+    time_scheme isa AbstractIntegrator || (solvers = (; solvers..., W=tight(Bicgstab(), 1.0)))
+    algorithm = Godunov(; flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), pseudo_time)
+    config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial)
+    model, config, simulation(; iterations, dt, time_scheme, kw...)
 end
 
 # liquid film on an inclined plate: inlet left, outlet right
@@ -196,7 +193,7 @@ function film(tb; iterations, periodic=false, energy=Isothermal(), mesh=test_mes
     nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
     hN = (3*nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
     UN = 25.53e-5/0.51/hN
-    model = Physics(time=Transient(), flow=EFM(sigma=0.07, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
+    model = Physics(flow=EFM(sigma=0.07, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
         material=Newtonian(nu=nu, rho=rho), energy=energy, domain=dmesh)
     sides = periodic ? (Periodic(:bottom, :top),) : (Extrapolated(:bottom), Extrapolated(:top))
     bcs = (U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), Extrapolated(:right), sides...],
@@ -213,10 +210,10 @@ function multiphase(tb; iterations, mixture=false, periodic=false, closed=false,
         laplacian=Corrected(), mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1),
         alpha=(x, y, z) -> x < 0.05 && y < 0.06 ? 1.0 : 0.0, initial=(;), algorithm=(;), kw...)
     dmesh = backend_mesh(tb, mesh; periodic_patches=periodic ? [(:left, :right)] : ())
-    material = TwoPhaseMixture(sigma=mixture ? 0.0 : sigma, phase1=Newtonian(mu=1.0e-3, rho=1000.0),
+    material = TwoPhaseMixture(tracked=:phase1, sigma=mixture ? 0.0 : sigma, phase1=Newtonian(mu=1.0e-3, rho=1000.0),
         phase2=mixture ? Newtonian(mu=1.8e-5, rho=2500.0) : Newtonian(mu=1.8e-5, rho=1.2))
     flow = mixture ? DriftFlux(diameter=2.0e-4, gravity=gravity) : VOF(gravity=gravity)
-    model = Physics(time=Transient(), flow=flow, material=material, domain=dmesh)
+    model = Physics(flow=flow, material=material, domain=dmesh)
     w = [0.0, 0.0, 0.0]
     lr = periodic ? (Periodic(:left, :right),) : nothing
     bcs = (U=[(periodic ? lr : (Wall(:left, w), Wall(:right, w)))..., Wall(:bottom, w), closed ? Wall(:top, w) : Zerogradient(:top)],
@@ -224,9 +221,9 @@ function multiphase(tb; iterations, mixture=false, periodic=false, closed=false,
         alpha=[(periodic ? lr : zg(:left, :right))..., zg(:bottom, :top)...])
     Usch = variant ? Schemes(divergence=LinearUpwind(), limiter=MFaceBased(), laplacian=laplacian) :
         Schemes(divergence=Upwind(), laplacian=laplacian)
-    schemes = (U=Usch, p=Schemes(laplacian=laplacian), p_rgh=Schemes(laplacian=laplacian), alpha=Schemes(divergence=Upwind()))
+    schemes = (U=Usch, p_rgh=Schemes(laplacian=laplacian), alpha=Schemes())
     config = Configuration(algorithm=VOFPISO(; cAlpha=mixture ? 0.0 : 1.0, algorithm...),
-        solvers=(U=tight(Bicgstab(), 1.0), p_rgh=tight(Cg(), 1.0), alpha=tight(Bicgstab(), 1.0)), schemes=schemes,
+        solvers=(U=tight(Bicgstab(), 1.0), p_rgh=tight(Cg(), 1.0)), schemes=schemes,
         boundaries=bcs, initial=(p=0.0, U=w, alpha=x -> alpha(x...), initial...))
     model, config, simulation(; iterations, dt=1e-4, kw...)
 end
@@ -243,12 +240,12 @@ function metal_box(tb; iterations, mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), j
         sources=(;), models=(), open=(), flip=false, dt=1e-3, kw...)
     phases = (metal=Newtonian(; metal..., melting), gas=Newtonian(; gas...))
     closed(bc) = [bc(b.name) for b ∈ mesh.boundaries]
-    model = Physics(; time=Transient(), flow, energy=SensibleEnthalpy(; Tref), domain=backend_mesh(tb, mesh), sources, models,
-        material=TwoPhaseMixture(; (flip ? reverse(phases) : phases)...))
-    linear(solver) = SolverSetup(; solver, preconditioner=Jacobi(), rtol=0.0, atol=1e-12, itmax=1000, convergence=1e-12, relax=1.0)
+    model = Physics(; flow, energy=SensibleEnthalpy(; Tref), domain=backend_mesh(tb, mesh), sources, models,
+        material=TwoPhaseMixture(; (flip ? reverse(phases) : phases)..., tracked=flip ? :gas : :metal))
+    linear(solver) = SolverSetup(; preconditioner=Jacobi(), solver, rtol=0.0, atol=1e-12, itmax=1000)
     upwind = Schemes(divergence=Upwind())
-    config = Configuration(; algorithm=VOFPISO(pref=isempty(open) ? 0.0 : nothing), schemes=(U=upwind, p=Schemes(), p_rgh=Schemes(), alpha=upwind, T=upwind),
-        solvers=(U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
+    config = Configuration(; algorithm=VOFPISO(pref=isempty(open) ? 0.0 : nothing), schemes=(U=upwind, p_rgh=Schemes(), alpha=Schemes(), T=upwind),
+        solvers=(U=linear(Bicgstab()), p_rgh=linear(Cg()), T=linear(Bicgstab())),
         boundaries=(U=closed(p -> p ∈ open ? Zerogradient(p) : Wall(p, [0.0, 0.0, 0.0])),
             p_rgh=closed(p -> p ∈ open ? Dirichlet(p, 0.0) : Zerogradient(p)), alpha=closed(Zerogradient),
             T=closed(p -> haskey(walls, p) ? Dirichlet(p, walls[p]) : Zerogradient(p))),

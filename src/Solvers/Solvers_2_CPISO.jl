@@ -8,9 +8,8 @@ _positive_pressure((lo, hi), p0) = (Pointwise(p -> max(oftype(p, lo), p/10), p0)
 function setup(algorithm::CPISO, state)
     (; model, config, region) = state
     mesh = model.domain
-    config.time isa SteadyState && throw(ArgumentError("CPISO is transient: give `time=Transient()`, or CSIMPLE for a steady run"))
     density = (chi=ScalarField(mesh), p0=ScalarField(mesh), drho_dt=rate(model.material.rho; region, result=ScalarField(mesh)))
-    parts = compressible_setup(state; algorithm.ncorrectors, memory=face_memory(algorithm, model), density)
+    parts = compressible_setup(state; algorithm.ncorrectors, algorithm.p_limits, memory=face_memory(algorithm, model), density)
     (; parts..., chif=FaceScalarField(mesh), density...)
 end
 
@@ -25,6 +24,7 @@ function advanced!(solver::Bound{<:CPISO})
 end
 
 supports(::Type{<:CPISO}, ::PredictedScheme) = true
+supports(::Type{<:CPISO}, ::SteadyState) = false
 
 function iterate!(solver::Bound{<:CPISO})
     (; model, p, U_eqn, ∇p, m, rhorf, Psi, chi, p0, drho_dt) = solver

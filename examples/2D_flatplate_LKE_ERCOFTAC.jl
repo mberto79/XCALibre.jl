@@ -24,7 +24,6 @@ kL_inlet = 0.0115 #1/2*(Tu*velocity[1])^2
 
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaLKE(Tu = 0.01),
     domain = mesh_dev
@@ -83,9 +82,8 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=LUST()),
-    p = Schemes(divergence=LUST()),
+    p = Schemes(),
     k = Schemes(divergence=LUST()),
-    y = Schemes(gradient=Gauss()),
     kl = Schemes(divergence=LUST()),
     omega = Schemes(divergence=LUST())
 )
@@ -93,51 +91,28 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.7,
         rtol = 1e-2,
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.2,
         rtol = 1e-3,
     ),
-    y = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        rtol = 1e-3,
-        relax       = 0.9,
-    ),
     kl = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.3,
         rtol = 1e-2,
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.3,
         rtol = 1e-2,
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.3,
         rtol = 1e-2,
     )
 )
 
-runtime = Runtime(
-    iterations=1000)
+time = Steady(iterations=1000, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, kl = kL_inlet, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -145,7 +120,7 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0) # 9.39k allocs
 
 
 using LinearAlgebra

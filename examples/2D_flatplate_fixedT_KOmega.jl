@@ -22,7 +22,6 @@ k_inlet = 0.375
 ω_inlet = 1000
 
 model = Physics(
-    time = Steady(),
     flow = WeaklyCompressible(), material = IdealGas(
         nu = nu,
         cp = cp,
@@ -48,10 +47,10 @@ BCs = (
             Wall(:wall),
             Extrapolated(:top)
         ],
-        he = [
-            FixedTemperature(:inlet, 300.0),
+        T = [
+            Dirichlet(:inlet, 300.0),
             Zerogradient(:outlet),
-            FixedTemperature(:wall, 310.0),
+            Dirichlet(:wall, 310.0),
             Extrapolated(:top)
         ],
         k = [
@@ -76,8 +75,8 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Linear()),
-    p = Schemes(divergence=Linear()),
-    he = Schemes(divergence=Linear()),
+    p = Schemes(),
+    T = Schemes(divergence=Linear()),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )
@@ -85,45 +84,32 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         atol = 1e-1
     ),
     p = SolverSetup(
-        solver      = Gmres(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Gmres(),
         # relax       = 0.3,
         relax       = 0.2,
         atol = 1e-2
     ),
-    he = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+    T = SolverSetup(
+        solver      = Bicgstab(),
         relax       = 0.3,
         rtol = 1e-2,
         atol = 1e-1
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
         atol = 1e-1
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
         atol = 1e-1
     )
 )
 
-runtime = Runtime(iterations=1000)
+time = Steady(iterations=1000)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 100000.0, T = 300.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -131,7 +117,7 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
 
 Rx, Ry, Rp = sim.log.Ux.initial_residual, sim.log.Uy.initial_residual, sim.log.p.initial_residual
 Re = sim.log.he.initial_residual

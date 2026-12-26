@@ -14,8 +14,8 @@
 * changed: `Configuration(time=Euler())` sets the time scheme of every field; default `Euler()` when transient, `SteadyState()` when steady.
 * changed: a transient case solves every field in time; in 0.7 a field whose `Schemes` gave no `time` ran steady inside a `Transient()` case.
 * changed: giving `he` in `initial` is an error: the energy model fills it from `T`.
-* breaking: `FixedTemperature(:wall, T)` takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
-* fixed: an `InternalEnergy` run's `FixedTemperature` gives the internal energy `cv (T - Tref)`; the enthalpy converter gave `cp (T - Tref)`.
+* breaking: a fixed temperature takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
+* fixed: a fixed temperature of an `InternalEnergy` run gives the internal energy `cv (T - Tref)`; the enthalpy converter gave `cp (T - Tref)`.
 * breaking: `KOmegaSST()` and `KOmegaLKE()` take no `walls=`: the wall distance is to the `Wall` patches of `U`.
 * breaking: `update_user_boundary!` and `bc.ID`, `bc.IDs_range` go: a BC with patch data defines `prepare!`; use `patch_index(bc)`, `patch_faces(bc)`.
 * breaking: `CrankNicolson()` has no off-centring coefficient; `BDF2()` damps.

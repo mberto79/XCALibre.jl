@@ -6,19 +6,16 @@ export RunLog, LogSeries
 The log of one solved quantity (`p`, `Ux`, `k`): per iteration, `step`, `initial_residual` (the
 value reported and tested for convergence), `final_residual` (after the solve, `NaN` for a residual
 an algorithm reports without a linear solve) and `iterations` (linear-solver iterations of all its
-solves); the initial residual is that of the iteration's first solve, the final one that of its last; `tolerance`, the `convergence` of its solver
-settings; `solves`, every solve as `(step, SolveStats)`.
+solves); the initial residual is that of the iteration's first solve, the final one that of its last; `solves`, every solve as `(step, SolveStats)`.
 """
 struct LogSeries{F<:Real}
     step::Vector{Int}
     initial_residual::Vector{F}
     final_residual::Vector{F}
     iterations::Vector{Int}
-    tolerance::F
     solves::Vector{Tuple{Int,SolveStats{F}}}
 end
-LogSeries{F}(tolerance) where F =
-    LogSeries{F}(Int[], F[], F[], Int[], F(tolerance), Tuple{Int,SolveStats{F}}[])
+LogSeries{F}() where F = LogSeries{F}(Int[], F[], F[], Int[], Tuple{Int,SolveStats{F}}[])
 
 """
     RunLog
@@ -50,10 +47,10 @@ end
 Base.propertynames(l::RunLog) = (getfield(l, :names)...,)
 Base.haskey(l::RunLog, s::Symbol) = haskey(getfield(l, :series), s)
 
-function _series!(log::RunLog{F}, name::Symbol, tolerance) where F
+function _series!(log::RunLog{F}, name::Symbol) where F
     get!(getfield(log, :series), name) do
         push!(getfield(log, :names), name)
-        LogSeries{F}(tolerance)
+        LogSeries{F}()
     end
 end
 
@@ -79,7 +76,7 @@ function _record_equation!(log::RunLog{F}, step, e) where F
     log.seconds += sum(stats -> first(stats).seconds, history)
     ok = true
     for (k, name) ∈ enumerate(names)
-        s = _series!(log, name, convergence(e, name))
+        s = _series!(log, name)
         its = 0
         for stats ∈ history
             st = stats[k]
@@ -101,7 +98,7 @@ end
 function _record_residuals!(log::RunLog{F}, part, step) where F
     ok = true
     for (name, v) ∈ pairs(residuals(part))
-        s = _series!(log, name, convergence(part, name))
+        s = _series!(log, name)
         push!(s.step, step); push!(s.initial_residual, F(v)); push!(s.final_residual, F(NaN)); push!(s.iterations, 0)
         if ok && !isfinite(v)
             ok = false
@@ -125,9 +122,14 @@ _values(f::AbstractVectorField) = vcat(Array(f.x.values), Array(f.y.values), Arr
 # the latest reported residual of each quantity
 latest(log::RunLog) = (; (n => log.series[n].initial_residual[end] for n ∈ log.names)...)
 
-function converged(log::RunLog)
+function converged(log::RunLog, c::Converged)
     isempty(log.names) && return false
-    all(n -> (s = log.series[n]; s.initial_residual[end] <= s.tolerance), log.names)
+    all(n -> log.series[n].initial_residual[end] <= tolerance(c, _logged_name(log, n)), log.names)
+end
+# the equation of a logged component: `U` of `Ux`
+function _logged_name(log, name)
+    i = findfirst(e -> e isa Equation && e.unknown isa AbstractVectorField && name ∈ (Symbol(e.name, c) for c ∈ (:x, :y, :z)), log.equations)
+    isnothing(i) ? name : log.equations[i].name
 end
 
 function diverged(log::RunLog, d)

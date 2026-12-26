@@ -298,7 +298,7 @@ end
 # the face flux times the scheme's face value, out of the cell P that owns the face (or the owning side of a pair);
 # the diagonal part of a bounded scheme belongs to a cell, not to its faces
 @inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, gDiff)
-    s = matrix_scheme(term.type.scheme, face)
+    s = term.type.scheme
     flux = term.flux[face.id]
     ϕ = term.sign*flux
     wP, wN = face_weights(s, face, flux)
@@ -467,7 +467,7 @@ has_correction(b::Bounded) = has_correction(b.scheme)
 
 # D·V of a cell: a number is implicit; on a vector unknown, a vector (per component) or a matrix shares one diagonal
 # c = max(0, max diag) and the rest, (cI - D)φ at the current iterate, is explicit: every component's outer iteration
-# contracts, exact at convergence (OpenFOAM's porous resistance tensor takes its trace)
+# contracts, exact at convergence
 @inline implicit_source(d::Number, phi, cID) = (d, zero(d))
 @inline implicit_source(d::SVector{3}, phi, cID) = implicit_source(SMatrix{3,3}(Diagonal(d)), phi, cID)
 @inline function implicit_source(D::SMatrix{3,3}, phi, cID)

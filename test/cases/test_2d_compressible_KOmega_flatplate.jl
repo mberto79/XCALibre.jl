@@ -20,9 +20,8 @@ Tin = 300.0
 Twall = 310.0
 
 # Same mesh and setup for every variant; only viscosity law and wall thermal BC change
-function run_variant(; viscosity=(nu=nu,), wall_he, p_solver, iterations=30)
+function run_variant(; viscosity=(nu=nu,), wall_T, p_solver, iterations=30)
     model = Physics(
-        time = Steady(),
         flow = WeaklyCompressible(), material = IdealGas(; viscosity..., cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         turbulence = KOmega(),
         energy = SensibleEnthalpy(Tref=288.15),
@@ -41,10 +40,10 @@ function run_variant(; viscosity=(nu=nu,), wall_he, p_solver, iterations=30)
                 Wall(:wall),
                 Extrapolated(:top)
             ],
-            he = [
-                FixedTemperature(:inlet, Tin),
+            T = [
+                Dirichlet(:inlet, Tin),
                 Zerogradient(:outlet),
-                wall_he,
+                wall_T,
                 Extrapolated(:top)
             ],
             k = [
@@ -65,27 +64,27 @@ function run_variant(; viscosity=(nu=nu,), wall_he, p_solver, iterations=30)
             ]
         )
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1),
-        p = SolverSetup(solver=p_solver, preconditioner=DILU(), convergence=1e-7, relax=0.2, rtol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=DILU(), convergence=1e-7, relax=0.7, rtol=1e-1),
-        k = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1),
-        omega = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=0.7, rtol=1e-1)
+        U = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-1),
+        p = SolverSetup(solver=p_solver, preconditioner=DILU(), relax=0.2, rtol=1e-2),
+        T = SolverSetup(solver=Bicgstab(), preconditioner=DILU(), relax=0.7, rtol=1e-1),
+        k = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-1),
+        omega = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-1)
     )
     schemes = (
         U = Schemes(divergence=Upwind(), limiter=NoLimiter()),
-        p = Schemes(divergence=Upwind(), limiter=NoLimiter()),
-        he = Schemes(divergence=Upwind()),
+        p = Schemes(limiter=NoLimiter()),
+        T = Schemes(divergence=Upwind()),
         k = Schemes(divergence=Upwind()),
         omega = Schemes(divergence=Upwind())
     )
-    runtime = Runtime(iterations=iterations)
+    time = Steady(iterations=iterations)
     config = Configuration(
         solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 100000.0, T = Tin, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
 
     GC.gc()
 
 
-    run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(iterations)), workgroup = workgroup, progress = false, overwrite = true))
+    run!(Simulation(model, config; time = time, output = Output(every = Iterations(iterations)), workgroup = workgroup, progress = false, overwrite = true))
 end
 
 function check_variant(sim; heatflux=false)
@@ -109,11 +108,11 @@ end
 sutherland = Sutherland(mu_ref=1.8e-5, T_ref=288.15, S=110.4)
 
 @testset "fixedT" begin
-    check_variant(run_variant(wall_he=FixedTemperature(:wall, Twall), p_solver=Cg()))
+    check_variant(run_variant(wall_T=Dirichlet(:wall, Twall), p_solver=Cg()))
 end
 @testset "fixedHeatFlux" begin
-    check_variant(run_variant(wall_he=FixedHeatFlux(:wall, 10000.0), p_solver=Bicgstab()); heatflux=true)
+    check_variant(run_variant(wall_T=FixedHeatFlux(:wall, 10000.0), p_solver=Bicgstab()); heatflux=true)
 end
 @testset "SutherlandViscosity" begin
-    check_variant(run_variant(viscosity=(mu=sutherland,), wall_he=FixedTemperature(:wall, Twall), p_solver=Cg()))
+    check_variant(run_variant(viscosity=(mu=sutherland,), wall_T=Dirichlet(:wall, Twall), p_solver=Cg()))
 end

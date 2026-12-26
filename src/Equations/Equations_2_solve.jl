@@ -39,6 +39,9 @@ function finish_solve!(e)
     foreach(b -> apply_bound!(b, e), e.bounds)
     _note_solve!(e.method.relaxation)
 end
+# the values a solve starts from: read by the relaxation, and by the patches of Extrapolated before each pass
+_keep_start!(e) = (_keep_start!(e.method.relaxation, e.unknown); _keep_reference!(e))
+_keep_reference!(e) = isnothing(e.method.reference) || (e.method.reference .= e.unknown.values)
 _keep_start!(relaxation, φ) = nothing
 _keep_start!(r::FieldRelaxation, φ) = (r.start .= φ.values; nothing)
 _note_solve!(relaxation) = nothing
@@ -47,7 +50,7 @@ _note_solve!(r::FieldRelaxation) = (r.solved = true; nothing)
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
     t0 = device_time(e.unknown)
-    isnothing(e.method.reference) || (e.method.reference .= e.unknown.values)
+    _keep_reference!(e)
     assemble_system!(e, extra; reference)
     stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
@@ -244,7 +247,7 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
 @inline with_solved_flux(face, F, g) = foldl((F, t) -> _with_flux(F, t, face, g), g.terms; init=F[face.id])
 @inline function with_solved_flux(face::BoundaryFace, F, g)
     f = face.index
-    v = on_patch(g.bcs, f) do bc, i
+    v = with_condition(g.bcs, f) do bc, i
         here = BoundaryFace(face.faces, f, face.cell, i)
         at = (; bc, law=boundary_law(bc, here, patch_data(bc), (; g.time)), g.previous, lagged=!_fixes_value(g.fixed, f))
         foldl((F, t) -> _with_flux(F, t, here, at), g.terms; init=F[f])
@@ -257,13 +260,9 @@ end
     _add_flux(F + t.sign*(t.flux[f]*g.gDiff[f]*(φ[N] - φ[P])),
         scaled(t.sign, _assembled_sum(t.grad, t, getfield(face, :cells), getfield(face, :faces), f)))
 end
-@inline _with_flux(F, t, face::BoundaryFace, at) = F
+@inline _with_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
 @inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
     F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))
     _add_flux(F, scaled(t.sign, _explicit_sum(t.grad, t, at.bc, at.law, face)))
 end
-# the diagonal of a bounded scheme is no face flux
-@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Divergence}, face::BoundaryFace, at)
-    φP = t.phi[face.cell]
-    F + law_flux((t,), φP, at.bc, at.law, face) + (bounded(t.type.scheme) ? t.sign*t.flux[face.index]*φP : zero(φP))
-end
+

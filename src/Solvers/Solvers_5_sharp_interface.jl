@@ -34,9 +34,9 @@ update_motion!(I::SharpInterface, solver) = interpolate!(solver.model.domain, I.
 
 # the compression ϕ_c α(1 - α) along the normal of the interface
 function relative_flux!(ϕ_r, I::SharpInterface, solver)
-    (; model, config, mdotf, region) = solver
-    (; alpha, alphaf) = model.flow
-    interpolate!(model.domain, alphaf, alpha, TVD(VanLeer()), mdotf, config.boundaries.alpha, region.clock.time; grad=I.∇alpha)
+    (; model, mdotf) = solver
+    (; alphaf) = model.flow
+    carried_fraction!(solver)
     compression_flux!(model.domain, ϕ_r, I.∇alphaf, mdotf, I.compression)
     @. ϕ_r = ϕ_r*alphaf*(1 - alphaf)
 end
@@ -55,8 +55,7 @@ function phase_forces!(I::SharpInterface, solver)
     interpolate!(mesh, ∇alphaf, ∇alpha.result)
     interface_normal!(mesh, normal, ∇alphaf)
     div!(kappa)
-    G = ∇alpha.result
-    foreach_cell(i -> weight[i] = norm(G[i]), weight)
+    @. weight = norm(∇alpha)
     interpolate_weighted!(mesh, kappaf, kappa, weight)
     interface_pressure!(I.pressure, weight, solver.region.clock, mesh)
 end
@@ -92,23 +91,6 @@ end
 
 # the interface unit normal ∇α/|∇α|, zero below a noise floor of 1e-8 per cell distance
 @inline interface_normal(g, delta) = (m = norm(g); m > typeof(m)(1.0e-8) / delta ? g / m : zero(g))
-
-"""
-    interpolate_weighted!(mesh, phif, phi, weight_field)
-
-Weighted face interpolation: `phif[f] = (phi_c1·w_c1 + phi_c2·w_c2) /
-(w_c1 + w_c2)`. With `w = |∇alpha|` it preserves kappa_f at interfaces and zeros
-it in bulk where kappa is noisy.
-"""
-function interpolate_weighted!(mesh, phif::FaceScalarField, phi, weight_field::ScalarField)
-    face_term!(mesh, phif, _weighted_value, phi, weight_field; partner=identity)
-end
-
-@inline function _weighted_value(face, phi, w)
-    c1, c2 = face.P, face.N
-    w1, w2 = w[c1], w[c2]
-    (phi[c1] * w1 + phi[c2] * w2) / (w1 + w2 + eps(typeof(w1)))
-end
 
 """
     interface_normal!(mesh, nhatf_prep, ∇alphaf)

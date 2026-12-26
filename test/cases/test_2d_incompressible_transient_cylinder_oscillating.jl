@@ -34,7 +34,6 @@ Re = (0.2*velocity[1])/nu
 end
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -58,17 +57,12 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 0,
         atol = 1e-5
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), #NormDiagonal(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.9,
         rtol = 0,
         atol = 1e-6
@@ -77,19 +71,19 @@ solvers = (
 
 schemes = (
     U = Schemes(divergence=Upwind(), gradient=Gauss()),
-    p = Schemes(divergence=Upwind(), gradient=Gauss())
+    p = Schemes(gradient=Gauss())
 )
 
 
-runtime = Runtime(iterations=10, dt=δt)
+time = Transient(dt=δt, iterations=10)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 using Test
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(50)), workgroup = workgroup, progress = false))
 @test collect(keys(sim.log.series)) ⊇ [:Ux, :Uy, :p]
 
 t_end = 10*δt

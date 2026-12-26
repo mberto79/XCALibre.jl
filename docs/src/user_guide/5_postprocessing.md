@@ -20,7 +20,7 @@ Field averages, probes, forces and the other run-time post-processing are monito
 
 ```julia
 monitors = [FieldAverage(:U), FieldRMS(:U), FieldAverage(:p; start=AtIteration(1000)), Probe(:U, (1.0, 2.0, 3.0))]
-sim = run!(Simulation(model, config; runtime, monitors))
+sim = run!(Simulation(model, config; time, monitors))
 ```
 
 For transient simulations an average is a time average, each time step weighted by its length; for steady simulations it is an average over iterations. A monitor's fields are read from the simulation like the flow's (`sim[:U_mean]`).
@@ -45,7 +45,7 @@ listed before the model exists:
 ```julia
 monitors = [Forces((:wing, :flap); p_ref=101325.0, point=[0.25, 0.0, 0.0], every=Iterations(10)),
     SurfaceAverage(:p, :outlet), SurfaceAverage(:U, :outlet; weight=MassFlux())]
-sim = run!(Simulation(model, config; runtime, monitors))
+sim = run!(Simulation(model, config; time, monitors))
 F = forces(sim, :wing)            # F.pressure, F.viscous, F.moment, F.patch, F.time
 forces(sim, :wing; units=true)   # the same as quantities in N and N*m (`using Unitful`)
 surface_average(sim, :p, :outlet)
@@ -77,17 +77,16 @@ FieldMinMax
 VolumeAverage
 ```
 
-A run can stop on a monitored value, by the name of its series: `Converged` when it has settled, `Below`
+A run can stop on a monitored value, by the name of its series: `Settled` when it no longer changes, `Below`
 when it is small enough. A tuple stops when all its criteria are met:
 
 ```julia
-runtime = Runtime(iterations=5000,
-    stop_when=(Converged(), Converged(:coefficients_cylinder, :Cd; window=200, rtol=1e-4)))
+time = Steady(iterations=5000, stop_when=(Converged(), Settled(:coefficients_cylinder, :Cd; window=200, rtol=1e-4)))
 monitors = [ForceCoefficients(:cylinder; Uref=1.0, Aref=0.1), MassBalance()]
 ```
 
 ```@docs; canonical=false
-Converged
+Settled
 Below
 ```
 

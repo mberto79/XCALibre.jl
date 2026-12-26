@@ -11,6 +11,7 @@ using XCALibre.Discretise: ddt_scheme
 using XCALibre.Simulate: prepare_boundaries!, exchange!
 using XCALibre.Mesh: with_value_type, n_owned_cells, global_cell_index, float_type
 using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: tolerance
 using XCALibre.ModelFramework: _A, _b, _nzval, _colval, _rowptr
 using XCALibre.Multithread: foreach_cell
 using XCALibre.Solve: FullPrecision, global_sum, global_max, global_norm, owned, residual
@@ -114,10 +115,12 @@ solve_transpose!(mesh, ::DualEqn, args...) = throw(ArgumentError(
 function adjoint_gradient(case, objective, p::AbstractVector; passes=1000)
     # one tag for every case: that of a closure would compile the case again for each
     config = ForwardDiff.GradientConfig(adjoint_gradient, p)
-    e = linear_equation(run!(case(p)))
+    sim = run!(case(p))
+    e = linear_equation(sim)
+    tol = minimum(tolerance(c, e.name) for c ∈ sim.time.stop_when if c isa Converged; init=1e-7)
     φ, λ = e.unknown, zero(e.unknown)
     assemble_system!(e; relaxation=nothing)
-    check_solved(e)
+    check_solved(e, tol)
     g = objective_derivative(objective, φ, e.mesh, p)
     v = direction(sin, e)
     dual = case(eltype(config.duals).(p))
@@ -129,7 +132,7 @@ function adjoint_gradient(case, objective, p::AbstractVector; passes=1000)
     else
         Jᵀ = residual_transpose(e)
         check_transpose(e, Jᵀ, v, Jv)
-        converged = solve_adjoint!(λ, e, Jᵀ, g, passes)
+        converged = solve_adjoint!(λ, e, Jᵀ, g, tol, passes)
     end
     converged || throw(ArgumentError("adjoint_gradient: the adjoint of equation $(e.name) has not converged; give more `passes`, " *
         "a larger `itmax`, another preconditioner or a smaller `relax`"))
@@ -167,10 +170,10 @@ function linear_equation(sim, clock=nothing)
     e
 end
 
-function check_solved(e)
+function check_solved(e, tol)
     left = residual(e.method.seam, nothing)
-    left ≤ e.method.setup.convergence || throw(ArgumentError("adjoint_gradient needs a converged run: the residual of equation " *
-        "$(e.name) is $(round(left; sigdigits=2)), its `convergence` $(e.method.setup.convergence); give more iterations or a smaller `rtol`"))
+    left ≤ tol || throw(ArgumentError("adjoint_gradient needs a converged run: the residual of equation " *
+        "$(e.name) is $(round(left; sigdigits=2)), the run converges at $tol; give more iterations or a smaller `rtol`"))
 end
 
 # a direction without the smoothness that could hide an explicit part
@@ -195,7 +198,7 @@ function matrix_is_derivative(e, v, Jv)
 end
 
 # Jᵀλ = g in passes with the matrix of the run, relaxed as it was: they converge when those of the run do
-function solve_adjoint!(λ, e, Jᵀ, g, passes)
+function solve_adjoint!(λ, e, Jᵀ, g, tol, passes)
     m, setup, δ, r = e.mesh, e.method.setup, zero(λ), zero(λ)
     assemble_system!(e)
     size, α = field_norm(e, _b(e.eqn, nothing)), e.method.relaxation isa FieldRelaxation ? setup.relax : one(setup.relax)
@@ -204,7 +207,7 @@ function solve_adjoint!(λ, e, Jᵀ, g, passes)
         product!(r, Jᵀ, λ)
         r.values .= g .- r.values
         left = field_norm(e, r.values)
-        left ≤ setup.convergence*field_norm(e, g) && return true
+        left ≤ tol*field_norm(e, g) && return true
         isfinite(left) || return false
         s = unit_scale(size, left)
         _b(system) .= s .* r.values

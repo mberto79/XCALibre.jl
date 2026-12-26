@@ -50,7 +50,7 @@ mutable struct CourantNumbers{C<:Tuple,V<:AbstractVector,TF<:Real,N}
 end
 function CourantNumbers(criteria::Tuple, mesh, rate, dt)
     zs = map(_ -> zero(dt), criteria)
-    CourantNumbers(criteria, rate, global_sum(sum(owned(mesh, mesh.cells.volume)), mesh), false, dt, zs, zs)
+    CourantNumbers(criteria, rate, global_sum(plain(sum(owned(mesh, mesh.cells.volume))), mesh), false, dt, zs, zs)
 end
 courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.max_rate)
 mean_courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.mean_rate)

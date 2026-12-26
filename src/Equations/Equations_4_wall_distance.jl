@@ -1,5 +1,5 @@
 function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
-    (; iterations) = method
+    (; iterations, tolerance) = method
     is_report_rank(mesh) && @info "Calculating wall distance (Poisson)..."
     new_config = wall_distance_config(mesh, walls, config)
     (; solvers, schemes, boundaries) = new_config
@@ -15,7 +15,7 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     for iteration ∈ 1:iterations
         phi_res = solve!(phi_eqn).initial_residual
         relax!(phi_eqn)
-        if phi_res < solvers.y.convergence
+        if phi_res < tolerance
             is_report_rank(mesh) && @info "Wall distance converged in $iteration iterations ($phi_res)"
             break
         elseif iteration == iterations

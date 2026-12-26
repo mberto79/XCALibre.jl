@@ -21,7 +21,7 @@ const EXTRA = [
         K0, nothing),
     "cpiso_bdf2" => (cell(compressible, 0, (time_scheme=BDF2(),)), K0, nothing),
     "godunov_sst_trbdf2" => (cell(godunov, 0, (turbulence=KOmegaSST(), time_scheme=TRBDF2(), dt=1e-5, outer_loops=2)), K0, nothing),
-    "godunov_lts" => (cell(godunov, 0, (dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6),)), K0, nothing),
+    "godunov_lts" => (cell(godunov, 0, (dt=nothing, pseudo_time=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=6))), K0, nothing),
     "godunov_forces" => (cell(godunov, 0), K0, (Forces(:bottom; every=Iterations(2)),)),
     "simple_amg" => (cell(incompressible, 0, (p_preconditioner=AMG(),)), K0, nothing),
     "piso_monitors" => (cell(incompressible, 0, (transient=true,)), K0, pp_2d),
@@ -240,7 +240,7 @@ const BOX = test_mesh_3d(6, 3, 3; lengths=(0.06, 0.02, 0.02), jitter=0.1)
 const BOX_WALLS = (:bottom, :top, :back, :front)
 
 function restart_case(; transient, sst, iterations, every)
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5),
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5),
         turbulence=sst ? KOmegaSST() : nothing, domain=backend_mesh(TB, BOX))
     walls(v) = [Dirichlet(w, v) for w ∈ BOX_WALLS]
     boundaries = (U=[Dirichlet(:left, [U_IN, 0.0, 0.0]), Extrapolated(:right), [Wall(w, [0.0, 0.0, 0.0]) for w ∈ BOX_WALLS]...],
@@ -252,12 +252,12 @@ function restart_case(; transient, sst, iterations, every)
         boundaries = (; boundaries..., k=[Dirichlet(:left, K_IN), Zerogradient(:right), walls(1e-12)...],
             omega=[Dirichlet(:left, W_IN), Zerogradient(:right), walls(W_IN)...],
             nut=[Dirichlet(:left, K_IN/W_IN), Extrapolated(:right), walls(0.0)...])
-        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6), y=tight(Cg(), 1.0))
-        schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()), y=Schemes())
+        solvers = (; solvers..., k=tight(Bicgstab(), 0.6), omega=tight(Bicgstab(), 0.6))
+        schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()))
         initial = (; initial..., k=K_IN, omega=W_IN, nut=K_IN/W_IN)
     end
-    config = Configuration(; solvers, schemes, time=transient ? Euler() : nothing, boundaries, initial)
-    model, config, (; runtime=Runtime(; iterations, dt=transient ? 2e-4 : nothing), output=Output(; format=OpenFOAM(), every))
+    config = Configuration(; solvers, schemes, boundaries, initial)
+    model, config, (; time=run_time(; dt=transient ? 2e-4 : nothing, iterations, stop_when=nothing), output=Output(; format=OpenFOAM(), every))
 end
 
 # on the GPU one row per reader (cell and face fields): its sums run in another order, so the rows agree to round-off
@@ -288,7 +288,7 @@ end
         last_time = argmax(d -> something(tryparse(Float64, d), -Inf), readdir(part))
         model, config, kw = restart_case(; transient, sst, iterations=N, every=nothing)
         from = FromFile(abspath(joinpath("results", last_time)))
-        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.time, config.boundaries,
+        started = cd(() -> Simulation(model, Configuration(; config.solvers, config.schemes, config.boundaries,
             initial=from); kw...), shared_dir(TB)) # a new run, in its own directory
         @test all(n -> same(cells(started, n), cells(straight, n)), (:U, :p))
     end

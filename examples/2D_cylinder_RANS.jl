@@ -27,7 +27,6 @@ k_inlet = 3/2*(Tu*Umag)^2
 Re = (0.2*velocity[1])/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu, rho = 1.25),
     # turbulence = KOmega(beta_plus=0.09),
     turbulence = KOmega(),
@@ -82,36 +81,24 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         atol = 0.1
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.15,
         atol = 0.01
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.6,
         atol = 0.1
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres(), Cg()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.6,
         atol = 0.1
     )
 )
 
-runtime = Runtime(iterations=1000)
+time = Steady(iterations=1000)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet), algorithm = SIMPLE(ncorrectors = 1))
@@ -119,7 +106,7 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
 
 Fp = forces(sim, :cylinder).pressure
 Fv = forces(sim, :cylinder).viscous

@@ -3,7 +3,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 using InteractiveUtils
 
-tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
+tight(solver, relax; kw...) = SolverSetup(; solver, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
 const BP = XCALibre.Discretise.BoundPatch
@@ -27,9 +27,9 @@ const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8,
 solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
 read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
-# every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
+# every built-in kind but the periodic pair , on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
-    FixedTemperature(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
+    Dirichlet(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
     FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
     Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
@@ -160,7 +160,7 @@ if TB.name === :cpu
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
         p_eqn = Equation(Laplacian(pressure_flux, phi) == 0; name=:p, mesh, bcs=(extrapolated,), schemes=Schemes(),
-            solver=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0), relaxation=FieldRelaxation())
+            solver=SolverSetup(solver=Cg(), preconditioner=Jacobi()), relaxation=FieldRelaxation())
         copyto!(p_eqn.method.reference, previous)
         add_flux!(corrected_flux, p_eqn; fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
         @test corrected_flux[fID] ≈ expected_correction
@@ -266,12 +266,12 @@ const NF_MESH = test_mesh_2d(8, 8)
 # steady channel on the unit square: inlet Uin, wall bottom; flow cells (U, p)
 function nf_channel(tb, Uin, Uout, pin, Utop; iterations=40)
     m = backend_mesh(tb, NF_MESH)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=0.1), domain=m)
-    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-12, atol=1e-15)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), relax=relax, rtol=1e-12, atol=1e-15)
     boundaries = (U=[Uin isa AbstractBoundary ? Uin : DirichletFunction(:left, Uin), Uout, Wall(:bottom, [0.0, 0.0, 0.0]), Utop],
         p=[pin, Dirichlet(:right, 0.0), Wall(:bottom), Zerogradient(:top)])
     config = Configuration(; solvers=(U=s(0.8), p=s(0.3)), schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries)
-    flow_cells(tb, run!(Simulation(model, config; runtime=Runtime(; iterations), output=nothing)))
+    flow_cells(tb, run!(Simulation(model, config; time=Steady(; iterations, stop_when=Converged(1e-15)), output=nothing)))
 end
 
 @testset "NeumannFunction" begin
@@ -490,9 +490,9 @@ const ROBIN_MESH = test_mesh_2d(8, 8) # orthogonal, as the assembled-matrix rows
 # steady conduction with T boundary conditions `bcs`
 function robin_conduction(tb, bcs)
     m = backend_mesh(tb, ROBIN_MESH)
-    model = Physics(time=Steady(), material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0), energy=Conduction(), domain=m)
+    model = Physics(material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0), energy=Conduction(), domain=m)
     config = Configuration(solvers=(T=tight(Cg(), 1.0),), schemes=(T=Schemes(),), boundaries=(T=bcs,), initial=(T=15.0,))
-    host_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing))[:T])
+    host_cells(tb, m, run!(Simulation(model, config; time=Steady(iterations=2, stop_when=Converged(1e-15)), output=nothing))[:T])
 end
 
 @testset "Robin" begin
@@ -599,12 +599,12 @@ dff_uerr(v) = norm(SVector(v[1] - v[4], v[2] - v[5], v[3] - v[6]))
 # channel run (PISO or SIMPLE): (mass flux, Uin⋅S) at the inlet cells
 function dff_flux(tb, Uin, pout; transient)
     m = backend_mesh(tb, DFF_MESH)
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=0.05), domain=m)
-    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-10, atol=1e-14)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=0.05), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), relax=relax, rtol=1e-10, atol=1e-14)
     config = Configuration(solvers=(U=s(transient ? 1.0 : 0.7), p=s(transient ? 1.0 : 0.3)),
         schemes=(U=Schemes(), p=Schemes()), boundaries=dff_bcs(Uin, pout))
-    runtime = transient ? Runtime(iterations=5, dt=0.01) : Runtime(iterations=20)
-    sim = run!(Simulation(model, config; runtime, output=nothing))
+    time = transient ? Transient(dt=0.01, iterations=5) : Steady(iterations=20, stop_when=Converged(1e-15))
+    sim = run!(Simulation(model, config; time, output=nothing))
     mdot, fc = Array(sim.algorithm.mdotf.values), Array(m.face_centre)
     area, normal = Array(m.face_area), Array(m.face_normal)
     patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
@@ -637,15 +637,15 @@ const BA_WORKGROUPS = (1, 3, 16, AutoTune())
 
 function ba_steady(workgroup, iterations)
     mesh = test_mesh_2d(24, 8; lengths=(0.06, 0.02), jitter=0.1)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
     boundaries = (
         U=[Dirichlet(:left, [0.5, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), Extrapolated(:bottom), Symmetry(:top)])
-    solvers = (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.8, rtol=1e-1),
-        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.2, rtol=1e-2))
+    solvers = (U=SolverSetup(solver=Bicgstab(), relax=0.8, rtol=1e-1),
+        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), relax=0.2, rtol=1e-2))
     config = Configuration(; algorithm=SIMPLE(ncorrectors=1), solvers, boundaries, initial=(U=[0.5, 0.0, 0.0], p=0.0),
         schemes=(U=Schemes(divergence=Linear()), p=Schemes(gradient=LeastSquares())))
-    sim = run!(Simulation(model, config; runtime=Runtime(; iterations), output=nothing, workgroup))
+    sim = run!(Simulation(model, config; time=Steady(; iterations, stop_when=Converged(1e-15)), output=nothing, workgroup))
     (copy(sim[:U].x.values), copy(sim[:U].y.values), copy(sim[:p].values)),
         [copy(getproperty(sim.log, k).initial_residual) for k ∈ (:Ux, :Uy, :p)]
 end
@@ -744,12 +744,12 @@ end
 function periodic_couette(tb)
     mesh = test_mesh_2d(16, 16)
     m = backend_mesh(tb, mesh; periodic_patches=[(:left, :right)])
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
     boundaries = (U=[Periodic(:left, :right), Wall(:bottom, [0.0, 0.0, 0.0]), Dirichlet(:top, [1.0, 0.0, 0.0])],
         p=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)])
     config = Configuration(; algorithm=SIMPLE(pref=0.0), solvers=(U=tight(Bicgstab(), 0.8), p=tight(Cg(), 0.2)),
         schemes=(U=Schemes(divergence=Linear()), p=Schemes()), boundaries)
-    flow_cells(tb, run!(Simulation(model, config; runtime=Runtime(iterations=300), output=nothing)))
+    flow_cells(tb, run!(Simulation(model, config; time=Steady(iterations=300, stop_when=Converged(1e-15)), output=nothing)))
 end
 
 # the serial run is the reference: nothing to compare on the CPU

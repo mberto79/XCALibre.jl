@@ -25,7 +25,7 @@ empty_on(bcs, names) = map(bc -> any(n -> patch_index(bc) == boundary_index(WF.b
 
 function wf_model(tb; rho=1.0)
     m = backend_mesh(tb, WF)
-    model = declare(Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-5, rho=rho), turbulence=KOmega(),
+    model = declare(Physics(flow=Incompressible(), material=Newtonian(nu=1e-5, rho=rho), turbulence=KOmega(),
         domain=m))
     initialise!(model.flow.U, WF_U)
     initialise!(model.turbulence.k, WF_K)
@@ -113,7 +113,7 @@ if !is_distributed(TB)
         R = cp*(1 - 1/gamma)
         Tw(t) = 300.0 + 10.0t
         for energy ∈ (SensibleEnthalpy(Tref=0.0), InternalEnergy(Tref=0.0))
-            model = declare(Physics(time=Steady(), flow=Compressible(), material=IdealGas(nu=1e-5, cp=cp, gamma=gamma),
+            model = declare(Physics(flow=Compressible(), material=IdealGas(nu=1e-5, cp=cp, gamma=gamma),
                 energy=energy, domain=m))
             w = [0.0, 0.0, 0.0]
             bcs = bind_patches((U=[Wall(n, w) for n ∈ SIDES], p=[Zerogradient(n) for n ∈ SIDES],
@@ -127,6 +127,22 @@ if !is_distributed(TB)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
             @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
+        end
+    end
+
+    @testset "conditions of the temperature on the energy solved" begin
+        energy(m) = MP.EnergyOf(m, IdealGas(nu=1e-5, cp=1000.0, gamma=1.25)) # cv = 800
+        for (m, c) ∈ ((SensibleEnthalpy(Tref=300.0), 1000.0), (InternalEnergy(Tref=300.0), 800.0))
+            on(bc) = MP.energy_condition(bc, energy(m)).value
+            @test on(Dirichlet(:a, 310.0)) ≈ on(InletOutlet(:a, 310.0)) ≈ 10c
+            @test on(DirichletFunction(:a, (x, t, i) -> 300.0 + t))(0, 4.0, 1) ≈ 4c
+            @test on(Neumann(:a, 2.0)) ≈ 2c
+            @test MP.energy_condition(FixedHeatFlux(:a, 5.0), energy(m)) == FixedHeatFlux(:a, 5.0)
+            @test on(NeumannFunction(:a, (x, t, i) -> t))(0, 4.0, 1) ≈ 4c
+            # 2T + 3∂T/∂n = 650 with T = 310, ∂T/∂n = 10
+            r = on(Robin(:a; a=2.0, b=3.0, value=650.0))
+            @test r.a*10c + r.b*10c ≈ r.value
+            @test MP.energy_condition(Wall(:a), energy(m)) == Wall(:a) # adiabatic
         end
     end
 
@@ -150,7 +166,7 @@ if !is_distributed(TB)
         XCALibre.Testing.test_material(ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...); T=(50.0, 250.0))
     end
 
-    @testset "a constant cp given as a law: the law path of he, ψ, FixedTemperature and the midpoint advance" begin
+    @testset "a constant cp given as a law: the law path of he, ψ, its Dirichlet values and the midpoint advance" begin
         gas = IdealGas(cp=Polynomial(:T, (1005.0,)), R=1005.0*(1 - 1/1.4), nu=1e-4)
         function fields(mat, energy, time_scheme)
             model, config, kw = compressible(TB; iterations=3, material=mat, energy, time_scheme)
@@ -166,7 +182,7 @@ if !is_distributed(TB)
     @testset "Sutherland viscosity; test_material" begin
         m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
-        model = declare(Physics(time=Steady(), flow=WeaklyCompressible(), material=IdealGas(mu=Sutherland(mu_ref=mu,
+        model = declare(Physics(flow=WeaklyCompressible(), material=IdealGas(mu=Sutherland(mu_ref=mu,
             T_ref=Tr, S=S), cp=1000.0, gamma=1.4), energy=SensibleEnthalpy(Tref=Tr), domain=m))
         initialise!(model.material.rho, 2.0)
         (; nu, nuf, rho) = model.material
@@ -180,7 +196,7 @@ if !is_distributed(TB)
             MP.Newtonian(nu=1e-3), ConductingSolid(rho=8000.0, cp=500.0, kappa=16.0),
             ConductingSolid(rho=Polynomial(:T, (8000.0, -0.1)), cp=Tabulated(:T, (100, 400, 700), (400, 500, 550)),
                 kappa=Polynomial(:T, (10.0, 0.02))), IdealGas(cp=1000.0, gamma=1.4, mu=1.8e-5), IdealGas(cp=1000.0, gamma=1.4, nu=Polynomial(:T, (1e-5, 1e-8)))))
-        TB.name === :cpu && XCALibre.Testing.test_material(TwoPhaseMixture(water=MP.Newtonian(mu=1e-3, rho=1000.0),
+        TB.name === :cpu && XCALibre.Testing.test_material(TwoPhaseMixture(tracked=:water, water=MP.Newtonian(mu=1e-3, rho=1000.0),
             air=MP.Newtonian(nu=1.5e-5, rho=1.2)); T=(0.0, 0.5, 1.0))
     end
 end
@@ -192,12 +208,12 @@ slab_exact(x) = -2 + 2sqrt(1 + 1.25 + 1.75x)
 
 function slab(tb, kappa)
     m = backend_mesh(tb, SLAB)
-    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    model = Physics(material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
     T = [n === :left ? Dirichlet(n, 1.0) : n === :right ? Dirichlet(n, 2.0) : Zerogradient(n) for n ∈ boundary_names(SLAB)]
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
             rtol=1e-12, atol=1e-15),),
         schemes=(T=Schemes(),), boundaries=(; T), initial=(T=1.5,))
-    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=30), output=nothing))[:T])
+    gather_cells(tb, m, run!(Simulation(model, config; time=run_time(iterations=30, tolerance=1e-12), output=nothing))[:T])
 end
 
 @testset "κ(T) slab: Kirchhoff solution, polynomial and table" begin
@@ -212,11 +228,11 @@ const ORTHO = test_mesh_2d(6, 4; lengths=(1.0, 0.5))
 function ortho_slab(tb)
     m = backend_mesh(tb, ORTHO)
     kappa = Orthotropic(5.0, 0.5, 1.0; axes=Cartesian((cos(π/6), sin(π/6), 0.0), (-sin(π/6), cos(π/6), 0.0)))
-    model = Physics(time=Steady(), material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+    model = Physics(material=ConductingSolid(; rho=1.0, cp=1.0, kappa), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
             rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(laplacian=Corrected()),),
         boundaries=(T=[DirichletFunction(n, (x, t, i) -> 1 + x[1] + 2x[2]) for n ∈ boundary_names(ORTHO)],), initial=(T=1.0,))
-    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=40), output=nothing))[:T])
+    gather_cells(tb, m, run!(Simulation(model, config; time=run_time(iterations=40, tolerance=1e-12), output=nothing))[:T])
 end
 
 @testset "orthotropic slab: a linear T is exact" begin
@@ -244,12 +260,12 @@ spin_exact(x) = 1 + x[1] + 2x[2]
 function spinning(tb; omega=10.0)
     m = backend_mesh(tb, SPIN)
     q(x, t) = omega*(2(x[1] - 0.5) - (x[2] - 0.5))
-    model = Physics(time=Steady(), flow=PrescribedMotion(RigidRotation(omega, (0, 0, 1); origin=(0.5, 0.5, 0))),
+    model = Physics(flow=PrescribedMotion(RigidRotation(omega, (0, 0, 1); origin=(0.5, 0.5, 0))),
         material=ConductingSolid(; rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), sources=(T=(q,),), domain=m)
-    config = Configuration(solvers=(T=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+    config = Configuration(solvers=(T=SolverSetup(solver=Bicgstab(),
             rtol=1e-12, atol=1e-15),), schemes=(T=Schemes(divergence=Linear()),),
         boundaries=(T=[DirichletFunction(n, (x, t, i) -> spin_exact(x)) for n ∈ boundary_names(SPIN)],), initial=(T=1.0,))
-    gather_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing))[:T])
+    gather_cells(tb, m, run!(Simulation(model, config; time=run_time(iterations=2, tolerance=1e-12), output=nothing))[:T])
 end
 
 @testset "rotating solid: a linear T convected by the prescribed flux is exact" begin
@@ -323,7 +339,7 @@ if TB.name === :cpu
         RF = XCALibre.ReferenceFrames
         frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
         for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
-                (RF.RothalpyWork(nothing, frame), :he, () -> compressible(TB; iterations=4)))
+                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
     end
@@ -367,7 +383,7 @@ if TB.name === :cpu
     const LKEM = test_mesh_2d(16, 8; lengths=(0.06, 0.02))
     const LKE = (nu=1.48e-5, U=5.4, k=0.0575, kl=0.0115, ω=275.0, a=20.0, b=40.0)
     function lke_setup(turbulence)
-        model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=LKE.nu), turbulence=turbulence,
+        model = Physics(flow=Incompressible(), material=Newtonian(nu=LKE.nu), turbulence=turbulence,
             domain=LKEM)
         (; k, kl, ω) = LKE
         lke = turbulence isa KOmegaLKE
@@ -378,15 +394,14 @@ if TB.name === :cpu
             omega=[Dirichlet(:left, ω), Zerogradient(:right), OmegaWallFunction(:bottom), Extrapolated(:top)],
             nut=[Dirichlet(:left, k/ω), Extrapolated(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)],
             (lke ? (; kl=[Dirichlet(:left, kl), Zerogradient(:right), Dirichlet(:bottom, 0.0), Extrapolated(:top)]) : (;))...)
-        schemes = (U=Schemes(divergence=LUST()), p=Schemes(gradient=Gauss()), k=Schemes(divergence=LUST()), y=Schemes(),
+        schemes = (U=Schemes(divergence=LUST()), p=Schemes(gradient=Gauss()), k=Schemes(divergence=LUST()),
             omega=Schemes(divergence=LUST(), gradient=LeastSquares()), (lke ? (; kl=Schemes(divergence=LUST())) : (;))...)
-        s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=relax, rtol=1e-2)
+        s(relax) = SolverSetup(solver=Bicgstab(), relax=relax, rtol=1e-2)
         solvers = (U=s(0.7), p=s(0.2), k=s(0.3), omega=s(0.3),
-            y=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-7, rtol=1e-3, relax=0.9),
             (lke ? (; kl=s(0.3)) : (;))...)
         initial = (U=x -> SVector(LKE.U + LKE.a*x[1] + LKE.b*x[2], -LKE.a*x[2], 0.0), p=0.0, k, omega=ω, nut=k/ω,
             (lke ? (; kl) : (;))...)
-        sim = Simulation(model, Configuration(; solvers, schemes, boundaries, initial); runtime=Runtime(iterations=1),
+        sim = Simulation(model, Configuration(; solvers, schemes, boundaries, initial); time=Steady(iterations=1),
             output=nothing)
         sim, only(m for m ∈ sim.algorithm.models if m.params isa typeof(turbulence))
     end
@@ -502,7 +517,7 @@ if TB.name === :cpu
     @testset "second-order kinetic-energy face value" begin
         mesh = test_mesh_2d(12, 10)
         (; cells, faces, boundary_cellsID) = mesh
-        bcs = bind_patches((he=[Zerogradient(n) for n ∈ SIDES],), mesh)
+        bcs = bind_patches((T=[Zerogradient(n) for n ∈ SIDES],), mesh)
         a, x0 = SVector(3.0, -7.0, 0.0), SVector(0.4, 0.6, 0.0)
         mdotf = FaceScalarField(mesh); mdotf.values .= cos.(5.0 .* (1:length(faces)))
         nb = length(boundary_cellsID)
@@ -515,7 +530,7 @@ if TB.name === :cpu
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= 5 .- K.values
             Kf = FaceScalarField(mesh); Kf.values .= -1
-            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.he)
+            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.T)
             MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
             Kf, he, g
         end
@@ -533,10 +548,10 @@ if TB.name === :cpu
     # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
     @testset "kinetic-energy gradient across a periodic seam" begin
         mesh = connect(test_mesh_2d(12, 10), [(:left, :right)])
-        bcs = bind_patches((he=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
+        bcs = bind_patches((T=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
-        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.he)
+        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.T)
         MP.grad!(g)
         @test maximum(i -> norm(g.h[i] + g.K[i]), eachindex(mesh.cells)) < 1e-10
     end
@@ -547,18 +562,17 @@ if TB.name === :cpu
         gamma, cp, T, p = 1.4, 1005.0, 1000.0, 1e5
         Umag = 2sqrt(gamma*cp*(1 - 1/gamma)*T)
         U = [Umag, 0.0, 0.0]
-        model = Physics(time=Steady(), flow=Compressible(), material=IdealGas(nu=0.0, cp=cp, gamma=gamma),
+        model = Physics(flow=Compressible(), material=IdealGas(nu=0.0, cp=cp, gamma=gamma),
             energy=SensibleEnthalpy(Tref=0.0, T_limits=(800.0, 3000.0)), domain=mesh)
         boundaries = (U=[Dirichlet(:inlet, U), Zerogradient(:outlet), Zerogradient(:top), Slip(:wall)],
             p=[Dirichlet(:inlet, p), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)],
-            he=[FixedTemperature(:inlet, T), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)])
-        s(relax; kw...) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=relax, rtol=0.0,
-            atol=1e-2; kw...)
-        solvers = (U=s(0.7), p=s(0.3; limit=(0.5p, 5p)), he=s(0.3))
-        schemes = (U=Schemes(divergence=Upwind()), p=Schemes(divergence=Upwind()),
-            he=Schemes(divergence=LinearUpwind(), limiter=CellBased()))
-        config = Configuration(; solvers, schemes, boundaries, initial=(U=U, p=p, T=T))
-        sim = run!(Simulation(model, config; runtime=Runtime(iterations=700), output=nothing))
+            T=[Dirichlet(:inlet, T), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)])
+        s(relax) = SolverSetup(; solver=Bicgstab(), relax, rtol=0.0, atol=1e-2)
+        solvers = (U=s(0.7), p=s(0.3), T=s(0.3))
+        schemes = (U=Schemes(divergence=Upwind()), p=Schemes(),
+            T=Schemes(divergence=LinearUpwind(), limiter=CellBased()))
+        config = Configuration(; algorithm=CSIMPLE(p_limits=(0.5p, 5p)), solvers, schemes, boundaries, initial=(U=U, p=p, T=T))
+        sim = run!(Simulation(model, config; time=run_time(iterations=700, tolerance=1e-10), output=nothing))
         Uc, Tc = sim[:U], sim[:T]
         T0 = @. Tc.values + (Uc.x.values^2 + Uc.y.values^2)/(2cp)
         @test last(sim.log.p.initial_residual) < 1e-6
@@ -574,14 +588,14 @@ if TB.name === :cpu
         nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
         hN = (3nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
         UN = 25.53e-5/0.51/hN
-        model = Physics(time=Transient(), flow=EFM(sigma=σ, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
+        model = Physics(flow=EFM(sigma=σ, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
             material=Newtonian(nu=nu, rho=rho), domain=mesh)
         ex = (Extrapolated(:right), Extrapolated(:bottom), Extrapolated(:top))
-        s() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-11, relax=1.0, rtol=0.0, atol=1e-12)
+        s() = SolverSetup(solver=Bicgstab(), rtol=0.0, atol=1e-12)
         config = Configuration(solvers=(U=s(), h=s()), schemes=(U=Schemes(divergence=Upwind()), h=Schemes(divergence=LUST())),
             boundaries=(U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), ex...], h=[Dirichlet(:left, 1.5hN), ex...]),
             initial=(U=[UN, 0.0, 0.0], h=hN))
-        sim = run!(Simulation(model, config; runtime=Runtime(; iterations=round(Int, tend/dt), dt), output=nothing))
+        sim = run!(Simulation(model, config; time=Transient(; dt, iterations=round(Int, tend/dt)), output=nothing))
         sim[:h].values./hN, sim[:U].x.values./UN
     end
 
@@ -599,7 +613,7 @@ if TB.name === :cpu
     @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
         MF = XCALibre.ModelFramework
-        mix = TwoPhaseMixture(water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
+        mix = TwoPhaseMixture(tracked=:water, water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
         alpha, alphaf = ScalarField(mesh), FaceScalarField(mesh)
         m = MF.Bound(mix, merge(getfield(MF.Declared(mix, mesh), :fields), (; alpha, alphaf)), mesh)
         for a ∈ (0.0, 0.25, 1.0)
@@ -657,7 +671,7 @@ if TB.name === :cpu
         @test near(r.T_sat, 77.244; rtol=1e-4) && near(r.L_vap, 199.3e3)
         @test near(r.cp, (2041.5, 1122.0)) && near(r.cv, (1084.0, 770.0)) && near(r.beta[1], 5.63e-3)
         m = TwoPhaseMixture(N2(); p=1e5)
-        @test near((m.phases.liquid.rho, m.phases.vapour.rho, m.sigma), (806.6, 4.556, 8.9e-3)) && m.phases.liquid.cp ≈ r.cp[1] rtol=1e-4
+        @test near((m.phases.liquid.rho, m.phases.vapour.rho, m.sigma), (806.6, 4.556, 8.9e-3)) && isapprox(m.phases.liquid.cp, r.cp[1]; rtol=1e-4)
         @test_throws "no saturation" TwoPhaseMixture(N2(); p=4e6)
     end
 
@@ -667,15 +681,15 @@ if TB.name === :cpu
         @test Set(nameof.([subtypes(AbstractRANSModel); subtypes(AbstractLESModel)])) == Set(model_name.(MODELS))
     end
 
-    @testset "LES models refuse a steady time model" begin
+    @testset "LES models refuse a steady run" begin
         mesh = test_mesh_2d(3, 3)
-        checked(time, turbulence) = XCALibre.check_physics(Physics(; time, flow=Incompressible(),
-            material=Newtonian(nu=1e-3), turbulence, domain=mesh))
+        checked(time, turbulence) = XCALibre.check_physics(Physics(; flow=Incompressible(),
+            material=Newtonian(nu=1e-3), turbulence, domain=mesh), time)
         for les ∈ filter(m -> m isa AbstractLESModel, MODELS)
-            @test_throws ArgumentError checked(Steady(), les)
-            @test checked(Transient(), les) === nothing
+            @test_throws ArgumentError checked(Steady(iterations=1), les)
+            @test checked(Transient(dt=1.0, iterations=1), les) === nothing
         end
-        @test checked(Steady(), Laminar()) === nothing
+        @test checked(Steady(iterations=1), Laminar()) === nothing
     end
 
     # Float64 literals or coefficients would promote Float32 arithmetic

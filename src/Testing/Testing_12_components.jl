@@ -20,7 +20,7 @@ function test_component(component::AbstractComponent, case; steps=2)
         for c ∈ sim.components
             @test all(p -> p isa Union{Symbol,Pair{Symbol,Symbol}}, Driver._ports(c.model.params))
             @test all(s -> s isa Union{ScalarSpec,PatchFieldSpec}, ModelFramework.fields(c.model.params))
-            @test all(n -> ModelFramework.convergence(c.model, n) > 0, keys(residuals_of(c)))
+            @test all(n -> ModelFramework.tolerance(c.model, n) > 0, keys(residuals_of(c)))
         end
         _steps!(sim, steps)
         s = snapshot(sim)

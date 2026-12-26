@@ -34,7 +34,6 @@ nu = 1e-3
 Re = (0.2*velocity[1])/nu
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -58,17 +57,12 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
+        solver      = Bicgstab(),
         rtol = 1e-4,
         atol = 1e-5
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), #NormDiagonal(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.8,
         rtol = 1e-4,
         atol = 1e-5
@@ -81,20 +75,20 @@ schemes = (
 )
 
 
-runtime = Runtime(iterations=1000, dt=0.005) 
-runtime = Runtime(iterations=1, dt=0.005) # hide
+time = Transient(dt=0.005, iterations=1000) 
+time = Transient(dt=0.005, iterations=1) # hide
 
 
 # backend = CUDABackend(); workgroup = 32 # uncomment to run on GPU
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = Euler())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 GC.gc(true)
 
 
 output = Output(every = Iterations(50))
 output = nothing # hide
-sim = run!(Simulation(model, config; runtime, output))
+sim = run!(Simulation(model, config; time, output))
 HTML("") # hide
 ```

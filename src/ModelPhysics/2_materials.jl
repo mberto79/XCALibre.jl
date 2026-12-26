@@ -156,21 +156,24 @@ end
 ConductingSolid(; rho, cp, kappa) = ConductingSolid(rho, cp, kappa)
 
 """
-    TwoPhaseMixture(; sigma=0.0, phases...)
+    TwoPhaseMixture(; tracked, sigma=0.0, phases...)
 
-Two phases, each a material by name (`water = Newtonian(...), air = Newtonian(...)`), the first one
-tracked by the volume fraction `alpha` of a `VOF` or `DriftFlux` flow; `sigma` the surface tension of the pair.
+Two phases, each a material by name, `TwoPhaseMixture(water=Newtonian(...), air=Newtonian(...); tracked=:water, sigma=0.07)`.
+`tracked` is the phase whose volume fraction is `alpha` in a `VOF` or `DriftFlux` flow, where the other is the dispersed one;
+`sigma` the surface tension of the pair.
 """
 struct TwoPhaseMixture{P<:NamedTuple,T} <: AbstractMaterial
-    phases::P
+    phases::P # the tracked one first
     sigma::T
 end
-function TwoPhaseMixture(; sigma=0.0, phases...)
+function TwoPhaseMixture(; tracked=nothing, sigma=0.0, phases...)
     length(phases) == 2 || throw(ArgumentError("TwoPhaseMixture takes two phases by name, got $(keys(phases))"))
     all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
         "TwoPhaseMixture takes Newtonian phases (of constant density)"))
     count(p -> p.melting !== nothing, values(phases)) == 2 && throw(ArgumentError("TwoPhaseMixture: one of its phases may melt"))
-    TwoPhaseMixture(NamedTuple(phases), _float(sigma))
+    haskey(phases, something(tracked, :none)) || throw(ArgumentError("TwoPhaseMixture: give the phase whose volume fraction is `alpha`, " *
+        "`tracked = $(join(repr.(keys(phases)), "` or `tracked = "))`"))
+    TwoPhaseMixture(merge(NamedTuple{(tracked,)}((phases[tracked],)), NamedTuple(phases)), _float(sigma))
 end
 
 # a density that varies is written with the results

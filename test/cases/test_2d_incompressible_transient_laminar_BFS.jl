@@ -18,7 +18,6 @@ Re = velocity[1]*0.1/nu
 
 function run_bfs(tscheme)
     model = Physics(
-        time = Transient(),
         flow = Incompressible(), material = Newtonian(nu=nu),
         domain = mesh_dev
     )
@@ -38,19 +37,19 @@ function run_bfs(tscheme)
         )
     schemes = (U = Schemes(), p = Schemes())
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-3),
-        p = SolverSetup(solver=Gmres(), preconditioner=Jacobi(), convergence=1e-7, relax=1.0, rtol=1e-3)
+        U = SolverSetup(solver=Bicgstab(), rtol=1e-3),
+        p = SolverSetup(solver=Gmres(), rtol=1e-3)
     )
     # impulsive start from a non-solenoidal field: the start-up transient is not converged in Δt
     # (Euler and CrankNicolson differ by ~40% at 150 steps); at 1000 steps they agree to 0.5%
-    runtime = Runtime(iterations=1000, dt=0.005)
+    time = Transient(tscheme(); dt=0.005, iterations=1000)
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = tscheme())
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
     GC.gc()
 
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(1000)), workgroup = workgroup, overwrite = true, progress = false))
 
     inlet = surface_average(sim, :U, :inlet)
     outlet = surface_average(sim, :U, :outlet)

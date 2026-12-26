@@ -1,16 +1,18 @@
 export VOFPISO
 
 """
-    VOFPISO(; ncorrectors=0, pref=nothing, inner_loops=3, cAlpha=1.0, flux_memory=nothing)
+    VOFPISO(; ncorrectors=0, pref=nothing, inner_loops=3, cAlpha=1.0, max_interface_courant=0.5, flux_memory=nothing)
 
 Transient two-phase flow (`VOF` or `DriftFlux`): the volume fraction by MULES, then a PISO step for `U` and `p_rgh`.
-`ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref); `cAlpha`: interface compression of a VOF flow.
+`ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref); `cAlpha`: interface compression of a VOF flow;
+`max_interface_courant`: the Courant number an `Adaptive` step aims at in the cells of the interface.
 """
-@kwdef struct VOFPISO{P,T,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
+@kwdef struct VOFPISO{P,T,C,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
     pref::P = nothing
     inner_loops::Int = 3
     ncorrectors::Int = 0
     cAlpha::T = 1.0
+    max_interface_courant::C = 0.5
     flux_memory::Y = nothing
 end
 
@@ -18,6 +20,7 @@ built_on(::Type{<:VOFPISO}) = :flow
 accepts(::Type{<:VOFPISO}, flow) = flow isa AbstractMultiphase
 slots(::Type{<:VOFPISO}) = (BeforeFlow(), AfterPhase(), AfterCorrection(), AfterFlow())
 default_algorithm(::AbstractMultiphase, ::Transient) = VOFPISO()
+supports(::Type{<:VOFPISO}, ::SteadyState) = false
 
 # NEW SECTION: the relative motion of the phases
 
@@ -84,10 +87,9 @@ function setup(algorithm::VOFPISO, state)
     body = _sum_jumps((ρ1 - ρ2)*(ghf*Δα), force_jump(motion, Δα)) + ShiftJump(rho, g)
     Ψ = Grad(Δp + body; region, scheme=LeastSquares(), bcs=boundaries.p_rgh)
 
-    # p_rgh takes the pressure schemes; it is not under-relaxed
     div_ϕ = Div(mdotf; mesh)
     p_eqn = Equation(-Laplacian(m.rf, p_rgh) == -Source(div_ϕ.result);
-        name=:p_rgh, region, bcs=boundaries.p_rgh, schemes=schemes.p, solver=solvers.p_rgh,
+        name=:p_rgh, region, bcs=boundaries.p_rgh, schemes=schemes.p_rgh, solver=solvers.p_rgh,
         relaxation=nothing, correctors=algorithm.ncorrectors, grad=Ψ)
     balanced = isnothing(p_eqn.method.correction) ? Δp + body : corrected(Ψ)
     correction = something(p_eqn.method.correction, zero(TF))
@@ -97,7 +99,7 @@ function setup(algorithm::VOFPISO, state)
         U_eqn, p_eqn, div_ϕ, Uface, jumps=(; pressure=Δp, body, balanced), correction,
         body_flux=face(), face_force=face(), force=VectorField(mesh), moments=(SymmetricTensorField(mesh), VectorField(mesh)))
 end
-courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
+courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf, s.params.max_interface_courant))
 
 derived!(solver::Bound{<:VOFPISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
@@ -130,7 +132,7 @@ function iterate!(solver::Bound{<:VOFPISO})
     reconstruct!(mesh, ∇p_rgh.result, face_force, moments)
     solve!(U_eqn, -∇p_rgh)
     eliminate!(m)
-    foreach(_ -> correct_balanced_pressure!(solver), 1:solver.params.inner_loops)
+    foreach(_ -> correct_pressure!(solver), 1:solver.params.inner_loops)
 
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
     grad!(∇p_rgh) # p_rghf: face values of the step's p_rgh
@@ -139,7 +141,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 end
 
 # a corrector whose forces act on the faces with the pressure: U takes their reconstruction in the cells
-function correct_balanced_pressure!(solver)
+function correct_pressure!(solver::Bound{<:VOFPISO})
     (; model, config, U, mdotf, m, p_eqn, div_ϕ, jumps, correction, body_flux, face_force, force, moments) = solver
     mesh, rf = model.domain, m.rf
     flux!(mdotf, m)
@@ -158,12 +160,17 @@ end
 
 # the volume fraction, carried by the mixture and by the relative motion of the phases within its bounds, and its face values
 function advance_alpha!(solver)
-    (; model, config, mdotf, α_eqn, ϕ_r, ∇alpha, motion, region) = solver
-    (; alpha, alphaf) = model.flow
+    (; mdotf, α_eqn, ϕ_r, ∇alpha, motion) = solver
     relative_flux!(ϕ_r, motion, solver)
     advance!(α_eqn)
     @. solver.beta_flux = mdotf - α_eqn.method.fluxes
     grad!(∇alpha)
+    carried_fraction!(solver)
+end
+
+# the volume fraction on the faces, as the mixture carries it
+function carried_fraction!((; model, config, mdotf, ∇alpha, region))
+    (; alpha, alphaf) = model.flow
     interpolate!(model.domain, alphaf, alpha, TVD(VanLeer()), mdotf, config.boundaries.alpha, region.clock.time; grad=∇alpha)
 end
 
@@ -172,13 +179,14 @@ head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
 
 # NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_alpha_courant
 
-struct InterfaceCo{A,F} <: FluxCourant
+struct InterfaceCo{A,F,T} <: FluxCourant
     alpha::A
     mdotf::F
+    target::T
 end
 Adapt.@adapt_structure InterfaceCo
 
-target_courant(::InterfaceCo, mode) = mode.max_alpha_courant
+target_courant(c::InterfaceCo, mode) = c.target
 @inline face_flux(c::InterfaceCo, fID) = abs(c.mdotf[fID])
 @inline cell_weight(c::InterfaceCo, cID) = nearInterface(c.alpha[cID])
 

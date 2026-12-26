@@ -20,7 +20,6 @@ nu = 1e-3
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
@@ -50,23 +49,18 @@ solvers = (
     U = SolverSetup(
         solver = Bicgstab(), # Bicgstab(), Gmres()
         smoother = JacobiSmoother(domain=mesh_dev, loops=5, omega=2/3),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.8,
         rtol = 1e-1,
     ),
     p = SolverSetup(
         solver = Cg(), # Bicgstab(), Gmres()
         smoother = JacobiSmoother(domain=mesh_dev, loops=5, omega=2/3),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.2,
         rtol = 1e-2,
     )
 )
 
-runtime = Runtime(
-    iterations=100)
+time = Steady(iterations=100)
 
 # backend = CUDABackend(); workgroup = 32
 # backend = ROCBackend(); workgroup = 32
@@ -77,7 +71,7 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
 
 inlet = surface_average(sim, :U, :inlet)
 outlet = surface_average(sim, :U, :outlet)

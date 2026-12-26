@@ -33,11 +33,11 @@ Base.length(g::NormalGradient) = length(g.gDiff)
 # NEW SECTION: the condition of a boundary face
 
 # g(bc, i) for the condition in `bcs` whose patch holds boundary face f, i the face's index in the patch
-@inline on_patch(g, ::Tuple{}, f) = nothing
-@inline function on_patch(g, bcs::Tuple, f)
+@inline with_condition(g, ::Tuple{}, f) = nothing
+@inline function with_condition(g, bcs::Tuple, f)
     (; start, stop) = patch_faces(first(bcs))
-    start <= f <= stop ? g(first(bcs), f - start + 1) : on_patch(g, Base.tail(bcs), f)
+    start <= f <= stop ? g(first(bcs), f - start + 1) : with_condition(g, Base.tail(bcs), f)
 end
 
 # fixes_value of the condition in `bcs` on face f; true where there is none
-@inline _fixes_value(bcs, f) = something(on_patch((bc, _) -> fixes_value(bc), bcs, f), true)
+@inline _fixes_value(bcs, f) = something(with_condition((bc, _) -> fixes_value(bc), bcs, f), true)

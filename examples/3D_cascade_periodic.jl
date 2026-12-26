@@ -23,8 +23,6 @@ nu = 1e-3
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
-    # time = Transient(),
     flow = Incompressible(), material = Newtonian(nu=nu), # steady and unsteady tests
     # turbulence = Smagorinsky(),
     domain = mesh_dev
@@ -56,9 +54,6 @@ BCs= (
 
 divergence = Linear() # Upwind() Linear() LUST()
 schemes = (
-    # transient: Configuration(time=Euler(), ...)
-
-    # Steady schemes
     U = Schemes(divergence=divergence, gradient=Gauss()),
     p = Schemes(gradient=Gauss())
 )
@@ -66,30 +61,16 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), #Cg(), # Bicgstab(), Gmres(), #Cg()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        # transient setup: atol = 1e-6, relax = 1
-
-        # steady setup
         relax       = 0.7,
         rtol = 1e-3
     ),
     p = SolverSetup(
-        solver      = Cg(), #Gmres(), #Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        # transient setup: atol = 1e-6, relax = 1
-
-        # steady setup
         relax       = 0.3,
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(
-    iterations=1000) # steady setup
-    # iterations=1000, dt=1e-3) # transient setup
+time = Steady(iterations=1000)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
@@ -97,11 +78,11 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 353 iterations!
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 353 iterations!
 
 using Plots
-fig = plot(; xlims=(0,runtime.iterations), ylims=(1e-10, 1e-1))
-plot!(fig, 1:runtime.iterations, sim.log.Ux.initial_residual, yscale=:log10, label="Ux")
-plot!(fig, 1:runtime.iterations, sim.log.Uy.initial_residual, yscale=:log10, label="Uy")
-plot!(fig, 1:runtime.iterations, sim.log.p.initial_residual, yscale=:log10, label="p")
+fig = plot(; xlims=(0,time.iterations), ylims=(1e-10, 1e-1))
+plot!(fig, sim.log.Ux.step, sim.log.Ux.initial_residual, yscale=:log10, label="Ux")
+plot!(fig, sim.log.Ux.step, sim.log.Uy.initial_residual, yscale=:log10, label="Uy")
+plot!(fig, sim.log.Ux.step, sim.log.p.initial_residual, yscale=:log10, label="p")
 fig

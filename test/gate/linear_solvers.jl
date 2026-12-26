@@ -24,7 +24,7 @@ ls_mesh(tb) = tb.name === TB.name ? LS_MESH : backend_mesh(tb, LS_HOST)
 orig_ids(m) = m isa XCALibre.Distribute.DistributedMesh ? Array(m.orig_cells) : collect(1:LS_N)
 ls_bcs(m) = bind_patches((T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],), m).T
 setup(s, pc, pr=FullPrecision(); rtol=1e-8, atol=0.0, itmax=1000, kw...) =
-    SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, rtol, atol, itmax, kw...)
+    SolverSetup(; solver=s, preconditioner=pc, precision=pr, rtol, atol, itmax, kw...)
 
 # edits keyed on the original cell id, so the system is the same on every backend. :scaled rows and columns by LS_D;
 # :lower/:warm unit lower triangular, b - Ax₀ = e₁ from x₀ = 0/1: BiCGStab and CGS break down after one step
@@ -308,7 +308,7 @@ end
 
 # NEW SECTION: host checks
 if TB.name === :cpu
-    mksetup(s, pc, pr=FullPrecision(); kw...) = SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, kw...)
+    mksetup(s, pc, pr=FullPrecision(); kw...) = SolverSetup(; solver=s, preconditioner=pc, precision=pr, kw...)
     amg5(T=Float64, TI=Int) = (SparseXCSR(sparsecsr(TI[1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5], TI[1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5, 4, 5],
         T[300, -100, -100, 200, -100, -100, 200, -100, -100, 200, -100, -100, 300], TI(5), TI(5))), T[200*500, 0, 0, 0, 200*100])
     amg_ws(s, A, b; solver=Cg()) = SV.update!(_workspace(s, b; solver), A, s)

@@ -14,7 +14,7 @@ function viscous_work!(mesh, Phi::ScalarField, stress, gradU, Uf, mdotf, U_BCs, 
     laws = unconnected(U_BCs)
     pair(side) = pair_work(stress, mdotf, side, cells, faces)
     boundary(f, s, i, j) =
-        something(on_patch((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
+        something(with_condition((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
     surface_sum!(Phi, mesh; boundary, pair) do f, s, i, j
         o, n = s > 0 ? (i, j) : (j, i)
         s*stress.sign*((mdotf[f] >= z ? U[o] : U[n])⋅face_flux(stress, OrientedFace(faces, cells, f, Int8(1)), face_gDiff))

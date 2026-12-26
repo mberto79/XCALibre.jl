@@ -66,7 +66,7 @@ struct TRBDF2 <: MultistageScheme end
 
 The implicit schemes ARK3(2)4L[2]SA and ARK4(3)6L[2]SA of Kennedy and Carpenter: three and five implicit stages with one
 diagonal, third and fourth order, L-stable, each with an estimate of the error of the step (`Adaptive(tolerance=...)`).
-Coefficients an equation lags converge by one order per outer pass: `Runtime(outer_loops=2)` for third order in a
+Coefficients an equation lags converge by one order per outer pass: `Transient(TRBDF2(); dt, outer_loops=2)` for third order in a
 nonlinear flow, 3 for fourth. The pressure of an incompressible flow falls to second order where a boundary velocity varies
 in time.
 """

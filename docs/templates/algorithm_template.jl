@@ -36,4 +36,4 @@ end
 # bind, run, step-by-step equals run!, with one and two outer passes per time step
 test_algorithm(SweptConduction(), () -> conduction_case(transient=true); outer_loops=(1, 2))
 
-# in a case: sim = Simulation(model, Configuration(; algorithm=SweptConduction(sweeps=3), ...); runtime); run!(sim); sim.log.T
+# in a case: sim = Simulation(model, Configuration(; algorithm=SweptConduction(sweeps=3), ...); time); run!(sim); sim.log.T

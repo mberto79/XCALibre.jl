@@ -31,18 +31,19 @@ Register() = Register(Entry[], Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchField
     Region{D,C}
 
 One region of a simulation: `name`, its `domain` (today a mesh) and the simulation's `clock`,
-the fields by name, the numerics (schemes, solver settings, boundary conditions) and the models
+the fields by name, the numerics (schemes, solver settings, boundary conditions), its time `scheme` and the models
 (today's `Physics`, until models are bound parts). Code reaches
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
-mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
+mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M,S}
     const name::Symbol
     const domain::D
     const clock::C
     const fields::F
     const numerics::N
     const models::M
+    const scheme::S # the time scheme, or the explicit integrator; `SteadyState()` without a time history
     const register::Register # what its parts register by name
     const cache::IdDict{Any,Any} # key => object made once: bound gradients and views, cell views, work arrays
     const refresh::Vector{Function} # run after update_geometry!, registered by on_geometry!
@@ -51,8 +52,8 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const passes::Passes
 end
 # `sides`: those of the interfaces the region is on
-Region(name, domain, clock, fields, numerics, models=nothing; sides=()) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain, models, sides), models, Register(), IdDict{Any,Any}(), Function[],
+Region(name, domain, clock, fields, numerics, models=nothing; scheme=SteadyState(), sides=()) = Region(name, domain, clock, fields,
+    _specialised(numerics, fields, domain, models, sides), models, scheme, Register(), IdDict{Any,Any}(), Function[],
     AbstractBoundEquation[], TimeHistory(), Passes())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
@@ -119,8 +120,7 @@ owned(r::Region, φ) = owned(mesh(r), φ)
     cell_view!(region, face, cell)
 
 Declares `cell` as the cell view of the face coefficient `face` on `region`: a `ViscousStress(face, U)`
-bound in this region reads it on interior faces. Until stage 7a the algorithm declares it; then
-the flow model does.
+bound in this region reads it on interior faces.
 """
 cell_view!(r::Region, face, cell) = (r.cache[(:cell_view, face)] = cell; r)
 

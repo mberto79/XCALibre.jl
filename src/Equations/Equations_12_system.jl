@@ -60,12 +60,12 @@ every pair of unknowns of two cells. Each equation keeps its own boundary condit
 statistics.
 
 `solver` is the `SolverSetup` of the block solve: a Krylov solver with `Jacobi()`, the inverse of the diagonal block of
-each cell (`atol`, `rtol` and `itmax` as in any solve; `convergence` and `relax` are those of each equation).
+each cell (`atol`, `rtol` and `itmax` as in any solve; `relax` is that of each equation).
 
 ```julia
 u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sfx, p; scheme=Linear())) == Source(fu); region)
 p_eqn = Equation(-Laplacian(ε, p) + Implicit(Divergence(Sfx, u; scheme=Linear())) == Source(fp); region)
-system = System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0))
+system = System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4))
 solve!(system; reference=(p=0.0,))
 ```
 """
@@ -86,6 +86,7 @@ function System(eqns::Equation...; solver::SolverSetup, name=Symbol(join((e.name
     end
     names = map(e -> e.name, eqns)
     allunique(names) && N > 1 || throw(ArgumentError("System: give equations of two or more different unknowns, got $(join(names, ", "))"))
+    solver = bound_setup(solver, float_type(first(meshes)); symmetric=false, elliptic=false)
     System(NamedTuple{names}(eqns), BlockSystem{N}(sparsity(first(eqns).eqn.equation), first(meshes), solver; petsc_options, label=String(name)))
 end
 
@@ -102,7 +103,7 @@ function solve!(s::System; reference=(;))
     t0, m, unknowns = device_time(e1.unknown), e1.mesh, map(e -> e.unknown, values(equations))
     _set_components!(x, unknowns)
     for (k, e) ∈ enumerate(equations)
-        _keep_start!(e.method.relaxation, e.unknown)
+        _keep_start!(e)
         _assemble_row!(blocks, m, k, e, unknowns, get(reference, e.name, nothing))
     end
     iterations, converged, before = solve_block!(blocks)

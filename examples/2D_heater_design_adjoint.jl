@@ -16,14 +16,14 @@ const left, right = extrema(node -> node.coords[1], domain.nodes)
 # the plate as a function of the heat flux of each heater (kW/m²), side by side along the bottom
 function plate(q)
     heater(x) = clamp(ceil(Int, HEATERS*(x[1] - left)/(right - left)), 1, HEATERS)
-    model = Physics(time=Steady(), material=ConductingSolid(; kappa, rho=8000.0, cp=500.0), energy=Conduction(); domain)
+    model = Physics(material=ConductingSolid(; kappa, rho=8000.0, cp=500.0), energy=Conduction(); domain)
     config = Configuration(
-        solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=1.0, rtol=1e-12, atol=1e-14),),
+        solvers=(T=SolverSetup(solver=Cg(), rtol=1e-12, atol=1e-14),),
         schemes=(T=Schemes(laplacian=Orthogonal()),),
         boundaries=(T=[Dirichlet(:left_wall, T_sides), Dirichlet(:right_wall, T_sides), Zerogradient(:upper_wall),
             NeumannFunction(:bottom_wall, (x, t, i) -> 1000*q[heater(x)]/kappa)],),
         initial=(T=T_sides,))
-    Simulation(model, config; runtime=Runtime(iterations=5), output=nothing, value_type=eltype(q))
+    Simulation(model, config; time=Steady(iterations=5, stop_when=Converged(1e-10)), output=nothing, value_type=eltype(q))
 end
 
 # mean square distance from the wanted temperature in the area of interest: a function of the temperature of one cell,

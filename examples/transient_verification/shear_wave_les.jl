@@ -22,7 +22,6 @@ tend = 1.0
 
 function run_case(timeScheme, dt)
     model = Physics(
-        time = Transient(),
         flow = Incompressible(), material = Newtonian(nu = 1e-3),
         turbulence = Smagorinsky(C=1.0),
         domain = mesh
@@ -44,7 +43,6 @@ function run_case(timeScheme, dt)
         U = SolverSetup(
             solver = Bicgstab(),
             preconditioner = Jacobi(),
-            convergence = 1e-12,
             relax = 1.0,
             rtol = 1e-12,
             atol = 1e-15
@@ -52,20 +50,19 @@ function run_case(timeScheme, dt)
         p = SolverSetup(
             solver = Cg(),
             preconditioner = Jacobi(),
-            convergence = 1e-12,
             relax = 1.0,
             rtol = 1e-12,
             atol = 1e-15
         )
     )
 
-    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
+    time = Transient(timeScheme(); dt, iterations=round(Int, tend/dt))
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [sin(2pi*x[2]), 0.0, 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [sin(2pi*x[2]), 0.0, 0.0], p = 0.0), algorithm = PISO(pref = 0.0))
 
     # no initial nut: the driver derives ν_t of the initial field at start-up
-    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
     return copy(sim[:U].x.values)
 end

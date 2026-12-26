@@ -24,7 +24,7 @@ component at the current values, as `solve!` reports it.
 """
 function assemble!(s::AssembledSystem, extra...; reference=nothing)
     e = s.equation
-    e.unknown isa AbstractScalarField && _keep_start!(e.method.relaxation, e.unknown)
+    e.unknown isa AbstractScalarField && _keep_start!(e)
     _assemble!(e, extra)
     residuals = map(enumerate(_directions(e))) do (k, dir)
         _component_system!(e, parts(e.unknown)[k], dir, k == 1; reference)

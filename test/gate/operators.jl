@@ -97,7 +97,7 @@ function residual_and_rows(tb, scheme, vector, explicit)
     space = Divergence(ϕ, φ) - diffusion + Si(D, φ)
     e = Equation(Time(φ) + (explicit ? Explicit(space) : space) == Source(S); name=:φ, mesh=m, bcs, relaxation=nothing,
         schemes=Schemes(divergence=scheme, laplacian=Corrected(), gradient=Gauss()), time=SteadyState(),
-        solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0))
+        solver=SolverSetup(solver=Bicgstab()))
     exchange!(m, φ)
     R = residual!(zero(φ), e)
     function rows(x, dir)
@@ -131,7 +131,7 @@ function saddle(tb, mesh; solver=Gmres(), viscosity=0.05, itmax=1000)
         p=[Neumann(:left, 3.0), Neumann(:right, -3.0), DirichletFunction(:bottom, at(pex)), DirichletFunction(:top, at(pex))]), m)
     schemes = (u=Schemes(divergence=Linear()), p=Schemes(divergence=Linear()))
     bindings = Bindings(; mesh=m, schemes, boundaries, fields=(; u, p))
-    setup = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax=1.0, rtol=1e-13, atol=1e-13, itmax)
+    setup = SolverSetup(; preconditioner=Jacobi(), solver, rtol=1e-13, atol=1e-13, itmax)
     eqkw(name) = (; name, mesh=m, bcs=boundaries[name], schemes=schemes[name], solver=setup, bindings, relaxation=nothing)
     u_eqn = Equation(-Laplacian(ν, u) + Implicit(Divergence(Sx, p)) == Source(fu); eqkw(:u)...)
     p_eqn = Equation(-Laplacian(ε, p) + Si(ConstantScalar(1.0), p) + Implicit(Divergence(Sx, u)) == Source(fp); eqkw(:p)..., storage=u_eqn)
@@ -295,8 +295,8 @@ XCALibre.ModelFramework.update!(::GroupFill, S, data, clock) = (S.values .= 3.0;
 struct GradReader <: AbstractModel end
 XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
 XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
-with_sources(m, s) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
-with_models(m, models) = Physics(m.time, m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
+with_sources(m, s) = Physics(m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
+with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
 
 # NEW SECTION: reconstruction of a cell vector from its face flux
@@ -394,7 +394,7 @@ if TB.name === :cpu
         for σ ∈ (1, -1)
             φ = ScalarField(mesh); initialise!(mesh, φ, φwave)
             Γ = FaceScalarField(mesh); Γ.values .= 1 .+ 0.5rand(length(Γ))
-            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi())
             lap = Laplacian(Γ, φ)
             e = Equation((σ > 0 ? lap : -lap) == 0; name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=Corrected()),
                 grad=Grad(φ; mesh, bcs), relaxation=nothing)
@@ -418,7 +418,7 @@ if TB.name === :cpu
         F.values[mesh.connections.partner] .= .-F.values[mesh.connections.face]
         div = Divergence(F, φ)
         e = Equation((σ > 0 ? div : -div) == 0; name=:φ, mesh, bcs, schemes=Schemes(divergence=scheme),
-            solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0),
+            solver=SolverSetup(solver=Bicgstab()),
             relaxation=nothing)
         EQ._assemble!(e, ())
         apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
@@ -476,7 +476,7 @@ if TB.name === :cpu
             bcs = bind_patches((φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],), mesh).φ
             φ, q = ScalarField(mesh), ScalarField(mesh)
             q.values .= ∇²φ.(mesh.cells.centre)
-            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=0.0, atol=1e-14)
             e = Equation(-Laplacian(ConstantScalar(1.0), φ) == -Source(q); name=:φ, mesh, bcs, solver, schemes=Schemes(laplacian=L),
                 grad=Grad(φ; mesh, bcs))
             foreach(_ -> solve!(e), 1:30)
@@ -500,7 +500,7 @@ if TB.name === :cpu
             bcs = bind_patches((φ=[Dirichlet(b, 0.0) for b ∈ (:left, :right, :bottom, :top)],), mesh).φ
             φ, q = ScalarField(mesh), ScalarField(mesh)
             q.values .= divK∇φ.(mesh.cells.centre)
-            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-14)
+            solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=0.0, atol=1e-14)
             e = Equation(-Laplacian(Γ(mesh), φ) == -Source(q); name=:φ, mesh, bcs, solver,
                 schemes=Schemes(laplacian=Corrected()), grad=Grad(φ; mesh, bcs))
             foreach(_ -> solve!(e), 1:40)
@@ -856,7 +856,7 @@ if TB.name === :cpu
         block = System(u_eqn, p_eqn; solver=setup)
         solve!(block)
         @test maxdiff((u.values, p.values), lagged) < 1e-9
-        @test_throws "Jacobi()" System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), preconditioner=DILU(), convergence=1e-8, relax=1.0))
+        @test_throws "Jacobi()" System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), preconditioner=DILU()))
         @test_throws "two or more" System(u_eqn; solver=setup)
         @test occursin("System of u, p", sprint(show, MIME"text/plain"(), block))
         one = ConstantScalar(1.0)
@@ -870,7 +870,7 @@ if TB.name === :cpu
         mesh = test_mesh_2d(8, 4)
         p, q, s = ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
         bcs = bind_patches((p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],), mesh).p
-        solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.5, rtol=0.0, atol=1e-14)
+        solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), relax=0.5, rtol=0.0, atol=1e-14)
         one = ConstantScalar(1.0)
         kw = (; name=:p, mesh, bcs, schemes=Schemes(), solver)
         p_eqn = Equation(-Laplacian(one, p) == -Source(s); kw..., relaxation=FieldRelaxation())
@@ -939,12 +939,12 @@ if TB.name === :cpu
         dt, start = 2e-3, [c.centre[1] < 0.5 ? 1.0 : 0.0 for c ∈ host.cells]
         ϕ, F, Su = FaceScalarField(m), FaceScalarField(m), ScalarField(m)
         copyto!(ϕ.values, [f.area*(SVector(1.0 + f.centre[2], 0.5f.centre[1], 0.0) ⋅ f.normal) for f ∈ host.faces])
-        copyto!(F.values, [c[1] == c[2] ? 0.0 : 0.3f.area*f.normal[1] for (f, c) ∈ zip(host.faces, host.faces.ownerCells)])
+        copyto!(F.values, [c[1] == c[2] ? 0.0 : -0.3f.area*f.normal[1] for (f, c) ∈ zip(host.faces, host.faces.ownerCells)])
         Su.values .= 0.5
-        function advanced(; kw...)
+        function advanced(; scheme=TVD(VanLeer()), kw...)
             φ = ScalarField(m)
             copyto!(φ.values, start)
-            e = Equation(Time(φ) + Divergence(ϕ, φ; scheme=TVD(VanLeer())) + FaceFlux(F, φ) == Source(Su); name=:φ, mesh=m, bcs, schemes=Schemes(),
+            e = Equation(Time(φ) + Divergence(ϕ, φ; scheme) + FaceFlux(F, φ) == Source(Su); name=:φ, mesh=m, bcs, schemes=Schemes(),
                 integrator=FEuler(), time=Euler(), clock=Clock(Float64; dt), kw...)
             advance!(e)
             Array(φ.values), e
@@ -958,12 +958,16 @@ if TB.name === :cpu
         V = [c.volume for c ∈ host.cells]
         @test maxdiff(bounded, start .- dt .* out ./ V .+ 0.5dt) < 1e-13
         @test minimum(free) < -1e-4 && minimum(bounded) > -1e-14 && maxdiff(bounded, free) > 1e-3
+        # the diagonal of a bounded scheme is no part of the flux through a boundary face
+        _, e = advanced(; scheme=Bounded(TVD(VanLeer())), bounds=FluxCorrected(LocalExtrema(0, 1)))
+        b = eachindex(host.boundary_cellsID)
+        @test Array(e.method.fluxes.values)[b] ≈ Array(ϕ.values)[b] .* start[host.boundary_cellsID] atol=1e-14
     end
 
     @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin
         mesh = test_mesh_2d(3, 2)
         zg = bind_patches((U = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],), mesh).U
-        solver = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-14, relax=1.0, rtol=0.0, atol=1e-15)
+        solver = SolverSetup(solver=Bicgstab(), rtol=0.0, atol=1e-15)
         kw = (; name=:U, mesh, bcs=zg, schemes=Schemes(), solver)
         b = VectorField(mesh)
         foreach(((c, v),) -> getproperty(b, c).values .= v, ((:x, 1.0), (:y, 2.0), (:z, 3.0)))
@@ -1082,8 +1086,7 @@ if TB.name === :cpu
         nu = FaceScalarField(mesh)
         stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
         eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
-            bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
-            convergence=1e-8, relax=0.8), bindings)
+            bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), relax=0.8), bindings)
         U_eqn = eq(b)
         @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === (∇U,)
         @test stress_part(U_eqn).cell === nothing
@@ -1102,7 +1105,7 @@ if TB.name === :cpu
         @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad
         # without a declared gradient the equation binds its own and refreshes it
         c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
-            solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.8))
+            solver=SolverSetup(solver=Bicgstab(), relax=0.8))
         @test only(c_eqn.gradients) === c_eqn.eqn.model.terms[1].grad
         # bound in a region, the term reads the cell view declared there for its face viscosity
         region = Region(:main, mesh, Clock(), (;), nothing)

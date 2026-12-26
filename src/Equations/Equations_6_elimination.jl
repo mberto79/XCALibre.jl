@@ -103,10 +103,7 @@ function correct!(U, m::Elimination, pressure::Equation; final=false)
     any(s -> s isa Source && s.field === ∇p.result, m.momentum.eqn.model.sources) && throw(ArgumentError("the gradient of " *
         "$(pressure.name) is a source of the $(m.momentum.name) equation, so H/a_P holds it: give it to the solve, `solve!(eqn, -∇p)`"))
     grad!(∇p)
-    # ghosts need no exchange: H, r and ∇p have theirs
-    foreach_cell(U) do i
-        U[i] = H[i] - ∇p[i]*r[i]
-    end
+    @. U = H - ∇p*r # ghosts need no exchange: H, r and ∇p have theirs
 end
 
 """
@@ -116,9 +113,7 @@ end
 """
 function inverse_diagonal!(r::ScalarField, eqn::Equation)
     V, aP = eqn.mesh.cell_volume, diagonal(eqn)
-    foreach_cell(r) do i
-        r[i] = V[i]/aP[i]
-    end
+    foreach_cell(i -> r[i] = V[i]/aP[i], r)
     exchange!(eqn.mesh, r)
 end
 
@@ -178,10 +173,7 @@ function _add_consistent!((; r0, Δrf, ∇ₙp, pf, ∇p)::Consistent, F, m, rho
     foreach_face(F) do f
         F[f] += rhof[f]*Δrf[f]*∇ₙp[f]
     end
-    H, r = m.H, m.r
-    foreach_cell(H) do i
-        H[i] = H[i] + (r[i] - r0[i])*∇p[i]
-    end
+    @. m.H = m.H + (m.r - r0)*∇p
 end
 
 # NEW SECTION: the old flux a face keeps

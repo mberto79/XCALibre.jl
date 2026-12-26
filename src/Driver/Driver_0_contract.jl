@@ -104,7 +104,7 @@ default_algorithm(part, time) = nothing
 """
     max_outer_loops(A::Type{<:AbstractAlgorithm})
 
-The most outer passes per time step an algorithm supports (`Runtime(outer_loops=n)`), checked when
+The most outer passes per time step an algorithm supports (`Transient(outer_loops=n)`), checked when
 the simulation is built. Default: no limit; 1 for an algorithm that advances its own state on
 each pass.
 """
@@ -113,13 +113,21 @@ max_outer_loops(::Type{<:AbstractAlgorithm}) = typemax(Int)
 """
     supports(A::Type{<:AbstractAlgorithm}, scheme)
 
-Whether a transient algorithm accepts the time scheme `scheme` (an instance), checked when the
-simulation is built. Every algorithm accepts `Euler()`; another scheme only where declared, e.g.
-`supports(::Type{<:PISO}, ::CrankNicolson) = true`. A steady run refuses every scheme but
-`SteadyState`, whatever the algorithm.
+Whether an algorithm runs with the time scheme `scheme` (an instance), `SteadyState()` in a steady run, checked when the
+simulation is built. By default it solves steady cases and transient ones with `Euler()`; a steady algorithm refuses that,
+`supports(::Type{<:SIMPLE}, ::Euler) = false`, a transient one refuses `SteadyState`, and any other scheme is taken only where
+declared, `supports(::Type{<:PISO}, ::CrankNicolson) = true`.
 """
 supports(::Type{<:AbstractAlgorithm}, scheme) = false
 supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
+
+"""
+    pseudo_time(algorithm)
+
+The [`LocalTimeStepping`](@ref) with which an algorithm marches a steady case in pseudo-time, or `nothing` (the default) for one
+that iterates without a time derivative.
+"""
+pseudo_time(::AbstractAlgorithm) = nothing
 
 """
     output_fields(solver, fields)
@@ -139,7 +147,7 @@ restart_flux(solver::Bound) = missing
 
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
     slots, closes_pass, accepts, max_outer_loops, supports, output_fields, restart_flux,
-    courant_criteria, time_step_limits, explicit))
+    courant_criteria, time_step_limits, pseudo_time))
 
 # NEW SECTION: ModelLoop
 
@@ -242,7 +250,7 @@ step_dt(solver::Bound, target) = nothing
     time_step_control(solver, mode)
 
 The time-step control of a transient run, built by the driver at bind from the algorithm's
-`courant_criteria` and `time_step_limits`, every model's `max_dt` and the runtime's `mode` (`Adaptive`,
+`courant_criteria` and `time_step_limits`, every model's `max_dt` and what sets the step, `mode` (`Adaptive`,
 `LocalTimeStepping` or `nothing`); `solver.dt_control`.
 """
 time_step_control(solver, mode) = nothing

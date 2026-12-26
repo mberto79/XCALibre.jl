@@ -6,7 +6,7 @@ export Equation
 
 A bound equation: its terms with their schemes, the boundary conditions and solver settings of
 its unknown, matrix storage, preconditioner and linear-solver workspace. Made by binding a
-description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
+description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Source(Pk)`,
 and solved with `solve!`.
 """
 mutable struct Equation{U,E,S,CP,G,T,B,M,CL,N,F} <: AbstractBoundEquation
@@ -65,7 +65,7 @@ the region (or of `bindings`), whose boundary conditions and schemes they take.
 - `name`: name of the unknown, used in messages and `show`.
 - `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`): the mesh, the boundary conditions, schemes and
   solver settings of the unknown.
-- `time`: the time scheme of its Time term, the region's (`Configuration(time=...)`); `SteadyState()` outside a region.
+- `time`: the time scheme of its Time term, the region's; `SteadyState()` outside a region.
 - `relaxation`: `DiagonalDominance()` (default), `MatrixRelaxation()`, `FieldRelaxation()` or `nothing` (no relaxation).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
   gradient its terms read, refreshed before each pass: of the unknown, or a least-squares `Grad` of a
@@ -96,12 +96,12 @@ end
 # bounds, the matrix storage the region's scalar equations share
 # and the gradients bound on the region
 function _from_region(r::Region, phi)
-    name = findfirst(f -> f === phi, r.fields)
-    isnothing(name) && throw(ArgumentError(
+    field = findfirst(f -> f === phi, r.fields)
+    isnothing(field) && throw(ArgumentError(
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
-    spec = get(r.register.declared, name, nothing)
-    (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=get(n.solvers, name, nothing),
+    spec = get(r.register.declared, field, nothing)
+    (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=n.schemes[field], solver=get(n.solvers, field, nothing),
         bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
 _from_region(::Nothing, phi) = throw(ArgumentError(
@@ -136,6 +136,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     # a Corrected() Laplacian of an equation with its bound gradient (pressure) keeps its correction per face
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, own) ?
         FaceScalarField(mesh) : nothing
+    solver = bound_setup(solver, float_type(mesh); symmetric=all(_symmetric, own), elliptic=all(t -> _kind(t) === :Laplacian, own))
     ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : nothing
     N = _solved(unknown, mesh)
@@ -152,7 +153,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
         NTuple{N,SolveStats{F}}[])
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
-            _reference(bcs, unknown)) : stepper(integrator, bounds, terms, unknown, region, mesh, solver)
+            _reference(bcs, unknown)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
         ((), _start_density(time_term, region, name, rho_old)))...)
     e = Equation(name, unknown, eqn, method, couplings, bcs, gradients, levels, bounds, mesh, clock, state)
@@ -239,14 +240,6 @@ end
 checkpoint_state(e::Equation{<:StateField}) = nothing
 checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.method.seam.solver)) : nothing
 restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.method.seam.solver, data.solver)
-# the residual at which a steady run takes the equation as converged
-convergence(e::Equation, name) = _has_matrix(e) ? e.method.setup.convergence : 0
-# a state has settings by quantity: those without are not tested, and with none at all the run goes on to its end
-convergence(e::Equation{<:StateField}, name) =
-    _quantity_convergence(e.method.setup, name)
-_quantity_convergence(::Nothing, name) = 0
-_quantity_convergence(s::SolverSetup, name) = s.convergence
-_quantity_convergence(s::NamedTuple, name) = isempty(s) ? 0 : haskey(s, name) ? s[name].convergence : Inf
 
 # an explicit equation reads its unknown itself and the density at the start of the step
 function _start_density(term, region, name, rho_old)
@@ -277,7 +270,7 @@ function _old_levels(term, region, name, old, rho_old)
 end
 
 # a region made without `Configuration` numerics (a model test) runs steady
-_time_scheme(r::Region) = hasproperty(r.numerics, :time) ? r.numerics.time : SteadyState()
+_time_scheme(r::Region) = implicit_scheme(r.scheme)
 _time_scheme(::Nothing) = SteadyState()
 
 const Marked = Operator{<:Any,<:Any,<:Any,<:Union{Coupled,Deferred}}
@@ -397,6 +390,8 @@ find_term(::Type{K}, e::Equation) where K = find_term(K, e.eqn.model.terms)
 
 _is_time(::Operator{<:Any,<:Any,<:Any,<:Time}) = true
 _is_time(_) = false
+# a term whose matrix is symmetric, so that an equation of them alone takes a conjugate-gradient solver
+_symmetric(t) = _kind(t) ∈ (:Time, :Laplacian, :Si)
 
 _time_term(name) = nothing
 function _time_term(name, t, rest...)

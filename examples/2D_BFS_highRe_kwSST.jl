@@ -27,7 +27,6 @@ k_inlet = 1 #3/2*(Tu*u_mag)^2
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
     domain = mesh_dev
@@ -68,56 +67,36 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind()),
+    p = Schemes(),
     k = Schemes(divergence=Upwind()),
-    omega = Schemes(divergence=Upwind()),
-    y = Schemes(gradient=Midpoint())
+    omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-2,
         atol = 1e-10
     ),
     p = SolverSetup(
-        solver      = Cg(), #Gmres(), #Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-3,
         atol = 1e-10
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-2,
         atol = 1e-10
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-2,
         atol = 1e-10
-    ),
-    y = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
-        rtol = 1e-2,
-        relax       = 0.9,
     )
 )
 
-runtime = Runtime(iterations=3000)
-# runtime = Runtime(iterations=2)
+time = Steady(iterations=3000, stop_when=Converged(1e-8))
+# time = Steady(iterations=2, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = νt_inlet))
@@ -126,5 +105,5 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 145 iterations
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 145 iterations
 

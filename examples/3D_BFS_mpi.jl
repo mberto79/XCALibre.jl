@@ -21,7 +21,6 @@ nu = 1e-3
 Re = (0.2*velocity[1])/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dist
     )
@@ -45,16 +44,10 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.8,
         rtol = 0.1
     ),
     p = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(), # AMG() needs no extra build; BoomerAMG() needs hypre
-        convergence = 1e-7,
         relax       = 0.2,
         rtol = 0.01,
         itmax = 1000
@@ -68,13 +61,13 @@ schemes = (
     p = Schemes(gradient=gradScheme)
 )
 
-runtime = Runtime(iterations=100)
+time = Steady(iterations=100)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 
-t = @elapsed sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
+t = @elapsed sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
 
 is_root() && println("done in ", t, " s: final residuals Ux=", sim.log.Ux.initial_residual[end],
     " Uy=", sim.log.Uy.initial_residual[end], " Uz=", sim.log.Uz.initial_residual[end], " p=", sim.log.p.initial_residual[end])

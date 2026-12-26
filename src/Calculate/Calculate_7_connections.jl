@@ -45,7 +45,7 @@ map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.
 
 @kernel inbounds=true function _map_patches!(g::G, φf, bcs) where G
     f = @index(Global)
-    on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
+    with_condition((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
 # buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face

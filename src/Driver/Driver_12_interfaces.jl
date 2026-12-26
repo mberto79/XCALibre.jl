@@ -26,16 +26,15 @@ end
 units(::Type{<:Interface}) = (;)
 
 """
-    Partitioned(; iterations=1)
+    Partitioned(; passes=1)
 
 The coupling of the regions of a simulation: in each stage of a time step (each iteration of a steady run) the regions
-are solved in turn, each taking what the others last sent, at most `iterations` times, fewer once the imbalance of every
+are solved in turn, each taking what the others last sent, at most `passes` times, fewer once the imbalance of every
 interface is within its `rtol` and the residuals of the components within theirs.
 """
 struct Partitioned
-    iterations::Int
-    Partitioned(; iterations::Integer=1) = iterations >= 1 ? new(iterations) :
-        throw(ArgumentError("Partitioned takes iterations of at least 1, got $iterations"))
+    passes::Int
+    Partitioned(; passes::Integer=1) = passes >= 1 ? new(passes) : throw(ArgumentError("Partitioned takes at least 1 pass, got $passes"))
 end
 
 """
@@ -82,17 +81,17 @@ function couple!(sim::Simulation, stage)
     fresh = isempty(sim.components) ? () : [s for s ∈ _sides(sim) if s.fresh && faced(sim, s)]
     send_all!(sim)
     foreach(s -> s.fresh = true, fresh) # sent in full again once the components have given what their faces absorb
-    for k ∈ 1:sim.coupling.iterations
+    for k ∈ 1:sim.coupling.passes
         foreach(c -> update!(c, sim), sim.components)
         for r ∈ sim.runs
             _launched(r) do
-                iterate_region!(r.region, r.algorithm, sim.outer_loops, k)
+                iterate_region!(r.region, r.algorithm, outer_loops(sim.time), k)
                 foreach(s -> s isa InterfaceSide && s.region === r.region.name && send!(s), _sides(sim))
             end
         end
         left = [balance!(i) for i ∈ sim.interfaces]
         balanced = all(((i, x),) -> x <= i.log.rtol, zip(sim.interfaces, left)) && all(c -> (k > 1 || isempty(c.patches)) && settled(c), sim.components) # patches are read before the regions solve
-        if k == sim.coupling.iterations || balanced
+        if k == sim.coupling.passes || balanced
             foreach((i, x) -> keep_worst!(i, stage, k, x), sim.interfaces, left)
             break
         end

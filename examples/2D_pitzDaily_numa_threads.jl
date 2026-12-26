@@ -27,7 +27,6 @@ nu = 1e-3
 
 # Step 4. Define physics
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
 )
@@ -56,23 +55,17 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 0.1
     ),
     p = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 0.01
     )
 )
 
-# Step 5. Specify runtime requirements
-runtime = Runtime(iterations=500)
+# Step 5. Specify how the case advances
+time = Steady(iterations=500)
 
 # Step 6. Construct Configuration object
 config = Configuration(
@@ -81,4 +74,4 @@ config = Configuration(
 # Step 7. Initialise fields (initial guess)
 
 # Step 8. Run simulation
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup));
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = workgroup));

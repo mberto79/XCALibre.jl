@@ -18,16 +18,20 @@ mutable struct Script
     steady::Bool
     flow::Symbol # :incompressible, :compressible, :supersonic, :multiphase, :film, :mrf, :solid
     time::Union{Nothing,String}
-    runtime::Union{Nothing,String}
+    runtime::Any # the node of Configuration(runtime=...)
     postprocess::Union{Nothing,String}
     workgroup::Union{Nothing,String}
     write_interval::Union{Nothing,String}
     runs::Int # run! calls in the script
-    godunov::Bool # a density-based case: its schemes entries flux, reconstruction, time_stepping go to Godunov
+    godunov::Bool # a density-based case: its schemes entries flux, reconstruction go to Godunov, time_stepping to `time`
+    pseudo_time::Union{Nothing,String} # the arguments of a LocalTimeStepping
+    outer_loops::Union{Nothing,String}
+    convergence::Vector{Pair{String,String}} # field => SolverSetup(convergence=...)
+    limits::Dict{String,String} # field => SolverSetup(limit=...)
     tuples::Dict{String,Any} # `name = (...)` assignments: the NamedTuple a keyword names
 end
 Script(src, file) = Script(src, file, Edit[], String[], Pair{String,String}[], typemax(Int), true, :incompressible,
-    nothing, nothing, nothing, nothing, nothing, 0, false, Dict{String,Any}())
+    nothing, nothing, nothing, nothing, nothing, 0, false, nothing, nothing, Pair{String,String}[], Dict{String,String}(), Dict{String,Any}())
 
 # NEW SECTION: syntax helpers
 
@@ -149,6 +153,8 @@ function survey!(s, tree)
     walk(tree) do n
         kind(n) == JS.K"=" && kind(kids(n)[1]) == JS.K"Identifier" && kind(kids(n)[2]) == JS.K"tuple" &&
             (s.tuples[text(s, kids(n)[1])] = kids(n)[2])
+        kind(n) == JS.K"=" && text(s, kids(n)[1]) == "time_stepping" && (s.time = text(s, kids(n)[2]))
+        _conserved(s, n) && push!(s.convergence, text(s, kids(n)[1]) => text(s, kids(kids(kids(n)[2])[1])[2]))
         c = callee(s, n)
         if c == "Physics"
             t = kw(s, n, "time"); t !== nothing && (s.steady = startswith(t, "Steady"))
@@ -160,13 +166,20 @@ function survey!(s, tree)
             s.time = _time_scheme(t)
         elseif c == "Runtime" && (w = kw(s, n, "write_interval")) !== nothing
             s.write_interval = w
+        elseif c == "LocalTimeStepping"
+            s.pseudo_time = _named(join(("$k=$(text(s, v))" for (k, v) ∈ kwargs(s, n)), ", "), LOCAL)
+            s.steady = true
+        elseif c == "SolverSetup" && (f = _field(s, n)) !== nothing
+            t = kw(s, n, "convergence"); t === nothing || f == "y" || push!(s.convergence, f => t)
+            t = kw(s, n, "limit"); t === nothing || (s.limits[f] = t)
         elseif c == "Hardware" && (w = kw(s, n, "workgroup")) !== nothing
             s.workgroup = w
         elseif c == "Configuration"
-            r = kw(s, n, "runtime"); r === nothing || (s.runtime = _runtime_src(s, r))
+            r = kwnode(s, n, "runtime"); r === nothing || kind(r) != JS.K"=" || (s.runtime = kids(r)[2])
             p = kw(s, n, "postprocess"); p === nothing || (s.postprocess = p)
         elseif c == "run!" && length(positional(n)) == 2
             s.runs += 1
+            s.outer_loops = something(kw(s, n, "outer_loops"), Some(s.outer_loops))
             s.run_at == typemax(Int) && (s.run_at = last(range(s, n)))
         elseif c == "initialise!" && length(positional(n)) == 2 && first(range(s, n)) < s.run_at &&
                 (m = match(PART, text(s, positional(n)[1]))) !== nothing && kind(parent(n)) ∉ (JS.K"&&", JS.K"||", JS.K"if")
@@ -174,6 +187,15 @@ function survey!(s, tree)
         end
     end
 end
+
+# the field a setting is given to, `U = SolverSetup(...)` in a tuple
+_field(s, n) = (p = parent(n); p !== nothing && kind(p) == JS.K"=" && kind(kids(p)[1]) == JS.K"Identifier" &&
+    parent(p) !== nothing && kind(parent(p)) ∈ (JS.K"tuple", JS.K"parameters") ? _new_name(text(s, kids(p)[1])) : nothing)
+# the entry `rho = (convergence=...,)` of the solvers of a density-based case
+_conserved(s, n) = kind(n) == JS.K"=" && text(s, kids(n)[1]) ∈ ("rho", "rhoU", "rhoE") && kind(kids(n)[2]) == JS.K"tuple" &&
+    length(kids(kids(n)[2])) == 1 && startswith(text(s, kids(kids(n)[2])[1]), "convergence")
+_new_name(f) = f == "he" ? "T" : String(f)
+_named(t, names) = foldl((t, (a, b)) -> replace(t, Regex("\\b$a\\s*=") => "$b="), names; init=t)
 
 _time_scheme(t) = (b = replace(t, r"\(.*\)$" => ""); b * "()")
 
@@ -186,12 +208,15 @@ const LIMITERS = ("FaceBased", "MFaceBased", "CellBased")
 function rewrite!(s, tree)
     walk(tree) do n
         c = callee(s, n)
+        kind(n) == JS.K"=" && text(s, kids(n)[1]) == "he" && kind(parent(n)) == JS.K"tuple" && replace!(s, kids(n)[1], "T")
+        kind(n) == JS.K"tuple" && !isempty(kids(n)) && all(k -> _conserved(s, k), kids(n)) && return replace!(s, n, "(;)")
         c == "Physics" ? physics!(s, n) :
         c == "assign" ? assign!(s, n) :
         c == "Configuration" ? configuration!(s, n) :
-        c == "Runtime" ? runtime!(s, n) :
+        c == "Runtime" ? replace!(s, n, _time_src(s, n)) :
+        c ∈ ("Schemes", "SolverSetup") && _field(s, n) == "y" ? drop_kw!(s, parent(n)) : # the wall distance solves nothing by default
         c == "Schemes" ? (schemes!(s, n); per_field!(s, n)) :
-        c == "SolverSetup" ? per_field!(s, n) :
+        c == "SolverSetup" ? (solver_setup!(s, n); per_field!(s, n)) :
         c ∈ LIMITERS && !isempty(positional(n)) ? replace!(s, n, c * "()") :
         c == "run!" && length(positional(n)) == 2 ? run!(s, n) :
         c == "initialise!" && (m = match(PART, text(s, get(positional(n), 1, n)))) !== nothing ? initialise!(s, n, m) :
@@ -199,9 +224,8 @@ function rewrite!(s, tree)
         (m = match(r"^(Energy|RANS|LES)\{(\w+)\}$", c)) !== nothing && !_physics_kw(s, n) ? model!(s, n, m) :
         c == "FixedTemperature" ? fixed_temperature!(s, n) :
         c == "AdaptiveTimeStepping" ? adaptive!(s, n) :
-        c == "LocalTimeStepping" ? rename_keywords!(s, n, LOCAL) :
         c ∈ ("simple!", "piso!", "cpiso!", "csimple!", "laplace!", "godunov!", "multiphase!", "filmModel!") ?
-            hand!(s, n, "$c(model, config; ...): give run!(Simulation(model, config; runtime, ...)) with the algorithm in Configuration") :
+            hand!(s, n, "$c(model, config; ...): give run!(Simulation(model, config; time, ...)) with the algorithm in Configuration") :
         startswith(c, "Divergence{") ? hand!(s, n, "$c: give the scheme instance, Divergence(flux, φ; scheme=...) in an Equation") :
         startswith(c, "Viscosity{") && !_inside(s, n, "Fluid{") ? hand!(s, n, "$c: give the viscosity, `nu` a number or `mu = Sutherland(...)`") :
         c == "Hardware" ? drop_statement!(s, _assignment(n)) :
@@ -233,7 +257,9 @@ function physics!(s, n)
     for (name, v) ∈ kwargs(s, n)
         k = kwnode(s, n, name)
         t = text(s, v)
-        if name == "fluid"
+        if name == "time"
+            drop_kw!(s, k)
+        elseif name == "fluid"
             fluid!(s, k, v, t)
         elseif name == "solid"
             m = match(r"^Solid\{(?:Uniform|NonUniform)\}\((.*)\)$"s, t)
@@ -248,7 +274,8 @@ function physics!(s, n)
                 replace!(s, v, _model_src(t))
         elseif name == "energy"
             t == "Energy{Isothermal}()" ? drop_kw!(s, k) :
-                s.flow === :supersonic ? replace!(s, v, "TotalEnergy()") : replace!(s, v, replace(t, r"^Energy\{(\w+)\}" => s"\1"))
+                s.flow === :supersonic ? replace!(s, v, "TotalEnergy()") :
+                replace!(s, v, replace(replace(t, r"^Energy\{(\w+)\}" => s"\1"), r"\)$" => haskey(s.limits, "T") ? ", T_limits=$(s.limits["T"]))" : ")"))
         end
     end
 end
@@ -286,16 +313,22 @@ end
 _model_src(t) = replace(replace(t, r"^(RANS|LES|Energy)\{(\w+)\}" => s"\2"), r"\(\s*walls\s*=\s*\([^)]*\)\s*,?\s*" => "(",
     r",\s*walls\s*=\s*\([^)]*\)" => "")
 
-const ADAPTIVE = ("dt" => "initial", "maxCo" => "max_courant", "maxAlphaCo" => "max_alpha_courant",
-    "minShrink" => "min_shrink", "maxGrow" => "max_grow")
+const ADAPTIVE = ("dt" => "initial", "maxCo" => "max_courant", "minShrink" => "min_shrink", "maxGrow" => "max_grow")
 const LOCAL = ("maxCo" => "max_courant", "startCo" => "start_courant")
-adaptive!(s, n) = (replace!(s, kids(n)[1], "Adaptive"); rename_keywords!(s, n, ADAPTIVE))
-rename_keywords!(s, n, names) = foreach(((a, b),) -> (k = kwnode(s, n, a)) === nothing || replace!(s, kids(k)[1], b), names)
+adaptive!(s, n) = replace!(s, n, _adaptive_src(s, n))
+function _adaptive_src(s, n)
+    names, items = Dict(ADAPTIVE), String[]
+    for (k, v) ∈ kwargs(s, n)
+        k == "maxAlphaCo" ? hand!(s, n, "maxAlphaCo = $(text(s, v)): give VOFPISO(max_interface_courant = ...)") :
+            push!(items, "$(get(names, k, k)) = $(text(s, v))")
+    end
+    "Adaptive(" * join(items, ", ") * ")"
+end
 
-# FixedTemperature(patch, T=value, converter) -> FixedTemperature(patch, value): the energy model converts
+# FixedTemperature(patch, T=value, converter) -> Dirichlet(patch, value): the energy model converts
 function fixed_temperature!(s, n)
     p, T = positional(n), kw(s, n, "T")
-    T === nothing || isempty(p) ? nothing : replace!(s, n, "FixedTemperature($(text(s, p[1])), $T)")
+    T === nothing || isempty(p) ? nothing : replace!(s, n, "Dirichlet($(text(s, p[1])), $T)")
 end
 
 const EFM_KEYWORDS = (r"\bσ\s*=" => "sigma=", r"\bβ\s*=" => "beta=", r"\bθm\s*=" => "theta_m=")
@@ -334,7 +367,6 @@ function configuration!(s, n)
     items = String[]
     isempty(s.initial) || push!(items, "initial = (" * join(("$k = $v" for (k, v) ∈ s.initial), ", ") *
         (length(s.initial) == 1 ? ",)" : ")"))
-    s.time === nothing || push!(items, "time = $(s.time)")
     s.godunov && push!(items, godunov!(s, n))
     add_kw!(s, n, items)
 end
@@ -348,30 +380,54 @@ function per_field!(s, n)
     edit!(s, last(r)+1:last(r), ",)")
 end
 
-# a Runtime written inside Configuration moves to Simulation: the rewrite of runtime! on its text
-function _runtime_src(s, t)
-    startswith(t, "Runtime(") || return t
-    t = replace(t, r",?\s*\bwrite_interval\s*=\s*[^,)]+" => "")
-    t = s.steady ? replace(t, r",?\s*\btime_step\s*=\s*[^,)]+" => "") : replace(t, r"\btime_step\s*=" => "dt=")
-    replace(t, r"\(\s*,\s*" => "(")
+# Runtime(iterations, time_step, write_interval) -> Steady(; iterations, stop_when) or Transient(scheme; dt, iterations)
+function _time_src(s, n)
+    callee(s, n) == "Runtime" || return text(s, n)
+    items = ["iterations = $(something(kw(s, n, "iterations"), "1"))"]
+    if s.steady
+        stop = _converged(s.convergence)
+        stop === nothing || push!(items, "stop_when = $stop")
+        return "Steady(" * join(items, ", ") * ")"
+    end
+    dt = kwnode(s, n, "time_step")
+    v = dt === nothing ? nothing : kids(dt)[2]
+    v === nothing || pushfirst!(items, "dt = " * (callee(s, v) == "AdaptiveTimeStepping" ? _adaptive_src(s, v) : text(s, v)))
+    s.outer_loops === nothing || push!(items, "outer_loops = $(s.outer_loops)")
+    "Transient(" * (s.time ∈ (nothing, "Euler()") ? "" : s.time * "; ") * join(items, ", ") * ")"
+end
+# the residual of most fields, then those of the others; 1e-7 for all is the default
+function _converged(given)
+    isempty(given) && return nothing
+    values = last.(given)
+    most = argmax(v -> count(==(v), values), values)
+    others = ["$k=$v" for (k, v) ∈ given if v != most]
+    isempty(others) && most == "1e-7" ? nothing : "Converged($most" * (isempty(others) ? "" : "; " * join(others, ", ")) * ")"
 end
 
-const GODUNOV_SCHEMES = ("flux", "reconstruction", "time_stepping")
+const GODUNOV_SCHEMES = ("flux", "reconstruction")
 function godunov!(s, n)
     k = kwnode(s, n, "schemes")
     v = k === nothing ? nothing : kind(k) == JS.K"=" ? kids(k)[2] : k
     v !== nothing && kind(v) == JS.K"Identifier" && (v = get(s.tuples, text(s, v), v))
-    v === nothing || kind(v) != JS.K"tuple" && (hand!(s, n, "density-based case: give Configuration(algorithm = Godunov(flux, reconstruction, time_stepping)) from the schemes entries"); return "algorithm = Godunov()")
+    v === nothing || kind(v) != JS.K"tuple" && (hand!(s, n, "density-based case: give Configuration(algorithm = Godunov(; flux, reconstruction)) from the schemes entries"); return "algorithm = Godunov()")
     items = [c for c ∈ kids(v) if kind(c) == JS.K"=" && text(s, kids(c)[1]) ∈ GODUNOV_SCHEMES]
     foreach(c -> drop_kw!(s, c), items)
-    "algorithm = Godunov(" * join((text(s, c) for c ∈ items), ", ") * ")"
+    i = findfirst(c -> kind(c) == JS.K"=" && text(s, kids(c)[1]) == "time_stepping", collect(kids(v)))
+    i === nothing || drop_kw!(s, kids(v)[i])
+    integrator = something(s.time, "FEuler()")
+    given = [replace(text(s, c), r"MUSCL\{(\w+)\}\(\)" => s"MUSCL(\1())") for c ∈ items]
+    s.pseudo_time === nothing || push!(given, "pseudo_time = LocalTimeStepping($integrator; $(s.pseudo_time))")
+    "algorithm = Godunov(" * join(given, ", ") * ")"
 end
 
-function runtime!(s, n)
-    k = kwnode(s, n, "time_step")
-    k === nothing || (s.steady ? drop_kw!(s, k) : replace!(s, kids(k)[1], "dt"))
-    k = kwnode(s, n, "write_interval")
-    k === nothing || drop_kw!(s, k)
+# the residual that ends a run goes to Steady(stop_when=...), a range to the energy model or the algorithm
+function solver_setup!(s, n)
+    for name ∈ ("convergence", "limit", "float_type")
+        k = kwnode(s, n, name)
+        k === nothing || drop_kw!(s, k)
+    end
+    f = kwnode(s, n, "limit") === nothing ? nothing : _field(s, n)
+    f ∈ (nothing, "T", "p") || hand!(s, n, "limit of $f: no longer a solver setting")
 end
 
 function schemes!(s, n)
@@ -408,6 +464,7 @@ function run!(s, n)
         hand!(s, n, "consistent=$(text(s, kws["consistent"])): give the algorithm, e.g. `$(algorithm(s, true))()` or `$(algorithm(s, false))()`")
     a = algorithm(s, consistent)
     akw = ["$k = $(text(s, kws[k]))" for k ∈ ALGORITHM_KEYWORDS[a] if haskey(kws, k)]
+    haskey(s.limits, "p") && push!(akw, "p_limits = $(s.limits["p"])")
     format = haskey(kws, "output") ? text(s, kws["output"]) : nothing
     w = s.write_interval
     w === nothing || tryparse(Int, w) !== nothing ||
@@ -415,14 +472,13 @@ function run!(s, n)
     output = w === nothing || w == "-1" ? "nothing" :
         "Output(" * join(filter(!isnothing, (w == "0" ? nothing : "every = Iterations($w)",
             format === nothing ? nothing : "format = $format")), ", ") * ")"
-    sim = ["runtime = $(something(s.runtime, "runtime"))", "output = $output"]
+    sim = ["time = $(s.runtime === nothing ? "runtime" : _time_src(s, s.runtime))", "output = $output"]
     s.postprocess === nothing || push!(sim, "monitors = $(s.postprocess)")
     s.workgroup === nothing || push!(sim, "workgroup = $(s.workgroup)")
     # 0.7 runs wrote over each other's files; 0.8 refuses unless told
     (s.runs > 1 || _repeated(n)) && push!(sim, "overwrite = true")
     for (k, v) ∈ kws
-        k == "outer_loops" ? hand!(s, n, "outer_loops = $(text(s, v)): give it to Runtime(outer_loops = ...)") :
-        k ∈ ("ncorrectors", "pref", "inner_loops", "consistent", "output") || push!(sim, "$k = $(text(s, v))")
+        k ∈ ("outer_loops", "ncorrectors", "pref", "inner_loops", "consistent", "output") || push!(sim, "$k = $(text(s, v))")
     end
     (isempty(akw) && !consistent) || hand_algorithm!(s, n, config, "$a($(join(akw, ", ")))")
     p = parent(n)

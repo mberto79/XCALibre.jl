@@ -17,7 +17,6 @@ k_inlet = 0.047633
 nut_inlet = k_inlet/ω_inlet
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
     # turbulence = KOmega(),
@@ -69,9 +68,8 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=LUST()),
-    p = Schemes(divergence=LUST()),
-    he = Schemes(divergence=LUST()),
-    y = Schemes(gradient=Midpoint()),
+    p = Schemes(),
+    T = Schemes(divergence=LUST()),
     k = Schemes(divergence=LUST()),
     omega = Schemes(divergence=LUST())
 )
@@ -79,50 +77,29 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-1
     ),
-    he = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+    T = SolverSetup(
+        solver      = Bicgstab(),
         relax       = 0.3,
         rtol = 1e-2,
     ),
-    y = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
-        rtol = 1e-2,
-        relax       = 0.9,
-    ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
         rtol = 1e-1
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-7,
         relax       = 0.6,
         rtol = 1e-1
     )
 )
 
-runtime = Runtime(iterations=5000)
+time = Steady(iterations=5000, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -130,7 +107,7 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 9.39k allocs
 
 using Plots
 plot(; yscale=:log10, xlabel="iteration", ylabel="residual")

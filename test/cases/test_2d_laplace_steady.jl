@@ -21,7 +21,6 @@ mesh_dev = adapt(backend, mesh)
 
 
 model = Physics(
-    time = Steady(),
     material = ConductingSolid(kappa =10.0, rho = 1.0, cp = 1.0),
     energy = Conduction(),
     domain = mesh_dev
@@ -43,9 +42,7 @@ BCs = (
 
 
 solvers = (T = SolverSetup(
-    solver      = Cg(), # Bicgstab(), Gmres()
-    preconditioner = Jacobi(), # Jacobi(), #NormDiagonal(), # DILU()
-    convergence = 1e-8,
+    solver      = Cg(),
     relax       = 0.8,
     rtol = 1e-4,
     atol = 1e-5
@@ -54,8 +51,7 @@ solvers = (T = SolverSetup(
 schemes = (T = Schemes(laplacian = Corrected()),)
 
 
-runtime = Runtime(
-    iterations=10)
+time = Steady(iterations=10, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = 100.0,))
@@ -63,7 +59,7 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup)) # keeps the default progress bar for the on/off comparison below
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(10)), workgroup = workgroup)) # keeps the default progress bar for the on/off comparison below
 
 wall_L = surface_average(sim, :T, :left_wall)
 wall_R = surface_average(sim, :T, :right_wall)
@@ -81,6 +77,6 @@ tolerance = diagonal_temp / 10.0
 @test wall_U ≈ cold_average atol=tolerance
 @test all(min(left_wall_temp, bottom_wall_temp) - 1e-6 .<= sim[:T].values .<= max(left_wall_temp, bottom_wall_temp) + 1e-6) # maximum principle
 # progress output changes nothing but the display
-quiet = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup,
+quiet = run!(Simulation(model, config; time = time, output = Output(every = Iterations(10)), workgroup = workgroup,
     progress = false, overwrite = true))
 @test quiet.log.T.initial_residual == sim.log.T.initial_residual && quiet[:T].values == sim[:T].values

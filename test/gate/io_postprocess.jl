@@ -43,13 +43,13 @@ p_left(c, t, i) = c[2]
 # a simulation of the fields u_field and p_field (U, if given) under the velocity condition `bottom` on the bottom wall
 function force_case(tb)
     m = backend_mesh(tb, G)
-    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
     function sim(bottom; left=DirichletFunction(:left, u_left), right=Zerogradient(:right), top=Zerogradient(:top), U=u_field)
         config = Configuration(solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)), schemes=(U=Schemes(), p=Schemes()),
             boundaries=(U=[left, right, bottom, top],
                 p=[DirichletFunction(:left, p_left), Dirichlet(:right, 0.0), Zerogradient(:bottom), Zerogradient(:top)]),
             initial=(U=x -> U(x...), p=x -> p_field(x...)))
-        Simulation(model, config; runtime=Runtime(iterations=1, dt=1e-3), output=nothing)
+        Simulation(model, config; time=Transient(dt=1e-3, iterations=1), output=nothing)
     end
     m, sim
 end
@@ -212,17 +212,17 @@ end
 # a settled inflow stops the run when its window is full; Below tests the size, so a stalled value never stops it
 function stop_run(tb, stop; iterations=10, every=Iterations(1), checkpoint=nothing, restart=nothing, dir=shared_dir(tb))
     c = incompressible(tb; iterations)
-    sim = cd(() -> bound(c; runtime=Runtime(; iterations, stop_when=stop), monitors=[FlowRate(:left; every), MassBalance()],
+    sim = cd(() -> bound(c; time=Steady(; iterations, stop_when=stop), monitors=[FlowRate(:left; every), MassBalance()],
         checkpoint, restart), dir)
     cd(() -> quietly(() -> run!(sim)), dir)
     sim
 end
 
-@testset "stop_when: Converged and Below on a monitor's series, combined, restart-safe" begin
-    settled = Converged(:flowrate_left, :flow; window=3, rtol=1e-12)
+@testset "stop_when: Settled and Below on a monitor's series, combined, restart-safe" begin
+    settled = Settled(:flowrate_left, :flow; window=3, rtol=1e-12)
     s = stop_run(TB, settled)
     @test s.status === :converged && s.clock.step == 3
-    @test stop_run(TB, Converged(:flowrate_left, :flow; window=3, rtol=1e-12); every=Iterations(2)).clock.step == 6
+    @test stop_run(TB, Settled(:flowrate_left, :flow; window=3, rtol=1e-12); every=Iterations(2)).clock.step == 6
     s = stop_run(TB, Below(:flowrate_left, :flow; tol=1e-20)) # settled but not small
     @test s.status === :max_iterations && s.clock.step == 10
     @test stop_run(TB, Below(:flowrate_left, :flow; tol=1.0)).clock.step == 1
@@ -259,7 +259,7 @@ update!((; params, region, U, p)::Bound{<:Recorder}) = ((; tb, Q, samples) = par
 
 function pp_run(tb)
     m = backend_mesh(tb, PP_MESH)
-    model = Physics(time=Transient(), flow=Incompressible(), material=Newtonian(nu=1e-5), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-5), domain=m)
     rec = Recorder(tb, Ref{Any}(), Any[])
     window = (start=AtTime(WINDOW.start), stop=AtTime(WINDOW.stop), every=TimeInterval(WINDOW.update_interval))
     pp = [FieldAverage(:U; name="U_mean"), FieldAverage(:p; name="p_mean", window...),
@@ -270,7 +270,7 @@ function pp_run(tb)
     config = Configuration(; solvers=(U=tight(Bicgstab(), 1.0), p=tight(Cg(), 1.0)),
         schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries, initial=(U=[U_IN, 0.0, 0.0], p=0.0))
     dir = shared_dir(tb)
-    sim = cd(() -> quietly(() -> Simulation(model, config; runtime=Runtime(iterations=NSTEP, dt=DT), output=nothing,
+    sim = cd(() -> quietly(() -> Simulation(model, config; time=Transient(dt=DT, iterations=NSTEP), output=nothing,
         monitors=pp)), dir)
     bms = [s.monitor for s ∈ sim.monitors if !(s.monitor.params isa Courant)]
     rec.Q[] = bms[5].Q
@@ -876,7 +876,7 @@ end
             @test (f["U"]["units"], f["p"]["units"], d["monitors"][1]["row_units"]["Fpx"], d["monitors"][1]["row_units"]["Mz"]) ==
                 ("m/s", "m^2/s^2", "N", "N*m")
             @test f["U"]["written"] && length(f["U"]["min"]) == 3 && f["U"]["min"][1] <= f["U"]["max"][1] && f["p"]["min"] <= f["p"]["max"]
-            @test d["run"]["runtime"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
+            @test d["run"]["time"]["iterations"] == 2 && d["run"]["output"]["type"] == "Output" && d["equations"] == ["U", "p"]
         end
         (fresh, again, continued, restarted)
     end

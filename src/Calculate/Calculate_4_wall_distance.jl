@@ -19,10 +19,11 @@ result does not depend on the partitioning.
 struct MeshWave <: AbstractWallDistance end
 
 """
-    Poisson(; iterations=1000) <: AbstractWallDistance
+    Poisson(; iterations=1000, tolerance=1e-7) <: AbstractWallDistance
 
 Wall distance from the solution φ of ∇²φ = -1 (φ = 0 on walls), y = -|∇φ| + √(|∇φ|² + 2φ).
-It needs `solvers.y` and `schemes.y` in the configuration. Exact for a single plane wall, it
+It needs `solvers.y` and `schemes.y` in the configuration (or their `default`), and ends when the residual of φ is below
+`tolerance`. Exact for a single plane wall, it
 loses accuracy away from walls, e.g. upstream of a leading edge.
 
 ### Example
@@ -30,6 +31,7 @@ loses accuracy away from walls, e.g. upstream of a leading edge.
 """
 Base.@kwdef struct Poisson <: AbstractWallDistance
     iterations::Int = 1000
+    tolerance::Float64 = 1e-7
 end
 
 # config with the boundary conditions of y attached (used downstream, e.g. by the output writer)

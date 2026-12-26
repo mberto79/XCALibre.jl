@@ -69,8 +69,7 @@ the upwind face value. A converged steady solution has the face values of `LUST`
 boundary coefficients (periodic patches keep its implicit coupling). No gradient is needed.
 Intended for steady runs: in transient runs the correction lags one time step, so results
 differ from `LUST` by ``O(\Delta t)`` and the stable time step is smaller; use `LUST` for
-transient and LES runs. This is not OpenFOAM's `LUST`, which keeps the linear part implicit and
-corrects the remaining quarter explicitly with the upwind-cell gradient, as `LinearUpwind` does.
+transient and LES runs.
 """
 struct LUSTDC <: ConvectionScheme end
 

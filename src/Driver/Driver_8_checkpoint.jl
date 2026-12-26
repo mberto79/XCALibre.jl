@@ -229,11 +229,7 @@ end
 function _numerics(@nospecialize(r))
     n = r.region.numerics
     d = Dict{String,String}("algorithm" => repr(r.algorithm.params))
-    for part ∈ (:schemes, :solvers)
-        hasproperty(n, part) || continue
-        p = getproperty(n, part)
-        p isa NamedTuple ? foreach(((k, v),) -> d["$part.$k"] = repr(v), pairs(p)) : (d[String(part)] = repr(p))
-    end
+    isnothing(n) || foreach(p -> foreach(((k, v),) -> d["$p.$k"] = repr(v), pairs(given(getproperty(n, p)))), (:schemes, :solvers))
     d
 end
 
@@ -434,7 +430,7 @@ function _put_fields!(sim, r::OutputRestart)
     t = first(ts)
     c = sim.clock
     c.step = t.step
-    if sim.transient
+    if transient(sim)
         c.time, c.dt = t.time, t.dt
         for q ∈ sim.runs
             ctrl = q.algorithm.dt_control
@@ -443,7 +439,7 @@ function _put_fields!(sim, r::OutputRestart)
     end
     c.history = 0
     push!(sim.state.notes, "restart from $(r.dir) (OpenFOAM output): iteration $(t.step), time $(t.time)" *
-        (sim.transient ? "; no time history, the first step is that of a new run" : ""))
+        (transient(sim) ? "; no time history, the first step is that of a new run" : ""))
     [x.read for x ∈ ts]
 end
 

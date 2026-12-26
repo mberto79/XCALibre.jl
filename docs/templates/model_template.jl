@@ -4,22 +4,23 @@ using XCALibre
 using XCALibre.Testing
 import XCALibre.ModelFramework: fields, dependencies, units, setup, update!
 
-# a scalar c carried by the flow and diffused: ∂c/∂t + ∇·(φc) − ∇·(D∇c) = 0, φ the face volume flux
+# a scalar c carried by the flow and diffused: ∂(ρc)/∂t + ∇·(ṁc) − ∇·(ρD∇c) = 0
 @kwdef struct PassiveScalar{T} <: AbstractModel
     D::T = 1e-3
 end
 
 # what it owns: allocated by the simulation, given conditions, written, restarted from checkpoints
 fields(::PassiveScalar) = (c=FieldSpec(ScalarField; units=SI.dimensionless),)
-# what it reads, by name: fields of the flow, the material or other models
-dependencies(::Type{<:PassiveScalar}) = (:mdotf,)
+# what it reads, by name: fields of the flow, the material or other models; here nothing beside the flow that carries it
+dependencies(::Type{<:PassiveScalar}) = ()
 # the dimensions of its parameters
 units(::Type{<:PassiveScalar}) = (D=SI.kinematic_viscosity,)
 
 # once, when the simulation is built: equations and operators, never fields; `state` holds its fields and reads
 function setup(m::PassiveScalar, state)
-    (; c, mdotf, region) = state
-    c_eqn = Equation(Time(c) + Divergence(mdotf, c) - Laplacian(ConstantScalar(m.D), c) == 0; region)
+    (; c, region) = state
+    (; rhof) = carrier(region)
+    c_eqn = Equation(transport(region, c) - Laplacian(Pointwise(ρ -> ρ*m.D, rhof), c) == 0; region)
     (; c_eqn)
 end
 

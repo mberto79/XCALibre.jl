@@ -14,9 +14,9 @@ struct BoundedStepper{I,O,R,F,L,B,W}
 end
 
 # explicit equations: φⁿ is the unknown itself when a single stage reads it
-function stepper(integrator, bounds, terms, φ, region, mesh, setup)
+function stepper(integrator, bounds, terms, φ, region, mesh)
     i = findfirst(b -> b isa FluxCorrected, bounds)
-    isnothing(i) && return Stepper(integrator, length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh), setup)
+    isnothing(i) && return Stepper(integrator, length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh))
     start = isnothing(region) ? φ : Simulate.old(region, φ) # every pass of a step starts from the old level
     low = _low_order(filter(!_is_time, terms), start)
     BoundedStepper(integrator, start, cell_work(region, φ), FaceScalarField(mesh), low, FaceScalarField(mesh),
@@ -70,7 +70,7 @@ function _advance!(s::BoundedStepper, between, e, dt)
         end
     end
     exchange!(m, φ)
-    _advance_stats(rms(solved_groups(residual, 1), m), e, t0)
+    _advance_stats(relative_residuals(residual, e, dt, m), e, t0)
 end
 
 # λ F_A in `added`: R the fractions of what a cell gains and loses by F_A that the room of its upwind value N/D to the bounds takes

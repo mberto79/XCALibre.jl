@@ -28,7 +28,6 @@ noflow   = [0.0,   0.0, 0.0]
 # ── helper to build a fresh model & BCs ────────────────────────────────────
 function make_model(mesh_dev)
     Physics(
-        time      = Transient(),
         flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         turbulence = Smagorinsky(),
         energy    = TotalEnergy(),
@@ -69,7 +68,7 @@ function make_bcs(mesh_dev; slip=Slip)
         )
 end
 
-solvers = (rho = (convergence = 1e-15,),)
+solvers = (;) # explicit
 initial = (U = velocity, p = p_inf, T = T_inf)
 fields_schemes(gradient) = (U = Schemes(; gradient), p = Schemes(; gradient), T = Schemes(; gradient))
 
@@ -81,14 +80,14 @@ function series(name)
 end
 
 # ── sub-test runner ─────────────────────────────────────────────────────────
-function run_godunov_test(flux, reconstruction, time_stepping, time_step; gradient=Gauss())
+function run_godunov_test(flux, reconstruction, time; gradient=Gauss(), kw...)
     # `nothing` leaves `reconstruction` out, which selects the default (Upwind)
-    algorithm = isnothing(reconstruction) ? Godunov(; flux, time_stepping) : Godunov(; flux, reconstruction, time_stepping)
+    algorithm = isnothing(reconstruction) ? Godunov(; flux, kw...) : Godunov(; flux, reconstruction, kw...)
     config = Configuration(; algorithm, solvers, schemes=fields_schemes(gradient), boundaries=make_bcs(mesh_dev), initial)
 
     GC.gc(true)
 
-    sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=30, dt=time_step), output = nothing,
+    sim = run!(Simulation(make_model(mesh_dev), config; time, output = nothing,
         workgroup = workgroup, overwrite = true, progress = false))
 
     @test all(isfinite, sim.log.rho.initial_residual)
@@ -115,36 +114,37 @@ end
     ]
     for (label, flux, recon, ts, time_step, gradient) in cases
         @testset "$label" begin
-            run_godunov_test(flux, recon, ts, time_step; gradient)
+            run_godunov_test(flux, recon, Transient(ts; dt=time_step, iterations=30); gradient)
         end
     end
 end
 
 # ── Local (per-cell) time stepping and multistage Runge-Kutta ───────────────
 # FEuler and RK2 with local time stepping run in the turbulence_dt and far-field sets below
+const STEADY = Steady(iterations=30, stop_when=nothing)
 @testset "Local time stepping and multistage RK" begin
     for (label, ts) in [("RK3", RK3()), ("RK5", RK5())]
         @testset "LTS + $label" begin
             run_godunov_test(
-                HLLC(), Upwind(), ts,
-                LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=20)
+                HLLC(), Upwind(), STEADY;
+                pseudo_time=LocalTimeStepping(ts; max_courant=0.5, start_courant=0.1, ramp=20)
             )
         end
     end
 
     @testset "turbulence_dt option" begin
         for rule in (:min, :mean, :max)
-            lts = LocalTimeStepping(max_courant=0.5, turbulence_dt=rule)
+            lts = LocalTimeStepping(FEuler(); max_courant=0.5, turbulence_dt=rule)
             @test isbitstype(typeof(lts))   # needed to pass it to GPU kernels
-            run_godunov_test(HLLC(), Upwind(), FEuler(), lts)
+            run_godunov_test(HLLC(), Upwind(), STEADY; pseudo_time=lts)
         end
         @test_throws ArgumentError LocalTimeStepping(turbulence_dt=:median)
     end
 
     @testset "residuals and force history" begin
-        config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK3()), solvers,
+        config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), pseudo_time=LocalTimeStepping(RK3(); max_courant=0.5)), solvers,
             schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev), initial)
-        sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=40, dt=LocalTimeStepping(max_courant=0.5)),
+        sim = run!(Simulation(make_model(mesh_dev), config; time = Steady(iterations=40, stop_when=nothing),
             output = nothing, workgroup = workgroup, overwrite = true, progress = false,
             monitors = (Forces(:cylinder; every=Iterations(10)),)))
         for k in (:rho, :rhoU, :rhoE)
@@ -169,10 +169,11 @@ end
              Dirichlet(:top, T_inf), Dirichlet(:bottom, T_inf)],
         nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder),
                Extrapolated(:top), Extrapolated(:bottom)])
-    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=RK2()), solvers,
+    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(),
+            pseudo_time=LocalTimeStepping(RK2(); max_courant=0.5, start_courant=0.1, ramp=50)), solvers,
         schemes=fields_schemes(Gauss()), boundaries=BCs, initial=(U = vel, p = p_inf, T = T_inf))
-    runtime = Runtime(iterations=150, dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=50))
-    sim = run!(Simulation(make_model(mesh_dev), config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    time = Steady(iterations=150, stop_when=nothing)
+    sim = run!(Simulation(make_model(mesh_dev), config; time = time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
     @test all(isfinite, sim.log.rho.initial_residual)
     @test sim.log.rho.initial_residual[end] < sim.log.rho.initial_residual[1]
     p = sim[:p].values
@@ -183,9 +184,9 @@ end
 @testset "Viscous force on Slip and Symmetry patches" begin
     for (label, SlipBC) in [("Slip", Slip), ("Symmetry", Symmetry)]
         @testset "$label" begin
-            config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), time_stepping=FEuler()), solvers,
+            config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind()), solvers,
                 schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev; slip=SlipBC), initial)
-            sim = run!(Simulation(make_model(mesh_dev), config; runtime = Runtime(iterations=10, dt=1e-7), output = nothing,
+            sim = run!(Simulation(make_model(mesh_dev), config; time = Transient(FEuler(); dt=1e-7, iterations=10), output = nothing,
                 workgroup = workgroup, overwrite = true, progress = false,
                 monitors = (Forces(:cylinder; every=Iterations(5)), Forces(:top; every=Iterations(5)))))
             top, cylinder = series("forces_top"), series("forces_cylinder")

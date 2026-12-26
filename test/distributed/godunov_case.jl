@@ -33,20 +33,20 @@ function godunov_bcs(sst)
 end
 
 gas() = IdealGas(nu=1e-5, cp=g_cp, gamma=g_gamma, kappa=PrandtlNumber(0.7))
-tight() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-15, relax=1.0, rtol=1e-13, atol=1e-16,
+tight() = SolverSetup(solver=Bicgstab(), rtol=1e-13, atol=1e-16,
     itmax=2000)
 initial(sst) = (U=[g_U, 0.0, 0.0], p=g_p, T=g_T, (sst ? (k=g_k, omega=g_w, nut=g_k/g_w) : (;))...)
 
-# (model, config, keywords of Simulation); the force on the cylinder every 5 iterations
+# (model, config, keywords of Simulation), marched to a steady state with `pseudo_time`; the force on the cylinder every 5 iterations
 function godunov_case(mesh; sst=false, iterations=30, flux=HLLC(), reconstruction=MUSCL(VanLeer()),
-        time_stepping=RK2(), dt=1e-7, gradient=Gauss())
-    model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=sst ? KOmegaSST() : nothing,
+        scheme=RK2(), dt=1e-7, gradient=Gauss(), pseudo_time=nothing)
+    model = Physics(flow=Compressible(), material=gas(), turbulence=sst ? KOmegaSST() : nothing,
         energy=TotalEnergy(), domain=mesh)
-    solvers = sst ? (rho=(convergence=1e-15,), k=tight(), omega=tight()) : (rho=(convergence=1e-15,),)
-    schemes = (U=Schemes(; gradient), p=Schemes(; gradient), T=Schemes(; gradient), k=Schemes(), omega=Schemes())
-    config = Configuration(; algorithm=Godunov(; flux, reconstruction, time_stepping), solvers, schemes,
+    solvers = sst ? (k=tight(), omega=tight()) : (;)
+    schemes = (U=Schemes(; gradient), p=Schemes(; gradient), T=Schemes(; gradient), (sst ? (k=Schemes(), omega=Schemes()) : (;))...)
+    config = Configuration(; algorithm=Godunov(; flux, reconstruction, pseudo_time), solvers, schemes,
         boundaries=godunov_bcs(sst), initial=initial(sst))
-    model, config, (; runtime=Runtime(; iterations, dt), output=nothing, workgroup=64, progress=false,
+    model, config, (; time=isnothing(pseudo_time) ? Transient(scheme; dt, iterations) : Steady(; iterations, stop_when=nothing), output=nothing, workgroup=64, progress=false,
         monitors=(Forces(:cylinder; every=Iterations(5)),))
 end
 
@@ -79,12 +79,12 @@ function box_bcs()
 end
 
 function box_case(mesh; iterations=10, output=nothing)
-    model = Physics(time=Transient(), flow=Compressible(), material=gas(), turbulence=KOmegaSST(), energy=TotalEnergy(),
+    model = Physics(flow=Compressible(), material=gas(), turbulence=KOmegaSST(), energy=TotalEnergy(),
         domain=mesh)
-    config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL(MinMod()), time_stepping=RK2()),
-        solvers=(rho=(convergence=1e-15,), k=tight(), omega=tight()),
+    config = Configuration(algorithm=Godunov(flux=Rusanov(), reconstruction=MUSCL(MinMod()), pseudo_time=LocalTimeStepping(RK2(); max_courant=0.5)),
+        solvers=(k=tight(), omega=tight()),
         schemes=(U=Schemes(), p=Schemes(), T=Schemes(), k=Schemes(), omega=Schemes()), boundaries=box_bcs(), initial=initial(true))
-    model, config, (; runtime=Runtime(; iterations, dt=LocalTimeStepping(max_courant=0.5)), output, workgroup=64, progress=false)
+    model, config, (; time=Steady(; iterations, stop_when=nothing), output, workgroup=64, progress=false)
 end
 
 # difference relative to the largest value of the whole serial field (or history)

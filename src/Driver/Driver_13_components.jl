@@ -69,7 +69,7 @@ end
 
 record!(c::ComponentRun, step) = _record_residuals!(c.log, c.model, step)
 # whether its residuals, as they now stand, are within their tolerances
-settled(c::ComponentRun) = all(((n, r),) -> r <= convergence(c.model, n), pairs(residuals(c.model)))
+settled(c::ComponentRun) = all(((n, r),) -> r <= tolerance(c.model, n), pairs(residuals(c.model)))
 
 # NEW SECTION. State
 

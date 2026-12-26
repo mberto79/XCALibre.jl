@@ -102,11 +102,11 @@ turbulent_dispersion!(Ur, alpha, ∇alpha, ::Union{Nothing,Declared{<:Laminar}},
 
 # ∇⋅(c (U_r⋅S) U_r)/V per cell, c = α(1 - α)(ρ₁ + ρ₂)/ρ on the faces: the drift stress of the mixture momentum
 function drift_stress_divergence!(mesh, vector::VectorField, alphaf, rhof, rho_sum, Urf)
-    A, n, V = mesh.faces.area, mesh.faces.normal, mesh.cell_volume
+    A, n, V = mesh.faces.area, mesh.faces.normal, mesh.cells.volume
     surface_sum!(vector, mesh) do f, s, i, j
         u, α = Urf[f], alphaf[f]
         c = α*(1 - α)*rho_sum/(rhof[f] + eps(α))
         (c*(u⋅n[f])*A[f]*s)*u
     end
-    foreach_cell(i -> vector[i] = vector[i]/V[i], vector)
+    @. vector = vector/V
 end

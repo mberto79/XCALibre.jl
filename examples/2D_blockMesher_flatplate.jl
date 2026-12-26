@@ -47,7 +47,6 @@ nu = 1e-5
 Re = velocity[1]*1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_new
     )
@@ -75,22 +74,16 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.8,
         rtol = 1e-1
     ),
     p = SolverSetup(
-        solver = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.2,
         rtol = 1e-2
     )
 )
 
-runtime = Runtime(iterations=2000)
+time = Steady(iterations=2000)
 
 # backend = CUDABackend(); workgroup = 32
 
@@ -100,4 +93,4 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = 1024)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(1000)), workgroup = 1024)) # 9.39k allocs

@@ -23,7 +23,7 @@ function _region_header(sim, r)
     (length(sim.runs) == 1 ? "" : "region $(r.region.name)
 ") * """
     mesh   $(_dims(m))D, $ncells cells, $(length(_boundaries(m))) patches: $patches
-    model  $(sim.transient ? "transient" : "steady") · $(nameof(typeof(r.algorithm.params)))
+    model  $(transient(sim) ? "transient" : "steady") · $(nameof(typeof(r.algorithm.params)))
     """
 end
 _boundaries(m) = get_boundaries(m.boundaries) # host copy on a GPU mesh
@@ -113,7 +113,7 @@ function _report!(sim)
     append!(vals, ((_logged(sim, x, n), v) for x ∈ sim.components for (n, v) ∈ _residuals_now(x.log, c.step)))
     if st.bar !== nothing
         sv = [(:iter, string(c.step))]
-        sim.transient && append!(sv, ((:dt, string(c.dt)), (:time, string(c.time))))
+        transient(sim) && append!(sv, ((:dt, string(c.dt)), (:time, string(c.time))))
         append!(sv, ((n, string(v)) for (n, v) ∈ vals))
         ProgressMeter.next!(st.bar; showvalues=sv)
     end
@@ -124,8 +124,7 @@ function _report!(sim)
 end
 
 # the steps to the last iteration or to the end time, whichever comes first
-_steps_left(sim) = min(_iterations(sim) - sim.clock.step, _steps_to(_end_time(sim.runtime), sim.clock))
-_end_time(r) = hasproperty(r, :control) && r.control !== nothing ? r.control.end_time : nothing
+_steps_left(sim) = min(sim.last_step - sim.clock.step, _steps_to(sim.end_time, sim.clock))
 _steps_to(::Nothing, c) = typemax(Int)
 _steps_to(t, c) = (n = max(t - c.time, 0)/c.dt; c.dt > 0 && n < typemax(Int)/2 ? ceil(Int, n) : typemax(Int) ÷ 2)
 
@@ -133,7 +132,7 @@ function _report_line(sim, vals)
     c = sim.clock
     io = IOBuffer()
     print(io, lpad(c.step, 7))
-    sim.transient && print(io, "  t=", @sprintf("%.4e", c.time), " dt=", @sprintf("%.3e", c.dt))
+    transient(sim) && print(io, "  t=", @sprintf("%.4e", c.time), " dt=", @sprintf("%.3e", c.dt))
     for (n, v) ∈ vals
         print(io, "  ", n, " ", @sprintf("%.3e", v))
     end

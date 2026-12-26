@@ -29,8 +29,8 @@ end
     output!(region, name, field)
 
 Marks `field` for output: the writer writes it with the results under `name`, after the fields marked
-before it. Until models declare their fields (stage 7a) the adapter marks what today's cases write;
-an algorithm adds its work fields at write time (`output_fields`).
+before it. The fields a model declares are marked by its `FieldSpec`; an algorithm adds its work fields at write time
+(`output_fields`).
 """
 output!(r::Region, name::Symbol, field) = (push!(r.register.entries, Entry(:output, name, field, false)); nothing)
 
@@ -41,7 +41,6 @@ Marks `field` (or a tuple of arrays) as state `region` carries from one step to 
 `snapshot` copies it and `restore!` puts it back. The cell and face fields of the region are restart
 data already; a component marks what else it cannot rebuild (a face flux, the running mean of a monitor).
 `oriented=true` for a face flux: its sign follows the face, so a file that reverses the face negates it.
-Until models declare their fields (stage 7a) the algorithm that allocates such a field marks it.
 """
 function restart_data!(r::Region, name::Symbol, field; oriented=false)
     known = restart_field(r, name)

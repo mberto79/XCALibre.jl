@@ -42,7 +42,7 @@ _face_conditions(::StateField, bcs) = bcs
 @inline balance_flux(face, g) = sum_fluxes(g.terms, _each(zero, g.φ[face.P]), face, g.gDiff)
 @inline function balance_flux(face::BoundaryFace, g)
     φP = g.φ[face.cell]
-    F = on_patch((bc, i) -> patch_flux(g.terms, φP, bc, BoundaryFace(face.faces, face.index, face.cell, i), g.step), g.bcs, face.index)
+    F = with_condition((bc, i) -> patch_flux(g.terms, φP, bc, BoundaryFace(face.faces, face.index, face.cell, i), g.step), g.bcs, face.index)
     something(F, _each(zero, φP))
 end
 @inline sum_fluxes(::Tuple{}, F, face, gDiff) = F
@@ -55,19 +55,20 @@ end
 @inline patch_flux(terms::Tuple, φP::Tuple, c, face, step) =
     foldl((F, t) -> _add_flux(F, patch_flux(t, c, face, step)), terms; init=_each(zero, φP))
 
-# a φ_P - b of the row a boundary law gives, each component of a vector with its own
+# a φ_P - b of the row a boundary law gives, each component of a vector with its own; what a bounded scheme takes off
+# that row is no face flux
 @inline function law_flux(terms, φP::Number, bc, r, face, i=nothing)
     a, b = _sum_terms(zero(φP), zero(φP), bc, r, terms, face, i)
-    a*φP - b
+    foldl((a, t) -> a + _bounded_part(t, face), terms; init=a)*φP - b
 end
 @inline law_flux(terms, φP::SVector, bc, r, face) =
     SVector(map(d -> law_flux(terms, φP[d.value], bc, r, face, d), (XDir(), YDir(), ZDir())))
 
-# the diagonal of a bounded scheme, -φ_P Σ_f ϕ_f over the interior faces and pairs (its boundary rows hold their own)
+# the diagonal of a bounded scheme, -φ_P Σ_f ϕ_f
 _bounded_sum!(R, term, mesh) = nothing
 function _bounded_sum!(R, term::Operator{<:Any,<:Any,<:Any,<:Divergence{<:Bounded}}, mesh)
     flux, φ, σ = term.flux, term.phi, term.sign
-    surface_sum!((f, s, i, j) -> -σ*s*flux[f]*φ[i], R, mesh; init=identity, boundary=nothing,
+    surface_sum!((f, s, i, j) -> -σ*s*flux[f]*φ[i], R, mesh; init=identity,
         pair=s -> -_bounded_part(term, s)*φ[own_cell(s)])
 end
 
@@ -89,12 +90,11 @@ end
 
 # what an equation with an explicit integrator keeps: φⁿ (the unknown itself when a single stage reads it), the residual
 # and the face fluxes, both work of the region its equations share
-struct Stepper{I,W,F,S}
+struct Stepper{I,W,F}
     integrator::I
     start::W
     residual::W
     fluxes::F
-    setup::S # solver settings: what a steady run takes as converged
 end
 
 """
@@ -112,8 +112,8 @@ the first, with the clock at its time, to update what the terms read (face fluxe
 `dt` may be an array with the time step of each cell. The density of `Time(ρ, φ)` is linear over the step, from its old level
 to its value now, so a uniform φ stays uniform when the mass fluxes satisfy continuity.
 
-Returns the `SolveStats` of the step, one per component, `initial_residual` the root mean square of the residual at
-the start; a step whose residual is not finite is not taken.
+Returns the `SolveStats` of the step, one per component, `initial_residual` the norm of the residual at the start relative to
+that of ρVφ/Δt; a step whose residual is not finite is not taken.
 """
 advance!(e::Equation; kw...) = advance!(() -> nothing, e; kw...)
 function advance!(between, e::Equation; dt=e.clock.dt)
@@ -141,7 +141,7 @@ function _advance!(s::Stepper, between, e, dt)
             k == 1 || foreach(∇φ -> ∇φ.kept[] && grad!(∇φ), e.gradients) # the last stage changed φ, not its owner
             residual!(s.residual, e; buffer=s.fluxes)
             if k == 1
-                stats = _advance_stats(rms(solved_groups(s.residual, length(stats)), m), e, t0)
+                stats = _advance_stats(relative_residuals(s.residual, e, dt, m), e, t0)
                 all(r -> isfinite(r.initial_residual), stats) || break
             end
             limit = _clamps(e.bounds)
@@ -168,11 +168,19 @@ end
 @inline _limited((lo, hi)::Tuple, x::Number) = clamp(x, oftype(x, lo), oftype(x, hi))
 @inline _limited(limits::Tuple, x::Tuple) = map(_limited, limits, x)
 
-# the root mean square over the cells of every rank of each group of components, in one reduction
-function rms(groups, mesh)
-    sums = global_sum([map(g -> sum(x -> plain(sum(abs2, owned(mesh, x))), g), groups)..., n_owned_cells(mesh)], mesh)
-    ntuple(k -> sqrt(sums[k]/sums[end]), length(groups))
+# ‖R‖/‖ρVφ/Δt‖ over the cells of every rank, for each solved component or quantity: the rate of change the residual asks for
+# relative to that which would remove φ in one step
+function relative_residuals(R, e, dt, m)
+    φ, ρ = e.unknown, _values(e.levels.term.flux, m)
+    V, Δt = owned(m, m.cell_volume), dt isa Number ? dt : owned(m, dt)
+    content(x) = plain(sum(Broadcast.instantiate(Broadcast.broadcasted((ρ, x, V, Δt) -> abs2(ρ*x*V/Δt), ρ, owned(m, x), V, Δt))))
+    n = length(e.stats)
+    norms = global_sum([(sum(x -> plain(sum(abs2, owned(m, x))), g) for g ∈ solved_groups(R, n))...,
+        (sum(content, g) for g ∈ solved_groups(φ, n))...], m)
+    ntuple(k -> _scaled_residual(sqrt(norms[k]), sqrt(norms[n+k])), n)
 end
+_values(ρ::ConstantScalar, mesh) = ρ.values
+_values(ρ, mesh) = owned(mesh, ρ)
 # what the statistics of an equation are of: its `n` solved components, or the quantities of a state
 solved_groups(R, n) = map(tuple, parts(R)[1:n])
 solved_groups(R::StateField, n) = map(parts, values(R.fields))

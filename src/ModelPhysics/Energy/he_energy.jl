@@ -54,15 +54,13 @@ slot(::HeEnergy) = AfterCorrection()
 function setup(m::HeEnergy, state)
     (; he, T, K, S_he, keff, rho, mdotf, region) = state
     (; schemes, boundaries) = region.numerics
-    isnothing(region.numerics.solvers.he.limit) || throw(Removed08("solvers.he = SolverSetup(limit=(Tmin, Tmax))",
-        "give the temperature limits to the energy model, `$(nameof(typeof(m)))(T_limits=(Tmin, Tmax))`"))
     msh = mesh(region)
     divK = ScalarField(msh)
     dKdt = ScalarField(msh)
     Phi = ScalarField(msh) # viscous heating: ∇·(τeff·U) for h, τeff:∇U for e
-    g = _total_gradient(m, schemes.he, he, K, msh, region, boundaries.he)
+    g = _total_gradient(m, schemes.T, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
-        Time(rho, he) + _he_convection(schemes.he.divergence, mdotf, he, g) - Laplacian(keff, he)
+        Time(rho, he) + _he_convection(schemes.T.divergence, mdotf, he, g) - Laplacian(keff, he)
         == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
     rates = _energy_rates(m, energy_eqn.levels.term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
@@ -180,7 +178,7 @@ energy_variable(::HeEnergy) = :he
 """
     EnergyOf(energy, material)
 
-The energy-model variable of a temperature, `EnergyOf(e, gas)(T)`: what a `FixedTemperature` on `he` gives its face.
+The variable of the energy model `e` at a temperature, `EnergyOf(e, gas)(T)`.
 """
 struct EnergyOf{E,M}
     energy::E
@@ -250,16 +248,15 @@ _he_convection(scheme, mdotf, he, g) = Divergence(scheme, mdotf, he, g.h)
 # K between two cells with the face weights of the he matrix; its correction is that of h + K less that of h, so
 # h ≫ K cancels no digits of K
 kinetic_face!(mesh, Kf, K, he, ::Nothing, mdotf, s) = interior_face_values!(mesh, Kf) do face, f, P, N
-    sf = matrix_scheme(s, face)
-    _kinetic_value(sf, face, mdotf[f], K, P, N, () -> face_correction(sf, face, mdotf[f], CellPair(K, nothing, P, N)))
+    _kinetic_value(s, face, mdotf[f], K, P, N, () -> face_correction(s, face, mdotf[f], CellPair(K, nothing, P, N)))
 end
 function kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
     grad!(g)
     H, ∇H, ∇h = Pointwise(+, he, K), Pointwise(+, g.h.result, g.K.result), g.h.result
     interior_face_values!(mesh, Kf) do face, f, P, N
-        F, sf = mdotf[f], matrix_scheme(s, face)
-        _kinetic_value(sf, face, F, K, P, N,
-            () -> face_correction(sf, face, F, CellPair(H, ∇H, P, N)) - face_correction(sf, face, F, CellPair(he, ∇h, P, N)))
+        F = mdotf[f]
+        _kinetic_value(s, face, F, K, P, N,
+            () -> face_correction(s, face, F, CellPair(H, ∇H, P, N)) - face_correction(s, face, F, CellPair(he, ∇h, P, N)))
     end
 end
 @inline function _kinetic_value(s, face, F, K, P, N, correction)

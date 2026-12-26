@@ -36,8 +36,8 @@ struct Compressible <: AbstractCompressible end
 """
     VOF(; gravity)
 
-Two immiscible phases with one velocity, the interface captured by the volume fraction `alpha` of the first
-phase of the `TwoPhaseMixture`; solves `p_rgh`, the pressure without the hydrostatic part, with gravity
+Two immiscible phases with one velocity, the interface captured by the volume fraction `alpha` of the
+`tracked` phase of the `TwoPhaseMixture`; solves `p_rgh`, the pressure without the hydrostatic part, with gravity
 `gravity` (a 3-vector).
 """
 struct VOF{G} <: AbstractMultiphase
@@ -54,7 +54,7 @@ units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 """
     DriftFlux(; diameter=1e-3, gravity)
 
-Two phases with one mixture velocity and the slip of the dispersed phase (second of the `TwoPhaseMixture`)
+Two phases with one mixture velocity and the slip of the dispersed phase (the one the `TwoPhaseMixture` does not track)
 from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`.
 """
 struct DriftFlux{T,G} <: AbstractMultiphase
@@ -65,26 +65,22 @@ DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, SVector{3}(float
 units(::Type{<:DriftFlux}) = (diameter=SI.distance, gravity=SI.acceleration)
 
 """
-    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard")
+    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, wetting_mode="hard")
 
 A thin liquid film on a surface: owns the film velocity `U` and its height `h`. `sigma` surface tension,
 `beta` and `theta_m` the contact-line model, `wetting_mode` one of "hard", "smooth", "allwet".
 """
-struct EFM{S,H,L,B,A,G,C,W} <: AbstractFlow
+struct EFM{S,H,B,A,G,W} <: AbstractFlow
     sigma::S
     h_crit::H
-    h_floor::L
     beta::B
     theta_m::A
     gravity::G
-    capillary_dt::C
     wetting_mode::W
 end
-EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), h_floor=InSI(1e-15), capillary_dt=InSI(Inf), wetting_mode="hard") =
-    EFM(float(sigma), h_crit, h_floor, float(beta), float(theta_m), SVector{3}(float.(gravity)), capillary_dt,
-        _efm_wetting_mode(wetting_mode))
-units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, h_floor=SI.distance, gravity=SI.acceleration,
-    capillary_dt=SI.time)
+EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), wetting_mode="hard") =
+    EFM(float(sigma), h_crit, float(beta), float(theta_m), SVector{3}(float.(gravity)), _efm_wetting_mode(wetting_mode))
+units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, gravity=SI.acceleration)
 
 """
     RigidRotation(omega, axis; origin=(0, 0, 0))

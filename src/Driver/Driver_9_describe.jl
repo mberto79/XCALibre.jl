@@ -11,7 +11,7 @@ ranks; the mesh; the models, algorithm, schemes, solvers and boundary conditions
 parameters; each field with its type, location (`"cell"`, `"node"`, `"face"` or `"uniform"`), the equation that
 solves it (`solved`, `nothing` for a derived field), the bounds that equation keeps, whether it is
 written, and its smallest and largest value now; the bound equations, the monitors and the run
-settings (runtime, stops, output, checkpoints, restart, the case directory relative to the working
+settings (`time`, stops, output, checkpoints, restart, the case directory relative to the working
 directory). With several regions the mesh, models, numerics, fields, equations and monitors are those of each, in `regions`
 under its name. Works before `run!`. A run with output on writes it at its start as `case.json` in the
 case directory. Collective on a distributed mesh: call it on every rank.
@@ -27,13 +27,13 @@ function describe(sim::Simulation)
     parts = map(r -> _describe_region(sim, r), sim.runs)
     Description((; xcalibre=(version=_version(), commit=is_report_rank(m) ? _commit() : nothing), julia=string(VERSION),
         backend=string(nameof(typeof(_get_backend(_mesh(sim))))),
-        threads=Threads.nthreads(), ranks=n_ranks(m), transient=sim.transient, outer_loops=sim.outer_loops,
+        threads=Threads.nthreads(), ranks=n_ranks(m), transient=transient(sim),
         (length(parts) == 1 && isempty(sim.components) ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
             interfaces=[_describe_interface(i) for i ∈ sim.interfaces], components=NamedTuple(c.name => _describe_component(c) for c ∈ sim.components),
             monitors=[_data(s.given) for s ∈ sim.monitors if s.owner === sim]))...,
-        run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
+        run=(time=_data(sim.time), stop_at=_data(sim.stop_at), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
-            step=sim.clock.step, time=sim.clock.time)))
+            step=sim.clock.step, clock_time=sim.clock.time)))
 end
 
 _describe_interface(i) = (; i.name, sides=[NamedTuple{(:region, :patch)}(place(s)) for s ∈ i.sides], law=_data(i.law), i.log.rtol)
@@ -100,6 +100,7 @@ _data(x::Union{Function,Module}, d) = string(nameof(x))
 _data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? string(x) : string(nameof(typeof(x)))
 _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
+_data(s::Settings, d) = _data(getfield(s, :entries), d) # as the case gives them
 _data(x::Declared, d) = _data(x.params, d) # the description, not its fields
 _data(::Val{x}, d) where x = string(x)
 _data(r::Recorded, d) = (; _record(_data(r.monitor, d))..., every=_data(r.every), start=_data(r.start), stop=_data(r.stop),

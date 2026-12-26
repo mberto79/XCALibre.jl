@@ -24,7 +24,6 @@ pressure = 110000
 Pr = 0.7
 
 model = Physics(
-    time = Steady(),
     flow = WeaklyCompressible(), material = IdealGas(
         nu = nu,
         cp = cp,
@@ -46,8 +45,8 @@ boundaries = (
             Dirichlet(:outlet, pressure),
             Slip(:walls)
         ],
-        he = [
-            FixedTemperature(:inlet, temp),
+        T = [
+            Dirichlet(:inlet, temp),
             Zerogradient(:outlet),
             Slip(:walls)
         ]
@@ -55,24 +54,16 @@ boundaries = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.6,
         rtol = 1e-3,
     ),
     p = SolverSetup(
         solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.2,
-        limit = (1000.0, 1000000.0),
         rtol = 1e-3,
     ),
-    he = SolverSetup(
+    T = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.2,
         rtol = 1e-2,
     )
@@ -81,12 +72,12 @@ solvers = (
 schemes = (
     U = Schemes(divergence=Bounded(Upwind())),
     p = Schemes(),
-    he = Schemes(divergence=Bounded(Upwind()))
+    T = Schemes(divergence=Bounded(Upwind()))
 )
 
-runtime = Runtime(iterations=1000)
+time = Steady(iterations=1000, stop_when=Converged(1e-8))
 
 config = Configuration(;
-    solvers, schemes, boundaries, initial = (U = [0.0, 0.0, 0.0], p = pressure, T = temp))
+    algorithm = CSIMPLE(p_limits=(1000.0, 1000000.0)), solvers, schemes, boundaries, initial = (U = [0.0, 0.0, 0.0], p = pressure, T = temp))
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(500)), workgroup = workgroup))

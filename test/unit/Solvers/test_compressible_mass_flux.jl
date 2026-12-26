@@ -10,7 +10,6 @@ function compression_corner_conservation(iterations=1000)
     U_inf = 2*sqrt(gamma*R*T_inf)
 
     model = Physics(
-        time = Steady(),
         flow = Compressible(), material = IdealGas(nu=0.0, cp=cp, gamma=gamma, kappa = PrandtlNumber(0.7)),
         energy = SensibleEnthalpy(Tref=0.0, T_limits=(800.0, 3000.0)),
         domain = mesh
@@ -21,23 +20,23 @@ function compression_corner_conservation(iterations=1000)
             Slip(:wall)],
         p = [Dirichlet(:inlet, p_inf), Zerogradient(:outlet), Zerogradient(:top),
             Zerogradient(:wall)],
-        he = [FixedTemperature(:inlet, T_inf), Zerogradient(:outlet),
+        T = [Dirichlet(:inlet, T_inf), Zerogradient(:outlet),
             Zerogradient(:top), Zerogradient(:wall)]
         )
 
-    solver(relax, limit) = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=relax,
-        limit=limit, rtol=0.0, atol=1e-2)
+    solver(relax) = SolverSetup(
+        solver=Bicgstab(), relax=relax,
+        rtol=0.0, atol=1e-2)
     solvers = (
-        U = solver(0.7, nothing), p = solver(0.3, (0.5*p_inf, 5*p_inf)), he = solver(0.3, nothing))
+        U = solver(0.7), p = solver(0.3), T = solver(0.3))
     schemes = (
-        U = Schemes(divergence=Bounded(Upwind())), p = Schemes(divergence=Upwind()),
-        he = Schemes(divergence=Bounded(Upwind())))
+        U = Schemes(divergence=Bounded(Upwind())), p = Schemes(),
+        T = Schemes(divergence=Bounded(Upwind())))
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=boundaries,
+        algorithm=CSIMPLE(p_limits=(0.5*p_inf, 5*p_inf)), solvers=solvers, schemes=schemes, boundaries=boundaries,
         initial = (U = [U_inf, 0.0, 0.0], p = p_inf, T = T_inf))
 
-    sim = run!(Simulation(model, config; runtime = Runtime(iterations=iterations), output = nothing, workgroup = 1024, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time = Steady(iterations=iterations, stop_when=Converged(1e-10)), output = nothing, workgroup = 1024, overwrite = true, progress = false))
 
     U, p = sim[:U], sim[:p]
     T = sim[:T].values

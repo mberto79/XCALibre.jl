@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_harmonic!, face_flux!, flux!
+export interpolate!, interpolate_harmonic!, interpolate_weighted!, face_flux!, flux!
 export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
@@ -166,6 +166,10 @@ end
 interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField) = face_term!(mesh, phif, _harmonic, phi; partner=identity)
 # in series over the two distances to the face, w that of N over their sum
 @inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; w = face.weight; (a*b)/(w*a + (1 - w)*b))
+
+# (w_P φ_P + w_N φ_N)/(w_P + w_N), zero where the cell weights `w` vanish
+interpolate_weighted!(mesh, phif::FaceScalarField, phi, w) = face_term!(mesh, phif, _weighted, phi, w; partner=identity)
+@inline _weighted(face, φ, w) = ((; P, N) = face; (φ[P]*w[P] + φ[N]*w[N])/(w[P] + w[N] + eps(typeof(w[P]))))
 
 # NEW SECTION: the flux of face values
 

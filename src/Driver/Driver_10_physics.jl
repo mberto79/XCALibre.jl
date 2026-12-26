@@ -9,10 +9,10 @@ _model(d::Declared) = (d.params,)
 _flow(f) = f !== nothing && prescribed(params(f)) ? _model(f) : ()
 
 """
-    default_algorithm(physics)
+    default_algorithm(physics, time)
 
-The algorithm of a case that names none: asked of the flow, then the energy model, for the time model of
-`physics`; `ModelLoop()` when only `models=` is given.
+The algorithm of a case that names none, for a run of `time`: asked of the flow, then the energy model; `ModelLoop()` when only
+`models=` is given.
 """
-default_algorithm(m::Physics) = something(default_algorithm(params(m.flow), m.time),
-    default_algorithm(params(m.energy), m.time), isempty(m.models) ? nothing : ModelLoop(), Some(nothing))
+default_algorithm(m::Physics, time) = something(default_algorithm(params(m.flow), time),
+    default_algorithm(params(m.energy), time), isempty(m.models) ? nothing : ModelLoop(), Some(nothing))

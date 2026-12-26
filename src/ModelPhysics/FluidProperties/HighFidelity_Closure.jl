@@ -1,6 +1,3 @@
-_eos_wrapper(fluid::Union{H2,H2_para}, T, P) = EOS_wrapper_H2(fluid, T, P)
-_eos_wrapper(fluid::N2, T, P) = EOS_wrapper_N2(fluid, T, P)
-
 _mu_high_fidelity(fluid::Union{H2,H2_para}, T, rho) = mu_high_fidelity_H2(T, rho)
 _mu_high_fidelity(fluid::N2, T, rho) = mu_high_fidelity_N2(T, rho)
 
@@ -16,7 +13,7 @@ the same above the critical temperature), and `sigma`, `L_vap` and `T_sat`.
 """
 function (eos::HelmholtzEnergy)(T, p)
     # specific energies in kJ, which the conductivity takes
-    rho, cv, cp, kT, kT_ref, u, h, s, beta, L_vap, T_sat = _eos_wrapper(eos.name, T, p)
+    rho, cv, cp, kT, kT_ref, u, h, s, beta, L_vap, T_sat = EOS_wrapper(eos.name, T, p, helmholtz_constants(eos.name, typeof(T)))
     mu = _mu_high_fidelity.(Ref(eos.name), T, rho) # μPa s
     k = _thermal_conductivity.(Ref(eos.name), rho, T, cp, cv, kT, kT_ref, mu)
     (; rho, cv=1000cv, cp=1000cp, u=1000u, h=1000h, s=1000s, beta, mu=1e-6mu, k, sigma=calculate_surface_tension(eos.name, T),
@@ -35,9 +32,11 @@ surface tension. `HelmholtzEnergy(name=fluid)(T, p)` gives the boiling temperatu
 """
 function TwoPhaseMixture(fluid::HelmholtzEnergyFluid; p)
     eos = HelmholtzEnergy(name=fluid)
-    (; T_sat) = eos(0.98*get_surface_tension_properties(fluid).T_c, p)
-    T_sat > 0 || throw(ArgumentError("TwoPhaseMixture($(nameof(typeof(fluid)))()): no saturation at p = $p Pa"))
+    (; T_c, p_triple, p_c) = helmholtz_constants(fluid, Float64)
+    p_triple < p < p_c || throw(ArgumentError("TwoPhaseMixture($(nameof(typeof(fluid)))()): no saturation at p = $p Pa, " *
+        "outside the pressures of its triple and critical points, $p_triple and $p_c Pa"))
+    (; T_sat) = eos(0.98T_c, p)
     (; rho, mu, cp, k, sigma) = eos(T_sat, p)
     liquid, vapour = map(i -> Newtonian(; rho=rho[i], mu=mu[i], cp=cp[i], kappa=k[i]), (1, 2))
-    TwoPhaseMixture(; sigma, liquid, vapour)
+    TwoPhaseMixture(; tracked=:liquid, sigma, liquid, vapour)
 end

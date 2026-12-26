@@ -106,19 +106,10 @@ end
     _add_flux(diffusive_flux(term.flux[s.face.id], term.phi, s), _explicit_sum(term.grad, term, s, cells, faces))
 end
 
-# the scheme of a pair's matrix rows: those with a correction, but LUSTLU, take LUST or Upwind as on boundary faces
-@inline pair_scheme(s::Union{Linear,Upwind,LUST,LUSTLU}) = s
-@inline pair_scheme(::LUSTDC) = LUST()
-@inline pair_scheme(::ConvectionScheme) = Upwind()
-@inline pair_scheme(b::Bounded) = Bounded(pair_scheme(b.scheme))
-# the scheme whose face value the matrix balances at `face`
-@inline matrix_scheme(s, face) = s
-@inline matrix_scheme(s, ::ConnectionFace) = pair_scheme(s)
-
 # the rows of an interior face: both sides take the flux out of the owning cell, a bounded scheme's diagonal and the
 # correction their own share of it
 @inline function pair_terms(term::Operator{F,P,I,<:Divergence}, s, w) where {F,P,I}
-    scheme = pair_scheme(term.type.scheme)
+    scheme = term.type.scheme
     flux = term.flux[s.face.id]
     ϕ = term.sign*flux
     ap, bp = _pair_row!(s, w, pair_coefficients(term, s)...)
@@ -131,7 +122,7 @@ end
 # (a_P, a_C) of a pair, a_P φ_P + a_C φ_C its convective flux out of the owning cell P
 @inline function pair_coefficients(term, s)
     flux = term.flux[s.face.id]
-    wP, wN = face_weights(pair_scheme(term.type.scheme), s.face, flux)
+    wP, wN = face_weights(term.type.scheme, s.face, flux)
     ϕ = term.sign*flux
     ϕ*wP, ϕ*wN
 end
@@ -148,6 +139,8 @@ end
 @inline _bounded_part(t, s) = zero(eltype(getfield(s.face, :faces).area))
 @inline _bounded_part(t::Operator{F,P,I,<:Divergence{<:Bounded}}, s) where {F,P,I} =
     (ϕ = t.sign*t.flux[s.face.id]; s.owning ? ϕ : -ϕ)
+@inline _bounded_part(t, face::BoundaryFace) = zero(eltype(getfield(face, :faces).area))
+@inline _bounded_part(t::Operator{F,P,I,<:Divergence{<:Bounded}}, face::BoundaryFace) where {F,P,I} = t.sign*t.flux[face.index]
 
 @inline face_flux(term::Operator{F,P,I,<:Laplacian}, face::ConnectionFace, gDiff) where {F,P,I} =
     term.sign*face_flux(term, PairSide(face, true), getfield(face, :cells), getfield(face, :faces))

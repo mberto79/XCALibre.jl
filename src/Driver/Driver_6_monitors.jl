@@ -328,7 +328,7 @@ function _series_io!(s, sim, names)
     s.append = true
     position(s.io) == 0 || return s.io
     units = row_units(s.monitor)
-    _series_header(s.io, s.given.format, (_label(:time, sim.transient ? SI.time : nothing), (_label(n, get(units, n, nothing)) for n ∈ names)...))
+    _series_header(s.io, s.given.format, (_label(:time, transient(sim) ? SI.time : nothing), (_label(n, get(units, n, nothing)) for n ∈ names)...))
     s.io
 end
 
@@ -349,7 +349,7 @@ end
 # the monitors a stop reads keep their rows; a stop naming no monitor is refused when the simulation is built
 function _watch!(monitors, stops)
     for c ∈ stops
-        c isa Union{Converged{Symbol},Below} || continue
+        c isa Union{Settled,Below} || continue
         i = findfirst(s -> monitor_name(s) == String(c.monitor), monitors)
         i === nothing && throw(ArgumentError("stop_when: no monitor named $(c.monitor); the monitors are " *
             join((monitor_name(s) for s ∈ monitors), ", ")))
@@ -358,10 +358,10 @@ function _watch!(monitors, stops)
     nothing
 end
 
-# whether a stop is met: the residuals (Converged()) or the series of a monitor
-met(::Converged{Nothing}, sim) = all(r -> converged(r.log), sim.runs) && all(i -> converged(i.log), sim.interfaces) &&
+# whether a stop is met: the residuals or the series of a monitor
+met(c::Converged, sim) = all(r -> converged(r.log, c), sim.runs) && all(i -> converged(i.log), sim.interfaces) &&
     all(settled, sim.components)
-function met(c::Converged{Symbol}, sim)
+function met(c::Settled, sim)
     v = _column(sim, c)
     length(v) >= c.window || return false
     w = @view v[end-c.window+1:end]

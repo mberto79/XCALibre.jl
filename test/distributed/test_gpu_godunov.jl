@@ -13,7 +13,7 @@ include(joinpath(@__DIR__, "godunov_case.jl"))
 
 backend = CUDABackend()
 bind_device!(backend; comm)
-kw = (iterations=30, dt=LocalTimeStepping(max_courant=0.8, start_courant=0.2, ramp=10))
+kw = (iterations=30, pseudo_time=LocalTimeStepping(RK2(); max_courant=0.8, start_courant=0.2, ramp=10))
 
 gmesh = rank == 0 ? cylinder_mesh() : nothing
 dm = distribute(gmesh; comm=comm)

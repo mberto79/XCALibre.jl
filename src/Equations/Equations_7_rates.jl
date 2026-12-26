@@ -20,8 +20,8 @@ The rate dq/dt of a scalar or vector quantity read explicitly (dp/dt in an energ
 the rate at tⁿ⁺ᵅᵐ from q at tⁿ⁺ᵅᶠ, c(q - qⁿ)/Δt + (1 - α_m/γ)(dq/dt)ⁿ (2(q - qⁿ)/Δt under Crank-Nicolson). `rate(q; ...)` binds `q` and its old levels in `region`, evaluated by `ddt!(r)`;
 `rate(; ...)` is a derived rate, evaluated by `ddt!(r, q, q0)`. The driver keeps the levels; a steady run keeps none.
 """
-rate(q; region, result) = (s = region.numerics.time; Rate(s, _bound(s, q, region)..., result, _rate_history(s, region, result), region.clock))
-rate(; region, result) = (s = region.numerics.time; Rate(s, nothing, nothing, result, _rate_history(s, region, result), region.clock))
+rate(q; region, result) = (s = _time_scheme(region); Rate(s, _bound(s, q, region)..., result, _rate_history(s, region, result), region.clock))
+rate(; region, result) = (s = _time_scheme(region); Rate(s, nothing, nothing, result, _rate_history(s, region, result), region.clock))
 
 _bound(s, q, region) = (q, ntuple(k -> old(region, q, k), previous_levels(s)))
 _bound(::SteadyState, q, region) = (nothing, nothing)

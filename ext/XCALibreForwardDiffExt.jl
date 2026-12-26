@@ -113,13 +113,13 @@ solve_transpose!(mesh, ::DualEqn, args...) = throw(ArgumentError(
 function adjoint_gradient(case, objective, p::AbstractVector; passes=1000)
     # one tag for every case: that of a closure would compile the case again for each
     config = ForwardDiff.GradientConfig(adjoint_gradient, p)
-    dual = case(eltype(config.duals).(p)) # before the run: a new case ends the PETSc solvers of the last one
     e = linear_equation(run!(case(p)))
     φ, λ = e.unknown, zero(e.unknown)
     assemble_system!(e; relaxation=nothing)
     check_solved(e)
     g = objective_derivative(objective, φ, e.mesh, p)
     v = direction(sin, e)
+    dual = case(eltype(config.duals).(p))
     Jv = residual_derivative(linear_equation(dual, e.clock), φ, v)
     if matrix_is_derivative(e, v, Jv)
         s = unit_scale(field_norm(e, _b(e.eqn, nothing)), field_norm(e, g))

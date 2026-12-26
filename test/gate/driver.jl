@@ -24,6 +24,7 @@ barrier() = is_distributed(TB) && D.MPI.Barrier(TB.comm)
 same_everywhere(x) = !is_distributed(TB) || allequal(D.MPI.Allgather(x, TB.comm))
 # one directory for every rank: STOP files and decomposed output
 temperature(tb, sim) = host_cells(tb, sim.region.domain, sim[:T])
+live_solvers(name) = !is_distributed(TB) ? 0 : count(h -> h.name == name, Base.get_extension(XCALibre, :XCALibrePETScExt)._handles(TB.comm))
 region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
 
 # NEW SECTION: run!, step! and continuation
@@ -53,6 +54,17 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     @test sim.clock.step == 20 && length(sim.log.T.initial_residual) == 20 && temperature(TB, sim) == ref
     run!(sim)
     @test sim.clock.step == 20 && sim.status === :max_iterations
+
+    # cases made after one do not end its solvers, on ranks PETSc's; those of dropped ones go
+    first = start_run!(bound(heat(TB)))
+    step!(first)
+    live = map(_ -> (run!(bound(heat(TB; iterations=1))); live_solvers("T")), 1:4)
+    while first.status === :running
+        step!(first)
+    end
+    finish!(first)
+    @test first.clock.step == 20 && temperature(TB, first) == ref
+    @test live[4] ≤ live[2] # not one more for every case
 
     # a new case starts from the fields of a finished one
     model, config, kw = heat(TB)

@@ -14,7 +14,7 @@ import XCALibre.Multithread: value_type
 # 0.5 (Julia 1.12+) returns outputs instead of filling Refs and takes Strings for C strings;
 # 0.4 serves Julia 1.10. Drop the 0.4 branch once Julia 1.12 is the floor.
 const _V05 = pkgversion(PETSc) >= v"0.5"
-const _destroy! = _V05 ? PETSc.destroy! : PETSc.destroy
+_destroy!(x) = (_V05 ? PETSc.destroy! : PETSc.destroy)(x)
 
 if _V05
     _petsc_has_pkg(petsclib, pkg) = LibPETSc.PetscHasExternalPackage(petsclib, pkg)
@@ -213,35 +213,81 @@ function _gpu_comm!(petsclib, opts, comm)
     nothing
 end
 
-# one live solver per equation of a region per process: a new wrap of it ends the previous run's
-# solver, and every rank wraps in the same order, so the collective destroys match
-const _LIVE = Dict{String,Any}()
+# NEW SECTION: lifetime
 
-PETScSolver(eqn, dmesh::DistributedMesh, setup; kwargs...) = PETScSolver(_A(eqn), dmesh, setup; kwargs...)
-function PETScSolver(A::AbstractMatrix, dmesh::DistributedMesh, setup; label="", kwargs...)
-    name = _in_region(label)
-    isempty(label) || _release!(pop!(_LIVE, name, nothing))
-    s = _with_julia_signals(() -> _petsc_solver(A, dmesh, setup; label, kwargs...))
-    isempty(label) || (_LIVE[name] = s)
+# the PETSc objects of a solver. Destroying them is collective, and each rank's garbage collector drops the solver at
+# a time of its own: its finalizer only marks them, and the next solver made on the communicator destroys those that
+# every rank has dropped
+mutable struct _Handles{PL,TK,TM,TV}
+    petsclib::PL
+    name::String
+    ksp::TK
+    A::TM
+    x::TV
+    b::TV
+    vectors::NTuple{5,LibPETSc.CVec}
+    op::Ptr{Cvoid}
+    inner::Ptr{Cvoid}
+    @atomic dropped::Bool
+end
+
+const _HANDLES = Vector{_Handles}[] # one record for each communicator, in the order the solvers were made
+const _RECORD = Ref{Union{Nothing,Cint}}(nothing) # the attribute of a communicator that numbers its record: freed with it, where a handle is reused
+const _LIVE_CASES = 2 # solvers of one equation alive before the garbage collector is run to look for dropped ones
+
+function _track!(s, name, comm)
+    h = _Handles(s.petsclib, name, s.ksp, s.A, s.x, s.b, ntuple(_ -> LibPETSc.CVec(C_NULL), 5), C_NULL, C_NULL, false)
+    push!(_handles(comm), h)
+    finalizer(s.stop) do c # some of its vectors are made during the solves
+        h.vectors, h.op, h.inner = (c.dinv, c.bs, c.w, c.t, c.p), c.op, c.inner
+        @atomic h.dropped = true
+    end
     s
 end
-_in_region(label) = (r = XCALibre.Solve.SOLVER_REGION[]; r === :main ? label : "$r.$label")
 
-_release!(::Nothing) = nothing
-function _release!(s)
-    isnothing(s.ksp.opts) || _destroy!(s.ksp.opts)
-    foreach(_destroy!, (s.ksp, s.A, s.x, s.b))
-    c = s.stop
-    foreach(v -> _vec_destroy(s.petsclib, getfield(c, v)), (:dinv, :bs, :w, :t, :p))
-    c.inner == C_NULL || _petsc_ok(s, :PCDestroy, Ref(c.inner))
-    c.op == C_NULL || _petsc_ok(s, :MatDestroy, Ref(c.op))
+function _destroy_dropped!(name, comm)
+    handles = _handles(comm)
+    isempty(handles) && return
+    count(h -> h.name == name, handles) ≥ _LIVE_CASES && GC.gc()
+    dropped = MPI.Allreduce([@atomic(h.dropped) for h ∈ handles], &, comm)
+    gone = handles[dropped]
+    deleteat!(handles, dropped)
+    foreach(_destroy!, gone)
 end
+
+function _handles(comm)
+    if isnothing(_RECORD[])
+        key = Ref{Cint}()
+        MPI.API.MPI_Comm_create_keyval(MPI.API.MPI_COMM_NULL_COPY_FN[], MPI.API.MPI_COMM_NULL_DELETE_FN[], key, C_NULL)
+        _RECORD[] = key[]
+    end
+    n = MPI.unsafe_get_attr(comm, _RECORD[])
+    isnothing(n) || return _HANDLES[Int(n)]
+    push!(_HANDLES, _Handles[])
+    MPI.API.MPI_Comm_set_attr(comm, _RECORD[], Ptr{Cvoid}(length(_HANDLES)))
+    _HANDLES[end]
+end
+
+function _destroy!(h::_Handles)
+    isnothing(h.ksp.opts) || _destroy!(h.ksp.opts)
+    foreach(_destroy!, (h.ksp, h.A, h.x, h.b))
+    foreach(v -> _vec_destroy(h.petsclib, v), h.vectors)
+    h.inner == C_NULL || _petsc_ok(h, :PCDestroy, Ref(h.inner))
+    h.op == C_NULL || _petsc_ok(h, :MatDestroy, Ref(h.op))
+end
+
+PETScSolver(eqn, dmesh::DistributedMesh, setup; kwargs...) = PETScSolver(_A(eqn), dmesh, setup; kwargs...)
+function PETScSolver(A::AbstractMatrix, dmesh::DistributedMesh, setup; label="", comm=getfield(dmesh, :comm), kwargs...)
+    name = _in_region(label)
+    _destroy_dropped!(name, comm)
+    _track!(_with_julia_signals(() -> _petsc_solver(A, dmesh, setup; label, comm, kwargs...)), name, comm)
+end
+_in_region(label) = (r = XCALibre.Solve.SOLVER_REGION[]; r === :main ? label : "$r.$label")
 
 # float_type/nzval: a MixedF32 solve selects the Float32 PETSc library and assembles
 # from a Float32 copy of the matrix values; fields stay in the mesh's float type. The rows of a cell are `block`
 # consecutive ones, its unknowns
-function _petsc_solver(A, dmesh::DistributedMesh, setup; block=1,
-        comm=getfield(dmesh, :comm), petsc_options="", label="", float_type=value_type(dmesh),
+function _petsc_solver(A, dmesh::DistributedMesh, setup; comm, block=1, petsc_options="", label="", float_type=value_type(dmesh),
         nzval=nothing, report=true)
     petsc_options = _options_for(petsc_options, label)
     part = dmesh.partition
@@ -755,7 +801,7 @@ end
 # x and b borrow the field and the right-hand side for the solve only; b's owner is the equation,
 # which outlives every solve
 function _with_placed(f, s::XPETScSolver, x)
-    GC.@preserve x begin
+    GC.@preserve x s begin # the KSP holds a bare pointer to s.stop
         _vec_call(s.place, s.x, _raw_ptr(x))
         _vec_call(s.place, s.b, s.bptr[])
         try
@@ -791,7 +837,7 @@ function restore_state!(s::XPETScSolver, data::NamedTuple)
     _ptr_call(_petsc_sym(s.petsclib, :KSPGetPC), s.ksp.ptr, pc) == 0 || error("PETSc: KSPGetPC failed")
     LibPETSc.KSPSetReusePreconditioner(s.petsclib, s.ksp, LibPETSc.PETSC_FALSE)
     _sync(s.sync)
-    ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[]) == 0 || error("PETSc: PCSetUp failed")
+    GC.@preserve(s, ccall(_petsc_sym(s.petsclib, :PCSetUp), Cint, (Ptr{Cvoid},), pc[])) == 0 || error("PETSc: PCSetUp failed")
     nothing
 end
 

@@ -14,7 +14,7 @@ end
 @inline step_alphas(s::AlphaScheme, step) = step.history < 2 ? (o = one(step.dt); (o, o, o)) : alphas(s, typeof(step.dt))
 
 keeps_rate(::GeneralizedAlpha) = true
-history_levels(::AlphaScheme) = 3 # φⁿ and two steps before it (the constraint written at tⁿ⁺¹ reads α_f of the last)
+history_levels(::AlphaScheme) = 3 # φⁿ and two steps before it (a prediction reads α_f of the last)
 
 # ∂ρφ/∂t at tⁿ⁺ᵅᵐ = c(ρφ - ρφⁿ)/Δt + (1 - α_m/γ)·rateⁿ, c = α_m/(α_f γ); Crank-Nicolson: c = 2, no rate
 @inline function ddt_weights(s::AlphaScheme, step)

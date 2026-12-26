@@ -10,7 +10,7 @@ end
 # NEW SECTION. Old levels kept by the driver
 
 
-# the check of a predicted value x against the value φⁿ it was extrapolated from; where it fails φⁿ is kept
+# the check of a predicted value x against the value φⁿ (or the last solved) it was extrapolated from, kept where it fails
 struct SignCheck end # a cell scalar: the sign of φⁿ, and not zero
 struct RangeCheck{T}
     lo::T
@@ -24,19 +24,21 @@ _check(f, ::Nothing) = nothing # vectors and tensors
 _check(f, (lo, hi)) = (T = eltype(first(arrays(f))); RangeCheck(T(lo), T(hi)))
 
 # a field with its old levels, as the scheme predicts, checks and advances it
-struct OldLevel{S,O,P,C,A,R}
+struct OldLevel{S,O,L,P,C,A,R}
     src::S          # component arrays
     old::O          # per component, the levels old(φ), old(φ, 2), ...
+    solved::L       # per component, its value at the last solve, where a midpoint scheme predicts from; else `nothing`
     predictor::P    # `nothing`: the levels are only kept
     check::C        # of the predicted and advanced values
     alpha::A        # advanced with α_f (`Val(:f)`, solved at tⁿ⁺ᵅᶠ), α_m (`Val(:m)`, a rate at tⁿ⁺ᵅᵐ) or not (`Val(:end)`, at tⁿ⁺¹)
     rho::R          # (ρ, ρⁿ) of its Time term, `nothing` for unit density
 end
-function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f))
+function OldLevel(region, f; predictor=nothing, check=nothing, alpha=Val(:f), solved=nothing)
     levels = map(arrays, _levels(region, old(region, f)))
     ρ = conserved_density(region, f)
     rho = isnothing(ρ) ? nothing : (ρ.values, old(region, ρ).values)
-    OldLevel(arrays(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))), predictor, check, alpha, rho)
+    OldLevel(arrays(f), ntuple(c -> map(l -> l[c], levels), length(first(levels))),
+        isnothing(solved) ? nothing : arrays(solved), predictor, check, alpha, rho)
 end
 _alpha((αm, αf, γ), ::Val{:f}) = αf
 _alpha((αm, αf, γ), ::Val{:m}) = αm
@@ -79,12 +81,7 @@ struct ConstraintLevel{S,B}
     src::S
     before::B
 end
-function ConstraintLevel(region::Region, f)
-    name = Symbol(findfirst(g -> g === f, region.fields), :_before)
-    before = something(restart_field(region, name), zero(f)) # a rebind keeps it
-    restart_data!(region, name, before)
-    ConstraintLevel(arrays(f), arrays(before))
-end
+ConstraintLevel(region::Region, f) = ConstraintLevel(arrays(f), arrays(last_solved(region, f)))
 
 # a region's levels, built at bind; `derive()` after a midpoint advance. The clock belongs to every region: what a step
 # does to it (open_step!, evaluate_at!, close_step!) is apart from what it does to the levels
@@ -105,8 +102,14 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
     explicit = Base.IdSet{Any}(e.unknown for e ∈ region.equations if e isa Equation && !isnothing(e.stepper))
     isempty(explicit) || n_stages(scheme) == 1 || throw(ArgumentError("$(nameof(typeof(scheme))) solves each step in stages; " *
         "an equation with an explicit `integrator` steps over the whole of it: use another time scheme"))
+    midpoint = scheme isa AlphaScheme
+    # φⁿ⁺¹ = 2φⁿ⁺¹ᐟ² - φⁿ carries oscillations the scheme does not damp, and what a step reads explicitly would feed them:
+    # it starts from the values of the last solves, its unknowns too (their non-orthogonal and deferred corrections)
+    advanced(e) = e isa Equation && isnothing(e.stepper) && !isnothing(e.time_term) && !any(f -> f === e.unknown, constraints)
+    midpoint && foreach(e -> predicted!(region, e.unknown, (-Inf, Inf)), filter(advanced, region.equations))
     listed = isnothing(p) ? () : Tuple(q for q ∈ region.predicted if !isempty(arrays(q.first)) && q.first ∉ explicit)
-    extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range)), listed)
+    extrapolated = map(((f, range),) -> OldLevel(region, f; predictor=p, check=_check(f, range),
+        solved=midpoint ? last_solved(region, f) : nothing), listed)
     rates = Tuple(r.result for r ∈ region.rates if !hasproperty(r, :source))
     deeper = Base.IdSet{Any}(q.second for q ∈ region.old_levels) # levels of another field shift with it
     kept = Tuple(OldLevel(region, f; alpha=f ∈ explicit ? Val(:end) : any(r -> r === f, rates) ? Val(:m) : Val(:f)) for (f, _) ∈ region.old_levels
@@ -114,7 +117,7 @@ function TimeLevels(region::Region, transient::Bool; derive=nothing, constraints
     M = n_stages(scheme)
     sources = Tuple(RateLevel(region, r, M) for r ∈ region.rates if hasproperty(r, :source))
     results = Tuple(ResultLevel(region, r, M) for r ∈ region.rates if M > 1 && hasproperty(r, :result))
-    held = scheme isa AlphaScheme ? map(f -> ConstraintLevel(region, f), constraints) : ()
+    held = midpoint ? map(f -> ConstraintLevel(region, f), constraints) : ()
     # a field advanced as ρφ reads ρ at tⁿ⁺ᵅᶠ: it goes before ρ
     levels = (extrapolated..., kept...)
     TimeLevels(scheme, (filter(l -> !isnothing(l.rho), levels)..., filter(l -> isnothing(l.rho), levels)...), sources, results, held,
@@ -135,6 +138,16 @@ function open_step!(c::Clock, s)
     c.t_start, c.t_end = c.time - c.dt, c.time
     cold
 end
+# the α_f of the step before: the first step of a run is backward Euler
+last_fraction(s, c) = one(c.dt)
+last_fraction(s::AlphaScheme, c) = c.history > 2 ? first_fraction(s, StepData(c)) : one(c.dt)
+# the ratio of the line a step predicts on to the line it is drawn through, tⁿ⁻¹ to tⁿ or the last two solves
+prediction_ratio!(c::Clock, s) = first_fraction(s, StepData(c))*Float64(c.dt)/Float64(c.dt_prev)
+function prediction_ratio!(c::Clock, s::AlphaScheme)
+    before = c.interval
+    c.interval = c.history < 2 ? c.dt : (1 - last_fraction(s, c))*c.dt_prev + first_fraction(s, StepData(c))*c.dt
+    c.history < 2 ? one(before) : c.interval/before
+end
 function evaluate_at!(c::Clock, s)
     αf = first_fraction(s, StepData(c))
     isone(αf) || (c.time = c.t_end - (1 - αf)*c.dt)
@@ -153,11 +166,9 @@ close_step!(c::Clock, ::AlphaScheme) = (c.time = c.t_end; nothing)
 
 # at the start of a step: the levels shifted and predicted to tⁿ⁺ᵅᶠ, a constraint back at tⁿ⁺ᵅᶠ, then the sources made
 # from the levels and rates
-function start_step!(tl::TimeLevels, c::Clock, cold)
-    step = StepData(c)
-    αf = first_fraction(tl.scheme, step)
-    r = αf*Float64(c.dt)/Float64(c.dt_prev)
-    foreach(l -> shift!(l, cold ? nothing : l.predictor, r, cold), tl.levels)
+function start_step!(tl::TimeLevels, c::Clock, r, cold)
+    step, α = StepData(c), last_fraction(tl.scheme, c)
+    foreach(l -> shift!(l, r, α, cold), tl.levels)
     cold || foreach(l -> foreach(copyto!, l.src, l.before), tl.constraints)
     stage_sources!(tl, step, 1)
 end
@@ -171,10 +182,7 @@ function end_step!(tl::TimeLevels{<:AlphaScheme}, step, c::Clock)
     foreach(l -> advance!(l, _alpha(α, l.alpha)), tl.levels)
     αf = α[2]
     isone(αf) || tl.derive()
-    # tⁿ⁺¹ from the two last evaluation times, tⁿ⁺ᵅᶠ and tⁿ⁻¹⁺ᵅᶠ (tⁿ after the backward-Euler first step)
-    αf_prev = c.history > 2 ? αf : one(αf)
-    w = (1 - αf)*c.dt/((1 - αf_prev)*c.dt_prev + αf*c.dt)
-    foreach(l -> advance!(l, w), tl.constraints)
+    foreach(l -> advance!(l, (1 - αf)*c.dt/c.interval), tl.constraints) # from the two last solves
     nothing
 end
 
@@ -265,25 +273,30 @@ end
 @inline _rate_sum(a, rates, i) = old_sum(a, map(d -> (@inbounds d[i]), rates))
 
 # whole arrays, ghost cells included; one launch per field
-function shift!(l::OldLevel, p, r, cold)
+function shift!(l::OldLevel, r, α, cold)
     x = first(l.src)
-    launch!(_shift!, length(x), l.src, l.old, p, l.check, eltype(x)(r), cold)
+    launch!(_shift!, length(x), l.src, l.old, l.solved, l.predictor, l.check, l.rho, eltype(x)(r), eltype(x)(α), cold)
 end
 
-@kernel function _shift!(src, old, p, check, r, cold)
+@kernel function _shift!(src, old, solved, p, check, rho, r, α, cold)
     i = @index(Global)
-    _shift_at!(src, old, p, check, r, cold, i)
-end
-@inline _shift_at!(::Tuple{}, ::Tuple{}, p, check, r, cold, i) = nothing
-@inline function _shift_at!(src, old, p, check, r, cold, i)
-    @inbounds begin
-        x = first(src)[i]
-        levels = first(old)
-        x0 = first(levels)[i]
-        _push_level!(levels, x, cold, i)
-        isnothing(p) || (first(src)[i] = checked(check, extrapolate(p, x, x0, r), x))
+    a = isnothing(solved) ? α : _alpha_solved(rho, α, i)
+    map(src, old, isnothing(solved) ? map(_ -> nothing, src) : solved) do x, levels, s
+        @inbounds begin
+            xn = x[i]
+            y, y0 = _line!(s, xn, first(levels)[i], a, cold, i)
+            _push_level!(levels, xn, cold, i)
+            isnothing(p) || cold || (x[i] = checked(check, extrapolate(p, y, y0, r), y))
+        end
+        nothing
     end
-    _shift_at!(Base.tail(src), Base.tail(old), p, check, r, cold, i)
+end
+# the two values a prediction goes through: φⁿ and φⁿ⁻¹, or those of the last two solves, the last taken back from φⁿ
+@inline _line!(::Nothing, x, x0, a, cold, i) = x, x0
+@inline function _line!(solved, x, x0, a, cold, i)
+    y, y0 = cold ? x : advance(x, x0, inv(a)), @inbounds solved[i]
+    @inbounds solved[i] = y
+    y, y0
 end
 # level k takes level k - 1 and level 1 takes x; a cold step sets every level to x
 @inline _push_level!(levels::Tuple{Any}, x, cold, i) = (@inbounds first(levels)[i] = x; nothing)
@@ -306,6 +319,9 @@ end
 end
 @inline _alpha_at(::Nothing, α, i) = α
 @inline _alpha_at((ρ, ρ0), α, i) = @inbounds α*advance(ρ[i], ρ0[i], α)/ρ[i]
+# the same from ρ at tⁿ⁺¹
+@inline _alpha_solved(::Nothing, α, i) = α
+@inline _alpha_solved((ρ, ρ0), α, i) = @inbounds α*ρ[i]/advance(ρ[i], ρ0[i], inv(α))
 
 function advance!(l::ConstraintLevel, w::Real)
     x = first(l.src)

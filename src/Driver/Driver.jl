@@ -21,7 +21,7 @@ using XCALibre.Solve
 using XCALibre.Calculate: surface_sum!
 using XCALibre.Solve: MinDt, MeanDt, MaxDt, Adaptive
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, predicted!, restart_data!, name_parts!, BINDING, restart_field, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
+using XCALibre.Simulate: mesh, domain, old, last_solved, predicted!, restart_data!, name_parts!, BINDING, shared_field, share!, state_fields, rank_broadcast, region_boundaries, prepare_boundaries!, conserved_density, lookup, check_sources, registry_names
 import XCALibre.Simulate: first_pass, last_pass, is_root
 using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!
 using XCALibre.Mesh: Conformal

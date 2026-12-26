@@ -168,20 +168,22 @@ end
 
 # NEW SECTION: design order of the time schemes (off the CPU, the coarsest run equals serial)
 # 1-D conduction, zero-gradient ends: cos(πx) is an exact eigenvector of the cell-centred Laplacian, so
-# T = 1 + cos(πx)exp(λₕt) is the exact semi-discrete solution
+# T = HEAT_MEAN + cos(πx)exp(λₕt) is the exact semi-discrete solution
 const HEAT = test_mesh_2d(20, 1; lengths=(1.0, 0.1))
 const HEAT_λ = -(2 - 2cos(pi/20))*20^2
-heat0(x, y, z) = 1 + cos(pi*x)
+const HEAT_MEAN = 0.5 # some cells change sign: a solved field keeps its values whatever their sign
+heat0(x, y, z) = HEAT_MEAN + cos(pi*x)
 
 function heat(tb, dt, scheme; tend=0.05, kw...)
     sim = run!(heat_sim(tb, dt, scheme; iterations=round(Int, tend/dt), kw...))
     host_cells(tb, sim.region.domain, sim[:T])
 end
-function heat_sim(tb, dt, scheme; iterations, rho=1.0, cp=1.0, kappa=1.0, boundaries=patch_bcs(HEAT, Zerogradient))
-    m = backend_mesh(tb, HEAT)
+function heat_sim(tb, dt, scheme; iterations, rho=1.0, cp=1.0, kappa=1.0, grid=HEAT, boundaries=patch_bcs(grid, Zerogradient),
+        initial=x -> heat0(x...))
+    m = backend_mesh(tb, grid)
     model = Physics(time=Transient(), material=ConductingSolid(; rho, cp, kappa), energy=Conduction(), domain=m)
     config = Configuration(solvers=(T=cn_tight(Cg()),), schemes=(T=Schemes(),), time=scheme,
-        boundaries=(T=boundaries,), initial=(T=x -> heat0(x...),))
+        boundaries=(T=boundaries,), initial=(T=initial,))
     Simulation(model, config; runtime=Runtime(; iterations, dt), output=nothing)
 end
 
@@ -190,13 +192,20 @@ end
     T1 = on_backend(tb -> heat(tb, 0.005, scheme); rtol=1e-8)
     if TB.name === :cpu
         xc = [c[1] for c ∈ HEAT.cells.centre]
-        exact = 1 .+ cos.(pi .* xc) .* exp(HEAT_λ*0.05)
+        exact = HEAT_MEAN .+ cos.(pi .* xc) .* exp(HEAT_λ*0.05)
         T2 = heat(TB, 0.0025, scheme)
         @test cn_order([maximum(abs.(T .- exact)) for T ∈ (T1, T2)]) ≈ order atol=0.1
         # the amplitude decays as exp(λₕ t_eff): t_eff/t is 2 if a step advances by 2Δt
-        amp = sum((T2 .- 1) .* cos.(pi .* xc))/sum(cos.(pi .* xc).^2)
+        amp = sum((T2 .- HEAT_MEAN) .* cos.(pi .* xc))/sum(cos.(pi .* xc).^2)
         @test log(amp)/(HEAT_λ*0.05) ≈ 1 atol=1e-3
     end
+end
+
+# the non-orthogonal part, read at the start of a step, is stiff: a midpoint scheme must not feed it the oscillation in φⁿ
+TB.name === :cpu && @testset "$scheme conduction on a skewed mesh: bounded" for scheme ∈ (CrankNicolson(), GeneralizedAlpha(0.9))
+    grid = test_mesh_2d(16, 16; skew=1.0)
+    sim = run!(heat_sim(TB, 0.01, scheme; iterations=40, grid, boundaries=patch_bcs(grid, b -> Dirichlet(b, 1.0)), initial=2.0))
+    @test maximum(T -> abs(T - 1), sim[:T].values) < 0.02
 end
 
 # a linear problem: after the backward-Euler first step, the midpoint step and its advance to tⁿ⁺¹ are the trapezoidal rule
@@ -204,7 +213,7 @@ TB.name === :cpu && @testset "CrankNicolson conduction is the trapezoidal rule, 
         ((1.0, 1.0, 1.0), (2.0, 4.0, 4.0))
     xc = [c[1] for c ∈ HEAT.cells.centre]
     z = kappa/(rho*cp)*HEAT_λ*0.005
-    @test heat(TB, 0.005, CrankNicolson(); rho, cp, kappa) ≈ 1 .+ cos.(pi .* xc) .* ((1 + z/2)/(1 - z/2))^9/(1 - z) rtol=1e-10
+    @test heat(TB, 0.005, CrankNicolson(); rho, cp, kappa) ≈ HEAT_MEAN .+ cos.(pi .* xc) .* ((1 + z/2)/(1 - z/2))^9/(1 - z) rtol=1e-10
 end
 
 # PISO shear wave u = sin(2πy) between walls, k-omega (ν_t extrapolated to tⁿ⁺¹), steps dt/2, dt, 3dt/2, ... (weights
@@ -264,11 +273,10 @@ function tgv(tb, algorithm, dt, scheme, steps, outer_loops=1)
     host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])
 end
 
-# CrankNicolson p reaches order 1.26 only under varying steps (journal); it is run at constant steps. The coefficients the
-# momentum equation lags gain an order per pass
+# the coefficients the momentum equation lags gain an order per pass
 const TG_PISO, TG_COUPLED = PISO(pref=0.0), Coupled(pref=0.0, rtol=1e-10, itmax=100)
 @testset "$scheme $(nameof(typeof(algorithm))): advected Taylor-Green vortex, $(steps ? "varying" : "constant") steps, order $order" for
-        (algorithm, scheme, steps, order) ∈ on_device(((TG_PISO, CrankNicolson(), false, 2), (TG_PISO, GeneralizedAlpha(0.5), false, 2),
+        (algorithm, scheme, steps, order) ∈ on_device(((TG_PISO, CrankNicolson(), true, 2), (TG_PISO, GeneralizedAlpha(0.5), false, 2),
             (TG_PISO, BDF2(), false, 2), (TG_PISO, BDF2(), true, 2), (TG_PISO, TRBDF2(), true, 2), (TG_PISO, ESDIRK3(), false, 3),
             (TG_COUPLED, TRBDF2(), true, 2)), (4, 5))
     r1 = on_backend(tb -> tgv(tb, algorithm, 0.04, scheme, steps, order - 1); rtol=1e-6)
@@ -354,7 +362,7 @@ end
 # the second-order solution against the companion of third: C Δt³, and 3/4 of it against two steps of Δt/2
 TB.name === :cpu && @testset "TRBDF2: the estimated error against step doubling, order 3" begin
     errors = map((0.01, 0.005)) do dt
-        sim = start_run!(heat_sim(TB, Adaptive(initial=dt, tolerance=1.0, max_grow=1.0), TRBDF2(); iterations=100))
+        sim = start_run!(heat_sim(TB, Adaptive(initial=dt, tolerance=1.0, max_grow=1.0), TRBDF2(); iterations=100, initial=x -> 1 + cos(pi*x[1])))
         step!(sim); step!(sim) # the first step of a run has no estimate
         s = snapshot(sim)
         step!(sim)
@@ -407,8 +415,8 @@ function predicted_level(f, range, φ; r=0.5)
     region = Region(:main, STORE, Clock(), (;), nothing)
     l = XCALibre.Driver.OldLevel(region, f; predictor=XCALibre.Discretise.LinearExtrapolation(),
         check=XCALibre.Driver._check(f, range))
-    f.values .= φ(0); XCALibre.Driver.shift!(l, nothing, 1.0, true)
-    f.values .= φ(1); XCALibre.Driver.shift!(l, l.predictor, r, false)
+    f.values .= φ(0); XCALibre.Driver.shift!(l, 1.0, 1.0, true)
+    f.values .= φ(1); XCALibre.Driver.shift!(l, r, 1.0, false)
     Array(f.values), Array(XCALibre.Simulate.old(region, f).values), φ(1 + r)
 end
 
@@ -429,7 +437,7 @@ TB.name === :cpu && @testset "advanced levels: the sign check keeps k at tⁿ⁺
     region = Region(:main, STORE, Clock(), (;), nothing)
     k = ScalarField(STORE)
     l = XCALibre.Driver.OldLevel(region, k; check=XCALibre.Driver._check(k, nothing))
-    k.values .= 1.0; XCALibre.Driver.shift!(l, nothing, 1.0, true)
+    k.values .= 1.0; XCALibre.Driver.shift!(l, 1.0, 1.0, true)
     k.values .= 0.3; XCALibre.Driver.advance!(l, 0.5) # 1 + (0.3 - 1)/0.5 < 0
     @test all(==(0.3), k.values)
     k.values .= 0.8; XCALibre.Driver.advance!(l, 0.5)

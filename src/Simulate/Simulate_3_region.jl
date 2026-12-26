@@ -25,6 +25,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
     const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
     const predicted::Vector{Pair} # field => the range its predicted values are checked against (`nothing`: the sign test)
     const old_levels::Vector{Pair} # field => its old level, made by old()
+    const solved::Vector{Pair} # field => its value at the last solve of a midpoint scheme, made by last_solved()
     const densities::Vector{Pair} # field => the coefficient ρ of its Time term: a midpoint step advances ρφ
     const given::Set{Symbol} # fields with an initial value from the case: their derived! is skipped at start-up
     const rates::Vector{NamedTuple} # under a scheme that keeps a rate: (phi, rho, rate, source) of a Time term, (; result, part) of a rate()
@@ -40,7 +41,7 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M}
 end
 # `sides`: those of the interfaces the region is on
 Region(name, domain, clock, fields, numerics, models=nothing; sides=()) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain, models, sides), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
+    _specialised(numerics, fields, domain, models, sides), models, Pair[], Function[], AbstractBoundEquation[], Pair[], Pair[], Pair[], Pair[], Set{Symbol}(), NamedTuple[],
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], AbstractField[], IdDict{Tuple,AbstractField}(), Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(),
     Pair{Symbol,Any}[], Pair{Symbol,Any}[], Set{Symbol}(), IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Region})) = true
@@ -144,6 +145,14 @@ function old(r::Region, φ)
     o = φ isa ConstantScalar ? φ : zero(φ)
     o === φ || push!(r.old_levels, φ => o)
     o
+end
+
+# the value of φ where a midpoint scheme last solved it, before the advance to tⁿ⁺¹: kept by the driver from step to step
+function last_solved(r::Region, φ)
+    i = findfirst(p -> p.first === φ, r.solved)
+    isnothing(i) || return r.solved[i].second
+    push!(r.solved, φ => zero(φ))
+    last(r.solved).second
 end
 
 # the coefficient ρ of the Time term of φ, a cell field: ρφ is what a midpoint step advances (`nothing` for unit density)
@@ -285,7 +294,7 @@ _carried(_) = false
 
 `name => field` pairs of every field `region` carries from one step to the next: its cell and face fields, the
 restart data marked with `restart_data!`, then each field the driver keeps old levels of and those
-levels (`<name>_0`, `<name>_0_0`). A field that is not the region's takes the name it has in the parts of the
+levels (`<name>_0`, `<name>_0_0`), and the values of the last solve of a midpoint scheme (`<name>_solved`). A field that is not the region's takes the name it has in the parts of the
 algorithm or model that made it (`name_parts!`), or else `level<i>`, its place in the list.
 """
 function state_fields(r::Region)
@@ -295,10 +304,10 @@ function state_fields(r::Region)
     add!(name, f) = (isnothing(known(f)) && push!(list, (taken(name) ? Symbol(:level, length(list) + 1) : name) => f); list[known(f)].first)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), r.restart)
-    for (f, o) ∈ r.old_levels
+    for (kept, suffix) ∈ ((r.old_levels, :_0), (r.solved, :_solved)), (f, o) ∈ kept
         i = findfirst(p -> p.second === f, r.names)
         name = add!(isnothing(i) ? Symbol(:level, length(list) + 1) : r.names[i].first, f)
-        add!(Symbol(name, :_0), o)
+        add!(Symbol(name, suffix), o)
     end
     list
 end

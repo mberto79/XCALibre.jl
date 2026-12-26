@@ -8,7 +8,8 @@ or the outer iteration of a steady run (it continues after a restart); `taken`, 
 in this run (0 before the first); `history`, the valid old levels the driver keeps (a new run
 continues them); `pass`, the outer pass within the step, of `passes`; `land`, a time an adaptive step lands
 on (the next write time, `Inf` for none), set by the driver before each step; `t_start` and `t_end`, the ends tⁿ and
-tⁿ⁺¹ of the step while `time` is where the time scheme solves it.
+tⁿ⁺¹ of the step while `time` is where the time scheme solves it; `interval`, the time from the solve before to this one
+under a midpoint scheme.
 """
 mutable struct Clock{T<:Real}
     time::T
@@ -22,9 +23,10 @@ mutable struct Clock{T<:Real}
     land::T
     t_start::T
     t_end::T
+    interval::T
 end
 Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real =
-    Clock{T}(T(time), T(dt), T(dt), step, 0, 0, 1, 1, T(Inf), T(time), T(time))
+    Clock{T}(T(time), T(dt), T(dt), step, 0, 0, 1, 1, T(Inf), T(time), T(time), T(dt))
 
 # the step `dt` from clock.time shortened to land on clock.land: the rest of the way when `dt` reaches it, half of
 # it when two steps would (no sliver step); a per-cell array of steps is kept

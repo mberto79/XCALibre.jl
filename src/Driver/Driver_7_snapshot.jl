@@ -26,7 +26,7 @@ its log and the state of its law, by component its values, state and log, and th
 """
 function run_state(@nospecialize(sim::Simulation))
     c = sim.clock
-    (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history), due=map(_next, sim.due),
+    (; status=sim.status, clock=(; c.time, c.dt, c.dt_prev, c.step, c.history, c.interval), due=map(_next, sim.due),
         monitors=map(s -> (; due=s.due.next, state=checkpoint_state(s.monitor), series=History(s.series)), sim.monitors),
         regions=(; (r.region.name => region_state(r) for r ∈ sim.runs)...),
         interfaces=(; (i.name => checkpoint_state(i) for i ∈ sim.interfaces)...),
@@ -70,7 +70,7 @@ function restore!(@nospecialize(sim::Simulation), s::Snapshot)
     _put_fields!(sim, s)
     st = s.state
     c = sim.clock
-    c.time, c.dt, c.dt_prev, c.step, c.history = st.clock
+    c.time, c.dt, c.dt_prev, c.step, c.history, c.interval = st.clock
     foreach((d, n) -> d === nothing || (d.next = n), sim.due, st.due)
     foreach((m, d) -> (m.due.next = d.due; restore_state!(m.monitor, d.state); restore_history!(m.series, d.series)),
         sim.monitors, st.monitors)

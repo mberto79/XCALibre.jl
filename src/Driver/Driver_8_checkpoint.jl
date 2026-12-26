@@ -129,7 +129,7 @@ end
 # the face fluxes and their old levels: OpenFOAM reads them negated on the faces it orders reversed
 function _fluxes(@nospecialize(region))
     fluxes = copy(region.fluxes)
-    foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), region.old_levels)
+    foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), Iterators.flatten((region.old_levels, region.solved)))
     fluxes
 end
 

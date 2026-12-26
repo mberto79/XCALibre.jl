@@ -71,7 +71,7 @@ end
 # Scheme comparison: max error at t = tend against the exact solution, observed order
 dts = [0.005, 0.0025, 0.00125, 0.000625]
 time_schemes = ["Euler" => Euler, "CrankNicolson(0.9)" => CrankNicolson(0.9),
-    "CrankNicolson" => CrankNicolson]
+    "CrankNicolson(1)" => CrankNicolson(1)]
 errors = Dict{String,Vector{Float64}}()
 orders = Dict{String,Vector{Float64}}()
 for (name, timeScheme) ∈ time_schemes

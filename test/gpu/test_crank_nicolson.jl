@@ -43,7 +43,7 @@ function les_run(backend, Model; float_type=Float64, nsteps=8)
     initialise!(model.momentum.p, 0.0)
     initialise!(model.turbulence.nut, 0.0)
     Model == KEquation && initialise!(model.turbulence.k, k_inlet)
-    run!(model, config, inner_loops=2, ncorrectors=0, progress=false)
+    run!(model, config, inner_loops=2, ncorrectors=1, progress=false)
     (; U, p) = model.momentum
     out = (nut=Array(model.turbulence.nut.values), Ux=Array(U.x.values),
         Uy=Array(U.y.values), p=Array(p.values))
@@ -95,7 +95,7 @@ function cpiso_run(backend)
     p0 = 101325.0 .* (1 .+ 0.01 .* cos.(2pi .* sxc))
     copyto!(model.momentum.p.values, p0)
     initialise!(model.energy.T, 300.0)
-    run!(model, config; output=VTK(), progress=false, outer_loops=8)
+    run!(model, config; output=VTK(), progress=false, outer_loops=8, ncorrectors=1)
     Array(model.momentum.p.values), Array(model.momentum.U.x.values), Array(model.energy.T.values)
 end
 

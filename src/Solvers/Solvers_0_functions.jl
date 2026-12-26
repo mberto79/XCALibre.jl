@@ -182,13 +182,14 @@ struct OldPressure{S,C,V,F}
     dp::C       # pⁿ - pⁿ⁻¹
     dgradp::V   # ∇pⁿ - ∇pⁿ⁻¹
     phi::F      # scratch
+    nonorthogonal::Bool # the pressure equation carries the explicit non-orthogonal flux
 end
-_old_pressure(term, mesh) = nothing
-_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh) = OldPressure(term.state,
-    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh))
+_old_pressure(term, mesh, nonorthogonal) = nothing
+_old_pressure(term::Time{CrankNicolson,<:Discretise.CNState}, mesh, nonorthogonal) = OldPressure(term.state,
+    ScalarField(mesh), VectorField(mesh), ScalarField(mesh), VectorField(mesh), FaceScalarField(mesh), nonorthogonal)
 
 # `nothing` for equations without a time derivative (steady solvers)
-function TimeFlux(U_eqn, mesh, BCs)
+function TimeFlux(U_eqn, mesh, BCs; nonorthogonal=false)
     unwrap_eqn(U_eqn).model.terms[1].type isa Time{SteadyState} && return nothing
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
@@ -203,7 +204,7 @@ function TimeFlux(U_eqn, mesh, BCs)
     TimeFlux(FaceScalarField(mesh), VectorField(mesh), VectorField(mesh), FaceVectorField(mesh),
         FaceScalarField(mesh), FaceScalarField(mesh), adapt(backend, mask),
         (adapt(backend, parents), adapt(backend, partners)), [one(_get_float(mesh))],
-        _old_pressure(unwrap_eqn(U_eqn).model.terms[1].type, mesh))
+        _old_pressure(unwrap_eqn(U_eqn).model.terms[1].type, mesh, nonorthogonal))
 end
 
 # old levels at the start of a step: face mass flux rhof*mdotf (`rhof` is `nothing` for a mass flux)
@@ -261,7 +262,7 @@ end
 
 # Crank-Nicolson: c·ddtⁿ in H/a_P holds -c∇pⁿ; interpolated, pⁿ enters the pressure equation by the
 # wide Laplacian and an odd-even mode in time grows on non-orthogonal meshes. Half the step change
-# of pⁿ takes the compact face gradient instead (Rhie-Chow); smooth pressures change by O(Δt²).
+# of pⁿ takes the face gradient of the pressure equation instead (Rhie-Chow); smooth pressures change by O(Δt²).
 old_pressure_flux!(phi, ::Nothing, args...) = nothing
 function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
     F = eltype(phi.values)
@@ -275,20 +276,20 @@ function old_pressure_flux!(phi, op::OldPressure, tf, rD, BCs, time, config)
     interpolate!(wf, w, config)
     correct_boundaries!(wf, w, BCs, time, config)
     flux!(op.phi, wf, config)
-    compact_pressure_flux!(op.phi, op.dp, rDf, BCs, config)
+    compact_pressure_flux!(op.phi, op.dp, g, rDf, BCs, op.nonorthogonal, config)
     @. phi.values += ifelse(mask, c/2*op.phi.values, zero(F))
     nothing
 end
 
-# phif -= rD_f·(∇p)_f·S with the compact face gradient of the pressure Laplacian, on interior faces
-# and periodic parent faces
-function compact_pressure_flux!(phif, p, rDf, BCs, config)
+# phif -= rD_f·(∇p)_f·S with the face gradient of the pressure Laplacian, whose explicit `nonorthogonal`
+# part takes the cell gradient ∇p; on interior faces and periodic parent faces
+function compact_pressure_flux!(phif, p, ∇p, rDf, BCs, nonorthogonal, config)
     (; backend, workgroup) = config.hardware
     mesh = p.mesh
     n_bfaces = length(mesh.boundary_cellsID)
     ndrange = length(mesh.faces) - n_bfaces
     kernel! = _sized(_compact_pressure_flux!, backend, workgroup, ndrange)
-    kernel!(phif, p, rDf, mesh.face_gDiff, mesh.faces, n_bfaces)
+    kernel!(phif, p, ∇p, rDf, mesh.face_gDiff, mesh.faces, mesh.cells, n_bfaces, nonorthogonal)
     for BC ∈ BCs
         BC isa PeriodicParent || continue
         ndrange = length(BC.IDs_range)
@@ -299,12 +300,15 @@ function compact_pressure_flux!(phif, p, rDf, BCs, config)
     nothing
 end
 
-@kernel function _compact_pressure_flux!(phif, p, rDf, face_gDiff, faces, n_bfaces)
+@kernel function _compact_pressure_flux!(phif, p, ∇p, rDf, face_gDiff, faces, cells, n_bfaces, nonorthogonal)
     i = @index(Global)
     fID = i + n_bfaces
     @inbounds begin
         cID1, cID2 = faces.ownerCells[fID]
         phif[fID] -= rDf[fID]*face_gDiff[fID]*(p[cID2] - p[cID1])
+        if nonorthogonal
+            phif[fID] -= nonorthogonal_face_flux(faces[fID], cells, ∇p, rDf[fID])
+        end
     end
 end
 

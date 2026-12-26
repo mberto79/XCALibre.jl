@@ -54,7 +54,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
     @testset "scalar decay rate and order" begin
         tend = 0.05
         exact = 1 .+ cos.(pi .* xc) .* exp(λ*tend)
-        for (scheme, p) ∈ ((Euler, 1), (CrankNicolson, 2))
+        for (scheme, p) ∈ ((Euler, 1), (CrankNicolson(1), 2))
             sols = [heat(scheme, dt, tend) for dt ∈ (0.005, 0.0025)]
             e = [maximum(abs.(T .- exact)) for T ∈ sols]
             @test cn_order(e) ≈ p atol=0.1
@@ -67,7 +67,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
     @testset "smoother before the solve" begin
         # a smoother changes the initial guess only, in every solve path
         tend = 0.05
-        plain = heat(CrankNicolson, 0.005, tend)
+        plain = heat(CrankNicolson(1), 0.005, tend)
         smoother = JacobiSmoother(domain=hmesh, loops=5)
         for setup ∈ (
                 SolverSetup(solver=Cg(), preconditioner=Jacobi(), smoother=smoother,
@@ -76,7 +76,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
                     convergence=1e-12, relax=1.0, rtol=1e-12, atol=1e-15),
                 SolverSetup(solver=Cg(), preconditioner=Jacobi(), smoother=smoother,
                     precision=MixedF32(), convergence=1e-12, relax=1.0, rtol=1e-10, atol=1e-15))
-            @test maximum(abs.(heat(CrankNicolson, 0.005, tend; solver=setup) .- plain)) < 1e-6
+            @test maximum(abs.(heat(CrankNicolson(1), 0.005, tend; solver=setup) .- plain)) < 1e-6
         end
     end
 
@@ -84,8 +84,8 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
         # boundary values must be taken at the stage time t + Δt/2
         bc(x, t, i) = sin(10pi*t)
         tend = 0.1
-        ref = heat(CrankNicolson, 0.005/16, tend; T_left=bc)
-        e = [maximum(abs.(heat(CrankNicolson, dt, tend; T_left=bc) .- ref)) for dt ∈ (0.01, 0.005)]
+        ref = heat(CrankNicolson(1), 0.005/16, tend; T_left=bc)
+        e = [maximum(abs.(heat(CrankNicolson(1), dt, tend; T_left=bc) .- ref)) for dt ∈ (0.01, 0.005)]
         @test cn_order(e) > 1.9
     end
 
@@ -116,7 +116,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
     @testset "PISO shear wave, inner_loops=$n" for n ∈ (1, 2)
         tend = 0.05
         exact = sin.(2pi .* yc) .* exp(λs*ν*tend)
-        for (scheme, p) ∈ ((Euler, 1), (CrankNicolson, 2))
+        for (scheme, p) ∈ ((Euler, 1), (CrankNicolson(1), 2))
             e = [maximum(abs.(shear(scheme, dt, tend, n) .- exact)) for dt ∈ (0.005, 0.0025)]
             @test cn_order(e) ≈ p atol=0.1
         end
@@ -129,8 +129,8 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
             turbulence=turbulence, energy=Energy{Isothermal}(), domain=smesh)
         BCs = assign(region=smesh, (U=[px..., py...], p=[px..., py...], nut=[px..., py...],
             k=[px..., py...], omega=[px..., py...]))
-        schemes = (U=Schemes(time=CrankNicolson), p=Schemes(time=CrankNicolson),
-            k=Schemes(time=CrankNicolson), omega=Schemes(time=CrankNicolson))
+        schemes = (U=Schemes(time=CrankNicolson(1)), p=Schemes(time=CrankNicolson(1)),
+            k=Schemes(time=CrankNicolson(1)), omega=Schemes(time=CrankNicolson(1)))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg()),
             k=cn_tight(Bicgstab()), omega=cn_tight(Bicgstab())), schemes=schemes,
             hardware=cn_hardware, boundaries=BCs,
@@ -175,7 +175,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
                Dirichlet(:top, [0.0, 0.0, 0.0]), wx...],
             p=[Zerogradient(:bottom), Zerogradient(:top), wx...]))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-            schemes=(U=Schemes(time=CrankNicolson), p=Schemes(time=CrankNicolson)),
+            schemes=(U=Schemes(time=CrankNicolson(1)), p=Schemes(time=CrankNicolson(1))),
             hardware=cn_hardware, boundaries=BCs,
             runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
         initialise!(model.momentum.U, [0.0, 0.0, 0.0]); initialise!(model.momentum.p, 0.0)
@@ -202,7 +202,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
             turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=tmesh)
         BCs = assign(region=tmesh, (U=[tx..., ty...], p=[tx..., ty...]))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-            schemes=(U=Schemes(time=CrankNicolson), p=Schemes(time=CrankNicolson)),
+            schemes=(U=Schemes(time=CrankNicolson(1)), p=Schemes(time=CrankNicolson(1))),
             hardware=cn_hardware, boundaries=BCs,
             runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
         U = model.momentum.U
@@ -220,7 +220,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
             turbulence=RANS{Laminar}(), energy=Energy{Isothermal}(), domain=tmesh)
         BCs = assign(region=tmesh, (U=[tx..., ty...], p=[tx..., ty...]))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-            schemes=(U=Schemes(time=CrankNicolson), p=Schemes(time=CrankNicolson)),
+            schemes=(U=Schemes(time=CrankNicolson(1)), p=Schemes(time=CrankNicolson(1))),
             hardware=cn_hardware, boundaries=BCs,
             runtime=Runtime(iterations=3, write_interval=-1, time_step=0.01))
         U = model.momentum.U
@@ -237,12 +237,10 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
         @test cn_order(e) > 1.6
     end
 
-    # Impulsively started lid-driven cavity on a parallelogram mesh (skew 45°). The cell gradient
-    # of pⁿ in ddtⁿ, interpolated to the faces, made an odd-even mode of p in time grow (|p| ~ 1e7
-    # after 300 steps at ψ = 1, 1e5 at ψ = 0.9); Euler gives max|Ux| 0.53 and max|p| 0.27.
-    @testset "PISO skewed mesh, impulsive start, ψ = $ψ" for ψ ∈ (1.0, 0.9)
+    # impulsively started lid-driven cavity on a parallelogram mesh, whose top is displaced by `skew`
+    function skewed_cavity(scheme, skew, iterations; ncorrectors=0)
         P, line = XCALibre.Point, XCALibre.line!
-        pts = [P(0.0,0.0,0.0), P(1.0,0.0,0.0), P(1.0,1.0,0.0), P(2.0,1.0,0.0)]
+        pts = [P(0.0,0.0,0.0), P(1.0,0.0,0.0), P(skew,1.0,0.0), P(1.0+skew,1.0,0.0)]
         edges = [line(pts,1,2,20), line(pts,3,4,20), line(pts,1,3,20), line(pts,2,4,20)]
         patches = [XCALibre.Patch(:left,[3]), XCALibre.Patch(:right,[4]),
             XCALibre.Patch(:bottom,[1]), XCALibre.Patch(:top,[2])]
@@ -254,13 +252,32 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
             Wall(:bottom,[0.0,0,0]), Dirichlet(:top,[1.0,0,0])],
             p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)]))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Cg())),
-            schemes=(U=Schemes(time=CrankNicolson(ψ), divergence=LUST),
-            p=Schemes(time=CrankNicolson(ψ))), hardware=cn_hardware, boundaries=BCs,
-            runtime=Runtime(iterations=300, write_interval=-1, time_step=0.01))
+            schemes=(U=Schemes(time=scheme, divergence=LUST), p=Schemes(time=scheme)),
+            hardware=cn_hardware, boundaries=BCs,
+            runtime=Runtime(iterations=iterations, write_interval=-1, time_step=0.01))
         initialise!(model.momentum.U, [0.0,0,0]); initialise!(model.momentum.p, 0.0)
-        run!(model, config; output=VTK(), progress=false, pref=0.0)
-        @test maximum(abs, model.momentum.U.x.values) < 0.7
-        @test maximum(abs, model.momentum.p.values) < 1.0
+        run!(model, config; output=VTK(), progress=false, pref=0.0, ncorrectors=ncorrectors)
+        model.momentum.U.x.values, model.momentum.p.values
+    end
+
+    # 45°: the cell gradient of pⁿ in ddtⁿ, interpolated to the faces, made an odd-even mode of p in time
+    # grow (|p| ~ 1e7 after 300 steps at ψ = 1); Euler gives max|Ux| 0.53 and max|p| 0.27
+    @testset "PISO skewed mesh, impulsive start, ψ = $ψ" for ψ ∈ (1.0, 0.9)
+        Ux, p = skewed_cavity(CrankNicolson(ψ), 1.0, 300)
+        @test maximum(abs, Ux) < 0.7
+        @test maximum(abs, p) < 1.0
+    end
+
+    # 27°: without the non-orthogonal part of the old pressure flux |p| reached 1e9; Euler gives 0.42 and 0.18
+    @testset "PISO skewed mesh, ncorrectors = 1, ψ = $ψ" for ψ ∈ (1.0, 0.9)
+        Ux, p = skewed_cavity(CrankNicolson(ψ), 0.5, 100; ncorrectors=1)
+        @test 0.4 < maximum(abs, Ux) < 0.45
+        @test maximum(abs, p) < 0.25
+    end
+
+    @testset "PISO pressure steady from step to step by default" begin
+        change(scheme) = maximum(abs, skewed_cavity(scheme, 0.5, 21)[2] .- skewed_cavity(scheme, 0.5, 20)[2])
+        @test change(CrankNicolson) < 0.01 < change(CrankNicolson(1)) # max|p| is 0.13
     end
 
     # cpiso!: acoustic standing wave in a periodic strip (∂(ψp)/∂t, energy coupling), acoustic
@@ -277,8 +294,8 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
         BCs = assign(region=amesh, (U=[ax..., ay...], p=[ax..., ay...], he=[ax..., ay...]))
         config = Configuration(solvers=(U=cn_tight(Bicgstab()), p=cn_tight(Bicgstab()),
             he=cn_tight(Bicgstab())),
-            schemes=(U=Schemes(time=CrankNicolson), p=Schemes(time=CrankNicolson),
-                he=Schemes(time=CrankNicolson)), hardware=cn_hardware, boundaries=BCs,
+            schemes=(U=Schemes(time=CrankNicolson(1)), p=Schemes(time=CrankNicolson(1)),
+                he=Schemes(time=CrankNicolson(1))), hardware=cn_hardware, boundaries=BCs,
             runtime=Runtime(iterations=round(Int, tend/dt), write_interval=-1, time_step=dt))
         initialise!(model.momentum.U, [0.0, 0.0, 0.0])
         model.momentum.p.values .= 101325.0 .* (1 .+ 0.01 .* cos.(2pi .* axc))
@@ -307,7 +324,8 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
         exact = 1 .+ cos.(pi .* xc) .* exp(λ*tend)
         err(s) = maximum(abs.(heat(s, 0.005, tend) .- exact))
         @test heat(CrankNicolson(0.0), 0.005, tend) ≈ heat(Euler, 0.005, tend) rtol=1e-12
-        @test err(CrankNicolson()) < err(CrankNicolson(0.9)) < err(Euler)
+        @test err(CrankNicolson(1)) < err(CrankNicolson) < err(Euler)
+        @test heat(CrankNicolson, 0.005, tend) == heat(CrankNicolson(), 0.005, tend) == heat(CrankNicolson(0.9), 0.005, tend)
     end
 
     @testset "CrankNicolson rejected at setup" begin
@@ -327,7 +345,7 @@ XCALibre.Solvers.update_dt!(ctrl, s::CNTimeSteps, model, config, iteration) =
         steady = Physics(time=Steady(), solid=Solid{Uniform}(k=1.0, rho=1.0, cp=1.0),
             energy=Energy{Conduction}(), domain=hmesh)
         @test_throws ArgumentError laplace!(steady, Configuration(solvers=cn_tight(Cg()),
-            schemes=Schemes(time=CrankNicolson), hardware=cn_hardware,
+            schemes=Schemes(time=CrankNicolson(1)), hardware=cn_hardware,
             boundaries=assign(region=hmesh, (T=[Zerogradient(:left), Zerogradient(:right),
                 Zerogradient(:bottom), Zerogradient(:top)],)),
             runtime=Runtime(iterations=1, write_interval=-1, time_step=1)); progress=false)

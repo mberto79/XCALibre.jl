@@ -58,6 +58,33 @@ _eddy_fields(t) = hasproperty(t, :nutf) ? (t.nut, t.nutf) : ()
 _lag_pairs(m, model) = hasproperty(m, :levels) && !isnothing(m.levels) ?
     Tuple(m.levels.lag[k] => getproperty(model.turbulence, k) for k ∈ keys(m.levels.lag)) : ()
 
+# NEW SECTION: density and mass flux of the transported turbulence scalars
+
+# The scalars are solved per unit volume, ∂(ρk)/∂t + ∇·(ṁk): `flux` is the mass flux ṁ of the convection
+# terms, equal to ρ_f times the solver's volume flux in an incompressible flow, and `rho0` is ρⁿ
+struct MassFlux{F,P,R,C}
+    flux::F
+    solver_flux::P
+    rho0::R
+    started::C # false until ρⁿ of a completed step is held
+end
+
+_carries_mass(::AbstractIncompressible) = false
+_carries_mass(fluid) = true # compressible solvers pass ṁ, the multiphase solver the mixture's ṁ
+
+MassFlux(mesh, fluid, solver_flux) = MassFlux(
+    _carries_mass(fluid) ? solver_flux : FaceScalarField(mesh, store_mesh=false), solver_flux,
+    fluid.rho isa ConstantScalar ? fluid.rho : ScalarField(mesh, store_mesh=false), Ref(false))
+
+function update_mass_flux!(m::MassFlux, fluid)
+    m.flux === m.solver_flux || (@. m.flux.values = fluid.rhof.values*m.solver_flux.values)
+    m.started[] || store_density!(m, fluid)
+    nothing
+end
+
+store_density!(m::MassFlux{F,P,<:ConstantScalar}, fluid) where {F,P} = nothing
+store_density!(m::MassFlux, fluid) = (copyto!(m.rho0.values, fluid.rho.values); m.started[] = true; nothing)
+
 # a transport model's lagged copies and old levels of its fields, for Crank-Nicolson only
 transport_levels(eqn, fields, mesh) = is_crank_nicolson_time(eqn) ?
     (lag=map(f -> ScalarField(mesh), fields), old=map(f -> ScalarField(mesh), fields)) : nothing

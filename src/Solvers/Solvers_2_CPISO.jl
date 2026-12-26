@@ -31,6 +31,7 @@ function cpiso!(
     transpose_stress=true)
     check_distributed_support(:CPISO, model)
     check_time_schemes(config.schemes)
+    outer_loops > 1 && (config = hold_old_levels(config))
 
     residuals = setup_unsteady_compressible_solvers(
         CPISO, model, config;
@@ -42,6 +43,12 @@ function cpiso!(
         )
 
     return residuals
+end
+
+# An Euler Time term takes the current field as its old level, which each pass overwrites; CrankNicolson(0)
+# is backward Euler with the level of the start of the step kept by the term
+hold_old_levels(config) = @set config.schemes = map(config.schemes) do s
+    s isa Schemes && s.time === Euler ? (@set s.time = CrankNicolson(0)) : s
 end
 
 # Setup for all compressible algorithms

@@ -65,6 +65,7 @@ const TIERS = [
         "unit/Solvers/test_film_dt_consistency.jl",
         "unit/ModelPhysics/test_wall_function_empty_patch.jl",
         "unit/ModelPhysics/test_wall_production_density.jl",
+        "unit/ModelPhysics/test_turbulence_density.jl",
         "unit/ModelPhysics/test_wall_function_averaging.jl",
         "unit/ModelPhysics/test_parallel_cell_updates.jl",
         "unit/ModelPhysics/test_lke_diffusion.jl",

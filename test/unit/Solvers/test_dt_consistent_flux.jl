@@ -152,3 +152,24 @@ end
     @test maximum(abs, model.momentum.U.x.values) < 1.1
     @test maximum(abs, model.momentum.U.y.values) < 1e-2
 end
+
+# Closed air cavity, lid at 30 m/s: outer passes converge one time step, they do not take several
+@testset "outer passes of cpiso! with Euler" begin
+    mesh = dt_flux_cavity_mesh(10)
+    walls = (:left, :right, :bottom)
+    function cavity(outer_loops)
+        model = Physics(time=Transient(), fluid=Fluid{WeaklyCompressible}(nu=3e-2, cp=1005.0, gamma=1.4, Pr=0.7),
+            turbulence=RANS{Laminar}(), energy=Energy{SensibleEnthalpy}(Tref=0.0), domain=mesh)
+        BCs = assign(region=mesh, (U=[Wall.(walls, Ref([0.0,0,0]))..., Dirichlet(:top,[30.0,0,0])],
+            p=[Wall.((walls..., :top))...], he=[Zerogradient.((walls..., :top))...]))
+        s() = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-10, atol=1e-14)
+        e = Schemes(time=Euler)
+        config = Configuration(solvers=(U=s(), p=s(), he=s()), schemes=(U=e, p=e, he=e), boundaries=BCs,
+            hardware=Hardware(backend=CPU(), workgroup=1024), runtime=Runtime(iterations=30, write_interval=-1, time_step=3e-4))
+        initialise!(model.momentum.U, [0.0,0,0]); initialise!(model.momentum.p, 101325.0); initialise!(model.energy.T, 300.0)
+        run!(model, config; progress=false, outer_loops=outer_loops)
+        copy(model.momentum.U.x.values)
+    end
+    one_pass = cavity(1)
+    @test maximum(abs.(cavity(3) .- one_pass)) < 0.02*maximum(abs, one_pass)
+end

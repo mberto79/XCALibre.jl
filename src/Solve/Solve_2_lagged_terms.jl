@@ -33,7 +33,7 @@ _lagged_arrays(p::Pair) = _lagged_arrays(p.first)
 _copy_arrays(f) = ()
 _copy_arrays(p::Pair) = tuple(zip(_lagged_arrays(p.first), _lagged_arrays(p.second))...)
 
-_extrapolates(eqn) = eqn.model.terms[1].type isa Time{CrankNicolson}
+_extrapolates(eqn) = eqn.model.terms[1].type isa Time{CrankNicolson} && eqn.model.terms[1].type.state.ψ > 0
 
 function LaggedTerms(eqn, fields; evaluate=nothing, levels=())
     arrays = foldl((a, f) -> (a..., _lagged_arrays(f)...), fields; init=())

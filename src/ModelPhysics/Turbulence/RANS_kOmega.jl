@@ -26,7 +26,7 @@ struct KOmega{S1,S2,S3,F3,C} <: AbstractRANSModel
 end
 Adapt.@adapt_structure KOmega
 
-struct KOmegaModel{T,E1,E2,S1,WS,GK,GO,L} 
+struct KOmegaModel{T,E1,E2,S1,WS,GK,GO,L,M}
     turbulence::T
     k_eqn::E1 
     ω_eqn::E2
@@ -35,6 +35,7 @@ struct KOmegaModel{T,E1,E2,S1,WS,GK,GO,L}
     ∇k::GK # gradients for second-order convection schemes (or nothing)
     ∇ω::GO
     levels::L # lagged copies and old levels under Crank-Nicolson (`nothing` otherwise)
+    mass::M
 end
 Adapt.@adapt_structure KOmegaModel
 
@@ -96,6 +97,8 @@ function initialise(
     mesh = model.domain
     eqn = peqn.equation
 
+    mass = MassFlux(mesh, model.fluid, mdotf)
+
     # define fluxes and sources
     mueffk = FaceScalarField(mesh, store_mesh=false)
     mueffω = FaceScalarField(mesh, store_mesh=false)
@@ -109,7 +112,7 @@ function initialise(
 
     k_eqn = (
             Time{schemes.k.time}(rho, k)
-            + Divergence{schemes.k.divergence}(mdotf, k, convection_grad_field(∇k)) 
+            + Divergence{schemes.k.divergence}(mass.flux, k, convection_grad_field(∇k)) 
             - Laplacian{schemes.k.laplacian}(mueffk, k) 
             + Si(Dkf,k) # Dkf = β⁺rho*omega
             ==
@@ -118,7 +121,7 @@ function initialise(
     
     ω_eqn = (
             Time{schemes.omega.time}(rho, omega)
-            + Divergence{schemes.omega.divergence}(mdotf, omega, convection_grad_field(∇ω)) 
+            + Divergence{schemes.omega.divergence}(mass.flux, omega, convection_grad_field(∇ω)) 
             - Laplacian{schemes.omega.laplacian}(mueffω, omega) 
             + Si(Dωf,omega)  # Dωf = rho*β1*omega
             ==
@@ -143,7 +146,7 @@ function initialise(
     initial_residual = ((:k, 1.0),(:omega, 1.0))
     return KOmegaModel(
         turbulence, k_eqn, ω_eqn, ModelState(initial_residual, false),
-        wall_scratch(mesh, boundaries, config), ∇k, ∇ω, levels
+        wall_scratch(mesh, boundaries, config), ∇k, ∇ω, levels, mass
         ), config
 end
 
@@ -196,6 +199,7 @@ function turbulence!(
     grad!(gradU, Uf, U, boundaries.U, time, config)
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
     lagged_coefficients!(rans.levels, (k=k, omega=omega))
+    update_mass_flux!(rans.mass, model.fluid)
     # One pass over the cells and one over the faces: the strain-rate magnitude feeds both
     # productions, so writing it to Pk and reading it back twice was three passes for one.
     # Every field is bound with `field_values` so the closures carry values, not meshes.
@@ -231,7 +235,7 @@ function turbulence!(
     # Solve omega equation
     # prev .= omega.values
     update_convection_gradient!(∇ω, omega, boundaries.omega, config.schemes.omega.limiter, time, config)
-    discretise!(ω_eqn, old_level(rans.levels, :omega, omega), config; time)
+    discretise!(ω_eqn, old_level(rans.levels, :omega, omega), config; rho_prev=rans.mass.rho0, time)
     apply_boundary_conditions!(ω_eqn, boundaries.omega, nothing, time, config)
     # implicit_relaxation!(ω_eqn, omega.values, solvers.omega.relax, nothing, config)
     implicit_relaxation_diagdom!(ω_eqn, omega.values, solvers.omega.relax, nothing, config)
@@ -246,7 +250,7 @@ function turbulence!(
     # Solve k equation
     # prev .= k.values
     update_convection_gradient!(∇k, k, boundaries.k, config.schemes.k.limiter, time, config)
-    discretise!(k_eqn, old_level(rans.levels, :k, k), config; time)
+    discretise!(k_eqn, old_level(rans.levels, :k, k), config; rho_prev=rans.mass.rho0, time)
     apply_boundary_conditions!(k_eqn, boundaries.k, nothing, time, config)
     # implicit_relaxation!(k_eqn, k.values, solvers.k.relax, nothing, config)
     implicit_relaxation_diagdom!(k_eqn, k.values, solvers.k.relax, nothing, config)
@@ -264,6 +268,7 @@ function turbulence!(
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, wall_scratch)
 
+    store_density!(rans.mass, model.fluid)
     state.residuals = ((:k , k_res),(:omega, ω_res))
     state.converged = k_res < solvers.k.convergence && ω_res < solvers.omega.convergence
     return nothing

@@ -163,7 +163,7 @@ function setup_multiphase_solvers(
     @reset p_eqn.solver = _workspace(solvers.p_rgh, p_eqn)
 
     @info "Initialising turbulence model..."
-    turbulenceModel, config = initialise(model.turbulence, model, mdotf, p_eqn, config)
+    turbulenceModel, config = initialise(model.turbulence, model, rhoPhi, p_eqn, config)
 
     residuals = solver_variant(
         model, turbulenceModel, ∇p, ∇p_rgh, U_eqn, p_eqn,
@@ -304,6 +304,11 @@ function MULTIPHASE(
 
     dt_control = TimeStepControl((ConvectiveCo(), InterfaceCo(alpha, mdotf)), model, config)
 
+    dt_prev = time_step(dt_control)
+    if typeof(mp_model) <: Mixture
+        foreach((o, u) -> copyto!(o.values, u.values), (U_prev.x, U_prev.y, U_prev.z), (U.x, U.y, U.z))
+    end
+
     @info "Starting multiphase solver..."
 
     bar = _progress_bar(iterations, progress)
@@ -317,10 +322,6 @@ function MULTIPHASE(
         begin_time_flux!(tflux, mdotf, U, rho, rhof, dt) # old levels before the alpha update
 
         if typeof(mp_model) <: Mixture
-            @. U_prev.x.values = U.x.values
-            @. U_prev.y.values = U.y.values
-            @. U_prev.z.values = U.z.values
-
             grad!(∇U, Uf, U, boundaries.U, time, config)
         end
 
@@ -328,7 +329,9 @@ function MULTIPHASE(
             grad!(∇alpha, alphaf, alpha, boundaries.alpha, time, config)
             limit_gradient!(schemes.alpha.limiter, ∇alpha, alpha, config)
 
-            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt, config)
+            compute_DUmDt!(DUmDt, U, U_prev, ∇U, dt_prev, config) # ∂U/∂t of the last completed step
+            foreach((o, u) -> copyto!(o.values, u.values), (U_prev.x, U_prev.y, U_prev.z), (U.x, U.y, U.z))
+            dt_prev = dt
             compute_Ur!(Ur, alpha, rho, g_vec, DUmDt,
                         phases[main].rho, phases[secondary].rho, phases[main].mu,
                         diameter, tau_d_field, config)
@@ -1303,7 +1306,7 @@ end
 
 Overrides `grad_field.values` with a face-snGrad reconstruction of the predictor body force terms:
 
-    face_buf[f] = area_f · ( snGrad(p_rgh) + ghf · snGrad(rho) - sigma·kappaf · snGrad(alpha) )
+    face_buf[f] = area_f · ( snGrad(p_rgh) + ghf · snGrad(rho) + sigma·kappaf · snGrad(alpha) )
 
 *Important for stability.
 """
@@ -1336,7 +1339,7 @@ end
     snGrad_rho = (rho[c2]   - rho[c1])   / delta
     snGrad_a   = (alpha[c2] - alpha[c1]) / delta
 
-    face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho - sigma * kappaf[i] * snGrad_a)
+    face_buf[i] = area * (snGrad_p + ghf[i] * snGrad_rho + sigma * kappaf[i] * snGrad_a)
 end
 
 

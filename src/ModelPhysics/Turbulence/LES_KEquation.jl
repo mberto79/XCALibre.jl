@@ -21,7 +21,7 @@ struct KEquation{S,SF,C} <: AbstractLESModel
 end
 Adapt.@adapt_structure KEquation
 
-struct KEquationModel{T,D,S1,S2,E1,WS,L}
+struct KEquationModel{T,D,S1,S2,E1,WS,L,M}
     turbulence::T
     Δ::D 
     magS::S1
@@ -29,6 +29,7 @@ struct KEquationModel{T,D,S1,S2,E1,WS,L}
     state::S2
     wall_scratch::WS
     levels::L   # lagged copy and old level of k under Crank-Nicolson (`nothing` otherwise)
+    mass::M
 end
 Adapt.@adapt_structure KEquationModel
 
@@ -92,10 +93,11 @@ function initialise(
     kSource = ScalarField(mesh)
 
     delta!(Δ, mesh, config)
+    mass = MassFlux(mesh, model.fluid, mdotf)
 
     k_eqn = (
             Time{schemes.k.time}(rho, k)
-            + Divergence{schemes.k.divergence}(mdotf, k) 
+            + Divergence{schemes.k.divergence}(mass.flux, k)
             - Laplacian{schemes.k.laplacian}(mueffk, k) 
             + Si(Dkf,k) # Dkf = (Ce*rho*sqrt(k)/Δ)*k
             + Si(divU,k) # Needs adding
@@ -114,7 +116,8 @@ function initialise(
         k_eqn,
         ModelState(initial_residual, false),
         wall_scratch(mesh, config.boundaries, config),
-        transport_levels(k_eqn, (k=k,), mesh)
+        transport_levels(k_eqn, (k=k,), mesh),
+        mass
     ), config
 end
 
@@ -149,7 +152,6 @@ function turbulence!(
     (; Δ, magS) = les
 
     Pk = get_source(k_eqn, 1)
-    mdotf = get_flux(k_eqn, 2)
     mueffk = get_flux(k_eqn, 3)
     Dkf = get_flux(k_eqn, 4)
     divU = get_flux(k_eqn, 5)
@@ -157,6 +159,7 @@ function turbulence!(
     grad!(gradU, Uf, U, boundaries.U, time, config)
     limit_gradient!(config.schemes.U.limiter, gradU, U, config)
     lagged_coefficients!(les.levels, (k=k,))
+    update_mass_flux!(les.mass, model.fluid)
 
     # Bind values, not fields, so the closures carry no mesh (xcal_foreach runs on any backend)
     rhov, rhofv, nufv, nutfv = field_values(rho), field_values(rhof), field_values(nuf), field_values(nutf)
@@ -180,7 +183,7 @@ function turbulence!(
     
     # Solve k equation
     # prev .= k.values
-    discretise!(k_eqn, old_level(les.levels, :k, k), config; time)
+    discretise!(k_eqn, old_level(les.levels, :k, k), config; rho_prev=les.mass.rho0, time)
     apply_boundary_conditions!(k_eqn, boundaries.k, nothing, time, config)
     # implicit_relaxation!(k_eqn, k.values, solvers.k.relax, nothing, config)
     implicit_relaxation_diagdom!(k_eqn, k.values, solvers.k.relax, nothing, config)
@@ -197,6 +200,7 @@ function turbulence!(
     correct_boundaries!(nutf, nut, boundaries.nut, time, config)
     correct_eddy_viscosity!(nutf, boundaries.nut, model, config, les.wall_scratch)
 
+    store_density!(les.mass, model.fluid)
     # update solver state
     state.residuals = ((:k , k_res),)
     state.converged = k_res < solvers.k.convergence

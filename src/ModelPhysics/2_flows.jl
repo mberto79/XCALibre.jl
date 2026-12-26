@@ -178,6 +178,12 @@ carrier(::AbstractCompressible, m) = (; m.material.rho, m.material.rhof, flux=m.
 carrier(::AbstractMultiphase, m) = (; m.material.rho, m.material.rhof, flux=m.flow.rhoPhi)
 carrier(::PrescribedMotion, m) = carrier(Incompressible(), m)
 carrier(::Nothing, m) = throw(ArgumentError("nothing carries a quantity here: give the physics a `flow`"))
+carrier(flow, m) = throw(ArgumentError("a $(nameof(typeof(flow))) flow has no density and mass flux per volume to carry a quantity with"))
+
+# the density that makes the flux of the pressure equation a mass flux: that of a mixture, whose flux is of volume. The
+# `rhoPhi` of its momentum is that of the α transport, made before the pressure corrects the volume flux
+flux_density(::AbstractMultiphase, m) = m.material.rhof
+flux_density(flow, m) = ConstantScalar(one(value_type(m.domain)))
 
 """
     transport(region, φ)
@@ -186,12 +192,6 @@ The rate and the convection of `φ`, a quantity per unit mass, by the flow of `r
 pair of [`carrier`](@ref). The other terms of the equation take the same ρ.
 """
 transport(r::Region, φ) = (c = carrier(r); Time(c.rho, φ) + Divergence(c.flux, φ))
-
-# what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
-ddt_correction(::AbstractIncompressible, m) = (;)
-ddt_correction(::AbstractCompressible, m) = (; face_density=m.material.rhof)
-ddt_correction(::AbstractMultiphase, m) = (; volume_flux=m.flow.mdotf)
-ddt_correction(flow, m) = nothing
 
 # NEW SECTION: declared fields
 

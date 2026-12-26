@@ -8,8 +8,8 @@ Description of the gradient of the cell field `φ`. `bind!(b, grad(φ))` returns
 with the gradient scheme, limiter and boundary conditions of `φ`; `limited=false` binds the raw
 gradient (no limiter). `buffer` is the face field for the boundary values, given when they are read after
 `grad!` (else the region's face work array); a gradient bound before with another buffer is an error.
-With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`): the
-gradient the owner of the field refreshes, else one bound for and refreshed by the reader.
+With a field name it is a dependency (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`), which a source reads current
+and a model refreshes (`refresh!(gT)`) before it reads it.
 """
 grad(φ::AbstractField; limited::Bool=true, buffer=nothing) = GradDescription(φ, limited, buffer)
 grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited, nothing)
@@ -48,7 +48,7 @@ The bound object of a `grad`, `face`, `node` or `div` description. An identical 
 the same object.
 """
 function bind!(b::Bindings, d::GradDescription)
-    g = get!(() -> bound_grad(b, d), b.bound, _key(b, d))
+    g = get!(() -> bound_grad(b, d), b.cache, _key(b, d))
     isnothing(d.buffer) || g.buffer === d.buffer || throw(ArgumentError(
         "grad($(_name(b, d.field))) is bound with another face buffer; the reader of its face values binds it first"))
     g
@@ -64,12 +64,12 @@ function bound_grad(b::Bindings, d::GradDescription)
         (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
 function bind!(b::Bindings, d::FaceDescription)
-    get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.bound, _key(b, d))
+    get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.cache, _key(b, d))
 end
 bind!(b::Bindings, d::NodeDescription) =
-    get!(() -> NodeView(d.field; b.common..., _buffer(d.buffer)...), b.bound, _key(b, d))
+    get!(() -> NodeView(d.field; b.common..., _buffer(d.buffer)...), b.cache, _key(b, d))
 bind!(b::Bindings, d::DivDescription) =
-    get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.bound, _key(b, d))
+    get!(() -> Div(d.flux; mesh=b.common[:mesh], _result(d.result)...), b.cache, _key(b, d))
 
 bind!(r::Region, d) = bind!(Bindings(r), d)
 
@@ -102,4 +102,4 @@ _key(b::Bindings, d::NodeDescription) = (NodeView, d.field)
 # the object bound for a description, or nothing
 _find(::Nothing, d) = nothing
 _find(b::Bindings, d::GradDescription) =
-    isnothing(_field_name(b, d.field)) ? nothing : get(b.bound, _key(b, d), nothing)
+    isnothing(_field_name(b, d.field)) ? nothing : get(b.cache, _key(b, d), nothing)

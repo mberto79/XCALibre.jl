@@ -4,7 +4,10 @@
 include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
-import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, _bind_monitor as bind
+import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, fields, dependencies, monitor_name
+using XCALibre.Driver: bind_monitor, recorded
+using XCALibre.ModelFramework: Bound, ScalarSpec, set!
+bind(m, region) = bind_monitor(recorded(m).monitor, region)
 const CL = Base.CoreLogging
 
 quietly(f) = CL.with_logger(f, CL.NullLogger())
@@ -135,7 +138,7 @@ end
     # mass-weighted: Σ U ṁ / Σ ṁ by hand on the host
     if TB.name === :cpu
         r = patch_range(sim.region.domain, :right)
-        phi = only(last(p) for p ∈ sim.region.restart if first(p) === :phi).values
+        phi = XCALibre.Simulate.restart_field(sim.region, :phi).values
         Uf = XCALibre.Postprocess._boundary_values(sim.region, :U)
         XCALibre.Postprocess._surface_average(Uf, sim.region, :right, Area())
         @test Ur ≈ sum(Uf.φf[f]*phi[f] for f ∈ r)/sum(phi[f] for f ∈ r) rtol=1e-12
@@ -190,7 +193,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         A = m.faces.area[rb]
         @test last_row("yplus_bottom.csv") ≈ [minimum(yp), sum(yp .* A)/sum(A), maximum(yp)] rtol=1e-10
         # the wall field: OpenFOAM patch values of `yplus` (zero in the cells), a VTK surface of the patch
-        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor isa YPlus)))
+        name, pf = only(XCALibre.Driver.outputs(only(s.monitor for s ∈ sim.monitors if s.monitor.params isa YPlus)))
         @test name === :yplus && isapprox(Array(pf.values), yp; rtol=1e-12)
         cd(mktempdir()) do
             for w ∈ quietly(() -> (initialise_writer(OpenFOAM(), m), initialise_writer(VTK(), m)))
@@ -250,8 +253,9 @@ struct Recorder{B} <: AbstractMonitor
     Q::Base.RefValue{Any}
     samples::Vector{Any}
 end
-update!(r::Recorder, region) = (m = region.domain; push!(r.samples,
-    (host_cells(r.tb, m, region.fields.U), gather_cells(r.tb, m, region.fields.p), gather_cells(r.tb, m, r.Q[]))); nothing)
+dependencies(::Recorder) = (:U, :p)
+update!((; params, region, U, p)::Bound{<:Recorder}) = ((; tb, Q, samples) = params; m = region.domain; push!(samples,
+    (host_cells(tb, m, U), gather_cells(tb, m, p), gather_cells(tb, m, Q[]))))
 
 function pp_run(tb)
     m = backend_mesh(tb, PP_MESH)
@@ -268,7 +272,7 @@ function pp_run(tb)
     dir = shared_dir(tb)
     sim = cd(() -> quietly(() -> Simulation(model, config; runtime=Runtime(iterations=NSTEP, dt=DT), output=nothing,
         monitors=pp)), dir)
-    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor isa Courant)]
+    bms = [s.monitor for s ∈ sim.monitors if !(s.monitor.params isa Courant)]
     rec.Q[] = bms[5].Q
     cd(() -> quietly(() -> run!(sim)), dir)
     m, bms, dir, sim
@@ -284,7 +288,7 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
     m, pp, dir, sim = pp_run(TB)
     @test sim[:U_mean] === pp[1].mean # monitor fields are read like the flow's
     on_backend(tb -> tb === TB ? accumulated(TB, m, pp) : accumulated(tb, pp_run(tb)[1:2]...); rtol=1e-6)
-    S = pp[end].samples
+    S = pp[end].params.samples
     @test length(S) == NSTEP
     Us, ps, Qs = first.(S), getindex.(S, 2), last.(S)
     comp(k, it) = [getindex.(Us[i], k) for i ∈ it]
@@ -330,9 +334,9 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
             region.clock.dt = dt
             set_cells!(p, F[acc_x(i, k) for i ∈ ids])
             set_cells!(U, [F.(acc_U(i, k)) for i ∈ ids])
-            update!.((a, r, rs), Ref(region))
+            update!.((a, r, rs))
         end
-        @test checkpoint_state(a).weight == sum(Float64.(F.(ACC_DT)))
+        @test a.weight[] == sum(Float64.(F.(ACC_DT)))
         w = Float64.(F.(ACC_DT))
         n = length(PP_MESH.cells)
         xs = [Float64.(F.(acc_x.(1:n, k))) for k ∈ eachindex(ACC_DT)]
@@ -349,8 +353,8 @@ struct Sampler{B} <: AbstractMonitor
     tb::B
     samples::Vector{Any}
 end
-update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock.dt,
-    gather_cells(r.tb, region.domain, region.fields.p))); nothing)
+update!((; params, region)::Bound{<:Sampler}) = push!(params.samples, (region.clock.time, region.clock.dt,
+    gather_cells(params.tb, region.domain, region.fields.p)))
 
 @testset "accumulators over uneven steps: a window in flow time, the first sample weighted by its whole step" begin
     c = incompressible(TB; iterations=8, transient=true)
@@ -367,32 +371,26 @@ update!(r::Sampler, region) = (push!(r.samples, (region.clock.time, region.clock
     @test length(S) == 4 && S[1][2] == 4e-4
     w, xs = [s[2] for s ∈ S], [s[3] for s ∈ S]
     xm = weighted(w, xs)
-    @test checkpoint_state(a).weight ≈ sum(w) && checkpoint_state(r).weight ≈ sum(w)
+    @test a.weight[] ≈ sum(w) && r.weight[] ≈ sum(w)
     @test close_to(gather_cells(TB, sim.region.domain, a.mean), xm; rtol=1e-12)
     @test close_to(gather_cells(TB, sim.region.domain, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol=1e-8)
 end
 
 # NEW SECTION: the monitor contract on every backend
 # samples taken (state) and the sum of p over the cells; A: updated every step of the window
-struct PSum{A,E,S1,S2,F} <: AbstractMonitor
+struct PSum{A} <: AbstractMonitor
     name::String
-    every::E
-    start::S1
-    stop::S2
-    format::F
-    n::Base.RefValue{Int}
 end
-PSum(name; accumulate=false, every=Iterations(1), start=nothing, stop=nothing, format=CSV()) =
-    PSum{accumulate,typeof(every),typeof(start),typeof(stop),typeof(format)}(name, every, start, stop, format, Ref(0))
+PSum(name; accumulate=false, schedule...) = Recorded(PSum{accumulate}(name); schedule...)
 accumulates(::Type{<:PSum{true}}) = true
-setup(m::PSum, region) = (m.n[] = 0; m)
-update!(m::PSum, region) = (m.n[] += 1; nothing)
-row(m::PSum, region) = (n=m.n[], total=allreduce(region, +, sum(Array(region.fields.p.values)[1:n_owned_cells(region.domain)])))
-checkpoint_state(m::PSum) = (n=m.n[],)
-restore_state!(m::PSum, data) = (m.n[] = data.n; nothing)
+fields(::PSum) = (n=ScalarSpec(Int),) # a number kept from step to step is checkpointed
+dependencies(::PSum) = (:p,)
+update!((; n)::Bound{<:PSum}) = set!(n, n[] + 1)
+row((; region, n, p)::Bound{<:PSum}) = (n=n[], total=allreduce(region, +, sum(Array(p.values)[1:n_owned_cells(region.domain)])))
 struct Bare <: AbstractMonitor end
 struct HalfState <: AbstractMonitor end
-checkpoint_state(::HalfState) = (n=1,)
+update!(::Bound{HalfState}) = nothing
+checkpoint_state(::Bound{HalfState}) = (n=1,)
 
 @testset "monitor contract: schedules, windows, series files, state" begin
     c = incompressible(TB; iterations=10)
@@ -408,10 +406,12 @@ checkpoint_state(::HalfState) = (n=1,)
     cd(() -> quietly(() -> (finish!(sim); run!(sim))), dir)
     @test sim.clock.step == 10
     # one entry per due step, with the samples taken so far; restored state replaces an update's
-    @test checkpoint_state(sampled) == (n=4,) && checkpoint_state(summed) == (n=7,) && checkpoint_state(plain) == (n=10,)
-    update!(sampled, sim.region)
-    restore_state!(sampled, (n=4,))
-    @test checkpoint_state(sampled) == (n=4,)
+    s, others... = [s.monitor for s ∈ sim.monitors]
+    @test s.n[] == 4 && [m.n[] for m ∈ others[1:2]] == [7, 10]
+    state = checkpoint_state(s)
+    update!(s)
+    restore_state!(s, state)
+    @test s.n[] == 4
     p_total = sum(gather_cells(TB, sim.region.domain, sim[:p]))
     barrier()
     if rank() == 0
@@ -436,8 +436,8 @@ checkpoint_state(::HalfState) = (n=1,)
     c2 = incompressible(TB; iterations=1)
     err = try bound(c2; monitors=[Bare()]); nothing catch e e end
     @test err isa XCALibre.Driver.MissingMethodError && err.f === :update!
-    @test_throws "Iterations(n) or TimeInterval" bound(c2; monitors=[PSum("x"; every=2)])
-    @test_throws XCALibre.Driver.MissingMethodError restore_state!(HalfState(), (n=1,))
+    @test_throws "Iterations(n) or TimeInterval" PSum("x"; every=2)
+    @test_throws XCALibre.Driver.MissingMethodError restore_state!(bind(HalfState(), sim.region), (n=1,))
 end
 
 # training data: the features and targets of a due step on rank 0, one line per cell in the serial order
@@ -478,10 +478,10 @@ if TB.name === :cpu
         gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
         gradU.result.yx.values .= -1.0
         region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
-        @test_throws "flow case" setup(Qcriterion(:U), region)
+        @test_throws "flow case" bind(Qcriterion(:U; name="Q0"), region)
         XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
         q = bind(Qcriterion(:U), region)
-        update!(q, region)
+        update!(q)
         @test all(≈(1.0), q.Q.values)
     end
 
@@ -491,7 +491,7 @@ if TB.name === :cpu
         foreach(i -> U[i] = ω*a × (PP_MESH.cell_centre[i] - x0) + w*a, eachindex(U.x.values))
         region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
         m = bind(CylindricalVelocity(:U; axis=2a, origin=x0), region)
-        update!(m, region)
+        update!(m)
         r(i) = (d = PP_MESH.cell_centre[i] - x0; norm(d - (d ⋅ a)*a))
         @test all(i -> m.Up[i] ≈ SVector(0, ω*r(i), w), eachindex(U.x.values))
     end
@@ -499,11 +499,11 @@ if TB.name === :cpu
     @testset "monitors allocate in setup: the constructor records names and options" begin
         for m ∈ (FieldAverage(:U; name="a"), FieldRMS(:U; name="r"), ReynoldsStress(:U), Qcriterion(:U),
                 Probe(:U, PROBE_AT; name="p"), CylindricalVelocity(:U; axis=(0, 0, 1)), Sample((:U, :p); targets=(:p,)))
-            @test !any(f -> getfield(m, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(m)))
+            @test !any(f -> getfield(recorded(m).monitor, f) isa Union{AbstractField,DenseArray,Base.RefValue}, fieldnames(typeof(recorded(m).monitor)))
         end
-        @test_throws "vector field" setup(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
+        @test_throws "vector field" bind(ReynoldsStress(:p), Region(:main, PP_MESH, Clock(Float64), (; p=ScalarField(PP_MESH)), (;)))
         # 0.8 forms: default names, the probe point positional; a constant has no cell values to average
-        @test FieldAverage(:U).name == "U_mean" && FieldRMS(:p).name == "p_rms" && collect(Probe(:p, PROBE_AT).point) == PROBE_AT
+        @test monitor_name(FieldAverage(:U)) == "U_mean" && monitor_name(FieldRMS(:p)) == "p_rms" && collect(Probe(:p, PROBE_AT).point) == PROBE_AT
         @test XCALibre.Driver.series_file(Probe(:p, PROBE_AT; every=Iterations(2))) == joinpath("postProcessing", "probe_p.csv")
         # a monitor reads cell values: a constant or node field is refused by name, also by a probe
         r = Region(:main, PP_MESH, Clock(Float64), (; nu=ConstantScalar(1.0), Q=NodeScalarField(PP_MESH)), (;))
@@ -746,7 +746,7 @@ function q_of(m, bcs, U0, scheme=Gauss())
         r = Region(:main, m, Clock(Float64), (; U), (; boundaries=(; U=bcs)))
         XCALibre.Simulate.restart_data!(r, :gradU, g.result)
         q = bind(Qcriterion(:U; location), r)
-        update!(q, r)
+        update!(q)
         q.Q
     end
 end

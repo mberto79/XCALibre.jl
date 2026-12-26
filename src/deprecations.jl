@@ -50,6 +50,12 @@ const REMOVED_08 = (
     var"potential_flow!" = "potential_flow!(model, config)" => "give `initial = (U = PotentialFlow(),)` in Configuration",
     var"limit_gradient!" = "limit_gradient!(limiter, ∇φ, φ, config)" => "Grad(φ; mesh, scheme, limiter, bcs) and grad!(∇φ), which limits",
     var"interpolate_upwind!" = "interpolate_upwind!(φf, φ, mdotf, config)" => "interpolate!(mesh, φf, φ, Upwind(), mdotf)",
+    StrainRate = "StrainRate(∇U, ∇Uᵀ, U)" => "symm(∇U[i]) where it is read; bind ∇U with `grad(U)`",
+    Vorticity = "Vorticity(U, ∇U)" => "skew(∇U[i]) where it is read",
+    Dev = "Dev(S)" => "dev(S[i]) where it is read",
+    Dev2 = "Dev2(S)" => "dev2(S[i]) where it is read",
+    Sqr = "Sqr(U)" => "U[i]*U[i]' where it is read",
+    MagSqr = "MagSqr(U)" => "magsqr(U[i]) where it is read",
     activate_multithread = "activate_multithread(backend)" => "give `backend = CPU(static=true)` to Simulation for NUMA first touch; Julia's threads (`-t`) are used, and MPI ranks take one BLAS thread each",
     var"interpolate_vanleer!" = "interpolate_vanleer!(φf, φ, ∇φ, mdotf, config)" => "interpolate!(mesh, φf, φ, TVD(VanLeer()), mdotf; grad=∇φ)",
 )

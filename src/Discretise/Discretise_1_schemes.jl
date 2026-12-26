@@ -33,7 +33,7 @@ end
     a = term.sign*term.flux[fID]*gDiff[fID]
     -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
 end
-@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence}}, cells, cID, prev, step, rho_prev) =
+@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence,FaceFlux}}, cells, cID, prev, step, rho_prev) =
     (z = zero(step.dt); (z, z))
 
 # NEW SECTION: explicit face fluxes of a Laplacian
@@ -305,6 +305,11 @@ end
     c = CellPair(term.phi, term.grad, face.P, face.N)
     _add_flux((ϕ*wP)*c.φ_owner + (ϕ*wN)*c.φ_neighbour, has_correction(s) ? ϕ*face_correction(s, face, flux, c) : nothing)
 end
+
+# a given face flux
+@inline face_flux(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, gDiff) = t.sign*t.flux[face.id]
+@inline face_coeffs(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, P, N, gDiff) =
+    (z = zero(eltype(gDiff)); (z, z, -(t.sign*getfield(face, :ns))*t.flux[getfield(face, :fID)]))
 
 # a deferred term gives its flux and cell part at the current values, a φ - b evaluated, to the right-hand side
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)

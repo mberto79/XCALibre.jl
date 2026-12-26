@@ -1,16 +1,21 @@
-export correct_boundaries!
+export correct_boundaries!, cell_values!
 
-# face values of every patch and pair, then the cell values BCs set in their cells (averaged over a cell's faces)
+# face values of every patch and pair
 function correct_boundaries!(mesh, phif, phi, BCs, time)
     (; faces, cells, boundary_cellsID, connections) = mesh
     launch!(_correct_boundaries!, length(boundary_cellsID), shared(BCs), connections, phif, phi, faces, cells,
         boundary_cellsID, time)
     _dependent_faces!(dependent(BCs), phif, phi, faces, boundary_cellsID, time)
-    _cell_values!(phi, BCs, mesh)
 end
 
-_cell_values!(phi::AbstractScalarField, BCs::Tuple, mesh) = cell_average!(phi.values, ValueHook(), BCs, mesh) && exchange!(mesh, phi)
-_cell_values!(phi, BCs, mesh) = nothing
+"""
+    cell_values!(φf::FaceView)
+    cell_values!(mesh, φ, bcs)
+
+Sets `φ` in the cells of the conditions that fix it there (`cell_value`), averaged over their faces, then its ghost cells.
+A model calls it for a field it computes, such as an eddy viscosity, before the face values.
+"""
+cell_values!(mesh, φ, bcs) = cell_average!(φ.values, ValueHook(), bcs, mesh) && exchange!(mesh, φ)
 
 @kernel function _correct_boundaries!(BCs, connections, phif, phi, faces, cells, boundary_cellsID, time)
     fID = @index(Global)

@@ -68,8 +68,9 @@ const TS_ROWS = [
 @testset "time-step modes: $name" for (name, mode, criteria, kw, U, it, dt, co) ∈ TS_ROWS
     model, config, rt = ts_case(mode, U)
     ctrl = TimeStepControl(criteria, model; rt..., kw...)
+    ctrl.courant.read = true # as a Courant monitor asks
     @test update_time_step!(ctrl, model, it) === ctrl
-    @test all(courant_numbers(ctrl) .≈ co)
+    @test all(courant_numbers(ctrl.courant) .≈ co)
     @test time_step(ctrl) ≈ dt
     c = cell_time_step(ctrl, ctrl)
     @test all(≈(dt), c isa Number ? (c,) : gather_cells(TB, TS_MESH, c))
@@ -128,9 +129,9 @@ end
 if TB.name === :cpu
     @testset "time-step control: host checks" begin
         model, config, rt = ts_case(0.01, 2.0)
-        quiet = TimeStepControl(CO, model; rt..., monitor=false)
+        quiet = TimeStepControl(CO, model; rt...)
         update_time_step!(quiet, model, 2)
-        @test only(courant_numbers(quiet)) == 0 # fixed dt, not monitored: not evaluated
+        @test only(courant_numbers(quiet.courant)) == 0 # fixed dt, not monitored: not evaluated
         model, config, rt = ts_case(lts(), 2.0)
         @test_throws ArgumentError TimeStepControl(CO, model; rt...) # implicit
         @test_throws ArgumentError TimeStepControl((ConvectiveCo(), UniformRate(1.0)), model; rt..., explicit=true)
@@ -258,7 +259,7 @@ shear_wave(tb, dt, scheme) = (sim = run!(bound(sw_case(tb, dt, scheme))); # from
 end
 
 # advected Taylor-Green vortex in a periodic box: convection and pressure coupling (the face flux predicted to
-# tⁿ⁺¹ and ddt_correction!), constant and varying steps; both end at t = 0.24
+# tⁿ⁺¹ and add_old_flux!), constant and varying steps; both end at t = 0.24
 const TG = test_mesh_2d(24, 24)
 function tgv(tb, algorithm, dt, scheme, steps, outer_loops=1)
     pairs = [(:left, :right), (:bottom, :top)]
@@ -314,18 +315,18 @@ end
 
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     steady = bound(incompressible(TB; iterations=1))
-    @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(steady.algorithm.U_eqn.ddt)
+    @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(steady.algorithm.m.old_flux)
     @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.history.old) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
-    euler = Simulation(model, config; kw...) # ddt_correction! asks for old(U) and old(mdotf), nothing is predicted
+    euler = Simulation(model, config; kw...) # the face memory asks for old(U) and old(mdotf), nothing is predicted
     @test length(euler.levels.carried) == 2 && all(q -> isnothing(q.start), euler.levels.carried)
     cn = bound(sw_case(TB, 0.05, CrankNicolson(); n=1))
-    m0 = cn.algorithm.U_eqn.ddt.m0
+    m0 = cn.algorithm.m.old_flux.m0
     @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn.algorithm.mdotf.values))) === only(m0).values
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
     bdf = bound(sw_case(TB, 0.05, BDF2(); n=1))
     k, old = bdf[:k], XCALibre.Simulate.old
-    @test first(bdf.algorithm.models).k_eqn.old === (old(bdf.region, k), old(bdf.region, k, 2))
+    @test first(bdf.algorithm.models).k_eqn.levels.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(q.levels for q ∈ bdf.levels.carried if first(q.values) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end
@@ -338,7 +339,7 @@ function sound_wave(tb, dt, time, outer_loops)
     model = Physics(time=Transient(), flow=Compressible(), energy=TotalEnergy(), turbulence=KOmega(), domain=mesh,
         material=IdealGas(cp=gamma/(gamma - 1), gamma=gamma, nu=1e-3, kappa=PrandtlNumber(0.7))) # ρ = a = 1 at rest
     s(x) = 1 + 0.05*sinpi(2x[1])
-    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=LinearUpwind(), time_stepping=Implicit()), time,
+    config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=LinearUpwind(), time_stepping=nothing), time,
         solvers=NamedTuple{(:W, :k, :omega)}(ntuple(_ -> cn_tight(Bicgstab()), 3)),
         schemes=NamedTuple{(:U, :p, :T, :k, :omega)}(ntuple(_ -> Schemes(), 5)),
         boundaries=NamedTuple{(:U, :p, :T, :k, :omega, :nut)}(ntuple(_ -> [Periodic(:left, :right), Periodic(:bottom, :top)], 6)),
@@ -356,6 +357,29 @@ end
             @test self_order((x[k] for x ∈ r)...) > order - 0.2
         end
     end
+end
+
+# the user sources of a density-based solver, by conserved quantity, in a uniform gas: a drag -cρU and a heating q
+struct Drag <: AbstractSource
+    c::Float64
+end
+XCALibre.source(d::Drag, cell, data, step) = (zero(cell.phi), -d.c)
+function dragged(tb, time_stepping)
+    mesh, gamma = backend_mesh(tb, test_mesh_2d(4, 1); periodic_patches=[(:left, :right), (:bottom, :top)]), 1.4
+    model = Physics(time=Transient(), flow=Compressible(), energy=TotalEnergy(), domain=mesh,
+        material=IdealGas(cp=gamma/(gamma - 1), gamma=gamma, nu=0.0, kappa=0.0), sources=(rhoU=(Drag(2.0),), rhoE=((x, t) -> 3.0,)))
+    config = Configuration(; algorithm=Godunov(; flux=HLLC(), time_stepping), solvers=(W=cn_tight(Bicgstab()),),
+        schemes=NamedTuple{(:U, :p, :T)}(ntuple(_ -> Schemes(), 3)),
+        boundaries=NamedTuple{(:U, :p, :T)}(ntuple(_ -> [Periodic(:left, :right), Periodic(:bottom, :top)], 3)),
+        initial=(U=[0.5, 0.0, 0.0], p=1/gamma, T=1/gamma))
+    sim = run!(Simulation(model, config; runtime=Runtime(; iterations=1, dt=0.01), output=nothing))
+    host_cells(tb, mesh, sim[:rhoU].x), host_cells(tb, mesh, sim[:rhoE])
+end
+@testset "godunov! user sources, $(isnothing(stepping) ? "implicit" : "explicit")" for (stepping, decay) ∈
+        ((RK2(), 1 - 0.02 + 0.02^2/2), (nothing, 1/1.02))
+    rhoU, rhoE = on_backend(tb -> dragged(tb, stepping); rtol=1e-12)
+    @test all(≈(0.5decay; rtol=1e-9), rhoU)
+    @test all(≈((1/1.4)/0.4 + 0.125 + 0.03; rtol=1e-9), rhoE)
 end
 
 # NEW SECTION: the error of a step
@@ -520,8 +544,8 @@ TB.name === :cpu && @testset "two fields with a flux of a user advance as their 
     scalars = map((φ, name) -> Equation(Time(φ) + Divergence(flux, φ) == 0; name, bcs=bcs[name], schemes=Schemes(divergence=Upwind()), kw...), (a, b), (:a, :b))
     stats = advance!(pair)
     @test occursin("state of a, b", sprint(show, MIME"text/plain"(), pair))
-    @test_throws "no sources yet" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == Source(1.0); name=:W, bcs, schemes=nothing, kw...)
-    @test_throws "by quantity" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, limit=(0, 1), kw...)
+    @test_throws "its sources are those" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == Source(1.0); name=:W, bcs, schemes=nothing, kw...)
+    @test_throws "by quantity" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, bounds=(0, 1), kw...)
     @test_throws "advance!" solve!(pair)
     @test all(map((r, e) -> r.initial_residual ≈ advance!(e).initial_residual, stats, scalars))
     @test W.fields.a.values ≈ a.values rtol=1e-14
@@ -546,12 +570,12 @@ end
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step
 @testset "godunov! diffusive time step reads ν + ν_t" begin
     sim = bound(godunov(TB; iterations=1, turbulence=KOmegaSST()))
-    nu_eff = only(sim.algorithm.dt_control.criteria).nu_eff
+    nu_eff = only(sim.algorithm.dt_control.courant.criteria).nu_eff
     @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
 end
 
 # NEW SECTION: cpiso! midpoint schemes and BDF2
-# acoustic wave (Mach 10⁻³) at rest (2 passes) or in a Mach 0.3 flow (4: d(ρK)/dt lags the predictor's convection); scaled fields
+# acoustic wave (Mach 10⁻³) at rest (2 passes) or in a Mach 0.3 flow (4: the convection of the predictor lags a pass); scaled fields
 const AC = test_mesh_2d(32, 2; lengths=(1.0, 2/32))
 const AC_C = sqrt(1.4*287.0*300.0)
 ac_p0(x, y, z) = 101325.0*(1 + 1.4e-3cos(2pi*x))
@@ -572,7 +596,7 @@ function acoustic(tb, dt, scheme, outer_loops, energy=SensibleEnthalpy; mach=0.0
 end
 
 @testset "$scheme cpiso! $energy: acoustic wave at Mach $mach, outer_loops = $outer" for (scheme, energy, mach, outer) ∈
-        on_device([[(s, e, M, e === SensibleEnthalpy && M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
+        on_device([[(s, e, M, M > 0 ? 4 : 2) for s ∈ (CrankNicolson(), GeneralizedAlpha(0.5), BDF2())
             for e ∈ (SensibleEnthalpy, InternalEnergy) for M ∈ (0.0, 0.3)]; (TRBDF2(), SensibleEnthalpy, 0.3, 4)], (1, 6))
     r1 = on_backend(tb -> acoustic(tb, AC_DT, scheme, outer, energy; mach); rtol=1e-8)
     if TB.name === :cpu

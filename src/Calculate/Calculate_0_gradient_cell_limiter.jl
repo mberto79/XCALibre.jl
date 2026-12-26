@@ -37,7 +37,8 @@ function limit!(lim::GradientLimiter, ∇φ, φ, (hi, lo, λ))
     power = 1//_mesh_dim(mesh) # 2D meshes store the cell area as volume
     neighbour_sum!(λ, mesh; op=_min, init=_one) do d, i, j
         V = cells.volume[i]
-        limiter_ratio.(Ref(lim), hi[i] - φ[i], lo[i] - φ[i], reconstruct(result[i], d), Ref(LimiterCell(V, oftype(V, power))), φ[i])
+        cell = LimiterCell(V, oftype(V, power))
+        map((Δmax, Δmin, Δface, x) -> limiter_ratio(lim, Δmax, Δmin, Δface, cell, x), hi[i] - φ[i], lo[i] - φ[i], reconstruct(result[i], d), φ[i])
     end
     scale_gradient!(result, λ, mesh)
 end

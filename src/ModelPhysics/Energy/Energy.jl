@@ -21,6 +21,8 @@ include("energy_types.jl")
 energy_variable(model) = nothing
 
 # Energy models
+include("fixed_temperature.jl")
+include("viscous_work.jl")
 include("he_energy.jl")
 include("mixture_enthalpy.jl")
 include("Conduction.jl")

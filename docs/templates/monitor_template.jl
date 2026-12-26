@@ -2,40 +2,32 @@
 # The whole contract is in `?AbstractMonitor`; XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.Driver: setup, update!, row, row_units, checkpoint_state, restore_state!
+import XCALibre.Driver: fields, dependencies, setup, update!, row, row_units
+using XCALibre.ModelFramework: Bound, ScalarSpec, set!
 
-# the largest value of a cell field in the window; the schedule (every, start, stop) is kept by the driver
-struct PeakTracker{E,S1,S2} <: AbstractMonitor
+# the largest value of a cell field in the window: plain data. When it is taken (every, start, stop) and where its series goes
+# are keywords every monitor has
+struct PeakTracker <: AbstractMonitor
     field::Symbol
-    every::E
-    start::S1
-    stop::S2
-    peak::Base.RefValue{Float64}
 end
-PeakTracker(field::Symbol; every=Iterations(1), start=nothing, stop=nothing) = PeakTracker(field, every, start, stop, Ref(-Inf))
 
-# once, when the simulation is built: resolve the field by name, start afresh
-function setup(m::PeakTracker, region)
-    haskey(region.fields, m.field) || throw(ArgumentError("PeakTracker: the region has no field $(m.field)"))
-    m.peak[] = -Inf
-    m
-end
+# what it keeps from step to step, allocated and checkpointed by the simulation, and what it reads, by name
+fields(::PeakTracker) = (peak=ScalarSpec(),)
+dependencies(m::PeakTracker) = (φ=m.field,)
+
+# once, when the simulation is built: start afresh; it may return more, by name
+setup(::PeakTracker, state) = (set!(state.peak, -Inf); (;))
 
 # when the schedule fires; every rank calls it, so the reduction over ranks is here
-function update!(m::PeakTracker, region)
-    values = Array(region.fields[m.field].values)[1:n_owned_cells(region.domain)]
-    m.peak[] = max(m.peak[], allreduce(region, max, maximum(values)))
-    nothing
+function update!((; region, peak, φ)::Bound{PeakTracker})
+    largest = maximum(Array(φ.values)[1:n_owned_cells(region.domain)])
+    set!(peak, max(peak[], allreduce(region, max, largest)))
 end
 
 # one line of postProcessing/peaktracker_p.csv each time the schedule fires
-row(m::PeakTracker, region) = (peak=m.peak[],)
+row(m::Bound{PeakTracker}) = (peak=m.peak[],)
 # the header's unit of `peak`, the dimension of the field (`peak [m^2/s^2]` for an incompressible `p`)
-row_units(m::PeakTracker, region) = (peak=field_units(region, m.field),)
-
-# state a restart puts back
-checkpoint_state(m::PeakTracker) = (peak=m.peak[],)
-restore_state!(m::PeakTracker, data) = (m.peak[] = data.peak; nothing)
+row_units(m::Bound{PeakTracker}) = (peak=field_units(m.region, m.params.field),)
 
 # binds, fires on its schedule, row and state round trip
 test_monitor(PeakTracker(:p; every=Iterations(2)), () -> cavity_case(transient=true, iterations=6))

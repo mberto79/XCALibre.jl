@@ -114,7 +114,7 @@ end
 
 # the state fields of a region in its folder of the time directory `dir`; the entry of each in the manifest
 function _write_region(dir, name, region, layout)
-    fluxes = _fluxes(region)
+    fluxes = oriented_fields(region) # negated on the faces OpenFOAM orders reversed
     path = mkpath(region_dir(layout, dir))
     map(state_fields(region)) do (n, f)
         comps = map(Array, arrays(f))
@@ -124,13 +124,6 @@ function _write_region(dir, name, region, layout)
         Dict("name" => String(n), "components" => length(comps), "type" => string(eltype(first(comps))),
             "location" => cell ? "cell" : "face", "oriented" => oriented)
     end
-end
-
-# the face fluxes and their old levels: OpenFOAM reads them negated on the faces it orders reversed
-function _fluxes(@nospecialize(region))
-    fluxes = copy(region.fluxes)
-    foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), Iterators.flatten((region.history.old, region.history.solved)))
-    fluxes
 end
 
 # every part complete: renamed into place, then named in `latest`; a directory `latest` does not name is ignored

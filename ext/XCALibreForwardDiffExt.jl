@@ -160,7 +160,7 @@ function linear_equation(sim, clock=nothing)
     length(regions) == 1 && length(r.equations) == 1 && only(r.equations).unknown isa AbstractScalarField || throw(ArgumentError(
         "adjoint_gradient takes a case of one region with one equation, of a scalar"))
     e = only(r.equations)
-    isnothing(e.stepper) && (isnothing(e.time_term) || ddt_scheme(e.time_term.type) isa SteadyState) || throw(ArgumentError(
+    Equations._has_matrix(e) && (isnothing(e.levels.term) || ddt_scheme(e.levels.term.type) isa SteadyState) || throw(ArgumentError(
         "adjoint_gradient takes a steady equation, and $(e.name) is solved in time"))
     isnothing(clock) || foreach(f -> setfield!(e.clock, f, getfield(clock, f)), fieldnames(Clock))
     prepare_boundaries!(r)
@@ -168,9 +168,9 @@ function linear_equation(sim, clock=nothing)
 end
 
 function check_solved(e)
-    left = residual(e.seam, nothing)
-    left ≤ e.setup.convergence || throw(ArgumentError("adjoint_gradient needs a converged run: the residual of equation " *
-        "$(e.name) is $(round(left; sigdigits=2)), its `convergence` $(e.setup.convergence); give more iterations or a smaller `rtol`"))
+    left = residual(e.method.seam, nothing)
+    left ≤ e.method.setup.convergence || throw(ArgumentError("adjoint_gradient needs a converged run: the residual of equation " *
+        "$(e.name) is $(round(left; sigdigits=2)), its `convergence` $(e.method.setup.convergence); give more iterations or a smaller `rtol`"))
 end
 
 # a direction without the smoothness that could hide an explicit part
@@ -196,9 +196,9 @@ end
 
 # Jᵀλ = g in passes with the matrix of the run, relaxed as it was: they converge when those of the run do
 function solve_adjoint!(λ, e, Jᵀ, g, passes)
-    m, setup, δ, r = e.mesh, e.setup, zero(λ), zero(λ)
+    m, setup, δ, r = e.mesh, e.method.setup, zero(λ), zero(λ)
     assemble_system!(e)
-    size, α = field_norm(e, _b(e.eqn, nothing)), e.relaxation isa Explicit ? setup.relax : one(setup.relax)
+    size, α = field_norm(e, _b(e.eqn, nothing)), e.method.relaxation isa FieldRelaxation ? setup.relax : one(setup.relax)
     system = transposed(e.eqn, δ, m, setup)
     for pass ∈ 1:passes
         product!(r, Jᵀ, λ)

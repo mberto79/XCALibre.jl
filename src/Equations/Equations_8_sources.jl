@@ -38,40 +38,36 @@ bind_source(s::AbstractSourceTerm, region, b, φ, N, owner) = (s, ())
 bind_source(s, region, b, φ, N, owner) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *
     "a pointwise `AbstractSource` or an `AbstractFieldSource` (see ?AbstractSource)"))
 
-# the dependencies of `s` by local name with the cell centres `centre`, and the gradients among them no other reader
-# refreshes
+# the dependencies of `s` by local name with the cell centres `centre`, and the gradients among them, which its reader refreshes
 function source_data(s, region, b, owner)
     found = map(d -> dependency(scoped_name(owner, d), region, b, s), reads(s))
-    (merge(map(first, found), (; centre=region_mesh(region).cells.centre)), Tuple(g for (g, new) ∈ found if new))
+    (merge(found, (; centre=region_mesh(region).cells.centre)), Tuple(g for g ∈ found if g isa Grad))
 end
 
 scoped_name(owner, d::GradDescription{Symbol}) = GradDescription(scoped_name(owner, d.field), d.limited, d.buffer)
 _scoped(s::Scoped, d::GradDescription{Symbol}) = GradDescription(_scoped(s, d.field), d.limited, d.buffer)
 
-# a dependency resolved on the region: (value, whether the reader refreshes it)
+# a dependency resolved on the region
 function dependency(n::Union{Symbol,Lagged}, region, b, reader)
     f = lookup(region, registry_name(n))
     isnothing(f) && throw(ArgumentError("$(nameof(typeof(reader))) reads `$(registry_name(n))`, which the region " *
         "lacks; it has " * join(keys(region.fields), ", ")))
-    (f, false)
+    f
 end
-# the gradient its owner binds and refreshes (an algorithm's), else the one its readers share, each refreshing it before
-# it reads (correct whatever their order)
+# the gradient an algorithm or a model bound, else one its readers share; each reader refreshes it (`refresh!`)
 function dependency(d::GradDescription{Symbol}, region, b, reader)
     φ = get(region.fields, d.field, nothing)
     φ isa Union{ScalarField,VectorField} || throw(ArgumentError("$(nameof(typeof(reader))) reads grad(:$(d.field)), " *
         "and `$(d.field)` is no cell field of the region; its cell fields are " *
         join((n for (n, f) ∈ pairs(region.fields) if f isa Union{ScalarField,VectorField}), ", ")))
     g = grad(φ; d.limited)
-    found = _find(b, g)
-    isnothing(found) || return (found, false)
-    (get!(() -> bound_grad(b, g), b.bound, (:reader, _key(b, g)...)), true)
+    @something(_find(b, g), get!(() -> bound_grad(b, g), b.cache, (:reader, _key(b, g)...)))
 end
 
-# NEW SECTION: sources of a field solved outside an Equation
+# NEW SECTION: sources that no equation reads
 
-# the user sources of a scalar solved by an operation of its own (the volume fraction under MULES), evaluated by
-# coefficients! into the cell fields Su and Sp
+# the user sources named after a quantity that is no unknown (the pressure at an interface), evaluated by coefficients! into
+# the cell fields Su and Sp
 struct FieldSources{S,G,F}
     sources::S
     gradients::G
@@ -82,5 +78,5 @@ function field_sources(region, name, φ::AbstractScalarField)
     srcs, grads = bind_sources(region, name, φ, nothing, 1)
     isempty(srcs) ? nothing : FieldSources(srcs, grads, zero(φ), zero(φ))
 end
-coefficients!(s::FieldSources, clock) = (foreach(grad!, s.gradients); source_coefficients!(s.Su, s.Sp, s.sources, clock))
+coefficients!(s::FieldSources, clock) = (foreach(refresh!, s.gradients); source_coefficients!(s.Su, s.Sp, s.sources, clock))
 coefficients!(::Nothing, clock) = nothing

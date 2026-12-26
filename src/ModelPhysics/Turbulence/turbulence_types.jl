@@ -18,3 +18,6 @@ check_time_model(::Steady, m::AbstractLESModel) = throw(ArgumentError(
 # an LES model resolves eddies that the face memory of the flux would drain
 default_flux_memory(turbulence) = FullFluxMemory()
 default_flux_memory(::AbstractLESModel) = NoFluxMemory()
+
+# the face values of ν_t after its cells that a wall function sets
+face_viscosity!(nutface) = (cell_values!(nutface); interpolate!(nutface))

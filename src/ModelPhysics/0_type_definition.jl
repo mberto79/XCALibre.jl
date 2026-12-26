@@ -52,10 +52,6 @@ Simulate.case_sources(m::Physics) = foldl(m.models; init=m.sources) do all, mode
 end
 Simulate.source_keys(m::Physics, name) =
     !isnothing(m.flow) && name === continuity_variable(ModelFramework.params(m.flow)) ? (name, :continuity) : (name,)
-function Simulate.ddt_correction_of(m::Physics, name, memory)
-    asked = name === :U && !isnothing(m.flow) ? ddt_correction(ModelFramework.params(m.flow), m) : nothing
-    isnothing(asked) ? nothing : (; asked..., memory=@something(memory, default_flux_memory(ModelFramework.params(m.turbulence))))
-end
 
 abstract type AbstractTimeModel end
 

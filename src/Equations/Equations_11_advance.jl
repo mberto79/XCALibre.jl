@@ -25,12 +25,15 @@ end
 
 # R = init(R) + A φ - b of `terms` on the field φ with the conditions `bcs`, less `sources`; F takes the face fluxes
 function _balance!(R, φ, terms, sources, bcs, mesh, step, F; init=zero)
-    g = (; φ, terms, bcs=_face_conditions(φ, bcs), step, gDiff=mesh.face_gDiff)
-    face_term!(mesh, F, balance_flux, g; boundary=true)
+    face_fluxes!(F, φ, terms, bcs, mesh, step)
     surface_sum!((f, s, i, j) -> scaled(s, F[f]), R, mesh; init)
     foreach(t -> _bounded_sum!(R, t, mesh), terms)
     _cell_balance!(R, φ, terms, sources, mesh, step)
 end
+
+# the flux of `terms` of φ out of the owner of each face
+face_fluxes!(F, φ, terms, bcs, mesh, step) = face_term!(mesh, F, balance_flux,
+    (; φ, terms, bcs=_face_conditions(φ, bcs), step, gDiff=mesh.face_gDiff); boundary=true)
 
 _face_conditions(φ, bcs) = (shared(bcs)..., dependent(bcs)...)
 _face_conditions(::StateField, bcs) = bcs
@@ -70,7 +73,7 @@ end
 
 # the implicit and explicit parts of terms and sources in a cell
 _cell_balance!(R, φ, terms, sources, mesh, step) =
-    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,StateFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
+    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,FaceFlux,StateFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
 function _add_cells!(R, φ, terms, sources, cells, step, prev=(), rho_prev=())
     foreach_cell(R) do i
         @inbounds begin
@@ -86,15 +89,13 @@ end
 
 # what an equation with an explicit integrator keeps: φⁿ (the unknown itself when a single stage reads it), the residual
 # and the face fluxes, both work of the region its equations share
-struct Stepper{I,W,F}
+struct Stepper{I,W,F,S}
     integrator::I
     start::W
     residual::W
     fluxes::F
+    setup::S # solver settings: what a steady run takes as converged
 end
-stepper(integrator, φ, region, mesh) = Stepper(integrator,
-    length(stages(integrator)) == 1 ? φ : zero(φ), cell_work(region, φ), face_work(region, φ, mesh))
-stepper(::Nothing, φ, region, mesh) = nothing
 
 """
     advance!(eqn; dt=clock.dt)
@@ -116,12 +117,19 @@ the start; a step whose residual is not finite is not taken.
 """
 advance!(e::Equation; kw...) = advance!(() -> nothing, e; kw...)
 function advance!(between, e::Equation; dt=e.clock.dt)
-    s, φ, m, clock = e.stepper, e.unknown, e.mesh, e.clock
-    dt isa Number && (dt = float_type(m)(dt))
-    isnothing(s) && throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *
-        "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
+    t0 = device_time(e.unknown)
+    stats = _advance!(e.method, between, e, dt isa Number ? float_type(e.mesh)(dt) : dt)
+    stats = map(r -> (@set r.seconds = device_time(e.unknown) - t0), stats)
+    _keep!(e.state, stats)
+    length(stats) == 1 ? only(stats) : stats
+end
+_advance!(::LinearSolve, between, e, dt) = throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *
+    "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
+
+function _advance!(s::Stepper, between, e, dt)
+    φ, m, clock = e.unknown, e.mesh, e.clock
     t0 = device_time(φ)
-    αf = step_alphas(ddt_scheme(e.time_term.type), StepData(clock))[2]
+    αf = step_alphas(ddt_scheme(e.levels.term.type), StepData(clock))[2]
     now, step = clock.time, dt isa Number ? dt : zero(clock.dt) # cells with steps of their own share no time inside the step
     start = now - αf*step
     stats = e.stats
@@ -130,23 +138,25 @@ function advance!(between, e::Equation; dt=e.clock.dt)
         for (k, stage) ∈ enumerate(stages(s.integrator))
             clock.time = start + oftype(now, stage.from)*step
             k == 1 || between()
+            k == 1 || foreach(∇φ -> ∇φ.kept[] && grad!(∇φ), e.gradients) # the last stage changed φ, not its owner
             residual!(s.residual, e; buffer=s.fluxes)
             if k == 1
                 stats = _advance_stats(rms(solved_groups(s.residual, length(stats)), m), e, t0)
                 all(r -> isfinite(r.initial_residual), stats) || break
             end
-            limit = isnothing(e.bounds) ? e.limit : nothing # bounds come first
-            _update_stage!(stage, φ, s.start, s.residual, e.time_term.flux, only(e.rho_old), αf, dt, m.cells.volume, Val(length(stats)), limit)
+            limit = _clamps(e.bounds)
+            _update_stage!(stage, φ, s.start, s.residual, e.levels.term.flux, only(e.levels.coefficient), αf, dt, m.cells.volume, Val(length(stats)), limit)
             exchange!(m, φ)
-            isnothing(e.bounds) || (_apply_bounds!(e.bounds, e); _limit!(e.limit, φ))
+            isnothing(limit) && foreach(b -> apply_bound!(b, e), e.bounds)
         end
     finally
         clock.time = now
     end
-    stats = map(r -> (@set r.seconds = device_time(φ) - t0), stats)
-    _keep!(e.state, stats)
-    length(stats) == 1 ? only(stats) : stats
+    stats
 end
+# clamps alone are applied with the update of each cell
+_clamps(bounds) = length(bounds) == 1 && only(bounds) isa Tuple ? _pointwise(only(bounds)) : nothing
+_pointwise(limits) = any(x -> x isa Pointwise, limits) ? nothing : limits
 
 function _update_stage!(stage, φ, φ0, R, ρ, ρ0, αf, dt, V, solved, limit)
     s = in_precision(eltype(V), stage)

@@ -5,7 +5,7 @@ using XCALibre.Fields
 import XCALibre.Fields: exchange!
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Removed08, BinaryState
+using XCALibre.ModelFramework: Removed08, BinaryState, model_name
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: TimeHistory
 import XCALibre.TimeIntegration: old, keep_rate!
@@ -35,5 +35,7 @@ include("Simulate_3_region.jl")
 include("Simulate_4_ranks.jl")
 include("Simulate_5_interfaces.jl")
 include("Simulate_6_ports.jl")
+include("Simulate_7_register.jl")
+include("Simulate_8_sources.jl")
 
 end

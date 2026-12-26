@@ -73,7 +73,7 @@ end
     @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = bind_patches((nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).nut
-    bottom_nut(mbcs)
+    cell_values!(m, nut, wf_data(m, model, (nut=mbcs,)).nut)
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
@@ -446,7 +446,7 @@ if TB.name === :cpu
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
         stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
-        XCALibre.Calculate.viscous_work!(VWM, work, stress, gradU, Uf, mdotf, bcs, 0.0)
+        MP.viscous_work!(VWM, work, stress, gradU, Uf, mdotf, bcs, 0.0)
         MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
         work.values, diss.values, Uw
     end
@@ -650,6 +650,17 @@ if TB.name === :cpu
         end
     end
 
+    # published saturation values of nitrogen at 1 bar (Span et al. 2000)
+    @testset "TwoPhaseMixture of a real fluid at saturation" begin
+        r = HelmholtzEnergy(name=N2())(77.244, 1e5)
+        near(x, y; rtol=1e-2) = all(isapprox.(x, y; rtol))
+        @test near(r.T_sat, 77.244; rtol=1e-4) && near(r.L_vap, 199.3e3)
+        @test near(r.cp, (2041.5, 1122.0)) && near(r.cv, (1084.0, 770.0)) && near(r.beta[1], 5.63e-3)
+        m = TwoPhaseMixture(N2(); p=1e5)
+        @test near((m.phases.liquid.rho, m.phases.vapour.rho, m.sigma), (806.6, 4.556, 8.9e-3)) && m.phases.liquid.cp ≈ r.cp[1] rtol=1e-4
+        @test_throws "no saturation" TwoPhaseMixture(N2(); p=4e6)
+    end
+
     # NEW SECTION: contracts over every registered turbulence model
     model_name(m) = nameof(typeof(m))
     @testset "the model table covers every registered RANS and LES model" begin
@@ -691,14 +702,10 @@ if TB.name === :cpu
         @test eltype(phi.values) === Float32 && phi.values == ref(Float32)
 
         k, nu, y, cmu, kappa, E = 1f-2, 1f-5, 1f-3, 9f-2, 41f-2, 98f-1
-        @test (@inferred D.y_plus(k, nu, y, cmu)) isa Float32
-        @test (@inferred D.ω_log(k, y, cmu, kappa)) isa Float32
-        @test (@inferred D.nut_wall(nu, 30f0, kappa, E)) isa Float32
-        @test D.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
-
-        gradU = [SMatrix{3,3,Float32}(1:9)]
-        S = StrainRate(gradU, nothing, nothing)
-        @test eltype(S[1]) === Float32 && eltype(Vorticity(nothing, gradU)[1]) === Float32 && eltype(Dev(S)[1]) === Float32
+        @test (@inferred MP.y_plus(k, nu, y, cmu)) isa Float32
+        @test (@inferred MP.ω_log(k, y, cmu, kappa)) isa Float32
+        @test (@inferred MP.nut_wall(nu, 30f0, kappa, E)) isa Float32
+        @test MP.y_plus(1e-2, 1e-5, 1e-3, 0.09) == 0.09^0.25*1e-3*sqrt(1e-2)/1e-5
     end
 end
 

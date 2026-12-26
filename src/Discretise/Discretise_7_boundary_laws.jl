@@ -143,6 +143,7 @@ upwind_biased(::Linear) = false
     zero(a), b - a*owner(t.phi, face, i)
 end
 @inline lower_term(::Union{Time,Si}, t, bc, r, face, i) = (z = zero(_float(face)); (z, z))
+@inline lower_term(::FaceFlux, t, bc, r, face, i) = (F = t.sign*(@inbounds t.flux[face.index]); (zero(F), -F))
 @inline function lower_term(op::Laplacian, t, bc, r, face, i)
     a, b = lower(op, nothing, bc, r, face, t.sign, (@inbounds t.flux[face.index]), t.phi, i)
     a, _explicit_rhs(b, _explicit_sum(t.grad, t, bc, r, face), t.sign, i)

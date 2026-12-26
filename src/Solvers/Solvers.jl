@@ -23,6 +23,7 @@ using XCALibre.Fields
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, Declared, max_dt, step_limits, params
+using XCALibre.ModelPhysics: default_flux_memory
 import XCALibre.ModelFramework: derived!, advanced!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
@@ -33,10 +34,10 @@ using XCALibre.TimeIntegration: ddt_weights, OldSum, Increment, PredictedScheme
 using XCALibre.Solve
 using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch, map_patches!, two_point_gradient,
-    convected_value
+using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, on_patch, map_patches!
 using XCALibre.Equations
-using XCALibre.Equations: cell_nueff, cell_mueff, CellViscosity, rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory, flux_correction
+using XCALibre.ModelPhysics: cell_nueff, cell_mueff
+using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
 using XCALibre.IOFormats
@@ -45,7 +46,7 @@ using XCALibre.ReferenceFrames
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots,
+import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass,
     update_models!, default_algorithm, max_outer_loops, step_dt, supports,
     output_fields, restart_flux, checkpoint_state, restore_state!
 using XCALibre.Driver: first_pass, last_pass
@@ -61,9 +62,12 @@ include("Solvers_1_Coupled.jl")
 include("Solvers_1_LAPLACE.jl")
 include("Solvers_1_CSIMPLE.jl")
 include("Solvers_2_PISO.jl")
+include("Solvers_2_incompressible.jl")
 include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
-include("Solvers_5_Multiphase.jl")
+include("Solvers_5_VOFPISO.jl")
+include("Solvers_5_sharp_interface.jl")
+include("Solvers_5_drift_flux.jl")
 include("Solvers_6_potential_flow.jl")
 include("Solvers_1_FilmModel.jl")
 

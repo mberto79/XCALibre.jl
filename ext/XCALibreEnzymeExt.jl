@@ -5,7 +5,7 @@ using Enzyme: Enzyme, Reverse, Const, Duplicated, autodiff, make_zero, make_zero
 import Enzyme.EnzymeRules: inactive_type
 using Adapt: Adapt, adapt
 using XCALibre.StaticArrays: StaticArray
-import XCALibre.Calculate: grad!
+import XCALibre.Calculate: grad!, refresh!
 import XCALibre.Equations: residual_transpose, product!
 using XCALibre.Equations: _residual!, _is_time, _face_buffer
 using XCALibre.Discretise: has_cell_hook
@@ -57,7 +57,7 @@ Adapt.adapt_structure(to::Fix, c::Clock{T}) where T = Clock{Fixed{T}}(ntuple(i -
 function Adapt.adapt_structure(to::Fix, g::Grad{S}) where S
     isnothing(g.raw) && any(h -> h === g, to.refreshed) || throw(ArgumentError(
         "no reverse pass through a gradient that the equation does not refresh itself (of a solver's `grad`, of `bindings` or a copy of a raw one)"))
-    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, g.work, adapt(to, g.clock), g.raw)
+    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, g.work, adapt(to, g.clock), g.raw, g.kept)
 end
 
 # a gradient with its conditions by their types
@@ -66,6 +66,7 @@ struct TypedGrad{G,B}
     bcs::B
 end
 grad!(g::TypedGrad) = grad!(g.grad, g.bcs)
+refresh!(g::TypedGrad) = g.grad.kept[] ? nothing : grad!(g)
 
 # NEW SECTION: the reverse pass through a residual
 
@@ -82,7 +83,7 @@ function residual_transpose(e::Equation{<:AbstractScalarField})
     e.mesh isa DistributedMesh && refuse("on a distributed mesh")
     isempty(e.couplings) || refuse("with terms on another unknown")
     any(bcs -> any(has_cell_hook, bcs), conditions) && refuse("through a condition that gathers values per cell")
-    isnothing(e.reference) || refuse("through a condition that reads the last $(e.name) (`Extrapolated`)")
+    isnothing(e.method.reference) || refuse("through a condition that reads the last $(e.name) (`Extrapolated`)")
     fixed = Fix(e.gradients)
     model = (; terms=map(t -> adapt(fixed, unmarked(t)), filter(!_is_time, e.eqn.model.terms)), sources=adapt(fixed, e.eqn.model.sources))
     equation = Ref((; e.unknown, e.mesh, bcs=adapt(fixed, e.bcs), gradients=map(g -> TypedGrad(adapt(fixed, g), adapt(fixed, g.bcs)), e.gradients),

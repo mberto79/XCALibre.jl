@@ -1,4 +1,4 @@
-export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!
+export solve!, assemble!, relax_matrix!, linsolve!, relax!, bound!, add_flux!
 
 Base.:-(g::Grad) = Source(g, -1)
 
@@ -25,21 +25,29 @@ solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference
     _solve!(e, (source,), reference)
 
 function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
-    _save_presolve!(e)
+    _keep_start!(e.method.relaxation, e.unknown)
     stats = _pass!(e, extra, reference)
-    for _ ∈ 1:e.correctors
+    for _ ∈ 1:e.method.correctors
         stats = _pass!(e, extra, reference)
     end
-    _apply_bounds!(e.bounds, e)
-    _limit!(e.limit, e.unknown)
-    e.state.relaxable = e.relaxation isa Explicit
+    finish_solve!(e)
     stats
 end
+
+# what follows every solve of a scalar unknown
+function finish_solve!(e)
+    foreach(b -> apply_bound!(b, e), e.bounds)
+    _note_solve!(e.method.relaxation)
+end
+_keep_start!(relaxation, φ) = nothing
+_keep_start!(r::FieldRelaxation, φ) = (r.start .= φ.values; nothing)
+_note_solve!(relaxation) = nothing
+_note_solve!(r::FieldRelaxation) = (r.solved = true; nothing)
 
 # one linear solve, kept in the history: a pressure equation with correctors makes several
 function _pass!(e, extra, reference)
     t0 = device_time(e.unknown)
-    _corrector_pass!(e)
+    isnothing(e.method.reference) || (e.method.reference .= e.unknown.values)
     assemble_system!(e, extra; reference)
     stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
     _keep!(e.state, (stats,))
@@ -54,7 +62,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     t0 = device_time(e.unknown)
     U = e.unknown
     _assemble!(e, extra)
-    results = _finish_components(e.seam, e, _components!(e, U, Val(length(e.stats))))
+    results = _finish_components(e.method.seam, e, _components!(e, U, Val(length(e.stats))))
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
@@ -62,14 +70,14 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     stats
 end
 
-_component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.seam, e, φ, dir))
+_component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.method.seam, e, φ, dir))
 
 # the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
-function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.relaxation)
+function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.method.relaxation)
     m = e.mesh
     first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
     apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
-    setReference!(e.seam, reference, 1)
+    setReference!(e.method.seam, reference, 1)
     _relax_matrix!(relaxation, e, φ, dir)
     cell_constraints!(e.eqn, e.bcs, m)
     first && _update_preconditioner!(e)
@@ -82,10 +90,10 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
 _component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
-_linear_solve!(e, φ, dir, solve! = solve_system!; kwargs...) = solve!(e.mesh, e.seam, e.setup, φ, dir; kwargs...)
+_linear_solve!(e, φ, dir, solve! = solve_system!; kwargs...) = solve!(e.mesh, e.method.seam, e.method.setup, φ, dir; kwargs...)
 _finish_components(seam, e, results) = results
 
-_update_preconditioner!(e::Equation) = _update_preconditioner!(e.seam, e)
+_update_preconditioner!(e::Equation) = _update_preconditioner!(e.method.seam, e)
 _update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh)
 _update_preconditioner!(seam, e) = nothing # the distributed solver preconditions itself
 
@@ -102,12 +110,12 @@ function _assemble!(e, extra, solved=())
     _need_matrix(e)
     m = e.mesh
     _refresh!(e, m)
-    discretise!(m, e.eqn, e.old; rho_prev=e.rho_old, e.clock, extra)
+    discretise!(m, e.eqn, e.levels.old; rho_prev=e.levels.coefficient, e.clock, extra)
     foreach(c -> _is_block(c, solved) || _lag!(e, c, m), e.couplings)
 end
 # what its terms and sources read, made from the current fields
 function _refresh!(e, mesh)
-    foreach(grad!, e.gradients)
+    foreach(refresh!, e.gradients)
     cell_sources!(e.eqn.model.sources, e.bcs, mesh)
     update_sources!(e.eqn.model.sources, e.clock)
 end
@@ -115,16 +123,16 @@ end
 """
     relax_matrix!(eqn)
 
-Applies the matrix relaxation of `eqn` (`DiagonalDominance()` or `Implicit()`) to its assembled
-scalar matrix; `Explicit()` equations and those bound with `relaxation=nothing` are not changed.
+Applies the matrix relaxation of `eqn` (`DiagonalDominance()` or `MatrixRelaxation()`) to its assembled
+scalar matrix; equations with `FieldRelaxation()` or none are not changed.
 """
 relax_matrix!(e::Equation{<:AbstractScalarField}) = _relax_matrix!(e, e.unknown, nothing)
 
-_relax_matrix!(e, φ, dir) = _relax_matrix!(e.relaxation, e, φ, dir)
+_relax_matrix!(e, φ, dir) = _relax_matrix!(e.method.relaxation, e, φ, dir)
 _relax_matrix!(::DiagonalDominance, e, φ, dir) =
-    implicit_relaxation_diagdom!(e.eqn, φ.values, e.setup.relax, dir)
-_relax_matrix!(::Implicit, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.setup.relax, dir)
-_relax_matrix!(::Union{Explicit,Nothing}, e, φ, dir) = nothing
+    implicit_relaxation_diagdom!(e.eqn, φ.values, e.method.setup.relax, dir)
+_relax_matrix!(::MatrixRelaxation, e, φ, dir) = implicit_relaxation!(e.eqn, φ.values, e.method.setup.relax, dir)
+_relax_matrix!(::Union{FieldRelaxation,Nothing}, e, φ, dir) = nothing
 
 """
     linsolve!(eqn)
@@ -141,44 +149,28 @@ end
 """
     relax!(eqn; final=false)
 
-Explicit relaxation of the unknown of an `Explicit()` equation towards its copy before the last
-`solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings, or the equation's
-`final_relax` (default 1) for the final corrector of a step (`final=true`). Pointwise on owned and ghost cells,
-so a distributed unknown keeps current ghosts without an exchange. With `α = 1` the solution is kept as it is.
+Relaxation of the unknown of an equation with `FieldRelaxation()` towards its copy before the last
+`solve!`, `φ ← φ₀ + α(φ - φ₀)`, `α` being `relax` of its solver settings; the final corrector of a step (`final=true`)
+is not relaxed. Pointwise on owned and ghost cells, so a distributed unknown keeps current ghosts without an exchange.
 """
-function relax!(e::Equation; final=false)
-    _need_matrix(e)
-    e.relaxation isa Explicit || throw(ArgumentError(
-        "relax!($(e.name)): only an equation bound with relaxation=Explicit() is relaxed explicitly; " *
-        "$(nameof(typeof(e.relaxation)))() relaxes its matrix inside solve!"))
-    e.state.relaxable || throw(ArgumentError(
-        "relax!($(e.name)): no solve! since the last relax! (or none yet); the pre-solve copy is stale"))
-    α = final ? oftype(e.setup.relax, e.final_relax) : e.setup.relax
-    φ, φ⁰ = e.unknown.values, e.presolve
-    isone(α) || (@. φ = φ⁰ + α*(φ - φ⁰))
-    e.state.relaxable = false
+relax!(e::Equation; final=false) = (_need_matrix(e); _relax!(e.method.relaxation, e, final))
+_relax!(r, e, final) = throw(ArgumentError("relax!($(e.name)): only an equation bound with relaxation=FieldRelaxation() is " *
+    "relaxed after its solve; $(_relaxation_string(r)) acts on its matrix inside solve!"))
+function _relax!(r::FieldRelaxation, e, final)
+    r.solved || throw(ArgumentError(
+        "relax!($(e.name)): no solve! since the last relax! (or none yet); the copy of the unknown before it is stale"))
+    α, φ, φ⁰ = e.method.setup.relax, e.unknown.values, r.start
+    final || isone(α) || (@. φ = φ⁰ + α*(φ - φ⁰))
+    r.solved = false
     nothing
 end
 
-function _save_presolve!(e::Equation)
-    x, ref, pv = e.presolve, e.reference, e.unknown.values
-    isnothing(x) || (@. x = pv)
-    isnothing(ref) || ref === x || (@. ref = pv)
-    nothing
-end
-
-function _corrector_pass!(e::Equation)
-    isnothing(e.correction) || grad!(e.grad)
-    e.correctors > 0 && !isnothing(e.reference) && (@. e.reference = e.unknown.values)
-    nothing
-end
-
-_apply_bounds!(::Nothing, e) = nothing
-_apply_bounds!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _bound_work(e))
-_bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.stepper.residual.values, e.stepper.fluxes.values)
-
-_limit!(::Nothing, phi) = nothing
-_limit!((lo, hi), phi) = (@. phi.values = clamp(phi.values, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
+# keeps the unknown of `e` within one of its bounds after a solve
+apply_bound!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _bound_work(e))
+apply_bound!(::FluxCorrected, e) = nothing # kept by its fluxes
+apply_bound!((lo, hi)::Tuple{Any,Any}, e) =
+    (φ = e.unknown.values; @. φ = clamp(φ, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
+_bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.method.residual.values, e.method.fluxes.values)
 # a limit is a number or a formula of cell fields
 _limit_value(x) = x
 _limit_value(x::Pointwise) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields)...)
@@ -230,11 +222,48 @@ Solve.neighbour_sum(e::Equation, φ) = neighbour_sum(e.eqn, φ)
 Solve.rhs(e::Equation) = rhs(e.eqn)
 
 """
-    add_flux!(flux, term, eqn::Equation; fixed=())
+    add_flux!(F, eqn; fixed=())
 
-Adds the face flux of the bound Laplacian `term` of the solved equation `eqn` at its unknown's values: the
-laws and connections of `eqn`'s conditions at its clock's time, lagged values from the cell values before the
-solve; `fixed` the conditions whose `fixes_value` keeps a lagged law from changing the flux (the velocity's).
+Adds to the face field `F` the flux of the unknown of the solved equation `eqn` out of the owner of each face, that of all
+its `Laplacian` and `Divergence` terms as the matrix balances them: the outward fluxes of a cell sum to its row of `A φ - b`,
+less sources. A non-orthogonal correction is the one last assembled. Where a condition lags the boundary value, the flux
+takes the change of the solve only on patches whose condition in `fixed`, those of the velocity for a pressure equation,
+leaves the flux free (`fixes_value`).
 """
-Calculate.add_flux!(flux, term, e::Equation; fixed=()) =
-    add_flux!(flux, term, e.mesh, e.bcs, e.clock.time; previous=e.reference, fixed)
+function add_flux!(F, e::Equation; fixed=())
+    terms = map(unmarked, e.eqn.model.terms)
+    foreach(_check_face_flux, terms)
+    g = (; terms, bcs=unconnected(e.bcs), fixed, previous=e.method.reference, e.clock.time, gDiff=e.mesh.face_gDiff)
+    face_term!(e.mesh, F, with_solved_flux, F, g; boundary=true)
+end
+_check_face_flux(t) = nothing
+_check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires(t.type.scheme)) || throw(ArgumentError(
+    "the face flux of a $(typeof(t.type.scheme)) divergence needs the cell gradient its matrix was assembled with"))
+
+# the flux F[f] and that of the terms `g.terms` of a solved equation; `at` holds the condition `bc` of a patch and its law
+@inline with_solved_flux(face, F, g) = foldl((F, t) -> _with_flux(F, t, face, g), g.terms; init=F[face.id])
+@inline function with_solved_flux(face::BoundaryFace, F, g)
+    f = face.index
+    v = on_patch(g.bcs, f) do bc, i
+        here = BoundaryFace(face.faces, f, face.cell, i)
+        at = (; bc, law=boundary_law(bc, here, patch_data(bc), (; g.time)), g.previous, lagged=!_fixes_value(g.fixed, f))
+        foldl((F, t) -> _with_flux(F, t, here, at), g.terms; init=F[f])
+    end
+    something(v, F[f])
+end
+@inline _with_flux(F, t, face, g) = _add_flux(F, face_flux(t, face, g.gDiff))
+@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, g)
+    f, P, N, φ = face.id, face.P, face.N, t.phi
+    _add_flux(F + t.sign*(t.flux[f]*g.gDiff[f]*(φ[N] - φ[P])),
+        scaled(t.sign, _assembled_sum(t.grad, t, getfield(face, :cells), getfield(face, :faces), f)))
+end
+@inline _with_flux(F, t, face::BoundaryFace, at) = F
+@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
+    F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))
+    _add_flux(F, scaled(t.sign, _explicit_sum(t.grad, t, at.bc, at.law, face)))
+end
+# the diagonal of a bounded scheme is no face flux
+@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Divergence}, face::BoundaryFace, at)
+    φP = t.phi[face.cell]
+    F + law_flux((t,), φP, at.bc, at.law, face) + (bounded(t.type.scheme) ? t.sign*t.flux[face.index]*φP : zero(φP))
+end

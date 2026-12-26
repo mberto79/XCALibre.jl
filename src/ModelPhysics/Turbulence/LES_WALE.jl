@@ -23,6 +23,7 @@ update!(model::Bound{<:WALE}) = derived!(model)
 
 function derived!(model::Bound{<:WALE})
     (; nut, nutf, Δ, ∇U, region) = model
+    refresh!(∇U)
     ∇Ur = ∇U.result
     foreach_cell(nut) do i
         G = ∇Ur[i]
@@ -35,5 +36,5 @@ function derived!(model::Bound{<:WALE})
         den = SS^Tf(2.5) + SdSd^Tf(1.25)
         nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (CΔ)²; den = 0 where ∇U = 0
     end
-    interpolate!(model.nutface)
+    face_viscosity!(model.nutface)
 end

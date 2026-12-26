@@ -130,26 +130,18 @@ Monitor of the balance of an interface of the simulation: each coupled flux into
 of `ConjugateHeat()`; `Q_<component>` at a port), their `imbalance` as `rtol` tests it and the coupling `iterations` taken. Series
 `postProcessing/<interface>/balance.csv`.
 """
-struct InterfaceBalance{E,S,B,N,O,I} <: AbstractMonitor
+struct InterfaceBalance <: AbstractMonitor
     interface::Symbol
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-    bound::I
 end
-InterfaceBalance(interface::Symbol; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV()) =
-    InterfaceBalance(interface, every, start, stop, name, format, nothing)
 spans_regions(::InterfaceBalance) = true
-monitor_name(m::InterfaceBalance) = String(something(m.name, m.interface))
-series_file(m::InterfaceBalance, folder="") = joinpath("postProcessing", String(m.interface), "$(something(m.name, "balance"))$(_extension(m.format))")
-function setup(m::InterfaceBalance, sim)
-    i = findfirst(x -> x.name === m.interface, sim.interfaces)
+monitor_name(m::InterfaceBalance) = String(m.interface)
+series_file(m::InterfaceBalance, r::Recorded, folder) = joinpath("postProcessing", String(m.interface), something(r.name, "balance") * _extension(r.format))
+function setup(m::InterfaceBalance, (; region))
+    i = findfirst(x -> x.name === m.interface, region.interfaces)
     isnothing(i) && throw(ArgumentError("InterfaceBalance: no interface $(m.interface); the interfaces are " *
-        join((x.name for x ∈ sim.interfaces), ", ")))
-    InterfaceBalance(m.interface, m.every, m.start, m.stop, m.name, m.format, sim.interfaces[i])
+        join((x.name for x ∈ region.interfaces), ", ")))
+    (interface=region.interfaces[i],)
 end
-update!(::InterfaceBalance, sim) = nothing
-row(m::InterfaceBalance, sim) = (; (Symbol(n, :_, first(place(s))) => q for (n, qs) ∈ pairs(m.bound.fluxes) for (s, q) ∈ zip(m.bound.sides, qs))...,
-    m.bound.imbalance, iterations=m.bound.passes)
+row((; interface)::Bound{InterfaceBalance}) = (; (Symbol(n, :_, first(place(s))) => q for (n, qs) ∈ pairs(interface.fluxes) for (s, q) ∈ zip(interface.sides, qs))...,
+    interface.imbalance, iterations=interface.passes)
+checkpoint_state(::Bound{InterfaceBalance}) = nothing # that of the interface

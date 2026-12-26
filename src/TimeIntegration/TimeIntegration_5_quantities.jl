@@ -59,7 +59,7 @@ struct KeptRates{V,W,VO,WO,D,B}
     source::B
 end
 # the rates of an explicit quantity at the stages of a multi-stage step, and their sum its evaluation reads
-struct StageRates{R,D}
+struct StageRates{R,D} # arrays of each component, as KeptRates
     result::R
     rates::D # the first the old level of the result
     part::R
@@ -114,8 +114,8 @@ function KeptRates(h::TimeHistory, r, stages)
     KeptRates(arrays(r.phi), r.weight, arrays(old(h, r.phi)), old(h, r.weight),
         ntuple(c -> map(d -> d[c], rates), length(first(rates))), arrays(r.source))
 end
-StageRates(h::TimeHistory, r, stages) = StageRates(r.result.values,
-    (old(h, r.result).values, ntuple(_ -> zero(r.result).values, stages - 1)...), r.part.values)
+StageRates(h::TimeHistory, r, stages) = StageRates(arrays(r.result),
+    (arrays(old(h, r.result)), ntuple(_ -> arrays(zero(r.result)), stages - 1)...), arrays(r.part))
 
 # NEW SECTION: the quantities through a step
 
@@ -155,7 +155,7 @@ end
 function end_stage!(tl, step, stage)
     a, into = rate_weights(tl.scheme, step, stage), mod1(stage + 1, n_stages(tl.scheme))
     foreach(q -> update_rate!(q, a, tl.scheme, step, into), tl.rates)
-    foreach(q -> copyto!(q.rates[into], q.result), tl.results)
+    foreach(q -> foreach(copyto!, q.rates[into], q.result), tl.results)
 end
 predict!(tl, α) = foreach(q -> isnothing(q.start) || advance!(q, α, nothing), tl.carried)
 
@@ -205,7 +205,7 @@ rate_weights(s::MultistageScheme, step, stage) = map(typeof(step.dt), stage_tabl
 function make_sources!(tl::TimeLevels, step, stage)
     a = rate_weights(tl.scheme, step, stage)
     foreach(q -> make_source!(q, a, tl.scheme, step), tl.rates)
-    foreach(q -> q.part .= OldSum(a).(q.rates...), tl.results)
+    foreach(q -> foreach((part, rates...) -> part .= OldSum(a).(rates...), q.part, q.rates...), tl.results)
 end
 make_source!(q::KeptRates, a, s, step) =
     launch!(_make_source!, length(first(q.values)), q.values0, q.weight0, q.rates, q.source, a, s, step)

@@ -36,8 +36,13 @@ function update_geometry!(region::Region)
 end
 function update_geometry!(sim::Simulation)
     foreach(r -> _launched(() -> update_geometry!(r.region), r), sim.runs)
-    sim.clock.history = 0 # the old levels are of the cells and faces of the old geometry
-    sim.status === :running || (sim.status = :ready) # as the stored flux is
+    start_afresh!(sim)
+end
+
+# the fields of `sim` start a run: no old level, flux or work array made before is read; its next run calls `start!`
+function start_afresh!(sim::Simulation)
+    sim.clock.history = 0
+    sim.status === :running || (sim.status = :ready)
     sim
 end
 
@@ -58,22 +63,14 @@ function rebind!(sim::Simulation, domain, map=nothing)
         "a new domain needs its fields mapped from the old one, which is not supported yet"))
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models)
-    union!(region.given, r.given)
-    append!(region.output, r.output)
     solver, log = _bind(region, run.algorithm.params, run.options, run.launch, sim.transient, _mode(sim.runtime))
     log = RunLog(run.log, getfield(log, :equations))
     restore_state!(solver.dt_control, checkpoint_state(run.algorithm.dt_control)) # not the clock's landed step
-    foreach(s -> s.monitor isa Courant && (s.monitor = _bind_courant(s.monitor, solver.dt_control)), sim.monitors)
-    foreach(_keep!, (region.restart, region.shared, region.declarations), (r.restart, r.shared, r.declarations)) # the monitors'
+    union!(region.register, r.register) # the output list, the given fields and what the monitors registered
     levels = _launched(() -> time_levels(region, solver, sim.transient), run)
     typeof((solver, log, levels)) === typeof((run.algorithm, run.log, run.levels)) ||
         throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
     run.region, run.algorithm, run.log, run.levels = region, solver, log, levels
-    sim.clock.history = 0 # new old levels
-    sim.status = :ready # new work arrays: the next run calls start! again
-    sim
+    foreach(rebind_monitor!, sim.monitors)
+    start_afresh!(sim)
 end
-
-# entries of the old region that setup on the new one did not make again
-_keep!(new::AbstractVector, old) = foreach(p -> any(q -> q.first === p.first, new) || push!(new, p), old)
-_keep!(new::AbstractDict, old) = foreach(((n, v),) -> haskey(new, n) || (new[n] = v), old)

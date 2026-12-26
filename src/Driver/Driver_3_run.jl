@@ -97,7 +97,7 @@ Base.getindex(sim::Simulation, (region, name)::Pair{Symbol,Symbol}) = _field(@so
 function _field(r, name)
     f = lookup(r, name)
     isnothing(f) && throw(ArgumentError("the $(r.name === :main ? "simulation" : "region $(r.name)") has no field $name; it has " *
-        join((keys(r.fields)..., first.(r.shared)...), ", ")))
+        join((keys(r.fields)..., first.(entries(r, :shared))...), ", ")))
     f
 end
 
@@ -140,7 +140,7 @@ end
 function time_levels(region, solver, transient)
     h, s = region.history, time_scheme(region.numerics, transient)
     equations = filter(e -> e isa Equation, region.equations)
-    foreach(e -> isnothing(e.stepper) || explicit!(h, e.unknown), equations)
+    foreach(e -> _has_matrix(e) || explicit!(h, e.unknown), equations)
     s isa AlphaScheme && foreach(e -> starts_from_solves!(h, e), equations)
     TimeLevels(h, s; derive=() -> (foreach(advanced!, solver.models); advanced!(solver)))
 end
@@ -253,9 +253,8 @@ end
 function _check_slot(algorithm, model)
     s, A = slot(algorithm, model), typeof(algorithm)
     s ∈ slots(A) && return nothing
-    isempty(slots(A)) && throw(ArgumentError("$(model_name(model)) is a region model, but $(nameof(A)) updates none"))
     throw(ArgumentError("$(model_name(model)) is updated at $(nameof(typeof(s)))(), which $(nameof(A)) does not " *
-        "call: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
+        "have: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
 end
 
 # the run log holds the equations bound with `region=` during setup
@@ -444,10 +443,21 @@ function iterate_region!(region, solver, outer_loops, sweep=1)
     region.passes.last = sweep*outer_loops
     for pass ∈ 1:outer_loops
         region.passes.current = (sweep - 1)*outer_loops + pass
-        isnothing(prepare_after(typeof(solver.params))) && prepare_boundaries!(region)
-        iterate!(solver)
+        iterate_pass!(region, solver)
     end
 end
+function iterate_pass!(region, solver)
+    update_models!(solver, BeforeFlow())
+    prepare_boundaries!(region)
+    iterate!(solver)
+    all(_finite, region.equations) || return nothing # no model reads a diverged solution; the log stops the run
+    update_models!(solver, AfterCorrection())
+    last_pass(solver) || closes_pass(typeof(solver.params)) || return nothing
+    update_models!(solver, AfterFlow())
+    derived!(solver)
+end
+_finite(e) = true
+_finite(e::Equation) = (h = e.state.history; isempty(h) || all(s -> isfinite(s.initial_residual), last(h)))
 
 # Ctrl-C arriving inside `f` is held until `f` returns and noted, not thrown
 function _held(f, sim)
@@ -697,7 +707,7 @@ Writes the fields of the region of `run`, a `RegionRun` of `sim`, now, in the cu
 """
 function write_output!(o::Output, sim, run)
     r = run.region
-    fields = _marked(o.fields, output_fields(run.algorithm, r.output))
+    fields = _marked(o.fields, output_fields(run.algorithm, entries(r, :output)))
     write_results(r.clock.step, output_time(sim), domain(r), o.writer, r.numerics.boundaries, ((String(n), f, field_units(r, f)) for (n, f) ∈ fields)...)
     _write_monitor_outputs(sim, run)
 end

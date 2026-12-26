@@ -30,13 +30,13 @@ function _coupling(φ, terms, implicit, b, region, mesh, clock, time)
     common = (; region, mesh, clock)
     other = _name(b, φ)
     schemes, bcs = b.schemes[other], specialise(b.boundaries[other], φ, mesh, other)
-    ∇φ = any(t -> _reads_gradient(t, schemes), terms) ? first(_unknown_gradient(φ, nothing, schemes, common, bcs, b)) : nothing
+    ∇φ = any(t -> _reads_gradient(t, schemes), terms) ? _unknown_gradient(φ, nothing, schemes, common, bcs, b) : nothing
     bound = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction=nothing, solved=1)), terms)
-    Coupling(φ, bound, bcs, _refreshed(∇φ), implicit, (; balance=cell_work(region, φ), fluxes=face_work(region, φ, mesh)))
+    Coupling(φ, bound, bcs, isnothing(∇φ) ? () : (∇φ,), implicit, (; balance=cell_work(region, φ), fluxes=face_work(region, φ, mesh)))
 end
 
 _balance!(R, c::Coupling, mesh, step, F; init=zero) =
-    (foreach(grad!, c.gradients); _balance!(R, c.φ, c.terms, (), c.bcs, mesh, step, F; init))
+    (foreach(refresh!, c.gradients); _balance!(R, c.φ, c.terms, (), c.bcs, mesh, step, F; init))
 
 # a block of a system of the unknowns `solved`
 _is_block(c, solved) = c.implicit && any(φ -> φ === c.φ, solved)
@@ -69,13 +69,9 @@ system = System(u_eqn, p_eqn; solver=SolverSetup(solver=Gmres(), preconditioner=
 solve!(system; reference=(p=0.0,))
 ```
 """
-struct System{E,A,V,S,SS}
+struct System{E,B<:BlockSystem}
     equations::E # by the name of their unknowns
-    matrix::A
-    b::V         # the unknowns of a cell side by side
-    x::V
-    seam::S      # the linear solver, serial or PETSc's
-    setup::SS
+    blocks::B
 end
 nonvalue(@nospecialize(T::Type{<:System})) = true
 
@@ -85,13 +81,12 @@ function System(eqns::Equation...; solver::SolverSetup, name=Symbol(join((e.name
     for e ∈ eqns
         _has_matrix(e) || throw(ArgumentError("System: equation $(e.name) has an explicit `integrator` and no matrix"))
         e.unknown isa AbstractScalarField || throw(ArgumentError("System: $(e.name) is a vector unknown; a system couples scalar ones"))
-        e.correctors == 0 || throw(ArgumentError("System: equation $(e.name) has `correctors`; repeat `solve!(system)` instead"))
+        e.method.correctors == 0 || throw(ArgumentError("System: equation $(e.name) has `correctors`; repeat `solve!(system)` instead"))
         any(has_cell_constraint, e.bcs) && throw(ArgumentError("System: a condition of $(e.name) fixes the values of its wall cells"))
     end
     names = map(e -> e.name, eqns)
     allunique(names) && N > 1 || throw(ArgumentError("System: give equations of two or more different unknowns, got $(join(names, ", "))"))
-    A = BlockMatrix{N}(sparsity(first(eqns).eqn.equation))
-    System(NamedTuple{names}(eqns), A, block_vector(A), block_vector(A), block_solver(first(meshes), A, solver; petsc_options, label=String(name)), solver)
+    System(NamedTuple{names}(eqns), BlockSystem{N}(sparsity(first(eqns).eqn.equation), first(meshes), solver; petsc_options, label=String(name)))
 end
 
 """
@@ -101,27 +96,25 @@ Assembles the equations of a `System` into one block matrix and solves for all t
 the unknowns anchored in cell 1, `(p=0.0,)`. Returns the `SolveStats` of each unknown by name.
 """
 function solve!(s::System; reference=(;))
-    (; equations, matrix, b, x, setup) = s
+    (; equations, blocks) = s
+    x = blocks.x
     e1 = first(equations)
     t0, m, unknowns = device_time(e1.unknown), e1.mesh, map(e -> e.unknown, values(equations))
     _set_components!(x, unknowns)
     for (k, e) ∈ enumerate(equations)
-        _save_presolve!(e)
-        _assemble_row!(s, m, k, e, unknowns, get(reference, e.name, nothing))
+        _keep_start!(e.method.relaxation, e.unknown)
+        _assemble_row!(blocks, m, k, e, unknowns, get(reference, e.name, nothing))
     end
-    before = residual_sums!(s.seam, matrix, b, x)
-    iterations, converged = solve_block!(s.seam, matrix, b, x, setup)
+    iterations, converged, before = solve_block!(blocks)
     foreach(((k, φ),) -> (get_component!(φ.values, x, k, length(unknowns)); exchange!(m, φ)), enumerate(unknowns))
     _set_components!(x, unknowns) # the ghost cells
-    initial, final = scaled_residuals(m, before, residual_sums!(s.seam, matrix, b, x))
+    initial, final = scaled_residuals(m, before, residual_sums!(blocks))
     seconds = device_time(e1.unknown) - t0
     stats = map(NamedTuple{keys(equations)}(ntuple(identity, length(equations)))) do k
         SolveStats(initial[k], final[k], iterations, converged, seconds)
     end
     for (e, r) ∈ zip(equations, stats)
-        _apply_bounds!(e.bounds, e)
-        _limit!(e.limit, e.unknown)
-        e.state.relaxable = e.relaxation isa Explicit
+        finish_solve!(e)
         _keep!(e.state, (r,))
     end
     stats
@@ -131,18 +124,17 @@ _set_components!(x, fields) = foreach(((k, φ),) -> set_component!(x, φ.values,
 
 # row k of the blocks: the equation's own matrix, then one block for each unknown of the system its terms couple it to;
 # the matrix storage may be shared by the equations, so each block is taken before the next is assembled
-function _assemble_row!(s, mesh, k, e, unknowns, reference)
-    (; matrix, b) = s
+function _assemble_row!((; matrix, b), mesh, k, e, unknowns, reference)
     N, time = length(unknowns), e.clock.time
     _assemble!(e, (), unknowns)
     apply_boundary_conditions!(mesh, e.eqn, e.bcs, nothing, time)
-    setReference!(e.seam, reference, 1)
+    setReference!(e.method.seam, reference, 1)
     _relax_matrix!(e, e.unknown, nothing)
     set_block!(matrix, _nzval(_A(e.eqn)), k, k)
     set_component!(b, _b(e.eqn), k, N)
     for c ∈ e.couplings
         _is_block(c, unknowns) || continue
-        foreach(grad!, c.gradients)
+        foreach(refresh!, c.gradients)
         eqn = ModelEquation(ScalarModel(), Model{length(c.terms),0}(c.terms, ()), e.eqn.equation, (), ())
         discretise!(mesh, eqn, (); e.clock)
         apply_boundary_conditions!(mesh, eqn, c.bcs, nothing, time)
@@ -153,6 +145,6 @@ end
 
 function Base.show(io::IO, ::MIME"text/plain", s::System)
     println(io, "System of ", join(keys(s.equations), ", "), " (blocks of $(length(s.equations))×$(length(s.equations)))")
-    print(io, "  solver     $(nameof(typeof(s.setup.solver))), $(nameof(typeof(s.setup.preconditioner))) of the cell blocks")
+    print(io, "  solver     $(nameof(typeof(s.blocks.setup.solver))), $(nameof(typeof(s.blocks.setup.preconditioner))) of the cell blocks")
 end
 Base.show(io::IO, s::System) = print(io, "System(", join(keys(s.equations), ", "), ")")

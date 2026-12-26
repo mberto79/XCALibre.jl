@@ -35,9 +35,6 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-# ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face
-@inline two_point_gradient(φ, φf, face) = ((joins_cells(face) ? φ[face.N] : φf[face.id]) - φ[face.P])/face.delta
-
 """
     map_patches!(g, φf, bcs, mesh)
 

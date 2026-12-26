@@ -30,7 +30,7 @@ shocks: advances [ρ, ρU, ρE] with the Riemann solver `flux` (`Rusanov()`, `HL
 explicit integration `time_stepping` (`FEuler()`, `RK2()`, `SSPRK3()`, or the steady multistage `RK3()`, `RK4()`, `RK5()`).
 `Runtime(dt=LocalTimeStepping(...))` steps each cell with its own time step (steady problems).
 
-`time_stepping=Implicit()` solves the state at the new time instead, under the time scheme of the case (`Configuration(time=...)`:
+`time_stepping=nothing` solves the state at the new time instead, under the time scheme of the case (`Configuration(time=...)`:
 `Euler()`, `BDF2()`, `TRBDF2()`, `ESDIRK3()`, `ESDIRK4()`), so the step is not bound by the acoustic Courant number. Each outer
 pass is a linearised solve of [ρ, ρU, ρE] with the settings `solvers.W` (a Krylov solver with `Jacobi()`);
 `Runtime(outer_loops=n)` sets how many a step (or stage) takes.
@@ -44,8 +44,8 @@ end
 built_on(::Type{<:Godunov}) = :flow
 accepts(::Type{<:Godunov}, flow) = flow isa Compressible
 writes(::Type{<:Godunov}) = (:rho, :rhoE, :T)
-slots(::Type{<:Godunov}) = (AfterFlow(),)
-const ImplicitGodunov = Godunov{<:Any,<:Any,Implicit}
+closes_pass(::Type{<:Godunov}) = true
+const ImplicitGodunov = Godunov{<:Any,<:Any,Nothing}
 # each explicit pass is a full update
 max_outer_loops(::Type{<:Godunov}) = 1
 max_outer_loops(::Type{<:ImplicitGodunov}) = typemax(Int)
@@ -69,8 +69,7 @@ function setup(algorithm::Godunov, state)
     rhoE = model.energy.rhoE
     W    = StateField((; rho, rhoU, rhoE))
 
-    gradU  = bind!(state.region, grad(U)) # the turbulence model's ∇U
-    S      = StrainRate(gradU, transpose(gradU), U)
+    gradU  = kept!(bind!(state.region, grad(U))) # the turbulence model's ∇U
 
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
@@ -98,15 +97,15 @@ function setup(algorithm::Godunov, state)
     W_eqn = Equation(Time(W) + InviscidFlux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
         _state_settings(algorithm.time_stepping, W, config.solvers)...,
-        limit=(; rho=(positive(zero(TF)), typemax(TF))))
-    (; model, config, W, W_eqn, S, gradU, gradT, gradRho, gradP, nueff, mueff,
+        bounds=(; rho=(positive(zero(TF)), typemax(TF))))
+    (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, nueff, mueff,
         kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
         cp_val=TF(model.material.cp.values), Pr_val=TF(model.material.Pr.values))
 end
 
 # the convergence of each quantity, for a state without a matrix
 _state_settings(integrator, W, solvers) = (; solver=NamedTuple{filter(∈(keys(W.fields)), keys(solvers))}(solvers), integrator)
-_state_settings(::Implicit, W, solvers) = (; solver=get(solvers, :W, nothing))
+_state_settings(::Nothing, W, solvers) = (; solver=get(solvers, :W, nothing))
 
 # effective viscosity and thermal conductivity
 function derived!(solver::Bound{<:Godunov})
@@ -145,10 +144,8 @@ end
 
 function iterate!(solver::Bound{<:Godunov})
     clock = solver.region.clock
-    # the driver stops on a non-finite residual
-    stats = advance!(() -> stage_state!(solver, clock.time), solver.W_eqn; dt=cell_time_step(solver.dt_control, clock))
-    all(r -> isfinite(r.initial_residual), stats) || return nothing
-    update_gas!(solver, clock.time)
+    advance!(() -> stage_state!(solver, clock.time), solver.W_eqn; dt=cell_time_step(solver.dt_control, clock))
+    gas_state!(solver, clock.time)
 end
 
 # a linearised solve of W at the time of the step or stage
@@ -159,17 +156,8 @@ function iterate!(solver::Bound{<:ImplicitGodunov})
         foreach(derived!, solver.models)
         derived!(solver)
     end
-    stats = solve!(solver.W_eqn)
-    all(r -> isfinite(r.initial_residual), stats) || return nothing
-    update_gas!(solver, time)
-end
-
-# what follows from a new state
-function update_gas!(solver, time)
+    solve!(solver.W_eqn)
     gas_state!(solver, time)
-    update_models!(solver, AfterFlow())
-    derived!(solver)
-    nothing
 end
 
 # the primitives, face values and gradients of the conserved state

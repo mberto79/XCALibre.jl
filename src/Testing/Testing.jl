@@ -23,6 +23,7 @@ using XCALibre.Discretise: OrientedFace, CellPair, BoundaryFace, has_cell_source
 using XCALibre.ModelFramework: _A, _nzval, _rowptr, _colval
 using XCALibre.Multithread: unstash!
 using XCALibre.Solve
+using XCALibre.Calculate
 using XCALibre.Equations
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh

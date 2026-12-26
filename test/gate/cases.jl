@@ -183,7 +183,7 @@ function godunov(tb; iterations, turbulence=nothing, energy=TotalEnergy(), dt=1e
         schemes = (; schemes..., k=Schemes(), omega=Schemes()); initial = (; initial..., k=k_in, omega=w_in, nut=k_in/w_in))
     implicit = !isnothing(time_scheme)
     implicit && (solvers = (; solvers..., W=tight(Bicgstab(), 1.0)))
-    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=implicit ? Implicit() : rans ? FEuler() : RK2())
+    algorithm = Godunov(flux=HLLC(), reconstruction=rans ? Upwind() : MUSCL(VanLeer()), time_stepping=implicit ? nothing : rans ? FEuler() : RK2())
     config = Configuration(; algorithm, solvers, schemes, boundaries=bcs, initial, time=time_scheme)
     model, config, simulation(; iterations, dt, kw...)
 end

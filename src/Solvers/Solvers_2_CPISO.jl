@@ -6,104 +6,62 @@ _positive_pressure(::Nothing, p0) = _positive_pressure((false, typemax(eltype(p0
 _positive_pressure((lo, hi), p0) = (Pointwise(p -> max(oftype(p, lo), p/10), p0), hi)
 
 function setup(algorithm::CPISO, state)
-    (; model, config) = state
+    (; model, config, region) = state
     mesh = model.domain
     config.time isa SteadyState && throw(ArgumentError("CPISO is transient: give `time=Transient()`, or CSIMPLE for a steady run"))
-    Psi = ScalarField(mesh)
-    ddt = (chi=ScalarField(mesh), chif=FaceScalarField(mesh), p0=ScalarField(mesh),
-        drho_dt=rate(model.material.rho; region=state.region, result=ScalarField(mesh)))
-    base = compressible_setup(algorithm, state; ddt)
-    (; U, p, ∇p, mdotf, mueff, nueff, divHv, gradU, U_eqn, p_eqn) = base
-    config = base.config
-    (; boundaries) = config
-    (; Uf, pf) = model.flow
-    S = StrainRate(gradU, transpose(gradU), U)
-    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(base.Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, base.Hv))
-    div_Hv = Div(mdotf; mesh, result=divHv)
-    pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    rDf = FaceScalarField(mesh)
-    (; base..., pf, S, Psi, Uface, Hvface, div_Hv, pface, rDf, ddt...)
+    density = (chi=ScalarField(mesh), p0=ScalarField(mesh), drho_dt=rate(model.material.rho; region, result=ScalarField(mesh)))
+    parts = compressible_setup(state; algorithm.ncorrectors, memory=face_memory(algorithm, model), density)
+    (; parts..., chif=FaceScalarField(mesh), density...)
 end
+
+derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
 # after a midpoint advance of ρ, ρU, ρhe: ψ, the pressure of the state equation, the face density and the viscosities
 function advanced!(solver::Bound{<:CPISO})
     compressibility!(solver)
-    @. solver.p.values = solver.model.material.rho.values/solver.Psi.values
+    @. solver.p = solver.model.material.rho/solver.Psi
     face_density!(solver)
-    update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
-end
-
-# ρ_f = ψ_f p_f, with p_f of the current p
-function face_density!(solver)
-    interpolate!(solver.pface)
-    @. solver.model.material.rhof.values = solver.Psif.values*solver.pf.values
+    derived!(solver)
 end
 
 supports(::Type{<:CPISO}, ::PredictedScheme) = true
 
-start!(solver::Bound{<:CPISO}) = compressible_start!(solver)
-
 function iterate!(solver::Bound{<:CPISO})
-    (; model, config, U, p, U_eqn, p_eqn, ∇p, gradU, Hv, rD, rhorDf, mdotf, pconv, Psi, Psif, pf,
-        Hvface, pface, div_Hv, rDf) = solver
-    (; pref, inner_loops) = solver.params
+    (; model, p, U_eqn, ∇p, m, rhorf, Psi, chi, p0, drho_dt) = solver
+    (; inner_loops) = solver.params
     (; rho, rhof) = model.material
-    (; schemes, boundaries) = config
 
-    update_models!(solver, BeforeFlow())
-
-    # ρ of the momentum time term from continuity with the step's first flux, dρ/dt = -∇·ṁ
-    if first_pass(solver)
-        div!(div_Hv)
-        integrate!(solver.drho_dt, Base.broadcasted(-, div_Hv.result.values))
-        exchange!(model.domain, rho)
-    end
+    first_pass(solver) && continuity_density!(solver)
     solve!(U_eqn, -∇p)
-    # the pass linearises ρ about the state equation's ρ⁰ = ψp⁰ with the energy model's χ = ∂ρ/∂p, in cells and faces
-    (; chi, chif, p0, drho_dt) = solver
-    compressibility!(solver)
-    chi.values .= pressure_compressibility.(Ref(model.energy.params), Psi.values, model.material.gamma.values)
-    chif.values .= pressure_compressibility.(Ref(model.energy.params), Psif.values, model.material.gammaf.values)
-    copyto!(p0.values, p.values)
-    @. rho.values = Psi.values*p0.values
-    face_density!(solver)
+    linearise_density!(solver)
     ddt!(drho_dt)
 
-    # Pressure correction setup (outside corrector loop)
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
-    @. rhorDf.values = rDf.values*rhof.values
-
+    eliminate!(m)
+    @. rhorf = m.rf*rhof
     for i ∈ 1:inner_loops
-        H!(Hv, U_eqn)
-
-        if params(model.flow) isa Compressible
-            flux!(pconv, Hvface)
-            ddt_correction!(pconv, rD, rDf, U_eqn)
-            copyto!(mdotf.values, pconv.values) # one volume flux ϕ, then its two density factors
-            @. pconv.values *= chif.values
-            @. mdotf.values *= rhof.values - chif.values*pf.values # χ_f p_f ϕ is implicit
-        else
-            flux!(mdotf, Hvface)
-            ddt_correction!(mdotf, rD, rDf, U_eqn)
-            @. mdotf.values *= rhof.values
-        end
-        div!(div_Hv)
-
-        solve!(p_eqn; reference=pref)
-
-        # pressure-dependent fluxes from the unrelaxed pressure; they read its boundary values in pf
-        params(model.flow) isa Compressible && (interpolate!(pface); add_flux!(mdotf, find_term(Divergence, p_eqn), pface))
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=last_pass(solver) && i == inner_loops)
-        @. rho.values = Psi.values*p0.values + chi.values*(p.values - p0.values) # continuity's
+        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
+        @. rho = Psi*p0 + chi*(p - p0) # continuity's
         face_density!(solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
     corrected_gradients!(solver)
-    # energy after pressure, with continuity's density and mass flux
-    update_models!(solver, AfterMomentum())
+end
 
-    last_pass(solver) || return nothing
-    update_models!(solver, AfterFlow())
-    update_effective_viscosity!(model, solver.nueff, solver.mueff)
+# ρ of the momentum time term from continuity with the step's first flux, dρ/dt = -∇⋅ṁ
+function continuity_density!(solver)
+    (; model, div_ṁ, drho_dt) = solver
+    div!(div_ṁ)
+    integrate!(drho_dt, Base.broadcasted(-, div_ṁ.result.values))
+    exchange!(model.domain, model.material.rho)
+end
+
+# the pass linearises ρ about the state equation's ρ⁰ = ψp⁰ with the energy model's χ = ∂ρ/∂p, in cells and faces
+function linearise_density!(solver)
+    (; model, p, p0, Psi, Psif, chi, chif) = solver
+    (; gamma, gammaf) = model.material
+    energy = Ref(model.energy.params)
+    state_density!(solver)
+    @. chi = pressure_compressibility(energy, Psi, gamma)
+    @. chif = pressure_compressibility(energy, Psif, gammaf)
+    @. p0 = p
 end

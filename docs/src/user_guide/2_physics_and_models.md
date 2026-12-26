@@ -235,8 +235,9 @@ Physics(
 A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor
 takes the group's name first. Besides the solved fields, the key `continuity` gives a mass source of the continuity
 equation (kg/(m³ s), or 1/s in incompressible flow), and `alpha` one of the volume fraction of a two-phase flow,
-which MULES takes as `Su + Sp α`; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
-surface, balanced with the surface tension. Writing a new source is described in the contributor guide
+taken as `Su + Sp α` by its bounded transport; `interface_pressure` is a pressure (Pa) on the first phase of a `VOF` flow at its
+surface, balanced with the surface tension. The density-based solver takes the sources of its conserved quantities,
+`rhoU` and `rhoE`. Writing a new source is described in the contributor guide
 ([Implementing new sources](@ref)).
 
 ### Rotating zones

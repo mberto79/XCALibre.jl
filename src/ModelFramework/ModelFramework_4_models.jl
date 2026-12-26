@@ -1,5 +1,5 @@
 export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
-export AbstractSlot, BeforeFlow, AfterPhase, AfterMomentum, AfterFlow, Every, At, Scoped, lagged
+export AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
 
@@ -275,7 +275,7 @@ and implements:
 
 - `fields(model)`: what it owns, as `name = FieldSpec(...)` (or `ScalarSpec`, `PatchFieldSpec`).
 - `dependencies(model)` (optional): the registry names it reads from other components; `grad(:φ)` gives the bound
-  gradient of φ (shared with every reader; `grad!` refreshes it).
+  gradient of φ (shared with every reader, each of which calls `refresh!` before it reads it).
 - `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
 - `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
@@ -472,13 +472,18 @@ Base.show(io::IO, d::Declared) = show(io, d.params)
 """
     AbstractSlot
 
-A point of an iteration where models are updated: `BeforeFlow()`, `AfterPhase()`,
-`AfterMomentum()`, `AfterFlow()`. An algorithm calls `update_models!(solver, slot)` at each.
+A point of an iteration where models are updated:
+
+- `BeforeFlow()`: at the start of every outer pass, before the boundary data is prepared.
+- `AfterPhase()`: once the volume fraction moved, in every pass of a two-phase algorithm.
+- `AfterCorrection()`: at the end of every pass, when the fluxes satisfy continuity and the gradients are those of the
+  corrected fields (energy, species).
+- `AfterFlow()`: at the end of a time step or steady iteration (turbulence).
 """
 abstract type AbstractSlot end
 struct BeforeFlow <: AbstractSlot end
 struct AfterPhase <: AbstractSlot end
-struct AfterMomentum <: AbstractSlot end
+struct AfterCorrection <: AbstractSlot end
 struct AfterFlow <: AbstractSlot end
 
 """

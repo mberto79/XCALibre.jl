@@ -50,6 +50,7 @@ returns fresh arguments of `Simulation`, `(model, config, keywords)`, on each ca
 
 - `built_on` and `slots` are declared; `setup` binds on the case (it returns a `NamedTuple`);
 - `run!` ends at the iteration limit or converged, with finite residuals in the log;
+- the gradients it keeps for its readers (`kept!`) are those of the fields at the end of the run;
 - driving the same case with `start_run!`, `step!` and `finish!` gives the fields of `run!` bit
   for bit, so the algorithm keeps no state outside its bound parts and the clock.
 
@@ -69,6 +70,7 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
                 @test sim.status ∈ (:max_iterations, :converged)
                 @test !isempty(sim.log.names)
                 @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
+                @test all(_is_current, (g for g ∈ values(sim.region.cache) if g isa Grad && g.kept[]))
                 sim2 = start_run!(_simulation(case, algorithm, n))
                 while sim2.status === :running
                     step!(sim2)
@@ -95,7 +97,12 @@ function _simulation(case, algorithm, outer_loops)
     bound((model, @set(config.algorithm = algorithm), @set(kw.runtime.control.outer_loops = outer_loops)))
 end
 
-_arrays(f::Union{AbstractScalarField,AbstractVectorField}) = map(_host, Fields.arrays(f))
+function _is_current(∇φ)
+    kept = map(copy, _arrays(∇φ.result))
+    grad!(∇φ)
+    all(((a, b),) -> isapprox(a, b; rtol=1e-10, atol=1e-10), zip(kept, _arrays(∇φ.result)))
+end
+_arrays(f::Union{AbstractScalarField,AbstractVectorField,AbstractTensorField}) = map(_host, Fields.arrays(f))
 _arrays(f) = f
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant

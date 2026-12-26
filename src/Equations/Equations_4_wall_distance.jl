@@ -8,7 +8,7 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     phi = ScalarField(mesh)
     phi_eqn = Equation(-Laplacian(ConstantScalar(1.0), phi) == Source(ConstantScalar(1.0));
         name=:y, mesh, bcs=boundaries.y, schemes=schemes.y, solver=solvers.y,
-        relaxation=Explicit(), clock)
+        relaxation=FieldRelaxation(), clock)
     phiGrad = Grad(phi; mesh, scheme=schemes.y.gradient, bcs=boundaries.y, clock)
     grad!(phiGrad)
 
@@ -49,7 +49,7 @@ end
 function wall_distance(r::Region)
     y = lookup(r, :y)
     y isa ScalarField && field_units(r, :y) == SI.distance && return y
-    get!(r.bound, (:wall_distance,)) do
+    get!(r.cache, (:wall_distance,)) do
         y = ScalarField(region_mesh(r))
         Calculate.wall_distance!(r, y)
         y

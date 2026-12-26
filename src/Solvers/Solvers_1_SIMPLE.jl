@@ -29,111 +29,16 @@ const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
 
 built_on(::Type{<:SIMPLEFamily}) = :flow
 accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
-slots(::Type{<:SIMPLEFamily}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.mdotf
 
-# fields, equations and the turbulence model shared by SIMPLE, PISO and Coupled
-function incompressible_setup(state; ncorrectors=0, preconditioner=nothing)
-    (; model, config) = state
-    (; solvers, schemes, boundaries) = config
-    (; U, p, pf) = model.flow
-    mesh = model.domain
-
-    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
-    mdotf = model.flow.mdotf
-    rDf = FaceScalarField(mesh)
-    initialise!(rDf, 1.0)
-    nueff = FaceScalarField(mesh)
-    divHv = ScalarField(mesh)
-
-    U_terms = Time(U) + Divergence(mdotf, U) -
-        viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
-    U_eqn = Equation(U_terms == 0;
-        name=:U, region=state.region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U,
-        preconditioner, bindings)
-    p_eqn = Equation(
-        -Laplacian(rDf, p) == -Source(divHv);
-        name=:p, region=state.region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
-        relaxation=Explicit(), correctors=ncorrectors, grad=∇p, preconditioner)
-
-    flow_restart_data!(state.region, mdotf, ∇p, gradU)
-    (; model, config, U, p, mdotf, nueff, rDf, divHv,
-        ∇p, gradU, U_eqn, p_eqn)
-end
-
-# what the first iteration reads
-function incompressible_start!(solver, Uface)
-    (; model, config, mdotf, ∇p, gradU) = solver
-    flux!(mdotf, Uface)
-    grad!(∇p)
-    grad!(gradU) # for the stress term of the first iteration
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
-    derived!(solver)
-    nothing
-end
-
-function setup(algorithm::SIMPLEFamily, state)
-    (; model, config) = state
-    base = incompressible_setup(state; algorithm.ncorrectors)
-    mesh = model.domain
-    (; U, p, mdotf, divHv, gradU) = base
-    (; boundaries) = base.config
-    (; Uf, pf) = model.flow
-    S = StrainRate(gradU, transpose(gradU), U)
-    Hv = VectorField(mesh)
-    rD = ScalarField(mesh)
-    rDt = algorithm isa SIMPLEC ? ScalarField(mesh) : rD # consistent coupling coefficient
-    Uface = FaceView(U; region=state.region, bcs=boundaries.U, buffer=Uf)
-    Hvface = FaceView(Hv; region=state.region, bcs=boundaries.U, buffer=face_work(state.region, Hv))
-    pface = FaceView(p; region=state.region, bcs=boundaries.p, buffer=pf)
-    div_Hv = Div(mdotf; mesh, result=divHv)
-    consistent = algorithm isa SIMPLEC ? (ΔrDf=FaceView(Pointwise(-, rDt, rD); region=state.region), ∇ₙp=NormalGradient(pface)) : (;)
-    (; base..., S, Hv, rD, rDt, Uface, Hvface, pface, div_Hv, consistent...)
-end
-
-start!(solver::Bound{<:SIMPLEFamily}) = incompressible_start!(solver, solver.Uface)
+setup(algorithm::SIMPLEFamily, state) =
+    incompressible_setup(state; algorithm.ncorrectors, consistent=algorithm isa SIMPLEC)
 
 function iterate!(solver::Bound{<:SIMPLEFamily})
-    (; config, U, p_eqn, U_eqn, ∇p, gradU, Hv, rDt, div_Hv, mdotf) = solver
-    (; pref) = solver.params
-
-    update_models!(solver, BeforeFlow())
+    (; U_eqn, ∇p, m) = solver
     solve!(U_eqn, -∇p)
-
-    predicted_flux!(solver)
-    div!(div_Hv)
-
-    solve!(p_eqn; reference=pref)
-    pressure_correction!(U, mdotf, Hv, rDt, p_eqn, ∇p, config.boundaries.U)
+    eliminate!(m)
+    correct_pressure!(solver)
     corrected_gradients!(solver)
-
-    if last_pass(solver)
-        update_models!(solver, AfterFlow())
-        update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
-    end
 end
-
-function predicted_flux!(solver::Bound{<:SIMPLE})
-    (; U_eqn, Hv, rD, rDf, mdotf, Hvface, config) = solver
-    H!(Hv, rD, U_eqn)
-    interpolate!(U_eqn.mesh, rDf, rD)
-    flux!(mdotf, Hvface)
-end
-
-function predicted_flux!(solver::Bound{<:SIMPLEC})
-    (; U_eqn, Hv, rD, rDt, rDf, mdotf, Hvface, pface, ∇p, ΔrDf, ∇ₙp, config) = solver
-    H!(Hv, rD, U_eqn)
-    consistent_inverse_diagonal!(rDt, rD, U_eqn)
-    interpolate!(U_eqn.mesh, rDf, rDt)
-    flux!(mdotf, Hvface)
-    # face and cell parts, after the fluxes were built from H/a_P
-    interpolate!(pface)
-    consistent_flux!(mdotf, nothing, ΔrDf, ∇ₙp)
-    consistent_H!(Hv, rDt, rD, ∇p)
-end
-
-# NEW SECTION: face flux corrections
-
-# the compressible solvers add the pressure-convection flux themselves
-correct_mass_flux!(mdotf, p_eqn::Equation, Ubcs) = add_flux!(mdotf, find_term(Laplacian, p_eqn), p_eqn; fixed=Ubcs)

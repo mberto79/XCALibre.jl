@@ -15,6 +15,7 @@ function prime_face_nut!(model, boundaries, time)
     hasproperty(turbulence, :nutf) && !(turbulence.nutf isa ConstantScalar) &&
         hasproperty(boundaries, :nut) || return nothing
     (; nut, nutf) = turbulence
+    cell_values!(model.domain, nut, boundaries.nut)
     interpolate!(model.domain, nutf, nut)
     correct_boundaries!(model.domain, nutf, nut, boundaries.nut, time)
     nothing
@@ -29,11 +30,11 @@ end
 
 # the gradients of momentum and pressure: ∇p, and ∇U for the stress term and LinearUpwind; ∇U's face
 # values are momentum.Uf, so the last ∇U of a step (turbulence update) leaves Uf the step's face velocity
-# bound on the region, so the models' grad(U) is this one
+# bound on the region, so the models' grad(U) is this one; the solver computes it after each correction
 function flow_bindings(state, fields; pf)
     U, p = fields
     bindings = Bindings(state.region, merge(state.region.fields, fields))
-    bindings, bind!(bindings, grad(p; buffer=pf)), bind!(bindings, grad(U; buffer=state.model.flow.Uf))
+    bindings, bind!(bindings, grad(p; buffer=pf)), kept!(bind!(bindings, grad(U; buffer=state.model.flow.Uf)))
 end
 
 # read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux named phi,

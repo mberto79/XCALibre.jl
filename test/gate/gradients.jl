@@ -139,13 +139,13 @@ const SLOPE = SVector(0.3e-3, -0.7e-3, 0.0)
 linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors(mesh,
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
-# grad! of a limited gradient over a raw one limits a copy of the raw one as its caller refreshed it
+# grad! of a limited gradient over a kept raw one limits a copy of it as its owner computed it
 @testset "limited copy of a raw gradient" begin
     m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
     initialise!(m, phi, ramp)
     bcs = bind_patches((phi=patch_bcs(LQUAD, Zerogradient),), m).phi
-    raw = Grad(phi; mesh=m, bcs)
+    raw = kept!(Grad(phi; mesh=m, bcs))
     lim = Grad(phi; mesh=m, limiter=MFaceBased(), bcs, raw)
     alone = Grad(phi; mesh=m, limiter=MFaceBased(), bcs)
     host(g) = map(c -> Array(getfield(g.result, c).values), (:x, :y, :z))

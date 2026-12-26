@@ -91,7 +91,7 @@ function restore_region!(@nospecialize(r::RegionRun), st)
 end
 
 # per region, the fields given: the case's, none (`nothing`) of a snapshot's state is derived again
-_put_fields!(sim, ::Nothing) = [r.region.given for r ∈ sim.runs]
+_put_fields!(sim, ::Nothing) = [r.region.register.given for r ∈ sim.runs]
 _put_fields!(@nospecialize(sim), s::Snapshot) = map(sim.runs, s.fields) do r, saved
     foreach(((_, f), (_, a)) -> foreach(copyto!, arrays(f), a), state_fields(r.region), saved)
 end
@@ -117,7 +117,11 @@ function parts_state(b, of)
     names = Tuple(k for k ∈ of if !(parts[k] isa AbstractBoundEquation) && checkpoint_state(parts[k]) !== nothing)
     isempty(names) ? nothing : NamedTuple{names}(map(k -> checkpoint_state(parts[k]), names))
 end
-restore_state!(b::Bound, data::NamedTuple) = foreach(k -> restore_state!(getproperty(b, k), data[k]), keys(data))
+restore_state!(b::Bound, data::NamedTuple) = foreach(keys(data)) do k
+    hasproperty(b, k) || throw(MissingMethodError(:restore_state!, typeof(b.params), "It has state of its own (`checkpoint_state`): " *
+        "define `restore_state!(::Bound{<:$(nameof(typeof(b.params)))}, data)` to put it back."))
+    restore_state!(getproperty(b, k), data[k])
+end
 # the region's models, each in its place
 checkpoint_state(ms::Tuple{Vararg{Bound}}) = (st = map(checkpoint_state, ms); all(isnothing, st) ? nothing : st)
 restore_state!(ms::Tuple{Vararg{Bound}}, data::Tuple) = foreach(restore_state!, ms, data)

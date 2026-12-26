@@ -9,34 +9,40 @@ its unknown, matrix storage, preconditioner and linear-solver workspace. Made by
 description, `Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk)`,
 and solved with `solve!`.
 """
-mutable struct Equation{U,E,D,CP,TT,SS,R,G,GS,C,X,Y,BD,M,CL,O,RO,L,DC,ST,N,F} <: AbstractBoundEquation
+mutable struct Equation{U,E,S,CP,G,T,B,M,CL,N,F} <: AbstractBoundEquation
     const name::Symbol
     const unknown::U
-    const eqn::E          # ModelEquation assembled in place
-    const seam::D         # the same equation (serial) or its DistributedEqn (distributed mesh)
+    const eqn::E          # ModelEquation: its bound terms and sources, and the storage assembled in place
+    const method::S       # what solves it: a LinearSolve, or the Stepper of an explicit integrator
     const couplings::CP   # its terms on other unknowns
-    const time_term::TT
     const bcs # untyped, as Configuration.boundaries
-    const setup::SS
-    const relaxation::R
-    const final_relax::F  # relax! factor of the final corrector of a step
-    const correctors::Int
-    const grad::G         # gradient refreshed before each corrector pass
-    const gradients::GS   # gradients bound for its terms by the equation, refreshed before each assembly
-    const correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
-    const presolve::X     # copy of the unknown before the solve (`Explicit()` only)
-    const reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
-    const bounds::BD
+    const gradients::G    # gradients its terms read, refreshed before each assembly
+    const levels::T       # OldLevels
+    const bounds::B       # what keeps the unknown admissible after each solve, a tuple in order
     const mesh::M
     const clock::CL
-    const old::O          # old level read by the Time term
-    const rho_old::RO
-    const limit::L
-    const ddt::DC         # what ddt_correction! reads (`nothing` when not asked or not transient)
-    const stepper::ST     # its explicit integrator and stage work (`nothing`: solved implicitly, with a matrix)
     const state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
+
+# the matrix solve of an equation: its solver and settings, its relaxation, and its passes for the non-orthogonal
+# correction, each with the gradient `grad` of the solution so far
+struct LinearSolve{D,S,R,G,C,Y}
+    seam::D         # the ModelEquation (serial) or its DistributedEqn (distributed mesh)
+    setup::S        # SolverSetup
+    relaxation::R
+    correctors::Int
+    grad::G         # gradient of a pressure equation
+    correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
+    reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
+end
+
+# the Time term (or `nothing`), the levels of the unknown it reads and those of its coefficient
+struct OldLevels{T,O,R}
+    term::T
+    old::O
+    coefficient::R
+end
 
 Base.getproperty(e::Equation, s::Symbol) = s === :stats ? getfield(e, :state).stats : getfield(e, s)
 
@@ -48,9 +54,8 @@ Binds an equation description. Without `name` the unknown is found among the fie
 name gives the schemes, boundary conditions, solver settings and declared bounds, and the scalar equations
 of the region share one matrix storage. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown). The cell gradient of the unknown that its terms read (a convection scheme that
-requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one bound in
-`bindings` when there is one (same field, gradient scheme and limiter), which its owner refreshes, otherwise
-a new one the equation binds and refreshes before each assembly.
+requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one of `bindings` (same field,
+gradient scheme and limiter). The equation refreshes it before each assembly, unless its owner keeps it current (`kept!`).
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
 the region (or of `bindings`), whose boundary conditions and schemes they take.
@@ -61,8 +66,7 @@ the region (or of `bindings`), whose boundary conditions and schemes they take.
 - `mesh`, `bcs`, `schemes`, `solver` (`SolverSetup`): the mesh, the boundary conditions, schemes and
   solver settings of the unknown.
 - `time`: the time scheme of its Time term, the region's (`Configuration(time=...)`); `SteadyState()` outside a region.
-- `relaxation`: `DiagonalDominance()` (default), `Implicit()`, `Explicit()` or `nothing` (no relaxation).
-- `final_relax`: factor of `relax!(eqn; final=true)`, the final corrector of a step (default 1, none).
+- `relaxation`: `DiagonalDominance()` (default), `MatrixRelaxation()`, `FieldRelaxation()` or `nothing` (no relaxation).
 - `correctors`, `grad`: non-orthogonal correction passes of a pressure equation and the bound
   gradient its terms read, refreshed before each pass: of the unknown, or a least-squares `Grad` of a
   `FaceJump` balanced with it (p_rgh with gravity); with `grad` a `Corrected()` Laplacian keeps its
@@ -74,18 +78,14 @@ the region (or of `bindings`), whose boundary conditions and schemes they take.
 - `old`, `rho_old`: an Euler Time term that reads these fields as the old level of the unknown and of its
   coefficient instead of the levels the region keeps; outside a region the default is the unknown and the
   coefficient as they are at assembly.
-- `bounds`: `NeighbourAverage()` to keep the unknown non-negative after each solve.
-- `limit`: `(min, max)` clamp of the unknown after each solve.
+- `bounds`: what keeps the unknown admissible, one or a tuple applied in order after each solve: `NeighbourAverage()`,
+  a clamp `(min, max)` (of a state, by the name of its quantities), or `FluxCorrected(bounds)` of an explicit transport.
 - `region`: the region of a simulation: the equation takes its mesh and clock, reads the cell views
   declared on it and is logged by the run. Outside a simulation give `mesh` (and `clock`, default
   a clock at time zero with unit time step).
 - `petsc_options`: extra PETSc options on a distributed mesh.
 - `integrator`: an explicit integrator (`FEuler()`, `RK2()`, `SSPRK3()`, ...): the equation has no matrix and takes no
   `solver`, and is advanced with `advance!`. Needs a Time term.
-- `ddt_correction`: the old levels and work arrays of `ddt_correction!` (made only for a transient Time term), as a
-  `NamedTuple`: `face_density` (the face density of a corrected mass flux) or `volume_flux` (a corrected volume flux,
-  weighed by the face value of `rD·ρ`; default: the mass flux of the Divergence term) and `memory`, a [`FluxMemory`](@ref);
-  `nothing` for none. Default: what the flow model and the algorithm of `region` declare for its momentum equation.
 """
 function Equation(model::Model; name=nothing, region=nothing, kwargs...)
     isnothing(name) || return _equation(model; name, region, kwargs...)
@@ -100,14 +100,14 @@ function _from_region(r::Region, phi)
     isnothing(name) && throw(ArgumentError(
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
-    spec = get(r.declarations, name, nothing)
+    spec = get(r.register.declared, name, nothing)
     (; name, region=r, bcs=n.boundaries[name], schemes=n.schemes[name], solver=get(n.solvers, name, nothing),
-        bounds=isnothing(spec) ? nothing : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
+        bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
 _from_region(::Nothing, phi) = throw(ArgumentError(
     "Equation: give `name`, `bcs`, `schemes` and `solver`, or `region` to take them from the name of its unknown"))
 _shared(r, phi) = nothing
-_has_matrix(e) = e isa Equation && isnothing(e.stepper)
+_has_matrix(e) = e isa Equation && e.method isa LinearSolve
 function _shared(r, phi::AbstractScalarField)
     i = findfirst(e -> _has_matrix(e) && e.unknown isa AbstractScalarField, r.equations)
     isnothing(i) ? nothing : r.equations[i]
@@ -115,19 +115,19 @@ end
 
 function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
         solver=nothing, integrator::Union{Nothing,AbstractIntegrator}=nothing, time=_time_scheme(region),
-        relaxation::RelaxationMode=isnothing(integrator) ? DiagonalDominance() : nothing, final_relax=1, correctors::Integer=0, grad=nothing,
+        relaxation::RelaxationMode=isnothing(integrator) ? DiagonalDominance() : nothing, correctors::Integer=0, grad=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
-        bounds=nothing, limit=nothing, clock=region_clock(region, mesh),
-        petsc_options=PETSC_OPTIONS[], ddt_correction=_ddt_of(region, name))
+        bounds=(), clock=region_clock(region, mesh),
+        petsc_options=PETSC_OPTIONS[])
     unknown = _unknown(model, name)
     own, others = _split_terms(model.terms, unknown)
     bcs = _conditions(bcs, unknown, mesh, name)
     check_cell_sources(bcs, model.sources, mesh, name)
     _check_integration(integrator, solver, name, bcs, relaxation, correctors)
-    isnothing(bounds) || unknown isa AbstractScalarField || throw(ArgumentError("equation $name: `bounds` are of a scalar unknown"))
-    isnothing(limit) || !(unknown isa AbstractVectorField) || throw(ArgumentError("equation $name: `limit` is of a scalar unknown or a state"))
+    bounds = _bind_bounds(bounds, unknown, integrator, name)
     unknown isa StateField && !(isempty(model.sources) && all(t -> _kind(t) === :Time || t.type isa StateFlux, model.terms)) && throw(ArgumentError(
-        "equation $name: a state takes `Time` and flux terms (`InviscidFlux`, `ViscousFlux` or a `StateFlux` of your own), no sources yet"))
+        "equation $name: a state takes `Time` and flux terms (`InviscidFlux`, `ViscousFlux` or a `StateFlux` of your own); its sources are those " *
+        "of its quantities in the case, `sources=($(first(keys(unknown.fields)))=...,)`"))
     correctors > 0 && any(t -> _orthogonal(t, schemes), own) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
@@ -136,30 +136,26 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     # a Corrected() Laplacian of an equation with its bound gradient (pressure) keeps its correction per face
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, own) ?
         FaceScalarField(mesh) : nothing
-    ∇φ, gradients = any(t -> _reads_gradient(t, schemes), own) ?
-        _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : (nothing, ())
-    isnothing(integrator) || (gradients = _refreshed(∇φ)) # every stage reads it anew, whoever bound it
+    ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
+        _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : nothing
     N = _solved(unknown, mesh)
     terms = map(t -> _bind_term(t, schemes, (; common..., time, ∇φ, correction, solved=N)), own)
     couplings = _couplings(others, unknown, name, bindings, region, mesh, clock, time)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
     user, source_gradients = bind_sources(region, name, unknown, bindings, N)
-    gradients = (gradients..., source_gradients...)
+    gradients = isnothing(∇φ) ? source_gradients : (∇φ, source_gradients...)
     sources = (model.sources..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
-    presolve = relaxation isa Explicit ? _like(unknown) : nothing
-    reference = _reference(any(bc -> bc isa Extrapolated, bcs), presolve, correctors, unknown)
     F = float_type(mesh)
-    state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), false, region !== nothing,
+    state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
         NTuple{N,SolveStats{F}}[])
-    e = Equation(name, unknown, eqn, seam, couplings, time_term, bcs, solver, relaxation, F(final_relax), Int(correctors), grad,
-        gradients, correction, presolve, reference, bounds, mesh, clock,
-        (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
-            ((), _start_density(time_term, region, name, rho_old)))..., _bound_limit(limit, unknown),
-        _ddt_correction(isnothing(integrator) ? ddt_correction : nothing, name, time_term, terms, region, mesh),
-        stepper(integrator, unknown, region, mesh), state)
+    method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
+            _reference(bcs, unknown)) : stepper(integrator, bounds, terms, unknown, region, mesh, solver)
+    levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
+        ((), _start_density(time_term, region, name, rho_old)))...)
+    e = Equation(name, unknown, eqn, method, couplings, bcs, gradients, levels, bounds, mesh, clock, state)
     register!(region, e)
     e
 end
@@ -178,13 +174,27 @@ function _conditions(bcs::NamedTuple, ::StateField, mesh, name)
     map((c...) -> NamedTuple{keys(bcs)}(c), map(unconnected, values(bcs))...)
 end
 
-# the limits of a state are those of its quantities, by name
-_bound_limit(limit, φ) = limit
-_bound_limit(::Nothing, ::StateField) = nothing
-function _bound_limit(limit, W::StateField)
-    limit isa NamedTuple && keys(limit) ⊆ keys(W.fields) || throw(ArgumentError(
-        "`limit` of a state gives (lo, hi) by quantity ($(join(keys(W.fields), ", "))), got $limit"))
-    map(k -> get(limit, k, nothing), keys(W.fields))
+# the bounds as a tuple; those of a state are clamps of its quantities, by name
+_bind_bounds(::Union{Nothing,Tuple{}}, φ, integrator, name) = ()
+_bind_bounds(b, φ, integrator, name) = _bind_bounds((b,), φ, integrator, name)
+_bind_bounds(b::Tuple{Any,Any}, φ, integrator, name) = all(x -> x isa Union{Real,Pointwise}, b) ? (b,) : _check_bounds(b, φ, integrator, name)
+_bind_bounds(b::Tuple, φ, integrator, name) = _check_bounds(b, φ, integrator, name)
+function _check_bounds(bounds, φ::AbstractScalarField, integrator, name)
+    ok(b) = b isa Union{NeighbourAverage,Tuple{Any,Any}} || b isa FluxCorrected && integrator isa FEuler
+    all(ok, bounds) || throw(ArgumentError("equation $name: `bounds` are `NeighbourAverage()`, a clamp `(lo, hi)` and, with " *
+        "`integrator=FEuler()`, `FluxCorrected(...)`; got $bounds"))
+    bounds
+end
+_check_bounds(bounds, φ, integrator, name) = throw(ArgumentError("equation $name: `bounds` are of a scalar unknown or a state"))
+_bind_bounds(::Union{Nothing,Tuple{}}, ::StateField, integrator, name) = ()
+_bind_bounds(b, W::StateField, integrator, name) = _no_state_bounds(b, W, name)
+_bind_bounds(b::Tuple{Any,Any}, W::StateField, integrator, name) = _no_state_bounds(b, W, name)
+_bind_bounds(b::Tuple, W::StateField, integrator, name) = _no_state_bounds(b, W, name)
+_no_state_bounds(b, W, name) = throw(ArgumentError(
+    "equation $name: `bounds` of a state give (lo, hi) by quantity ($(join(keys(W.fields), ", "))), got $b"))
+function _bind_bounds(b::NamedTuple, W::StateField, integrator, name)
+    keys(b) ⊆ keys(W.fields) || _no_state_bounds(b, W, name)
+    (map(k -> get(b, k, nothing), keys(W.fields)),)
 end
 
 # the matrix, linear solver and preconditioner of an implicit equation, and what it solves through (itself, or PETSc on
@@ -227,13 +237,13 @@ end
 
 # the state of the linear solver it solves through (the seam's: PETSc's on a distributed mesh)
 checkpoint_state(e::Equation{<:StateField}) = nothing
-checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.seam.solver)) : nothing
-restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.seam.solver, data.solver)
+checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.method.seam.solver)) : nothing
+restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.method.seam.solver, data.solver)
 # the residual at which a steady run takes the equation as converged
-convergence(e::Equation, name) = isnothing(e.setup) ? 0 : e.setup.convergence
+convergence(e::Equation, name) = _has_matrix(e) ? e.method.setup.convergence : 0
 # a state has settings by quantity: those without are not tested, and with none at all the run goes on to its end
 convergence(e::Equation{<:StateField}, name) =
-    _quantity_convergence(e.setup, name)
+    _quantity_convergence(e.method.setup, name)
 _quantity_convergence(::Nothing, name) = 0
 _quantity_convergence(s::SolverSetup, name) = s.convergence
 _quantity_convergence(s::NamedTuple, name) = isempty(s) ? 0 : haskey(s, name) ? s[name].convergence : Inf
@@ -265,10 +275,6 @@ function _old_levels(term, region, name, old, rho_old)
     keep_rate!(region, Symbol(name, :_ddt0), term.phi, term.flux, zero(term.phi), source)
     (source, ())
 end
-
-_ddt_of(region, name) = ddt_correction_of(region.models, name, _flux_memory(region.numerics))
-_flux_memory(numerics) = hasproperty(numerics, :algorithm) && hasproperty(numerics.algorithm, :flux_memory) ? numerics.algorithm.flux_memory : nothing
-_ddt_of(::Nothing, name) = nothing
 
 # a region made without `Configuration` numerics (a model test) runs steady
 _time_scheme(r::Region) = hasproperty(r.numerics, :time) ? r.numerics.time : SteadyState()
@@ -370,21 +376,12 @@ _reads_gradient(t::Operator{<:AbstractTensorField,<:Any,<:Any,<:Unbound{Laplacia
 _reads_gradient(t::Marked, schemes) = _reads_gradient(unmarked(t), schemes)
 _reads_gradient(t, schemes) = _diffusion(t, schemes) isa Corrected
 
-# the cell gradient of the unknown its terms read and those the equation refreshes before each assembly: the
-# equation's `grad` (refreshed before each pass), one declared in `bindings` (refreshed by its owner) or a new one
+# the cell gradient of the unknown its terms read: the equation's `grad`, that of `bindings` or one of its own
 function _unknown_gradient(phi, pass_grad, schemes, common, bcs, bindings)
-    isnothing(pass_grad) || return (pass_grad, ())
-    declared = _find(bindings, grad(phi))
-    isnothing(declared) || return (declared, ())
-    # a limited copy of a raw gradient declared in `bindings` reads it, refreshed by its owner
-    g = isnothing(bindings) || isnothing(_field_name(bindings, phi)) ?
-        Grad(phi; common..., scheme=schemes.gradient, limiter=schemes.limiter, bcs) : bind!(bindings, grad(phi))
-    (g, (g,))
+    isnothing(pass_grad) || return pass_grad
+    isnothing(bindings) || isnothing(_field_name(bindings, phi)) || return bind!(bindings, grad(phi))
+    Grad(phi; common..., scheme=schemes.gradient, limiter=schemes.limiter, bcs)
 end
-
-# a gradient with the raw one it limits, each computed from the current field
-_refreshed(::Nothing) = ()
-_refreshed(g) = isnothing(g.raw) ? (g,) : (g.raw, g)
 
 _is_stress(::Operator{<:Any,<:Any,<:Any,<:Unbound{ViscousStress}}) = true
 _is_stress(t::Marked) = _is_stress(unmarked(t))
@@ -434,10 +431,12 @@ _first_dir(::AbstractScalarField) = ()
 _first_dir(::AbstractVectorField) = (XDir(),)
 
 # an Extrapolated patch of a scalar takes the unknown before each pass as its face value, which the
-# face-flux correction reads: the pre-solve copy when there is a single pass
-_reference(needed, presolve, correctors, phi::AbstractVectorField) = nothing
-_reference(needed, presolve, correctors, phi) = !needed ? nothing :
-    isnothing(presolve) || correctors > 0 ? _like(phi) : presolve
+# face-flux correction reads
+_reference(bcs, φ) = nothing
+_reference(bcs, φ::AbstractScalarField) = any(bc -> bc isa Extrapolated, bcs) ? _like(φ) : nothing
+
+_bind_relaxation(r, φ) = r
+_bind_relaxation(::FieldRelaxation, φ) = FieldRelaxation(_like(φ), false)
 
 # serial linear-solver workspace and preconditioner (shared with `preconditioner`, an equation); a
 # distributed mesh solves through PETSc, which has its own (method in Distribute)
@@ -457,7 +456,7 @@ function _shared_workspace(region, setup, eqn, dir...)
 end
 
 _like(phi::ScalarField) = similar(phi.values)
-_like(phi::VectorField) = throw(ArgumentError("Explicit() relaxation of a vector unknown is not supported"))
+_like(phi::VectorField) = throw(ArgumentError("FieldRelaxation() of a vector unknown is not supported"))
 
 # NEW SECTION: show
 
@@ -482,10 +481,7 @@ function Base.show(io::IO, ::MIME"text/plain", e::Equation)
         println(io, "  ", rpad(_shown_kind(t), 11), _scheme_string(t.type), " of another unknown, ", c.implicit ? "implicit in a System" : "explicit")
     end
     println(io, "  boundaries ", join((string(_condition_string(bc), "(", repr(patch_index(bc)), ")") for bc ∈ e.bcs), ", "))
-    println(io, _has_matrix(e) ? "  solver     $(nameof(typeof(e.setup.solver))), $(nameof(typeof(e.setup.preconditioner)))" *
-        ", relax $(e.setup.relax), $(_relaxation_string(e.relaxation))" : "  integrator $(_integrator_string(e.stepper.integrator))",
-        e.correctors > 0 ? ", correctors $(e.correctors)" : "",
-        isnothing(e.bounds) ? "" : ", bounds $(nameof(typeof(e.bounds)))()")
+    println(io, "  ", _method_string(e.method), isempty(e.bounds) ? "" : ", bounds $(_bounds_string(e.bounds))")
     print(io, "  last solve ", join((@sprintf("residual %.3e -> %.3e", s.initial_residual, s.final_residual)
         for s ∈ e.stats), ", "))
 end
@@ -503,6 +499,15 @@ _condition_string(bc) = string(nameof(typeof(bc)))
 _condition_string(c::NamedTuple) = join(map(_condition_string, values(c)), "/")
 _integrator_string(s) = string(nameof(typeof(s)), "()")
 _integrator_string(::RKJST{N}) where N = "RK$N()"
+_method_string(s) = "integrator $(_integrator_string(s.integrator))"
+_method_string((; setup, relaxation, correctors)::LinearSolve) = "solver     $(nameof(typeof(setup.solver))), " *
+    "$(nameof(typeof(setup.preconditioner))), relax $(setup.relax), $(_relaxation_string(relaxation))" *
+    (correctors > 0 ? ", correctors $correctors" : "")
+_bounds_string(bounds) = join(map(_bound_string, bounds), ", ")
+_bound_string(b) = "$(nameof(typeof(b)))()"
+_bound_string((lo, hi)::Tuple{Any,Any}) = "[$(_limit_string(lo)), $(_limit_string(hi))]"
+_bound_string(b::Tuple) = "by quantity"
+_limit_string(x) = x isa Pointwise ? "field" : string(x)
 _relaxation_string(::Nothing) = "no relaxation"
 _relaxation_string(r) = string(nameof(typeof(r)), "()")
 # a ViscousStress term is bound as a Laplacian with the transpose stress among its explicit parts

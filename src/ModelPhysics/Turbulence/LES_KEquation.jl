@@ -37,6 +37,7 @@ function setup(model::KEquation, state)
 end
 
 function update!(model::Bound{<:KEquation})
+    refresh!(model.∇U)
     solve!(model.k_eqn)
     derived!(model)
 end
@@ -47,5 +48,5 @@ function derived!(model::Bound{<:KEquation})
     foreach_cell(nut) do i
         nut[i] = ck*Δ[i]*sqrt(max(k[i], zero(eltype(nut.values))))
     end
-    interpolate!(model.nutface)
+    face_viscosity!(model.nutface)
 end

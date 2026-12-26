@@ -28,7 +28,7 @@ function MF.setup(m::Transport, state)
     flux = Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi)
     (; eqn=isnothing(m.integrator) ? Equation(flux == 0; region, m.relaxation) : Equation(Time(phi) + flux == 0; region, m.integrator))
 end
-MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.relaxation isa Explicit && relax!(m.eqn))
+MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.method.relaxation isa FieldRelaxation && relax!(m.eqn))
 MF.update!(m::MF.Bound{<:Transport}) = advance!(m.eqn)
 
 tight(; solver=Bicgstab(), preconditioner=Jacobi(), kw...) =

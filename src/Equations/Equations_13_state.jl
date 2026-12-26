@@ -1,10 +1,7 @@
 # NEW SECTION: the implicit step of a state
 
-# the storage of a linearised state: the matrix ∂R/∂W, its solver's vectors (the unknowns of a cell side by side), and R
-struct StateSystem{A,V,P,S,R,F} <: AbstractEquation
-    matrix::A
-    b::V
-    δ::V
+# the storage of a linearised state beside its `BlockSystem`: the pattern of ∂R/∂W, R and the face fluxes
+struct StateSystem{P,S,R,F} <: AbstractEquation
     pattern::P
     scratch::S
     residual::R
@@ -18,9 +15,8 @@ function _system(::Nothing, bound, W::StateField, mesh, bcs, region; name, solve
         "equation $name: an implicit state needs the `state_jacobian` of each of its fluxes; or advance it with an explicit `integrator`"))
     any(_is_time, bound.terms) || throw(ArgumentError("equation $name: an implicit state needs a `Time` term"))
     pattern, scratch = _system_parts(region, mesh)
-    A = BlockMatrix{length(parts(W))}(pattern)
-    system = StateSystem(A, block_vector(A), block_vector(A), pattern, scratch, cell_work(region, W), face_work(region, W, mesh))
-    ModelEquation(nothing, bound, system, (), ()), block_solver(mesh, A, solver; petsc_options, label=String(name))
+    system = StateSystem(pattern, scratch, cell_work(region, W), face_work(region, W, mesh))
+    ModelEquation(nothing, bound, system, (), ()), BlockSystem{length(parts(W))}(pattern, mesh, solver; petsc_options, label=String(name))
 end
 
 # each quantity keeps old levels and a rate of its own
@@ -36,23 +32,25 @@ end
 # one Newton step of V ∂W/∂t + R(W) = 0: (V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R), W ← W + relax δW, ∂R/∂W that of the fluxes'
 # `state_jacobian`; the statistics hold the root mean square of the right-hand side
 function _solve!(e::Equation{<:StateField}, extra, reference)
-    (; matrix, b, δ, residual, fluxes) = e.eqn.equation
+    (; pattern, residual, fluxes) = e.eqn.equation
+    blocks = e.method.seam
+    (; matrix, b, x) = blocks
     t0, W, m, step, stats = device_time(e.unknown), e.unknown, e.mesh, StepData(e.clock), e.stats
     N = length(parts(W))
     residual!(residual, e; buffer=fluxes)
     foreach((R, t, old, ρ_old) -> _add_cells!(R, t.phi, (t,), (), m.cells, step, old, ρ_old),
-        values(residual.fields), values(_quantity_terms(e.time_term, W)), e.old, e.rho_old)
+        values(residual.fields), values(_quantity_terms(e.levels.term, W)), e.levels.old, e.levels.coefficient)
     norms = rms(solved_groups(residual, length(stats)), m)
     iterations, converged = 0, true
     if all(isfinite, norms) # else the driver stops the run
-        _linearise!(matrix, e.eqn.model.terms, e.eqn.equation.pattern, e.bcs, m, step)
+        _linearise!(matrix, e.eqn.model.terms, pattern, e.bcs, m, step)
+        foreach(s -> _linearise!(matrix, assembly_source(s), W, m.cells, step), e.eqn.model.sources)
         foreach(((k, R),) -> set_component!(b, R, k, N), enumerate(arrays(residual)))
         b .*= -1
-        fill!(δ, 0)
-        residual_sums!(e.seam, matrix, b, δ)
-        iterations, converged = solve_block!(e.seam, matrix, b, δ, e.setup)
-        foreach(((k, R),) -> get_component!(R, δ, k, N), enumerate(arrays(residual)))
-        α, limit = value_type(m)(e.setup.relax), e.limit
+        fill!(x, 0)
+        iterations, converged = solve_block!(blocks)
+        foreach(((k, R),) -> get_component!(R, x, k, N), enumerate(arrays(residual)))
+        α, limit = value_type(m)(e.method.setup.relax), _clamps(e.bounds)
         foreach_cell(i -> @inbounds(W[i] = _limited(limit, map((w, d) -> w + α*d, W[i], residual[i]))), W)
         exchange!(m, W)
     end
@@ -60,6 +58,49 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
     _keep!(e.state, map(r -> SolveStats(r, oftype(r, NaN), iterations, converged, seconds), norms))
     e.stats
 end
+
+# NEW SECTION: the sources of a state
+
+# the user sources of each quantity, by name
+struct QuantitySources{S<:NamedTuple}
+    sources::S
+end
+function bind_sources(region::Region, name, W::StateField, bindings, N)
+    found = map((k, φ) -> bind_sources(region, k, φ, bindings, _solved(φ, region_mesh(region))), keys(W.fields), values(W.fields))
+    all(isempty ∘ first, found) && return ((), ())
+    ((QuantitySources(NamedTuple{keys(W.fields)}(map(first, found))),), Tuple(unique(objectid, (g for x ∈ found for g ∈ last(x)))))
+end
+_update_source!(s::QuantitySources, clock) = foreach(q -> update_sources!(q, clock), s.sources)
+assembly_source(s::QuantitySources) = map(q -> map(assembly_source, q), s.sources)
+_add_cells!(R::StateField, W::StateField, terms, sources, cells, step) =
+    foreach(s -> map((r, φ, q) -> isempty(q) ? nothing : _add_cells!(r, φ, (), q, cells, step), values(R.fields), values(W.fields), values(s)), sources)
+
+# their coefficient in the diagonal blocks of ∂R/∂W, each quantity from its first row on
+function _linearise!((; nzval, diag_nz)::BlockMatrix, sources::NamedTuple, W, cells, step)
+    first_row = 0
+    for (φ, q) ∈ zip(values(W.fields), values(sources))
+        isempty(q) || _source_blocks!(nzval, diag_nz, q, φ, cells, step, Val(first_row))
+        first_row += length(parts(φ))
+    end
+end
+_source_blocks!(nzval, diag_nz, sources, φ, cells, step, row) = foreach_cell(diag_nz) do i
+    @inbounds begin
+        a = first(_sources!(sources, φ, cells, i, step, zero(φ[i])))
+        isnothing(a) || (nzval[diag_nz[i]] += _block_part(eltype(nzval), a, row))
+    end
+end
+# the block `M` of zeros but for the coefficient `a` of the quantity whose first row follows row `r`
+@inline _block_part(::Type{M}, a, ::Val{r}) where {M,r} = M(ntuple(Val(length(M))) do k
+    i, j = mod1(k, size(M, 1)) - r, cld(k, size(M, 1)) - r
+    1 ≤ min(i, j) && max(i, j) ≤ _extent(a) ? eltype(M)(_coefficient(a, i, j)) : zero(eltype(M))
+end)
+@inline _extent(a::Number) = 1
+@inline _extent(a) = size(a, 1)
+@inline _coefficient(a::Number, i, j) = a
+@inline _coefficient(a::SVector, i, j) = i == j ? a[i] : zero(eltype(a))
+@inline _coefficient(a::SMatrix, i, j) = a[i, j]
+
+# NEW SECTION: its derivatives
 
 # ∂R/∂W + V a₀/Δt from the Jacobians of the fluxes through the faces of each cell, then of its boundary faces
 function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, step)

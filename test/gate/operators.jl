@@ -206,9 +206,9 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     Uf = FaceVectorField(m)
     gradU = Grad(U; mesh=m, bcs=BCs, buffer=Uf, clock=Clock(Float64; time=t)); grad!(gradU)
     s = stress_source(nuf, gradU, BCs, t)
-    sc = stress_source(nuf, gradU, BCs, t; cell=EQ.cell_nueff(nuc, nothing))
+    sc = stress_source(nuf, gradU, BCs, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    XCALibre.Calculate.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
+    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -404,7 +404,7 @@ if TB.name === :cpu
             @test cells(diagonal(e)) == [A[i, i] for i ∈ axes(A, 1)] && cells(row_sum(e)) ≈ vec(sum(A; dims=2)) && rhs(e) === b
             @test cells(neighbour_sum(e, φ)) ≈ (A - Diagonal(A))*φ.values
             F = FaceScalarField(mesh)
-            add_flux!(F, XCALibre.ModelFramework.find_term(Laplacian, e), e)
+            add_flux!(F, e)
             @test sums(F) ≈ A*φ.values - b
         end
     end
@@ -423,9 +423,8 @@ if TB.name === :cpu
         EQ._assemble!(e, ())
         apply_boundary_conditions!(mesh, e.eqn, bcs, nothing, 0.0)
         A, b = dense(e.eqn.equation.A), e.eqn.equation.b
-        φf = FaceView(φ; mesh, bcs); interpolate!(φf)
         G = FaceScalarField(mesh)
-        add_flux!(G, XCALibre.ModelFramework.find_term(Divergence, e), φf)
+        add_flux!(G, e)
         D = bounded(scheme) ? σ*outward_sums(mesh, F) : zero(b) # the bounded diagonal is no face flux
         @test outward_sums(mesh, G) - D .* φ.values ≈ A*φ.values - b
     end
@@ -721,11 +720,11 @@ if TB.name === :cpu
 
     @testset "cell viscosity helpers" begin
         nuc = ScalarField(QUAD); initialise!(QUAD, nuc, νwave)
-        @test EQ.cell_nueff(nuc, nothing)[7] == nuc.values[7] # laminar: ν alone
+        @test XCALibre.ModelPhysics.cell_nueff(nuc, nothing)[7] == nuc.values[7] # laminar: ν alone
         rho = ScalarField(QUAD); rho.values .= 2.0
         nut = ScalarField(QUAD); nut.values .= 0.25
-        @test EQ.cell_mueff(rho, ConstantScalar(0.5), (; nut))[3] == 2.0*(0.5 + 0.25) # ρ(ν + ν_t)
-        @test EQ.cell_mueff(rho, FaceScalarField(QUAD), (; nut)) === nothing
+        @test XCALibre.ModelPhysics.cell_mueff(rho, ConstantScalar(0.5), (; nut))[3] == 2.0*(0.5 + 0.25) # ρ(ν + ν_t)
+        @test XCALibre.ModelPhysics.cell_mueff(rho, FaceScalarField(QUAD), (; nut)) === nothing
     end
 
     @testset "boundary-face gradient: DirichletFunction, RotatingWall and Outlet reproduce Dirichlet, Wall and Zerogradient" begin
@@ -745,8 +744,8 @@ if TB.name === :cpu
         sheared = linear_stress(QUAD, 2.5; bcs=[DirichletFunction(:left, inflow), WALLS[2:end]...])
         _, U, gradU, nu, fixed = linear_stress(QUAD, 2.5; bcs=[Dirichlet(:left, [0.0, 0.0, 0.0]), WALLS[2:end]...])
         nuc = ScalarField(QUAD); nuc.values .= 1
-        s1 = stress_source(nu, gradU, sheared[5], t; cell=EQ.cell_nueff(nuc, nothing))
-        s0 = stress_source(nu, gradU, fixed, t; cell=EQ.cell_nueff(nuc, nothing))
+        s1 = stress_source(nu, gradU, sheared[5], t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
+        s0 = stress_source(nu, gradU, fixed, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
         expected = zeros(SVector{3,Float64}, length(QUAD.cells))
         for (k, fID) ∈ enumerate(QUAD.boundaries[1].IDs_range)
             f = QUAD.faces[fID]; cID = f.ownerCells[1]
@@ -773,8 +772,8 @@ if TB.name === :cpu
         mdotf = face_flux(QUAD, _ -> SVector(0.0, 1.0, 0.0))
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
-        st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=EQ.cell_nueff(nuc, nothing)))
-        wk(g, bcs) = (w = ScalarField(QUAD); XCALibre.Calculate.viscous_work!(g.mesh, w, work_stress(nuf, nuc, g), g, FaceVectorField(QUAD), mdotf, bcs, 0.0); w.values)
+        st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing)))
+        wk(g, bcs) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(g.mesh, w, work_stress(nuf, nuc, g), g, FaceVectorField(QUAD), mdotf, bcs, 0.0); w.values)
         paired, inside = grads
         @test conservative(st(paired, pair) - st(inside, ()))
         @test conservative(wk(paired, pair) - wk(inside, ()))
@@ -874,7 +873,7 @@ if TB.name === :cpu
         solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.5, rtol=0.0, atol=1e-14)
         one = ConstantScalar(1.0)
         kw = (; name=:p, mesh, bcs, schemes=Schemes(), solver)
-        p_eqn = Equation(-Laplacian(one, p) == -Source(s); kw..., relaxation=Explicit())
+        p_eqn = Equation(-Laplacian(one, p) == -Source(s); kw..., relaxation=FieldRelaxation())
         @test_throws ArgumentError relax!(p_eqn)
         stats = solve!(p_eqn)
         @test stats isa SolveStats && stats.initial_residual > 0
@@ -884,7 +883,7 @@ if TB.name === :cpu
         @test maximum(abs, p.values .- 0.5 .* x) < 1e-8
         solve!(p_eqn)
         solved = copy(p.values)
-        relax!(p_eqn; final=true) # final_relax 1: the solution as solved
+        relax!(p_eqn; final=true) # the solution as solved
         @test p.values == solved
         @test_throws ArgumentError relax!(p_eqn)
         # a reference anchors cell 1 at its value and keeps that cell's balance: closed domain, zero-sum source
@@ -893,7 +892,7 @@ if TB.name === :cpu
         solve!(Equation(-Laplacian(one, q) == -Source(s); kw..., name=:q, bcs=zg, relaxation=nothing); reference=0.25)
         @test abs(q.values[1] - 0.25) < 1e-8
         shown =sprint(show, MIME"text/plain"(), p_eqn)
-        @test occursin("Equation for p (scalar)", shown) && occursin("Laplacian", shown) && occursin("Explicit()", shown)
+        @test occursin("Equation for p (scalar)", shown) && occursin("Laplacian", shown) && occursin("FieldRelaxation()", shown)
         @test sprint(show, p_eqn) == "Equation(p)"
         @test_throws ArgumentError relax!(Equation(-Laplacian(one, p) == 0; kw...))
         @test_throws ArgumentError Equation(Time(p) + Time(p) - Laplacian(one, p) == 0; kw...)
@@ -902,7 +901,7 @@ if TB.name === :cpu
         @test_throws ArgumentError Equation(-Laplacian(one, p) == 0; kw..., correctors=1)
         @test_throws ArgumentError Equation(-Laplacian(one, p) == 0; kw..., schemes=Schemes(laplacian=Orthogonal()),
             correctors=1, grad=∇p)
-        @test Equation(-Laplacian(one, p) == 0; kw..., relaxation=Explicit(), correctors=1, grad=∇p).correctors == 1
+        @test Equation(-Laplacian(one, p) == 0; kw..., relaxation=FieldRelaxation(), correctors=1, grad=∇p).method.correctors == 1
         # Corrected() corrects at correctors = 0 from the gradient of the iterate (it once gave Orthogonal()'s matrix)
         jm = test_mesh_2d(8, 4; jitter=0.2)
         jbcs = bind_patches((p = [Dirichlet(:left, 0.0), Dirichlet(:right, 1.0), Zerogradient(:bottom), Zerogradient(:top)],), jm).p
@@ -910,7 +909,7 @@ if TB.name === :cpu
             φ = ScalarField(jm)
             e = Equation(-Laplacian(one, φ) == 0; kw..., mesh=jm, bcs=jbcs, schemes=Schemes(laplacian=L), grad=Grad(φ; mesh=jm, bcs=jbcs))
             foreach(_ -> solve!(e), 1:2)
-            isnothing(e.correction), φ.values
+            isnothing(e.method.correction), φ.values
         end
         (oc, o), (cc, c) = lagged(Orthogonal()), lagged(Corrected())
         @test oc && !cc && maximum(abs, c .- o) > 1e-6
@@ -925,9 +924,40 @@ if TB.name === :cpu
         @test_throws "solve!" advance!(p_eqn)
         @test_throws "Time term" Equation(-Laplacian(one, p) == 0; ek..., integrator=RK2())
         @test_throws "solver settings" Equation(Time(p) - Laplacian(one, p) == 0; ek...)
-        @test_throws "relaxation" Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK2(), relaxation=Explicit())
+        @test_throws "relaxation" Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK2(), relaxation=FieldRelaxation())
+        @test_throws "FluxCorrected" Equation(Time(p) - Laplacian(one, p) == 0; ek..., integrator=RK2(), bounds=FluxCorrected((0, 1)))
         walls = bind_patches((p = [OmegaWallFunction(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), mesh).p
         @test_throws "OmegaWallFunction" Equation(Time(p) - Laplacian(one, p) == 0; ek..., bcs=walls, integrator=RK2())
+    end
+
+    # upwind of φⁿ where the bounds allow no more, the scheme and the face flux of the terms where they do; conservative,
+    # with the flux through boundary faces and a source, on a flux that is not divergence-free
+    is_distributed(TB) || @testset "FluxCorrected transport: bounded, conservative, its own schemes where the bounds are wide" begin
+        host = test_mesh_2d(8, 8; jitter=0.2)
+        m = backend_mesh(TB, host)
+        bcs = bind_patches((φ = [Zerogradient(n) for n ∈ (:left, :right, :bottom, :top)],), m).φ
+        dt, start = 2e-3, [c.centre[1] < 0.5 ? 1.0 : 0.0 for c ∈ host.cells]
+        ϕ, F, Su = FaceScalarField(m), FaceScalarField(m), ScalarField(m)
+        copyto!(ϕ.values, [f.area*(SVector(1.0 + f.centre[2], 0.5f.centre[1], 0.0) ⋅ f.normal) for f ∈ host.faces])
+        copyto!(F.values, [c[1] == c[2] ? 0.0 : 0.3f.area*f.normal[1] for (f, c) ∈ zip(host.faces, host.faces.ownerCells)])
+        Su.values .= 0.5
+        function advanced(; kw...)
+            φ = ScalarField(m)
+            copyto!(φ.values, start)
+            e = Equation(Time(φ) + Divergence(ϕ, φ; scheme=TVD(VanLeer())) + FaceFlux(F, φ) == Source(Su); name=:φ, mesh=m, bcs, schemes=Schemes(),
+                integrator=FEuler(), time=Euler(), clock=Clock(Float64; dt), kw...)
+            advance!(e)
+            Array(φ.values), e
+        end
+        free, _ = advanced()
+        wide, _ = advanced(; bounds=FluxCorrected((-100.0, 100.0)))
+        @test maxdiff(free, wide) < 1e-13
+        bounded, e = advanced(; bounds=FluxCorrected(LocalExtrema(0, 1)))
+        out = zeros(length(host.cells))
+        foreach(((f, (a, b)),) -> (x = Array(e.method.fluxes.values)[f]; out[a] += x; a == b || (out[b] -= x)), enumerate(host.faces.ownerCells))
+        V = [c.volume for c ∈ host.cells]
+        @test maxdiff(bounded, start .- dt .* out ./ V .+ 0.5dt) < 1e-13
+        @test minimum(free) < -1e-4 && minimum(bounded) > -1e-14 && maxdiff(bounded, free) > 1e-3
     end
 
     @testset "Si on a vector unknown: a vector or matrix coefficient converges to D U = b; refused on a scalar" begin
@@ -1055,15 +1085,18 @@ if TB.name === :cpu
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(),
             convergence=1e-8, relax=0.8), bindings)
         U_eqn = eq(b)
-        @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === ()
+        @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === (∇U,)
         @test stress_part(U_eqn).cell === nothing
-        # a limited copy of a declared raw gradient, bound by the equation, reads the raw one its owner refreshes
+        # a limited copy of a declared raw gradient, bound by the equation; a gradient its owner keeps is not computed by readers
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
         @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
         explicit = Equation(Time(U) + Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, bindings=b4,
             integrator=RK2(), time=Euler())
-        @test explicit.gradients === (r4, bind!(b4, grad(U))) # its stages have no other owner to refresh them
+        @test explicit.gradients === (bind!(b4, grad(U)),)
+        fill!(kept!(r4).result.xx.values, 7.0)
+        refresh!(r4)
+        @test all(==(7.0), r4.result.xx.values) && (grad!(r4); !any(==(7.0), r4.result.xx.values))
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         own = eq(nothing)
         @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad

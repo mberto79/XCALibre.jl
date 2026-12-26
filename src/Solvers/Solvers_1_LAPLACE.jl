@@ -21,7 +21,7 @@ function setup(::HeatConduction, state)
     (; rhocp, rhocpf) = model.material
     source_field = ScalarField(model.domain)
     convection = convection_flux(lookup(state.region, :mdotf), rhocpf, model.domain)
-    terms = convected(Time(rhocp, T) - Laplacian(face_conductivity(model.material, model.domain), T), convection, T)
+    terms = heat_convection(Time(rhocp, T) - Laplacian(face_conductivity(model.material, model.domain), T), convection, T)
     T_eqn = Equation(terms == -Source(source_field);
         name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, relaxation=nothing)
     interpolate!(model.domain, Tf, T)
@@ -35,16 +35,15 @@ function convection_flux(ϕ, rhocpf, mesh)
     F, divF = FaceScalarField(mesh), ScalarField(mesh)
     (; F, divF, ϕ, rhocpf, div=Div(F; mesh, result=divF))
 end
-convected(terms, ::Nothing, T) = terms
-convected(terms, c, T) = terms + Divergence(c.F, T) - Si(c.divF, T)
+heat_convection(terms, ::Nothing, T) = terms
+heat_convection(terms, c, T) = terms + Divergence(c.F, T) - Si(c.divF, T)
 convect!(::Nothing) = nothing
 convect!(c) = (@. c.F = c.rhocpf*c.ϕ; div!(c.div))
 
-slots(::Type{HeatConduction}) = (AfterFlow(),)
+closes_pass(::Type{HeatConduction}) = true
 restart_flux(::Bound{<:HeatConduction}) = nothing
 
 function iterate!(solver::Bound{<:HeatConduction})
     convect!(solver.convection)
     solve!(solver.T_eqn)
-    update_models!(solver, AfterFlow())
 end

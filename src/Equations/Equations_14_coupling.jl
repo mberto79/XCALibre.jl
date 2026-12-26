@@ -24,12 +24,12 @@ component at the current values, as `solve!` reports it.
 """
 function assemble!(s::AssembledSystem, extra...; reference=nothing)
     e = s.equation
-    e.unknown isa AbstractScalarField && _save_presolve!(e)
+    e.unknown isa AbstractScalarField && _keep_start!(e.method.relaxation, e.unknown)
     _assemble!(e, extra)
     residuals = map(enumerate(_directions(e))) do (k, dir)
         _component_system!(e, parts(e.unknown)[k], dir, k == 1; reference)
         stash!(_diagonal_of(s, k), _nzval(_A(e.eqn)))
-        residual(e.seam, dir)
+        residual(e.method.seam, dir)
     end
     mesh = e.mesh
     D = map(d -> owned(mesh, d), arrays(s.diagonal)[eachindex(residuals)])

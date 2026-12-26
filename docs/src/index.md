@@ -81,7 +81,8 @@ The list of turbulence models available is expected to expand. The following tur
 Code example
 
 ```julia
-U_eqn = Equation(Time(U) + Divergence(mdotf, U) - Laplacian(nueff, U) == -Source(∇p.result); region)
+U_eqn = Equation(Time(U) + Divergence(mdotf, U) - Laplacian(nueff, U) == 0; region)
+solve!(U_eqn, -∇p)
 ```
 
 The schemes, boundary conditions and solver of `U` are bound from the case's `Configuration`.

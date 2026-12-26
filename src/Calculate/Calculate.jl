@@ -24,7 +24,7 @@ using XCALibre.TimeIntegration
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, add_pair_flux!, scaled, diffusive_flux, from_across, connects,
+    face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, scaled, diffusive_flux, from_across, connects,
     own_cell, other_cell, _own_face, joins_cells, reconstruct
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
@@ -39,7 +39,6 @@ include("Calculate_0_gradient_venkat_limiter.jl")
 include("Calculate_0_gradient_face_limiter.jl")
 include("Calculate_0_gradient_mface_limiter.jl")
 include("Calculate_0_divergence.jl")
-include("Calculate_0_laplacian.jl")
 include("Calculate_1_green_gauss.jl")
 include("Calculate_1_face_jumps.jl")
 include("Calculate_1_least_squares.jl")

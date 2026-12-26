@@ -65,6 +65,8 @@ end
 
 @inline pair_terms(term::Operator{F,P,I,<:Union{Time,Si}}, s, w) where {F,P,I} = (z = zero(eltype(w.nzval)); (z, z))
 
+@inline pair_terms(t::Operator{F,P,I,FaceFlux}, s, w) where {F,P,I} = (f = face_flux(t, s.face, nothing); (zero(f), s.owning ? -f : f))
+
 @inline function pair_terms(term::Operator{F,P,I,Laplacian{Linear}}, s, w) where {F,P,I}
     Ef_mag, Δ = _distances(s)
     gamma = -term.sign*(term.flux[s.face.id]*Ef_mag)/Δ
@@ -149,13 +151,3 @@ end
 
 @inline face_flux(term::Operator{F,P,I,<:Laplacian}, face::ConnectionFace, gDiff) where {F,P,I} =
     term.sign*face_flux(term, PairSide(face, true), getfield(face, :cells), getfield(face, :faces))
-
-# the pair's flux out of the owning face, added to both faces of the pair by the owning face's work item
-@inline function add_pair_flux!(flux, term, c, cells, faces, boundary_cellsID, f)
-    s = pair_side(c, faces, cells, boundary_cellsID, f)
-    s.owning || return nothing
-    Δ = face_flux(term, s.face, nothing)
-    flux[f] += Δ
-    flux[s.face.partner] -= Δ
-    nothing
-end

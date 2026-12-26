@@ -83,7 +83,7 @@ _terms(J::AbstractJump) = (J,)
 @inline _sum(f, Js::Tuple, args...) = _sum(f, Base.front(Js), args...) + f(last(Js), args...)
 
 # boundary values read from a gradient's face buffer are refreshed with that gradient
-refresh!(J::FaceJump) = (isnothing(J.source) || grad!(J.source); nothing)
+refresh!(J::FaceJump) = (isnothing(J.source) || refresh!(J.source); nothing)
 refresh!(::ShiftJump) = nothing
 refresh!(J::ScaledJump) = refresh!(J.jump)
 refresh!(J::JumpSum) = foreach(refresh!, J.jumps)

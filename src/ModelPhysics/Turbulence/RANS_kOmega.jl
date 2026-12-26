@@ -42,6 +42,7 @@ end
 function update!(model::Bound{<:KOmega})
     (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
     (; beta_plus) = model.params
+    refresh!(∇U)
     ∇Ur = ∇U.result
     foreach_cell(Pk) do i
         @inbounds begin
@@ -59,5 +60,5 @@ function derived!(model::Bound{<:KOmega})
     foreach_cell(nut) do i
         @inbounds nut[i] = k[i]/omega[i]
     end
-    interpolate!(nutface)
+    face_viscosity!(nutface)
 end

@@ -87,12 +87,12 @@ end
 # multiphase and film properties are maths: cpu only (the vof, mixture and film fingerprints show the device matches)
 if TB.name === :cpu
     # the pressure equation's face coefficient of a periodic pair is one value, as its face flux is
-    @testset "face rD shared on periodic pairs: $name" for (name, case) ∈ (("VOF", multiphase), ("film", film))
+    @testset "face r shared on periodic pairs: $name" for (name, case) ∈ (("VOF", multiphase), ("film", film))
         model, config, kw = case(TB; iterations=1, periodic=true)
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
-        rDf = Array(sim.algorithm.rDf.values)
+        rf = Array(sim.algorithm.m.rf.values)
         c = XCALibre.Simulate.mesh(sim.region).connections
-        @test !isempty(c) && rDf[Array(c.face)] == rDf[Array(c.partner)]
+        @test !isempty(c) && rf[Array(c.face)] == rf[Array(c.partner)]
     end
 
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
@@ -111,25 +111,8 @@ if TB.name === :cpu
         @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(sim[:alpha].values))
     end
 
-    # the MULES predictor α* takes the low-order flux of every face: water at the open top crosses it (α* missed the boundary
-    # faces: off by 8.5e-7 under the top at step 5); and α⁰∇·ϕ, as the explicit solve
-    @testset "MULES predictor takes the boundary low-order flux" begin
-        mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), jitter=0.1)
-        model, config, kw = multiphase(TB; iterations=2, mesh, alpha=(x, y, z) -> y > 0.08 ? 1.0 : 0.0)
-        (; transport, phiLf) = cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.mules
-        (; ψstar, divϕ) = transport.work
-        phiL, out = Array(phiLf.values), zeros(length(mesh.cells))
-        for (f, (c1, c2)) ∈ enumerate(mesh.faces.ownerCells)
-            out[c1] += phiL[f]
-            c1 == c2 || (out[c2] -= phiL[f])
-        end
-        α⁰ = Array(transport.old.values)
-        predictor = α⁰ .- 1e-4 .* (out ./ [c.volume for c ∈ mesh.cells] .- α⁰ .* Array(divϕ.values))
-        @test maxdiff(Array(ψstar.values), predictor) < 1e-14
-    end
-
-    # every pass of a step starts MULES from the step's old(alpha) and U from old(U): passes do not compound (one pass: fingerprints)
-    @testset "multiphase outer passes start MULES from old(alpha) ($name)" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+    # every pass of a step starts alpha from the step's old(alpha) and U from old(U): passes do not compound (one pass: fingerprints)
+    @testset "multiphase outer passes start from old(alpha) ($name)" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
         model, config, kw = multiphase(TB; iterations=2, mixture, outer_loops=2)
         sim = Simulation(model, config; kw...)
         alpha = sim[:alpha]
@@ -139,10 +122,9 @@ if TB.name === :cpu
             a1 = copy(alpha.values)
             step!(sim)
             finish!(sim)
-            (; old, work) = sim.algorithm.mules.transport
-            (; divψϕ, divϕ) = work
-            @test old.values == a1 && alpha.values != a1
-            @test maxdiff(Array(alpha.values), Array(@. a1 - 1e-4*(divψϕ.values - a1*divϕ.values))) < 1e-15
+            (; start, work) = sim.algorithm.α_eqn.method
+            @test start.values == a1 && alpha.values != a1
+            @test maxdiff(Array(alpha.values), Array(@. (work.N.values - work.gain.values)/work.D.values)) < 1e-15
             @test all(a -> -1e-12 ≤ a ≤ 1 + 1e-12, Array(alpha.values))
         end
         # U's Time term reads old(U): one step of two passes stays near one step, not two (VOF 0.22, mixture 4e-6)
@@ -157,14 +139,12 @@ if TB.name === :cpu
         mesh = test_mesh_2d(4, 4; lengths=(0.1, 0.1))
         model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true)
         sim = Simulation(model, config; kw...)
-        (; mixture) = sim.algorithm
+        (; motion) = sim.algorithm
         αh = [0.1 + 0.8i/length(mesh.cells) for i ∈ eachindex(mesh.cells)]
         copyto!(sim[:alpha].values, αh)
-        mdotf, zf, phiAf = (FaceScalarField(model.domain) for _ ∈ 1:3)
-        fill!(mixture.Urdotf.values, 1.0)
-        fill!(mdotf.values, -1.0)
-        XCALibre.Solvers.antidiffusive_alpha_flux!(model.domain, model.flow, phiAf, zf, mdotf, zf, zf, sim[:alpha],
-            mixture, sim.region.numerics.boundaries.alpha, 0.0)
+        phiAf = FaceScalarField(model.domain)
+        fill!(motion.flux.values, 1.0)
+        XCALibre.Solvers.relative_flux!(phiAf, motion, sim.algorithm)
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
         αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
         @test Array(phiAf.values)[inner] ≈ -αo .* (1 .- αo)
@@ -208,13 +188,13 @@ if TB.name === :cpu
     end
 end
 
-# NEW SECTION: shared gradients refreshed by the code that changes their field
+# NEW SECTION: shared gradients
 @testset "shared gradients" begin
     # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
     TB.name === :cpu && @testset "SST convection limits copies of the raw k and ω gradients" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         rans = first(cd(() -> run!(Simulation(model, config; kw...)), mktempdir()).algorithm.models)
-        gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients) # the model refreshes the raw ones
+        gk, gω = only(rans.k_eqn.gradients), only(rans.ω_eqn.gradients)
         @test gk !== rans.∇k && gk.raw === rans.∇k && gω.raw === rans.∇ω
     end
 
@@ -297,7 +277,7 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(
 end
 
 TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise, or as asked" begin
-    memory(case; kw...) = (ddt = bound(case(TB; iterations=1, kw...)).algorithm.U_eqn.ddt; isnothing(ddt) ? NoFluxMemory() : ddt.memory)
+    memory(case; kw...) = (kept = bound(case(TB; iterations=1, kw...)).algorithm.m.old_flux; isnothing(kept) ? NoFluxMemory() : kept.memory)
     @test memory(les) isa NoFluxMemory && memory(les; flux_memory=FullFluxMemory()) isa FullFluxMemory
     @test memory(incompressible; transient=true) isa FullFluxMemory && memory(compressible) isa FullFluxMemory
     for A ∈ (PISO, Coupled, CPISO), m ∈ (LimitedFluxMemory(), NoFluxMemory())
@@ -460,8 +440,8 @@ if TB.name === :cpu
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), (:phi,))...)
         @test describe(sim).update_order[1].slot == "BeforeFlow"
-        model, config, kw = incompressible(TB; iterations=1, models=(At(AfterMomentum(), Counter()),))
-        @test_throws r"SIMPLE does not call.*BeforeFlow\(\), AfterFlow\(\)" Simulation(model, config; kw...)
+        model, config, kw = incompressible(TB; iterations=1, models=(At(AfterPhase(), Counter()),))
+        @test_throws r"SIMPLE does not have.*BeforeFlow\(\), AfterCorrection\(\), AfterFlow\(\)" Simulation(model, config; kw...)
     end
 
     @testset "test_model: a model's state outside its fields is restored after a rebuilt setup (G1)" begin
@@ -522,7 +502,7 @@ end
 
 struct Generation <: AbstractSource end
 @inline XCALibre.ModelFramework.source(::Generation, cell, data, step) = (2.0, -5.0)
-is_distributed(TB) || @testset "alpha source: MULES takes Su + Sp α in predictor, limiter and update; continuity goes to p_rgh" begin
+is_distributed(TB) || @testset "alpha source: Su + Sp α, implicit in Sp; continuity goes to p_rgh" begin
     model, config, kw = multiphase(TB; iterations=1, gravity=[0.0, 0.0, 0.0], sigma=0.0, alpha=(x, y, z) -> 0.4)
     model = Physics(model.time, model.flow, model.material, model.turbulence, model.energy,
         (alpha=(Generation(),), continuity=((x, t) -> 0.0,)), model.models, model.domain)

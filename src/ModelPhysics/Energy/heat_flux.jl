@@ -20,4 +20,4 @@ units(::Type{<:FixedHeatFlux}) = (value=SI.heat_flux,)
 dependencies(bc::FixedHeatFlux) = conducting_fields(bc.own)
 @inline boundary_law(bc::FixedHeatFlux, face, data, step) = heat_exchange(bc.own, face, data, zero(bc.value), zero(bc.value), bc.value)
 @inline heat_exchange(::Nothing, face, data, h, T, q) = DiffusiveFlux(q) # of a scalar whose diffusivity is not known
-@inline explicit_flux(::CrossDiffusion, t, ::FixedHeatFlux, r, face) = nothing # the flux is the whole of it
+@inline explicit_flux(::CrossDiffusion, t, ::FixedHeatFlux, ::Mixed, face) = nothing # the flux is the whole of it

@@ -17,57 +17,19 @@ end
 
 built_on(::Type{<:PISO}) = :flow
 accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
-slots(::Type{<:PISO}) = (BeforeFlow(), AfterFlow())
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::PredictedScheme) = true
 restart_flux(solver::Bound{<:PISO}) = solver.mdotf
 
-function setup(algorithm::PISO, state)
-    (; model, config) = state
-    base = incompressible_setup(state; algorithm.ncorrectors)
-    mesh = model.domain
-    (; U, p, ∇p, mdotf, nueff, divHv, gradU, U_eqn) = base
-    config = base.config
-    (; boundaries) = config
-    (; region) = state
-    S = StrainRate(gradU, transpose(gradU), U)
-    Hv = VectorField(mesh)
-    rD = ScalarField(mesh)
-    Uface = FaceView(U; region, bcs=boundaries.U, buffer=model.flow.Uf)
-    Hvface = FaceView(Hv; region, bcs=boundaries.U, buffer=face_work(region, Hv))
-    div_Hv = Div(mdotf; mesh, result=divHv)
-    (; base..., S, Hv, rD, Uface, Hvface, div_Hv)
-end
-
-derived!(solver::Bound{<:Union{SIMPLEFamily,Coupled,PISO}}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
-
-start!(solver::Bound{<:Union{PISO,Coupled}}) = incompressible_start!(solver, solver.Uface)
+setup(algorithm::PISO, state) = incompressible_setup(state; algorithm.ncorrectors, memory=face_memory(algorithm, state.model))
 
 function iterate!(solver::Bound{<:PISO})
-    (; config, model, U, p_eqn, U_eqn, ∇p, gradU, Hv, rD, rDf, div_Hv, mdotf, Hvface) = solver
-    (; pref, inner_loops) = solver.params
-    clock = solver.region.clock
-    (; boundaries) = config
-
-    update_models!(solver, BeforeFlow())
-
+    (; U_eqn, ∇p, m) = solver
+    (; inner_loops) = solver.params
     solve!(U_eqn, -∇p)
-
-    face_coefficient!(rDf, rD, U_eqn, boundaries.U)
-
+    eliminate!(m)
     for i ∈ 1:inner_loops
-        H!(Hv, U_eqn)
-        flux!(mdotf, Hvface)
-        ddt_correction!(mdotf, rD, rDf, U_eqn)
-        div!(div_Hv)
-
-        solve!(p_eqn; reference=pref)
-        pressure_correction!(U, mdotf, Hv, rD, p_eqn, ∇p, boundaries.U; final=last_pass(solver) && i == inner_loops)
+        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
     end
     corrected_gradients!(solver)
-
-    if last_pass(solver)
-        update_models!(solver, AfterFlow())
-        update_nueff!(solver.nueff, model.material.nu, model.turbulence)
-    end
 end

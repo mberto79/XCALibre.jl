@@ -81,7 +81,7 @@ begin_step!(bc::AbstractBoundary, clock) = nothing
 """
     cell_source(bc, term, face, data)
 
-Optional: the value of the source `term` (a `Production`) in the cell of `face`; the framework averages it
+Optional: the value of the source `term` in the cell of `face`, dispatched on the role of the source (`::Production`); the framework averages it
 over the cell's faces with this hook and writes it into the source field before assembly.
 """
 function cell_source end
@@ -97,12 +97,13 @@ function cell_constraint end
 """
     cell_value(bc, face, data)
 
-Optional: the value of the field in the cell of `face`, or `nothing` for a face that sets none; after the
-face values, the framework averages it over the cell's faces with this hook into the cell field.
+Optional: the value of the field in the cell of `face`, or `nothing` for a face that sets none; the model that computes the
+field averages it over the cell's faces with this hook (`cell_values!`).
 """
 function cell_value end
 
-has_cell_source(bc) = hasmethod(cell_source, Tuple{typeof(bc),Production,Any,Any})
+has_cell_source(bc) = !isempty(methods(cell_source, Tuple{typeof(bc),AbstractSourceTerm,Any,Any}))
+has_cell_source(bc, term) = hasmethod(cell_source, Tuple{typeof(bc),term,Any,Any})
 has_cell_constraint(bc) = hasmethod(cell_constraint, Tuple{typeof(bc),Any,Any})
 has_cell_value(bc) = hasmethod(cell_value, Tuple{typeof(bc),Any,Any})
 has_cell_hook(bc) = has_cell_source(bc) || has_cell_constraint(bc) || has_cell_value(bc)
@@ -276,7 +277,7 @@ struct ValueHook end
 @inline cell_hook(::ConstraintHook, bc, face, data) = cell_constraint(bc, face, data)
 @inline cell_hook(::ValueHook, bc, face, data) = cell_value(bc, face, data)
 # a BC has a hook only with a gather in its data, so BCs without data skip the method lookup
-has_hook(::SourceHook, bc) = _gathers(patch_data(bc)) && has_cell_source(bc)
+has_hook(h::SourceHook, bc) = _gathers(patch_data(bc)) && has_cell_source(bc, typeof(h.term))
 has_hook(::ConstraintHook, bc) = _gathers(patch_data(bc)) && has_cell_constraint(bc)
 has_hook(::ValueHook, bc) = _gathers(patch_data(bc)) && has_cell_value(bc)
 _gathers(data::NamedTuple) = haskey(data, :gather)
@@ -340,18 +341,19 @@ end
 
 # a BC with a cell source needs that source in the equation of its field, checked when the equation binds
 function check_cell_sources(bcs::Tuple, sources, mesh, name)
-    any(s -> s isa Production, sources) && return nothing
     for bc ∈ bcs
-        has_cell_source(bc) && throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(bc.patch, get_boundaries(mesh.boundaries)))) " *
-            "sets the production of `$name` in its wall cells, but the equation of `$name` has no Production source. " *
-            "Fix: write `== Production(Pk)` in place of `== Source(Pk)`"))
+        has_cell_source(bc) && !any(s -> has_cell_source(bc, typeof(s)), sources) || continue
+        role = nameof(Base.unwrap_unionall(first(methods(cell_source, Tuple{typeof(bc),Any,Any,Any})).sig.parameters[3]))
+        throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(bc.patch, get_boundaries(mesh.boundaries)))) sets the $role source " *
+            "of `$name` in its cells, but the equation of `$name` has none. Fix: write `== $role(S)` in place of `== Source(S)`"))
     end
 end
 check_cell_sources(bcs, sources, mesh, name) = nothing
 
 # the source fields of `sources` that BCs set in their cells, before assembly
 cell_sources!(sources::Tuple, BCs, mesh) = _each(s -> _cell_source!(s, BCs, mesh), sources)
-_cell_source!(s::Production, BCs, mesh) = (cell_average!(s.field.values, SourceHook(s), BCs, mesh); nothing)
+_cell_source!(s::Source, BCs, mesh) = nothing
+_cell_source!(s::AbstractSourceTerm, BCs, mesh) = (cell_average!(s.field.values, SourceHook(s), BCs, mesh); nothing)
 _cell_source!(s, BCs, mesh) = nothing
 
 # rows of the cells BCs constrain: zero off-diagonals, unit diagonal, the averaged value on the right

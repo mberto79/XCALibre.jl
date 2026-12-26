@@ -57,7 +57,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     bcs = bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Zerogradient(:bottom),
         Zerogradient(:top)], k=[KWallFunction(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]), CT_MESH)
     @test_throws "bind_data" Grad(VectorField(CT_MESH); mesh=CT_MESH, bcs=bcs.U)
-    @test_throws "Production(Pk)" XCALibre.Discretise.check_cell_sources(bcs.k, (Source(ScalarField(CT_MESH)),), CT_MESH, :k)
+    @test_throws "Production(S)" XCALibre.Discretise.check_cell_sources(bcs.k, (Source(ScalarField(CT_MESH)),), CT_MESH, :k)
     @test isempty(filter(a -> first(a).name ∈ (:lower, :lower_bounded), Test.detect_ambiguities(XCALibre.Discretise)))
     # conditions bind in patch order, so those of several fields pair patch by patch
     @test map(patch_index, bind_patches((p=[Zerogradient(:top), Zerogradient(:left), Zerogradient(:bottom),
@@ -159,11 +159,13 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        p_term = (t = Laplacian{Linear}(pressure_flux, phi); XCALibre.ModelFramework.Operator(t.flux, t.phi, 1.0, t.type))
-        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
+        p_eqn = Equation(Laplacian(pressure_flux, phi) == 0; name=:p, mesh, bcs=(extrapolated,), schemes=Schemes(),
+            solver=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0), relaxation=FieldRelaxation())
+        copyto!(p_eqn.method.reference, previous)
+        add_flux!(corrected_flux, p_eqn; fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
         @test corrected_flux[fID] ≈ expected_correction
         initialise!(corrected_flux, 0.0)
-        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
+        add_flux!(corrected_flux, p_eqn; fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
         @test iszero(corrected_flux[fID])
 
         mdot = FaceScalarField(mesh)

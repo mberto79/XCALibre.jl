@@ -30,7 +30,7 @@ function describe(sim::Simulation)
         threads=Threads.nthreads(), ranks=n_ranks(m), transient=sim.transient, outer_loops=sim.outer_loops,
         (length(parts) == 1 && isempty(sim.components) ? only(parts) : (; regions=NamedTuple(r.region.name => p for (r, p) ∈ zip(sim.runs, parts)),
             interfaces=[_describe_interface(i) for i ∈ sim.interfaces], components=NamedTuple(c.name => _describe_component(c) for c ∈ sim.components),
-            monitors=[_data(s.monitor) for s ∈ sim.monitors if s.owner === sim]))...,
+            monitors=[_data(s.given) for s ∈ sim.monitors if s.owner === sim]))...,
         run=(runtime=_data(sim.runtime), stop_when=_data(sim.stop_when), output=_data(sim.output),
             checkpoint=_data(sim.checkpoint), restart=_data(sim.restart), directory=relpath(sim.directory),
             step=sim.clock.step, time=sim.clock.time)))
@@ -42,14 +42,14 @@ _describe_component(c) = (; model=_data(c.model.params), ports=[repr(p) for p �
 function _describe_region(sim, run)
     r = run.region
     m, n = mesh(r), r.numerics
-    written = Set(first.(r.output))
+    written = Set(first.(entries(r, :output)))
     (; mesh=(dimensions=_dims(m), cells=global_sum(n_owned_cells(m), m), patches=[b.name for b ∈ _boundaries(m)]),
         models=_data(r.models), algorithm=_data(run.algorithm.params), update_order=_update_order(run.algorithm),
         (k => _data(getproperty(n, k)) for k ∈ (:schemes, :solvers, :boundaries) if hasproperty(n, k))...,
         fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
             for (name, f) ∈ pairs(r.fields)],
         equations=[e.name for e ∈ r.equations],
-        monitors=[(; _data(s.monitor)..., row_units=map(_unit_name, row_units(s.monitor, r))) for s ∈ sim.monitors if s.owner === run])
+        monitors=[(; _data(s.given)..., row_units=map(_unit_name, row_units(s.monitor))) for s ∈ sim.monitors if s.owner === run])
 end
 
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
@@ -78,7 +78,7 @@ function _field_role(name, f, written, equations)
 end
 _unit_name(::Nothing) = nothing
 _unit_name(d::SI.Dimension) = string(d)
-_bounds_name(e) = !hasproperty(e, :bounds) || e.bounds === nothing ? nothing : string(nameof(typeof(e.bounds)))
+_bounds_name(e) = !hasproperty(e, :bounds) || isempty(e.bounds) ? nothing : Equations._bounds_string(e.bounds)
 _location_name(f) = _location_name(Fields.location(f))
 _location_name(::ConstantScalar) = "uniform"
 _location_name(::AtCell) = "cell"
@@ -102,6 +102,10 @@ _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
 _data(x::Declared, d) = _data(x.params, d) # the description, not its fields
 _data(::Val{x}, d) where x = string(x)
+_data(r::Recorded, d) = (; _record(_data(r.monitor, d))..., every=_data(r.every), start=_data(r.start), stop=_data(r.stop),
+    series=monitor_name(r), format=_data(r.format))
+_record(kind::String) = (type=kind,)
+_record(data) = data
 _data(x::AbstractRange, d) = string(x)
 _data(o::Output, d) = (type="Output", format=_data(o.format, d + 1), fields=_data(o.fields, d + 1), every=_data(o.every, d + 1),
     directory=o.directory === nothing ? nothing : relpath(o.directory))

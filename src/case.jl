@@ -210,7 +210,7 @@ function bind_region(name, model, given::Configuration, clock, sides; runtime, o
     foreach(s -> s.bound = region, sides)
     flow = params(model.flow)
     flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
-        region.declarations[n] = spec
+        region.register.declared[n] = spec
     end
     _initial!(region, given.initial)
     output === nothing || foreach(((n, f),) -> output!(region, n, f), _written(model))
@@ -355,7 +355,7 @@ function _initial!(region, initial)
     # the bind knows every part's fields; after it, the region does
     initial = map(n -> to_si(initial[n], get(UNIT_BIND[].fields, n, field_units(region, n)), "the initial value of `$n`"),
         NamedTuple{keys(initial)}(keys(initial)))
-    union!(region.given, keys(initial))
+    union!(region.register.given, keys(initial))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
     foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
 end
@@ -363,12 +363,12 @@ end
 _region_of(sim, name) = (r = sim.regions; length(r) == 1 ? only(r) : Driver.find_run(sim, name).region)
 function _initial!(region, from::FromSimulation)
     source = _region_of(from.sim, region.name).fields
-    foreach(n -> haskey(source, n) && (push!(region.given, n); _copy_state!(n, region.fields[n], source[n])), keys(region.fields))
+    foreach(n -> haskey(source, n) && (push!(region.register.given, n); _copy_state!(n, region.fields[n], source[n])), keys(region.fields))
 end
 function _initial!(region, from::FromFile)
     read = _read_initial!(region, from, collect(pairs(region.fields)))
     isempty(read) && throw(ArgumentError("FromFile: $(from.dir) holds none of the fields " * join(keys(region.fields), ", ")))
-    union!(region.given, first.(read))
+    union!(region.register.given, first.(read))
 end
 _initial_value!(n, v::FromFile, region) =
     isempty(_read_initial!(region, v, [n => region.fields[n]])) && throw(ArgumentError("FromFile: $(v.dir) has no file `$n`"))

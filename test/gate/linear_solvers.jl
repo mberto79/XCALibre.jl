@@ -126,7 +126,7 @@ const RES = Dict{Symbol,Float64}()
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
     # final_residual: the outer residual of the solution, as `residual` evaluates it
-    fres = SV.residual(e.seam, nothing)
+    fres = SV.residual(e.method.seam, nothing)
     TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
     @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
@@ -915,7 +915,7 @@ if TB.name === :mpi
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)
         y = fill(15.0, length(e.unknown.values))
-        XCALibre.Distribute.psolve_transpose!(e.seam.solver, y)
+        XCALibre.Distribute.psolve_transpose!(e.method.seam.solver, y)
         n = LS_MESH.partition.n_owned
         @test maximum(abs, y[1:n] - e.unknown.values[1:n]) ≤ 1e-8*maximum(abs, e.unknown.values[1:n])
     end

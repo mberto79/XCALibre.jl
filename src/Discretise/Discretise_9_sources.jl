@@ -48,7 +48,7 @@ end
 Adapt.@adapt_structure FieldSource
 FieldSource(src, field, data) = FieldSource(src, field, data, nothing)
 
-# the sources of one assembly: Production lowered to Source, a field source to the Source of its field
+# the sources of one assembly: a source term lowered to Source, a field source to the Source of its field
 assembly_source(s::AbstractSourceTerm) = Source(source_field(s), s.sign)
 assembly_source(s::FieldSource) = Source(s.field, 1)
 assembly_source(s::PointSource) = s
@@ -84,7 +84,7 @@ Base.@propagate_inbounds function coefficients(s::PointSource, i, step)
     (Su, Sp)
 end
 
-# Su and Sp of the sources of a scalar in every cell, for an operation that solves it outside an Equation (MULES)
+# Su and Sp of the sources of a scalar in every cell, for a scalar no equation solves
 function source_coefficients!(Su, Sp, sources::Tuple, clock)
     update_sources!(sources, clock)
     srcs, step, su, sp = map(assembly_source, sources), StepData(clock), Su.values, Sp.values

@@ -1,6 +1,6 @@
 export AbstractOperator, AbstractSource, AbstractFieldSource, AbstractEquation, source
-export Operator, Source, Production, AbstractSourceTerm, source_field
-export Time, Laplacian, Divergence, ViscousStress, Si, One
+export Operator, Source, AbstractSourceTerm, source_field
+export Time, Laplacian, Divergence, ViscousStress, FaceFlux, Si, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
 export spindex, spindex_csc
@@ -113,6 +113,16 @@ Si(flux, phi) = Operator(
     flux, phi, 1, Si()
 )
 
+"""
+    FaceFlux(F, φ)
+
+The term `∇⋅F` of an equation of `φ`: `F` a face field with the flux along each face normal, already times the area. It takes part in
+what an equation does with its fluxes: the flux through each face, a `FluxCorrected` bound.
+"""
+struct FaceFlux end
+Adapt.adapt_structure(to, t::FaceFlux) = t
+FaceFlux(F, φ) = Operator(F, φ, 1, FaceFlux())
+
 # DESCRIPTIONS
 
 # marks on the kind of a term: `Coupled`, implicit in another unknown of a `System`; `Deferred`, evaluated at the current
@@ -184,8 +194,8 @@ ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing
     AbstractSourceTerm
 
 Explicit source on the right-hand side of an equation, `∫ S dV` with `S` read per cell from
-`source_field(t)`. A subtype tags the role of a source (`Production`); every subtype is assembled
-as a `Source` of the same field and sign.
+`source_field(t)`. A subtype tags the role of a source, for the conditions that set it in their cells (`cell_source`),
+such as the `Production` of a turbulence model; every subtype is assembled as a `Source` of the same field and sign.
 """
 abstract type AbstractSourceTerm <: AbstractSource end
 
@@ -201,26 +211,8 @@ end
 Adapt.@adapt_structure Source
 Source(f) = Source(f, 1)
 
-"""
-    Production(rho, field)
-    Production(field)
-
-The production of a transported quantity per unit mass (`Pk` of the k equation), the source `rho field`: a wall function
-sets `field` in its cells before each assembly.
-"""
-struct Production{R,F,S} <: AbstractSourceTerm
-    rho::R
-    field::F
-    sign::S
-end
-Adapt.@adapt_structure Production
-Production(rho, f) = Production(rho, f, 1)
-Production(f) = Production(ConstantScalar(one(value_type(f))), f)
-
 source_field(s::AbstractSourceTerm) = s.field
-source_field(s::Production) = Pointwise(*, s.rho, s.field)
-_flip(s::Source) = Source(s.field, -s.sign)
-_flip(s::Production) = Production(s.rho, s.field, -s.sign)
+_flip(s::AbstractSourceTerm) = @set s.sign = -s.sign
 
 # MODEL TYPE
 struct Model{TN,SN,T,S}

@@ -1,8 +1,7 @@
 export AbstractScheme, AbstractBoundary
 export InterpolationScheme, ConvectionScheme, DiffusionScheme, GradientScheme, GradientLimiter
-export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint, AbstractWallFunction
+export AbstractDirichlet, AbstractNeumann, AbstractPhysicalConstraint
 export patch_index, patch_faces
-export KWallFunction, OmegaWallFunction, NutWallFunction, NutMixingLengthWallFunction
 export Linear, Upwind, LUST, LUSTDC, LUSTLU, LinearUpwind, Limited, TVD, MUSCL
 export FluxLimiter, VanLeer, MinMod, Superbee
 export Bounded, bounded, unwrap
@@ -229,7 +228,6 @@ struct LeastSquares <: GradientScheme end
 abstract type AbstractBoundary end
 abstract type AbstractDirichlet <: AbstractBoundary end
 abstract type AbstractNeumann <: AbstractBoundary end
-abstract type AbstractWallFunction <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
 # the patch of a bound BC, in place of the user's patch name: its index, faces, the data of a BC with
@@ -260,97 +258,3 @@ patch_index(c::NamedTuple) = patch_index(first(c))
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
 
-
-y_plus_laminar(E, kappa) = begin
-    yL = 11.0; for i ∈ 1:10; yL = log(max(yL*E, 1.0))/kappa; end
-    yL
-end
-
-# Kwall function structure and constructor
-struct KWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct KWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure KWallFunctionValue
-
-KWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    KWallFunction(name, KWallFunctionValue(
-        kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
-end
-# Omega wall function structure and constructor
-struct OmegaWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct OmegaWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure OmegaWallFunctionValue
-
-OmegaWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    OmegaWallFunction(
-        name, OmegaWallFunctionValue(
-            kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam)
-        )
-end
-
-# Nut wall function structure and constructor
-struct NutWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct NutWallFunctionValue{F<:Real}
-    kappa::F
-    beta1::F
-    cmu::F
-    B::F
-    E::F
-    yPlusLam::F
-end
-Adapt.Adapt.@adapt_structure NutWallFunctionValue
-
-NutWallFunction(name::Symbol; kappa=0.41, beta1=0.075, cmu=0.09, B=5.2, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    NutWallFunction(name, NutWallFunctionValue(kappa=kappa, beta1=beta1, cmu=cmu, B=B, E=E, yPlusLam=yPlusLam))
-end
-# Nut mixing-length wall function (LES wall model, no TKE required)
-struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
-    patch::P
-    value::V
-end
-
-@kwdef struct NutMixingLengthWallFunctionValue{F<:Real}
-    kappa::F
-    E::F
-    yPlusLam::F
-end
-Adapt.@adapt_structure NutMixingLengthWallFunctionValue
-
-# the wall-function constants in the precision of the field
-convert_value(::Type{E}, v::V) where {E,V<:Union{KWallFunctionValue,OmegaWallFunctionValue,NutWallFunctionValue,
-    NutMixingLengthWallFunctionValue}} = Base.typename(V).wrapper(map(eltype(E), ntuple(i -> getfield(v, i), fieldcount(V)))...)
-
-NutMixingLengthWallFunction(name::Symbol; kappa=0.41, E=9.8) = begin
-    yPlusLam = y_plus_laminar(E, kappa)
-    NutMixingLengthWallFunction(
-        name, NutMixingLengthWallFunctionValue(kappa=kappa, E=E, yPlusLam=yPlusLam)
-    )
-end

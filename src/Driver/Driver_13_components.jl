@@ -98,11 +98,10 @@ end
 has_values(c) = !isempty(_values(c)) || !isempty(residuals(c.model))
 spans_regions(::ComponentValues) = true
 monitor_name(m::ComponentValues) = String(m.component.name)
-series_file(m::ComponentValues, folder="") = joinpath("postProcessing", monitor_name(m), "values.csv")
-update!(::ComponentValues, sim) = nothing
+series_file(m::ComponentValues, ::Recorded, folder) = joinpath("postProcessing", monitor_name(m), "values.csv")
 _data(m::ComponentValues, d) = (type="ComponentValues", component=m.component.name)
-row(m::ComponentValues, sim) = (; _numbers_of(_values(m.component))...,
-    (Symbol(:residual_, n) => Float64(r) for (n, r) ∈ pairs(residuals(m.component.model)))...)
+row(m::Bound{ComponentValues}) = (c = m.params.component; (; _numbers_of(_values(c))...,
+    (Symbol(:residual_, n) => Float64(r) for (n, r) ∈ pairs(residuals(c.model)))...))
 _numbers_of(vs) = (; (k => x for (n, v) ∈ pairs(vs) for (k, x) ∈ _entries(n, v[]))...)
 _entries(n, x::Number) = (n => x,)
 _entries(n, x) = (Symbol(n, :_, i) => x[i] for i ∈ eachindex(x))

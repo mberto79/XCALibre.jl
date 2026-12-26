@@ -74,6 +74,7 @@ function update!(model::Bound{<:KOmegaSST})
     (; beta_plus, sigma_omega2) = model.params
     grad!(∇ω)
     grad!(∇k)
+    refresh!(∇U)
     ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
     TF = eltype(k.values)
     ϵ, CDmin, arg1max = eps(TF), TF(1e-10), TF(10) # a captured Type is not isbits on the device
@@ -99,6 +100,7 @@ end
 function derived!(model::Bound{<:KOmegaSST})
     (; k, omega, y, nu, ∇U, SF2) = model
     (; beta_plus) = model.params
+    refresh!(∇U)
     ∇Ur = ∇U.result
     foreach_cell(k) do i
         @inbounds SF2[i] = _SF2(_S2(∇Ur[i]), k[i], omega[i], y[i], nu[i], beta_plus)
@@ -112,5 +114,5 @@ function eddy_viscosity!(model::Bound{<:KOmegaSST})
     foreach_cell(nut) do i
         @inbounds nut[i] = alpha1*k[i]/max(alpha1*omega[i], SF2[i])
     end
-    interpolate!(nutface)
+    face_viscosity!(nutface)
 end

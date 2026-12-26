@@ -1,11 +1,11 @@
-export AbstractMaterial, Aluminium, Steel, Copper
+export Aluminium, Steel, Copper
 export get_coefficients, MaterialCoefficients, material_coefficients, UserDefinedMaterial
 
-abstract type AbstractMaterial end
+abstract type AbstractMetal end
 
-struct Aluminium <: AbstractMaterial end
-struct Steel <: AbstractMaterial end
-struct Copper <: AbstractMaterial end
+struct Aluminium <: AbstractMetal end
+struct Steel <: AbstractMetal end
+struct Copper <: AbstractMetal end
 
 @kwdef struct MaterialCoefficients{T<:AbstractFloat}
   c1::T

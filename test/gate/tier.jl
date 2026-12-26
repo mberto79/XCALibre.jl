@@ -1,5 +1,5 @@
 # The fast gate as a runtests.jl tier: every theme on the CPU and 2-rank MPI, and on CUDA when the
-# test environment has it (test/gate/gate.jl, one process per backend). XCAL_GATE_BACKENDS=cpu,mpi overrides;
+# test environment has it (test/gate/gate.jl). XCAL_GATE_BACKENDS=cpu,mpi overrides;
 # XCAL_GATE_OUT=<dir> keeps the per-backend results.
 using Test
 default = Base.find_package("CUDA") === nothing ? "cpu,mpi" : "cpu,cuda,mpi"

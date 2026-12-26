@@ -12,8 +12,7 @@ if BK === :cuda
 end
 BK === :mpi && (using MPI, PETSc; MPI.Initialized() || MPI.Init()) # a persistent mpi session has initialised it
 
-# theme files in run order; one per theme, each runs on every backend
-const ALL_THEMES = ["gradients.jl", "bcs.jl", "mesh.jl", "fields_launch.jl", "operators.jl", "time.jl", "linear_solvers.jl", "algorithms.jl", "driver.jl", "models.jl", "io_postprocess.jl", "fingerprints.jl", "restart.jl", "regions.jl", "components.jl", "melting.jl", "derivatives.jl", "adjoint.jl", "conventions.jl", "distributed.jl"]
+include("themes.jl")
 const THEMES = length(ARGS) > 1 ? ARGS[2:end] : ALL_THEMES
 
 const TB = BK === :cuda ? TestBackend(:cuda, CUDABackend()) :
@@ -41,7 +40,7 @@ const RANK = BK === :mpi ? MPI.Comm_rank(MPI.COMM_WORLD) : 0
 results = Tuple{String,Int,Int,Float64}[]
 compile = Float64[] # s of compilation per file: most of a cold file's time
 Base.cumulative_compile_timing(true)
-@testset "fast gate ($BK)" begin
+try @testset "fast gate ($BK)" begin
     for file ∈ THEMES
         m = Module(Symbol(file))
         Core.eval(m, quote
@@ -63,5 +62,7 @@ Base.cumulative_compile_timing(true)
         BK === :mpi && MPI.Barrier(MPI.COMM_WORLD)
     end
 end
-RANK == 0 && foreach(r -> @printf("GATE %-5s %-28s %6d pass %4d fail %8.1f s\n", BK, r...), results)
-RANK == 0 && foreach((r, c) -> @printf("COMPILE %-28s %6.1f s of %6.1f s\n", r[1], c, r[4]), results, compile)
+finally
+    RANK == 0 && foreach(r -> @printf("GATE %-5s %-28s %6d pass %4d fail %8.1f s\n", BK, r...), results)
+    RANK == 0 && foreach((r, c) -> @printf("COMPILE %-28s %6.1f s of %6.1f s\n", r[1], c, r[4]), results, compile)
+end

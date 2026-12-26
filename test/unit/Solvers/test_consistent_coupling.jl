@@ -64,7 +64,6 @@ function uniform_stream_box(mesh, consistent; iterations=60, inlet=:x_min, outle
         domain = mesh
         )
 
-    enthalpy = Enthalpy(cp=cp, Tref=0.0)
     boundaries = (
         U = [Dirichlet(inlet, velocity), Zerogradient(outlet), [Symmetry(s) for s ∈ sides]...],
         p = [Zerogradient(inlet), Dirichlet(outlet, p_inf), [Symmetry(s) for s ∈ sides]...],
@@ -81,8 +80,6 @@ function uniform_stream_box(mesh, consistent; iterations=60, inlet=:x_min, outle
     config = Configuration(
         algorithm=consistent ? CSIMPLEC() : CSIMPLE(), solvers=solvers, schemes=(U=upwind, p=upwind, he=upwind),
         boundaries=boundaries, initial = (U = velocity, p = p_inf, T = T_inf))
-
-
     sim = run!(Simulation(model, config; runtime = Runtime(iterations=iterations), output = nothing, workgroup = 1024, overwrite = true, progress = false))
 
     U, p = sim[:U], sim[:p]

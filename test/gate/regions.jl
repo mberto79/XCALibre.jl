@@ -33,12 +33,12 @@ with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, 
     @test sim.log.wall.imbalance[end] <= 1e-10
 end
 
-TB.name === :cpu && @testset "two slabs in Float32: the analytic temperature to round-off" begin
+TB.name === :cpu && @testset "two slabs in Float32: the analytic temperature to the tolerance of the coupling" begin
     sim = run!(coupled(slab_regions(kappa=(1.0f0, 4.0f0), float_type=Float32), joined(rtol=1e-5); iterations=60))
     q = 100/(0.5 + 0.3/4)
     @test sim.status === :converged && eltype(cells(sim, :a)) === Float32
-    @test maximum(cells(sim, :a)) ≈ 400 - 0.05q rtol=1e-6
-    @test maximum(cells(sim, :b)) ≈ 300 + 0.2625q/4 rtol=1e-6
+    @test maximum(cells(sim, :a)) ≈ 400 - 0.05q rtol=1e-5
+    @test maximum(cells(sim, :b)) ≈ 300 + 0.2625q/4 rtol=1e-5
 end
 
 # a bar in one mesh and in two regions; coupled to tolerance the split makes no difference, whatever the scheme

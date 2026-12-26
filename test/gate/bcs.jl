@@ -81,12 +81,10 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     shared, io = D.shared(bcs), only(D.dependent(bcs))
     nb = length(m.boundary_cellsID)
     @inferred D._patch_rows!(shared, args..., nb)
-    all_patch_rows!(shared, args, 1:nb)
-    @test (@allocated all_patch_rows!(shared, args, 1:nb)) == 0
+    @test XCALibre.Testing._allocations(all_patch_rows!, shared, args, 1:nb) == 0
     start = first(patch_faces(io))
     @inferred D._face_rows!(io, args..., start, start)
-    all_face_rows!(io, args, patch_faces(io), start)
-    @test (@allocated all_face_rows!(io, args, patch_faces(io), start)) == 0
+    @test XCALibre.Testing._allocations(all_face_rows!, io, args, patch_faces(io), start) == 0
 end
 
 # f(fID) at the owner cell of each face of patch `name`, zero elsewhere; host, original cell order

@@ -4,3 +4,4 @@
 * fixed: The surface tension of `VOF` had opposite signs in the momentum predictor and in the pressure equation.
 * fixed: The slip velocity of `Mixture` takes the unsteady acceleration ∂U/∂t of the last step; it was always zero.
 * fixed: van Leer face values are second order for smooth profiles; the slope ratio lacked its -1. `VOF` and `Mixture` results change slightly.
+* fixed: `MFaceBased()` limits each component of a vector by its own values; velocities were compared as whole vectors, so second-order convection with it changes.

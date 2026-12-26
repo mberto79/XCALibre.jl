@@ -85,5 +85,16 @@ config_for(workgroup) = (hardware = Hardware(backend=CPU(), workgroup=workgroup)
         @test all(norm(serial[i] - reference[i]) <= 1e-12*scale for i ∈ 1:ncells)
         # bitwise identical for every schedule
         @test all(limited(workgroup) == serial for _ ∈ 1:repeats for workgroup ∈ workgroups)
+
+        # each component of a vector as the scalar field it is
+        U = VectorField(mesh)
+        U.x.values .= phi0; U.y.values .= .-phi0
+        ∇U = Grad{Gauss}(U)
+        G = ∇U.result
+        for (a, sign) ∈ ((:x, 1), (:y, -1), (:z, 0)), (k, b) ∈ enumerate((:x, :y, :z))
+            getfield(G, Symbol(a, b)).values .= sign .* getindex.(grad0, k)
+        end
+        limit_gradient!(MFaceBased(mesh), ∇U, U, config_for(ncells))
+        @test all(norm(∇U[i][1, :] - serial[i]) + norm(∇U[i][2, :] + serial[i]) <= 1e-12*scale for i ∈ 1:ncells)
     end
 end

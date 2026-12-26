@@ -31,8 +31,8 @@ end
             fID = cell_faces[fi]
             FN = F[cell_neighbours[fi]]
 
-            minF = min(FP, FN)
-            maxF = max(FP, FN)
+            minF = min.(FP, FN)
+            maxF = max.(FP, FN)
             d = faces.centre[fID] - c
 
             set_limiter(method, ∇F, cID, maxF - FP, minF - FP, d)

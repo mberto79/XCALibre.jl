@@ -110,7 +110,7 @@ BCs= (
     )
 
 
-divergence = XCALibre.Linear 
+divergence = XCALibre.Linear()
 schemes = (
     # # transient schemes
     U = Schemes(divergence=divergence, gradient=Gauss()),
@@ -254,9 +254,6 @@ end
 println("t = 0.28 s: ε_log = $ε_log1, ε_k = $ε_k1")
 println("t = 0.66 s: ε_log = $ε_log2, ε_k = $ε_k2")
 
-# tolerances: ~1.5x the reference run on the 32³ grid (C = 0.5, dt = 0.01, M = 5000)
-#   reference: t = 0.28 s → ε_log = 0.052, ε_k = 0.0016
-#              t = 0.66 s → ε_log = 0.064, ε_k = 0.096
 tol_log = 0.10      # ~26% RMS pointwise in E(κ)
 tol_k   = 0.15
 

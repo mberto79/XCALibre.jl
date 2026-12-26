@@ -214,6 +214,8 @@ backend = ROCBackend()
 mesh_dev = adapt(backend, mesh) # make mesh object backend compatible and move to GPU
 ```
 
+Long runs on a GPU with many linear-solver iterations leave small objects in the memory of the host, which Julia clears late: it can grow by several GB. On a machine with little memory, or with several ranks, give Julia a limit, e.g. `julia --heap-size-hint=1500M case.jl`.
+
 ## Workgroup size
 ---
 

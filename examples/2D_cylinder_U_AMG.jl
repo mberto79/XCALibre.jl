@@ -73,7 +73,7 @@ schemes = (
 )
 
 runtime = Runtime(iterations=1000, dt=0.0025)
-config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = CrankNicolson())
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = BDF2())
 
 
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup))

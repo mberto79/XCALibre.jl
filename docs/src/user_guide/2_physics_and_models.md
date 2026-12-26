@@ -630,7 +630,7 @@ NutWallFunction(name)
 Every patch of the mesh needs a condition for every field the case solves. For example, a laminar incompressible
 case solves `U` and `p`:
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 using XCALibre
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -668,9 +668,7 @@ BCs = (
             Wall(:top)   # scalar wall - set up as zero gradient
         ]
     )
-
-# output
-
+HTML("") # hide
 ```
 !!! hint
 

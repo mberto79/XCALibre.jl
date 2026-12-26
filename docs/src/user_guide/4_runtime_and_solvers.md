@@ -178,6 +178,10 @@ config = Configuration(algorithm = Coupled(); schemes, solvers, boundaries, init
 - It keeps two vectors of `U` and `p` for each of `memory` iterations (default 15): 960 bytes per cell in 3D with `Float64`.
 - With tight inner solves and at the same relaxation of `U`, the solution is that of `SIMPLE`.
 
+## Derivatives of a run
+
+With `using ForwardDiff`, the derivatives of any result with respect to the inputs of a case come from the run itself: write the case as a function of its parameters and give `Simulation` their number type, `value_type=eltype(p)`. [`adjoint_gradient`](@ref) gives the gradient of a steady scalar case for any number of parameters at the cost of one more linear solve. The page [Derivatives of a simulation](../examples/09_2d-sensitivities-and-design.md) shows both, for the sensitivity and uncertainty of a flow and for a design with ten parameters.
+
 ## Restarting simulations
 ---
 

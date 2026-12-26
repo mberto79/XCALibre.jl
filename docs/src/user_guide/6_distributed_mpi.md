@@ -191,7 +191,7 @@ Wrap the mesh read in [`distribute`](@ref). Every rank makes the same call. The 
 rank 0, and the partitioned mesh is scattered so that each rank gets its own `DistributedMesh`.
 You do not need to call `MPI.Init()` or write a `rank == 0` guard:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 using XCALibre, PETSc
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -200,9 +200,7 @@ mesh_file = joinpath(grids_dir, "backwardFacingStep_10mm.unv")
 mesh = distribute() do
     UNV2D_mesh(mesh_file, scale=0.001)
 end
-
-# output
-
+HTML("") # hide
 ```
 
 !!! warning
@@ -248,16 +246,14 @@ cell order, and results written with `output=OpenFOAM()` from the case directory
 `reconstructPar`. A distributed run with `output=OpenFOAM()` also writes this layout, so its case can
 be read back the same way. The example below writes a one-rank case and reads it:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 box_file = joinpath(grids_dir, "3d_box_1000x1000x1000mm_5.unv")
 case_dir = mktempdir()
 cd(case_dir) do
     initialise_writer(OpenFOAM(), distribute(() -> UNV3D_mesh(box_file, scale=0.001)))
 end
 box_mesh = distribute(FOAMCase(case_dir))
-
-# output
-
+HTML("") # hide
 ```
 
 !!! note
@@ -299,7 +295,7 @@ with PT-Scotch, slightly better than serial Metis (2046 faces, 1.04). ParMETIS g
 Pass the distributed mesh as the model `domain` and assign boundary conditions against it, exactly
 as in serial. The rest of the script is unchanged:
 
-```jldoctest distributed; filter = r".*"s => s"", output = false
+```@example distributed
 velocity = [0.5, 0.0, 0.0]
 nu = 1e-3
 
@@ -355,9 +351,7 @@ config = Configuration(
 sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
 
 is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
-
-# output
-
+HTML("") # hide
 ```
 
 Two helpers cover what a parallel script still needs. [`is_root`](@ref), used above, is true on

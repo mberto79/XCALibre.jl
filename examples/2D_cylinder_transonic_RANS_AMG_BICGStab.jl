@@ -35,8 +35,7 @@ k_inlet = 1.5*(Tu*U_inf)^2
 νt_inlet = k_inlet/ω_inlet
 
 model = Physics(
-    # time = Transient(),
-    time = Steady(),
+    time = Transient(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     turbulence = KOmega(),
     energy = SensibleEnthalpy(Tref=Tref, T_limits=(50.0, 6000.0)),
@@ -88,48 +87,24 @@ boundaries = (
             Zerogradient(:bottom)
         ]
     )
-time = SteadyState() # Euler()
 
-relax_p = time isa SteadyState ? 0.3 : 1.00
-relax_U = time isa SteadyState ? 0.7 : 1.00
-convergence = 1e-8
+setup(; kw...) = SolverSetup(; solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-2, kw...)
 solvers = (
-    U = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_U, rtol=1e-2
-        ),
-    p = SolverSetup(
-        solver=Bicgstab(), preconditioner=AMG(SmoothedAggregation()),
-        convergence=convergence, relax=relax_p,
-        limit=(0.02*p_inf, 50*p_inf), rtol=1e-2 # clamps bound the startup transient
-        ),
-    he = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=relax_p,
-        rtol=1e-2
-        ),
-    k = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-2
-        ),
-    omega = SolverSetup(
-        solver=Bicgstab(), preconditioner=Jacobi(), convergence=convergence, relax=0.6, rtol=1e-2
-        )
+    U = setup(),
+    p = setup(preconditioner=AMG(SmoothedAggregation()), limit=(0.02*p_inf, 50*p_inf)),
+    he = setup(),
+    k = setup(),
+    omega = setup()
 )
 
+upwind = Schemes(divergence=Upwind(), gradient=Gauss())
+schemes = (rho = Schemes(), U = upwind, p = upwind, he = upwind, k = upwind, omega = upwind)
 
-schemes = (
-    U = Schemes(divergence=Upwind(), gradient=Gauss()),
-    p = Schemes(divergence=Upwind(), gradient=Gauss()),  # Upwind is required at shocks
-    he = Schemes(divergence=Upwind(), gradient=Gauss()),
-    k = Schemes(divergence=Upwind(), gradient=Gauss()),
-    omega = Schemes(divergence=Upwind(), gradient=Gauss())
-)
+runtime = Runtime(iterations=2000, dt=Adaptive(initial=1e-8, max_courant=0.5))
 
-dt = time isa SteadyState ? 1 : 5e-8
-runtime = Runtime(iterations=10000)
-
-config = Configuration(;
-    solvers, schemes, boundaries, initial = (U = velocity, p = p_inf, T = T_inf, k = k_inlet, omega = ω_inlet, nut = νt_inlet), time = time)
+initial = (U = velocity, p = p_inf, T = T_inf, rho = p_inf/(R*T_inf), k = k_inlet, omega = ω_inlet, nut = νt_inlet)
+config = Configuration(; solvers, schemes, boundaries, initial, time = Euler(), algorithm = CPISO())
 
 GC.gc(true)
 
-
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))
+sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500)), workgroup = workgroup))

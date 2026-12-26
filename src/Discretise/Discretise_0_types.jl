@@ -234,7 +234,7 @@ Crank-Nicolson time scheme in midpoint form, second order and undamped: every un
 solved at tⁿ⁺¹ᐟ² (boundary values and sources too), and the step ends by advancing each field to
 xⁿ⁺¹ = 2xⁿ⁺¹ᐟ² - xⁿ. For a linear problem this is the trapezoidal rule. It is `GeneralizedAlpha(1)` without the
 rate; the first time step of a run is a backward-Euler step. `GeneralizedAlpha(ρ∞ < 1)` and `BDF2()` damp the
-stiff modes it leaves undamped.
+stiff modes it leaves undamped. With `PISO` keep the Courant number below 2 or take 3 outer passes.
 """
 struct CrankNicolson <: TimeScheme end
 

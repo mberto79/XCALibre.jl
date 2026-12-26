@@ -50,8 +50,8 @@ BCs = (
     )
 
 schemes = (
-    # U = Schemes(divergence = Linear, limiter=MFaceBased()),
-    # U = Schemes(divergence = Linear),
+    # U = Schemes(divergence = Linear(), limiter=MFaceBased()),
+    # U = Schemes(divergence = Linear()),
     U = Schemes(divergence = Upwind()),
     p = Schemes()
     # p = Schemes(limiter=FaceBased())

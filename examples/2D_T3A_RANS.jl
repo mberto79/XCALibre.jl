@@ -122,7 +122,6 @@ config = Configuration(
 
 GC.gc()
 
-# initialise!(model.energy.T, 300.0)
 
 sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 9.39k allocs
 

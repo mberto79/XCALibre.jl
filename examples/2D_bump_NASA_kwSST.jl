@@ -103,7 +103,7 @@ BCs = (
 schemes = (
     U = Schemes(divergence=Upwind()),
     p = Schemes(divergence=Upwind()),
-    y = Schemes(),#gradient=Midpoint),
+    y = Schemes(),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )

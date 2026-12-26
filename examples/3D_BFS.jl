@@ -1,21 +1,12 @@
 using XCALibre
 using CUDA
-# using ThreadPinning
-
-# pinthreads(:cores)
-
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
-# grid = "bfs_unv_tet_4mm.unv"
-# grid = "bfs_unv_tet_5mm.unv"
 grid = "bfs_unv_tet_10mm.unv"
 mesh_file = joinpath(grids_dir, grid)
+mesh = UNV3D_mesh(mesh_file, scale=0.001)
 
-grids_dir = "/home/humberto/Desktop/BFS_GRIDS"
-mesh = UNV3D_mesh(joinpath(grids_dir, "bfs_unv_tet_4mm.unv"), scale=0.001)
-
-# backend = CUDABackend(); workgroup = 32
-# backend = CPU(); workgroup = 1024
-backend = CPU(); workgroup = AutoTune()
+backend = CUDABackend(); workgroup = 32
+# backend = CPU(); workgroup = AutoTune()
 
 mesh_dev = adapt(backend, mesh)
 
@@ -70,32 +61,18 @@ solvers = (
     )
 )
 
-gradScheme = Gauss # Gauss # Midpoint
-divScheme = Upwind # Upwind
+gradScheme = Gauss() # Gauss(), Midpoint()
+divScheme = Upwind()
 schemes = (
     U = Schemes(divergence=divScheme, gradient=gradScheme),
     p = Schemes(gradient=gradScheme)
 )
 
-# Run first to pre-compile
+runtime = Runtime(iterations=500)
 
-runtime = Runtime(iterations=1)
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), algorithm = SIMPLE(ncorrectors = 0))
 
-GC.gc(false)
+GC.gc()
 
-
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup, overwrite = true))
-
-# Now get timing information
-
-runtime = Runtime(iterations=100)
-config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), algorithm = SIMPLE(ncorrectors = 0))
-
-GC.gc(false)
-
-
-# @time residuals = run!(model, config, output=OpenFOAM(), ncorrectors=0)
-@time sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup, overwrite = true))
+@time sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(500), format = OpenFOAM()), workgroup = workgroup))

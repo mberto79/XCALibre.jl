@@ -78,7 +78,7 @@ The streamwise cell length is 2mm with a total domain length of 1m. The near-wal
 # Case file
 ---
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 using XCALibre
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -170,9 +170,7 @@ GC.gc()
 output = Output(every = Iterations(1000))
 output = nothing # hide
 sim = run!(Simulation(model, config; runtime, output))
-
-# output
-
+HTML("") # hide
 ```
 
 # Results

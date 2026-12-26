@@ -60,6 +60,7 @@ All schemes above first order share these properties:
 - `PISO`, `CPISO`, `Coupled` and transient `HeatConduction` accept them, and `Godunov(time_stepping=Implicit())` accepts `BDF2()` and the multi-stage schemes; the other algorithms refuse them with an `ArgumentError`, and one scheme serves every field.
 - The first time step of a run, also after a `restart` from written results, is a backward-Euler step (a multi-stage scheme takes one of its own order that needs no rate); a second `run!` and a restart from a checkpoint continue the history.
 - Terms treated explicitly (the convecting face flux, the eddy viscosity, the lagged coefficients of the turbulence equations) are extrapolated to the evaluation time from the two previous steps.
+- `CrankNicolson()` damps nothing, and `PISO` with one outer pass takes the convecting flux from earlier steps: the solution grows without bound or saturates at false velocities when the Courant number exceeds about 2. Use `BDF2()` there, or `Runtime(outer_loops=3)`.
 - Incompressible pressure is a constraint, not a state: `PISO` and `Coupled` keep it at ``t^{n+\alpha_f}`` for the next step and write ``p^{n+1}`` from its two last midpoint values. In `CPISO` pressure is a state and is advanced with the rest; `CrankNicolson()` leaves its stiff acoustic modes undamped, so `GeneralizedAlpha(ρ∞ < 1)` or `BDF2()` suits low-Mach compressible runs.
 - `CPISO` couples energy and pressure within each outer pass (the energy equation is solved after the pressure, with the continuity density), so 2 outer passes (`Runtime(outer_loops=2)`) give second order in an acoustic wave; with `SensibleEnthalpy` in a flow at Mach 0.3, 3 to 4 passes are needed.
 - `relax` below 1 changes the equations solved in each step and lowers the order.
@@ -169,36 +170,14 @@ Schemes
 
 For example, below we set the schemes for the  `U` and `p` fields. Notice that in the first case the schemes will take their default values (entry for `p`). In the case of `U`, we are only changing the setting for the divergence scheme to `Upwind`.
 
-```@meta
-DocTestSetup = quote
-    using XCALibre
-    grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
-    grid = "backwardFacingStep_10mm.unv"
-    mesh_file = joinpath(grids_dir, grid)
-    mesh = UNV2D_mesh(mesh_file, scale=0.001)
-    mesh_dev = mesh # use this line to run on CPU
-    nu = 1e-3
-    model = Physics(
-        time = Steady(),
-        flow = Incompressible(),
-        material = Newtonian(nu = nu),
-        domain = mesh_dev
-    )
-end
-```
-
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 using XCALibre
-
-# Note: this example assumes a Physics object named `model` already exists
 
 schemes = (
     p = Schemes(), # no input provided (will use defaults)
     U = Schemes(divergence = Upwind(), gradient=Midpoint(), limiter=MFaceBased()),
 )
-
-# output
-
+HTML("") # hide
 ```
 
 ## Linear solvers
@@ -275,10 +254,8 @@ Choose the algorithm, not the solve path: `AMG(...)` runs natively on a serial m
 
 Below an example is provided in context. Here, we are setting solvers for both the velocity field `U` and the pressure field `p` and packing them into a `NamedTuple` "solvers". The `Jacobi` preconditioner is used in both solvers. Notice that preconditioners are specified with an instance of their type i.e. `Jacobi()`. Internally, the preconditioner instance is used for dispatch. This tupple will then be passed on to create the final `Configuration` object.
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case2
 using XCALibre
-
-# Note: this example assumes a Physics object named `model` already exists
 
 solvers = (
     U = SolverSetup(
@@ -298,14 +275,9 @@ solvers = (
         atol = 1e-10
     )
 )
-
-# output
-
+HTML("") # hide
 ```
 
-```@meta
-DocTestSetup = nothing
-```
 ### Mixed-precision linear solves
 
 Most of the time spent in a Krylov solve goes into reading the matrix and vectors from memory, so storing them with fewer bytes per value makes each iteration faster. The `precision` keyword of `SolverSetup` selects how each linear system is solved:

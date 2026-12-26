@@ -61,8 +61,7 @@ solvers = (
     )
 )
 
-timeScheme = Euler()
-timeScheme = CrankNicolson()
+timeScheme = BDF2() # or Euler()
 schemes = (
     U = Schemes(divergence=LUST(), gradient=Gauss()),
     p = Schemes(gradient=Gauss())

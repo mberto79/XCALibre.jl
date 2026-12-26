@@ -48,7 +48,7 @@ Once you have installed Julia and XCALibre.jl, the example below can be run by c
 
 In most cases, it is preferable to run simulations from within the Julia REPL because, in Julia, there is often a cost associated to the first run due to compilation time. By relaunching a simulation in the REPL, all previously compiled code will not be recompiled. This is particularly helpful in the prototyping stages. For long running simulations, the compilation time is normally negligible compared to the actual time needed to complete the simulation.
 
-```jldoctest;  filter = r".*"s => s"", output = false
+```@example case1
 
 # Step 0. Load libraries
 using XCALibre
@@ -140,9 +140,7 @@ sim = run!(Simulation(model, config; runtime, output));
 
 # Step 11. Post-process
 sim[:U] # the velocity field; the file "results/iteration_2000.vtk" is in the active directory, pwd()
-
-# output
-
+HTML("") # hide
 ```
 
 ### Output

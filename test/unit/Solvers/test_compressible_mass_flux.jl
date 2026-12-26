@@ -12,7 +12,7 @@ function compression_corner_conservation(iterations=1000)
     model = Physics(
         time = Steady(),
         flow = Compressible(), material = IdealGas(nu=0.0, cp=cp, gamma=gamma, kappa = PrandtlNumber(0.7)),
-        energy = SensibleEnthalpy(Tref=0.0),
+        energy = SensibleEnthalpy(Tref=0.0, T_limits=(800.0, 3000.0)),
         domain = mesh
         )
 
@@ -29,7 +29,7 @@ function compression_corner_conservation(iterations=1000)
         solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=relax,
         limit=limit, rtol=0.0, atol=1e-2)
     solvers = (
-        U = solver(0.7, nothing), p = solver(0.3, (0.5*p_inf, 5*p_inf)), he = solver(0.3, (800.0, 3000.0)))
+        U = solver(0.7, nothing), p = solver(0.3, (0.5*p_inf, 5*p_inf)), he = solver(0.3, nothing))
     schemes = (
         U = Schemes(divergence=Bounded(Upwind())), p = Schemes(divergence=Upwind()),
         he = Schemes(divergence=Bounded(Upwind())))

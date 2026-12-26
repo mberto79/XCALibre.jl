@@ -254,10 +254,8 @@ end
 println("t = 0.28 s: ε_log = $ε_log1, ε_k = $ε_k1")
 println("t = 0.66 s: ε_log = $ε_log2, ε_k = $ε_k2")
 
-# tolerances: ~1.3x the reference run on the 32³ grid (C = 0.5, dt = 0.01, M = 5000)
-#   reference: t = 0.28 s → ε_log = 0.084, ε_k = 0.031
-#              t = 0.66 s → ε_log = 0.118, ε_k = 0.196
-# the time-consistent face flux damps the resolved scales: without it ε_k = 0.007 at t = 0.66 s
+# ~1.3x the reference run: ε_log = 0.084, 0.118 and ε_k = 0.031, 0.196 at the two times; the time-consistent face flux
+# damps the resolved scales (without it ε_k = 0.007 at the second)
 tol_log = 0.15      # ~40% RMS pointwise in E(κ)
 tol_k   = 0.25
 

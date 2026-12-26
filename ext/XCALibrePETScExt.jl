@@ -215,9 +215,8 @@ end
 
 # NEW SECTION: lifetime
 
-# the PETSc objects of a solver. Destroying them is collective, and each rank's garbage collector drops the solver at
-# a time of its own: its finalizer only marks them, and the next solver made on the communicator destroys those that
-# every rank has dropped
+# the PETSc objects of a solver, whose destruction is collective: the finalizer of each rank only marks them, and the next
+# solver made on the communicator destroys those that every rank has dropped
 mutable struct _Handles{PL,TK,TM,TV}
     petsclib::PL
     name::String

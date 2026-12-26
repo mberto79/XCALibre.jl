@@ -14,7 +14,7 @@ backend = CUDABackend(); workgroup = 32
 mesh_dev = adapt(backend, mesh)
 
 velocity = [1.5, 0.0, 0.8]
-noSlip = [0.0, 0.0, 0.0]
+at_rest = [0.0, 0.0, 0.0]
 nu = 1e-4
 Re = velocity[1]*0.1/nu
 
@@ -31,8 +31,8 @@ BCs = (
     U = [
         Dirichlet(:inlet, velocity),
         Zerogradient(:outlet),
-        Wall(:wall, noSlip),
-        Wall(:top, noSlip),
+        Wall(:wall, at_rest),
+        Wall(:top, at_rest),
         periodic...
     ],
     p = [

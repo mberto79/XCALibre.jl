@@ -20,6 +20,9 @@ runner = joinpath(@__DIR__, "run.jl")
 julia = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no`
 cmd(bk) = bk == "mpi" ? `$(MPI.mpiexec()) -n 2 $julia -t 4 $runner mpi $themes` : `$julia -t 8 $runner $bk $themes`
 
+# the failed rows of a log, for a run whose files are not kept
+failed_rows(lines) = [l for i ∈ findall(contains(r"Test Failed|Error During Test|signal|LoadError"), lines) for l ∈ lines[i:min(i+4, end)]]
+
 total, failed = 0.0, String[]
 for bk ∈ backends
     logfile = joinpath(out, "$bk.txt")
@@ -27,6 +30,7 @@ for bk ∈ backends
     global total += t
     ok || push!(failed, bk)
     foreach(println, filter(l -> startswith(l, "GATE ") || startswith(l, "FINGERPRINT ") || startswith(l, "COUNT "), readlines(logfile)))
+    ok || foreach(println, failed_rows(readlines(logfile)))
     @printf("BACKEND %-5s %s %8.1f s  (%s)\n", bk, ok ? "passed" : "FAILED", t, logfile)
 end
 label = isempty(themes) ? "FAST GATE" : "THEMES $(join(themes, " ")) (not the full gate)"

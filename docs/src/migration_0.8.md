@@ -119,7 +119,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `model.momentum.U`, `model.turbulence.k`, `model.energy.T` after the run | `sim[:U]`, `sim[:k]`, `sim[:T]` |
 | `(; U, p) = model.momentum` | `U, p = sim[:U], sim[:p]` |
 | `residuals.Ux`, `residuals.p` | `sim.log.Ux.initial_residual`, `sim.log.p.initial_residual`. The log has the solved fields by name (`p_rgh` in VOF, `T` for energy, no `Uz` in 2D); a series ends at convergence; an equation solved several times per step records its first solve |
-| Godunov `rho_rel`, `rhoU_rel`, `rhoE_rel` | removed: `sim.log.rho.initial_residual` and friends |
+| Godunov `rho_rel`, `rhoU_rel`, `rhoE_rel` | removed: `sim.log.rho.initial_residual` and friends, the change over one step relative to the quantity |
 | `boundary_average(:p, φ, BCs.φ, config)` | `surface_average(sim, :φ, :p)`, weighted by face area |
 | `pressure_force(:p, p, rho)`, `viscous_force(:p, U, rho, ν, νt, U_BCs)` | `forces(sim, :p)` with `.pressure`, `.viscous`, `.moment`; or the `Forces(:p)` monitor |
 | `wall_shear_stress(:p, model, config)` | `wall_shear_stress(sim, :p)`: a `PatchField` of the traction with `values` and the mesh face range `faces` |

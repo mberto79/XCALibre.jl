@@ -59,10 +59,6 @@ solvers = (
     p_rgh = SolverSetup(
         rtol        = 0.0,
         atol        = 1.0e-5
-    ),
-    alpha = SolverSetup(
-        rtol        = 0.0,
-        atol        = 1.0e-5
     )
 )
 

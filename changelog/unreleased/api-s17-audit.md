@@ -44,3 +44,4 @@
 * fixed: averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
 * breaking: `using XCALibre` exports the names of a case and of the extension points only; internal ones are read with `using XCALibre.Mesh: ...`. The operator `→` is `ModelEquation(model, eqn)`.
 * fixed: `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.
+* changed: the logged residual of `Godunov` is the change over one step relative to the quantity, as in every algorithm; it grows with the Courant number of a steady run.

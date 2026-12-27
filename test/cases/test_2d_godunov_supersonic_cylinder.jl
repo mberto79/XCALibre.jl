@@ -26,12 +26,13 @@ velocity = [U_inf, 0.0, 0.0]
 noflow   = [0.0,   0.0, 0.0]
 
 # ── helper to build a fresh model & BCs ────────────────────────────────────
-function make_model(mesh_dev)
-    Physics(
+# an LES model needs a transient run: steady ones are laminar
+function make_model(mesh_dev; les=true)
+    Physics(;
         flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
-        turbulence = Smagorinsky(),
         energy    = TotalEnergy(),
-        domain    = mesh_dev
+        domain    = mesh_dev,
+        (les ? (; turbulence=Smagorinsky()) : (;))...
     )
 end
 
@@ -79,15 +80,18 @@ function series(name)
     [NamedTuple{head}(parse.(Float64, split(l, ','))) for l ∈ lines[2:end]]
 end
 
+steady_bcs(bcs) = (; bcs.U, bcs.p, bcs.T)
+
 # ── sub-test runner ─────────────────────────────────────────────────────────
 function run_godunov_test(flux, reconstruction, time; gradient=Gauss(), kw...)
     # `nothing` leaves `reconstruction` out, which selects the default (Upwind)
     algorithm = isnothing(reconstruction) ? Godunov(; flux, kw...) : Godunov(; flux, reconstruction, kw...)
-    config = Configuration(; algorithm, solvers, schemes=fields_schemes(gradient), boundaries=make_bcs(mesh_dev), initial)
+    les, bcs = time isa Transient, make_bcs(mesh_dev)
+    config = Configuration(; algorithm, solvers, schemes=fields_schemes(gradient), boundaries=les ? bcs : steady_bcs(bcs), initial)
 
     GC.gc(true)
 
-    sim = run!(Simulation(make_model(mesh_dev), config; time, output = nothing,
+    sim = run!(Simulation(make_model(mesh_dev; les), config; time, output = nothing,
         workgroup = workgroup, overwrite = true, progress = false))
 
     @test all(isfinite, sim.log.rho.initial_residual)
@@ -143,8 +147,8 @@ const STEADY = Steady(iterations=30, stop_when=nothing)
 
     @testset "residuals and force history" begin
         config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(), pseudo_time=LocalTimeStepping(RK3(); max_courant=0.5)), solvers,
-            schemes=fields_schemes(Gauss()), boundaries=make_bcs(mesh_dev), initial)
-        sim = run!(Simulation(make_model(mesh_dev), config; time = Steady(iterations=40, stop_when=nothing),
+            schemes=fields_schemes(Gauss()), boundaries=steady_bcs(make_bcs(mesh_dev)), initial)
+        sim = run!(Simulation(make_model(mesh_dev; les=false), config; time = Steady(iterations=40, stop_when=nothing),
             output = nothing, workgroup = workgroup, overwrite = true, progress = false,
             monitors = (Forces(:cylinder; every=Iterations(10)),)))
         for k in (:rho, :rhoU, :rhoE)
@@ -166,16 +170,15 @@ end
         p = [Dirichlet(:inlet, p_inf), Dirichlet(:outlet, p_inf), Zerogradient(:cylinder),
              Dirichlet(:top, p_inf), Dirichlet(:bottom, p_inf)],
         T = [Dirichlet(:inlet, T_inf), Dirichlet(:outlet, T_inf), Zerogradient(:cylinder),
-             Dirichlet(:top, T_inf), Dirichlet(:bottom, T_inf)],
-        nut = [Extrapolated(:inlet), Extrapolated(:outlet), Zerogradient(:cylinder),
-               Extrapolated(:top), Extrapolated(:bottom)])
+             Dirichlet(:top, T_inf), Dirichlet(:bottom, T_inf)])
     config = Configuration(; algorithm=Godunov(flux=HLLC(), reconstruction=Upwind(),
             pseudo_time=LocalTimeStepping(RK2(); max_courant=0.5, start_courant=0.1, ramp=50)), solvers,
         schemes=fields_schemes(Gauss()), boundaries=BCs, initial=(U = vel, p = p_inf, T = T_inf))
     time = Steady(iterations=150, stop_when=nothing)
-    sim = run!(Simulation(make_model(mesh_dev), config; time = time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(make_model(mesh_dev; les=false), config; time = time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
     @test all(isfinite, sim.log.rho.initial_residual)
-    @test sim.log.rho.initial_residual[end] < sim.log.rho.initial_residual[1]
+    # the residual is the change over a step: at the same Courant number (0.1 at the start, 0.5 after the ramp) it falls
+    @test sim.log.rho.initial_residual[end]/0.5 < sim.log.rho.initial_residual[1]/0.1
     p = sim[:p].values
     @test 0.2 * p_inf < minimum(p) && maximum(p) < 2.5 * p_inf
 end

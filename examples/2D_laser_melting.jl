@@ -38,7 +38,7 @@ walls = (:left, :right, :bottom)
 config = Configuration(
     algorithm = VOFPISO(max_interface_courant=0.2),
     schemes = (U=Schemes(divergence=Upwind()), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
-    solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
+    solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), T=linear(Bicgstab())),
     boundaries = (
         U = [Wall.(walls, Ref([0.0, 0.0, 0.0]))..., Zerogradient(:top)],
         p_rgh = [Zerogradient.(walls)..., Dirichlet(:top, 0.0)],

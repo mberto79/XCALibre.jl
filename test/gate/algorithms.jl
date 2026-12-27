@@ -88,24 +88,39 @@ end
 about_z(θ) = ((s, c) = sincos(θ); SMatrix{3,3}(c, s, 0, -s, c, 0, 0, 0, 1))
 twisted(mesh) = (mesh.node_coords .= [about_z(0.4*(x[1]^2 + x[2]^2))*x for x ∈ mesh.node_coords]; compute_geometry!(mesh))
 const QUARTER, BOX = twisted(test_mesh_2d(6, 6)), twisted(test_mesh_2d(12, 12; lengths=(2.0, 2.0), origin=(-1.0, -1.0)))
-stir(x, t) = (3 + 2*(x[1]^4 - 6x[1]^2*x[2]^2 + x[2]^4))*SVector(-x[2], x[1], 0.0)
+const FOURFOLD = x -> x[1]^4 - 6x[1]^2*x[2]^2 + x[2]^4
+stir(x, t) = (3 + 2FOURFOLD(x))*SVector(-x[2], x[1], 0.0)
+const REST = [0.0, 0.0, 0.0]
+# the physics, scalars (conditions at the walls, initial values) and unknowns of each kind of flow
+stirred_case(::Union{SIMPLE,SIMPLEC,PISO}) = (flow=Incompressible(), material=Newtonian(nu=0.05), sources=(U=(stir,),)), (p=(Zerogradient, 0.0),), (:p,)
+stirred_case(::Godunov) = (flow=Compressible(), material=IdealGas(cp=3.5, gamma=1.4, nu=0.02, kappa=PrandtlNumber(0.7)), energy=TotalEnergy(), sources=(rhoU=(stir,),)),
+    (p=(Zerogradient, 1/1.4), T=(w -> Dirichlet(w, 0.8), 1/1.4)), ()
+stirred_case(::VOFPISO) = (flow=VOF(gravity=(0.0, 0.0, -9.81)), sources=(U=(stir,),),
+        material=TwoPhaseMixture(tracked=:a, sigma=0.05, a=Newtonian(mu=0.05, rho=2.0), b=Newtonian(mu=0.05, rho=1.0))),
+    (p_rgh=(Zerogradient, 0.0), alpha=(Zerogradient, x -> x[1]^2 + x[2]^2 + 0.3FOURFOLD(x) < 0.6 ? 1.0 : 0.0)), (:p_rgh,)
+stirred_case(::FilmPISO) = (flow=EFM(sigma=0.07, beta=1, theta_m=75, gravity=(0.0, 0.0, -9.81)), material=Newtonian(nu=1e-3, rho=1000.0)),
+    (h=(Zerogradient, x -> 1e-3*(2 + FOURFOLD(x))),), (:h,)
 function stirred(tb, quarter, algorithm, time)
-    turn, gas = Periodic(:bottom, :left; axis=(0, 0, 1)), algorithm isa Godunov
-    m = backend_mesh(tb, quarter ? QUARTER : BOX; periodic_patches=quarter ? [turn] : [])
+    physics, scalars, solved = stirred_case(algorithm)
+    turn, mesh = Periodic(:bottom, :left; axis=(0, 0, 1)), quarter ? QUARTER : BOX
+    m = backend_mesh(tb, mesh; periodic_patches=quarter ? [turn] : [])
     on(bc) = quarter ? [bc(:right), bc(:top), turn] : bc.([:right, :top, :left, :bottom])
-    model = gas ? Physics(flow=Compressible(), material=IdealGas(cp=3.5, gamma=1.4, nu=0.02, kappa=PrandtlNumber(0.7)), energy=TotalEnergy(), sources=(rhoU=(stir,),), domain=m) :
-        Physics(flow=Incompressible(), material=Newtonian(nu=0.05), sources=(U=(stir,),), domain=m)
-    boundaries = (U=on(w -> Wall(w, [0.0, 0.0, 0.0])), p=on(Zerogradient), (gas ? (T=on(w -> Dirichlet(w, 0.8)),) : (;))...)
-    schemes = (default=Schemes(), (gas ? (;) : (U=Schemes(divergence=LinearUpwind()),))...)
-    solvers = gas ? (W=tight12(Bicgstab()),) : (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), relax=time isa Steady ? 0.8 : 1.0, rtol=1e-12), p=tight12(Cg()))
-    sim = run!(Simulation(model, Configuration(; algorithm, solvers, schemes, boundaries, initial=(U=[0.0, 0.0, 0.0], p=gas ? 1/1.4 : 0.0, (gas ? (T=1/1.4,) : (;))...)); time, output=nothing))
-    p = host_cells(tb, m, sim[:p])
-    host_cells(tb, m, sim[:U]), p .- sum(p .* Array((quarter ? QUARTER : BOX).cell_volume))/sum((quarter ? QUARTER : BOX).cell_volume)
+    boundaries = (U=on(w -> Wall(w, REST)), map(v -> on(first(v)), scalars)...)
+    second = Schemes(divergence=LinearUpwind())
+    solvers = algorithm isa Godunov ? (W=tight12(Bicgstab()),) :
+        (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), relax=time isa Steady ? 0.8 : 1.0, rtol=1e-12), NamedTuple{solved}(map(n -> tight12(n === :h ? Bicgstab() : Cg()), solved))...)
+    schemes = (default=Schemes(), (algorithm isa Godunov ? (;) : (U=second,))...)
+    initial = (U=REST, map(last, scalars)...)
+    sim = run!(Simulation(Physics(; physics..., domain=m), Configuration(; algorithm, solvers, schemes, boundaries, initial); time, output=nothing))
+    φ = host_cells(tb, m, sim[first(keys(scalars))])
+    host_cells(tb, m, sim[:U]), algorithm isa FilmPISO ? φ : φ .- sum(φ .* mesh.cell_volume)/sum(mesh.cell_volume)
 end
 @testset "a quarter of a stirred box is the whole box: $(nameof(typeof(algorithm)))" for (algorithm, time, tol) ∈ on_device((
         (SIMPLEC(pref=0.0), Steady(iterations=600, stop_when=Converged(1e-9)), 1e-7),
         (PISO(pref=0.0), Transient(BDF2(); dt=0.01, iterations=5, outer_loops=4), 1e-5),
-        (Godunov(flux=HLLC()), Transient(BDF2(); dt=0.1, iterations=3, outer_loops=2), 1e-9)), [1, 3])
+        (Godunov(flux=HLLC()), Transient(BDF2(); dt=0.1, iterations=3, outer_loops=2), 1e-9),
+        (VOFPISO(pref=0.0, ncorrectors=1), Transient(dt=0.01, iterations=3, outer_loops=4), 1e-5),
+        (FilmPISO(), Transient(dt=1e-3, iterations=5), 1e-5)), [1, 3, 5])
     U, p = on_backend(tb -> stirred(tb, true, algorithm, time); rtol=1e-6)
     if TB.name === :cpu
         Uw, pw = stirred(SERIAL, false, algorithm, time)

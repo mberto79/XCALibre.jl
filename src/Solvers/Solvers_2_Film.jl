@@ -265,7 +265,7 @@ wetted_flux!(mesh, dest, F, w, wf) = face_term!(mesh, dest, wetted, F, w, wf)
 @inline function wetted(face, F, w, wf)
     f = face.id
     Ff = F[f]
-    wetting = joins_cells(face) ? w[ifelse(Ff >= zero(Ff), face.P, face.N)] : wf[f]
+    wetting = joins_cells(face) ? ifelse(Ff >= zero(Ff), w[face.P], w[face.N]) : wf[f]
     Ff*clamp(wetting, zero(wetting), one(wetting))
 end
 

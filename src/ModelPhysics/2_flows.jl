@@ -174,7 +174,7 @@ conserved_flux(flow) = :phif
 
 # the volume flux `phif` and the mass flux `mdotf` of a region, the one its flow does not store as an expression of the other
 face_fluxes(flow, material) = (;)
-face_fluxes((; phif)::Declared{<:AbstractIncompressible}, material) = (mdotf=Pointwise(*, material.rhof, phif),)
+face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=Pointwise(*, material.rhof, phif),)
 face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=Pointwise(/, mdotf, material.rhof),)
 flux_field(name) = work_field(FaceScalarField; units=(phif=SI.volume_flux, mdotf=SI.mass_flux)[name])
 

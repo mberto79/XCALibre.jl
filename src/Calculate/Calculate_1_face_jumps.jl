@@ -123,7 +123,6 @@ read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 `A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part, zero on a
 boundary face. A [`corrected`](@ref) jump adds its non-orthogonal correction.
 """
-@inline jump_flux(face, J) = joins_cells(face) ?
-    orthogonal_coefficient(face.normal, face.e, face.area, face.delta)*jump(J, face) : zero(face.area)
+@inline jump_flux(face, J) = joins_cells(face) ? conductance(face)*jump(J, face) : zero(face.area)
 @inline jump_flux(face, J::CorrectedJump) = (flux = jump_flux(face, J.jump);
     joins_cells(face) ? flux + nonorthogonal_flux(face, J.grad, one(flux)) : flux)

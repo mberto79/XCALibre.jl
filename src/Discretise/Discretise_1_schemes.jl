@@ -75,7 +75,7 @@ Adapt.@adapt_structure TransposeStress
 # explicit_flux(part, term, face, assembling): out of `face.P`, `face` seen from its owner
 @inline function explicit_flux(p::NonOrthogonal, t, face, assembling)
     v = nonorthogonal_flux(face, p.grad, t.flux[face.id])
-    assembling && store_face_correction!(p.store, face.id, v)
+    assembling && store_face_correction!(p.store, face, v)
     v
 end
 
@@ -117,8 +117,9 @@ Adapt.@adapt_structure CrossDiffusion
 @inline explicit_flux(p::CrossDiffusion, t, face, assembling) =
     cross_diffusion(p.K[face.id], face.normal, mean_gradient(p.grad, face, face.weight), face.area)
 
-@inline store_face_correction!(::Nothing, fID, value) = nothing
-@inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
+@inline store_face_correction!(::Nothing, face, value) = nothing
+@inline store_face_correction!(store, face, value) = (@inbounds store[face.id] = value; _store_beyond!(store, face, -value))
+@inline _store_beyond!(store, face, value) = nothing
 
 # the explicit flux of a Laplacian's parts at a face (`nothing`: none); interior and boundary faces by arity
 @inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
@@ -245,7 +246,10 @@ end
 @inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
 @inline from_owner(f::ConnectionFace) = f
 @inline orientation(f::ConnectionFace) = Int8(1)
-@inline conductance(f::ConnectionFace, gDiff) = ((_, δ, e) = _weight_delta_e(f); orthogonal_coefficient(_normal(f), e, _area(f), δ))
+@inline conductance(face) = orthogonal_coefficient(face.normal, face.e, face.area, face.delta)
+@inline _store_beyond!(store, face::ConnectionFace, value) = (@inbounds store[face.partner] = value; nothing)
+@inline conductance(f::ConnectionFace, gDiff) = conductance(f)
+@inline conductance(f::ConnectionFace) = ((_, δ, e) = _weight_delta_e(f); orthogonal_coefficient(_normal(f), e, _area(f), δ))
 @inline _centre_N(f) = to_owner(getfield(f, :transform), getfield(f, :cells).centre[getfield(f, :N)])
 @inline _face_centre(f) = getfield(f, :faces).centre[getfield(f, :fID)]
 @inline _centre_P(f) = getfield(f, :cells).centre[getfield(f, :P)]

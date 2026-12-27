@@ -79,12 +79,16 @@ _energy_rates(::SensibleEnthalpy, term, state, S_he, dKdt, region) =
 
 # the he equation with the coefficients and sources of the current flow, then T from he
 function update!(m::Bound{<:HeEnergy})
-    (; he, params, gas) = m
     diffusivity!(m)
-    _sources!(params, m)
+    _sources!(m.params, m)
     solve!(m.energy_eqn)
+    solved!(m)
+end
+function solved!(m::Bound{<:HeEnergy})
+    (; he, params, gas) = m
     isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, eltype(he.values)(Tl)) for Tl ∈ params.T_limits)...)
     temperature!(m)
+    true
 end
 # T from he, Newton from the current T where cₚ is a law
 temperature!(m) = (m.T.values .= temperature.(Ref(m.params), Ref(m.gas), m.he.values, m.T.values); nothing)

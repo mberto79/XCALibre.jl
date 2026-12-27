@@ -32,9 +32,8 @@ function assemble!(s::AssembledSystem, extra...; reference=nothing)
         residual(e.method.seam, dir)
     end
     _remove_turned!(e)
-    mesh = e.mesh
-    D = map(d -> owned(mesh, d), arrays(s.diagonal)[eachindex(residuals)])
-    s.uniform = length(D) == 1 || !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh)
+    D = map(d -> owned(e, d), arrays(s.diagonal)[eachindex(residuals)])
+    s.uniform = length(D) == 1 || !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh(e))
     s.fresh = true
     residuals
 end
@@ -54,11 +53,11 @@ _product!(y, ΣN, D, φ) = foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i] .* �
 
 Solves the equation of `s` for its unknown from zero, with the right-hand side as it is and the solver settings of the equation.
 """
-function solve!(s::AssembledSystem)
+function solve!(s::AssembledSystem; setup=s.equation.method.setup)
     e = s.equation
     for (k, dir) ∈ enumerate(_directions(e))
         s.uniform || unstash!(_diagonal_of(s, k), _nzval(_A(e.eqn)))
-        _linear_solve!(e, parts(e.unknown)[k], dir, solve_from_zero!; fresh=(s.fresh && k == 1) || !s.uniform)
+        _linear_solve!(e, parts(e.unknown)[k], dir, solve_from_zero!; setup, fresh=(s.fresh && k == 1) || !s.uniform)
     end
     s.fresh = false
     nothing
@@ -68,3 +67,114 @@ end
 # iterations, the reduction of the residual and whether it converged, common to all
 keep_stats!(e::Equation, initial, iterations, reduction, converged, seconds) =
     _keep!(e.state, Tuple(map(r -> SolveStats(r, r*oftype(r, reduction), iterations, converged, seconds), initial)))
+
+# NEW SECTION: scalar equations of several meshes solved together
+
+# the equations of `systems`, one mesh each: A_k φ_k = b_k + what the unknowns of the others add to the row of each cell,
+# `exchange!(b, k, sign)`, which reads them from their fields; b_k holds it at the values the equations are assembled at
+struct JointSystem{X,K<:FlexibleGCR}
+    systems::Vector{AssembledSystem}
+    exchange!::X
+    start::Vector{AbstractScalarField} # the unknowns at assembly
+    product::Vector{AbstractScalarField}
+    rows::Vector{UnitRange{Int}} # of each in the Krylov vectors
+    krylov::K
+end
+function JointSystem(equations, exchange!; memory)
+    allunique(objectid(e.eqn.equation) for e ∈ equations) || throw(ArgumentError("the interfaces join two equations of one region, " *
+        "$(join((e.name for e ∈ equations), ", ")), which share the storage of a matrix: give `coupling=Partitioned(passes=n)`"))
+    systems = AssembledSystem[AssembledSystem(e) for e ∈ equations]
+    sizes = [length(owned(e, e.unknown)) for e ∈ equations]
+    rows = [stop - n + 1:stop for (n, stop) ∈ zip(sizes, cumsum(sizes))]
+    like() = AbstractScalarField[zero(e.unknown) for e ∈ equations]
+    JointSystem(systems, exchange!, like(), like(), rows, FlexibleGCR(first(equations).unknown.values, sum(sizes), memory))
+end
+
+"""
+    assemble!(j::JointSystem)
+
+Assembles each equation at the current unknowns, its conditions with the values the others last gave it.
+"""
+assemble!(j::JointSystem) = map(s -> only(assemble!(s)), j.systems)
+
+"""
+    solve!(j::JointSystem, residuals; rtol, atol, itmax)
+
+Solves the assembled equations together, to the reduction `rtol` of the residual over all of them or to `atol` (in the unit of the
+unknowns, as for `SolverSetup`), by a flexible Krylov method preconditioned with the solves of each equation in turn. `residuals` are those `assemble!` returned.
+"""
+function solve!(j::JointSystem, residuals; rtol, atol, itmax)
+    (; systems, start, product, rows, krylov) = j
+    e₁ = first(systems).equation
+    m, t0 = mesh(e₁), device_time(e₁.unknown)
+    foreach_equation(j) do k, e, φ
+        product!(product[k], systems[k], φ)
+        start[k] .= φ
+    end
+    residual(k, e) = Base.broadcasted(-, owned(e, rhs(e)), owned(e, product[k]))
+    # the residual over the diagonal is measured by `atol`, in the unit of the unknown
+    δ₀ = joint_norm!((k, e, φ) -> Base.broadcasted(/, residual(k, e), owned(e, systems[k].diagonal)), krylov.x, j)
+    size = joint_norm!((k, e, φ) -> Base.broadcasted(*, owned(e, systems[k].diagonal), owned(e, φ)), krylov.x, j)
+    ρ₀ = joint_norm!((k, e, φ) -> residual(k, e), krylov.r, j)
+    F = typeof(ρ₀)
+    target = ρ₀ > 0 ? max(F(rtol), F(atol)/δ₀, 10eps(F)*size/ρ₀) : one(F)
+    target < 1 && condense!(j)
+    iterations, reduction = flexible_solve!((z, q, r, ρ) -> sweep!(z, q, r, max(size, ρ₀)/ρ, j), krylov, m; rtol=target, itmax)
+    foreach_equation(j) do k, e, φ
+        φ .= start[k]
+        owned(e, φ) .+= view(krylov.x, rows[k])
+        exchange!(mesh(e), φ)
+        finish_solve!(e)
+    end
+    seconds = device_time(e₁.unknown) - t0
+    foreach((s, r) -> keep_stats!(s.equation, (r,), iterations, reduction, reduction ≤ target, seconds), systems, residuals)
+end
+# v ← f(k, equation, unknown) over the rows of each, and its norm
+function joint_norm!(f, v, j)
+    foreach_equation((k, e, φ) -> view(v, j.rows[k]) .= f(k, e, φ), j)
+    global_norm(v, mesh(first(j.systems).equation))
+end
+foreach_equation(f, j) = foreach(k -> (e = j.systems[k].equation; f(k, e, e.unknown)), eachindex(j.systems))
+
+# the solves of the sweep take the diagonal of the Schur complement of the equations before each, its rows summed: A_k less what those
+# give back when its unknown changes uniformly, but never below the sum of the neighbours, that of a region left alone. The slowest
+# change of the fields then crosses the interfaces in one sweep, on any mesh
+function condense!((; systems, exchange!)::JointSystem)
+    equations = [s.equation for s ∈ systems]
+    for (k, e) ∈ enumerate(equations)
+        k == 1 && continue
+        foreach(e -> fill!(e.unknown.values, 0), equations)
+        fill!(e.unknown.values, 1)
+        for i ∈ 1:k-1
+            fill!(rhs(equations[i]), 0)
+            exchange!(rhs(equations[i]), i, 1)
+            (; setup) = equations[i].method
+            solve!(systems[i]; setup=@set setup.rtol = oftype(setup.rtol, 1e-3)) # the answer is small beside the conductance of a face
+        end
+        back, rows, D = rhs(e), row_sum(e), diagonal(e)
+        fill!(e.unknown.values, 0)
+        fill!(back, 0)
+        exchange!(back, k, 1)
+        foreach_cell(i -> @inbounds(back[i] = D[i] - clamp(back[i], zero(D[i]), max(rows[i], zero(D[i])))), back)
+        unstash!(Stash(e.eqn.equation.diag_nz, back), _nzval(_A(e.eqn)))
+        _update_preconditioner!(e)
+    end
+end
+
+# z ≈ scale K⁻¹r, a solve of each equation with what those before it add, and its image q = K z
+function sweep!(z, q, r, scale, j)
+    (; systems, exchange!, product, rows) = j
+    foreach_equation((k, e, φ) -> fill!(φ.values, 0), j)
+    foreach_equation(j) do k, e, φ
+        b = rhs(e)
+        owned(e, b) .= scale.*view(r, rows[k])
+        exchange!(b, k, 1)
+        solve!(systems[k])
+        view(z, rows[k]) .= owned(e, φ)
+    end
+    foreach_equation(j) do k, e, φ
+        product!(product[k], systems[k], φ)
+        exchange!(product[k], k, -1)
+        view(q, rows[k]) .= owned(e, product[k])
+    end
+end

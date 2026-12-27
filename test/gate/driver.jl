@@ -585,6 +585,9 @@ if TB.name === :cpu
         @test_throws XCALibre.Removed08 Schemes(limiter=nothing)
         @test_throws XCALibre.Removed08 SIMPLE_MRF()
         @test_throws "give `max_courant=...`" LocalTimeStepping(maxCo=0.5)
+        turned(axis) = [Periodic(:left, :right; axis), Wall(:bottom), Wall(:top)]
+        @test_throws "with different axes" Simulation(model, Configuration(; config.schemes, config.solvers,
+            boundaries=(U=turned((0, 0, 1)), p=turned((0, 0, -1)))); kw...)
         @test_throws "a rotating zone is a cell group" RotatingZone(:fan; omega=1, axis=(0, 0, 1), radius_outer=0.1)
     end
 end

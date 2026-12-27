@@ -78,16 +78,20 @@ end
 # the temperature of the pass, by Newton steps in T where ρh(T) is not linear. ρh takes the change the equation gave it, so
 # the energy is conserved to the tolerance of the linear solver however many steps are taken
 function update!(m::Bound{<:MixtureEnthalpy})
-    (; params, T, T_eqn) = m
     diffusivity!(m)
     phase_fluxes!(m)
     for _ ∈ 1:20
         linearise!(m)
-        solve!(T_eqn)
-        temperature!(m) && break
+        solve!(m.T_eqn)
+        solved!(m) && break
     end
-    isnothing(params.T_limits) || clamp!(T.values, eltype(T.values).(params.T_limits)...)
     derived!(m)
+end
+function solved!(m::Bound{<:MixtureEnthalpy})
+    (; params, T) = m
+    done = temperature!(m)
+    isnothing(params.T_limits) || clamp!(T.values, eltype(T.values).(params.T_limits)...)
+    done
 end
 
 # the mass flux of each phase, of the volume fluxes that moved α, and its divergence
@@ -99,7 +103,7 @@ end
 
 # the equation about the current T: ρh and ∂(ρh)/∂T, the flux Σₖ Fₖ(hₖ + cₚₖ(T_f - Tₖ)) with the state Tₖ upwind of Fₖ, and the
 # enthalpy at T of the mass each phase gains (a source of α, the tolerance of the pressure equation)
-function linearise!(m)
+function linearise!(m::Bound{<:MixtureEnthalpy})
     (; T, T0, C, rhoh, defect, alpha, F, Φ, E, mixture) = m
     Tref = m.params.Tref
     a, b = values(mixture.phases)

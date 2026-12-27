@@ -40,7 +40,7 @@ _upwind(::Bounded) = Bounded(Upwind())
 function _advance!(s::BoundedStepper, between, e, dt)
     (; start, residual, fluxes, low, added, work) = s
     (; D, N, gain, loss) = work
-    φ, m, step, sources = e.unknown, e.mesh, StepData(e.clock), _assembly_sources(e.eqn.model, ())
+    φ, m, step, sources = e.unknown, mesh(e), StepData(e.clock), _assembly_sources(e.eqn.model, ())
     cells, V = m.cells, m.cell_volume
     t0, ρ, ρⁿ = device_time(φ), e.levels.term.flux, only(e.levels.coefficient)
     _refresh!(e, m)

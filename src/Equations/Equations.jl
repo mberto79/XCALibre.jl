@@ -20,13 +20,15 @@ using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, Mu
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve
-using XCALibre.Solve: solve_from_zero!, residual, bound_setup, _scaled_residual
+using XCALibre.Solve: solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm
 import XCALibre.Discretise: patch_flux, assembly_source, _update_source!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
 using XCALibre.Calculate: _each, _face_buffer, wall_distance_config, normal_distance!
 using XCALibre.Simulate
+import XCALibre.Simulate: mesh
+import XCALibre.Solve: owned
 using XCALibre.Simulate: region_mesh, case_name, region_clock, declared_view, register!, old, keep_rate!,
     restart_data!, lookup, registry_names, field_units, region_boundaries, user_sources, frame_flux, pooled
 using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner

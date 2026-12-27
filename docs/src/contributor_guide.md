@@ -181,7 +181,7 @@ The law of an `Interface` is a subtype of `AbstractInterfaceLaw` (`?AbstractInte
 
 ```julia
 using XCALibre.Testing
-import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, dependencies
+import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, implicit_exchange, dependencies
 
 struct Contact{V} <: AbstractInterfaceLaw
     R::V # m²K/W
@@ -194,11 +194,16 @@ function boundary_laws(law::Contact, side, face, data)
     h = 1/(oftype(face.delta, law.R) + data.other.r[face.patch_index])
     Mixed(h, data.k[face.index], h*data.other.T[face.patch_index])
 end
-coupled_flux(law::Contact, side, face, data) = (data.other.T[face.patch_index] - data.T[face.cell]) /
-    (oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
+conductance(law::Contact, face, data) =
+    1/(oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
+coupled_flux(law::Contact, side, face, data) =
+    conductance(law, face, data)*(data.other.T[face.patch_index] - data.T[face.cell])
+implicit_exchange(law::Contact, side, face, data) = (slope=conductance(law, face, data), response=one(face.delta))
 
 test_interface(Contact(0.1)) # on two conducting slabs
 ```
+
+`implicit_exchange` is optional: the slope of the flux with the field of the other side, and that of this field with the unknown of its equation (`1/cₚ` for an enthalpy). With it `Monolithic` solves the coupled equations of the regions together; without it the field is exchanged between their solves. A model whose equation is solved so gives `linearise!(m)`, the coefficients that follow the unknown, and `solved!(m)`, what the unknown gives once solved, which returns whether the equation holds with it (`?AbstractModel`); `update!` calls the same two.
 
 The flux a law gives a name with `flux_name` is a column of `InterfaceBalance`. A law that also works at the port of a component says with `sends(law, side)` what a `PortSide` gives, and with `maps(law) = (Averaged,)` that it works at ports only (`FlowPort` in `src/ModelPhysics/4_flow_port.jl`).
 
@@ -260,7 +265,7 @@ relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solv
 ```
 
 - `Equation(terms == sources; region)` takes the name, conditions, schemes, solver and bindings of its unknown from the region; the other keywords are choices of the algorithm: how the solution is relaxed, how many non-orthogonal corrections follow, which gradient they read. An unknown that is no field of the region (a work field of an algorithm) is given `name`, `bcs`, `schemes` and `solver` itself.
-- `mdotf` is the mass flux (kg/s) and `phif` the volume flux (m³/s) through each face in every flow; an equation of a quantity per unit mass is `Time(rho, k) + Divergence(mdotf, k)`, one of a quantity per unit volume `Time(φ) + Divergence(phif, φ)`. The flow stores the flux that its continuity equation constrains (`conserved_flux(flow)`) and offers the other as a `Pointwise` formula of it. Binding refuses a density with the volume flux, and the mass flux without a density.
+- `mdotf` is the mass flux (kg/s) and `phif` the volume flux (m³/s) through each face in every flow (a moving solid, `PrescribedMotion`, has `phif` alone); an equation of a quantity per unit mass is `Time(rho, k) + Divergence(mdotf, k)`, one of a quantity per unit volume `Time(φ) + Divergence(phif, φ)`. The flow stores the flux that its continuity equation constrains (`conserved_flux(flow)`) and offers the other as a `Pointwise` formula of it. Binding refuses a density with the volume flux, and the mass flux without a density.
 - Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `MatrixRelaxation()` uses ``a_P/\alpha``; `FieldRelaxation()` leaves the matrix alone and `relax!` blends the solution instead; `nothing` relaxes neither (an equation solved to convergence each time, such as heat conduction).
 - `ViscousStress(μ, U)` is ``\nabla\cdot(\mu\nabla U) + \nabla\cdot(\mu(\nabla U)^T)``: the first part is implicit, the second an explicit source computed once per time step from the bound gradient of `U`.
 - The region makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme and limiter; `grad(φ; limited=false)` is the raw gradient (`NoLimiter()`), and a limited gradient bound after it limits a copy of it.
@@ -419,6 +424,7 @@ An iteration is written with the operations of the framework, not kernels or mes
 
 - The matrix of a solved equation: `diagonal(eqn)` (a_P), `row_sum(eqn)` (a_P + Σ a_N), `neighbour_sum(eqn, φ)` (Σ a_N φ_N) and `rhs(eqn)` (b), lazy cell fields (`src/Solve/Solve_2_matrix_views.jl`). `H!(H, eqn)` (H/a_P) and `inverse_diagonal!(r, eqn)` (V/a_P) are compositions of them.
 - Equations solved together by a preconditioned Krylov method (`src/Solvers/Solvers_1_Coupled.jl`): `AssembledSystem(eqn)` keeps the matrix of an equation bound with `preconditioner=Own()` for `product!(y, system, φ)` and for repeated `solve!(system)` from zero, and `flexible_solve!` (`src/Solve/Solve_1_flexible.jl`) takes a function that gives a direction and its image, so its preconditioner may be such solves.
+- Equations of several meshes solved together (`src/Equations/Equations_15_coupling.jl`): `JointSystem(equations, exchange!; memory)`, `exchange!(b, k, sign)` adding to the rows of equation `k` what the unknowns of the others give, is assembled with `assemble!(j)` and solved with `solve!(j, residuals; rtol, atol, itmax)`, each equation with its own settings as the preconditioner. The driver builds one for the interfaces of `Monolithic`.
 - A pressure–velocity coupling: `m = Elimination(U_eqn; region, memory, consistent)` is the velocity in terms of the pressure, `U = H/a_P - r∇p`. A pass solves the momentum equation, then `eliminate!(m)` (r = V/a_P, or the coefficient of SIMPLEC), `flux!(ϕ, m)` (the flux of H/a_P, with the old flux each face keeps under a `FluxMemory`), a solve of `-Laplacian(m.rf, p) == -Source(div_ϕ.result)`, `add_flux!(ϕ, p_eqn; fixed=Ubcs)` and `correct!(U, m, p_eqn)`. `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO` share one corrector written with them, `correct_pressure!`; `Coupled`, `VOFPISO` and `FilmPISO` use the same parts.
 - `add_flux!(F, eqn; fixed=())` adds the face flux of the unknown of a solved equation, that of all its Laplacian and Divergence terms as the matrix balances them (per cell Σ_f = Aφ - b): the non-orthogonal correction as last assembled, the pairs of connections and the boundary laws. `NormalGradient(φf)` is (φ_N - φ_P)·gDiff per face, lazy.
 - Sums over the faces of each cell: `surface_sum!(g, result, mesh; op=+, init=zero, boundary=g, pair=nothing)` reduces `g(f, s, i, j)` (face, outward sign, cell, cell across) over the interior and then the boundary faces of each cell, `boundary` in its place on boundary faces and `pair(side)` on the faces of a connection; `result` and `g` may be tuples, `op=(max, min)` with `init=identity` gives neighbour extrema. `Grad`, the flux correction of a bounded transport and the drift-stress divergence are written with it. `reconstruct!(mesh, U, flux)` is the least-squares cell vector of a face flux.

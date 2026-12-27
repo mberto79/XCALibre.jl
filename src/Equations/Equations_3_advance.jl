@@ -14,7 +14,7 @@ extra explicit source, as in `solve!`; `buffer` the face field that takes the fl
 residual!(R, e::Equation, extra::AbstractSourceTerm...; buffer=nothing) = _residual!(R, e, extra, buffer)
 # `e` an equation, or what this reads of one by the same names
 function _residual!(R, e, extra, buffer)
-    m = e.mesh
+    m = mesh(e)
     F = isnothing(buffer) ? _face_buffer(e.unknown, m) : buffer
     _refresh!(e, m)
     terms, step = map(unmarked, filter(!_is_time, e.eqn.model.terms)), StepData(e.clock)
@@ -118,7 +118,7 @@ that of ρVφ/Δt; a step whose residual is not finite is not taken.
 advance!(e::Equation; kw...) = advance!(() -> nothing, e; kw...)
 function advance!(between, e::Equation; dt=e.clock.dt)
     t0 = device_time(e.unknown)
-    stats = _advance!(e.method, between, e, dt isa Number ? float_type(e.mesh)(dt) : dt)
+    stats = _advance!(e.method, between, e, dt isa Number ? float_type(mesh(e))(dt) : dt)
     stats = map(r -> (@set r.seconds = device_time(e.unknown) - t0), stats)
     _keep!(e.state, stats)
     length(stats) == 1 ? only(stats) : stats
@@ -127,7 +127,7 @@ _advance!(::LinearSolve, between, e, dt) = throw(ArgumentError("advance!($(e.nam
     "`integrator=RK2()` (or `FEuler()`, `SSPRK3()`), or solve it with `solve!`"))
 
 function _advance!(s::Stepper, between, e, dt)
-    φ, m, clock = e.unknown, e.mesh, e.clock
+    φ, m, clock = e.unknown, mesh(e), e.clock
     t0 = device_time(φ)
     αf = step_alphas(ddt_scheme(e.levels.term.type), StepData(clock))[2]
     now, step = clock.time, dt isa Number ? dt : zero(clock.dt) # cells with steps of their own share no time inside the step

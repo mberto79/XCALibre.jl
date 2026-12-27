@@ -112,9 +112,9 @@ end
 `r = V/a_P` from the diagonal of the assembled matrix of `eqn`; ghost cells are exchanged.
 """
 function inverse_diagonal!(r::ScalarField, eqn::Equation)
-    V, aP = eqn.mesh.cell_volume, diagonal(eqn)
+    V, aP = mesh(eqn).cell_volume, diagonal(eqn)
     foreach_cell(i -> r[i] = V[i]/aP[i], r)
-    exchange!(eqn.mesh, r)
+    exchange!(mesh(eqn), r)
 end
 
 """
@@ -130,7 +130,7 @@ function H!(H, eqn::Equation)
         H[i] = (b[i] - ΣN[i])*inv(aP[i])
     end
     add_turned!(H, eqn, eqn.unknown, i -> -inv(aP[i]))
-    exchange!(eqn.mesh, H)
+    exchange!(mesh(eqn), H)
 end
 
 """
@@ -139,7 +139,7 @@ end
 Adds `scale(i) Σ_N a_N φ_N` over the connections that turn, the part of the vectors `φ` beyond them that the matrix of `eqn`
 does not hold, as `neighbour_sum(eqn, φ)` gives the rest. Nothing on other meshes and for a scalar.
 """
-add_turned!(y, eqn::Equation, φ, scale=i -> true) = _add_turned!(turned_pairs(eqn.eqn.equation), y, φ, scale, eqn.mesh)
+add_turned!(y, eqn::Equation, φ, scale=i -> true) = _add_turned!(turned_pairs(eqn.eqn.equation), y, φ, scale, mesh(eqn))
 _add_turned!(::Nothing, args...) = nothing
 _add_turned!((; coefficient)::TurnedPairs, y, φ, scale, mesh) =
     pair_sum!(s -> scale(own_cell(s))*coefficient[_own_face(s)]*explicit_share(φ, other_cell(s)), y, mesh)

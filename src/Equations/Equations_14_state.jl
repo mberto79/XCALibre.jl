@@ -35,7 +35,7 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
     (; pattern, residual, fluxes) = e.eqn.equation
     blocks = e.method.seam
     (; matrix, b, x) = blocks
-    t0, W, m, step, stats = device_time(e.unknown), e.unknown, e.mesh, StepData(e.clock), e.stats
+    t0, W, m, step, stats = device_time(e.unknown), e.unknown, mesh(e), StepData(e.clock), e.stats
     N = length(parts(W))
     residual!(residual, e; buffer=fluxes)
     foreach((R, t, old, ρ_old) -> _add_cells!(R, t.phi, (t,), (), m.cells, step, old, ρ_old),
@@ -125,11 +125,11 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
             i = boundary_cellsID[f]
             if is_paired(connections.pair, f)
                 s = pair_side(connections, faces, cells, boundary_cellsID, f)
-                j = other_cell(s)
+                n = other_cell(s)
                 JP, JN = sum_jacobians(fluxes, eltype(nzval), s.face) # in the axes of the owning side
-                Q = _state_rotation(eltype(nzval), W[i], j)
+                Q = _state_rotation(eltype(nzval), W[i], n)
                 nzval[diag_nz[i]] += s.owning ? JP : -(Q*JN*Q')
-                nzval[spindex(rowptr, colval, i, local_index(j))] += s.owning ? JN*Q : -(Q*JP)
+                nzval[spindex(rowptr, colval, i, local_index(n))] += s.owning ? JN*Q : -(Q*JP)
             else
                 J = with_condition((c, p) -> sum_jacobians(fluxes, eltype(nzval), BoundaryFace(faces, f, i, p), c, step), bcs, f)
                 isnothing(J) || (nzval[diag_nz[i]] += J)

@@ -24,6 +24,8 @@ mutable struct Equation{U,E,S,CP,G,T,B,M,CL,N,F} <: AbstractBoundEquation
     const state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
+mesh(e::Equation) = e.mesh
+owned(e::Equation, x) = owned(mesh(e), x)
 
 # the matrix solve of an equation: its solver and settings, its relaxation, and its passes for the non-orthogonal
 # correction, each with the gradient `grad` of the solution so far
@@ -58,7 +60,8 @@ requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given,
 gradient scheme and limiter). The equation refreshes it before each assembly, unless its owner keeps it current (`kept!`).
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
-the region (or of `bindings`), whose boundary conditions and schemes they take.
+the region (or of `bindings`), whose boundary conditions and schemes they take. In a region the rate and the convection carry one
+quantity: `Time(rho, φ)` with the mass flux `mdotf`, or `Time(φ)` with the volume flux `phif`; a mix is an error.
 
 # Keywords
 
@@ -391,12 +394,12 @@ end
 _check_carrier(name, ::Nothing, terms) = nothing
 function _check_carrier(name, region, terms)
     rho, density = [t.flux for t ∈ terms if _kind(t) === :Time], lookup(region, :rho)
-    isempty(rho) && return nothing
+    length(rho) == 1 || return nothing
     refuse(time, flux, right) = throw(ArgumentError("equation $name: `$time` with a $flux flux: the rate and the convection carry " *
         "different quantities; write `$right`"))
     for t ∈ terms
         units = _kind(t) === :Divergence && t.flux isa AbstractField ? field_units(region, t.flux) : nothing
-        units == SI.volume_flux && !isnothing(density) && only(rho) === density && density !== ConstantScalar(one(value_type(density))) &&
+        units == SI.volume_flux && !isnothing(density) && only(rho) === density &&
             refuse("Time(rho, $name)", "volume", "Time(rho, $name) + Divergence(mdotf, $name)")
         units == SI.mass_flux && only(rho) isa One && refuse("Time($name)", "mass", "Time(rho, $name) + Divergence(mdotf, $name)")
     end

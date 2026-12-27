@@ -76,7 +76,7 @@ end
 nonvalue(@nospecialize(T::Type{<:System})) = true
 
 function System(eqns::Equation...; solver::SolverSetup, name=Symbol(join((e.name for e ∈ eqns), "_")), petsc_options=PETSC_OPTIONS[])
-    N, meshes = length(eqns), map(e -> e.mesh, eqns)
+    N, meshes = length(eqns), map(mesh, eqns)
     all(m -> m === first(meshes), meshes) || throw(ArgumentError("System: its equations are on different meshes"))
     for e ∈ eqns
         _has_matrix(e) || throw(ArgumentError("System: equation $(e.name) has an explicit `integrator` and no matrix"))

@@ -40,7 +40,8 @@ convect!(c) = (@. c.F = c.rhocpf*c.ϕ; div!(c.div))
 closes_pass(::Type{HeatConduction}) = true
 restart_flux(::Bound{<:HeatConduction}) = nothing
 
+linearise!(solver::Bound{<:HeatConduction}) = convect!(solver.convection)
 function iterate!(solver::Bound{<:HeatConduction})
-    convect!(solver.convection)
+    linearise!(solver)
     solve!(solver.T_eqn)
 end

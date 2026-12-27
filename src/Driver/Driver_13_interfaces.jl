@@ -1,4 +1,4 @@
-export Interface, Partitioned, InterfaceLog, InterfaceBalance
+export Interface, Monolithic, Partitioned, InterfaceLog, InterfaceBalance
 
 # NEW SECTION. Interfaces between regions, as a case gives them
 
@@ -25,16 +25,42 @@ function Interface(a::Pair{Symbol,Symbol}, b::Pair{Symbol,Symbol}; law, map=Conf
 end
 units(::Type{<:Interface}) = (;)
 
+abstract type AbstractCoupling end
+
 """
     Partitioned(; passes=1)
 
-The coupling of the regions of a simulation: in each stage of a time step (each iteration of a steady run) the regions
+A coupling of the regions of a simulation: in each stage of a time step (each iteration of a steady run) the regions
 are solved in turn, each taking what the others last sent, at most `passes` times, fewer once the imbalance of every
 interface is within its `rtol` and the residuals of the components within theirs.
 """
-struct Partitioned
+struct Partitioned <: AbstractCoupling
     passes::Int
-    Partitioned(; passes::Integer=1) = passes >= 1 ? new(passes) : throw(ArgumentError("Partitioned takes at least 1 pass, got $passes"))
+    Partitioned(; passes::Integer=1) = new(_passes(passes))
+end
+_passes(n) = n >= 1 ? n : throw(ArgumentError("a coupling takes at least 1 pass, got $n"))
+
+"""
+    Monolithic(; passes=1, rtol=nothing, itmax=50, memory=15)
+
+The default coupling of the regions of a simulation, implicit across their interfaces: each pass solves the regions in turn, as
+[`Partitioned`](@ref) does, and then the equations of the fields the interfaces couple (the energy of each region) together, as
+one linear system. The interface takes no iterations, whatever the resolution and the ratio of the conductivities, and the flux
+that leaves one region is that which enters the other. A steady equation keeps its relaxation.
+
+The system is solved by a flexible Krylov method preconditioned with the solves of the regions, each with its own solver settings and
+the response of the regions before it at its interfaces, until the residual has fallen to `rtol` (by default the smallest of those of
+the equations) or for `itmax` iterations; `memory` directions are kept, two vectors of the unknowns each. `passes > 1` repeats the
+pass until the regions, solved in turn, change the fluxes by less than the `rtol` of the interface: what the properties and the flow
+follow of the new temperatures. An interface with a law that has no implicit form (`implicit_exchange` of
+[`AbstractInterfaceLaw`](@ref)), a port, `relax` below 1 or a region under an explicit integrator is exchanged between the solves.
+"""
+struct Monolithic <: AbstractCoupling
+    passes::Int
+    rtol::Union{Nothing,Float64}
+    itmax::Int
+    memory::Int
+    Monolithic(; passes::Integer=1, rtol=nothing, itmax::Integer=50, memory::Integer=15) = new(_passes(passes), rtol, itmax, memory)
 end
 
 """
@@ -91,12 +117,83 @@ function couple!(sim::Simulation, stage)
         end
         left = [balance!(i) for i ∈ sim.interfaces]
         balanced = all(((i, x),) -> x <= i.log.rtol, zip(sim.interfaces, left)) && all(c -> (k > 1 || isempty(c.patches)) && settled(c), sim.components) # patches are read before the regions solve
+        foreach(j -> solve_jointly!(sim, j), sim.joint)
         if k == sim.coupling.passes || balanced
-            foreach((i, x) -> keep_worst!(i, stage, k, x), sim.interfaces, left)
+            foreach(i -> keep_worst!(i, stage, k, balance!(i)), sim.interfaces)
             break
         end
     end
 end
+
+# NEW SECTION. The equations the interfaces join
+
+# the equations of the fields that interfaces with an implicit law couple, solved together
+struct JointFields{S}
+    runs::Vector{RegionRun}
+    names::Vector{Symbol} # the unknown in each
+    exchanges::Vector{Vector{ImplicitExchange}} # into the equation of each
+    system::S
+    rtol::Float64
+    atol::Float64
+    itmax::Int
+end
+
+joint_fields(::Partitioned, runs, interfaces) = JointFields[]
+function joint_fields(c::Monolithic, runs, interfaces)
+    sides = [s for i ∈ interfaces if joins(i, runs) for s ∈ i.sides]
+    places = unique((s.region, n) for s ∈ sides for n ∈ s.names)
+    place(s, k) = findfirst(==((s.region, s.names[k])), places)
+    root = joined(length(places), [(place(s, k), place(s.other, k)) for s ∈ sides for k ∈ eachindex(s.names)])
+    [joint_fields(c, runs, [places[n] for n ∈ eachindex(places) if root[n] == r], sides) for r ∈ unique(root)]
+end
+function joint_fields((; rtol, itmax, memory)::Monolithic, runs, places, sides)
+    runs = RegionRun[only(filter(r -> r.name === region, runs)) for (region, _) ∈ places]
+    equations = [solved_equation(r, n) for (r, (_, n)) ∈ zip(runs, places)]
+    exchanges = [ImplicitExchange[ImplicitExchange(s, k) for s ∈ sides if s.region === region for k ∈ findall(==(n), s.names)] for (region, n) ∈ places]
+    into = [-find_term(Laplacian, e.eqn.model.terms).sign for e ∈ equations] # of a flux into the region, on the right-hand side
+    add!(b, k, sign) = foreach(x -> add_exchange!(b, x, sign*into[k]), exchanges[k])
+    settings = [e.method.setup for e ∈ equations]
+    _launched(first(runs)) do
+        JointFields(runs, last.(places), exchanges, JointSystem(equations, add!; memory), Float64(something(rtol, minimum(s -> s.rtol, settings))),
+            Float64(minimum(s -> s.atol, settings)), itmax)
+    end
+end
+# whether the coupled fields of an interface can be solved together: the law has the exchange, each region a matrix
+joins((; sides, law)::BoundInterface, runs) = has_exchange(sides..., law) && all(sides) do s
+    r = only(filter(r -> r.name === s.region, runs))
+    s.relax == 1 && !isempty(s.names) && all(n -> _solves(solved_equation(r, n)), s.names)
+end
+solved_equation(r, name) = (i = findfirst(e -> e isa Equation && e.unknown === r.region.fields[name], r.region.equations); isnothing(i) ? nothing : r.region.equations[i])
+_solves(e) = _has_matrix(e) && e.unknown isa ScalarField && !isnothing(find_term(Laplacian, e.eqn.model.terms))
+
+# the equations about the current values, until the quantities that follow their unknowns hold them; then what reads them
+function solve_jointly!(sim, (; runs, names, exchanges, system, rtol, atol, itmax)::JointFields)
+    sides = [x.side for xs ∈ exchanges for x ∈ xs]
+    _launched(first(runs)) do
+        for _ ∈ 1:20
+            foreach(r -> foreach(linearise!, (r.algorithm, r.algorithm.models...)), runs)
+            residuals = assemble!(system)
+            foreach(xs -> foreach(linearise!, xs), exchanges)
+            solve!(system, residuals; rtol, atol, itmax)
+            holds = [solved!(m) for (r, n) ∈ zip(runs, names) for m ∈ r.algorithm.models if haskey(fields(m.params), n)]
+            all(holds) && break
+            send_all!(sim, sides)
+        end
+        foreach(_derive_from!, runs, names)
+    end
+    foreach(_ -> send_all!(sim, sides), 1:2) # the values, then the fluxes of them
+end
+# the derived fields of the model that owns the field `name`, then of the models that read one of its fields
+function _derive_from!(r, name)
+    (; models) = r.algorithm
+    owner = only(filter(m -> haskey(fields(m.params), name), models))
+    names = keys(fields(owner.params))
+    derived!(owner)
+    foreach(m -> any(n -> registry_name(n) ∈ names, values(reads(m.params))) && derived!(m), models)
+end
+
+# NEW SECTION. Values and balance
+
 _sides(sim) = Iterators.flatten(i.sides for i ∈ sim.interfaces)
 faced(sim, s) = any(c -> faces(c, s), sim.components)
 # a relaxed value moves once in a pass, so what was last sent stays

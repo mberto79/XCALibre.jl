@@ -49,6 +49,14 @@ end
     T = T₂ + (h₁*(T₁ - T₂) + q)/(h₁ + h₂ - dq)
     h₁*(T - T₁) - first(absorbed(law.extra_flux, face, data, T))
 end
+@inline implicit_exchange(law::ConjugateHeat, side, face, data) =
+    (slope=exchange_slope(law, face, data), response=temperature_slope(law.own, data, face.cell))
+# ∂q₁/∂T₂ = h₁h₂/(h₁ + h₂ - dq), dq the slope of the heat absorbed between the two sides
+@inline exchange_slope(law::PlainConjugateHeat, face, data) = conductance(law, face, data)
+@inline function exchange_slope(law, face, data)
+    h₁, h₂, T = cell_conductance(law.own, face, data), data.other.h[face.patch_index], data.other.T[face.patch_index]
+    h₁*(h₂/(h₁ + h₂ - last(absorbed_by_both(law, face, data, T))))
+end
 @inline flux_scale(law::ConjugateHeat, side, face, data) = (H = conductance(law, face, data); H*oftype(H, law.dT_ref))
 @inline conductance(law, face, data) = harmonic(cell_conductance(law.own, face, data), data.other.h[face.patch_index])
 @inline harmonic(a, b) = iszero(a + b) ? zero(a) : a*b/(a + b)
@@ -82,6 +90,7 @@ conducting_fields(::ConductionSide) = (T=:T,)
 @inline cell_conductance(s::ConductionSide, face, data) = normal_conductivity(s.kappa, face, data)/face.delta
 @inline normal_conductivity(::Nothing, face, data) = (k = data.k[face.index]; max(k, floatmin(k))) # zero before the first update
 @inline normal_conductivity(kappa, face, data) = (n = face.normal; n⋅(kappa(face.centre)*n))
+@inline temperature_slope(::ConductionSide, data, cell) = one(data.T[cell])
 # the flux q at the surface temperature T that falls by h per degree
 @inline heat_exchange(s::ConductionSide, face, data, h, T, q) = Mixed(h, normal_conductivity(s.kappa, face, data), h*T + q)
 
@@ -96,6 +105,7 @@ conducting_fields(::EnthalpySide) = (T=:T, e=:he, keff=:keff)
 # keff is zero before the first viscosity
 @inline cell_conductance(s::EnthalpySide, face, data) =
     (Γ = data.keff[face.index]; max(Γ, floatmin(Γ))*specific_capacity(s, data.T[face.cell])/face.delta)
+@inline temperature_slope(s::EnthalpySide, data, cell) = inv(specific_capacity(s, data.T[cell]))
 # T linear in e about the cell
 @inline function heat_exchange(s::EnthalpySide, face, data, h, T, q)
     Tc, Γ = data.T[face.cell], data.keff[face.index]

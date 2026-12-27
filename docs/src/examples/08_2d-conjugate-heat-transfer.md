@@ -40,4 +40,4 @@ sim = Simulation(
 run!(sim)
 ```
 
-The run stops when the equations of both regions have converged and the two heat flows agree within the `rtol` of the interface. `results/results.pvd` opens both regions in ParaView, and `postProcessing/surface/balance.csv` holds the heat flow into each region and their imbalance at every iteration. After the run, `sim[:plate => :T]` is the temperature of the plate and `sim.log.surface.imbalance` the history of the imbalance.
+The temperatures of the two regions are solved together in each iteration (`coupling=Monolithic()`, the default). The run stops when the equations of both regions have converged and the two heat flows agree within the `rtol` of the interface. `results/results.pvd` opens both regions in ParaView, and `postProcessing/surface/balance.csv` holds the heat flow into each region and their imbalance at every iteration. After the run, `sim[:plate => :T]` is the temperature of the plate and `sim.log.surface.imbalance` the history of the imbalance.

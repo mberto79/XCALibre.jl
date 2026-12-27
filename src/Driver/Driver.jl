@@ -11,8 +11,8 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays, _flat
-using XCALibre.ModelFramework: find_term, unmarked, Every, Time, Divergence, AbstractModifier, SI
-import XCALibre.ModelFramework: units, setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, tolerance
+using XCALibre.ModelFramework: find_term, unmarked, Every, Time, Divergence, Laplacian, AbstractModifier, SI
+import XCALibre.ModelFramework: units, setup, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, linearise!, solved!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, tolerance
 using XCALibre.ModelFramework: AbstractComponent, ScalarSpec, PatchFieldSpec, NamedValue, ports, Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Declared,
     allocate, _pairs, set!, Lagged, registry_name, step_limits, BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.TimeIntegration
@@ -26,10 +26,10 @@ using XCALibre.Calculate: surface_sum!
 using XCALibre.Simulate
 using XCALibre.Simulate: mesh, domain, old, restart_data!, name_parts!, BINDING, share!, state_fields, declare!, entries, oriented_fields, rank_broadcast, region_boundaries, prepare_boundaries!, lookup, check_sources, registry_names, check_read, own_entry, given, Settings
 import XCALibre.Simulate: first_pass, last_pass, is_root
-using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!
-using XCALibre.Mesh: Conformal
+using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!, ImplicitExchange, add_exchange!, has_exchange
+using XCALibre.Mesh: Conformal, joined
 using XCALibre.Equations
-using XCALibre.Equations: step_quantities!, starts_from_solves!, _has_matrix
+using XCALibre.Equations: step_quantities!, starts_from_solves!, _has_matrix, JointSystem
 using XCALibre.ModelPhysics: Physics, declare, prescribed, physics_values
 using XCALibre.ModelFramework: params, to_si
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,

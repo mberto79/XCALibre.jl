@@ -24,7 +24,7 @@ using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: find_term, History, restore_history!, Declared, max_dt, step_limits, params, SI, InSI
 using XCALibre.ModelPhysics: default_flux_memory
-import XCALibre.ModelFramework: derived!, advanced!
+import XCALibre.ModelFramework: derived!, advanced!, linearise!
 import XCALibre.ModelFramework: contract, units
 using XCALibre.Discretise
 using XCALibre.Discretise: depends, reads, bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,

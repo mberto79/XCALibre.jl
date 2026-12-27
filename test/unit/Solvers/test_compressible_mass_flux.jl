@@ -30,7 +30,7 @@ function compression_corner_conservation(iterations=1000)
     solvers = (
         U = solver(0.7), p = solver(0.3), T = solver(0.3))
     schemes = (
-        U = Schemes(divergence=Bounded(Upwind())), p = Schemes(),
+        U = Schemes(divergence=Bounded(Upwind())), p = Schemes(divergence=Upwind()),
         T = Schemes(divergence=Bounded(Upwind())))
     config = Configuration(
         algorithm=CSIMPLE(p_limits=(0.5*p_inf, 5*p_inf)), solvers=solvers, schemes=schemes, boundaries=boundaries,

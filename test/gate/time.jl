@@ -350,7 +350,7 @@ end
     end
 end
 
-# the user sources of a density-based solver, by conserved quantity, in a uniform gas: a drag -cρU and a heating q
+# the user sources of a density-based solver, by conserved quantity, in a uniform gas: a drag -cρU and a heating q; on four cells, of which a second rank has none
 struct Drag <: AbstractSource
     c::Float64
 end

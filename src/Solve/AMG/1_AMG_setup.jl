@@ -628,34 +628,38 @@ function _refresh_coarse_csc!(coarse_cpu::AMGCPUCoarseLevel, A)
     return coarse_cpu.Acsc
 end
 
-function _refresh_coarse_cpu!(coarse_cpu::AMGCPUCoarseLevel, A)
+# The LU factors of a coarse matrix whose entries were computed in `T`, and the shift its diagonal took. The matrix of a
+# closed domain is singular, and its factors would amplify round-off without bound; the shift is far below its other eigenvalues
+function _coarse_lu!(A, ::Type{T}, factorise=A -> lu(A; check=false)) where T
+    F, scale = factorise(A), maximum(abs, nonzeros(A))
+    _is_regular(F, scale, T) && return F, 0.0
+    shift = sqrt(eps(T))*scale
+    foreach(j -> A[j, j] += shift, axes(A, 2))
+    factorise(A), Float64(shift)
+end
+_is_regular(F, scale, ::Type{T}) where T =
+    issuccess(F) && scale*maximum(abs, F \ ones(eltype(F), size(F, 1))) < 1/(100*eps(T))
+
+# `T`: the precision `A` was computed in
+function _refresh_coarse_cpu!(coarse_cpu::AMGCPUCoarseLevel, A, ::Type{T}=eltype(_nzval(A))) where T
     Acsc = _refresh_coarse_csc!(coarse_cpu, A)
     if length(coarse_cpu.rhs) != _m(A)
         coarse_cpu.rhs = zeros(_coarse_direct_eltype(eltype(_nzval(A))), _m(A))
         coarse_cpu.x = similar(coarse_cpu.rhs)
     end
-    try
-        F = coarse_cpu.lu_factor
-        if !coarse_cpu.use_qr && F.m == size(Acsc, 1) && length(F.colptr) == length(Acsc.colptr) && length(F.rowval) == length(Acsc.rowval)
-            try
-                lu!(F, Acsc)
-            catch err
-                err isa ArgumentError || rethrow(err)
-                coarse_cpu.lu_factor = lu(Acsc)
-            end
-        else
-            coarse_cpu.lu_factor = lu(Acsc)
-        end
-        coarse_cpu.use_qr = false
-    catch err
-        if err isa LinearAlgebra.SingularException
-            coarse_cpu.qr_factor = qr(coarse_cpu.Acsc)
-            coarse_cpu.use_qr = true
-        else
-            rethrow(err)
-        end
-    end
+    coarse_cpu.lu_factor, coarse_cpu.shift = _coarse_lu!(Acsc, T, M -> _refactor!(coarse_cpu.lu_factor, M))
     return coarse_cpu
+end
+
+# keeps the symbolic factors of `F` while the pattern of `A` is theirs
+function _refactor!(F, A)
+    F.m == size(A, 1) && length(F.colptr) == length(A.colptr) && length(F.rowval) == length(A.rowval) || return lu(A; check=false)
+    try
+        lu!(F, A; check=false)
+    catch err
+        err isa ArgumentError || rethrow(err)
+        lu(A; check=false)
+    end
 end
 
 function refresh_hierarchy!(hierarchy::AMGHierarchy, solver::AMG)

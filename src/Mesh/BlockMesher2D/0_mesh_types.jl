@@ -1,7 +1,3 @@
-# export Face2D, Mesh2
-# export UnitVectors
-# export Node, Boundary, Cell
-
 struct Face2D{I,F}
     nodesID::SVector{2,I}
     ownerCells::SVector{2,I}
@@ -45,11 +41,9 @@ Node(vector::F) where F<:AbstractVector = Node(vector, Int64[])
 
 struct Boundary{I}
     name::Symbol
-    # nodesID::Vector{I}
     nodesID::Vector{Vector{I}}
     facesID::Vector{I}
     cellsID::Vector{I}
-    # normal::SVector{3, F}
 end
 Adapt.@adapt_structure Boundary
 

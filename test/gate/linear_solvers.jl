@@ -261,6 +261,14 @@ if !is_distributed(TB)
         @test ws.converged && rel < 1e-7 && check(ws)
     end
 
+    # every row sums to zero, as the pressure of a closed domain with no reference: the mean of the solution stays that of round-off
+    @testset "AMG on a singular matrix, $(nameof(typeof(c))), $T storage" for c ∈ (SmoothedAggregation(), Pairwise()), T ∈ (Float64, Float32)
+        A = copy(P24[1]); A -= Diagonal(vec(sum(A; dims=2)))
+        b = sin.(1.0:size(A, 1)); b .-= sum(b)/length(b)
+        ws, x, rel = amg_run(A, b, SV._with_storage(AMG(c; coarsest=16), T), Cg())
+        @test ws.converged && rel < 1e-7 && abs(sum(x)/length(x)) < maximum(abs, x)
+    end
+
     @testset "fused levels apply the same operator" begin
         run(fuse) = amg_run(P48..., AMG(Pairwise(1); coarsest=128, native=NativeAMG(; fuse)), Cg())
         (w0, x0), (w1, x1) = run(0), run(1)
@@ -478,7 +486,7 @@ if TB.name === :cpu
         @test SV._level_jacobi_omega(Jacobi(weight=2/3), l) ≈ (2/3)/4
         l.lambda_max = 1.0
         @test SV._level_jacobi_omega(Jacobi(weight=5.0), l) < 2.0
-        # isolated rows stay one aggregate each; RugeStuben interpolation rows sum to one; a singular coarsest level takes QR
+        # isolated rows stay one aggregate each; RugeStuben interpolation rows sum to one; the solution of a singular coarsest level is bounded
         Ai = SparseXCSR(sparsecsr(collect(1:12), collect(1:12), ones(12), 12, 12))
         for c ∈ (SmoothedAggregation(), RugeStuben())
             @test size(SV.build_prolongation(Ai, c)[2], 2) == 12
@@ -489,7 +497,8 @@ if TB.name === :cpu
         Asing = sparse([1, 1, 2, 2], [1, 2, 1, 2], [1.0, 1.0, 2.0, 2.0], 2, 2)
         cs = SV._empty_cpu_coarse_level(Float64)
         SV._refresh_coarse_cpu!(cs, SV._amg_matrix(Asing))
-        @test cs.use_qr && Asing*SV._coarse_solve!(cs, [2.0, 4.0]) ≈ [2.0, 4.0]
+        x = SV._coarse_solve!(cs, [2.0, 4.0])
+        @test cs.shift > 0 && isapprox(Asing*x, [2.0, 4.0]; rtol=1e-6) && maximum(abs, x) < 2
     end
 
     @testset "AMG outer iterations on a non-symmetric matrix and odd diagonals" begin

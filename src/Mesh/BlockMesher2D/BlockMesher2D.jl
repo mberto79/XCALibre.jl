@@ -8,7 +8,7 @@ using KernelAbstractions
 
 import XCALibre.Mesh as XMesh
 
-include("0_Mesh2_types_old.jl")
+include("0_mesh_types.jl")
 include("1_builder_types.jl")
 include("2_builder.jl")
 include("3_connectivity.jl")

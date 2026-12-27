@@ -85,10 +85,9 @@ function _linearise!((; nzval, diag_nz)::BlockMatrix, sources::NamedTuple, W, ce
 end
 # whole: a matrix equation solves one diagonal for every component and defers the rest, a block holds each
 _source_blocks!(nzval, diag_nz, sources, φ, cells, step, row) = foreach_cell(diag_nz) do i
-    @inbounds nzval[diag_nz[i]] -= cells.volume[i]*foldl(sources; init=zero(eltype(nzval))) do B, s
-        B + _block_part(eltype(nzval), last(coefficients(s, i, step)), row, Val(length(φ[i])))
-    end
+    @inbounds nzval[diag_nz[i]] -= cells.volume[i]*fold_terms(_with_source_block, zero(eltype(nzval)), sources, i, step, row, Val(length(φ[i])))
 end
+@inline _with_source_block(B, s, i, step, row, n) = B + _block_part(typeof(B), last(coefficients(s, i, step)), row, n)
 # the block `M` of zeros but for the coefficient `a` of the quantity of `n` components whose first row follows row `r`
 @inline _block_part(::Type{M}, a, ::Val{r}, ::Val{n}) where {M,r,n} = M(ntuple(Val(length(M))) do k
     i, j = mod1(k, size(M, 1)) - r, cld(k, size(M, 1)) - r

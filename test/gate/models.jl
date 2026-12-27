@@ -570,7 +570,7 @@ if TB.name === :cpu
             T=[Dirichlet(:inlet, T), Zerogradient(:outlet), Zerogradient(:top), Zerogradient(:wall)])
         s(relax) = SolverSetup(; solver=Bicgstab(), relax, rtol=0.0, atol=1e-2)
         solvers = (U=s(0.7), p=s(0.3), T=s(0.3))
-        schemes = (U=Schemes(divergence=Upwind()), p=Schemes(),
+        schemes = (U=Schemes(divergence=Upwind()), p=Schemes(divergence=Upwind()),
             T=Schemes(divergence=LinearUpwind(), limiter=CellBased()))
         config = Configuration(; algorithm=CSIMPLE(p_limits=(0.5p, 5p)), solvers, schemes, boundaries, initial=(U=U, p=p, T=T))
         sim = run!(Simulation(model, config; time=run_time(iterations=700, tolerance=1e-10), output=nothing))

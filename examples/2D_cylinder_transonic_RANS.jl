@@ -96,7 +96,7 @@ solvers = (
 )
 
 upwind = Schemes(divergence=Upwind(), gradient=Gauss())
-schemes = (U = upwind, p = Schemes(gradient=Gauss()), T = upwind, k = upwind, omega = upwind)
+schemes = (U = upwind, p = upwind, T = upwind, k = upwind, omega = upwind)
 
 time = Transient(dt=Adaptive(initial=1e-8, max_courant=0.5), iterations=2000)
 

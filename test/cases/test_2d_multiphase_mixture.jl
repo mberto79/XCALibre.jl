@@ -41,7 +41,6 @@ BCs = (
 
 schemes = (
     U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
-    p =     Schemes(gradient=Gauss(),    laplacian=Corrected()),
     p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
     alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
 )
@@ -50,9 +49,7 @@ solvers = (
     U = SolverSetup(
         solver=Bicgstab(), rtol=0.0, atol=1.0e-5),
     p_rgh = SolverSetup(
-        solver=Cg(), rtol=0.0, atol=1.0e-5),
-    alpha = SolverSetup(
-        solver=Bicgstab(), rtol=0.0, atol=1.0e-5),
+        solver=Cg(), rtol=0.0, atol=1.0e-5)
 )
 
 time = Transient(dt=1.0e-4, iterations=5)

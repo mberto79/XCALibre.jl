@@ -116,7 +116,7 @@ end
 # NEW SECTION: one pass
 
 function iterate!(solver::Bound{<:VOFPISO})
-    (; model, p, p_rgh, rhoPhi, m, motion, gradU, ∇p_rgh, U_eqn, p_eqn, jumps, face_force, moments) = solver
+    (; model, p, p_rgh, rhoPhi, m, motion, gradU, ∇p_rgh, U_eqn, p_eqn, jumps, face_force, force, moments) = solver
     mesh = model.domain
     grad!(solver.∇alpha)
     update_motion!(motion, solver)
@@ -128,8 +128,8 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     isnothing(p_eqn.method.correction) || grad!(p_eqn.method.grad) # Ψ of this step's ρ, α and forces
     face_term!(mesh, face_force, jump_flux, jumps.balanced) # A_f ∂J/∂n
-    reconstruct!(mesh, ∇p_rgh.result, face_force, moments)
-    solve!(U_eqn, -∇p_rgh)
+    reconstruct!(mesh, force, face_force, moments)
+    solve!(U_eqn, -Source(force))
     eliminate!(m)
     foreach(_ -> correct_pressure!(solver), 1:solver.params.inner_loops)
 

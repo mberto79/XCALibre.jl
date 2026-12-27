@@ -4,10 +4,8 @@
 abstract type TimeStepLimit end
 contract(::Type{<:TimeStepLimit}) = (required=(max_time_step,), optional=())
 
-# Mode (`Adaptive`, `LocalTimeStepping` or `nothing`): update_dt!(ctrl, mode, model, iteration) sets, with set_time_step!, the dt of `iteration` from the
-# Courant numbers of ctrl
-
 # NEW SECTION: time-step control
+# update_dt!(ctrl, mode, model, iteration) sets the dt of `iteration` from the Courant numbers of ctrl
 
 # `dt`: the time step (the time increment under LocalTimeStepping, whose cell steps are in `courant.rate`)
 mutable struct TimeStepControl{C<:CourantNumbers,L<:Tuple,A,TF<:Real,E}

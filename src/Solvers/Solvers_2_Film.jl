@@ -343,7 +343,7 @@ function max_time_step(l::CapillaryLimit, model)
     TF = eltype(l.dt_faces.values)
     sigma > 0 || return TF(Inf)
     face_term!(model.domain, l.dt_faces, capillary_time_step, l.hf, l.wf, l.rho, sigma, h_crit; partner=identity)
-    dt_wave = minimum(l.dt_faces.values)
+    dt_wave = minimum(l.dt_faces.values; init=typemax(eltype(l.dt_faces.values)))
     isfinite(dt_wave) && dt_wave > 0 ? TF(l.max_courant*dt_wave) : TF(Inf)
 end
 

@@ -77,7 +77,7 @@ function uniform_stream_box(mesh, consistent; iterations=60, inlet=:x_min, outle
     solvers = (U=solver(0.6, 1e-1), p=solver(0.3, 1e-6), T=solver(0.3, 1e-1))
     upwind = Schemes(divergence=Upwind())
     config = Configuration(
-        algorithm=consistent ? CSIMPLEC() : CSIMPLE(), solvers=solvers, schemes=(U=upwind, p=Schemes(), T=upwind),
+        algorithm=consistent ? CSIMPLEC() : CSIMPLE(), solvers=solvers, schemes=(U=upwind, p=upwind, T=upwind),
         boundaries=boundaries, initial = (U = velocity, p = p_inf, T = T_inf))
     sim = run!(Simulation(model, config; time = Steady(iterations=iterations, stop_when=Converged(1e-12)), output = nothing, workgroup = 1024, overwrite = true, progress = false))
 

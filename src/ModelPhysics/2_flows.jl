@@ -29,7 +29,9 @@ struct WeaklyCompressible <: AbstractCompressible end
 """
     Compressible()
 
-Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure.
+Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure. The pressure
+equation of a pressure-based algorithm convects `p`: from Mach numbers of about 0.7, give `p` a scheme with
+`divergence=Upwind()`.
 """
 struct Compressible <: AbstractCompressible end
 

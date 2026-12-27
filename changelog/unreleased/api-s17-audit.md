@@ -1,4 +1,4 @@
-* fixed: turbulence models are carried by the mass flux of the flow and its density: `k` and `ω` of a flow with a density other than one were convected by the volume flux.
+* fixed: turbulence models are carried by the mass flux and density of the flow; with a density other than one, `k` and `ω` were convected by the volume flux.
 * fixed: gradient limiters and `bound!` read the neighbours across periodic patches; `MFaceBased` limits each component of a vector.
 * fixed: the slip velocity of `DriftFlux` includes `∂U/∂t`; the film restarts with the wetting of its fields.
 * fixed: `relax` of the pressure holds in every outer pass but the last of `PISO` and `CPISO`.
@@ -43,3 +43,4 @@
 * fixed: a boundary condition can read the named values and patch data of a model of its region.
 * fixed: averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
 * breaking: `using XCALibre` exports the names of a case and of the extension points only; internal ones are read with `using XCALibre.Mesh: ...`. The operator `→` is `ModelEquation(model, eqn)`.
+* fixed: `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.

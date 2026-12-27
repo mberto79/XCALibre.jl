@@ -64,7 +64,7 @@ function run_compression_corner(energy, he_inlet)
 
     schemes = (
         U = Schemes(divergence=Bounded(Upwind())),
-        p = Schemes(),
+        p = Schemes(divergence=Upwind()),
         T = Schemes(divergence=Bounded(Upwind()))
     )
 

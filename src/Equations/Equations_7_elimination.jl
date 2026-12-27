@@ -177,11 +177,11 @@ function _add_consistent!((; r0, Δrf, ∇ₙp, pf, ∇p)::Consistent, F, m, rho
 end
 
 # NEW SECTION: the old flux a face keeps
+
 # The face flux interpolates H/a_P, whose old-time source r·Σₖ aₖρᵏUᵏ/Δt is a cell value; on interior
 # and periodic faces it is moved towards r_f·Σₖ aₖṁᵏ/Δt, the face's own old fluxes (`face_flux_weight`).
 
-# what add_old_flux! reads, made at bind: old levels of U, of the coefficient of its Time term and of its flux
-# (`previous_levels` of the scheme), work arrays and the faces it corrects
+# what add_old_flux! reads: old levels of U, of the coefficient of its Time term and of its flux, work arrays and faces
 struct OldFlux{T,Y,U,R,M,C,V,W,S,K,P,F,Q}
     scheme::T
     memory::Y

@@ -1,8 +1,7 @@
 # NEW SECTION: the interface of a VOF flow
 
-# the interface of a VOF flow: compressed as it moves, with surface tension σκ∇α and the sources `interface_pressure` (Pa), a
-# pressure p_s on the first phase at its surface. Both act on the faces with the pressure: a cell force would drive the
-# light phase
+# surface tension σκ∇α and the sources `interface_pressure` (Pa) act on the faces, as the pressure does: a cell force
+# would drive the light phase
 struct SharpInterface{C,S,G,F,N,K,KF,W,P} <: RelativeMotion
     compression::C # Cα
     sigma::S

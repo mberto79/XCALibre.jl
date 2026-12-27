@@ -41,12 +41,7 @@ end
 
 function _coarse_solve!(coarse_cpu::AMGCPUCoarseLevel, b)
     b === coarse_cpu.rhs || copyto!(coarse_cpu.rhs, b)
-    if coarse_cpu.use_qr
-        copyto!(coarse_cpu.x, coarse_cpu.qr_factor \ coarse_cpu.rhs)
-    else
-        ldiv!(coarse_cpu.x, coarse_cpu.lu_factor, coarse_cpu.rhs)
-    end
-    return coarse_cpu.x
+    ldiv!(coarse_cpu.x, coarse_cpu.lu_factor, coarse_cpu.rhs)
 end
 
 _apply_coarse_direct!(x, F::Factorization, b) = (copyto!(x, b); ldiv!(F, x); x)
@@ -103,55 +98,16 @@ end
 
 function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Direct)
     (hierarchy.backend isa CPU || cs.max_rows == 0) && return (hierarchy.coarse_inv[] = nothing; hierarchy)
-    # Mixed: inverse computed in FP64 (no FP32 pivot fragility) but stored at TS for device GEMV
-    _amg_mixed_precision(hierarchy) && return _build_mixed_coarse_inverse!(hierarchy, cs.max_rows)
+    _amg_mixed_precision(hierarchy) && return _build_host_coarse_inverse!(hierarchy, cs.max_rows)
     return _build_coarse_inverse!(hierarchy.backend, hierarchy, cs)
-end
-
-function _build_mixed_coarse_inverse!(hierarchy::AMGHierarchy, max_rows)
-    Acsc = hierarchy.coarse_cpu.Acsc
-    n = size(Acsc, 1)
-    if n == 0 || n > max_rows
-        hierarchy.coarse_inv[] = nothing
-        return hierarchy
-    end
-    Adense = Matrix(Acsc)
-    Minv = try
-        inv(Adense)
-    catch err
-        err isa LinearAlgebra.SingularException || rethrow(err)
-        pinv(Adense)
-    end
-    TS = eltype(_nzval(hierarchy.levels[end].A))
-    hierarchy.coarse_inv[] = adapt(hierarchy.backend, TS.(Minv))
-    return hierarchy
 end
 
 _build_coarse_inverse!(::Any, hierarchy::AMGHierarchy, cs::Direct) =
     _build_host_coarse_inverse!(hierarchy, cs.max_rows)
 
 function _build_host_coarse_inverse!(hierarchy::AMGHierarchy, max_rows)
-    coarse_cpu = hierarchy.coarse_cpu
-    Acsc = coarse_cpu.Acsc
-    n = size(Acsc, 1)
-    if n == 0 || n > max_rows
-        hierarchy.coarse_inv[] = nothing
-        return hierarchy
-    end
-    Adense = Matrix(Acsc)
-    Minv = if coarse_cpu.use_qr
-        pinv(Adense)
-    else
-        try
-            inv(Adense)
-        catch err
-            err isa LinearAlgebra.SingularException || rethrow(err)
-            pinv(Adense)
-        end
-    end
-    # Store at TS so on-device GEMV matches the cycle storage type
     TS = eltype(_nzval(hierarchy.levels[end].A))
-    hierarchy.coarse_inv[] = adapt(hierarchy.backend, TS === eltype(Minv) ? Minv : TS.(Minv))
+    hierarchy.coarse_inv[] = _build_coarse_dense_inv(hierarchy.coarse_cpu.Acsc, hierarchy.backend, TS, max_rows)
     return hierarchy
 end
 

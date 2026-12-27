@@ -2,8 +2,6 @@
 # Step 0. Load libraries
 using XCALibre
 # using CUDA # Uncomment to run on NVIDIA GPUs
-# using AMDGPU # Uncomment to run on AMD GPUs
-# using JLD2 # Uncomment to save objects
 # using ThreadPinning; pinthreads(:cores) # Uncomment to pin the threads to cores
 
 # Step 1. Define mesh

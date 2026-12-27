@@ -103,7 +103,8 @@ Throws an `ArgumentError` naming the variable when a kernel argument, or a varia
 a closure passed as one, is a `Core.Box` or a non-value object (a mesh, an equation). The test
 folds away at compile time.
 """
-@inline function check_kernel_args(args::A) where A<:Tuple
+@noinline function check_kernel_args(args::A) where A<:Tuple
+    # not inlined: a caller that does not infer `A` would test it at every launch
     _bad_type(A, 0) && _throw_bad_args(A)
     nothing
 end
@@ -134,7 +135,8 @@ On a GPU it returns before the kernel ends; work on the same backend runs in lau
 host copy or reduction waits for it. Code that hands device memory to MPI or a raw pointer, or
 reads a timer, calls `wait_device` first.
 """
-function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
+@inline function launch!(kernel::K, n::Integer, args::Vararg{Any,N}) where {K,N}
+    # inlined: Julia does not specialise on the functions passed through here
     kargs = Adapt.adapt(KernelView(), args)
     backend = _args_backend(kargs...)
     check_kernel_args(kargs)
@@ -204,7 +206,9 @@ GPU; on the CPU Base's two sums, whose order the results keep.
 """
 sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
 _sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
-_sum2(_, f::F, g::G, a, b) where {F,G} = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))
+# `init`: the arrays of a rank without cells are empty
+_sum2(_, f::F, g::G, a, b) where {F,G} =
+    Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b; init=zero(SVector{2,promote_type(eltype(a), eltype(b))})))
 
 """
     dot2(a, b, c)
@@ -213,7 +217,8 @@ _sum2(_, f::F, g::G, a, b) where {F,G} = Tuple(mapreduce((x, y) -> SVector(f(x),
 """
 dot2(a, b, c) = _dot2(get_backend(b), a, b, c)
 _dot2(::CPU, a, b, c) = (dot(a, b), dot(b, c))
-_dot2(_, a, b, c) = Tuple(mapreduce((x, y, z) -> SVector(x*y, y*z), +, a, b, c))
+_dot2(_, a, b, c) = Tuple(mapreduce((x, y, z) -> SVector(x*y, y*z), +, a, b, c;
+    init=zero(SVector{2,promote_type(eltype(a), eltype(b), eltype(c))})))
 
 # NEW SECTION: stash
 

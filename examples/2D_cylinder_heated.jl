@@ -85,7 +85,7 @@ solvers = (
 
 schemes = (
     U = Schemes(divergence=LUST(), gradient=Gauss()),
-    p = Schemes(gradient=Gauss()),
+    p = Schemes(divergence=LUST(), gradient=Gauss()),
     T = Schemes(divergence=LUST(), gradient=Gauss())
 )
 

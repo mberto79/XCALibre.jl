@@ -1,9 +1,7 @@
 # NEW SECTION: what an equation of an algorithm asks of the time scheme beyond its Time term
 
-# The terms name what they read explicitly: a second-order scheme starts the convecting flux, the diffusivity and the
-# gradient of the explicit parts of each step on the line through their last values. Without a Time term the unknown
-# is no state but a constraint (incompressible pressure), which holds where the scheme solves. (A model declares its
-# fields: FieldSpec.)
+# A second-order scheme starts what the terms read explicitly (flux, diffusivity, gradient) on the line through its last
+# values; an unknown without a Time term (incompressible pressure) is a constraint and holds where the scheme solves
 function step_quantities!(h::TimeHistory, e::Equation)
     t = e.levels.term
     isnothing(t) && return e.unknown isa AbstractScalarField ? held!(h, e.unknown) : nothing

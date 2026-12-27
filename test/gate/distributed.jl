@@ -269,7 +269,8 @@ if TB.name === :mpi
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
         # exchanges ∇U, U, r, H, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
         @test rounds == (7, 3)
-        # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
+        # budgets ~2x measured on 2 ranks, 4 threads (halo 320, U 10.0k, p 8.4k, flux 31k for the arguments of its
+        # launches, one copy per thread, Courant 176 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))
         dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
@@ -281,7 +282,7 @@ if TB.name === :mpi
         # the measured solves did Krylov work
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
-        @test a.flux <= 3_072 && a.courant <= 512
+        @test a.flux <= 49_152 && a.courant <= 512
         @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(m),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, 2)) isa TimeStepControl
     end

@@ -173,7 +173,7 @@ end
 function relative_residuals(R, e, dt, m)
     φ, ρ = e.unknown, _values(e.levels.term.flux, m)
     V, Δt = owned(m, m.cell_volume), dt isa Number ? dt : owned(m, dt)
-    content(x) = plain(sum(Broadcast.instantiate(Broadcast.broadcasted((ρ, x, V, Δt) -> abs2(ρ*x*V/Δt), ρ, owned(m, x), V, Δt))))
+    content(x) = isempty(V) ? zero(eltype(V)) : plain(sum(Broadcast.instantiate(Broadcast.broadcasted((ρ, x, V, Δt) -> abs2(ρ*x*V/Δt), ρ, owned(m, x), V, Δt))))
     n = length(e.stats)
     norms = global_sum([(sum(x -> plain(sum(abs2, owned(m, x))), g) for g ∈ solved_groups(R, n))...,
         (sum(content, g) for g ∈ solved_groups(φ, n))...], m)

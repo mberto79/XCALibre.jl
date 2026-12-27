@@ -72,7 +72,7 @@ function run_variant(; viscosity=(nu=nu,), wall_T, p_solver, iterations=30)
     )
     schemes = (
         U = Schemes(divergence=Upwind(), limiter=NoLimiter()),
-        p = Schemes(limiter=NoLimiter()),
+        p = Schemes(divergence=Upwind(), limiter=NoLimiter()),
         T = Schemes(divergence=Upwind()),
         k = Schemes(divergence=Upwind()),
         omega = Schemes(divergence=Upwind())

@@ -5,8 +5,10 @@ using XCALibre.Fields
 import XCALibre.Fields: exchange!
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: first_pass, last_pass, Removed08, BinaryState
-export Clock, StepData # defined with the Time terms that read them
+using XCALibre.ModelFramework: Removed08, BinaryState, model_name
+using XCALibre.TimeIntegration
+using XCALibre.TimeIntegration: TimeHistory
+import XCALibre.TimeIntegration: old, keep_rate!
 using XCALibre.Discretise
 import XCALibre.Discretise: patch_faces, received!, patch_values!, boundary_law, setup
 using XCALibre.Discretise: bind_data, reads, OtherSide, OnPatch, BoundaryFace, patch_data
@@ -29,9 +31,11 @@ import XCALibre.Solve: is_report_rank
 import XCALibre.Solve: owned
 
 include("Simulate_0_types.jl")
-include("Simulate_3_region.jl")
-include("Simulate_4_ranks.jl")
-include("Simulate_5_interfaces.jl")
-include("Simulate_6_ports.jl")
+include("Simulate_1_region.jl")
+include("Simulate_2_ranks.jl")
+include("Simulate_3_interfaces.jl")
+include("Simulate_4_ports.jl")
+include("Simulate_5_register.jl")
+include("Simulate_6_sources.jl")
 
 end

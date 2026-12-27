@@ -26,7 +26,6 @@ wall_patches = [:upperWall, :lowerWall]
 
 function run_les(turb; k_eq)
     model = Physics(
-        time = Transient(),
         flow = Incompressible(), material = Newtonian(nu = nu),
         turbulence = turb,
         domain = mesh_dev
@@ -52,8 +51,8 @@ function run_les(turb; k_eq)
         ]
     )
     sch = (U = Schemes(divergence=Upwind(), gradient=Gauss()),
-           p = Schemes(divergence=Upwind(), gradient=Gauss()))
-    ss(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), convergence=1e-7, atol=1e-5, rtol=0.0, relax=1.0)
+           p = Schemes(gradient=Gauss()))
+    ss(solver) = SolverSetup(solver=solver, atol=1e-5, rtol=0.0)
     sol = (U = ss(Bicgstab()), p = ss(Cg()))
     if k_eq
         bcs = merge(bcs, (k = [
@@ -66,11 +65,11 @@ function run_les(turb; k_eq)
         sol = merge(sol, (k = ss(Bicgstab()),))
     end
     BCs = bcs
-    runtime = Runtime(iterations=30, dt=δt)
+    time = Transient(dt=δt, iterations=30)
     config = Configuration(
-        solvers=sol, schemes=sch, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0, nut = 0.0, (k_eq ? (k = k_inlet,) : (;))...), time = Euler(), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
+        solvers=sol, schemes=sch, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0, nut = 0.0, (k_eq ? (k = k_inlet,) : (;))...), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(30), format = OpenFOAM()), workgroup = workgroup, progress = false, overwrite = true))
+    sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(30), format = OpenFOAM()), workgroup = workgroup, progress = false, overwrite = true))
 
     inlet = surface_average(sim, :U, :inlet)
     outlet = surface_average(sim, :U, :outlet)

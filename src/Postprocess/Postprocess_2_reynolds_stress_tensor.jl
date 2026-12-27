@@ -1,15 +1,8 @@
 export ReynoldsStress
 
-struct ReynoldsStress{F,T,T2,S,N} <: AbstractAccumulator
-    field::F
+struct ReynoldsStress <: AbstractAccumulator
+    field::Symbol
     name::String
-    mean::T
-    rs::T2
-    start
-    stop
-    every
-    weight::N
-    source::S
 end
 
 """
@@ -19,18 +12,15 @@ Reynolds stress tensor of the velocity `field` over the window `start` to `stop`
 or `nothing`), each time step weighted by its length (each iteration by one in steady runs). It is written with
 the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-function ReynoldsStress(field=:U; name="Reynolds_Stress", start=nothing, stop=nothing, every=nothing)
-    ReynoldsStress(_by_name(:ReynoldsStress, field), String(name), nothing, nothing, start, stop, every,
-        nothing, nothing)
-end
+ReynoldsStress(field=:U; name="Reynolds_Stress", schedule...) =
+    Recorded(ReynoldsStress(_by_name(:ReynoldsStress, field), String(name)); schedule...)
 
 fields(m::ReynoldsStress) = NamedTuple{(Symbol(m.name), Symbol(m.name, :_mean))}(
-    (FieldSpec(SymmetricTensorField; units=SI.velocity^2), FieldSpec(Like{_source(m)}; output=false)))
-_bound(m::ReynoldsStress, φ, region) = ReynoldsStress(m.field, m.name, shared_field(region, Symbol(m.name, :_mean)),
-    shared_field(region, Symbol(m.name)), m.start, m.stop, m.every, Ref(0.0), _vector_field(m, φ))
+    (FieldSpec(SymmetricTensorField; units=SI.velocity^2), FieldSpec(Like{m.field}; output=false)))
+roles(::ReynoldsStress) = (:rs, :mean)
+_source(m::ReynoldsStress, region) = _vector(m, invoke(_source, Tuple{Any,Any}, m, region))
 
-# weighted Welford update in one pass: rs' = rs + α((1 - α) d dᵀ - rs), d from the old mean
-function _accumulate!(RS::ReynoldsStress, α)
+function _accumulate!(RS::Bound{ReynoldsStress}, α)
     (; mean, rs, source) = RS
     b = 1 - α
     foreach_cell(mean.x) do i
@@ -47,6 +37,3 @@ function _accumulate!(RS::ReynoldsStress, α)
         end
     end
 end
-
-outputs(RS::ReynoldsStress) = (RS.name => RS.rs,)
-accumulated_fields(m::ReynoldsStress) = (Symbol(m.name) => m.rs, Symbol(m.name, :_mean) => m.mean)

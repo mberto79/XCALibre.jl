@@ -10,16 +10,16 @@ domain = UNV2D_mesh(joinpath(grids_dir, "backwardFacingStep_10mm.unv"), scale=0.
 
 function flow(p)
     speed, nu = p
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(; nu); domain)
+    model = Physics(flow=Incompressible(), material=Newtonian(; nu); domain)
     boundaries = (
         U = [Dirichlet(:inlet, [speed, 0.0, 0.0]), Zerogradient(:outlet), Wall(:wall, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0])],
         p = [Zerogradient(:inlet), Dirichlet(:outlet, 0.0), Wall(:wall), Wall(:top)])
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=0.7, rtol=1e-2),
-        p = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=0.3, rtol=1e-3))
+        U = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=1e-2),
+        p = SolverSetup(solver=Cg(), relax=0.3, rtol=1e-3))
     config = Configuration(; solvers, boundaries, schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), initial=(U=[speed, 0.0, 0.0], p=0.0))
     # a run with derivatives stops when they have converged too
-    Simulation(model, config; runtime=Runtime(iterations=3000), output=nothing, value_type=eltype(p))
+    Simulation(model, config; time=Steady(iterations=3000, stop_when=Converged(1e-8)), output=nothing, value_type=eltype(p))
 end
 
 quietly(f) = redirect_stdout(f, devnull) # without the log of each run

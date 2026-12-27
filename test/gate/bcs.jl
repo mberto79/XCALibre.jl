@@ -1,9 +1,11 @@
 # Boundary conditions: the contract (test_bc over every kind), physical constraints, NeumannFunction, Robin,
 # InletOutlet, a BC with host data, DirichletFunction face values and flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir
+using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 using InteractiveUtils
 
-tight(solver, relax; kw...) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-15, relax,
+tight(solver, relax; kw...) = SolverSetup(; solver, relax,
     rtol=1e-8, atol=1e-12, itmax=2000, kw...)
 
 const BP = XCALibre.Discretise.BoundPatch
@@ -25,11 +27,12 @@ cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
     ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
 solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
-read_by(bc) = bc isa ExternalWall ? solid_fields(CT_MESH) : (;)
+read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
-# every built-in kind but the periodic pair (its own bodies until stage 12), on the patch test_bc puts it on
+# every built-in kind but the periodic pair , on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
-    FixedTemperature(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
+    Dirichlet(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
+    FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
     Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
@@ -56,7 +59,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     bcs = bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Zerogradient(:bottom),
         Zerogradient(:top)], k=[KWallFunction(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]), CT_MESH)
     @test_throws "bind_data" Grad(VectorField(CT_MESH); mesh=CT_MESH, bcs=bcs.U)
-    @test_throws "Production(Pk)" XCALibre.Discretise.check_cell_sources(bcs.k, (Source(ScalarField(CT_MESH)),), CT_MESH, :k)
+    @test_throws "Production(S)" XCALibre.Discretise.check_cell_sources(bcs.k, (Source(ScalarField(CT_MESH)),), CT_MESH, :k)
     @test isempty(filter(a -> first(a).name ∈ (:lower, :lower_bounded), Test.detect_ambiguities(XCALibre.Discretise)))
     # conditions bind in patch order, so those of several fields pair patch by patch
     @test map(patch_index, bind_patches((p=[Zerogradient(:top), Zerogradient(:left), Zerogradient(:bottom),
@@ -72,8 +75,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     mdotf = FaceScalarField(m)
     bcs = specialise(bind_data(bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
         Symmetry(:bottom), Zerogradient(:top)],), m), (; U, mdotf), m).U, U, m, :U)
-    eqn = (Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
-        VectorEquation(m)
+    eqn = ModelEquation(Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m)), VectorEquation(m))
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
         eqn.equation.bx, XDir(), 0.0)
@@ -158,11 +160,13 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        p_term = (t = Laplacian{Linear}(pressure_flux, phi); XCALibre.ModelFramework.Operator(t.flux, t.phi, 1.0, t.type))
-        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
+        p_eqn = Equation(Laplacian(pressure_flux, phi) == 0; name=:p, mesh, bcs=(extrapolated,), schemes=Schemes(),
+            solver=SolverSetup(solver=Cg(), preconditioner=Jacobi()), relaxation=FieldRelaxation())
+        copyto!(p_eqn.method.reference, previous)
+        add_flux!(corrected_flux, p_eqn; fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
         @test corrected_flux[fID] ≈ expected_correction
         initialise!(corrected_flux, 0.0)
-        add_flux!(corrected_flux, p_term, mesh, (extrapolated,), 0.0; previous, fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
+        add_flux!(corrected_flux, p_eqn; fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
         @test iszero(corrected_flux[fID])
 
         mdot = FaceScalarField(mesh)
@@ -244,7 +248,7 @@ end
 # -∇·∇φ = 0 assembled with BCs and solved directly
 function nf_laplace(mesh, BCs; time)
     T = ScalarField(mesh)
-    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
+    model = ModelEquation(-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, model, (T,))
     apply_boundary_conditions!(mesh, model, BCs, nothing, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
@@ -263,12 +267,12 @@ const NF_MESH = test_mesh_2d(8, 8)
 # steady channel on the unit square: inlet Uin, wall bottom; flow cells (U, p)
 function nf_channel(tb, Uin, Uout, pin, Utop; iterations=40)
     m = backend_mesh(tb, NF_MESH)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=0.1), domain=m)
-    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-12, atol=1e-15)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), relax=relax, rtol=1e-12, atol=1e-15)
     boundaries = (U=[Uin isa AbstractBoundary ? Uin : DirichletFunction(:left, Uin), Uout, Wall(:bottom, [0.0, 0.0, 0.0]), Utop],
         p=[pin, Dirichlet(:right, 0.0), Wall(:bottom), Zerogradient(:top)])
     config = Configuration(; solvers=(U=s(0.8), p=s(0.3)), schemes=(U=Schemes(divergence=Upwind()), p=Schemes()), boundaries)
-    flow_cells(tb, run!(Simulation(model, config; runtime=Runtime(; iterations), output=nothing)))
+    flow_cells(tb, run!(Simulation(model, config; time=Steady(; iterations, stop_when=Converged(1e-15)), output=nothing)))
 end
 
 @testset "NeumannFunction" begin
@@ -476,7 +480,7 @@ const ROBIN_LIMITS = (
 function robin_equation(mesh, bcs, terms; fields=(;))
     bcs = XCALibre.Discretise.bind_data(bind_patches((T=bcs,), mesh), fields, mesh).T
     T = ScalarField(mesh)
-    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
+    eqn = ModelEquation(terms(T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, eqn, (T,); clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
     eqn.equation
@@ -487,9 +491,9 @@ const ROBIN_MESH = test_mesh_2d(8, 8) # orthogonal, as the assembled-matrix rows
 # steady conduction with T boundary conditions `bcs`
 function robin_conduction(tb, bcs)
     m = backend_mesh(tb, ROBIN_MESH)
-    model = Physics(time=Steady(), material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0), energy=Conduction(), domain=m)
+    model = Physics(material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0), energy=Conduction(), domain=m)
     config = Configuration(solvers=(T=tight(Cg(), 1.0),), schemes=(T=Schemes(),), boundaries=(T=bcs,), initial=(T=15.0,))
-    host_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing))[:T])
+    host_cells(tb, m, run!(Simulation(model, config; time=Steady(iterations=2, stop_when=Converged(1e-15)), output=nothing))[:T])
 end
 
 @testset "Robin" begin
@@ -596,12 +600,12 @@ dff_uerr(v) = norm(SVector(v[1] - v[4], v[2] - v[5], v[3] - v[6]))
 # channel run (PISO or SIMPLE): (mass flux, Uin⋅S) at the inlet cells
 function dff_flux(tb, Uin, pout; transient)
     m = backend_mesh(tb, DFF_MESH)
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=0.05), domain=m)
-    s(relax) = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-12, relax=relax, rtol=1e-10, atol=1e-14)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=0.05), domain=m)
+    s(relax) = SolverSetup(solver=Bicgstab(), relax=relax, rtol=1e-10, atol=1e-14)
     config = Configuration(solvers=(U=s(transient ? 1.0 : 0.7), p=s(transient ? 1.0 : 0.3)),
         schemes=(U=Schemes(), p=Schemes()), boundaries=dff_bcs(Uin, pout))
-    runtime = transient ? Runtime(iterations=5, dt=0.01) : Runtime(iterations=20)
-    sim = run!(Simulation(model, config; runtime, output=nothing))
+    time = transient ? Transient(dt=0.01, iterations=5) : Steady(iterations=20, stop_when=Converged(1e-15))
+    sim = run!(Simulation(model, config; time, output=nothing))
     mdot, fc = Array(sim.algorithm.mdotf.values), Array(m.face_centre)
     area, normal = Array(m.face_area), Array(m.face_normal)
     patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
@@ -634,15 +638,15 @@ const BA_WORKGROUPS = (1, 3, 16, AutoTune())
 
 function ba_steady(workgroup, iterations)
     mesh = test_mesh_2d(24, 8; lengths=(0.06, 0.02), jitter=0.1)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
     boundaries = (
         U=[Dirichlet(:left, [0.5, 0.0, 0.0]), Extrapolated(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Symmetry(:top)],
         p=[Extrapolated(:left), Dirichlet(:right, 0.0), Extrapolated(:bottom), Symmetry(:top)])
-    solvers = (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.8, rtol=1e-1),
-        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-10, relax=0.2, rtol=1e-2))
+    solvers = (U=SolverSetup(solver=Bicgstab(), relax=0.8, rtol=1e-1),
+        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), relax=0.2, rtol=1e-2))
     config = Configuration(; algorithm=SIMPLE(ncorrectors=1), solvers, boundaries, initial=(U=[0.5, 0.0, 0.0], p=0.0),
         schemes=(U=Schemes(divergence=Linear()), p=Schemes(gradient=LeastSquares())))
-    sim = run!(Simulation(model, config; runtime=Runtime(; iterations), output=nothing, workgroup))
+    sim = run!(Simulation(model, config; time=Steady(; iterations, stop_when=Converged(1e-15)), output=nothing, workgroup))
     (copy(sim[:U].x.values), copy(sim[:U].y.values), copy(sim[:p].values)),
         [copy(getproperty(sim.log, k).initial_residual) for k ∈ (:Ux, :Uy, :p)]
 end
@@ -741,12 +745,12 @@ end
 function periodic_couette(tb)
     mesh = test_mesh_2d(16, 16)
     m = backend_mesh(tb, mesh; periodic_patches=[(:left, :right)])
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=m)
     boundaries = (U=[Periodic(:left, :right), Wall(:bottom, [0.0, 0.0, 0.0]), Dirichlet(:top, [1.0, 0.0, 0.0])],
         p=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)])
     config = Configuration(; algorithm=SIMPLE(pref=0.0), solvers=(U=tight(Bicgstab(), 0.8), p=tight(Cg(), 0.2)),
         schemes=(U=Schemes(divergence=Linear()), p=Schemes()), boundaries)
-    flow_cells(tb, run!(Simulation(model, config; runtime=Runtime(iterations=300), output=nothing)))
+    flow_cells(tb, run!(Simulation(model, config; time=Steady(iterations=300, stop_when=Converged(1e-15)), output=nothing)))
 end
 
 # the serial run is the reference: nothing to compare on the CPU

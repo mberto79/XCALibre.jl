@@ -41,6 +41,10 @@ end
 # family shows the device or distributed path matches)
 on_device(rows, keep) = TB.name === :cpu ? rows : [rows[i] for i ∈ keep]
 
+# the `time` of a run: steady without `dt`
+run_time(; iterations, dt=nothing, scheme=Euler(), outer_loops=1, tolerance=4e-10, stop_when=Converged(tolerance)) =
+    isnothing(dt) ? Steady(; iterations, stop_when) : Transient(scheme; dt, iterations, outer_loops)
+
 # one boundary condition per patch of the host mesh, made by bc(patch name)
 patch_bcs(mesh, bc) = [bc(b.name) for b ∈ mesh.boundaries]
 

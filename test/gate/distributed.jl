@@ -2,10 +2,12 @@
 # one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
 # and failures on some ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, 3 ranks): test/distributed.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: DistributedScalarField, DistributedVectorField, Partition, HaloExchange, halo_exchange!, partition_cells, extract_subdomain,
+    check_ghosts, pdot, pnorm, pmean
+using XCALibre.Mesh: _mesh_dim
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!
-import XCALibre.Solvers: correct_mass_flux!
 
 rank() = D.MPI.Comm_rank(TB.comm)
 nranks() = D.MPI.Comm_size(TB.comm)
@@ -245,7 +247,7 @@ if TB.name === :mpi
     end
 
     alloc(f) = (f(); @allocated f())
-    ksp_state(eqn) = (s = eqn.seam.solver; L = Main.PETSc.LibPETSc;
+    ksp_state(eqn) = (s = eqn.method.seam.solver; L = Main.PETSc.LibPETSc;
         (Int(L.KSPGetConvergedReason(s.petsclib, s.ksp)), Int(L.KSPGetIterationNumber(s.petsclib, s.ksp))))
 
     @testset "SIMPLE: residuals rank-invariant, ghosts, exchange rounds, hot-path allocations and inference" begin
@@ -265,20 +267,22 @@ if TB.name === :mpi
         (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
         U, p = sim[:U], sim[:p]
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
-        # exchanges ∇U, U, rD with Hv, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
-        @test rounds == (6, 3)
-        # budgets ~2x measured on 2 ranks, 4 threads (halo 384, U 14.8k, p 5.9k, flux 1.6k, Courant 272 bytes);
+        # exchanges ∇U, U, r, H, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
+        @test rounds == (7, 3)
+        # budgets ~2x measured on 2 ranks, 4 threads (halo 320, U 10.0k, p 8.4k, flux 31k for the arguments of its
+        # launches, one copy per thread, Courant 176 bytes);
         # halo and solve terms scale per neighbour
         np = max(1, length(m.procs))
         dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
+        dtc.courant.read = true
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            flux=alloc(() -> correct_mass_flux!(mdotf, p_eqn, cfg.boundaries.U)),
+            flux=alloc(() -> add_flux!(mdotf, p_eqn; fixed=cfg.boundaries.U)),
             courant=alloc(() -> update_time_step!(dtc, model, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work
         @test all(s -> s[1] > 0 && s[2] > 0, (ksp_state(U_eqn), ksp_state(p_eqn)))
         @test a.halo <= 768np && a.U <= 24_576 + 6_144np && a.p <= 8_192 + 4_096np
-        @test a.flux <= 3_072 && a.courant <= 512
+        @test a.flux <= 49_152 && a.courant <= 512
         @test (@inferred solve!(U_eqn, -∇p)) isa NTuple{_mesh_dim(m),SolveStats{Float64}} && (@inferred solve!(p_eqn)) isa SolveStats{Float64}
         @test (@inferred update_time_step!(dtc, model, 2)) isa TimeStepControl
     end
@@ -287,7 +291,8 @@ if TB.name === :mpi
         ref = run!(bound(mrf(SERIAL; iterations=N)))
         sim = run!(bound(mrf(TB; iterations=N)))
         m, ms = sim.region.domain, ref.region.domain
-        @test gather_cells(TB, m, m.cell_group) == ms.cell_group && check_ghosts(m, sim[:U]) == 0
+        @test gather_cells(TB, m, m.cell_group) == ms.cell_group
+        @test all(f -> !(f isa Union{ScalarField,VectorField}) || check_ghosts(m, f) == 0, values(sim.region.fields))
         @test maxdiff(host_cells(TB, m, sim[:U]), host_cells(SERIAL, ms, ref[:U])) <= 1e-6*scale(host_cells(SERIAL, ms, ref[:U]))
     end
 

@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_harmonic!, face_flux!, flux!
+export interpolate!, interpolate_harmonic!, interpolate_weighted!, face_flux!, flux!
 export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
@@ -44,11 +44,9 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
-function interpolate!(v::FaceView)
-    _face_values!(v.mesh, v.result, v.field, Linear(), nothing, nothing)
-    correct_boundaries!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
-    nothing
-end
+interpolate!(v::FaceView) = interpolate!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
+
+Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
 
 # the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
 Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =
@@ -88,6 +86,7 @@ end
 
 """
     interpolate!(mesh, φf, φ)
+    interpolate!(mesh, φf, φ, bcs, time)
     interpolate!(mesh, φf, φ, scheme, flux; grad=nothing)
     interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
 
@@ -95,9 +94,13 @@ Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` gi
 `scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
 the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
 `requires` it. Interior faces and the face pairs of `mesh.connections` take the scheme's value. Boundary
-faces take the values of `bcs` at `time`, or the cell value without them. `interpolate!(mesh, φf, φ)` is linear.
+faces take the values of `bcs` at `time`, or the cell value without them. Without a scheme it is linear.
 """
 interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing)
+function interpolate!(mesh::AbstractMesh, phif, phi, bcs::Union{Tuple,Nothing,Pointwise}, time)
+    _face_values!(mesh, phif, phi, Linear(), nothing, nothing)
+    correct_boundaries!(mesh, phif, phi, bcs, time)
+end
 # the face value of a constant is the constant, set at bind
 interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
@@ -164,6 +167,10 @@ end
 interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField) = face_term!(mesh, phif, _harmonic, phi; partner=identity)
 # in series over the two distances to the face, w that of N over their sum
 @inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; w = face.weight; (a*b)/(w*a + (1 - w)*b))
+
+# (w_P φ_P + w_N φ_N)/(w_P + w_N), zero where the cell weights `w` vanish
+interpolate_weighted!(mesh, phif::FaceScalarField, phi, w) = face_term!(mesh, phif, _weighted, phi, w; partner=identity)
+@inline _weighted(face, φ, w) = ((; P, N) = face; (φ[P]*w[P] + φ[N]*w[N])/(w[P] + w[N] + eps(typeof(w[P]))))
 
 # NEW SECTION: the flux of face values
 

@@ -270,8 +270,9 @@ momentum), `solver=Richardson()` for plain V-cycles.
 - `smoother`: `Jacobi()`, `Chebyshev()`, `GaussSeidel()`, `SymGaussSeidel()`, `SOR(ω)`, `SSOR(ω)`
 - `sweeps`: `n`, `(pre, post)` or [`Sweeps`](@ref); defaults to 2 for `Jacobi()`, 1 otherwise
 - `coarsest`: stop coarsening once a level has at most this many rows
-- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves; the
-  aggregates and interpolation are kept while the sparsity pattern is unchanged
+- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves, those of
+  one stage of a time step of an equation of diffusion alone (a pressure) counting once;
+  the aggregates and interpolation are kept while the sparsity pattern is unchanged
 - `native`: [`NativeAMG`](@ref) settings used on serial meshes only
 
 A serial mesh runs XCALibre's own AMG; a distributed mesh runs PETSc's GAMG with the same coarsening
@@ -395,15 +396,14 @@ end
 
 Adapt.@adapt_structure AMGLevel
 
-mutable struct AMGCPUCoarseLevel{MA,MC,MI,VX,LUF,QRF}
+mutable struct AMGCPUCoarseLevel{MA,MC,MI,VX,LUF}
     A::MA
     Acsc::MC
     csc_nzval_index::MI
     rhs::VX
     x::VX
     lu_factor::LUF
-    qr_factor::QRF
-    use_qr::Bool
+    shift::Float64 # added to the diagonal of `Acsc`, see `_coarse_lu!`
 end
 
 mutable struct AMGHierarchy{LD,LH,CC,B,RP,CP} <: AbstractAMGHierarchy
@@ -474,20 +474,14 @@ function _empty_amg_level(backend, ::Type{T}, ::Type{TI}=Int) where {T,TI}
     return AMGLevel(A, P, R, diag, invdiag, diag_index, rhs, x, tmp, direction, aggregate_ids, zero(T), 0, false)
 end
 
-function _placeholder_lu_qr(::Type{T}) where {T}
-    A = sparse([1], [1], [one(T)], 1, 1)
-    return lu(A), qr(A)
-end
-
 function _empty_cpu_coarse_level(::Type{T}, ::Type{TI}=Int) where {T,TI}
     TC = _coarse_direct_eltype(T)
-    lu_factor, qr_factor = _placeholder_lu_qr(TC)
     A = AMGMatrixCSR(TI[1, 1], TI[], T[], 1, 1)
     Acsc = sparse([1], [1], [one(TC)], 1, 1)
     csc_nzval_index = Int[]
     rhs = zeros(TC, 1)
     x = zeros(TC, 1)
-    return AMGCPUCoarseLevel(A, Acsc, csc_nzval_index, rhs, x, lu_factor, qr_factor, false)
+    return AMGCPUCoarseLevel(A, Acsc, csc_nzval_index, rhs, x, lu(Acsc), 0.0)
 end
 
 function _empty_hierarchy(backend, ::Type{T}, ::Type{TS}=T, ::Type{TI}=Int) where {T,TS,TI}

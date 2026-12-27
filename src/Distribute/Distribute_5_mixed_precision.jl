@@ -43,13 +43,13 @@ restore_state!(s::MixedPETScSolver, data::NamedTuple) = restore_state!(s.petsc, 
 
 # as Solve.mixed_solve!: corrections until the global residual meets rtol, a single one unless rtol is
 # below what Float32 attains; returns the total iterations and whether the target was met
-function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component; fresh=true) where E
+function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, component; fresh=true, renew=fresh) where E
     s = deqn.solver
     if _inner_rtol(s) == s.rtol
-        _, its = _correct!(deqn, result, component, nothing)
+        _, its = _correct!(deqn, result, component, nothing; renew)
         return its, iszero(its) || pconverged(s.petsc)
     end
-    rnorm, iterations = _correct!(deqn, result, component, 0.0)
+    rnorm, iterations = _correct!(deqn, result, component, 0.0; renew)
     target = Solve._stop_target(s.atol, s.rtol, rnorm)
     for _ ∈ 2:Solve.MAX_REFINEMENTS
         rnorm, its = _correct!(deqn, result, component, target)
@@ -69,7 +69,7 @@ _inner_rtol(s::MixedPETScSolver) = max(s.rtol, Solve._attainable_rtol(MixedF32()
 # one correction unless the global ‖D⁻¹(b - Ax)‖ meets target (`nothing`: the setup's own), stopping
 # where the serial correction does; returns that norm and the iterations of the correction. Ghosts are
 # refreshed first since r = b - Ax reads them
-function _correct!(deqn, result, component, target; solve=true)
+function _correct!(deqn, result, component, target; solve=true, renew=true)
     s, eqn = deqn.solver, deqn.eqn
     values = result.values
     exchange!(deqn.mesh, result)
@@ -77,10 +77,11 @@ function _correct!(deqn, result, component, target; solve=true)
     launch!(Solve._mixed_residual!, s.n_owned,
         s.r, s.w, s.nzval, _rowptr(A), _colval(A), _nzval(A), eqn.equation.diag_nz, values, _b(eqn, component))
     rnorm = sqrt(MPI.Allreduce(Float64(sum(abs2, s.w)), +, _comm(deqn)))
-    (!solve || Solve._skips_correction(rnorm, target, s)) && return rnorm, 0
+    solve || return rnorm, 0
+    Solve._skips_correction(rnorm, target, s) && (renew && owe_renewal!(s.petsc); return rnorm, 0)
     fill!(s.d, zero(eltype(s.d)))
     # PETSc keeps the matrix between corrections of one solve; s.r stays its right-hand side
-    (isnothing(target) || iszero(target)) && passemble!(s.petsc, s.nzval, s.r)
+    (isnothing(target) || iszero(target)) && passemble!(s.petsc, s.nzval, s.r; renew)
     atol_c, rtol_c = Solve._correction_tol(s.atol, _inner_rtol(s), target, rnorm)
     pset_tolerances!(s.petsc, atol_c, rtol_c, Solve._stop_target(atol_c, rtol_c, rnorm))
     psolve!(s.petsc, s.d)

@@ -48,6 +48,9 @@ const TIERS = [
         "cases/test_2d_multiphase_mixture.jl",
         "cases/test_2d_EFM.jl",
     ],
+    "examples" => [
+        "examples.jl",
+    ],
     "gate" => [
         "gate/tier.jl",
     ],

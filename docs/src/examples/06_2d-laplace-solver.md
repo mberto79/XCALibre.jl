@@ -43,7 +43,6 @@ backend = CPU() # CUDABackend() on NVIDIA GPUs
 mesh_dev = adapt(backend, mesh)
 
 model = Physics(
-    time = Steady(),
     material = ConductingSolid(rho = 7850.0, cp = 480.0, kappa = 10.0),
     energy = Conduction(),
     domain = mesh_dev
@@ -63,8 +62,6 @@ BCs = (
 
 solvers = (T = SolverSetup(
     solver         = Cg(),
-    preconditioner = Jacobi(),
-    convergence    = 1e-8,
     relax          = 0.8,
     rtol           = 1e-4,
     atol           = 1e-5
@@ -72,7 +69,7 @@ solvers = (T = SolverSetup(
 
 schemes = (T = Schemes(laplacian = Corrected()),)
 
-runtime = Runtime(iterations=10)
+time = Steady(iterations=10)
 
 config = Configuration(
     solvers=solvers,
@@ -82,7 +79,7 @@ config = Configuration(
 
 GC.gc(true)
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10))))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(10))))
 
 ```
 # Results
@@ -135,7 +132,6 @@ The following settings were changed for this configuration with temperature-depe
 grid = "finer_mesh_laplace.unv"
 
 model = Physics(
-    time = Transient(),
     material = ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...),
     energy = Conduction(),
     domain = mesh_dev

@@ -32,7 +32,6 @@ k_inlet = 0.723
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
     # turbulence = KOmega(),
@@ -102,54 +101,32 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind()),
-    y = Schemes(),
+    p = Schemes(),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.7,
         rtol = 1e-2
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        # preconditioner = DILU(), # CPU Only
-        convergence = 1e-8,
         relax       = 0.3,
         rtol = 1e-3,
         itmax = 4000
     ),
-    y = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
-        rtol = 1e-2,
-        relax       = 0.7,
-        itmax = 5000
-    ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # DILU Jacobi
-        convergence = 1e-8,
         relax       = 0.6,
         rtol = 1e-2
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = 1e-8,
         relax       = 0.6,
         rtol = 1e-2
     )
 )
 
-runtime = Runtime(iterations=5000)
+time = Steady(iterations=5000, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -157,4 +134,4 @@ config = Configuration(
 
 GC.gc()
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 36.90k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup)) # 36.90k allocs

@@ -1,15 +1,15 @@
 """
     conduction_case(; transient=true, mesh=test_mesh_2d(8, 8), iterations=3)
 
-A small heat-conduction case, `(model, config, (; runtime, output))`, the arguments of `Simulation`, built
+A small heat-conduction case, `(model, config, (; time, output))`, the arguments of `Simulation`, built
 afresh on each call: `T` fixed on the left and bottom patches, zero gradient on the others; no files written.
 For [`test_algorithm`](@ref) of an algorithm built on `:energy`.
 """
 function conduction_case(; transient=true, mesh=test_mesh_2d(8, 8), iterations=3)
-    model = Physics(time=transient ? Transient() : Steady(), material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0),
+    model = Physics(material=ConductingSolid(kappa=10.0, cp=500.0, rho=8000.0),
         energy=Conduction(), domain=mesh)
     T = [Dirichlet(:left, 10.0), Zerogradient(:right), Dirichlet(:bottom, 20.0), Zerogradient(:top)]
-    solvers = (T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0, rtol=1e-4, atol=1e-10),)
+    solvers = (T=SolverSetup(preconditioner=Jacobi(), rtol=1e-4, atol=1e-10),)
     model, Configuration(; solvers, schemes=(T=Schemes(laplacian=Corrected()),), boundaries=(; T)),
         _keywords(iterations, transient ? 0.1 : nothing)
 end
@@ -17,29 +17,27 @@ end
 """
     cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
 
-A small lid-driven cavity, `(model, config, (; runtime, output))`, laminar and incompressible, built afresh on
+A small lid-driven cavity, `(model, config, (; time, output))`, laminar and incompressible, built afresh on
 each call: the top patch moves at 1 m/s. For [`test_algorithm`](@ref) of an algorithm built on `:flow`,
 and [`test_model`](@ref) of `models` that read the flow (each field they solve is 1 on the left
 wall, zero-gradient on the others).
 """
 function cavity_case(; transient=false, mesh=test_mesh_2d(8, 8), iterations=3, models=())
-    model = Physics(time=transient ? Transient() : Steady(), flow=Incompressible(), material=Newtonian(nu=1e-2),
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-2),
         domain=mesh, models=models)
     own = _model_numerics(models, mesh)
     boundaries = (U=[Wall(:left, [0.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]), Wall(:bottom, [0.0, 0.0, 0.0]),
             Wall(:top, [1.0, 0.0, 0.0])],
         p=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top)], own.boundaries...)
     solvers = (
-        U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.8,
-            rtol=1e-3),
-        p=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=transient ? 1.0 : 0.2,
-            rtol=1e-3), own.solvers...)
+        U=SolverSetup(preconditioner=Jacobi(), relax=transient ? 1.0 : 0.8, rtol=1e-3),
+        p=SolverSetup(preconditioner=Jacobi(), relax=transient ? 1.0 : 0.2, rtol=1e-3), own.solvers...)
     schemes = (U=Schemes(divergence=Linear()), p=Schemes(), own.schemes...)
     model, Configuration(; solvers, schemes, boundaries), _keywords(iterations, transient ? 0.01 : nothing)
 end
 
 # the keywords of `Simulation` of a test case: its run length, no files
-_keywords(iterations, dt) = (runtime=Runtime(; iterations, dt), output=nothing)
+_keywords(iterations, dt) = (time=isnothing(dt) ? Steady(; iterations, stop_when=Converged(1e-8)) : Transient(; dt, iterations), output=nothing)
 
 """
     test_algorithm(algorithm, case; outer_loops=(1,))
@@ -50,6 +48,7 @@ returns fresh arguments of `Simulation`, `(model, config, keywords)`, on each ca
 
 - `built_on` and `slots` are declared; `setup` binds on the case (it returns a `NamedTuple`);
 - `run!` ends at the iteration limit or converged, with finite residuals in the log;
+- the gradients it keeps for its readers (`kept!`) are those of the fields at the end of the run;
 - driving the same case with `start_run!`, `step!` and `finish!` gives the fields of `run!` bit
   for bit, so the algorithm keeps no state outside its bound parts and the clock.
 
@@ -69,6 +68,7 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
                 @test sim.status ∈ (:max_iterations, :converged)
                 @test !isempty(sim.log.names)
                 @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
+                @test all(_is_current, (g for g ∈ values(sim.region.cache) if g isa Grad && g.kept[]))
                 sim2 = start_run!(_simulation(case, algorithm, n))
                 while sim2.status === :running
                     step!(sim2)
@@ -92,10 +92,17 @@ bound((model, config, keywords); kw...) = Simulation(model, config; keywords...,
 # the case run by `algorithm` with `outer_loops` passes
 function _simulation(case, algorithm, outer_loops)
     model, config, kw = case()
-    bound((model, @set(config.algorithm = algorithm), @set(kw.runtime.control.outer_loops = outer_loops)))
+    bound((model, @set(config.algorithm = algorithm), _with_passes(kw, outer_loops)))
 end
 
-_arrays(f::Union{AbstractScalarField,AbstractVectorField}) = map(_host, Fields.arrays(f))
+_with_passes(kw, n) = kw.time isa Transient ? @set(kw.time.outer_loops = n) : kw
+
+function _is_current(∇φ)
+    kept = map(copy, _arrays(∇φ.result))
+    grad!(∇φ)
+    all(((a, b),) -> isapprox(a, b; rtol=1e-10, atol=1e-10), zip(kept, _arrays(∇φ.result)))
+end
+_arrays(f::Union{AbstractScalarField,AbstractVectorField,AbstractTensorField}) = map(_host, Fields.arrays(f))
 _arrays(f) = f
 _host(v::AbstractArray) = Array(v)
 _host(v) = v # a constant

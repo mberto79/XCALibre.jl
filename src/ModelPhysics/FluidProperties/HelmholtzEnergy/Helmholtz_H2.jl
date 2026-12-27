@@ -207,8 +207,7 @@ end
 
 ### NORMAL HYDROGEN
 
-function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
-    constants = HelmholtzFluidConstants(
+helmholtz_constants(::H2, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(33.145), # T_c (K)
         F(15.508e3), # rho_c (mol/m^3)
         F(8.314472), # R_univ (J/mol K)
@@ -261,17 +260,11 @@ function EOS_wrapper_H2(fluid::H2, T::F, pressure::F) where F <:Real
         F(2.5) # Fluid dependent density guess multiplier to get liquid function
     )
 
-    EOS_wrapper(fluid, T, pressure, constants)
-    
-end
-
 
 
 ### PARAHYDROGEN
 
-function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <:Real
-
-    constants = HelmholtzFluidConstants(
+helmholtz_constants(::H2_para, ::Type{F}) where F<:Real = HelmholtzFluidConstants(
         F(32.938),      # T_c
         F(15.538e3),    # rho_c, multiplied by e3 for convenience
         F(8.314472),    # R_univ
@@ -315,7 +308,3 @@ function EOS_wrapper_H2(fluid::H2_para, T::F, pressure::F) where F <:Real
         F(7042.0),  # p_triple
         F(2.5)      # Fluid dependent density guess multiplier to get liquid function
     )
-
-    EOS_wrapper(fluid, T, pressure, constants)
-    
-end

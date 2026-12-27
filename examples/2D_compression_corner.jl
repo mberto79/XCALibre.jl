@@ -30,7 +30,6 @@ Umag = M*a
 velocity = [Umag, 0.0, 0.0]
 
 model = Physics(
-    time = Steady(),
     flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     energy = SensibleEnthalpy(Tref=Tref, T_limits=(800.0, 3000.0)),
     # energy = InternalEnergy(Tref=Tref),
@@ -50,8 +49,8 @@ boundaries = (
             Zerogradient(:top),
             Slip(:wall)
         ],
-        he = [
-            FixedTemperature(:inlet, temp),
+        T = [
+            Dirichlet(:inlet, temp),
             Zerogradient(:outlet),
             Zerogradient(:top),
             Slip(:wall)
@@ -62,26 +61,18 @@ atol = 1e-15
 rtol = 1e-1
 solvers = (
     U = SolverSetup(
-        solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-10,
         relax = 0.7,
         rtol = rtol,
         atol = atol
     ),
     p = SolverSetup(
         solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-10,
         relax = 0.3,
-        limit = (0.1*pressure, 5*pressure),
         rtol = rtol,
         atol = atol
     ),
-    he = SolverSetup(
+    T = SolverSetup(
         solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-10,
         relax = 0.3,
         rtol = rtol,
         atol = atol
@@ -92,15 +83,15 @@ divergence = Upwind() # Bounded(Upwind())
 schemes = (
     U = Schemes(divergence=divergence),
     p = Schemes(divergence=Upwind()),
-    he = Schemes(divergence=divergence)
+    T = Schemes(divergence=divergence)
 )
 
-runtime = Runtime(iterations=10000)
+time = Steady(iterations=10000, stop_when=Converged(1e-10))
 
 config = Configuration(;
-    solvers, schemes, boundaries, initial = (U = velocity, p = pressure, T = temp))
+    algorithm = CSIMPLE(p_limits=(0.1*pressure, 5*pressure)), solvers, schemes, boundaries, initial = (U = velocity, p = pressure, T = temp))
 
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = VTK()), workgroup = workgroup))

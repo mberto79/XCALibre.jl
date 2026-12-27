@@ -15,7 +15,6 @@ noSlip = [0.0, 0.0, 0.0]
 nu = 1e-3
 
 model = Physics(
-    time=Transient(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     domain=mesh_dev
 )
@@ -39,15 +38,10 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver=Bicgstab(),
-        preconditioner=Jacobi(),
-        convergence=1e-7,
-        relax=1.0,
         rtol=0.0,
         atol=1e-6
     ),
     p = SolverSetup(
-        solver=Cg(), # Richardson() for repeated V-cycles without Krylov acceleration
         # SmoothedAggregation(threshold=0.05): fewer iterations on anisotropic (boundary-layer)
         # pressure matrices; the default Pairwise() is cheaper to build and lighter on memory
         preconditioner=AMG(SmoothedAggregation(threshold=0.05);
@@ -58,8 +52,6 @@ solvers = (
             # instead of storing it: less memory, more work per V-cycle
             native=NativeAMG(coarse=Smoothed(Jacobi(); sweeps=30))  # default: Direct()
         ),
-        convergence=1e-7,
-        relax=1.0,
         itmax=1000,
         # rtol=1e-4,
         rtol=0.0,
@@ -72,8 +64,8 @@ schemes = (
     p = Schemes(gradient=Gauss())
 )
 
-runtime = Runtime(iterations=1000, dt=0.0025)
-config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0), time = BDF2())
+time = Transient(BDF2(); dt=0.0025, iterations=1000)
+config = Configuration(solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(50)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(50)), workgroup = workgroup))

@@ -1,5 +1,5 @@
 export AbstractFlow, AbstractIncompressible, AbstractCompressible, AbstractMultiphase
-export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation
+export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation, carrier, transport
 
 """
     AbstractFlow <: AbstractModel
@@ -29,15 +29,21 @@ struct WeaklyCompressible <: AbstractCompressible end
 """
     Compressible()
 
-Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure.
+Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure. The pressure
+equation of a pressure-based algorithm convects `p`: from Mach numbers of about 0.7, give `p` a scheme with
+`divergence=Upwind()`.
 """
 struct Compressible <: AbstractCompressible end
+
+# whether the mass flux changes with the pressure, so that the pressure equation convects p
+pressure_convected(flow) = false
+pressure_convected(::Compressible) = true
 
 """
     VOF(; gravity)
 
-Two immiscible phases with one velocity, the interface captured by the volume fraction `alpha` of the first
-phase of the `TwoPhaseMixture`; solves `p_rgh`, the pressure without the hydrostatic part, with gravity
+Two immiscible phases with one velocity, the interface captured by the volume fraction `alpha` of the
+`tracked` phase of the `TwoPhaseMixture`; solves `p_rgh`, the pressure without the hydrostatic part, with gravity
 `gravity` (a 3-vector).
 """
 struct VOF{G} <: AbstractMultiphase
@@ -54,7 +60,7 @@ units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 """
     DriftFlux(; diameter=1e-3, gravity)
 
-Two phases with one mixture velocity and the slip of the dispersed phase (second of the `TwoPhaseMixture`)
+Two phases with one mixture velocity and the slip of the dispersed phase (the one the `TwoPhaseMixture` does not track)
 from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`.
 """
 struct DriftFlux{T,G} <: AbstractMultiphase
@@ -65,26 +71,22 @@ DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, SVector{3}(float
 units(::Type{<:DriftFlux}) = (diameter=SI.distance, gravity=SI.acceleration)
 
 """
-    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, h_floor=1e-15, capillary_dt=Inf, wetting_mode="hard")
+    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, wetting_mode="hard")
 
 A thin liquid film on a surface: owns the film velocity `U` and its height `h`. `sigma` surface tension,
 `beta` and `theta_m` the contact-line model, `wetting_mode` one of "hard", "smooth", "allwet".
 """
-struct EFM{S,H,L,B,A,G,C,W} <: AbstractFlow
+struct EFM{S,H,B,A,G,W} <: AbstractFlow
     sigma::S
     h_crit::H
-    h_floor::L
     beta::B
     theta_m::A
     gravity::G
-    capillary_dt::C
     wetting_mode::W
 end
-EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), h_floor=InSI(1e-15), capillary_dt=InSI(Inf), wetting_mode="hard") =
-    EFM(float(sigma), h_crit, h_floor, float(beta), float(theta_m), SVector{3}(float.(gravity)), capillary_dt,
-        _efm_wetting_mode(wetting_mode))
-units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, h_floor=SI.distance, gravity=SI.acceleration,
-    capillary_dt=SI.time)
+EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), wetting_mode="hard") =
+    EFM(float(sigma), h_crit, float(beta), float(theta_m), SVector{3}(float.(gravity)), _efm_wetting_mode(wetting_mode))
+units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, gravity=SI.acceleration)
 
 """
     RigidRotation(omega, axis; origin=(0, 0, 0))
@@ -166,11 +168,32 @@ continuity_variable(flow) = nothing
 momentum_density(::Union{AbstractCompressible,AbstractMultiphase}) = :rho
 momentum_density(flow) = nothing
 
-# what the face-flux ddt correction of the momentum equation reads beyond U; `nothing`: no correction
-ddt_correction(::AbstractIncompressible, m) = (;)
-ddt_correction(::AbstractCompressible, m) = (; face_density=m.material.rhof)
-ddt_correction(::AbstractMultiphase, m) = (; volume_flux=m.flow.mdotf)
-ddt_correction(flow, m) = nothing
+"""
+    carrier(region)
+
+The density and the face flux that carry a quantity per unit mass through `region`, `(; rho, rhof, flux)` with
+∂ρ/∂t + ∇⋅F = 0: unit density and the volume flux of an `Incompressible()` flow, else ρ (cells and faces) and the mass flux.
+"""
+carrier(r::Region) = carrier(ModelFramework.params(r.models.flow), r.models)
+carrier(::AbstractIncompressible, m) = (one = ConstantScalar(Base.one(value_type(m.domain))); (; rho=one, rhof=one, flux=m.flow.mdotf))
+carrier(::AbstractCompressible, m) = (; m.material.rho, m.material.rhof, flux=m.flow.mdotf)
+carrier(::AbstractMultiphase, m) = (; m.material.rho, m.material.rhof, flux=m.flow.rhoPhi)
+carrier(::PrescribedMotion, m) = carrier(Incompressible(), m)
+carrier(::Nothing, m) = throw(ArgumentError("nothing carries a quantity here: give the physics a `flow`"))
+carrier(flow, m) = throw(ArgumentError("a $(nameof(typeof(flow))) flow has no density and mass flux per volume to carry a quantity with"))
+
+# the density that makes the flux of the pressure equation a mass flux: that of a mixture, whose flux is of volume. The
+# `rhoPhi` of its momentum is that of the α transport, made before the pressure corrects the volume flux
+flux_density(::AbstractMultiphase, m) = m.material.rhof
+flux_density(flow, m) = ConstantScalar(one(value_type(m.domain)))
+
+"""
+    transport(region, φ)
+
+The rate and the convection of `φ`, a quantity per unit mass, by the flow of `region`: `Time(ρ, φ) + Divergence(F, φ)` with the
+pair of [`carrier`](@ref). The other terms of the equation take the same ρ.
+"""
+transport(r::Region, φ) = (c = carrier(r); Time(c.rho, φ) + Divergence(c.flux, φ))
 
 # NEW SECTION: declared fields
 
@@ -186,7 +209,7 @@ _pressure_based_fields(p, flux) = (U=FieldSpec(VectorField; units=SI.velocity), 
 fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f), _flux(f))...,
     alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
-    gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
+    rhoPhi=work_field(FaceScalarField; units=SI.mass_flux), gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
     Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance),
     mdotf=work_field(FaceScalarField; units=SI.volume_flux))

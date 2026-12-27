@@ -23,7 +23,6 @@ k_inlet = 1
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmega(),
     domain = mesh_dev
@@ -71,41 +70,29 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-2,
         atol = 1e-10
     ),
     p = SolverSetup(
-        solver      = Cg(), #Gmres(), #Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-3,
         atol = 1e-10
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-2,
         atol = 1e-10
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-2,
         atol = 1e-10
     )
 )
 
-runtime = Runtime(iterations=2000)
-# runtime = Runtime(iterations=1)
+time = Steady(iterations=2000)
+# time = Steady(iterations=1)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -114,4 +101,4 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(1000)), workgroup = workgroup)) # 36.90k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(1000)), workgroup = workgroup)) # 36.90k allocs

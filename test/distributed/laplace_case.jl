@@ -14,9 +14,9 @@ const fine2d_bcs = (T=[Dirichlet(:left_wall, 50.0), Zerogradient(:right_wall), D
 
 # (model, config, keywords of Simulation)
 function laplace_case(mesh, boundaries; iterations=20, convergence=1e-10, precision=FullPrecision(), rtol=1e-12)
-    model = Physics(time=Steady(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=mesh)
-    solver = SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=convergence, relax=1.0, rtol=rtol, atol=1e-14,
+    model = Physics(material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=mesh)
+    solver = SolverSetup(solver=Cg(), rtol=rtol, atol=1e-14,
         itmax=1000, precision=precision)
     config = Configuration(; solvers=(T=solver,), schemes=(T=Schemes(),), boundaries, initial=(T=15.0,))
-    model, config, (; runtime=Runtime(; iterations), output=nothing, workgroup=64)
+    model, config, (; time=Steady(; iterations, stop_when=Converged(convergence)), output=nothing, workgroup=64)
 end

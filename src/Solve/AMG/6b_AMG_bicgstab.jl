@@ -131,11 +131,11 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         else
             amg_apply_preconditioner!(z, hierarchy, solver, s)
             _matvec!(hierarchy, t, A, z)
-            tt = dot(t, t)
+            tt, ts = dot2(t, t, s)
             if !isfinite(tt) || tt <= zero(T)
                 broke = true
             else
-                omega = dot(t, s) / tt
+                omega = ts / tt
                 if !isfinite(omega) || omega == zero(T)
                     broke = true
                 end

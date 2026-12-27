@@ -57,8 +57,7 @@ function _least_squares!(grad, J, skip=())
     nothing
 end
 
-@inline _lsq_term(J::Number, d) = _lsq_weight(d ⋅ d)*J*d
-@inline _lsq_term(J::AbstractVector, d) = _lsq_weight(d ⋅ d)*(J*d')
+@inline _lsq_term(J, d) = _lsq_weight(d ⋅ d)*along(J, d)
 @inline _lsq_solve(Ginv, r::AbstractVector) = Ginv*r
 @inline _lsq_solve(Ginv, r::AbstractMatrix) = r*Ginv
 

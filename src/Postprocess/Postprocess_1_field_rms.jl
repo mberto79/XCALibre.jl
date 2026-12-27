@@ -1,16 +1,8 @@
 export FieldRMS
 
-struct FieldRMS{F,T,S,N} <: AbstractAccumulator
-    field::F
+struct FieldRMS <: AbstractAccumulator
+    field::Symbol
     name::String
-    mean::T
-    var::T
-    rms::T
-    start
-    stop
-    every
-    weight::N
-    source::S
 end
 
 """
@@ -20,19 +12,15 @@ Root mean square of the fluctuations of the field `field` (e.g. `:U`) over the w
 (`AtIteration(n)`, `AtTime(t)` or `nothing`), each time step weighted by its length (each iteration by one in
 steady runs). It is written with the results as the field `name`. Given to `Simulation(model, config; monitors=...)`.
 """
-FieldRMS(field::Union{Symbol,AbstractField}; name=nothing, start=nothing, stop=nothing, every=nothing) =
-    FieldRMS(_by_name(:FieldRMS, field), _default_name(name, field, "_rms"), nothing, nothing, nothing, start, stop,
-        every, nothing, nothing)
+FieldRMS(field::Union{Symbol,AbstractField}; name=nothing, schedule...) =
+    Recorded(FieldRMS(_by_name(:FieldRMS, field), _default_name(name, field, "_rms")); schedule...)
 
-fields(m::FieldRMS) = (s = _source(m); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(
-    (FieldSpec(Like{s}), FieldSpec(Like{s}; output=false), FieldSpec(Like{s}; output=false))))
-_bound(m::FieldRMS, φ, region) = FieldRMS(m.field, m.name, (shared_field(region, Symbol(m.name, x)) for x ∈ (:_mean, :_var, Symbol()))...,
-    m.start, m.stop, m.every, Ref(0.0), φ)
-
-_accumulate!(r::FieldRMS, α) =
+fields(m::FieldRMS) = (f = FieldSpec(Like{m.field}; output=false); NamedTuple{(Symbol(m.name), Symbol(m.name, :_var), Symbol(m.name, :_mean))}(
+    (FieldSpec(Like{m.field}), f, f)))
+roles(::FieldRMS) = (:rms, :var, :mean)
+_accumulate!(r::Bound{FieldRMS}, α) =
     foreach((m, v, s, x) -> _rms!(m, v, s, x, α), parts(r.mean), parts(r.var), parts(r.rms), parts(r.source))
 
-# weighted Welford update, d from the old mean; the incremental form keeps Float32 accurate over 1e6 samples
 function _rms!(m, v, s, x, α)
     foreach_cell(m) do i
         @inbounds begin
@@ -43,6 +31,3 @@ function _rms!(m, v, s, x, α)
         end
     end
 end
-
-outputs(RMS::FieldRMS) = (RMS.name => RMS.rms,)
-accumulated_fields(m::FieldRMS) = (Symbol(m.name) => m.rms, Symbol(m.name, :_var) => m.var, Symbol(m.name, :_mean) => m.mean)

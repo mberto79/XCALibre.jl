@@ -62,7 +62,7 @@ ModelFramework.dependencies(::Type{<:RothalpyWork}) = (gradp=grad(:p),)
 function Simulate.implied_sources(z::RotatingZone, m::Physics, name)
     (isnothing(m.flow) || isnothing(m.energy)) && return ()
     ModelFramework.params(m.energy) isa SensibleEnthalpy || return ()
-    name === ModelPhysics.energy_variable(ModelFramework.params(m.energy)) || return ()
+    name === :T || return ()
     (RothalpyWork(z.group, Frame(z, value_type(m.domain))),)
 end
 

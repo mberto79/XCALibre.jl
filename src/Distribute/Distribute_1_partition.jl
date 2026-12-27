@@ -92,7 +92,7 @@ function partition_cells(mesh, nparts::Integer; cell_pairs=Tuple{Int,Int}[])
                 pos[s1] += 1
             end
         end)
-        # ponytail: unweighted super-vertices — merged-pair imbalance is O(surface/volume)
+        # unweighted super-vertices — merged-pair imbalance is O(surface/volume)
         sparts = Int.(Metis.partition(g, nparts; alg=:KWAY))
         sparts[super]
     end

@@ -16,7 +16,7 @@ const FLAT = on(test_mesh_2d(12, 4; lengths=(1.0, 0.3)))
 end
 
 @testset "an explicit integrator and a source of the parameters" begin
-    kw = (integrator=SSPRK3(), runtime=Runtime(iterations=5, dt=1e-4))
+    kw = (integrator=SSPRK3(), time=Transient(dt=1e-4, iterations=5))
     @test gradient(p -> J(p, FLAT; kw...), P0) ≈ central(p -> J(p, FLAT; kw...), P0) rtol=1e-7
 end
 
@@ -56,15 +56,15 @@ end
 
 const CAVITY = on(test_mesh_2d(8, 8; jitter=0.1))
 const WALLS = [:left, :right, :bottom]
-function cavity(p; iterations=300, time=Steady(), algorithm=nothing, solver=Cg(), kw...)
+function cavity(p; time=Steady(iterations=300, stop_when=Converged(1e-12)), algorithm=nothing, solver=Cg(), kw...)
     ν, lid = p
-    s(solver, relax) = SolverSetup(; solver, preconditioner=Jacobi(), convergence=1e-10, relax, rtol=1e-3, atol=1e-15)
+    s(solver, relax) = SolverSetup(; preconditioner=Jacobi(), solver, relax, rtol=1e-3, atol=1e-15)
     transient = time isa Transient
-    model = Physics(; time, flow=Incompressible(), material=Newtonian(nu=ν), domain=CAVITY)
+    model = Physics(; flow=Incompressible(), material=Newtonian(nu=ν), domain=CAVITY)
     config = Configuration(; algorithm, solvers=(U=s(Bicgstab(), transient ? 1.0 : 0.8), p=s(solver, transient ? 1.0 : 0.3)),
         schemes=(U=Schemes(), p=Schemes()), initial=(U=[0.0, 0.0, 0.0], p=0.0),
         boundaries=(U=[Wall(:top, [lid, zero(lid), zero(lid)]); Wall.(WALLS, Ref([0.0, 0.0, 0.0]))], p=Wall.([:top; WALLS])))
-    run!(Simulation(model, config; runtime=Runtime(; iterations, kw...), output=nothing, value_type=eltype(p)))
+    run!(Simulation(model, config; time, output=nothing, value_type=eltype(p)))
 end
 function kinetic(p; kw...)
     U, m = cavity(p; kw...)[:U], CAVITY
@@ -74,7 +74,7 @@ end
 @testset "a flow: $name" for (name, kw) ∈ on_device([
         ("SIMPLE", (;)),
         ("SIMPLEC", (algorithm=SIMPLEC(),)),
-        ("PISO", (time=Transient(), iterations=10, dt=0.02))], 1:1)
+        ("PISO", (time=Transient(iterations=10, dt=0.02),))], 1:1)
     p = [0.05, 1.0]
     @test gradient(q -> kinetic(q; kw...), p) ≈ central(q -> kinetic(q; kw...), p; h=1e-4) rtol=1e-5
 end
@@ -88,16 +88,16 @@ if TB.name === :cpu
             @test contains(errmsg(() -> transport(d, FLAT; setup=tight(; precision))), "full precision")
         end
         @test contains(errmsg(() -> transport(d, FLAT; output=Output())), "output=nothing")
-        @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(), dt=0.02, solver=Bicgstab())), "Coupled() cannot carry")
+        @test contains(errmsg(() -> cavity(d; algorithm=Coupled(), time=Transient(dt=0.02, iterations=1), solver=Bicgstab())), "Coupled() cannot carry")
         @test contains(errmsg(() -> transport([ForwardDiff.Dual{:p}(Float32(x), 1f0) for x ∈ P0], FLAT)), "float type of the mesh")
-        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), runtime=Runtime(iterations=1, dt=1e-4)), energy, P0)), "steady equation")
+        @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; integrator=SSPRK3(), time=Transient(dt=1e-4, iterations=1)), energy, P0)), "steady equation")
         @test contains(errmsg(() -> adjoint_gradient(cavity, energy, [0.05, 1.0])), "of a scalar")
         @test contains(errmsg(() -> transport(d, FLAT; monitors=Probe(:phi, (0.5, 0.1, 0.0)))), "`monitors`")
         @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, FLAT; setup=tight(rtol=1e-2)), energy, P0)), "converged run")
         skewed = test_mesh_2d(8, 8; jitter=0.2)
         ENZYME = Base.get_extension(XCALibre, :XCALibreEnzymeExt) # loaded by adjoint.jl in a session that ran it
-        slow = Runtime(iterations=100)
-        isnothing(ENZYME) && @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed; runtime=slow, setup=tight(convergence=1e-10)), energy, P0)), "using Enzyme")
+        slow = Steady(iterations=100, stop_when=Converged(1e-10))
+        isnothing(ENZYME) && @test contains(errmsg(() -> adjoint_gradient(p -> transport(p, skewed; time=slow), energy, P0)), "using Enzyme")
         @test contains(errmsg(() -> adjoint_gradient(1, 2)), "needs ForwardDiff")
     end
     @testset "a derivative that is only round-off is zero, and the run converges" begin

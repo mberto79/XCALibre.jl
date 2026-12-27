@@ -2,7 +2,7 @@
 
 # pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair of `mesh`: the owning face fID
 # of cell cID, its partner face pfID of cell pcID across
-function connection_loop!(pair, mesh, φ, args...)
+function connection_loop!(pair::F, mesh, φ, args...) where F
     c = mesh.connections
     isempty(c) || launch!(_connection_loop!, length(c), pair, mesh.faces, mesh.cells, c, (φ, args...))
     nothing
@@ -35,9 +35,6 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-# ∂φ/∂n along the cell centres at `face`: to the cell across, or to the face value φf on a boundary face
-@inline two_point_gradient(φ, φf, face) = ((joins_cells(face) ? φ[face.N] : φf[face.id]) - φ[face.P])/face.delta
-
 """
     map_patches!(g, φf, bcs, mesh)
 
@@ -48,13 +45,13 @@ map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.
 
 @kernel inbounds=true function _map_patches!(g::G, φf, bcs) where G
     f = @index(Global)
-    on_patch((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
+    with_condition((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
 end
 
 # buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face
 # takes `partner` of the value (`-` flux, `identity` value); `buf` may be a tuple of fields. With `boundary=true` boundary
 # faces are `BoundaryFace`s in a kernel of their own: on a GPU the code of the conditions would slow every face
-function face_term!(mesh, buf, term, args...; partner=-, boundary=false)
+function face_term!(mesh, buf, term::T, args...; partner::P=-, boundary=false) where {T,P}
     (; faces, cells) = mesh
     (; pair) = mesh.connections
     foreach(a -> read_ghosts!(mesh, a), args)

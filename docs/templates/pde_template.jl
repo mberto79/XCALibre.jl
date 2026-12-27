@@ -1,5 +1,5 @@
 # A partial differential equation of your own, solved alone: copy this file, rename DiffusionDecay, replace the
-# equation. No flow, no material: Physics(; time, domain, models) runs it on ModelLoop, which only updates models.
+# equation. No flow, no material: Physics(; domain, models) runs it on ModelLoop, which only updates models.
 # XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
@@ -26,11 +26,11 @@ test_model(DiffusionDecay(1.0, 1.0))
 
 # steady, on 0 ≤ x ≤ 1 with φ(0) = 1 and no flux at x = 1: φ = cosh(m(1 − x))/cosh(m), m = √(k/D)
 mesh = test_mesh_2d(40, 1; lengths=(1.0, 0.1))
-model = Physics(time=Steady(), domain=mesh, models=(DiffusionDecay(1.0, 100.0),))
+model = Physics(domain=mesh, models=(DiffusionDecay(1.0, 100.0),))
 boundaries = (phi=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],)
-config = Configuration(solvers=(phi=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=1e-12),),
+config = Configuration(solvers=(phi=SolverSetup(solver=Cg(), rtol=1e-12),),
     schemes=(phi=Schemes(),), boundaries=boundaries)
-sim = cd(() -> run!(Simulation(model, config; runtime=Runtime(iterations=2), output=nothing)), mktempdir())
+sim = cd(() -> run!(Simulation(model, config; time=Steady(iterations=2, stop_when=Converged(1e-12)), output=nothing)), mktempdir())
 x = [c[1] for c ∈ mesh.cell_centre]
 error = maximum(abs, sim[:phi].values .- cosh.(10 .* (1 .- x)) ./ cosh(10))
 error < 2e-2 || throw(ErrorException("DiffusionDecay misses the exact solution by $error"))

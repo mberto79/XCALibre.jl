@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
 export NodeScalarField, NodeVectorField, NodeTensorField, StateField
-export StrainRate, Vorticity, Dev, Dev2, Sqr, MagSqr, Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
+export Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
 struct ScalarFloat{DTYPE}
@@ -135,34 +135,6 @@ Base.copyto!(a::FaceScalarField, b::FaceScalarField) = (copyto!(a.values, b.valu
 Base.copyto!(a::VectorField, b::VectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); a)
 Base.copyto!(a::FaceVectorField, b::FaceVectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); a)
 KA.get_backend(v::AbstractVectorField) = KA.get_backend(v.x)
-
-struct Sqr{N,T<:AbstractVectorField} <: AbstractTensorField
-    scale::N
-    parent::T 
-end
-Adapt.@adapt_structure Sqr
-
-# Sqr(scale::Number, field) = Sqr(scale, field)
-Sqr(field) = Sqr(1, field)
-
-Base.getindex(vec::Sqr{N,Field}, i::I) where {N,Field<:AbstractVectorField,I<:Integer} = begin
-    vi = vec.parent[i]
-    vec.scale*vi*vi'
-end
-
-struct MagSqr{N,T<:AbstractField} <: AbstractScalarField
-    scale::N
-    parent::T 
-end
-Adapt.@adapt_structure MagSqr
-
-# MagSqr(scale::Number, field) = MagSqr(scale, field)
-MagSqr(field) = MagSqr(1, field)
-
-Base.getindex(vec::MagSqr{N,Field}, i::I) where {N,Field<:AbstractField,I<:Integer} = begin
-    vi = vec.parent[i]
-    vec.scale*vi⋅vi
-end
 
 """
     Pointwise(f, fields...)
@@ -343,42 +315,6 @@ Base.@propagate_inbounds Base.getindex(t::T{F}, i::Integer) where F<:TensorField
         T.zz[i],
         )
 end
-
-struct Vorticity{TU, GT} <: AbstractTensorField 
-    U::TU
-    gradU::GT 
-end
-Adapt.Adapt.@adapt_structure Vorticity
-
-Base.getindex(S::Vorticity, i::I) where {I<:Integer} = begin
-    gradi = S.gradU[i]
-    (gradi - gradi')/2
-end
-
-struct StrainRate{G, GT, TU} <: AbstractTensorField
-    gradU::G
-    gradUT::GT
-    U::TU
-end
-Adapt.@adapt_structure StrainRate
-
-Base.getindex(S::StrainRate, i::I) where {I<:Integer} = symm(S.gradU[i])
-
-struct Dev{T<:AbstractTensorField} <: AbstractTensorField
-    parent::T 
-end
-Adapt.@adapt_structure Dev 
-
-Base.getindex(T::Dev{Tensor}, i::Idx) where {Tensor<:AbstractTensorField,Idx<:Integer} = dev(T.parent[i])
-
-
-# dev2 of any cell tensor `parent` (e.g. `transpose(gradU)`), evaluated on access
-struct Dev2{T}
-    parent::T
-end
-Adapt.@adapt_structure Dev2
-
-@inline Base.getindex(T::Dev2, i::Integer) = dev2(T.parent[i])
 
 """
     dev(A)

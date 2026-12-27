@@ -1,7 +1,7 @@
 export Wall
 
 """
-    Wall <: AbstractDirichlet
+    Wall <: AbstractPhysicalConstraint
 
 Wall boundary condition model for no-slip  or moving walls (linear motion). It should be applied to the velocity vector, and in most cases, its scalar variant should be applied to scalars.
 

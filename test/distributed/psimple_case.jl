@@ -22,15 +22,13 @@ const cavity_bcs = (
 # (model, config, keywords of Simulation)
 function incompressible_case(mesh, boundaries; iterations, pref=nothing, p_precon=Jacobi(), U_precon=Jacobi(),
         precision=FullPrecision(), rtol=1e-8, workgroup=64)
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
+    model = Physics(flow=Incompressible(), material=Newtonian(nu=1e-3), domain=mesh)
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=U_precon,
-            convergence=1e-15, relax=0.8, rtol=rtol, atol=1e-12, itmax=2000, precision=precision),
-        p = SolverSetup(solver=Cg(), preconditioner=p_precon,
-            convergence=1e-15, relax=0.2, rtol=rtol, atol=1e-12, itmax=2000, precision=precision))
+        U = SolverSetup(solver=Bicgstab(), preconditioner=U_precon, relax=0.8, rtol=rtol, atol=1e-12, itmax=2000, precision=precision),
+        p = SolverSetup(solver=Cg(), preconditioner=p_precon, relax=0.2, rtol=rtol, atol=1e-12, itmax=2000, precision=precision))
     config = Configuration(algorithm=SIMPLE(; pref), solvers=solvers, schemes=(U=Schemes(divergence=Linear()), p=Schemes()),
         boundaries=boundaries, initial=(U=[0.0, 0.0, 0.0], p=0.0))
-    model, config, (; runtime=Runtime(; iterations), output=nothing, workgroup, progress=false)
+    model, config, (; time=Steady(; iterations, stop_when=Converged(1e-15)), output=nothing, workgroup, progress=false)
 end
 
 # owned-cell max |Δ| against a serial reference indexed by original global id

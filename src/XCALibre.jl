@@ -14,6 +14,7 @@ include("UNV3/UNV3.jl")
 include("FoamMesh/FoamMesh.jl")
 include("Fields/Fields.jl")
 include("ModelFramework/ModelFramework.jl")
+include("TimeIntegration/TimeIntegration.jl")
 include("Discretise/Discretise.jl")
 include("Solve/Solve.jl")
 include("Simulate/Simulate.jl")
@@ -30,28 +31,26 @@ include("Preprocess/Preprocess.jl")
 include("Mesh/BlockMesher2D/BlockMesher2D.jl")
 include("Testing/Testing.jl")
 
-using Reexport
-@reexport using XCALibre.Multithread
-@reexport using XCALibre.Mesh
-@reexport using XCALibre.FoamMesh
-@reexport using XCALibre.Fields
-@reexport using XCALibre.ModelFramework
-@reexport using XCALibre.Discretise
-@reexport using XCALibre.Solve
-@reexport using XCALibre.Calculate
-@reexport using XCALibre.Equations
-@reexport using XCALibre.ModelPhysics
-@reexport using XCALibre.Simulate
-@reexport using XCALibre.Postprocess
-@reexport using XCALibre.ReferenceFrames
-@reexport using XCALibre.Driver
-@reexport using XCALibre.Solvers
-@reexport using XCALibre.Distribute
-@reexport using XCALibre.Preprocess
-@reexport using XCALibre.IOFormats
-@reexport using XCALibre.UNV3
-@reexport using XCALibre.UNV2
-@reexport using XCALibre.BlockMesher2D
+# what a case, a model or a package names is exported; the rest the modules export is for each other
+const INTERNAL = (:T, :AbstractEquation, :Model, :ModelEquation, :ScalarEquation, :VectorEquation, :ScalarModel, :VectorModel, :XDir, :YDir, :ZDir,
+    :get_phi, :get_values, :get_sparse_fields, :nzval_index, :spindex, :spindex_csc, :LAUNCH, :launch_settings, :PETSC_OPTIONS, :SOLVER_REGION,
+    :wrap_eqn, :discretise!, :apply_boundary_conditions!, :solve_system!, :setReference!, :implicit_relaxation!, :implicit_relaxation_diagdom!,
+    :Preconditioner, :set_preconditioner, :update_preconditioner!, :DILUprecon, :AMGRAPPlanCPU, :AMGHierarchy, :AMGLevel,
+    :AMGWorkspace, :BlockMatrix, :BlockSystem, :block_vector, :set_block!, :set_component!, :add_component!, :get_component!, :solve_block!,
+    :residual_sums!, :scaled_residuals, :AbstractDistributedSolver, :PETScSolver, :DistributedEqn, :DistributedScalarField, :DistributedVectorField,
+    :Partition, :ProcessorPatch, :HaloExchange, :halo_exchange!, :build_dual_graph, :partition_cells, :extract_subdomain, :check_ghosts, :pdot,
+    :pnorm, :pmean, :copy_to_cpu, :norm_static, :save_postprocessing, :attach_state!, :update_nueff!, :thermo_Psi!,
+    :sum2, :dot2, :ScalarFloat, :law_reads_data, :unwrap, :VTKWriter2D, :VTKWriter3D, :AbstractDummyTurbulenceModel, :is_boundary, :validate_single_precision_mesh,
+    :in_cellgroup, :carries_derivatives, :VCycle, :AMGSymmetricSweep, :mu_high_fidelity_H2, :mu_high_fidelity_N2, :thermal_conductivity_H2,
+    :thermal_conductivity_N2, :InterfaceFacets, :ldiv!, :total_boundary_faces, :convert_mesh_float, :global_cell_index, :check_kernel_args, :SparseXCSR,
+    :is_report_rank,
+    :calculate_surface_tension, :read_UNV3, :check_face_owners, :check_cell_face_nodes, :check_node_cells, :check_all_cell_faces, :check_boundary_faces)
+for M ∈ (Multithread, Mesh, FoamMesh, Fields, ModelFramework, TimeIntegration, Discretise, Solve, Calculate, Equations, ModelPhysics, Simulate,
+        Postprocess, ReferenceFrames, Driver, Solvers, Distribute, Preprocess, IOFormats, UNV3, UNV2, BlockMesher2D)
+    @eval using .$(nameof(M))
+    @eval export $(filter(n -> !(n ∈ INTERNAL || startswith(String(n), "_")), names(M))...)
+end
+export AMGSolver # deprecated, so `names` leaves it out
 
 using StaticArrays, LinearAlgebra, SparseMatricesCSR, SparseArrays, LinearOperators
 using ProgressMeter, Printf, Adapt

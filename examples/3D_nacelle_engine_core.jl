@@ -40,7 +40,6 @@ omega_fan = 200.0 # rad/s
 U∞, T∞, p∞, k∞, ω∞ = [80.0, 0.0, 0.0], 288.15, 101325.0, 2.0, 1000.0
 
 model = Physics(;
-    time = Steady(),
     flow = WeaklyCompressible(),
     material = IdealGas(nu=1.5e-5, cp=1005.0, gamma=1.4, kappa=PrandtlNumber(0.7)),
     turbulence = KOmega(),
@@ -55,18 +54,18 @@ blades = RotatingWall(:blades; omega=omega_fan, centre=[0.0, 0.0, 0.0], axis=[1.
 boundaries = (
     U = conditions(Dirichlet(:inlet, U∞), Zerogradient(:outlet), w -> w === :blades ? blades : Wall(w, [0.0, 0.0, 0.0])),
     p = conditions(Zerogradient(:inlet), Dirichlet(:outlet, p∞), Wall),
-    he = conditions(FixedTemperature(:inlet, T∞), Zerogradient(:outlet), Zerogradient),
+    T = conditions(Dirichlet(:inlet, T∞), Zerogradient(:outlet), Zerogradient),
     k = conditions(Dirichlet(:inlet, k∞), Zerogradient(:outlet), KWallFunction),
     omega = conditions(Dirichlet(:inlet, ω∞), Zerogradient(:outlet), OmegaWallFunction),
     nut = conditions(Dirichlet(:inlet, k∞/ω∞), Zerogradient(:outlet), NutWallFunction)
 )
 
 upwind = Schemes(divergence=Upwind())
-setup(relax) = SolverSetup(; solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-5, relax, rtol=1e-2)
+setup(relax) = SolverSetup(; solver=Bicgstab(), relax, rtol=1e-2)
 numerics = Configuration(;
     algorithm = CSIMPLEC(),
-    schemes = (rho=Schemes(), U=upwind, p=Schemes(), he=upwind, k=upwind, omega=upwind),
-    solvers = (U=setup(0.7), p=setup(0.5), he=setup(0.7), k=setup(0.6), omega=setup(0.6)),
+    schemes = (U=upwind, p=Schemes(), T=upwind, k=upwind, omega=upwind),
+    solvers = (U=setup(0.7), p=setup(0.5), T=setup(0.7), k=setup(0.6), omega=setup(0.6)),
     boundaries,
     initial = (U=U∞, p=p∞, T=T∞, rho=p∞/(287*T∞), k=k∞, omega=ω∞, nut=k∞/ω∞)
 )
@@ -80,7 +79,7 @@ sim = Simulation(
         intake = Interface(:air => :compressor_face, :core => :inlet; law=FlowPort(control=:mass_flow), map=Averaged(weight=MassFlux()), relax=0.5),
         exhaust = Interface(:core => :nozzle, :air => :nozzle; law=FlowPort(control=:mass_flow), map=Averaged(), relax=0.5)
     ),
-    runtime = Runtime(iterations=1000),
+    time = Steady(iterations=1000, stop_when=Converged(1e-5)),
     output = Output(every=Iterations(500)),
     monitors = [InterfaceBalance(:intake), InterfaceBalance(:exhaust)],
     overwrite = true

@@ -25,7 +25,6 @@ T_exact = 1 .+ cos.(pi .* xc) .* exp(λh*tend)
 
 function run_case(timeScheme, dt)
     model = Physics(
-        time = Transient(),
         material = ConductingSolid(kappa =1.0, rho=1.0, cp=1.0),
         energy = Conduction(),
         domain = mesh
@@ -46,19 +45,17 @@ function run_case(timeScheme, dt)
     solvers = (T = SolverSetup(
         solver = Cg(),
         preconditioner = Jacobi(),
-        convergence = 1e-12,
         relax = 1.0,
         rtol = 1e-12,
         atol = 1e-15
     ),)
 
-    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
+    time = Transient(timeScheme(); dt, iterations=round(Int, tend/dt))
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = x -> 1 + cos(pi*x[1]),), time = timeScheme())
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = x -> 1 + cos(pi*x[1]),))
 
-
-    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
     return copy(sim[:T].values)
 end

@@ -42,10 +42,12 @@ fields(::KOmegaLKE) = (
     y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )
 
-dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :mdotf)
+dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf)
 
 function setup(model::KOmegaLKE, state)
-    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, mdotf, U, region) = state
+    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, U, region) = state
+    (; rho, rhof) = carrier(region)
+    weighted(x) = Pointwise(*, rho, x)
     (; Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model
     @info "Initialising k-ω LKE model..."
     m = mesh(region)
@@ -80,12 +82,12 @@ function setup(model::KOmegaLKE, state)
     νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m)), buffer=νf))
     νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf), buffer=νf))
     νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf), buffer=νf))
-    kl_eqn = Equation(Time(kl) + Divergence(mdotf, kl) - Laplacian(νkL.result, kl) + Si(DkL, kl) == Source(PkL);
-        region, relaxation=Implicit())
-    k_eqn = Equation(Time(k) + Divergence(mdotf, k) - Laplacian(νk.result, k) + Si(Dk, k) == Production(Pk);
-        region, relaxation=Implicit())
-    ω_eqn = Equation(Time(omega) + Divergence(mdotf, omega) - Laplacian(νω.result, omega) + Si(Dω, omega)
-        - Si(CD, omega) == Source(Pω); region, relaxation=Implicit())
+    kl_eqn = Equation(transport(region, kl) - Laplacian(Pointwise(*, rhof, νkL.result), kl) + Si(weighted(DkL), kl) == Source(weighted(PkL));
+        region, relaxation=MatrixRelaxation())
+    k_eqn = Equation(transport(region, k) - Laplacian(Pointwise(*, rhof, νk.result), k) + Si(weighted(Dk), k) == Production(rho, Pk);
+        region, relaxation=MatrixRelaxation())
+    ω_eqn = Equation(transport(region, omega) - Laplacian(Pointwise(*, rhof, νω.result), omega) + Si(weighted(Dω), omega)
+        - Si(weighted(CD), omega) == Source(weighted(Pω)); region, relaxation=MatrixRelaxation())
     wall_distance!(region, y, model.wall_distance)
     (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
         nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
@@ -121,6 +123,7 @@ end
 
 function update!(model::Bound{<:KOmegaLKE})
     (; k, omega, kl, y, kf, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
+    refresh!(model.∇U)
     (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
     (; Ccrit, Cmu, Cv) = model.params
     foreach_cell(γ) do i
@@ -161,5 +164,5 @@ function eddy_viscosity!(model::Bound{<:KOmegaLKE})
             nut[i] = fSS*(max(k[i], ϵ)/max(omega[i], ϵ)) + νL
         end
     end
-    interpolate!(model.nutface)
+    face_viscosity!(model.nutface)
 end

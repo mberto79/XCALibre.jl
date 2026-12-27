@@ -1,69 +1,5 @@
 export face_coeffs, cell_coeffs, nonorthogonal_flux
-export ddt_diagonal, ddt_source, keeps_rate, new_volume, old_volume
 export face_weights, face_correction, has_correction, requires, reconstruct, CellGradient, face_value, check_scheme
-
-# NEW SECTION: time scheme contract
-
-@doc raw"""
-    ddt_diagonal(scheme::TimeScheme, ρ, vol, step::StepData)
-
-Required for every time scheme. The diagonal coefficient of the `Time` term in the row of a
-cell, from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
-`old_volume(vol, k)`; one value on a fixed mesh) and the step data `step` (`dt`, `dt_prev`, `history`).
-"""
-function ddt_diagonal end
-
-@doc raw"""
-    ddt_source(scheme::TimeScheme, ρφ_olds, rate_old, vol, step::StepData)
-
-Required for every time scheme. The right-hand side of the `Time` term in the row of a cell, from
-the tuple of its previous levels `ρφ_olds = (ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(scheme)` long,
-and the rate of the step before (`rate_old`, read only by a scheme that `keeps_rate`). Values are
-numbers for a scalar unknown and `SVector`s for a vector one.
-"""
-function ddt_source end
-
-"""
-    keeps_rate(scheme::TimeScheme)
-
-`true` when the scheme keeps the rate of the step before: its source is filled once per step and
-the assembly reads it (default `false`).
-"""
-keeps_rate(scheme) = false
-
-contract(::Type{<:TimeScheme}) = (required=(ddt_diagonal, ddt_source), optional=(keeps_rate, previous_levels))
-
-# the cell volume at the new level and k levels back; a fixed mesh keeps one
-@inline new_volume(vol::Number) = vol
-@inline old_volume(vol::Number, k) = vol
-
-@inline ddt_diagonal(::SteadyState, ρ, vol, step) = zero(new_volume(vol))
-@inline ddt_source(::SteadyState, ρφ_olds, rate_old, vol, step) = zero(new_volume(vol))
-
-@inline ddt_diagonal(::Euler, ρ, vol, step) = ρ*(new_volume(vol)/step.dt)
-@inline ddt_source(::Euler, ρφ_olds, rate_old, vol, step) = ρφ_olds[1]*(old_volume(vol, 1)/step.dt)
-
-# ∂ρφ/∂t = (a₀ρφⁿ⁺¹ - Σₖ aₖρφₖ)/Δt for a scheme without a rate: the rates (ddt!) combine old levels with these weights
-@inline ddt_weights(::Euler, step) = (1, (1,))
-@inline function ddt_weights(::BDF2, step)
-    T = typeof(step.dt)
-    step.history < 2 && return (one(T), (one(T), zero(T))) # first step of a run: backward Euler
-    r = step.dt/step.dt_prev
-    ((1 + 2r)/(1 + r), (1 + r, -r^2/(1 + r)))
-end
-
-# Σₖ aₖxₖ, and its elementwise form over arrays of the levels
-@inline old_sum(a::Tuple{Any}, x::Tuple{Any}) = a[1]*x[1]
-@inline old_sum(a::Tuple, x::Tuple) = a[1]*x[1] + old_sum(Base.tail(a), Base.tail(x))
-struct OldSum{A}
-    a::A
-end
-@inline (s::OldSum)(x...) = old_sum(s.a, x)
-
-# the schemes with weights; grouped as Euler's, so the backward-Euler first step is Euler's to the bit
-@inline ddt_diagonal(s::Union{PredictedScheme,Increment}, ρ, vol, step) = first(ddt_weights(s, step))*ρ*(new_volume(vol)/step.dt)
-@inline ddt_source(s::BDF2, ρφ_olds, rate_old, vol, step) = old_sum(last(ddt_weights(s, step)),
-    (ρφ_olds[1]*(old_volume(vol, 1)/step.dt), ρφ_olds[2]*(old_volume(vol, 2)/step.dt)))
 
 # face_coeffs -> (a_P, a_N, b), the flux out of P through an interior face being a_P φ_P + a_N φ_N - b (b may be `nothing`)
 # cell_coeffs -> (a, b), the term's part of the cell itself being a φ_P - b
@@ -79,6 +15,13 @@ end
 
 @inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
+function check_clock(term, clock)
+    isnothing(term) || ddt_scheme(term.type) isa SteadyState || !iszero(clock.dt) || throw(ArgumentError(
+        "a $(nameof(typeof(ddt_scheme(term.type)))) Time term needs the clock of the step (its dt is zero): bind the " *
+        "equation with `region=` or `clock=`"))
+    nothing
+end
+
 # the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
 @inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)
 
@@ -90,7 +33,7 @@ end
     a = term.sign*term.flux[fID]*gDiff[fID]
     -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
 end
-@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence}}, cells, cID, prev, step, rho_prev) =
+@inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence,FaceFlux}}, cells, cID, prev, step, rho_prev) =
     (z = zero(step.dt); (z, z))
 
 # NEW SECTION: explicit face fluxes of a Laplacian
@@ -198,6 +141,11 @@ end
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
 @inline _add_flux(a::Tuple, b::Tuple) = map(_add_flux, a, b) # of a state, quantity by quantity
+
+# `acc` taken through `op(acc, term, args...)` of each term; a closure in `foldl` would copy all it captures per face
+@inline fold_terms(op, acc, ::Tuple{}, args...) = acc
+@inline fold_terms(op, acc, terms::Tuple, args...) =
+    fold_terms(op, op(acc, first(terms), args...), Base.tail(terms), args...)
 @inline scaled(a, ::Nothing) = nothing
 @inline scaled(a, v) = a*v
 @inline scaled(a, F::Tuple) = map(f -> a*f, F)
@@ -217,8 +165,8 @@ struct CellGradient end
 @doc raw"""
     face_weights(scheme::ConvectionScheme, face, flux) -> (wP, wN)
 
-Required for every convection scheme. The implicit weights of the cell `P` and its neighbour `N`
-in the face value, ``\phi_f = w_P \phi_P + w_N \phi_N``, for the flux `flux` leaving `P`. The matrix
+The implicit weights of the cell `P` and its neighbour `N` in the face value, required for every
+convection scheme: ``\phi_f = w_P \phi_P + w_N \phi_N``, for the flux `flux` leaving `P`. The matrix
 row of `P` gets ``\dot{m} w_P`` on the diagonal and ``\dot{m} w_N`` in column `N`. `face` is seen from
 `P`: `face.weight` (linear weight of `P`), `face.dP`, `face.dN` (face centre minus cell centre),
 `face.dPN` (``\mathbf{x}_N - \mathbf{x}_P``), `face.normal` (out of `P`), `face.area`.
@@ -355,13 +303,18 @@ end
 # the face flux times the scheme's face value, out of the cell P that owns the face (or the owning side of a pair);
 # the diagonal part of a bounded scheme belongs to a cell, not to its faces
 @inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, gDiff)
-    s = matrix_scheme(term.type.scheme, face)
+    s = term.type.scheme
     flux = term.flux[face.id]
     ϕ = term.sign*flux
     wP, wN = face_weights(s, face, flux)
     c = CellPair(term.phi, term.grad, face.P, face.N)
     _add_flux((ϕ*wP)*c.φ_owner + (ϕ*wN)*c.φ_neighbour, has_correction(s) ? ϕ*face_correction(s, face, flux, c) : nothing)
 end
+
+# a given face flux
+@inline face_flux(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, gDiff) = t.sign*t.flux[face.id]
+@inline face_coeffs(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, P, N, gDiff) =
+    (z = zero(eltype(gDiff)); (z, z, -(t.sign*getfield(face, :ns))*t.flux[getfield(face, :fID)]))
 
 # a deferred term gives its flux and cell part at the current values, a φ - b evaluated, to the right-hand side
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)
@@ -519,7 +472,7 @@ has_correction(b::Bounded) = has_correction(b.scheme)
 
 # D·V of a cell: a number is implicit; on a vector unknown, a vector (per component) or a matrix shares one diagonal
 # c = max(0, max diag) and the rest, (cI - D)φ at the current iterate, is explicit: every component's outer iteration
-# contracts, exact at convergence (OpenFOAM's porous resistance tensor takes its trace)
+# contracts, exact at convergence
 @inline implicit_source(d::Number, phi, cID) = (d, zero(d))
 @inline implicit_source(d::SVector{3}, phi, cID) = implicit_source(SMatrix{3,3}(Diagonal(d)), phi, cID)
 @inline function implicit_source(D::SMatrix{3,3}, phi, cID)

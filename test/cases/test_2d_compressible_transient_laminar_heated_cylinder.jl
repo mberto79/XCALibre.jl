@@ -28,7 +28,6 @@ pressure = 100000
 Pr = 0.7
 
 model = Physics(
-    time = Transient(),
     flow = WeaklyCompressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
     energy = SensibleEnthalpy(Tref=288.15),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
@@ -49,10 +48,10 @@ BCs = (
             Symmetry(:bottom),
             Symmetry(:top)
         ],
-        he = [
-            FixedTemperature(:inlet, 300.0),
+        T = [
+            Dirichlet(:inlet, 300.0),
             Extrapolated(:outlet),
-            FixedTemperature(:cylinder, 330.0),
+            Dirichlet(:cylinder, 330.0),
             Symmetry(:bottom),
             Symmetry(:top)
         ]
@@ -60,49 +59,38 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1,
+        solver      = Bicgstab(),
         rtol = 1e-4
             
         ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1, # a relaxed PISO corrector with the lagged non-orthogonal correction diverges here
-        limit = (1000, 1000000),
+        solver      = Cg(), # a relaxed PISO corrector with the lagged non-orthogonal correction diverges here
         rtol = 1e-4
     ),
-    he = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1,
+    T = SolverSetup(
+        solver      = Bicgstab(),
         rtol = 1e-4
     )
 )
 
 schemes = (
-    rho = Schemes(),
     U = Schemes(divergence=Upwind(), gradient=Midpoint()),
     p = Schemes(gradient=Midpoint()),
-    he = Schemes(divergence=Upwind(), gradient=Midpoint())
+    T = Schemes(divergence=Upwind(), gradient=Midpoint())
 )
 
-runtime = Runtime(iterations=30, dt=0.01)
+time = Transient(dt=0.01, iterations=30)
 
 # backend = CUDABackend(); workgroup = 32
 # backend = ROCBackend(); workgroup = 32
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)), time = Euler())
+    algorithm=CPISO(p_limits=(1000, 1000000)), solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp, rho = pressure/(R*temp)))
 
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(30)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(30)), workgroup = workgroup, progress = false))
 
 inlet = surface_average(sim, :U, :inlet)
 outlet = surface_average(sim, :U, :outlet)

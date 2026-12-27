@@ -11,6 +11,7 @@ Modules = [
     XCALibre.Fields,
     XCALibre.ModelFramework,
     XCALibre.ModelFramework.SI,
+    XCALibre.TimeIntegration,
     XCALibre.Discretise, 
     XCALibre.Solve,
     XCALibre.Calculate, 

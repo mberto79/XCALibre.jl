@@ -18,7 +18,7 @@ given as `Simulation(...; components=(core=EngineCore(...),))`. It is a paramete
 - `fields(component)`: its named values, `(T_out=ScalarSpec(),)`, written with `set!(component.T_out, x)`, kept by
   checkpoints and written to `postProcessing/<name>/values.csv`; and face data on the patches it faces,
   `(q_rad=PatchFieldSpec(patches),)`, a vector per patch, which boundary conditions read with `on_patch(:q_rad)`.
-- `residuals(component)`, with their tolerances `convergence(component, name)` (`1e-6`): logged in `sim.log.<name>`, and
+- `residuals(component)`, with their tolerances `tolerance(component, name)` (`1e-6`): logged in `sim.log.<name>`, and
   tested by the coupling loop and by `Converged()`.
 - `setup`, `start!`, `begin_step!`, `max_dt`, `checkpoint_state` and `restore_state!`, as a model has them.
 
@@ -36,12 +36,11 @@ The ports of an [`AbstractComponent`](@ref): names, or the patches it faces as `
 function ports end
 
 """
-    convergence(component::Bound, name)
+    tolerance(component::Bound, name)
 
 The tolerance of the residual `name` that `residuals(component)` gives: `Converged()` tests against it. Default `1e-6`.
 """
-convergence(part, name) = 0.0 # a residual of a model of a region is logged only
-convergence(component::Bound{<:AbstractComponent}, name) = 1e-6
+tolerance(component::Bound{<:AbstractComponent}, name) = 1e-6
 
 contract(::Type{<:AbstractComponent}) = (required=(ports, update!), optional=(fields, setup, start!, begin_step!, residuals,
-    convergence, max_dt, checkpoint_state, restore_state!, units))
+    tolerance, max_dt, checkpoint_state, restore_state!, units))

@@ -26,7 +26,7 @@ function flexible_solve!(direction!, ws::FlexibleGCR, mesh; rtol, itmax)
     (; x, r, Z, Q) = ws
     memory = size(Z, 2)
     fill!(x, 0)
-    images(q) = global_sum([dot(q, q), dot(q, r)], mesh)
+    images(q) = global_sum(collect(dot2(q, q, r)), mesh)
     ρ₀ = ρ = ρᵗ = global_norm(r, mesh) # ρᵗ: the last one summed from r, the others follow from α
     iterations = 0
     while iterations < itmax && ρ > rtol*ρ₀

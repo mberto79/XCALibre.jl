@@ -1,5 +1,5 @@
 export BlockMatrix, block_vector, set_block!, set_component!, add_component!, get_component!
-export block_solver, solve_block!, residual_sums!, scaled_residuals
+export BlockSystem, solve_block!, residual_sums!, scaled_residuals
 
 # NEW SECTION: matrices of N×N blocks
 
@@ -151,3 +151,24 @@ function solve_block!(s::BlockSolver, A, b, x, setup)
     end
     iterations, converged
 end
+
+# a block matrix with the vectors of its solve, and what it is solved through
+struct BlockSystem{A,V,S,SS}
+    matrix::A
+    b::V
+    x::V
+    solver::S # Krylov.jl's, or PETSc's on a distributed mesh
+    setup::SS
+end
+nonvalue(@nospecialize(T::Type{<:BlockSystem})) = true
+function BlockSystem{N}(pattern::Sparsity, mesh, setup; kw...) where N
+    A = BlockMatrix{N}(pattern)
+    BlockSystem(A, block_vector(A), block_vector(A), block_solver(mesh, A, setup; kw...), setup)
+end
+
+# solves for `x` from its values: (iterations, converged), and the residual sums before the solve
+function solve_block!(s::BlockSystem)
+    before = residual_sums!(s)
+    (solve_block!(s.solver, s.matrix, s.b, s.x, s.setup)..., before)
+end
+residual_sums!(s::BlockSystem) = residual_sums!(s.solver, s.matrix, s.b, s.x)

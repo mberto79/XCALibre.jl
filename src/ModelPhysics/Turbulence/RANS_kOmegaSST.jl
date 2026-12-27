@@ -32,10 +32,11 @@ fields(::KOmegaSST) = (
     y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )
 
-dependencies(::Type{<:KOmegaSST}) = (:U, :rho, :rhof, :nu, :nuf, :mdotf)
+dependencies(::Type{<:KOmegaSST}) = (:U, :nu, :nuf)
 
 function setup(model::KOmegaSST, state)
-    (; k, omega, kf, omegaf, nut, nutf, y, rho, rhof, nu, nuf, mdotf, U, region) = state
+    (; k, omega, kf, omegaf, nut, nutf, y, nu, nuf, U, region) = state
+    (; rho, rhof) = carrier(region)
     (; beta_plus, alpha1, sigma_k1, sigma_k2, sigma_omega1, sigma_omega2, beta1, beta2) = model
     TF = eltype(k.values)
     γ1, γ2 = TF(5/9), TF(0.44) # Menter's (2003) γ1 = 5/9, γ2 = 0.44, not derived from β, β⁺, σω and κ
@@ -52,11 +53,11 @@ function setup(model::KOmegaSST, state)
         rho, F1, ∇U.result, omega, SF2) # production limiter
     μk = Pointwise((ρ, ν, νt, F) -> ρ*(ν + _blend(F, sigma_k1, sigma_k2)*νt), rhof, nuf, nutf, F1f)
     μω = Pointwise((ρ, ν, νt, F) -> ρ*(ν + _blend(F, sigma_omega1, sigma_omega2)*νt), rhof, nuf, nutf, F1f)
-    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(Pk); region)
-    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
+    k_eqn = Equation(transport(region, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
+    ω_eqn = Equation(transport(region, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
     wall_distance!(region, y, model.wall_distance)
-    (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1f, ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, ω_eqn, rho, Pk, Dk, F1, SF2, F1f, ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 # the SST blending of two coefficients by F
@@ -73,6 +74,7 @@ function update!(model::Bound{<:KOmegaSST})
     (; beta_plus, sigma_omega2) = model.params
     grad!(∇ω)
     grad!(∇k)
+    refresh!(∇U)
     ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
     TF = eltype(k.values)
     ϵ, CDmin, arg1max = eps(TF), TF(1e-10), TF(10) # a captured Type is not isbits on the device
@@ -85,7 +87,7 @@ function update!(model::Bound{<:KOmegaSST})
                 4*sigma_omega2*k[i]/(CDkω*y[i]^2)), arg1max)
             F1[i] = tanh(arg1^4)
             Dk[i] = rho[i]*beta_plus*omega[i]
-            Pk[i] = rho[i]*min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
+            Pk[i] = min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
         end
     end
     interpolate!(mesh(model.region), F1f, F1)
@@ -98,6 +100,7 @@ end
 function derived!(model::Bound{<:KOmegaSST})
     (; k, omega, y, nu, ∇U, SF2) = model
     (; beta_plus) = model.params
+    refresh!(∇U)
     ∇Ur = ∇U.result
     foreach_cell(k) do i
         @inbounds SF2[i] = _SF2(_S2(∇Ur[i]), k[i], omega[i], y[i], nu[i], beta_plus)
@@ -111,5 +114,5 @@ function eddy_viscosity!(model::Bound{<:KOmegaSST})
     foreach_cell(nut) do i
         @inbounds nut[i] = alpha1*k[i]/max(alpha1*omega[i], SF2[i])
     end
-    interpolate!(nutface)
+    face_viscosity!(nutface)
 end

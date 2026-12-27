@@ -3,8 +3,7 @@
 
 Conformance tests for a source (`?AbstractSource` has the contract), run as a `@testset` (returned). `src` is
 given in `sources` for `field` of `case()`, which returns a fresh `(model, config, keywords)`: by default
-`cavity_case()` (`:U`) when `field` is `:U` or `:continuity`, else `conduction_case()` (`:T`). The volume fraction,
-which MULES solves without an equation, is tested through its case.
+`cavity_case()` (`:U`) when `field` is `:U` or `:continuity`, else `conduction_case()` (`:T`).
 - binds: its dependencies resolve on the region and the equation of `field` takes it;
 - pointwise: `source` inferred, allocation-free, finite, with `Sp ≤ 0` (the diagonal of a matrix) in every cell;
 - field source: `update!` fills its field with finite values;

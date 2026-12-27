@@ -1,4 +1,4 @@
-export surface_sum!, reconstruct!
+export surface_sum!, neighbour_sum!, reconstruct!
 
 # NEW SECTION: sums over the faces of each cell
 
@@ -11,15 +11,17 @@ face). A cell's interior faces come first, then its boundary faces, each in face
 the place of `g` on boundary faces, so the interior kernel holds none of its data (boundary conditions), and
 `boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `pair(side)`, when
 given, takes that of `boundary` on the faces of `mesh.connections` (also with `boundary=nothing`), `side` the pair seen
-from cell `i`. `result` and
+from cell `i`; on a mesh with connections a sum whose `boundary` is not `g` needs it. `result` and
 the values of `g` may be tuples, reduced elementwise (`op` too may be a tuple). No halo exchange.
 """
 function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g, pair=nothing) where {G,O,I,B}
     # init=zero reads result[i] for its type only: a dead load the compiler drops
     (; cells, cell_faces, cell_nsign, faces, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    isnothing(pair) && boundary !== g && !isempty(mesh.connections) && throw(ArgumentError("surface_sum!: the mesh has " *
+        "connections: give `pair`, the term of a face whose cell across is that of its pair"))
     launch!(_sum_cell_faces!, length(cells), result, g, op, init, cells.faces_range, cell_faces, cell_nsign,
         faces.ownerCells)
-    isnothing(boundary) && (isnothing(pair) || isempty(mesh.connections)) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(pair, boundary, mesh), op, boundary_cells,
+    isnothing(boundary) && isempty(mesh.connections) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(pair, boundary, mesh), op, boundary_cells,
         boundary_cell_faces_range, boundary_cell_faces)
     result
 end
@@ -65,6 +67,19 @@ end
 @inline _each(op::Tuple, a::Tuple, b::Tuple) = map((o, x, y) -> o(x, y), op, a, b)
 @inline _each(op, a::Tuple, b::Tuple) = map(op, a, b)
 @inline _each(op, a, b) = op(a, b)
+
+"""
+    neighbour_sum!(g, result, mesh; op=+, init=zero)
+
+Reduces over the neighbours `j` of each cell `i`, those across a connection included, as `surface_sum!`:
+`result[i] = op(…op(init(result[i]), g(d, i, j))…)`, with `d` from the centre of `i` to the centre of their face.
+"""
+function neighbour_sum!(g::G, result, mesh; op=+, init=zero) where G
+    (; faces, cells) = mesh
+    offset(f, i) = faces.centre[f] - cells.centre[i]
+    surface_sum!((f, s, i, j) -> g(offset(f, i), i, j), result, mesh; op, init, boundary=nothing,
+        pair=side -> (i = own_cell(side); g(offset(_own_face(side), i), i, other_cell(side))))
+end
 
 # NEW SECTION: cell vectors from face fluxes
 

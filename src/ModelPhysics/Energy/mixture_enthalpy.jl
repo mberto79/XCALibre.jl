@@ -18,12 +18,12 @@ fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, pre
 _melt_fields(::Nothing) = (;)
 _melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),
     alpha_solid=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false))
-dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :k, :mdotf, :alpha_flux, :nutf)
-slot(::MixtureEnthalpy) = AfterMomentum()
+dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :k, :alpha_flux, :beta_flux, :nutf)
+slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
     (; T, Tf, rhoh, kf, alpha, region) = state
-    (; schemes, time) = region.numerics
+    (; schemes) = region.numerics
     bounded(schemes.T.divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
         "the phases carry: give the convection scheme alone"))
     msh = mesh(region)
@@ -33,7 +33,7 @@ function setup(m::MixtureEnthalpy, state)
     F, Φ, E = (face(), face()), (face(), face()), face()
     stored, dalpha_dt = rate(rhoh; region, result=cell()), rate(alpha; region, result=cell())
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
-    T_eqn = Equation(Time{Increment(time)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
+    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
         == Source(defect) - Source(stored.result) - Source(divE.result); region, relaxation=nothing, old=T0, rho_old=C)
     (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, mixture=ModelFramework.params(region.models.material))
 end
@@ -90,14 +90,9 @@ function update!(m::Bound{<:MixtureEnthalpy})
     derived!(m)
 end
 
-# the mass flux of each phase, of the α step and so before the pressure changes the volume flux, and its divergence
+# the mass flux of each phase, of the volume fluxes that moved α, and its divergence
 function phase_fluxes!(m)
-    (; F, alpha_flux, mdotf, mixture) = m
-    a, b = values(mixture.phases)
-    foreach_face(alpha_flux) do f
-        F[1][f] = oftype(mdotf[f], a.rho)*alpha_flux[f]
-        F[2][f] = oftype(mdotf[f], b.rho)*(mdotf[f] - alpha_flux[f])
-    end
+    foreach((F, ϕ, phase) -> (@. F = phase.rho*ϕ), m.F, (m.alpha_flux, m.beta_flux), values(m.mixture.phases))
     foreach(div!, m.divF)
     ddt!(m.dalpha_dt)
 end

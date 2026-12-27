@@ -19,7 +19,6 @@ nu = 1e-3
 Re = 1*velocity[1]/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh_dev
     )
@@ -48,20 +47,14 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.8,
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), # DILU(), # Jacobi(),
-        convergence = 1e-7,
         relax       = 0.2,
     )
 )
 
-runtime = Runtime(iterations=1000)
+time = Steady(iterations=1000)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0, 0, 0], p = 0.0), algorithm = SIMPLE(pref = 0.0))
@@ -69,8 +62,8 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
 
-# plot(1:runtime.iterations, Rx, yscale=:log10)
-# plot!(1:runtime.iterations, Ry, yscale=:log10)
-# plot!(1:runtime.iterations, Rp, yscale=:log10)
+# plot(1:time.iterations, Rx, yscale=:log10)
+# plot!(1:time.iterations, Ry, yscale=:log10)
+# plot!(1:time.iterations, Rp, yscale=:log10)

@@ -9,7 +9,8 @@ its options and implements:
 
 - `setup(algorithm, state)`: equations, operators and work arrays, built once; returns a `NamedTuple`.
 - `start!(solver)` (optional): what the first iteration reads (first flux, gradients), on the first run.
-- `iterate!(solver)`: one outer pass of the algorithm, with the models updated at their slots.
+- `iterate!(solver)`: the equations of one outer pass. The driver updates the models before and after it (`slots`).
+- `derived!(solver)` (optional): what follows from the solved fields and the models at the end of a step (effective viscosity).
 - `built_on(::Type{<:A})`: the part of `Physics` it solves (`:flow`, `:energy`, ...).
 - `writes(::Type{<:A})` (optional): fields of other parts it writes; default `()`.
 - `residuals(solver)` (optional): normalised residuals of an algorithm that calls no `solve!`.
@@ -31,7 +32,7 @@ setup(a::AbstractAlgorithm, state) = throw(MissingMethodError(:setup, typeof(a),
 """
     iterate!(solver)
 
-One outer pass of the algorithm. Required.
+The equations of one outer pass of the algorithm. Required.
 """
 iterate!(solver::Bound) = throw(MissingMethodError(:iterate!, typeof(solver.params),
     "Define `iterate!(solver::Bound{<:$(nameof(typeof(solver.params)))})`."))
@@ -63,29 +64,25 @@ writes(::Type{<:AbstractAlgorithm}) = ()
 """
     slots(::Type{<:AbstractAlgorithm})
 
-The slots an algorithm calls `update_models!` at. Default: none.
+The slots the models of a region are updated at. The driver updates those of `BeforeFlow()`, `AfterCorrection()` and
+`AfterFlow()`, the default, around `iterate!`; an algorithm that adds one calls `update_models!(solver, slot)` for it.
 """
-slots(::Type{<:AbstractAlgorithm}) = ()
+slots(::Type{<:AbstractAlgorithm}) = (BeforeFlow(), AfterCorrection(), AfterFlow())
+
+"""
+    closes_pass(::Type{<:AbstractAlgorithm})
+
+Whether each outer pass ends as a time step does, with the models at `AfterFlow()` and `derived!(solver)`, because the next
+pass reads them. Default: `false`, only the last pass of a step.
+"""
+closes_pass(::Type{<:AbstractAlgorithm}) = false
 
 """
     update_models!(solver, slot)
 
-Updates the models whose slot is `slot`, in declared order. Called by the algorithm at each slot it supports.
+Updates the models whose slot is `slot`, in declared order.
 """
-function update_models!(solver::Bound, s::AbstractSlot)
-    _update!(s, solver.params, solver.models)
-    s === prepare_after(typeof(solver.params)) && prepare_boundaries!(solver.region)
-    nothing
-end
-
-"""
-    prepare_after(::Type{<:AbstractAlgorithm})
-
-The slot after which the boundary data is prepared (`prepare!` of every BC), on every outer pass, so that
-it follows the models updated before it: `BeforeFlow()` when the algorithm calls it. `nothing`: the driver
-prepares it at the start of each pass.
-"""
-prepare_after(A::Type{<:AbstractAlgorithm}) = BeforeFlow() ∈ slots(A) ? BeforeFlow() : nothing
+update_models!(solver::Bound, s::AbstractSlot) = _update!(s, solver.params, solver.models)
 
 _update!(s, algorithm, ::Tuple{}) = nothing
 function _update!(s, algorithm, models::Tuple)
@@ -94,8 +91,8 @@ function _update!(s, algorithm, models::Tuple)
     _update!(s, algorithm, Base.tail(models))
 end
 
-first_pass(solver::Bound) = first_pass(solver.region.clock)
-last_pass(solver::Bound) = last_pass(solver.region.clock)
+first_pass(solver::Bound) = first_pass(solver.region)
+last_pass(solver::Bound) = last_pass(solver.region)
 
 """
     default_algorithm(part, time)
@@ -107,7 +104,7 @@ default_algorithm(part, time) = nothing
 """
     max_outer_loops(A::Type{<:AbstractAlgorithm})
 
-The most outer passes per time step an algorithm supports (`Runtime(outer_loops=n)`), checked when
+The most outer passes per time step an algorithm supports (`Transient(outer_loops=n)`), checked when
 the simulation is built. Default: no limit; 1 for an algorithm that advances its own state on
 each pass.
 """
@@ -116,13 +113,21 @@ max_outer_loops(::Type{<:AbstractAlgorithm}) = typemax(Int)
 """
     supports(A::Type{<:AbstractAlgorithm}, scheme)
 
-Whether a transient algorithm accepts the time scheme `scheme` (an instance), checked when the
-simulation is built. Every algorithm accepts `Euler()`; another scheme only where declared, e.g.
-`supports(::Type{<:PISO}, ::CrankNicolson) = true`. A steady run refuses every scheme but
-`SteadyState`, whatever the algorithm.
+Whether an algorithm runs with the time scheme `scheme` (an instance), `SteadyState()` in a steady run, checked when the
+simulation is built. By default it solves steady cases and transient ones with `Euler()`; a steady algorithm refuses that,
+`supports(::Type{<:SIMPLE}, ::Euler) = false`, a transient one refuses `SteadyState`, and any other scheme is taken only where
+declared, `supports(::Type{<:PISO}, ::CrankNicolson) = true`.
 """
 supports(::Type{<:AbstractAlgorithm}, scheme) = false
 supports(::Type{<:AbstractAlgorithm}, ::Union{SteadyState,Euler}) = true
+
+"""
+    pseudo_time(algorithm)
+
+The [`LocalTimeStepping`](@ref) with which an algorithm marches a steady case in pseudo-time, or `nothing` (the default) for one
+that iterates without a time derivative.
+"""
+pseudo_time(::AbstractAlgorithm) = nothing
 
 """
     output_fields(solver, fields)
@@ -141,8 +146,8 @@ for an algorithm without one. Optional; by default (`missing`) the results are n
 restart_flux(solver::Bound) = missing
 
 contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
-    slots, update_models!, prepare_after, accepts, max_outer_loops, supports, output_fields, restart_flux,
-    courant_criteria, time_step_limits, explicit))
+    slots, closes_pass, accepts, max_outer_loops, supports, output_fields, restart_flux,
+    courant_criteria, time_step_limits, pseudo_time))
 
 # NEW SECTION: ModelLoop
 
@@ -155,33 +160,29 @@ given velocity): each pass updates every model at its slot, in slot order and th
 """
 struct ModelLoop <: AbstractAlgorithm end
 
-const _SLOT_ORDER = (BeforeFlow(), AfterPhase(), AfterMomentum(), AfterFlow())
 built_on(::Type{ModelLoop}) = nothing
-slots(::Type{ModelLoop}) = _SLOT_ORDER
+slots(::Type{ModelLoop}) = (BeforeFlow(), AfterPhase(), AfterCorrection(), AfterFlow())
+closes_pass(::Type{ModelLoop}) = true
 setup(::ModelLoop, state) = (;)
-iterate!(solver::Bound{ModelLoop}) = foreach(s -> update_models!(solver, s), _SLOT_ORDER)
+iterate!(solver::Bound{ModelLoop}) = update_models!(solver, AfterPhase())
 supports(::Type{ModelLoop}, ::PredictedScheme) = true
 restart_flux(::Bound{ModelLoop}) = nothing
 
 # NEW SECTION: binding models
 
-# the models of a region (today's Physics: its turbulence and energy models)
+# the models of a region
 region_models(::Nothing) = ()
 
-# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, then what its setup
+# a model bound on `region`: what it declares (held by the region, else allocated) and its inputs by name, then what its setup
 # returns; under a time scheme with a predictor the driver predicts the fields it declares predicted
 function bind_model(model, region)
     own = fields(model)
     for (n, spec) ∈ pairs(own)
-        haskey(region.declarations, n) && throw(ArgumentError("$(model_name(model)) declares `$n`, which another model " *
-            "of the region owns: give one of them a scope, Scoped(:name, model)"))
-        region.declarations[n] = spec
+        declare!(region, n, spec, model)
     end
-    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], domain(region)), keys(own)))
-    # a named value or patch field is no field of the region: read by name all the same
-    foreach(n -> haskey(region.fields, n) || share!(region, n, mine[n]), keys(own))
+    mine = NamedTuple{keys(own)}(map(n -> @something(lookup(region, n), share!(region, n, allocate(own[n], domain(region)))), keys(own)))
     deps = map(d -> _dependency(d, region, model), reads(model))
-    foreach((f, spec) -> _predicted(spec) && predicted!(region, f, spec.range), mine, own)
+    foreach((f, spec) -> _predicted(spec) && extrapolated!(region.history, f, spec.range), mine, own)
     mine = local_names(model, mine)
     n = length(region.equations)
     parts = with(() -> setup(model, (; region, mine..., deps...)), BINDING => region)
@@ -227,7 +228,7 @@ end
 
 # a dependency of a model: a registry entry, or the gradient of `grad(:φ)` (its owner's, else the one its readers share)
 _dependency(d, region, model) = registered(region, registry_name(d), model)
-_dependency(d::Equations.GradDescription{Symbol}, region, model) = first(Equations.dependency(d, region, Bindings(region), model))
+_dependency(d::Equations.GradDescription{Symbol}, region, model) = Equations.dependency(d, region, Bindings(region), model)
 function registered(region, name, model)
     f = lookup(region, name)
     isnothing(f) || return f
@@ -238,36 +239,16 @@ end
 _predicted(s::FieldSpec) = s.predicted
 _predicted(s) = false
 
-"""
-    predicted(solver)
-
-`field => range` pairs of what an algorithm reads explicitly from the flow state (the face flux, the effective
-viscosity, the velocity gradient), predicted by the driver with the fields the models declare; `range` checks the
-predicted values (`nothing`: they keep the sign of the old level; a vector is not checked). Default `()`.
-"""
-predicted(solver::Bound) = ()
-
-"""
-    constraints(solver)
-
-The fields an algorithm solves as constraints rather than as states (incompressible pressure). Under a midpoint
-time scheme each stays at tⁿ⁺ᵅᶠ from step to step and is written at tⁿ⁺¹ from its two last values there, so an
-error of one step is not carried forward. Default `()`.
-"""
-constraints(solver::Bound) = ()
-
 # Internal hooks of the driver, overloaded by algorithms that need them
 
-# time step of the next step; `nothing` keeps the current one
-step_dt(solver::Bound) = nothing
+# time step of the next step, landing on the time `target`; `nothing` keeps the current one
+step_dt(solver::Bound, target) = nothing
 
 """
     time_step_control(solver, mode)
 
 The time-step control of a transient run, built by the driver at bind from the algorithm's
-`courant_criteria` and `time_step_limits`, every model's `max_dt` and the runtime's `mode` (`Adaptive`,
+`courant_criteria` and `time_step_limits`, every model's `max_dt` and what sets the step, `mode` (`Adaptive`,
 `LocalTimeStepping` or `nothing`); `solver.dt_control`.
 """
 time_step_control(solver, mode) = nothing
-# the algorithm sets the clock time itself, inside its iteration (explicit solvers)
-sets_time(solver::Bound) = false

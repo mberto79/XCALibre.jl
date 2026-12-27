@@ -57,7 +57,8 @@ with_values(A::SPARSEGPU, nzval) = SPARSEGPU{eltype(nzval),eltype(A.rowPtr)}(A.r
     A.nzVal, A.colVal, A.rowPtr
 end
 
-import XCALibre.Solve: _m, _n, update_preconditioner!, _amg_setup_backend, _amg_setup_matrix
+using XCALibre.Multithread: SparseXCSR
+import XCALibre.Solve: Preconditioner, DILUprecon, _m, _n, update_preconditioner!, _amg_setup_backend, _amg_setup_matrix
 
 function sparse_array_deconstructor_preconditioners(arr::SPARSEGPU)
     (; colVal, rowPtr, nzVal, dims) = arr
@@ -94,7 +95,7 @@ Preconditioner{DILU}(Agpu::SPARSEGPU{F,I}) where {F,I} = begin
     D = zeros(F, m)
     Di = zeros(I, m)
     XCALibre.Solve.diagonal_indices!(Di, A)
-    S = XCALibre.Solve.DILUprecon(A, D, Di)
+    S = DILUprecon(A, D, Di)
     P = S
     Preconditioner{DILU,typeof(Agpu),typeof(P),typeof(S)}(Agpu,P,S)
 end
@@ -353,34 +354,25 @@ function _device_coarse_refresh!(hierarchy::AMGHierarchy, solver)
         # Coarsest level is solved by direct LU on host: D->H its (tiny) nzval and refactor.
         host_coarse = hierarchy.host_levels[end].A
         copyto!(host_coarse.nzval, Array(_nzval(levels[end].A)))
-        _refresh_coarse_cpu!(hierarchy.coarse_cpu, host_coarse)
+        _refresh_coarse_cpu!(hierarchy.coarse_cpu, host_coarse, eltype(_nzval(levels[end].A)))
     end
     return hierarchy
 end
 
-# coarsest operator densified and factored on device (Cholesky if SPD, else LU), no host copy; falls
-# back to the host dense inverse above the rebuild-cost cap or when factorisation fails (pure Neumann)
+# coarsest operator densified and factored on device (Cholesky if SPD, else LU), with the shift of the host factors; the host
+# dense inverse above the rebuild-cost cap
 function _build_coarse_inverse!(::BACKEND, hierarchy::AMGHierarchy, cs::Direct)
     coarseA = hierarchy.levels[end].A
     n = size(coarseA, 1)
     (n == 0 || n > cs.max_rows) && return _build_host_coarse_inverse!(hierarchy, cs.max_rows)
     Adense = CuMatrix(coarseA)
-    fac = nothing
-    # SPD coarsest (Dirichlet present) → Cholesky. UNVERIFIED: a singular/indefinite coarsest
-    # (pure-Neumann pressure) assumes CUSOLVER cholesky/lu throw rather than return info>0; if not,
-    # the host pinv fallback below won't trigger. All validated cases are SPD-nonsingular.
-    try
-        fac = cholesky(Hermitian(Adense))
+    @views Adense[diagind(Adense)] .+= eltype(Adense)(hierarchy.coarse_cpu.shift)
+    hierarchy.coarse_inv[] = try
+        cholesky(Hermitian(Adense))
     catch err
         err isa LinearAlgebra.PosDefException || rethrow(err)
-        try
-            fac = lu(Adense)
-        catch err2
-            err2 isa LinearAlgebra.SingularException || rethrow(err2)
-        end
+        lu(Adense)
     end
-    fac === nothing && return _build_host_coarse_inverse!(hierarchy, cs.max_rows)
-    hierarchy.coarse_inv[] = fac
     return hierarchy
 end
 

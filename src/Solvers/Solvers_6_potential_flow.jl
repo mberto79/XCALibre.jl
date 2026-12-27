@@ -41,10 +41,9 @@ function potential_flow!(
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
-    correct_mass_flux!(phif, Phi_eqn, boundaries.U)
+    add_flux!(phif, Phi_eqn; fixed=boundaries.U)
     reconstruct!(mesh, U, phif)
-    interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, boundaries.U, time_value)
+    interpolate!(mesh, Uf, U, boundaries.U, time_value)
 
     return (; residual, flux=phif, potential=Phi)
 end

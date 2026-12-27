@@ -16,6 +16,8 @@ using XCALibre.Calculate
 using XCALibre.IOFormats
 
 include("turbulence_types.jl")
+include("production.jl")
+include("wall_functions.jl")
 
 # RANS models
 include("RANS_laminar.jl")

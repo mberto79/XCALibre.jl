@@ -32,7 +32,6 @@ T_ref = 288.15
 S = 110.4
 
 model = Physics(
-    time = Steady(),
     flow = WeaklyCompressible(), material = IdealGas(
         mu = Sutherland(mu_ref=mu_ref, T_ref=T_ref, S=S),
         cp = cp,
@@ -58,10 +57,10 @@ BCs = (
             Zerogradient(:bottom),
             Zerogradient(:top)
         ],
-        he = [
-            FixedTemperature(:inlet, 300.0),
+        T = [
+            Dirichlet(:inlet, 300.0),
             Zerogradient(:outlet),
-            FixedTemperature(:cylinder, 330.0),
+            Dirichlet(:cylinder, 330.0),
             Zerogradient(:bottom),
             Zerogradient(:top)
         ]
@@ -69,23 +68,16 @@ BCs = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.8,
         rtol = 1e-1,
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.2,
         rtol = 1e-2
     ),
-    he = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+    T = SolverSetup(
+        solver      = Bicgstab(),
         relax       = 0.8,
         rtol = 1e-1
     )
@@ -94,10 +86,10 @@ solvers = (
 schemes = (
     U = Schemes(divergence=LUST(), gradient=Gauss()),
     p = Schemes(divergence=LUST(), gradient=Gauss()),
-    he = Schemes(divergence=LUST(), gradient=Gauss())
+    T = Schemes(divergence=LUST(), gradient=Gauss())
 )
 
-runtime = Runtime(iterations=500)
+time = Steady(iterations=500)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp), algorithm = CSIMPLE(ncorrectors = 2))
@@ -105,6 +97,6 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)); #, pref=0.0)
 
 println("max T ", maximum(sim[:T].values), " min T ", minimum(sim[:T].values))

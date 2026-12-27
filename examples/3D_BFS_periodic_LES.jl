@@ -19,7 +19,6 @@ nu = 1e-4
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Transient(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = Smagorinsky(),
     domain = mesh_dev
@@ -58,28 +57,21 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
-        relax       = 1.0,
         rtol = 0.0,
         atol = 1e-5
     ),
     p = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 0.0,
         atol = 1e-6
     )
 )
 
-runtime = Runtime(iterations=500, dt=1e-3)
+time = Transient(dt=1e-3, iterations=500)
 
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0), time = Euler())
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = [0.0, 0.0, 0.0], p = 0.0))
 
 GC.gc(true)
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup))

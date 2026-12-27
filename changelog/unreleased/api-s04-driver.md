@@ -1,12 +1,12 @@
 * added: `Simulation(model, config; ...)` binds a case without running it; `run!(sim)` runs it, or `start_run!`, `step!(sim; dt)` and `finish!` drive it step by step.
 * added: `sim.status`, `sim.log` (every linear solve, by equation) and `run_summary(sim)` describe a run.
-* added: Run log: a report line every `Runtime(report=Iterations(n))` or `TimeInterval(t)`, `log.txt` with a header and a footer, and `residuals.csv` with one row per step.
+* added: Run log: a report line at the schedule `Simulation(...; report)`, `log.txt` with a header and a footer, and `residuals.csv` with one row per step.
 * added: Clean stops: Ctrl-C, a `STOP` file, `stop_at=WallTime(...)`, `stop_when=Converged()` (steady default) or `Diverged(...)`, and `end_time=`; a `WRITE` file writes the fields. All ranks stop together.
 * added: A non-finite residual stops the run with status `:non_finite`, names the quantity and the step, and writes the fields to `failed/`.
-* added: `Runtime(outer_loops=n)` repeats the algorithm within a time step for every transient solver, as `cpiso!(...; outer_loops)` did.
+* added: `Transient(outer_loops=n)` repeats the algorithm within a time step for every transient solver, as `cpiso!(...; outer_loops)` did.
 * added: Algorithms `SIMPLE()`, `SIMPLEC()`, `PISO()`, `CSIMPLE()`, `CPISO()` and `HeatConduction()`; `run!(model, config; algorithm=...)` selects one explicitly.
 * changed: Every solver runs on one driver loop; CPU and MPI results are bit-identical. `run!(model, config)` and the solver functions return the same residual tuples as before.
-* changed: Steady runs stop when every solved equation, energy included, meets its `convergence` tolerance (before, `csimple!` did not test energy, and turbulence equations were tested with `<` instead of `<=`).
+* changed: Steady runs stop when every solved equation, energy included, meets its tolerance (before, `csimple!` did not test energy, and turbulence equations were tested with `<` instead of `<=`).
 * changed: The transient `laplace!` time is a running sum of the time steps, as in the other solvers; results are unchanged up to round-off in the time label.
 * changed: On a converged steady run the run-time post-processing also sees the last iteration, and the final state is always written at the end of a run.
 * fixed: Run-time post-processing (`postprocess=`) is applied by the film and density-based solvers; before, it was ignored.

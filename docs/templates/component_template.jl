@@ -31,13 +31,13 @@ function update!(m::Bound{<:CellPack})
     set!(m.T, T)
     set!(m.plate; T, h)
 end
-# tested by the coupling loop and `Converged()`, 1e-6 unless `convergence(m, name)` says otherwise
+# tested by the coupling loop and `Converged()`, 1e-6 unless `tolerance(m, name)` says otherwise
 residuals(m::Bound{<:CellPack}) = (; T=m.change[])
 
 # in a case: components=(pack=CellPack(),), an interface with map=Averaged(), and passes enough to meet its rtol
-pack_case(pack; kw...) = Simulation(; regions=(; plate=slab_regions(time=Transient()).a), components=(; pack),
+pack_case(pack; kw...) = Simulation(; regions=(; plate=slab_regions().a), components=(; pack),
     interfaces=(contact=Interface(:plate => :right, :pack => :plate; law=ConjugateHeat(), map=Averaged()),),
-    coupling=Partitioned(iterations=20), runtime=Runtime(iterations=4, dt=1e-2), kw...)
+    coupling=Partitioned(passes=20), time=Transient(dt=1e-2, iterations=4), kw...)
 
 # runs it, and checks that it repeats after restore! and a restart
 test_component(CellPack(), pack_case)

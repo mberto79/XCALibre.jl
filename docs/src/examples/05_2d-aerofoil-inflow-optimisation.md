@@ -91,7 +91,6 @@ function foil_optim(α::Vector{Float64})
     noSlip = [0.0, 0.0, 0.0]
 
     model = Physics(
-        time = Steady(),
         flow = Incompressible(), material = Newtonian(nu = nu, rho = ρ),
         turbulence = KOmega(),
         domain = mesh_dev
@@ -137,43 +136,35 @@ function foil_optim(α::Vector{Float64})
 
     schemes = (
         U = Schemes(divergence=Upwind(), gradient=Midpoint()),
-        p = Schemes(divergence=Upwind()),
+        p = Schemes(),
         k = Schemes(divergence=Upwind(), gradient=Midpoint()),
         omega = Schemes(divergence=Upwind(), gradient=Midpoint())
     )
 
     solvers = (
         U = SolverSetup(
-            solver = Bicgstab(), # Bicgstab(), Gmres()
-            preconditioner = Jacobi(), # Jacobi
-            convergence = 1e-7,
+            solver = Bicgstab(),
             relax = 0.6,
             rtol = 1e-1,
         ),
         p = SolverSetup(
-            solver = Gmres(), # change to Bicgstab() for GPU runs
-            preconditioner = Jacobi(), # change to Jacobi() for GPU runs
-            convergence = 1e-7,
+            solver = Gmres(),
             relax = 0.2,
             rtol = 1e-2,
         ),
         k = SolverSetup(
             solver = Bicgstab(),
-            preconditioner = Jacobi(),
-            convergence = 1e-7,
             relax = 0.6,
             rtol = 1e-1,
         ),
         omega = SolverSetup(
             solver      = Bicgstab(),
-            preconditioner = Jacobi(), 
-            convergence = 1e-7,
             relax       = 0.6,
             rtol = 1e-1,
         )
     )
 
-    runtime = Runtime(iterations=500)
+    time = Steady(iterations=500)
 
     # backend = CUDABackend(); workgroup = 32 # uncomment to run on GPU
 
@@ -183,12 +174,12 @@ function foil_optim(α::Vector{Float64})
 
 
     output = Output(every = Iterations(500))
-    sim = run!(Simulation(model, config; runtime, output, overwrite = true))
+    sim = run!(Simulation(model, config; time, output, overwrite = true))
 
     # Residuals Graph
     let
         iterations = 1:length(sim.log.Ux.initial_residual)
-        plot(; xlims=(0,runtime.iterations), ylims=(1e-10,0))
+        plot(; xlims=(0,time.iterations), ylims=(1e-10,0))
         plot!(iterations, sim.log.Ux.initial_residual, yscale=:log10, label="Ux")
         plot!(iterations, sim.log.Uy.initial_residual, yscale=:log10, label="Uy")
         plot!(iterations, sim.log.p.initial_residual, yscale=:log10, label="p")

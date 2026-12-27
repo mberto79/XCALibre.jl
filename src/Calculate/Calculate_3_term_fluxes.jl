@@ -1,4 +1,4 @@
-export NormalGradient, add_flux!
+export NormalGradient
 
 # NEW SECTION: normal gradient
 
@@ -30,80 +30,14 @@ Base.@propagate_inbounds function Base.getindex(g::NormalGradient, f::Integer)
 end
 Base.length(g::NormalGradient) = length(g.gDiff)
 
-# NEW SECTION: face flux of a bound term
-
-"""
-    add_flux!(flux, term, mesh, bcs, time; previous=nothing, fixed=())
-    add_flux!(flux, term, φf)
-
-Adds to the face field `flux` the face flux of the bound `term` at the current values of its field, sign included,
-as its matrix balances it: per cell, Σ_f of the outward fluxes is the row's `A φ - b`.
-
-- A Laplacian `term`: interior faces with their explicit parts as last assembled (the non-orthogonal correction), the face
-  pairs of the connections, and boundary faces by the laws of `bcs` at `time`. A lagged boundary
-  value reads the cell values `previous` before the solve, and only on patches whose condition in `fixed` does
-  not fix the face flux (`fixes_value`).
-- A `Divergence` term: the flux times the scheme's face value on interior faces and connections,
-  times the face values of `φf` (filled by `interpolate!(φf)`) on other boundary faces.
-"""
-function add_flux!(flux, term::Operator{F,P,S,<:Laplacian}, mesh, bcs, time; previous=nothing, fixed=()) where {F,P,S}
-    (; cells, faces, face_gDiff, boundary_cellsID) = mesh
-    launch!(_add_flux!, length(flux), flux, term, unconnected(bcs), mesh.connections, fixed, previous, cells, faces, face_gDiff,
-        boundary_cellsID, time)
-end
-
-@kernel inbounds=true function _add_flux!(flux, term, bcs, connections, fixed, previous, cells, faces, gDiff, bcells, time)
-    f = @index(Global)
-    if f <= length(bcells)
-        c = bcells[f]
-        is_paired(connections.pair, f) ? add_pair_flux!(flux, term, connections, cells, faces, bcells, f) :
-        on_patch(bcs, f) do bc, i
-            face = BoundaryFace(faces, f, c, i)
-            r = boundary_law(bc, face, patch_data(bc), (; time))
-            _add!(flux, f, boundary_flux(r, face, term.sign, term.flux[f], term.phi[c], previous, !_fixes_value(fixed, f)))
-        end
-    else
-        P, N = faces.ownerCells[f]
-        σ = term.sign
-        flux[f] += σ*(term.flux[f]*gDiff[f]*(term.phi[N] - term.phi[P]))
-        _add!(flux, f, scaled(σ, _assembled_sum(term.grad, term, cells, faces, f)))
-    end
-end
-@inline _add!(flux, f, ::Nothing) = nothing
-@inline _add!(flux, f, v) = (@inbounds flux[f] += v; nothing)
+# NEW SECTION: the condition of a boundary face
 
 # g(bc, i) for the condition in `bcs` whose patch holds boundary face f, i the face's index in the patch
-@inline on_patch(g, ::Tuple{}, f) = nothing
-@inline function on_patch(g, bcs::Tuple, f)
+@inline with_condition(g, ::Tuple{}, f) = nothing
+@inline function with_condition(g, bcs::Tuple, f)
     (; start, stop) = patch_faces(first(bcs))
-    start <= f <= stop ? g(first(bcs), f - start + 1) : on_patch(g, Base.tail(bcs), f)
+    start <= f <= stop ? g(first(bcs), f - start + 1) : with_condition(g, Base.tail(bcs), f)
 end
 
 # fixes_value of the condition in `bcs` on face f; true where there is none
-@inline _fixes_value(bcs, f) = something(on_patch((bc, _) -> fixes_value(bc), bcs, f), true)
-
-function add_flux!(flux, term::Operator{F,P,S,<:Divergence}, φf) where {F,P,S}
-    isempty(requires(term.type.scheme)) || throw(ArgumentError("the face flux of a $(typeof(term.type.scheme)) " *
-        "divergence needs the cell gradient its matrix was assembled with"))
-    isnothing(φf.bcs) && throw(ArgumentError("add_flux! of a divergence needs the face values bound with their conditions"))
-    m = φf.mesh
-    launch!(_add_convective_flux!, length(flux), flux, term, φf.result, m.connections, m.cells, m.faces, m.boundary_cellsID)
-end
-
-@kernel inbounds=true function _add_convective_flux!(flux, term, φf, connections, cells, faces, bcells)
-    f = @index(Global)
-    F = term.flux[f]
-    σF = term.sign*F
-    if f <= length(bcells)
-        is_paired(connections.pair, f) ? add_pair_flux!(flux, term, connections, cells, faces, bcells, f) :
-            (flux[f] += σF*φf[f]; nothing)
-    else
-        P, N = faces.ownerCells[f]
-        flux[f] += σF*convected_value(term, cells, faces, f, P, N)
-    end
-end
-
-# the scheme's face value of the field of the divergence `term` at interior face f of owner P and neighbour N, or at `face`
-@inline convected_value(term, cells, faces, f, P, N) = convected_value(term, OrientedFace(faces, cells, f, Int8(1)))
-@inline convected_value(term, face) =
-    face_value(term.type.scheme, face, term.flux[face.id], CellPair(term.phi, nothing, face.P, face.N))
+@inline _fixes_value(bcs, f) = something(with_condition((bc, _) -> fixes_value(bc), bcs, f), true)

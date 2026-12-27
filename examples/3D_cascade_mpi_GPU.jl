@@ -19,7 +19,6 @@ nu = 1e-3
 noSlip = [0.0, 0.0, 0.0]
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev
     )
@@ -48,22 +47,16 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.7,
         rtol = 1e-3
     ),
     p = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax       = 0.3,
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(iterations=500)
+time = Steady(iterations=500)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
@@ -71,7 +64,7 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup))
 
 is_root() && println("done: final residuals Ux=", sim.log.Ux.initial_residual[end],
     " Uy=", sim.log.Uy.initial_residual[end], " p=", sim.log.p.initial_residual[end])

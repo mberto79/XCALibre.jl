@@ -300,7 +300,6 @@ velocity = [0.5, 0.0, 0.0]
 nu = 1e-3
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     domain = mesh
     )
@@ -323,15 +322,12 @@ BCs = (
 solvers = (
     U = SolverSetup(
         solver = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
         relax = 0.7,
         rtol = 1e-1
     ),
     p = SolverSetup(
         solver = Cg(),
         preconditioner = AMG(SmoothedAggregation()),
-        convergence = 1e-7,
         relax = 0.3,
         rtol = 1e-2
     )
@@ -342,13 +338,13 @@ schemes = (
     p = Schemes()
 )
 
-runtime = Runtime(iterations = 5)
+time = Steady(iterations=5)
 
 config = Configuration(
     solvers = solvers, schemes = schemes, boundaries = BCs, initial = (U = velocity, p = 0.0))
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true))
 
 is_root() && println("final pressure residual ", sim.log.p.initial_residual[end])
 HTML("") # hide
@@ -385,7 +381,7 @@ of ranks, in the same directory, with `restart` set to a written iteration (stea
 
 ```julia
 output = Output(format = OpenFOAM(), every = Iterations(500))
-sim = run!(Simulation(model, config; runtime, output, restart = 500))   # resumes after iteration 500
+sim = run!(Simulation(model, config; time, output, restart = 500))   # resumes after iteration 500
 ```
 
 The resumed run reads every field of the run that was written (velocity, pressure, turbulence
@@ -449,8 +445,9 @@ meaning:
   serial. A solve that stops without meeting them warns, as in serial, with the equation label,
   the `KSPConvergedReason`, the iteration count and PETSc's residual norm (see the linear solvers
   section of the numerical setup page).
-- `convergence`: the residual target that stops the outer iteration, as in serial. It does not
-  affect the linear solver, and the residual, taken before each linear solve, matches serial.
+
+The residuals that end a steady run, `Steady(stop_when=Converged(1e-7))`, are taken before each linear solve and match
+those of a serial run.
 
 When each solver is built, rank 0 prints the configuration PETSc received:
 
@@ -463,7 +460,7 @@ solve. Use it for anything the list above does not cover. It overrides the mappe
 also names a type for a solver or preconditioner that has no mapping:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true, petsc_options = "-pc_type sor -ksp_monitor"))
 ```
 
 To configure one equation differently, pass a named tuple keyed by the equation's label instead:
@@ -471,7 +468,7 @@ To configure one equation differently, pass a named tuple keyed by the equation'
 equation only, after `all`:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
+sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = 1024, overwrite = true, petsc_options = (all = "-log_view", U = "-pc_type asm -sub_pc_type ilu")))
 ```
 
 PETSc also reads these options at start-up, so options that must be set before PETSc initialises,
@@ -508,8 +505,7 @@ distributed mesh:
   Float64 libraries include it.
 
 ```julia
-p = SolverSetup(solver = Cg(), preconditioner = AMG(SmoothedAggregation()),
-    convergence = 1e-7, relax = 0.3, rtol = 0.01)
+p = SolverSetup(solver = Cg(), preconditioner = AMG(SmoothedAggregation()), relax = 0.3, rtol = 0.01)
 ```
 
 **Prefer `AMG()` when you want AMG.** It needs no special build, and on the cases measured so
@@ -643,8 +639,11 @@ again after any of those.
 
 In SIMPLE, the pressure matrix keeps a fixed sparsity pattern while its coefficients change
 slightly from one outer iteration to the next. Rebuilding the whole AMG hierarchy for every solve
-is expensive, so both preconditioners avoid it, in different ways:
+is expensive, so it is avoided in different ways:
 
+- Within a time step the matrix of an equation of diffusion alone, such as the pressure of `PISO`, changes little: a
+  multigrid preconditioner is made at the first solve of the step (of each stage of `TRBDF2` and `ESDIRK`) and kept for the
+  others, which count as one below.
 - `AMG(refresh = N)` builds the aggregation and interpolation once (the sparsity pattern never
   changes), holds the preconditioner for `N` solves and then recomputes its coarse operators and
   smoothers from the current matrix (default `5`; `1` updates every solve).

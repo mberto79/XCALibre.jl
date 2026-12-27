@@ -2,6 +2,8 @@
 # face orientation, boundary distance, UNV2D geometry. MeshWave runs on every backend; the distributed bounding box,
 # check_mesh and reordered solve are mpi rows; the rest is host code.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: check_ghosts
+using XCALibre.Mesh: _get_int, total_boundary_faces
 using SparseMatricesCSR: sparsecsr
 import XCALibre.Mesh: boundary_distance, weight_delta_e, _outward_edge_signs, _outward_face_signs
 
@@ -12,8 +14,7 @@ const TET = test_mesh_3d(6, 4, 4; jitter=0.15, cells=:tet)
 const RQ = test_mesh_2d(30, 6; jitter=0.2) # row-major along the long side: RCM and Morton both shorten it
 
 # NEW SECTION: wall distance
-wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
-    convergence=1e-9, relax=1.0, rtol=1e-6, itmax=2000),), boundaries=(;))
+wall_config(tb) = Configuration(schemes=(y=Schemes(),), solvers=(y=SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=1e-6, itmax=2000),), boundaries=(;))
 
 function wall_y(tb, mesh, walls; method=MeshWave(), periodic_patches=())
     m = backend_mesh(tb, mesh; periodic_patches)
@@ -149,11 +150,11 @@ end
 # NEW SECTION: reordering
 function conduction(tb, mesh)
     m = backend_mesh(tb, mesh)
-    model = Physics(time=Steady(), material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
-    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0,
+    model = Physics(material=ConductingSolid(rho=1.0, cp=1.0, kappa=1.0), energy=Conduction(), domain=m)
+    config = Configuration(solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(),
         rtol=1e-13, atol=1e-14, itmax=20000),), schemes=(T=Schemes(),), initial=(T=0.0,),
         boundaries=(T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],))
-    host_cells(tb, m, run!(Simulation(model, config; runtime=Runtime(iterations=1), output=nothing))[:T])
+    host_cells(tb, m, run!(Simulation(model, config; time=Steady(iterations=1, stop_when=Converged(1e-12)), output=nothing))[:T])
 end
 
 function consistent_connectivity(m)
@@ -379,7 +380,7 @@ if TB.name === :cpu
             mesh = FOAM3D_mesh(foam_cavity; scale=Float32(0.001), integer_type=Int32, float_type=Float32)
             c = mesh.cells[1]
             mesh.cells[1] = typeof(c)(c.centre, -abs(c.volume), c.nodes_range, c.faces_range)
-            @test_throws ArgumentError XCALibre.Mesh.validate_single_precision_mesh(mesh; source="test")
+            @test !XCALibre.Mesh.float32_representable(mesh)
             @test KernelAbstractions.get_backend(foam3.cells) isa CPU && KernelAbstractions.get_backend(foam3.faces) isa CPU &&
                 all(s -> s ∈ propertynames(foam3), (:cells, :faces, :nodes, :cell_volume, :face_area))
             dims(u) = XCALibre.IOFormats._foam_dimensions(u)

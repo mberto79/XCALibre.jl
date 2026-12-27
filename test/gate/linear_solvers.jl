@@ -2,6 +2,10 @@
 # preconditioner and precision on every backend; smoothers change only the initial guess; native AMG on CPU and GPU;
 # CPU path rules, AMG settings and internals, DILU, XVector; PETSc mappings on MPI.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Multithread: LAUNCH, SparseXCSR
+using XCALibre.Discretise: apply_boundary_conditions!
+using XCALibre.Solve: Preconditioner, AMGWorkspace, _workspace
+using XCALibre.ModelFramework: _colval, _nzval, _rowptr
 using SparseArrays, Adapt
 using SparseMatricesCSR: sparsecsr
 using Base.CoreLogging: Warn, with_logger, NullLogger
@@ -24,7 +28,7 @@ ls_mesh(tb) = tb.name === TB.name ? LS_MESH : backend_mesh(tb, LS_HOST)
 orig_ids(m) = m isa XCALibre.Distribute.DistributedMesh ? Array(m.orig_cells) : collect(1:LS_N)
 ls_bcs(m) = bind_patches((T=[Dirichlet(:left, 50.0), Zerogradient(:right), Dirichlet(:bottom, 10.0), Zerogradient(:top)],), m).T
 setup(s, pc, pr=FullPrecision(); rtol=1e-8, atol=0.0, itmax=1000, kw...) =
-    SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, rtol, atol, itmax, kw...)
+    SolverSetup(; solver=s, preconditioner=pc, precision=pr, rtol, atol, itmax, kw...)
 
 # edits keyed on the original cell id, so the system is the same on every backend. :scaled rows and columns by LS_D;
 # :lower/:warm unit lower triangular, b - Ax₀ = e₁ from x₀ = 0/1: BiCGStab and CGS break down after one step
@@ -126,7 +130,7 @@ const RES = Dict{Symbol,Float64}()
     # SolveStats from the solve itself: x₀ meeting the target takes no iteration
     @test st.converged && st.iterations > 0 && st0.converged && st0.iterations == 0
     # final_residual: the outer residual of the solution, as `residual` evaluates it
-    fres = SV.residual(e.seam, nothing)
+    fres = SV.residual(e.method.seam, nothing)
     TB.name === :cpu ? (@test st.final_residual == fres) : (@test st.final_residual ≈ fres rtol=1e-12)
     @test isfinite(st.final_residual) && st.final_residual < st.initial_residual && st0.final_residual == st0.initial_residual
     # one warning, from the reporting rank, with the Jacobi-scaled residual
@@ -257,6 +261,14 @@ if !is_distributed(TB)
         @test ws.converged && rel < 1e-7 && check(ws)
     end
 
+    # every row sums to zero, as the pressure of a closed domain with no reference: the mean of the solution stays that of round-off
+    @testset "AMG on a singular matrix, $(nameof(typeof(c))), $T storage" for c ∈ (SmoothedAggregation(), Pairwise()), T ∈ (Float64, Float32)
+        A = copy(P24[1]); A -= Diagonal(vec(sum(A; dims=2)))
+        b = sin.(1.0:size(A, 1)); b .-= sum(b)/length(b)
+        ws, x, rel = amg_run(A, b, SV._with_storage(AMG(c; coarsest=16), T), Cg())
+        @test ws.converged && rel < 1e-7 && abs(sum(x)/length(x)) < maximum(abs, x)
+    end
+
     @testset "fused levels apply the same operator" begin
         run(fuse) = amg_run(P48..., AMG(Pairwise(1); coarsest=128, native=NativeAMG(; fuse)), Cg())
         (w0, x0), (w1, x1) = run(0), run(1)
@@ -308,7 +320,7 @@ end
 
 # NEW SECTION: host checks
 if TB.name === :cpu
-    mksetup(s, pc, pr=FullPrecision(); kw...) = SolverSetup(; solver=s, preconditioner=pc, precision=pr, convergence=1e-8, relax=1.0, kw...)
+    mksetup(s, pc, pr=FullPrecision(); kw...) = SolverSetup(; solver=s, preconditioner=pc, precision=pr, kw...)
     amg5(T=Float64, TI=Int) = (SparseXCSR(sparsecsr(TI[1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5], TI[1, 2, 1, 2, 3, 2, 3, 4, 3, 4, 5, 4, 5],
         T[300, -100, -100, 200, -100, -100, 200, -100, -100, 200, -100, -100, 300], TI(5), TI(5))), T[200*500, 0, 0, 0, 200*100])
     amg_ws(s, A, b; solver=Cg()) = SV.update!(_workspace(s, b; solver), A, s)
@@ -474,7 +486,7 @@ if TB.name === :cpu
         @test SV._level_jacobi_omega(Jacobi(weight=2/3), l) ≈ (2/3)/4
         l.lambda_max = 1.0
         @test SV._level_jacobi_omega(Jacobi(weight=5.0), l) < 2.0
-        # isolated rows stay one aggregate each; RugeStuben interpolation rows sum to one; a singular coarsest level takes QR
+        # isolated rows stay one aggregate each; RugeStuben interpolation rows sum to one; the solution of a singular coarsest level is bounded
         Ai = SparseXCSR(sparsecsr(collect(1:12), collect(1:12), ones(12), 12, 12))
         for c ∈ (SmoothedAggregation(), RugeStuben())
             @test size(SV.build_prolongation(Ai, c)[2], 2) == 12
@@ -485,7 +497,8 @@ if TB.name === :cpu
         Asing = sparse([1, 1, 2, 2], [1, 2, 1, 2], [1.0, 1.0, 2.0, 2.0], 2, 2)
         cs = SV._empty_cpu_coarse_level(Float64)
         SV._refresh_coarse_cpu!(cs, SV._amg_matrix(Asing))
-        @test cs.use_qr && Asing*SV._coarse_solve!(cs, [2.0, 4.0]) ≈ [2.0, 4.0]
+        x = SV._coarse_solve!(cs, [2.0, 4.0])
+        @test cs.shift > 0 && isapprox(Asing*x, [2.0, 4.0]; rtol=1e-6) && maximum(abs, x) < 2
     end
 
     @testset "AMG outer iterations on a non-symmetric matrix and odd diagonals" begin
@@ -915,7 +928,7 @@ if TB.name === :mpi
         e = ls_system(LS_MESH, setup(Cg(), Jacobi(); rtol=1e-12); kind=:plain)
         linsolve!(e)
         y = fill(15.0, length(e.unknown.values))
-        XCALibre.Distribute.psolve_transpose!(e.seam.solver, y)
+        XCALibre.Distribute.psolve_transpose!(e.method.seam.solver, y)
         n = LS_MESH.partition.n_owned
         @test maximum(abs, y[1:n] - e.unknown.values[1:n]) ≤ 1e-8*maximum(abs, e.unknown.values[1:n])
     end

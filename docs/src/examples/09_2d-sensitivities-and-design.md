@@ -17,9 +17,9 @@ using XCALibre, ForwardDiff
 
 function flow(p)
     speed, nu = p
-    model = Physics(time=Steady(), flow=Incompressible(), material=Newtonian(; nu); domain)
+    model = Physics(flow=Incompressible(), material=Newtonian(; nu); domain)
     ... # boundaries, solvers and schemes as in any case, with `speed` at the inlet
-    Simulation(model, config; runtime=Runtime(iterations=3000), output=nothing, value_type=eltype(p))
+    Simulation(model, config; time=Steady(iterations=3000), output=nothing, value_type=eltype(p))
 end
 
 quietly(f) = redirect_stdout(f, devnull) # without the log of each run
@@ -71,7 +71,7 @@ function plate(q) # kW/m²
     ...
     NeumannFunction(:bottom_wall, (x, t, i) -> 1000*q[heater(x)]/kappa)
     ...
-    Simulation(model, config; runtime=Runtime(iterations=5), output=nothing, value_type=eltype(q))
+    Simulation(model, config; time=Steady(iterations=5), output=nothing, value_type=eltype(q))
 end
 ```
 

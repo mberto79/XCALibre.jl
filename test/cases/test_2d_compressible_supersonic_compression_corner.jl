@@ -27,10 +27,9 @@ Umag = M*sqrt(gamma*R*temp)
 velocity = [Umag, 0.0, 0.0]
 
 # Mach 2 supersonic compression corner run with Bounded(Upwind()) convection.
-# Runs the same case with both energy models, adjusting the FixedTemperature converter.
+# the same case with both energy models
 function run_compression_corner(energy, he_inlet)
     model = Physics(
-        time = Steady(),
         flow = Compressible(), material = IdealGas(nu=nu, cp=cp, gamma=gamma, kappa = PrandtlNumber(Pr)),
         energy = energy,
         domain = mesh_dev
@@ -49,7 +48,7 @@ function run_compression_corner(energy, he_inlet)
                 Zerogradient(:top),
                 Zerogradient(:wall)
             ],
-            he = [
+            T = [
                 he_inlet,
                 Zerogradient(:outlet),
                 Zerogradient(:top),
@@ -58,23 +57,23 @@ function run_compression_corner(energy, he_inlet)
         )
 
     solvers = (
-        U = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.7, rtol=0.0, atol=1e-2),
-        p = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, limit=(0.5*pressure, 5*pressure), rtol=0.0, atol=1e-2),
-        he = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), convergence=1e-10, relax=0.3, rtol=0.0, atol=1e-2)
+        U = SolverSetup(solver=Bicgstab(), relax=0.7, rtol=0.0, atol=1e-2),
+        p = SolverSetup(solver=Bicgstab(), relax=0.3, rtol=0.0, atol=1e-2),
+        T = SolverSetup(solver=Bicgstab(), relax=0.3, rtol=0.0, atol=1e-2)
     )
 
     schemes = (
         U = Schemes(divergence=Bounded(Upwind())),
         p = Schemes(divergence=Upwind()),
-        he = Schemes(divergence=Bounded(Upwind()))
+        T = Schemes(divergence=Bounded(Upwind()))
     )
 
-    runtime = Runtime(iterations=200)
-    config = Configuration(; solvers, schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp))
+    time = Steady(iterations=200, stop_when=Converged(1e-10))
+    config = Configuration(; algorithm=CSIMPLE(p_limits=(0.5*pressure, 5*pressure)), solvers, schemes, boundaries=BCs, initial = (U = velocity, p = pressure, T = temp))
 
     GC.gc()
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(201)), workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(201)), workgroup = workgroup, overwrite = true, progress = false))
 
     inlet = surface_average(sim, :U, :inlet)
     outlet = surface_average(sim, :U, :outlet)
@@ -95,13 +94,13 @@ end
 @testset "SensibleEnthalpy" begin
     run_compression_corner(
         SensibleEnthalpy(Tref=Tref, T_limits=(800.0, 3000.0)),
-        FixedTemperature(:inlet, temp)
+        Dirichlet(:inlet, temp)
     )
 end
 
 @testset "InternalEnergy" begin
     run_compression_corner(
         InternalEnergy(Tref=Tref, T_limits=(800.0, 3000.0)),
-        FixedTemperature(:inlet, temp)
+        Dirichlet(:inlet, temp)
     )
 end

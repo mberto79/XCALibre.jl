@@ -9,7 +9,7 @@ Version 0.8 changes how a case is written. A case now has three parts. `Physics`
 - The algorithm is named in the `Configuration` (`SIMPLE()`, `PISO()`, `CSIMPLEC()`, `Godunov(...)`, ...) with its options; it is chosen from the physics when omitted.
 - Boundary conditions, initial values and periodic pairs are given unbound, per field; `initial` takes numbers, vectors, functions of the position, `Box`, `Sphere`, `PotentialFlow()`.
 - The backend is the mesh's; `Hardware` and `activate_multithread` are removed.
-- Run length, time step and output are run settings: `Runtime(iterations, dt, end_time, stop_when, ...)`, `Output(...)`, monitors by field name (`FieldAverage(:U)`, `Probe(:p, x)`, `Forces(:wall)`).
+- Run length, time step and output are run settings: `Simulation(model, config; time, output, monitors)`, with `time = Steady(iterations=n)` or `Transient(scheme; dt, end_time)`, the only place that says how the case advances; monitors by field name (`FieldAverage(:U)`, `Probe(:p, x)`, `Forces(:wall)`).
 - Results: `sim[:U]`, `sim.log`, `forces(sim, :wall)`, `surface_average(sim, :p, :outlet)`; field files in `results/`, monitor files in `postProcessing/`.
 - Physical inputs may carry units (`using Unitful`); `strict_units=true` requires them.
 - The momentum equation always carries the full viscous stress, and the viscous work of the enthalpy equation is the work of that stress.
@@ -40,7 +40,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Fluid{Compressible}(...)`, `Fluid{SupersonicFlow}(...)` | `flow = Compressible()` with `material = IdealGas(...)`; a supersonic case takes `energy = TotalEnergy()` and `algorithm = Godunov(...)` |
 | `nu = Viscosity{SutherlandViscosity}(mu_ref, T_ref, S)` | `IdealGas(mu = Sutherland(mu_ref=..., T_ref=..., S=...), ...)` |
 | `nu = Viscosity{ConstantViscosity}(nu=ν)` | `IdealGas(nu = ν, ...)` |
-| `fluid = Fluid{Multiphase}(model=VOF(sigma, cAlpha), phases=(Phase(rho, mu), Phase(...)), gravity=Gravity(g))` | `flow = VOF(gravity=g), material = TwoPhaseMixture(sigma=σ, phase1=Newtonian(rho=..., mu=...), phase2=Newtonian(...))`, with `algorithm = VOFPISO(cAlpha=...)` |
+| `fluid = Fluid{Multiphase}(model=VOF(sigma, cAlpha), phases=(Phase(rho, mu), Phase(...)), gravity=Gravity(g))` | `flow = VOF(gravity=g), material = TwoPhaseMixture(tracked=:phase1, sigma=σ, phase1=Newtonian(rho=..., mu=...), phase2=Newtonian(...))`, with `algorithm = VOFPISO(cAlpha=...)` |
 | drift-flux multiphase | `flow = DriftFlux(diameter=d, gravity=g)` with a `TwoPhaseMixture` |
 | `fluid = Fluid{Incompressible_MRF}(nu, refFrames=RotatingFrames2D(...))` | `flow = Incompressible(), material = Newtonian(nu=ν), sources = (U = (RotatingZone(:zone; omega, axis, origin),),)` after `add_cellgroup!(mesh, :zone, Circle(centre, radius))` (`Cylinder` in 3D), with any pressure-based algorithm but `VOFPISO` |
 | `momentum = Momentum{EFM}(σ, β, θm, gravity)` | `flow = EFM(sigma=σ, beta=β, theta_m=θm, gravity=g)` with `material = Newtonian(...)` |
@@ -62,7 +62,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 |---|---|
 | `BCs = assign(region=mesh, (U = [...], p = [...]))` | `BCs = (U = [...], p = [...])`: `Simulation` binds them |
 | `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
-| `FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1))` | `FixedTemperature(:p, T0)`: the energy model gives the enthalpy |
+| `he = [FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1)), ...]` | `T = [Dirichlet(:p, T0), ...]`: the energy equation takes its conditions, schemes and solver under `T`, and any condition of a scalar |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
 | `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
 | a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
@@ -75,34 +75,39 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Schemes(limiter=FaceBased(mesh))` | `Schemes(limiter=FaceBased())`; `limiter=nothing` is `NoLimiter()`; `laplacian=Linear` is `Corrected()` |
 | `BoundedUpwind()`, `LimitedLinearUpwind()` | `Bounded(Upwind())`, `Limited(LinearUpwind())` |
 | `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(mdotf, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), mdotf, φ)` |
+| `(Time{Euler}(φ) + Divergence{Upwind}(mdotf, φ) - Laplacian{Linear}(D, φ) == Source(S)) → ScalarEquation(mesh)`, `discretise!`, `apply_boundary_conditions!`, `solve_system!` | `eqn = Equation(Time(φ) + Divergence(mdotf, φ) - Laplacian(D, φ) == Source(S); region)`, `solve!(eqn)` |
+| internal names such as `discretise!` or `halo_exchange!` after `using XCALibre` | `using XCALibre.Discretise: discretise!`, from the module that defines the name |
 | `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
-| `Schemes(time=Euler)` for each field | `Configuration(time=Euler())`, one time scheme for the case (default `Euler()` when transient). In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
-| `Schemes(time=CrankNicolson(ψ))` | `time = CrankNicolson()` (undamped) or, damped, `time = GeneralizedAlpha(ρ∞)` with `ρ∞ < 1`, `BDF2()` |
-| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()), time_stepping=RK2())`; `MUSCL{VanLeer}()` still works |
+| `Schemes(time=Euler)` for each field | `time = Transient(Euler(); dt, end_time)`, one time scheme for the case. In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
+| `Schemes(time=CrankNicolson(ψ))` | `Transient(CrankNicolson(); ...)` (undamped) or, damped, `GeneralizedAlpha(ρ∞)` with `ρ∞ < 1`, `BDF2()` |
+| `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()))` with `time = Transient(RK2(); dt, end_time)` |
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
 | `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `FilmPISO` |
 | `run!(model, config; consistent=true)` | `algorithm = CSIMPLEC()` (or `SIMPLEC()`) |
 | `algorithm = SIMPLE_MRF()` | `SIMPLE()` or none: a `RotatingZone` source works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO` |
-| `Configuration(solvers, schemes, runtime, hardware, boundaries, postprocess)` | `Configuration(solvers=..., schemes=..., boundaries=..., initial=..., time=..., algorithm=...)` |
+| `SolverSetup(solver, preconditioner, convergence=1e-7, relax, rtol, atol)` | `SolverSetup(; preconditioner, relax, rtol, atol)`: `solver` and `preconditioner` default to what suits the equation (`Cg()` with `AMG()` for the pressure of an incompressible flow, `Bicgstab()` with `Jacobi()` for a convected quantity); the residual that ends a run is `Steady(stop_when=Converged(1e-7; p=1e-5))` |
+| `solvers = (p = SolverSetup(..., limit=(pmin, pmax)),)` | `algorithm = CSIMPLE(p_limits=(pmin, pmax))` (`CSIMPLEC`, `CPISO`) |
+| an entry of `schemes` or `solvers` for a field the case does not solve | an error naming it; `default = Schemes(...)` and `default = SolverSetup(...)` serve every field without an entry |
+| `Configuration(solvers, schemes, runtime, hardware, boundaries, postprocess)` | `Configuration(; solvers, schemes, boundaries, initial, algorithm)` |
 
 ## Running
 
 | 0.7 | 0.8 |
 |---|---|
-| `Runtime(iterations=n, time_step=dt, write_interval=w)` | `Runtime(iterations=n, dt=dt)` with `Simulation(...; output = Output(every = Iterations(w)))`; `output = nothing` writes nothing. A steady run takes no `dt` |
-| `AdaptiveTimeStepping(...)` | `Runtime(dt = Adaptive(initial=dt0, max_courant=Co))` |
-| `LocalTimeStepping(...)`, `LocalTimeStepping(maxCo=..., startCo=...)` | `Runtime(dt = LocalTimeStepping(max_courant=..., start_courant=...))` |
-| `run!(model, config; outer_loops=n)` | `Runtime(outer_loops = n)` |
-| `residuals = run!(model, config)` | `sim = run!(Simulation(model, config; runtime, output, workgroup))` |
+| `Runtime(iterations=n, time_step=dt, write_interval=w)` | `time = Steady(iterations=n)` or `Transient(; dt, iterations=n)` with `Simulation(...; time, output = Output(every = Iterations(w)))`; `output = nothing` writes nothing |
+| `AdaptiveTimeStepping(...)` | `Transient(dt = Adaptive(initial=dt0, max_courant=Co), end_time=t)` |
+| `LocalTimeStepping(...)`, `LocalTimeStepping(maxCo=..., startCo=...)` | `algorithm = Godunov(pseudo_time=LocalTimeStepping(max_courant=..., start_courant=...))` with `time = Steady(iterations=n)` |
+| `run!(model, config; outer_loops=n)` | `Transient(; dt, end_time, outer_loops=n)` |
+| `residuals = run!(model, config)` | `sim = run!(Simulation(model, config; time, output, workgroup))` |
 | `simple!(model, config)`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `multiphase!`, `filmModel!` | `run!(Simulation(model, config; ...))` with the algorithm in `Configuration` |
 | several runs writing into one directory | `Simulation(...; overwrite = true)`; a new run refuses to write over a previous run's results |
 | `initialise!(model.momentum.U, v)` | `Configuration(initial = (U = v, p = 0.0, ...))`; a value is a number, a vector, a function of the cell centre `x -> ...`, `Box(lo, hi; inside, outside)`, `Sphere(...)` or `PotentialFlow()` for `U`. Unlisted fields start at zero |
 | `initialise!(mesh, φ, (x, y, z) -> f(x, y))` | `initial = (φ = x -> f(x[1], x[2]),)`: the function takes the cell centre as one vector; a vector field's function returns a vector |
 | `model.momentum.p.values .= ...` before the run | an initial value, as above |
-| `initialise!(model.energy.T, T0)` | `initial = (T = T0,)`: the energy model fills `he` |
+| `initialise!(model.energy.T, T0)` | `initial = (T = T0,)`: the energy model fills the enthalpy |
 | `setField_Box!(mesh=m, field=f, value=v, min_corner=a, max_corner=b)` | `initial = (alpha = Box(a, b; inside=v),)`; `setField_Circle2D!`, `setField_Sphere3D!` become `Sphere(centre, radius; inside=v)` |
 | `potential_flow!(model, config; ncorrectors=n)` | `initial = (U = PotentialFlow(ncorrectors=n),)` |
-| `change(model, :time, Transient())` after a steady run | a transient `Physics` with `initial = FromSimulation(steady)` in its `Configuration` |
+| `change(model, :time, Transient())` after a steady run | the same `Physics` with `initial = FromSimulation(steady)` in the `Configuration` and `time = Transient(...)` |
 | `postprocess = [FieldAverage(model.momentum.U; start=t)]` | `Simulation(...; monitors = (FieldAverage(:U; start=AtTime(t)),))`; also `FieldRMS(:U)`, `ReynoldsStress(:U)`, `Qcriterion(:U)` |
 | `Probe(model.momentum.U, mesh; location=x, name=n)` | `Probe(:U, (x, y, z); name=n)` in `monitors` |
 | `run!(model, config; forces=(patches=[:p], interval=n))` (Godunov) | `monitors = (Forces(:p; every = Iterations(n)),)`, series in `postProcessing/forces_p.csv` |
@@ -113,8 +118,8 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 |---|---|
 | `model.momentum.U`, `model.turbulence.k`, `model.energy.T` after the run | `sim[:U]`, `sim[:k]`, `sim[:T]` |
 | `(; U, p) = model.momentum` | `U, p = sim[:U], sim[:p]` |
-| `residuals.Ux`, `residuals.p` | `sim.log.Ux.initial_residual`, `sim.log.p.initial_residual`. The log has the solved fields by name (`p_rgh` in VOF, `he` for energy, no `Uz` in 2D); a series ends at convergence; an equation solved several times per step records its first solve |
-| Godunov `rho_rel`, `rhoU_rel`, `rhoE_rel` | removed: `sim.log.rho.initial_residual` and friends |
+| `residuals.Ux`, `residuals.p` | `sim.log.Ux.initial_residual`, `sim.log.p.initial_residual`. The log has the solved fields by name (`p_rgh` in VOF, `T` for energy, no `Uz` in 2D); a series ends at convergence; an equation solved several times per step records its first solve |
+| Godunov `rho_rel`, `rhoU_rel`, `rhoE_rel` | removed: `sim.log.rho.initial_residual` and friends, the change over one step relative to the quantity |
 | `boundary_average(:p, φ, BCs.φ, config)` | `surface_average(sim, :φ, :p)`, weighted by face area |
 | `pressure_force(:p, p, rho)`, `viscous_force(:p, U, rho, ν, νt, U_BCs)` | `forces(sim, :p)` with `.pressure`, `.viscous`, `.moment`; or the `Forces(:p)` monitor |
 | `wall_shear_stress(:p, model, config)` | `wall_shear_stress(sim, :p)`: a `PatchField` of the traction with `values` and the mesh face range `faces` |

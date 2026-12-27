@@ -91,7 +91,7 @@ function _assembly(s, mesh)
     ∇φ.x.values .= getindex.(_∇φ.(mesh.cell_centre), 1)
     ∇φ.y.values .= getindex.(_∇φ.(mesh.cell_centre), 2)
     eqn = Equation(Divergence(s, mdotf, φ, ∇φ) == Source(ConstantScalar(zero(TF))); name=:φ, mesh, bcs=(),
-        schemes=Schemes(), solver=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-8, relax=1.0))
+        schemes=Schemes(), solver=SolverSetup())
     assemble!(eqn)
     nzval, colval, rowptr = get_sparse_fields(eqn.eqn.equation.A)
     b = eqn.eqn.equation.b

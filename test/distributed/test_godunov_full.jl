@@ -10,12 +10,12 @@ rank = MPI.Comm_rank(comm)
 include(joinpath(@__DIR__, "godunov_case.jl"))
 
 cases = [
-    ("Rusanov Upwind FEuler fixed dt", (flux=Rusanov(), reconstruction=Upwind(), time_stepping=FEuler())),
+    ("Rusanov Upwind FEuler fixed dt", (flux=Rusanov(), reconstruction=Upwind(), scheme=FEuler())),
     ("HLLC MUSCL RK2 adaptive dt", (dt=Adaptive(initial=1e-7, max_courant=0.5),)),
-    ("HLLC MUSCL RK3 LTS LeastSquares", (time_stepping=RK3(), gradient=LeastSquares(),
-        dt=LocalTimeStepping(max_courant=0.8, start_courant=0.2, ramp=10))),
+    ("HLLC MUSCL RK3 LTS LeastSquares", (gradient=LeastSquares(),
+        pseudo_time=LocalTimeStepping(RK3(); max_courant=0.8, start_courant=0.2, ramp=10))),
     ("SST HLLC MUSCL RK2 LTS", (sst=true, iterations=20,
-        dt=LocalTimeStepping(max_courant=0.5, start_courant=0.1, ramp=10, turbulence_dt=:mean))),
+        pseudo_time=LocalTimeStepping(RK2(); max_courant=0.5, start_courant=0.1, ramp=10, turbulence_dt=:mean))),
 ]
 gmesh = rank == 0 ? cylinder_mesh() : nothing
 dm = distribute(gmesh; comm=comm)

@@ -16,35 +16,26 @@ traction of [`wall_shear_stress`](@ref): the stress the momentum equation applie
 gradient of `U` with the normal gradient of its condition. Series `postProcessing/forces_<patch>.csv`; [`forces`](@ref) gives the same
 numbers after the run.
 """
-struct Forces{P,R,T,X,E,S,B,N,O,W} <: AbstractMonitor
+struct Forces{P,R,T,X} <: AbstractMonitor
     patch::P
     rho::R
     p_ref::T
     point::X
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-    state::W # the bound inputs (gradient, densities, conditions), set by setup
 end
-function Forces(patch::PatchNames; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), every=Iterations(1), start=nothing,
-        stop=nothing, name=nothing, format=CSV())
-    Forces(_patches(patch), rho, p_ref, Tuple(point), every, start, stop, name, format, nothing)
-end
+Forces(patch::PatchNames; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), schedule...) =
+    Recorded(Forces(_patches(patch), rho, p_ref, Tuple(point)); schedule...)
 units(::Type{<:Forces}) = (rho=SI.density, p_ref=SI.of(:p), point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 
-setup(m::Forces, region) = Forces(m.patch, m.rho, m.p_ref, m.point, m.every, m.start, m.stop, m.name, m.format,
-    _force_inputs(region, m.rho; bound=true))
-update!(::Forces, region) = nothing
-function row(m::Forces, region)
-    (; pressure, viscous, moment) = _forces(m.state, region, m.patch, m.p_ref, m.point)
+setup(m::Forces, (; region)) = _force_inputs(region, m.rho; bound=true)
+function row(m::Bound{<:Forces})
+    (; patch, p_ref, point) = m.params
+    (; pressure, viscous, moment) = _forces(m, m.region, patch, p_ref, point)
     (Fpx=pressure[1], Fpy=pressure[2], Fpz=pressure[3], Fvx=viscous[1], Fvy=viscous[2], Fvz=viscous[3],
         Mx=moment[1], My=moment[2], Mz=moment[3])
 end
-row_units(::Forces, region) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.force, Fvy=SI.force, Fvz=SI.force,
+row_units(::Bound{<:Forces}) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.force, Fvy=SI.force, Fvz=SI.force,
     Mx=SI.force*SI.distance, My=SI.force*SI.distance, Mz=SI.force*SI.distance)
 
 """
@@ -65,12 +56,14 @@ function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0)
         moment=q(F.moment, SI.force*SI.distance))
 end
 
-# today's Physics carries the fluid and turbulence models until models are bound parts
+# whether momentum is per unit density, so that pressure, stress and flux are too: ρ then scales them
+is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
+
 function _force_inputs(region, rho; bound=false)
     model, config = region.models, region.numerics
     TF = value_type(mesh(region))
     (; U, p) = model.flow
-    kinematic = params(model.flow) isa AbstractIncompressible
+    kinematic = is_kinematic(region)
     rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
@@ -96,7 +89,6 @@ end
 _patches_of(p::Symbol) = (p,)
 _patches_of(p::Tuple) = p
 
-# products in the order of today's force functions, so their results are unchanged
 function _patch_force(region, patch, s, bc, p_ref, x0, t)
     (; U, p, rhop, rhov, nu, nut) = s
     gradU = s.gradU.result
@@ -126,25 +118,16 @@ Monitor of the mean of `field` (a name) on `patch`, weighted by the face area or
 the face flux; the boundary values its conditions give. Columns `mean` (scalar) or `x`, `y`, `z`. Series
 `postProcessing/surfaceaverage_<field>_<patch>.csv`; [`surface_average`](@ref) gives the same value.
 """
-struct SurfaceAverage{W,E,S,B,N,O,F} <: AbstractMonitor
+struct SurfaceAverage{W} <: AbstractMonitor
     field::Symbol
     patch::Symbol
     weight::W
-    every::E
-    start::S
-    stop::B
-    name::N
-    format::O
-    state::F # the boundary values, set by setup
 end
-SurfaceAverage(field::Symbol, patch::Symbol; weight=Area(), every=Iterations(1), start=nothing, stop=nothing,
-    name=nothing, format=CSV()) = SurfaceAverage(field, patch, weight, every, start, stop, name, format, nothing)
+SurfaceAverage(field::Symbol, patch::Symbol; weight=Area(), schedule...) = Recorded(SurfaceAverage(field, patch, weight); schedule...)
 
-setup(m::SurfaceAverage, region) = SurfaceAverage(m.field, m.patch, m.weight, m.every, m.start, m.stop, m.name,
-    m.format, _boundary_values(region, m.field))
-update!(::SurfaceAverage, region) = nothing
-row(m::SurfaceAverage, region) = _named(_surface_average(m.state, region, m.patch, m.weight))
-row_units(m::SurfaceAverage, region) = _units_of(region, m.field, _named)
+setup(m::SurfaceAverage, (; region)) = _boundary_values(region, m.field)
+row(m::Bound{<:SurfaceAverage}) = _named(_surface_average(m, m.region, m.params.patch, m.params.weight))
+row_units(m::Bound{<:SurfaceAverage}) = _units_of(m.region, m.params.field, _named)
 # `name(x)` of a sample value of field `n`, each entry the field's dimension
 _units_of(region, n, name) = (d = field_units(region, n); map(_ -> d, name(_region_field(region, n) isa VectorField ? zero(SVector{3,Float64}) : 0.0)))
 
@@ -170,8 +153,7 @@ function _boundary_values(region, name::Symbol)
 end
 
 function _set_boundary_values!((; φ, φf, bcs), region)
-    interpolate!(mesh(region), φf, φ)
-    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time)
+    interpolate!(mesh(region), φf, φ, bcs, region.clock.time)
 end
 
 function _surface_average(s, region, patch, weight)

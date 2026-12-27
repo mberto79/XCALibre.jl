@@ -1,15 +1,33 @@
 # Runtime and solvers
 *Final steps before launching a simulation*
 
-## Runtime setup
+## Steady and transient runs
 ---
 
-`Runtime` says how long and how a simulation runs: the number of iterations or time steps, the time step of a
-transient run and when to stop. It is given to the simulation, `Simulation(model, config; runtime)`; field output
-is `output = Output(every=Iterations(n))`.
+The `time` of a `Simulation` says all there is about how a run advances: `Steady` or `Transient`, the time scheme, the time
+step, the length and what ends it.
+
+```julia
+time = Steady(iterations=2000)                          # ends when the residuals are below 1e-7
+time = Steady(iterations=5000, stop_when=Converged(1e-6; p=1e-5))
+time = Transient(BDF2(); dt=1e-3, end_time=0.5)
+time = Transient(dt=Adaptive(initial=1e-4, max_courant=0.8), end_time=0.5, outer_loops=2)
+sim = run!(Simulation(model, config; time, stop_at=WallTime(hours=23.5), report=Iterations(50)))
+```
+
+- `stop_at` ends the run cleanly before the limit of a job, and `report` says how often the console prints the residuals.
+- Field output is `output = Output(every=Iterations(n))`.
+- A steady `Godunov` run marches in pseudo-time, an option of the algorithm: `Godunov(pseudo_time=LocalTimeStepping(...))`.
 
 ```@docs; canonical=false
-Runtime
+Steady
+Transient
+Adaptive
+LocalTimeStepping
+Converged
+Settled
+Below
+Diverged
 ```
 
 ## Configuration object
@@ -40,7 +58,7 @@ PotentialFlow
 
 ```julia
 config = Configuration(; schemes, solvers, boundaries, initial = (U = PotentialFlow(ncorrectors=5), p = 0.0))
-sim = run!(Simulation(model, config; runtime))
+sim = run!(Simulation(model, config; time))
 ```
 
 On meshes with appreciable non-orthogonality, pass `ncorrectors` to run non-orthogonal correctors on the potential equation. Set it to zero for orthogonal meshes.
@@ -60,8 +78,6 @@ Algebraic multigrid is a preconditioner: `solver` picks the outer iteration and 
 SolverSetup(
     solver = Cg(),
     preconditioner = AMG(),
-    convergence = 1e-7,
-    relax = 1.0,
     rtol = 0.0,
     atol = 1e-5
 )
@@ -76,7 +92,7 @@ SolverSetup(
 - `smoother`: `Jacobi()` (default), `Chebyshev(; degree=3)`, and on the CPU `GaussSeidel()`, `SymGaussSeidel()`, `SOR(ω)`, `SSOR(ω)`. `Jacobi(weight=4/3)` relaxes each level by `weight/λmax`, with λmax the largest eigenvalue of D⁻¹A there; `SOR` and `SSOR` take the relaxation factor `ω` directly.
 - `sweeps`: smoother sweeps before and after the coarse correction on each level. `sweeps = 2` means two before and two after, `sweeps = (0, 2)` none before and two after, and `Sweeps(pre, post; grow, max)` adds `grow` sweeps per level down to at most `max`; more sweeps on coarse levels, where they are cheap, strengthen the cycle at little cost. Defaults to 2 for `Jacobi()` and 1 otherwise.
 - `coarsest = 4096`: coarsening stops once a level has at most this many rows.
-- `refresh = 5`: the coarse levels are recomputed from the current matrix every `refresh` solves. The aggregates and interpolation are kept while the sparsity pattern is unchanged; natively the finest level always uses the current matrix. Use `refresh = 1` to recompute every solve.
+- `refresh = 5`: the coarse levels are recomputed from the current matrix every `refresh` solves; the solves of one time step (one stage of it with `TRBDF2` or `ESDIRK3`) of an equation of diffusion alone, such as the pressure of `PISO`, count once. The aggregates and interpolation are kept while the sparsity pattern is unchanged; natively the finest level always uses the current matrix. Use `refresh = 1` to recompute at each of them.
 - `native = NativeAMG(...)`: settings of XCALibre's own AMG, which a distributed mesh does not use (below).
 
 `SolverSetup(precision = MixedF32())` keeps the outer iteration and finest level in the equation's precision and stores the coarse levels in Float32, about halving the hierarchy's memory.
@@ -85,8 +101,6 @@ SolverSetup(
 SolverSetup(
     solver = Bicgstab(),
     preconditioner = AMG(SmoothedAggregation(); smoother = SymGaussSeidel(), sweeps = (0, 2)),
-    convergence = 1e-7,
-    relax = 1.0,
     rtol = 0.0,
     atol = 1e-5
 )
@@ -111,7 +125,7 @@ SolverSetup(
 
 ```julia
 SolverSetup(solver = Richardson(), preconditioner = AMG(coarsest = 8000,
-    native = NativeAMG(coarse = Smoothed(Chebyshev(degree = 8)))), convergence = 1e-7, relax = 1.0)
+    native = NativeAMG(coarse = Smoothed(Chebyshev(degree = 8)))))
 ```
 
 ### AMG on a distributed mesh
@@ -149,7 +163,7 @@ run!(::XCALibre.Driver.Simulation)
 `run!` shows a progress bar with the current iteration and residuals. Pass `progress=false` to turn it off:
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, progress = false))
+sim = run!(Simulation(model, config; time = time, output = nothing, overwrite = true, progress = false))
 ```
 
 We recommend `progress=false` for large-scale runs that are not on a local PC, such as batch jobs on a cluster, where the progress bar only fills the job's log. The residual history in `sim.log` is the same either way.
@@ -202,8 +216,8 @@ A simulation without a turbulence model takes `FullFluxMemory()`. Give `NoFluxMe
 
 ```julia
 solvers = (
-    U = SolverSetup(solver = Bicgstab(), preconditioner = AMG(), convergence = 1e-6, relax = 0.99, rtol = 0.3),
-    p = SolverSetup(solver = Cg(), preconditioner = AMG(), convergence = 1e-6, relax = 1.0, rtol = 0.1))
+    U = SolverSetup(solver = Bicgstab(), preconditioner = AMG(), relax = 0.99, rtol = 0.3),
+    p = SolverSetup(solver = Cg(), preconditioner = AMG(), rtol = 0.1))
 config = Configuration(algorithm = Coupled(); schemes, solvers, boundaries, initial)
 ```
 
@@ -224,7 +238,7 @@ A `Simulation` keeps its fields and the state of its algorithm, so calling `run!
 A run can also be resumed in a new Julia session from a checkpoint. `checkpoint=Checkpoint(every=Iterations(1000), keep=2)` (or `every=WallTime(minutes=30)`) writes the state of the run under `checkpoints/<iteration>/`, and again when the run ends; `restart=LatestCheckpoint()` (or `restart="checkpoints/<iteration>"`) continues from it with the same iteration and time numbering, as if the run had not stopped. `log.txt`, `residuals.csv` and the monitor files are cut back to the checkpoint and continued. The resumed run repeats the uninterrupted one to the bit (on a distributed mesh, a PETSc `AMG(refresh>1)` preconditioner is rebuilt from the checkpoint and the run agrees to the solver tolerance); numerical settings other than the time scheme and `flux_memory` may be changed in between (the log lists them); the mesh may not. The number of ranks may: the fields are gathered by global cell and face number, and the run continues as the uninterrupted one to round-off (not on a mesh read from a decomposed OpenFOAM case, which has no global face numbers). A distributed run writes each rank's part under `checkpoints/processor<rank>/<iteration>/`; `latest` is updated only once every part is complete, so a run killed while writing leaves the previous checkpoint usable.
 
 ```julia
-sim = run!(Simulation(model, config; runtime = runtime, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))
+sim = run!(Simulation(model, config; time = time, output = nothing, overwrite = true, restart = LatestCheckpoint(), checkpoint = Checkpoint(every=Iterations(1000))))
 ```
 
 Every OpenFOAM output time is also a restart point, in serial as in a distributed run: `restart = 500` (an iteration, steady) or a time (transient) continues from the fields and the face flux written then, with the same numbering. Output holds the fields and the flux only, so a steady or Euler run continues exactly and a higher-order scheme restarts with a backward Euler step; a checkpoint holds the rest of the state an algorithm keeps between steps.

@@ -1,16 +1,15 @@
 """
-    slab_regions(; kappa=(1.0, 100.0), time=Steady(), on_backend=identity, float_type=Float64)
+    slab_regions(; kappa=(1.0, 100.0), on_backend=identity, float_type=Float64)
 
 Two conducting slabs in contact, 400 K at the far end of the first and 300 K at that of the second: the `regions` of a
 `Simulation`, `a` on `0 <= x <= 0.5` and `b` on `0.5 <= x <= 0.8`, joined by an `Interface(:a => :right, :b => :left; ...)`.
 `kappa` is their conductivity (W/m/K) and `on_backend(mesh)` moves their meshes to a backend.
 """
-function slab_regions(; kappa=(1.0, 100.0), time=Steady(), on_backend=identity, float_type=Float64)
+function slab_regions(; kappa=(1.0, 100.0), on_backend=identity, float_type=Float64)
     TF = float_type
     slab(x, L, n, k, hot, T, free) = (domain = on_backend(test_mesh_2d(n, 3; lengths=(L, 0.1), origin=(x, 0.0), float_type=TF));
-        (Physics(; time, material=ConductingSolid(rho=1.0, cp=1.0, kappa=k), energy=Conduction(), domain),
-        Configuration(schemes=(T=Schemes(),), solvers=(T=SolverSetup(float_type=TF, solver=Cg(), preconditioner=Jacobi(),
-            convergence=eps(TF)^0.6, relax=1.0, rtol=eps(TF)^0.75),), boundaries=(T=[Dirichlet(hot, T); Zerogradient.(free)],), initial=(T=350.0,))))
+        (Physics(; material=ConductingSolid(rho=1.0, cp=1.0, kappa=k), energy=Conduction(), domain),
+        Configuration(schemes=(T=Schemes(),), solvers=(T=SolverSetup(preconditioner=Jacobi(), rtol=eps(TF)^0.75),), boundaries=(T=[Dirichlet(hot, T); Zerogradient.(free)],), initial=(T=350.0,))))
     (a=slab(0.0, 0.5, 5, kappa[1], :left, 400.0, [:bottom, :top]), b=slab(0.5, 0.3, 4, kappa[2], :right, 300.0, [:bottom, :top]))
 end
 
@@ -30,7 +29,7 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
         iterations=400, rtol=1e-8)
     run(sides) = cd(mktempdir()) do
         run!(Simulation(; regions=regions(), interfaces=(tested=Interface(sides...; law=deepcopy(law), rtol),), output=nothing,
-            coupling=Partitioned(iterations=5), runtime=Runtime(; iterations)))
+            coupling=Partitioned(passes=5), time=Steady(; iterations, stop_when=Converged(1e-9))))
     end
     @testset "test_interface $(nameof(typeof(law)))" begin
         @test Simulate.coupled_fields(law) isa Tuple{Vararg{Symbol}} && Simulate.sends(law) isa Tuple{Vararg{Symbol}}

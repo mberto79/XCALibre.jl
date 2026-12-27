@@ -20,7 +20,6 @@ mesh_dev = adapt(backend, mesh)
 
 
 model = Physics(
-    time = Transient(),
     material = ConductingSolid(; rho=7850.0, cryogenic_properties(:steel)...),
     energy = Conduction(),
     domain = mesh_dev
@@ -42,9 +41,7 @@ BCs = (
 
 
 solvers = (T = SolverSetup(
-    solver      = Cg(), # Bicgstab(), Gmres()
-    preconditioner = Jacobi(), # Jacobi(), #NormDiagonal(), # DILU()
-    convergence = 1e-8,
+    solver      = Cg(),
     relax       = 0.8,
     rtol = 1e-4,
     atol = 1e-5
@@ -54,8 +51,7 @@ schemes = (T = Schemes(laplacian = Corrected()),)
 
 
 # steps far beyond the diffusion time of steel over this 6 m domain (L²/α ≈ 1e7 s) reach the steady profile checked below
-runtime = Runtime(
-    iterations=10, dt=1e12)
+time = Transient(dt=1e12, iterations=10)
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (T = 100.0,))
@@ -63,7 +59,7 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(10)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(10)), workgroup = workgroup, progress = false))
 
 wall_L = surface_average(sim, :T, :left_wall)
 wall_R = surface_average(sim, :T, :right_wall)

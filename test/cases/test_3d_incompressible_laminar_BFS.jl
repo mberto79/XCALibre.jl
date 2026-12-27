@@ -21,7 +21,6 @@ nu = 1e-3
 Re = velocity[1]*0.1/nu
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu=nu),
     domain = mesh_dev # mesh_dev  # use mesh_dev for GPU backend
     )
@@ -50,23 +49,18 @@ schemes = (
 
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), #Cg(), Bicgstab(), Gmres(), 
-        preconditioner = Jacobi(),
-        convergence = 1e-7,
+        solver      = Bicgstab(),
         relax       = 0.8,
         rtol = 1e-1,
     ),
     p = SolverSetup(
-        solver      = Cg(), #Gmres(), #Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), #DILU(), #Jacobi(),
-        convergence = 1e-7,
+        solver      = Cg(),
         relax       = 0.2,
         rtol = 1e-2,
     )
 )
 
-runtime = Runtime(
-    iterations=100)
+time = Steady(iterations=100)
 
 # backend = CUDABackend(); workgroup = 32
 # backend = ROCBackend(); workgroup = 32
@@ -77,7 +71,7 @@ config = Configuration(
 GC.gc(true)
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup, progress = false))
 
 top = surface_average(sim, :U, :top)
 outlet = surface_average(sim, :U, :outlet)

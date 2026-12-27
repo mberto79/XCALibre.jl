@@ -23,7 +23,6 @@ nu = 1e-3
 
 function run_case(precision; iterations=300)
     model = Physics(
-        time = Steady(),
         flow = Incompressible(), material = Newtonian(nu=nu),
         domain = mesh_dev
         )
@@ -53,30 +52,24 @@ function run_case(precision; iterations=300)
     # MixedF16 supports the Jacobi preconditioner only; MixedF32 accepts any serial preconditioner
     solvers = (
         U = SolverSetup(
-            solver = Bicgstab(),
-            preconditioner = Jacobi(),
-            convergence = 1e-7,
             relax = 0.7,
             rtol = 1e-3,
             precision = precision
         ),
         p = SolverSetup(
-            solver = Cg(),
-            preconditioner = Jacobi(),
-            convergence = 1e-7,
             relax = 0.3,
             rtol = 1e-3,
             precision = precision
         )
     )
 
-    runtime = Runtime(iterations=iterations)
+    time = Steady(iterations=iterations)
     config = Configuration(
         solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0))
 
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true)) # compilation run
-    time = @elapsed sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true))
+    sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = workgroup, overwrite = true)) # compilation run
+    time = @elapsed sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = workgroup, overwrite = true))
     (; time, sim, p=Array(sim[:p].values))
 end
 

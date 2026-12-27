@@ -19,7 +19,6 @@ k_inlet = 0.375
 ω_inlet = 1000
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmega(),
     # turbulence = Laminar(),
@@ -68,46 +67,33 @@ divergence = LUST() # Linear(), Upwind(), LUST()
 gradient = Gauss()
 schemes = (
     U = Schemes(divergence=divergence, gradient=gradient),
-    p = Schemes(divergence=divergence, gradient=gradient),
+    p = Schemes(gradient=gradient),
     k = Schemes(divergence=divergence, gradient=gradient),
     omega = Schemes(divergence=divergence, gradient=gradient)
 )
 
-convergence = 1e-8
 rtol = 0.1
 rtol_p = 0.01
 solvers = (
     U = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = convergence,
         relax       = 0.8,
         rtol = rtol
     ),
     p = SolverSetup(
-        solver      = Cg(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = convergence,
         relax       = 0.2,
         rtol = rtol_p
     ),
     k = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = convergence,
         relax       = 0.8,
         rtol = rtol
     ),
     omega = SolverSetup(
-        solver      = Bicgstab(), # Bicgstab(), Gmres()
-        preconditioner = Jacobi(), 
-        convergence = convergence,
         relax       = 0.8,
         rtol = rtol
     )
 )
 
-runtime = Runtime(iterations=2000)
+time = Steady(iterations=2000, stop_when=Converged(1e-8))
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -115,4 +101,4 @@ config = Configuration(
 GC.gc()
 
 
-sim = run!(Simulation(model, config; runtime = runtime, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
+sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs

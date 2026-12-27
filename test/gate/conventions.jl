@@ -2,6 +2,8 @@
 # in-memory test meshes; test_scheme passes every built-in scheme and catches broken ones; the docs templates run as a
 # user runs them; components() against subtypes and describe(T) on every built-in kind. Host checks: CPU only. Built-in algorithms' step!/run! equality is the fingerprints' continuation.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.ModelFramework: ModelEquation, VectorEquation, XDir, get_sparse_fields
+using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 import XCALibre.Discretise: ConvectionScheme, face_weights, face_correction, has_correction
 import XCALibre.Driver: ConvectiveCo
 import InteractiveUtils
@@ -17,15 +19,15 @@ const CONVENTION_BUDGET = (
     abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
     hardware_argument = 61,
-    mesh_read = 63, # from stage 2: no new reads
+    mesh_read = 53,
     hardware_unpack = 0,
     untyped_lookup = 11,
     nested_index = 0,
     periodic = 0,
-    solver_kernel = 0, # solvers and models as maths (stage 9b)
+    solver_kernel = 0, # solvers and models as maths
     mesh_traversal = 0,
-    case_name = 51, # all of src/ from stage 6 step 3; the rest name boundary conditions, mesh readers and the launch layer
-    matrix_leak = 10, # concern leaks and duplicates: one home per concern (stage 9b)
+    case_name = 51, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
+    matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
     geometry_leak = 0,
     duplicate_definition = 0,
@@ -183,7 +185,7 @@ CPU_RUN && @testset "scheme template: boundary rows are upwind" begin
     mdotf.values .= dot.(Ref([1.0, 0.3, 0.0]), mesh.face_normal) .* mesh.face_area
     U.x.values .= [sin(3c[1]) for c ∈ mesh.cell_centre]
     function matrix(s)
-        eqn = (Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh))) → VectorEquation(mesh)
+        eqn = ModelEquation(Divergence(s, mdotf, U, gradU) == Source(VectorField(mesh)), VectorEquation(mesh))
         discretise!(mesh, eqn, (U,))
         apply_boundary_conditions!(mesh, eqn, BCs.U, XDir(), 0.0)
         copy(get_sparse_fields(eqn.equation.A)[1])

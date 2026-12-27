@@ -11,7 +11,7 @@ values_of(sim, name) = host_cells(TB, sim.region.domain, sim[name])
 
 # NEW SECTION: the enthalpy of a mixture
 
-mixture(metal, melting=nothing) = TwoPhaseMixture(metal=Newtonian(; metal..., melting), gas=Newtonian(; GAS...))
+mixture(metal, melting=nothing) = TwoPhaseMixture(tracked=:metal, metal=Newtonian(; metal..., melting), gas=Newtonian(; GAS...))
 
 TB.name === :cpu && @testset "enthalpy of a mixture: T of ρh(T) is T, its slope the apparent heat capacity; Float32" begin
     XCALibre.Testing.test_material(mixture(LAWS, STEEL); T=(400.0, 1800.0))
@@ -20,19 +20,19 @@ TB.name === :cpu && @testset "enthalpy of a mixture: T of ρh(T) is T, its slope
         H(T) = MP.enthalpy_density(m, α, T, 300.0)
         @test MP.temperature(m, α, H(T), 300.0, 1000.0) ≈ T rtol=1e-12
         @test (H(T + 0.01) - H(T - 0.01))/0.02 ≈ MP.apparent_capacity(m, α, T) rtol=1e-6
-        flipped = TwoPhaseMixture(gas=m.phases.gas, metal=m.phases.metal) # the second phase melts
+        flipped = TwoPhaseMixture(tracked=:gas, gas=m.phases.gas, metal=m.phases.metal) # the second phase melts
         @test MP.temperature(flipped, 1 - α, H(T), 300.0, 1000.0) ≈ T rtol=1e-12
         T32 = MP.temperature(m, Float32(α), MP.enthalpy_density(m, Float32(α), Float32(T), 300.0), 300.0, 1000.0f0)
         @test T32 isa Float32 && isapprox(T32, T; rtol=2e-5)
     end
     @test_throws "T_solidus < T_liquidus" Melting(T_solidus=1700.0, T_liquidus=1700.0, L=1.0)
-    @test_throws "one of its phases may melt" TwoPhaseMixture(a=Newtonian(; METAL..., melting=STEEL), b=Newtonian(; GAS..., melting=STEEL))
+    @test_throws "one of its phases may melt" TwoPhaseMixture(tracked=:a, a=Newtonian(; METAL..., melting=STEEL), b=Newtonian(; GAS..., melting=STEEL))
 end
 
 TB.name === :cpu && @testset "a case of two phases with energy says what it lacks" begin
     refused(; metal=METAL, gas=GAS, flow=VOF(gravity=(0.0, 0.0, 0.0)), energy=SensibleEnthalpy(Tref=300.0)) = errmsg(() ->
-        XCALibre.check_physics(MP.declare(Physics(; time=Transient(), flow, energy, domain=test_mesh_2d(2, 2),
-            material=TwoPhaseMixture(metal=Newtonian(; metal...), gas=Newtonian(; gas...))))))
+        XCALibre.check_physics(MP.declare(Physics(; flow, energy, domain=test_mesh_2d(2, 2),
+            material=TwoPhaseMixture(tracked=:metal, metal=Newtonian(; metal...), gas=Newtonian(; gas...)))), Transient(dt=1.0, iterations=1)))
     @test occursin("give `gas = Newtonian(...; cp, kappa)`", refused(gas=(rho=1.0, mu=1e-5)))
     @test occursin("takes `energy = SensibleEnthalpy(Tref=...)`, not InternalEnergy()", refused(energy=InternalEnergy(Tref=300.0)))
     @test occursin("constant viscosity", refused(metal=LAWS, flow=DriftFlux(gravity=(0.0, 0.0, 0.0))))
@@ -121,14 +121,14 @@ end
 
 TB.name === :cpu && @testset "ConjugateHeat joins a two-phase region to a solid: the resistances in series" begin
     metal, metal_config, _ = metal_box(TB; STILL..., iterations=1, mesh=test_mesh_2d(10, 2; lengths=(0.1, 0.01)), alpha=x -> true, walls=(left=400.0,))
-    plate = (Physics(time=Transient(), material=ConductingSolid(rho=1000.0, cp=1000.0, kappa=3.0), energy=Conduction(),
+    plate = (Physics(material=ConductingSolid(rho=1000.0, cp=1000.0, kappa=3.0), energy=Conduction(),
         domain=test_mesh_2d(10, 2; lengths=(0.1, 0.01), origin=(0.1, 0.0))), Configuration(; schemes=(T=Schemes(),), initial=(T=350.0,),
-        solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), convergence=1e-12, relax=1.0, rtol=0.0, atol=1e-12, itmax=1000),),
+        solvers=(T=SolverSetup(solver=Cg(), preconditioner=Jacobi(), rtol=0.0, atol=1e-12, itmax=1000),),
         boundaries=(T=[Zerogradient(:bottom), Zerogradient(:top), Dirichlet(:right, 300.0)],)))
     boundaries = (; metal_config.boundaries..., T=filter(bc -> bc.patch !== :right, metal_config.boundaries.T))
     metal_config = Configuration(; metal_config.schemes, metal_config.solvers, metal_config.initial, metal_config.algorithm, boundaries)
     sim = run!(Simulation(; regions=(metal=(metal, metal_config), plate), interfaces=(joint=Interface(:metal => :right, :plate => :left;
-        law=ConjugateHeat(), rtol=1e-10),), coupling=Partitioned(iterations=50), runtime=Runtime(iterations=5, dt=1e9), output=nothing))
+        law=ConjugateHeat(), rtol=1e-10),), coupling=Partitioned(passes=50), time=Transient(dt=1e9, iterations=5), output=nothing))
     q = 100/(0.1/30 + 0.1/3)
     @test collect(sim.interfaces[1].fluxes.Q) ≈ [-0.01q, 0.01q] rtol=1e-6
 end

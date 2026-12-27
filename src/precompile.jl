@@ -8,8 +8,9 @@ using Logging: with_logger, NullLogger
         with_logger(NullLogger()) do
             redirect_stdout(devnull) do
                 mesh = UNV2D_mesh(grid, scale=0.001)
-                for (time, turbulence) ∈ ((Steady(), nothing), (Transient(), nothing), (Steady(), KOmega()))
-                    model = Physics(; time, flow=Incompressible(), material=Newtonian(nu=1e-3), turbulence, domain=mesh)
+                steady, transient = Steady(iterations=1), Transient(dt=1e-3, iterations=1)
+                for (time, turbulence) ∈ ((steady, nothing), (transient, nothing), (steady, KOmega()))
+                    model = Physics(; flow=Incompressible(), material=Newtonian(nu=1e-3), turbulence, domain=mesh)
                     rans = turbulence isa KOmega
                     # the BC set of the examples' channel cases (BC types are type parameters)
                     U = [Dirichlet(:inlet, [0.5, 0.0, 0.0]), Extrapolated(:outlet),
@@ -18,8 +19,7 @@ using Logging: with_logger, NullLogger
                     turb(v, out) = [Dirichlet(:inlet, v), out(:outlet), Dirichlet(:bottom, v), Symmetry(:top)]
                     boundaries = rans ? (; U, p, k=turb(0.01, Zerogradient), omega=turb(100.0, Zerogradient),
                         nut=turb(1e-4, Extrapolated)) : (; U, p)
-                    settings(s) = SolverSetup(solver=s, preconditioner=Jacobi(), convergence=1e-7,
-                        relax=time isa Steady ? 0.7 : 1.0, rtol=1e-3)
+                    settings(s) = SolverSetup(solver=s, relax=time isa Steady ? 0.7 : 1.0, rtol=1e-3)
                     solvers = (U=settings(Bicgstab()), p=settings(Cg()))
                     schemes = (U=Schemes(divergence=Upwind()), p=Schemes())
                     initial = (U=[0.5, 0.0, 0.0], p=0.0)
@@ -28,9 +28,8 @@ using Logging: with_logger, NullLogger
                         schemes = (; schemes..., k=Schemes(divergence=Upwind()), omega=Schemes(divergence=Upwind()))
                         initial = (; initial..., k=0.01, omega=100.0, nut=1e-4)
                     end
-                    runtime = time isa Steady ? Runtime(iterations=1) : Runtime(iterations=1, dt=1e-3)
                     config = Configuration(; solvers, schemes, boundaries, initial)
-                    run!(Simulation(model, config; runtime, output=nothing, workgroup=1024, directory=mktempdir()))
+                    run!(Simulation(model, config; time, output=nothing, workgroup=1024, directory=mktempdir()))
                 end
             end
         end

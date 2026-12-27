@@ -22,7 +22,6 @@ tend = 0.2
 
 function run_case(timeScheme, dt)
     model = Physics(
-        time = Transient(),
         flow = Incompressible(), material = Newtonian(nu = 0.01),
         domain = mesh
         )
@@ -42,7 +41,6 @@ function run_case(timeScheme, dt)
         U = SolverSetup(
             solver = Bicgstab(),
             preconditioner = Jacobi(),
-            convergence = 1e-12,
             relax = 1.0,
             rtol = 1e-12,
             atol = 1e-15
@@ -50,19 +48,18 @@ function run_case(timeScheme, dt)
         p = SolverSetup(
             solver = Cg(),
             preconditioner = Jacobi(),
-            convergence = 1e-12,
             relax = 1.0,
             rtol = 1e-12,
             atol = 1e-15
         )
     )
 
-    runtime = Runtime(iterations=round(Int, tend/dt), dt=dt)
+    time = Transient(timeScheme(); dt, iterations=round(Int, tend/dt))
 
     config = Configuration(
-        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0], p = 0.0), time = timeScheme(), algorithm = PISO(pref = 0.0))
+        solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = x -> [1 - cos(2pi*x[1])*sin(2pi*x[2]), 0.5 + sin(2pi*x[1])*cos(2pi*x[2]), 0.0], p = 0.0), algorithm = PISO(pref = 0.0))
 
-    sim = run!(Simulation(model, config; runtime = runtime, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
+    sim = run!(Simulation(model, config; time, output = nothing, workgroup = workgroup, overwrite = true, progress = false))
 
     return [copy(sim[:U].x.values); copy(sim[:U].y.values)]
 end

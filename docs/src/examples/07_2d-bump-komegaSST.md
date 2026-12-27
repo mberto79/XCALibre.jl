@@ -34,7 +34,6 @@ k_inlet = 0.723
 ω_inlet = 8675
 
 model = Physics(
-    time = Steady(),
     flow = Incompressible(), material = Newtonian(nu = nu),
     turbulence = KOmegaSST(),
     # turbulence = KOmega(),
@@ -98,8 +97,7 @@ BCs = (
 
 schemes = (
     U = Schemes(divergence=Upwind()),
-    p = Schemes(divergence=Upwind()),
-    y = Schemes(),
+    p = Schemes(),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )
@@ -107,45 +105,30 @@ schemes = (
 solvers = (
     U = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-8,
         relax       = 0.6,
         rtol = 1e-3
     ),
     p = SolverSetup(
         solver      = Cg(),
         preconditioner = DILU(),
-        convergence = 1e-11,
         relax       = 0.2,
         rtol = 1e-3,
         itmax = 4000
     ),
-    y = SolverSetup(
-        solver      = Cg(),
-        preconditioner = Jacobi(),
-        convergence = 1e-10,
-        rtol = 1e-5,
-        relax       = 0.7,
-        itmax = 5000
-    ),
     k = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(),
-        convergence = 1e-10,
         relax       = 0.6,
         rtol = 1e-3
     ),
     omega = SolverSetup(
         solver      = Bicgstab(),
-        preconditioner = Jacobi(), 
-        convergence = 1e-10,
         relax       = 0.6,
         rtol = 1e-3
     )
 )
 
-runtime = Runtime(iterations=5000)
-runtime = Runtime(iterations=1) # hide
+time = Steady(iterations=5000, stop_when=Converged(1e-11))
+time = Steady(iterations=1, stop_when=Converged(1e-11)) # hide
 
 config = Configuration(
     solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = velocity, p = 0.0, k = k_inlet, omega = ω_inlet, nut = k_inlet/ω_inlet))
@@ -154,7 +137,7 @@ GC.gc()
 
 output = Output(every = Iterations(1000), format = OpenFOAM())
 output = nothing # hide
-sim = run!(Simulation(model, config; runtime, output))
+sim = run!(Simulation(model, config; time, output))
 HTML("") # hide
 ```
 

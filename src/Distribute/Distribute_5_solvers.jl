@@ -47,16 +47,16 @@ Equations._component_solve!(deqn::DistributedEqn, e, φ, dir) = _solve_local!(de
 Equations._finish_components(deqn::DistributedEqn, e, results) =
     _finish!(deqn, e.unknown, ntuple(k -> (XDir(), YDir(), ZDir())[k], length(results)), results)
 
-Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component; fresh=true) =
-    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component; fresh),)))
+Solve.solve_system!(mesh, deqn::DistributedEqn, setup, result, component; kw...) =
+    only(_finish!(deqn, result, (component,), (_solve_local!(deqn, result, component; kw...),)))
 
 _slot(::Nothing) = 1
 _slot(dir) = dir.value
 
 # the initial residual on x₀, whose ghosts are current; the components differ in their diagonal only, kept for later
-function _solve_local!(deqn, φ, component; fresh=true)
+function _solve_local!(deqn, φ, component; kw...)
     r0 = _local_residual!(deqn, component)
-    iterations, converged = _solve_owned!(deqn, φ, component; fresh)
+    iterations, converged = _solve_owned!(deqn, φ, component; kw...)
     _keep_diagonal!(deqn, _slot(component))
     r0, iterations, converged
 end
@@ -86,8 +86,8 @@ function Solve.solve_from_zero!(mesh, deqn::DistributedEqn, setup, φ, component
 end
 
 # (iterations, converged) of the solve
-_solve_owned!(deqn, result, component; fresh=true) = begin
-    fresh ? passemble!(deqn.solver, deqn.eqn, deqn.partition; component) : prhs!(deqn.solver, _b(deqn.eqn, component))
+_solve_owned!(deqn, result, component; fresh=true, renew=fresh) = begin
+    fresh ? passemble!(deqn.solver, deqn.eqn, deqn.partition; component, renew) : prhs!(deqn.solver, _b(deqn.eqn, component))
     psolve!(deqn.solver, result.values)
     piterations(deqn.solver), pconverged(deqn.solver)
 end

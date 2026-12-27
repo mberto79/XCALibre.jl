@@ -29,15 +29,8 @@ end
 Adapt.@adapt_structure HelmholtzFluidConstants
 
 
-
 ### Lambdas - functions that are useful for quick calculations of various properties
 
-function lambda_0_01(δ::F, τ::F, constants, fluid) where F <:Real
-    return δ * d_alpha_0_d_delta(δ, τ, constants, fluid)
-end
-function lambda_0_02(δ::F, τ::F, constants, fluid) where F <:Real
-    return (δ^2) * d2_alpha_0_d_delta2(δ, τ, constants, fluid)
-end
 
 function lambda_0_10(δ::F, τ::F, constants, fluid) where F <:Real
     return τ * d_alpha_0_d_tau(δ, τ, constants, fluid)
@@ -45,12 +38,6 @@ end
 function lambda_0_20(δ::F, τ::F, constants, fluid) where F <:Real
     return (τ^2) * d2_alpha_0_d_tau2(δ, τ, constants, fluid)
 end
-
-function lambda_0_11(δ::F, τ::F, constants, fluid) where F <:Real
-    return zero(F) # delta * tau * d2alpha_0 / ddelta*dtau
-end
-
-
 
 
 function lambda_r_01(δ::F, τ::F, constants, fluid) where F <:Real
@@ -72,24 +59,11 @@ function lambda_r_11(δ::F, τ::F, constants, fluid) where F <:Real
 end
 
 
-
-
-function lambda_total_01(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_01(δ, τ, constants, fluid) + lambda_r_01(δ, τ, constants, fluid)
-end
-function lambda_total_02(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_02(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
-end
-
 function lambda_total_10(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_10(δ, τ, constants, fluid) + lambda_r_10(δ, τ, constants, fluid)
 end
 function lambda_total_20(δ::F, τ::F, constants, fluid) where F <:Real
     return lambda_0_20(δ, τ, constants, fluid) + lambda_r_20(δ, τ, constants, fluid)
-end
-
-function lambda_total_11(δ::F, τ::F, constants, fluid) where F <:Real
-    return lambda_0_11(δ, τ, constants, fluid) + lambda_r_11(δ, τ, constants, fluid)
 end
 
 
@@ -115,8 +89,8 @@ end
 function c_p(δ::F, τ::F, constants, fluid) where F <:Real
     (; R_univ) = constants
     cv_term = c_v(δ, τ, constants, fluid)
-    numerator = (one(F) + lambda_total_01(δ, τ, constants, fluid) - lambda_total_11(δ, τ, constants, fluid))^2
-    denominator = one(F) + F(2) * lambda_total_01(δ, τ, constants, fluid) + lambda_total_02(δ, τ, constants, fluid)
+    numerator = (one(F) + lambda_r_01(δ, τ, constants, fluid) - lambda_r_11(δ, τ, constants, fluid))^2
+    denominator = one(F) + F(2) * lambda_r_01(δ, τ, constants, fluid) + lambda_r_02(δ, τ, constants, fluid)
     return cv_term + (R_univ * (numerator / denominator))
 end
 
@@ -181,8 +155,6 @@ function beta_calc(T::F, δ::F, τ::F, constants, fluid) where F <:Real
     
     return (one(F) / T) * (numerator / denominator)
 end
-
-
 
 
 """Computes the Gibbs free energy in J/mol for a given state."""
@@ -304,11 +276,9 @@ function find_saturation_temperature(P_target::F, constants, fluid; max_iter=100
     # Newton-Raphson method, similar to density
 
     if P_target > p_c # Check if there is such thing as saturation temperature
-        println("Pressure ($P_target Pa) is above the critical pressure ($p_c Pa). Saturation temperature is not defined!!!")
         return zero(F)
     end
     if P_target < p_triple
-         println("Pressure ($P_target Pa) is below the triple point pressure ($p_triple Pa). Saturation temperature is not defined11!")
         return zero(F)
     end
 
@@ -388,7 +358,6 @@ function find_saturation_properties(T::F, pressure::F, constants, fluid; max_ite
 
         # Convergence check based on gibbs energy
         if abs(g_diff_current / g_l) < tol
-            # println("Saturation solver converged in $it iterations.")
 
             T_sat = zero(F)
             T_sat = find_saturation_temperature(pressure, constants, fluid)
@@ -425,7 +394,6 @@ function find_saturation_properties(T::F, pressure::F, constants, fluid; max_ite
 end
 
 
-
 """
 Computes a set of key thermodynamic properties from molar density and temperature,
 and converts them from molar to mass-specific units.
@@ -445,7 +413,7 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <:Real
     enthalpy_mol = enthalpy_calc(T, δ, τ, constants, fluid)
     entropy_mol = entropy_calc(δ, τ, constants, fluid)
     
-    beta_mol = beta_calc(T, δ, τ, constants, fluid)
+    beta = beta_calc(T, δ, τ, constants, fluid)
 
     conversion_factor = one(F) / (M * F(1e3))
 
@@ -456,11 +424,9 @@ function params_computation(rho_mol::F, T::F, constants, fluid) where F <:Real
     internal_energy = internal_energy_mol*conversion_factor
     enthalpy = enthalpy_mol*conversion_factor
     entropy = entropy_mol*conversion_factor
-    beta = beta_mol*conversion_factor # NOT TESTED!!!!!
 
     return rho, cv, cp, kT, kT_ref, internal_energy, enthalpy, entropy, beta
 end
-
 
 
 """
@@ -472,7 +438,6 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
     (; T_c, rho_c, R_univ, M, T_ref, p_c, liquid_multiplier) = constants
 
     TOL = 1e-4
-    # alpha_tol = 1e-8
 
     rho_mol = zero(F)
     rho_list = [zero(F), zero(F)]
@@ -480,8 +445,6 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
     latentHeat = zero(F)
     T_sat = zero(F)
 
-    # m_lv = zero(F)
-    # m_vl = zero(F)
 
     rho_vals = [zero(F), zero(F)]
     cv_vals = [zero(F), zero(F)]
@@ -517,7 +480,6 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
             rho_list[1] = rho_liquid
             rho_list[2] = rho_mol
 
-            # m_lv = c_τ_evap * alpha * rho_liquid * ( (T - T_sat)/T_sat ) # ASSUME alpha=1 is liquid
 
         elseif pressure > P_sat # LIQUID REGION
             rho_guess = liquid_multiplier * rho_c # Higher density guess
@@ -528,7 +490,6 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
             rho_list[1] = rho_mol
             rho_list[2] = rho_vapour
 
-            # m_vl = c_τ_cond * (one(F)-alpha) * rho_vapour * ( (T_sat - T)/T_sat )# ASSUME alpha=0 is liquid vapour
         end
 
         if isnan(rho_mol)
@@ -537,17 +498,12 @@ function EOS_wrapper(fluid::HelmholtzEnergyFluid, T::F, pressure::F, constants) 
     end
 
     for i in eachindex(rho_list)
-        rho_vals[i], cp_vals[i], cv_vals[i], kT_vals[i], kT_ref_vals[i], 
+        rho_vals[i], cv_vals[i], cp_vals[i], kT_vals[i], kT_ref_vals[i], 
         internal_energy_vals[i], enthalpy_vals[i], entropy_vals[i], beta_vals[i] = params_computation(rho_list[i], T, constants, fluid)
     end
 
     latentHeat = enthalpy_vals[2] - enthalpy_vals[1] #enthalpy_V - enthalpy_L
 
-    return rho_vals, cp_vals, cv_vals, kT_vals, 
-            kT_ref_vals, internal_energy_vals, enthalpy_vals, beta_vals, entropy_vals, latentHeat, T_sat#, m_lv, m_vl
+    return rho_vals, cv_vals, cp_vals, kT_vals,
+            kT_ref_vals, internal_energy_vals, enthalpy_vals, entropy_vals, beta_vals, latentHeat, T_sat
 end
-
-
-
-
-

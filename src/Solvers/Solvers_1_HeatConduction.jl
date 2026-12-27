@@ -15,15 +15,13 @@ default_algorithm(::Conduction, time) = HeatConduction()
 supports(::Type{HeatConduction}, ::PredictedScheme) = true
 
 function setup(::HeatConduction, state)
-    (; model, config) = state
-    (; solvers, schemes, boundaries) = config
+    (; model, region) = state
     (; T, Tf) = model.energy
     (; rhocp, rhocpf) = model.material
     source_field = ScalarField(model.domain)
-    convection = convection_flux(lookup(state.region, :mdotf), rhocpf, model.domain)
+    convection = convection_flux(lookup(region, :phif), rhocpf, model.domain)
     terms = convected(Time(rhocp, T) - Laplacian(face_conductivity(model.material, model.domain), T), convection, T)
-    T_eqn = Equation(terms == -Source(source_field);
-        name=:T, region=state.region, bcs=boundaries.T, schemes=schemes.T, solver=solvers.T, relaxation=nothing)
+    T_eqn = Equation(terms == -Source(source_field); region, relaxation=nothing)
     interpolate!(model.domain, Tf, T)
     (; T_eqn, model, convection)
 end

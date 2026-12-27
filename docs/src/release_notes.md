@@ -93,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `CrankNicolson()` in midpoint form and `GeneralizedAlpha(ρ∞)` for `PISO`, `CPISO` and transient `LAPLACE`; second order in U, p, ρ and T.
 * `pressure_compressibility(energy, ψ, γ)`, the ∂ρ/∂p an energy model gives the `CPISO` pressure equation.
 * `advanced!(model)`, the derived fields after a midpoint advance; defaults to `derived!`.
-* The film flow declares `mdotf`, so flux-dependent boundary conditions bind in film regions.
+* The film flow declares its face flux, so flux-dependent boundary conditions bind in film regions.
 * `FromFile(dir)` initial values from an OpenFOAM time directory (this writer's or OpenFOAM's, binary or ASCII), for every field or per field, serial or decomposed.
 * `restart=<iteration or time>` from serial OpenFOAM output, as on a distributed mesh; also of `HeatConduction` runs.
 * `AtPatch(patch)`, the location of values on one boundary patch; `YPlus` writes its wall field `yplus` with the results (OpenFOAM patch values, VTK `.vtp`).
@@ -128,7 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Laplacian(K, φ)` with a symmetric tensor face coefficient (`FaceTensor`): the normal diffusivity `n·K·n` implicit, the cross diffusion explicit at interior, boundary and periodic faces.
 * `ConductingSolid(kappa = Orthotropic(kx, ky, kz; axes = Cartesian(e1, e2) | Cylindrical(axis, origin)))`; `face_conductivity(material, mesh)` gives the conduction coefficient.
 * Boundary conditions and sources of a field owned by a `Scoped` model read the names that model reads under its scope.
-* `flow = PrescribedMotion(RigidRotation(omega, axis; origin))`, a body moving with a given velocity: owns `U` and `mdotf`, solves nothing; with `Conduction()` it runs `HeatConduction()`, which convects `T` by the flux.
+* `flow = PrescribedMotion(RigidRotation(omega, axis; origin))`, a body moving with a given velocity: owns `U` and its volume flux `phif`, solves nothing; with `Conduction()` it runs `HeatConduction()`, which convects `T` by the flux.
 * `face_flux!(ϕ, mesh, u)`, the face flux `u(x_f)⋅S_f` of a velocity given pointwise; `ConductingSolid` declares the face field `rhocpf`.
 * `FeatureBuffer(region, names; location)` and `pack!`: the features of a learned model as a matrix on the device, one column per owned cell or patch face, gathered in one pass.
 * Features are fields by name (a row per component), `:wall_distance`, `:cell_volume` and `invariants(:gradU)`; an unknown name is an error listing the known ones.
@@ -180,7 +180,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * 3D examples in the present API: `3D_BFS.jl`, `3D_BFS_mpi.jl`, `3D_BFS_periodic_LES.jl` and `3D_squarebend_compressible.jl`.
 * the guide says how to bound the memory of the host in long GPU runs (`--heap-size-hint`).
 * `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
-* `transport(region, φ)`, the rate and convection of a quantity per unit mass by the flow of a region, and `carrier(region)`, its density and flux.
 * `FluxCorrected(bounds)`, the bounds of an explicit transport kept by limiting its fluxes, and the term `FaceFlux(F, φ)`; `VOFPISO` solves `alpha` as such an equation and logs its residual.
 * bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
 * `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.

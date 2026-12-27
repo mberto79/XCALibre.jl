@@ -17,8 +17,7 @@ The flow through a patch joined to the port of a component, with `map=Averaged()
 
 The port reads the averages `p`, `p0`, `T`, `T0` and those of the turbulence fields, and the flows `mdot` (kg/s) and `H`, of
 total enthalpy (W, from the `Tref` of the energy model), positive from the first side to the second. An `Incompressible()` flow
-has no temperature, its pressures are kinematic (`p0 = p + U²/2`, m²/s²) and `mdot` is the volume flow (m³/s). The inflow
-is subsonic: a total pressure and a mass flow are not given together.
+has no temperature and its pressures are kinematic (`p0 = p + U²/2`, m²/s²). The inflow is subsonic: a total pressure and a mass flow are not given together.
 """
 struct FlowPort{C,X,G,T} <: AbstractInterfaceLaw
     control::Val{C}
@@ -85,12 +84,11 @@ flux_name(::FlowPort, side) = nothing
 flux_name(::FlowPort, ::Side{K,:p}) where K = :mdot
 flux_name(::FlowPort, ::Side{K,:he}) where K = :H
 
-dependencies(law::FlowPort, ::Side{K,:U}) where K = (mdotf=:mdotf, _gas(law, (rhof=:rhof,))...)
-dependencies(law::FlowPort, ::Side{K,:p}) where K = (Uf=:Uf, pf=:pf, mdotf=:mdotf, _gas(law, (T=:T, rhof=:rhof))...)
+dependencies(law::FlowPort, ::Side{K,:U}) where K = (mdotf=:mdotf, rhof=:rhof)
+dependencies(law::FlowPort, ::Side{K,:p}) where K = (Uf=:Uf, pf=:pf, mdotf=:mdotf, rhof=:rhof, (isnothing(law.gas) ? (;) : (T=:T,))...)
 dependencies(::FlowPort, ::Side{K,:he}) where K = (Uf=:Uf, T=:T, he=:he, mdotf=:mdotf)
 dependencies(::FlowPort, ::Side{K,:nut}) where K = ()
 dependencies(::FlowPort, ::Side{K,name}) where {K,name} = (φ=name, mdotf=:mdotf)
-_gas(law, names) = isnothing(law.gas) ? (;) : names
 
 @inline sent(law::FlowPort, ::Side{K,name}, face, data) where {K,name} = NamedTuple{(name,)}((data.φ[face.cell],))
 @inline sent(::FlowPort, ::Side{K,:U}, face, data) where K = (;)
@@ -144,7 +142,7 @@ end
     Value(mean_velocity(law, face, data)*d)
 end
 # normal to the patch, that of the mass flow the component set
-@inline mean_velocity(law, face, data) = data.other.mdot[face.patch_index]/(law.area*_density(law.gas, data, face))
+@inline mean_velocity(law, face, data) = data.other.mdot[face.patch_index]/(law.area*data.rhof[face.index])
 # of the flow that enters
 @inline direction(::FlowPort{<:Any,Nothing}, face, data) = -face.normal
 @inline function direction(law::FlowPort, face, data)
@@ -164,5 +162,3 @@ end
 @inline _temperature(gas, data, face) = data.T[face.cell]
 @inline _total_temperature(::Nothing, data, face) = nothing
 @inline _total_temperature(gas, data, face) = data.other.T0[face.patch_index]
-@inline _density(::Nothing, data, face) = one(face.area)
-@inline _density(gas, data, face) = data.rhof[face.index]

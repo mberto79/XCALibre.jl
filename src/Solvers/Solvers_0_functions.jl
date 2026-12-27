@@ -24,15 +24,15 @@ face_memory(algorithm, model) = something(algorithm.flux_memory, default_flux_me
     correct_pressure!(solver; final=false)
 
 One corrector of a segregated algorithm: the flux of `H/a_P`, the pressure that makes it satisfy continuity, and the flux
-and velocity of that pressure. `solver` holds the elimination `m` of the velocity, the flux `mdotf`, its divergence
-`div_ṁ` and the equation `p_eqn`; `predicted_flux!(solver)` makes the flux.
+and velocity of that pressure. `solver` holds the elimination `m` of the velocity, the `flux` continuity constrains, its
+divergence `div_flux` and the equation `p_eqn`; `predicted_flux!(solver)` makes the flux.
 """
 function correct_pressure!(solver; final=false)
-    (; U, mdotf, div_ṁ, m, p_eqn) = solver
+    (; U, flux, div_flux, m, p_eqn) = solver
     predicted_flux!(solver)
-    div!(div_ṁ)
+    div!(div_flux)
     solve!(p_eqn; reference=solver.params.pref)
-    add_flux!(mdotf, p_eqn; fixed=solver.config.boundaries.U) # of the pressure before its relaxation
+    add_flux!(flux, p_eqn; fixed=solver.config.boundaries.U) # of the pressure before its relaxation
     correct!(U, m, p_eqn; final)
 end
 

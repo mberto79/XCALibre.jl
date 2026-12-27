@@ -215,8 +215,8 @@ if TB.name === :cpu
     @testset "the registry holds the dimensions every output field is written with" begin
         units(sim, n) = field_units(sim.region, n)
         sim = bound(incompressible(TB; iterations=1, turbulence=KOmega()))
-        @test (units(sim, :U), units(sim, :p), units(sim, :mdotf), units(sim, :k), units(sim, :nut)) ==
-            (SI.velocity, SI.kinematic_pressure, SI.volume_flux, SI.specific_energy, SI.kinematic_viscosity)
+        @test (units(sim, :U), units(sim, :p), units(sim, :phif), units(sim, :mdotf), units(sim, :k), units(sim, :nut)) ==
+            (SI.velocity, SI.kinematic_pressure, SI.volume_flux, SI.mass_flux, SI.specific_energy, SI.kinematic_viscosity)
         sim = bound(compressible(TB; iterations=1))
         @test (units(sim, :p), units(sim, :mdotf), units(sim, :T), units(sim, :rho)) == (SI.pressure, SI.mass_flux, SI.temperature, SI.density)
     end
@@ -301,6 +301,21 @@ if TB.name === :cpu
         @test_throws "`solvers.T`: nothing in this case reads it" result(config.schemes, (; config.solvers..., T=SolverSetup()))
         @test_throws "give `solvers.p`" result(config.schemes, (; config.solvers.U))
         @test_logs (:warn, r"`schemes.p`: `divergence` has no effect") match_mode=:any result((U=Schemes(), p=Schemes(divergence=Upwind())), config.solvers)
+    end
+
+    TB.name === :cpu && @testset "phif is the volume flux and mdotf the mass flux of every flow; an equation carries one quantity" begin
+        model, config, kw = cavity_case(iterations=1)
+        water = (Physics(; model.flow, material=Newtonian(nu=0.1, rho=2.5), model.domain), config, kw)
+        for case ∈ (water, compressible(TB; iterations=1))
+            r = run!(bound(case)).region
+            phif, mdotf, rhof = (XCALibre.Simulate.lookup(r, n) for n ∈ (:phif, :mdotf, :rhof))
+            @test any(!iszero, (phif[f] for f ∈ eachindex(r.domain.faces))) && all(f -> mdotf[f] ≈ rhof[f]*phif[f], eachindex(r.domain.faces))
+            rho, c = XCALibre.Simulate.lookup(r, :rho), ScalarField(r.domain)
+            equation(terms) = Equation(terms == 0; region=r, name=:c, bcs=(), schemes=Schemes(), solver=SolverSetup(), relaxation=nothing)
+            @test all(t -> equation(t) isa Equation, (Time(rho, c) + Divergence(mdotf, c), Time(c) + Divergence(phif, c)))
+            @test_throws "with a volume flux" equation(Time(rho, c) + Divergence(phif, c))
+            @test_throws "with a mass flux" equation(Time(c) + Divergence(mdotf, c))
+        end
     end
 
     @testset "p_limits hold the pressure of a compressible run" begin

@@ -989,7 +989,7 @@ if TB.name === :cpu
             model, config, kw = case()
             sim = Simulation(with_sources(model, NamedTuple{(name,)}((srcs,))), config; kw...)
             e = only(filter(e -> e.name === name, sim.region.equations))
-            name === :U && (sim[:mdotf].values .= 0) # primed with NaN until start-up
+            name === :U && (sim[:phif].values .= 0) # primed with NaN until start-up
             assemble!(e)
             m = e.mesh
             b = name === :U ? (Array(e.eqn.equation.bx), Array(e.eqn.equation.by)) : (Array(e.eqn.equation.b),)

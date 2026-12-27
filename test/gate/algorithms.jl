@@ -80,7 +80,7 @@ if !is_distributed(TB)
             p=[per, Wall(:bottom), Wall(:top)]), initial=(p=0.0, U=x -> SVector(0.0, x[1] < 0.5 ? 0.1 : -0.1, 0.0))) # needs ∂p/∂x
         sim = run!(Simulation(model, config; time=Transient(dt=0.01, iterations=1), output=nothing))
         @test maximum(abs, Array(sim[:p].values)) > 1 # the case does exercise the pressure
-        @test imbalance(mesh, sim.algorithm.mdotf.values) < 1e-10
+        @test imbalance(mesh, sim.algorithm.flux.values) < 1e-10
     end
 end
 
@@ -338,7 +338,7 @@ if TB.name === :cpu
         config = Accessors.@set config.solvers = (; config.solvers..., p=loose)
         sim = Simulation(model, config; kw...)
         run!(sim)
-        @test imbalance(model.domain, sim.algorithm.mdotf.values) < 1e-8
+        @test imbalance(model.domain, sim.algorithm.flux.values) < 1e-8
     end
 end
 
@@ -521,7 +521,7 @@ end
     model = Physics(model.flow, model.material, model.turbulence, model.energy, (continuity=(S,),),
         model.models, model.domain)
     sim = run!(Simulation(model, config; kw...))
-    d = Div(sim[:mdotf]; mesh=model.domain)
+    d = Div(sim[:phif]; mesh=model.domain)
     div!(d)
     @test maximum(abs, host_cells(TB, model.domain, d.result) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
 end
@@ -562,7 +562,7 @@ is_distributed(TB) || @testset "rotating zone: face fluxes relative to the frame
     ρf = XCALibre.ModelPhysics.compressible(model.flow) ? Array(sim[:rhof].values) : 1.0
     Uf = sim[:Uf]
     UfS = [SVector(u...) ⋅ (a*n) for (u, a, n) ∈ zip(zip(Array.((Uf.x.values, Uf.y.values, Uf.z.values))...), mesh.face_area, mesh.face_normal)]
-    @test Array(sim[:mdotf].values) ≈ ρf .* (UfS .- frame)
+    @test Array(sim.algorithm.flux.values) ≈ ρf .* (UfS .- frame)
     @test all(isfinite, cd(() -> run!(Simulation(model, config; kw...)), mktempdir())[:U].x.values)
 end
 

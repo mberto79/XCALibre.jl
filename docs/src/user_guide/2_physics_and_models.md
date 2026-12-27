@@ -50,7 +50,7 @@ Flows:
 - `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
-  `Ω × (x - origin)`. It solves nothing: it sets `U` and the face flux `mdotf`, by which `Conduction()` convects `T`
+  `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`
   (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
 
 Materials:

@@ -16,7 +16,7 @@ using XCALibre.Calculate
 using XCALibre.Discretise
 using XCALibre.Discretise: boundary_stress
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: momentum_density, flux_density
+using XCALibre.ModelPhysics: momentum_density, conserved_flux, AbstractMultiphase
 using XCALibre.Solve
 using XCALibre.Simulate
 using XCALibre.TimeIntegration

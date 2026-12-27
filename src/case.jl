@@ -219,6 +219,7 @@ function bind_region(name, model, given::Configuration, clock, sides; time, outp
     flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
         region.register.declared[n] = spec
     end
+    foreach(n -> region.register.declared[n] = ModelPhysics.flux_field(n), keys(ModelPhysics.face_fluxes(model.flow, model.material)))
     _initial!(region, given.initial)
     output === nothing || foreach(((n, f),) -> output!(region, n, f), _written(model))
     Driver.RegionRun(region, algorithm; time, options, launch)
@@ -299,7 +300,7 @@ end
 # what the output holds beside the fields, so that it is a restart source
 function _attach_state!(run)
     flux = restart_flux(run.algorithm)
-    flux === missing || attach_state!(run.output.writer, flux, run.region.clock; units=field_units(run.region, :mdotf))
+    flux === missing || attach_state!(run.output.writer, flux, run.region.clock; units=isnothing(flux) ? nothing : field_units(run.region, flux))
 end
 
 # the fields each part marks for output

@@ -85,7 +85,7 @@ sim = run!(Simulation(model, config; time=Transient(BDF2(); dt=5e-3, end_time=5.
 An equation of your own:
 
 ```julia
-eqn = Equation(Time(φ) + Divergence(mdotf, φ) - Laplacian(D, φ) == Source(S); region)
+eqn = Equation(Time(φ) + Divergence(phif, φ) - Laplacian(D, φ) == Source(S); region)
 solve!(eqn)
 ```
 

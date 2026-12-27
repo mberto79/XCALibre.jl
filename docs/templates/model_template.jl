@@ -11,16 +11,15 @@ end
 
 # what it owns: allocated by the simulation, given conditions, written, restarted from checkpoints
 fields(::PassiveScalar) = (c=FieldSpec(ScalarField; units=SI.dimensionless),)
-# what it reads, by name: fields of the flow, the material or other models; here nothing beside the flow that carries it
-dependencies(::Type{<:PassiveScalar}) = ()
+# what it reads, by name: fields of the flow, the material or other models; here the density and the mass flux
+dependencies(::Type{<:PassiveScalar}) = (:rho, :rhof, :mdotf)
 # the dimensions of its parameters
 units(::Type{<:PassiveScalar}) = (D=SI.kinematic_viscosity,)
 
 # once, when the simulation is built: equations and operators, never fields; `state` holds its fields and reads
 function setup(m::PassiveScalar, state)
-    (; c, region) = state
-    (; rhof) = carrier(region)
-    c_eqn = Equation(transport(region, c) - Laplacian(Pointwise(ρ -> ρ*m.D, rhof), c) == 0; region)
+    (; c, rho, rhof, mdotf, region) = state
+    c_eqn = Equation(Time(rho, c) + Divergence(mdotf, c) - Laplacian(Pointwise(ρ -> ρ*m.D, rhof), c) == 0; region)
     (; c_eqn)
 end
 

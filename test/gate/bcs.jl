@@ -74,7 +74,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     U = VectorField(m); U.x.values .= 0.7
     mdotf = FaceScalarField(m)
     bcs = specialise(bind_data(bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
-        Symmetry(:bottom), Zerogradient(:top)],), m), (; U, mdotf), m).U, U, m, :U)
+        Symmetry(:bottom), Zerogradient(:top)],), m), (; U, phif=mdotf), m).U, U, m, :U)
     eqn = ModelEquation(Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m)), VectorEquation(m))
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
@@ -540,7 +540,7 @@ end
                 ref = [n === inlet ? Dirichlet(n, 5.0) : Outlet(n) for n ∈ (:left, :right, :bottom, :top)]
                 for scheme ∈ (Linear(), Upwind())
                     r, d = (robin_equation(mesh, bcs,
-                        T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, mdotf))
+                        T -> Divergence(scheme, mdotf, T) - Laplacian{Linear}(ConstantScalar(1.0), T); fields=(; U, phif=mdotf))
                         for bcs ∈ (io, ref))
                     @test r.A.parent ≈ d.A.parent
                     @test r.b ≈ d.b
@@ -606,7 +606,7 @@ function dff_flux(tb, Uin, pout; transient)
         schemes=(U=Schemes(), p=Schemes()), boundaries=dff_bcs(Uin, pout))
     time = transient ? Transient(dt=0.01, iterations=5) : Steady(iterations=20, stop_when=Converged(1e-15))
     sim = run!(Simulation(model, config; time, output=nothing))
-    mdot, fc = Array(sim.algorithm.mdotf.values), Array(m.face_centre)
+    mdot, fc = Array(sim.algorithm.flux.values), Array(m.face_centre)
     area, normal = Array(m.face_area), Array(m.face_normal)
     patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
 end

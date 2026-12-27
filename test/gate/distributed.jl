@@ -264,7 +264,7 @@ if TB.name === :mpi
         # these tight solves (1e-14 to 1e-9, serial to 1e-3); stale ghosts gave 1e-4 to 1e-1
         @test all(k -> isapprox(sim.log.series[k].final_residual, REF.final[k]; rtol=1e-2), keys(REF.final))
         @test flow_close(m, sim)
-        (; ∇p, U_eqn, p_eqn, mdotf) = sim.algorithm
+        (; ∇p, U_eqn, p_eqn, flux) = sim.algorithm
         U, p = sim[:U], sim[:p]
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
         # exchanges ∇U, U, r, H, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
@@ -276,7 +276,7 @@ if TB.name === :mpi
         dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
         dtc.courant.read = true
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            flux=alloc(() -> add_flux!(mdotf, p_eqn; fixed=cfg.boundaries.U)),
+            flux=alloc(() -> add_flux!(flux, p_eqn; fixed=cfg.boundaries.U)),
             courant=alloc(() -> update_time_step!(dtc, model, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work

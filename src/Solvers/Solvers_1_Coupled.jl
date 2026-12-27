@@ -28,7 +28,7 @@ end
 built_on(::Type{<:Coupled}) = :flow
 accepts(::Type{<:Coupled}, fluid) = fluid isa Incompressible
 supports(::Type{<:Coupled}, ::PredictedScheme) = true
-restart_flux(solver::Bound{<:Coupled}) = solver.mdotf
+restart_flux(solver::Bound{<:Coupled}) = solver.flux
 
 function setup(algorithm::Coupled, state)
     (; model, config, region) = state
@@ -39,9 +39,9 @@ function setup(algorithm::Coupled, state)
     (; p, U_eqn, p_eqn) = base
     mesh = model.domain
     # U⁰, p⁰: the solution at the start of the pass, while U and p hold the Krylov directions; ṁ their face flux, as the
-    # conditions read the flow direction from mdotf
+    # conditions read the flow direction from the flux of the region
     U⁰, p⁰, ṁ = VectorField(mesh), ScalarField(mesh), FaceScalarField(mesh)
-    AU, div_ṁ = VectorField(mesh), Div(ṁ; mesh, base.div_ṁ.result)
+    AU, div_ṁ = VectorField(mesh), Div(ṁ; mesh, base.div_flux.result)
     # what the values of the conditions add to ∇p, ∇⋅W and K(U, p)
     ∇p⁰, div⁰ = VectorField(mesh), ScalarField(mesh)
     krylov = FlexibleGCR(p.values, n_owned_cells(mesh)*(length(U_eqn.stats) + 1), algorithm.memory)
@@ -51,7 +51,7 @@ function setup(algorithm::Coupled, state)
 end
 
 function iterate!(solver::Bound{<:Coupled})
-    (; model, config, U, p, ∇p, m, U_eqn, p_eqn, U⁰, p⁰, ṁ, mdotf, krylov) = solver
+    (; model, config, U, p, ∇p, m, U_eqn, p_eqn, U⁰, p⁰, ṁ, flux, krylov) = solver
     (; pref, rtol, itmax) = solver.params
     mesh = model.domain
     t0 = device_time(U)
@@ -70,7 +70,7 @@ function iterate!(solver::Bound{<:Coupled})
     momentum_flux!(solver)
     add_old_flux!(ṁ, m)
     add_flux!(ṁ, p_eqn; fixed=config.boundaries.U)
-    @. mdotf = ṁ
+    @. flux = ṁ
     anchor!(mesh, p, pref)
     corrected_gradients!(solver)
     seconds = device_time(U) - t0

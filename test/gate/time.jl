@@ -309,11 +309,11 @@ TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
     @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(steady.algorithm.m.old_flux)
     @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.history.old) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
-    euler = Simulation(model, config; kw...) # the face memory asks for old(U) and old(mdotf), nothing is predicted
+    euler = Simulation(model, config; kw...) # the face memory asks for old(U) and old(phif), nothing is predicted
     @test length(euler.levels.carried) == 2 && all(q -> isnothing(q.start), euler.levels.carried)
     cn = bound(sw_case(TB, 0.05, CrankNicolson(); n=1))
     m0 = cn.algorithm.m.old_flux.m0
-    @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn.algorithm.mdotf.values))) === only(m0).values
+    @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn.algorithm.flux.values))) === only(m0).values
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
     bdf = bound(sw_case(TB, 0.05, BDF2(); n=1))
     k, old = bdf[:k], XCALibre.Simulate.old

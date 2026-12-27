@@ -1,4 +1,4 @@
-* breaking: `Physics(; time, domain, flow, material, turbulence, energy, sources, models)` describes the physics with parameters only; the `Simulation` allocates the fields at bind (`declare`).
+* breaking: `Physics(; domain, flow, material, turbulence, energy, sources, models)` describes the physics with parameters only; the `Simulation` allocates the fields at bind (`declare`).
 * breaking: flows `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(; gravity)`, `DriftFlux(; diameter, gravity)`, `EFM(; sigma, beta, theta_m, gravity, ...)`; solids and fluids at rest give none.
 * breaking: materials `Newtonian(; nu|mu, rho)`, `IdealGas(; cp, gamma, nu|mu=Sutherland(...), kappa=PrandtlNumber(Pr))`, `ConductingSolid(; rho, cp, kappa)`, `TwoPhaseMixture(; sigma, phase1=..., phase2=...)`.
 * breaking: turbulence and energy models are given plain (`KOmega()`, `SensibleEnthalpy(Tref=...)`); laminar when `turbulence` is omitted with a flow.
@@ -6,12 +6,12 @@
 * added: `structure=` and per-phase `turbulence`/`energy` are reserved: `Physics` refuses them with a message.
 * changed: `VOFPISO(cAlpha=...)` holds the interface compression; `Godunov()` and `SIMPLE_MRF()` accept the flows they solve.
 * changed: the 0.7 `Physics(fluid=..., solid=..., momentum=...)` is translated into the description until the cutover removes it.
-* breaking: `Configuration(; algorithm, schemes, solvers, boundaries, initial, time)`; `Simulation(model, config; runtime, output, monitors, checkpoint, restart, directory, backend, workgroup)` creates the fields at bind.
+* breaking: `Configuration(; algorithm, schemes, solvers, boundaries, initial)`; `Simulation(model, config; time, output, monitors, checkpoint, restart, directory, backend, workgroup)` creates the fields at bind.
 * added: `initial = (U = v, p = 0.0, ...)` takes numbers, vectors, functions `x -> ...` of the cell centre, `Box(lo, hi; inside)`, `Sphere(centre, r; inside)`, `PotentialFlow()`; `initialise!(sim, :U, f)` after bind.
-* added: `Runtime(iterations=...)`, `Runtime(dt=..., end_time=...)`, `Adaptive(initial=..., max_courant=...)`; `Output(every=...)` exported, `output=nothing` writes no fields.
+* added: `Steady(iterations=...)`, `Transient(dt=..., end_time=...)`, `Adaptive(initial=..., max_courant=...)`; `Output(every=...)` exported, `output=nothing` writes no fields.
 * added: `Periodic(:top, :bottom)` declares a periodic pair in `boundaries`; `RotatingZone(:name; omega, axis, origin, radius_outer)` in `sources.U` selects `SIMPLE_MRF()`.
 * changed: the backend is the mesh's; `backend=CPU(static=true)` and `workgroup=` override it (default `AutoTune()`).
-* changed: `Configuration(time=Euler())` sets the time scheme of every field; default `Euler()` when transient, `SteadyState()` when steady.
+* changed: the scheme of `Transient(scheme; dt)` sets the time scheme of every field; the default is `Euler()`.
 * changed: a transient case solves every field in time; in 0.7 a field whose `Schemes` gave no `time` ran steady inside a `Transient()` case.
 * changed: giving `he` in `initial` is an error: the energy model fills it from `T`.
 * breaking: a fixed temperature takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
@@ -49,7 +49,7 @@
 * breaking: removed 0.7 run forms: `simple!`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `simple_MRF!`, `run!(model, config)`, `Configuration(runtime=..., hardware=..., postprocess=...)`, `Runtime(time_step=..., write_interval=...)`.
 * breaking: removed 0.7 helpers: `assign`, `construct_periodic`, `setField_*`, `potential_flow!`, `boundary_average`, `limit_gradient!`, `interpolate_upwind!`, `interpolate_vanleer!`, `Probe(field, mesh; location)`, `VOF(sigma, cAlpha)`.
 * breaking: removed tags `SupersonicFlow`, `Incompressible_MRF`, `Multiphase`, `SutherlandViscosity`, `ConstantViscosity`; each removed form raises an error naming its 0.8 form (`Uniform`, `NonUniform` are undefined).
-* breaking: `Hardware` and `AdaptiveTimeStepping` are no longer exported: give `backend`, `workgroup` to `Simulation` and `dt = Adaptive(...)` to `Runtime`.
+* breaking: `Hardware` and `AdaptiveTimeStepping` are no longer exported: give `backend`, `workgroup` to `Simulation` and `dt = Adaptive(...)` to `Transient`.
 * breaking: `total_volume(region)` and monitors' `every=` replace `total_volume(mesh, config)` and `update_interval=`; `wall_distance!(model, config)` goes (turbulence models own wall distances).
 * changed: `SensibleEnthalpy` viscous work is the work of the momentum stress term, now with its `Corrected()` non-orthogonal part and cell viscosity (about 1e-8 relative); tensor `div!` goes.
 * breaking: `change(model, :time, Transient())` goes: `Configuration(initial = FromSimulation(sim))` starts a new case (a transient run, say) from the fields of a finished simulation on the same mesh.

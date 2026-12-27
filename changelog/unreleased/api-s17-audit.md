@@ -15,7 +15,7 @@
 * changed: a monitor is parameters alone, on the contract of a model; `every`, `start`, `stop`, `name` and `format` are keywords of every monitor.
 * removed: the `monitor` keyword of `Adaptive`: Courant numbers are computed under a time-step mode or when a `Courant` monitor asks for them.
 * added: `FluxCorrected(bounds)`, the bounds of an explicit transport kept by limiting its fluxes, and the term `FaceFlux(F, φ)`; `VOFPISO` solves `alpha` as such an equation and logs its residual.
-* removed: `MULES` and `mules!`; an equation takes `bounds=FluxCorrected(...)`.
+* added: bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
 * changed: matrix relaxation is `MatrixRelaxation()` and field relaxation `FieldRelaxation()`; `Implicit(term)` and `Explicit(term)` mark terms only.
 * changed: `Equation` takes one `bounds` keyword in place of `bounds` and `limit`.
 * added: `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.

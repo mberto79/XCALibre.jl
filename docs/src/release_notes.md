@@ -26,10 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `grad`, `face` and `div` descriptions bound with `Bindings` and `bind!`; identical gradient requests bind to one object.
 * `Simulation(model, config; ...)` binds a case without running it; `run!(sim)` runs it, or `start_run!`, `step!(sim; dt)` and `finish!` drive it step by step.
 * `sim.status`, `sim.log` (every linear solve, by equation) and `run_summary(sim)` describe a run.
-* Run log: a report line every `Runtime(report=Iterations(n))` or `TimeInterval(t)`, `log.txt` with a header and a footer, and `residuals.csv` with one row per step.
+* Run log: a report line at the schedule `Simulation(...; report)`, `log.txt` with a header and a footer, and `residuals.csv` with one row per step.
 * Clean stops: Ctrl-C, a `STOP` file, `stop_at=WallTime(...)`, `stop_when=Converged()` (steady default) or `Diverged(...)`, and `end_time=`; a `WRITE` file writes the fields. All ranks stop together.
 * A non-finite residual stops the run with status `:non_finite`, names the quantity and the step, and writes the fields to `failed/`.
-* `Runtime(outer_loops=n)` repeats the algorithm within a time step for every transient solver, as `cpiso!(...; outer_loops)` did.
+* `Transient(outer_loops=n)` repeats the algorithm within a time step for every transient solver, as `cpiso!(...; outer_loops)` did.
 * Algorithms `SIMPLE()`, `SIMPLEC()`, `PISO()`, `CSIMPLE()`, `CPISO()` and `HeatConduction()`; `run!(model, config; algorithm=...)` selects one explicitly.
 * `XCALibre.Testing.test_algorithm` with the small cases `cavity_case` and `conduction_case`, and `docs/templates/algorithm_template.jl`, for new algorithms on the driver.
 * `update_geometry!(region)` or `update_geometry!(sim)` recomputes mesh geometry and the data derived from it after the points move; serial meshes of any float type.
@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `interpolate!(φf, φ, scheme, flux, bcs[, time]; grad)` gives face values of any convection scheme, periodic pairs included.
 * Convection scheme `TVD(limiter)`, ``\phi_f = \phi_U + \psi(r)(\phi_D - \phi_U)/2`` with the ratio of `Limited`; the limiters `VanLeer`, `MinMod`, `Superbee` (exported as before, now subtypes of the new `FluxLimiter`) serve `TVD` and `MUSCL`.
 * `SolveStats.final_residual` and `sim.log.<name>.final_residual`: the scaled residual after each linear solve, normalised as `initial_residual`, on every solver path.
-* schedules `AtIteration(n)` and `AtTime(t)` beside `Iterations(n)` and `TimeInterval(t)`; `Runtime(report=TimeInterval(t))` now reports at multiples of `t`.
+* schedules `AtIteration(n)` and `AtTime(t)` beside `Iterations(n)` and `TimeInterval(t)`; `Simulation(...; report=TimeInterval(t))` now reports at multiples of `t`.
 * `AbstractMonitor` contract (`setup`, `update!`, `row`, `outputs`, `finish!`, `checkpoint_state`/`restore_state!`) with driver-kept schedules, series files `postProcessing/<name>.csv` and `XCALibre.Testing.test_monitor`.
 * `allreduce(region, op, x)`, `broadcast(region, x; root=1)` and `is_root(region)`, reductions over ranks for monitors, models and sources.
 * `snapshot(sim)` and `restore!(sim, s)`: an in-memory copy of everything a run carries between steps; the steps after `restore!` repeat those after the snapshot.
@@ -79,7 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `SensibleEnthalpy(T_limits=(Tmin, Tmax))` and `InternalEnergy(T_limits=...)` clamp the temperature after each energy solve (replaces `solvers.he.limit`).
 * `structure=` and per-phase `turbulence`/`energy` are reserved: `Physics` refuses them with a message.
 * `initial = (U = v, p = 0.0, ...)` takes numbers, vectors, functions `x -> ...` of the cell centre, `Box(lo, hi; inside)`, `Sphere(centre, r; inside)`, `PotentialFlow()`; `initialise!(sim, :U, f)` after bind.
-* `Runtime(iterations=...)`, `Runtime(dt=..., end_time=...)`, `Adaptive(initial=..., max_courant=...)`; `Output(every=...)` exported, `output=nothing` writes no fields.
+* `Steady(iterations=...)`, `Transient(dt=..., end_time=...)`, `Adaptive(initial=..., max_courant=...)`; `Output(every=...)` exported, `output=nothing` writes no fields.
 * `Periodic(:top, :bottom)` declares a periodic pair in `boundaries`; `RotatingZone(:name; omega, axis, origin, radius_outer)` in `sources.U` selects `SIMPLE_MRF()`.
 * `Every(n, model)` is refused at bind when the model's equations have a time derivative.
 * two monitors of one name are refused at bind; a monitor of a constant, node or face field gives an error naming it.
@@ -89,7 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `RotatingWall(patch; omega, centre, axis)` takes the angular velocity in rad/s (or `100u"rpm"`); `rpm=` stays, a number.
 * `docs/src/migration_0.8.md` (old to new forms) and `scripts/migrate_0.8.jl`, which rewrites a 0.7 case script and lists the forms to edit by hand.
 * A time scheme is a type with `ddt_diagonal` and `ddt_source` (and `keeps_rate`); one `Time` operator assembles every scheme. `StepData` carries `history`.
-* `BDF2()` time scheme (`Schemes(time=BDF2)`) for `piso!`, `cpiso!` and transient `laplace!`: second order, variable steps, steady state independent of Δt; the remaining algorithms refuse it.
+* `BDF2()` time scheme for `PISO`, `CPISO` and transient conduction: second order, variable steps, steady state independent of Δt.
 * `CrankNicolson()` in midpoint form and `GeneralizedAlpha(ρ∞)` for `PISO`, `CPISO` and transient `LAPLACE`; second order in U, p, ρ and T.
 * `pressure_compressibility(energy, ψ, γ)`, the ∂ρ/∂p an energy model gives the `CPISO` pressure equation.
 * `advanced!(model)`, the derived fields after a midpoint advance; defaults to `derived!`.
@@ -136,7 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `owned(region, φ)`, the owned cells of a field, and `gather(v, mesh)`, its owned values on rank 0 in the serial cell order.
 * `Sample(features; targets, every)` writes training data with the feature list of a model; monitors may write a `table` per due step.
 * `docs/templates/learned_model_template.jl`, a learned eddy viscosity that passes `test_model` on 1 and 2 ranks.
-* `MULES(ψ; region, bcs, bounds, sources)` and `mules!(m, ϕ, ϕL, ϕA)` in Equations: bounded explicit transport with Zalesak's limiter, `LocalExtrema` or fixed bounds, distributed.
+* bounded explicit transport with Zalesak's limiter, by local extrema or fixed bounds, on distributed meshes too.
 * A checkpoint restarts on any number of ranks, one included: fields are gathered by global cell and face number (not on a decomposed OpenFOAM mesh).
 * Gravity may act along the shift of a periodic pair in `VOF` and `DriftFlux`; it was refused before.
 * `node(φ)` works on distributed meshes with periodic patches.
@@ -182,6 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
 * `transport(region, φ)`, the rate and convection of a quantity per unit mass by the flow of a region, and `carrier(region)`, its density and flux.
 * `FluxCorrected(bounds)`, the bounds of an explicit transport kept by limiting its fluxes, and the term `FaceFlux(F, φ)`; `VOFPISO` solves `alpha` as such an equation and logs its residual.
+* bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
 * `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.
 * sources of the conserved quantities of a density-based flow, `sources = (rhoU = ..., rhoE = ...)`.
 * `TwoPhaseMixture(N2(); p)`, the liquid and vapour of a real fluid at saturation.
@@ -205,7 +206,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * All solvers and the turbulence and energy models solve through `Equation`/`solve!`; CPU and MPI results are bit-identical.
 * One residual pass instead of two before a CG or BiCGStab solve without a smoother.
 * Every solver runs on one driver loop; CPU and MPI results are bit-identical. `run!(model, config)` and the solver functions return the same residual tuples as before.
-* Steady runs stop when every solved equation, energy included, meets its `convergence` tolerance (before, `csimple!` did not test energy, and turbulence equations were tested with `<` instead of `<=`).
+* Steady runs stop when every solved equation, energy included, meets its tolerance (before, `csimple!` did not test energy, and turbulence equations were tested with `<` instead of `<=`).
 * The transient `laplace!` time is a running sum of the time steps, as in the other solvers; results are unchanged up to round-off in the time label.
 * On a converged steady run the run-time post-processing also sees the last iteration, and the final state is always written at the end of a run.
 * Unknown keywords of `run!(model, config; ...)` raise an `ArgumentError` naming the accepted keywords.
@@ -272,7 +273,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `VOFPISO(cAlpha=...)` holds the interface compression; `Godunov()` and `SIMPLE_MRF()` accept the flows they solve.
 * the 0.7 `Physics(fluid=..., solid=..., momentum=...)` is translated into the description until the cutover removes it.
 * the backend is the mesh's; `backend=CPU(static=true)` and `workgroup=` override it (default `AutoTune()`).
-* `Configuration(time=Euler())` sets the time scheme of every field; default `Euler()` when transient, `SteadyState()` when steady.
+* the scheme of `Transient(scheme; dt)` sets the time scheme of every field; the default is `Euler()`.
 * a transient case solves every field in time; in 0.7 a field whose `Schemes` gave no `time` ran steady inside a `Transient()` case.
 * giving `he` in `initial` is an error: the energy model fills it from `T`.
 * the driver sets the next time step after each step (`end_step!`); `ModelLoop` recomputes model `max_dt` limits every step.
@@ -311,7 +312,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `VOFPISO` refuses a rotating zone; interface transport in a moving frame is not verified.
 * `Courant()` given in a run that computes no Courant numbers (steady, or explicit at a fixed `dt`) is an error.
 * `Adaptive(...)` is now the adaptive time-step mode itself, with fields `initial`, `max_courant`, `max_alpha_courant`, `min_shrink` and `max_grow`; a custom time-step mode reads them by these names.
-* The time scheme is set once per case with `Configuration(time=...)`, or with `Equation(...; time=...)` for an equation bound alone; `Schemes(time=...)` now raises an error.
+* the time scheme is set once per case, by `Transient(scheme; dt)`, or by `Equation(...; time=...)` for an equation bound alone; `Schemes(time=...)` raises an error.
 * Courant-criterion and time-step-limit methods take no configuration: `courant_rate!(rate, criterion, model)`, `max_time_step(limit, model)`, `update_dt!(ctrl, mode, model, iteration)`, `TimeStepControl(criteria, model; mode, dt)`.
 * Boundary values are converted to the mesh precision by `convert_value(E, value)` (replaces `adapt_value`); `RotatingWall` checks and normalises its axis when constructed.
 * Solve, discretise and gradient functions take no `config` or `hardware` argument; the backend is the one of the arrays.
@@ -347,7 +348,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * an elliptic equation, as the pressure of an incompressible flow, takes `AMG()` when no `preconditioner` is given: four times faster on 45 000 cells.
 * the solves of one time step of a diffusion equation, such as the pressure of `PISO`, share a preconditioner: up to twice as fast on a GPU with `AMG()`.
 * the face flux of a solved equation costs a fourteenth of its former time on a GPU: a `PISO` step on 125 000 cells takes a third less.
-* `Physics` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
+* `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch.
 * An `XCALibreUserFunctor` no longer needs a `steady` field; the field is ignored if present.
@@ -416,7 +417,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `CrankNicolson()` and `GeneralizedAlpha(ρ∞)` diverged on non-orthogonal meshes, even at small Courant numbers. Their explicit terms now start from the values of the last solves.
 * the transonic cylinder examples are transient, as their steady form diverges; `2D_compression_corner.jl` gives the temperature limits to the energy model.
 * 0.7 forms left in `2D_flatplate_laminar.jl`, `2D_pitzDailyLES.jl`, `3D_box_UNV_mesh.jl` and `benchmark/divergence_assembly.jl`; `T3A_SST.jl` uses the T3A mesh of the repository.
-* turbulence models are carried by the mass flux of the flow and its density: `k` and `ω` of a flow with a density other than one were convected by the volume flux.
+* turbulence models are carried by the mass flux and density of the flow; with a density other than one, `k` and `ω` were convected by the volume flux.
 * gradient limiters and `bound!` read the neighbours across periodic patches; `MFaceBased` limits each component of a vector.
 * the slip velocity of `DriftFlux` includes `∂U/∂t`; the film restarts with the wetting of its fields.
 * `relax` of the pressure holds in every outer pass but the last of `PISO` and `CPISO`.
@@ -434,6 +435,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `outer_loops` of a film case repeats the pass within a time step until height and velocity agree; it was limited to one.
 * a boundary condition can read the named values and patch data of a model of its region.
 * averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
+* `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -441,11 +443,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `DirichletFunction` with an `XCALibreUserFunctor` whose `steady` field is `true` now writes its boundary face values, so the boundary mass flux matches the prescribed velocity.
 
 ### Breaking
-* `Physics(; time, domain, flow, material, turbulence, energy, sources, models)` describes the physics with parameters only; the `Simulation` allocates the fields at bind (`declare`).
+* `Physics(; domain, flow, material, turbulence, energy, sources, models)` describes the physics with parameters only; the `Simulation` allocates the fields at bind (`declare`).
 * flows `Incompressible()`, `WeaklyCompressible()`, `Compressible()`, `VOF(; gravity)`, `DriftFlux(; diameter, gravity)`, `EFM(; sigma, beta, theta_m, gravity, ...)`; solids and fluids at rest give none.
 * materials `Newtonian(; nu|mu, rho)`, `IdealGas(; cp, gamma, nu|mu=Sutherland(...), kappa=PrandtlNumber(Pr))`, `ConductingSolid(; rho, cp, kappa)`, `TwoPhaseMixture(; sigma, phase1=..., phase2=...)`.
 * turbulence and energy models are given plain (`KOmega()`, `SensibleEnthalpy(Tref=...)`); laminar when `turbulence` is omitted with a flow.
-* `Configuration(; algorithm, schemes, solvers, boundaries, initial, time)`; `Simulation(model, config; runtime, output, monitors, checkpoint, restart, directory, backend, workgroup)` creates the fields at bind.
+* `Configuration(; algorithm, schemes, solvers, boundaries, initial)`; `Simulation(model, config; time, output, monitors, checkpoint, restart, directory, backend, workgroup)` creates the fields at bind.
 * a fixed temperature takes the temperature only; `cp`, `gamma` come from the material and `Tref` from the energy model (`Enthalpy`, `IEnergy` go).
 * `KOmegaSST()` and `KOmegaLKE()` take no `walls=`: the wall distance is to the `Wall` patches of `U`.
 * `update_user_boundary!` and `bc.ID`, `bc.IDs_range` go: a BC with patch data defines `prepare!`; use `patch_index(bc)`, `patch_faces(bc)`.
@@ -468,7 +470,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * removed 0.7 run forms: `simple!`, `piso!`, `cpiso!`, `csimple!`, `laplace!`, `godunov!`, `simple_MRF!`, `run!(model, config)`, `Configuration(runtime=..., hardware=..., postprocess=...)`, `Runtime(time_step=..., write_interval=...)`.
 * removed 0.7 helpers: `assign`, `construct_periodic`, `setField_*`, `potential_flow!`, `boundary_average`, `limit_gradient!`, `interpolate_upwind!`, `interpolate_vanleer!`, `Probe(field, mesh; location)`, `VOF(sigma, cAlpha)`.
 * removed tags `SupersonicFlow`, `Incompressible_MRF`, `Multiphase`, `SutherlandViscosity`, `ConstantViscosity`; each removed form raises an error naming its 0.8 form (`Uniform`, `NonUniform` are undefined).
-* `Hardware` and `AdaptiveTimeStepping` are no longer exported: give `backend`, `workgroup` to `Simulation` and `dt = Adaptive(...)` to `Runtime`.
+* `Hardware` and `AdaptiveTimeStepping` are no longer exported: give `backend`, `workgroup` to `Simulation` and `dt = Adaptive(...)` to `Transient`.
 * `total_volume(region)` and monitors' `every=` replace `total_volume(mesh, config)` and `update_interval=`; `wall_distance!(model, config)` goes (turbulence models own wall distances).
 * `change(model, :time, Transient())` goes: `Configuration(initial = FromSimulation(sim))` starts a new case (a transient run, say) from the fields of a finished simulation on the same mesh.
 * schemes are instances: `Schemes(divergence=Linear)` (a type), `laplacian=Linear`, `limiter=nothing`, `FaceBased(mesh)`, `BoundedUpwind()` and `LimitedLinearUpwind()` raise an error naming `Linear()`, `Corrected()`, `NoLimiter()`, `FaceBased()`, `Bounded(Upwind())` and `Limited(LinearUpwind())`; `Schemes()` defaults to `time=SteadyState()`.
@@ -517,7 +519,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `update_equation!`, the `A0` matrix of `VectorEquation` and the `Tf` face field of the enthalpy and internal-energy models.
 * `@define_boundary`, `periodic_pair` and `PeriodicParent`: a boundary condition gives one `boundary_law`.
 * the `monitor` keyword of `Adaptive`: Courant numbers are computed under a time-step mode or when a `Courant` monitor asks for them.
-* `MULES` and `mules!`; an equation takes `bounds=FluxCorrected(...)`.
 * `StrainRate`, `Vorticity`, `Dev`, `Dev2`, `Sqr` and `MagSqr`; write `symm(∇U[i])`, `skew`, `dev`, `dev2` and `magsqr` where they are read.
 * Source files that were never loaded (prototypes, a gmsh reader draft and its grids, an empty file, a superseded LES filter draft).
 

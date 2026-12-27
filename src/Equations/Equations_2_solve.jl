@@ -253,24 +253,24 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     "the face flux of a $(typeof(t.type.scheme)) divergence needs the cell gradient its matrix was assembled with"))
 
 # the flux F[f] and that of the terms `g.terms` of a solved equation; `at` holds the condition `bc` of a patch and its law
-@inline with_solved_flux(face, F, g) = foldl((F, t) -> _with_flux(F, t, face, g), g.terms; init=F[face.id])
+@inline with_solved_flux(face, F, g) = fold_terms(_with_solved_flux, F[face.id], g.terms, face, g.gDiff)
 @inline function with_solved_flux(face::BoundaryFace, F, g)
     f = face.index
     v = with_condition(g.bcs, f) do bc, i
         here = BoundaryFace(face.faces, f, face.cell, i)
         at = (; bc, law=boundary_law(bc, here, patch_data(bc), (; g.time)), g.previous, lagged=!_fixes_value(g.fixed, f))
-        foldl((F, t) -> _with_flux(F, t, here, at), g.terms; init=F[f])
+        fold_terms(_with_solved_flux, F[f], g.terms, here, at)
     end
     something(v, F[f])
 end
-@inline _with_flux(F, t, face, g) = _add_flux(F, face_flux(t, face, g.gDiff))
-@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, g)
+@inline _with_solved_flux(F, t, face, gDiff) = _with_face_flux(F, t, face, gDiff)
+@inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
     f, P, N, φ = face.id, face.P, face.N, t.phi
-    _add_flux(F + t.sign*(t.flux[f]*g.gDiff[f]*(φ[N] - φ[P])),
+    _add_flux(F + t.sign*(t.flux[f]*gDiff[f]*(φ[N] - φ[P])),
         scaled(t.sign, _assembled_sum(t.grad, t, getfield(face, :cells), getfield(face, :faces), f)))
 end
-@inline _with_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
-@inline function _with_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
+@inline _with_solved_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
+@inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
     F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))
     _add_flux(F, scaled(t.sign, _explicit_sum(t.grad, t, at.bc, at.law, face)))
 end

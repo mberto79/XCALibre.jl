@@ -141,6 +141,11 @@ end
 @inline _add_flux(::Nothing, b) = b
 @inline _add_flux(::Nothing, ::Nothing) = nothing
 @inline _add_flux(a::Tuple, b::Tuple) = map(_add_flux, a, b) # of a state, quantity by quantity
+
+# `acc` taken through `op(acc, term, args...)` of each term; a closure in `foldl` would copy all it captures per face
+@inline fold_terms(op, acc, ::Tuple{}, args...) = acc
+@inline fold_terms(op, acc, terms::Tuple, args...) =
+    fold_terms(op, op(acc, first(terms), args...), Base.tail(terms), args...)
 @inline scaled(a, ::Nothing) = nothing
 @inline scaled(a, v) = a*v
 @inline scaled(a, F::Tuple) = map(f -> a*f, F)

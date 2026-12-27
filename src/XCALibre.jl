@@ -40,7 +40,7 @@ const INTERNAL = (:T, :AbstractEquation, :Model, :ModelEquation, :ScalarEquation
     :residual_sums!, :scaled_residuals, :AbstractDistributedSolver, :PETScSolver, :DistributedEqn, :DistributedScalarField, :DistributedVectorField,
     :Partition, :ProcessorPatch, :HaloExchange, :halo_exchange!, :build_dual_graph, :partition_cells, :extract_subdomain, :check_ghosts, :pdot,
     :pnorm, :pmean, :copy_to_cpu, :norm_static, :save_postprocessing, :attach_state!, :update_nueff!, :thermo_Psi!,
-    :sum2, :ScalarFloat, :law_reads_data, :unwrap, :VTKWriter2D, :VTKWriter3D, :AbstractDummyTurbulenceModel, :is_boundary, :validate_single_precision_mesh,
+    :sum2, :dot2, :ScalarFloat, :law_reads_data, :unwrap, :VTKWriter2D, :VTKWriter3D, :AbstractDummyTurbulenceModel, :is_boundary, :validate_single_precision_mesh,
     :in_cellgroup, :carries_derivatives, :VCycle, :AMGSymmetricSweep, :mu_high_fidelity_H2, :mu_high_fidelity_N2, :thermal_conductivity_H2,
     :thermal_conductivity_N2, :InterfaceFacets, :ldiv!, :total_boundary_faces, :convert_mesh_float, :global_cell_index, :check_kernel_args, :SparseXCSR,
     :is_report_rank,

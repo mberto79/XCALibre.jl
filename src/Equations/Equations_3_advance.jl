@@ -39,28 +39,28 @@ _face_conditions(φ, bcs) = (shared(bcs)..., dependent(bcs)...)
 _face_conditions(::StateField, bcs) = bcs
 
 # Σ over the terms `g.terms` of `g.φ` of the flux out of the cell that owns `face`, at the current values
-@inline balance_flux(face, g) = sum_fluxes(g.terms, _each(zero, g.φ[face.P]), face, g.gDiff)
+@inline balance_flux(face, g) = fold_terms(_with_face_flux, _each(zero, g.φ[face.P]), g.terms, face, g.gDiff)
 @inline function balance_flux(face::BoundaryFace, g)
     φP = g.φ[face.cell]
     F = with_condition((bc, i) -> patch_flux(g.terms, φP, bc, BoundaryFace(face.faces, face.index, face.cell, i), g.step), g.bcs, face.index)
     something(F, _each(zero, φP))
 end
-@inline sum_fluxes(::Tuple{}, F, face, gDiff) = F
-@inline sum_fluxes(terms::Tuple, F, face, gDiff) =
-    sum_fluxes(Base.tail(terms), _add_flux(F, face_flux(first(terms), face, gDiff)), face, gDiff)
+@inline _with_face_flux(F, t, face, gDiff) = _add_flux(F, face_flux(t, face, gDiff))
 
 # through a boundary face: a φ_P - b by the law of its condition; a state has the conditions of several fields on a patch,
 # read together by each term
 @inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, boundary_law(bc, face, patch_data(bc), (; step.time)), face)
 @inline patch_flux(terms::Tuple, φP::Tuple, c, face, step) =
-    foldl((F, t) -> _add_flux(F, patch_flux(t, c, face, step)), terms; init=_each(zero, φP))
+    fold_terms(_with_patch_flux, _each(zero, φP), terms, c, face, step)
+@inline _with_patch_flux(F, t, c, face, step) = _add_flux(F, patch_flux(t, c, face, step))
 
 # a φ_P - b of the row a boundary law gives, each component of a vector with its own; what a bounded scheme takes off
 # that row is no face flux
 @inline function law_flux(terms, φP::Number, bc, r, face, i=nothing)
     a, b = _sum_terms(zero(φP), zero(φP), bc, r, terms, face, i)
-    foldl((a, t) -> a + _bounded_part(t, face), terms; init=a)*φP - b
+    fold_terms(_with_bounded_part, a, terms, face)*φP - b
 end
+@inline _with_bounded_part(a, t, face) = a + _bounded_part(t, face)
 @inline law_flux(terms, φP::SVector, bc, r, face) =
     SVector(map(d -> law_flux(terms, φP[d.value], bc, r, face, d), (XDir(), YDir(), ZDir())))
 

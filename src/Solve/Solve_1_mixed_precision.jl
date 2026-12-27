@@ -280,8 +280,8 @@ end
 function _step_length(ws, A, d)
     (; ad) = ws.comp
     launch!(_correction_product!, length(ad), ad, _rowptr(A), _colval(A), _nzval(A), ws.s, d)
-    den = dot(ad, ad)
-    iszero(den) ? zero(den) : dot(ws.rfull, ad)/den
+    den, num = dot2(ad, ad, ws.rfull)
+    iszero(den) ? den : num/den
 end
 
 mixed_solve!(ws, A, b, values, setup, mesh) =

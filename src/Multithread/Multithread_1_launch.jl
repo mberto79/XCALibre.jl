@@ -1,5 +1,5 @@
 export KernelView, LaunchSettings, LAUNCH, launch_settings, with_launch
-export launch!, foreach_cell, foreach_face, check_kernel_args, wait_device, device_time, sum2
+export launch!, foreach_cell, foreach_face, check_kernel_args, wait_device, device_time, sum2, dot2
 
 """
     KernelView()
@@ -205,6 +205,15 @@ GPU; on the CPU Base's two sums, whose order the results keep.
 sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
 _sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
 _sum2(_, f::F, g::G, a, b) where {F,G} = Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b))
+
+"""
+    dot2(a, b, c)
+
+`(a⋅b, b⋅c)`, the products of `b` with two vectors, in one pass and one device synchronisation on a GPU.
+"""
+dot2(a, b, c) = _dot2(get_backend(b), a, b, c)
+_dot2(::CPU, a, b, c) = (dot(a, b), dot(b, c))
+_dot2(_, a, b, c) = Tuple(mapreduce((x, y, z) -> SVector(x*y, y*z), +, a, b, c))
 
 # NEW SECTION: stash
 

@@ -537,7 +537,7 @@ function apply_scaled_coarse_correction!(st::MatrixFreeHierarchy, l::Int, child_
         l == 1 && st.fused_top > 0 &&
             launch!(_amg_csr_residual!, lv.n, lv.r, rp, cv, nz, lv.x, lv.rhs)
     end
-    sf = _amg_scale_factor(T(dot(lv.r, c)), T(dot(c, lv.sc)))
+    sf = _amg_scale_factor(T.(dot2(lv.r, c, lv.sc))...)
     launch!(_amg_axpy_at!, lv.n, lv.x, sf, c)
     return lv.x
 end

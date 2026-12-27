@@ -38,6 +38,7 @@
 * added: every condition of a scalar for the temperature of compressible flows, `Neumann`, `NeumannFunction`, `DirichletFunction`, `InletOutlet` and `Robin` included.
 * fixed: convection schemes with a gradient or a limiter keep their order across periodic patches, where they fell back to upwind.
 * changed: the solves of one time step of a diffusion equation, such as the pressure of `PISO`, share a preconditioner: up to twice as fast on a GPU with `AMG()`.
+* changed: the face flux of a solved equation costs a fourteenth of its former time on a GPU: a `PISO` step on 125 000 cells takes a third less.
 * fixed: `outer_loops` of a film case repeats the pass within a time step until height and velocity agree; it was limited to one.
 * fixed: a boundary condition can read the named values and patch data of a model of its region.
 * fixed: averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.

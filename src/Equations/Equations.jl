@@ -34,7 +34,7 @@ import XCALibre.ModelFramework: scoped_name, _scoped
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
     PointSource, coefficients, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate
 using XCALibre.Calculate: face_term!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work

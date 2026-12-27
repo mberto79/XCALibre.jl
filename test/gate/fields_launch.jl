@@ -2,7 +2,7 @@
 # initial-value regions (Box, Sphere) and volume integrals on cpu and mpi, against host values; KernelView, capture check, allocations,
 # launch settings and value types are host properties; Float32 fields are the gradients theme's.
 include(joinpath(@__DIR__, "common.jl"))
-using XCALibre.Multithread: LAUNCH, launch_settings, check_kernel_args
+using XCALibre.Multithread: LAUNCH, launch_settings, check_kernel_args, dot2
 using XCALibre.Multithread: _bad_type, with, Adapt
 
 @kernel function _scale!(U, ∇p, rD)
@@ -50,6 +50,7 @@ function launch_layer(tb)
     launch!(_shift!, length(m.cells), SVector(1.0, 0.0, 0.0), W) # backend from W, not the SVector
     W .= W .- Ref(SVector(1.0, 0.0, 0.0)) # a constant vector
     tb.name === :cuda && @test_throws "different backends" launch!(_axpy!, NC, k, 1.0, zeros(NC))
+    @test all(dot2(k.values, p.values, rD.values) .≈ (dot(k.values, p.values), dot(p.values, rD.values)))
     map(f -> host_cells(tb, m, f), (rD, Hv, U, k, W, V, p))
 end
 

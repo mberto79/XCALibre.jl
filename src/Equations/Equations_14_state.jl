@@ -136,9 +136,9 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
     end
 end
 # Σ over the flux terms of (∂F/∂W_P, ∂F/∂W_N) at a face between two cells, and of ∂F/∂W_P at a boundary face
-@inline sum_jacobians(terms, M, face) = foldl((J, t) -> map((a, b) -> a + t.sign*b, J, state_jacobian(t.type, t.flux, t.grad, face)),
-    terms; init=(zero(M), zero(M)))
+@inline sum_jacobians(terms, M, face) = fold_terms(_with_jacobian, (zero(M), zero(M)), terms, face)
 @inline function sum_jacobians(terms, M, face, c, step)
     laws = patch_laws(c, face, step)
-    foldl((J, t) -> J + t.sign*state_jacobian(t.type, t.flux, t.grad, face, c, laws), terms; init=zero(M))
+    fold_terms(_with_jacobian, zero(M), terms, face, c, laws)
 end
+@inline _with_jacobian(J, t, at...) = _add_flux(J, scaled(t.sign, state_jacobian(t.type, t.flux, t.grad, at...)))

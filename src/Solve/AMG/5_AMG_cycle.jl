@@ -263,7 +263,7 @@ function _apply_coarse_correction!(hierarchy::AMGHierarchy, solver::AMG, level::
     _matvec!(hierarchy, c, level.P, coarse_level.x)
     _matvec!(hierarchy, Ac, level.A, c)
     T = eltype(level.x)
-    sf = _amg_scale_factor(T(dot(level.rhs, c)), T(dot(c, Ac)))
+    sf = _amg_scale_factor(T.(dot2(level.rhs, c, Ac))...)
     _amg_axpy!(hierarchy, level.x, sf, c)
     return level.x
 end

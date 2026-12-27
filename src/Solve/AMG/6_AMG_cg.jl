@@ -190,11 +190,11 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
             stall >= stall_limit && break
         end
         amg_apply_preconditioner!(z, hierarchy, solver, r)
-        rz_new = dot(r, z)
+        rz_new, rz_old = flex ? dot2(r, z, r_prev) : (dot(r, z), zero(T))
         if !isfinite(rz_new) || rz_new <= zero(T)
             break
         end
-        β = flex ? max(zero(T), (rz_new - dot(z, r_prev)) / rz) : rz_new / rz
+        β = flex ? max(zero(T), (rz_new - rz_old) / rz) : rz_new / rz
         if !isfinite(β)
             break
         end

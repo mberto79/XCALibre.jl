@@ -12,7 +12,7 @@ root() = !is_distributed(TB) || D.MPI.Comm_rank(TB.comm) == 0
 errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
 cells(sim, at, n=:T) = host_cells(TB, SI.mesh(DR.find_run(sim, at).region), sim[at => n])
 joined(; law=ConjugateHeat(), rtol=1e-10, kw...) = (wall=Interface(:a => :right, :b => :left; law, rtol, kw...),)
-coupled(regions, interfaces; iterations, coupling=Partitioned(passes=30), directory=shared_dir(TB), output=nothing, dt=nothing, scheme=Euler(), tolerance=4e-10, kw...) =
+coupled(regions, interfaces; iterations, coupling=Monolithic(), directory=shared_dir(TB), output=nothing, dt=nothing, scheme=Euler(), tolerance=4e-10, kw...) =
     Simulation(; regions, interfaces, coupling, directory, output, time=run_time(; dt, iterations, scheme, tolerance), kw...)
 
 # a region with one more condition of T
@@ -20,9 +20,9 @@ with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, 
 
 # NEW SECTION: conduction
 
-@testset "two slabs, conductivity ratio $(kappa[2]/kappa[1]): the analytic temperature and flux" for
-        kappa ∈ on_device([(1.0, 1.0), (1.0, 400.0), (100.0, 0.01)], [2])
-    sim = run!(coupled(slab_regions(; kappa, on_backend=on), joined(); iterations=100, monitors=[InterfaceBalance(:wall)]))
+@testset "two slabs, conductivity ratio $(kappa[2]/kappa[1]), $(nameof(typeof(coupling))): the analytic temperature and flux" for
+        (kappa, coupling) ∈ on_device([((1.0, 1.0), Partitioned(passes=30)), ((1.0, 1.0), Monolithic()), ((1.0, 400.0), Monolithic()), ((100.0, 0.01), Monolithic())], [3])
+    sim = run!(coupled(slab_regions(; kappa, on_backend=on), joined(); coupling, iterations=100, monitors=[InterfaceBalance(:wall)]))
     q = 100/(0.5/kappa[1] + 0.3/kappa[2])
     a = host_cells(TB, SI.mesh(sim.regions.a), sim[:a => :T]); b = cells(sim, :b)
     x(L, n) = repeat((0.5:n)*L/n, 3)
@@ -31,6 +31,12 @@ with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, 
     @test sort(b) ≈ sort(300 .+ q/kappa[2]*x(0.3, 4)) rtol=1e-9
     @test collect(sim.interfaces[1].fluxes.Q) ≈ [-0.1q, 0.1q] rtol=1e-8 # through a patch of area 0.1
     @test sim.log.wall.imbalance[end] <= 1e-10
+    @test coupling isa Partitioned || sim.clock.step <= 3 # the interface takes no iterations
+end
+
+TB.name === :cpu && @testset "two slabs of 128 cells across, conductivity ratio $(kappa[2]): a few iterations solve them together" for kappa ∈ ((1.0, 1.0), (1.0, 400.0))
+    sim = run!(coupled(slab_regions(; kappa, refine=16), joined(); coupling=Monolithic(rtol=1e-8), iterations=1))
+    @test last(sim.log.a.T.solves[end]).iterations <= 8
 end
 
 TB.name === :cpu && @testset "two slabs in Float32: the analytic temperature to the tolerance of the coupling" begin
@@ -41,7 +47,7 @@ TB.name === :cpu && @testset "two slabs in Float32: the analytic temperature to 
     @test maximum(cells(sim, :b)) ≈ 300 + 0.2625q/4 rtol=1e-5
 end
 
-# a bar in one mesh and in two regions; coupled to tolerance the split makes no difference, whatever the scheme
+# a bar in one mesh and in two regions; coupled in the matrix the split makes no difference, whatever the scheme
 function bar(split)
     part(mesh, ends, free) = (Physics(material=ConductingSolid(rho=2.0, cp=3.0, kappa=0.5), energy=Conduction(), domain=mesh),
         Configuration(; schemes=(T=Schemes(),), boundaries=(T=[ends; Zerogradient.(free)],), initial=(T=x -> 300 + 50sin(4x[1]),),
@@ -54,7 +60,8 @@ TB.name === :cpu && @testset "a bar in two regions is the bar in one mesh: $(nam
         scheme ∈ (Euler(), CrankNicolson(), BDF2(), TRBDF2())
     kw = (; iterations=6, dt=2e-2, scheme)
     one = run!(coupled(bar(false), (;); kw...))
-    two = run!(coupled(bar(true), joined(rtol=1e-12); coupling=Partitioned(passes=60), kw...))
+    two = run!(coupled(bar(true), joined(); kw...))
+    @test all(==(1), two.log.wall.iterations)
     whole = reshape(cells(one, :whole), 8, 3)
     @test vec(whole[1:5, :]) ≈ cells(two, :a) rtol=1e-10
     @test vec(whole[6:8, :]) ≈ cells(two, :b) rtol=1e-10
@@ -91,7 +98,7 @@ end
 @testset "a channel over a heated plate, $(nameof(typeof(energy))), kappa = $kappa: the heat into the plate is that into the flow" for
         (energy, kappa) ∈ on_device([(SensibleEnthalpy(Tref=288.15), 0.1), (SensibleEnthalpy(Tref=288.15), 400.0), (InternalEnergy(Tref=288.15), 1.0)], [1])
     sim = run!(coupled((fluid=duct(; energy), solid=plate(; kappa)), (heated=Interface(:fluid => :bottom, :solid => :top; law=ConjugateHeat(), rtol=1e-8),);
-        iterations=400, coupling=Partitioned(passes=3)))
+        iterations=400))
     Q = sim.interfaces[1].fluxes.Q
     T = cells(sim, :solid)[1:12] # the row on the heated side
     @test sim.status === :converged
@@ -147,6 +154,11 @@ state(sim) = [n => map(Array, XCALibre.Fields.arrays(f)) for r ∈ sim.regions f
     series = ["outer/balance.csv", "core/fieldminmax_T.csv", "joint/fieldminmax_T.csv", "core/residuals.csv", "shell/residuals.csv"]
     @test all(f -> read(joinpath(straight, "postProcessing", f)) == read(joinpath(split, "postProcessing", f)), series)
     @test occursin("joint", read(joinpath(straight, "results", first(filter(endswith(".vtm"), readdir(joinpath(straight, "results"))))), String))
+end
+
+TB.name === :cpu && @testset "a chain of three regions solved together in any order takes three iterations: $order" for order ∈ ((:core, :joint, :shell), (:joint, :core, :shell), (:core, :shell, :joint))
+    sim = run!(layered(regions=NamedTuple{order}(layers()), coupling=Monolithic(rtol=1e-10), dt=10.0, iterations=1))
+    @test last(sim.log.core.T.solves[end]).iterations <= 3 # the elimination between regions of one row of cells is exact
 end
 
 @testset "OpenFOAM output by region is a restart source" begin

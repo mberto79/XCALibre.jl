@@ -49,9 +49,9 @@ end
 
 # ρ of the momentum time term from continuity with the step's first flux, dρ/dt = -∇⋅ṁ
 function continuity_density!(solver)
-    (; model, div_ṁ, drho_dt) = solver
-    div!(div_ṁ)
-    integrate!(drho_dt, Base.broadcasted(-, div_ṁ.result.values))
+    (; model, div_flux, drho_dt) = solver
+    div!(div_flux)
+    integrate!(drho_dt, Base.broadcasted(-, div_flux.result.values))
     exchange!(model.domain, model.material.rho)
 end
 

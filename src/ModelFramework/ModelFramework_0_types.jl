@@ -312,7 +312,7 @@ function ScalarEquation(s::Sparsity, (R, Fx))
     ScalarEquation(A, _build_opA(A), _zeros(s), R, Fx, s.diag_nz, s.face_nz)
 end
 
-struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, ST} <: AbstractEquation
+struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSparseArray, OP, ST, TP} <: AbstractEquation
     A::ASA
     opA::OP
     bx::VTf
@@ -323,14 +323,30 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     diag_nz::VTi
     face_nz::VTi
     assembled::ST # the assembled entries a component changes, put back before each further component
+    turned::TP    # `TurnedPairs` on a mesh with a connection that turns, else nothing
 end
 Adapt.@adapt_structure VectorEquation
+
+# per boundary face on a connection that turns: the coefficient a_N of the vector across, and of a_N φ_N what the matrix does
+# not hold, on the right-hand side of each component while it is solved
+struct TurnedPairs{V}
+    coefficient::V
+    rest::NTuple{3,V}
+end
+Adapt.@adapt_structure TurnedPairs
+function TurnedPairs(mesh, like)
+    turns(mesh) || return nothing
+    face_values() = zeros_like(like, length(mesh.boundary_cellsID))
+    TurnedPairs(face_values(), ntuple(_ -> face_values(), 3))
+end
+turned_pairs(::AbstractEquation) = nothing
+turned_pairs(e::VectorEquation) = e.turned
 
 VectorEquation(mesh::AbstractMesh) = VectorEquation(Sparsity(mesh), residual_scratch(mesh), mesh)
 function VectorEquation(s::Sparsity, (R, Fx), mesh)
     A = s.A
     VectorEquation(A, _build_opA(A), _zeros(s), _zeros(s), _zeros(s), R, Fx, s.diag_nz, s.face_nz,
-        Stash(component_entries(s, mesh); like=_nzval(A)))
+        Stash(component_entries(s, mesh); like=_nzval(A)), TurnedPairs(mesh, _nzval(A)))
 end
 
 # nzval positions the boundary conditions and relaxation of a component may change: every diagonal and every

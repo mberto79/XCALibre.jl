@@ -19,13 +19,13 @@ struct Transport{T,I,R} <: AbstractModel
     integrator::I
     relaxation::R
 end
-MF.fields(::Transport) = (phi=FieldSpec(ScalarField), mdotf=FieldSpec(FaceScalarField))
+MF.fields(::Transport) = (phi=FieldSpec(ScalarField), phif=FieldSpec(FaceScalarField))
 function MF.setup(m::Transport, state)
-    (; phi, mdotf, region) = state
+    (; phi, phif, region) = state
     (; face_normal, face_area) = SI.mesh(region)
     u = SVector(m.u, 0.0, 0.0)
-    mdotf.values .= dot.(Ref(u), face_normal) .* face_area
-    flux = Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi)
+    phif.values .= dot.(Ref(u), face_normal) .* face_area
+    flux = Divergence(phif, phi) - Laplacian(ConstantScalar(m.D), phi)
     (; eqn=isnothing(m.integrator) ? Equation(flux == 0; region, m.relaxation) : Equation(Time(phi) + flux == 0; region, m.integrator))
 end
 MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.method.relaxation isa FieldRelaxation && relax!(m.eqn))

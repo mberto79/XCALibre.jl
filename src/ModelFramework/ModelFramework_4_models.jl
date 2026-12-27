@@ -280,6 +280,8 @@ and implements:
 - `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
 - `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
   the same after a midpoint step advanced the solved fields.
+- `linearise!(model)`, `solved!(model)` (optional): for a model whose equation an interface solves together with that of
+  another region.
 - `sources(model, physics)` (optional): the sources it gives to the equations of other components.
 - `units(::Type)`, `slot(model)`, `max_dt(model)`, `checkpoint_state`/`restore_state!`, `begin_step!(model)` and
   `residuals(model)` (optional).
@@ -321,6 +323,23 @@ Sets the derived fields of a bound model (`nut`) from its solved ones. Called by
 start-up, by the driver. Default: nothing.
 """
 derived!(model) = nothing
+
+"""
+    linearise!(component)
+
+Brings the coefficients of the equation of a bound model or algorithm to its current unknown, before an interface assembles it
+once more, to solve it together with that of another region. Default: nothing.
+"""
+linearise!(component) = nothing
+
+"""
+    solved!(model)
+
+What follows each solve of the equation of a bound model, by itself or with that of another region: limits, the quantities its
+unknown gives (`T` from an enthalpy). Returns whether the equation, linear about the values it was assembled at, holds at the
+new ones; `false` asks for one more solve. Default: `true`.
+"""
+solved!(model) = true
 
 """
     advanced!(component)
@@ -536,6 +555,8 @@ _inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts)
 derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
 advanced!(b::Bound{<:AbstractModifier}) = advanced!(_inner(b))
 update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))
+linearise!(b::Bound{<:AbstractModifier}) = linearise!(_inner(b))
+solved!(b::Bound{<:AbstractModifier}) = solved!(_inner(b))
 begin_step!(b::Bound{<:AbstractModifier}) = begin_step!(_inner(b))
 start!(b::Bound{<:AbstractModifier}) = start!(_inner(b))
 residuals(b::Bound{<:AbstractModifier}) = residuals(_inner(b))

@@ -20,7 +20,7 @@ accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::PredictedScheme) = true
 supports(::Type{<:PISO}, ::SteadyState) = false
-restart_flux(solver::Bound{<:PISO}) = solver.mdotf
+restart_flux(solver::Bound{<:PISO}) = solver.flux
 
 setup(algorithm::PISO, state) = incompressible_setup(state; algorithm.ncorrectors, memory=face_memory(algorithm, state.model))
 

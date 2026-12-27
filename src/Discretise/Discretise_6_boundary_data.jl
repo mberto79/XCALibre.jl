@@ -248,6 +248,16 @@ dependent(bcs::Tuple) = filter(depends, unconnected(bcs))
 
 patch_cell_table(bc) = _bound(bc, bc.patch).cells
 
+# adds to each cell of `b` beside the patch of `bc` the sum of f(i) over its faces there, i their place in the patch
+function add_patch_sum!(f, b, bc)
+    (; cells, ranges, faces), start = patch_cell_table(bc), first(patch_faces(bc))
+    isempty(cells) || foreach_cell(cells) do j
+        for k ∈ ranges[j]
+            b[cells[j]] += f(faces[k] - start + 1)
+        end
+    end
+end
+
 # NEW SECTION: prepare! and the BC state, over every BC of a region's numerics
 
 for_boundaries(f, bcs::NamedTuple) = foreach(field -> foreach(f, field), values(bcs))

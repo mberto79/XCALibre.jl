@@ -85,8 +85,8 @@ _name(x) = nameof(typeof(x))
 
 # the fields of the parts of declared `model`, by name (what its region holds)
 physics_fields(model::Physics) = _declared(s -> s isa FieldSpec, model)
-# the named values and patch data of the parts
-physics_values(model::Physics) = _declared(s -> !(s isa FieldSpec), model)
+# the named values and patch data of the parts, and the flux its flow does not store
+physics_values(model::Physics) = merge(_declared(s -> !(s isa FieldSpec), model), face_fluxes(model.flow, model.material))
 _declared(kind, model) = merge((;), map(p -> _part_fields(kind, p), ModelFramework.model_parts(model))...)
 ModelFramework.model_parts(m::Physics) = filter(!isnothing, (m.material, m.flow, m.turbulence, m.energy, m.models...))
 function _part_fields(kind, part)

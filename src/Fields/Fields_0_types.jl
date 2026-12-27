@@ -23,6 +23,10 @@ abstract type AbstractTensorField <: AbstractField end
 
 Base.show(io::IO, field::AbstractField) = print(io, typeof(field).name.wrapper)
 
+# the value beyond a connection that turns, in the axes of this side
+Base.@propagate_inbounds Base.getindex(φ::AbstractField, j::Across) = rotate(j.rotation, φ[j.id])
+Base.@propagate_inbounds Base.setindex!(φ::AbstractField, v, j::Across) = (φ[j.id] = rotate(j.rotation', v))
+
 # CONSTANT FIELDS 
 
 struct ConstantScalar{V<:Number} <: AbstractScalarField

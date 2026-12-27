@@ -11,10 +11,10 @@ using XCALibre.TimeIntegration: TimeHistory
 import XCALibre.TimeIntegration: old, keep_rate!
 using XCALibre.Discretise
 import XCALibre.Discretise: patch_faces, received!, patch_values!, boundary_law, setup
-using XCALibre.Discretise: bind_data, reads, OtherSide, OnPatch, BoundaryFace, patch_data
+using XCALibre.Discretise: bind_data, reads, OtherSide, OnPatch, BoundaryFace, patch_data, add_patch_sum!
 using XCALibre.Discretise: PatchView
 using XCALibre.Mesh: FaceMap, face_map, patch_ids
-import XCALibre.ModelFramework: dependencies, checkpoint_state, restore_state!, contract, set!
+import XCALibre.ModelFramework: linearise!, dependencies, checkpoint_state, restore_state!, contract, set!
 import XCALibre.Mesh: value_type
 import XCALibre.Discretise: prepare_boundaries!
 using Accessors: @set

@@ -16,7 +16,6 @@ _arrays(f) = ()
 
 function fingerprint(sim)
     fields = Dict{String,Any}(string(k) => _arrays(v) for (k, v) ∈ pairs(sim.region.fields))
-    hasproperty(sim.algorithm, :mdotf) && (fields["mdotf"] = _arrays(sim.algorithm.mdotf))
     residuals = Dict{String,Any}(string(k) => (s.step, s.initial_residual) for (k, s) ∈ sim.log.series)
     solves = Dict{String,Any}(string(k) => s.iterations for (k, s) ∈ sim.log.series)
     Dict{String,Any}("fields" => fields, "residuals" => residuals, "solves" => solves,
@@ -164,7 +163,7 @@ end
             fp3 = fingerprint(cd(() -> continued_cell(case, n, kw), mktempdir()))
             continued = isequal(fp3, fp)
             ran = sim.status ∈ (:max_iterations, :converged)
-            # all NaN: a flux not stored yet (momentum.mdotf); partly non-finite is a failure
+            # all NaN: a flux not stored yet (the flux of a prescribed region); partly non-finite is a failure
             finite = all(f -> all(a -> all(isfinite, a) || all(isnan, a), f), values(fp["fields"]))
             @test repeats
             @test continued

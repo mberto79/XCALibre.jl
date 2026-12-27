@@ -7,14 +7,6 @@ struct PairSide{CF,B}
     owning::B
 end
 
-# |E_f| and the cell distance Δ of a face pair
-@inline function connection_distance(faces, cells, fID, cID, pcID, transform)
-    Sf = faces.area[fID]*faces.normal[fID]
-    e = faces.e[fID]
-    Ef = ((Sf⋅Sf)/(Sf⋅e))*e
-    norm(Ef), norm((cells.centre[pcID] - transform.distance) - cells.centre[cID])
-end
-
 # the pair of boundary face fID, seen from its side
 @inline function pair_side(c, faces, cells, boundary_cellsID, fID)
     k = c.pair[fID]
@@ -24,117 +16,41 @@ end
 end
 @inline is_paired(pair, fID) = fID <= length(pair) && !iszero(pair[fID])
 
+# this side's face and cell, and the cell across, whose values it indexes in the axes of this side
+@inline _transform(s) = getfield(s.face, :transform)
+@inline _own_face(s) = s.owning ? getfield(s.face, :fID) : getfield(s.face, :partner)
+@inline own_cell(s) = s.owning ? getfield(s.face, :P) : getfield(s.face, :N)
+@inline other_cell(s) = (R = _transform(s).rotation; s.owning ? across(getfield(s.face, :N), R') : across(getfield(s.face, :P), R))
+# a value in the axes of the owning side, in those of this side; the point x beside the cell across, moved to this side
+@inline to_side(s, q) = s.owning ? q : rotate(_transform(s).rotation, q)
+@inline from_across(s, x) = s.owning ? to_owner(_transform(s), x) : to_partner(_transform(s), x)
+
 # this side's face takes the linear value of the interior face the pair stands for
 @inline pair_value!(phif, phi, s) =
-    (phif[_own_face(s)] = face_value(Linear(), s.face, nothing, CellPair(phi, nothing, s.face.P, s.face.N)); nothing)
+    (phif[_own_face(s)] = to_side(s, face_value(Linear(), s.face, nothing, CellPair(phi, nothing, s.face.P, s.face.N))); nothing)
 
-# this side's face and cell, and the cell across
-@inline _own_face(s) = s.owning ? s.face.id : s.face.partner
-@inline _other_face(s) = s.owning ? s.face.partner : s.face.id
-@inline own_cell(s) = s.owning ? s.face.P : s.face.N
-@inline other_cell(s) = s.owning ? s.face.N : s.face.P
-# the point x beside the cell across, moved to this side
-@inline from_across(s, x) = (d = getfield(s.face, :transform).distance; s.owning ? x - d : x + d)
-@inline _distances(s) = (f = s.face; connection_distance(getfield(f, :faces), getfield(f, :cells), f.id, f.P, f.N,
-    getfield(f, :transform)))
-
-# the terms of face fID of a boundary cell on a pair: the off-diagonal entry written here, the diagonal and source
-# returned to the row
-@inline function pair_rows!(terms, s, w)
-    z = zero(eltype(w.nzval))
-    _sum_pair_terms(z, z, terms, s, w)
+# the terms of face fID of a boundary cell on a pair, the rows of an interior face: a_P φ_P + a_N φ_N - b out of the owning
+# cell, the same with the opposite sign into the other. Returns this side's diagonal and source; its entry in the column of
+# the cell across is written here (one writer per entry)
+@inline function pair_row!(terms, s, gDiff, w)
+    (; component) = w
+    φ, z = first(terms).phi, _zero_of(component, eltype(w.nzval))
+    aP, aN, b = _face_coeffs(map(_conservative, terms), z, s.face, s.face.P, s.face.N, gDiff)
+    own, other = s.owning ? (aP, aN) : (-aN, -aP)
+    a0, b0 = fold_terms(_with_own_part, (zero(aP), z), terms, s)
+    own - a0, pick(b0 + (s.owning ? b : -to_side(s, b)), component) + _off_diagonal!(w, s, other_cell(s), other, φ)
 end
-@inline _sum_pair_terms(AP, BP, ::Tuple{}, s, w) = (AP, BP)
-@inline function _sum_pair_terms(AP, BP, terms::Tuple, s, w)
-    ap, bp = pair_terms(first(terms), s, w)
-    _sum_pair_terms(AP + oftype(AP, ap), BP + oftype(BP, bp), Base.tail(terms), s, w)
-end
+@inline _zero_of(::Nothing, ::Type{F}) where F = zero(F)
+@inline _zero_of(component, ::Type{F}) where F = zero(SVector{3,F})
 
-# Row P gets A[P,P] += ac, A[P,C] += an; row C gets A[C,C] += -an, A[C,P] += -ac (one writer per entry).
-# Returns this side's diagonal (b gets nothing).
-@inline function _pair_row!(s, w, ac, an)
-    (; nzval, rowptr, colval, cellID) = w
-    if s.owning
-        nzval[spindex(rowptr, colval, cellID, s.face.N)] += an
-        return ac, zero(ac)
-    else
-        nzval[spindex(rowptr, colval, cellID, s.face.P)] += -ac
-        return -an, zero(an)
-    end
-end
+# the terms without what a bounded scheme takes off the diagonal, each side's own share: a_0 φ_P, at the current values of a deferred term
+@inline _conservative(t::Operator) = Operator(t.flux, t.phi, t.sign, _conservative(t.type), t.grad)
+@inline _conservative(k) = k
+@inline _conservative(k::Deferred) = Deferred(_conservative(k.kind))
+@inline _conservative(k::Divergence{<:Bounded}) = Divergence(k.scheme.scheme)
+@inline _with_own_part((a, b), t, s) = (a + _bounded_part(t, s), b)
+@inline _with_own_part((a, b), t::Operator{<:Any,<:Any,<:Any,<:Deferred}, s) = (a, b + _bounded_part(unmarked(t), s)*t.phi[own_cell(s)])
 
-@inline pair_terms(term::Operator{F,P,I,<:Union{Time,Si}}, s, w) where {F,P,I} = (z = zero(eltype(w.nzval)); (z, z))
-
-@inline pair_terms(t::Operator{F,P,I,FaceFlux}, s, w) where {F,P,I} = (f = face_flux(t, s.face, nothing); (zero(f), s.owning ? -f : f))
-
-@inline function pair_terms(term::Operator{F,P,I,Laplacian{Linear}}, s, w) where {F,P,I}
-    Ef_mag, Δ = _distances(s)
-    gamma = -term.sign*(term.flux[s.face.id]*Ef_mag)/Δ
-    _pair_row!(s, w, gamma, -gamma)
-end
-
-# explicit fluxes at a pair: the transpose stress of the pair's interior face; no non-orthogonal correction
-@inline function pair_terms(term::Operator{F,P,I,Laplacian{Linear},<:Tuple{Any,Vararg}}, s, w) where {F,P,I}
-    ap, bp = pair_terms(Operator(term.flux, term.phi, term.sign, term.type), s, w)
-    ap, _explicit_rhs(bp, _explicit_sum(term.grad, term, s, w.cells, w.faces), term.sign, w.component)
-end
-
-# Γ |S_f| ∂φ/∂n into this side's cell, in the operation order of its matrix row
-@inline diffusive_flux(Γ, φ, s) = ((Ef_mag, Δ) = _distances(s); (Γ*Ef_mag)/Δ*(φ[other_cell(s)] - φ[own_cell(s)]))
-
-# the weight of this side's cell from the face distances, for the explicit stress and cross diffusion
-@inline _own_share(s, faces) = (δ = faces.delta[_own_face(s)]; δ′ = faces.delta[_other_face(s)]; δ′/(δ + δ′))
-
-@inline explicit_flux(::NonOrthogonal, t, s::PairSide, cells, faces) = nothing
-
-# Γ of the owning face, the product interpolated with face-distance weights: both faces take the same face tensor
-@inline function explicit_flux(p::TransposeStress, t, s::PairSide, cells, faces)
-    fID, cID, pcID, w = _own_face(s), own_cell(s), other_cell(s), _own_share(s, faces)
-    μT = _stress_product(p.cell, t.flux, s.face.id, cID, pcID, w, dev2(p.grad[cID]'), dev2(p.grad[pcID]'))
-    (μT*faces.normal[fID])*faces.area[fID]
-end
-
-# the gradients of the pair's two cells weighted as the transpose stress's, K of the owning face
-@inline function explicit_flux(p::CrossDiffusion, t, s::PairSide, cells, faces)
-    fID, w = _own_face(s), _own_share(s, faces)
-    cross_diffusion(p.K[s.face.id], faces.normal[fID], w*p.grad[own_cell(s)] + (one(w) - w)*p.grad[other_cell(s)], faces.area[fID])
-end
-
-# the pair's flux of a Laplacian term into this side's cell, as its matrix row (its coefficient's rounding too) and
-# explicit parts give it
-@inline function face_flux(term::Operator{F,P,I,<:Laplacian}, s::PairSide, cells, faces) where {F,P,I}
-    _add_flux(diffusive_flux(term.flux[s.face.id], term.phi, s), _explicit_sum(term.grad, term, s, cells, faces))
-end
-
-# the rows of an interior face: both sides take the flux out of the owning cell, a bounded scheme's diagonal and the
-# correction their own share of it
-@inline function pair_terms(term::Operator{F,P,I,<:Divergence}, s, w) where {F,P,I}
-    scheme = term.type.scheme
-    flux = term.flux[s.face.id]
-    ϕ = term.sign*flux
-    ap, bp = _pair_row!(s, w, pair_coefficients(term, s)...)
-    out = s.owning ? ϕ : -ϕ
-    ap - _bounded_part(term, s), has_correction(scheme) ? -out*_pair_correction(scheme, term, s, flux, w) : bp
-end
-@inline _pair_correction(scheme, term, s, flux, w) = pick(face_correction(scheme, s.face, flux,
-    CellPair(term.phi, term.grad, s.face.P, s.face.N)), w.component)
-
-# (a_P, a_C) of a pair, a_P φ_P + a_C φ_C its convective flux out of the owning cell P
-@inline function pair_coefficients(term, s)
-    flux = term.flux[s.face.id]
-    wP, wN = face_weights(term.type.scheme, s.face, flux)
-    ϕ = term.sign*flux
-    ϕ*wP, ϕ*wN
-end
-
-# a deferred term: this side's flux and the diagonal of a bounded scheme at the current values
-@inline function pair_terms(term::Operator{F,P,I,<:Deferred}, s, w) where {F,P,I}
-    t = unmarked(term)
-    z, flux = zero(eltype(w.nzval)), face_flux(t, s.face, nothing)
-    isnothing(flux) && return z, z
-    out = s.owning ? flux : -flux
-    z, pick(_bounded_part(t, s)*term.phi[own_cell(s)] - out, w.component)
-end
 # the diagonal coefficient a bounded scheme takes away on this side of the pair
 @inline _bounded_part(t, s) = zero(eltype(getfield(s.face, :faces).area))
 @inline _bounded_part(t::Operator{F,P,I,<:Divergence{<:Bounded}}, s) where {F,P,I} =
@@ -142,5 +58,21 @@ end
 @inline _bounded_part(t, face::BoundaryFace) = zero(eltype(getfield(face, :faces).area))
 @inline _bounded_part(t::Operator{F,P,I,<:Divergence{<:Bounded}}, face::BoundaryFace) where {F,P,I} = t.sign*t.flux[face.index]
 
-@inline face_flux(term::Operator{F,P,I,<:Laplacian}, face::ConnectionFace, gDiff) where {F,P,I} =
-    term.sign*face_flux(term, PairSide(face, true), getfield(face, :cells), getfield(face, :faces))
+# NEW SECTION: vectors across a connection that turns
+
+# a_N φ_N of a vector beyond a turn mixes its components, R φ_N: the matrix, one for the three, takes the part
+# a_N cos(θ) φ_N and each solve the rest from the present values. No larger part converges on every mesh
+@inline implicit_share(R) = max((tr(R) - one(eltype(R)))/2, zero(eltype(R)))
+@inline explicit_share(φ, j) = φ[j] - implicit_share(j.rotation)*φ[j.id]
+
+# the entry a of this side's row for the cell j across; returns what it leaves to the right-hand side
+@inline _off_diagonal!(w, s, j, a, φ) = (_add_entry!(w, local_index(j), a); zero(a))
+@inline _off_diagonal!(w, s, j::Across, a, φ) = _turned_entry!(w.component, w, s, j, a, φ)
+@inline _turned_entry!(::Nothing, w, s, j, a, φ) = (_add_entry!(w, j.id, a); zero(a))
+@inline function _turned_entry!(component, w, s, j, a, φ)
+    _add_entry!(w, j.id, a*implicit_share(j.rotation))
+    f, rest = _own_face(s), -a*pick(explicit_share(φ, j), component)
+    w.turned.coefficient[f] = a
+    w.turned.rest[component.value][f] = rest
+end
+@inline _add_entry!((; nzval, rowptr, colval, cellID), j, a) = (nzval[spindex(rowptr, colval, cellID, j)] += a; nothing)

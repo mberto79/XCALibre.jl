@@ -10,6 +10,6 @@
 * added: `advanced!(model)`, the derived fields after a midpoint advance; defaults to `derived!`.
 * fixed: `he` follows `T` set by `initialise!(sim, :T, v)` or read from a restart holding `T` only.
 * changed: `InternalEnergy` viscous dissipation reads the momentum's cell μ_eff; `mueff_cell` is removed.
-* added: The film flow declares `mdotf`, so flux-dependent boundary conditions bind in film regions.
+* added: The film flow declares its face flux, so flux-dependent boundary conditions bind in film regions.
 * changed: `CPISO` refuses a steady run.
 * changed: `discretise!` takes the old levels as a tuple, `(φ,)`.

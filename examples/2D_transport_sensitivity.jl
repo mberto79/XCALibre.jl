@@ -12,15 +12,15 @@ struct ScalarTransport{T,V} <: AbstractModel
     U::V
 end
 
-fields(::ScalarTransport) = (phi=FieldSpec(ScalarField), mdotf=FieldSpec(FaceScalarField))
+fields(::ScalarTransport) = (phi=FieldSpec(ScalarField), phif=FieldSpec(FaceScalarField))
 units(::Type{<:ScalarTransport}) = (D=SI.kinematic_viscosity, U=SI.velocity)
 
 function setup(m::ScalarTransport, state)
-    (; phi, mdotf, region) = state
+    (; phi, phif, region) = state
     (; face_normal, face_area) = mesh(region)
     U = m.U
-    foreach_face(f -> mdotf[f] = (U ⋅ face_normal[f])*face_area[f], mdotf)
-    eqn = Equation(Divergence(mdotf, phi) - Laplacian(ConstantScalar(m.D), phi) == 0; region)
+    foreach_face(f -> phif[f] = (U ⋅ face_normal[f])*face_area[f], phif)
+    eqn = Equation(Divergence(phif, phi) - Laplacian(ConstantScalar(m.D), phi) == 0; region)
     (; eqn)
 end
 

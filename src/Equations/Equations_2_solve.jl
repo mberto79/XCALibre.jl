@@ -75,6 +75,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     U = e.unknown
     _assemble!(e, extra)
     results = _finish_components(e.method.seam, e, _components!(e, U, Val(length(e.stats))))
+    _remove_turned!(e)
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
@@ -82,11 +83,17 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     stats
 end
 
+# what the solve of each component took on its right-hand side for the others beyond a connection that turns
+_remove_turned!(e) = _remove_turned!(turned_pairs(e.eqn.equation), e)
+_remove_turned!(::Nothing, e) = nothing
+_remove_turned!((; rest), e) =
+    foreach((b, r) -> pair_sum!(s -> -r[_own_face(s)], b, mesh(e)), arrays(rhs(e)), rest)
+
 _component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.method.seam, e, φ, dir))
 
 # the assembled matrix and right-hand side with what each component adds: conditions, reference value and relaxation
 function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.method.relaxation)
-    m = e.mesh
+    m = mesh(e)
     first || unstash!(e.eqn.equation.assembled, _nzval(_A(e.eqn)))
     apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
     setReference!(e.method.seam, reference, 1)
@@ -102,11 +109,11 @@ _components!(e, U, ::Val{3}) = (_components!(e, U, Val(2))..., _component!(e, U.
 # (initial, final residual, iterations, converged) of each component; distributed seams (extended in
 # Distribute) return local residual sums, reduced with one all-reduce for all components
 _component_solve!(seam, e, φ, dir) = _linear_solve!(e, φ, dir)
-_linear_solve!(e, φ, dir, solve! = solve_system!; kwargs...) = solve!(e.mesh, e.method.seam, e.method.setup, φ, dir; kwargs...)
+_linear_solve!(e, φ, dir, solve! = solve_system!; setup=e.method.setup, kwargs...) = solve!(mesh(e), e.method.seam, setup, φ, dir; kwargs...)
 _finish_components(seam, e, results) = results
 
 _update_preconditioner!(e::Equation) = _update_preconditioner!(e.method.seam, e)
-_update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, e.mesh)
+_update_preconditioner!(eqn::ModelEquation, e) = update_preconditioner!(eqn.preconditioner, mesh(e))
 _update_preconditioner!(seam, e) = nothing # the distributed solver preconditions itself
 
 """
@@ -120,7 +127,7 @@ _need_matrix(e) = _has_matrix(e) || throw(ArgumentError("equation $(e.name) is b
     "matrix: advance it with `advance!`"))
 function _assemble!(e, extra, solved=())
     _need_matrix(e)
-    m = e.mesh
+    m = mesh(e)
     _refresh!(e, m)
     discretise!(m, e.eqn, e.levels.old; rho_prev=e.levels.coefficient, e.clock, extra)
     foreach(c -> _is_block(c, solved) || _lag!(e, c, m), e.couplings)
@@ -178,7 +185,7 @@ function _relax!(r::FieldRelaxation, e, final)
 end
 
 # keeps the unknown of `e` within one of its bounds after a solve
-apply_bound!(::NeighbourAverage, e) = bound!(e.mesh, e.unknown, _bound_work(e))
+apply_bound!(::NeighbourAverage, e) = bound!(mesh(e), e.unknown, _bound_work(e))
 apply_bound!(::FluxCorrected, e) = nothing # kept by its fluxes
 apply_bound!((lo, hi)::Tuple{Any,Any}, e) =
     (φ = e.unknown.values; @. φ = clamp(φ, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
@@ -189,7 +196,7 @@ _limit_value(x::Pointwise) = Base.broadcasted(x.f, map(φ -> φ.values, x.fields
 
 function _remove_source!(e::Equation{<:AbstractVectorField}, s)
     (; bx, by, bz) = e.eqn.equation
-    launch!(_remove_vector_source!, length(bx), e.mesh.cells, s.sign, s.field, bx, by, bz)
+    launch!(_remove_vector_source!, length(bx), mesh(e).cells, s.sign, s.field, bx, by, bz)
 end
 
 @kernel function _remove_vector_source!(cells, sign, f, bx, by, bz)
@@ -245,8 +252,8 @@ leaves the flux free (`fixes_value`).
 function add_flux!(F, e::Equation; fixed=())
     terms = map(unmarked, e.eqn.model.terms)
     foreach(_check_face_flux, terms)
-    g = (; terms, bcs=unconnected(e.bcs), fixed, previous=e.method.reference, e.clock.time, gDiff=e.mesh.face_gDiff)
-    face_term!(e.mesh, F, with_solved_flux, F, g; boundary=true)
+    g = (; terms, bcs=unconnected(e.bcs), fixed, previous=e.method.reference, e.clock.time, gDiff=mesh(e).face_gDiff)
+    face_term!(mesh(e), F, with_solved_flux, F, g; boundary=true)
 end
 _check_face_flux(t) = nothing
 _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires(t.type.scheme)) || throw(ArgumentError(
@@ -264,11 +271,8 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     something(v, F[f])
 end
 @inline _with_solved_flux(F, t, face, gDiff) = _with_face_flux(F, t, face, gDiff)
-@inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
-    f, P, N, φ = face.id, face.P, face.N, t.phi
-    _add_flux(F + t.sign*(t.flux[f]*gDiff[f]*(φ[N] - φ[P])),
-        scaled(t.sign, _assembled_sum(t.grad, t, getfield(face, :cells), getfield(face, :faces), f)))
-end
+@inline _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, gDiff) = _add_flux(
+    F + t.sign*(t.flux[face.id]*conductance(face, gDiff)*(t.phi[face.N] - t.phi[face.P])), scaled(t.sign, _assembled_sum(t.grad, t, face)))
 @inline _with_solved_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
 @inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
     F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))

@@ -128,7 +128,7 @@ TB.name === :cpu && @testset "ConjugateHeat joins a two-phase region to a solid:
     boundaries = (; metal_config.boundaries..., T=filter(bc -> bc.patch !== :right, metal_config.boundaries.T))
     metal_config = Configuration(; metal_config.schemes, metal_config.solvers, metal_config.initial, metal_config.algorithm, boundaries)
     sim = run!(Simulation(; regions=(metal=(metal, metal_config), plate), interfaces=(joint=Interface(:metal => :right, :plate => :left;
-        law=ConjugateHeat(), rtol=1e-10),), coupling=Partitioned(passes=50), time=Transient(dt=1e9, iterations=5), output=nothing))
+        law=ConjugateHeat(), rtol=1e-10),), time=Transient(dt=1e9, iterations=5), output=nothing))
     q = 100/(0.1/30 + 0.1/3)
     @test collect(sim.interfaces[1].fluxes.Q) ≈ [-0.01q, 0.01q] rtol=1e-6
 end

@@ -16,11 +16,11 @@ using XCALibre.Calculate
 using XCALibre.Discretise
 using XCALibre.Discretise: boundary_stress
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: momentum_density, flux_density
+using XCALibre.ModelPhysics: momentum_density, conserved_flux, AbstractMultiphase
 using XCALibre.Solve
 using XCALibre.Simulate
 using XCALibre.TimeIntegration
-using XCALibre.Simulate: restart_data!, restart_field, mesh, patch_values, patch_sum, allreduce_sum, _weights
+using XCALibre.Simulate: restart_data!, restart_field, mesh, patch_values, patch_sum, lookup, allreduce_sum, _weights
 import XCALibre.Simulate: surface_integral
 using XCALibre.Driver
 using XCALibre.Driver: of_region, has_field, has_patch

@@ -378,7 +378,7 @@ end
 Online mesh distribution: rank 0 partitions `mesh` (Metis k-way) and scatters one
 `DistributedMesh` per rank; other ranks may pass `nothing` as `mesh`.
 
-`periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, for meshes with
+`periodic_patches` takes patch-name pairs, e.g. `[(:top, :bottom)]`, or `Periodic(:a, :b; axis)`, for meshes with
 periodic boundaries: matched owner cells are contracted in the partition graph so each
 periodic pair lands on one rank, and each rank's part connects the pairs it holds (`connect`).
 `Periodic(a, b)` conditions then work per rank exactly as in serial.

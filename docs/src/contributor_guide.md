@@ -181,7 +181,7 @@ The law of an `Interface` is a subtype of `AbstractInterfaceLaw` (`?AbstractInte
 
 ```julia
 using XCALibre.Testing
-import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, dependencies
+import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, implicit_exchange, dependencies
 
 struct Contact{V} <: AbstractInterfaceLaw
     R::V # m²K/W
@@ -194,11 +194,16 @@ function boundary_laws(law::Contact, side, face, data)
     h = 1/(oftype(face.delta, law.R) + data.other.r[face.patch_index])
     Mixed(h, data.k[face.index], h*data.other.T[face.patch_index])
 end
-coupled_flux(law::Contact, side, face, data) = (data.other.T[face.patch_index] - data.T[face.cell]) /
-    (oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
+conductance(law::Contact, face, data) =
+    1/(oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
+coupled_flux(law::Contact, side, face, data) =
+    conductance(law, face, data)*(data.other.T[face.patch_index] - data.T[face.cell])
+implicit_exchange(law::Contact, side, face, data) = (slope=conductance(law, face, data), response=one(face.delta))
 
 test_interface(Contact(0.1)) # on two conducting slabs
 ```
+
+`implicit_exchange` is optional: the slope of the flux with the field of the other side, and that of this field with the unknown of its equation (`1/cₚ` for an enthalpy). With it `Monolithic` solves the coupled equations of the regions together; without it the field is exchanged between their solves. A model whose equation is solved so gives `linearise!(m)`, the coefficients that follow the unknown, and `solved!(m)`, what the unknown gives once solved, which returns whether the equation holds with it (`?AbstractModel`); `update!` calls the same two.
 
 The flux a law gives a name with `flux_name` is a column of `InterfaceBalance`. A law that also works at the port of a component says with `sends(law, side)` what a `PortSide` gives, and with `maps(law) = (Averaged,)` that it works at ports only (`FlowPort` in `src/ModelPhysics/4_flow_port.jl`).
 
@@ -228,7 +233,7 @@ A component that needs the faces of a patch rather than averages names the patch
 Every transient algorithm chooses its time step through one shared `TimeStepControl` (`src/Driver/Driver_11_time_step.jl`), made and called by the driver, so fixed, adaptive (`Adaptive`) and local (`LocalTimeStepping`) time stepping and MPI reductions are implemented once. It composes the `CourantNumbers` of the region (`Driver_10_courant.jl`), the limits of the algorithm and its models, the mode and, for a multi-stage scheme, the `ErrorControl` (`Driver_12_step_error.jl`). An algorithm only lists its constraints:
 
 ```julia
-courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
+courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.phif))
 time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(...),)
 ```
 
@@ -248,24 +253,22 @@ Under `Adaptive` the next step is `dt·clamp(min_k(Co_k^target/Co_k), min_shrink
 Solvers and models describe each transport equation once, at set-up, and bind it with `Equation`; the loop then calls `solve!`. A term without a scheme takes the one in the `Schemes` of the unknown:
 
 ```julia
-bindings = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
-∇p = bind!(bindings, grad(p))     # same object wherever grad(p) is asked for
-∇U = bind!(bindings, grad(U))
-U_eqn = Equation(Time(U) + Divergence(mdotf, U) - ViscousStress(nueff, U) == 0;
-    name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, bindings)
+∇p = bind!(region, grad(p))          # same object wherever grad(p) is asked for
+U_eqn = Equation(Time(U) + Divergence(phif, U) - ViscousStress(nueff, U) == 0; region)
 m = Elimination(U_eqn; region)       # U = H/a_P - r ∇p
-p_eqn = Equation(-Laplacian(m.rf, p) == -Source(divHv);
-    name=:p, mesh, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
-    relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p)
+p_eqn = Equation(-Laplacian(m.rf, p) == -Source(divHv); region, relaxation=FieldRelaxation(),
+    correctors=ncorrectors, grad=∇p)
 
 solve!(U_eqn, -∇p)    # assemble, relax the matrix, solve; returns SolveStats per component
 solve!(p_eqn)         # ncorrectors + 1 passes, each with the Corrected() non-orthogonal correction from ∇p refreshed before it
 relax!(p_eqn)         # φ ← φ₀ + α(φ - φ₀) from the copy kept by solve!; not with final=true
 ```
 
+- `Equation(terms == sources; region)` takes the name, conditions, schemes, solver and bindings of its unknown from the region; the other keywords are choices of the algorithm: how the solution is relaxed, how many non-orthogonal corrections follow, which gradient they read. An unknown that is no field of the region (a work field of an algorithm) is given `name`, `bcs`, `schemes` and `solver` itself.
+- `mdotf` is the mass flux (kg/s) and `phif` the volume flux (m³/s) through each face in every flow (a moving solid, `PrescribedMotion`, has `phif` alone); an equation of a quantity per unit mass is `Time(rho, k) + Divergence(mdotf, k)`, one of a quantity per unit volume `Time(φ) + Divergence(phif, φ)`. The flow stores the flux that its continuity equation constrains (`conserved_flux(flow)`) and offers the other as a `Pointwise` formula of it. Binding refuses a density with the volume flux, and the mass flux without a density.
 - Matrix relaxation: `DiagonalDominance()` (default) raises each diagonal to ``\max(|a_P|, \sum|a_N|)/\alpha``; `MatrixRelaxation()` uses ``a_P/\alpha``; `FieldRelaxation()` leaves the matrix alone and `relax!` blends the solution instead; `nothing` relaxes neither (an equation solved to convergence each time, such as heat conduction).
 - `ViscousStress(μ, U)` is ``\nabla\cdot(\mu\nabla U) + \nabla\cdot(\mu(\nabla U)^T)``: the first part is implicit, the second an explicit source computed once per time step from the bound gradient of `U`.
-- `Bindings` makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme and limiter; `grad(φ; limited=false)` is the raw gradient (`NoLimiter()`), and a limited gradient bound after it limits a copy of it.
+- The region makes the `grad`, `face` and `div` descriptions into bound objects. Two gradient requests are the same object when they name the same field, gradient scheme and limiter; `grad(φ; limited=false)` is the raw gradient (`NoLimiter()`), and a limited gradient bound after it limits a copy of it.
 - Every reader of a gradient calls `refresh!(∇φ)` before it reads it: an equation for the gradients of its terms, a source for its dependencies, a model for those it binds. It computes the gradient from the current field, unless the owner of the field has declared `kept!(∇φ)`, that it calls `grad!(∇φ)` itself each time it changes the field, as the flow solvers do for ∇U (its face values are `momentum.Uf`). So the result does not depend on who bound the gradient first, and `test_algorithm` checks what an algorithm keeps.
 - A gradient that feeds a face value (a convection correction, a MUSCL state, any ``\phi_P + \nabla\phi \cdot \mathbf{d}``) takes the limiter of its field's `Schemes`: bind it with `grad(φ)` or build it with `Grad(φ, schemes.φ; ...)`. Gradients read only at cells (sources, cross-diffusion, the wall distance, post-processed fields) take what their use needs, often the raw gradient.
 - `node(φ)` binds the node values of a cell field (scalar, vector or tensor, a named field or any other such as a gradient) as a `NodeView`; `interpolate!(φn)` fills it, each node the mean of the cells around it, across periodic pairs and ranks (collective on a distributed mesh). Only a per-node normaliser is stored: equal weights need no weight per cell-node pair. Node fields (`NodeScalarField`, `NodeVectorField`, `NodeTensorField`) are written as point data by every writer (VTK) or point fields (OpenFOAM): a writer sorts its fields by `Fields.location`, `AtCell()`, `AtNode()` or `AtPatch(patch)` (values on one boundary patch, such as a `PatchField`: OpenFOAM patch values, a VTK `.vtp` surface). An operation a monitor, model or source needs belongs here, not in the component.
@@ -301,7 +304,7 @@ The step takes the upwind flux of the old values and the largest part of what th
 
 A term takes a mark that says how it enters the solve:
 
-- `Explicit(term)` evaluates it at the current values, on the right-hand side: `Time(k) + Explicit(Divergence(mdotf, k)) - Laplacian(Γ, k) == S` keeps an implicit diffusion with an explicit convection.
+- `Explicit(term)` evaluates it at the current values, on the right-hand side: `Time(rho, k) + Explicit(Divergence(mdotf, k)) - Laplacian(Γ, k) == S` keeps an implicit diffusion with an explicit convection.
 - `Implicit(term)` marks a term on another scalar unknown, whose schemes and boundary conditions it takes from the region or `bindings`. Solved alone, the equation reads it at the current values; in a `System` it is an off-diagonal block. A term on another field without a mark is an error.
 
 ```julia
@@ -421,13 +424,14 @@ An iteration is written with the operations of the framework, not kernels or mes
 
 - The matrix of a solved equation: `diagonal(eqn)` (a_P), `row_sum(eqn)` (a_P + Σ a_N), `neighbour_sum(eqn, φ)` (Σ a_N φ_N) and `rhs(eqn)` (b), lazy cell fields (`src/Solve/Solve_2_matrix_views.jl`). `H!(H, eqn)` (H/a_P) and `inverse_diagonal!(r, eqn)` (V/a_P) are compositions of them.
 - Equations solved together by a preconditioned Krylov method (`src/Solvers/Solvers_1_Coupled.jl`): `AssembledSystem(eqn)` keeps the matrix of an equation bound with `preconditioner=Own()` for `product!(y, system, φ)` and for repeated `solve!(system)` from zero, and `flexible_solve!` (`src/Solve/Solve_1_flexible.jl`) takes a function that gives a direction and its image, so its preconditioner may be such solves.
+- Equations of several meshes solved together (`src/Equations/Equations_15_coupling.jl`): `JointSystem(equations, exchange!; memory)`, `exchange!(b, k, sign)` adding to the rows of equation `k` what the unknowns of the others give, is assembled with `assemble!(j)` and solved with `solve!(j, residuals; rtol, itmax)`, each equation with its own settings as the preconditioner. The driver builds one for the interfaces of `Monolithic`.
 - A pressure–velocity coupling: `m = Elimination(U_eqn; region, memory, consistent)` is the velocity in terms of the pressure, `U = H/a_P - r∇p`. A pass solves the momentum equation, then `eliminate!(m)` (r = V/a_P, or the coefficient of SIMPLEC), `flux!(ϕ, m)` (the flux of H/a_P, with the old flux each face keeps under a `FluxMemory`), a solve of `-Laplacian(m.rf, p) == -Source(div_ϕ.result)`, `add_flux!(ϕ, p_eqn; fixed=Ubcs)` and `correct!(U, m, p_eqn)`. `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO` share one corrector written with them, `correct_pressure!`; `Coupled`, `VOFPISO` and `FilmPISO` use the same parts.
 - `add_flux!(F, eqn; fixed=())` adds the face flux of the unknown of a solved equation, that of all its Laplacian and Divergence terms as the matrix balances them (per cell Σ_f = Aφ - b): the non-orthogonal correction as last assembled, the pairs of connections and the boundary laws. `NormalGradient(φf)` is (φ_N - φ_P)·gDiff per face, lazy.
 - Sums over the faces of each cell: `surface_sum!(g, result, mesh; op=+, init=zero, boundary=g, pair=nothing)` reduces `g(f, s, i, j)` (face, outward sign, cell, cell across) over the interior and then the boundary faces of each cell, `boundary` in its place on boundary faces and `pair(side)` on the faces of a connection; `result` and `g` may be tuples, `op=(max, min)` with `init=identity` gives neighbour extrema. `Grad`, the flux correction of a bounded transport and the drift-stress divergence are written with it. `reconstruct!(mesh, U, flux)` is the least-squares cell vector of a face flux.
 - `Multithread.sum2(f, g, a, b)` is two sums in one reduction (one device synchronisation), as `residual` uses.
-- `restart_flux(solver)` names the face flux written with the results so that they restart a run exactly (`solver.mdotf`), `nothing` for an algorithm without one.
+- `restart_flux(solver)` names the face flux written with the results so that they restart a run exactly (`solver.flux`), `nothing` for an algorithm without one.
 
-Periodic patches join their faces in pairs, held by the mesh: `mesh.connections` gives the owning and partner face of each pair and the shift between them, set by `connect(mesh, [(:a, :b)])`, by `distribute(...; periodic_patches)` or when `Simulation` binds a case with `Periodic(:a, :b)`. A pair is an interior face whose two cells sit on either side of the seam, and the operators (assembly, interpolation, gradients, fluxes, node values) treat it so. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(mesh, φf, φ, scheme, flux[, bcs, time]; grad)` (with `bcs`, boundary faces take their values at `time`); face terms that difference the two cells of a face from `face_term!`; a value per interior face from the oriented face and its two cells from `interior_face_values!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
+Periodic patches join their faces in pairs, held by the mesh: `mesh.connections` gives the owning and partner face of each pair and the motion of the one onto the other (`LinearTransform`: a translation, or a turn about an axis), set by `connect(mesh, [(:a, :b)])`, by `distribute(...; periodic_patches)` or when `Simulation` binds a case with `Periodic(:a, :b)`. A pair is an interior face whose two cells sit on either side of the seam, and the operators (assembly, interpolation, gradients, fluxes, node values) treat it so. Across a turn the cell beyond is an `Across` index: `φ[j]` is the value there in the axes of this side, so a face function written for interior faces needs no change; a formula that reads an array of its own at such an index takes `local_index(j)`. The test *periodic pairs are faces of the whole domain* (`test/gate/operators.jl`) compares each operator on a part of a domain with the whole; a new operator adds its result there. Algorithm and model code does not name periodic types (a coding rule): face values of any convection scheme, pairs included, come from `interpolate!(mesh, φf, φ, scheme, flux[, bcs, time]; grad)` (with `bcs`, boundary faces take their values at `time`); face terms that difference the two cells of a face from `face_term!`; a value per interior face from the oriented face and its two cells from `interior_face_values!`; anything else per pair from `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`).
 
 Data computed once from the mesh geometry and kept between steps (wall distance, a filter width, zone masks) is registered where it is computed, in `setup` or a model's `initialise`, with `on_geometry!(region, () -> recompute!(...))`; a model's `initialise` receives the region as the keyword `region`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions, so nothing derived from the old points is left behind.
 
@@ -541,7 +545,7 @@ fields(::KOmega) = (
 ### What it reads
 
 ```julia
-dependencies(::Type{<:KOmega}) = (:U, :nuf)
+dependencies(::Type{<:KOmega}) = (:U, :nuf, :rho, :rhof, :mdotf)
 ```
 
 Names in the region's registry (the table below). `(Uf = :U,)` reads `U` under another name. A read of a field another model solves later in the same pass sees the previous pass and warns at bind; `lagged(:name)` declares that on purpose.
@@ -550,24 +554,23 @@ Names in the region's registry (the table below). `(Uf = :U,)` reads `U` under a
 
 ```julia
 function setup(model::KOmega, state)
-    (; k, omega, nut, nutf, nuf, U, region) = state
+    (; k, omega, nut, nutf, nuf, U, rho, rhof, mdotf, region) = state
     (; beta1, alpha1, sigma_k, sigma_omega) = model
-    (; rho, rhof) = carrier(region)
     Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region))
     ∇U = bind!(region, grad(U))
     Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
     Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
     μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
     μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
-    k_eqn = Equation(transport(region, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
-    ω_eqn = Equation(transport(region, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, rho, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
+    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 ```
 
 `state` holds the model's own fields, its reads and `region`. `setup` returns a `NamedTuple` of what `update!` uses; it allocates no field the model owns, and can run again at any time (a restart, a rebuilt mesh), so state that lives from one step to the next belongs in a field or in `checkpoint_state`.
 
-- `Equation(terms == sources; region)` binds an equation to the region: it takes the conditions, solver and schemes of its field from the case and is logged under that name. `transport(region, k)` is the rate and convection of a quantity per unit mass by the flow of the region, `∂(ρk)/∂t + ∇·(ṁk)`, and `carrier(region)` the density `rho`, `rhof` and flux it takes, ones in incompressible flow. Terms: `Time`, `Divergence`, `Laplacian`, `Si` (implicit linear source), `Source`, `Production`.
+- `Equation(terms == sources; region)` binds an equation to the region: it takes the conditions, solver and schemes of its field from the case and is logged under that name. `Time(rho, k) + Divergence(mdotf, k)` is the rate and convection of a quantity per unit mass, `∂(ρk)/∂t + ∇·(ṁk)`, in every flow: `rho` and `mdotf` are the density and the mass flux, whether they vary or not. Terms: `Time`, `Divergence`, `Laplacian`, `Si` (implicit linear source), `Source`, `Production`.
 - `Pointwise(f, fields...)` is a coefficient written as the formula of other fields, evaluated where an equation reads it: no storage and no loop. Store a coefficient only when something else writes it (wall functions set `Pk`) or it must be read before a solve changes its operands (`Dk` reads ω before ω is solved).
 - `bind!(region, grad(U))` and `bind!(region, face(nut; ...))` are operators the region refreshes: gradients and face values with the right boundary treatment, on every backend and on many ranks.
 - The face values a gradient computes on the way live only inside `grad!`: they share one face array per region. A model that reads them afterwards names its own, `grad(k; buffer=kf)`.
@@ -609,7 +612,7 @@ What a model can list in `dependencies`, by the part of the case that provides i
 
 | Provider | Names |
 |---|---|
-| flow (`flow=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (volume flux at constant density, in VOF and mixture and of a `PrescribedMotion`, mass flux otherwise); VOF and mixture: `p_rgh`, `alpha`, `alphaf` |
+| flow (`flow=`, the algorithm) | `U`, `Uf`, `p`, `pf`, `mdotf` (mass flux, kg/s), `phif` (volume flux, m³/s); VOF and mixture: `p_rgh`, `alpha`, `alphaf` |
 | material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `gammaf`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `rhocp`, `rhocpf`, `k`, `kf` (not for an `Orthotropic` conductivity: `face_conductivity(material, mesh)`); `TwoPhaseMixture` with `kappa`: `k` |
 | algorithm | `mueff` (CSIMPLE, CSIMPLEC, CPISO), `gradU`, `gradp` |
 | turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; SST and LKE: `y` (wall distance); LKE: `kl`; KEquation: `k` |

@@ -140,7 +140,7 @@ output_fields(solver::Bound, fields) = fields
 """
     restart_flux(solver)
 
-The face flux written with the results so that they restart the run exactly (`solver.mdotf`), `nothing`
+The face flux written with the results so that they restart the run exactly (`solver.flux`), `nothing`
 for an algorithm without one. Optional; by default (`missing`) the results are no restart source.
 """
 restart_flux(solver::Bound) = missing

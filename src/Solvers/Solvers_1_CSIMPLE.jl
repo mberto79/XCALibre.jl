@@ -46,7 +46,7 @@ const PressureBased = Union{WeaklyCompressible,Compressible}
 built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa PressureBased
 writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
-restart_flux(solver::Bound{<:CompressibleFamily}) = solver.mdotf
+restart_flux(solver::Bound{<:CompressibleFamily}) = solver.flux
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
 supports(::Type{<:SteadyCompressible}, ::Euler) = false
@@ -54,34 +54,32 @@ supports(::Type{<:SteadyCompressible}, ::Euler) = false
 # shared by CSIMPLE and CPISO; `density`: ρ = ρ⁰ + χ(p - p⁰) of a transient pressure equation, χ(p - p⁰) implicit
 function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(), consistent=false, density=nothing)
     (; model, config, region) = state
-    (; solvers, schemes, boundaries) = config
+    (; boundaries) = config
     (; U, p, Uf, pf, mdotf) = model.flow
     (; rho, rhof, nu) = model.material
     mesh = model.domain
 
-    bindings, ∇p, gradU = flow_bindings(state, (; U, p); pf)
+    ∇p, gradU = bind!(region, grad(p; buffer=pf)), velocity_gradient(region, model.flow)
     mueff = share!(region, :mueff, FaceScalarField(mesh)) # read by the energy model
-    U_eqn = Equation(
-        Time(rho, U) + Divergence(mdotf, U) - viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence)) == 0;
-        name=:U, region, bcs=boundaries.U, schemes=schemes.U, solver=solvers.U, bindings)
+    stress = viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
+    U_eqn = Equation(Time(rho, U) + Divergence(mdotf, U) - stress == 0; region)
     pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
     m = Elimination(U_eqn; region, memory, rhof, consistent=consistent ? (pface, ∇p) : nothing)
 
     rhorf = FaceScalarField(mesh) # ρ_f r_f
     initialise!(rhorf, 1.0)
     p_flux = ModelPhysics.pressure_convected(params(model.flow)) ? FaceScalarField(mesh) : nothing
-    div_ṁ = Div(mdotf; mesh)
+    div_flux = Div(mdotf; mesh)
     terms = convected(-Laplacian(rhorf, p), p_flux, p)
-    p_eqn = Equation((isnothing(density) ? terms == -Source(div_ṁ.result) :
-            Time{Increment(region.scheme)}(density.chi, p) + terms == -Source(div_ṁ.result) - Source(density.drho_dt.result));
-        name=:p, region, bcs=boundaries.p, schemes=schemes.p, solver=solvers.p,
-        relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p, bindings,
+    p_eqn = Equation((isnothing(density) ? terms == -Source(div_flux.result) :
+            Time{Increment(region.scheme)}(density.chi, p) + terms == -Source(div_flux.result) - Source(density.drho_dt.result));
+        region, relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p,
         (isnothing(density) ? (; bounds=p_limits) :
             (; bounds=_positive_pressure(p_limits, density.p0), old=density.p0, rho_old=density.chi))...)
 
     flow_restart_data!(region, mdotf, ∇p, gradU)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
-    (; model, config, U, p, pf, mdotf, mueff, nueff=FaceScalarField(mesh), m, rhorf, p_flux, div_ṁ,
+    (; model, config, U, p, pf, flux=mdotf, mueff, nueff=FaceScalarField(mesh), m, rhorf, p_flux, div_flux,
         ∇p, gradU, U_eqn, p_eqn, Uface, pface, Psi=ScalarField(mesh), Psif=FaceScalarField(mesh))
 end
 convected(terms, F, φ) = terms + Divergence(F, φ)
@@ -114,11 +112,11 @@ function face_density!(solver)
 end
 
 function predicted_flux!(solver::Bound{<:CompressibleFamily})
-    (; model, mdotf, m, p_flux, chif, pf) = solver
+    (; model, flux, m, p_flux, chif, pf) = solver
     (; rhof) = model.material
-    flux!(mdotf, m)
-    linearised_flux!(p_flux, mdotf, rhof, chif, pf)
-    add_consistent!(mdotf, m, rhof)
+    flux!(flux, m)
+    linearised_flux!(p_flux, flux, rhof, chif, pf)
+    add_consistent!(flux, m, rhof)
 end
 # the mass flux of the volume flux F: all of it explicit, or with ρ_f + χ_f(p_f' - p_f), whose part χ_f ϕ p_f' is the
 # convection of the pressure equation
@@ -131,10 +129,10 @@ end
 # NEW SECTION: start and pass
 
 function start!(solver::Bound{<:CompressibleFamily})
-    (; model, mdotf, ∇p, Uface) = solver
+    (; model, flux, ∇p, Uface) = solver
     grad!(∇p)
     state_density!(solver)
-    flux!(mdotf, Uface, model.material.rhof)
+    flux!(flux, Uface, model.material.rhof)
     derived!(ModelPhysics.material(solver))
     derived!(solver)
     foreach(ModelPhysics.diffusivity!, solver.models)

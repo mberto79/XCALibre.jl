@@ -15,7 +15,7 @@ using SparseMatricesCSR
 
 using XCALibre.Multithread
 using XCALibre.Mesh
-using XCALibre.Mesh: orthogonal_coefficient, joined
+using XCALibre.Mesh: orthogonal_coefficient, local_index, turns, to_partner, turns_to_root, joined
 using XCALibre.Fields
 using XCALibre.Fields: field_kind
 using XCALibre.Fields: arrays, parts
@@ -24,7 +24,7 @@ using XCALibre.TimeIntegration
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
-    face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, scaled, diffusive_flux, from_across, connects,
+    face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, scaled, conductance, to_side, from_across, connects,
     own_cell, other_cell, _own_face, joins_cells, reconstruct
 import XCALibre.Discretise: specialise
 using XCALibre.Solve

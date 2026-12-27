@@ -1,5 +1,6 @@
 using XCALibre.ModelFramework: UNIT_BIND, UnitBind, units, warn_mixed_temperatures
 using ScopedValues: with
+using XCALibre.Mesh: PatchPair
 using XCALibre.Driver: default_algorithm, Output, accepts, supports, pseudo_time, built_on, writes, restart_flux
 using XCALibre.TimeIntegration: AbstractRunTime, first_step, marching
 using XCALibre.Simulate: output!, field_units, Region, Settings, case_name
@@ -92,7 +93,7 @@ _material_hint(flow) = "Newtonian(...)"
         stop_at=nothing, report=Iterations(10), directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false, value_type=nothing, name=:main)
     Simulation(; regions=(name = (model, config), ...), interfaces=(name = Interface(...), ...),
-        components=(name = component, ...), coupling=Partitioned(), time, settings...)
+        components=(name = component, ...), coupling=Monolithic(), time, settings...)
 
 Binds the case: creates the fields of every part of `model` on its mesh, applies `config.initial`, binds the
 boundary conditions and sets up the algorithm (`config.algorithm`, or `default_algorithm(model, time)`); `run!(sim)`
@@ -109,8 +110,9 @@ type of the mesh: `value_type=typeof(D)` with a parameter `D` that is a dual num
 derivatives with respect to it through the run.
 
 `regions` gives several cases that run together, each a `(model, config)` with its own mesh, fields, numerics and
-algorithm, solved in the order given with one `time`, the smallest time step they allow. `interfaces` couple their patches ([`Interface`](@ref)) and `coupling` ([`Partitioned`](@ref)) sets how often the
-regions are solved in a step. `components` are models without a mesh ([`AbstractComponent`](@ref)) whose ports the interfaces
+algorithm, solved in the order given with one `time`, the smallest time step they allow. `interfaces` couple their patches
+([`Interface`](@ref)) and `coupling` sets how a step solves them: [`Monolithic`](@ref), implicit across the interfaces, or
+[`Partitioned`](@ref). `components` are models without a mesh ([`AbstractComponent`](@ref)) whose ports the interfaces
 join to patches, `Interface(:fluid => :outlet, :core => :inlet; law, map=Averaged())`; they are updated at the start of each
 coupling pass. A field or patch that several regions have is named with its region, `sim[:solid => :T]`,
 `Forces(:fluid => :wall)`; each region writes to a folder of its name; `petsc_options` may give the options of each
@@ -118,7 +120,7 @@ region under its name.
 """
 Driver.Simulation(model::Physics, numerics::Configuration; name::Symbol=:main, settings...) =
     Simulation(; regions=NamedTuple{(name,)}(((model, numerics),)), settings...)
-function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), components::NamedTuple=(;), coupling=Partitioned(), time=nothing, output=Output(), monitors=(), checkpoint=nothing,
+function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), components::NamedTuple=(;), coupling=Monolithic(), time=nothing, output=Output(), monitors=(), checkpoint=nothing,
         restart=nothing, stop_at=nothing, report=Iterations(10), directory=pwd(), backend=nothing, workgroup=nothing, progress=false, overwrite=false,
         petsc_options="", strict_units=false, value_type=nothing, runtime=nothing)
     runtime === nothing || throw(Removed08("Simulation(model, config; runtime=Runtime(...))", _TIME_08))
@@ -219,6 +221,7 @@ function bind_region(name, model, given::Configuration, clock, sides; time, outp
     flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet
         region.register.declared[n] = spec
     end
+    foreach(n -> region.register.declared[n] = ModelPhysics.flux_field(n), keys(ModelPhysics.face_fluxes(model.flow, model.material)))
     _initial!(region, given.initial)
     output === nothing || foreach(((n, f),) -> output!(region, n, f), _written(model))
     Driver.RegionRun(region, algorithm; time, options, launch)
@@ -299,7 +302,7 @@ end
 # what the output holds beside the fields, so that it is a restart source
 function _attach_state!(run)
     flux = restart_flux(run.algorithm)
-    flux === missing || attach_state!(run.output.writer, flux, run.region.clock; units=field_units(run.region, :mdotf))
+    flux === missing || attach_state!(run.output.writer, flux, run.region.clock; units=isnothing(flux) ? nothing : field_units(run.region, flux))
 end
 
 # the fields each part marks for output
@@ -311,13 +314,17 @@ _declared_output(m) = ()
 
 # NEW SECTION: numerics bound to the mesh
 
-# the model on its domain with the periodic pairs of `boundaries` connected (a domain connecting them already kept)
+# the model on its domain with the periodic pairs of `boundaries` connected (a domain that connects them so already is kept)
 function _connected(m::Physics, boundaries)
-    pairs = unique(p -> minmax(p.patch1, p.patch2),
-        [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair])
-    (isempty(pairs) || issetequal([minmax(p.patch1, p.patch2) for p ∈ pairs], [minmax(p...) for p ∈ connected_patches(m.domain)])) && return m
-    domain = connect(m.domain, [(p.patch1, p.patch2, p.tol) for p ∈ pairs])
-    _on_domain(m, domain)
+    given = [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa PatchPair]
+    pairs = unique(p -> minmax(p.patch1, p.patch2), given)
+    isempty(pairs) && return m
+    for p ∈ pairs, q ∈ given
+        minmax(q.patch1, q.patch2) != minmax(p.patch1, p.patch2) || (q.axis, q.origin) == (p.axis, p.origin) || _refuse("the fields give " *
+            "Periodic($(repr(p.patch1)), $(repr(p.patch2))) with different axes: write the pair once and give it to every field")
+    end
+    domain = connect(m.domain, pairs)
+    domain.connections == m.domain.connections ? m : _on_domain(m, domain)
 end
 _on_domain(m::Physics, domain) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)
 

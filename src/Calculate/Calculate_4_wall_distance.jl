@@ -192,7 +192,7 @@ function wall_point_sweep!(mesh, y_new, origin_new, y, origin)
                 f = boundary_cell_faces[k]
                 is_paired(connections.pair, f) || continue
                 side = pair_side(connections, faces, cells, boundary_cellsID, f)
-                n = other_cell(side)
+                n = local_index(other_cell(side))
                 best = nearest(best, cell_centre[i], y[n], from_across(side, origin[n]))
             end
             y_new[i], origin_new[i] = best

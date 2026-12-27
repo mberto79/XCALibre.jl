@@ -199,6 +199,25 @@ neighbour_distance(m) = sum(f -> abs(Int(f[1]) - Int(f[2])), m.face_ownerCells[l
             @test joined(m) == pair && all(((k, f),) -> m.connections.pair[f] == k, enumerate(m.connections.face))
         end
 
+        @testset "connections: a turn with a shift along its axis; the shift follows the nodes; errors" begin
+            # a quarter of a tube that rises by 0.3 along the axis x through (0, 2, 1)
+            origin, square = SVector(0.0, 2.0, 1.0), test_mesh_3d(3, 3, 3)
+            square.node_coords .= [origin + SVector(x[3] + 0.3x[2], (1 + x[1])*cospi(x[2]/2), (1 + x[1])*sinpi(x[2]/2)) for x ∈ square.node_coords]
+            compute_geometry!(square)
+            tube = connect(square, [Periodic(:bottom, :top; axis=(2, 0, 0), origin)])
+            (; rotation, distance) = first(tube.connections.transform)
+            @test rotation ≈ [1 0 0; 0 0 -1; 0 1 0] && rotation*origin + distance ≈ origin + SVector(0.3, 0, 0)
+            @test XCALibre.Mesh.keeps(tube, SVector(-9.81, 0, 0)) && !XCALibre.Mesh.keeps(tube, SVector(-9.81, 0.1, 0))
+            @test_throws "not along the axis" XCALibre.Solvers.checked_gravity(tube, SVector(0.0, -9.81, 0.0))
+            shifted = connect(deepcopy(RQ), [(:bottom, :top)])
+            shifted.node_coords .*= 3
+            compute_geometry!(shifted)
+            @test first(shifted.connections.transform).distance ≈ 3first(connect(RQ, [(:bottom, :top)]).connections.transform).distance
+            @test_throws "No match" connect(test_mesh_2d(4, 4), [Periodic(:bottom, :left; axis=(0, 0, 1), origin=(0.1, 0, 0))])
+            @test_throws "lies on the axis" connect(test_mesh_2d(4, 4), [Periodic(:bottom, :top; axis=(0, 0, 1), origin=(0.5, 0, 0))])
+            @test_throws "non-zero" Periodic(:bottom, :left; axis=(0, 0, 0))
+        end
+
         tet = test_mesh_3d(12, 3, 3; jitter=0.15, cells=:tet)
         @testset "reorder_mesh! on a 3D mesh" begin
             reordered = deepcopy(tet)

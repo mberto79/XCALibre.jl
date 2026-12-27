@@ -44,7 +44,7 @@ function interface_facets!(mesh::AbstractMesh, facets, φ, ∇φ)
     (; S, x, cuts, place) = facets.work
     X, A, n = mesh.cell_centre, mesh.faces.area, mesh.faces.normal
     cut(i, j, xⱼ, Sf) = _crossing(φ[i], φ[j], X[i], xⱼ, Sf, level)
-    pair(side) = (f = _own_face(side); j = other_cell(side); cut(own_cell(side), j, from_across(side, X[j]), A[f]*n[f]))
+    pair(side) = (f = _own_face(side); j = other_cell(side); cut(own_cell(side), j, from_across(side, X[local_index(j)]), A[f]*n[f]))
     surface_sum!((f, s, i, j) -> cut(i, j, X[j], s*A[f]*n[f]), (S, x, cuts), mesh; boundary=nothing, pair)
     N = _places!(place, cuts)
     foreach(list -> resize!(list, N), _lists(facets))

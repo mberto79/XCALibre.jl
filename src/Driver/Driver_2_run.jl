@@ -49,7 +49,8 @@ mutable struct Simulation # no type parameters: the driver loop is compiled once
     const window::StepWindow # the step it solves
     const interfaces::Any # a BoundInterface each
     const components::Any # a ComponentRun each
-    const coupling::Any # Partitioned
+    const coupling::Any # Monolithic or Partitioned
+    const joint::Any # a JointFields for each set of equations the interfaces join
     const time::Any # Steady or Transient
     last_step::Int # `run!(sim; iterations, end_time)` moves both
     end_time::Union{Nothing,Float64}
@@ -163,7 +164,7 @@ end
 
 """
     Simulation(region, algorithm; time, options=(;), launch=nothing, settings...)
-    Simulation(runs; time, interfaces=[], components=[], coupling=Partitioned(), output=nothing, monitors=nothing, stop_at=nothing,
+    Simulation(runs; time, interfaces=[], components=[], coupling=Monolithic(), output=nothing, monitors=nothing, stop_at=nothing,
         report=Iterations(10), progress=false, directory=pwd(), checkpoint=nothing, restart=nothing, overwrite=false)
 
 The simulation of bound regions (`RegionRun`s with one clock, in the order they are solved), or of `algorithm` bound on
@@ -175,7 +176,7 @@ or `overwrite=true`.
 """
 Simulation(region::Region, algorithm::AbstractAlgorithm; time, options::NamedTuple=(;), launch=nothing, settings...) =
     Simulation(RegionRun[RegionRun(region, algorithm; time, options, launch)]; time, settings...)
-function Simulation(runs::Vector{RegionRun}; time::AbstractRunTime, interfaces=(), components=(), coupling=Partitioned(), output=nothing,
+function Simulation(runs::Vector{RegionRun}; time::AbstractRunTime, interfaces=(), components=(), coupling=Monolithic(), output=nothing,
         monitors=nothing, stop_at::Union{Nothing,WallTime}=nothing, report::Union{Nothing,AbstractSchedule}=Iterations(10), progress::Bool=false,
         directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing, overwrite::Bool=false)
     clock = _shared_clock(runs, time isa Transient)
@@ -188,7 +189,7 @@ function Simulation(runs::Vector{RegionRun}; time::AbstractRunTime, interfaces=(
     foreach(r -> r.output = _launched(() -> _open(output, r.region, directory, _folder(runs, r)), r), runs)
     due = (output=due_from(_every(output), clock), report=due_from(report, clock),
         checkpoint=due_from(_every(checkpoint), clock))
-    sim = Simulation(runs, clock, StepWindow(clock), interfaces, components, coupling, time, time.iterations, end_time(time), stop_at, output, (), :ready,
+    sim = Simulation(runs, clock, StepWindow(clock), interfaces, components, coupling, joint_fields(coupling, runs, interfaces), time, time.iterations, end_time(time), stop_at, output, (), :ready,
         progress, String(directory), RunState(), due, _checkpointing(checkpoint), _check_restart(restart))
     sim.monitors = _bind_monitors(monitors, sim)
     _watch!(sim.monitors, time.stop_when)
@@ -203,7 +204,7 @@ _folder(sim::Simulation, r) = _folder(sim.runs, r)
 # an explicit scheme advances the state in a pass, so it takes one per step
 _max_passes(region, algorithm) = region.scheme isa AbstractIntegrator ? 1 : max_outer_loops(typeof(algorithm))
 _check_coupling(r, coupling) = _max_passes(r.region, r.algorithm.params) == 1 && coupling.passes > 1 && throw(ArgumentError(
-    "$(nameof(typeof(r.algorithm.params))) advances the solution in each pass: it is coupled with Partitioned(passes=1)"))
+    "$(nameof(typeof(r.algorithm.params))) advances the solution in each pass: it is coupled with `passes=1`"))
 
 # an adaptive step that nothing moves would stay at the first one
 function _check_adaptive(time, runs, components)

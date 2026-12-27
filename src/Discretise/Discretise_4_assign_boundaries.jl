@@ -56,7 +56,8 @@ function bind_patch(bc, mesh)
     end
 end
 # the element of a value in its own shape (a 3-vector or a number); `specialise` then fits it to its field
-_own_element(F, v::AbstractVector) = SVector{3,F}
+const VectorValue = Union{AbstractVector,NTuple{3,Number}}
+_own_element(F, v::VectorValue) = SVector{3,F}
 _own_element(F, v) = F
 _patch_name(name::Symbol, boundaries) = name
 _patch_name(p::BoundPatch, boundaries) = boundaries[p.index].name
@@ -80,8 +81,8 @@ end
 
 convert_value(::Type{E}, x::Number) where E<:Number = convert(E, x)
 convert_value(::Type{E}, x::Number) where E<:SVector = iszero(x) ? zero(E) : throw(BoundaryValueError(x, E))
-convert_value(::Type{E}, x::AbstractVector) where E<:SVector = length(x) == 3 ? E(x) : throw(BoundaryValueError(x, E))
-convert_value(::Type{E}, x::AbstractVector) where E<:Number = throw(BoundaryValueError(x, E))
+convert_value(::Type{E}, x::VectorValue) where E<:SVector = length(x) == 3 ? E(x) : throw(BoundaryValueError(x, E))
+convert_value(::Type{E}, x::VectorValue) where E<:Number = throw(BoundaryValueError(x, E))
 convert_value(E, x) = x
 
 # the BCs of field `name` specialised to its element type; a mismatch names the BC, the field and the patch

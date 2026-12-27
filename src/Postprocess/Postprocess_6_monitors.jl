@@ -87,8 +87,9 @@ struct FlowRate <: AbstractMonitor
     patch::Symbol
 end
 row(m::Bound{FlowRate}) = (flow=_flow(m.region, m.params.patch),)
-row_units(m::Bound{FlowRate}) = (flow=field_units(m.region, :mdotf),)
+row_units(m::Bound{FlowRate}) = (flow=_flow_units(m.region),)
 _flow(region, patch) = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight=MassFlux())
+_flow_units(region) = field_units(region, conserved_flux(params(region.models.flow)))
 
 """
     MassBalance(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
@@ -103,7 +104,7 @@ function row(m::Bound{MassBalance})
     flows = map(p -> _flow(m.region, p), m.patches)
     NamedTuple{(m.patches..., :total)}((flows..., sum(flows)))
 end
-row_units(m::Bound{MassBalance}) = NamedTuple{(m.patches..., :total)}(map(_ -> field_units(m.region, :mdotf), (m.patches..., :total)))
+row_units(m::Bound{MassBalance}) = NamedTuple{(m.patches..., :total)}(map(_ -> _flow_units(m.region), (m.patches..., :total)))
 
 """
     MomentumFlux(patch; p_ref=0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
@@ -121,18 +122,20 @@ struct MomentumFlux{T,R} <: AbstractMonitor
 end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, schedule...) = Recorded(MomentumFlux(patch, p_ref, rho); schedule...)
 units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
-setup(m::MomentumFlux, (; region)) = (U=_boundary_values(region, :U), p=_boundary_values(region, :p), flux=region.models.flow.mdotf,
-    rhof=flux_density(params(region.models.flow), region.models),
+setup(m::MomentumFlux, (; region)) = (U=_boundary_values(region, :U), p=_boundary_values(region, :p), flux=_corrected_flux(params(region.models.flow), region),
     rho=is_kinematic(region) ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0)
+# the flux after the pressure corrected it: `mdotf` of a mixture is that of the α transport, made before
+_corrected_flux(flow, region) = lookup(region, conserved_flux(flow))
+_corrected_flux(::AbstractMultiphase, region) = Pointwise(*, lookup(region, :rhof), lookup(region, :phif))
 function row(m::Bound{<:MomentumFlux})
     region = m.region
     foreach(s -> _set_boundary_values!(s, region), (m.U, m.p))
-    Uf, pf, phi, rhof = m.U.φf, m.p.φf, m.flux.values, m.rhof
-    TF = eltype(phi)
+    Uf, pf, flux = m.U.φf, m.p.φf, m.flux
+    TF = float_type(mesh(region))
     p_ref, rho = TF(m.params.p_ref), TF(m.rho)
     (; faces) = mesh(region)
-    F = rho*allreduce_sum(region, patch_sum(patch_faces(region, m.params.patch), phi) do fID
-        rhof[fID]*phi[fID]*Uf[fID] + (pf[fID] - p_ref)*faces.area[fID]*faces.normal[fID]
+    F = rho*allreduce_sum(region, patch_sum(patch_faces(region, m.params.patch), faces.area) do fID
+        flux[fID]*Uf[fID] + (pf[fID] - p_ref)*faces.area[fID]*faces.normal[fID]
     end)
     (x=F[1], y=F[2], z=F[3])
 end

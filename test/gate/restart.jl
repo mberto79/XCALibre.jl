@@ -166,7 +166,7 @@ end
             msg(() -> restart("heat_transient_tri")))
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
         write1("film")
-        @test oriented("mdotf") && oriented("phif_U") && !oriented("hf")
+        @test oriented("phif") && oriented("phif_U") && !oriented("hf")
         write1("simple_laminar")
         @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
@@ -278,9 +278,9 @@ end
         else
             @test resumed.log.p.initial_residual == straight.log.p.initial_residual[K+1:N]
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
-            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:mdotf,)})
+            solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:phif,)})
             @test isequal(solution(resumed), solution(straight))
-            @test resumed.algorithm.mdotf.values == straight.algorithm.mdotf.values
+            @test resumed.algorithm.flux.values == straight.algorithm.flux.values
         end
         rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
         rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))

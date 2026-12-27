@@ -93,7 +93,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `CrankNicolson()` in midpoint form and `GeneralizedAlpha(ρ∞)` for `PISO`, `CPISO` and transient `LAPLACE`; second order in U, p, ρ and T.
 * `pressure_compressibility(energy, ψ, γ)`, the ∂ρ/∂p an energy model gives the `CPISO` pressure equation.
 * `advanced!(model)`, the derived fields after a midpoint advance; defaults to `derived!`.
-* The film flow declares `mdotf`, so flux-dependent boundary conditions bind in film regions.
+* The film flow declares its face flux, so flux-dependent boundary conditions bind in film regions.
 * `FromFile(dir)` initial values from an OpenFOAM time directory (this writer's or OpenFOAM's, binary or ASCII), for every field or per field, serial or decomposed.
 * `restart=<iteration or time>` from serial OpenFOAM output, as on a distributed mesh; also of `HeatConduction` runs.
 * `AtPatch(patch)`, the location of values on one boundary patch; `YPlus` writes its wall field `yplus` with the results (OpenFOAM patch values, VTK `.vtp`).
@@ -128,7 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Laplacian(K, φ)` with a symmetric tensor face coefficient (`FaceTensor`): the normal diffusivity `n·K·n` implicit, the cross diffusion explicit at interior, boundary and periodic faces.
 * `ConductingSolid(kappa = Orthotropic(kx, ky, kz; axes = Cartesian(e1, e2) | Cylindrical(axis, origin)))`; `face_conductivity(material, mesh)` gives the conduction coefficient.
 * Boundary conditions and sources of a field owned by a `Scoped` model read the names that model reads under its scope.
-* `flow = PrescribedMotion(RigidRotation(omega, axis; origin))`, a body moving with a given velocity: owns `U` and `mdotf`, solves nothing; with `Conduction()` it runs `HeatConduction()`, which convects `T` by the flux.
+* `flow = PrescribedMotion(RigidRotation(omega, axis; origin))`, a body moving with a given velocity: owns `U` and its volume flux `phif`, solves nothing; with `Conduction()` it runs `HeatConduction()`, which convects `T` by the flux.
 * `face_flux!(ϕ, mesh, u)`, the face flux `u(x_f)⋅S_f` of a velocity given pointwise; `ConductingSolid` declares the face field `rhocpf`.
 * `FeatureBuffer(region, names; location)` and `pack!`: the features of a learned model as a matrix on the device, one column per owned cell or patch face, gathered in one pass.
 * Features are fields by name (a row per component), `:wall_distance`, `:cell_volume` and `invariants(:gradU)`; an unknown name is an error listing the known ones.
@@ -180,7 +180,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * 3D examples in the present API: `3D_BFS.jl`, `3D_BFS_mpi.jl`, `3D_BFS_periodic_LES.jl` and `3D_squarebend_compressible.jl`.
 * the guide says how to bound the memory of the host in long GPU runs (`--heap-size-hint`).
 * `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
-* `transport(region, φ)`, the rate and convection of a quantity per unit mass by the flow of a region, and `carrier(region)`, its density and flux.
 * `FluxCorrected(bounds)`, the bounds of an explicit transport kept by limiting its fluxes, and the term `FaceFlux(F, φ)`; `VOFPISO` solves `alpha` as such an equation and logs its residual.
 * bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
 * `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.
@@ -189,6 +188,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `default` entries of `schemes` and `solvers` for every field without its own; an entry nothing reads is an error, an unused `divergence` a warning.
 * `SolverSetup()` without a `solver` takes `Cg()` for a symmetric equation and `Bicgstab()` otherwise.
 * every condition of a scalar for the temperature of compressible flows, `Neumann`, `NeumannFunction`, `DirichletFunction`, `InletOutlet` and `Robin` included.
+* `Periodic(:a, :b; axis, origin)` joins the two cuts of a sector, turned about an axis, in every algorithm and operator, on CPU, GPU and distributed meshes.
+* `Monolithic()` solves the energy of regions joined by `ConjugateHeat` as one linear system, so the interface takes no iterations and its heat fluxes balance in every step.
+* An interface law gives `implicit_exchange` to be solved implicitly; without it the field is exchanged between the solves of the regions.
 * `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver.
 
 ### Changed
@@ -348,6 +350,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * an elliptic equation, as the pressure of an incompressible flow, takes `AMG()` when no `preconditioner` is given: four times faster on 45 000 cells.
 * the solves of one time step of a diffusion equation, such as the pressure of `PISO`, share a preconditioner: up to twice as fast on a GPU with `AMG()`.
 * the face flux of a solved equation costs a fourteenth of its former time on a GPU: a `PISO` step on 125 000 cells takes a third less.
+* the logged residual of `Godunov` is the change over one step relative to the quantity, as in every algorithm; it grows with the Courant number of a steady run.
+* Flow algorithms give their equations the region alone: name, conditions, schemes and solver settings come from it.
+* Periodic pairs carry the interpolation weights and the non-orthogonal correction of interior faces, so results on skewed periodic patches change.
+* `Monolithic()` is the default `coupling` of the regions of a `Simulation`; `Partitioned(passes=n)` solves them in turn.
 * `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch.
@@ -436,6 +442,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * a boundary condition can read the named values and patch data of a model of its region.
 * averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
 * `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.
+* Boundary and initial vectors may be given as tuples, `(0, 0, 0)`; they failed inside a kernel before.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -489,6 +496,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `SolverSetup(limit=...)` becomes `p_limits` of `CSIMPLE`, `CSIMPLEC` and `CPISO`; `max_alpha_courant` of `Adaptive` becomes `VOFPISO(max_interface_courant=...)`.
 * `TwoPhaseMixture(; tracked=:water, ...)` names the phase whose fraction is `alpha`.
 * `using XCALibre` exports the names of a case and of the extension points only; internal ones are read with `using XCALibre.Mesh: ...`. The operator `→` is `ModelEquation(model, eqn)`.
+* `mdotf` is always the mass flux and `phif` the volume flux. An `Equation` whose rate and convection mix the two is refused.
 
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.

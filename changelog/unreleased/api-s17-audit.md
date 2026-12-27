@@ -5,7 +5,6 @@
 * fixed: `CPISO` no longer holds the density above 0.001 kg/m³; a pressure corrector keeps the pressure positive instead.
 * fixed: a rejected time step restores the state of the models; `update_geometry!` starts the time scheme afresh.
 * fixed: adaptive steps land on `end_time`; boundary data of explicit `Godunov` runs are those of the new time.
-* added: `transport(region, φ)`, the rate and convection of a quantity per unit mass by the flow of a region, and `carrier(region)`, its density and flux.
 * changed: time integration is one module, `XCALibre.TimeIntegration`, which finds what a time scheme predicts and keeps from the terms of the equations.
 * changed: `add_flux!(F, eqn)` gives the conservative face flux of any solved equation; pressure–velocity algorithms compose one `Elimination` of the momentum equation.
 * changed: models that read the corrected flow update at `AfterCorrection()`, previously `AfterMomentum()`: the energy equation is solved after the pressure, with a conservative flux.

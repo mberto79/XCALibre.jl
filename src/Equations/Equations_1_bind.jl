@@ -24,6 +24,8 @@ mutable struct Equation{U,E,S,CP,G,T,B,M,CL,N,F} <: AbstractBoundEquation
     const state::EquationState{N,F}
 end
 nonvalue(@nospecialize(T::Type{<:Equation})) = true
+mesh(e::Equation) = e.mesh
+owned(e::Equation, x) = owned(mesh(e), x)
 
 # the matrix solve of an equation: its solver and settings, its relaxation, and its passes for the non-orthogonal
 # correction, each with the gradient `grad` of the solution so far
@@ -58,7 +60,8 @@ requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given,
 gradient scheme and limiter). The equation refreshes it before each assembly, unless its owner keeps it current (`kept!`).
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
-the region (or of `bindings`), whose boundary conditions and schemes they take.
+the region (or of `bindings`), whose boundary conditions and schemes they take. In a region the rate and the convection carry one
+quantity: `Time(rho, φ)` with the mass flux `mdotf`, or `Time(φ)` with the volume flux `phif`; a mix is an error.
 
 # Keywords
 
@@ -133,6 +136,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
     common = (; region, mesh, clock)
     _stress_term(name, own...)
+    _check_carrier(name, region, own)
     # a Corrected() Laplacian of an equation with its bound gradient (pressure) keeps its correction per face
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, own) ?
         FaceScalarField(mesh) : nothing
@@ -223,8 +227,8 @@ _system(::AbstractIntegrator, bound, unknown, mesh, bcs, region; kw...) =
     (ModelEquation(nothing, bound, nothing, (), ()), nothing)
 
 function _check_integration(::Nothing, solver, name, args...)
-    isnothing(solver) && throw(ArgumentError("equation $name has no solver settings: give `solver=` (`solvers=($name=...,)` " *
-        "in `Configuration`), or an explicit `integrator=`"))
+    isnothing(solver) && throw(ArgumentError("equation $name has no solver settings: give `solvers.$name` in " *
+        "`Configuration`, `solver=` at the call, or an explicit `integrator=`"))
     nothing
 end
 function _check_integration(integrator, solver, name, bcs, relaxation, correctors)
@@ -384,6 +388,21 @@ function _stress_term(name, t, rest...)
     _is_stress(t) || return _stress_term(name, rest...)
     any(_is_stress, rest) && throw(ArgumentError("equation $name has more than one ViscousStress term"))
     t
+end
+
+# a quantity per unit mass is carried by the mass flux, one per unit volume by the volume flux
+_check_carrier(name, ::Nothing, terms) = nothing
+function _check_carrier(name, region, terms)
+    rho, density = [t.flux for t ∈ terms if _kind(t) === :Time], lookup(region, :rho)
+    length(rho) == 1 || return nothing
+    refuse(time, flux, right) = throw(ArgumentError("equation $name: `$time` with a $flux flux: the rate and the convection carry " *
+        "different quantities; write `$right`"))
+    for t ∈ terms
+        units = _kind(t) === :Divergence && t.flux isa AbstractField ? field_units(region, t.flux) : nothing
+        units == SI.volume_flux && !isnothing(density) && only(rho) === density &&
+            refuse("Time(rho, $name)", "volume", "Time(rho, $name) + Divergence(mdotf, $name)")
+        units == SI.mass_flux && only(rho) isa One && refuse("Time($name)", "mass", "Time(rho, $name) + Divergence(mdotf, $name)")
+    end
 end
 
 find_term(::Type{K}, e::Equation) where K = find_term(K, e.eqn.model.terms)

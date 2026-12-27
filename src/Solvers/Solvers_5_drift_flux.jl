@@ -37,22 +37,22 @@ momentum_sources(D::Drift) = -Source(D.stress)
 finish_pass!(D::Drift) = ddt!(D.dUdt)
 
 function update_motion!(D::Drift, solver)
-    (; model, mdotf, region) = solver
+    (; model, phif, region) = solver
     (; alpha) = model.flow
     mesh = model.domain
     continuous, dispersed = values(params(model.material).phases)
     drift_velocity!(D.velocity, alpha, model.material.rho, params(model.flow).gravity, D.DUDt, ConstantScalar(continuous.rho),
         ConstantScalar(dispersed.rho), ConstantScalar(dynamic_viscosity(continuous)), D.diameter, D.tau)
     turbulent_dispersion!(D.velocity, alpha, D.∇alpha, model.turbulence, D.Sc_t)
-    drift_face_velocity!(mesh, D.face_velocity, D.velocity, D.∇velocity, mdotf)
+    drift_face_velocity!(mesh, D.face_velocity, D.velocity, D.∇velocity, phif)
     flux!(mesh, D.flux, D.face_velocity)
 end
 
 # van Leer, none through a boundary face but a connection (gradient from the connection's value)
-function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, mdotf)
+function drift_face_velocity!(mesh, Urf, Ur, ∇Ur, phif)
     interpolate!(mesh, Urf, Ur)
     grad!(∇Ur)
-    interpolate!(mesh, Urf, Ur, TVD(VanLeer()), mdotf; grad=∇Ur)
+    interpolate!(mesh, Urf, Ur, TVD(VanLeer()), phif; grad=∇Ur)
     zero_boundary_faces!(Urf, mesh)
 end
 
@@ -63,7 +63,7 @@ function relative_flux!(ϕ_r, D::Drift, solver)
     @. ϕ_r = -D.flux*D.alphaf*(1 - D.alphaf)
 end
 
-mass_flux!(F, ::Drift, solver) = @. F = solver.mdotf*solver.model.material.rhof
+mass_flux!(F, ::Drift, solver) = @. F = solver.phif*solver.model.material.rhof
 
 function phase_forces!(D::Drift, solver)
     (; model) = solver

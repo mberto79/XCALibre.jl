@@ -29,9 +29,9 @@ end
 
 # the explicit flux is evaluated in the owner's orientation, so the two cells of a face add exactly opposite values
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, P, N, gDiff)
-    fID, ns = getfield(face, :fID), getfield(face, :ns)
-    a = term.sign*term.flux[fID]*gDiff[fID]
-    -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, getfield(face, :cells), getfield(face, :faces), fID, ns)))
+    ns = orientation(face)
+    a = term.sign*term.flux[getfield(face, :fID)]*conductance(face, gDiff)
+    -a, a, scaled(-term.sign, scaled(ns, _explicit_sum(term.grad, term, from_owner(face), ns > 0)))
 end
 @inline cell_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Union{Laplacian,Divergence,FaceFlux}}, cells, cID, prev, step, rho_prev) =
     (z = zero(step.dt); (z, z))
@@ -43,19 +43,18 @@ end
 const MIN_PROJECTED_DELTA_RATIO = 0.05
 
 """
-    nonorthogonal_flux(face, cells, grad, coefficient)
+    nonorthogonal_flux(face, grad, coefficient)
 
-Explicit non-orthogonal part of the Laplacian flux of an interior face out of its owner cell,
+Explicit non-orthogonal part of the Laplacian flux of a face between two cells out of its cell `P`,
 `coefficient·A·(∇φ)_f⋅(n - d/(n⋅d))`, with `(∇φ)_f` the linear interpolation of the cell gradient `grad`.
 """
-@inline function nonorthogonal_flux(face, cells, grad, coefficient)
-    (; ownerCells, area, normal, weight) = face
-    cID1, cID2 = ownerCells
-    gradi = weight*grad[cID1] + (one(weight) - weight)*grad[cID2]
-    dPN = cells[cID2].centre - cells[cID1].centre
+@inline function nonorthogonal_flux(face, grad, coefficient)
+    (; area, normal, weight, dPN) = face
+    gradi = mean_gradient(grad, face, weight)
     projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
     coefficient*area*reconstruct(gradi, normal - dPN/projected_delta)
 end
+@inline mean_gradient(grad, face, w) = w*grad[face.P] + (one(w) - w)*grad[face.N]
 
 # the non-orthogonal correction of a Corrected() Laplacian from the cell gradient `grad` of the unknown; `store`
 # (a face field or nothing) keeps it per face for the flux correction of a pressure equation
@@ -73,22 +72,22 @@ end
 Adapt.@adapt_structure TransposeStress
 
 
-@inline function explicit_flux(p::NonOrthogonal, t, cells, faces, fID, ns)
-    v = nonorthogonal_flux(faces[fID], cells, p.grad, t.flux[fID])
-    ns > 0 && store_face_correction!(p.store, fID, v)
+# explicit_flux(part, term, face, assembling): out of `face.P`, `face` seen from its owner
+@inline function explicit_flux(p::NonOrthogonal, t, face, assembling)
+    v = nonorthogonal_flux(face, p.grad, t.flux[face.id])
+    assembling && store_face_correction!(p.store, face, v)
     v
 end
 
 # the interpolated product of the cell view and the tensor: a large neighbour viscosity must not multiply the
 # steep gradient of a thin near-wall cell
-@inline function explicit_flux(p::TransposeStress, t, cells, faces, fID, ns)
-    o, n = faces.ownerCells[fID]
-    w = faces.weight[fID]
-    μT = _stress_product(p.cell, t.flux, fID, o, n, w, dev2(p.grad[o]'), dev2(p.grad[n]'))
-    (μT*faces.normal[fID])*faces.area[fID]
+@inline function explicit_flux(p::TransposeStress, t, face, assembling)
+    (; id, P, N, normal, area, weight) = face
+    μT = _stress_product(p.cell, t.flux, id, P, N, weight, dev2(p.grad[P]'), dev2(p.grad[N]'))
+    (μT*normal)*area
 end
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
-@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = (T = eltype(To); w*T(μc[o])*To + (one(w) - w)*T(μc[n])*Tn)
+@inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = (T = eltype(To); w*T(μc[local_index(o)])*To + (one(w) - w)*T(μc[local_index(n)])*Tn)
 
 # NEW SECTION: tensor diffusivity
 # ∇·(K∇φ), K a symmetric face tensor: the matrix takes the normal diffusivity n·K·n as a scalar Laplacian, the
@@ -115,14 +114,12 @@ end
 Adapt.@adapt_structure CrossDiffusion
 @inline cross_diffusion(K, n, ∇φ, area) = (Kn = K*n; reconstruct(∇φ, Kn - (n⋅Kn)*n)*area)
 
-@inline function explicit_flux(p::CrossDiffusion, t, cells, faces, fID, ns)
-    o, n = faces.ownerCells[fID]
-    w = faces.weight[fID]
-    cross_diffusion(p.K[fID], faces.normal[fID], w*p.grad[o] + (one(w) - w)*p.grad[n], faces.area[fID])
-end
+@inline explicit_flux(p::CrossDiffusion, t, face, assembling) =
+    cross_diffusion(p.K[face.id], face.normal, mean_gradient(p.grad, face, face.weight), face.area)
 
-@inline store_face_correction!(::Nothing, fID, value) = nothing
-@inline store_face_correction!(store, fID, value) = (@inbounds store[fID] = value; nothing)
+@inline store_face_correction!(::Nothing, face, value) = nothing
+@inline store_face_correction!(store, face, value) = (@inbounds store[face.id] = value; _store_beyond!(store, face, -value))
+@inline _store_beyond!(store, face, value) = nothing
 
 # the explicit flux of a Laplacian's parts at a face (`nothing`: none); interior and boundary faces by arity
 @inline _explicit_sum(::Union{Nothing,Tuple{}}, args...) = nothing
@@ -130,9 +127,9 @@ end
     _add_flux(explicit_flux(first(parts), args...), _explicit_sum(Base.tail(parts), args...))
 # the explicit flux of a Laplacian's parts as its last assembly gave it (a stored non-orthogonal correction is read
 # back: recomputed in another kernel it may round differently), for the face flux of the solved equation
-@inline assembled_flux(p::NonOrthogonal{G,Nothing}, t, cells, faces, fID) where G = explicit_flux(p, t, cells, faces, fID, 0)
-@inline assembled_flux(p::NonOrthogonal, t, cells, faces, fID) = @inbounds p.store[fID]
-@inline assembled_flux(p, t, cells, faces, fID) = explicit_flux(p, t, cells, faces, fID, 0)
+@inline assembled_flux(p::NonOrthogonal{G,Nothing}, t, face) where G = explicit_flux(p, t, face, false)
+@inline assembled_flux(p::NonOrthogonal, t, face) = @inbounds p.store[face.id]
+@inline assembled_flux(p, t, face) = explicit_flux(p, t, face, false)
 @inline _assembled_sum(::Union{Nothing,Tuple{}}, args...) = nothing
 @inline _assembled_sum(parts::Tuple, args...) =
     _add_flux(assembled_flux(first(parts), args...), _assembled_sum(Base.tail(parts), args...))
@@ -216,6 +213,10 @@ struct OrientedFace{FS,CS,I,S}
 end
 @inline Base.getproperty(f::OrientedFace, s::Symbol) = _face_property(f, Val(s))
 @inline _field(f, s) = getfield(f, s)
+# from the cell that owns it, so that its two cells take exactly opposite explicit fluxes
+@inline from_owner(f::OrientedFace) = OrientedFace(_field(f, :faces), _field(f, :cells), _field(f, :fID), one(_field(f, :ns)))
+@inline orientation(f::OrientedFace) = _field(f, :ns)
+@inline conductance(f::OrientedFace, gDiff) = gDiff[_field(f, :fID)] # |S_f|/(n⋅d)
 @inline _owner(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[2] : c[1])
 @inline _other(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[1] : c[2])
 @inline _face_property(f, ::Val{:weight}) =
@@ -232,7 +233,7 @@ end
 @inline _face_property(f, ::Val{:e}) = _field(f, :ns)*_field(f, :faces).e[_field(f, :fID)]
 
 # a face pair seen from the owning face's cell P (face fID) as an interior face to the cell across N, moved back by
-# `transform`: the properties of `OrientedFace`, with the weight defined as for an interior face
+# `transform`: the properties of `OrientedFace`; `N` and `partner` index values in the axes of P
 struct ConnectionFace{FS,CS,I,C,T}
     faces::FS
     cells::CS
@@ -243,26 +244,34 @@ struct ConnectionFace{FS,CS,I,C,T}
     transform::T
 end
 @inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
-@inline _centre_N(f) = getfield(f, :cells).centre[getfield(f, :N)] - getfield(f, :transform).distance
+@inline from_owner(f::ConnectionFace) = f
+@inline orientation(f::ConnectionFace) = Int8(1)
+@inline conductance(face) = orthogonal_coefficient(face.normal, face.e, face.area, face.delta)
+@inline _store_beyond!(store, face::ConnectionFace, value) = (@inbounds store[face.partner] = value; nothing)
+@inline conductance(f::ConnectionFace, gDiff) = conductance(f)
+@inline conductance(f::ConnectionFace) = ((_, δ, e) = _weight_delta_e(f); orthogonal_coefficient(_normal(f), e, _area(f), δ))
+@inline _centre_N(f) = to_owner(getfield(f, :transform), getfield(f, :cells).centre[getfield(f, :N)])
 @inline _face_centre(f) = getfield(f, :faces).centre[getfield(f, :fID)]
 @inline _centre_P(f) = getfield(f, :cells).centre[getfield(f, :P)]
 @inline _normal(f) = getfield(f, :faces).normal[getfield(f, :fID)]
+@inline _area(f) = getfield(f, :faces).area[getfield(f, :fID)]
+@inline _across(f, id) = across(id, getfield(f, :transform).rotation')
+# no getproperty inside: nested getproperty calls defeat GPU inference
+@inline _weight_delta_e(f) =
+    weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))
 @inline _pair_property(f, ::Val{:dP}) = _face_centre(f) - _centre_P(f)
 @inline _pair_property(f, ::Val{:dN}) = _face_centre(f) - _centre_N(f)
 @inline _pair_property(f, ::Val{:dPN}) = _centre_N(f) - _centre_P(f)
 @inline _pair_property(f, ::Val{:normal}) = _normal(f)
-@inline _pair_property(f, ::Val{:area}) = getfield(f, :faces).area[getfield(f, :fID)]
-# no getproperty inside: nested getproperty calls defeat GPU inference
-@inline _pair_property(f, ::Val{:weight}) =
-    weight_delta_e(_face_centre(f) - _centre_P(f), _face_centre(f) - _centre_N(f), _centre_N(f) - _centre_P(f), _normal(f))[1]
-@inline _pair_property(f, ::Val{:shift}) = getfield(f, :transform).distance
+@inline _pair_property(f, ::Val{:area}) = _area(f)
+@inline _pair_property(f, ::Val{:weight}) = _weight_delta_e(f)[1]
+@inline _pair_property(f, ::Val{:delta}) = _weight_delta_e(f)[2]
+@inline _pair_property(f, ::Val{:e}) = _weight_delta_e(f)[3]
+@inline _pair_property(f, ::Val{:shift}) = displacement(getfield(f, :transform), getfield(f, :cells).centre[getfield(f, :N)])
 @inline _pair_property(f, ::Val{:id}) = getfield(f, :fID)
-@inline _pair_property(f, ::Val{:partner}) = getfield(f, :partner)
+@inline _pair_property(f, ::Val{:partner}) = _across(f, getfield(f, :partner))
 @inline _pair_property(f, ::Val{:P}) = getfield(f, :P)
-@inline _pair_property(f, ::Val{:N}) = getfield(f, :N)
-@inline _pair_property(f, ::Val{:delta}) = norm(_centre_N(f) - _centre_P(f))
-# as the coefficients of a pair take it (`connection_distance`), so that a face jump balances the pressure term
-@inline _pair_property(f, ::Val{:e}) = getfield(f, :faces).e[getfield(f, :fID)]
+@inline _pair_property(f, ::Val{:N}) = _across(f, getfield(f, :N))
 
 # false on a boundary face; the two cells of a pair may be one cell (a mesh one cell wide)
 @inline joins_cells(face::OrientedFace) = face.P != face.N
@@ -284,7 +293,7 @@ end
 
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Divergence}, face, P, N, gDiff)
     s = term.type.scheme
-    flux = term.flux[getfield(face, :fID)]*getfield(face, :ns)
+    flux = term.flux[getfield(face, :fID)]*orientation(face)
     ϕ = term.sign*flux
     wP, wN = face_weights(s, face, flux)
     b = has_correction(s) ? -ϕ*face_correction(s, face, flux, CellPair(term.phi, term.grad, P, N)) : nothing
@@ -293,11 +302,8 @@ end
 
 # Γ_f A_f ∂φ/∂n out of the owner of an interior face, the difference of the two cells and the explicit parts
 # face_flux: the flux through a face out of its cell P at the current φ, the explicit form of the first
-@inline function face_flux(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
-    fID, cells, faces = getfield(face, :fID), getfield(face, :cells), getfield(face, :faces)
-    o, n = faces.ownerCells[fID]
-    term.sign*_add_flux(term.flux[fID]*gDiff[fID]*(term.phi[n] - term.phi[o]), _explicit_sum(term.grad, term, cells, faces, fID, 0))
-end
+@inline face_flux(term::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, gDiff) = term.sign*_add_flux(
+    term.flux[face.id]*conductance(face, gDiff)*(term.phi[face.N] - term.phi[face.P]), _explicit_sum(term.grad, term, face, false))
 @inline face_flux(term::Operator{<:Any,<:Any,<:Any,<:Union{Time,Si}}, face, gDiff) = nothing
 
 # the face flux times the scheme's face value, out of the cell P that owns the face (or the owning side of a pair);
@@ -314,7 +320,7 @@ end
 # a given face flux
 @inline face_flux(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, gDiff) = t.sign*t.flux[face.id]
 @inline face_coeffs(t::Operator{<:Any,<:Any,<:Any,FaceFlux}, face, P, N, gDiff) =
-    (z = zero(eltype(gDiff)); (z, z, -(t.sign*getfield(face, :ns))*t.flux[getfield(face, :fID)]))
+    (z = zero(eltype(gDiff)); (z, z, -(t.sign*orientation(face))*t.flux[getfield(face, :fID)]))
 
 # a deferred term gives its flux and cell part at the current values, a φ - b evaluated, to the right-hand side
 @inline function face_coeffs(term::Operator{<:Any,<:Any,<:Any,<:Deferred}, face, P, N, gDiff)

@@ -19,6 +19,10 @@ each side takes from it. A law implements (from `XCALibre.Simulate`; import them
 - `coupled_flux(law, side, face, data)`: required. The flux per unit area through `face` into its region, as the
   equation of the region takes it: at convergence the fluxes of the two sides cancel. `flux_name(law, side)`: optional,
   its name in the balance and at a port (`:flux`), `nothing` for a field without one.
+- `implicit_exchange(law, side, face, data)`: optional. What `Monolithic` needs to solve the coupled field of the two
+  regions together: `(; slope, response)`, the change of the flux `boundary_laws` gives this side with the field of the other
+  (`∂q₁/∂T₂`), and that of what this side sends with the unknown of its own equation (`∂T/∂φ`, one where the field
+  is the unknown). Without it the field is exchanged between the solves of the two regions.
 - `flux_scale(law, side, face, data)`: optional. A flux per unit area below which the imbalance does not count (`0`).
 - `imbalance(law, sums)`: optional. The measure `rtol` tests, from the sums over the interface of `|q₁ + q₂|A`, `|q₁|A`,
   `|q₂|A` and `q_ref A` (the first over the largest of the others).
@@ -55,6 +59,7 @@ sends(law) = ()
 sends(law, side) = sends(law)
 sent(law, side, face, data) = (;)
 flux_scale(law, side, face, data) = zero(face.area)
+implicit_exchange(law, side, face, data) = nothing
 imbalance(law, sums) = first(sums)/max(sums[2], sums[3], sums[4], floatmin(eltype(sums)))
 dependencies(law::AbstractInterfaceLaw, side) = ()
 bind_side(law, side, model, patch) = law
@@ -64,7 +69,7 @@ starts_from(law, name) = name
 port_flux(law, ::PortSide{K,name}, given, taken) where {K,name} = taken[flux_name(law, Side{K,name}())]
 
 contract(::Type{<:AbstractInterfaceLaw}) = (required=(coupled_fields, boundary_laws, coupled_flux),
-    optional=(sends, sent, flux_name, flux_scale, imbalance, dependencies, bind_side, maps, needs, starts_from, port_flux,
+    optional=(sends, sent, flux_name, implicit_exchange, flux_scale, imbalance, dependencies, bind_side, maps, needs, starts_from, port_flux,
     checkpoint_state, restore_state!))
 
 # NEW SECTION: the condition of a coupled field
@@ -261,6 +266,52 @@ Takes the arrays `from` of the other patch to the arrays `to` of this one (`face
 function map_faces!(to, from, faces::FaceMap)
     a, b, source = arrays(to), arrays(from), faces.from
     isempty(source) || foreach_face(i -> _set_each!(a, map(x -> (@inbounds x[source[i]]), b), i), source)
+end
+
+# NEW SECTION: the exchange in the matrix
+
+# what the unknown φ₂ of the other region adds to the equation of this one for a coupled field of `side`: Σ_f slope φ₂ over the
+# faces of each cell, slope = ∂q₁/∂T₂ ∂T₂/∂φ₂ A
+struct ImplicitExchange{S,U,V}
+    side::S
+    index::Int
+    unknown::U # of the other region
+    slope::V
+    beyond::V # in the cells of the other patch, on its faces
+    here::V # the same brought to this one
+end
+function ImplicitExchange(s::InterfaceSide, k)
+    o = s.other
+    array(s) = face_array(PatchView(mesh(s.bound), s.faces))
+    ImplicitExchange(s, k, o.fields[o.names[k]], array(s), array(o), array(s))
+end
+# whether the law of an interface has the exchange, both its sides patches
+has_exchange(::InterfaceSide, ::InterfaceSide, law) = _defines(implicit_exchange, law)
+has_exchange(a, b, law) = false
+_defines(f, law) = which(f, Tuple{typeof(law),Any,Any,Any}) !== which(f, Tuple{Any,Any,Any,Any})
+
+function linearise!(x::ImplicitExchange)
+    (; side, index, slope, beyond, here) = x
+    m, mₒ = mesh(side.bound), mesh(side.other.bound)
+    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, m)
+    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, mₒ)
+    map_faces!(here, beyond, side.map)
+    slope .*= here
+end
+function _exchange_part!(f, to, condition, (; faces, boundary_cellsID))
+    i0 = first(patch_faces(condition)) - 1
+    isempty(to) || foreach_face(to) do i
+        (; law, side) = condition
+        face = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i)
+        to[i] = f(implicit_exchange(law, side, face, patch_data(condition)), face)
+    end
+end
+
+function add_exchange!(b, (; side, index, unknown, slope, beyond, here)::ImplicitExchange, sign)
+    cells, i0 = mesh(side.other.bound).boundary_cellsID, first(side.other.faces) - 1
+    isempty(beyond) || foreach_face(i -> beyond[i] = unknown[cells[i+i0]], beyond)
+    map_faces!(here, beyond, side.map)
+    add_patch_sum!(i -> sign*slope[i]*here[i], b, side.coupled[index].condition)
 end
 
 # NEW SECTION: state

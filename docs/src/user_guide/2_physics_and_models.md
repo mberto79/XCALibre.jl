@@ -50,7 +50,7 @@ Flows:
 - `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
-  `Ω × (x - origin)`. It solves nothing: it sets `U` and the face flux `mdotf`, by which `Conduction()` convects `T`
+  `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`
   (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
 
 Materials:
@@ -346,7 +346,6 @@ A simulation can hold several regions, each a `(Physics, Configuration)` pair wi
 sim = Simulation(
     regions = (fluid = (fluid, fluid_numerics), solid = (solid, solid_numerics)),
     interfaces = (heated = Interface(:fluid => :wall, :solid => :outer; law=ConjugateHeat()),),
-    coupling = Partitioned(passes=5),
     time = Transient(dt=1e-3, iterations=1000)
 )
 ```
@@ -354,7 +353,8 @@ sim = Simulation(
 - **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
 - **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of compressible flows (`SensibleEnthalpy`, `InternalEnergy`) and of two-phase flows (`SensibleEnthalpy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
 - **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
-- **The coupling.** `Partitioned(passes=n)` solves the regions up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`. One pass is enough for a steady run, which converges both together. In a transient run the imbalance left at the end of a step is an error in the energy exchanged: give enough iterations for `rtol` to be met, and follow it with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
+- **The coupling** is implicit by default, `coupling=Monolithic()`: once the regions are solved in turn, their energy equations are solved together as one linear system, on any mix of solids and flows, so the interface takes no iterations and the heat that leaves one region enters the other in every step. `passes=n` repeats a step up to `n` times where the properties or the flow change strongly with the temperature. `rtol`, `itmax` and `memory` set the linear solve.
+- **`coupling=Partitioned(passes=n)`** solves the regions in turn only, up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`; what is left of it is an error in the energy exchanged. The ports of components, regions under an explicit integrator, interfaces with `relax` below 1 and laws without an implicit form are always coupled this way. Follow the imbalance with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
 
 A name that several regions share is given with its region: `sim[:solid => :T]`, `sim.log.solid.T`, `monitors = [:fluid => Forces(:wall)]`. Each region writes to a folder of its name. The VTK output has one `.vtm` file per time with all regions, and the OpenFOAM output has the layout of a multi-region case (`<time>/<region>/T`).
 
@@ -363,6 +363,7 @@ A condition of your own reads a field of the other region with [`other_side`](@r
 ```@docs; canonical=false
 Interface
 ConjugateHeat
+Monolithic
 Partitioned
 InterfaceBalance
 other_side
@@ -583,7 +584,18 @@ U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 
 - `:top` and `:bottom` are the names of the two patches of the pair
 
-The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, on CPU, GPU and distributed meshes. Gravity may act along the shift of the pair (`VOF`, `DriftFlux`). Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`.
+With an axis the second patch is the first one turned about it: the two cuts of a sector of a machine or a pipe.
+
+```julia
+cuts = Periodic(:cut1, :cut2; axis=(0, 0, 1)) # through the origin, or `origin=(x, y, z)`
+U = [cuts, Dirichlet(:inlet, velocity), ...]
+```
+
+The shift, or the angle, is taken from the patches. A turn may include a shift along the axis (a screw). Vectors and tensors turn with the flow through the pair; give inflow and wall conditions that repeat with the sector, such as `RotatingWall`. `examples/2D_taylor_couette_sector.jl` compares a sector with the exact flow.
+
+The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, with its skewness and non-orthogonal correction, on CPU, GPU and distributed meshes. Scalars, and the velocity of a translation, are implicit across the pair. Across a turn the velocity components couple: the block solve of an implicit `Godunov` and the Krylov method of `Coupled` take this in full, the momentum solve of the other algorithms takes part of it at the last iterate, which their iterations converge. Gravity (`VOF`, `DriftFlux`, `EFM`) may act along the shift of a pair, and along the axis of a turn.
+
+Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`. Both take `Periodic(...; axis)` in place of the names.
 
 ### `AbstractWallFunction` conditions
 

@@ -32,7 +32,7 @@ include("Mesh/BlockMesher2D/BlockMesher2D.jl")
 include("Testing/Testing.jl")
 
 # what a case, a model or a package names is exported; the rest the modules export is for each other
-const INTERNAL = (:T, :AbstractEquation, :Model, :ModelEquation, :ScalarEquation, :VectorEquation, :ScalarModel, :VectorModel, :XDir, :YDir, :ZDir,
+const INTERNAL = (:T, :Across, :rotate, :PatchPair, :AbstractEquation, :Model, :ModelEquation, :ScalarEquation, :VectorEquation, :ScalarModel, :VectorModel, :XDir, :YDir, :ZDir,
     :get_phi, :get_values, :get_sparse_fields, :nzval_index, :spindex, :spindex_csc, :LAUNCH, :launch_settings, :PETSC_OPTIONS, :SOLVER_REGION,
     :wrap_eqn, :discretise!, :apply_boundary_conditions!, :solve_system!, :setReference!, :implicit_relaxation!, :implicit_relaxation_diagdom!,
     :Preconditioner, :set_preconditioner, :update_preconditioner!, :DILUprecon, :AMGRAPPlanCPU, :AMGHierarchy, :AMGLevel,

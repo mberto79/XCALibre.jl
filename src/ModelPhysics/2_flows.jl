@@ -1,11 +1,11 @@
 export AbstractFlow, AbstractIncompressible, AbstractCompressible, AbstractMultiphase
-export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation, carrier, transport
+export Incompressible, WeaklyCompressible, Compressible, VOF, DriftFlux, EFM, PrescribedMotion, RigidRotation
 
 """
     AbstractFlow <: AbstractModel
 
 Supertype of the flow part of `Physics(flow=...)`: the equations of motion an algorithm is built on. A flow
-declares its fields (`U`, `p`, `mdotf`, ...) with `fields`, as a model does, and answers `compressible(flow)`.
+declares its fields (`U`, `p`, `phif`, ...) with `fields`, as a model does, and answers `compressible(flow)`.
 """
 abstract type AbstractFlow <: AbstractModel end
 abstract type AbstractIncompressible <: AbstractFlow end
@@ -113,18 +113,18 @@ Frame(r::RigidRotation, T) = Frame(SVector{3,T}(r.omega*normalize(SVector{3}(flo
     PrescribedMotion(motion)
 
 A body moving with the velocity `motion` (`RigidRotation(omega, axis; origin)`), solving nothing: owns `U` and the
-volume flux `mdotf`, by which `Conduction()` convects `T`. It proposes no algorithm (a solid gets `HeatConduction()`).
+volume flux `phif`, by which `Conduction()` convects `T`. It proposes no algorithm (a solid gets `HeatConduction()`).
 """
 struct PrescribedMotion{M} <: AbstractFlow
     motion::M
 end
 fields(::PrescribedMotion) = (U=FieldSpec(VectorField; units=SI.velocity, solved=false, predicted=false),
-    mdotf=work_field(FaceScalarField; units=SI.volume_flux))
+    phif=work_field(FaceScalarField; units=SI.volume_flux))
 # U and its flux at the cell and face centres, again after the mesh moves
 function setup(f::PrescribedMotion, state)
-    (; region, U, mdotf) = state
+    (; region, U, phif) = state
     u = Frame(f.motion, value_type(mesh(region)))
-    on_geometry!(region, () -> (m = mesh(region); initialise!(m, U, (x, y, z) -> u(SVector(x, y, z))); face_flux!(mdotf, m, u)))
+    on_geometry!(region, () -> (m = mesh(region); initialise!(m, U, (x, y, z) -> u(SVector(x, y, z))); face_flux!(phif, m, u)))
     (;)
 end
 update!(::Bound{<:PrescribedMotion}) = nothing
@@ -168,51 +168,32 @@ continuity_variable(flow) = nothing
 momentum_density(::Union{AbstractCompressible,AbstractMultiphase}) = :rho
 momentum_density(flow) = nothing
 
-"""
-    carrier(region)
+# the face flux continuity constrains, by registry name, which the flow stores: of volume at constant density and in a mixture
+conserved_flux(::AbstractCompressible) = :mdotf
+conserved_flux(flow) = :phif
 
-The density and the face flux that carry a quantity per unit mass through `region`, `(; rho, rhof, flux)` with
-∂ρ/∂t + ∇⋅F = 0: unit density and the volume flux of an `Incompressible()` flow, else ρ (cells and faces) and the mass flux.
-"""
-carrier(r::Region) = carrier(ModelFramework.params(r.models.flow), r.models)
-carrier(::AbstractIncompressible, m) = (one = ConstantScalar(Base.one(value_type(m.domain))); (; rho=one, rhof=one, flux=m.flow.mdotf))
-carrier(::AbstractCompressible, m) = (; m.material.rho, m.material.rhof, flux=m.flow.mdotf)
-carrier(::AbstractMultiphase, m) = (; m.material.rho, m.material.rhof, flux=m.flow.rhoPhi)
-carrier(::PrescribedMotion, m) = carrier(Incompressible(), m)
-carrier(::Nothing, m) = throw(ArgumentError("nothing carries a quantity here: give the physics a `flow`"))
-carrier(flow, m) = throw(ArgumentError("a $(nameof(typeof(flow))) flow has no density and mass flux per volume to carry a quantity with"))
-
-# the density that makes the flux of the pressure equation a mass flux: that of a mixture, whose flux is of volume. The
-# `rhoPhi` of its momentum is that of the α transport, made before the pressure corrects the volume flux
-flux_density(::AbstractMultiphase, m) = m.material.rhof
-flux_density(flow, m) = ConstantScalar(one(value_type(m.domain)))
-
-"""
-    transport(region, φ)
-
-The rate and the convection of `φ`, a quantity per unit mass, by the flow of `region`: `Time(ρ, φ) + Divergence(F, φ)` with the
-pair of [`carrier`](@ref). The other terms of the equation take the same ρ.
-"""
-transport(r::Region, φ) = (c = carrier(r); Time(c.rho, φ) + Divergence(c.flux, φ))
+# the volume flux `phif` and the mass flux `mdotf` of a region, the one its flow does not store as an expression of the other
+face_fluxes(flow, material) = (;)
+face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=Pointwise(*, material.rhof, phif),)
+face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=Pointwise(/, mdotf, material.rhof),)
+flux_field(name) = work_field(FaceScalarField; units=(phif=SI.volume_flux, mdotf=SI.mass_flux)[name])
 
 # NEW SECTION: declared fields
 
 _pressure(::AbstractIncompressible) = SI.kinematic_pressure
 _pressure(::AbstractFlow) = SI.pressure
-_flux(::Union{AbstractIncompressible,AbstractMultiphase,EFM}) = SI.volume_flux
-_flux(::AbstractFlow) = SI.mass_flux
+_flux(names...) = NamedTuple{names}(map(flux_field, names))
 
-fields(f::Union{AbstractIncompressible,AbstractCompressible}) = _pressure_based_fields(_pressure(f), _flux(f))
-_pressure_based_fields(p, flux) = (U=FieldSpec(VectorField; units=SI.velocity), p=FieldSpec(ScalarField; units=p),
-    Uf=work_field(FaceVectorField; units=SI.velocity), pf=work_field(FaceScalarField; units=p),
-    mdotf=work_field(FaceScalarField; units=flux))
-fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f), _flux(f))...,
+fields(f::Union{AbstractIncompressible,AbstractCompressible}) = (; _pressure_based_fields(_pressure(f))..., _flux(conserved_flux(f))...)
+_pressure_based_fields(p) = (U=FieldSpec(VectorField; units=SI.velocity), p=FieldSpec(ScalarField; units=p),
+    Uf=work_field(FaceVectorField; units=SI.velocity), pf=work_field(FaceScalarField; units=p))
+fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f))..., _flux(:phif, :mdotf)...,
     alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
-    rhoPhi=work_field(FaceScalarField; units=SI.mass_flux), gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
+    gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
     Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance),
-    mdotf=work_field(FaceScalarField; units=SI.volume_flux))
+    _flux(:phif)...)
 
 # a flux not yet computed (no run has stored one): what a continued run checks
-prime!(d::Declared{<:AbstractFlow}) = (hasproperty(d, :mdotf) && fill!(d.mdotf.values, NaN); d)
+prime!(d::Declared{<:AbstractFlow}) = (fill!(getproperty(d, conserved_flux(d.params)).values, NaN); d)

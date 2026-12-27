@@ -1,17 +1,16 @@
 # NEW SECTION: connection loop over the face pairs of `mesh.connections`
 
-# pair(fID, pfID, cID, pcID, transform, faces, cells, φ, args...) once per face pair of `mesh`: the owning face fID
-# of cell cID, its partner face pfID of cell pcID across
+# pair(face, φ, args...) once per face pair of `mesh`, `face` its `ConnectionFace`
 function connection_loop!(pair::F, mesh, φ, args...) where F
     c = mesh.connections
-    isempty(c) || launch!(_connection_loop!, length(c), pair, mesh.faces, mesh.cells, c, (φ, args...))
+    isempty(c) || launch!(_connection_loop!, length(c), pair, mesh.faces, mesh.cells, mesh.boundary_cellsID, c, (φ, args...))
     nothing
 end
 
-@kernel inbounds=true function _connection_loop!(pair, faces, cells, c, args)
+@kernel inbounds=true function _connection_loop!(pair, faces, cells, boundary_cellsID, c, args)
     k = @index(Global)
-    fID, pfID = c.face[k], c.partner[k]
-    pair(fID, pfID, faces.ownerCells[fID][1], faces.ownerCells[pfID][1], c.transform[k], faces, cells, args...)
+    f, p = c.face[k], c.partner[k]
+    pair(ConnectionFace(faces, cells, f, p, boundary_cellsID[f], boundary_cellsID[p], c.transform[k]), args...)
 end
 
 # zero on boundary faces; a connection is an interior face
@@ -70,8 +69,8 @@ end
 @inline owner_face(faces, cells, fID) = OrientedFace(faces, cells, fID, one(Int8))
 @inline boundary_face(faces, cells, fID) = BoundaryFace(faces, fID, faces.ownerCells[fID][1], nothing)
 
-@inline function _term_pair!(fID, pfID, cID, pcID, transform, faces, cells, buf, term, partner, args)
-    v = term(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), args...)
-    _store!(buf, fID, v)
-    _store!(buf, pfID, _each(partner, v))
+@inline function _term_pair!(face, buf, term, partner, args)
+    v = term(face, args...)
+    _store!(buf, face.id, v)
+    _store!(buf, face.partner, _each(partner, v))
 end

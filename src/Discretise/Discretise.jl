@@ -16,13 +16,13 @@ using Statistics
 using XCALibre.Multithread
 using XCALibre.Multithread: stash!
 using XCALibre.Mesh
-using XCALibre.Mesh: weight_delta_e, owner_cells, check_face_groups, has_facegroup
+using XCALibre.Mesh: orthogonal_coefficient, to_owner, to_partner, displacement, across, local_index, turns, weight_delta_e, owner_cells, check_face_groups, has_facegroup
 using XCALibre.Fields
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: ddt_diagonal, ddt_source, new_volume, old_volume, old_sum, stage_value
-using XCALibre.ModelFramework: Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name
+using XCALibre.ModelFramework: Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name, turned_pairs
 import XCALibre.ModelFramework: units, to_si
 import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, reads, setup,
     begin_step!, source

@@ -33,10 +33,10 @@ update_motion!(I::SharpInterface, solver) = interpolate!(solver.model.domain, I.
 
 # the compression ϕ_c α(1 - α) along the normal of the interface
 function relative_flux!(ϕ_r, I::SharpInterface, solver)
-    (; model, mdotf) = solver
+    (; model, phif) = solver
     (; alphaf) = model.flow
     carried_fraction!(solver)
-    compression_flux!(model.domain, ϕ_r, I.∇alphaf, mdotf, I.compression)
+    compression_flux!(model.domain, ϕ_r, I.∇alphaf, phif, I.compression)
     @. ϕ_r = ϕ_r*alphaf*(1 - alphaf)
 end
 
@@ -44,7 +44,7 @@ end
 function mass_flux!(F, ::SharpInterface, solver)
     ρ1, ρ2 = map(phase -> phase.rho, values(params(solver.model.material).phases))
     αϕ = solver.α_eqn.method.fluxes
-    @. F = αϕ*(ρ1 - ρ2) + solver.mdotf*ρ2
+    @. F = αϕ*(ρ1 - ρ2) + solver.phif*ρ2
 end
 
 # κ = ∇⋅n̂ and the interface pressure on the faces, weighted by |∇α|
@@ -66,25 +66,25 @@ function interface_pressure!((; sources, face), weight, clock, mesh)
 end
 
 """
-    compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha)
+    compression_flux!(mesh, phirf, ∇alphaf, phif, C_alpha)
 
 Anti-diffusive compression face flux:
 
     phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
 """
-function compression_flux!(mesh, phirf, ∇alphaf, mdotf, C_alpha)
+function compression_flux!(mesh, phirf, ∇alphaf, phif, C_alpha)
     area = mesh.faces.area
     TF = value_type(area)
     # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
-    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, mdotf.values, area)); init=zero(TF)), mesh)
-    face_term!(mesh, phirf, _compression_flux, ∇alphaf, mdotf, TF(C_alpha), TF(phimax))
+    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, phif.values, area)); init=zero(TF)), mesh)
+    face_term!(mesh, phirf, _compression_flux, ∇alphaf, phif, TF(C_alpha), TF(phimax))
 end
 
 @inline _phi_over_S(phi, area) = abs(phi) / (area + eps(typeof(phi)))
 
-@inline function _compression_flux(face, ∇alphaf, mdotf, C_alpha, phimax)
+@inline function _compression_flux(face, ∇alphaf, phif, C_alpha, phimax)
     area, normal, f = face.area, face.normal, face.id
-    compr_speed = min(C_alpha * _phi_over_S(mdotf[f], area), phimax)
+    compr_speed = min(C_alpha * _phi_over_S(phif[f], area), phimax)
     compr_speed * (interface_normal(∇alphaf[f], face.delta) ⋅ (area * normal))
 end
 

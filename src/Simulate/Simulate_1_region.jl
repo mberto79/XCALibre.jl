@@ -76,9 +76,13 @@ The SI dimensions the field `name` (or the field `φ`) of `region` is declared w
 `nothing`.
 """
 field_units(r::Region, n::Symbol) = (s = get(r.register.declared, n, nothing); s isa FieldSpec ? s.units : nothing)
-# a constant is a value, so only a field with storage is found by identity
-field_units(r::Region, φ::AbstractField) =
-    (n = isbits(φ) ? nothing : findfirst(f -> f === φ, r.fields); isnothing(n) ? nothing : field_units(r, n))
+field_units(r::Region, φ::AbstractField) = (n = registered_name(r, φ); isnothing(n) ? nothing : field_units(r, n))
+# the name of a field of the region or one shared with it; a constant is a value, so only a field with storage is found by identity
+function registered_name(r::Region, φ)
+    isbits(φ) && return nothing
+    i = findfirst(e -> e.role === :shared && e.field === φ, r.register.entries)
+    something(findfirst(f -> f === φ, r.fields), isnothing(i) ? nothing : r.register.entries[i].name, Some(nothing))
+end
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models, sides), fields, mesh)) : numerics

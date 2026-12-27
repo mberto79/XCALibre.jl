@@ -1,13 +1,13 @@
 """
-    slab_regions(; kappa=(1.0, 100.0), on_backend=identity, float_type=Float64)
+    slab_regions(; kappa=(1.0, 100.0), refine=1, on_backend=identity, float_type=Float64)
 
 Two conducting slabs in contact, 400 K at the far end of the first and 300 K at that of the second: the `regions` of a
 `Simulation`, `a` on `0 <= x <= 0.5` and `b` on `0.5 <= x <= 0.8`, joined by an `Interface(:a => :right, :b => :left; ...)`.
-`kappa` is their conductivity (W/m/K) and `on_backend(mesh)` moves their meshes to a backend.
+`kappa` is their conductivity (W/m/K), `refine` divides the cells in each direction and `on_backend(mesh)` moves their meshes to a backend.
 """
-function slab_regions(; kappa=(1.0, 100.0), on_backend=identity, float_type=Float64)
+function slab_regions(; kappa=(1.0, 100.0), refine=1, on_backend=identity, float_type=Float64)
     TF = float_type
-    slab(x, L, n, k, hot, T, free) = (domain = on_backend(test_mesh_2d(n, 3; lengths=(L, 0.1), origin=(x, 0.0), float_type=TF));
+    slab(x, L, n, k, hot, T, free) = (domain = on_backend(test_mesh_2d(n*refine, 3refine; lengths=(L, 0.1), origin=(x, 0.0), float_type=TF));
         (Physics(; material=ConductingSolid(rho=1.0, cp=1.0, kappa=k), energy=Conduction(), domain),
         Configuration(schemes=(T=Schemes(),), solvers=(T=SolverSetup(preconditioner=Jacobi(), rtol=eps(TF)^0.75),), boundaries=(T=[Dirichlet(hot, T); Zerogradient.(free)],), initial=(T=350.0,))))
     (a=slab(0.0, 0.5, 5, kappa[1], :left, 400.0, [:bottom, :top]), b=slab(0.5, 0.3, 4, kappa[2], :right, 300.0, [:bottom, :top]))
@@ -27,20 +27,21 @@ coupled on the patches `sides`, run as a `@testset`:
 """
 function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions, sides=(:a => :right, :b => :left),
         iterations=400, rtol=1e-8)
-    run(sides) = cd(mktempdir()) do
+    run(sides, coupling) = cd(mktempdir()) do
         run!(Simulation(; regions=regions(), interfaces=(tested=Interface(sides...; law=deepcopy(law), rtol),), output=nothing,
-            coupling=Partitioned(passes=5), time=Steady(; iterations, stop_when=Converged(1e-9))))
+            coupling, time=Steady(; iterations, stop_when=Converged(1e-9))))
     end
     @testset "test_interface $(nameof(typeof(law)))" begin
         @test Simulate.coupled_fields(law) isa Tuple{Vararg{Symbol}} && Simulate.sends(law) isa Tuple{Vararg{Symbol}}
-        sim = run(sides)
+        sim = run(sides, Partitioned(passes=5))
         i = only(sim.interfaces)
         for s ∈ i.sides, c ∈ s.coupled
             _interface_checks(c.condition, mesh(s.bound))
         end
         @test sim.log.tested.imbalance[end] <= rtol
         @test all(((q, q_other),) -> isapprox(q, -q_other; rtol=10rtol, atol=floatmin()), i.fluxes)
-        turned = run(reverse(sides))
+        turned = run(reverse(sides), Monolithic(passes=5))
+        @test isempty(turned.joint) != Simulate.has_exchange(only(turned.interfaces).sides..., law)
         same(x, y) = all(map((a, b) -> isapprox(a, b; rtol=100rtol, nans=true), _arrays(x), _arrays(y)))
         @test all(sides) do (region, _)
             all(n -> same(turned[region => n], sim[region => n]), Simulate.coupled_fields(law))

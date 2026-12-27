@@ -22,21 +22,20 @@ fields(::KOmega) = (
     nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false),
 )
 
-dependencies(::Type{<:KOmega}) = (:U, :nuf)
+dependencies(::Type{<:KOmega}) = (:U, :nuf, :rho, :rhof, :mdotf)
 
 function setup(model::KOmega, state)
-    (; k, omega, nut, nutf, nuf, U, region) = state
+    (; k, omega, nut, nutf, nuf, U, rho, rhof, mdotf, region) = state
     (; beta1, alpha1, sigma_k, sigma_omega) = model
-    (; rho, rhof) = carrier(region)
     Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region)) # stored: wall functions set Pk; Dk reads ω before its solve
     ∇U = bind!(region, grad(U))
     Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
     Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
     μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
     μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
-    k_eqn = Equation(transport(region, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
-    ω_eqn = Equation(transport(region, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, rho, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
+    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
 end
 
 function update!(model::Bound{<:KOmega})

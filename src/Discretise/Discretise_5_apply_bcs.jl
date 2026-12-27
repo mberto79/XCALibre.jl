@@ -18,8 +18,9 @@ function apply_boundary_conditions!(mesh, eqn, BCs, component, time)
     # one work item per boundary cell adds its faces in face order: each matrix row and source entry
     # is written by one work item only, so the assembly does not depend on the thread count
     launch!(_cell_rows!, length(boundary_cells),
-        shared(BCs), mesh.connections, model.terms, faces, cells, boundary_cellsID,
-        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
+        shared(BCs), mesh.connections, model.terms, faces, cells, mesh.face_gDiff, boundary_cellsID,
+        boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time,
+        turned_pairs(eqn.equation))
     _dependent_rows!(dependent(BCs), model.terms, faces, boundary_cellsID, nzval, diag_nz, b, component, time)
 end
 
@@ -42,15 +43,15 @@ end
 end
 
 @kernel function _cell_rows!(
-    BCs, connections, terms, faces, cells, boundary_cellsID,
-    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time)
+    BCs, connections, terms, faces, cells, face_gDiff, boundary_cellsID,
+    boundary_cell_faces_range, boundary_cell_faces, colval, rowptr, nzval, diag_nz, b, component, time, turned)
     j = @index(Global)
     @inbounds for k ∈ boundary_cell_faces_range[j]
         fID = boundary_cell_faces[k]
         if is_paired(connections.pair, fID)
             cellID = boundary_cellsID[fID]
             s = pair_side(connections, faces, cells, boundary_cellsID, fID)
-            AP, BP = pair_rows!(terms, s, (; nzval, rowptr, colval, cellID, cells, faces, component))
+            AP, BP = pair_row!(terms, s, face_gDiff, (; nzval, rowptr, colval, cellID, turned, component))
             nzval[diag_nz[cellID]] += AP
             b[cellID] += BP
         else

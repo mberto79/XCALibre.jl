@@ -42,11 +42,10 @@ fields(::KOmegaLKE) = (
     y = FieldSpec(ScalarField; units=SI.distance, solved=false, predicted=false),
 )
 
-dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf)
+dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :rho, :rhof, :mdotf)
 
 function setup(model::KOmegaLKE, state)
-    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, U, region) = state
-    (; rho, rhof) = carrier(region)
+    (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, U, rho, rhof, mdotf, region) = state
     weighted(x) = Pointwise(*, rho, x)
     (; Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model
     @info "Initialising k-ω LKE model..."
@@ -82,11 +81,11 @@ function setup(model::KOmegaLKE, state)
     νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m)), buffer=νf))
     νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf), buffer=νf))
     νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf), buffer=νf))
-    kl_eqn = Equation(transport(region, kl) - Laplacian(Pointwise(*, rhof, νkL.result), kl) + Si(weighted(DkL), kl) == Source(weighted(PkL));
+    kl_eqn = Equation(Time(rho, kl) + Divergence(mdotf, kl) - Laplacian(Pointwise(*, rhof, νkL.result), kl) + Si(weighted(DkL), kl) == Source(weighted(PkL));
         region, relaxation=MatrixRelaxation())
-    k_eqn = Equation(transport(region, k) - Laplacian(Pointwise(*, rhof, νk.result), k) + Si(weighted(Dk), k) == Production(rho, Pk);
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(Pointwise(*, rhof, νk.result), k) + Si(weighted(Dk), k) == Production(rho, Pk);
         region, relaxation=MatrixRelaxation())
-    ω_eqn = Equation(transport(region, omega) - Laplacian(Pointwise(*, rhof, νω.result), omega) + Si(weighted(Dω), omega)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(Pointwise(*, rhof, νω.result), omega) + Si(weighted(Dω), omega)
         - Si(weighted(CD), omega) == Source(weighted(Pω)); region, relaxation=MatrixRelaxation())
     wall_distance!(region, y, model.wall_distance)
     (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,

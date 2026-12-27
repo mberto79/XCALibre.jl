@@ -44,7 +44,7 @@ function godunov_case(mesh; sst=false, iterations=30, flux=HLLC(), reconstructio
         energy=TotalEnergy(), domain=mesh)
     solvers = sst ? (k=tight(), omega=tight()) : (;)
     schemes = (U=Schemes(; gradient), p=Schemes(; gradient), T=Schemes(; gradient), (sst ? (k=Schemes(), omega=Schemes()) : (;))...)
-    config = Configuration(; algorithm=Godunov(; flux, reconstruction, pseudo_time), solvers, schemes,
+    config = Configuration(; algorithm=Godunov(; flux, reconstruction, pseudo_time=something(pseudo_time, LocalTimeStepping())), solvers, schemes,
         boundaries=godunov_bcs(sst), initial=initial(sst))
     model, config, (; time=isnothing(pseudo_time) ? Transient(scheme; dt, iterations) : Steady(; iterations, stop_when=nothing), output=nothing, workgroup=64, progress=false,
         monitors=(Forces(:cylinder; every=Iterations(5)),))

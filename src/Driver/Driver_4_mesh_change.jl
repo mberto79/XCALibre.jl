@@ -62,7 +62,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     domain === r.domain || throw(MeshChangeError(:rebind!,
         "a new domain needs its fields mapped from the old one, which is not supported yet"))
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
-    region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models; r.scheme)
+    region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models; r.scheme, values=physics_values(r.models))
     solver, log = _bind(region, run.algorithm.params, run.options, run.launch, last(marching(sim.time, pseudo_time(run.algorithm.params))))
     log = RunLog(run.log, getfield(log, :equations))
     restore_state!(solver.dt_control, checkpoint_state(run.algorithm.dt_control)) # not the clock's landed step

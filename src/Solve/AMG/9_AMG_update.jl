@@ -52,13 +52,14 @@ function _sync_workspace_hierarchy!(workspace::AMGWorkspace, hierarchy)
 end
 
 # `mesh` gives Pairwise() its face-normal pairing bias; without it equal couplings pair in cell order
-function update!(workspace::AMGWorkspace, A, solver::AMG, mesh=nothing)
+# `renew=false`: only the finest level takes the matrix
+function update!(workspace::AMGWorkspace, A, solver::AMG, mesh=nothing; renew=true)
     hierarchy = workspace.hierarchy
     hierarchy.backend = get_backend(_nzval(A))
-    return _amg_update!(hierarchy, workspace, A, solver, mesh)
+    return _amg_update!(hierarchy, workspace, A, solver, mesh; renew)
 end
 
-function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solver::AMG, _mesh)
+function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solver::AMG, _mesh; renew=true)
     if isempty(hierarchy.host_levels)
         setup_backend = _amg_setup_backend(hierarchy.backend)
         setup_matrix = _amg_setup_matrix(A, setup_backend)
@@ -76,7 +77,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
     end
 
     numeric_updates = workspace.refresh_count
-    refresh_coarse = (numeric_updates + 1) % solver.refresh == 0
+    refresh_coarse = renew && (numeric_updates + 1) % solver.refresh == 0
     if !refresh_coarse
         if hierarchy.backend isa CPU
             _sync_finest_matrix!(hierarchy, A)
@@ -85,7 +86,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
         else
             _refresh_finest_level_device!(hierarchy, A)
         end
-        workspace.refresh_count += 1
+        workspace.refresh_count += renew
         return workspace
     end
 
@@ -105,13 +106,13 @@ end
 const AMGSetup = SolverSetup{S1,S2,<:AMG} where {S1,S2}
 _solve_path(setup::AMGSetup) = setup.preconditioner
 
-function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true)
+function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fresh=true, renew=fresh)
     (; itmax, atol, rtol) = setup
     A = _A(phiEqn)
     b = _b(phiEqn, component)
     workspace = phiEqn.solver
     values = result.values
-    fresh && update!(workspace, A, solver, mesh)
+    fresh && update!(workspace, A, solver, mesh; renew)
     apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
     x = workspace.solution
     copyto!(x, values)
@@ -187,14 +188,14 @@ function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, 
     return workspace
 end
 
-function _amg_update!(hierarchy::MatrixFreeHierarchy, workspace::AMGWorkspace, A, solver::AMG, mesh)
+function _amg_update!(hierarchy::MatrixFreeHierarchy, workspace::AMGWorkspace, A, solver::AMG, mesh; renew=true)
     if isempty(hierarchy.levels) || hierarchy.nrows != _m(A) || hierarchy.nnz != length(_nzval(A))
         return _build_matrix_free_workspace!(workspace, A, solver, mesh)
     end
-    refresh_coarse = (workspace.refresh_count + 1) % solver.refresh == 0
+    refresh_coarse = renew && (workspace.refresh_count + 1) % solver.refresh == 0
     refresh_matrix_free_hierarchy!(hierarchy, hierarchy.refresh_plan[], A;
                                    omega_nominal=_matrix_free_omega(solver.smoother), coarse=refresh_coarse)
-    workspace.refresh_count += 1
+    workspace.refresh_count += renew
     return workspace
 end
 

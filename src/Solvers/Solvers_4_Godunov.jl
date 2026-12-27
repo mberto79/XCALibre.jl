@@ -34,7 +34,7 @@ the case sets how the state advances:
   of the `outer_loops` is a linearised solve of [ρ, ρU, ρE] with the settings `solvers.W` (a Krylov solver with `Jacobi()`).
 - `Steady(iterations=n)`: marched to the steady state with `pseudo_time`, each cell with its own step ([`LocalTimeStepping`](@ref)).
 """
-@kwdef struct Godunov{F,R,T} <: AbstractAlgorithm
+@kwdef struct Godunov{F,R,T<:LocalTimeStepping} <: AbstractAlgorithm
     flux::F = Rusanov()
     reconstruction::R = Upwind()
     pseudo_time::T = LocalTimeStepping()
@@ -130,7 +130,6 @@ function start!(solver::Bound{<:Godunov})
     end
 
     face_values!(solver, solver.region.clock.time)
-    prime_face_nut!(model, solver.config.boundaries, solver.region.clock.time)
     derived!(solver)
     gradients!(solver)
     nothing
@@ -175,12 +174,9 @@ function face_values!(solver, time)
     (; T, Tf) = model.energy
     bcs = solver.config.boundaries
     mesh = model.domain
-    interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, bcs.U, time)
-    interpolate!(mesh, pf, p)
-    correct_boundaries!(mesh, pf, p, bcs.p, time)
-    interpolate!(mesh, Tf, T)
-    correct_boundaries!(mesh, Tf, T, bcs.T, time)
+    interpolate!(mesh, Uf, U, bcs.U, time)
+    interpolate!(mesh, pf, p, bcs.p, time)
+    interpolate!(mesh, Tf, T, bcs.T, time)
     interpolate!(mesh, rhof, rho)
     flux!(mesh, mdotf, Uf, rhof)
 end

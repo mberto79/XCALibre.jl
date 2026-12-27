@@ -26,9 +26,9 @@ solve!(e::Equation{<:AbstractVectorField}, source::AbstractSourceTerm; reference
 
 function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     _keep_start!(e.method.relaxation, e.unknown)
-    stats = _pass!(e, extra, reference)
+    stats = _pass!(e, extra, reference, _renews(e))
     for _ ∈ 1:e.method.correctors
-        stats = _pass!(e, extra, reference)
+        stats = _pass!(e, extra, reference, false)
     end
     finish_solve!(e)
     stats
@@ -47,12 +47,21 @@ _keep_start!(r::FieldRelaxation, φ) = (r.start .= φ.values; nothing)
 _note_solve!(relaxation) = nothing
 _note_solve!(r::FieldRelaxation) = (r.solved = true; nothing)
 
+# a diffusion matrix changes little within a stage of a step, and by the weights of the scheme between stages: its
+# preconditioner is made at the first solve of a stage, and at each solve where the clock stands still
+function _renews(e)
+    (; step, time) = e.clock
+    kept = step > 0 && e.state.prepared == time && all(t -> _kind(t) ∈ (:Time, :Laplacian), e.eqn.model.terms)
+    e.state.prepared = time
+    !kept
+end
+
 # one linear solve, kept in the history: a pressure equation with correctors makes several
-function _pass!(e, extra, reference)
+function _pass!(e, extra, reference, renew)
     t0 = device_time(e.unknown)
     _keep_reference!(e)
     assemble_system!(e, extra; reference)
-    stats = _stats(_linear_solve!(e, e.unknown, nothing), e, t0)
+    stats = _stats(_linear_solve!(e, e.unknown, nothing; renew), e, t0)
     _keep!(e.state, (stats,))
     stats
 end

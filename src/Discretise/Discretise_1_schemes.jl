@@ -160,8 +160,8 @@ struct CellGradient end
 @doc raw"""
     face_weights(scheme::ConvectionScheme, face, flux) -> (wP, wN)
 
-Required for every convection scheme. The implicit weights of the cell `P` and its neighbour `N`
-in the face value, ``\phi_f = w_P \phi_P + w_N \phi_N``, for the flux `flux` leaving `P`. The matrix
+The implicit weights of the cell `P` and its neighbour `N` in the face value, required for every
+convection scheme: ``\phi_f = w_P \phi_P + w_N \phi_N``, for the flux `flux` leaving `P`. The matrix
 row of `P` gets ``\dot{m} w_P`` on the diagonal and ``\dot{m} w_N`` in column `N`. `face` is seen from
 `P`: `face.weight` (linear weight of `P`), `face.dP`, `face.dN` (face centre minus cell centre),
 `face.dPN` (``\mathbf{x}_N - \mathbf{x}_P``), `face.normal` (out of `P`), `face.area`.

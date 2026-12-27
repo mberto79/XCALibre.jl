@@ -32,7 +32,7 @@ region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
     sim = run!(bound(heat(TB)))
     # the solves stop at rtol 1e-8
     ref = on_backend(tb -> tb === TB ? temperature(TB, sim) : temperature(tb, run!(bound(heat(tb)))); rtol=1e-6)
-    @test sim.status === :max_iterations && sim.clock.step == sim.clock.taken == 20 && sim.clock.time ≈ 2.0
+    @test sim.status === :max_iterations && sim.clock.step == sim.state.taken == 20 && sim.clock.time ≈ 2.0
     @test length(sim.log.T.initial_residual) == 20
     s = run_summary(sim)
     @test s.status === :max_iterations && s.iterations == 20 && haskey(s.residuals, :T)
@@ -252,6 +252,14 @@ if TB.name === :cpu
         finish!(sim)
     end
 
+    @testset "a steady run of a region in pseudo-time and one without a time derivative" begin
+        solid, c = slab_regions().a
+        regions = (fluid=godunov(TB; iterations=1)[1:2],
+            solid=(solid, Configuration(; c.schemes, c.solvers, c.initial, boundaries=(T=[c.boundaries.T; Zerogradient(:right)],))))
+        sim = run!(Simulation(; regions, time=Steady(iterations=2, stop_when=nothing), output=nothing))
+        @test sim.regions.solid.scheme isa SteadyState && all(≈(400.0), sim[:solid => :T].values) && sim.clock.step == 2
+    end
+
     @testset "algorithm contract" begin
         mesh = test_mesh_2d(4, 4)
         region(scheme=SteadyState()) = Region(:main, mesh, Clock(), (;), nothing; scheme)
@@ -321,7 +329,8 @@ if TB.name === :cpu
         nut = [DirichletFunction(:left, (c, t, i) -> 2t), Extrapolated(:right), Dirichlet(:bottom, 0.0), Symmetry(:top)]
         sim = Simulation(model, with_boundaries(c; nut); kw...)
         bcs = sim.region.numerics.boundaries
-        XCALibre.Solvers.prime_face_nut!(sim.region.models, bcs, 1.5)
+        sim.clock.time = 1.5
+        XCALibre.ModelFramework.start!(only(m for m ∈ sim.runs[1].algorithm.models if m.params isa KOmega))
         @test all(==(3.0), Array(sim[:nutf].values)[collect(patch_faces(bcs.nut[1]))])
     end
 

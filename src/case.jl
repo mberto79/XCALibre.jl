@@ -213,7 +213,7 @@ function bind_region(name, model, given::Configuration, clock, sides; time, outp
     settings(what) = Settings(what, getproperty(given, what); alias=_solved_names(model))
     numerics = Configuration(; algorithm, schemes=settings(:schemes), solvers=settings(:solvers), boundaries)
     region = Region(name, model.domain, clock, ModelPhysics.physics_fields(model), numerics, model;
-        scheme=first(marching(time, pseudo_time(algorithm))), sides)
+        scheme=first(marching(time, pseudo_time(algorithm))), sides, values=ModelPhysics.physics_values(model))
     foreach(s -> s.bound = region, sides)
     flow = params(model.flow)
     flow === nothing || ModelPhysics.prescribed(flow) || for (n, spec) ∈ pairs(ModelFramework.fields(flow)) # a solved flow is no region model yet

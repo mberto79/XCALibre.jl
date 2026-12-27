@@ -4,9 +4,7 @@ using XCALibre
 # using CUDA # Uncomment to run on NVIDIA GPUs
 # using AMDGPU # Uncomment to run on AMD GPUs
 # using JLD2 # Uncomment to save objects
-using ThreadPinning
-
-pinthreads(:cores)
+# using ThreadPinning; pinthreads(:cores) # Uncomment to pin the threads to cores
 
 # Step 1. Define mesh
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
@@ -36,9 +34,7 @@ Re = velocity[1]*0.1/nu
 
 model = Physics(
     flow = Incompressible(), material = Newtonian(nu = nu),
-    turbulence = Laminar(),
-    # turbulence = Smagorinsky(),
-    # turbulence = KEquation(),
+    turbulence = KEquation(), # Smagorinsky() and WALE() take no entries for k
     domain = mesh_dev
 )
 
@@ -74,7 +70,7 @@ BCs = (
 divScheme = Linear() # or Upwind()
 schemes = (
     U = Schemes(divergence=divScheme, gradient=Gauss()),
-    p = Schemes(divergence=divScheme, gradient=Gauss()),
+    p = Schemes(gradient=Gauss()),
     k = Schemes(divergence=divScheme, gradient=Gauss())
 )
 
@@ -98,10 +94,10 @@ solvers = (
 # Step 8. Specify how the case advances
 time = Transient(dt=δt, iterations=500)
 
-# Step 9. Construct Configuration object (initial guess; an LES model with k adds k = k_inlet)
+# Step 9. Construct Configuration object (initial guess)
 initial_velocity = [0.0, 0.0, 0.0]
 config = Configuration(
-    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = initial_velocity, p = 0.0), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
+    solvers=solvers, schemes=schemes, boundaries=BCs, initial = (U = initial_velocity, p = 0.0, k = k_inlet), algorithm = PISO(ncorrectors = 0, inner_loops = 2))
 
 # Step 11. Run simulation to compile
 sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100), format = OpenFOAM()), workgroup = workgroup));

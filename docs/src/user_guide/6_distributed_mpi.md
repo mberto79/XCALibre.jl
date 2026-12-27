@@ -639,8 +639,11 @@ again after any of those.
 
 In SIMPLE, the pressure matrix keeps a fixed sparsity pattern while its coefficients change
 slightly from one outer iteration to the next. Rebuilding the whole AMG hierarchy for every solve
-is expensive, so both preconditioners avoid it, in different ways:
+is expensive, so it is avoided in different ways:
 
+- Within a time step the matrix of an equation of diffusion alone, such as the pressure of `PISO`, changes little: a
+  multigrid preconditioner is made at the first solve of the step (of each stage of `TRBDF2` and `ESDIRK`) and kept for the
+  others, which count as one below.
 - `AMG(refresh = N)` builds the aggregation and interpolation once (the sparsity pattern never
   changes), holds the preconditioner for `N` solves and then recomputes its coarse operators and
   smoothers from the current matrix (default `5`; `1` updates every solve).

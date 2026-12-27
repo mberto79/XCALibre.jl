@@ -120,10 +120,10 @@ GC.gc()
 sim = run!(Simulation(model, config; time = time, output = Output(every = Iterations(100)), workgroup = workgroup)) # 9.39k allocs
 
 Rx, Ry, Rp = sim.log.Ux.initial_residual, sim.log.Uy.initial_residual, sim.log.p.initial_residual
-Re = sim.log.he.initial_residual
+Re = sim.log.T.initial_residual
 using Plots
 plot(; xlims=(0,1000))
 plot!(1:length(Rx), Rx, yscale=:log10, label="Ux")
 plot!(1:length(Ry), Ry, yscale=:log10, label="Uy")
 plot!(1:length(Rp), Rp, yscale=:log10, label="p")
-plot!(1:length(Re), Re, yscale=:log10, label="h")
+plot!(1:length(Re), Re, yscale=:log10, label="T")

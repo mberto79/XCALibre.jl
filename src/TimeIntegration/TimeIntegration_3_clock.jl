@@ -4,8 +4,8 @@ export Clock, StepData
     Clock(T=Float64; time=0, dt=0, step=0)
 
 The time of a run, shared by its regions: `time`, `dt` and `dt_prev`; `step`, the time step or the outer iteration of a
-steady run (it continues after a restart); `taken`, the steps taken in this run (0 before the first); `history`, the
-valid old levels the driver keeps (a new run continues them). While a midpoint or multi-stage scheme solves, `time` is
+steady run (it continues after a restart); `history`, the valid old levels the driver keeps (a new run continues
+them). While a midpoint or multi-stage scheme solves, `time` is
 that of its solve inside the step.
 """
 mutable struct Clock{T<:Real}
@@ -13,17 +13,15 @@ mutable struct Clock{T<:Real}
     dt::T
     dt_prev::T
     step::Int
-    taken::Int
     history::Int
 end
-Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real = Clock{T}(T(time), T(dt), T(dt), step, 0, 0)
+Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real = Clock{T}(T(time), T(dt), T(dt), step, 0)
 
 """
     StepData(clock::Clock)
 
 The isbits copy of a `Clock` that kernels receive; `rdt` is `1/dt` (zero when `dt` is zero); `history`, the valid old
-levels; `t_eval`, the time at which the time scheme solves. A new time or time step changes values only, so nothing
-recompiles.
+levels. A new time or time step changes values only, so nothing recompiles.
 """
 struct StepData{T<:Real}
     time::T
@@ -31,12 +29,10 @@ struct StepData{T<:Real}
     rdt::T
     dt_prev::T
     step::Int
-    taken::Int
     history::Int
-    t_eval::T
 end
 StepData(c::Clock{T}) where T = StepData{T}(c.time, c.dt,
-    iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.taken, c.history, c.time)
+    iszero(c.dt) ? zero(T) : one(T)/c.dt, c.dt_prev, c.step, c.history)
 
 # the step `dt` from `time` shortened to land on `target`: the rest of the way when `dt` reaches it, half of
 # it when two steps would (no sliver step); a per-cell array of steps is kept

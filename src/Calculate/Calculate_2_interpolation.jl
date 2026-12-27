@@ -44,11 +44,7 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
-function interpolate!(v::FaceView)
-    _face_values!(v.mesh, v.result, v.field, Linear(), nothing, nothing)
-    correct_boundaries!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
-    nothing
-end
+interpolate!(v::FaceView) = interpolate!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
 
 Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
 
@@ -90,6 +86,7 @@ end
 
 """
     interpolate!(mesh, φf, φ)
+    interpolate!(mesh, φf, φ, bcs, time)
     interpolate!(mesh, φf, φ, scheme, flux; grad=nothing)
     interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
 
@@ -97,9 +94,13 @@ Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` gi
 `scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
 the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
 `requires` it. Interior faces and the face pairs of `mesh.connections` take the scheme's value. Boundary
-faces take the values of `bcs` at `time`, or the cell value without them. `interpolate!(mesh, φf, φ)` is linear.
+faces take the values of `bcs` at `time`, or the cell value without them. Without a scheme it is linear.
 """
 interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing)
+function interpolate!(mesh::AbstractMesh, phif, phi, bcs::Union{Tuple,Nothing,Pointwise}, time)
+    _face_values!(mesh, phif, phi, Linear(), nothing, nothing)
+    correct_boundaries!(mesh, phif, phi, bcs, time)
+end
 # the face value of a constant is the constant, set at bind
 interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing

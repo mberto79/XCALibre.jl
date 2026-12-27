@@ -108,10 +108,11 @@ _laplacian_scheme(s) = _scheme(s)
 
 
 # (initial, final residual, iterations, converged); both residuals in the outer normalisation, the
-# initial one of x₀ independent of the solve; `fresh=false`: the matrix is that of the last solve
-function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; fresh=true)
+# initial one of x₀ independent of the solve; `fresh=false`: the matrix is that of the last solve; `renew=false`: the
+# preconditioner is kept although the matrix may have changed
+function solve_system!(mesh, phiEqn::ModelEquation, setup, result, component; fresh=true, renew=fresh)
     res = residual(phiEqn, component)
-    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh)
+    iterations, converged = _solve_system!(_solve_path(setup), mesh, phiEqn, setup, result, component; fresh, renew)
     res, residual(phiEqn, component), iterations, converged
 end
 
@@ -130,7 +131,7 @@ end
 # AMG owns the outer iteration in every precision (AMG/9_AMG_update.jl); otherwise the precision picks the path
 _solve_path(setup) = setup.precision
 
-function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; fresh=true)
+function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; kw...)
 
     precon = phiEqn.preconditioner
     solver = phiEqn.solver
@@ -177,7 +178,7 @@ function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
     iterations, _krylov_converged(solver)
 end
 
-function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; fresh=true)
+function _solve_system!(::AbstractMixedPrecision, mesh, phiEqn, setup, result, component; kw...)
     (; values) = result
     A = _A(phiEqn)
     b = _b(phiEqn, component)

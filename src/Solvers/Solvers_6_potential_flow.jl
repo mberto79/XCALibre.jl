@@ -43,8 +43,7 @@ function potential_flow!(
     residual = solve!(Phi_eqn; reference).initial_residual
     add_flux!(phif, Phi_eqn; fixed=boundaries.U)
     reconstruct!(mesh, U, phif)
-    interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, boundaries.U, time_value)
+    interpolate!(mesh, Uf, U, boundaries.U, time_value)
 
     return (; residual, flux=phif, potential=Phi)
 end

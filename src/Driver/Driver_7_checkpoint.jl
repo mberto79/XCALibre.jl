@@ -65,7 +65,7 @@ end
 # the run ends: a run that can be resumed keeps its last step
 function _final_checkpoint!(sim)
     ck = sim.checkpoint
-    ck === nothing || sim.clock.taken == 0 || ck.last_step == sim.clock.step ||
+    ck === nothing || sim.state.taken == 0 || ck.last_step == sim.clock.step ||
         sim.status ∈ (:non_finite, :error, :diverged) || write_checkpoint(sim)
     nothing
 end
@@ -229,7 +229,10 @@ end
 function _numerics(@nospecialize(r))
     n = r.region.numerics
     d = Dict{String,String}("algorithm" => repr(r.algorithm.params))
-    isnothing(n) || foreach(p -> foreach(((k, v),) -> d["$p.$k"] = repr(v), pairs(given(getproperty(n, p)))), (:schemes, :solvers))
+    for p ∈ (:schemes, :solvers) # a region of one's own may hold other numerics
+        entries = hasproperty(n, p) ? given(getproperty(n, p)) : nothing
+        entries isa NamedTuple && foreach(((k, v),) -> d["$p.$k"] = repr(v), pairs(entries))
+    end
     d
 end
 

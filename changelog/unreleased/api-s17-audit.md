@@ -37,3 +37,8 @@
 * fixed: implicit `Godunov` steps take the source of every momentum component in their matrix; a `Bounded` scheme no longer changes the mass flux of `VOFPISO` at a boundary.
 * added: every condition of a scalar for the temperature of compressible flows, `Neumann`, `NeumannFunction`, `DirichletFunction`, `InletOutlet` and `Robin` included.
 * fixed: convection schemes with a gradient or a limiter keep their order across periodic patches, where they fell back to upwind.
+* changed: the solves of one time step of a diffusion equation, such as the pressure of `PISO`, share a preconditioner: up to twice as fast on a GPU with `AMG()`.
+* fixed: `outer_loops` of a film case repeats the pass within a time step until height and velocity agree; it was limited to one.
+* fixed: a boundary condition can read the named values and patch data of a model of its region.
+* fixed: averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
+* breaking: `using XCALibre` exports the names of a case and of the extension points only; internal ones are read with `using XCALibre.Mesh: ...`. The operator `→` is `ModelEquation(model, eqn)`.

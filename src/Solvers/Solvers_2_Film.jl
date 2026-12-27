@@ -18,8 +18,6 @@ built_on(::Type{<:FilmPISO}) = :flow
 accepts(::Type{<:FilmPISO}, flow) = flow isa EFM
 default_algorithm(::EFM, ::Transient) = FilmPISO()
 supports(::Type{<:FilmPISO}, ::SteadyState) = false
-# each pass copies h to its old level and sets the time step
-max_outer_loops(::Type{<:FilmPISO}) = 1
 closes_pass(::Type{<:FilmPISO}) = true
 # the wetting field is written after the film's fields
 output_fields(solver::Bound{<:FilmPISO}, fields) = [fields; :w => solver.w]
@@ -119,23 +117,37 @@ function setup(algorithm::FilmPISO, state)
     Base.structdiff(film, (; film.region))
 end
 # the wetting, pressures and fluxes of the thickness and velocity
-function film_state!((; model, config, region, U, h, Uf, hf, coeffs, rho, phif_U, filmVelocityFlux, phif, profile_factor, mdotf,
-        P_hydrf, P_surface, hface, Δh, w, wf, wcf, gNormalf, internal_BCs, wetting_mode))
-    mesh, boundaries, time = model.domain, config.boundaries, region.clock.time
+film_state!(film) = (thickness_state!(film); film_velocity_flux!(film, film.U))
+
+# the wetting and the pressures of the thickness
+function thickness_state!((; model, region, h, coeffs, rho, P_hydrf, P_surface, hface, Δh, w, wf, wcf, gNormalf, internal_BCs, wetting_mode))
+    mesh = model.domain
     nonnegative!(h)
-    update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time)
+    update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, region.clock.time)
     capillary_wetting!(mesh, wcf, w, wf)
     film_pressures!(P_hydrf, P_surface, Δh, hface, rho.values[1], coeffs.sigma, gNormalf)
-    update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf,
-        boundaries.U, boundaries.h, time, phif_U, profile_factor)
 end
-courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
-time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs, s.params.max_capillary_courant),)
 
-function start!(solver::Bound{<:FilmPISO})
-    (; nu_h, nu, h, h_floor, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw,
-        gravityTangent, rho) = solver
-    film_state!(solver)
+# the flux h_f u⋅S of the film moving at `u`, by its volume flux u⋅S, and that of its momentum
+function film_velocity_flux!((; model, config, region, Uf, hf, phif_U, filmVelocityFlux, phif, profile_factor, mdotf, w, wf), u)
+    mesh, boundaries = model.domain, config.boundaries
+    interpolate!(mesh, Uf, u, boundaries.U, region.clock.time)
+    flux!(mesh, mdotf, Uf)
+    map_patches!((bc, F, f) -> admitted_flux(bc, F), mdotf, boundaries.h, mesh)
+    wetted_flux!(mesh, filmVelocityFlux, mdotf, w, wf)
+    @. phif = filmVelocityFlux*hf
+    @. phif_U = profile_factor*phif
+end
+
+# the flux of H/a_P along the surface
+function predicted_film_flux!(solver)
+    @. solver.tempU = tangential(solver.m.H, solver.surfaceNormal)
+    film_velocity_flux!(solver, solver.tempU)
+end
+
+# the forces of the next momentum solve, and its friction 3ν/h
+function film_forces!(solver)
+    (; nu_h, nu, h, h_floor, coeffs, PLf, P_hydrf, P_surff, Pg, ∇PL, ∇w, Ph, h∇PL, τθw, gravityTangent, rho) = solver
     @. nu_h = 3*nu/max(h, h_floor)
     @. PLf = Pg - P_hydrf - P_surff
     grad!(∇PL)
@@ -143,76 +155,40 @@ function start!(solver::Bound{<:FilmPISO})
     film_forces!(Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho.values[1])
 end
 
+courant_criteria(s::Bound{<:FilmPISO}) = (ConvectiveCo(), FilmCo(s.phif, s.hf, s.coeffs.h_crit))
+time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.capillaryDtFaces, s.hf, s.wf, s.rho.values[1], s.coeffs, s.params.max_capillary_courant),)
+
+start!(solver::Bound{<:FilmPISO}) = (film_state!(solver); film_forces!(solver))
+
 function iterate!(solver::Bound{<:FilmPISO})
-    (; model, config, U, h, Uf, hf, coeffs, rho, nu, U_eqn, h_eqn, phif_U, nu_h, h∇PL, Ph, τθw,
-        filmVelocityFlux, Df, phif, profile_factor, mdotf, filmSurfaceFlux,
-        divSurfaceFlux, PLf, ∇PL, P_hydrf, P_surf, P_surff, ∇P_hydr, ∇P_surf, tempU, hface, Δh, P_surface,
-        w, wf, wcf, m, surfaceNormal, gravityTangent, gNormalf, internal_BCs, ∇w,
-        wetting_mode, h_floor, Pg) = solver
+    (; U, h, U_eqn, h_eqn, phif_U, h∇PL, phif, profile_factor, filmSurfaceFlux, divSurfaceFlux, ∇P_hydr, ∇P_surf, w, wf, m,
+        surfaceNormal, config, rho) = solver
     (; inner_loops) = solver.params
-    mesh = model.domain
-    (; boundaries) = config
-    time = solver.region.clock.time
-    ρ = rho.values[1]
-    Hv, r, rf = m.H, m.r, m.rf
 
     solve!(U_eqn, -Source(h∇PL)) # H/a_P without the pressure force: the correctors add it
     @. U = tangential(U, surfaceNormal)
-
     eliminate!(m)
 
     for i ∈ 1:inner_loops
-        # PISO corrector: H is built from the velocity corrected in the previous loop
-        # (the predictor in the first loop), so that a converged step satisfies the
-        # discrete momentum equation independently of Δt.
-        H!(Hv, U_eqn)
-
-        @. tempU = tangential(Hv, surfaceNormal)
-        update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
-            boundaries.U, boundaries.h, time, phif_U, profile_factor
-        )
-
-        film_diffusivity!(Df, rf, hf, wcf, gNormalf, boundaries.U, mesh)
-        surface_tension_flux!(filmSurfaceFlux, NormalGradient(P_surface), rf, hf, w, wf, filmVelocityFlux, boundaries.h, ρ, mesh)
-        zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, mesh)
+        H!(m.H, U_eqn) # of the velocity corrected in the previous loop: a converged step does not depend on Δt
+        predicted_film_flux!(solver)
+        film_diffusivity!(solver)
+        surface_tension_flux!(solver)
         div!(divSurfaceFlux)
-
         solve!(h_eqn)
-        relax!(h_eqn; final=i == inner_loops)
+        relax!(h_eqn; final=last_pass(solver) && i == inner_loops)
 
-        nonnegative!(h)
-        update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time)
-        capillary_wetting!(mesh, wcf, w, wf)
-
-        film_pressures!(P_hydrf, P_surface, Δh, hface, ρ, coeffs.sigma, gNormalf)
-        film_diffusivity!(Df, rf, hf, wcf, gNormalf, boundaries.U, mesh)
-
-        correct_film_velocity!(U, Hv, h, ∇P_hydr, ∇P_surf, r, ρ, surfaceNormal)
-        @. tempU = tangential(Hv, surfaceNormal)
-        update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, tempU, hf, w, wf,
-            boundaries.U, boundaries.h, time, phif_U, profile_factor
-        )
-        surface_tension_flux!(filmSurfaceFlux, NormalGradient(P_surface), rf, hf, w, wf, filmVelocityFlux, boundaries.h, ρ, mesh)
-        zero_film_correction_flux!(filmSurfaceFlux, boundaries.U, mesh)
-        film_flux!(phif, filmSurfaceFlux, h_eqn, w, wf, boundaries.h)
+        thickness_state!(solver)
+        film_diffusivity!(solver)
+        correct_film_velocity!(U, m.H, h, ∇P_hydr, ∇P_surf, m.r, rho.values[1], surfaceNormal)
+        predicted_film_flux!(solver)
+        surface_tension_flux!(solver)
+        film_flux!(phif, filmSurfaceFlux, h_eqn, w, wf, config.boundaries.h)
     end
 
-    @. nu_h = 3*nu/max(h, h_floor)
-    @. PLf = Pg - P_hydrf - P_surff
-
-    grad!(∇PL)
-
-    update_wetting_fields!(mesh, w, wf, h, internal_BCs.w, coeffs.h_crit, wetting_mode, time)
-    capillary_wetting!(mesh, wcf, w, wf)
-
     @. U = U*w
-
-    # Momentum is convected by the final conservative film flux (the h-equation flux
-    # of the last inner loop), not by a flux rebuilt from H/a_P.
-    @. phif_U = profile_factor*phif
-
-    grad!(∇w)
-    film_forces!(Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, ρ)
+    @. phif_U = profile_factor*phif # momentum is convected by the conservative flux of the thickness equation
+    film_forces!(solver)
 end
 
 # NEW SECTION: film geometry and fields
@@ -255,19 +231,7 @@ function film_pressures!(P_hydrf, P_surface, Δh, hface, rho, σ, gNormalf)
     @. P_hydrf = rho*hface*gNormalf
 end
 
-function update_film_fluxes!(mesh, phif, filmVelocityFlux, mdotf, Uf, U, hf, w, wf, UBCs, hBCs, time, scaledFlux, scale)
-    interpolate!(mesh, Uf, U)
-    correct_boundaries!(mesh, Uf, U, UBCs, time)
-    flux!(mesh, mdotf, Uf)
-    map_patches!((bc, F, f) -> admitted_flux(bc, F), mdotf, hBCs, mesh)
-    wetted_flux!(mesh, filmVelocityFlux, mdotf, w, wf)
-    foreach_face(phif) do f
-        F = filmVelocityFlux[f]*hf[f]
-        phif[f] = F
-        scaledFlux[f] = scale*F
-    end
-end
-
+# the driving forces of the film: gravity, the pressures and the contact line
 function film_forces!(Ph, h∇PL, τθw, h, ∇PL, ∇w, gravityTangent, coeffs, rho)
     contact_line_scale = coeffs.beta * coeffs.sigma / rho * (1 - cosd(coeffs.theta_m))
     h_crit = coeffs.h_crit
@@ -288,8 +252,7 @@ function update_wetting_fields!(mesh, w, wf, h, wBCs, h_crit, wetting_mode, time
     foreach_cell(w) do i
         w[i] = wetting(wetting_mode, h[i], h_crit)
     end
-    interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, wBCs, time)
+    interpolate!(mesh, wf, w, wBCs, time)
     @. wf = clamp(wf, zero(wf), one(wf))
 end
 
@@ -327,17 +290,20 @@ nonnegative!(h) = @. h = ifelse(h < zero(h), zero(h), h)
 @inline fixes_normal_velocity(bc) = false
 zero_film_correction_flux!(F, UBCs, mesh) = map_patches!((bc, Ff, f) -> fixes_normal_velocity(bc) ? zero(Ff) : Ff, F, UBCs, mesh)
 
-# the gravity diffusivity -rD_f h_f² w_f (G·n_f)
-function film_diffusivity!(Df, rDf, hf, wcf, gNormalf, UBCs, mesh)
-    @. Df = -rDf*hf^2*wcf*gNormalf
-    zero_film_correction_flux!(Df, UBCs, mesh)
+# the gravity diffusivity -r_f h_f² w_f (G·n_f)
+function film_diffusivity!((; Df, m, hf, wcf, gNormalf, model, config))
+    @. Df = -m.rf*hf^2*wcf*gNormalf
+    zero_film_correction_flux!(Df, config.boundaries.U, model.domain)
 end
 
-# the surface-tension flux rD_f h_f² w_f A ∂P_surf/∂n / ρ, wetted by donor and limited where h is fixed
-function surface_tension_flux!(F, ∂P∂n, rDf, hf, w, wf, filmVelocityFlux, hBCs, rho, mesh)
-    @. F = rDf*hf^2*wf*∂P∂n/rho
+# the surface-tension flux r_f h_f² w_f A ∂P_surf/∂n / ρ, wetted by donor and limited where h is fixed
+function surface_tension_flux!((; filmSurfaceFlux, m, hf, w, wf, filmVelocityFlux, P_surface, rho, model, config))
+    mesh, (; U, h) = model.domain, config.boundaries
+    F, ∂P∂n, ρ = filmSurfaceFlux, NormalGradient(P_surface), rho.values[1]
+    @. F = m.rf*hf^2*wf*∂P∂n/ρ
     wetted_flux!(mesh, F, F, w, wf)
-    map_patches!((bc, F, f) -> limit_correction(bc, F, filmVelocityFlux[f]), F, hBCs, mesh)
+    map_patches!((bc, F, f) -> limit_correction(bc, F, filmVelocityFlux[f]), F, h, mesh)
+    zero_film_correction_flux!(F, U, mesh)
 end
 
 # the conservative film flux: surface tension, and the convection and gravity diffusion of the h equation

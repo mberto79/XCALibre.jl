@@ -57,7 +57,8 @@ with_values(A::SPARSEGPU, nzval) = SPARSEGPU{eltype(nzval),eltype(A.rowPtr)}(A.r
     A.nzVal, A.colVal, A.rowPtr
 end
 
-import XCALibre.Solve: _m, _n, update_preconditioner!, _amg_setup_backend, _amg_setup_matrix
+using XCALibre.Multithread: SparseXCSR
+import XCALibre.Solve: Preconditioner, DILUprecon, _m, _n, update_preconditioner!, _amg_setup_backend, _amg_setup_matrix
 
 function sparse_array_deconstructor_preconditioners(arr::SPARSEGPU)
     (; colVal, rowPtr, nzVal, dims) = arr
@@ -94,7 +95,7 @@ Preconditioner{DILU}(Agpu::SPARSEGPU{F,I}) where {F,I} = begin
     D = zeros(F, m)
     Di = zeros(I, m)
     XCALibre.Solve.diagonal_indices!(Di, A)
-    S = XCALibre.Solve.DILUprecon(A, D, Di)
+    S = DILUprecon(A, D, Di)
     P = S
     Preconditioner{DILU,typeof(Agpu),typeof(P),typeof(S)}(Agpu,P,S)
 end

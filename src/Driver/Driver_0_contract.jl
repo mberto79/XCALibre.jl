@@ -170,19 +170,17 @@ restart_flux(::Bound{ModelLoop}) = nothing
 
 # NEW SECTION: binding models
 
-# the models of a region (today's Physics: its turbulence and energy models)
+# the models of a region
 region_models(::Nothing) = ()
 
-# a model bound on `region`: its declared fields (the region's, else allocated) and inputs by name, then what its setup
+# a model bound on `region`: what it declares (held by the region, else allocated) and its inputs by name, then what its setup
 # returns; under a time scheme with a predictor the driver predicts the fields it declares predicted
 function bind_model(model, region)
     own = fields(model)
     for (n, spec) ∈ pairs(own)
         declare!(region, n, spec, model)
     end
-    mine = NamedTuple{keys(own)}(map(n -> haskey(region.fields, n) ? region.fields[n] : allocate(own[n], domain(region)), keys(own)))
-    # a named value or patch field is no field of the region: read by name all the same
-    foreach(n -> haskey(region.fields, n) || share!(region, n, mine[n]), keys(own))
+    mine = NamedTuple{keys(own)}(map(n -> @something(lookup(region, n), share!(region, n, allocate(own[n], domain(region)))), keys(own)))
     deps = map(d -> _dependency(d, region, model), reads(model))
     foreach((f, spec) -> _predicted(spec) && extrapolated!(region.history, f, spec.range), mine, own)
     mine = local_names(model, mine)

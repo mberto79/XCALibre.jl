@@ -1,5 +1,5 @@
 # Runs every script of examples/ for one iteration on the CPU: a change of the API that leaves an example behind fails here.
-#   julia --project=test test/examples.jl [part of a name...]
+# XCAL_EXAMPLES=part,of,names selects some.
 using XCALibre, Test
 
 const EXAMPLES = pkgdir(XCALibre, "examples")
@@ -34,7 +34,7 @@ scripts(names) = [f for f ∈ [readdir(EXAMPLES); joinpath.("transient_verificat
     (isempty(names) || any(n -> occursin(n, f), names))]
 
 @testset "examples run" verbose=true begin
-    for file ∈ scripts(ARGS)
+    for file ∈ scripts(split(get(ENV, "XCAL_EXAMPLES", ""), ','; keepempty=false))
         @testset "$file" begin
             t = @elapsed @test run_example(file)
             println(rpad(file, 50), round(t; digits=1), " s"); flush(stdout)

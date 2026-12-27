@@ -70,7 +70,6 @@ BCs = (
 schemes = (
     U = Schemes(divergence=Linear()),
     p = Schemes(),
-    T = Schemes(divergence=Linear()),
     k = Schemes(divergence=Upwind()),
     omega = Schemes(divergence=Upwind())
 )
@@ -84,11 +83,6 @@ solvers = (
     p = SolverSetup(
         relax       = 0.3,
         rtol = 1e-1
-    ),
-    T = SolverSetup(
-        solver      = Bicgstab(),
-        relax       = 0.3,
-        rtol = 1e-2,
     ),
     k = SolverSetup(
         relax       = 0.6,

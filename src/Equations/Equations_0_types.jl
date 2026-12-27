@@ -126,6 +126,7 @@ mutable struct EquationState{N,F}
     stats::NTuple{N,SolveStats{F}}
     logged::Bool # bound inside a Simulation: every solve is kept in `history` until the log reads it
     history::Vector{NTuple{N,SolveStats{F}}}
+    prepared::Float64 # time at which its preconditioner was last made
 end
 
 # descriptions record a field and options and allocate nothing; bind! makes the bound object

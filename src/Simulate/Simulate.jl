@@ -31,11 +31,11 @@ import XCALibre.Solve: is_report_rank
 import XCALibre.Solve: owned
 
 include("Simulate_0_types.jl")
-include("Simulate_3_region.jl")
-include("Simulate_4_ranks.jl")
-include("Simulate_5_interfaces.jl")
-include("Simulate_6_ports.jl")
-include("Simulate_7_register.jl")
-include("Simulate_8_sources.jl")
+include("Simulate_1_region.jl")
+include("Simulate_2_ranks.jl")
+include("Simulate_3_interfaces.jl")
+include("Simulate_4_ports.jl")
+include("Simulate_5_register.jl")
+include("Simulate_6_sources.jl")
 
 end

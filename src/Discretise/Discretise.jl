@@ -31,12 +31,12 @@ import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore
 
 include("Discretise_0_types.jl")
 include("Discretise_1_schemes.jl")
-include("Discretise_2_generated_distretisation.jl")
-include("Discretise_7_boundary_laws.jl")
+include("Discretise_2_assembly.jl")
+include("Discretise_3_boundary_laws.jl")
 include("Discretise_4_assign_boundaries.jl")
 include("Discretise_5_apply_bcs.jl")
-include("Discretise_8_boundary_data.jl")
-include("Discretise_9_sources.jl")
+include("Discretise_6_boundary_data.jl")
+include("Discretise_7_sources.jl")
 
 include("boundary_conditions/1_boundary_interpolation.jl")
 
@@ -55,7 +55,7 @@ include("boundary_conditions/rotating_wall.jl")
 include("boundary_conditions/slip.jl")
 include("boundary_conditions/robin.jl")
 include("boundary_conditions/inletOutlet.jl")
-include("Discretise_10_connections.jl")
-include("Discretise_12_state_fluxes.jl")
+include("Discretise_8_connections.jl")
+include("Discretise_9_state_fluxes.jl")
 
 end

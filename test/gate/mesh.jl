@@ -2,6 +2,8 @@
 # face orientation, boundary distance, UNV2D geometry. MeshWave runs on every backend; the distributed bounding box,
 # check_mesh and reordered solve are mpi rows; the rest is host code.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: check_ghosts
+using XCALibre.Mesh: _get_int, total_boundary_faces
 using SparseMatricesCSR: sparsecsr
 import XCALibre.Mesh: boundary_distance, weight_delta_e, _outward_edge_signs, _outward_face_signs
 
@@ -378,7 +380,7 @@ if TB.name === :cpu
             mesh = FOAM3D_mesh(foam_cavity; scale=Float32(0.001), integer_type=Int32, float_type=Float32)
             c = mesh.cells[1]
             mesh.cells[1] = typeof(c)(c.centre, -abs(c.volume), c.nodes_range, c.faces_range)
-            @test_throws ArgumentError XCALibre.Mesh.validate_single_precision_mesh(mesh; source="test")
+            @test !XCALibre.Mesh.float32_representable(mesh)
             @test KernelAbstractions.get_backend(foam3.cells) isa CPU && KernelAbstractions.get_backend(foam3.faces) isa CPU &&
                 all(s -> s ∈ propertynames(foam3), (:cells, :faces, :nodes, :cell_volume, :face_area))
             dims(u) = XCALibre.IOFormats._foam_dimensions(u)

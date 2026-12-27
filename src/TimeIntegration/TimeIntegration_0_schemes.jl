@@ -66,7 +66,7 @@ struct TRBDF2 <: MultistageScheme end
 
 The implicit schemes ARK3(2)4L[2]SA and ARK4(3)6L[2]SA of Kennedy and Carpenter: three and five implicit stages with one
 diagonal, third and fourth order, L-stable, each with an estimate of the error of the step (`Adaptive(tolerance=...)`).
-Coefficients an equation lags converge by one order per outer pass: `Transient(TRBDF2(); dt, outer_loops=2)` for third order in a
+Coefficients an equation lags converge by one order per outer pass: `Transient(ESDIRK3(); dt, outer_loops=2)` for third order in a
 nonlinear flow, 3 for fourth. The pressure of an incompressible flow falls to second order where a boundary velocity varies
 in time.
 """
@@ -98,8 +98,8 @@ previous_levels(::BDF2) = 2
 @doc raw"""
     ddt_diagonal(scheme::TimeScheme, ρ, vol, step::StepData)
 
-Required for every time scheme. The diagonal coefficient of the `Time` term in the row of a
-cell, from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
+The diagonal coefficient of the `Time` term in the row of a cell, required for every time scheme,
+from its `ρ` at the new level, its volume levels `vol` (read with `new_volume(vol)` and
 `old_volume(vol, k)`; one value on a fixed mesh) and the step data `step` (`dt`, `dt_prev`, `history`).
 """
 function ddt_diagonal end
@@ -107,7 +107,7 @@ function ddt_diagonal end
 @doc raw"""
     ddt_source(scheme::TimeScheme, ρφ_olds, rate_old, vol, step::StepData)
 
-Required for every time scheme. The right-hand side of the `Time` term in the row of a cell, from
+The right-hand side of the `Time` term in the row of a cell, required for every time scheme, from
 the tuple of its previous levels `ρφ_olds = (ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(scheme)` long,
 and the rate of the step before (`rate_old`, read only by a scheme that `keeps_rate`). Values are
 numbers for a scalar unknown and `SVector`s for a vector one.

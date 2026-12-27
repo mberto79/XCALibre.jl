@@ -22,7 +22,7 @@ end
 # explicit: dt never held above the stability limit by min_shrink; dt: the clock's step, so a rebound run continues it
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
         scheme=nothing, rate=ScalarField(model.domain).values)
-    _check_mode(mode, criteria, limits)
+    _check_mode(mode, criteria, limits, explicit)
     TF = float_type(model.domain)
     ctrl = TimeStepControl(CourantNumbers(criteria, model.domain, rate, TF(dt)), limits, mode, explicit,
         error_control(mode, scheme, TF), TF(dt))
@@ -30,10 +30,10 @@ function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple
     return ctrl
 end
 
-_check_mode(mode, criteria, limits) = nothing
-function _check_mode(::LocalTimeStepping, criteria, limits)
-    length(criteria) == 1 && isempty(limits) ||
-        throw(ArgumentError("LocalTimeStepping takes one Courant criterion and no time-step limits"))
+_check_mode(mode, criteria, limits, explicit) = nothing
+function _check_mode(::LocalTimeStepping, criteria, limits, explicit)
+    explicit && length(criteria) == 1 && isempty(limits) ||
+        throw(ArgumentError("LocalTimeStepping takes an explicit integration, one Courant criterion and no time-step limits"))
     return nothing
 end
 
@@ -154,7 +154,7 @@ function next_time_step!(sim::Simulation)
     share_time_step!(sim.runs, sim.components)
 end
 # a control without a Courant or error criterion does not grow its step, so only its limits count
-_holds_step(c::TimeStepControl) = isnothing(c.mode) || !isempty(c.courant.criteria) || !isnothing(c.error)
+_holds_step(c::TimeStepControl) = isnothing(c.mode) || any(k -> isfinite(target_courant(k, c.mode)), c.courant.criteria) || !isnothing(c.error)
 function share_time_step!(runs, components=())
     limits = [Float64(max_dt(m)) for c ∈ components for m ∈ step_limits(c.model)]
     length(runs) == 1 && isempty(limits) && return nothing

@@ -136,7 +136,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     # a Corrected() Laplacian of an equation with its bound gradient (pressure) keeps its correction per face
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, own) ?
         FaceScalarField(mesh) : nothing
-    solver = bound_setup(solver, float_type(mesh); symmetric=all(_symmetric, own), elliptic=all(t -> _kind(t) === :Laplacian, own))
+    solver = bound_setup(solver, float_type(mesh); symmetric=all(_symmetric, own), elliptic=all(t -> _kind(t) === :Laplacian || _kind(t) === :Time && time isa SteadyState, own))
     ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : nothing
     N = _solved(unknown, mesh)
@@ -151,7 +151,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
-        NTuple{N,SolveStats{F}}[])
+        NTuple{N,SolveStats{F}}[], NaN)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
             _reference(bcs, unknown)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
@@ -239,7 +239,7 @@ end
 # the state of the linear solver it solves through (the seam's: PETSc's on a distributed mesh)
 checkpoint_state(e::Equation{<:StateField}) = nothing
 checkpoint_state(e::Equation) = _has_matrix(e) ? (; solver=checkpoint_state(e.method.seam.solver)) : nothing
-restore_state!(e::Equation, data::NamedTuple) = restore_state!(e.method.seam.solver, data.solver)
+restore_state!(e::Equation, data::NamedTuple) = (e.state.prepared = NaN; restore_state!(e.method.seam.solver, data.solver))
 
 # an explicit equation reads its unknown itself and the density at the start of the step
 function _start_density(term, region, name, rho_old)

@@ -2,6 +2,7 @@
 # initial-value regions (Box, Sphere) and volume integrals on cpu and mpi, against host values; KernelView, capture check, allocations,
 # launch settings and value types are host properties; Float32 fields are the gradients theme's.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Multithread: LAUNCH, launch_settings, check_kernel_args
 using XCALibre.Multithread: _bad_type, with, Adapt
 
 @kernel function _scale!(U, ∇p, rD)

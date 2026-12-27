@@ -124,11 +124,11 @@ latest(log::RunLog) = (; (n => log.series[n].initial_residual[end] for n ∈ log
 
 function converged(log::RunLog, c::Converged)
     isempty(log.names) && return false
-    all(n -> log.series[n].initial_residual[end] <= tolerance(c, _logged_name(log, n)), log.names)
+    all(n -> log.series[n].initial_residual[end] <= tolerance(c, haskey(c.residuals, n) ? n : _logged_name(log, n)), log.names)
 end
-# the equation of a logged component: `U` of `Ux`
+# the equation of a logged component: `U` of `Ux`, `W` of `rhoE`
 function _logged_name(log, name)
-    i = findfirst(e -> e isa Equation && e.unknown isa AbstractVectorField && name ∈ (Symbol(e.name, c) for c ∈ (:x, :y, :z)), log.equations)
+    i = findfirst(e -> e isa Equation && name ∈ _component_names(e.name, e.unknown, e.stats), log.equations)
     isnothing(i) ? name : log.equations[i].name
 end
 

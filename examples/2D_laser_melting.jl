@@ -37,7 +37,7 @@ linear(solver) = SolverSetup(; solver, rtol=1e-3, atol=1e-10)
 walls = (:left, :right, :bottom)
 config = Configuration(
     algorithm = VOFPISO(max_interface_courant=0.2),
-    schemes = (U=Schemes(divergence=Upwind()), p=Schemes(), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
+    schemes = (U=Schemes(divergence=Upwind()), p_rgh=Schemes(), alpha=Schemes(), T=Schemes(divergence=Upwind())),
     solvers = (U=linear(Bicgstab()), p_rgh=linear(Cg()), alpha=linear(Bicgstab()), T=linear(Bicgstab())),
     boundaries = (
         U = [Wall.(walls, Ref([0.0, 0.0, 0.0]))..., Zerogradient(:top)],

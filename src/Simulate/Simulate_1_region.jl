@@ -31,8 +31,7 @@ Register() = Register(Entry[], Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchField
     Region{D,C}
 
 One region of a simulation: `name`, its `domain` (today a mesh) and the simulation's `clock`,
-the fields by name, the numerics (schemes, solver settings, boundary conditions), its time `scheme` and the models
-(today's `Physics`, until models are bound parts). Code reaches
+the fields by name, the numerics (schemes, solver settings, boundary conditions), its time `scheme` and the models. Code reaches
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
@@ -51,10 +50,13 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M,S}
     const history::TimeHistory # what its equations carry from step to step
     const passes::Passes
 end
-# `sides`: those of the interfaces the region is on
-Region(name, domain, clock, fields, numerics, models=nothing; scheme=SteadyState(), sides=()) = Region(name, domain, clock, fields,
-    _specialised(numerics, fields, domain, models, sides), models, scheme, Register(), IdDict{Any,Any}(), Function[],
-    AbstractBoundEquation[], TimeHistory(), Passes())
+# `sides`: those of the interfaces the region is on; `values`: what its models own that is not a field, by name
+function Region(name, domain, clock, fields, numerics, models=nothing; scheme=SteadyState(), sides=(), values=(;))
+    r = Region(name, domain, clock, fields, _specialised(numerics, merge(fields, values), domain, models, sides), models, scheme,
+        Register(), IdDict{Any,Any}(), Function[], AbstractBoundEquation[], TimeHistory(), Passes())
+    foreach((n, v) -> share!(r, n, v), keys(values), Tuple(values))
+    r
+end
 nonvalue(@nospecialize(T::Type{<:Region})) = true
 
 """
@@ -80,7 +82,7 @@ field_units(r::Region, φ::AbstractField) =
 # each field's boundary conditions in its element type with their data, the fields found by name
 _specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models, sides), fields, mesh)) : numerics
-# a region without fields (today's force and wall-shear queries) binds no boundary data
+# a region without fields (a force or wall-shear query) binds no boundary data
 _bound_data(bcs, fields, mesh, models, sides) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing

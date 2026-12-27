@@ -1,11 +1,11 @@
 export Configuration
 
 """
-    Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;))
+    Configuration(; algorithm=nothing, schemes=(;), solvers=(;), boundaries, initial=(;))
 
 The numerics of a case: what the `Simulation` binds the `Physics` with.
 
-- `algorithm`: `SIMPLE()`, `PISO()`, `CSIMPLE()`, ...; omitted, `default_algorithm(physics)` picks it.
+- `algorithm`: `SIMPLE()`, `PISO()`, `CSIMPLE()`, ...; omitted, `default_algorithm(physics, time)` picks it.
 - `schemes`: per field, `U = Schemes(divergence=Upwind(), ...)`; `default = Schemes(...)` is that of every field without its own.
 - `solvers`: per solved field, `p = SolverSetup(...)`, and `default`.
 - `boundaries`: per field, the conditions of every patch, `U = [Dirichlet(:inlet, v), Zerogradient(:outlet), ...]`;
@@ -37,7 +37,7 @@ struct Configuration{A,SC,SL,I}
 end
 Adapt.@adapt_structure Configuration
 
-function Configuration(; algorithm=nothing, schemes, solvers, boundaries, initial=(;), time=nothing, runtime=nothing,
+function Configuration(; algorithm=nothing, schemes=(;), solvers=(;), boundaries, initial=(;), time=nothing, runtime=nothing,
         hardware=nothing, postprocess=nothing)
     time === nothing || throw(Removed08("Configuration(time=scheme)", "give `Simulation(model, config; time=Transient(scheme; dt, end_time))`"))
     runtime === nothing || throw(Removed08("Configuration(runtime=...)", "give `Simulation(model, config; time)`, `Steady(...)` or `Transient(...)`"))

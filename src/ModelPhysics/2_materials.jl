@@ -171,7 +171,7 @@ function TwoPhaseMixture(; tracked=nothing, sigma=0.0, phases...)
     all(p -> p isa Newtonian, values(phases)) || throw(ArgumentError(
         "TwoPhaseMixture takes Newtonian phases (of constant density)"))
     count(p -> p.melting !== nothing, values(phases)) == 2 && throw(ArgumentError("TwoPhaseMixture: one of its phases may melt"))
-    haskey(phases, something(tracked, :none)) || throw(ArgumentError("TwoPhaseMixture: give the phase whose volume fraction is `alpha`, " *
+    tracked isa Symbol && haskey(phases, tracked) || throw(ArgumentError("TwoPhaseMixture: give the phase whose volume fraction is `alpha`, " *
         "`tracked = $(join(repr.(keys(phases)), "` or `tracked = "))`"))
     TwoPhaseMixture(merge(NamedTuple{(tracked,)}((phases[tracked],)), NamedTuple(phases)), _float(sigma))
 end

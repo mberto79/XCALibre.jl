@@ -1,6 +1,8 @@
 # Boundary conditions: the contract (test_bc over every kind), physical constraints, NeumannFunction, Robin,
 # InletOutlet, a BC with host data, DirichletFunction face values and flux, boundary accumulation, periodic patches. Rows on src internals or host matrices run on the CPU only.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir
+using XCALibre.Discretise: discretise!, apply_boundary_conditions!
 using InteractiveUtils
 
 tight(solver, relax; kw...) = SolverSetup(; solver, relax,
@@ -73,8 +75,7 @@ TB.name === :cpu && @testset "boundary kernel body: @inferred, no allocations" b
     mdotf = FaceScalarField(m)
     bcs = specialise(bind_data(bind_patches((U=[InletOutlet(:left, [1.0, 0.0, 0.0]), Wall(:right, [0.0, 0.0, 0.0]),
         Symmetry(:bottom), Zerogradient(:top)],), m), (; U, mdotf), m).U, U, m, :U)
-    eqn = (Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m))) →
-        VectorEquation(m)
+    eqn = ModelEquation(Divergence(Upwind(), mdotf, U) - Laplacian{Linear}(ConstantScalar(0.1), U) == Source(VectorField(m)), VectorEquation(m))
     A = XCALibre.ModelFramework._A(eqn)
     args = (eqn.model.terms, m.faces, m.boundary_cellsID, XCALibre.ModelFramework._nzval(A), eqn.equation.diag_nz,
         eqn.equation.bx, XDir(), 0.0)
@@ -247,7 +248,7 @@ end
 # -∇·∇φ = 0 assembled with BCs and solved directly
 function nf_laplace(mesh, BCs; time)
     T = ScalarField(mesh)
-    model = (-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
+    model = ModelEquation(-Laplacian{Linear}(ConstantScalar(1.0), T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, model, (T,))
     apply_boundary_conditions!(mesh, model, BCs, nothing, time)
     Matrix(model.equation.A.parent) \ copy(model.equation.b)
@@ -479,7 +480,7 @@ const ROBIN_LIMITS = (
 function robin_equation(mesh, bcs, terms; fields=(;))
     bcs = XCALibre.Discretise.bind_data(bind_patches((T=bcs,), mesh), fields, mesh).T
     T = ScalarField(mesh)
-    eqn = (terms(T) == Source(ConstantScalar(0.0))) → ScalarEquation(mesh)
+    eqn = ModelEquation(terms(T) == Source(ConstantScalar(0.0)), ScalarEquation(mesh))
     discretise!(mesh, eqn, (T,); clock=Clock(Float64; dt=1.0))
     apply_boundary_conditions!(mesh, eqn, bcs, nothing, 0.0)
     eqn.equation

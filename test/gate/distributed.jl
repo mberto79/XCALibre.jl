@@ -2,6 +2,9 @@
 # one SIMPLE run (rank-invariant residuals, ghosts, halo/all-reduce rounds, allocations, inference), Float32
 # and failures on some ranks erroring on all. Release-tier MPI files (GPU ranks, scaling, 3 ranks): test/distributed.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: DistributedScalarField, DistributedVectorField, Partition, HaloExchange, halo_exchange!, partition_cells, extract_subdomain,
+    check_ghosts, pdot, pnorm, pmean
+using XCALibre.Mesh: _mesh_dim
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, update_time_step!

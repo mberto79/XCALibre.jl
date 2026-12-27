@@ -2,6 +2,7 @@
 # Sutherland viscosity off MPI; schedule independence, KOmegaLKE, ∇ω scheme, viscous work, kinetic-energy flux, film Δt,
 # mixture slip, NIST equations of state and the LES/float-type contracts over every registered model on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: check_ghosts
 include(joinpath(@__DIR__, "cases.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils

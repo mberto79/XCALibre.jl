@@ -95,6 +95,13 @@ if TB.name === :cpu
         @test !isempty(c) && rf[Array(c.face)] == rf[Array(c.partner)]
     end
 
+    @testset "the outer passes of a film step converge" begin
+        h(outer_loops) = ((model, config, kw) = film(TB; iterations=5, outer_loops, ridge=x -> x[1] > 0.02 ? -1.0 : 0.0);
+            run!(Simulation(model, config; kw...))[:h].values)
+        h1, h2, h8 = h(1), h(2), h(8)
+        @test norm(h2 - h8) < 0.2norm(h1 - h8)
+    end
+
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
     @testset "flat interface at rest on a sheared mesh with ncorrectors" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), skew=0.5)
@@ -264,6 +271,14 @@ end
     end
 end
 
+# the steps after the one that builds it renew the hierarchy once each, whatever the pressure solves in a step
+is_distributed(TB) || @testset "PISO keeps the preconditioner of p within a step" begin
+    model, config, kw = incompressible(TB; iterations=3, transient=true, p_preconditioner=AMG(), algorithm=PISO(ncorrectors=1))
+    sim = run!(Simulation(model, config; kw...))
+    p = only(e for e ∈ sim.region.equations if e.name === :p)
+    @test p.method.seam.solver.refresh_count == 2
+end
+
 const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(), CrankNicolson(), GeneralizedAlpha(0.5), TRBDF2())
     if TB.name === :cpu ? alg === :piso || !(s isa Union{CrankNicolson,TRBDF2}) : s isa Euler && (alg === :piso || TB.name === :cuda)]
 @testset "$alg cavity steady state independent of Δt, $scheme" for (alg, scheme) ∈ CAV_ROWS
@@ -390,6 +405,12 @@ struct Capped <: AbstractModel
 end
 # adds the number of its updates to phi: state outside the fields, which a restart must carry
 struct Ramp <: AbstractModel end
+# holds the count of the Ramp on a patch: a condition reads a named value of a model by name
+struct RampCount{P} <: AbstractBoundary
+    patch::P
+end
+XCALibre.dependencies(::Type{<:RampCount}) = (n=:n,)
+XCALibre.boundary_law(::RampCount, face, data, step) = Value(data.n)
 XCALibre.ModelFramework.fields(::Ramp) = (phi=FieldSpec(ScalarField; solved=false), n=ScalarSpec())
 XCALibre.ModelFramework.update!(m::Bound{Ramp}) = (m.n.value += 1; m.phi.values .+= m.n.value; nothing)
 XCALibre.ModelFramework.update!(::Bound{Capped}) = nothing
@@ -443,6 +464,15 @@ if TB.name === :cpu
 
     @testset "test_model: a model's state outside its fields is restored after a rebuilt setup (G1)" begin
         test_model(Ramp())
+    end
+
+    @testset "a boundary condition reads the named value of a model" begin
+        sides = [RampCount(:left), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)]
+        sim = Simulation(Physics(; domain=test_mesh_2d(4, 1), models=(Ramp(), Scoped(:c, DiffusionDecay(1.0, 0.0)))),
+            Configuration(solvers=(phi_c=tight12(Cg()),), schemes=(phi_c=Schemes(),), boundaries=(phi_c=sides,)); time=Steady(iterations=3, stop_when=nothing), output=nothing)
+        @test all(≈(3.0), run!(sim)[:phi_c].values)
+        rebind!(sim, sim.region.domain) # the condition and the model bound again share one value
+        @test all(≈(6.0), run!(sim; iterations=3)[:phi_c].values)
     end
 
     @testset "a model's max_dt limits the step of a transient algorithm" begin

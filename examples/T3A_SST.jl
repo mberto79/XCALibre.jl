@@ -69,7 +69,6 @@ BCs = (
 schemes = (
     U = Schemes(divergence=LUST()),
     p = Schemes(),
-    T = Schemes(divergence=LUST()),
     k = Schemes(divergence=LUST()),
     omega = Schemes(divergence=LUST())
 )
@@ -83,11 +82,6 @@ solvers = (
     p = SolverSetup(
         relax       = 0.3,
         rtol = 1e-1
-    ),
-    T = SolverSetup(
-        solver      = Bicgstab(),
-        relax       = 0.3,
-        rtol = 1e-2,
     ),
     k = SolverSetup(
         relax       = 0.6,

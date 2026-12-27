@@ -17,6 +17,7 @@ The value of the field `field` (e.g. `:p`) in the cell whose centre is nearest `
 `postProcessing/<name>.csv` (`format`: `CSV()`, `TXT()` or `TextTable()`). The cell is found when the simulation is
 built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 """
+Probe
 units(::Type{<:Probe}) = (point=SI.distance,)
 function setup(prb::Probe, (; region))
     m = mesh(region)

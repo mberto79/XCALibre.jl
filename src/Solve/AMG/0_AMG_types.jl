@@ -270,8 +270,9 @@ momentum), `solver=Richardson()` for plain V-cycles.
 - `smoother`: `Jacobi()`, `Chebyshev()`, `GaussSeidel()`, `SymGaussSeidel()`, `SOR(ω)`, `SSOR(ω)`
 - `sweeps`: `n`, `(pre, post)` or [`Sweeps`](@ref); defaults to 2 for `Jacobi()`, 1 otherwise
 - `coarsest`: stop coarsening once a level has at most this many rows
-- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves; the
-  aggregates and interpolation are kept while the sparsity pattern is unchanged
+- `refresh`: the coarse levels are recomputed from the current matrix every `refresh` solves, those of
+  one stage of a time step of an equation of diffusion alone (a pressure) counting once;
+  the aggregates and interpolation are kept while the sparsity pattern is unchanged
 - `native`: [`NativeAMG`](@ref) settings used on serial meshes only
 
 A serial mesh runs XCALibre's own AMG; a distributed mesh runs PETSc's GAMG with the same coarsening

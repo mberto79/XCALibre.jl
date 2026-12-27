@@ -34,8 +34,7 @@ end
 foam_time_directory(iteration, ::Nothing) = @sprintf "%i" iteration
 foam_time_directory(iteration, time) = @sprintf "%.8f" time
 
-# fields in the time directory; post-processed fields (suffix "") with the patch types of p or U; the attached flux as
-# phi and the clock in uniform/time, so the output is a restart source
+# fields in the time directory; the attached flux as phi and the clock in uniform/time, so the output is a restart source
 function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffix=nothing)
     l = w.layout
     timedir = region_dir(l, foam_time_directory(iteration, time))
@@ -44,7 +43,7 @@ function write_results(iteration, time, mesh, w::FoamWriter, BCs, args...; suffi
     foreach(a -> write_foam_point_field(joinpath(path, a[1]), _host_parts(a[2]), l; location=timedir, units=_written_units(a)), points)
     for a ∈ cells
         label, f = a[1], a[2]
-        bcs = suffix == "" ? _postprocess_bcs(BCs, label, f) : _field_bcs(BCs, label)
+        bcs = _field_bcs(BCs, label)
         write_foam_field(joinpath(path, label), _host_parts(f), l; location=timedir, units=_written_units(a),
             entry=(p, _) -> _bc_entry(bcs, p))
     end
@@ -87,14 +86,8 @@ end
 
 # NEW SECTION: patch entries
 
-# A field without boundary conditions of its own (density, MeshWave wall distance) is written zero-gradient
+# a field without boundary conditions of its own (density, a mean) is written zero-gradient
 _field_bcs(BCs, label) = hasproperty(BCs, Symbol(label)) ? getproperty(BCs, Symbol(label)) : ()
-
-# post-processed fields take the patch types of p (scalars) or U (vectors), tensors zero-gradient
-function _postprocess_bcs(BCs, label, field)
-    name = field isa ScalarField ? :p : field isa VectorField ? :U : nothing
-    !isnothing(name) && hasproperty(BCs, name) ? getproperty(BCs, name) : _field_bcs(BCs, label)
-end
 
 # a patch's type and body from its condition (OpenFOAM patch type); a patch without a condition carries its values
 function _bc_entry(bcs, p)

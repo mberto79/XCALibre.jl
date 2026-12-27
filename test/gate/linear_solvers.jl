@@ -2,6 +2,10 @@
 # preconditioner and precision on every backend; smoothers change only the initial guess; native AMG on CPU and GPU;
 # CPU path rules, AMG settings and internals, DILU, XVector; PETSc mappings on MPI.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Multithread: LAUNCH, SparseXCSR
+using XCALibre.Discretise: apply_boundary_conditions!
+using XCALibre.Solve: Preconditioner, AMGWorkspace, _workspace
+using XCALibre.ModelFramework: _colval, _nzval, _rowptr
 using SparseArrays, Adapt
 using SparseMatricesCSR: sparsecsr
 using Base.CoreLogging: Warn, with_logger, NullLogger

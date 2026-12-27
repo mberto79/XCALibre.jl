@@ -69,7 +69,7 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
 
     rhorf = FaceScalarField(mesh) # ρ_f r_f
     initialise!(rhorf, 1.0)
-    p_flux = params(model.flow) isa Compressible ? FaceScalarField(mesh) : nothing
+    p_flux = ModelPhysics.pressure_convected(params(model.flow)) ? FaceScalarField(mesh) : nothing
     div_ṁ = Div(mdotf; mesh)
     terms = convected(-Laplacian(rhorf, p), p_flux, p)
     p_eqn = Equation((isnothing(density) ? terms == -Source(div_ṁ.result) :
@@ -131,12 +131,11 @@ end
 # NEW SECTION: start and pass
 
 function start!(solver::Bound{<:CompressibleFamily})
-    (; model, config, mdotf, ∇p, Uface) = solver
+    (; model, mdotf, ∇p, Uface) = solver
     grad!(∇p)
     state_density!(solver)
     flux!(mdotf, Uface, model.material.rhof)
     derived!(ModelPhysics.material(solver))
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
     derived!(solver)
     foreach(ModelPhysics.diffusivity!, solver.models)
     corrected_gradients!(solver) # for the stress term of the first iteration

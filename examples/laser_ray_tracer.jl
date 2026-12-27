@@ -38,10 +38,10 @@ function setup(laser::LaserRayTracer, state)
     mesh = XCALibre.Simulate.mesh(state.region)
     T, backend, slots = eltype(mesh.cell_volume), get_backend(mesh.cell_volume), laser.rays*laser.reflections
     list(E, n) = KernelAbstractions.zeros(backend, E, n)
-    offsets, powers = beam(laser, _mesh_dim(mesh) == 2)
+    offsets, powers = beam(laser, XCALibre.Mesh._mesh_dim(mesh) == 2)
     (; facets=interface_facets(state.region), offsets=copyto!(list(SVector{3,T}, laser.rays), SVector{3,T}.(offsets)),
         powers=copyto!(list(T, laser.rays), T.(powers)), cell=list(Int32, slots), absorbed=list(T, slots), escaped=list(T, laser.rays),
-        volume=mesh.cell_volume, flat=_mesh_dim(mesh) == 2)
+        volume=mesh.cell_volume, flat=XCALibre.Mesh._mesh_dim(mesh) == 2)
 end
 
 # the rays about the axis of the beam out to 1.5 radii, evenly spread, and their powers

@@ -10,7 +10,7 @@ wall that exchanges heat) is the same for both.
 energy_condition(bc, energy) = bc
 energy_condition(bc::Union{Dirichlet,DirichletFunction,InletOutlet}, energy) = @set bc.value = energy_value(energy, bc.value)
 energy_condition(bc::Neumann, energy) = iszero(bc.value) ? bc : @set bc.value = _capacity(bc, energy)*bc.value
-energy_condition(bc::NeumannFunction, energy) = @set bc.value = EnergyOfFunction(Base.Fix1(*, _capacity(bc, energy)), bc.value)
+energy_condition(bc::NeumannFunction, energy) = (c = _capacity(bc, energy); @set bc.value = EnergyOfFunction(g -> oftype(g, c)*g, bc.value))
 # with e = c T + e₀, a T + b ∂T/∂n = v is a/c e + b/c ∂e/∂n = v + a/c e₀
 function energy_condition(bc::Robin, energy)
     (; a, b, value) = bc.value

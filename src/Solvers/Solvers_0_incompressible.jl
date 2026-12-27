@@ -29,11 +29,10 @@ const IncompressibleFamily = Union{SIMPLEFamily,PISO,Coupled}
 
 # what the first iteration reads
 function start!(solver::Bound{<:IncompressibleFamily})
-    (; model, config, mdotf, ∇p, gradU, Uface) = solver
+    (; mdotf, ∇p, gradU, Uface) = solver
     flux!(mdotf, Uface)
     grad!(∇p)
     grad!(gradU) # for the stress term
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
     derived!(solver)
 end
 derived!(solver::Bound{<:IncompressibleFamily}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)

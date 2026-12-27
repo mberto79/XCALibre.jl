@@ -137,9 +137,9 @@ if TB.name === :cpu
 
     @testset "Clock and StepData" begin
         c = Clock(Float32; time=1, dt=0.5)
-        @test c isa Clock{Float32} && c.step == 0 && c.taken == 0
+        @test c isa Clock{Float32} && c.step == 0
         s = StepData(c)
-        @test isbits(s) && s.rdt == 2f0 && s.time == 1f0 && s.t_eval == s.time && s.history == c.history == 0
+        @test isbits(s) && s.rdt == 2f0 && s.time == 1f0 && s.history == c.history == 0
         @test StepData(Clock()).rdt == 0.0
         # a bound gradient evaluates time-dependent boundary values at the region clock
         mesh = test_mesh_2d(6, 6)

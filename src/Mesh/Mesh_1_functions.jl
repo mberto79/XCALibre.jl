@@ -7,7 +7,6 @@ export norm_static
 export wall_normal_distance
 export is_boundary
 export convert_mesh_float
-export validate_single_precision_mesh
 # export x, y, z # access cell centres
 # export xf, yf, zf # access face centres
 
@@ -453,15 +452,6 @@ function float32_representable(mesh::AbstractMesh)
     end
     spacing = Float64(eps(Float32)) * max(max_coord, 1.0)
     return min_delta > 16 * spacing
-end
-
-# Used by the loaders/tests to reject a Float32 mesh that is not safely representable.
-function validate_single_precision_mesh(mesh::AbstractMesh; source="mesh conversion")
-    float_type(mesh) === Float32 || return mesh
-    float32_representable(mesh) && return mesh
-    throw(ArgumentError("Single-precision mesh validation failed during $source: " *
-        "the Float32 mesh geometry is not reliable (non-positive volumes/areas/deltas, " *
-        "non-finite weights, or length scales below Float32 spacing). Use float_type=Float64."))
 end
 
 function _count_invalid_positive(values)

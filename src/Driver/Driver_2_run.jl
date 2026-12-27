@@ -8,13 +8,14 @@ mutable struct RunState
     write_seconds::Float64  # wall time of the last write
     last_poll::Float64
     last_write_step::Int
+    taken::Int              # steps taken in this run
     interrupt::Bool
     sigint::Bool            # the run changed exit_on_sigint
     bar::Any
     logio::Union{Nothing,IOStream}
     notes::Vector{String}   # lines for the log after its header (a restart)
 end
-RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, false, false, nothing, nothing, String[])
+RunState() = RunState(0.0, 0.0, 0.0, -Inf, -1, 0, false, false, nothing, nothing, String[])
 
 # a region with what the driver steps it with: its bound algorithm, old levels, log and, for writing, its bound output
 mutable struct RegionRun{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
@@ -177,7 +178,7 @@ Simulation(region::Region, algorithm::AbstractAlgorithm; time, options::NamedTup
 function Simulation(runs::Vector{RegionRun}; time::AbstractRunTime, interfaces=(), components=(), coupling=Partitioned(), output=nothing,
         monitors=nothing, stop_at::Union{Nothing,WallTime}=nothing, report::Union{Nothing,AbstractSchedule}=Iterations(10), progress::Bool=false,
         directory::AbstractString=pwd(), checkpoint=nothing, restart=nothing, overwrite::Bool=false)
-    clock = _shared_clock(runs)
+    clock = _shared_clock(runs, time isa Transient)
     isempty(interfaces) && isempty(components) || foreach(r -> _check_coupling(r, coupling), runs)
     _check_adaptive(time, runs, components)
     share_time_step!(runs, components)
@@ -222,14 +223,14 @@ function _check_tolerances(sim)
 end
 _state_names(sim) = [n for r ∈ sim.runs for e ∈ r.region.equations if e isa Equation && e.unknown isa StateField for n ∈ keys(e.unknown.fields)]
 
-# one clock and one time scheme for every region
-function _shared_clock(runs)
+# one clock and one time scheme for every region; in a steady run, for those that march in pseudo-time
+function _shared_clock(runs, transient)
     clock = first(runs).region.clock
     all(r -> r.region.clock === clock, runs) || throw(ArgumentError("the regions of a simulation share one clock"))
     length(runs) == 1 && return clock
-    schemes = [r.levels.scheme for r ∈ runs]
+    schemes = [r.levels.scheme for r ∈ runs if steps(r.region) || transient]
     allequal(schemes) || throw(ArgumentError("the regions step together with one time scheme; given " *
-        join(("$(r.region.name): $(nameof(typeof(s)))" for (r, s) ∈ zip(runs, schemes)), ", ")))
+        join(("$(r.region.name): $(nameof(typeof(s)))" for (r, s) ∈ ((r, r.levels.scheme) for r ∈ runs)), ", ")))
     clock
 end
 
@@ -344,7 +345,7 @@ function start_run!(sim::Simulation; iterations=nothing, end_time=nothing)
     st.wall0 = _device_time(sim)
     st.last_write_step = -1
     st.interrupt = false
-    sim.clock.taken = 0
+    sim.state.taken = 0
     sim.checkpoint === nothing || (sim.checkpoint.last_wall = time())
     if sim.status === :ready
         s = _restart_source(sim)
@@ -365,9 +366,7 @@ end
 
 # the limits of the run counted from where it stands; the one that is not given does not end it
 _extend!(sim, ::Nothing, ::Nothing) = nothing
-# new limits of a run, those given alone
 function _extend!(sim, iterations, end_time)
-    isnothing(iterations) && isnothing(end_time) && return
     isnothing(end_time) || transient(sim) || throw(ArgumentError("run!: a steady run has no `end_time`; give `iterations`"))
     sim.last_step = isnothing(iterations) ? typemax(Int) : sim.clock.step + iterations
     sim.end_time = isnothing(end_time) ? nothing : to_si(end_time, SI.time, "`end_time`")
@@ -390,19 +389,22 @@ end
 # a cell field set by hand on owned cells only reaches the ghosts before the first iteration reads them: one message
 cell_fields(region) = Tuple(φ for φ ∈ values(region.fields) if φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField})
 
-# derived! of a model unless the case gave its derived fields; the algorithm's after a field made (start! made its own)
+# the derived fields of the models, those the case gave kept; the algorithm's after a field made (start! made its own)
 function start_derived!(solver, given)
     made = map(solver.models) do m
         d = derived_fields(m)
-        !isempty(d) && all(∈(given), d) && return false
+        kept = [φ => copy.(arrays(φ)) for (n, φ) ∈ pairs(m.region.fields) if n ∈ d && n ∈ given]
+        !isempty(kept) && length(kept) == length(d) && return false
         derived!(m)
+        foreach(((φ, x),) -> foreach(copyto!, arrays(φ), x), kept)
+        isempty(kept) || start!(m) # what follows from the fields given
         !isempty(d)
     end
     any(made) && derived!(solver)
 end
-# the cell fields a model derives from its solved ones and predicts: what its derived! makes for the first iteration
+# the cell fields a model derives from its solved ones: what its derived! makes for the first iteration
 derived_fields(m) = (s = fields(m.params); Tuple(n for n ∈ keys(s) if _derived(s[n])))
-_derived(f::FieldSpec{F}) where F = !f.solved && f.predicted && f.output && F <: Union{ScalarField,VectorField}
+_derived(f::FieldSpec{F}) where F = !f.solved && F <: Union{ScalarField,VectorField}
 _derived(f) = false
 
 """
@@ -438,7 +440,9 @@ function _step!(sim, dt)
     sim
 end
 
-_scheme(sim) = first(sim.runs).levels.scheme
+# the region that sets the step: beside iterations of steady equations, one that marches in pseudo-time
+_leading(sim) = something(findfirst(r -> steps(r.region), sim.runs), 1)
+_scheme(sim) = sim.runs[_leading(sim)].levels.scheme
 
 # the passes of the algorithms, at each stage of the time scheme
 function solve_step!(sim::Simulation)
@@ -496,7 +500,7 @@ then starts the step of each region's old levels (shift and predict, to tⁿ⁺�
 function begin_step!(sim::Simulation; dt=nothing)
     c = sim.clock
     c.step += 1
-    c.taken += 1
+    sim.state.taken += 1
     _advance_time!(sim, c, dt)
     _scheme(sim) isa SteadyState || start_step!(sim, _scheme(sim))
     foreach(r -> _launched(() -> begin_region_step!(r.region, r.algorithm), r), sim.runs)
@@ -519,7 +523,7 @@ _landing(sim) = min(_next_time(sim.due.output), something(sim.end_time, Inf))
 function _advance_time!(sim, c, dt)
     stepping = !(_scheme(sim) isa SteadyState)
     # an iteration weighs one in time averages; the step is that of every region (next_time_step!)
-    new_dt = stepping ? something(dt, step_dt(first(sim.runs).algorithm, _landing(sim)), c.dt) : one(c.dt)
+    new_dt = stepping ? something(dt, step_dt(sim.runs[_leading(sim)].algorithm, _landing(sim)), c.dt) : one(c.dt)
     stepping && (c.dt_prev = c.history == 0 ? new_dt : c.dt)
     c.dt = new_dt
     c.time = transient(sim) ? c.time + new_dt : c.step
@@ -571,7 +575,7 @@ function finish!(sim::Simulation)
     try
         _final_checkpoint!(sim)
         _finish_monitors!(sim)
-        if _output_on(sim) && sim.clock.taken > 0
+        if _output_on(sim) && sim.state.taken > 0
             if sim.status === :non_finite
                 _write_failed!(sim)
             elseif st.last_write_step != sim.clock.step

@@ -81,7 +81,7 @@ begin_step!(bc::AbstractBoundary, clock) = nothing
 """
     cell_source(bc, term, face, data)
 
-Optional: the value of the source `term` in the cell of `face`, dispatched on the role of the source (`::Production`); the framework averages it
+An optional method: the value of the source `term` in the cell of `face`, dispatched on the role of the source (`::Production`); the framework averages it
 over the cell's faces with this hook and writes it into the source field before assembly.
 """
 function cell_source end
@@ -89,7 +89,7 @@ function cell_source end
 """
     cell_constraint(bc, face, data)
 
-Optional: the value the cell of `face` is fixed to; after relaxation the framework replaces the cell's
+An optional method: the value the cell of `face` is fixed to; after relaxation the framework replaces the cell's
 matrix row by it, averaged over the cell's faces with this hook.
 """
 function cell_constraint end
@@ -97,7 +97,7 @@ function cell_constraint end
 """
     cell_value(bc, face, data)
 
-Optional: the value of the field in the cell of `face`, or `nothing` for a face that sets none; the model that computes the
+An optional method: the value of the field in the cell of `face`, or `nothing` for a face that sets none; the model that computes the
 field averages it over the cell's faces with this hook (`cell_values!`).
 """
 function cell_value end

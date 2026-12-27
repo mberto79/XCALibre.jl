@@ -59,7 +59,6 @@ end
 # whether momentum is per unit density, so that pressure, stress and flux are too: ρ then scales them
 is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
 
-# today's Physics carries the fluid and turbulence models until models are bound parts
 function _force_inputs(region, rho; bound=false)
     model, config = region.models, region.numerics
     TF = value_type(mesh(region))
@@ -90,7 +89,6 @@ end
 _patches_of(p::Symbol) = (p,)
 _patches_of(p::Tuple) = p
 
-# products in the order of today's force functions, so their results are unchanged
 function _patch_force(region, patch, s, bc, p_ref, x0, t)
     (; U, p, rhop, rhov, nu, nut) = s
     gradU = s.gradU.result
@@ -155,8 +153,7 @@ function _boundary_values(region, name::Symbol)
 end
 
 function _set_boundary_values!((; φ, φf, bcs), region)
-    interpolate!(mesh(region), φf, φ)
-    correct_boundaries!(mesh(region), φf, φ, bcs, region.clock.time)
+    interpolate!(mesh(region), φf, φ, bcs, region.clock.time)
 end
 
 function _surface_average(s, region, patch, weight)

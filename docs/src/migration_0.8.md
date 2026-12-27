@@ -75,6 +75,8 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Schemes(limiter=FaceBased(mesh))` | `Schemes(limiter=FaceBased())`; `limiter=nothing` is `NoLimiter()`; `laplacian=Linear` is `Corrected()` |
 | `BoundedUpwind()`, `LimitedLinearUpwind()` | `Bounded(Upwind())`, `Limited(LinearUpwind())` |
 | `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(mdotf, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), mdotf, φ)` |
+| `(Time{Euler}(φ) + Divergence{Upwind}(mdotf, φ) - Laplacian{Linear}(D, φ) == Source(S)) → ScalarEquation(mesh)`, `discretise!`, `apply_boundary_conditions!`, `solve_system!` | `eqn = Equation(Time(φ) + Divergence(mdotf, φ) - Laplacian(D, φ) == Source(S); region)`, `solve!(eqn)` |
+| internal names such as `discretise!` or `halo_exchange!` after `using XCALibre` | `using XCALibre.Discretise: discretise!`, from the module that defines the name |
 | `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
 | `Schemes(time=Euler)` for each field | `time = Transient(Euler(); dt, end_time)`, one time scheme for the case. In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
 | `Schemes(time=CrankNicolson(ψ))` | `Transient(CrankNicolson(); ...)` (undamped) or, damped, `GeneralizedAlpha(ρ∞)` with `ρ∞ < 1`, `BDF2()` |

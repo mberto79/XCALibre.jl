@@ -3,7 +3,7 @@ export VOFPISO
 """
     VOFPISO(; ncorrectors=0, pref=nothing, inner_loops=3, cAlpha=1.0, max_interface_courant=0.5, flux_memory=nothing)
 
-Transient two-phase flow (`VOF` or `DriftFlux`): the volume fraction by MULES, then a PISO step for `U` and `p_rgh`.
+Transient two-phase flow (`VOF` or `DriftFlux`): the volume fraction as a bounded explicit transport, then a PISO step for `U` and `p_rgh`.
 `ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref); `cAlpha`: interface compression of a VOF flow;
 `max_interface_courant`: the Courant number an `Adaptive` step aims at in the cells of the interface.
 """
@@ -105,11 +105,10 @@ derived!(solver::Bound{<:VOFPISO}) = update_effective_viscosity!(solver.model, s
 
 # the mass flux and effective viscosity are made after the first alpha step, from the mixture of the new alpha
 function start!(solver::Bound{<:VOFPISO})
-    (; model, config, mdotf, gradU, Uface, ∇alpha) = solver
+    (; mdotf, gradU, Uface, ∇alpha) = solver
     flux!(mdotf, Uface)
     grad!(∇alpha) # alphaf
     update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
-    prime_face_nut!(model, config.boundaries, solver.region.clock.time)
     foreach(ModelPhysics.diffusivity!, solver.models)
     grad!(gradU) # for the stress term of the first time step
 end
@@ -177,7 +176,7 @@ end
 # the hydrostatic head g⋅x at the points x (cell or face centres)
 head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
 
-# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_alpha_courant
+# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_interface_courant
 
 struct InterfaceCo{A,F,T} <: FluxCourant
     alpha::A

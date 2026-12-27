@@ -2,6 +2,10 @@
 # case.json and the overwrite refusal on every backend; exact checks, test_monitor, binary VTK, collections and
 # landing steps on the CPU; the OpenFOAM writer, gather, read-back and VTK pieces + .pvtu on MPI.
 include(joinpath(@__DIR__, "common.jl"))
+using XCALibre.Distribute: extract_subdomain, check_ghosts
+using XCALibre.Mesh: convert_mesh_float
+using XCALibre.Solve: is_report_rank
+using XCALibre.IOFormats: save_postprocessing, attach_state!
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, fields, dependencies, monitor_name

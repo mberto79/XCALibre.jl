@@ -50,13 +50,13 @@ function _update_preconditioner!(d::DualEqn, e)
     _update_preconditioner!(d.seam, d)
 end
 
-function solve_system!(mesh, d::DualEqn, setup, φ, component; fresh=true)
+function solve_system!(mesh, d::DualEqn, setup, φ, component; fresh=true, renew=fresh)
     A, b, terms = _A(d.plain), _b(d.plain, nothing), d.plain.equation.Fx # scratch between solves
     _nzval(A) .= value.(_nzval(_A(d.eqn)))
     b .= value.(_b(d.eqn, component))
     d.φ.values .= value.(φ.values)
     size = field_norm(d, b)
-    stats = solve_system!(d.mesh, d.seam, setup, d.φ, nothing; fresh)
+    stats = solve_system!(d.mesh, d.seam, setup, d.φ, nothing; fresh, renew)
     φ.values .= with_value.(φ.values, d.φ.values)
     for k ∈ 1:ForwardDiff.npartials(eltype(φ.values))
         tangent_rhs!(b, terms, _A(d.eqn), _b(d.eqn, component), φ.values, k)

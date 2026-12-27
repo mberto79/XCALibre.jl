@@ -2,6 +2,8 @@
 # Usage: julia --project=<tree> [-t N] benchmark/divergence_assembly.jl [mesh.unv] [reps]
 # Run on a baseline and a branch checkout and compare; schemes a checkout lacks are skipped.
 using XCALibre, Statistics, Printf
+using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation
+using XCALibre.Discretise: discretise!
 import KernelAbstractions as KA
 const USE_CUDA = get(ENV, "BENCH_CUDA", "0") == "1" # needs CUDA in the environment
 USE_CUDA && @eval using CUDA
@@ -27,12 +29,12 @@ div_term(S, flux, phi, grad) = Divergence(S, flux, phi, grad.result)
 
 function bench(S, kind)
     if kind == :vector
-        eqn = (Time{SteadyState}(U) + div_term(S, mdotf, U, gradU) - Laplacian{Linear}(nueff, U) ==
-            Source(VectorField(mesh))) → VectorEquation(mesh)
+        eqn = ModelEquation(Time{SteadyState}(U) + div_term(S, mdotf, U, gradU) - Laplacian{Linear}(nueff, U) ==
+            Source(VectorField(mesh)), VectorEquation(mesh))
         phi = U
     else
-        eqn = (Time{SteadyState}(k) + div_term(S, mdotf, k, gradk) - Laplacian{Linear}(nueff, k) ==
-            Source(ScalarField(mesh))) → ScalarEquation(mesh)
+        eqn = ModelEquation(Time{SteadyState}(k) + div_term(S, mdotf, k, gradk) - Laplacian{Linear}(nueff, k) ==
+            Source(ScalarField(mesh)), ScalarEquation(mesh))
         phi = k
     end
     run() = (discretise!(mesh, eqn, (phi,)); KA.synchronize(backend))

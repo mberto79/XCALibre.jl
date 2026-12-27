@@ -299,8 +299,7 @@ function _old_flux_coefficients!(d::OldFlux, m)
     rD, dt = m.r, eltype(m.rf.values)(clock.dt)
     (; w, wf, phiw) = d
     _old_momentum!(d.sources, w, rD, d, last(_old_weights(d.scheme, clock, typeof(dt))), dt)
-    interpolate!(mesh, wf, w)
-    correct_boundaries!(mesh, wf, w, bcs, clock.time)
+    interpolate!(mesh, wf, w, bcs, clock.time)
     flux!(mesh, phiw, wf)
     _face_coefficients!(mesh, d.coefficients, rD)
 end

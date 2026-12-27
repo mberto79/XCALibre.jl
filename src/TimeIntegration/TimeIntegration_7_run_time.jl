@@ -31,8 +31,12 @@ function Adaptive(; initial, max_courant=0.75, min_shrink=0.1, max_grow=1.2, tol
     haskey(kwargs, :max_alpha_courant) && throw(Removed08("Adaptive(max_alpha_courant=...)",
         "give `VOFPISO(max_interface_courant=...)`: the interface belongs to that algorithm"))
     isempty(kwargs) || throw(ArgumentError("Adaptive has no keyword $(join(keys(kwargs), ", "))"))
+    initial isa Real && _positive("Adaptive", "initial", initial)
+    foreach((n, x) -> _positive("Adaptive", n, x), ("max_courant", "min_shrink", "tolerance"), (max_courant, min_shrink, tolerance))
+    min_shrink <= 1 <= max_grow || throw(ArgumentError("Adaptive: `min_shrink` is at most 1 and `max_grow` at least 1, got $min_shrink and $max_grow"))
     Adaptive(float(initial), promote(max_courant, min_shrink, max_grow, tolerance)...)
 end
+_positive(what, name, x) = x > 0 || throw(ArgumentError("$what: `$name` must be positive, got $x"))
 units(::Type{<:Adaptive}) = (initial=SI.time,)
 
 # how the implicit equations beside an explicit one reduce the cell steps to one; types, so the mode is isbits
@@ -63,6 +67,8 @@ function LocalTimeStepping(integrator::AbstractIntegrator=RK5(); max_courant=1.0
         haskey(kwargs, old) && throw(Removed08("LocalTimeStepping($old=...)", "give `$new=...`, named as in `Adaptive`"))
     end
     isempty(kwargs) || throw(ArgumentError("LocalTimeStepping has no keyword $(join(keys(kwargs), ", "))"))
+    foreach((n, x) -> _positive("LocalTimeStepping", n, x), ("max_courant", "start_courant"), (max_courant, start_courant))
+    ramp >= 0 || throw(ArgumentError("LocalTimeStepping: `ramp` must not be negative, got $ramp"))
     LocalTimeStepping(integrator, promote(float(max_courant), float(start_courant))..., Int(ramp), _reduction(turbulence_dt))
 end
 _reduction(s::Symbol) = s === :min ? MinDt() : s === :mean ? MeanDt() : s === :max ? MaxDt() :
@@ -154,7 +160,7 @@ abstract type AbstractRunTime end
 """
     Steady(; iterations, stop_when=Converged(1e-7))
 
-The `time` of a steady [`Simulation`](@ref): at most `iterations` iterations, ended before by `stop_when`: `Converged(tolerance)`,
+The `time` of a steady `Simulation`: at most `iterations` iterations, ended before by `stop_when`: `Converged(tolerance)`,
 `Settled(monitor, column; window, rtol)`, `Below(monitor, column; tol)`, `Diverged(; growth, window)`, a tuple of them (stops when
 all but `Diverged` are met, or `Diverged` is) or `nothing`.
 """
@@ -166,13 +172,14 @@ function Steady(; iterations=nothing, stop_when=Converged(), kwargs...)
     isempty(kwargs) || throw(ArgumentError("a steady run takes `iterations` and `stop_when`, not $(join(keys(kwargs), ", "))"))
     isnothing(iterations) && throw(ArgumentError("give the iterations of the steady run, `Steady(iterations=n)`, as " *
         "`Simulation(model, config; time=Steady(iterations=n))`"))
+    iterations >= 0 || throw(ArgumentError("Steady: `iterations` must not be negative, got $iterations"))
     Steady(Int(iterations), _stops(stop_when))
 end
 
 """
     Transient(scheme=Euler(); dt, end_time=nothing, iterations=nothing, outer_loops=1, stop_when=nothing)
 
-The `time` of a transient [`Simulation`](@ref), to `end_time` or for `iterations` time steps, whichever comes first.
+The `time` of a transient `Simulation`, to `end_time` or for `iterations` time steps, whichever comes first.
 
 - `scheme`: the time scheme of every equation: `Euler()`, `CrankNicolson()`, `GeneralizedAlpha(ρ∞)`, `BDF2()`, `TRBDF2()`, `ESDIRK3()`
   or `ESDIRK4()`; with `Godunov` also the explicit `FEuler()`, `RK2()` and `SSPRK3()`.
@@ -200,6 +207,8 @@ function Transient(scheme::Union{TimeScheme,AbstractIntegrator}=Euler(); dt=noth
     dt isa LocalTimeStepping && throw(ArgumentError("cells with steps of their own share no time: LocalTimeStepping is of a steady " *
         "run, `time=Steady(iterations=n)` with `algorithm=Godunov(pseudo_time=LocalTimeStepping(...))`"))
     isnothing(end_time) && isnothing(iterations) && throw(ArgumentError("give `end_time` or `iterations` to the transient run"))
+    dt isa Real && _positive("Transient", "dt", dt)
+    something(iterations, 0) >= 0 || throw(ArgumentError("Transient: `iterations` must not be negative, got $iterations"))
     outer_loops >= 1 || throw(ArgumentError("`outer_loops` must be at least 1, got $outer_loops"))
     Transient(scheme, dt, end_time, Int(something(iterations, typemax(Int))), Int(outer_loops), _stops(stop_when))
 end

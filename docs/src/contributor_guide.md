@@ -96,25 +96,24 @@ To fully characterise how mesh information is represented in XCALibre.jl, it is 
 
 ### Field types
 
-After the `Mesh2` and `Mesh3` objects, the most fundamental data structure in XCALibre.jl are fields used to represent the flow variables. In the current implementation, the prime field is the `ScalarField` for storing information at cell centres, and the corresponding `FaceScalarField` to store information at cell faces (normally fluxes). Internally, both are identical, therefore, the internal structure of the "Face" variants will not be discussed. `ScalarFields` have the following definition:
+Flow variables are fields. A `ScalarField` holds one value for each cell and a `FaceScalarField` one for each face (normally a flux); both have the same structure:
 
 ```@docs; canonical=false
 ScalarField
 ```
 
-Vector and tensors are represented internally by their individual components, as an illustration the `VectorField` type is shown below. Notice that each component of both vector and tensor fields are themselves represented by the same `ScalarField` type shown above. This has some implementation benefits, i.e. reducing duplication and allowing for rapid development. However, the performance of other means of storing these fields is being investigated. Thus, these internals may change if we identify performance gains.
+Vector and tensor fields hold one scalar field for each component:
 
 ```@docs; canonical=false
 VectorField
 ```
 
-All fields behave (mostly) like regular arrays and can be indexed using the standard Julia syntax e.g. say `U` is a `VectorField`, then `U[3]` would return the vector stored in cell with ID = 3 (as a `SVector{3}` for improved performance).
+A field is indexed like an array: `p[i]` is a number, `U[i]` the `SVector{3}` of cell `i`, and `gradU[i]` an `SMatrix{3,3}`. Fields broadcast on any backend, as one kernel for the whole expression, so the algebra of a model or an algorithm is written as such:
 
-!!! note
-
-    The implementation of broadcasting operations has been put on hold until a more thorough investigation of alternative data structures for vector and tensor fields has been completed. This is ongoing work. 
-
-
+```julia
+@. U = m.H - m.r*∇p.result
+@. nut = k/omega
+```
 
 ## Kernel launches
 ---
@@ -226,7 +225,7 @@ A component that needs the faces of a patch rather than averages names the patch
 ## Time-step control
 ---
 
-Every transient algorithm chooses its time step through one shared `TimeStepControl` (`src/Driver/Driver_14_time_step.jl`), made and called by the driver, so fixed, adaptive (`Adaptive`) and local (`LocalTimeStepping`) time stepping and MPI reductions are implemented once. It composes the `CourantNumbers` of the region (`Driver_11_courant.jl`), the limits of the algorithm and its models, the mode and, for a multi-stage scheme, the `ErrorControl` (`Driver_15_step_error.jl`). An algorithm only lists its constraints:
+Every transient algorithm chooses its time step through one shared `TimeStepControl` (`src/Driver/Driver_11_time_step.jl`), made and called by the driver, so fixed, adaptive (`Adaptive`) and local (`LocalTimeStepping`) time stepping and MPI reductions are implemented once. It composes the `CourantNumbers` of the region (`Driver_10_courant.jl`), the limits of the algorithm and its models, the mode and, for a multi-stage scheme, the `ErrorControl` (`Driver_12_step_error.jl`). An algorithm only lists its constraints:
 
 ```julia
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.mdotf))
@@ -238,7 +237,7 @@ A constraint is one of two kinds, defined next to the solver that needs it:
 * `CourantCriterion`: implements `courant_rate!(rate, criterion, model)`, filling the cell rates λ (1/s) such that the cell Courant number is λ·dt. It is held to `mode.max_courant` unless it specialises `target_courant(criterion, mode)` (`InterfaceCo` takes the `max_interface_courant` of `VOFPISO`). A criterion over face fluxes subtypes `FluxCourant` and gives only `face_flux(c, fID)` (≥ 0) and, optionally, `cell_weight(c, cID)`: its rate is ½ w Σ|F_f|/V, which equals the convective rate |U|/Δx for a uniform flow through a uniform cell (`InterfaceCo`, `FilmCo`).
 * `TimeStepLimit`: implements `max_time_step(limit, model)`, an upper bound on `dt` applied in every mode, fixed `dt` included (the film capillary limit).
 
-The time-stepping mode comes from the `dt` of `Transient`, or from the `pseudo_time` of the algorithm in a steady run, and is passed by the driver to `time_step_control(solver, mode)`: `nothing` (a number was given: fixed `dt`), `Adaptive(...)`, `LocalTimeStepping`, or any subtype of `XCALibre.Solve.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.Solve.initial_time_step(mode)`, which reads the mode's `initial` field unless specialised.
+The time-stepping mode comes from the `dt` of `Transient`, or from the `pseudo_time` of the algorithm in a steady run, and is passed by the driver to `time_step_control(solver, mode)`: `nothing` (a number was given: fixed `dt`), `Adaptive(...)`, `LocalTimeStepping`, or any subtype of `XCALibre.TimeIntegration.AbstractTimeStepping` that implements `update_dt!(ctrl, mode, model, iteration)` and sets the new step with `set_time_step!(ctrl, dt)`. The first step is `XCALibre.TimeIntegration.first_step(mode)`, which reads the mode's `initial` field unless specialised.
 
 The control starts from the clock's step (`dt=clock.dt`, so a rebound run continues it); the driver advances the clock by it, shortened under `Adaptive` to land on the next write or on `end_time`; kernels read the step from `StepData(clock)`, an isbits copy of the clock taken by the operation that launches them, never from the `time` of the case, which stays on the host. Under `LocalTimeStepping` the step of the clock, which the implicit terms take, is the `turbulence_dt` rule over the cell steps (`terms_dt`).
 
@@ -362,8 +361,6 @@ Equation(Time(W) + Operator(nothing, W, 1, ShallowWater(), data) == 0; name=:W, 
 ```
 
 Without an `integrator` the equation takes `solver=` and is solved at the new time with `solve!(W_eqn)`: one linearised step per call, `(V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R)`, whose matrix is made of the `state_jacobian` of its fluxes. A simplified Jacobian changes how fast the calls converge, not the solution. The time scheme is that of the region. The sources of a state are those the case gives its quantities by name, `sources=(rhoU=..., rhoE=...)`, implicit in their `Sp`.
-
-A state takes no source terms yet.
 
 ## Implementing new convection schemes
 
@@ -598,11 +595,11 @@ function derived!(model::Bound{<:KOmega})
     foreach_cell(nut) do i
         @inbounds nut[i] = k[i]/omega[i]
     end
-    interpolate!(nutface)
+    face_viscosity!(nutface)
 end
 ```
 
-A `Bound` model reads its fields, reads, `setup` parts (by name) and parameters (`model.params`). `foreach_cell(f, φ)` runs a cell loop on the field's backend (CPU threads, GPU, each rank); no kernels, launches or mesh connectivity in model code. `solve!` assembles, solves, bounds and exchanges. `derived!` computes the derived fields from the solved ones; the driver also calls it at start-up unless the case gave them.
+A `Bound` model reads its fields, reads, `setup` parts (by name) and parameters (`model.params`). `foreach_cell(f, φ)` runs a cell loop on the field's backend (CPU threads, GPU, each rank); no kernels, launches or mesh connectivity in model code. `solve!` assembles, solves, bounds and exchanges. `face_viscosity!` interpolates an eddy viscosity to the faces and applies its wall functions. `derived!` computes the derived fields from the solved ones; the driver also calls it at start-up unless the case gave them.
 
 Optional: `slot` (or `At(slot, model)` in a case) moves the update (default `AfterFlow()`); `Every(n, model)` updates every `n` steps; `max_dt(model::Bound)` limits a transient step; a number carried from step to step is a `ScalarSpec` field (checkpointed with the others), other state goes through `checkpoint_state(model::Bound)`/`restore_state!`; `begin_step!` and `residuals`.
 

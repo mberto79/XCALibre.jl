@@ -33,6 +33,10 @@ Flow whose density follows the pressure and the temperature (`IdealGas`): mass f
 """
 struct Compressible <: AbstractCompressible end
 
+# whether the mass flux changes with the pressure, so that the pressure equation convects p
+pressure_convected(flow) = false
+pressure_convected(::Compressible) = true
+
 """
     VOF(; gravity)
 

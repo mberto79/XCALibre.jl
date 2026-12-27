@@ -2,6 +2,7 @@
 # ranks sharing local GPUs via bind_device!. With a CUDA PETSc (system build) the solve
 # runs natively (mpiaijcusparse); without it, run! must hard-error (no host fallback).
 using XCALibre, PETSc, MPI, Test, CUDA
+using XCALibre.Distribute: HaloExchange, halo_exchange!
 using PETSc: LibPETSc
 
 CUDA.functional() || (println("SKIP test_gpu: CUDA not functional"); exit(0))

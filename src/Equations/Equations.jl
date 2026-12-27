@@ -12,11 +12,12 @@ using XCALibre.Multithread: Stash, stash!, unstash!, zeros_like, plain
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells, local_index
 using XCALibre.Fields
+import XCALibre.Fields: in_precision
 using XCALibre.Fields: face_normals, parts, field_kind, arrays
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
 using XCALibre.TimeIntegration
-using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt,
+using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, cell_dt,
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve

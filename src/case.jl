@@ -33,8 +33,7 @@ function check_physics(m::Physics, time)
     flow isa EFM && e !== nothing &&
         _refuse("a film flow (EFM) has no film energy model yet: give `energy = Isothermal()`")
     flow isa AbstractMultiphase && _check_mixture_energy(e, flow, mat)
-    flow isa AbstractIncompressible && e !== nothing &&
-        _refuse("a $(nameof(typeof(flow)))() flow has no energy equation: give `energy = Isothermal()`")
+    flow isa Incompressible && _check_heat(e, flow, mat)
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
     mat !== nothing && :T ∈ values(map(ModelFramework.registry_name, ModelFramework.reads(mat))) && e === nothing &&
@@ -44,6 +43,18 @@ end
 
 _solved_energy(e) = e
 _solved_energy(::Isothermal) = nothing # as declared
+
+function _check_heat(::Nothing, flow, mat)
+    flow.gravity === nothing || _refuse("the pressure of an Incompressible() flow is less its hydrostatic part, so `gravity` acts on " *
+        "differences of temperature only: give `energy = SensibleEnthalpy(Tref=...)`")
+end
+_check_heat(e, flow, mat) = _refuse("an Incompressible() flow takes `energy = SensibleEnthalpy(Tref=...)`, not $(nameof(typeof(e)))()")
+function _check_heat(e::Union{SensibleEnthalpy,ModelPhysics.ConvectedHeat}, flow, mat)
+    mat.cp isa Real && mat.kappa isa Real || _refuse("the energy equation of an Incompressible() flow needs constant cp and kappa: give " *
+        "`material = Newtonian(...; cp, kappa)`")
+    flow.gravity === nothing || mat.beta isa Real || _refuse("the buoyancy of an Incompressible() flow needs the thermal expansion " *
+        "coefficient: give `material = Newtonian(...; beta)`")
+end
 
 _check_mixture_energy(::Nothing, flow, mat) = nothing
 _check_mixture_energy(e, flow, mat) = _refuse("a $(nameof(typeof(flow))) flow takes `energy = SensibleEnthalpy(Tref=...)`, not $(nameof(typeof(e)))()")
@@ -345,22 +356,41 @@ function _bind_boundaries(boundaries, m::Physics)
     in_si(n, bcs::AbstractVector) = [to_si(bc, get(dims, get(solved, n, n), nothing), "the condition of `$(get(solved, n, n))`$(_on(bc))") for bc ∈ bcs]
     in_si(n, bcs::Tuple) = bcs
     bcs = Discretise.bind_patches(NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries), values(boundaries))), m.domain)
-    NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
+    NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m, bcs), bcs[n]), keys(bcs)))
 end
-bind_parts(bc, name, m) = haskey(_solved_names(m), name) ?
+bind_parts(bc, name, m, bcs) = haskey(_solved_names(m), name) ?
     ModelPhysics.energy_condition(bc, ModelPhysics.EnergyOf(params(m.energy), params(m.material))) : bc
-function bind_parts(bc::ModelPhysics.ExternalWall, name, m)
+function bind_parts(bc::ModelPhysics.ExternalWall, name, m, bcs)
     solved = first(Simulate.face_source(m, :T))
-    name === solved || _refuse("ExternalWall$(_on(bc)) is a condition of `T`, not of `$name`")
+    name === solved || _refuse("ExternalWall$(_on(bc, m)) is a condition of `T`, not of `$name`")
     at = Discretise.PatchView(m.domain, bc)
-    own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), params(m.material), at), m.domain, "ExternalWall$(_on(bc))")
+    own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), params(m.material), at), m.domain, "ExternalWall$(_on(bc, m))")
     ModelPhysics.ExternalWall(bc.patch, bc.value, bc.extra_flux, own)
 end
-function bind_parts(bc::FixedHeatFlux, name, m)
+function bind_parts(bc::FixedHeatFlux, name, m, bcs)
     ModelPhysics.conducts(params(m.energy)) && name === first(Simulate.face_source(m, :T)) || return bc
     FixedHeatFlux(bc.patch, bc.value, ModelPhysics.conducting_side(params(m.energy), params(m.material), nothing))
 end
+# the conditions of an inlet with the gas of the region and the area of the patch
+function bind_parts(bc::TotalTemperature, name, m, bcs)
+    name === first(Simulate.face_source(m, :T)) && m.material !== nothing && params(m.material) isa IdealGas ||
+        _refuse("TotalTemperature$(_on(bc, m)) is a condition of the temperature of a gas: give Dirichlet")
+    TotalTemperature(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material)))
+end
+function bind_parts(bc::TotalPressure, name, m, bcs)
+    name === :p || _refuse("TotalPressure$(_on(bc, m)) is a condition of `p`, not of `$name`")
+    params(m.material) isa IdealGas || return bc
+    T = only(T for T ∈ bcs[first(Simulate.face_source(m, :T))] if patch_index(T) == patch_index(bc))
+    T isa Union{TotalTemperature,Dirichlet,DirichletFunction} || _refuse("TotalPressure$(_on(bc, m)) needs the temperature of the gas that " *
+        "enters: give TotalTemperature or Dirichlet for `T` there, not $(nameof(typeof(T)))")
+    TotalPressure(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material)), T)
+end
+function bind_parts(bc::MassFlowInlet, name, m, bcs)
+    name === :U || _refuse("MassFlowInlet$(_on(bc, m)) is a condition of `U`, not of `$name`")
+    MassFlowInlet(bc.patch, bc.mdot, bc.direction, ModelPhysics.patch_area(Discretise.PatchView(m.domain, bc)))
+end
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
+_on(bc, m) = " on $(repr(Discretise._patch_name(bc.patch, get_boundaries(m.domain.boundaries))))"
 
 # the dimension of each field the parts of a declared model own, by name
 _field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m.turbulence, m.energy, m.models...)

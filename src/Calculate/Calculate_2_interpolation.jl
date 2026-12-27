@@ -45,6 +45,8 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 Fills the bound face values `φf` from its cell field and boundary conditions.
 """
 interpolate!(v::FaceView) = interpolate!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
+refresh!(v::FaceView) = interpolate!(v)
+FaceJump(v::FaceView) = FaceJump(v.field, v.result, v)
 
 Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
 

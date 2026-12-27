@@ -12,6 +12,7 @@ using XCALibre.Multithread
 using XCALibre.Multithread: plain
 using XCALibre.Fields
 using XCALibre.Fields: arrays
+import XCALibre.Fields: in_precision
 using XCALibre.ModelFramework: SI, InSI, Removed08
 import XCALibre.ModelFramework: contract, begin_step!, units, tolerance
 

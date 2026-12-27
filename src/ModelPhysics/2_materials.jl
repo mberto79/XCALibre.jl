@@ -14,26 +14,27 @@ abstract type AbstractMaterial <: AbstractModel end
 # NEW SECTION: materials
 
 """
-    Newtonian(; nu, rho=1.0)
-    Newtonian(; mu, rho=1.0, cp=nothing, kappa=nothing, melting=nothing)
+    Newtonian(; nu or mu, rho=1.0, cp=nothing, kappa=nothing, beta=nothing, melting=nothing)
 
-A Newtonian fluid of constant kinematic viscosity `nu`, or dynamic viscosity `mu`, and density `rho`. As a phase of a
-`TwoPhaseMixture` with an energy equation it has the specific heat `cp` and the conductivity `kappa`; `mu`, `cp` and
-`kappa` may then be laws of `T`, and the phase may melt (`melting=Melting(...)`).
+A Newtonian fluid of constant kinematic viscosity `nu`, or dynamic viscosity `mu`, and density `rho`. With an energy equation it
+has the specific heat `cp` and the conductivity `kappa`, and in an `Incompressible(gravity=...)` flow the thermal expansion
+coefficient `beta` (1/K). In a phase of a `TwoPhaseMixture`, `mu`, `cp` and `kappa` may be laws of `T`, and the phase may melt
+(`melting=Melting(...)`).
 """
-struct Newtonian{N,M,R,C,K,L} <: AbstractMaterial
+struct Newtonian{N,M,R,C,K,B,L} <: AbstractMaterial
     nu::N
     mu::M
     rho::R
     cp::C
     kappa::K
+    beta::B
     melting::L
 end
-function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0), cp=nothing, kappa=nothing, melting=nothing)
+function Newtonian(; nu=nothing, mu=nothing, rho=InSI(1.0), cp=nothing, kappa=nothing, beta=nothing, melting=nothing)
     (nu === nothing) == (mu === nothing) && throw(ArgumentError("Newtonian takes one of `nu` and `mu`"))
     any(x -> x isa AbstractLaw, (nu, rho)) && throw(ArgumentError(
         "Newtonian takes a constant density and `nu`: give a viscosity that varies as a law `mu`"))
-    Newtonian(map(_float, (nu, mu, rho, cp, kappa))..., melting)
+    Newtonian(map(_float, (nu, mu, rho, cp, kappa, beta))..., melting)
 end
 
 """
@@ -213,7 +214,7 @@ fields(m::TwoPhaseMixture) = (_mixture_conductivity(m)..., rho=_variable_density
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
 _mixture_conductivity(m) = conducts(m) ? (k=work_field(ScalarField; units=SI.conductivity),) : (;)
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density, cp=SI.specific_heat,
-    kappa=SI.conductivity)
+    kappa=SI.conductivity, beta=SI.thermal_expansion)
 units(::Type{<:IdealGas}) = (cp=SI.specific_heat, gamma=SI.dimensionless, R=SI.specific_heat, nu=SI.kinematic_viscosity,
     mu=SI.dynamic_viscosity, kappa=SI.conductivity)
 units(::Type{<:ConductingSolid}) = (rho=SI.density, cp=SI.specific_heat, kappa=SI.conductivity)

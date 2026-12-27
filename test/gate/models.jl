@@ -78,6 +78,39 @@ end
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
+# NEW SECTION: the eddy diffusivity of heat on every backend
+
+if !is_distributed(TB)
+    law = NutWallFunction(:bottom).value
+    @testset "thermal log law: α_t = ν_t/Pr_t at Pr = Pr_t, no jump where it meets the sublayer (Pr = $Pr)" for Pr ∈ (0.02, 0.7, 7.0)
+        α(y, Pr) = MP.alphat_wall(law, y, 1.0, Pr, 0.85)
+        @test α(100.0, 0.85) ≈ MP.nut_wall(1.0, 100.0, law.kappa, law.E)/0.85 rtol=1e-12
+        y = findfirst(y -> α(Float64(y), Pr) > 0, 1:5000)
+        @test all(iszero, α.(range(0.0, y - 1.0; length=50), Pr)) && α(Float64(y), Pr) < 0.1/Pr
+        @test α(100f0, Float32(Pr)) isa Float64 # of the law, set in the precision of the field at bind
+    end
+    @testset "the heat flux of a turbulent flow: ρ(ν/Pr + α_t), the wall by the thermal log law ($name)" for (name, case, coefficient, cp, wall) ∈ on_device((
+            ("enthalpy", tb -> compressible(tb; iterations=3, turbulence=KOmega(), wallfn=true, material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-6)), s -> s[:keff], 1, true),
+            ("internal energy", tb -> compressible(tb; iterations=3, energy=InternalEnergy, turbulence=KOmega(), material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-6)), s -> s[:keff], 1.4, false),
+            ("total energy", tb -> godunov(tb; iterations=3, turbulence=KOmegaSST()), s -> s.algorithm.kappa_eff, 1005.0, true)), (1, 3))
+        model, config, kw = case(TB)
+        sim = run!(Simulation(model, config; kw...))
+        host(f) = Array(f.values)
+        XCALibre.ModelFramework.derived!(sim.algorithm)
+        foreach(MP.diffusivity!, sim.algorithm.models)
+        m = channel_mesh()
+        k, nut, nu, ν = host(sim[:k]), host(sim[:nutf]), sim[:nuf].values, sim[:nuf].values
+        αt = nut./0.85
+        if wall
+            f = patch(m, :bottom)
+            y = [law.cmu^0.25*m.faces[f].delta*sqrt(k[m.boundary_cellsID[f]])/ν for f ∈ f]
+            αt[f] = MP.alphat_wall.(Ref(law), y, ν, 0.7, 0.85)
+            @test any(>(0), αt[f])
+        end
+        @test host(coefficient(sim)) ≈ cp.*host(sim[:rhof]).*(ν/0.7 .+ αt) rtol=1e-10
+    end
+end
+
 # NEW SECTION: bound! on every backend
 # negative in bands with adjacent negative cells: an in-place sweep differs from the Jacobi update
 const BND = test_mesh_2d(14, 10; jitter=0.2, cells=:tri)

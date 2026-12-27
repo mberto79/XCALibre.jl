@@ -39,7 +39,8 @@ face value `rf`, the coefficient of the pressure Laplacian, and what a face keep
 
 - `flux`: the face flux of `U` that is kept between time steps (default: that of the Divergence term) and `rhof` its
   density when it is a mass flux; `memory`: how much of it, a [`FluxMemory`](@ref) (a steady equation keeps none).
-- `consistent=(p_f, ∇p)`, the bound face values and gradient of the pressure: `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
+- `consistent=(p_f, ∂p/∂n, ∇p)`, the bound face values of the pressure, `|S_f| ∂p/∂n` made from them and its gradient:
+  `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
 
 A pass of an algorithm:
 
@@ -155,9 +156,9 @@ struct Consistent{R,D,N,P,G}
     ∇p::G
 end
 _consistent(::Nothing, r, region) = nothing
-function _consistent((pf, ∇p), r, region)
+function _consistent((pf, ∇ₙp, ∇p), r, region)
     r0 = zero(r)
-    Consistent(r0, FaceView(Pointwise(-, r, r0); region, pf.mesh), NormalGradient(pf), pf, ∇p)
+    Consistent(r0, FaceView(Pointwise(-, r, r0); region, pf.mesh), ∇ₙp, pf, ∇p)
 end
 
 function _coefficient!(c::Consistent, m)

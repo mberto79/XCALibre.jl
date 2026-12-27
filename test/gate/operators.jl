@@ -294,8 +294,8 @@ function operations(tb, m, fields, motions)
     tight = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), rtol=1e-13, atol=1e-15)
     schemes = Schemes(divergence=LinearUpwind(), limiter=CellBased())
     kw = (; mesh=m, solver=tight, relaxation=nothing)
-    solve!(Equation(Divergence(phif, φ) - Laplacian(one_f, φ) == Source(ConstantScalar(1.0)); name=:φ, bcs=bcs.φ, schemes, kw...)); keep(φ)
-    u_eqn = Equation(Divergence(phif, U) - ViscousStress(one_f, U) + Si(ConstantScalar(5.0), U) == Source(ConstantVector(0.0, 0.0, 0.0)); name=:U, bcs=bcs.U, schemes, kw...)
+    solve!(Equation(Divergence(phif, φ) - Laplacian(0.3, φ) == Source(1); name=:φ, bcs=bcs.φ, schemes, kw...)); keep(φ)
+    u_eqn = Equation(Divergence(phif, U) - ViscousStress(one_f, U) + Si(5, U) == Source((0, 0, 0)); name=:U, bcs=bcs.U, schemes, kw...)
     A, AU, H = XCALibre.Equations.AssembledSystem(u_eqn), VectorField(m), VectorField(m)
     XCALibre.Equations.assemble!(A); XCALibre.Equations.product!(AU, A, U); keep(AU)
     H!(H, u_eqn); keep(H)
@@ -367,7 +367,7 @@ XCALibre.ModelFramework.update!(::GroupFill, S, data, clock) = (S.values .= 3.0;
 struct GradReader <: AbstractModel end
 XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
 XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
-with_sources(m, s) = Physics(m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
+with_sources(m, s) = Physics(; m.flow, m.material, m.turbulence, m.energy, sources=s, m.models, m.domain)
 with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
 
@@ -1084,9 +1084,17 @@ if TB.name === :cpu
         U = sim[:U]
         @test a1 - a0 ≈ 2 .* V
         @test b1[1] - b0[1] ≈ V .* (1 .+ U.x.values) && b1[2] ≈ b0[2]
+        # a number and a vector are the same in every cell, in the precision of the mesh
+        _, b2, _, sim = rows(cavity_case, :U, (1, 0, 0))
+        @test b2[1] - b0[1] ≈ V && b2[2] ≈ b0[2]
+        @test value_type(only(filter(e -> e.name === :U, sim.region.equations)).eqn.model.sources[1].field) === eltype(V)
+        _, bT, _, _ = rows(conduction_case, :T, ())
+        @test rows(conduction_case, :T, 2.0)[2][1] - bT[1] ≈ 2 .* Array(conduction_case()[1].domain.cell_volume)
         model, config, kw = conduction_case()
+        @test_throws "a source of a scalar is a number" Simulation(with_sources(model, (T = (1.0, 0.0, 0.0),)), config; kw...)
+        @test_throws "a number or a vector of three" Laplacian((1.0, 2.0), ScalarField(m))
         @test_throws "the solved fields are T" Simulation(with_sources(model, (k = (heater,),)), config; kw...)
-        @test_throws "a source is a function" Simulation(with_sources(model, (T = (1.0,),)), config; kw...)
+        @test_throws "a source is a number or a vector, a function" Simulation(with_sources(model, (T = ("1",),)), config; kw...)
     end
 
     @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin

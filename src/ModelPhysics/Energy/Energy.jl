@@ -24,6 +24,7 @@ energy_variable(model) = :T
 include("temperature_conditions.jl")
 include("viscous_work.jl")
 include("he_energy.jl")
+include("temperature.jl")
 include("mixture_enthalpy.jl")
 include("Conduction.jl")
 include("conjugate_heat.jl")

@@ -6,7 +6,7 @@ function Calculate.wall_distance!(method::Poisson, y, mesh, walls, config)
     clock = Clock(float_type(mesh)) # time 0
 
     phi = ScalarField(mesh)
-    phi_eqn = Equation(-Laplacian(ConstantScalar(1.0), phi) == Source(ConstantScalar(1.0));
+    phi_eqn = Equation(-Laplacian(1.0, phi) == Source(1.0);
         name=:y, mesh, bcs=boundaries.y, schemes=schemes.y, solver=solvers.y,
         relaxation=FieldRelaxation(), clock)
     phiGrad = Grad(phi; mesh, scheme=schemes.y.gradient, bcs=boundaries.y, clock)

@@ -13,27 +13,43 @@ abstract type AbstractCompressible <: AbstractFlow end
 abstract type AbstractMultiphase <: AbstractFlow end
 
 """
-    Incompressible()
+    Incompressible(; gravity=nothing)
 
-Constant-density flow: kinematic pressure, volume flux. Needs a `Newtonian` material.
+Constant-density flow: kinematic pressure, volume flux. Needs a `Newtonian` material. With `gravity`, a 3-vector, and an
+energy model the fluid is buoyant (Boussinesq): the force per unit mass is `β(Tref - T) g`, `β` that of the material and `Tref` of
+the energy model, and `p` is the pressure less its hydrostatic part at `Tref`.
 """
-struct Incompressible <: AbstractIncompressible end
+struct Incompressible{G} <: AbstractIncompressible
+    gravity::G
+end
+Incompressible(; gravity=nothing) = Incompressible(_gravity(gravity))
+_gravity(::Nothing) = nothing
+_gravity(g) = SVector{3}(float.(g))
 
 """
-    WeaklyCompressible()
+    WeaklyCompressible(; gravity=nothing)
 
-Flow whose density follows the temperature only (an ideal gas at a reference pressure). Needs `IdealGas`.
+Flow whose density follows the temperature only (an ideal gas at a reference pressure). Needs `IdealGas`. `gravity`: as in
+[`Compressible`](@ref).
 """
-struct WeaklyCompressible <: AbstractCompressible end
+struct WeaklyCompressible{G} <: AbstractCompressible
+    gravity::G
+end
+WeaklyCompressible(; gravity=nothing) = WeaklyCompressible(_gravity(gravity))
 
 """
-    Compressible()
+    Compressible(; gravity=nothing)
 
 Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure. The pressure
 equation of a pressure-based algorithm convects `p`: from Mach numbers of about 0.7, give `p` a scheme with
-`divergence=Upwind()`.
+`divergence=Upwind()`. `gravity`, a 3-vector, adds the weight `ρ g`, balanced with the static pressure `p` on the faces: an outlet
+of some height takes a hydrostatic `p`, `DirichletFunction(:outlet, (x, t, i) -> p0 - ρ0*9.81*x[2])`.
 """
-struct Compressible <: AbstractCompressible end
+struct Compressible{G} <: AbstractCompressible
+    gravity::G
+end
+Compressible(; gravity=nothing) = Compressible(_gravity(gravity))
+units(::Type{<:Union{Incompressible,AbstractCompressible}}) = (gravity=SI.acceleration,)
 
 # whether the mass flux changes with the pressure, so that the pressure equation convects p
 pressure_convected(flow) = false
@@ -53,7 +69,7 @@ function VOF(; gravity=nothing, sigma=nothing, cAlpha=nothing)
     sigma === cAlpha === nothing || throw(ArgumentError("VOF takes `gravity` only: give `sigma` to `TwoPhaseMixture` " *
         "and `cAlpha` to `VOFPISO` (0.7 `VOF(sigma, cAlpha)`; see docs/src/migration_0.8.md)"))
     gravity === nothing && throw(ArgumentError("VOF needs `gravity`, a 3-vector"))
-    VOF(SVector{3}(float.(gravity)))
+    VOF(_gravity(gravity))
 end
 units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 
@@ -67,7 +83,7 @@ struct DriftFlux{T,G} <: AbstractMultiphase
     diameter::T
     gravity::G
 end
-DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, SVector{3}(float.(gravity)))
+DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, _gravity(gravity))
 units(::Type{<:DriftFlux}) = (diameter=SI.distance, gravity=SI.acceleration)
 
 """

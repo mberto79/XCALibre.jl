@@ -27,9 +27,12 @@ cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
     ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
 solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
+read_by(bc::MassFlowInlet) = (; rhof=ConstantScalar(1.2))
 read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
-# every built-in kind but the periodic pair , on the patch test_bc puts it on
+const GAS = XCALibre.ModelPhysics.EnergyOf(SensibleEnthalpy(Tref=300.0), IdealGas(cp=1005.0, gamma=1.4, nu=1e-5))
+
+# every built-in kind but the periodic pair, on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
     Dirichlet(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
     FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
@@ -37,8 +40,10 @@ const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), Di
     RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
-    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL)
-const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry)
+    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL, TotalPressure(:left, 2.0), TotalTemperature(:left, 400.0, GAS),
+    TotalPressure(:left, 2e5, GAS, TotalTemperature(:left, 400.0, GAS)), FlowDirection(:left), FlowDirection(:left, [1.0, 0.2, 0.0]),
+    MassFlowInlet(:left, 0.1, nothing, 2.0), MassFlowInlet(:left, t -> 0.1, SVector(1.0, 0.1, 0.0), 2.0))
+const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry, FlowDirection, MassFlowInlet)
 _vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
     (hasproperty(bc, :value) && bc.value isa AbstractVector)
 bc_leaves(T) = isabstracttype(T) ? reduce(vcat, bc_leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
@@ -49,7 +54,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     @test_throws XCALibre.ModelFramework.MissingMethodError bind_patches((p=[NoLawBC(:left, 0.0),
         Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), CT_MESH)
     @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
-        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition)) # the law of an interface: test_interface
+        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition, XCALibre.ModelPhysics.HeatWallFunction)) # test_interface; the eddy diffusivity rows of models.jl
     for bc ∈ BC_KINDS
         test_bc(bc; vector=_vector_kind(bc), fields=read_by(bc), float_types=(Float64,))
     end

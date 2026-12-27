@@ -140,7 +140,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     # a Corrected() Laplacian of an equation with its bound gradient (pressure) keeps its correction per face
     correction = !isnothing(grad) && any(t -> _diffusion(t, schemes) isa Corrected, own) ?
         FaceScalarField(mesh) : nothing
-    solver = bound_setup(solver, float_type(mesh); symmetric=all(_symmetric, own), elliptic=all(t -> _kind(t) === :Laplacian || _kind(t) === :Time && time isa SteadyState, own))
+    solver = bound_setup(solver, float_type(mesh); symmetric=all(_symmetric, own), elliptic=all(t -> _kind(t) ∈ (:Laplacian, :FaceFlux) || _kind(t) === :Time && time isa SteadyState, own))
     ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
         _unknown_gradient(unknown, grad, schemes, common, bcs, bindings) : nothing
     N = _solved(unknown, mesh)
@@ -150,7 +150,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     _check_correctors(name, correctors, grad, terms)
     user, source_gradients = bind_sources(region, name, unknown, bindings, N)
     gradients = isnothing(∇φ) ? source_gradients : (∇φ, source_gradients...)
-    sources = (model.sources..., user...)
+    sources = (map(s -> in_precision(float_type(mesh), s), model.sources)..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
@@ -319,7 +319,7 @@ _kind(x::Union{Coupled,Deferred}) = _kind(x.kind)
 _kind(x) = nameof(typeof(x))
 
 # the bound term; `b` holds the common keywords, the cell gradient ∇φ of the unknown and the face store of a correction
-_bind_term(t::Operator, schemes, b) = t
+_bind_term(t::Operator, schemes, b) = @set t.flux = _flux(t.flux, b.mesh)
 _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Deferred}, schemes, b) = _mark(Deferred, _bind_term(unmarked(t), schemes, b))
 _bind_term(t::Operator{<:Union{AbstractVectorField,AbstractTensorField},<:AbstractVectorField,<:Any,Si}, schemes, b) =
     Operator(SolvedPart{b.solved}(t.flux), t.phi, t.sign, t.type)
@@ -328,8 +328,10 @@ function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, b)
     @set op.sign = t.sign
 end
 
-_flux(f, mesh) = f
+_flux(f, mesh) = in_precision(float_type(mesh), f)
 _flux(::One, mesh) = ConstantScalar(one(_get_int(mesh)))
+
+in_precision(T, s::Source) = @set s.field = in_precision(T, s.field)
 
 # `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
 # face fluxes of a term of another model's equation (the work of the momentum stress)
@@ -410,7 +412,7 @@ find_term(::Type{K}, e::Equation) where K = find_term(K, e.eqn.model.terms)
 _is_time(::Operator{<:Any,<:Any,<:Any,<:Time}) = true
 _is_time(_) = false
 # a term whose matrix is symmetric, so that an equation of them alone takes a conjugate-gradient solver
-_symmetric(t) = _kind(t) ∈ (:Time, :Laplacian, :Si)
+_symmetric(t) = _kind(t) ∈ (:Time, :Laplacian, :Si, :FaceFlux)
 
 _time_term(name) = nothing
 function _time_term(name, t, rest...)

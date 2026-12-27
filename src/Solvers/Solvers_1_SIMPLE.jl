@@ -38,6 +38,7 @@ setup(algorithm::SIMPLEFamily, state) =
 
 function iterate!(solver::Bound{<:SIMPLEFamily})
     (; U_eqn, ∇p, m) = solver
+    drive!(solver)
     solve!(U_eqn, -∇p)
     eliminate!(m)
     correct_pressure!(solver)

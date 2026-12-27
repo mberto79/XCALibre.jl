@@ -171,9 +171,6 @@ function carried_fraction!((; model, config, phif, ∇alpha, region))
     interpolate!(model.domain, alphaf, alpha, TVD(VanLeer()), phif, config.boundaries.alpha, region.clock.time; grad=∇alpha)
 end
 
-# the hydrostatic head g⋅x at the points x (cell or face centres)
-head!(gh, g, x) = (gh.values .= dot.(Ref(g), x); gh)
-
 # NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_interface_courant
 
 struct InterfaceCo{A,F,T} <: FluxCourant

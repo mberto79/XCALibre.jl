@@ -22,6 +22,7 @@ import XCALibre.Multithread: nonvalue
 using XCALibre.Mesh
 using XCALibre.Mesh: _check_index_capacity, _get_backend, patch_ids, turns
 using XCALibre.Fields
+using XCALibre.Fields: uniform
 
 include("ModelFramework_0_types.jl")
 include("ModelFramework_1_operations.jl")

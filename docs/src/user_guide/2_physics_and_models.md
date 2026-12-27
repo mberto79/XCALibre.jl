@@ -209,6 +209,7 @@ Physics(
     sources = (
         T = ((x, t) -> 1e4*exp(-norm(x)^2/0.01),),   # a heat source W/m³ round the origin
         k = (MySink(:wake; rate=0.1),),             # in the cell group :wake only
+        U = (0.1, 0, 0),                            # the same in every cell: a body force per unit mass (incompressible)
     ),
 )
 ```

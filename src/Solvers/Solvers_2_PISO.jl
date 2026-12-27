@@ -27,6 +27,7 @@ setup(algorithm::PISO, state) = incompressible_setup(state; algorithm.ncorrector
 function iterate!(solver::Bound{<:PISO})
     (; U_eqn, ∇p, m) = solver
     (; inner_loops) = solver.params
+    drive!(solver)
     solve!(U_eqn, -∇p)
     eliminate!(m)
     for i ∈ 1:inner_loops

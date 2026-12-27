@@ -32,6 +32,7 @@ function iterate!(solver::Bound{<:CPISO})
     (; rho, rhof) = model.material
 
     first_pass(solver) && continuity_density!(solver)
+    drive!(solver)
     solve!(U_eqn, -∇p)
     linearise_density!(solver)
     ddt!(drho_dt)

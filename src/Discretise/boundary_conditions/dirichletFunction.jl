@@ -30,4 +30,7 @@ struct DirichletFunction{P,V} <: AbstractDirichlet
 end
 units(::Type{<:DirichletFunction}) = (value=SI.of_field,)
 
-@inline boundary_law(bc::DirichletFunction, face, data, step) = Value(bc.value(face.centre, step.time, face.patch_index))
+@inline boundary_law(bc::DirichletFunction, face, data, step) = Value(at_face(bc.value, face, step))
+# a value given as it is, or as a function of place, time and the index of the face on its patch
+@inline at_face(value::Union{Number,SVector}, face, step) = value
+@inline at_face(f, face, step) = f(face.centre, step.time, face.patch_index)

@@ -6,7 +6,7 @@ export ConjugateHeat
 Heat conducted across an `Interface`: the two sides take one face temperature and one heat flux, `q = H (T₂ - T₁)`,
 from the temperatures of the two cells and the conductance `1/H = δ₁/k₁ + δ₂/k₂` between them, `k` with its turbulent
 part in a flow. A region is a solid (`Conduction()`) or a flow: compressible (`SensibleEnthalpy`,
-`InternalEnergy`) or two-phase (`SensibleEnthalpy`).
+`InternalEnergy`), incompressible or two-phase (`SensibleEnthalpy`).
 `extra_flux=:q_rad` adds the heat a component gives on one of the two patches or on both (`SurfaceRadiation`), absorbed by
 the surface they share; the balance of the interface is that of the conducted heat less what each patch absorbs.
 At the port of a component the patch reads the conductance `h` (W/m²/K) and temperature `T` the component sets, and the port
@@ -117,11 +117,11 @@ end
 bind_side(law::ConjugateHeat, side, model, patch) =
     ConjugateHeat(law.extra_flux, law.dT_ref, conducting_side(ModelFramework.params(model.energy), ModelFramework.params(model.material), patch))
 conducting_side(e::HeEnergy, material, patch) = EnthalpySide(e, material)
-conducting_side(::MixtureEnthalpy, material, patch) = ConductionSide(nothing)
+conducting_side(::Union{MixtureEnthalpy,ConvectedHeat}, material, patch) = ConductionSide(nothing)
 conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
 conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() and ExternalWall() take a solid (Conduction()), a compressible " *
-    "flow (SensibleEnthalpy, InternalEnergy) or a two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
-conducts(energy) = energy isa Union{HeEnergy,MixtureEnthalpy,Conduction}
+    "flow (SensibleEnthalpy, InternalEnergy) or an incompressible or two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
+conducts(energy) = energy isa Union{HeEnergy,ConvectedHeat,MixtureEnthalpy,Conduction}
 _tensor(kappa, patch) = nothing
 _tensor(kappa::Orthotropic, ::Nothing) = kappa
 # the tangential flux of a tensor inclined to the patch is not in the balance of the two cells

@@ -396,8 +396,8 @@ struct DiffusionDecay{T} <: AbstractModel
 end
 XCALibre.ModelFramework.fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
 XCALibre.ModelFramework.setup(m::DiffusionDecay, state) =
-    (; eqn=Equation(Time(state.phi) - Laplacian(ConstantScalar(m.D), state.phi) + Si(ConstantScalar(m.k), state.phi)
-        == Source(ConstantScalar(0.0)); state.region))
+    (; eqn=Equation(Time(state.phi) - Laplacian(m.D, state.phi) + Si(m.k, state.phi)
+        == 0; state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
 
 @testset "steady diffusion with decay on ModelLoop against cosh(m(L-x))/cosh(mL)" begin
@@ -437,7 +437,7 @@ end
 XCALibre.ModelFramework.fields(::Follower) = (psi=FieldSpec(ScalarField),)
 XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
 XCALibre.ModelFramework.setup(::Follower, state) =
-    (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
+    (; eqn=Equation(Time(state.psi) - Laplacian(1.0, state.psi) == Source(state.src); state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
 # a source of what a field reads: phi, which a scoped field reads under its scope
 struct Feed <: AbstractSource end

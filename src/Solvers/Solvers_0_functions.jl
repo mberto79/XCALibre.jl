@@ -1,6 +1,7 @@
 export update_nueff!
 
 # gravity acts the same on both sides of rotational `Periodic` patches only along their axis
+checked_gravity(mesh, ::Nothing) = nothing
 function checked_gravity(mesh, g)
     global_any(!keeps(mesh, g), mesh) && throw(ArgumentError("the gravity $(Tuple(g)) is not along the axis of the rotational " *
         "`Periodic` patches: the flow is not periodic"))

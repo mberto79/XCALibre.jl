@@ -34,9 +34,9 @@ using XCALibre.TimeIntegration: ddt_weights, OldSum, Increment, PredictedScheme,
 using XCALibre.Solve
 using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: face_work, face_term!, zero_boundary_faces!, with_condition, map_patches!
+using XCALibre.Calculate: NormalGradient, face_work, face_term!, zero_boundary_faces!, with_condition, map_patches!
 using XCALibre.Equations
-using XCALibre.ModelPhysics: cell_nueff, cell_mueff
+using XCALibre.ModelPhysics: cell_nueff, cell_mueff, eddy_diffusivity, eddy_diffusivity!
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
@@ -57,6 +57,7 @@ using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepCon
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")
+include("Solvers_0_buoyancy.jl")
 include("Solvers_1_SIMPLE.jl")
 include("Solvers_1_Coupled.jl")
 include("Solvers_1_HeatConduction.jl")

@@ -1,14 +1,15 @@
 # the energy of a two-phase flow, which `SensibleEnthalpy` becomes there: ∂(ρh)/∂t + ∇⋅(Σₖ Fₖhₖ) = ∇⋅(κ∇T) + S with
 # ρh = Σₖ αₖρₖhₖ(T), Fₖ the mass flux of phase k and hₖ its enthalpy, latent heat included. The unknown is T: where the cₚ
 # of the phases differ, κ/cₚ ∇h is no heat flux and ρϕ h is not Σₖ Fₖhₖ, so a uniform T would not stay uniform
-struct MixtureEnthalpy{T,L,M} <: AbstractEnergyModel
+struct MixtureEnthalpy{T,L,P,M} <: AbstractEnergyModel
     Tref::T
     T_limits::L
+    Pr_t::P
     melting::M # of the phase that melts, or `nothing`
 end
 units(::Type{<:MixtureEnthalpy}) = units(SensibleEnthalpy)
 _energy(e, flow, material) = e
-_energy(e::SensibleEnthalpy, ::AbstractMultiphase, material::TwoPhaseMixture) = MixtureEnthalpy(e.Tref, e.T_limits, melting(material))
+_energy(e::SensibleEnthalpy, ::AbstractMultiphase, material::TwoPhaseMixture) = MixtureEnthalpy(e.Tref, e.T_limits, e.Pr_t, melting(material))
 
 fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted=false),
     Tf=work_field(FaceScalarField; units=SI.temperature),
@@ -18,7 +19,7 @@ fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, pre
 _melt_fields(::Nothing) = (;)
 _melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),
     alpha_solid=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false))
-dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :k, :alpha_flux, :beta_flux, :nutf)
+dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :nu, :k, :alpha_flux, :beta_flux, :nutf)
 slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
@@ -35,7 +36,10 @@ function setup(m::MixtureEnthalpy, state)
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
     T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
         == Source(defect) - Source(stored.result) - Source(divE.result); region, relaxation=nothing, old=T0, rho_old=C)
-    (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, mixture=ModelFramework.params(region.models.material))
+    mixture = ModelFramework.params(region.models.material)
+    Pr = Pointwise((ν, α, T, κ) -> ν*heat_capacity(mixture, α, T)/κ, state.nu, alpha, T, state.k)
+    alphat = eddy_diffusivity(region, state.nutf, Pr, m.Pr_t)
+    (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, alphat, mixture)
 end
 
 start!(m::Bound{<:MixtureEnthalpy}) = derived!(m)
@@ -64,15 +68,13 @@ end
 # κ between the cells and its turbulent part, of the cₚ of the phases (no eddy carries latent heat along ∇T)
 function diffusivity!(m::Bound{<:MixtureEnthalpy})
     interpolate_harmonic!(mesh(m.region), m.kf, m.k)
-    turbulent_conductivity!(m.nutf, m)
+    eddy_diffusivity!(m.alphat)
+    turbulent_conductivity!(m.alphat.result, m)
 end
-const TURBULENT_PRANDTL = 0.85
 turbulent_conductivity!(::ConstantScalar, m) = nothing
-function turbulent_conductivity!(nutf, m)
+function turbulent_conductivity!(alphat, m)
     (; kf, alphaf, Tf, mixture) = m
-    foreach_face(kf) do f
-        kf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*nutf[f]/oftype(nutf[f], TURBULENT_PRANDTL)
-    end
+    foreach_face(f -> kf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*alphat[f], kf)
 end
 
 # the temperature of the pass, by Newton steps in T where ρh(T) is not linear. ρh takes the change the equation gave it, so

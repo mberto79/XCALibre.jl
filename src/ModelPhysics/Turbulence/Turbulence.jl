@@ -18,6 +18,7 @@ using XCALibre.IOFormats
 include("turbulence_types.jl")
 include("production.jl")
 include("wall_functions.jl")
+include("eddy_diffusivity.jl")
 
 # RANS models
 include("RANS_laminar.jl")

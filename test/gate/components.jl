@@ -299,7 +299,7 @@ function duct(mesh, ends=(;); U, p=1e5, T=300.0, flow=Compressible(), energy=Sen
     upwind = Schemes(divergence=Upwind())
     Physics(; flow, material, energy, turbulence, domain=on(mesh)), Configuration(; algorithm,
         schemes=(; (n => n === :p ? Schemes() : upwind for n ∈ solved)...), initial=(; U, p, (isnothing(energy) ? (;) : (; T, rho=p/287.14/T))..., initial...),
-        solvers=(; (n => flow_solver(Bicgstab(), n === :p ? 0.7 : 0.8) for n ∈ solved)...), boundaries=(; (n => bcs(n) for n ∈ (solved..., others...))...))
+        solvers=algorithm isa Godunov ? (;) : (; (n => flow_solver(Bicgstab(), n === :p ? 0.7 : 0.8) for n ∈ solved)...), boundaries=(; (n => bcs(n) for n ∈ (solved..., others...))...))
 end
 flow_run(; regions, core, interfaces, iterations, dt=nothing, coupling=Partitioned(), directory=shared_dir(TB), kw...) =
     Simulation(; regions, components=(; core), interfaces, coupling, output=nothing, directory, time=run_time(; dt, iterations, tolerance=1e-9), kw...)
@@ -320,6 +320,40 @@ const CP, KAPPA = 1005.0, 3.5 # cp/R
     @test [inlet.mdot, outlet.mdot] ≈ fill(1e5/(CP/KAPPA*T)*U*0.1, 2) rtol=1e-5
     @test [inlet.T0, inlet.p0] ≈ [600, 1.1e5] rtol=1e-6
     @test inlet.H ≈ inlet.mdot*CP*(600 - 288.15) rtol=1e-6
+end
+
+# the same reservoir given by the conditions of the patch
+inlet_run(ends; iterations=150, dt=nothing, kw...) = (region = duct(test_mesh_2d(8, 2; lengths=(0.4, 0.1)), ends; kw...);
+    run!(Simulation(region...; output=nothing, directory=shared_dir(TB), time=run_time(; dt, iterations, tolerance=1e-10))))
+const RESERVOIR = (p=[TotalPressure(:left, 1.1e5), Dirichlet(:right, 1e5)], U=[FlowDirection(:left), Zerogradient(:right)],
+    T=[TotalTemperature(:left, 600.0), Zerogradient(:right)])
+@testset "a gas from a reservoir by TotalPressure and TotalTemperature, $name" for (name, kw...) ∈ on_device((
+        ("CSIMPLEC", :T => 580.0), ("CSIMPLEC, the static temperature given", :T => 580.0, :ends => (; RESERVOIR..., T=[Dirichlet(:left, 600*(1/1.1)^(1/KAPPA)), Zerogradient(:right)])),
+        ("CPISO, internal energy, functions of time", :T => 580.0, :flow => WeaklyCompressible(), :energy => InternalEnergy(Tref=288.15), :algorithm => CPISO(), :dt => 1e-3,
+            :ends => (; RESERVOIR..., p=[TotalPressure(:left, (x, t, i) -> 1.1e5), Dirichlet(:right, 1e5)], T=[TotalTemperature(:left, (x, t, i) -> 600.0), Zerogradient(:right)])),
+        ("Godunov", :T => 580.0, :energy => TotalEnergy(), :algorithm => Godunov(flux=HLLC()), :iterations => 1500)), (1, 4))
+    kw = (; ends=RESERVOIR, kw...)
+    sim = inlet_run(kw.ends; U=[150.0, 0, 0], Base.structdiff(kw, (; ends=0))...)
+    T = 600*(1/1.1)^(1/KAPPA)
+    @test all(u -> isapprox(u, [sqrt(2CP*(600 - T)), 0, 0]; rtol=1e-5), cells(sim, :main, :U))
+    @test cells(sim, :main, :T) ≈ fill(T, 16) rtol=1e-6
+end
+TB.name === :cpu && @testset "the mass flow of MassFlowInlet, inclined; the speed of an incompressible flow from its total pressure" begin
+    ṁ, d = 3.0, SVector(1.0, 0.2, 0.0)
+    sim = inlet_run((U=[MassFlowInlet(:left, ṁ; direction=d), Zerogradient(:right)], p=[Zerogradient(:left), Dirichlet(:right, 1e5)],
+        T=[TotalTemperature(:left, 400.0), Zerogradient(:right)]); U=[50.0, 0, 0], sides=(:bottom, :top))
+    faces = SI.patch_faces(sim.region, :left)
+    host(n) = Array(sim[n].values)
+    @test sum(host(:mdotf)[faces]) ≈ -ṁ rtol=1e-6
+    @test all(f -> isapprox(sim[:Uf].y.values[f], 0.2*sim[:Uf].x.values[f]; rtol=1e-8), first(faces, 1))
+    water = (flow=Incompressible(), energy=nothing, material=Newtonian(nu=1e-5, rho=1000.0), p=0.0)
+    sim = inlet_run((U=[FlowDirection(:left), Zerogradient(:right)], p=[TotalPressure(:left, 50.0), Dirichlet(:right, 0.0)]); U=[8.0, 0, 0], algorithm=SIMPLEC(), water...)
+    @test all(u -> isapprox(u, [10, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
+    sim = inlet_run((U=[MassFlowInlet(:left, t -> 200.0), Zerogradient(:right)], p=[Zerogradient(:left), Dirichlet(:right, 0.0)]); U=[1.0, 0, 0], algorithm=PISO(), dt=0.01, iterations=50, water...)
+    @test all(u -> isapprox(u, [2, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
+    fails(ends; kw...) = errmsg(() -> inlet_run(ends; U=[8.0, 0, 0], iterations=1, kw...))
+    @test occursin("needs the temperature of the gas", fails((; RESERVOIR..., T=[Zerogradient(:left), Zerogradient(:right)])))
+    @test occursin("TotalTemperature on :left is a condition of the temperature", fails((; RESERVOIR..., p=[TotalTemperature(:left, 1.0), Zerogradient(:right)])))
 end
 
 # the flow that leaves the front duct comes back into the rear one heated by P

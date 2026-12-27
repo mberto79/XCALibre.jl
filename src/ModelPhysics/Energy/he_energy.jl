@@ -2,42 +2,48 @@ export SensibleEnthalpy, InternalEnergy, TotalEnergy
 export thermo_Psi!, pressure_compressibility
 
 """
-    SensibleEnthalpy(; Tref, T_limits=nothing)
+    SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85)
 
 Energy as the sensible enthalpy `he = ∫cp dT` from `Tref` (`cp (T - Tref)` for a constant `cp`) of a compressible flow, with the pressure work and the
 kinetic-energy terms: owns `he` (solved at `AfterCorrection()`) and `T` (derived), and the face values and
-work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve.
+work fields its equation reads. `T_limits = (Tmin, Tmax)` clamps the temperature after each energy solve. `Pr_t` is the
+turbulent Prandtl number, the ratio of the eddy viscosity to the eddy diffusivity of heat.
 """
-struct SensibleEnthalpy{T,L} <: AbstractEnergyModel
+struct SensibleEnthalpy{T,L,P} <: AbstractEnergyModel
     Tref::T
     T_limits::L
+    Pr_t::P
 end
-SensibleEnthalpy(; Tref, T_limits=nothing) = SensibleEnthalpy(Tref, T_limits)
+SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85) = SensibleEnthalpy(Tref, T_limits, Pr_t)
 
 """
-    InternalEnergy(; Tref, T_limits=nothing)
+    InternalEnergy(; Tref, T_limits=nothing, Pr_t=0.85)
 
 Energy as the internal energy `he = ∫cv dT` from `Tref`, `cv = cp - R` (`cv (T - Tref)` for a constant `cp`), with the pressure work `-p ∇·U` and no
 kinetic-energy terms: owns `he` (solved at `AfterCorrection()`) and `T` (derived). `T_limits = (Tmin, Tmax)` clamps
-the temperature after each energy solve.
+the temperature after each energy solve; `Pr_t` is the turbulent Prandtl number.
 """
-struct InternalEnergy{T,L} <: AbstractEnergyModel
+struct InternalEnergy{T,L,P} <: AbstractEnergyModel
     Tref::T
     T_limits::L
+    Pr_t::P
 end
-InternalEnergy(; Tref, T_limits=nothing) = InternalEnergy(Tref, T_limits)
+InternalEnergy(; Tref, T_limits=nothing, Pr_t=0.85) = InternalEnergy(Tref, T_limits, Pr_t)
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
 units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
 
 """
-    TotalEnergy()
+    TotalEnergy(; Pr_t=0.85)
 
 Energy as the total energy `rhoE` of a density-based algorithm (`Godunov()`), which advances `rhoE` and
 recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, and the
-face values `Tf`.
+face values `Tf`. `Pr_t` is the turbulent Prandtl number.
 """
-struct TotalEnergy <: AbstractEnergyModel end
+struct TotalEnergy{P} <: AbstractEnergyModel
+    Pr_t::P
+end
+TotalEnergy(; Pr_t=0.85) = TotalEnergy(Pr_t)
 
 fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
     T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature))
@@ -48,7 +54,7 @@ fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predic
     K=work_field(ScalarField; units=SI.specific_energy), Kf=work_field(FaceScalarField; units=SI.specific_energy),
     rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
     S_he=work_field(ScalarField; units=SI.pressure*SI.frequency), keff=work_field(FaceScalarField; units=SI.dynamic_viscosity))
-dependencies(::Type{<:HeEnergy}) = (:U, :Uf, :p, :rho, :mdotf, :mueff, :gammaf, :Pr)
+dependencies(::Type{<:HeEnergy}) = (:U, :Uf, :p, :rho, :rhof, :mdotf, :mueff, :nuf, :nutf, :gammaf, :Pr)
 slot(::HeEnergy) = AfterCorrection()
 
 function setup(m::HeEnergy, state)
@@ -61,12 +67,19 @@ function setup(m::HeEnergy, state)
     g = _total_gradient(m, schemes.T, he, K, msh, region, boundaries.he)
     energy_eqn = Equation(
         Time(rho, he) + _he_convection(schemes.T.divergence, mdotf, he, g) - Laplacian(keff, he)
-        == Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi); region)
+        == with_weight(Source(S_he) - Source(divK) - Source(dKdt) + Source(Phi), m, state); region)
     rates = _energy_rates(m, energy_eqn.levels.term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
-    (; energy_eqn, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, gas=ModelFramework.params(region.models.material))
+    alphat = eddy_diffusivity(region, state.nutf, state.Pr, m.Pr_t)
+    (; energy_eqn, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, alphat, gas=ModelFramework.params(region.models.material))
 end
+
+# the work of gravity ρU⋅g, which the kinetic energy of h + K takes
+with_weight(sources, m, state) = sources
+with_weight(sources, ::SensibleEnthalpy, (; region, rho, U)) = _with_weight(sources, ModelFramework.params(region.models.flow).gravity, rho, U)
+_with_weight(sources, ::Nothing, rho, U) = sources
+_with_weight(sources, g, rho, U) = (g = SVector{3,value_type(U)}(g); sources + Source(Pointwise((ρ, u) -> ρ*(u⋅g), rho, U)))
 
 # the internal-energy equation has no kinetic-energy flux
 _total_gradient(::SensibleEnthalpy, args...) = total_enthalpy_grad(args...)
@@ -124,13 +137,18 @@ end
 @inline advanced_enthalpy(e, gas::IdealGas{<:Real}, s, guess) =
     (γ = _gamma(gas); γ*(s + _R(gas)*oftype(γ, e.Tref)))
 @inline advanced_enthalpy(e, gas, s, guess) =
-    energy(e, gas, temperature(InternalEnergy(e.Tref, nothing), gas, s + _R(gas)*oftype(s, e.Tref), guess))
+    energy(e, gas, temperature(InternalEnergy(; e.Tref), gas, s + _R(gas)*oftype(s, e.Tref), guess))
 
-# the diffusivity of he at the faces, keff/c
+# the diffusivity of he at the faces, ρ(ν/Pr + α_t) cₚ/c
 diffusivity!(m) = nothing
-diffusivity!(m::Bound{<:HeEnergy}) = _conductivity!(m.params, m)
-_conductivity!(::SensibleEnthalpy, m) = @. m.keff.values = m.mueff.values / m.Pr.values
-_conductivity!(::InternalEnergy, m) = @. m.keff.values = m.mueff.values * m.gammaf.values / m.Pr.values # keff/cv = mueff γ/Pr
+function diffusivity!(m::Bound{<:HeEnergy})
+    (; keff, rhof, nuf, Pr, alphat) = m
+    eddy_diffusivity!(alphat)
+    @. keff = rhof*(nuf/Pr + alphat.result)
+    _of_energy!(m.params, m)
+end
+_of_energy!(::SensibleEnthalpy, m) = nothing
+_of_energy!(::InternalEnergy, m) = @. m.keff = m.keff*m.gammaf
 
 # h + K: kinetic-energy transport, dp/dt and the viscous work ∇·(τ·U)
 function _sources!(::SensibleEnthalpy, m)
@@ -174,6 +192,7 @@ capacity(::InternalEnergy, gas) = cv(gas)
 @inline energy(e::HeEnergy, gas, T) = integral(capacity(e, gas), oftype(T, e.Tref), T) # Tref in the field precision
 @inline temperature(e::HeEnergy, gas, he, guess) = inverse_integral(capacity(e, gas), oftype(he, e.Tref), he, oftype(he, guess))
 energy_variable(::HeEnergy) = :he
+@inline energy(e, gas, T) = T # of a model that solves T
 # ψ = ρ/p of the ideal gas; Newton from `guess` where cₚ is a law
 @inline compressibility(e::HeEnergy, gas, he, guess) = _compressibility(capacity(e, gas), e, gas, he, guess)
 @inline _compressibility(c::Real, e, gas, he, guess) = c/(_R(gas)*(he + c*oftype(he, e.Tref)))
@@ -289,7 +308,9 @@ end
 # NEW SECTION: a gas along an isentrope; `nothing`, a fluid of constant density with its pressure over it
 
 @inline enthalpy(gas::EnergyOf, T) = energy(_enthalpy_of(gas), gas.material, T)
-@inline _enthalpy_of(gas) = SensibleEnthalpy(gas.energy.Tref, nothing)
+@inline _enthalpy_of(gas) = SensibleEnthalpy(; Tref=_zero_enthalpy(gas.energy))
+@inline _zero_enthalpy(e) = e.Tref
+@inline _zero_enthalpy(::TotalEnergy) = 0.0
 @inline specific_heat(gas::EnergyOf, T) = oftype(T, value_at(gas.material.cp, (T,), 1))
 
 # pressure and temperature after the enthalpy changes by dh at constant entropy: to the total state with dh = U²/2, from it

@@ -48,10 +48,12 @@ function bind_side(law::FlowPort, side, model, patch)
     flow isa Union{Incompressible,WeaklyCompressible,Compressible} && (e isa HeEnergy || flow isa Incompressible) ||
         throw(ArgumentError("FlowPort() joins an Incompressible(), WeaklyCompressible() or Compressible() flow (SensibleEnthalpy, " *
             "InternalEnergy) to a component; this region has flow = $(nameof(typeof(flow)))"))
-    area = allreduce(getfield(patch, :mesh), +, sum(patch.areas; init=zero(eltype(patch.areas))))
+    area = patch_area(patch)
     axis = isnothing(law.axis) ? nothing : normalize(_vector(law.axis, area))
     FlowPort(law.control, axis, _vector(law.origin, area), flow isa Incompressible ? nothing : EnergyOf(e, ModelFramework.params(model.material)), area)
 end
+
+patch_area(patch) = allreduce(getfield(patch, :mesh), +, sum(patch.areas; init=zero(eltype(patch.areas))))
 
 # NEW SECTION: what crosses the port
 
@@ -128,21 +130,15 @@ port_flux(law::FlowPort, ::PortSide{1,:he}, given, taken) = something(get(given,
 @inline boundary_laws(::PressurePort, ::Outflow{:p}, face, data) = Value(data.other.p[face.patch_index])
 @inline boundary_laws(::MassFlowPort, ::Outflow{:p}, face, data) = Gradient(zero(face.area))
 @inline boundary_laws(::MassFlowPort, ::Inflow{:p}, face, data) = Gradient(zero(face.area))
-# the total pressure less what the flow that enters carries as kinetic energy
-@inline function boundary_laws(law::PressurePort, ::Inflow{:p}, face, data)
-    p0, T0, U = data.other.p0[face.patch_index], _total_temperature(law.gas, data, face), data.Uf[face.index]
-    Value(first(isentropic(law.gas, p0, T0, U⋅face.normal < 0 ? -subsonic(law.gas, T0, _kinetic(U)) : zero(p0))))
-end
+@inline boundary_laws(law::PressurePort, ::Inflow{:p}, face, data) =
+    Value(static_pressure(law.gas, data.other.p0[face.patch_index], _total_temperature(law.gas, data, face), data.Uf[face.index], face.normal))
 
 @inline boundary_laws(::PressurePort, ::Outflow{:U}, face, data) = inlet_outlet(data.mdotf[face.index], zero(face.normal))
-@inline boundary_laws(law::MassFlowPort, ::Outflow{:U}, face, data) = Tangential(mean_velocity(law, face, data))
+@inline boundary_laws(law::MassFlowPort, ::Outflow{:U}, face, data) = Tangential(_speed(law, face, data))
 @inline boundary_laws(law::PressurePort, ::Inflow{:U}, face, data) = Directed(direction(law, face, data))
-@inline function boundary_laws(law::MassFlowPort, ::Inflow{:U}, face, data)
-    d = direction(law, face, data)
-    Value(mean_velocity(law, face, data)*d)
-end
-# normal to the patch, that of the mass flow the component set
-@inline mean_velocity(law, face, data) = data.other.mdot[face.patch_index]/(law.area*data.rhof[face.index])
+@inline boundary_laws(law::MassFlowPort, ::Inflow{:U}, face, data) = Value(inflow_velocity(_speed(law, face, data), direction(law, face, data), face.normal))
+# that of the mass flow the component set
+@inline _speed(law, face, data) = mean_speed(data.other.mdot[face.patch_index], law.area, data.rhof[face.index])
 # of the flow that enters
 @inline direction(::FlowPort{<:Any,Nothing}, face, data) = -face.normal
 @inline function direction(law::FlowPort, face, data)
@@ -151,11 +147,9 @@ end
 end
 
 @inline boundary_laws(law::FlowPort, ::Outflow{:he}, face, data) =
-    inlet_outlet(data.mdotf[face.index], _energy_at(law.gas, data.other.T0[face.patch_index], zero(face.area)))
+    inlet_outlet(data.mdotf[face.index], static_energy(law.gas, data.other.T0[face.patch_index], zero(face.area)))
 @inline boundary_laws(law::FlowPort, ::Inflow{:he}, face, data) =
-    (T0 = data.other.T0[face.patch_index]; Value(_energy_at(law.gas, T0, subsonic(law.gas, T0, _kinetic(data.Uf[face.index])))))
-# the energy variable of a gas of total temperature T0 that moves with the kinetic energy K
-@inline _energy_at(gas, T0, K) = gas(adiabatic(gas, T0, -K))
+    (T0 = data.other.T0[face.patch_index]; Value(static_energy(law.gas, T0, subsonic(law.gas, T0, _kinetic(data.Uf[face.index])))))
 
 # the gas of the law; `nothing` for a fluid of constant density
 @inline _temperature(::Nothing, data, face) = nothing

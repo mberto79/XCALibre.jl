@@ -57,6 +57,7 @@ function setup(algorithm::Godunov, state)
     cp isa ConstantScalar || throw(ArgumentError("Godunov() takes a calorically perfect gas: give `IdealGas` a constant cp"))
     nu isa ConstantScalar || throw(ArgumentError("Godunov() takes a constant viscosity: " *
         "give `IdealGas(; nu=...)` a number"))
+    isnothing(params(model.flow).gravity) || throw(ArgumentError("Godunov() takes no gravity: use CSIMPLE() or CPISO()"))
     mesh = model.domain
     TF = value_type(mesh)
 
@@ -93,7 +94,8 @@ function setup(algorithm::Godunov, state)
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
         _advancing(state.region.scheme, config.solvers)...,
         bounds=(; rho=(positive(zero(TF)), typemax(TF))))
-    (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, nueff, mueff,
+    alphat = eddy_diffusivity(state.region, _nutf(model.turbulence), model.material.Pr, params(model.energy).Pr_t)
+    (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, nueff, mueff, alphat,
         kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
         cp_val=TF(model.material.cp.values), Pr_val=TF(model.material.Pr.values))
 end
@@ -105,12 +107,13 @@ _advancing(::TimeScheme, solvers) = (; solver=solvers.W)
 # effective viscosity and thermal conductivity
 function derived!(solver::Bound{<:Godunov})
     update_nueff!(solver.nueff, solver.model.material.nuf, solver.model.turbulence)
+    eddy_diffusivity!(solver.alphat)
     diffusivities!(solver, solver.model.material.rhof)
 end
 # at the density `rhof` and the viscosity ν + ν_t of the step
-function diffusivities!((; mueff, kappa_eff, nueff, cp_val, Pr_val), rhof)
+function diffusivities!((; model, mueff, kappa_eff, nueff, alphat, cp_val, Pr_val), rhof)
     @. mueff = rhof*nueff
-    @. kappa_eff = mueff*cp_val/Pr_val
+    @. kappa_eff = rhof*cp_val*(model.material.nuf/Pr_val + alphat.result)
     nothing
 end
 

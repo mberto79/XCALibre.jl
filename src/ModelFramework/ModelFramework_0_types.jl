@@ -109,9 +109,7 @@ Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 # schemes without a face reconstruction ignore the gradient (see `LinearUpwind`)
 Divergence(scheme, flux, phi, grad) = Divergence(scheme, flux, phi)
 
-Si(flux, phi) = Operator(
-    flux, phi, 1, Si()
-)
+Si(flux, phi) = Operator(uniform(flux), phi, 1, Si())
 
 """
     FaceFlux(F, φ)
@@ -155,19 +153,19 @@ Unbound{K}(scheme) where K = Unbound{K,typeof(scheme)}(scheme)
     Time(coefficient, φ)
     Time(φ)
 
-Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`; the time scheme is bound from the
-schemes of `φ` when the equation is bound.
+Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`, the coefficient a field or a number; the time scheme is bound
+from the schemes of `φ` when the equation is bound.
 """
-Time(flux, phi) = Operator(flux, phi, 1, Unbound{Time}(nothing))
+Time(flux, phi) = Operator(uniform(flux), phi, 1, Unbound{Time}(nothing))
 Time(phi::AbstractField) = Time(One(), phi)
 
 """
     Laplacian(Γ, φ; scheme=nothing)
 
-Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`. The scheme is bound from the
+Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`, or a number. The scheme is bound from the
 schemes of `φ` unless `scheme` is given.
 """
-Laplacian(flux, phi; scheme=nothing) = Operator(flux, phi, 1, Unbound{Laplacian}(scheme))
+Laplacian(flux, phi; scheme=nothing) = Operator(uniform(flux), phi, 1, Unbound{Laplacian}(scheme))
 
 """
     Divergence(ṁ, φ; scheme=nothing)
@@ -186,7 +184,7 @@ flux evaluated at every assembly from the cell gradient of `U` (on boundary face
 each boundary law).
 """
 struct ViscousStress end
-ViscousStress(mu, U) = Operator(mu, U, 1, Unbound{ViscousStress}((; cell=nothing)))
+ViscousStress(mu, U) = Operator(uniform(mu), U, 1, Unbound{ViscousStress}((; cell=nothing)))
 
 # SOURCES
 
@@ -202,14 +200,15 @@ abstract type AbstractSourceTerm <: AbstractSource end
 """
     Source(field)
 
-Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field.
+Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field, or a uniform value: a number,
+or a vector `(0, 0, -9.81)`.
 """
 struct Source{F,S} <: AbstractSourceTerm
     field::F
     sign::S
 end
 Adapt.@adapt_structure Source
-Source(f) = Source(f, 1)
+Source(f) = Source(uniform(f), 1)
 
 source_field(s::AbstractSourceTerm) = s.field
 _flip(s::AbstractSourceTerm) = @set s.sign = -s.sign

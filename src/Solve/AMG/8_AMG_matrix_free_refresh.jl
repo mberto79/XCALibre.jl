@@ -359,7 +359,7 @@ function refresh_matrix_free_hierarchy!(st::MatrixFreeHierarchy, plan::MatrixFre
     c isa Union{_MFSmoothedCoarse,_MFKrylovCoarse} && return (_refresh_mf_coarse!(c, bk); st)
     copyto!(_nzval(plan.coarsest_host), Array(_nzval(plan.coarsest_csr)))
     coarse_csc = _csr_to_csc(plan.coarsest_host)
-    st.coarse_fac[] = lu(coarse_csc)
+    st.coarse_fac[] = first(_coarse_lu!(coarse_csc, TC))
     st.coarse_inv[] === nothing ||
         (st.coarse_inv[] = _build_coarse_dense_inv(coarse_csc, bk, TC, st.coarse_max_rows))
     return st

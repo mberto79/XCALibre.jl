@@ -6,3 +6,4 @@
 * fixed: van Leer face values are second order for smooth profiles; the slope ratio lacked its -1. `VOF` and `Mixture` results change slightly.
 * fixed: `MFaceBased()` limits each component of a vector by its own values; velocities were compared as whole vectors, so second-order convection with it changes.
 * fixed: `HelmholtzEnergy` gives the specific heat `cp` and the expansion coefficient correctly, and no longer exchanges the latter with the entropy.
+* fixed: `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.

@@ -169,18 +169,12 @@ end
 # NEW SECTION: zero-alloc coarsest solve (device dense-inverse GEMV or reusable-buffer host LU)
 
 # Device dense inverse for an on-device GEMV coarse solve when the coarsest fits max_rows, else `nothing` -> host LU.
-# Inverse computed in FP64 (no FP32 pivot fragility, pinv on singular) then stored at cycle type T.
+# Inverse computed in FP64 (no FP32 pivot fragility) then stored at cycle type T.
 function _build_coarse_dense_inv(coarse_csc, backend, ::Type{T}, max_rows::Integer) where {T}
     n = size(coarse_csc, 1)
     (n == 0 || n > max_rows) && return nothing
-    Adense = Matrix(coarse_csc)
-    Minv = try
-        inv(Adense)
-    catch err
-        err isa LinearAlgebra.SingularException || rethrow(err)
-        pinv(Adense)
-    end
-    return backend isa CPU ? T.(Minv) : Adapt.adapt(backend, T.(Minv))
+    Minv = T.(inv(Matrix{Float64}(coarse_csc)))
+    return backend isa CPU ? Minv : Adapt.adapt(backend, Minv)
 end
 
 # Reusable host buffers for the host-LU coarse solve. TF (factorization eltype) may differ from the
@@ -388,7 +382,7 @@ function build_matrix_free_hierarchy(A, merge_levels::Integer, backend; pre::Int
     coarse_csc = _csr_to_csc(operators[L])
     # a device coarse solve (coarse_direct=false) never uses the host factor: a 1×1 placeholder of the same
     # type keeps the hierarchy's concrete type, and the host buffers stay empty, as refresh leaves them
-    coarse_fac = coarse_direct ? lu(coarse_csc) : lu(sparse([1], [1], [one(T)], 1, 1))
+    coarse_fac = coarse_direct ? first(_coarse_lu!(coarse_csc, TC)) : lu(sparse([1], [1], [one(T)], 1, 1))
     coarse_inv = coarse_direct ? _build_coarse_dense_inv(coarse_csc, backend, TC, coarse_max_rows) : nothing
     rhs_h, x_h, rhs_hT, x_hT = _coarse_host_buffers(coarse_fac, TC, coarse_direct ? coarse_n : 0)
     n = _m(Am)

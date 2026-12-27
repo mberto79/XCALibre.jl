@@ -4,4 +4,10 @@
 * added: Walls with a wall function on `nut` take the thermal log law, for every energy model.
 * added: `TotalPressure`, `TotalTemperature`, `FlowDirection` and `MassFlowInlet`, conditions of an inlet from a reservoir or of a given mass flow.
 * added: `Incompressible()` takes `energy=SensibleEnthalpy(Tref=...)` with `Newtonian(...; cp, kappa)`, and joins solids by `ConjugateHeat`.
+* fixed: `SIMPLEC` and `CSIMPLEC` left the non-orthogonal part of the pressure gradient out of their consistency term: on distorted meshes they now converge to the solution of `SIMPLE`.
+* added: `Godunov` flows exchange heat with `ConjugateHeat`, `ExternalWall` and `FixedHeatFlux`; its time step also bounds the diffusion of heat.
+* breaking: The conductivity fields of a material are `kappa` and `kappaf` (were `k`, `kf`), so that heat and turbulence models share a region.
+* added: `newton!(system)`, Newton's method for equations of your own, nonlinear and coupled in any way; `FieldSplit()` solves scalars and vectors of a `System` with a solver each.
+* added: Coefficients that are functions of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)` and `map(f, a, b)`; tensor unknowns; `ElasticStress` and `Traction` for elastic solids.
+* added: `adjoint_gradient` of a steady flow with its turbulence, wall functions and heat, for results given as `CellSum` or `PatchSum`.
 * added: `gravity` of `Incompressible` (buoyancy by `Newtonian(beta=...)`), `WeaklyCompressible` and `Compressible`, balanced with the pressure so that a fluid at rest stays at rest on any mesh.

@@ -15,15 +15,15 @@ fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, pre
     Tf=work_field(FaceScalarField; units=SI.temperature),
     he=FieldSpec(ScalarField; units=SI.specific_energy, solved=false, predicted=false),
     rhoh=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
-    kf=work_field(FaceScalarField; units=SI.conductivity), _melt_fields(m.melting)...)
+    kappaf=work_field(FaceScalarField; units=SI.conductivity), _melt_fields(m.melting)...)
 _melt_fields(::Nothing) = (;)
 _melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),
     alpha_solid=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false))
-dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :nu, :k, :alpha_flux, :beta_flux, :nutf)
+dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :nu, :kappa, :alpha_flux, :beta_flux, :nutf)
 slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
-    (; T, Tf, rhoh, kf, alpha, region) = state
+    (; T, Tf, rhoh, kappaf, alpha, region) = state
     (; schemes) = region.numerics
     bounded(schemes.T.divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
         "the phases carry: give the convection scheme alone"))
@@ -34,10 +34,10 @@ function setup(m::MixtureEnthalpy, state)
     F, Φ, E = (face(), face()), (face(), face()), face()
     stored, dalpha_dt = rate(rhoh; region, result=cell()), rate(alpha; region, result=cell())
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
-    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
+    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kappaf, T)
         == Source(defect) - Source(stored.result) - Source(divE.result); region, relaxation=nothing, old=T0, rho_old=C)
     mixture = ModelFramework.params(region.models.material)
-    Pr = Pointwise((ν, α, T, κ) -> ν*heat_capacity(mixture, α, T)/κ, state.nu, alpha, T, state.k)
+    Pr = Pointwise((ν, α, T, κ) -> ν*heat_capacity(mixture, α, T)/κ, state.nu, alpha, T, state.kappa)
     alphat = eddy_diffusivity(region, state.nutf, Pr, m.Pr_t)
     (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, alphat, mixture)
 end
@@ -67,14 +67,14 @@ end
 
 # κ between the cells and its turbulent part, of the cₚ of the phases (no eddy carries latent heat along ∇T)
 function diffusivity!(m::Bound{<:MixtureEnthalpy})
-    interpolate_harmonic!(mesh(m.region), m.kf, m.k)
+    interpolate_harmonic!(mesh(m.region), m.kappaf, m.kappa)
     eddy_diffusivity!(m.alphat)
     turbulent_conductivity!(m.alphat.result, m)
 end
 turbulent_conductivity!(::ConstantScalar, m) = nothing
 function turbulent_conductivity!(alphat, m)
-    (; kf, alphaf, Tf, mixture) = m
-    foreach_face(f -> kf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*alphat[f], kf)
+    (; kappaf, alphaf, Tf, mixture) = m
+    foreach_face(f -> kappaf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*alphat[f], kappaf)
 end
 
 # the temperature of the pass, by Newton steps in T where ρh(T) is not linear. ρh takes the change the equation gave it, so

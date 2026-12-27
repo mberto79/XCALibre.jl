@@ -325,7 +325,8 @@ end
 
         # Run implicit relaxation calculations
         D0 = nzval[cIndex]
-        D_max = max(abs(D0), sumv)/alpha
+        # by value: continuity makes the two equal, and a dual number would choose by its derivatives
+        D_max = (plain(sumv) > plain(abs(D0)) ? sumv : abs(D0))/alpha
         nzval[cIndex] = D_max
         b[i] += (D_max - D0)*field[i]
     end

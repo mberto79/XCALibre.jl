@@ -12,6 +12,14 @@ export face_weights, face_correction, has_correction, requires, reconstruct, Cel
     b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
     ac, b
 end
+# of f(φ), linear about the current φ*: f(φ) = f(φ*) + f'(φ*)(φ - φ*)
+@inline function cell_coeffs(term::Operator{<:Stored,<:Any,<:Any,<:Time}, cells, cID, prev, step, rho_prev)
+    s, f, φ, vol = ddt_scheme(term.type), term.flux.f, term.phi[cID], cells.volume[cID]
+    ac = ddt_diagonal(s, slope(f, φ), vol, step)
+    ac, ac*φ - ddt_diagonal(s, f(φ), vol, step) + ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
+end
+# f'(φ) by a central difference: it leads to the solution but is not part of it
+@inline slope(f, φ) = (h = cbrt(eps(typeof(φ)))*max(abs(φ), one(φ)); (f(φ + h) - f(φ - h))/2h)
 
 @inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
@@ -23,7 +31,9 @@ function check_clock(term, clock)
 end
 
 # the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
-@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)
+@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> _stored(ρ, φ, cID), rho_prev, prev)
+@inline _stored(ρ, φ, i) = ρ[i]*φ[i]
+@inline _stored(s::Stored, φ, i) = s.f(φ[i])
 
 # LAPLACIAN
 
@@ -71,6 +81,14 @@ struct TransposeStress{G,C}
 end
 Adapt.@adapt_structure TransposeStress
 
+# σ⋅n - (2μ + λ)∂u/∂n of a linear elastic solid, μ(∇u + ∇uᵀ) + λ(∇·u)I less the implicit Laplacian of its ElasticStress term
+struct ElasticRest{G,L,M}
+    grad::G
+    λ::L
+    μ::M
+end
+Adapt.@adapt_structure ElasticRest
+@inline elastic_rest(G, λ, μ, n) = μ*(G'*n) + λ*tr(G)*n - (μ + λ)*(G*n)
 
 # explicit_flux(part, term, face, assembling): out of `face.P`, `face` seen from its owner
 @inline function explicit_flux(p::NonOrthogonal, t, face, assembling)
@@ -86,6 +104,8 @@ end
     μT = _stress_product(p.cell, t.flux, id, P, N, weight, dev2(p.grad[P]'), dev2(p.grad[N]'))
     (μT*normal)*area
 end
+@inline explicit_flux(p::ElasticRest, t, face, assembling) =
+    elastic_rest(mean_gradient(p.grad, face, face.weight), p.λ[face.id], p.μ[face.id], face.normal)*face.area
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
 @inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = (T = eltype(To); w*T(μc[local_index(o)])*To + (one(w) - w)*T(μc[local_index(n)])*Tn)
 

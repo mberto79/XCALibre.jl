@@ -26,7 +26,7 @@ cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 # as a solid region binds it, and the fields it reads there
 const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
     ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
-solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
+solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kappaf=(k = FaceScalarField(m); k.values .= 2; k))
 read_by(bc::MassFlowInlet) = (; rhof=ConstantScalar(1.2))
 read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
@@ -42,7 +42,7 @@ const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), Di
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
     Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL, TotalPressure(:left, 2.0), TotalTemperature(:left, 400.0, GAS),
     TotalPressure(:left, 2e5, GAS, TotalTemperature(:left, 400.0, GAS)), FlowDirection(:left), FlowDirection(:left, [1.0, 0.2, 0.0]),
-    MassFlowInlet(:left, 0.1, nothing, 2.0), MassFlowInlet(:left, t -> 0.1, SVector(1.0, 0.1, 0.0), 2.0))
+    Traction(:left, [1.0, 0.2, 0.0]), MassFlowInlet(:left, 0.1, nothing, 2.0), MassFlowInlet(:left, t -> 0.1, SVector(1.0, 0.1, 0.0), 2.0))
 const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry, FlowDirection, MassFlowInlet)
 _vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
     (hasproperty(bc, :value) && bc.value isa AbstractVector)

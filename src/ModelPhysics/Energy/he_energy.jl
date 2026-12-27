@@ -31,22 +31,24 @@ end
 InternalEnergy(; Tref, T_limits=nothing, Pr_t=0.85) = InternalEnergy(Tref, T_limits, Pr_t)
 
 const HeEnergy = Union{SensibleEnthalpy,InternalEnergy}
-units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature)
+units(::Type{<:HeEnergy}) = (Tref=SI.temperature, T_limits=SI.temperature, Pr_t=SI.dimensionless)
 
 """
     TotalEnergy(; Pr_t=0.85)
 
 Energy as the total energy `rhoE` of a density-based algorithm (`Godunov()`), which advances `rhoE` and
-recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, and the
-face values `Tf`. `Pr_t` is the turbulent Prandtl number.
+recovers `T` through the equation of state: owns `rhoE` and `T`, both written by the algorithm, the face values `Tf` and the
+conductivity `kappaf`. `Pr_t` is the turbulent Prandtl number.
 """
 struct TotalEnergy{P} <: AbstractEnergyModel
     Pr_t::P
 end
 TotalEnergy(; Pr_t=0.85) = TotalEnergy(Pr_t)
+units(::Type{<:TotalEnergy}) = (Pr_t=SI.dimensionless,)
 
 fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
-    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature))
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature),
+    kappaf=work_field(FaceScalarField; units=SI.conductivity))
 update!(::Bound{<:TotalEnergy}) = nothing
 
 fields(::HeEnergy) = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
@@ -77,7 +79,7 @@ end
 
 # the work of gravity ρU⋅g, which the kinetic energy of h + K takes
 with_weight(sources, m, state) = sources
-with_weight(sources, ::SensibleEnthalpy, (; region, rho, U)) = _with_weight(sources, ModelFramework.params(region.models.flow).gravity, rho, U)
+with_weight(sources, ::SensibleEnthalpy, (; region, rho, U)) = _with_weight(sources, gravity(ModelFramework.params(region.models.flow)), rho, U)
 _with_weight(sources, ::Nothing, rho, U) = sources
 _with_weight(sources, g, rho, U) = (g = SVector{3,value_type(U)}(g); sources + Source(Pointwise((ρ, u) -> ρ*(u⋅g), rho, U)))
 

@@ -52,14 +52,15 @@ end
 
 # a number or a 3-vector where a field is read: the same in every cell
 uniform(x) = x
-uniform(c::Number) = ConstantScalar(c)
-uniform(v::Union{NTuple{3,Number},StaticVector{3,<:Number}}) = ConstantVector(promote(v...)...)
+uniform(c::Number) = ConstantScalar(float(c))
+uniform(v::Union{NTuple{3,Number},StaticVector{3,<:Number}}) = ConstantVector(promote(float.(Tuple(v))...)...)
 uniform(v::Union{Tuple,AbstractArray{<:Number}}) = throw(ArgumentError("a uniform value is a number or a vector of three, " *
     "`(0, 0, -9.81)`; got $(summary(v)): give a field for values that vary"))
 # uniform values in the float type T
 in_precision(T, x) = x
-in_precision(T, c::ConstantScalar{<:AbstractFloat}) = ConstantScalar(T(c.values))
-in_precision(T, v::ConstantVector) = ConstantVector(T(v.x), T(v.y), T(v.z))
+in_precision(T, x::AbstractFloat) = T(x)
+in_precision(T, c::ConstantScalar) = ConstantScalar(in_precision(T, c.values))
+in_precision(T, v::ConstantVector) = ConstantVector(map(x -> in_precision(T, x), (v.x, v.y, v.z))...)
 
 # Handle cases where `Nothing` is passed to the constructor (e.g. in Solid constructor)
 ConstantScalar(value::Nothing) = nothing
@@ -163,6 +164,12 @@ struct Pointwise{F,A<:Tuple} <: AbstractScalarField
     fields::A
 end
 Adapt.@adapt_structure Pointwise
+"""
+    map(f, φ, fields...)
+
+The scalar field `f(φ, ...)`, evaluated where it is read (`Pointwise`).
+"""
+Base.map(f, φ::AbstractField, fields::AbstractField...) = Pointwise(f, φ, fields...)
 Pointwise(f, fields...) = Pointwise(f, fields)
 Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
 Base.length(p::Pointwise) = length(_carrier(p))

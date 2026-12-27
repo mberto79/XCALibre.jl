@@ -18,6 +18,7 @@ using SparseMatricesCSR
 using Krylov
 
 using XCALibre.Multithread
+using XCALibre.Multithread: plain
 using ScopedValues: ScopedValue
 import XCALibre.Multithread: nonvalue, XVector, _foreach_chunk, _reduce_chunks, _active_backend, _acc_type, zeros_like
 using XCALibre.Mesh

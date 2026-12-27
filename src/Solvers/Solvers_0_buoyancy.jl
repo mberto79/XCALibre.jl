@@ -11,17 +11,17 @@ struct Weight{R,B,D,F,J}
 end
 
 # the gradient that drives the flow of `state`, and the weight of its fluid: `nothing` without gravity, and then ∇p
-function driving_gradient((; model, config, region), pface)
+function driving_gradient((; model, config, region))
     (; p, pf) = model.flow
     flow, mesh = params(model.flow), model.domain
-    g = checked_gravity(mesh, flow.gravity)
+    g = checked_gravity(mesh, ModelPhysics.gravity(flow))
     isnothing(g) && return bind!(region, grad(p; buffer=pf)), nothing
     gx, gxf, ρf = ScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh)
     on_geometry!(region, () -> (head!(gx, g, mesh.cell_centre); head!(gxf, g, mesh.faces.centre)))
     weight = Weight(weighed_density(flow, model)..., ρf, FaceScalarField(mesh),
         ρf*(FaceJump(gx, gxf) + ShiftJump(ConstantScalar(one(value_type(mesh))), g)))
-    ∇p = kept!(Grad(FaceJump(pface) + (-1)*weight.jump; region, scheme=LeastSquares(), bcs=config.boundaries.p))
-    ∇p, weight
+    Δp = FaceJump(FaceView(p; region, bcs=config.boundaries.p, buffer=pf))
+    Grad(Δp + (-1)*weight.jump; region, scheme=LeastSquares(), bcs=config.boundaries.p), weight
 end
 # the hydrostatic head g⋅x at the points x (cell or face centres)
 head!(gx, g, x) = (gx.values .= dot.(Ref(g), x); gx)
@@ -36,9 +36,8 @@ end
 # the terms of a pressure equation with the coefficient `rf`, and the flux of the weight beside -rf ∇p
 weighted(terms, ::Nothing, rf, p) = terms
 weighted(terms, w::Weight, rf, p) = terms + FaceFlux(Pointwise(*, rf, w.flux), p)
-# |S_f| ∂p/∂n of the face values `pface`, less the weight
-driving_flux(pface, ::Nothing) = NormalGradient(pface)
-driving_flux(pface, w::Weight) = Pointwise(-, NormalGradient(pface), w.flux)
+# the gradient that drives the flow with its face jump, as the Laplacian `scheme` of the pressure takes it: what SIMPLEC adds with
+driving_jump(∇p, scheme) = (∇p, scheme isa Corrected ? corrected(∇p) : jump_of(∇p))
 
 # the weight of the present state, and the gradient that drives the next pass
 drive!(solver) = drive!(solver.buoyancy, solver)

@@ -51,7 +51,7 @@ _note_solve!(r::FieldRelaxation) = (r.solved = true; nothing)
 # preconditioner is made at the first solve of a stage, and at each solve where the clock stands still
 function _renews(e)
     (; step, time) = e.clock
-    kept = step > 0 && e.state.prepared == time && all(t -> _kind(t) ∈ (:Time, :Laplacian), e.eqn.model.terms)
+    kept = step > 0 && e.state.prepared == time && all(t -> _kind(t) ∈ (:Time, :Laplacian, :FaceFlux), e.eqn.model.terms)
     e.state.prepared = time
     !kept
 end

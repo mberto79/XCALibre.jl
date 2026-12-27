@@ -1,5 +1,5 @@
 
-potential_condition(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
+potential_condition(bc::Union{AbstractDirichlet,ModelPhysics.TotalPressure}, value) = Dirichlet(bc.patch, value)
 potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
 
 # divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic

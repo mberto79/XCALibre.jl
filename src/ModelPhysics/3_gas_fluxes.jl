@@ -172,26 +172,30 @@ end
     vcat(SVector(o), area*n, SVector(o))*pressure_jacobian(g.U[P], g.gamma)'
 end
 
-# ∂/∂W of the viscous flux out of a cell whose U and T fall to a fixed value over the distance δ; s and q are one or zero,
-# whether the face carries the stress and the heat flow
-@inline function thin_layer_jacobian((; μ, κ), g, i, f, n, δ, area, s, q)
+# ∂/∂W of the viscous flux out of a cell whose U and T fall to a fixed value, with the conductances M and H (viscosity and
+# conductivity times area over distance) of the face
+@inline function thin_layer_jacobian(g, i, n, M, H)
     ρ, U = g.rho[i], g.U[i]
     o = zero(SVector{3,typeof(ρ)})
     dU = hcat(-U, one(SMatrix{3,3,typeof(ρ),9}), o)/ρ
     dT = vcat(SVector(U⋅U/2 - g.p[i]/((g.gamma - one(ρ))*ρ)), -U, SVector(one(ρ)))*((g.gamma - one(ρ))/(g.R*ρ))
-    dτ = s*μ[f]*area/δ*(dU + n*(n'*dU)/3)
-    -vcat(zero(dT'), dτ, (dτ'*U + q*κ[f]*area/δ*dT)') # a sum of vectors: that of two adjoints does not compile on a GPU
+    dτ = M*(dU + n*(n'*dU)/3)
+    -vcat(zero(dT'), dτ, (dτ'*U + H*dT)') # a sum of vectors: that of two adjoints does not compile on a GPU
 end
-@inline function state_jacobian(::ViscousFlux, flux, g, face)
+@inline function state_jacobian(::ViscousFlux, (; μ, κ), g, face)
     (; P, N, id, normal, delta, area) = face
-    o = one(area)
-    thin_layer_jacobian(flux, g, P, id, normal, delta, area, o, o), -thin_layer_jacobian(flux, g, N, id, normal, delta, area, o, o)
+    M, H = μ[id]*area/delta, κ[id]*area/delta
+    thin_layer_jacobian(g, P, normal, M, H), -thin_layer_jacobian(g, N, normal, M, H)
 end
-@inline function state_jacobian(::ViscousFlux, flux, g, face, c, laws)
-    o, z = one(face.area), zero(face.area)
-    thin_layer_jacobian(flux, g, face.cell, face.index, face.normal, face.delta, face.area,
-        ifelse(iswall(c.U) && laws.U isa Value, o, z), ifelse(laws.T isa Value, o, z))
+@inline function state_jacobian(::ViscousFlux, (; μ, κ), g, face, c, laws)
+    f, area = face.index, face.area
+    M = iswall(c.U) && laws.U isa Value ? μ[f]*area/face.delta : zero(area)
+    thin_layer_jacobian(g, face.cell, face.normal, M, wall_conductance(laws.T, κ[f], face))
 end
+# H of the heat flow H(T_w - T_P) by the condition of the temperature
+@inline wall_conductance(::Value, κ, face) = κ*face.area/face.delta
+@inline wall_conductance((; a, b)::Mixed, κ, face) = κ*face.area*a/(a*face.delta + b)
+@inline wall_conductance(law, κ, face) = zero(face.area)
 
 # the viscous flux of the traction τ·n, the face velocity it works on and the heat flow Q through the face
 @inline viscous_flux(τn, Uf, Q, area) = (zero(area), τn*area, (Uf ⋅ τn)*area + Q)

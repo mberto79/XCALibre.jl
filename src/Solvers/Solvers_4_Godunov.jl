@@ -2,20 +2,20 @@ export Godunov
 
 # NEW SECTION: acoustic Courant number
 
-# spectral radius of the cell: convective (|U·n| + a) face sum and diffusive ν_eff Σ A²/V²
-# (= 2 d ν/dx² on a Cartesian cell)
-struct AcousticCo{V} <: CourantCriterion
-    nu_eff::V
+# spectral radius of the cell: the convective face sum (|U⋅n| + a)A/2V and the diffusive ΓA/δV (2dΓ/dx² on a Cartesian cell),
+# Γ the larger diffusivity of momentum and heat
+struct AcousticCo{D} <: CourantCriterion
+    diffusivity::D
 end
 
 function courant_rate!(rate, c::AcousticCo, model)
     mesh = model.domain
     (; U, p) = model.flow
-    rho, nu_eff, gamma = model.material.rho, c.nu_eff, model.material.gamma.values
-    A, n, V = mesh.faces.area, mesh.faces.normal, mesh.cells.volume
+    rho, Γ, gamma = model.material.rho, c.diffusivity, model.material.gamma.values
+    A, n, V, δ = mesh.faces.area, mesh.faces.normal, mesh.cells.volume, mesh.faces.delta
     surface_sum!(rate, mesh) do f, s, i, j
         a = sound_speed(oftype(V[i], gamma), p[i], rho[i])
-        (abs(U[i] ⋅ n[f]) + a)*A[f]/(2*V[i]) + nu_eff[i]*A[f]*A[f]/(V[i]*V[i])
+        (abs(U[i] ⋅ n[f]) + a)*A[f]/(2*V[i]) + Γ[i]*A[f]/(δ[f]*V[i])
     end
 end
 
@@ -47,7 +47,7 @@ closes_pass(::Type{<:Godunov}) = true
 supports(::Type{<:Godunov}, ::Union{BDF2,MultistageScheme}) = true
 supports(::Type{<:Godunov}, s::AbstractIntegrator) = time_accurate(s)
 pseudo_time(a::Godunov) = a.pseudo_time
-courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.nu_eff),)
+courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.diffusivity),)
 
 function setup(algorithm::Godunov, state)
     (; model, config) = state
@@ -57,7 +57,7 @@ function setup(algorithm::Godunov, state)
     cp isa ConstantScalar || throw(ArgumentError("Godunov() takes a calorically perfect gas: give `IdealGas` a constant cp"))
     nu isa ConstantScalar || throw(ArgumentError("Godunov() takes a constant viscosity: " *
         "give `IdealGas(; nu=...)` a number"))
-    isnothing(params(model.flow).gravity) || throw(ArgumentError("Godunov() takes no gravity: use CSIMPLE() or CPISO()"))
+    isnothing(ModelPhysics.gravity(params(model.flow))) || throw(ArgumentError("Godunov() takes no gravity: use CSIMPLE() or CPISO()"))
     mesh = model.domain
     TF = value_type(mesh)
 
@@ -76,12 +76,11 @@ function setup(algorithm::Godunov, state)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
-    kappa_eff = FaceScalarField(mesh)
+    kappa_eff = model.energy.kappaf
     mdotf     = model.flow.mdotf
 
     @. rho = gas_density(p, T_field, TF(model.material.R.values))
 
-    nu_eff = cell_nueff(ConstantScalar(TF(model.material.nu.values)), model.turbulence) # cell ν + ν_t, read lazily
     # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
     restart_data!(state.region, :rhoU, rhoU)
     # the end of a step computes them for the next
@@ -94,10 +93,12 @@ function setup(algorithm::Godunov, state)
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
         _advancing(state.region.scheme, config.solvers)...,
         bounds=(; rho=(positive(zero(TF)), typemax(TF))))
-    alphat = eddy_diffusivity(state.region, _nutf(model.turbulence), model.material.Pr, params(model.energy).Pr_t)
+    ν, γ, Pr, Pr_t = TF(nu[1]), gas.gamma, TF(model.material.Pr[1]), TF(params(model.energy).Pr_t)
+    alphat = eddy_diffusivity(state.region, model.turbulence.nutf, model.material.Pr, Pr_t)
+    diffusivity = Pointwise(νt -> max(ν + νt, γ*(ν/Pr + νt/Pr_t)), model.turbulence.nut)
     (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, nueff, mueff, alphat,
-        kappa_eff, mdotf, nu_eff, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
-        cp_val=TF(model.material.cp.values), Pr_val=TF(model.material.Pr.values))
+        kappa_eff, mdotf, diffusivity, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
+        cp_val=TF(model.material.cp.values), Pr_val=Pr)
 end
 
 # how the state advances: explicitly, or by a solve at the new time
@@ -177,10 +178,10 @@ function face_values!(solver, time)
     (; T, Tf) = model.energy
     bcs = solver.config.boundaries
     mesh = model.domain
+    interpolate!(mesh, rhof, rho) # read by the condition of a mass flow
     interpolate!(mesh, Uf, U, bcs.U, time)
     interpolate!(mesh, pf, p, bcs.p, time)
     interpolate!(mesh, Tf, T, bcs.T, time)
-    interpolate!(mesh, rhof, rho)
     flux!(mesh, mdotf, Uf, rhof)
 end
 

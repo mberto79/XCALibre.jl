@@ -31,7 +31,7 @@ The old level `k` of `φ`, made on the first request: its value at the start of 
 """
 old(h::TimeHistory, φ, k::Integer) = k == 1 ? old(h, φ) : old(h, old(h, φ, k - 1)) # level k is level 1 of level k - 1
 old(h::TimeHistory, φ) = _level!(h.old, φ)
-old(h::TimeHistory, φ::ConstantScalar) = φ
+old(h::TimeHistory, φ::Union{ConstantScalar,Stored}) = φ
 
 # the value of φ where a midpoint scheme last solved it, before the advance to tⁿ⁺¹
 last_solved(h::TimeHistory, φ) = _level!(h.solved, φ)

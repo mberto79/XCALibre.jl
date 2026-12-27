@@ -34,7 +34,7 @@ using XCALibre.TimeIntegration: ddt_weights, OldSum, Increment, PredictedScheme,
 using XCALibre.Solve
 using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: NormalGradient, face_work, face_term!, zero_boundary_faces!, with_condition, map_patches!
+using XCALibre.Calculate: jump_of, face_work, face_term!, zero_boundary_faces!, with_condition, map_patches!
 using XCALibre.Equations
 using XCALibre.ModelPhysics: cell_nueff, cell_mueff, eddy_diffusivity, eddy_diffusivity!
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory

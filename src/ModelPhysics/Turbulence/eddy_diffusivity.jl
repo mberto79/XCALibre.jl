@@ -43,7 +43,7 @@ HeatWallFunction(nut, Pr, Pr_t) = (p = nut.patch;
 # α_t of the log profile T⁺ = Pr_t(u⁺ + P), beyond the last y⁺ where it crosses T⁺ = Pr y⁺ of the sublayer
 @inline function alphat_wall((; kappa, E)::LogLaw, yplus, nu, Pr, Pr_t)
     Tplus = Pr_t*(log(max(E*yplus, one(yplus)))/kappa + sublayer_resistance(Pr/Pr_t))
-    kappa*Pr*yplus > Pr_t && Tplus < Pr*yplus ? nu*(yplus/Tplus - 1/Pr) : zero(nu)
+    kappa*Pr*yplus > Pr_t && zero(nu) < Tplus < Pr*yplus ? nu*(yplus/Tplus - 1/Pr) : zero(nu)
 end
 # C. L. V. Jayatilleke, Progress in Heat and Mass Transfer 1 (1969) 193
 @inline sublayer_resistance(r::T) where T = T(9.24)*(r^T(0.75) - 1)*(1 + T(0.28)*exp(-T(0.007)*r))

@@ -308,6 +308,17 @@ function coupled_channel(tb, algorithm, relax)
     (host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])), sim.clock.step
 end
 
+TB.name === :cpu && @testset "SIMPLEC: the steady solution of SIMPLE on a non-orthogonal mesh" begin
+    w = [0.0, 0.0, 0.0]
+    skewed(algorithm, p) = (s = run!(Simulation(Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=test_mesh_2d(12, 12; skew=0.5)),
+        Configuration(; algorithm, solvers=(U=tight(Bicgstab(), 0.9), p=tight(Cg(), p)), schemes=(U=Schemes(), p=Schemes()), initial=(U=w, p=0.0),
+            boundaries=(U=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)]));
+        time=Steady(iterations=2000, stop_when=Converged(1e-9)), output=nothing)); (s.status, host_cells(TB, s.region.domain, s[:U])))
+    (status, U), (_, V) = skewed(SIMPLEC(pref=0.0), 1.0), skewed(SIMPLE(pref=0.0), 0.2)
+    @test status === :converged
+    @test maximum(norm, U .- V) < 1e-6
+end
+
 @testset "Coupled: the steady solution of SIMPLE in fewer passes" begin
     on_backend(tb -> first(coupled_channel(tb, Coupled(), 1.0)); rtol=1e-7)
     if TB.name === :cpu

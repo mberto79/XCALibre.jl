@@ -6,7 +6,7 @@ import XCALibre.Simulate as SI
 const SIDES = (:left, :right, :bottom, :top)
 values_of(sim, name) = host_cells(TB, sim.region.domain, sim[name])
 settings(solver; relax=1.0, rtol=1e-12, atol=1e-13) = SolverSetup(; solver, preconditioner=Jacobi(), relax, rtol, atol, itmax=2000)
-solvers(; U=1.0, p=1.0, T=1.0, kw...) = (U=settings(Bicgstab(); relax=U, kw...), p=settings(Cg(); relax=p, kw...), T=settings(Bicgstab(); relax=T, kw...))
+solvers(; U=1.0, p=1.0, T=1.0, solver=Cg(), kw...) = (U=settings(Bicgstab(); relax=U, kw...), p=settings(solver; relax=p, kw...), T=settings(Bicgstab(); relax=T, kw...))
 errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
 
 # NEW SECTION: buoyancy
@@ -92,7 +92,7 @@ function heated_channel(; wall=FixedHeatFlux(:bottom, 5e4), energy=SensibleEntha
     upwind = Schemes(divergence=Upwind())
     ends(φ) = [Dirichlet(:left, φ), Zerogradient(:right)]
     top(n) = Symmetry(n)
-    Simulation(Physics(; flow=Incompressible(), material, energy, turbulence=KOmega(), sources=(T=1e6,), domain=backend_mesh(TB, mesh)),
+    Simulation(Physics(; flow=Incompressible(), material, energy, turbulence=KOmegaSST(), sources=(T=1e6,), domain=backend_mesh(TB, mesh)),
         Configuration(; schemes=(U=upwind, p=Schemes(), T=upwind, k=upwind, omega=upwind),
         solvers=(; solvers(; U=0.8, p=0.3, T=1.0, rtol=1e-6)..., k=settings(Bicgstab(); relax=0.8, rtol=1e-6), omega=settings(Bicgstab(); relax=0.8, rtol=1e-6)),
         initial=(U=[1.0, 0.0, 0.0], p=0.0, T=300.0, k, omega=ω, nut=k/ω),
@@ -116,9 +116,9 @@ end
         yplus = law.cmu^0.25*(0.05/12)*sqrt.(host(:k)[c])/1e-6
         αt = XCALibre.ModelPhysics.alphat_wall.(Ref(law), yplus, 1e-6, 1e-6*rho*cp/0.6, 0.85)
         @test all(>(1e-6), αt)
-        @test host(:kf)[faces] ≈ 0.6 .+ rho*cp*αt rtol=1e-10
-        inner = length(m.boundary_cellsID)+1:length(host(:kf))
-        @test host(:kf)[inner] ≈ 0.6 .+ rho*cp*host(:nutf)[inner]/0.85 rtol=1e-10
+        @test host(:kappaf)[faces] ≈ 0.6 .+ rho*cp*αt rtol=1e-10
+        inner = length(m.boundary_cellsID)+1:length(host(:kappaf))
+        @test host(:kappaf)[inner] ≈ 0.6 .+ rho*cp*host(:nutf)[inner]/0.85 rtol=1e-10
     end
 end
 
@@ -138,4 +138,37 @@ TB.name === :cpu && @testset "an incompressible region joined to a solid: the re
     @test occursin("takes `energy = SensibleEnthalpy", fails(energy=InternalEnergy(Tref=300.0)))
     @test occursin("give `material = Newtonian(...; beta)`", errmsg(() -> run!(Simulation(Physics(; slab((0.0, 0.0))..., flow=Incompressible(gravity=(0, -1, 0)), material=Newtonian(nu=1.0, cp=1.0, kappa=1.0),
         energy=SensibleEnthalpy(Tref=1.0)), last(fluid); time=Steady(iterations=1), output=nothing))))
+end
+
+# NEW SECTION: heat through the walls of a supersonic flow
+
+# Mach 2 air over a plate cooled from below; `wall` replaces the plate by a condition of T
+const MACH2 = 2*sqrt(1.4*287.143*300)
+function supersonic(algorithm, energy; wall=nothing, iterations=3000, time=Steady(; iterations, stop_when=Converged(1e-6)))
+    upwind = Schemes(divergence=Upwind())
+    sides(φ, others...) = [Dirichlet(:left, φ), Extrapolated(:right), others...]
+    linear = algorithm isa Godunov ? (time isa Steady ? (;) : (W=settings(Bicgstab(); rtol=1e-3),)) : solvers(; U=0.5, p=0.3, T=0.5, rtol=1e-2, solver=Bicgstab())
+    gas = (Physics(flow=Compressible(), material=IdealGas(cp=1005.0, gamma=1.4, nu=2e-2, kappa=PrandtlNumber(0.7)), energy=energy,
+        domain=backend_mesh(TB, test_mesh_2d(24, 12; lengths=(0.06, 0.02)))), Configuration(; algorithm, solvers=linear, schemes=(U=upwind, p=upwind, T=upwind),
+        initial=(U=[MACH2, 0, 0], p=1e5, T=300.0), boundaries=(U=sides([MACH2, 0, 0], Wall(:bottom), Symmetry(:top)), p=sides(1e5, Wall(:bottom), Symmetry(:top)),
+            T=sides(300.0, Symmetry(:top), (isnothing(wall) ? () : (wall,))...))))
+    plate = (Physics(material=ConductingSolid(rho=8000.0, cp=500.0, kappa=20.0), energy=Conduction(),
+        domain=backend_mesh(TB, test_mesh_2d(24, 4; lengths=(0.06, 0.005), origin=(0.0, -0.005)))), Configuration(schemes=(T=Schemes(),), initial=(T=300.0,),
+        solvers=(T=settings(Cg(); rtol=1e-2),), boundaries=(T=[Dirichlet(:bottom, 300.0), Zerogradient(:left), Zerogradient(:right)],)))
+    isnothing(wall) || return run!(Simulation(gas...; time, output=nothing))
+    run!(Simulation(; regions=(; gas, plate), interfaces=(wall=Interface(:gas => :bottom, :plate => :top; law=ConjugateHeat()),), time, output=nothing))
+end
+@testset "Mach 2 air over a conducting plate: Godunov and CSIMPLE take the same heat out of it" begin
+    sim = supersonic(Godunov(flux=HLLC()), TotalEnergy())
+    Q = collect(sim.interfaces[1].fluxes.Q)
+    @test Q[1] ≈ -Q[2] rtol=1e-6
+    @test Q[2] ≈ 3.03e4 rtol=1e-2
+    TB.name === :cpu && @test Q[2] ≈ sum(abs, supersonic(CSIMPLE(), SensibleEnthalpy(Tref=288.15)).interfaces[1].fluxes.Q)/2 rtol=0.05
+end
+# what a wall lets through is fixed, so the implicit march and the steady one agree
+TB.name === :cpu && @testset "Godunov with $(nameof(typeof(wall))): the implicit solve and the march to the steady state" for wall ∈ (
+        FixedHeatFlux(:bottom, -4e5), ExternalWall(:bottom; h=2e3, T_inf=300.0, emissivity=0.8))
+    T = [values_of(supersonic(Godunov(flux=HLLC()), TotalEnergy(); wall, time), :T) for time ∈ (Steady(iterations=4000, stop_when=Converged(1e-8)),
+        Transient(Euler(); dt=5e-5, iterations=60))]
+    @test T[1] ≈ T[2] rtol=1e-4
 end

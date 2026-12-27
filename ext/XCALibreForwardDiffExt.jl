@@ -5,7 +5,20 @@ using ForwardDiff: ForwardDiff, Dual, Partials, value, partials
 import XCALibre.Equations: mesh, linear_solver, similar_system, _update_preconditioner!, solve_transpose!, adjoint_gradient
 import XCALibre.Solve: solve_system!, setReference!
 import XCALibre.Multithread: plain
-using LinearAlgebra: dot
+using LinearAlgebra: dot, norm, lu, I
+using SparseArrays: sparse
+using XCALibre.Solve.Krylov: bicgstab
+using XCALibre.Solve.ILUZero: ilu0
+using Logging: with_logger, NullLogger
+using ScopedValues: ScopedValue, with
+using Adapt: adapt
+using KernelAbstractions: CPU
+using XCALibre.Driver: Driver, start_run!, start_up!, begin_step!, solve_step!, end_step!, steps
+using XCALibre.Simulate: region_mesh
+using XCALibre.ModelFramework: derived!
+using XCALibre.Fields: arrays
+using XCALibre.Distribute: DistributedMesh
+using XCALibre.Equations: CellSum, PatchSum, contributions
 using XCALibre.Equations: linsolve_transpose!, residual_transpose, residual!, assemble_system!, product!, transposed
 using XCALibre.Discretise: ddt_scheme
 using XCALibre.Simulate: prepare_boundaries!, exchange!
@@ -51,6 +64,7 @@ function _update_preconditioner!(d::DualEqn, e)
 end
 
 function solve_system!(mesh, d::DualEqn, setup, φ, component; fresh=true, renew=fresh)
+    SWEEP[] && return sweep!(d, φ.values, component)
     A, b, terms = _A(d.plain), _b(d.plain, nothing), d.plain.equation.Fx # scratch between solves
     _nzval(A) .= value.(_nzval(_A(d.eqn)))
     b .= value.(_b(d.eqn, component))
@@ -227,5 +241,7 @@ function check_transpose(e, Jᵀ, v, Jv)
     abs(a - b) ≤ sqrt(eps(typeof(a)))*field_norm(e, w.values)*field_norm(e, Jv) || error("adjoint_gradient: the reverse pass of equation " *
         "$(e.name) disagrees with dual numbers ($b, $a): not a gradient to trust; report it with the versions of Enzyme and Julia")
 end
+
+include("flow_adjoint.jl")
 
 end

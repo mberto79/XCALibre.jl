@@ -35,6 +35,7 @@ function iterate!(solver::Bound{<:CPISO})
     drive!(solver)
     solve!(U_eqn, -∇p)
     linearise_density!(solver)
+    weigh!(solver.buoyancy, solver)
     ddt!(drho_dt)
 
     eliminate!(m)
@@ -43,6 +44,7 @@ function iterate!(solver::Bound{<:CPISO})
         correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
         @. rho = Psi*p0 + chi*(p - p0) # continuity's
         face_density!(solver)
+        weigh!(solver.buoyancy, solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
     corrected_gradients!(solver)

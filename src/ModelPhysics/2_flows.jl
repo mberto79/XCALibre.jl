@@ -49,7 +49,10 @@ struct Compressible{G} <: AbstractCompressible
     gravity::G
 end
 Compressible(; gravity=nothing) = Compressible(_gravity(gravity))
-units(::Type{<:Union{Incompressible,AbstractCompressible}}) = (gravity=SI.acceleration,)
+units(::Type{<:Union{Incompressible,WeaklyCompressible,Compressible}}) = (gravity=SI.acceleration,)
+# the acceleration that weighs the fluid of a pressure-based or density-based flow, or `nothing`
+gravity(flow) = nothing
+gravity(flow::Union{Incompressible,WeaklyCompressible,Compressible}) = flow.gravity
 
 # whether the mass flux changes with the pressure, so that the pressure equation convects p
 pressure_convected(flow) = false
@@ -101,7 +104,7 @@ struct EFM{S,H,B,A,G,W} <: AbstractFlow
     wetting_mode::W
 end
 EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), wetting_mode="hard") =
-    EFM(float(sigma), h_crit, float(beta), float(theta_m), SVector{3}(float.(gravity)), _efm_wetting_mode(wetting_mode))
+    EFM(float(sigma), h_crit, float(beta), float(theta_m), _gravity(gravity), _efm_wetting_mode(wetting_mode))
 units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, gravity=SI.acceleration)
 
 """

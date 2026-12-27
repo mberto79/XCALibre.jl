@@ -41,10 +41,11 @@ has a material and no flow, or a `PrescribedMotion`.
 
 Flows:
 
-- `Incompressible()`: constant density; the pressure is kinematic (`p/ρ`).
-- `WeaklyCompressible()`: density from the state equation at the reference pressure, for low-Mach flows with
+- `Incompressible(; gravity=nothing)`: constant density; the pressure is kinematic (`p/ρ`). With an energy model it carries
+  heat, and with `gravity` it is buoyant ([Heat and buoyancy](@ref)).
+- `WeaklyCompressible(; gravity=nothing)`: density from the state equation at the reference pressure, for low-Mach flows with
   heat transfer.
-- `Compressible()`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
+- `Compressible(; gravity=nothing)`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
   `algorithm = Godunov(...)` it covers supersonic flows with shocks.
 - `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
 - `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
@@ -55,8 +56,9 @@ Flows:
 
 Materials:
 
-- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. As a phase of a two-phase flow with an
-  energy equation it also takes `cp`, `kappa` and `melting` ([Heat, melting and evaporation in two-phase flows](@ref)).
+- `Newtonian(; nu, rho=1.0)` or `Newtonian(; mu, rho=1.0)`: constant viscosity. With an energy equation it also takes `cp` and
+  `kappa`, for buoyancy the thermal expansion coefficient `beta`, and as a phase of a two-phase flow `melting`
+  ([Heat, melting and evaporation in two-phase flows](@ref)).
 - `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
@@ -170,12 +172,16 @@ XCALibre.components().physics.energy
 ```
 
 - `Isothermal()`: no energy equation (the default).
-- `SensibleEnthalpy(; Tref, T_limits=nothing)`: solves the sensible enthalpy and gives the temperature
-  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In a two-phase flow it solves
-  the temperature of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
-- `InternalEnergy(; Tref, T_limits=nothing)`: the same with the internal energy.
-- `TotalEnergy()`: the total energy of the density-based `Godunov` algorithm.
+- `SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85)`: solves the sensible enthalpy and gives the temperature
+  `T`; for `WeaklyCompressible` and `Compressible` flows with the pressure-based algorithms. In an `Incompressible` flow it solves the
+  temperature ([Heat and buoyancy](@ref)), in a two-phase flow that of the mixture ([Heat, melting and evaporation in two-phase flows](@ref)).
+- `InternalEnergy(; Tref, T_limits=nothing, Pr_t=0.85)`: the same with the internal energy of a gas.
+- `TotalEnergy(; Pr_t=0.85)`: the total energy of the density-based `Godunov` algorithm.
 - `Conduction()`: heat conduction in a `ConductingSolid`, solving `T`.
+
+A turbulent flow carries heat with the eddy diffusivity `ν_t/Pr_t`, `Pr_t` the turbulent Prandtl number. At a wall whose `nut` has a wall
+function (`NutWallFunction`, `NutMixingLengthWallFunction`) the heat flux follows the thermal log law ``T^+ = Pr_t(u^+ + P)``, ``P`` the resistance of
+the sublayer (Jayatilleke 1969), for every energy model and with `ConjugateHeat`, `ExternalWall` or a given temperature alike; nothing more is given.
 
 Everything about the energy equation is given for the temperature `T`, whatever the model solves for: boundary conditions
 (`Dirichlet(:wall, 310.0)`), initial values (`initial = (T = 300.0,)`), schemes, solver settings and its residuals in the log.
@@ -190,6 +196,23 @@ Physics(
     domain = mesh_dev
 )
 ```
+
+### Heat and buoyancy
+
+An incompressible flow with an energy model solves ``\rho c_p(\partial_t T + \nabla\cdot(U T)) = \nabla\cdot(\kappa_{eff}\nabla T) + S``, in every algorithm of the flow. With `gravity`
+the force on a unit mass is ``\beta(T_{ref} - T)\mathbf{g}`` (Boussinesq), and `p` is the pressure less its hydrostatic part at `Tref`:
+
+```julia
+Physics(
+    flow = Incompressible(gravity=(0, -9.81, 0)),
+    material = Newtonian(nu=1e-6, rho=1000.0, cp=4180.0, kappa=0.6, beta=2.1e-4),
+    energy = SensibleEnthalpy(Tref=293.0),
+    domain = mesh_dev
+)
+```
+
+`WeaklyCompressible(gravity=...)` and `Compressible(gravity=...)` give a gas its whole weight `ρg`; `p` is then the static pressure, so an outlet of some height
+takes a hydrostatic one. In both the weight is balanced with the pressure on the faces of the cells: a fluid at rest stays at rest on any mesh.
 
 ## Sources
 ---
@@ -311,6 +334,15 @@ monitors = (Sample(features; targets=(:nut,), every=Iterations(100)),)
 Each due step writes `postProcessing/sample/<step>.csv`: a header of the labels and a line per cell, in the cell
 order of the undecomposed mesh. Writing a learned model is described in the contributor guide
 ([A learned model](@ref)).
+
+## Equations of your own
+---
+
+A model of a few lines solves equations XCALibre does not have, alone or beside a flow: it declares its fields, writes its equations with the terms `Time`,
+`Divergence`, `Laplacian`, `Si`, `ElasticStress` and `Source`, and solves them each pass. `docs/templates/pde_template.jl` and `docs/templates/coupled_pde_template.jl` are
+complete files to start from, and three examples solve known problems this way: `examples/2D_phase_separation.jl` (Cahn-Hilliard, two scalars with a mobility that
+depends on the solution), `examples/2D_consolidation.jl` (a soil and its water, a displacement and a pressure) and, with the flow equations alone,
+`examples/2D_pore_permeability.jl` (the permeability of a pore from one periodic cell). *Defining and solving equations* in the contributor guide has the rules.
 
 ## Units
 
@@ -552,6 +584,29 @@ Robin
 InletOutlet
 ```
 
+### Inlets from a reservoir, and of a mass flow
+
+Where the pressure drives the flow, `TotalPressure` gives `p` the total pressure of the reservoir, `FlowDirection` the direction of `U` (normal to the patch by
+default) and, in a gas, `TotalTemperature` its total temperature; speed, static pressure and temperature follow from the flow inside. `MassFlowInlet` sets
+the velocity of a given mass flow, whatever the density becomes. They work in every flow algorithm.
+
+```julia
+boundaries = ( # a gas from a reservoir at 2 bar and 400 K
+    p = [TotalPressure(:inlet, 2e5), Dirichlet(:outlet, 1.8e5), ...],
+    U = [FlowDirection(:inlet), Zerogradient(:outlet), ...],
+    T = [TotalTemperature(:inlet, 400.0), Zerogradient(:outlet), ...])
+boundaries = ( # 0.2 kg/s
+    U = [MassFlowInlet(:inlet, 0.2), Zerogradient(:outlet), ...],
+    p = [Zerogradient(:inlet), Dirichlet(:outlet, 1e5), ...], ...)
+```
+
+```@docs; canonical=false
+TotalPressure
+TotalTemperature
+FlowDirection
+MassFlowInlet
+```
+
 ### `AbstractPhysicalConstraint` conditions
 
 `Wall` boundary conditions can be used to provide a boundary with a wall constraint. This boundary type, at present, can only be used to define vectors. For scalar quantities in wall regions a `Extrapolated` (zero gradient) should be imposed.
@@ -617,6 +672,8 @@ OmegaWallFunction(name)
 NutWallFunction(name)
 ```
 - `name` is a symbol providing the boundary name
+
+With an energy model the wall also takes the thermal log law ([Energy models](@ref)).
 
 ### Assigning conditions
 

@@ -6,7 +6,7 @@ export ConjugateHeat
 Heat conducted across an `Interface`: the two sides take one face temperature and one heat flux, `q = H (T₂ - T₁)`,
 from the temperatures of the two cells and the conductance `1/H = δ₁/k₁ + δ₂/k₂` between them, `k` with its turbulent
 part in a flow. A region is a solid (`Conduction()`) or a flow: compressible (`SensibleEnthalpy`,
-`InternalEnergy`), incompressible or two-phase (`SensibleEnthalpy`).
+`InternalEnergy`, `TotalEnergy`), incompressible or two-phase (`SensibleEnthalpy`).
 `extra_flux=:q_rad` adds the heat a component gives on one of the two patches or on both (`SurfaceRadiation`), absorbed by
 the surface they share; the balance of the interface is that of the conducted heat less what each patch absorbs.
 At the port of a component the patch reads the conductance `h` (W/m²/K) and temperature `T` the component sets, and the port
@@ -85,7 +85,7 @@ struct ConductionSide{K}
     kappa::K # an Orthotropic tensor; `nothing` where the region holds the face conductivity
 end
 conducting_fields(::Nothing) = (;)
-conducting_fields(::ConductionSide{Nothing}) = (T=:T, k=:kf)
+conducting_fields(::ConductionSide{Nothing}) = (T=:T, k=:kappaf)
 conducting_fields(::ConductionSide) = (T=:T,)
 @inline cell_conductance(s::ConductionSide, face, data) = normal_conductivity(s.kappa, face, data)/face.delta
 @inline normal_conductivity(::Nothing, face, data) = (k = data.k[face.index]; max(k, floatmin(k))) # zero before the first update
@@ -117,11 +117,11 @@ end
 bind_side(law::ConjugateHeat, side, model, patch) =
     ConjugateHeat(law.extra_flux, law.dT_ref, conducting_side(ModelFramework.params(model.energy), ModelFramework.params(model.material), patch))
 conducting_side(e::HeEnergy, material, patch) = EnthalpySide(e, material)
-conducting_side(::Union{MixtureEnthalpy,ConvectedHeat}, material, patch) = ConductionSide(nothing)
+conducting_side(::Union{MixtureEnthalpy,ConvectedHeat,TotalEnergy}, material, patch) = ConductionSide(nothing)
 conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
 conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() and ExternalWall() take a solid (Conduction()), a compressible " *
-    "flow (SensibleEnthalpy, InternalEnergy) or an incompressible or two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
-conducts(energy) = energy isa Union{HeEnergy,ConvectedHeat,MixtureEnthalpy,Conduction}
+    "flow (SensibleEnthalpy, InternalEnergy, TotalEnergy) or an incompressible or two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
+conducts(energy) = energy isa Union{HeEnergy,TotalEnergy,ConvectedHeat,MixtureEnthalpy,Conduction}
 _tensor(kappa, patch) = nothing
 _tensor(kappa::Orthotropic, ::Nothing) = kappa
 # the tangential flux of a tensor inclined to the patch is not in the balance of the two cells

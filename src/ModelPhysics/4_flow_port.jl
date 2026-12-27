@@ -17,7 +17,7 @@ The flow through a patch joined to the port of a component, with `map=Averaged()
 
 The port reads the averages `p`, `p0`, `T`, `T0` and those of the turbulence fields, and the flows `mdot` (kg/s) and `H`, of
 total enthalpy (W, from the `Tref` of the energy model), positive from the first side to the second. An `Incompressible()` flow
-has no temperature and its pressures are kinematic (`p0 = p + U²/2`, m²/s²). The inflow is subsonic: a total pressure and a mass flow are not given together.
+has the temperature `T` in place of `T0`, with an energy model, and its pressures are kinematic (`p0 = p + U²/2`, m²/s²). The inflow is subsonic: a total pressure and a mass flow are not given together.
 """
 struct FlowPort{C,X,G,T} <: AbstractInterfaceLaw
     control::Val{C}
@@ -39,6 +39,7 @@ const MassFlowPort = FlowPort{:mass_flow}
 maps(::FlowPort) = (Averaged,)
 coupled_fields(::FlowPort, model) = (:U, :p, _energy_name(ModelFramework.params(model.energy))..., _turbulence_names(model.turbulence)...)
 _energy_name(::HeEnergy) = (:he,)
+_energy_name(::ConvectedHeat) = (:T,)
 _energy_name(e) = ()
 _turbulence_names(::Nothing) = ()
 _turbulence_names(t) = Tuple(n for (n, s) ∈ pairs(fields(ModelFramework.params(t))) if s.solved || n === :nut && !(s isa FieldSpec{<:ConstantScalar}))

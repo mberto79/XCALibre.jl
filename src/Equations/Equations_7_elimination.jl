@@ -39,8 +39,8 @@ face value `rf`, the coefficient of the pressure Laplacian, and what a face keep
 
 - `flux`: the face flux of `U` that is kept between time steps (default: that of the Divergence term) and `rhof` its
   density when it is a mass flux; `memory`: how much of it, a [`FluxMemory`](@ref) (a steady equation keeps none).
-- `consistent=(p_f, ∂p/∂n, ∇p)`, the bound face values of the pressure, `|S_f| ∂p/∂n` made from them and its gradient:
-  `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
+- `consistent=(∇p, J)`, the bound gradient of the pressure and its face jump, `corrected(∇p)` where the pressure equation has the
+  non-orthogonal correction: `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
 
 A pass of an algorithm:
 
@@ -148,17 +148,16 @@ _add_turned!((; coefficient)::TurnedPairs, y, φ, scale, mesh) =
 # NEW SECTION: the consistent coefficient of SIMPLEC
 
 # r = V/(a_P + Σ a_N) does not shrink with the relaxation of U, as r₀ = V/a_P does
-struct Consistent{R,D,N,P,G}
+struct Consistent{R,D,G,J}
     r0::R
-    Δrf::D    # face view of r - r₀
-    ∇ₙp::N    # |S_f| ∂p/∂n, with the boundary values of p
-    pf::P
+    Δrf::D # face view of r - r₀
     ∇p::G
+    jump::J
 end
 _consistent(::Nothing, r, region) = nothing
-function _consistent((pf, ∇ₙp, ∇p), r, region)
+function _consistent((∇p, jump), r, region)
     r0 = zero(r)
-    Consistent(r0, FaceView(Pointwise(-, r, r0); region, pf.mesh), ∇ₙp, pf, ∇p)
+    Consistent(r0, FaceView(Pointwise(-, r, r0); region, ∇p.mesh), ∇p, jump)
 end
 
 function _coefficient!(c::Consistent, m)
@@ -182,14 +181,15 @@ of SIMPLE: `ρ_f (r - r₀)_f |S_f| ∂p/∂n` to the face flux `F` and `(r - r�
 """
 add_consistent!(F, m::Elimination, rhof=ConstantScalar(true)) = _add_consistent!(m.consistent, F, m, rhof)
 _add_consistent!(::Nothing, F, m, rhof) = nothing
-function _add_consistent!((; r0, Δrf, ∇ₙp, pf, ∇p)::Consistent, F, m, rhof)
-    interpolate!(pf)
+function _add_consistent!((; r0, Δrf, ∇p, jump)::Consistent, F, m, rhof)
     interpolate!(Δrf)
-    foreach_face(F) do f
-        F[f] += rhof[f]*Δrf[f]*∇ₙp[f]
-    end
+    face_term!(m.momentum.mesh, F, _with_jump_flux, F, jump, Δrf, rhof; boundary=true)
     @. m.H = m.H + (m.r - r0)*∇p
 end
+
+@inline _with_jump_flux(face, F, J, Δr, ρ) = (f = _face_index(face); F[f] + ρ[f]*Δr[f]*jump_flux(face, J))
+@inline _face_index(face) = face.id
+@inline _face_index(face::BoundaryFace) = face.index
 
 # NEW SECTION: the old flux a face keeps
 

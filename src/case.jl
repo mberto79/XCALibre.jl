@@ -379,7 +379,8 @@ function bind_parts(bc::TotalTemperature, name, m, bcs)
 end
 function bind_parts(bc::TotalPressure, name, m, bcs)
     name === :p || _refuse("TotalPressure$(_on(bc, m)) is a condition of `p`, not of `$name`")
-    params(m.material) isa IdealGas || return bc
+    params(m.flow) isa Incompressible && return bc
+    params(m.material) isa IdealGas || _refuse("TotalPressure$(_on(bc, m)) takes an Incompressible() flow or a gas")
     T = only(T for T ∈ bcs[first(Simulate.face_source(m, :T))] if patch_index(T) == patch_index(bc))
     T isa Union{TotalTemperature,Dirichlet,DirichletFunction} || _refuse("TotalPressure$(_on(bc, m)) needs the temperature of the gas that " *
         "enters: give TotalTemperature or Dirichlet for `T` there, not $(nameof(typeof(T)))")
@@ -387,8 +388,17 @@ function bind_parts(bc::TotalPressure, name, m, bcs)
 end
 function bind_parts(bc::MassFlowInlet, name, m, bcs)
     name === :U || _refuse("MassFlowInlet$(_on(bc, m)) is a condition of `U`, not of `$name`")
-    MassFlowInlet(bc.patch, bc.mdot, bc.direction, ModelPhysics.patch_area(Discretise.PatchView(m.domain, bc)))
+    params(m.flow) isa EFM && _refuse("MassFlowInlet$(_on(bc, m)) is no condition of a film: give the velocity, Dirichlet")
+    patch = Discretise.PatchView(m.domain, bc)
+    bc.direction isa Discretise.VectorValue && (_inwards(bc.direction, patch) || _refuse("MassFlowInlet$(_on(bc, m)): its `direction` does not point into the region"))
+    MassFlowInlet(bc.patch, bc.mdot, bc.direction, ModelPhysics.patch_area(patch))
 end
+function bind_parts(bc::FlowDirection, name, m, bcs)
+    name === :U || _refuse("FlowDirection$(_on(bc, m)) is a condition of `U`, not of `$name`")
+    bc.value isa Discretise.VectorValue && (_inwards(bc.value, Discretise.PatchView(m.domain, bc)) || _refuse("FlowDirection$(_on(bc, m)): the direction does not point into the region"))
+    bc
+end
+_inwards(d, patch) = Driver._on_ranks(() -> all(<(0), Array(patch.normals .⋅ Ref(SVector{3}(d)))), getfield(patch, :mesh), "an inlet")
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 _on(bc, m) = " on $(repr(Discretise._patch_name(bc.patch, get_boundaries(m.domain.boundaries))))"
 

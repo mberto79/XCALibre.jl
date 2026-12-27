@@ -202,17 +202,17 @@ fields(m::ConductingSolid) = (_conductivity_fields(m.kappa)...,
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat),
     rho=work_field(_law_type(m.rho, ScalarField); units=SI.density),
     rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)), rhocpf=work_field(_law_type((m.rho, m.cp), FaceScalarField)))
-constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :k, :kf), _constant(m.cp, :cp),
+constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :kappa, :kappaf), _constant(m.cp, :cp),
     _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp, :rhocpf))
-_conductivity_fields(kappa) = (k=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
-    kf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
+_conductivity_fields(kappa) = (kappa=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
+    kappaf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
 _conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read (face_conductivity)
 # the constants of a property under its names; none for a law
 _constant(c::Real, names...) = NamedTuple{names}(map(_ -> c, names))
 _constant(law, names...) = (;)
 fields(m::TwoPhaseMixture) = (_mixture_conductivity(m)..., rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     nu=work_field(ScalarField; units=SI.kinematic_viscosity), nuf=work_field(FaceScalarField; units=SI.kinematic_viscosity))
-_mixture_conductivity(m) = conducts(m) ? (k=work_field(ScalarField; units=SI.conductivity),) : (;)
+_mixture_conductivity(m) = conducts(m) ? (kappa=work_field(ScalarField; units=SI.conductivity),) : (;)
 units(::Type{<:Newtonian}) = (nu=SI.kinematic_viscosity, mu=SI.dynamic_viscosity, rho=SI.density, cp=SI.specific_heat,
     kappa=SI.conductivity, beta=SI.thermal_expansion)
 units(::Type{<:IdealGas}) = (cp=SI.specific_heat, gamma=SI.dimensionless, R=SI.specific_heat, nu=SI.kinematic_viscosity,
@@ -269,7 +269,7 @@ function derived!(m::Bound{<:TwoPhaseMixture})
     phases = values(m.params.phases)
     _mixture!(m.rho, m.nu, m.alpha, phases..., law -> law_inputs(law, m))
     _mixture!(m.rhof, m.nuf, m.alphaf, phases..., law -> law_inputs(law, m, _at_faces))
-    conducts(m.params) && blend!(m.k, m.alpha, map(p -> p.kappa, phases), m)
+    conducts(m.params) && blend!(m.kappa, m.alpha, map(p -> p.kappa, phases), m)
     nothing
 end
 function blend!(f, α, (a, b), m)
@@ -286,17 +286,17 @@ function _mixture!(rho, nu, α, a, b, inputs)
     end
 end
 
-_conductivity!(kappa, m) = (evaluate!(m.k, kappa, m); interpolate_harmonic!(mesh(m.region), m.kf, m.k))
+_conductivity!(kappa, m) = (evaluate!(m.kappa, kappa, m); interpolate_harmonic!(mesh(m.region), m.kappaf, m.kappa))
 _conductivity!(::Orthotropic, m) = nothing
 
 """
     face_conductivity(material, mesh)
 
-κ at the faces, the coefficient of a conduction `Laplacian`: the field `kf`, or an `Orthotropic` tensor at the face
+κ at the faces, the coefficient of a conduction `Laplacian`: the field `kappaf`, or an `Orthotropic` tensor at the face
 centres (`FaceTensor`).
 """
 face_conductivity(material, mesh) = _face_conductivity(ModelFramework.params(material).kappa, material, mesh)
-_face_conductivity(kappa, m, mesh) = m.kf
+_face_conductivity(kappa, m, mesh) = m.kappaf
 _face_conductivity(kappa::Orthotropic, m, mesh) = FaceTensor(kappa, mesh.faces)
 
 # NEW SECTION: pointwise answers

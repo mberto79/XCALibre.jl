@@ -166,9 +166,9 @@ end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
 # the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template, component_template =
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, coupled_pde_template, source_template, component_template =
     Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
-    Module(:model_template), Module(:pde_template), Module(:source_template), Module(:component_template)
+    Module(:model_template), Module(:pde_template), Module(:coupled_pde_template), Module(:source_template), Module(:component_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end

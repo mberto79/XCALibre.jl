@@ -60,11 +60,11 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
     mesh = model.domain
 
     pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
-    (∇p, buoyancy), gradU = driving_gradient(state, pface), velocity_gradient(region, model.flow)
+    (∇p, buoyancy), gradU = driving_gradient(state), velocity_gradient(region, model.flow)
     mueff = share!(region, :mueff, FaceScalarField(mesh)) # read by the energy model
     stress = viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(Time(rho, U) + Divergence(mdotf, U) - stress == 0; region)
-    m = Elimination(U_eqn; region, memory, rhof, consistent=consistent ? (pface, driving_flux(pface, buoyancy), ∇p) : nothing)
+    m = Elimination(U_eqn; region, memory, rhof, consistent=consistent ? driving_jump(∇p, config.schemes.p.laplacian) : nothing)
 
     rhorf = FaceScalarField(mesh) # ρ_f r_f
     initialise!(rhorf, 1.0)
@@ -136,6 +136,7 @@ function start!(solver::Bound{<:CompressibleFamily})
     derived!(ModelPhysics.material(solver))
     derived!(solver)
     foreach(ModelPhysics.diffusivity!, solver.models)
+    drive!(solver)
     corrected_gradients!(solver) # for the stress term of the first iteration
 end
 

@@ -1,6 +1,6 @@
 export AbstractOperator, AbstractSource, AbstractFieldSource, AbstractEquation, source
 export Operator, Source, AbstractSourceTerm, source_field
-export Time, Laplacian, Divergence, ViscousStress, FaceFlux, Si, One
+export Time, Laplacian, Divergence, ViscousStress, ElasticStress, FaceFlux, Si, One
 export Model, ScalarEquation, VectorEquation, ModelEquation, ScalarModel, VectorModel
 export nzval_index
 export spindex, spindex_csc
@@ -109,7 +109,7 @@ Divergence(scheme, flux, phi) = Operator(flux, phi, 1, Divergence(scheme))
 # schemes without a face reconstruction ignore the gradient (see `LinearUpwind`)
 Divergence(scheme, flux, phi, grad) = Divergence(scheme, flux, phi)
 
-Si(flux, phi) = Operator(uniform(flux), phi, 1, Si())
+Si(flux, phi) = Operator(coefficient(flux, phi), phi, 1, Si())
 
 """
     FaceFlux(F, φ)
@@ -151,21 +151,33 @@ Unbound{K}(scheme) where K = Unbound{K,typeof(scheme)}(scheme)
 
 """
     Time(coefficient, φ)
+    Time(f::Function, φ)
     Time(φ)
 
 Time derivative `∂(coefficient φ)/∂t` of the unknown `φ`, the coefficient a field or a number; the time scheme is bound
-from the schemes of `φ` when the equation is bound.
+from the schemes of `φ` when the equation is bound. With a function `f` it is `∂f(φ)/∂t`, what a unit volume stores at `φ`, linearised
+about the current values at each assembly.
 """
 Time(flux, phi) = Operator(uniform(flux), phi, 1, Unbound{Time}(nothing))
+Time(f::Function, phi) = Operator(Stored(f), phi, 1, Unbound{Time}(nothing))
+# the coefficient of a time derivative of f(φ)
+struct Stored{F}
+    f::F
+end
+Adapt.adapt_structure(to, s::Stored) = s
+# the coefficient of a term on φ: a field, a uniform value, or a function of the unknown
+coefficient(Γ, φ) = uniform(Γ)
+coefficient(f::Function, φ) = map(f, φ)
 Time(phi::AbstractField) = Time(One(), phi)
 
 """
     Laplacian(Γ, φ; scheme=nothing)
 
-Diffusion `∇·(Γ∇φ)` of the unknown `φ` with face coefficient `Γ`, or a number. The scheme is bound from the
-schemes of `φ` unless `scheme` is given.
+Diffusion `∇·(Γ∇φ)` of the unknown `φ`: `Γ` is a face field, a number, or a value in the cells interpolated to the faces before each
+assembly: a cell field, an expression `map(f, a, b)` of cell fields, or a function `f` of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`. The
+scheme is bound from the schemes of `φ` unless `scheme` is given.
 """
-Laplacian(flux, phi; scheme=nothing) = Operator(uniform(flux), phi, 1, Unbound{Laplacian}(scheme))
+Laplacian(flux, phi; scheme=nothing) = Operator(coefficient(flux, phi), phi, 1, Unbound{Laplacian}(scheme))
 
 """
     Divergence(ṁ, φ; scheme=nothing)
@@ -185,6 +197,16 @@ each boundary law).
 """
 struct ViscousStress end
 ViscousStress(mu, U) = Operator(uniform(mu), U, 1, Unbound{ViscousStress}((; cell=nothing)))
+
+"""
+    ElasticStress(λ, μ, u)
+
+The divergence of the stress of a linear elastic solid, `∇·[μ(∇u + ∇uᵀ) + λ(∇·u)I]`, of the displacement `u`, `λ` and `μ` the Lamé
+constants (numbers, or fields in the cells). It is bound as an implicit `Laplacian(2μ + λ, u)` plus the explicit rest, a face flux from the cell
+gradient of `u`; `newton!` of a `System` solves for both together. `Traction` gives the force on a patch.
+"""
+struct ElasticStress end
+ElasticStress(lambda, mu, u) = Operator((λ=uniform(lambda), μ=uniform(mu)), u, 1, Unbound{ElasticStress}(nothing))
 
 # SOURCES
 

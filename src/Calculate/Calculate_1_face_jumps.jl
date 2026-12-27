@@ -99,8 +99,11 @@ face_work(region, ::AbstractJump, mesh=nothing) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
 specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
 _grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =
-    (refresh!(J); _least_squares!(grad, J, _empty_faces(BCs)))
-_empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
+    (refresh!(J); _least_squares!(grad, J, _unfitted_faces(BCs)))
+# the faces a least-squares gradient leaves out: an empty patch carries no information, an open one no value
+_unfitted_faces(bcs) = Tuple(patch_faces(bc) for bc ∈ bcs if bc isa Empty || leaves_value(bc))
+_open_faces(bcs) = ()
+_open_faces(bcs::Tuple) = Tuple(patch_faces(bc) for bc ∈ bcs if leaves_value(bc))
 
 """
     corrected(∇J::Grad)
@@ -108,7 +111,9 @@ _empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
 The jump of `∇J` (its field's `FaceJump`, or the jump it fits) with its non-orthogonal correction: its [`jump_flux`](@ref) adds
 `A_f k_f⋅(∇J)_f` on faces between two cells, as a `Corrected()` Laplacian does.
 """
-corrected(∇J::Grad) = CorrectedJump(_jump_of(∇J.field, ∇J), ∇J)
+corrected(∇J::Grad) = CorrectedJump(jump_of(∇J), ∇J)
+# the face jump a gradient fits, or that of its field
+jump_of(∇J::Grad) = _jump_of(∇J.field, ∇J)
 _jump_of(J::AbstractJump, ∇J) = J
 _jump_of(φ, ∇φ) = FaceJump(∇φ)
 struct CorrectedJump{J,G}
@@ -126,5 +131,6 @@ zero, or with `boundary=true` that to the boundary value. A [`corrected`](@ref) 
 """
 @inline jump_flux(face, J) = joins_cells(face) ? conductance(face)*jump(J, face) : zero(face.area)
 @inline jump_flux(face::BoundaryFace, J) = face.area/face.delta*boundary_jump(J, face.index, face.cell)
+@inline jump_flux(face::BoundaryFace, J::CorrectedJump) = jump_flux(face, J.jump) # the correction stops at the boundary
 @inline jump_flux(face, J::CorrectedJump) = (flux = jump_flux(face, J.jump);
     joins_cells(face) ? flux + nonorthogonal_flux(face, J.grad, one(flux)) : flux)

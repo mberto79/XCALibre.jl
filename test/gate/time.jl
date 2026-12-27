@@ -560,8 +560,8 @@ end
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step
 @testset "godunov! diffusive time step reads ν + ν_t" begin
     sim = bound(godunov(TB; iterations=1, turbulence=KOmegaSST()))
-    nu_eff = only(sim.algorithm.dt_control.courant.criteria).nu_eff
-    @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
+    Γ = only(sim.algorithm.dt_control.courant.criteria).diffusivity
+    @test Γ.fields === (sim[:nut],)
 end
 
 # NEW SECTION: cpiso! midpoint schemes and BDF2

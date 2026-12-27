@@ -104,9 +104,9 @@ derived!(solver::Bound{<:VOFPISO}) = update_effective_viscosity!(solver.model, s
 # the mass flux and effective viscosity are made after the first alpha step, from the mixture of the new alpha
 function start!(solver::Bound{<:VOFPISO})
     (; phif, gradU, Uface, ∇alpha) = solver
-    flux!(phif, Uface)
     grad!(∇alpha) # alphaf
     update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
+    flux!(phif, Uface)
     foreach(ModelPhysics.diffusivity!, solver.models)
     grad!(gradU) # for the stress term of the first time step
 end

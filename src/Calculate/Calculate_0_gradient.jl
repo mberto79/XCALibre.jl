@@ -46,11 +46,11 @@ struct Prefilled end
 
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
-_grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
-# G⁻¹ is of the mesh only: one per region, refreshed with its geometry
-_grad_correctors(::Type{LeastSquares}, mesh, region::Region) =
-    LSQGeometry(get!(() -> _lsq_geometry(mesh, region).Ginv, region.cache, (LSQGeometry,)))
-_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing) = _lsq_geometry(mesh, nothing)
+_grad_correctors(::Type{S}, mesh, region, bcs) where S = one(_get_int(mesh))
+# G⁻¹ is of the mesh and its open patches only: one per region, refreshed with its geometry
+_grad_correctors(::Type{LeastSquares}, mesh, region::Region, bcs) =
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, _open_faces(bcs)).Ginv, region.cache, (LSQGeometry, _open_faces(bcs)...)))
+_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs))
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
@@ -59,7 +59,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
         limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, region, mesh),
         clock=region_clock(region, mesh))
     S = typeof(scheme)
-    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
+    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region, bcs) : raw.correctors
     Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer,
         _limiter_work(limiter, φ, region), clock, raw, Ref(false))
 end
@@ -191,7 +191,7 @@ end
 function _grad!(grad::Grad{LeastSquares}, phif, phi, BCs, time)
     (; mesh) = grad
     interpolate!(mesh, phif, phi, BCs, time)
-    least_squares!(grad, phif, phi, _empty_faces(BCs)) # empty patches carry no information
+    least_squares!(grad, phif, phi, _unfitted_faces(BCs))
 end
 
 # Without BCs: boundary faces use the values already stored in the face field

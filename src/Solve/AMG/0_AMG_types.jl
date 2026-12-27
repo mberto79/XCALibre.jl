@@ -310,6 +310,11 @@ end
 Adapt.adapt_structure(to, a::AMG) = _with_storage(AMG(adapt(to, a.coarsening); smoother=adapt(to, a.smoother),
     sweeps=a.sweeps, coarsest=a.coarsest, refresh=a.refresh, native=adapt(to, a.native)), _amg_storage(a))
 
+function _for_solver(a::A, ::Bicgstab) where A<:AMG
+    (; coarse, scale_correction, fuse) = a.native
+    isnothing(scale_correction) ? A(a.coarsening, a.smoother, a.sweeps, a.coarsest, a.refresh, NativeAMG(coarse, false, fuse)) : a
+end
+
 # storage precision of the coarse levels (Float64 = that of the equation); MixedF32 sets Float32
 _amg_storage(::AMG{C,S,N,TS}) where {C,S,N,TS} = TS
 _with_storage(a::AMG{C,S,N}, ::Type{TS}) where {C,S,N,TS} =
@@ -539,5 +544,3 @@ function _workspace(amg::AMG, b, ::Type{TI}=Int; solver=Cg()) where {TI<:Integer
         Float64[]
     )
 end
-
-_for_solver(a::AMG, ::Bicgstab) = isnothing(a.native.scale_correction) ? (@set a.native.scale_correction = false) : a

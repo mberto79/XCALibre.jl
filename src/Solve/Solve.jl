@@ -1,7 +1,6 @@
 module Solve
 
 using Adapt
-using Accessors: @set
 using Krylov
 using StaticArrays: SVector, SMatrix
 using Statistics

@@ -157,13 +157,15 @@ function row(m::Bound{<:FieldMinMax})
     region, names = m.region, m.params.field
     msh = mesh(region)
     vals = map(names) do name
-        v = _magnitudes(map(a -> owned(msh, a), arrays(_region_field(region, name)))...)
+        v = _magnitudes(_cell_values(msh, _region_field(region, name))...)
         (_extreme(region, min, v), _extreme(region, max, v))
     end
     NamedTuple{_min_max(names)}(Tuple(x for v ∈ vals for x ∈ v))
 end
 row_units(m::Bound{<:FieldMinMax}) = NamedTuple{_min_max(m.params.field)}(Tuple(field_units(m.region, n) for n ∈ m.params.field for _ ∈ 1:2))
 _min_max(names) = Tuple(Symbol(n, s) for n ∈ names for s ∈ (:_min, :_max))
+_cell_values(mesh, φ) = map(a -> owned(mesh, a), arrays(φ))
+_cell_values(mesh, φ::ConstantScalar) = ((φ[1],),)
 _magnitudes(a) = a
 _magnitudes(a...) = Broadcast.instantiate(Broadcast.broadcasted((x...) -> norm(SVector(x)), a...)) # a lazy reduction, nothing allocated
 

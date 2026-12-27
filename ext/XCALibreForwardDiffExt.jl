@@ -18,7 +18,7 @@ using XCALibre.Simulate: region_mesh
 using XCALibre.ModelFramework: derived!
 using XCALibre.Fields: arrays
 using XCALibre.Distribute: DistributedMesh
-using XCALibre.Equations: CellSum, PatchSum, contributions
+using XCALibre.Equations: CellSum, PatchSum, HostFields, contributions
 using XCALibre.Equations: linsolve_transpose!, residual_transpose, residual!, assemble_system!, product!, transposed
 using XCALibre.Discretise: ddt_scheme
 using XCALibre.Simulate: prepare_boundaries!, exchange!
@@ -59,6 +59,7 @@ end
 setReference!(d::DualEqn, ref, cellID) = d.ref_cell == 0 ? nothing : setReference!(d.eqn, ref, d.ref_cell)
 
 function _update_preconditioner!(d::DualEqn, e)
+    SWEEP[] && return nothing
     _nzval(_A(d.plain)) .= value.(_nzval(_A(d.eqn)))
     _update_preconditioner!(d.seam, d)
 end

@@ -32,12 +32,11 @@ limit!(::NoLimiter, ∇φ, φ, work) = nothing
 function limit!(lim::GradientLimiter, ∇φ, φ, (hi, lo, λ))
     (; mesh, result) = ∇φ
     (; cells) = mesh
-    foreach(x -> foreach((a, b) -> copyto!(a, b), arrays(x), arrays(φ)), (hi, lo))
+    foreach(x -> x .= φ, (hi, lo))
     neighbour_sum!((d, i, j) -> (φ[j], φ[j]), (hi, lo), mesh; op=(_max, _min), init=identity)
-    power = 1//_mesh_dim(mesh) # 2D meshes store the cell area as volume
+    dims = Val(_mesh_dim(mesh))
     neighbour_sum!(λ, mesh; op=_min, init=_one) do d, i, j
-        V = cells.volume[i]
-        cell = LimiterCell(V, oftype(V, power))
+        cell = LimiterCell(cells.volume[i], dims)
         map((Δmax, Δmin, Δface, x) -> limiter_ratio(lim, Δmax, Δmin, Δface, cell, x), hi[i] - φ[i], lo[i] - φ[i], reconstruct(result[i], d), φ[i])
     end
     scale_gradient!(result, λ, mesh)
@@ -78,9 +77,11 @@ end
     abs(Δface) > 10*eps(φ) ? limiter_ratio(l, Δmax, Δmin, Δface, cell) : one(φ)
 
 # length scale computed only by the limiters that read it
-struct LimiterCell{V,P}
+struct LimiterCell{V,D}
     volume::V
-    power::P
+    dims::Val{D}
 end
 @inline Base.getproperty(c::LimiterCell, s::Symbol) =
-    s === :h ? getfield(c, :volume)^getfield(c, :power) : getfield(c, s)
+    s === :h ? _length_scale(getfield(c, :volume), getfield(c, :dims)) : getfield(c, s)
+@inline _length_scale(V, ::Val{2}) = sqrt(V) # 2D meshes store the cell area as volume
+@inline _length_scale(V, ::Val{3}) = cbrt(V)

@@ -28,7 +28,7 @@ model = Physics(
 
 BCs = (
         U = [
-            RotatingWall(:rotor, omega=omega, centre=x0, axis=rotaxis),
+            RotatingWall(:rotor, omega=omega, origin=x0, axis=rotaxis),
             Wall(:walls, [0.0, 0.0, 0.0])
         ],
         p = [

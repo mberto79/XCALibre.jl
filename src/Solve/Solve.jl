@@ -1,6 +1,7 @@
 module Solve
 
 using Adapt
+using Accessors: @set
 using Krylov
 using StaticArrays: SVector, SMatrix
 using Statistics
@@ -20,14 +21,14 @@ using Krylov
 using XCALibre.Multithread
 using XCALibre.Multithread: plain
 using ScopedValues: ScopedValue
-import XCALibre.Multithread: nonvalue, XVector, _foreach_chunk, _reduce_chunks, _active_backend, _acc_type, zeros_like
+import XCALibre.Multithread: nonvalue, XVector, _foreach_chunk, _chunk_sum, _chunk_dot, _active_backend, _acc_type, zeros_like
 using XCALibre.Mesh
 using XCALibre.Mesh: _check_index_capacity, refuse_derivatives
 import XCALibre.Mesh: n_owned_cells, global_cell_index
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Sparsity, find_term, InSI, Removed08
-import XCALibre.ModelFramework: units
+import XCALibre.ModelFramework: units, _nzval, _rowptr, _colval
 using XCALibre.Discretise
 
 # using Reexport

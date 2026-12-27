@@ -104,13 +104,6 @@ function k_T(T::F, rho::F, constants, fluid) where F <:Real
     return one(F) / (term1 * term2)
 end
 
-"""Computes the ideal-gas isochoric heat capacity (Cv0) in J/(mol*K) at a given temperature."""
-function cv0_calc(T::F, constants, fluid) where F <:Real
-    (; T_c, R_univ) = constants
-    τ = T_c / T
-    return -R_univ * lambda_0_20(one(F), τ, constants, fluid)
-end
-
 """Computes the ideal-gas internal energy (u0) in J/mol at a given temperature."""
 function u0_calc(T::F, constants, fluid) where F <:Real
     (; T_c, R_univ) = constants

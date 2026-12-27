@@ -14,7 +14,7 @@ struct HLLC end
 @inline positive(x) = max(x, oftype(x, 1e-10))
 @inline sound_speed(γ, p, ρ) = sqrt(γ*p/ρ)
 @inline gas_density(p, T, R) = p/(R*T)
-@inline total_energy(ρ, U, p, γ) = p/(γ - one(γ)) + ρ*(U⋅U/2)
+@inline total_energy(ρ, U, p, γ) = p*inv(γ - one(γ)) + ρ*(U⋅U/2)
 
 # velocity, pressure and temperature of the conserved state (ρ, ρU, ρE)
 @inline function primitive(ρ, ρU, ρE, γ, R)

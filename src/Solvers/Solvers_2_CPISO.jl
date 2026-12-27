@@ -20,6 +20,7 @@ function advanced!(solver::Bound{<:CPISO})
     compressibility!(solver)
     @. solver.p = solver.model.material.rho/solver.Psi
     face_density!(solver)
+    grad!(solver.∇p)
     derived!(solver)
 end
 
@@ -41,9 +42,9 @@ function iterate!(solver::Bound{<:CPISO})
     eliminate!(m)
     @. rhorf = m.rf*rhof
     for i ∈ 1:inner_loops
-        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
+        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops, first=i == 1)
         @. rho = Psi*p0 + chi*(p - p0) # continuity's
-        face_density!(solver)
+        @. rhof = solver.Psif*solver.pf # with pf of the corrected p
         weigh!(solver.buoyancy, solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps

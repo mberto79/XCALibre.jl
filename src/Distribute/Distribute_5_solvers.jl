@@ -120,11 +120,11 @@ end
 
 function _local_residual!(deqn::DistributedEqn, component)
     eqn = deqn.eqn
-    (; A, R, Fx) = eqn.equation
+    (; A, R, Fx, diag_nz) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
     n = deqn.partition.n_owned
-    launch!(Solve._scaled_residual!, n, R, Fx, _rowptr(A), _colval(A), _nzval(A), values, b)
+    launch!(Solve._scaled_residual!, n, R, Fx, _rowptr(A), _colval(A), _nzval(A), diag_nz, values, b)
     _local_sums(deqn, R, Fx)
 end
 

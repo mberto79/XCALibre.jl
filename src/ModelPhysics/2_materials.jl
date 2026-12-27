@@ -110,14 +110,14 @@ end
 frame(a::Cartesian, x) = (e1 = oftype(x, a.e1); e2 = oftype(x, a.e2); hcat(e1, e2, e1 × e2))
 
 """
-    Cylindrical(axis, origin)
+    Cylindrical(axis, origin=(0, 0, 0))
 
 Material axes of a body of revolution: radial, tangential and `axis` at each point, about the line through `origin`.
 """
 struct Cylindrical{A,O}
     axis::A
     origin::O
-    Cylindrical(axis, origin) = (a = normalize(SVector{3}(float.(axis))); o = SVector{3}(float.(origin));
+    Cylindrical(axis, origin=(0, 0, 0)) = (a = normalize(SVector{3}(float.(axis))); o = SVector{3}(float.(origin));
         new{typeof(a),typeof(o)}(a, o))
 end
 units(::Type{<:Cylindrical}) = (origin=SI.distance,)

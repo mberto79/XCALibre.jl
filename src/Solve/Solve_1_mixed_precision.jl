@@ -119,22 +119,6 @@ function _correction_broke_down(ws, itmax)
     return true
 end
 
-function _diagonal_positions(A)
-    rowptr = _rowptr(A)
-    n = Int(_m(A))
-    dptr = similar(rowptr, n)
-    launch!(_diagonal_positions!, n, dptr, rowptr, _colval(A))
-    dptr
-end
-
-@kernel function _diagonal_positions!(dptr, @Const(rowptr), @Const(colval))
-    i = @index(Global)
-    @inbounds for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
-        colval[nzi] == i && (dptr[i] = nzi)
-    end
-end
-
-
 _lowprecision_operator(A::SparseXCSR, nzval) = ModelFramework.with_values(A, nzval)
 # backends whose sparse libraries lack T use a KernelAbstractions SpMV
 _lowprecision_operator(A, nzval) = csr_operator(_rowptr(A), _colval(A), nzval, Int(_m(A)))

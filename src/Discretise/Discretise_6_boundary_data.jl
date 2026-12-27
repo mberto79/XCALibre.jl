@@ -10,7 +10,7 @@ swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`
 defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `setup`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
 `kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
-`carries_shear`, `connects`, `fixes_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
+`carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
 """
 function check_bc(bc::AbstractBoundary)
     B = typeof(bc)
@@ -25,7 +25,7 @@ end
 
 contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, upwind_biased, foam_patch_type))
+    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
 
 # NEW SECTION: dependencies and hooks of a boundary condition
 
@@ -305,12 +305,16 @@ function cell_average!(values, hook, BCs::Tuple, mesh)
     g = _gather(hook, BCs)
     g === nothing && return false
     (; sums, counts) = g
-    fill!(sums, zero(eltype(sums))); fill!(counts, zero(eltype(counts)))
+    _each_hook(bc -> _clear!(sums, counts, patch_cell_table(bc).cells), hook, BCs)
     _each_hook(bc -> _gather!(sums, counts, hook, bc, mesh), hook, BCs)
     _each_hook(bc -> _average!(values, sums, counts, bc, mesh), hook, BCs)
     true
 end
 cell_average!(values, hook, BCs, mesh) = false
+
+_clear!(sums, counts, cells) = foreach_cell(cells) do j
+    @inbounds sums[cells[j]], counts[cells[j]] = zero(eltype(sums)), zero(eltype(counts))
+end
 
 function _gather!(sums, counts, hook, bc, mesh)
     n = length(patch_cell_table(bc).cells)

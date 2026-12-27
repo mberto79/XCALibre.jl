@@ -10,14 +10,6 @@ function alpha_0(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Re
     return log(δ) + ( (a_coeffs[1] - one(F)) * log(τ) ) + a_coeffs[2] + ( a_coeffs[3] * τ ) + sum_val
 end
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
-    return one(F) / δ
-end
-
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
-    return -one(F) / (δ^2)
-end
-
 function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::Union{H2,H2_para}) where F <:Real
     (; T_c, a_coeffs, k_coeffs) = constants
     sum_val = zero(F)

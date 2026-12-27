@@ -28,7 +28,9 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     _keep_start!(e.method.relaxation, e.unknown)
     stats = _pass!(e, extra, reference, _renews(e))
     for _ ∈ 1:e.method.correctors
-        stats = _pass!(e, extra, reference, false)
+        ∇s = filter(g -> g isa Grad, e.gradients)
+        foreach(grad!, ∇s) # the pass before changed the unknown, also of a gradient its owner keeps
+        stats = kept!(() -> _pass!(e, extra, reference, false), ∇s...)
     end
     finish_solve!(e)
     stats
@@ -41,9 +43,9 @@ function finish_solve!(e)
 end
 # the values a solve starts from: read by the relaxation, and by the patches of Extrapolated before each pass
 _keep_start!(e) = (_keep_start!(e.method.relaxation, e.unknown); _keep_reference!(e))
-_keep_reference!(e) = isnothing(e.method.reference) || (e.method.reference .= e.unknown.values)
+_keep_reference!(e) = isnothing(e.method.reference) || (e.method.reference .= e.unknown)
 _keep_start!(relaxation, φ) = nothing
-_keep_start!(r::FieldRelaxation, φ) = (r.start .= φ.values; nothing)
+_keep_start!(r::FieldRelaxation, φ) = (r.start .= φ; nothing)
 _note_solve!(relaxation) = nothing
 _note_solve!(r::FieldRelaxation) = (r.solved = true; nothing)
 
@@ -178,7 +180,7 @@ _relax!(r, e, final) = throw(ArgumentError("relax!($(e.name)): only an equation 
 function _relax!(r::FieldRelaxation, e, final)
     r.solved || throw(ArgumentError(
         "relax!($(e.name)): no solve! since the last relax! (or none yet); the copy of the unknown before it is stale"))
-    α, φ, φ⁰ = e.method.setup.relax, e.unknown.values, r.start
+    α, φ, φ⁰ = e.method.setup.relax, e.unknown, r.start
     final || isone(α) || (@. φ = φ⁰ + α*(φ - φ⁰))
     r.solved = false
     nothing
@@ -188,7 +190,7 @@ end
 apply_bound!(::NeighbourAverage, e) = bound!(mesh(e), e.unknown, _bound_work(e))
 apply_bound!(::FluxCorrected, e) = nothing # kept by its fluxes
 apply_bound!((lo, hi)::Tuple{Any,Any}, e) =
-    (φ = e.unknown.values; @. φ = clamp(φ, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
+    (φ = e.unknown; @. φ = clamp(φ, $(_limit_value(lo)), $(_limit_value(hi))); nothing)
 _bound_work(e) = _has_matrix(e) ? (e.eqn.equation.Fx, e.eqn.equation.R) : (e.method.residual.values, e.method.fluxes.values)
 # a limit is a number or a formula of cell fields
 _limit_value(x) = x

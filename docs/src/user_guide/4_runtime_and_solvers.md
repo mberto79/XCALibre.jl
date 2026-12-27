@@ -113,14 +113,14 @@ SolverSetup(
 
 ### Native settings
 
-`NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)`:
+`NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)`:
 
 - `coarse`: the coarsest-level solve, visited on every V-cycle.
   - `Direct(; max_rows=512)` (default): exact solve. On a GPU the factor stays on the device while the coarsest level has at most `max_rows` rows, otherwise it is solved on the host; `max_rows = 0` always uses the host.
   - `Smoothed(smoother=Chebyshev(degree=10); sweeps=1)`: fixed sweeps of `Jacobi()` or `Chebyshev()` on the device, a fixed linear operator valid with `Cg()`. Suits a large `coarsest` on a GPU.
   - `Iterative(solver=Bicgstab(); rtol=1e-2, itmax=50)`: a Jacobi-preconditioned Krylov solve on the device. It depends on the right-hand side, so it needs `solver = Richardson()`.
   - On a CPU backend every choice is a `Direct()` solve.
-- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm.
+- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm. By default on with every solver but `Bicgstab()`, which converges more reliably without it.
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but applied through the finer matrix. Saves memory at the cost of extra matrix products per V-cycle; worthwhile when the hierarchy does not fit on a GPU. Needs `Jacobi()` or `Chebyshev()`.
 
 ```julia

@@ -308,13 +308,14 @@ function coupled_channel(tb, algorithm, relax)
     (host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])), sim.clock.step
 end
 
-TB.name === :cpu && @testset "SIMPLEC: the steady solution of SIMPLE on a non-orthogonal mesh" begin
-    w = [0.0, 0.0, 0.0]
-    skewed(algorithm, p) = (s = run!(Simulation(Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=test_mesh_2d(12, 12; skew=0.5)),
-        Configuration(; algorithm, solvers=(U=tight(Bicgstab(), 0.9), p=tight(Cg(), p)), schemes=(U=Schemes(), p=Schemes()), initial=(U=w, p=0.0),
-            boundaries=(U=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top, [1.0, 0.0, 0.0])], p=[Wall(n) for n ∈ (:left, :right, :bottom, :top)]));
+TB.name === :cpu && @testset "SIMPLEC: the steady solution of SIMPLE, $name" for (name, mesh, sides) ∈ (
+        ("on a non-orthogonal mesh", test_mesh_2d(12, 12; skew=0.5), ()), ("one cell thick between Empty patches", test_mesh_3d(10, 10, 1), (Empty(:back), Empty(:front))))
+    w, names = [0.0, 0.0, 0.0], (:left, :right, :bottom, :top)
+    cavity(algorithm, p) = (s = run!(Simulation(Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=mesh),
+        Configuration(; algorithm, solvers=(U=tight(Bicgstab(), 0.9), p=tight(Cg(), p)), schemes=(U=Schemes(), p=Schemes()), initial=(U=w, p=100.0),
+            boundaries=(U=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top, [1.0, 0.0, 0.0]), sides...], p=[Wall.(names)...; sides...]));
         time=Steady(iterations=2000, stop_when=Converged(1e-9)), output=nothing)); (s.status, host_cells(TB, s.region.domain, s[:U])))
-    (status, U), (_, V) = skewed(SIMPLEC(pref=0.0), 1.0), skewed(SIMPLE(pref=0.0), 0.2)
+    (status, U), (_, V) = cavity(SIMPLEC(pref=100.0), 1.0), cavity(SIMPLE(pref=100.0), 0.2)
     @test status === :converged
     @test maximum(norm, U .- V) < 1e-6
 end

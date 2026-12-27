@@ -124,14 +124,14 @@ function _face_values!(mesh, phif, phi, scheme, flux, grad)
         "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
     read_ghosts!(mesh, phi)
-    launch!(_interpolate_faces!, length(phif), phif, phi, scheme, flux, grad, faces, cells)
+    launch!(_interpolate_faces!, length(faces), phif, phi, scheme, flux, grad, faces, cells)
 end
 
-@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells)
+@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells) # one field or a tuple
     fID = @index(Global)
     c1, c2 = faces.ownerCells[fID]
-    phif[fID] = c1 == c2 ? phi[c1] :
-        face_value(scheme, OrientedFace(faces, cells, fID, 1), _face_flux(flux, fID), CellPair(phi, grad, c1, c2))
+    face = OrientedFace(faces, cells, fID, 1)
+    _store!(phif, fID, c1 == c2 ? _value(phi, c1) : _each(φ -> face_value(scheme, face, _face_flux(flux, fID), CellPair(φ, grad, c1, c2)), phi))
 end
 
 @inline _scheme_pair!(face, phif, phi, scheme, flux, grad) =
@@ -177,11 +177,24 @@ interpolate_weighted!(mesh, phif::FaceScalarField, phi, w) = face_term!(mesh, ph
 """
     flux!(ϕ, φf::FaceView[, rhof])
 
-Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `ϕ = φf⋅S_f`
-(times `rhof` when given).
+The face flux `ϕ = φf⋅S_f` of the bound face values (times `rhof` when given), in one loop: of `φf.result` only the
+boundary faces are filled. A reader of the others calls `interpolate!(φf)`.
 """
-flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result, nothing, v.frame))
-flux!(phif::FS, v::FaceView, rhof::FS) where FS<:FaceScalarField = (interpolate!(v); flux!(v.mesh, phif, v.result, rhof, v.frame))
+function flux!(ϕ::FaceScalarField, v::FaceView, rhof=nothing)
+    (; mesh, field, result, bcs, clock, frame) = v
+    (; faces, cells, boundary_cellsID) = mesh
+    foreach_face(f -> (@inbounds result[f] = field[boundary_cellsID[f]]; nothing), boundary_cellsID)
+    correct_boundaries!(mesh, result, field, bcs, clock.time)
+    read_ghosts!(mesh, field)
+    nb = length(boundary_cellsID)
+    foreach_face(ϕ) do f
+        @inbounds begin
+            face = OrientedFace(faces, cells, f, Int8(1))
+            φf = f <= nb ? result[f] : face_value(Linear(), face, nothing, CellPair(field, nothing, face.P, face.N))
+            ϕ[f] = _times(_relative(φf ⋅ (face.area*face.normal), frame, f), rhof, f)
+        end
+    end
+end
 
 # (ψ_f⋅S_f - frame_f) ρ_f: relative to the frame flux when given, times ρ_f when given
 function flux!(mesh::AbstractMesh, phif::FaceScalarField, psif::FaceVectorField, rhof=nothing, frame=nothing)

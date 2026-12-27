@@ -398,7 +398,7 @@ function bind_parts(bc::FlowDirection, name, m, bcs)
     bc.value isa Discretise.VectorValue && (_inwards(bc.value, Discretise.PatchView(m.domain, bc)) || _refuse("FlowDirection$(_on(bc, m)): the direction does not point into the region"))
     bc
 end
-_inwards(d, patch) = Driver._on_ranks(() -> all(<(0), Array(patch.normals .⋅ Ref(SVector{3}(d)))), getfield(patch, :mesh), "an inlet")
+_inwards(d, patch) = !global_any(any(>=(0), Array(patch.normals .⋅ Ref(SVector{3}(d)))), getfield(patch, :mesh))
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
 _on(bc, m) = " on $(repr(Discretise._patch_name(bc.patch, get_boundaries(m.domain.boundaries))))"
 

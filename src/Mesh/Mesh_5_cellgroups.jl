@@ -84,15 +84,15 @@ end
 _point(x) = SVector{3}(float.(x))
 _planar(x) = SVector{2}(float.(x))
 Box(lo, hi; kw...) = _shape(Box(promote(_point(lo), _point(hi))...); kw...)
-Rectangle(lo, hi) = Rectangle(promote(_planar(lo), _planar(hi))...)
+Rectangle(lo, hi; kw...) = _shape(Rectangle(promote(_planar(lo), _planar(hi))...); kw...)
 function Sphere(centre, radius; kw...)
     c, r = SVector{length(centre)}(float.(centre)), float(radius)
     _shape(Sphere{typeof(c),typeof(r)}(c, r); kw...)
 end
-Circle(centre, radius; inner=zero(radius)) = Circle(_planar(centre), promote(float(radius), float(inner))...)
-Cylinder(p1, p2, radius; inner=zero(radius)) =
-    Cylinder(promote(_point(p1), _point(p2))..., promote(float(radius), float(inner))...)
-Cone(p1, p2, r1, r2) = Cone(promote(_point(p1), _point(p2))..., promote(float(r1), float(r2))...)
+Circle(centre, radius; inner=zero(radius), kw...) = _shape(Circle(_planar(centre), promote(float(radius), float(inner))...); kw...)
+Cylinder(p1, p2, radius; inner=zero(radius), kw...) =
+    _shape(Cylinder(promote(_point(p1), _point(p2))..., promote(float(radius), float(inner))...); kw...)
+Cone(p1, p2, r1, r2; kw...) = _shape(Cone(promote(_point(p1), _point(p2))..., promote(float(r1), float(r2))...); kw...)
 
 # a shape given with values is an initial value (Preprocess)
 _shape(s; kw...) = isempty(kw) ? s : shape_value(s; kw...)

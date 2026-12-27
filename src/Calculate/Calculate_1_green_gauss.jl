@@ -3,11 +3,15 @@ export green_gauss!
 """
     green_gauss!(∇φ::Grad, φf)
 
-`∇φ = Σ_f φ_f S_f / V` from the face values `φf` of a scalar or a vector.
+`∇φ = Σ_f φ_f S_f / V` from the face values `φf` of a scalar or a vector; a tuple of gradients takes one of face values.
 """
-function green_gauss!(grad::Grad, φf)
-    (; mesh, result) = grad
+green_gauss!(∇φ::Grad, φf) = green_gauss!((∇φ,), (φf,))
+function green_gauss!(∇s::Tuple, φf::Tuple)
+    (; mesh) = first(∇s)
     (; face_area, face_normal) = mesh
     V = mesh.cell_volume
-    surface_sum!((f, s, i, j) -> along(φf[f], (s*face_area[f]/V[i])*face_normal[f]), result, mesh)
+    surface_sum!(map(∇ -> ∇.result, ∇s), mesh) do f, s, i, j
+        S = (s*face_area[f]*inv(V[i]))*face_normal[f]
+        map(φf -> along(φf[f], S), φf)
+    end
 end

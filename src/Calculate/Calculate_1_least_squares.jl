@@ -44,22 +44,22 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 function _least_squares!(grad, J, skip=())
     (; mesh, result) = grad
     (; cells, faces) = mesh
+    Ginv = grad.correctors.Ginv
     read_ghosts!(mesh, J)
     function boundary(f, s, i, j)
-        t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i])
+        t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i], Ginv[i])
         _in(f, skip) ? zero(t) : t
     end
-    pair(side) = to_side(side, _lsq_term(jump(J, side.face), side.face.dPN)) # J d is the same from either side
+    # J d is the same from either side
+    pair(side) = _lsq_solve(Ginv[own_cell(side)], to_side(side, _lsq_term(jump(J, side.face), side.face.dPN, I)))
     surface_sum!(result, mesh; boundary, pair) do f, s, i, j
-        _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i])
+        _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i], Ginv[i])
     end
-    Ginv = grad.correctors.Ginv
-    foreach_cell(i -> result[i] = _lsq_solve(Ginv[i], result[i]), result)
     exchange!(mesh, result)
     nothing
 end
 
-@inline _lsq_term(J, d) = _lsq_weight(d ⋅ d)*along(J, d)
+@inline _lsq_term(J, d, Ginv) = along(J, _lsq_weight(d ⋅ d)*(Ginv*d))
 @inline _lsq_solve(Ginv, r::AbstractVector) = Ginv*r
 @inline _lsq_solve(Ginv, r::AbstractMatrix) = r*Ginv
 

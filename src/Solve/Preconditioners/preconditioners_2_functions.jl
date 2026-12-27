@@ -54,19 +54,6 @@ end
     @inbounds diag_nz[i] = spindex(rowptr, colval, i, i)
 end
 
-
-update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh) where {M<:AbstractSparseArray,PT,S} =
-begin
-    update_dilu_diagonal!(P, mesh)
-    nothing
-end
-
-
-function sparse_array_deconstructor_preconditioners(arr::SparseMatricesCSR.SparseMatrixCSR)
-    (; colval, rowptr, nzval, m, n) = arr
-    return colval, rowptr, nzval, m ,n
-end
-
 _m(A::SparseMatricesCSR.SparseMatrixCSR) = A.m
 _n(A::SparseMatricesCSR.SparseMatrixCSR) = A.n
 

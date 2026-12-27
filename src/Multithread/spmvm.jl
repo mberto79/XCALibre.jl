@@ -45,7 +45,7 @@ function xmul!(
                     col = A.colval[nz] + o
                     accu += A.nzval[nz]*x[col]
                 end
-                y[row] = alpha*accu + beta*y[row]
+                y[row] = iszero(beta) ? alpha*accu : alpha*accu + beta*y[row]
             end
         end
     end

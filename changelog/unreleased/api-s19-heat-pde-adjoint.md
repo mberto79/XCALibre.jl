@@ -11,3 +11,8 @@
 * added: Coefficients that are functions of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)` and `map(f, a, b)`; tensor unknowns; `ElasticStress` and `Traction` for elastic solids.
 * added: `adjoint_gradient` of a steady flow with its turbulence, wall functions and heat, for results given as `CellSum` or `PatchSum`.
 * added: `gravity` of `Incompressible` (buoyancy by `Newtonian(beta=...)`), `WeaklyCompressible` and `Compressible`, balanced with the pressure so that a fluid at rest stays at rest on any mesh.
+* breaking: `RotatingWall` and `Cylindrical` take `origin=`, as `Periodic` and `RotatingZone` do (was `centre=`).
+* changed: `generate!(builder)` returns a mesh ready to use, and all shapes take `inside=`.
+* changed: Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
+* fixed: `Bicgstab()` with `ILU0GPU` and `Cg()` with `IC0GPU` on AMD devices.
+* fixed: Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.

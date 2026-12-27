@@ -1,8 +1,12 @@
 export generate!
 
-function generate!(builder::MeshBuilder2D{I,F}) where {I,F}
-    GC.gc()
-    stats = @timed generate_mesh!(builder)
+"""
+    generate!(builder::MeshBuilder2D; integer_type=Int32, float_type=Float64)
+
+The mesh of the blocks of `builder`, as `UNV2D_mesh` gives one from a file.
+"""
+function generate!(builder::MeshBuilder2D; integer_type=Int32, float_type=Float64)
+    stats = @timed update_mesh_format(generate_mesh!(builder), integer_type, float_type)
     mesh = stats.value
     println("Mesh information")
     println("")

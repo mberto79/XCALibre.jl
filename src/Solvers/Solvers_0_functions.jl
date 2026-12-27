@@ -11,7 +11,7 @@ end
 # NEW SECTION: effective viscosity
 
 # ν_eff = ν + ν_t on faces; without a turbulence model ν_t = 0
-update_nueff!(nueff, nu, turbulence) = (nutf = _nutf(turbulence); @. nueff.values = nu.values + nutf.values; nothing)
+update_nueff!(nueff, nu, turbulence) = (nutf = _nutf(turbulence); @. nueff = nu + nutf; nothing)
 # ν_t of a turbulence model on faces; zero without one
 _nutf(turbulence) = turbulence.nutf
 _nutf(::Nothing) = ConstantScalar(false)
@@ -29,17 +29,19 @@ end
 face_memory(algorithm, model) = something(algorithm.flux_memory, default_flux_memory(params(model.turbulence)))
 
 """
-    correct_pressure!(solver; final=false)
+    correct_pressure!(solver; final=false, first=true)
 
 One corrector of a segregated algorithm: the flux of `H/a_P`, the pressure that makes it satisfy continuity, and the flux
 and velocity of that pressure. `solver` holds the elimination `m` of the velocity, the `flux` continuity constrains, its
-divergence `div_flux` and the equation `p_eqn`; `predicted_flux!(solver)` makes the flux.
+divergence `div_flux` and the equation `p_eqn`; `predicted_flux!(solver)` makes the flux. A corrector that is not the `first`
+of a pass reads the pressure gradient that the one before left.
 """
-function correct_pressure!(solver; final=false)
+function correct_pressure!(solver; final=false, first=true)
     (; U, flux, div_flux, m, p_eqn) = solver
     predicted_flux!(solver)
     div!(div_flux)
-    solve!(p_eqn; reference=solver.params.pref)
+    pressure!() = solve!(p_eqn; reference=solver.params.pref)
+    first || !isnothing(solver.buoyancy) || reads_velocity(p_eqn.method.grad) ? pressure!() : kept!(pressure!, p_eqn.method.grad)
     add_flux!(flux, p_eqn; fixed=solver.config.boundaries.U) # of the pressure before its relaxation
     correct!(U, m, p_eqn; final)
 end
@@ -48,5 +50,6 @@ end
 # momentum.Uf, which a condition of p may read (a total pressure)
 function corrected_gradients!((; gradU, ∇p))
     grad!(gradU)
-    any(bc -> depends(bc) && !isdisjoint(values(reads(bc)), (:U, :Uf)), ∇p.bcs) && grad!(∇p)
+    reads_velocity(∇p) && grad!(∇p)
 end
+reads_velocity(∇p) = any(bc -> depends(bc) && !isdisjoint(values(reads(bc)), (:U, :Uf)), ∇p.bcs)

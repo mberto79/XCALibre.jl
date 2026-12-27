@@ -65,21 +65,23 @@ function setup(algorithm::Godunov, state)
     rhoE = model.energy.rhoE
     W    = StateField((; rho, rhoU, rhoE))
 
-    gradU  = kept!(bind!(state.region, grad(U))) # the turbulence model's ∇U
+    gradU  = velocity_gradient(state.region, model.flow) # the turbulence model's ∇U
 
     T_field = model.energy.T
     gradT   = Grad(T_field, schemes.T; region=state.region, bcs=boundaries.T, buffer=model.energy.Tf)
 
     # gradients of the reconstruction (gradU reused from StrainRate); ρ has no schemes and takes p's
-    gradRho = Grad(rho, schemes.p; region=state.region, bcs=Prefilled(), buffer=model.material.rhof) # rhof set by the caller
+    gradRho = Grad(rho, schemes.p; region=state.region, bcs=(), buffer=model.material.rhof)
     gradP   = Grad(p, schemes.p; region=state.region, bcs=boundaries.p, buffer=pf)
+    pface   = FaceView(p; state.region, bcs=boundaries.p, buffer=pf)
 
     nueff     = FaceScalarField(mesh)
     mueff     = FaceScalarField(mesh)
     kappa_eff = model.energy.kappaf
     mdotf     = model.flow.mdotf
 
-    @. rho = gas_density(p, T_field, TF(model.material.R.values))
+    R = TF(model.material.R.values)
+    @. rho = gas_density(p, T_field, R)
 
     # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
     restart_data!(state.region, :rhoU, rhoU)
@@ -88,16 +90,17 @@ function setup(algorithm::Godunov, state)
         (:gradU => gradU.result, :gradT => gradT.result, :gradRho => gradRho.result, :gradP => gradP.result,
         :mueff => mueff,
         :kappa_eff => kappa_eff))
-    gas = (; rho, U, p, T=T_field, gradRho, gradU, gradP, gradT, Uf, gamma=TF(model.material.gamma.values), R=TF(model.material.R.values))
-    W_eqn = Equation(Time(W) + InviscidFlux(algorithm.flux, algorithm.reconstruction, W, gas) - ViscousFlux(mueff, kappa_eff, W, gas) == 0;
+    gas = (; rho, U, p, T=T_field, gradU, gamma=TF(model.material.gamma.values), R)
+    W_eqn = Equation(Time(W) + InviscidFlux(algorithm.flux, algorithm.reconstruction, W, (; gas..., gradRho, gradP))
+        - ViscousFlux(mueff, kappa_eff, W, (; gas..., gradT, Uf)) == 0;
         name=:W, state.region, bcs=NamedTuple{(:U, :p, :T)}(boundaries), schemes=nothing,
         _advancing(state.region.scheme, config.solvers)...,
         bounds=(; rho=(positive(zero(TF)), typemax(TF))))
     ν, γ, Pr, Pr_t = TF(nu[1]), gas.gamma, TF(model.material.Pr[1]), TF(params(model.energy).Pr_t)
     alphat = eddy_diffusivity(state.region, model.turbulence.nutf, model.material.Pr, Pr_t)
     diffusivity = Pointwise(νt -> max(ν + νt, γ*(ν/Pr + νt/Pr_t)), model.turbulence.nut)
-    (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, nueff, mueff, alphat,
-        kappa_eff, mdotf, diffusivity, algorithm.reconstruction, gas.gamma, R_gas=gas.R,
+    (; model, config, W, W_eqn, gradU, gradT, gradRho, gradP, pface, nueff, mueff, alphat,
+        kappa_eff, mdotf, diffusivity, algorithm.reconstruction, gas.gamma, R_gas=R,
         cp_val=TF(model.material.cp.values), Pr_val=Pr)
 end
 
@@ -133,33 +136,30 @@ function start!(solver::Bound{<:Godunov})
         rhoE[i] = total_energy(rho[i], U[i], p[i], gamma)
     end
 
-    face_values!(solver, solver.region.clock.time)
-    derived!(solver)
+    interpolate!(mesh, model.material.rhof, rho)
+    derived!(solver) # the temperature of a wall that takes a heat flux reads the conductivity
     gradients!(solver)
-    nothing
 end
 
 iterate!(solver::Bound{<:Godunov}) = advance_state!(solver, solver.region.scheme)
 function advance_state!(solver, ::AbstractIntegrator)
-    clock = solver.region.clock
-    advance!(() -> stage_state!(solver, clock.time), solver.W_eqn; dt=cell_time_step(solver.dt_control, clock))
-    gas_state!(solver, clock.time)
+    advance!(() -> stage_state!(solver), solver.W_eqn; dt=cell_time_step(solver.dt_control, solver.region.clock))
+    gas_state!(solver)
 end
 
 # a linearised solve of W at the time of the step or stage
 function advance_state!(solver, ::TimeScheme)
-    time = solver.region.clock.time
     if first_pass(solver) # the conditions are of another time than the last solve's, the state of another try of the step
-        gas_state!(solver, time)
+        gas_state!(solver)
         foreach(derived!, solver.models)
         derived!(solver)
     end
     solve!(solver.W_eqn)
-    gas_state!(solver, time)
+    gas_state!(solver)
 end
 
 # the primitives, face values and gradients of the conserved state
-gas_state!(solver, time) = (primitive!(solver); face_values!(solver, time); gradients!(solver))
+gas_state!(solver) = (primitive!(solver); gradients!(solver))
 # U, p and T of the conserved state
 function primitive!(solver)
     (; model, W, gamma, R_gas) = solver
@@ -170,30 +170,19 @@ function primitive!(solver)
     end
 end
 
-# face values of U, p, T and ρ, and the mass flux
-function face_values!(solver, time)
-    (; model, mdotf) = solver
-    (; U, p, Uf, pf) = model.flow
+# the face values and gradients of the primitives, those the reconstruction reads among them, and the mass flux
+function gradients!((; model, mdotf, gradU, gradT, gradRho, gradP, pface, reconstruction))
     (; rho, rhof) = model.material
-    (; T, Tf) = model.energy
-    bcs = solver.config.boundaries
-    mesh = model.domain
-    interpolate!(mesh, rhof, rho) # read by the condition of a mass flow
-    interpolate!(mesh, Uf, U, bcs.U, time)
-    interpolate!(mesh, pf, p, bcs.p, time)
-    interpolate!(mesh, Tf, T, bcs.T, time)
-    flux!(mesh, mdotf, Uf, rhof)
-end
-
-# the gradients of the viscous flux, and those the reconstruction reads
-function gradients!(solver)
-    (; gradU, gradT, gradRho, gradP, reconstruction) = solver
-    grad!(gradU)
-    grad!(gradT)
-    isempty(requires(reconstruction)) || (grad!(gradRho); grad!(gradP))
-    nothing
+    if isempty(requires(reconstruction))
+        interpolate!(model.domain, rhof, rho)
+        grad!((gradU, gradT))
+        interpolate!(pface) # a total pressure reads Uf
+    else
+        grad!((gradRho, gradU, gradP, gradT)) # rhof first: the condition of a mass flow reads it
+    end
+    flux!(model.domain, mdotf, model.flow.Uf, rhof)
 end
 
 # the same and the thermal coefficients of an intermediate stage
-stage_state!(solver, time) = (gas_state!(solver, time); diffusivities!(solver, solver.model.material.rhof))
+stage_state!(solver) = (gas_state!(solver); diffusivities!(solver, solver.model.material.rhof))
 

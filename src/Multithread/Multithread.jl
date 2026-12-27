@@ -4,7 +4,6 @@ export AutoTune
 export value_type
 
 using KernelAbstractions
-import AcceleratedKernels as AK
 using SparseArrays
 using SparseMatricesCSR
 using LinearAlgebra

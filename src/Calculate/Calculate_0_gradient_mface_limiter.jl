@@ -23,5 +23,5 @@ end
 @inline function _within(G, (d, Δ))
     δ = reconstruct(G, d)
     z = zero(eltype(δ))
-    G + along(clamp.(δ, min.(Δ, z), max.(Δ, z)) - δ, d)/(d⋅d)
+    G + along((clamp.(δ, min.(Δ, z), max.(Δ, z)) - δ)*inv(d⋅d), d) # one division: they are slow on a GPU
 end

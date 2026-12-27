@@ -17,7 +17,7 @@ function setup(m::ConvectedHeat, state)
     F = value_type(mesh(region))
     material = ModelFramework.params(region.models.material)
     κ, ρcp = map(ConstantScalar ∘ F, (material.kappa, material.rho*material.cp))
-    alphat = eddy_diffusivity(region, nutf, ConstantScalar(nu[1]*ρcp[1]/κ[1]), m.Pr_t)
+    alphat = eddy_diffusivity(region, nutf, ConstantScalar(nu[1]*ρcp[1]/κ[1]), m.Pr_t; buffer=state.kappaf)
     T_eqn = Equation(Time(ρcp, T) + Divergence(Pointwise(*, ρcp, phif), T) - Laplacian(kappaf, T) == 0;
         region, bounds=something(m.T_limits, ()))
     (; T_eqn, Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), κ, ρcp, alphat)

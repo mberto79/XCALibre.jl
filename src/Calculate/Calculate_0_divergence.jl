@@ -28,14 +28,14 @@ div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
 # a face operation reading a divergence first gives its ghost cells their owners' values (div! fills owned cells only)
 read_ghosts!(mesh, d::Div) = exchange!(mesh, d.result)
 read_ghosts!(mesh, p::Pointwise) = foreach(a -> read_ghosts!(mesh, a), p.fields)
+read_ghosts!(mesh, xs::Tuple) = foreach(x -> read_ghosts!(mesh, x), xs)
 read_ghosts!(mesh, x) = nothing
 
 # Σ_f s ψ_f / V over the faces of each cell (ψ_f⋅S_f for face vectors)
 function _div!(φ, ψf, mesh)
     (; face_area, face_normal) = mesh
-    surface_sum!((f, s, i, j) -> s*surface_flux(ψf, f, face_area, face_normal), φ, mesh)
     V = mesh.cells.volume
-    @. φ = φ/V
+    surface_sum!((f, s, i, j) -> s*surface_flux(ψf, f, face_area, face_normal)*inv(V[i]), φ, mesh)
 end
 @inline surface_flux(ψf::AbstractScalarField, f, area, normal) = ψf[f]
 @inline surface_flux(ψf::AbstractVectorField, f, area, normal) = ψf[f]⋅(area[f]*normal[f])

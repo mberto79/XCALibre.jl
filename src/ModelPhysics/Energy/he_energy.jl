@@ -73,7 +73,7 @@ function setup(m::HeEnergy, state)
     rates = _energy_rates(m, energy_eqn.levels.term, state, S_he, dKdt, region)
     gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
     stress = bind_term(ViscousStress(state.mueff, state.U), schemes.U, region, gradU)
-    alphat = eddy_diffusivity(region, state.nutf, state.Pr, m.Pr_t)
+    alphat = eddy_diffusivity(region, state.nutf, state.Pr, m.Pr_t; buffer=state.keff)
     (; energy_eqn, divK, dKdt, Phi, total_gradient=g, rates, gradU, stress, alphat, gas=ModelFramework.params(region.models.material))
 end
 
@@ -106,7 +106,7 @@ function solved!(m::Bound{<:HeEnergy})
     true
 end
 # T from he, Newton from the current T where cₚ is a law
-temperature!(m) = (m.T.values .= temperature.(Ref(m.params), Ref(m.gas), m.he.values, m.T.values); nothing)
+temperature!(m) = (m.T .= temperature.(Ref(m.params), Ref(m.gas), m.he, m.T); nothing)
 
 # he where it does not yield T: T is what the case gives (initial value, initialise!, a restart holding T only)
 function start!(m::Bound{<:HeEnergy})
@@ -166,9 +166,9 @@ function _sources!(::SensibleEnthalpy, m)
         Kf[i] = _kinetic(Uf[i])
     end
     kinetic_face!(mesh(region), Kf, K, he, total_gradient, mdotf, find_term(Divergence, energy_eqn).type.scheme)
-    @. Kf.values *= mdotf.values
+    @. Kf *= mdotf
     div!(Div(Kf; mesh=mesh(region), result=divK))
-    @. rhoK.values = rho.values*K.values
+    @. rhoK = rho*K
     ddt!(rates.K)
     ddt!(rates.p)
     viscous_work!(mesh(region), Phi, stress, gradU, Uf, mdotf, region.numerics.boundaries.U, region.clock.time)
@@ -177,8 +177,8 @@ end
 # e: pressure work -p ∇·U and the dissipation τ:∇U, no kinetic terms
 function _sources!(::InternalEnergy, m)
     (; p, S_he, mueff, divK, dKdt, Phi, gradU, region) = m
-    @. divK.values = 0
-    @. dKdt.values = 0
+    @. divK = 0
+    @. dKdt = 0
     refresh!(gradU)
     G = gradU.result
     foreach_cell(S_he) do i
@@ -223,13 +223,13 @@ pressure_compressibility(::Union{SensibleEnthalpy,InternalEnergy}, ψ, γ) = ψ/
 # ψ at the cells and at the faces (he with its boundary values)
 function thermo_Psi!(model::Physics, Psi::ScalarField)
     (; he, T) = model.energy
-    Psi.values .= compressibility.(Ref(model.energy.params), Ref(ModelFramework.params(model.material)), he.values, T.values)
+    Psi .= compressibility.(Ref(model.energy.params), Ref(ModelFramework.params(model.material)), he, T)
 end
 function thermo_Psi!(model::Physics, Psif::FaceScalarField, time, boundaries)
     (; hef, he) = model.energy
     e = model.energy.params
     interpolate!(model.domain, hef, he, boundaries.he, time)
-    Psif.values .= compressibility.(Ref(e), Ref(ModelFramework.params(model.material)), hef.values, max(300, e.Tref))
+    Psif .= compressibility.(Ref(e), Ref(ModelFramework.params(model.material)), hef, max(300, e.Tref))
 end
 
 # NEW SECTION: total enthalpy gradient and kinetic-energy face values
@@ -258,12 +258,11 @@ end
 _limit_total!(::NoLimiter, g) = nothing
 function _limit_total!(limiter, g)
     ∇h, ∇K, rawK = g.h.result, g.K.result, g.K.raw.result
-    @. g.H.values = g.h.field.values + g.K.field.values
-    _add!(∇h, rawK, 1)
+    @. g.H = g.h.field + g.K.field
+    @. ∇h += rawK
     limit!(limiter, g.h, g.H, g.K.work)
-    _add!(∇h, ∇K, -1)
+    @. ∇h -= ∇K
 end
-_add!(a, b, σ) = foreach(c -> (x = getfield(a, c).values; x .+= σ .* getfield(b, c).values), (:x, :y, :z))
 
 # without the kinetic flux the equation binds and refreshes the gradient of he
 _he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)

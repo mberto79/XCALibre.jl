@@ -365,7 +365,7 @@ if TB.name === :cpu
         a = AMG()
         @test a.coarsening isa Pairwise && a.coarsening.merges == 2 && a.smoother isa Jacobi && a.smoother.weight == 4/3
         @test a.sweeps == Sweeps(2, 2) && a.coarsest == 4096 && a.refresh == 5 && a.native.coarse == Direct(max_rows=512)
-        @test a.native.scale_correction && a.native.fuse == 0 && SV._amg_storage(a) === Float64
+        @test SV.scales_correction(a.native) && a.native.fuse == 0 && SV._amg_storage(a) === Float64
         @test SV._amg_storage(mksetup(Cg(), AMG(), MixedF32()).preconditioner) === Float32
         @test AMG(SmoothedAggregation()).coarsening.threshold == 0.0 && AMG(SmoothedAggregation()).coarsening.weight == 4/3
         @test AMG(RugeStuben()).coarsening.threshold == 0.25
@@ -688,7 +688,7 @@ if TB.name === :cpu
         Acsc = sprand(n, n, 0.1) + 0.75I
         P = SV.Preconditioner{DILU}(SparseXCSR(sparsecsr(findnz(Acsc)..., n, n)))
         SV.update_preconditioner!(P, nothing)
-        D = Diagonal(P.storage.D)
+        D = inv(Diagonal(P.storage.dinv))
         PL, PU = (D + UnitLowerTriangular(Acsc) - I)*inv(D), D + UnitUpperTriangular(Acsc) - I
         @test diag(PL*PU) ≈ diag(Acsc)
         b = PL*PU*ones(n)
@@ -710,7 +710,7 @@ if TB.name === :cpu
         pool, A3 = IdDict(), SparseXCSR(Aj)
         work(make, key) = get!(make, pool, key)
         Ps = (SV.Preconditioner{Jacobi}(A3; work), SV.Preconditioner{NormDiagonal}(A3; work), SV.Preconditioner{DILU}(A3; work))
-        @test Ps[1].storage.dinv === Ps[2].storage === Ps[3].storage.D && length(pool) == 1
+        @test Ps[1].storage.dinv === Ps[2].storage === Ps[3].storage.dinv && length(pool) == 1
     end
 
     @testset "JacobiSmoother" begin

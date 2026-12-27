@@ -212,7 +212,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
-const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
+const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; origin=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
 
 @testset "viscous stress and work: DirichletFunction, Outlet, RotatingWall; periodic" begin
     for periodic ∈ (false, true)
@@ -371,6 +371,25 @@ with_sources(m, s) = Physics(; m.flow, m.material, m.turbulence, m.energy, sourc
 with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
 
+# NEW SECTION: two cells that share two faces
+# three unit cells in a row, the edge between the first two cut at mid height: the solution is that of the uncut row
+if TB.name === :cpu
+    @testset "two faces between the same cells both count in the matrix: $(nameof(typeof(φ)))" for φ ∈ (1.0, SVector(1.0, 2.0, 0.0))
+        U2 = XCALibre.UNV2
+        points = [U2.Point(SVector(x, y, 0.0)) for (x, y) ∈ ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (1, 1), (2, 1), (3, 1), (1, 0.5))]
+        nodes = [[5, 1], [4, 8], [1, 2], [2, 3], [3, 4], [6, 5], [7, 6], [8, 7], [1, 2, 9, 6, 5], [2, 3, 7, 6, 9], [3, 4, 8, 7]]
+        elements = [U2.Element(Int32(k), Int32(length(n)), Int32.(n)) for (k, n) ∈ enumerate(nodes)]
+        patches = [U2.BoundaryLoader(n, Int32(g), Int32.(ids)) for (g, (n, ids)) ∈ enumerate(("left" => [1], "right" => [2], "sides" => 3:8))]
+        mesh = U2.build_mesh(points, elements, patches, Int32, Float64)
+        @test length(mesh.faces) == 11
+        T = φ isa Number ? ScalarField(mesh) : VectorField(mesh)
+        bcs = bind_patches((T=[Dirichlet(:left, zero(φ)), Dirichlet(:right, 3φ), Zerogradient(:sides)],), mesh).T
+        eqn = Equation(-Laplacian(1.0, T) == 0; name=:T, mesh, bcs, schemes=Schemes(), solver=SolverSetup(solver=Bicgstab(), rtol=1e-12))
+        solve!(eqn)
+        @test all(i -> T[i] ≈ (i - 0.5)*φ, 1:3)
+    end
+end
+
 # NEW SECTION: reconstruction of a cell vector from its face flux
 # a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
 @testset "reconstruction from the face flux, boundary faces included: $name" for (name, mesh, E) ∈ (
@@ -380,7 +399,7 @@ with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.s
     Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
     initialise!(Uf, E)
     XCALibre.Solvers.flux!(m, phif, Uf)
-    reconstruct!(m, U, phif)
+    reconstruct!(Reconstruction(m), U, phif)
     @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
 end
 
@@ -588,7 +607,7 @@ if TB.name === :cpu
         R, Dx = zeros(2), zeros(2)
         csr = ([1, 3, 5], [1, 2, 1, 2], [4.0, -1.0, 2.0, 3.0])
         x, b = [1.0, 2.0], [3.0, 7.0]
-        XCALibre.Solve._scaled_residual!(CPU(), 2)(R, Dx, csr..., x, b; ndrange=2)
+        XCALibre.Solve._scaled_residual!(CPU(), 2)(R, Dx, csr..., [1, 4], x, b; ndrange=2)
         KernelAbstractions.synchronize(CPU())
         @test R == [1.0, -1.0] && Dx == [4.0, 6.0]
     end
@@ -804,7 +823,7 @@ if TB.name === :cpu
         reference = stress(TB, QUAD, (Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0]));
             inlet=Dirichlet(:left, [1.0, 0.0, 0.0]), outlet=Zerogradient(:right))
         functions = stress(TB, QUAD, (DirichletFunction(:bottom, zero_wall),
-            RotatingWall(:top; centre=[0.0, 0.0, 0.0], axis=[0.0, 0.0, 1.0], rpm=0.0));
+            RotatingWall(:top; origin=[0.0, 0.0, 0.0], axis=[0.0, 0.0, 1.0], rpm=0.0));
             inlet=DirichletFunction(:left, (x, t, i) -> SVector{3}(1.0, 0.0, 0.0)))
         @test functions == reference
     end

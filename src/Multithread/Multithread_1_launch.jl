@@ -41,8 +41,8 @@ Runs `f()` with the launch settings (workgroup, static CPU schedule) of `setting
 with_launch(f::F, s::LaunchSettings) where F = with(f, LAUNCH => s)
 with_launch(f::F, backend, workgroup) where F = with_launch(f, launch_settings(backend, workgroup))
 
-# the CPU workgroup; 0 (from `AutoTune()`) gives one chunk per thread
-_cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? cld(max(n, 1), Threads.nthreads()) : s.cpu
+# the CPU workgroup; 0 (from `AutoTune()`) gives one chunk per thread, and one to a loop too short to share
+_cpu_workgroup(s::LaunchSettings, n) = s.cpu == 0 ? max(cld(n, Threads.nthreads()), 2048) : s.cpu
 
 # NEW SECTION: backend and index space of kernel arguments
 
@@ -171,26 +171,20 @@ function _foreach(f::F, field) where F
     nothing
 end
 
+# the fixed chunks of xmul! and first touch, chunk c on thread c, so each thread keeps the cells whose pages sit in its NUMA domain
 function _foreach_launch(f::F, arr, ::CPU, s) where F
-    s.static && return _static_foreach(f, length(arr))
-    wg = _cpu_workgroup(s, length(arr))
-    AK.foreachindex(f, arr, min_elems=wg, block_size=wg)
+    n, k = length(arr), Threads.nthreads()
+    (k == 1 || n <= _cpu_workgroup(s, n)) && return _foreach_index(f, 1:n)
+    _each_chunk_task(c -> _foreach_index(f, _chunk(n, k, c)), k)
 end
-
-# CPU(static=true): the solver's fixed chunks (chunk c on thread c, as xmul! and first touch), so each
-# thread keeps the cells whose pages sit in its NUMA domain; AcceleratedKernels schedules tasks
-# dynamically and splits most ranges into nthreads - 1 tasks, leaving one thread idle
-@inline function _static_foreach(func::F, n) where F
-    _foreach_chunk(n) do r
-        for i ∈ r
-            @inline func(i)
-        end
+@inline function _foreach_index(f::F, r) where F
+    for i ∈ r
+        @inline f(i)
     end
 end
 
-# AcceleratedKernels passes the closure to a callee that is not inlined, so its captured
-# environment is copied to per-thread local memory. A kernel that calls it directly is
-# scalarised instead, which matters because closures here capture whole fields.
+# the closure called by the kernel itself is scalarised; through a callee that is not inlined, its environment (here whole
+# fields) would be copied to the local memory of each thread
 _foreach_launch(f, arr, backend, s) = _foreach!(backend)(f; workgroupsize=s.gpu, ndrange=length(arr))
 
 @kernel inbounds=true function _foreach!(func)
@@ -202,10 +196,11 @@ end
     sum2(f, g, a, b)
 
 `(Σ f(aᵢ), Σ g(bᵢ))` of two arrays of one length on their backend: one pass and one device synchronisation on a
-GPU; on the CPU Base's two sums, whose order the results keep.
+GPU, one threaded pass on the CPU, whose sums repeat from run to run on the same threads.
 """
 sum2(f::F, g::G, a, b) where {F,G} = _sum2(_args_backend(a, b), f, g, a, b)
-_sum2(::CPU, f, g, a, b) = (sum(f, a), sum(g, b))
+_sum2(::CPU, f::F, g::G, a, b) where {F,G} =
+    _chunk_sum2(i -> @inbounds(f(a[i])), i -> @inbounds(g(b[i])), length(a), zero(promote_type(eltype(a), eltype(b))))
 # `init`: the arrays of a rank without cells are empty
 _sum2(_, f::F, g::G, a, b) where {F,G} =
     Tuple(mapreduce((x, y) -> SVector(f(x), g(y)), +, a, b; init=zero(SVector{2,promote_type(eltype(a), eltype(b))})))
@@ -213,10 +208,11 @@ _sum2(_, f::F, g::G, a, b) where {F,G} =
 """
     dot2(a, b, c)
 
-`(a⋅b, b⋅c)`, the products of `b` with two vectors, in one pass and one device synchronisation on a GPU.
+`(a⋅b, b⋅c)`, the products of `b` with two vectors, in one pass (one device synchronisation on a GPU).
 """
 dot2(a, b, c) = _dot2(get_backend(b), a, b, c)
-_dot2(::CPU, a, b, c) = (dot(a, b), dot(b, c))
+_dot2(::CPU, a, b, c) =
+    _chunk_sum2(i -> @inbounds(a[i]*b[i]), i -> @inbounds(b[i]*c[i]), length(b), zero(promote_type(eltype(a), eltype(b), eltype(c))))
 _dot2(_, a, b, c) = Tuple(mapreduce((x, y, z) -> SVector(x*y, y*z), +, a, b, c;
     init=zero(SVector{2,promote_type(eltype(a), eltype(b), eltype(c))})))
 

@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _mesh_dim
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -353,10 +353,6 @@ function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
     end
     centre = projected_area > floatmin(TF) ? centre_sum/projected_area : apex
     return normal, area, centre
-end
-
-function _convert_array!(arr, backend::CPU)
-    return arr
 end
 
 # Function to prevent redundant CPU copy

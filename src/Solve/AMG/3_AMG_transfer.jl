@@ -50,6 +50,10 @@ function _residual!(hierarchy::AbstractAMGHierarchy, r, A::Union{SparseXCSR,Spar
     return r
 end
 
+# r = b - A x₀; `start` holds it when the caller has taken it
+_start_residual!(hierarchy, r, A, x, b, ::Nothing) = _residual!(hierarchy, r, A, x, b)
+_start_residual!(hierarchy, r, A, x, b, start) = _copy_amg!(hierarchy, r, start)
+
 function _restrict!(hierarchy::AMGHierarchy, coarse_rhs, R, residual)
     _matvec!(hierarchy, coarse_rhs, R, residual)
     return coarse_rhs

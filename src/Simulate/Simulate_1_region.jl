@@ -118,6 +118,10 @@ The mesh of `region` (a mesh is its own); a `NotAMeshError` when its domain is n
 mesh(r::Region{<:AbstractMesh}) = r.domain
 mesh(r::Region) = throw(NotAMeshError(typeof(r.domain)))
 mesh(m::AbstractMesh) = m
+# a field on the mesh of a region
+for F ∈ (:ScalarField, :VectorField, :TensorField, :SymmetricTensorField, :FaceScalarField, :FaceVectorField)
+    @eval Fields.$F(r::Region) = $F(mesh(r))
+end
 
 exchange!(r::Region, x) = exchange!(mesh(r), x)
 owned(r::Region, φ) = owned(mesh(r), φ)

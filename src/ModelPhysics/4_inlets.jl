@@ -32,6 +32,7 @@ struct TotalPressure{P,V,G,T} <: AbstractBoundary
 end
 TotalPressure(patch, p0) = TotalPressure(patch, p0, nothing, nothing)
 units(::Type{<:TotalPressure}) = (value=SI.of_field,)
+specialise(bc::TotalPressure, E) = TotalPressure(bc.patch, convert_value(E, bc.value), bc.gas, isnothing(bc.temperature) ? nothing : specialise(bc.temperature, E))
 
 dependencies(::Type{<:TotalPressure}) = (Uf=:Uf,)
 @inline function boundary_law(bc::TotalPressure, face, data, step)
@@ -85,7 +86,7 @@ fixes_value(::FlowDirection) = false
 
 A condition of `U` where the mass flow `mdot` (kg/s, a number or a function of time) enters, uniform over the patch, along
 `direction` (a vector or a function `(x, t, i) -> SVector`; default normal to the patch). The density is that of the patch, so the velocity
-follows the pressure and temperature of a gas; the volume flow of an incompressible flow is `mdot` over the density of its material.
+follows the pressure and temperature of a gas, and the area that of the mesh when the case is made; the volume flow of an incompressible flow is `mdot` over the density of its material.
 
 # Example
     U = [MassFlowInlet(:inlet, 0.2), ...], p = [Zerogradient(:inlet), ...]

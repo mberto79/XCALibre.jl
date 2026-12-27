@@ -11,8 +11,7 @@ nu = 1e-4 # [m2/s]
 points = [Point(r1/r2, 0.0, 0.0), Point(1.0, 0.0, 0.0), Point(r1/r2, angle, 0.0), Point(1.0, angle, 0.0)]
 edges = [line!(points, 1, 2, 24), line!(points, 3, 4, 24), line!(points, 1, 3, 30), line!(points, 2, 4, 30)]
 patches = [Patch(:inner, [3]), Patch(:outer, [4]), Patch(:cut1, [1]), Patch(:cut2, [2])]
-block = generate!(MeshBuilder2D(points, edges, patches, [quad(edges, [1, 2, 3, 4])]))
-mesh = XCALibre.UNV2.update_mesh_format(block, Int32, Float64)
+mesh = generate!(MeshBuilder2D(points, edges, patches, [quad(edges, [1, 2, 3, 4])]))
 mesh.node_coords .= [r2*x[1]*SVector(cos(x[2]), sin(x[2]), 0.0) for x ∈ mesh.node_coords]
 compute_geometry!(mesh)
 

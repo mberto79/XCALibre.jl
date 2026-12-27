@@ -59,27 +59,39 @@ struct PatchSum{F}
     patch::Symbol
     f::F
 end
-# the fields of a region at a cell, and at a face beside it
-struct FieldsAt{R,I,J}
+# the fields of a region on the host, copied from a device once each, and their values at a cell and a face beside it
+struct HostFields{R,M}
     region::R
+    geometry::M
+    fields::Dict{Symbol,AbstractField}
+end
+HostFields(r) = HostFields(r, adapt(CPU(), region_mesh(r)), Dict{Symbol,AbstractField}())
+struct FieldsAt{H,I,J}
+    host::H
     cell::I
     face::J
 end
 function Base.getproperty(w::FieldsAt, name::Symbol)
-    φ = lookup(getfield(w, :region), name)
-    isnothing(φ) && throw(ArgumentError("the objective reads `$name`, no field of the region"))
-    φ isa Union{FaceScalarField,FaceVectorField} && isnothing(getfield(w, :face)) && throw(ArgumentError("the objective reads the face field `$name` in a cell"))
-    φ[φ isa Union{FaceScalarField,FaceVectorField} ? getfield(w, :face) : getfield(w, :cell)]
+    (; region, fields) = getfield(w, :host)
+    φ = get!(fields, name) do
+        φ = lookup(region, name)
+        isnothing(φ) && throw(ArgumentError("the objective reads `$name`, no field of the region"))
+        adapt(CPU(), φ)
+    end
+    φ isa ConstantScalar && return φ.values
+    at = φ isa Union{FaceScalarField,FaceVectorField} || φ isa Pointwise && !_in_cells(φ) ? getfield(w, :face) : getfield(w, :cell)
+    isnothing(at) && throw(ArgumentError("the objective reads the face field `$name` in a cell"))
+    φ[at]
 end
-# the places of the sum, (cell, value) each, on the host
-contributions((; f)::CellSum, r, p) = ((i, f(FieldsAt(r, i, nothing), region_mesh(r).cells[i], p)) for i ∈ eachindex(region_mesh(r).cells))
-function contributions((; patch, f)::PatchSum, r, p)
-    (; faces, boundary_cellsID, boundaries) = region_mesh(r)
+# the places of the sum, (cell, value) each
+contributions((; f)::CellSum, h, p) = ((i, f(FieldsAt(h, i, nothing), h.geometry.cells[i], p)) for i ∈ eachindex(h.geometry.cells))
+function contributions((; patch, f)::PatchSum, h, p)
+    (; faces, boundary_cellsID, boundaries) = h.geometry
     b = findfirst(b -> b.name === patch, boundaries)
     isnothing(b) && throw(ArgumentError("PatchSum: the mesh has no patch :$patch"))
-    ((boundary_cellsID[i], f(FieldsAt(r, boundary_cellsID[i], i), faces[i], p)) for i ∈ boundaries[b].IDs_range)
+    ((boundary_cellsID[i], f(FieldsAt(h, boundary_cellsID[i], i), faces[i], p)) for i ∈ boundaries[b].IDs_range)
 end
-(objective::Union{CellSum,PatchSum})(sim, p) = sum(last, contributions(objective, only(values(sim.regions)), p))
+(objective::Union{CellSum,PatchSum})(sim, p) = sum(last, contributions(objective, HostFields(only(values(sim.regions))), p))
 
 """
     adjoint_gradient(case, objective, p; passes=1000)

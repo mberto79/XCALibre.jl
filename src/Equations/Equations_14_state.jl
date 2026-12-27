@@ -47,8 +47,7 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
         foreach(s -> _linearise!(matrix, assembly_source(s), W, m.cells, step), e.eqn.model.sources)
         foreach(((k, R),) -> set_component!(b, R, k, N), enumerate(arrays(residual)))
         b .*= -1
-        fill!(x, 0)
-        iterations, converged = solve_block!(blocks)
+        iterations, converged = solve_from_zero!(blocks)
         foreach(((k, R),) -> get_component!(R, x, k, N), enumerate(arrays(residual)))
         α, limit = value_type(m)(e.method.setup.relax), _clamps(e.bounds)
         foreach_cell(i -> @inbounds(W[i] = _limited(limit, map((w, d) -> w + α*d, W[i], residual[i]))), W)
@@ -106,7 +105,8 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
         boundary_cell_faces) = mesh
     fluxes, (; type, phi) = filter(!_is_time, terms), find_term(Time, terms)
     scheme, W = ddt_scheme(type), phi
-    Discretise.fill_nzval!(nzval)
+    shared = Discretise._shares_entries(nzval, mesh)
+    shared && Discretise.fill_nzval!(nzval)
     foreach_cell(diag_nz) do i
         @inbounds begin
             a = ddt_diagonal(scheme, one(step.dt), cells.volume[i], step)
@@ -114,9 +114,9 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
             for k ∈ cells.faces_range[i]
                 JP, JN = sum_jacobians(fluxes, eltype(nzval), OrientedFace(faces, cells, cell_faces[k], cell_nsign[k]))
                 D += JP
-                nzval[face_nz[k]] += JN
+                nzval[face_nz[k]] = shared ? nzval[face_nz[k]] + JN : JN
             end
-            nzval[diag_nz[i]] += D
+            nzval[diag_nz[i]] = D
         end
     end
     foreach_cell(boundary_cells) do j

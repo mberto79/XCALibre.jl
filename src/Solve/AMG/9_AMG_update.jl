@@ -27,8 +27,7 @@ function _pattern_matches(hierarchy::AMGHierarchy, A)
 end
 
 function _sync_finest_matrix!(hierarchy::AMGHierarchy, A)
-    level = hierarchy.host_levels[1]
-    _cpu_copyto!(_nzval(level.A), _nzval(A))
+    _copy_amg!(hierarchy, _nzval(hierarchy.host_levels[1].A), _nzval(A))
     return hierarchy
 end
 
@@ -36,19 +35,8 @@ function _refresh_finest_level_device!(hierarchy::AMGHierarchy, A)
     backend = hierarchy.backend
     dev = hierarchy.levels[1]
     _device_copyto!(backend, _nzval(dev.A), _nzval(A))
-    launch!(_amg_extract_diagonal!,
-        length(dev.diagonal),
-        dev.diagonal,
-        dev.inv_diagonal,
-        _nzval(dev.A),
-        dev.diagonal_index
-    )
+    _refresh_diag!(dev)
     return hierarchy
-end
-
-function _sync_workspace_hierarchy!(workspace::AMGWorkspace, hierarchy)
-    workspace.hierarchy = hierarchy
-    return workspace
 end
 
 # `mesh` gives Pairwise() its face-normal pairing bias; without it equal couplings pair in cell order
@@ -96,7 +84,7 @@ function _amg_update!(hierarchy::AMGHierarchy, workspace::AMGWorkspace, A, solve
         _amg_mixed_precision(hierarchy) && _sync_storage_levels!(hierarchy)
     else
         _refresh_finest_level_device!(hierarchy, A)
-        _refresh_finest_lambda_device!(hierarchy)
+        _refresh_lambda!(hierarchy.levels[1])
         _refresh_coarse_operators!(hierarchy, solver)
     end
     workspace.refresh_count += 1
@@ -113,18 +101,18 @@ function _solve_system!(solver::AMG, mesh, phiEqn, setup, result, component; fre
     workspace = phiEqn.solver
     values = result.values
     fresh && update!(workspace, A, solver, mesh; renew)
-    apply_smoother!(setup.smoother, values, A, b, phiEqn.equation.diag_nz)
+    _smooth!(setup.smoother, phiEqn, values, component)
     x = workspace.solution
-    copyto!(x, values)
+    _copy_amg!(workspace.hierarchy, x, values)
 
     outer_A = outer_operator(workspace.hierarchy, A)
     # 1/|diag(A)| for the stopping norm ‖D⁻¹r‖, in Fx (scratch once `residual` has run)
-    (; Fx, diag_nz) = phiEqn.equation
+    (; R, Fx, diag_nz) = phiEqn.equation
     _inv_abs_diagonal!(Fx, _nzval(A), diag_nz)
     _amg_solve_mode!(workspace, workspace.hierarchy, solver, setup.solver, outer_A, b, x;
-        itmax=itmax, atol=atol, rtol=rtol, dscale=Fx)
+        itmax, atol, rtol, dscale=Fx, start=R)
 
-    copyto!(values, x)
+    _copy_amg!(workspace.hierarchy, values, x)
     workspace.converged || _warn_unconverged(phiEqn, setup, component, _amg_reason(workspace, itmax),
         workspace.iterations, values)
     return workspace.iterations, workspace.converged
@@ -133,17 +121,12 @@ end
 _amg_reason(workspace, itmax) = workspace.iterations ≥ itmax ?
     "maximum number of iterations exceeded" : "stagnating, non-finite or indefinite iteration"
 
-function _amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Richardson, A, b, x; itmax, atol, rtol, dscale=nothing)
-    return amg_solve!(workspace, hierarchy, solver, A, b, x; itmax=itmax, atol=atol, rtol=rtol, dscale=dscale)
-end
-
-function _amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Bicgstab, A, b, x; itmax, atol, rtol, dscale=nothing)
-    return amg_bicgstab_solve!(workspace, hierarchy, solver, A, b, x; itmax=itmax, atol=atol, rtol=rtol, dscale=dscale)
-end
-
-function _amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Cg, A, b, x; itmax, atol, rtol, dscale=nothing)
-    return amg_cg_solve!(workspace, hierarchy, solver, A, b, x; itmax=itmax, atol=atol, rtol=rtol, dscale=dscale)
-end
+_amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Richardson, A, b, x; kw...) =
+    amg_solve!(workspace, hierarchy, solver, A, b, x; kw...)
+_amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Bicgstab, A, b, x; kw...) =
+    amg_bicgstab_solve!(workspace, hierarchy, solver, A, b, x; kw...)
+_amg_solve_mode!(workspace, hierarchy, solver::AMG, ::Cg, A, b, x; kw...) =
+    amg_cg_solve!(workspace, hierarchy, solver, A, b, x; kw...)
 
 # Mixed precision / matrix-free: FP32 finest cannot carry the outer residual, so use raw system matrix
 outer_operator(hierarchy::AMGHierarchy, A) = _amg_mixed_precision(hierarchy) ? A : hierarchy.levels[1].A
@@ -178,7 +161,7 @@ function _build_matrix_free_workspace!(workspace::AMGWorkspace, A, solver::AMG, 
                           omega_nominal=_matrix_free_omega(solver.smoother),
                           max_coarse=solver.coarsest, fused_top=solver.native.fuse,
                           coarse_max_rows=coarse isa Direct ? coarse.max_rows : 0,
-                          scale_correction=solver.native.scale_correction,
+                          scale_correction=scales_correction(solver.native),
                           coarse_storage=TS, mesh, coarse_direct=_mf_coarse_direct(coarse, backend))
     st = handle.st
     st.refresh_plan[] = build_refresh_plan(handle)
@@ -203,8 +186,8 @@ end
 
 function amg_apply_preconditioner!(z, hierarchy::MatrixFreeHierarchy, solver::AMG, r)
     n = hierarchy.nrows
-    launch!(_amg_gather!, n, hierarchy.residual_permuted, r, hierarchy.cell_perm_device)
-    x_perm = matrix_free_cycle!(hierarchy, hierarchy.residual_permuted)
+    launch!(_amg_gather!, n, hierarchy.levels[1].rhs, r, hierarchy.cell_perm_device)
+    x_perm = matrix_free_cycle!(hierarchy)
     launch!(_amg_scatter!, n, z, x_perm, hierarchy.cell_perm_device)
     return z
 end

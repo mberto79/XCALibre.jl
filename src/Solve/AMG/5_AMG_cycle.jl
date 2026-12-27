@@ -122,7 +122,7 @@ function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Iterative)
         hierarchy.coarse_inv[] = nothing
         return hierarchy
     end
-    _refresh_diag_device!(hierarchy, level)
+    _refresh_diag!(level)
     existing = hierarchy.coarse_inv[]
     if existing isa AMGKrylovCoarse && existing.nzval === _nzval(level.A)
         return hierarchy
@@ -148,7 +148,7 @@ end
 function _apply_coarse_direct!(x, sc::AMGSmootherCoarse, b)
     level = sc.hierarchy.levels[end]
     _fill_amg!(sc.hierarchy, level.x, zero(eltype(level.x)))  # x init 0 => residual-form smoother is a fixed linear operator
-    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops)
+    _apply_level_smoother_impl!(sc.hierarchy, sc.smoother, level, b, sc.loops, true)
     sc.calls += 1
     return level.x
 end
@@ -164,7 +164,7 @@ function _build_coarse_inverse!(hierarchy::AMGHierarchy, cs::Smoothed)
         hierarchy.coarse_inv[] = nothing
         return hierarchy
     end
-    _refresh_level_device!(hierarchy, level)
+    _refresh_level!(level)
     existing = hierarchy.coarse_inv[]
     existing isa AMGSmootherCoarse && existing.nzval === _nzval(level.A) && return hierarchy
     hierarchy.coarse_inv[] = AMGSmootherCoarse(cs.smoother, cs.sweeps, hierarchy, _nzval(level.A), 0)
@@ -196,7 +196,7 @@ function _cycle!(hierarchy::AMGHierarchy, solver::AMG, level_index, rhs)
         return _coarse_solve!(hierarchy, solver, level, rhs)
     end
 
-    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index))
+    _apply_level_smoother!(hierarchy, solver.smoother, level, rhs, _pre_sweeps(solver.sweeps, level_index), true)
     _residual!(hierarchy, level.rhs, level.A, level.x, rhs)
 
     coarse_level = levels[level_index + 1]
@@ -210,7 +210,7 @@ end
 
 # scale_correction makes preconditioner nonlinear; amg_cg_solve! uses flexible PR+ beta to handle it
 function _apply_coarse_correction!(hierarchy::AMGHierarchy, solver::AMG, level::AMGLevel, coarse_level::AMGLevel)
-    if !solver.native.scale_correction
+    if !scales_correction(solver.native)
         _prolongate_add!(hierarchy, level.x, level.P, coarse_level.x, level.tmp)
         return level.x
     end
@@ -256,9 +256,9 @@ function _push_residual_norm_history!(workspace::AMGWorkspace, residual_norm)
     return workspace
 end
 
-function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing)
+function amg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing, start=nothing)
     T = eltype(x)
-    _residual!(hierarchy, workspace.residual, A, x, b)
+    _start_residual!(hierarchy, workspace.residual, A, x, b, start)
     _reset_residual_history!(workspace)
     rnorm = _scaled_norm(workspace.residual, dscale)
     r0 = max(rnorm, floatmin(T)) # rel is relative to ‖D⁻¹r₀‖, in the stopping norm

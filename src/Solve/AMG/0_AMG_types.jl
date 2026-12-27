@@ -127,7 +127,7 @@ Adapt.@adapt_structure RugeStuben
     Chebyshev(; degree=3, eig_ratio=10.0, lambda_scale=1.1)
 
 Chebyshev polynomial smoother of the given `degree` on Jacobi-scaled levels, targeting the spectrum
-`[λmax/eig_ratio, λmax]` (λmax estimated per level, inflated by `lambda_scale`). Runs on CPU and GPU.
+`[λmax/eig_ratio, λmax]` (λmax bounded per level by the row sums of |D⁻¹A|, inflated by `lambda_scale`). Runs on CPU and GPU.
 """
 struct Chebyshev{F} <: AbstractAMGSmoother
     degree::Int
@@ -228,28 +228,30 @@ _post_sweeps(s::Sweeps, level) = min(s.post + s.grow * (level - 1), s.max)
 # NEW SECTION: AMG
 
 """
-    NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)
+    NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)
 
 Settings of XCALibre's own AMG (serial meshes) that have no PETSc counterpart:
 
 - `coarse`: coarsest-level solve, `Direct()`, `Smoothed(...)` or `Iterative(...)`
-- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`
+- `scale_correction`: scale each coarse correction by the energy-optimal factor `(r·c)/(c·Ac)`; by default with every solver but
+  `Bicgstab()`, whose recursion needs a linear preconditioner
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but
   applied through the finer matrix; saves memory at the cost of extra matrix products per V-cycle.
   Needs `Jacobi()` or `Chebyshev()`
 """
 struct NativeAMG{CS}
     coarse::CS
-    scale_correction::Bool
+    scale_correction::Union{Nothing,Bool}
     fuse::Int
 end
+scales_correction(n::NativeAMG) = something(n.scale_correction, true)
 
-function NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)
+function NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)
     coarse isa AbstractAMGCoarseSolve ||
         throw(ArgumentError("NativeAMG coarse must be Direct(), Smoothed(...) or Iterative(...)"))
     coarse isa Smoothed && _check_smoothed_coarse(coarse)
     fuse >= 0 || throw(ArgumentError("NativeAMG fuse must be non-negative"))
-    return NativeAMG(coarse, Bool(scale_correction), Int(fuse))
+    return NativeAMG(coarse, scale_correction, Int(fuse))
 end
 
 Smoothed(smoother=Chebyshev(degree=10); sweeps=1) =
@@ -330,12 +332,6 @@ _check_amg_solver(::Iterative, ::Union{Cg,Bicgstab}) = throw(ArgumentError(
     "right-hand side, which a Krylov preconditioner must not"))
 _check_amg_solver(coarse, solver) = solver
 
-_amg_solver_name(::Richardson) = "richardson"
-_amg_solver_name(::Cg) = "cg"
-_amg_solver_name(::Bicgstab) = "bicgstab"
-
-
-
 struct AMGMatrixCSR{RP,CV,NZ}
     rowptr::RP
     colval::CV
@@ -354,12 +350,6 @@ _n(A::AMGMatrixCSR) = A.n
 _rowptr(A::AMGMatrixCSR) = A.rowptr
 _colval(A::AMGMatrixCSR) = A.colval
 _nzval(A::AMGMatrixCSR) = A.nzval
-_rowptr(A::SparseXCSR) = parent(A).rowptr
-_colval(A::SparseXCSR) = parent(A).colval
-_nzval(A::SparseXCSR) = parent(A).nzval
-_rowptr(A::SparseMatricesCSR.SparseMatrixCSR) = A.rowptr
-_colval(A::SparseMatricesCSR.SparseMatrixCSR) = A.colval
-_nzval(A::SparseMatricesCSR.SparseMatrixCSR) = A.nzval
 
 struct AMGGalerkinCache{I,W}
     targets::Vector{I}
@@ -549,3 +539,5 @@ function _workspace(amg::AMG, b, ::Type{TI}=Int; solver=Cg()) where {TI<:Integer
         Float64[]
     )
 end
+
+_for_solver(a::AMG, ::Bicgstab) = isnothing(a.native.scale_correction) ? (@set a.native.scale_correction = false) : a

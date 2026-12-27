@@ -31,7 +31,7 @@ function iterate!(solver::Bound{<:PISO})
     solve!(U_eqn, -∇p)
     eliminate!(m)
     for i ∈ 1:inner_loops
-        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
+        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops, first=i == 1)
     end
     corrected_gradients!(solver)
 end

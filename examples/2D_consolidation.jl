@@ -1,7 +1,6 @@
 using XCALibre, XCALibre.Testing
 using LinearAlgebra, StaticArrays
 import XCALibre.ModelFramework: fields, units, setup, update!
-import XCALibre.Equations: rate, ddt!
 
 # A water-filled soil under a strip load: the water carries the load at first and passes it to the soil as it drains through the
 # surface beside the strip (Biot):
@@ -20,8 +19,8 @@ units(::Type{<:Poroelastic}) = (λ=SI.pressure, μ=SI.pressure, M=SI.pressure)
 function setup((; λ, μ, M, k)::Poroelastic, state)
     (; u, p, region) = state
     ∇p, ∇u = bind!(region, grad(p)), kept!(bind!(region, grad(u)))
-    strain = ScalarField(XCALibre.Simulate.mesh(region))
-    strain_rate = rate(strain; region, result=zero(strain))
+    strain = ScalarField(region)
+    strain_rate = rate(strain; region, result=ScalarField(region))
     β = 1/((λ + 2μ)*dt) # what the soil gives way under p: it speeds up the solution and is not part of it
     u_eqn = Equation(-ElasticStress(λ, μ, u) == -Source(∇p.result); region)
     p_eqn = Equation(Time(1/M, p) - Laplacian(k, p) + Si(β, p) - Explicit(Si(β, p)) == -Source(strain_rate.result); region)

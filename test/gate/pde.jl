@@ -46,6 +46,25 @@ end
     sim = run_model(Nonlinear(θ, 1.0, 2.0), test_mesh_2d(3, 3); time=Transient(scheme; dt=0.1, iterations=10), initial=(phi=0.5,),
         boundaries=(phi=[Zerogradient(n) for n ∈ SIDES],))
     @test all(φ -> isapprox(θ(φ), θ(0.5) + 2.0; rtol=1e-9), values_of(sim, :phi))
+    TB.name === :cpu && @test newton!(only(sim.algorithm.models).system).converged # already solved: to round-off
+end
+
+# one linear solve a step: K follows φ along the line through its last values, as the scheme asks of what a term reads explicitly
+struct SolvedOnce{I} <: AbstractModel
+    integrator::I
+end
+fields(::SolvedOnce) = (phi=FieldSpec(ScalarField),)
+setup(m::SolvedOnce, (; phi, region)) = (; eqn=(e = Time(phi) - Laplacian(φ -> 1 + φ^2, phi) == 0; isnothing(m.integrator) ? Equation(e; region) : Equation(e; region, m.integrator)))
+update!(m::Bound{<:SolvedOnce{Nothing}}) = solve!(m.eqn)
+update!(m::Bound{<:SolvedOnce}) = advance!(m.eqn)
+TB.name === :cpu && @testset "a coefficient that follows the unknown keeps the order of the scheme" begin
+    mesh = test_mesh_2d(8, 1)
+    solved(n; scheme=BDF2(), integrator=nothing) = values_of(run_model(SolvedOnce(integrator), mesh; time=Transient(scheme; dt=0.02/n, iterations=n), initial=(phi=x -> 1 + cos(π*x[1]),),
+        solvers=isnothing(integrator) ? (phi=SolverSetup(solver=Cg(), rtol=1e-12, atol=1e-14),) : (;), boundaries=(phi=[Zerogradient(n) for n ∈ SIDES],)), :phi)
+    φ = solved(640)
+    e = [maximum(abs, solved(n) - φ) for n ∈ (20, 40)]
+    @test e[1]/e[2] > 3.4
+    @test maximum(abs, solved(400; scheme=Euler(), integrator=RK2()) - φ) < 1e-4
 end
 
 # NEW SECTION: scalars solved together: the Cahn-Hilliard equation
@@ -111,8 +130,8 @@ end
 fields(::Consolidation) = (u=FieldSpec(VectorField), p=FieldSpec(ScalarField))
 function setup((; λ, μ, M, k, β)::Consolidation, (; u, p, region))
     ∇p, ∇u = bind!(region, grad(p)), kept!(bind!(region, grad(u)))
-    strain = ScalarField(SI.mesh(region))
-    strain_rate = XCALibre.Equations.rate(strain; region, result=ScalarField(SI.mesh(region)))
+    strain = ScalarField(region)
+    strain_rate = rate(strain; region, result=ScalarField(region))
     u_eqn = Equation(-ElasticStress(λ, μ, u) == -Source(∇p.result); region)
     p_eqn = Equation(Time(1/M, p) - Laplacian(k, p) + Si(β, p) - Explicit(Si(β, p)) == -Source(strain_rate.result); region)
     (; ∇p, ∇u, strain, strain_rate, taken=Ref{Any}(nothing), system=System(u_eqn, p_eqn; solver=FieldSplit(itmax=300)))
@@ -123,7 +142,7 @@ function update!(m::Bound{<:Consolidation})
         grad!(∇p)
         grad!(∇u)
         foreach_cell(i -> strain[i] = tr(∇u[i]), strain)
-        XCALibre.Equations.ddt!(m.strain_rate)
+        ddt!(m.strain_rate)
     end
 end
 @testset "Terzaghi's column: a load carried by the water passes to the solid as it drains" begin
@@ -145,12 +164,18 @@ end
 
 struct Tensors <: AbstractModel end
 fields(::Tensors) = (tau=FieldSpec(SymmetricTensorField),)
-setup(::Tensors, (; tau, region)) = (; eqn=Equation(-Laplacian(1, tau) == 0; region))
+# a source of 2 for τ_yy, given in all nine components
+function setup(::Tensors, (; tau, region))
+    S = TensorField(region)
+    S.yy.values .= 2
+    (; eqn=Equation(-Laplacian(1, tau) == Source(S); region))
+end
 update!(m::Bound{<:Tensors}) = solve!(m.eqn)
 @testset "a tensor unknown: each component by the conditions of its own" begin
     A, B = [1.0 2 3; 2 4 5; 3 5 6], [0.0 1 0; 1 0 0; 0 0 1]
     mesh = test_mesh_2d(4, 2)
     sim = run_model(Tensors(), mesh; time=Steady(iterations=1), solvers=(tau=SolverSetup(solver=Cg(), rtol=1e-12),),
         boundaries=(tau=[Dirichlet(:left, SMatrix{3,3}(A)), Dirichlet(:right, SMatrix{3,3}(B)), Zerogradient(:bottom), Zerogradient(:top)],))
-    @test all(((τ, x),) -> τ ≈ A + x[1]*(B - A), zip(values_of(sim, :tau), centres(mesh)))
+    exact(x) = A + x[1]*(B - A) + x[1]*(1 - x[1])*Diagonal([0, 1, 0])
+    @test all(((τ, x),) -> isapprox(τ, exact(x); atol=1.01/64), zip(values_of(sim, :tau), centres(mesh)))
 end

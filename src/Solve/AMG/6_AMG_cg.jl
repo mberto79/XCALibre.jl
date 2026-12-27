@@ -89,7 +89,7 @@ _amg_eps(::Type{T}, atol, rtol, r0norm) where {T} = _stop_target(T(atol), T(rtol
 
 # scale_correction makes M nonlinear and unequal or one-way sweeps make it non-symmetric; flexible PR+
 # beta avoids the FR beta assumption
-_amg_cg_flexible(solver::AMG) = solver.native.scale_correction || solver.sweeps.pre != solver.sweeps.post ||
+_amg_cg_flexible(solver::AMG) = scales_correction(solver.native) || solver.sweeps.pre != solver.sweeps.post ||
     solver.smoother isa Union{GaussSeidel,SOR}
 
 # The report scalar-indexes, so it needs the HOST operator: handed the device matrix a
@@ -116,7 +116,7 @@ function _cg_symmetry_error(A)
         "non-symmetric - use solver=Bicgstab() or Richardson() instead."))
 end
 
-function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing)
+function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy, solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing, start=nothing)
     if !hierarchy.is_symmetric
         throw(_cg_symmetry_error(_host_operator(hierarchy)))
     end
@@ -129,7 +129,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
     r_prev = workspace.correction
 
 
-    _residual!(hierarchy, r, A, x, b)
+    _start_residual!(hierarchy, r, A, x, b, start)
     _reset_residual_history!(workspace)
     rnorm = _scaled_norm(r, dscale)
     r0 = max(rnorm, floatmin(T)) # rel is relative to ‖D⁻¹r₀‖, in the stopping norm
@@ -147,7 +147,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
 
     amg_apply_preconditioner!(z, hierarchy, solver, r)
     _copy_amg!(hierarchy, p, z)
-    rz = dot(r, z)
+    rz = _dot(r, z)
     # No eps(T) floor: pq/rz ~ ||r||^2, so eps floor false-trips for small ||b||
     if !isfinite(rz) || rz <= zero(T)
         workspace.iterations = 0
@@ -163,7 +163,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
     while k < itmax
         k += 1
         _matvec!(hierarchy, q, A, p)
-        pq = dot(p, q)
+        pq = _dot(p, q)
         if !isfinite(pq) || pq <= zero(T)
             k -= 1
             break
@@ -190,7 +190,7 @@ function amg_cg_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
             stall >= stall_limit && break
         end
         amg_apply_preconditioner!(z, hierarchy, solver, r)
-        rz_new, rz_old = flex ? dot2(r, z, r_prev) : (dot(r, z), zero(T))
+        rz_new, rz_old = flex ? dot2(r, z, r_prev) : (_dot(r, z), zero(T))
         if !isfinite(rz_new) || rz_new <= zero(T)
             break
         end

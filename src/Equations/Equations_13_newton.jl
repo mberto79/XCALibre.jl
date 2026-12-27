@@ -94,8 +94,8 @@ end
 
 # φ = start + α z
 function move!(w, equations, α, z)
-    foreach((e, φ⁰) -> copyto!(e.unknown, φ⁰), equations, w.start)
-    each_component((z, a) -> a .+= α .* z, z, w, equations, unknowns(equations))
+    foreach((e, φ⁰) -> e.unknown .= φ⁰, equations, w.start)
+    each_component((z, a) -> foreach_cell(i -> (@inbounds a[i] += α*z[i]; nothing), a), z, w, equations, unknowns(equations))
     foreach(e -> exchange!(mesh(e), e.unknown), equations)
 end
 
@@ -120,20 +120,19 @@ function _newton!(update, s, w; rtol, atol, iterations, step, linear_rtol, refer
     F = value_type(m)
     foreach(_keep_start!, equations)
     update()
-    linearise!(preconditioner, equations)
-    scale!(w, equations, update)
-    ρ₀ = ρ = global_norm(residual!(w.r, update, w, equations), m)
-    initial, target = component_sizes(w.r, w, m), max(F(rtol)*ρ₀, F(atol))
+    linearise!(preconditioner, equations, reference)
+    ρ₀ = ρ = global_norm(scaled_residual!(w, equations, update), m)
+    initial, target = component_sizes(w.r, w, m), max(F(rtol)*ρ₀, F(atol), 10eps(F)*sqrt(F(sum(w.counts)))) # or to round-off
     n = linear = 0
     while isfinite(ρ) && ρ > target && n < iterations
-        n > 0 && linearise!(preconditioner, equations)
+        n > 0 && linearise!(preconditioner, equations, reference)
         foreach((φ⁰, e) -> copyto!(φ⁰, e.unknown), w.start, equations)
         @. krylov.r = -w.r
         used, _ = flexible_solve!(krylov, m; rtol=F(linear_rtol), itmax=_itmax(s.blocks)) do z, q, r, ρ
             precondition!(z, q, r, inv(ρ), preconditioner, w, equations, update)
             jacobian_product!(q, z, update, w, equations)
         end
-        ρ⁺, α = ρ, one(F)
+        n, linear, ρ⁺, α = n + 1, linear + used, ρ, one(F)
         for _ ∈ 1:_trials(step)
             move!(w, equations, α, krylov.x)
             foreach(finish_solve!, equations)
@@ -141,9 +140,13 @@ function _newton!(update, s, w; rtol, atol, iterations, step, linear_rtol, refer
             ρ⁺ < ρ && break
             α *= F(_shrink(step))
         end
+        if !(ρ⁺ < ρ) && step isa Backtracking # no step along δ helps
+            move!(w, equations, zero(F), krylov.x)
+            update()
+            break
+        end
         ρ = ρ⁺
         w.r .= krylov.r
-        n, linear = n + 1, linear + used
     end
     foreach(((name, value),) -> anchor!(m, s.equations[name].unknown, value), pairs(reference))
     seconds, k = device_time(first(equations).unknown) - t0, 0
@@ -156,29 +159,36 @@ end
 _itmax(b::FieldSplit) = b.itmax
 _itmax(b::BlockSystem) = Int(b.setup.itmax)
 
-# a residual over the diagonal of its row is a change of the unknown; the size is that of the unknown, or of this change from zero
-function scale!(w, equations, update)
-    m, r = mesh(first(equations)), w.krylov.r
+# w.r, and the scales it is over: a residual over the diagonal of its row is a change of the unknown; the size is that of the unknown,
+# or of this change from zero
+function scaled_residual!(w, equations, update)
+    m, r = mesh(first(equations)), w.r
     fill!(w.scale, 1)
     residual!(r, update, w, equations)
     diagonals!(w.scale, w.preconditioner, w, equations)
     @. w.scale = ifelse(iszero(w.scale), one(w.scale), abs(w.scale))
     @. r = r/w.scale
     change = component_sizes(r, w, m)
-    size, k = component_sizes(gather!(r, w, equations, unknowns(equations)), w, m), 0
+    size, k = component_sizes(gather!(w.krylov.r, w, equations, unknowns(equations)), w, m), 0
     for e ∈ equations
         of = k .+ eachindex(e.stats) # the components of a vector are of one size
         s = max(maximum(size[of]), maximum(change[of]))
         w.sizes[of] .= s > 0 ? s : 1.0
         k = last(of)
     end
-    foreach((rows, s) -> view(w.scale, rows) .*= s, w.rows, w.sizes)
+    for (rows, s) ∈ zip(w.rows, eltype(r).(w.sizes))
+        view(w.scale, rows) .*= s
+        view(r, rows) ./= s
+    end
+    r
 end
 
 # q = J z from the change of the residual over a step along z, √ε of the size of the unknowns
 function jacobian_product!(q, z, update, w, equations)
     F = eltype(z)
-    h = sqrt(eps(F))/max(F(maximum(component_sizes(z, w, mesh(first(equations))) ./ w.sizes)), floatmin(F))
+    size = F(maximum(component_sizes(z, w, mesh(first(equations))) ./ w.sizes))
+    iszero(size) && return fill!(q, 0)
+    h = sqrt(eps(F))/size
     move!(w, equations, h, z)
     residual!(q, update, w, equations)
     @. q = (q - w.r)/h
@@ -191,7 +201,7 @@ struct SplitSolves{S<:Tuple}
     systems::S
 end
 _preconditioner(::FieldSplit, equations) = SplitSolves(map(AssembledSystem, equations))
-linearise!(p::SplitSolves, equations) = foreach(assemble!, p.systems)
+linearise!(p::SplitSolves, equations, reference) = foreach((s, e) -> assemble!(s; reference=get(reference, e.name, nothing)), p.systems, equations)
 diagonals!(v, p::SplitSolves, w, equations) = gather!(v, w, equations, map(s -> s.diagonal, p.systems))
 function precondition!(z, q, r, size, p::SplitSolves, w, equations, update)
     fill!(z, 0)
@@ -211,21 +221,23 @@ end
 
 # the matrix of blocks of a system of scalars
 _preconditioner(b::BlockSystem, equations) = b
-linearise!(b::BlockSystem, equations) =
-    foreach(((k, e),) -> _assemble_row!(b, mesh(e), k, e, unknowns(equations), nothing), enumerate(equations))
+linearise!(b::BlockSystem, equations, reference) =
+    foreach(((k, e),) -> _assemble_row!(b, mesh(e), k, e, unknowns(equations), get(reference, e.name, nothing)), enumerate(equations))
 function diagonals!(v, (; matrix)::BlockSystem, w, equations)
     (; nzval, diag_nz) = matrix
     for (k, rows) ∈ enumerate(w.rows)
         a = view(v, rows)
-        foreach_cell(i -> a[i] = nzval[diag_nz[i]][k, k], a)
+        foreach_cell(a) do i
+            B = nzval[diag_nz[i]]
+            a[i] = iszero(B[k, k]) ? maximum(abs, B[k, :]) : B[k, k] # a constraint has none
+        end
     end
 end
 function precondition!(z, q, r, size, b::BlockSystem, w, equations, update)
     N = length(equations)
-    fill!(b.x, 0)
     @. q = size*w.scale*r
     foreach(((k, rows),) -> set_component!(b.b, view(q, rows), k, N), enumerate(w.rows))
-    solve_block!(b)
+    solve_from_zero!(b)
     foreach(((k, rows),) -> get_component!(view(z, rows), b.x, k, N), enumerate(w.rows))
 end
 

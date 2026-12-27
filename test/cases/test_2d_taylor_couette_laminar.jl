@@ -22,7 +22,7 @@ model = Physics(
 
 BCs = (
         U = [
-            RotatingWall(:inner_wall, rpm=rpm, centre=centre, axis=axis),
+            RotatingWall(:inner_wall, rpm=rpm, origin=centre, axis=axis),
             Wall(:outer_wall, [0,0,0]),
         ],
         p = [

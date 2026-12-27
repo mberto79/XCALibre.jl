@@ -37,7 +37,7 @@ const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), Di
     Dirichlet(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
     FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
     Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
-    RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
+    RotatingWall(:left; origin=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
     Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL, TotalPressure(:left, 2.0), TotalTemperature(:left, 400.0, GAS),
@@ -128,7 +128,7 @@ if TB.name === :cpu
         faces[fID] = face
         wall_value = SVector(0.5, -0.5, 1.0)
         wall, fixed = Wall(BP(1, fID:fID), wall_value), Dirichlet(BP(1, fID:fID), wall_value)
-        rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
+        rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(origin=SVector(0.0, 0.0, 0.0),
             axis=SVector(0.0, 0.0, 1.0), omega=2π))
         slip, symmetry, extrapolated = Slip(BP(1, fID:fID), 0.0), Symmetry(BP(1, fID:fID), 0.0), Extrapolated(BP(1, fID:fID), 0.0)
         laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta

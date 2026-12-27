@@ -145,8 +145,9 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     symmetric = all(_symmetric, own)
     !isnothing(solver) && solver.solver isa Cg && !symmetric && is_report_rank(mesh) && @warn "The matrix of $name is not symmetric, " *
         "for which Cg() may diverge: give `solvers.$name` no `solver`, or Bicgstab()"
-    any(t -> _kind(t) === :Time && t.flux isa Stored, own) && (!isnothing(integrator) || keeps_rate(implicit_scheme(time))) && throw(ArgumentError(
-        "equation $name: `Time(f, $name)` takes a scheme that differences old values, Euler() or BDF2(), and no `integrator`"))
+    any(t -> _kind(t) === :Time && t.flux isa Stored, own) && !(isnothing(integrator) && unknown isa AbstractScalarField &&
+        implicit_scheme(time) isa Union{SteadyState,Euler,BDF2}) && throw(ArgumentError("equation $name: `Time(f, $name)` is of a scalar, and " *
+        "takes a scheme that differences old values, Euler() or BDF2()"))
     own, coefficients = _face_coefficients(own, bindings, common)
     solver = bound_setup(solver, float_type(mesh); symmetric, elliptic=all(t -> _kind(t) ∈ (:Laplacian, :FaceFlux) || _kind(t) === :Time && time isa SteadyState, own))
     ∇φ = any(t -> _reads_gradient(t, schemes), own) ?
@@ -337,37 +338,37 @@ function _bind_term(t::Operator{<:Any,<:Any,<:Any,<:Unbound}, schemes, b)
 end
 
 _flux(f, (; mesh)) = in_precision(float_type(mesh), f)
+_flux(::One, (; mesh)) = ConstantScalar(one(_get_int(mesh)))
 _flux(Γ::NamedTuple, b) = map(x -> _flux(x, b), Γ)
+
 # diffusion coefficients given in the cells as views of their face values, and those views, refreshed before each assembly
 function _face_coefficients(terms, bindings, common)
-    views = Any[]
+    views = AbstractField[]
     terms = map(t -> _kind(t) ∈ (:Laplacian, :ViscousStress, :ElasticStress) ? (@set t.flux = _at_faces!(views, t.flux, bindings, common)) : t, terms)
     terms, Tuple(views)
 end
 _at_faces!(views, Γ::NamedTuple, bindings, common) = map(x -> _at_faces!(views, x, bindings, common), Γ)
 function _at_faces!(views, Γ, bindings, common)
     _in_cells(Γ) || return Γ
-    append!(views, _boundary_views(Γ, bindings, common))
-    push!(views, FaceView(Γ; common..., bcs=_boundary_values(Γ, views), buffer=FaceScalarField(common.mesh)))
+    append!(views, _field_views(Γ, bindings, common))
+    push!(views, FaceView(Γ; common..., bcs=_at_patches(Γ, views)))
     last(views)
 end
-_in_cells(Γ) = false
-_in_cells(::Union{ScalarField,VectorField,TensorField}) = true
-_in_cells(p::Pointwise) = any(_in_cells, p.fields)
+_in_cells(Γ) = Γ isa ScalarField
+_in_cells(p::Pointwise) = any(φ -> φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField} || _in_cells(φ), p.fields)
 # the face values of the fields of an expression that have conditions, from which it takes its boundary values
-_boundary_views(Γ, bindings, common) = ()
-function _boundary_views(p::Pointwise, bindings, common)
+_field_views(Γ, bindings, common) = ()
+function _field_views(p::Pointwise, bindings, common)
     known(φ) = !isnothing(bindings) && (n = _field_name(bindings, φ); !isnothing(n) && haskey(bindings.boundaries, n))
     all(φ -> φ isa ConstantScalar || known(φ), p.fields) || return ()
-    unique(objectid, [FaceView(φ; common..., bcs=bindings.boundaries[_name(bindings, φ)]) for φ ∈ p.fields if known(φ)])
+    [FaceView(φ; common..., bcs=bindings.boundaries[_name(bindings, φ)]) for φ ∈ unique(objectid, collect(Any, p.fields)) if known(φ)]
 end
-_boundary_values(Γ, views) = nothing # those of the cells
-function _boundary_values(p::Pointwise, views)
+_at_patches(Γ, views) = nothing # those of the cells
+function _at_patches(p::Pointwise, views)
     at(φ) = φ isa ConstantScalar ? φ : (i = findfirst(v -> v.field === φ, views); isnothing(i) ? nothing : views[i].result)
     faces = map(at, p.fields)
     any(isnothing, faces) ? nothing : Pointwise(p.f, faces)
 end
-_flux(::One, (; mesh)) = ConstantScalar(one(_get_int(mesh)))
 
 in_precision(T, s::Source) = @set s.field = in_precision(T, s.field)
 

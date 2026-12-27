@@ -28,7 +28,7 @@ end
 
 # the viscous traction on the faces of `patch` under its velocity condition `bc`, from the inputs of a force
 function _traction(s, region, patch, bc)
-    grad!(s.gradU)
+    refresh!(s.gradU)
     (; U, nu, nut) = s
     gradU = s.gradU.result
     t = value_type(mesh(region))(region.clock.time)

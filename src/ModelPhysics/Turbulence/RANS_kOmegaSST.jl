@@ -71,8 +71,7 @@ end
 function update!(model::Bound{<:KOmegaSST})
     (; k, omega, nut, y, rho, nu, k_eqn, ω_eqn, ∇U, ∇k, ∇ω, Pk, Dk, F1, SF2, F1f) = model
     (; beta_plus, sigma_omega2) = model.params
-    grad!(∇ω)
-    grad!(∇k)
+    grad!((∇ω, ∇k))
     refresh!(∇U)
     ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
     TF = eltype(k.values)
@@ -90,8 +89,10 @@ function update!(model::Bound{<:KOmegaSST})
         end
     end
     interpolate!(mesh(model.region), F1f, F1)
-    solve!(ω_eqn)
-    solve!(k_eqn)
+    kept!(∇k, ∇ω) do # computed above
+        solve!(ω_eqn)
+        solve!(k_eqn)
+    end
     eddy_viscosity!(model)
 end
 

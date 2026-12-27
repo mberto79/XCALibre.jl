@@ -16,12 +16,12 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 61,
-    mesh_read = 34,
+    hardware_argument = 59,
+    mesh_read = 33,
     hardware_unpack = 0,
-    untyped_lookup = 11,
+    untyped_lookup = 10,
     nested_index = 0,
     periodic = 0,
     solver_kernel = 0, # solvers and models as maths

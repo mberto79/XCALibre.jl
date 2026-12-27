@@ -146,10 +146,11 @@ end
 _sor_order(::_Forward) = (mg_levels_pc_sor_local_forward=true,)
 _sor_order(::_Symmetric) = (mg_levels_pc_sor_local_symmetric=true,)
 
-# settings changed from their defaults that PETSc does not use: NativeAMG and Pairwise(merges)
+# settings changed from their defaults that PETSc does not use: NativeAMG and Pairwise(merges); no scaled correction is what
+# `Bicgstab()` takes by default
 function _native_only(a::AMG)
     n, d = a.native, NativeAMG()
-    changed = ["$k=$(getfield(n, k))" for k ∈ fieldnames(NativeAMG) if getfield(n, k) != getfield(d, k)]
+    changed = ["$k=$(getfield(n, k))" for k ∈ fieldnames(NativeAMG) if getfield(n, k) ∉ (getfield(d, k), k === :scale_correction ? false : getfield(d, k))]
     unused = isempty(changed) ? String[] : ["NativeAMG(" * join(changed, ", ") * ")"]
     _pairwise_unused(a.coarsening, unused)
     join(unused, " or ")

@@ -95,7 +95,7 @@ function setup(algorithm::VOFPISO, state)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
     (; model, config, U, p, p_rgh, phif, mdotf, beta_flux, nueff=face(), mueff, m, α_eqn, ϕ_r, motion, ∇alpha, gradU, ∇p_rgh,
         U_eqn, p_eqn, div_ϕ, Uface, jumps=(; pressure=Δp, body, balanced), correction,
-        body_flux=face(), face_force=face(), force=VectorField(mesh), moments=(SymmetricTensorField(mesh), VectorField(mesh)))
+        body_flux=face(), face_force=face(), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
 end
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.phif, s.params.max_interface_courant))
 
@@ -114,7 +114,7 @@ end
 # NEW SECTION: one pass
 
 function iterate!(solver::Bound{<:VOFPISO})
-    (; model, p, p_rgh, mdotf, m, motion, gradU, ∇p_rgh, U_eqn, p_eqn, jumps, face_force, force, moments) = solver
+    (; model, p, p_rgh, mdotf, m, motion, gradU, ∇p_rgh, U_eqn, p_eqn, jumps, face_force, force, reconstruction) = solver
     mesh = model.domain
     grad!(solver.∇alpha)
     update_motion!(motion, solver)
@@ -126,7 +126,7 @@ function iterate!(solver::Bound{<:VOFPISO})
 
     isnothing(p_eqn.method.correction) || grad!(p_eqn.method.grad) # Ψ of this step's ρ, α and forces
     face_term!(mesh, face_force, jump_flux, jumps.balanced) # A_f ∂J/∂n
-    reconstruct!(mesh, force, face_force, moments)
+    reconstruct!(reconstruction, force, face_force)
     solve!(U_eqn, -Source(force))
     eliminate!(m)
     foreach(_ -> correct_pressure!(solver), 1:solver.params.inner_loops)
@@ -139,7 +139,7 @@ end
 
 # a corrector whose forces act on the faces with the pressure: U takes their reconstruction in the cells
 function correct_pressure!(solver::Bound{<:VOFPISO})
-    (; model, config, U, phif, m, p_eqn, div_ϕ, jumps, correction, body_flux, face_force, force, moments) = solver
+    (; model, config, U, phif, m, p_eqn, div_ϕ, jumps, correction, body_flux, face_force, force, reconstruction) = solver
     mesh, rf = model.domain, m.rf
     flux!(phif, m)
     face_term!(mesh, body_flux, jump_flux, jumps.body) # -r_f A_f ∂J/∂n of the body forces
@@ -151,7 +151,7 @@ function correct_pressure!(solver::Bound{<:VOFPISO})
 
     face_term!(mesh, face_force, jump_flux, jumps.pressure) # the face force per r_f that made the flux
     @. face_force = (body_flux - (face_force*rf + correction))/(rf + eps(eltype(rf.values)))
-    reconstruct!(mesh, force, face_force, moments)
+    reconstruct!(reconstruction, force, face_force)
     @. U = m.H + m.r*force
 end
 

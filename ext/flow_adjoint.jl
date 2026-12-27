@@ -8,20 +8,19 @@ const CHUNK = 8 # derivatives a pass carries
 const SWEEP = ScopedValue(false)
 
 function sweep!(d::DualEqn, x, component)
+    (; diag_nz, Fx) = d.eqn.equation
     A, b = _A(d.eqn), _b(d.eqn, component)
     nzval, colval, rowptr = _nzval(A), _colval(A), _rowptr(A)
-    Δ = similar(x)
-    foreach_cell(Δ) do i
+    foreach_cell(Fx) do i
         @inbounds begin
-            r, a = b[i], zero(eltype(x))
+            r = b[i]
             for k ∈ rowptr[i]:(rowptr[i+1] - 1)
                 r -= nzval[k]*x[colval[k]]
-                colval[k] == i && (a = nzval[k])
             end
-            Δ[i] = r/a
+            Fx[i] = x[i] + r/nzval[diag_nz[i]]
         end
     end
-    x .+= Δ
+    copyto!(x, Fx)
     z = zero(float_type(d.mesh))
     z, z, 1, true
 end
@@ -52,9 +51,9 @@ end
 
 # Aᵀλ = g: a direct factorisation while it fits in memory, an incomplete one as the preconditioner of a Krylov method beyond
 function solve_transposed(A, g; direct=length(g) ≤ 50_000)
-    direct && return lu(A)'\g
-    Aᵀ = sparse(A')
-    λ, stats = bicgstab(Aᵀ, g; M=ilu0(Aᵀ), ldiv=true, rtol=1e-10, atol=zero(eltype(g)), itmax=5000)
+    direct && return oftype(g, lu(Float64.(A))'\Float64.(g)) # UMFPACK has no other precision
+    Aᵀ, ϵ = sparse(A'), eps(eltype(g))
+    λ, stats = bicgstab(Aᵀ, g; M=ilu0(Aᵀ), ldiv=true, rtol=ϵ^eltype(g)(0.6), atol=zero(ϵ), itmax=5000)
     stats.solved || error("adjoint_gradient: the adjoint system did not converge in $(stats.niter) iterations")
     λ
 end
@@ -65,6 +64,8 @@ function only_region(sim)
     m = region_mesh(r)
     length(regions) == 1 && !steps(r) && !(m isa DistributedMesh) || throw(ArgumentError(
         "adjoint_gradient takes a steady case of one region on one process"))
+    all(e -> !(e isa Equation) || Equations._has_matrix(e) && !(e.unknown isa StateField), r.equations) || throw(ArgumentError(
+        "adjoint_gradient takes equations with a matrix each: a density-based algorithm marches its state"))
     r
 end
 started(sim) = (only_region(sim); with_logger(() -> start_run!(sim; iterations=typemax(Int) ÷ 2), NullLogger()))
@@ -116,7 +117,7 @@ function pass_derivative(dual, objective, w, p, sim)
     reach = pass_reach(dual, x, w, at, sim)
     for wider ∈ 0:3 # a probe may miss the widest reach
         ∂P, g = coloured_derivative(dual, objective, x, w, rows, at, reach + wider, eltype(first(x)).(p), sim)
-        agrees(∂P, dual, x, w, rows, sim) && return ∂P, g
+        agrees(∂P, g, dual, objective, x, w, rows, eltype(first(x)).(p), sim) && return ∂P, g
     end
     error("adjoint_gradient: the derivative of a pass is not that of its neighbourhoods: a term of this case reads values far away " *
         "(an average over a patch), which the adjoint of a flow does not take")
@@ -155,7 +156,7 @@ function coloured_derivative(dual, objective, x, w, rows, at, reach, q, sim)
         for b ∈ eachindex(w), (i, v) ∈ enumerate(Array(x[b]))
             record!((j, ∂) -> (push!(I, rows[b][i]); push!(J, j); push!(V, ∂)), anchor(w[b], at, i), v)
         end
-        foreach(((i, v),) -> record!((j, ∂) -> g[j] += ∂, i, v), contributions(objective, only_region(dual), q))
+        foreach(((i, v),) -> record!((j, ∂) -> g[j] += ∂, i, v), contributions(objective, HostFields(only_region(dual)), q))
     end
     sparse(I, J, V, length(g), length(g)), g
 end
@@ -188,14 +189,16 @@ function pass_reach(dual, x, w, at, sim)
     reach
 end
 
-# whether a direction through ∂P and through the pass agree
-function agrees(∂P, dual, x, w, rows, sim)
-    v = direction(zeros(eltype(∂P), size(∂P, 1)))
+# whether a direction through ∂P and ∂J/∂w and through the pass agree
+function agrees(∂P, g, dual, objective, x, w, rows, q, sim)
+    v = direction(g)
     load!(x, w)
     foreach(a -> copyto!(x[a], with_partial.(eltype(x[a]).(w[a]), v[rows[a]], 1)), eachindex(w))
     pass!(dual, x, sim)
     direct = reduce(vcat, [partials.(Array(x[a]), 1) for a ∈ eachindex(w)])
-    norm(∂P*v - direct) ≤ 1e-9*norm(direct)
+    dJ = partials(objective(dual, q), 1)
+    near(a, b, size) = norm(a - b) ≤ 100*eps(eltype(g))^eltype(g)(0.7)*size
+    near(∂P*v, direct, norm(direct)) && near(dot(g, v), dJ, sum(abs, g))
 end
 
 # NEW SECTION: cells that do not see each other

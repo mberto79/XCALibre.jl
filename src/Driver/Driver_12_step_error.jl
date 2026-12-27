@@ -70,6 +70,7 @@ end
 function restart_region!((; region, algorithm), before)
     restore_boundary_states!(region_boundaries(region), before.boundaries)
     foreach(restore_state!, algorithm.models, before.models)
+    foreach(x -> x isa Grad && grad!(x), getfield(algorithm, :parts)) # of the fields put back
     begin_region_step!(region, algorithm)
     foreach(q -> empty!(q.state.history), region.equations) # the log holds the solves of the step taken
 end

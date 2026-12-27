@@ -2,11 +2,12 @@
 
 # What drives a flow with gravity is ∇p - ρg. Both parts act on the faces, as the jump J = Δp - ρ_f Δ(g⋅x), whose
 # least-squares gradient is zero where J is zero on the faces of a cell: a fluid at rest stays at rest on any mesh.
-struct Weight{R,B,D,F,J}
+struct Weight{R,B,D,F,H,J}
     rho::R     # ρ in the cells and on the boundary
     rho_b::B
     density::D # at the faces, zero where a boundary condition leaves the pressure to the fluid, which balances the weight there
     flux::F    # ρ_f g⋅S_f
+    head::H    # Δ(g⋅x)
     jump::J    # ρ_f Δ(g⋅x)
 end
 
@@ -18,8 +19,8 @@ function driving_gradient((; model, config, region))
     isnothing(g) && return bind!(region, grad(p; buffer=pf)), nothing
     gx, gxf, ρf = ScalarField(mesh), FaceScalarField(mesh), FaceScalarField(mesh)
     on_geometry!(region, () -> (head!(gx, g, mesh.cell_centre); head!(gxf, g, mesh.faces.centre)))
-    weight = Weight(weighed_density(flow, model)..., ρf, FaceScalarField(mesh),
-        ρf*(FaceJump(gx, gxf) + ShiftJump(ConstantScalar(one(value_type(mesh))), g)))
+    head = FaceJump(gx, gxf) + ShiftJump(ConstantScalar(one(value_type(mesh))), g)
+    weight = Weight(weighed_density(flow, model)..., ρf, FaceScalarField(mesh), head, ρf*head)
     Δp = FaceJump(FaceView(p; region, bcs=config.boundaries.p, buffer=pf))
     Grad(Δp + (-1)*weight.jump; region, scheme=LeastSquares(), bcs=config.boundaries.p), weight
 end
@@ -44,14 +45,15 @@ drive!(solver) = drive!(solver.buoyancy, solver)
 drive!(::Nothing, solver) = nothing
 drive!(w::Weight, solver) = (weigh!(w, solver); grad!(solver.∇p))
 weigh!(::Nothing, solver) = nothing
-function weigh!((; rho, rho_b, density, flux, jump)::Weight, (; model, config, region))
+function weigh!((; rho, rho_b, density, flux, head)::Weight, (; model, config, region))
     mesh = model.domain
-    face_term!(mesh, density, weighed, rho, rho_b, (; bcs=unconnected(config.boundaries.p), region.clock.time); partner=identity, boundary=true)
-    face_term!(mesh, flux, jump_flux, jump; boundary=true)
+    face_term!(mesh, (density, flux), weighed, head, rho, rho_b, (; bcs=unconnected(config.boundaries.p), region.clock.time);
+        partner=(identity, -), boundary=true)
 end
 # the mean of two cells: ρg⋅Δx is then ∫ρg⋅dx between them where ρ is linear
-@inline weighed(face, ρ, ρb, p) = (ρ[face.P] + ρ[face.N])/2
-@inline function weighed(face::BoundaryFace, ρ, ρb, p)
+@inline weighed(face, head, ρ...) = (ρf = face_density(face, ρ...); (ρf, ρf*jump_flux(face, head)))
+@inline face_density(face, ρ, ρb, p) = (ρ[face.P] + ρ[face.N])/2
+@inline function face_density(face::BoundaryFace, ρ, ρb, p)
     ρf = (ρ[face.cell] + ρb[face.index])/2
     given = with_condition((bc, i) -> boundary_law(bc, BoundaryFace(face.faces, face.index, face.cell, i), patch_data(bc), (; p.time)) isa Value,
         p.bcs, face.index)

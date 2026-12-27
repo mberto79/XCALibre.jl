@@ -16,7 +16,7 @@ Adapt.@adapt_structure NormDiagonal
     Jacobi(; weight=4/3)
 
 Diagonal (Jacobi) preconditioner, and the Jacobi smoother of [`AMG`](@ref). As a smoother each sweep
-relaxes by `weight/λmax`, with λmax the largest eigenvalue of D⁻¹A on that level, so the default
+relaxes by `weight/λmax`, with λmax the largest row sum of |D⁻¹A| on that level, which bounds its eigenvalues, so the default
 gives the usual 2/3 damping on Poisson-like levels (λmax ≈ 2); values are clamped below 2 for
 stability. As a preconditioner `weight` plays no role.
 """
@@ -168,9 +168,10 @@ Preconditioner{Jacobi}(A::AbstractSparseArray{F,I}, diag_nz=diagonal_nz(A); work
 end
 
 
+# dinv: the inverse of the DILU diagonal; Di: the position of each diagonal entry
 struct DILUprecon{M,V,VI}
     A::M
-    D::V
+    dinv::V
     Di::VI
 end
 Adapt.@adapt_structure DILUprecon
@@ -179,8 +180,7 @@ Preconditioner{DILU}(A::SparseXCSR{N,F,I}, Di=diagonal_nz(A); work=nothing) wher
     m, n = size(A)
     m == n || throw("Matrix not square")
     Acsr = parent(A)
-    D = _work(work, A, m)
-    S = DILUprecon(Acsr, D, Di)
+    S = DILUprecon(Acsr, _work(work, A, m), Di)
     P = S
     Preconditioner{DILU,typeof(Acsr),typeof(P),typeof(S)}(Acsr,P,S)
 end

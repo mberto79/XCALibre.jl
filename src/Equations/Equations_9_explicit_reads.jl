@@ -15,6 +15,7 @@ _explicit_reads!(h, t::Operator{<:FaceScalarField,<:Any,<:Any,<:Divergence}) = (
 _explicit_reads!(h, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}) = (_diffusivity_read!(h, t.flux); _gradients_read!(h, t.grad))
 _diffusivity_read!(h, Γ) = nothing
 _diffusivity_read!(h, Γ::FaceScalarField) = extrapolated!(h, Γ, (0, Inf))
+_diffusivity_read!(h, Γ::FaceView) = foreach(φ -> φ isa ScalarField && extrapolated!(h, φ, (-Inf, Inf)), Γ.field isa Pointwise ? Γ.field.fields : (Γ.field,))
 _gradients_read!(h, g) = nothing
 _gradients_read!(h, g::Grad) = extrapolated!(h, g.result)
 _gradients_read!(h, parts::Tuple) = foreach(p -> _gradients_read!(h, p), parts)

@@ -1,3 +1,5 @@
+export rate, ddt!
+
 # NEW SECTION: rates of explicit quantities
 
 # the time scheme of the region, the bound quantity and its old levels (`nothing` for a derived rate), the result, and
@@ -56,6 +58,6 @@ _rate_part(s, prev, c, step) = Base.broadcasted(rate_part, Ref(s), arrays(prev)[
 function integrate!(r::Rate, target)
     ddt!(r)
     step = StepData(r.clock)
-    @. r.q.values += (target - r.result.values)*$(step.dt/first(ddt_weights(r.scheme, step)))
+    @. r.q += (target - r.result)*$(step.dt/first(ddt_weights(r.scheme, step)))
 end
 integrate!(r::Rate{SteadyState}, target) = nothing

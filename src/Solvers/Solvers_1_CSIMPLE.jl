@@ -146,12 +146,11 @@ function derived!(solver::Bound{<:SteadyCompressible})
 end
 
 function iterate!(solver::Bound{<:SteadyCompressible})
-    (; model, U_eqn, ∇p, m, rhorf, pface) = solver
+    (; model, U_eqn, ∇p, m, rhorf) = solver
     drive!(solver)
     solve!(U_eqn, -∇p)
     eliminate!(m)
     @. rhorf = m.rf*model.material.rhof
-    interpolate!(pface)
     correct_pressure!(solver)
     corrected_gradients!(solver)
 end

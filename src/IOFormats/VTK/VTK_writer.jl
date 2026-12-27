@@ -92,13 +92,6 @@ _legacy_array(io, label, field) = throw("""
     Input data should be a ScalarField, VectorField or TensorField e.g. ("U", U)
     """)
 
-copy_scalarfield_to_cpu(a, backend::KernelAbstractions.GPU) = adapt(Array, a)
-
-function copy_scalarfield_to_cpu(a, backend::KernelAbstractions.CPU)
-    a_cpu = a
-    return a_cpu
-end
-
 copy_to_cpu(a, b, c, backend::KernelAbstractions.GPU) = adapt(Array, a), adapt(Array, b), adapt(Array, c)
 
 function copy_to_cpu(a, b, c, backend::KernelAbstractions.CPU)

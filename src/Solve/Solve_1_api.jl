@@ -55,10 +55,11 @@ end
 function bound_setup(s::SolverSetup, T; symmetric::Bool, elliptic::Bool)
     solver = something(s.solver, symmetric ? Cg() : Bicgstab())
     preconditioner = something(s.preconditioner, elliptic && _takes_amg(solver, s.precision) ? AMG() : Jacobi())
-    s = SolverSetup(; solver, preconditioner, s.smoother, s.relax, s.itmax, s.atol, s.rtol, s.precision)
+    s = SolverSetup(; solver, preconditioner=_for_solver(preconditioner, solver), s.smoother, s.relax, s.itmax, s.atol, s.rtol, s.precision)
     SolverSetup(s.solver, s.smoother, s.preconditioner, T(s.relax), s.itmax, T(something(s.atol, eps(T)^0.9)), T(s.rtol), s.precision)
 end
 bound_setup(::Nothing, T; kw...) = nothing
+_for_solver(preconditioner, solver) = preconditioner
 
 # equation workspace honouring the setup's precision; checks the serial path (see PRECONDITIONER_PATHS)
 _workspace(setup::SolverSetup, eqn, dir...) =
@@ -132,47 +133,47 @@ end
 _solve_path(setup) = setup.precision
 
 function _solve_system!(::FullPrecision, mesh, phiEqn, setup, result, component; kw...)
-
-    precon = phiEqn.preconditioner
-    solver = phiEqn.solver
-    (; x) = solver
+    (; preconditioner, solver) = phiEqn
     (; values) = result
-    
     A = _A(phiEqn)
-    b = _b(phiEqn, component)
-
-    r0 = _stop_norm!(setup.smoother, solver, phiEqn, values, b, x)
-
-    # R and Fx are scratch once `residual` has summed them
+    _smooth!(setup.smoother, phiEqn, values, component)
     (; R, Fx, diag_nz) = phiEqn.equation
-    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(x, Fx))
-    iterations, converged = _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+    _scale_rows!(Fx, R, _nzval(A), diag_nz, Val(true))
+    scale = (; nzval=_nzval(A), dptr=diag_nz, tmp=_like_workspace(solver.x, Fx))
+    iterations, converged = _krylov!(solver, A, R, values, Fx, preconditioner, scale, setup, _norm(Fx))
     converged || _warn_unconverged(phiEqn, setup, component, solver.stats.status, iterations, values)
     return iterations, converged
 end
 
-# (iterations, converged) of A x = b from x₀ = values, which take the solution; R holds D⁻¹(b - A x₀) of norm r0
-# (`nothing`: the solver takes the target from its own first residual)
-function _krylov!(solver, A, b, values, R, precon, scale, setup, r0)
+# R = b - A x₀ comes from `residual`; a smoother moves x₀ first
+_smooth!(::Nothing, eqn, x0, component) = nothing
+function _smooth!(smoother, eqn, x0, component)
+    (; A, R, Fx, diag_nz) = eqn.equation
+    b = _b(eqn, component)
+    apply_smoother!(smoother, x0, A, b, diag_nz)
+    launch!(_scaled_residual!, length(R), R, Fx, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
+end
+
+# (iterations, converged) of A x = b from x₀ = values, which take the solution: A d = R from zero, then x₀ + d. R = b - A x₀;
+# S = D⁻¹R, of norm r0, is the shadow vector and then scratch
+function _krylov!(solver, A, R, values, S, precon, scale, setup, r0)
     (; itmax) = setup
     atol, rtol = map(eltype(values), (setup.atol, setup.rtol)) # tolerances may come in another precision
     (; x) = solver
-    # x₀ already meets the target: Krylov.jl's iterate would be stale
-    !isnothing(r0) && r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
-    bw, x0 = _like_workspace(x, b), _like_workspace(x, values)
+    r0 ≤ _stop_target(atol, rtol, r0) && return 0, true
+    r, s = _like_workspace(x, R), _like_workspace(x, S)
     kw = (; _stop_kwargs(solver, precon, scale, atol, rtol, r0)..., itmax=itmax, history=false)
-    krylov_solve!(solver, A, bw, x0; _shadow(solver, R, x)..., kw...)
+    krylov_solve!(solver, A, r; _shadow(solver, s)..., kw...)
     iterations = Krylov.iteration_count(solver)
-    # values still hold x₀: re-solve from there with a dense shadow in R, whose shadow role is over
     if _broke_down(solver, itmax)
-        krylov_solve!(solver, A, bw, x0; c=_fallback_shadow!(_like_workspace(x, R)), kw...)
+        krylov_solve!(solver, A, r; c=_fallback_shadow!(s), kw...)
         iterations += Krylov.iteration_count(solver)
     end
 
     if _broke_down(solver, itmax)
         @warn "$(nameof(typeof(solver))) broke down twice; the field keeps its previous values" maxlog=10
     else
-        launch!(_copy!, length(values), values, x)
+        launch!(_add_correction!, length(values), values, x, one(eltype(values)))
     end
 
     iterations, _krylov_converged(solver)
@@ -218,33 +219,9 @@ _component_tag(::XDir) = "x component"
 _component_tag(::YDir) = "y component"
 _component_tag(::ZDir) = "z component"
 
-# ‖D⁻¹(b - Ax₀)‖₂, leaving D⁻¹(b - Ax₀) in R for CG's target and BiCGStab's shadow; GMRES and CGS take it
-# from their own first residual. Without a smoother R holds b - Ax₀ from `residual`, scaled in place
-function _stop_norm!(::Nothing, ::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x)
-    (; A, R, diag_nz) = eqn.equation
-    launch!(_jacobi_scale!, length(R), R, _nzval(A), diag_nz)
-    _norm_R(R, x)
-end
-function _stop_norm!(smoother, solver::Union{CgWorkspace,BicgstabWorkspace}, eqn, x0, b, x)
-    (; A, R, diag_nz) = eqn.equation
-    apply_smoother!(smoother, x0, A, b, diag_nz)
-    launch!(_initial_residual!, length(R), R, _rowptr(A), _colval(A), _nzval(A), diag_nz, x0, b)
-    _norm_R(R, x)
-end
-_stop_norm!(smoother, solver, eqn, x0, b, x) =
-    (apply_smoother!(smoother, x0, _A(eqn), b, eqn.equation.diag_nz); nothing)
-_norm_R(R, x) = (r0 = _like_workspace(x, R); sqrt(Krylov.kdotr(length(R), r0, r0)))
-
-@kernel function _jacobi_scale!(R, @Const(nzval), @Const(dptr))
-    i = @index(Global)
-    @inbounds R[i] = R[i]/abs(nzval[dptr[i]])
-end
-
-# BiCGStab shadow vector D⁻¹(b - Ax₀), Krylov.jl's initial residual under M = D⁻¹ (as PETSc bcgs with
-# Jacobi): its default c = b suits only a zero initial guess, and warm-started iterates degraded as
-# steady runs converged
-_shadow(solver, R, x) = (;)
-_shadow(::BicgstabWorkspace, R, x) = (; c=_like_workspace(x, R))
+# the shadow vector D⁻¹(b - Ax₀) is Krylov.jl's initial residual under M = D⁻¹, as in PETSc
+_shadow(solver, s) = (;)
+_shadow(::_ShadowWorkspace, s) = (; c=s)
 
 @kernel function _initial_residual!(
         R, @Const(rowptr), @Const(colval), @Const(nzval), @Const(dptr), @Const(x), @Const(b))
@@ -254,14 +231,6 @@ _shadow(::BicgstabWorkspace, R, x) = (; c=_like_workspace(x, R))
         Ax += nzval[nzi]*x[colval[nzi]]
     end
     @inbounds R[i] = (b[i] - Ax)/abs(nzval[dptr[i]])
-end
-
-@kernel function _copy!(a, b)
-    i = @index(Global)
-
-    @inbounds begin
-        a[i] = b[i]  
-    end
 end
 
 ## IMPLICIT RELAXATION KERNEL 
@@ -358,38 +327,31 @@ anchor!(mesh, φ, ref, cellID=1) = (v = φ.values; v .+= convert(eltype(v), ref)
 cell_value(mesh, v, cellID) = sum(view(v, cellID:cellID))
 
 function residual(eqn, component)
-    (; A, R, Fx) = eqn.equation
+    (; A, R, Fx, diag_nz) = eqn.equation
     b = _b(eqn, component)
     values = get_values(get_phi(eqn), component)
 
     rowptr = _rowptr(A)
     colval = _colval(A)
     nzval = _nzval(A)
-    launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, values, b)
+    launch!(_scaled_residual!, length(values), R, Fx, rowptr, colval, nzval, diag_nz, values, b)
 
     return _scaled_residual(sum2(abs, identity, R, Fx)...)
 end
 
 _scaled_residual(num, den) = num / ifelse(den > eps(den), den, one(den))
 
-@kernel function _scaled_residual!(R, Fx, @Const(rowptr), @Const(colval), @Const(nzval), @Const(values), @Const(b))
+@kernel function _scaled_residual!(
+        R, Fx, @Const(rowptr), @Const(colval), @Const(nzval), @Const(dptr), @Const(values), @Const(b))
     i = @index(Global)
     Ax = zero(eltype(R))
-    Dx = zero(eltype(R))
-    xi = values[i]
-
     @inbounds for nzi ∈ rowptr[i]:(rowptr[i + 1] - 1)
-        Aij = nzval[nzi]
-        j = colval[nzi]
-        Ax += Aij * values[j]
-        if j == i
-            Dx = Aij * xi
-        end
+        Ax += nzval[nzi]*values[colval[nzi]]
     end
 
     @inbounds begin
         R[i] = b[i] - Ax
-        Fx[i] = abs(Dx)
+        Fx[i] = abs(nzval[dptr[i]]*values[i])
     end
 end
 

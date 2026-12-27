@@ -10,17 +10,17 @@ struct EddyDiffusivity{A,N,T,W<:Tuple,R}
 end
 
 """
-    eddy_diffusivity(region, nutf, Pr, Pr_t)
+    eddy_diffusivity(region, nutf, Pr, Pr_t; buffer=FaceScalarField(mesh(region)))
 
 The eddy diffusivity of heat at the faces, `α_t = ν_t/Pr_t` in `result`, updated with `eddy_diffusivity!`; zero without a
 turbulence model. Where the condition of `nut` is a wall function, the wall takes `α_t` from the thermal log law
-`T⁺ = Pr_t (u⁺ + P)`, with the Prandtl number `Pr` of the cells.
+`T⁺ = Pr_t (u⁺ + P)`, with the Prandtl number `Pr` of the cells. `buffer` may be the conductivity made from it.
 """
-eddy_diffusivity(region, nutf::ConstantScalar, Pr, Pr_t) = EddyDiffusivity(nutf, nutf, Pr_t, (), region)
-function eddy_diffusivity(region, nutf, Pr, Pr_t)
+eddy_diffusivity(region, nutf::ConstantScalar, Pr, Pr_t; buffer=nothing) = EddyDiffusivity(nutf, nutf, Pr_t, (), region)
+function eddy_diffusivity(region, nutf, Pr, Pr_t; buffer=FaceScalarField(mesh(region)))
     T = value_type(mesh(region))
     walls = map(bc -> HeatWallFunction(bc, Pr, T(Pr_t)), filter(bc -> bc isa LogLayerNut, region.numerics.boundaries.nut))
-    EddyDiffusivity(FaceScalarField(mesh(region)), nutf, T(Pr_t), walls, region)
+    EddyDiffusivity(buffer, nutf, T(Pr_t), walls, region)
 end
 
 eddy_diffusivity!(a::EddyDiffusivity{<:ConstantScalar}) = nothing

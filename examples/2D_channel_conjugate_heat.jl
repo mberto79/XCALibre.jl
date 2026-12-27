@@ -10,7 +10,7 @@ function rectangle((x0, x1), (y0, y1), nx, ny)
     edges = [line!(points, 1, 2, nx), line!(points, 3, 4, nx), line!(points, 1, 3, ny), line!(points, 2, 4, ny)]
     patches = [Patch(:left, [3]), Patch(:right, [4]), Patch(:bottom, [1]), Patch(:top, [2])]
     mesh = generate!(MeshBuilder2D(points, edges, patches, [quad(edges, [1, 2, 3, 4])]))
-    adapt(backend, XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64))
+    adapt(backend, mesh)
 end
 
 # NEW SECTION: the air

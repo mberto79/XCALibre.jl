@@ -41,7 +41,7 @@ using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, 
     face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate
-using XCALibre.Calculate: face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work
+using XCALibre.Calculate: _unfitted_faces, _in as _among, face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work
 import XCALibre.Calculate: limit!, flux!
 
 include("Equations_0_types.jl")

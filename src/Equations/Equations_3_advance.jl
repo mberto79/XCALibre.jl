@@ -14,7 +14,7 @@ extra explicit source, as in `solve!`; `buffer` the face field that takes the fl
 residual!(R, e::Equation, extra::AbstractSourceTerm...; buffer=nothing) = _residual!(R, e, extra, buffer)
 # `e` an equation, or what this reads of one by the same names
 function _residual!(R, e, extra, buffer)
-    m = mesh(e)
+    m = e.mesh
     F = isnothing(buffer) ? _face_buffer(e.unknown, m) : buffer
     _refresh!(e, m)
     terms, step = map(unmarked, filter(!_is_time, e.eqn.model.terms)), StepData(e.clock)

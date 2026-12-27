@@ -17,8 +17,8 @@ backend = USE_CUDA ? Base.invokelatest(() -> CUDA.CUDABackend()) : CPU()
 mesh = adapt(backend, mesh)
 ncells = length(mesh.cells)
 
-mdotf = FaceScalarField(mesh)
-copyto!(mdotf.values, 1e-3 .* (1 .+ 0.1 .* rand(length(mdotf.values))))
+phif = FaceScalarField(mesh)
+copyto!(phif.values, 1e-3 .* (1 .+ 0.1 .* rand(length(phif.values))))
 U = VectorField(mesh); copyto!(U.x.values, rand(ncells))
 k = ScalarField(mesh); copyto!(k.values, rand(ncells))
 gradU = Grad(U; mesh, bcs=nothing)
@@ -29,11 +29,11 @@ div_term(S, flux, phi, grad) = Divergence(S, flux, phi, grad.result)
 
 function bench(S, kind)
     if kind == :vector
-        eqn = ModelEquation(Time{SteadyState}(U) + div_term(S, mdotf, U, gradU) - Laplacian{Linear}(nueff, U) ==
+        eqn = ModelEquation(Time{SteadyState}(U) + div_term(S, phif, U, gradU) - Laplacian{Linear}(nueff, U) ==
             Source(VectorField(mesh)), VectorEquation(mesh))
         phi = U
     else
-        eqn = ModelEquation(Time{SteadyState}(k) + div_term(S, mdotf, k, gradk) - Laplacian{Linear}(nueff, k) ==
+        eqn = ModelEquation(Time{SteadyState}(k) + div_term(S, phif, k, gradk) - Laplacian{Linear}(nueff, k) ==
             Source(ScalarField(mesh)), ScalarEquation(mesh))
         phi = k
     end

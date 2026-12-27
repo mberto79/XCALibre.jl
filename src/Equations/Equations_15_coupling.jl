@@ -98,12 +98,13 @@ Assembles each equation at the current unknowns, its conditions with the values 
 assemble!(j::JointSystem) = map(s -> only(assemble!(s)), j.systems)
 
 """
-    solve!(j::JointSystem, residuals; rtol, atol, itmax)
+    solve!(j::JointSystem, residuals; rtol, itmax)
 
-Solves the assembled equations together, to the reduction `rtol` of the residual over all of them or to `atol` (in the unit of the
-unknowns, as for `SolverSetup`), by a flexible Krylov method preconditioned with the solves of each equation in turn. `residuals` are those `assemble!` returned.
+Solves the assembled equations together, to the reduction `rtol` of the residual over all of them or to the `atol` of the solver
+settings of each, by a flexible Krylov method preconditioned with the solves of each equation in turn. `residuals` are
+those `assemble!` returned.
 """
-function solve!(j::JointSystem, residuals; rtol, atol, itmax)
+function solve!(j::JointSystem, residuals; rtol, itmax)
     (; systems, start, product, rows, krylov) = j
     e₁ = first(systems).equation
     m, t0 = mesh(e₁), device_time(e₁.unknown)
@@ -112,15 +113,22 @@ function solve!(j::JointSystem, residuals; rtol, atol, itmax)
         start[k] .= φ
     end
     residual(k, e) = Base.broadcasted(-, owned(e, rhs(e)), owned(e, product[k]))
-    # the residual over the diagonal is measured by `atol`, in the unit of the unknown
-    δ₀ = joint_norm!((k, e, φ) -> Base.broadcasted(/, residual(k, e), owned(e, systems[k].diagonal)), krylov.x, j)
+    # `atol` of each measures its residual over the diagonal, in the unit of its unknown
+    joint_norm!((k, e, φ) -> Base.broadcasted(/, residual(k, e), owned(e, systems[k].diagonal)), krylov.x, j)
+    enough = minimum(eachindex(systems)) do k
+        δ = global_norm(view(krylov.x, rows[k]), m)
+        δ > 0 ? systems[k].equation.method.setup.atol/δ : oftype(δ, Inf)
+    end
     size = joint_norm!((k, e, φ) -> Base.broadcasted(*, owned(e, systems[k].diagonal), owned(e, φ)), krylov.x, j)
     ρ₀ = joint_norm!((k, e, φ) -> residual(k, e), krylov.r, j)
     F = typeof(ρ₀)
-    target = ρ₀ > 0 ? max(F(rtol), F(atol)/δ₀, 10eps(F)*size/ρ₀) : one(F)
+    target = ρ₀ > 0 ? max(F(rtol), F(enough), 10eps(F)*size/ρ₀) : one(F)
     target < 1 && condense!(j)
     iterations, reduction = flexible_solve!((z, q, r, ρ) -> sweep!(z, q, r, max(size, ρ₀)/ρ, j), krylov, m; rtol=target, itmax)
+    reduction ≤ target || @warn "the coupled solve of $(join((s.equation.name for s ∈ systems), ", ")) did not converge in $iterations iterations: " *
+        "the residual fell to $(Float64(reduction)) of its start, not $(Float64(target)): give its regions a smaller `rtol`, or `Monolithic` a larger `itmax`" maxlog=10
     foreach_equation(j) do k, e, φ
+        unstash!(_diagonal_of(systems[k], 1), _nzval(_A(e.eqn)))
         φ .= start[k]
         owned(e, φ) .+= view(krylov.x, rows[k])
         exchange!(mesh(e), φ)
@@ -141,15 +149,14 @@ foreach_equation(f, j) = foreach(k -> (e = j.systems[k].equation; f(k, e, e.unkn
 # change of the fields then crosses the interfaces in one sweep, on any mesh
 function condense!((; systems, exchange!)::JointSystem)
     equations = [s.equation for s ∈ systems]
-    for (k, e) ∈ enumerate(equations)
-        k == 1 && continue
+    for k ∈ 2:length(equations)
+        e = equations[k]
         foreach(e -> fill!(e.unknown.values, 0), equations)
         fill!(e.unknown.values, 1)
-        for i ∈ 1:k-1
+        for i ∈ (1:k-1..., k-2:-1:1...) # forward and backward substitution
             fill!(rhs(equations[i]), 0)
             exchange!(rhs(equations[i]), i, 1)
-            (; setup) = equations[i].method
-            solve!(systems[i]; setup=@set setup.rtol = oftype(setup.rtol, 1e-3)) # the answer is small beside the conductance of a face
+            solve!(systems[i]; setup=probing(equations[i].method.setup))
         end
         back, rows, D = rhs(e), row_sum(e), diagonal(e)
         fill!(e.unknown.values, 0)
@@ -160,6 +167,9 @@ function condense!((; systems, exchange!)::JointSystem)
         _update_preconditioner!(e)
     end
 end
+
+# what is left of a uniform change at an interface is small beside the conductance of its faces
+probing(setup) = (tight = @set setup.rtol = oftype(setup.rtol, 1e-3); @set tight.atol = zero(tight.atol))
 
 # z ≈ scale K⁻¹r, a solve of each equation with what those before it add, and its image q = K z
 function sweep!(z, q, r, scale, j)

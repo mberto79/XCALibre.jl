@@ -173,9 +173,9 @@ interpolate_weighted!(mesh, phif::FaceScalarField, phi, w) = face_term!(mesh, ph
 # NEW SECTION: the flux of face values
 
 """
-    flux!(mdotf, φf::FaceView[, rhof])
+    flux!(ϕ, φf::FaceView[, rhof])
 
-Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `mdotf = φf⋅S_f`
+Fills the bound face values `φf` (`interpolate!(φf)`), then the face flux `ϕ = φf⋅S_f`
 (times `rhof` when given).
 """
 flux!(phif::FaceScalarField, v::FaceView) = (interpolate!(v); flux!(v.mesh, phif, v.result, nothing, v.frame))

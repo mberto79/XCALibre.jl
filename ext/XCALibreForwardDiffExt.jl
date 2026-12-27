@@ -2,7 +2,7 @@ module XCALibreForwardDiffExt
 
 using XCALibre
 using ForwardDiff: ForwardDiff, Dual, Partials, value, partials
-import XCALibre.Equations: linear_solver, similar_system, _update_preconditioner!, solve_transpose!, adjoint_gradient
+import XCALibre.Equations: mesh, linear_solver, similar_system, _update_preconditioner!, solve_transpose!, adjoint_gradient
 import XCALibre.Solve: solve_system!, setReference!
 import XCALibre.Multithread: plain
 using LinearAlgebra: dot
@@ -75,6 +75,7 @@ function solve_system!(mesh, d::DualEqn, setup, φ, component; fresh=true, renew
 end
 
 field_norm(e, x) = global_norm(owned(e.mesh, x), e.mesh)
+mesh(d::DualEqn) = d.mesh
 is_roundoff(left, all) = left ≤ 4eps(all)
 is_roundoff(::Dual, all) = false # its own derivatives may be more
 

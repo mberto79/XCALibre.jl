@@ -64,6 +64,7 @@ function _solve_owned!(deqn::DistributedEqn{E,<:MixedPETScSolver}, result, compo
     iterations, converged
 end
 
+with_tolerances(s::MixedPETScSolver, setup) = (t = @set s.atol = Float64(setup.atol); @set t.rtol = Float64(setup.rtol))
 _inner_rtol(s::MixedPETScSolver) = max(s.rtol, Solve._attainable_rtol(MixedF32()))
 
 # one correction unless the global ‖D⁻¹(b - Ax)‖ meets target (`nothing`: the setup's own), stopping

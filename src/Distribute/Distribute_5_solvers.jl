@@ -80,10 +80,12 @@ _restore_diagonal!(deqn, k) = isnothing(deqn.diagonals) || unstash!(deqn.diagona
 
 function Solve.solve_from_zero!(mesh, deqn::DistributedEqn, setup, φ, component; fresh=true)
     fill!(φ.values, 0)
-    result = _solve_owned!(deqn, φ, component; fresh)
+    result = _solve_owned!((@set deqn.solver = with_tolerances(deqn.solver, setup)), φ, component; fresh)
     exchange!(mesh, φ)
     result
 end
+
+with_tolerances(s, setup) = pset_tolerances!(s, setup.atol, setup.rtol, nothing)
 
 # (iterations, converged) of the solve
 _solve_owned!(deqn, result, component; fresh=true, renew=fresh) = begin

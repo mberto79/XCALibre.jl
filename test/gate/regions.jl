@@ -156,6 +156,11 @@ state(sim) = [n => map(Array, XCALibre.Fields.arrays(f)) for r ∈ sim.regions f
     @test occursin("joint", read(joinpath(straight, "results", first(filter(endswith(".vtm"), readdir(joinpath(straight, "results"))))), String))
 end
 
+TB.name === :cpu && @testset "a chain of three regions solved together in any order takes three iterations: $order" for order ∈ ((:core, :joint, :shell), (:joint, :core, :shell), (:core, :shell, :joint))
+    sim = run!(layered(regions=NamedTuple{order}(layers()), coupling=Monolithic(rtol=1e-10), dt=10.0, iterations=1))
+    @test last(sim.log.core.T.solves[end]).iterations <= 3 # the elimination between regions of one row of cells is exact
+end
+
 @testset "OpenFOAM output by region is a restart source" begin
     dir = shared_dir(TB)
     a = run!(layered(output=Output(format=OpenFOAM(), every=Iterations(6)), directory=dir))

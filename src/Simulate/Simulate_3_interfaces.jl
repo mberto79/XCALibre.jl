@@ -19,7 +19,7 @@ each side takes from it. A law implements (from `XCALibre.Simulate`; import them
 - `coupled_flux(law, side, face, data)`: required. The flux per unit area through `face` into its region, as the
   equation of the region takes it: at convergence the fluxes of the two sides cancel. `flux_name(law, side)`: optional,
   its name in the balance and at a port (`:flux`), `nothing` for a field without one.
-- `implicit_exchange(law, side, face, data)`: optional. What [`Monolithic`](@ref) needs to solve the coupled field of the two
+- `implicit_exchange(law, side, face, data)`: optional. What `Monolithic` needs to solve the coupled field of the two
   regions together: `(; slope, response)`, the change of the flux `boundary_laws` gives this side with the field of the other
   (`∂q₁/∂T₂`), and that of what this side sends with the unknown of its own equation (`∂T/∂φ`, one where the field
   is the unknown). Without it the field is exchanged between the solves of the two regions.

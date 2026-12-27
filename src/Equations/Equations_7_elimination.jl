@@ -162,7 +162,7 @@ end
 
 function _coefficient!(c::Consistent, m)
     inverse_diagonal!(c.r0, m.momentum)
-    V, aP, Σa = m.momentum.mesh.cell_volume, diagonal(m.momentum), row_sum(m.momentum)
+    V, aP, Σa = mesh(m.momentum).cell_volume, diagonal(m.momentum), row_sum(m.momentum)
     r, r0 = m.r, c.r0
     @. r = Σa
     add_turned!(r, m.momentum, ConstantScalar(one(eltype(r.values))))

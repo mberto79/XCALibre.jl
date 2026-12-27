@@ -134,7 +134,6 @@ struct JointFields{S}
     exchanges::Vector{Vector{ImplicitExchange}} # into the equation of each
     system::S
     rtol::Float64
-    atol::Float64
     itmax::Int
 end
 
@@ -152,10 +151,9 @@ function joint_fields((; rtol, itmax, memory)::Monolithic, runs, places, sides)
     exchanges = [ImplicitExchange[ImplicitExchange(s, k) for s ∈ sides if s.region === region for k ∈ findall(==(n), s.names)] for (region, n) ∈ places]
     into = [-find_term(Laplacian, e.eqn.model.terms).sign for e ∈ equations] # of a flux into the region, on the right-hand side
     add!(b, k, sign) = foreach(x -> add_exchange!(b, x, sign*into[k]), exchanges[k])
-    settings = [e.method.setup for e ∈ equations]
     _launched(first(runs)) do
-        JointFields(runs, last.(places), exchanges, JointSystem(equations, add!; memory), Float64(something(rtol, minimum(s -> s.rtol, settings))),
-            Float64(minimum(s -> s.atol, settings)), itmax)
+        JointFields(runs, last.(places), exchanges, JointSystem(equations, add!; memory),
+            Float64(something(rtol, minimum(e -> e.method.setup.rtol, equations))), itmax)
     end
 end
 # whether the coupled fields of an interface can be solved together: the law has the exchange, each region a matrix
@@ -167,14 +165,14 @@ solved_equation(r, name) = (i = findfirst(e -> e isa Equation && e.unknown === r
 _solves(e) = _has_matrix(e) && e.unknown isa ScalarField && !isnothing(find_term(Laplacian, e.eqn.model.terms))
 
 # the equations about the current values, until the quantities that follow their unknowns hold them; then what reads them
-function solve_jointly!(sim, (; runs, names, exchanges, system, rtol, atol, itmax)::JointFields)
+function solve_jointly!(sim, (; runs, names, exchanges, system, rtol, itmax)::JointFields)
     sides = [x.side for xs ∈ exchanges for x ∈ xs]
     _launched(first(runs)) do
         for _ ∈ 1:20
             foreach(r -> foreach(linearise!, (r.algorithm, r.algorithm.models...)), runs)
             residuals = assemble!(system)
             foreach(xs -> foreach(linearise!, xs), exchanges)
-            solve!(system, residuals; rtol, atol, itmax)
+            solve!(system, residuals; rtol, itmax)
             holds = [solved!(m) for (r, n) ∈ zip(runs, names) for m ∈ r.algorithm.models if haskey(fields(m.params), n)]
             all(holds) && break
             send_all!(sim, sides)
@@ -183,12 +181,12 @@ function solve_jointly!(sim, (; runs, names, exchanges, system, rtol, atol, itma
     end
     foreach(_ -> send_all!(sim, sides), 1:2) # the values, then the fluxes of them
 end
-# the derived fields of the model that owns the field `name`, then of the models that read one of its fields
+# the derived fields of the model that owns the field `name`, then of the models that read it or another of its fields
 function _derive_from!(r, name)
     (; models) = r.algorithm
-    owner = only(filter(m -> haskey(fields(m.params), name), models))
-    names = keys(fields(owner.params))
-    derived!(owner)
+    owners = filter(m -> haskey(fields(m.params), name), models) # none for a field of the flow
+    names = (name, Iterators.flatten(keys(fields(m.params)) for m ∈ owners)...)
+    foreach(derived!, owners)
     foreach(m -> any(n -> registry_name(n) ∈ names, values(reads(m.params))) && derived!(m), models)
 end
 

@@ -61,7 +61,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | 0.7 | 0.8 |
 |---|---|
 | `BCs = assign(region=mesh, (U = [...], p = [...]))` | `BCs = (U = [...], p = [...])`: `Simulation` binds them |
-| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
+| `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field, with `axis=(0, 0, 1)` for the cuts of a sector; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
 | `he = [FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1)), ...]` | `T = [Dirichlet(:p, T0), ...]`: the energy equation takes its conditions, schemes and solver under `T`, and any condition of a scalar |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
 | `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |

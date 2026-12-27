@@ -27,7 +27,7 @@ Adapt.adapt_structure(to, J::FaceJump) = FaceJump(adapt(to, J.field), adapt(to, 
     ShiftJump(φ, v)
 
 What the jump of `φ v⋅x` across a connection lacks because the position `x` is not periodic: `φ_N v⋅s`, `s` the shift
-of the pair, and zero on every other face. With `p = p_rgh + ρ g⋅x` periodic, `ShiftJump(ρ, g)` lets gravity act
+of the cell across, and zero on every other face. With `p = p_rgh + ρ g⋅x` periodic, `ShiftJump(ρ, g)` lets gravity act
 along the shift.
 """
 struct ShiftJump{F,V} <: AbstractJump
@@ -107,13 +107,12 @@ _empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
 The jump of `∇J` (its field's `FaceJump`, or the jump it fits) with its non-orthogonal correction: its [`jump_flux`](@ref) adds
 `A_f k_f⋅(∇J)_f` on faces between two cells, as a `Corrected()` Laplacian does.
 """
-corrected(∇J::Grad) = CorrectedJump(_jump_of(∇J.field, ∇J), ∇J, ∇J.mesh.cells)
+corrected(∇J::Grad) = CorrectedJump(_jump_of(∇J.field, ∇J), ∇J)
 _jump_of(J::AbstractJump, ∇J) = J
 _jump_of(φ, ∇φ) = FaceJump(∇φ)
-struct CorrectedJump{J,G,C}
+struct CorrectedJump{J,G}
     jump::J
     grad::G
-    cells::C
 end
 Adapt.@adapt_structure CorrectedJump
 read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
@@ -121,13 +120,10 @@ read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 """
     jump_flux(face, J)
 
-`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part (a connection
-taking its pair's cells and distance), zero on a boundary face. A [`corrected`](@ref) jump adds its non-orthogonal
-correction on interior faces.
+`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part, zero on a
+boundary face. A [`corrected`](@ref) jump adds its non-orthogonal correction.
 """
 @inline jump_flux(face, J) = joins_cells(face) ?
     orthogonal_coefficient(face.normal, face.e, face.area, face.delta)*jump(J, face) : zero(face.area)
-@inline jump_flux(face, J::CorrectedJump) = _corrected(face, J, jump_flux(face, J.jump))
-@inline _corrected(face::OrientedFace, J, flux) =
-    joins_cells(face) ? flux + nonorthogonal_flux(getfield(face, :faces)[face.id], J.cells, J.grad, one(flux)) : flux
-@inline _corrected(face::ConnectionFace, J, flux) = flux
+@inline jump_flux(face, J::CorrectedJump) = (flux = jump_flux(face, J.jump);
+    joins_cells(face) ? flux + nonorthogonal_flux(face, J.grad, one(flux)) : flux)

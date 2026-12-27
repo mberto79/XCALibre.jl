@@ -104,7 +104,8 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
     (; nzval, rowptr, colval) = A
     (; cells, faces, cell_faces, cell_nsign, connections, boundary_cellsID, boundary_cells, boundary_cell_faces_range,
         boundary_cell_faces) = mesh
-    fluxes, scheme = filter(!_is_time, terms), ddt_scheme(find_term(Time, terms).type)
+    fluxes, (; type, phi) = filter(!_is_time, terms), find_term(Time, terms)
+    scheme, W = ddt_scheme(type), phi
     Discretise.fill_nzval!(nzval)
     foreach_cell(diag_nz) do i
         @inbounds begin
@@ -124,9 +125,11 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
             i = boundary_cellsID[f]
             if is_paired(connections.pair, f)
                 s = pair_side(connections, faces, cells, boundary_cellsID, f)
-                JP, JN = sum_jacobians(fluxes, eltype(nzval), s.face)
-                nzval[diag_nz[i]] += s.owning ? JP : -JN
-                nzval[spindex(rowptr, colval, i, other_cell(s))] += s.owning ? JN : -JP
+                j = other_cell(s)
+                JP, JN = sum_jacobians(fluxes, eltype(nzval), s.face) # in the axes of the owning side
+                Q = _state_rotation(eltype(nzval), W[i], j)
+                nzval[diag_nz[i]] += s.owning ? JP : -(Q*JN*Q')
+                nzval[spindex(rowptr, colval, i, local_index(j))] += s.owning ? JN*Q : -(Q*JP)
             else
                 J = with_condition((c, p) -> sum_jacobians(fluxes, eltype(nzval), BoundaryFace(faces, f, i, p), c, step), bcs, f)
                 isnothing(J) || (nzval[diag_nz[i]] += J)
@@ -134,6 +137,16 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
         end
     end
 end
+# the rotation of a state, the vectors among its quantities `w` turned, from the axes beyond a connection to those here
+@inline _state_rotation(::Type, w, j) = I
+@inline _state_rotation(::Type{M}, w, j::Across) where M = _rotation_blocks(M, j.rotation, w, Val(0))
+@inline _rotation_blocks(::Type{M}, R, ::Tuple{}, ::Val{r}) where {M,r} = zero(M)
+@inline function _rotation_blocks(::Type{M}, R, w::Tuple, ::Val{r}) where {M,r}
+    n = Val(length(first(w)))
+    _block_part(M, _turn_of(first(w), R), Val(r), n) + _rotation_blocks(M, R, Base.tail(w), Val(r + length(first(w))))
+end
+@inline _turn_of(q::Number, R) = one(q)
+@inline _turn_of(q::SVector, R) = R
 # Σ over the flux terms of (∂F/∂W_P, ∂F/∂W_N) at a face between two cells, and of ∂F/∂W_P at a boundary face
 @inline sum_jacobians(terms, M, face) = fold_terms(_with_jacobian, (zero(M), zero(M)), terms, face)
 @inline function sum_jacobians(terms, M, face, c, step)

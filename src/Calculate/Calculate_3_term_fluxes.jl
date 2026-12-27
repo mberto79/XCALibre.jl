@@ -23,8 +23,10 @@ NormalGradient(v::FaceView) = (m = v.mesh;
 Adapt.@adapt_structure NormalGradient
 Base.@propagate_inbounds function Base.getindex(g::NormalGradient, f::Integer)
     (; field, connections, faces, cells) = g
-    is_paired(connections.pair, f) && 
-        return diffusive_flux(one(eltype(g.gDiff)), field, pair_side(connections, faces, cells, g.boundary_cellsID, f))
+    if is_paired(connections.pair, f)
+        s = pair_side(connections, faces, cells, g.boundary_cellsID, f)
+        return (field[other_cell(s)] - field[own_cell(s)])*conductance(s.face, g.gDiff)
+    end
     P, N = faces.ownerCells[f]
     ((f <= length(g.boundary_cellsID) ? g.face_values[f] : field[N]) - field[P])*g.gDiff[f]
 end

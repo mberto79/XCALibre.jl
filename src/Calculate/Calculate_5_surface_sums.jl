@@ -81,6 +81,18 @@ function neighbour_sum!(g::G, result, mesh; op=+, init=zero) where G
         pair=side -> (i = own_cell(side); g(offset(_own_face(side), i), i, other_cell(side))))
 end
 
+"""
+    pair_sum!(g, result, mesh; op=+)
+
+`result[i] = op(result[i], g(side))` over the faces of each cell `i` on a connection, `side` the pair seen from the cell.
+"""
+function pair_sum!(g::G, result, mesh; op::O=+) where {G,O}
+    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
+    isempty(mesh.connections) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(g, nothing, mesh), op,
+        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    result
+end
+
 # NEW SECTION: cell vectors from face fluxes
 
 """

@@ -132,10 +132,9 @@ end
         face_value(scheme, OrientedFace(faces, cells, fID, 1), _face_flux(flux, fID), CellPair(phi, grad, c1, c2))
 end
 
-@inline function _scheme_pair!(fID, pfID, cID, pcID, transform, faces, cells, phif, phi, scheme, flux, grad)
-    face = ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform)
-    phif[fID] = phif[pfID] = face_value(scheme, face, _face_flux(flux, fID), CellPair(phi, grad, cID, pcID))
-end
+@inline _scheme_pair!(face, phif, phi, scheme, flux, grad) =
+    _both_faces!(phif, face, face_value(scheme, face, _face_flux(flux, face.id), CellPair(phi, grad, face.P, face.N)))
+@inline _both_faces!(φf, face, v) = (φf[face.id] = v; φf[face.partner] = v; nothing)
 
 """
     interior_face_values!(f, mesh, φf)
@@ -149,8 +148,7 @@ function interior_face_values!(f::F, mesh, φf) where F
     launch!(_interior_face_values!, length(faces) - nb, f, φf, faces, cells, nb)
     connection_loop!(_pair_face_values!, mesh, φf, f)
 end
-@inline _pair_face_values!(fID, pfID, cID, pcID, transform, faces, cells, φf, f) =
-    (φf[fID] = φf[pfID] = f(ConnectionFace(faces, cells, fID, pfID, cID, pcID, transform), fID, cID, pcID); nothing)
+@inline _pair_face_values!(face, φf, f) = _both_faces!(φf, face, f(face, face.id, face.P, face.N))
 
 @kernel inbounds=true function _interior_face_values!(f, φf, faces, cells, nb)
     i = @index(Global)

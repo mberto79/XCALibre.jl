@@ -1,5 +1,12 @@
 export update_nueff!
 
+# gravity acts the same on both sides of rotational `Periodic` patches only along their axis
+function checked_gravity(mesh, g)
+    global_any(!keeps(mesh, g), mesh) && throw(ArgumentError("the gravity $(Tuple(g)) is not along the axis of the rotational " *
+        "`Periodic` patches: the flow is not periodic"))
+    g
+end
+
 # NEW SECTION: effective viscosity
 
 # ν_eff = ν + ν_t on faces; without a turbulence model ν_t = 0

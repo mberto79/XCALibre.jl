@@ -254,6 +254,78 @@ end
     @test length(r) == length(NODES.node_coords)
 end
 
+# NEW SECTION: a part of a periodic domain against the whole, where the faces of the pairs are inside
+
+deformed(mesh, f) = (mesh.node_coords .= f.(mesh.node_coords); XCALibre.Mesh.compute_geometry!(mesh)) # no face orthogonal, no weight 1/2
+about_z(θ) = ((s, c) = sincos(θ); SMatrix{3,3}(c, s, 0, -s, c, 0, 0, 0, 1))
+twist(x) = about_z(0.4*(x[1]^2 + x[2]^2))*x + SVector(0, 0, 0.05*(x[1]^4 - 6x[1]^2*x[2]^2 + x[2]^4)) # repeats every quarter turn
+flat(f) = x -> (y = f(x); SVector(y[1], y[2], 0.0))
+ripple(x) = x + 0.04*SVector(sinpi(2x[1] + x[2]), sinpi(2x[1] + 3x[2]), 0) # and with the period 1 of x
+const TURN = Periodic(:bottom, :left; axis=(0, 0, 1))
+const QUARTERS, SHIFTS = [about_z(k*π/2) for k ∈ 0:3], [zero(SVector{3,Float64}), SVector(1.0, 0.0, 0.0)]
+# a field of each kind that repeats as the domain does
+quartic(x) = x[1]^4 - 6x[1]^2*x[2]^2 + x[2]^4
+const TURNED = (φ=x -> 1 + x[1]^2 + x[2]^2 + quartic(x) + 0.3x[3], U=x -> (1 + quartic(x))*SVector(x[1], x[2], 0) + (2 - x[1]^2)*(2 - x[2]^2)*SVector(-x[2], x[1], 0))
+const SHIFTED = (φ=x -> 2 + sinpi(2x[1])*(1 + x[2]) + x[2]^2, U=x -> SVector(1 + x[2] + cospi(2x[1])*x[2], sinpi(2x[1] + x[2]), 0))
+const PARTS = (
+    quarter=(part=deformed(test_mesh_2d(5, 5), flat(twist)), joins=[TURN], whole=deformed(test_mesh_2d(10, 10; lengths=(2.0, 2.0), origin=(-1.0, -1.0)), flat(twist)),
+        motions=[(R, zero(SVector{3,Float64})) for R ∈ QUARTERS], fields=TURNED),
+    quarter_3d=(part=deformed(test_mesh_3d(3, 3, 3), twist), joins=[TURN], whole=deformed(test_mesh_3d(6, 6, 3; lengths=(2.0, 2.0, 1.0), origin=(-1.0, -1.0, 0.0)), twist),
+        motions=[(R, zero(SVector{3,Float64})) for R ∈ QUARTERS], fields=TURNED),
+    shift=(part=deformed(test_mesh_2d(6, 5), ripple), joins=[(:left, :right)], whole=deformed(test_mesh_2d(12, 5; lengths=(2.0, 1.0)), ripple),
+        motions=[(one(SMatrix{3,3,Float64}), s) for s ∈ SHIFTS], fields=SHIFTED))
+
+# the discrete operations on the cells of `m`, the outer patches as they repeat
+function operations(tb, m, fields, motions)
+    φ, U = ScalarField(m), VectorField(m)
+    initialise!(m, φ, (x...) -> fields.φ(SVector(x))); initialise!(m, U, (x...) -> fields.U(SVector(x)))
+    joined = Tuple(Iterators.flatten(XCALibre.Mesh.connected_patches(m)))
+    pairs = [Periodic(p...) for p ∈ XCALibre.Mesh.connected_patches(m)]
+    walls = [b.name for b ∈ Array(m.boundaries) if b.name ∉ joined]
+    outward = (right=SVector(0.2, 1.0, 0.0), top=SVector(-1.0, 0.2, 0.0), left=SVector(-0.2, -1.0, 0.0), bottom=SVector(1.0, -0.2, 0.0))
+    moving(w) = w ∈ (:back, :front) ? Zerogradient(w) : length(motions) == 2 ? Dirichlet(w, [w === :top, 0.0, 0.0]) : Dirichlet(w, outward[w])
+    bcs = bind_patches((φ=[pairs; [w ∈ (:back, :front) ? Zerogradient(w) : Dirichlet(w, 1.0) for w ∈ walls]], U=[pairs; moving.(walls)]), m)
+    phif, one_f = face_flux(m, fields.U), ConstantScalar(0.3)
+    results = Any[]
+    keep(f) = push!(results, host_cells(tb, m, f))
+    for scheme ∈ (Gauss(), LeastSquares()), limiter ∈ (NoLimiter(), CellBased()), (ψ, bc) ∈ ((φ, bcs.φ), (U, bcs.U))
+        g = Grad(ψ; mesh=m, scheme, limiter, bcs=bc); grad!(g); keep(g.result)
+    end
+    tight = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), rtol=1e-13, atol=1e-15)
+    schemes = Schemes(divergence=LinearUpwind(), limiter=CellBased())
+    kw = (; mesh=m, solver=tight, relaxation=nothing)
+    solve!(Equation(Divergence(phif, φ) - Laplacian(one_f, φ) == Source(ConstantScalar(1.0)); name=:φ, bcs=bcs.φ, schemes, kw...)); keep(φ)
+    u_eqn = Equation(Divergence(phif, U) - ViscousStress(one_f, U) + Si(ConstantScalar(5.0), U) == Source(ConstantVector(0.0, 0.0, 0.0)); name=:U, bcs=bcs.U, schemes, kw...)
+    A, AU, H = XCALibre.Equations.AssembledSystem(u_eqn), VectorField(m), VectorField(m)
+    XCALibre.Equations.assemble!(A); XCALibre.Equations.product!(AU, A, U); keep(AU)
+    H!(H, u_eqn); keep(H)
+    foreach(_ -> solve!(u_eqn), 1:40); keep(U) # the part of a turn the matrix does not hold, and the deferred terms, converge
+    ∇U = Grad(U; mesh=m, bcs=bcs.U, buffer=FaceVectorField(m)); grad!(∇U)
+    w, μ = ScalarField(m), ScalarField(m)
+    initialise!(m, μ, (x...) -> 1 + x[1]^2 + x[2]^2)
+    length(motions) == 2 && fill!(μ.values, 2.0)
+    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, ∇U.buffer, phif, bcs.U, 0.0); keep(w)
+    y = ScalarField(m)
+    wall_distance!(MeshWave(), y, m, Tuple(filter(∉((:back, :front)), walls)), Configuration(solvers=(y=tight,), schemes=(y=Schemes(),), boundaries=(;))); keep(y)
+    nodes, ranges = Array(m.cell_nodes), Array(m.cell_nodes_range)
+    for (ψ, mean) ∈ ((φ, ScalarField(m)), (U, VectorField(m)), (∇U.result, TensorField(m))) # over the nodes of each cell
+        v = NodeView(ψ; mesh=m); interpolate!(v)
+        foreach((c, n) -> (n = Array(n); copyto!(c, [sum(n[j] for j ∈ @view nodes[r])/length(r) for r ∈ ranges])), XCALibre.Fields.arrays(mean), XCALibre.Fields.arrays(v.result))
+        keep(mean)
+    end
+    results
+end
+
+@testset "periodic pairs are faces of the whole domain: $name" for (name, (; part, joins, whole, motions, fields)) ∈ pairs(PARTS)
+    ours = on_backend(tb -> operations(tb, backend_mesh(tb, part; periodic_patches=joins), fields, motions); rtol=1e-9)
+    TB.name === :cpu || continue
+    all_of_it = operations(SERIAL, name === :shift ? connect(whole, joins) : whole, fields, motions)
+    copies = [[argmin(j -> norm(whole.cell_centre[j] - (R*x + s)), eachindex(whole.cells)) for x ∈ part.cell_centre] for (R, s) ∈ motions]
+    for (a, b) ∈ zip(ours, all_of_it), (cells, (R, _)) ∈ zip(copies, motions)
+        @test maxdiff(XCALibre.Mesh.rotate.(Ref(R), a), b[cells]) < 1e-10*scale(a)
+    end
+end
+
 # A and b of Divergence(scheme, ...) on a uniform-flux quad mesh with a gradient of φ (host)
 const STEP = test_mesh_2d(16, 16)
 function steady_matrix(scheme, bcs, φ=ScalarField(STEP); limiter=NoLimiter())
@@ -839,8 +911,8 @@ if TB.name === :cpu
         ∇ₙ = NormalGradient(bare)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)
-            Δ = norm(cells[N].centre - only(unique(c.transform)).distance - cells[P].centre)
-            ∇ₙ[f] == -∇ₙ[pf] ≈ (φ[N] - φ[P])*faces[f].area/(abs(faces[f].normal⋅faces[f].e)*Δ)
+            d = cells[N].centre - only(unique(c.transform)).distance - cells[P].centre
+            ∇ₙ[f] == -∇ₙ[pf] ≈ (φ[N] - φ[P])*faces[f].area/(faces[f].normal⋅d)
         end
         up = face_flux(QUADP, _ -> SVector(0.0, 1.0, 0.0))
         XCALibre.ModelPhysics.kinetic_face!(QUADP, Kf, k, φ, nothing, up, Upwind())

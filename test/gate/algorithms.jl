@@ -84,6 +84,38 @@ if !is_distributed(TB)
     end
 end
 
+# a box stirred by a force that repeats every quarter turn, whole or a quarter of it with a rotational `Periodic`
+about_z(θ) = ((s, c) = sincos(θ); SMatrix{3,3}(c, s, 0, -s, c, 0, 0, 0, 1))
+twisted(mesh) = (mesh.node_coords .= [about_z(0.4*(x[1]^2 + x[2]^2))*x for x ∈ mesh.node_coords]; compute_geometry!(mesh))
+const QUARTER, BOX = twisted(test_mesh_2d(6, 6)), twisted(test_mesh_2d(12, 12; lengths=(2.0, 2.0), origin=(-1.0, -1.0)))
+stir(x, t) = (3 + 2*(x[1]^4 - 6x[1]^2*x[2]^2 + x[2]^4))*SVector(-x[2], x[1], 0.0)
+function stirred(tb, quarter, algorithm, time)
+    turn, gas = Periodic(:bottom, :left; axis=(0, 0, 1)), algorithm isa Godunov
+    m = backend_mesh(tb, quarter ? QUARTER : BOX; periodic_patches=quarter ? [turn] : [])
+    on(bc) = quarter ? [bc(:right), bc(:top), turn] : bc.([:right, :top, :left, :bottom])
+    model = gas ? Physics(flow=Compressible(), material=IdealGas(cp=3.5, gamma=1.4, nu=0.02, kappa=PrandtlNumber(0.7)), energy=TotalEnergy(), sources=(rhoU=(stir,),), domain=m) :
+        Physics(flow=Incompressible(), material=Newtonian(nu=0.05), sources=(U=(stir,),), domain=m)
+    boundaries = (U=on(w -> Wall(w, [0.0, 0.0, 0.0])), p=on(Zerogradient), (gas ? (T=on(w -> Dirichlet(w, 0.8)),) : (;))...)
+    schemes = (default=Schemes(), (gas ? (;) : (U=Schemes(divergence=LinearUpwind()),))...)
+    solvers = gas ? (W=tight12(Bicgstab()),) : (U=SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), relax=time isa Steady ? 0.8 : 1.0, rtol=1e-12), p=tight12(Cg()))
+    sim = run!(Simulation(model, Configuration(; algorithm, solvers, schemes, boundaries, initial=(U=[0.0, 0.0, 0.0], p=gas ? 1/1.4 : 0.0, (gas ? (T=1/1.4,) : (;))...)); time, output=nothing))
+    p = host_cells(tb, m, sim[:p])
+    host_cells(tb, m, sim[:U]), p .- sum(p .* Array((quarter ? QUARTER : BOX).cell_volume))/sum((quarter ? QUARTER : BOX).cell_volume)
+end
+@testset "a quarter of a stirred box is the whole box: $(nameof(typeof(algorithm)))" for (algorithm, time, tol) ∈ on_device((
+        (SIMPLEC(pref=0.0), Steady(iterations=600, stop_when=Converged(1e-9)), 1e-7),
+        (PISO(pref=0.0), Transient(BDF2(); dt=0.01, iterations=5, outer_loops=4), 1e-5),
+        (Godunov(flux=HLLC()), Transient(BDF2(); dt=0.1, iterations=3, outer_loops=2), 1e-9)), [1, 3])
+    U, p = on_backend(tb -> stirred(tb, true, algorithm, time); rtol=1e-6)
+    if TB.name === :cpu
+        Uw, pw = stirred(SERIAL, false, algorithm, time)
+        for R ∈ (about_z(k*π/2) for k ∈ 0:3)
+            cells = [argmin(j -> norm(BOX.cell_centre[j] - R*x), eachindex(BOX.cells)) for x ∈ QUARTER.cell_centre]
+            @test maxdiff(Ref(R) .* U, Uw[cells]) < tol*scale(U) && maxdiff(p, pw[cells]) < tol*scale(p)
+        end
+    end
+end
+
 # multiphase and film properties are maths: cpu only (the vof, mixture and film fingerprints show the device matches)
 if TB.name === :cpu
     # the pressure equation's face coefficient of a periodic pair is one value, as its face flux is

@@ -129,8 +129,20 @@ function H!(H, eqn::Equation)
     foreach_cell(H) do i
         H[i] = (b[i] - ΣN[i])*inv(aP[i])
     end
+    add_turned!(H, eqn, eqn.unknown, i -> -inv(aP[i]))
     exchange!(eqn.mesh, H)
 end
+
+"""
+    add_turned!(y, eqn, φ, scale=one)
+
+Adds `scale(i) Σ_N a_N φ_N` over the connections that turn, the part of the vectors `φ` beyond them that the matrix of `eqn`
+does not hold, as `neighbour_sum(eqn, φ)` gives the rest. Nothing on other meshes and for a scalar.
+"""
+add_turned!(y, eqn::Equation, φ, scale=i -> true) = _add_turned!(turned_pairs(eqn.eqn.equation), y, φ, scale, eqn.mesh)
+_add_turned!(::Nothing, args...) = nothing
+_add_turned!((; coefficient)::TurnedPairs, y, φ, scale, mesh) =
+    pair_sum!(s -> scale(own_cell(s))*coefficient[_own_face(s)]*explicit_share(φ, other_cell(s)), y, mesh)
 
 # NEW SECTION: the consistent coefficient of SIMPLEC
 
@@ -152,8 +164,10 @@ function _coefficient!(c::Consistent, m)
     inverse_diagonal!(c.r0, m.momentum)
     V, aP, Σa = m.momentum.mesh.cell_volume, diagonal(m.momentum), row_sum(m.momentum)
     r, r0 = m.r, c.r0
+    @. r = Σa
+    add_turned!(r, m.momentum, ConstantScalar(one(eltype(r.values))))
     foreach_cell(r) do i
-        s = Σa[i]
+        s = r[i]
         r[i] = s > aP[i]/1000 ? V[i]/s : r0[i] # a row whose sum is not clearly positive keeps r₀
     end
     exchange!(m.momentum.mesh, r)

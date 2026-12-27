@@ -1,5 +1,6 @@
 using XCALibre.ModelFramework: UNIT_BIND, UnitBind, units, warn_mixed_temperatures
 using ScopedValues: with
+using XCALibre.Mesh: PatchPair, turns
 using XCALibre.Driver: default_algorithm, Output, accepts, supports, pseudo_time, built_on, writes, restart_flux
 using XCALibre.TimeIntegration: AbstractRunTime, first_step, marching
 using XCALibre.Simulate: output!, field_units, Region, Settings, case_name
@@ -315,9 +316,10 @@ _declared_output(m) = ()
 # the model on its domain with the periodic pairs of `boundaries` connected (a domain connecting them already kept)
 function _connected(m::Physics, boundaries)
     pairs = unique(p -> minmax(p.patch1, p.patch2),
-        [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa Discretise.PeriodicPair])
-    (isempty(pairs) || issetequal([minmax(p.patch1, p.patch2) for p ∈ pairs], [minmax(p...) for p ∈ connected_patches(m.domain)])) && return m
-    domain = connect(m.domain, [(p.patch1, p.patch2, p.tol) for p ∈ pairs])
+        [p for bcs ∈ values(boundaries) if bcs isa AbstractVector for p ∈ bcs if p isa PatchPair])
+    (isempty(pairs) || issetequal([minmax(p.patch1, p.patch2) for p ∈ pairs], [minmax(p...) for p ∈ connected_patches(m.domain)]) &&
+        turns(m.domain) >= any(p -> !isnothing(p.axis), pairs)) && return m
+    domain = connect(m.domain, pairs)
     _on_domain(m, domain)
 end
 _on_domain(m::Physics, domain) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, m.models, domain)

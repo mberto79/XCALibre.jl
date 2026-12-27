@@ -18,7 +18,7 @@ using SparseMatricesCSR
 using XCALibre.Multithread
 using XCALibre.Simulate: moving_frame, on_geometry!, cell_view!, old, restart_data!, share!, lookup, region_mesh
 using XCALibre.Mesh
-using XCALibre.Mesh: refuse_derivatives
+using XCALibre.Mesh: refuse_derivatives, keeps
 using XCALibre.Fields
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework

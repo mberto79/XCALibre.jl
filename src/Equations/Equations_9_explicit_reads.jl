@@ -1,11 +1,13 @@
 # NEW SECTION: what an equation of an algorithm asks of the time scheme beyond its Time term
 
 # A second-order scheme starts what the terms read explicitly (flux, diffusivity, gradient) on the line through its last
-# values; an unknown without a Time term (incompressible pressure) is a constraint and holds where the scheme solves
+# values, and so an unknown read across a connection that turns; one without a Time term (incompressible pressure) is a
+# constraint and holds where the scheme solves
 function step_quantities!(h::TimeHistory, e::Equation)
     t = e.levels.term
     isnothing(t) && return e.unknown isa AbstractScalarField ? held!(h, e.unknown) : nothing
     ddt_scheme(t.type) isa Increment && return nothing # recomputed within the pass
+    _has_matrix(e) && !isnothing(turned_pairs(e.eqn.equation)) && extrapolated!(h, e.unknown)
     foreach(t -> _explicit_reads!(h, t), e.eqn.model.terms)
 end
 _explicit_reads!(h, t) = nothing

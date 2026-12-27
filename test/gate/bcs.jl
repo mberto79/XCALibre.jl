@@ -205,7 +205,7 @@ if TB.name === :cpu
         m = test_mesh_2d(2, 2)
         U, p = VectorField(m), ScalarField(m)
         patches(bcs) = Tuple(XCALibre.Discretise.bind_patches(bcs, m))
-        su = specialise(patches([Wall(:left), Wall(:right, [1, 0, 0]), Dirichlet(:bottom, 0), Zerogradient(:top)]), U, m, :U)
+        su = specialise(patches([Wall(:left), Wall(:right, (1, 0, 0)), Dirichlet(:bottom, 0), Zerogradient(:top)]), U, m, :U)
         @test su[1].value === SVector(0.0, 0.0, 0.0) && su[2].value === SVector(1.0, 0.0, 0.0) && su[3].value === SVector(0.0, 0.0, 0.0)
         @test boundary_law(su[1], nothing, nothing, nothing) isa Value
         @test specialise(su, U, m, :U) === su

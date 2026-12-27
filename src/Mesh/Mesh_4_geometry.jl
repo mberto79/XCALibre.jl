@@ -127,6 +127,7 @@ function compute_geometry!(mesh::Union{Mesh2,Mesh3})
         weight, delta, e = weight_delta_e(face.centre - C1, face.centre - C2, C2 - C1, face.normal)
         faces[fID] = _face(face, face.centre, face.normal, e, face.area, delta, weight)
     end
+    update_shifts!(mesh)
     update_face_gDiff!(mesh)
 end
 

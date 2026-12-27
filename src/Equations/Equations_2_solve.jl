@@ -75,12 +75,19 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     U = e.unknown
     _assemble!(e, extra)
     results = _finish_components(e.method.seam, e, _components!(e, U, Val(length(e.stats))))
+    _remove_turned!(e)
     foreach(s -> _remove_source!(e, s), extra)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
     stats
 end
+
+# what the solve of each component took on its right-hand side for the others beyond a connection that turns
+_remove_turned!(e) = _remove_turned!(turned_pairs(e.eqn.equation), e)
+_remove_turned!(::Nothing, e) = nothing
+_remove_turned!((; rest), e) =
+    foreach((b, r) -> pair_sum!(s -> -r[_own_face(s)], b, e.mesh), arrays(rhs(e)), rest)
 
 _component!(e, φ, dir, first) = (_component_system!(e, φ, dir, first); _component_solve!(e.method.seam, e, φ, dir))
 
@@ -264,11 +271,8 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     something(v, F[f])
 end
 @inline _with_solved_flux(F, t, face, gDiff) = _with_face_flux(F, t, face, gDiff)
-@inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::OrientedFace, gDiff)
-    f, P, N, φ = face.id, face.P, face.N, t.phi
-    _add_flux(F + t.sign*(t.flux[f]*gDiff[f]*(φ[N] - φ[P])),
-        scaled(t.sign, _assembled_sum(t.grad, t, getfield(face, :cells), getfield(face, :faces), f)))
-end
+@inline _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face, gDiff) = _add_flux(
+    F + t.sign*(t.flux[face.id]*conductance(face, gDiff)*(t.phi[face.N] - t.phi[face.P])), scaled(t.sign, _assembled_sum(t.grad, t, face)))
 @inline _with_solved_flux(F, t, face::BoundaryFace, at) = F + law_flux((t,), t.phi[face.cell], at.bc, at.law, face)
 @inline function _with_solved_flux(F, t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, face::BoundaryFace, at)
     F = _add_flux(F, boundary_flux(at.law, face, t.sign, t.flux[face.index], t.phi[face.cell], at.previous, at.lagged))

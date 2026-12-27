@@ -19,7 +19,7 @@ _lsq_geometry(mesh, region) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_g
 function _lsq_geometry!(G, mesh)
     (; cells, faces) = mesh
     boundary(f, s, i, j) = _lsq_square(faces.centre[f] - cells.centre[i])
-    pair(side) = _lsq_square(side.face.dPN)
+    pair(side) = to_side(side, _lsq_square(side.face.dPN))
     surface_sum!((f, s, i, j) -> _lsq_square(cells.centre[j] - cells.centre[i]), G, mesh; boundary, pair)
     foreach_cell(i -> G[i] = _lsq_inverse(G[i]), G)
     G
@@ -47,7 +47,7 @@ function _least_squares!(grad, J, skip=())
         t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i])
         _in(f, skip) ? zero(t) : t
     end
-    pair(side) = _lsq_term(jump(J, side.face), side.face.dPN) # J d is the same from either side
+    pair(side) = to_side(side, _lsq_term(jump(J, side.face), side.face.dPN)) # J d is the same from either side
     surface_sum!(result, mesh; boundary, pair) do f, s, i, j
         _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i])
     end

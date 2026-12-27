@@ -31,6 +31,7 @@ function assemble!(s::AssembledSystem, extra...; reference=nothing)
         stash!(_diagonal_of(s, k), _nzval(_A(e.eqn)))
         residual(e.method.seam, dir)
     end
+    _remove_turned!(e)
     mesh = e.mesh
     D = map(d -> owned(mesh, d), arrays(s.diagonal)[eachindex(residuals)])
     s.uniform = length(D) == 1 || !global_any(any(d -> mapreduce(!=, |, d, D[1]), Base.tail(D)), mesh)
@@ -44,7 +45,7 @@ end
 
 `y = A φ`, `A` the matrix of `s`, or of a scalar equation as it is assembled now, and `φ` a field like its unknown with current ghost cells.
 """
-product!(y, s::AssembledSystem, φ) = _product!(y, neighbour_sum(s.equation, φ), s.diagonal, φ)
+product!(y, s::AssembledSystem, φ) = (_product!(y, neighbour_sum(s.equation, φ), s.diagonal, φ); add_turned!(y, s.equation, φ))
 product!(y, e::Equation{<:AbstractScalarField}, φ) = _product!(y, neighbour_sum(e, φ), diagonal(e), φ)
 _product!(y, ΣN, D, φ) = foreach_cell(i -> @inbounds(y[i] = ΣN[i] + D[i] .* φ[i]), y)
 

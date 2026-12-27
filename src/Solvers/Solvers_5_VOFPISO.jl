@@ -55,9 +55,9 @@ function setup(algorithm::VOFPISO, state)
     (; U, Uf, p, alpha, alphaf, p_rgh, p_rghf, phif, mdotf, gh, ghf) = model.flow
     (; rho, nu) = model.material
     flow = params(model.flow)
-    g = flow.gravity
-    ρ1, ρ2 = map(phase -> phase.rho, values(params(model.material).phases)) # alpha is the fraction of the first phase
     mesh = model.domain
+    g = checked_gravity(mesh, flow.gravity)
+    ρ1, ρ2 = map(phase -> phase.rho, values(params(model.material).phases)) # alpha is the fraction of the first phase
     TF = value_type(mesh)
 
     ∇p_rgh, gradU = bind!(region, grad(p_rgh; buffer=p_rghf)), velocity_gradient(region, model.flow)

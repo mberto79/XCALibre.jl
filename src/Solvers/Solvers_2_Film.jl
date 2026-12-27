@@ -90,7 +90,7 @@ function setup(algorithm::FilmPISO, state)
     gravityTangent = VectorField(mesh)
     gNormalf = FaceScalarField(mesh)
 
-    on_geometry!(state.region, () -> film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, coeffs.gravity))
+    on_geometry!(state.region, () -> film_geometry!(mesh, surfaceNormal, gravityTangent, gNormalf, checked_gravity(mesh, coeffs.gravity)))
 
     mesh_boundaries = get_boundaries(mesh.boundaries)
     wetting_BCs = [

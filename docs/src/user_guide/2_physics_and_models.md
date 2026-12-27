@@ -583,7 +583,18 @@ U = [Periodic(:top, :bottom), Dirichlet(:inlet, velocity), ...]
 
 - `:top` and `:bottom` are the names of the two patches of the pair
 
-The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, on CPU, GPU and distributed meshes. Gravity may act along the shift of the pair (`VOF`, `DriftFlux`). Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`.
+With an axis the second patch is the first one turned about it: the two cuts of a sector of a machine or a pipe.
+
+```julia
+cuts = Periodic(:cut1, :cut2; axis=(0, 0, 1)) # through the origin, or `origin=(x, y, z)`
+U = [cuts, Dirichlet(:inlet, velocity), ...]
+```
+
+The shift, or the angle, is taken from the patches. A turn may include a shift along the axis (a screw). Vectors and tensors turn with the flow through the pair; give inflow and wall conditions that repeat with the sector, such as `RotatingWall`. `examples/2D_taylor_couette_sector.jl` compares a sector with the exact flow.
+
+The mesh holds the matched faces as connections, and every operator treats a pair as one interior face, with its skewness and non-orthogonal correction, on CPU, GPU and distributed meshes. Scalars, and the velocity of a translation, are implicit across the pair. Across a turn the velocity components couple: the block solve of an implicit `Godunov` takes this into its matrix, the other algorithms take part of it at the last iterate, which their iterations converge. Gravity may act along the shift of a pair (`VOF`, `DriftFlux`), and along the axis of a turn.
+
+Operators used outside a simulation need the connected mesh, `mesh = connect(mesh, [(:top, :bottom)])`; a distributed one is connected by `distribute(...; periodic_patches=[(:top, :bottom)])`. Both take `Periodic(...; axis)` in place of the names.
 
 ### `AbstractWallFunction` conditions
 

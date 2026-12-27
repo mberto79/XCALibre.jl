@@ -123,8 +123,43 @@ end
 function joined(n, pairs)
     root = collect(1:n)
     find(a) = root[a] == a ? a : (root[a] = find(root[a]))
-    foreach(((a, b),) -> root[find(a)] = find(b), pairs)
+    foreach(((a, b, _...),) -> root[find(a)] = find(b), pairs)
     find.(1:n)
+end
+
+# the rotation of each item of `links`, (a, b, R) with R from the axes of a to those of b, to the axes of `root[a]`, the item
+# standing for it, and, by root, the turn whose four powers average a value over the copies of a sector that meet at the axis,
+# where the links do not close
+function turns_to_root(root, links::Vector{Tuple{Int,Int,M}}) where M
+    next = Dict{Int,Vector{Tuple{Int,M}}}()
+    for (a, b, R) ∈ links
+        push!(get!(next, a, Tuple{Int,M}[]), (b, R'))
+        push!(get!(next, b, Tuple{Int,M}[]), (a, R))
+    end
+    to_root, quarter, seen = fill(one(M), length(root)), fill(one(M), length(root)), falses(length(root))
+    for r ∈ unique(root[a] for a ∈ keys(next))
+        seen[r], todo = true, [r]
+        while !isempty(todo)
+            a = pop!(todo)
+            for (b, R) ∈ next[a]
+                Q = to_root[a]*R
+                if !seen[b]
+                    seen[b], to_root[b] = true, Q
+                    push!(todo, b)
+                elseif norm(Q - to_root[b]) > 1e-4
+                    quarter[r] = _quarter_turn(Q*to_root[b]')
+                end
+            end
+        end
+    end
+    to_root, quarter
+end
+# a vector or tensor averaged over the powers of the rotation L is that over a quarter turn about its axis n, unless L is a
+# half turn: L + Lᵀ - (tr L - 1) I = 2(1 - cos θ) n nᵀ
+function _quarter_turn(L::SMatrix{3,3,F}) where F
+    tr(L) < -1 + 1e-4 && return L
+    N = L + L' - (tr(L) - 1)*I
+    SMatrix{3,3,F}(_rotation(normalize(SVector{3,Float64}(N[:, argmax(diag(N))])), pi/2))
 end
 
 _like(::Array, x::Array) = x

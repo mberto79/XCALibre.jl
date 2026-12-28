@@ -22,7 +22,7 @@ model = Physics(flow = Incompressible(), material = Newtonian(nu = nu), domain =
 
 cuts = Periodic(:cut1, :cut2; axis = (0, 0, 1))
 boundaries = (
-    U = [cuts, RotatingWall(:inner; omega, centre = (0, 0, 0), axis = (0, 0, 1)), Wall(:outer, (0, 0, 0))],
+    U = [cuts, RotatingWall(:inner; omega, origin = (0, 0, 0), axis = (0, 0, 1)), Wall(:outer, (0, 0, 0))],
     p = [cuts, Wall(:inner), Wall(:outer)]
 )
 

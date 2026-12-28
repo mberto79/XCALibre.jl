@@ -15,6 +15,7 @@ const CONVENTION_RULES = (
     periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
     solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, field broadcast, `foreach_cell`/`foreach_face`); add the missing generic operation to the framework",
     mesh_traversal = "mesh connectivity (`ownerCells`, `cell_faces`, `cell_neighbours`, boundary cell tables) in solver or model code: use a framework operation over faces or cells",
+    mesh_interpolation = "`interpolate!` given a mesh in solver or model code: give the region, which holds the conditions and the time",
     case_name = "function named after a case (`_internal`, `_boundary`, `kernel`, `2D`, `3D`): one generic operation that dispatches on the kind",
     matrix_leak = "sparse-matrix internals (`nzval`, `rowval`, `rowptr`, `colval`) outside src/Solve, src/Discretise, src/Equations, src/ModelFramework: use or add a matrix operation there",
     io_leak = "file-system call (`open`, `mkpath`, `isfile`, `readdir`, ...) outside src/IOFormats, src/Driver and the mesh readers: use or add an IO operation there",
@@ -25,7 +26,7 @@ const CONVENTION_RULES = (
 
 # rules checked only in files under one of these directories
 const _SOLVER_DIRS = ("Solvers", "ModelPhysics")
-const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, mesh_traversal = _SOLVER_DIRS)
+const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, mesh_traversal = _SOLVER_DIRS, mesh_interpolation = _SOLVER_DIRS)
 # rules checked only outside the home of their concern
 const _RULE_HOMES = (matrix_leak = ("Solve", "Discretise", "Equations", "ModelFramework"),
     io_leak = ("IOFormats", "Driver", "FoamMesh", "UNV2", "UNV3"), geometry_leak = ("Mesh",))
@@ -120,6 +121,7 @@ function _rule(e::Expr)
         e.args[1] === :Dict && length(e.args) == 1 && return :untyped_lookup
         e.args[1] ∈ _FILE_CALLS && return :io_leak
         e.args[1] === :cross && return :geometry_leak
+        e.args[1] === :interpolate! && length(e.args) > 2 && _is_mesh(e.args[2]) && return :mesh_interpolation
     end
     e.head === :. && length(e.args) == 2 && e.args[2] isa QuoteNode && e.args[2].value ∈ _MATRIX_INTERNALS && return :matrix_leak
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read
@@ -131,6 +133,7 @@ function _rule(e::Expr)
     nothing
 end
 
+_is_mesh(a) = a ∈ (:mesh, :domain) || a isa Expr && (a.head === :. ? a.args[2] ∈ (QuoteNode(:mesh), QuoteNode(:domain)) : a.head === :call && a.args[1] === :mesh)
 _is_index(a) = a isa Expr && a.head === :macrocall && a.args[1] === Symbol("@index")
 _index_bound_alone(e) = e.head === :(=) && _is_index(e.args[2]) &&
     (e.args[1] isa Symbol || e.args[1] isa Expr && e.args[1].head === :tuple && all(a -> a isa Symbol, e.args[1].args))

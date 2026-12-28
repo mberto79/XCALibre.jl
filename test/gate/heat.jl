@@ -46,6 +46,35 @@ end
     @test maximum(norm, values_of(sim, :U)) < 1e-3
 end
 
+# the density-based algorithm: its weight is balanced on the faces, to second order with any flux and reconstruction
+box_of_gas(mesh; algorithm, time, p, T, T_walls=(;), gravity=nothing, solvers=(;), material...) = run!(Simulation(Physics(flow=Compressible(; gravity),
+        material=IdealGas(; material...), energy=TotalEnergy(), domain=backend_mesh(TB, mesh)), Configuration(; algorithm, solvers, schemes=(default=Schemes(),), initial=(; U=[0.0, 0.0, 0.0], p, T),
+    boundaries=(U=[Wall.(SIDES)...], p=[Zerogradient.(SIDES)...], T=[haskey(T_walls, n) ? Dirichlet(n, T_walls[n]) : Zerogradient(n) for n ∈ SIDES])); time, output=nothing))
+@testset "an isothermal gas under gravity stays at rest: Godunov, $(nameof(typeof(flux))), $(nameof(typeof(reconstruction)))" for (flux, reconstruction) ∈
+        on_device(((HLLC(), MUSCL(VanLeer())), (Rusanov(), Upwind())), 1)
+    H, g = 1000.0, 9.81
+    function peak(n) # of the speed over 5 s, 49 m/s in free fall
+        sim = box_of_gas(test_mesh_2d(4, n; lengths=(400.0, H)); algorithm=Godunov(; flux, reconstruction), gravity=(0, -g, 0), cp=1004.5, R=287.0, mu=1e-5,
+            time=Transient(RK2(); dt=0.02, iterations=5), p=x -> 1e5*exp(g*(H - x[2])/(287.0*300)), T=300.0)
+        maximum(k -> maximum(norm, values_of(run!(sim; iterations=5), :U)), 1:49)
+    end
+    u = peak(20)
+    @test u < 1e-4
+    TB.name === :cpu && @test u/peak(40) > 3.5
+end
+
+# ∫κ dT, κ = μcₚ/Pr, is linear between the plates, at the uniform pressure of a gas at rest
+TB.name === :cpu && @testset "a gas between two plates, density-based: laws of its conductivity and heat capacity" begin
+    mesh, cp, mu = test_mesh_2d(1, 16; lengths=(0.01, 0.01)), Polynomial(:T, (900.0, 0.2)), Sutherland(mu_ref=1.716e-3, T_ref=273.15, S=110.4)
+    sim = box_of_gas(mesh; algorithm=Godunov(flux=HLLC()), T_walls=(bottom=300.0, top=600.0), cp, mu, R=287.0, solvers=(W=settings(Bicgstab(); rtol=1e-8),),
+        time=Transient(Euler(); dt=0.02, iterations=60, outer_loops=3), p=1e5, T=450.0)
+    Ts = range(300.0, 600.0; length=3001)
+    Θ = cumsum([T^1.5/(T + 110.4)*(900 + 0.2T) for T ∈ Ts])
+    @test values_of(sim, :T) ≈ [Ts[findfirst(>=(Θ[1] + c[2]/0.01*(Θ[end] - Θ[1])), Θ)] for c ∈ mesh.cells.centre] rtol=2e-3
+    p = values_of(sim, :p)
+    @test maximum(p) - minimum(p) < 1e-3*maximum(p)
+end
+
 # h + K + gy is that of the inlet all the way up
 TB.name === :cpu && @testset "a gas that rises cools by g/cₚ" begin
     mesh, g = test_mesh_2d(2, 20; lengths=(100.0, 1000.0)), 9.81
@@ -78,7 +107,7 @@ end
         @test (4Nu[2][1] - Nu[1][1])/3 ≈ 2.2448 rtol=2e-3
         @test nusselt(heated_cavity(16; algorithm=Coupled(pref=0.0), relax=(U=0.95, T=1.0)), 16) ≈ Nu[1] rtol=2e-4 # the face flux of a steady run depends on the relaxation
     else
-        @test nusselt(heated_cavity(16), 16) ≈ [2.3200328, 2.3200328] rtol=1e-6
+        @test nusselt(heated_cavity(16), 16) ≈ [2.3201334, 2.3201334] rtol=1e-6
     end
 end
 

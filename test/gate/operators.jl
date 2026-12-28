@@ -209,7 +209,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     s = stress_source(nuf, gradU, BCs, t)
     sc = stress_source(nuf, gradU, BCs, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
+    XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, gradU), gradU, mdotf)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; origin=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -304,7 +304,7 @@ function operations(tb, m, fields, motions)
     w, μ = ScalarField(m), ScalarField(m)
     initialise!(m, μ, (x...) -> 1 + x[1]^2 + x[2]^2)
     length(motions) == 2 && fill!(μ.values, 2.0)
-    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, ∇U.buffer, phif, bcs.U, 0.0); keep(w)
+    XCALibre.ModelPhysics.viscous_work!(w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, phif); keep(w)
     y = ScalarField(m)
     wall_distance!(MeshWave(), y, m, Tuple(filter(∉((:back, :front)), walls)), Configuration(solvers=(y=tight,), schemes=(y=Schemes(),), boundaries=(;))); keep(y)
     nodes, ranges = Array(m.cell_nodes), Array(m.cell_nodes_range)
@@ -854,7 +854,7 @@ if TB.name === :cpu
         pair = Tuple(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), Periodic(:bottom, :top)],), QUADP).U[3:4])
         U = VectorField(QUAD); initialise!(QUAD, U, Uwave)
         grads = map((QUADP, QUAD)) do m # with the pairs and without
-            g = Grad(U; mesh=m, bcs=Prefilled())
+            g = Grad(U; mesh=m, bcs=m === QUADP ? pair : (), buffer=FaceVectorField(m))
             foreach(i -> ((x, y, _) = m.cells[i].centre; g.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(m.cells))
             g
         end
@@ -864,12 +864,12 @@ if TB.name === :cpu
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing)))
-        wk(g, bcs) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(g.mesh, w, work_stress(nuf, nuc, g), g, FaceVectorField(QUAD), mdotf, bcs, 0.0); w.values)
+        wk(g) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, g), g, mdotf); w.values)
         paired, inside = grads
         @test conservative(st(paired, pair) - st(inside, ()))
-        @test conservative(wk(paired, pair) - wk(inside, ()))
+        @test conservative(wk(paired) - wk(inside))
         # each interior face force is evaluated once, in its owner's orientation: the two cells see exactly opposite forces
-        @test abs(sum(wk(inside, ()) .* V)) < 1e-14*sum(abs.(wk(inside, ()) .* V))
+        @test abs(sum(wk(inside) .* V)) < 1e-14*sum(abs.(wk(inside) .* V))
     end
 
     # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face; with no
@@ -925,8 +925,10 @@ if TB.name === :cpu
         # the values between two cells take the cell across: harmonic, normal gradient, kinetic energy with the he scheme
         k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
         k.values .= 2 .+ φ.values
-        interpolate_harmonic!(QUADP, kf, k)
+        interpolate!(QUADP, kf, k, Harmonic(), nothing)
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); wN = normal_weight(f, pf); kf[f] ≈ kf[pf] ≈ 1/(wN/k[P] + (1 - wN)/k[N])), pairs) # in series
+        interpolate!(QUADP, Kf, φ, Weighted(k))
+        @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); Kf[f] == Kf[pf] ≈ (k[P]*φ[P] + k[N]*φ[N])/(k[P] + k[N])), pairs)
         ∇ₙ = NormalGradient(bare)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)

@@ -13,18 +13,18 @@ dependencies(::Type{<:ConvectedHeat}) = (:phif, :nu, :nutf)
 slot(::ConvectedHeat) = AfterCorrection()
 
 function setup(m::ConvectedHeat, state)
-    (; T, Tf, kappaf, phif, nu, nutf, region) = state
+    (; T, kappaf, phif, nu, nutf, region) = state
     F = value_type(mesh(region))
     material = ModelFramework.params(region.models.material)
     κ, ρcp = map(ConstantScalar ∘ F, (material.kappa, material.rho*material.cp))
-    alphat = eddy_diffusivity(region, nutf, ConstantScalar(nu[1]*ρcp[1]/κ[1]), m.Pr_t; buffer=state.kappaf)
+    alphat = eddy_diffusivity(region, nutf, ConstantScalar(nu[1]*ρcp[1]/κ[1]), m.Pr_t; buffer=kappaf)
     T_eqn = Equation(Time(ρcp, T) + Divergence(Pointwise(*, ρcp, phif), T) - Laplacian(kappaf, T) == 0;
         region, bounds=something(m.T_limits, ()))
-    (; T_eqn, Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), κ, ρcp, alphat)
+    (; T_eqn, κ, ρcp, alphat)
 end
 
 diffusivity!(m::Bound{<:ConvectedHeat}) = (eddy_diffusivity!(m.alphat); @. m.kappaf = m.κ + m.ρcp*m.alphat.result)
 linearise!(m::Bound{<:ConvectedHeat}) = diffusivity!(m)
 start!(m::Bound{<:ConvectedHeat}) = derived!(m)
-derived!(m::Bound{<:ConvectedHeat}) = interpolate!(m.Tface)
+derived!(m::Bound{<:ConvectedHeat}) = interpolate!(m.region, m.Tf, m.T)
 update!(m::Bound{<:ConvectedHeat}) = (diffusivity!(m); solve!(m.T_eqn); derived!(m))

@@ -29,6 +29,7 @@ each side takes from it. A law implements (from `XCALibre.Simulate`; import them
 - `dependencies(law, side)`: optional. The fields of its region a side reads, as those of a boundary condition.
 - `bind_side(law, side, model, patch)`: optional. The law with what a side takes from the parts of its region (a
   material law); an error where it cannot couple them. `patch` has `centres`, `normals` and `areas`.
+- `acts_as_wall(law, side)`: optional. Whether its condition of the velocity is that of a wall (`false`).
 - `maps(law)`: optional. The maps it works with, `(Averaged,)` for a law between a patch and a port only. Default: any.
 - `checkpoint_state(law)`, `restore_state!(law, data)`: optional. State of the law between passes (an acceleration).
 
@@ -41,6 +42,10 @@ the numbers the component set under the names of `sends(law, side)`. For a port 
   Default: the field of its name; zero where the region has none.
 - `port_flux(law, side, given, taken)`: the flux through the port as the component has it, from what it set (`nothing` where
   it did not) and the fluxes it read. Default: the one it read.
+
+A side may be the whole region of a film, `:film` (its surface) or `:film => :underside`, whose cells are then the faces. It has no
+condition: `receivers(law, side, fields)` names the arrays of the cell fields of its region that take what the other side sends,
+`(; h=fields.h_gas.values)`, from which its equations make their sources. `sent` and `coupled_flux` are as on a patch.
 
 `XCALibre.Testing.test_interface` checks a law.
 """
@@ -63,13 +68,15 @@ implicit_exchange(law, side, face, data) = nothing
 imbalance(law, sums) = first(sums)/max(sums[2], sums[3], sums[4], floatmin(eltype(sums)))
 dependencies(law::AbstractInterfaceLaw, side) = ()
 bind_side(law, side, model, patch) = law
+acts_as_wall(law, side) = false
 maps(law) = (Any,)
+function receivers end
 needs(law, side) = sends(law, side)
 starts_from(law, name) = name
 port_flux(law, ::PortSide{K,name}, given, taken) where {K,name} = taken[flux_name(law, Side{K,name}())]
 
 contract(::Type{<:AbstractInterfaceLaw}) = (required=(coupled_fields, boundary_laws, coupled_flux),
-    optional=(sends, sent, flux_name, implicit_exchange, flux_scale, imbalance, dependencies, bind_side, maps, needs, starts_from, port_flux,
+    optional=(sends, sent, flux_name, implicit_exchange, flux_scale, imbalance, dependencies, bind_side, acts_as_wall, receivers, maps, needs, starts_from, port_flux,
     checkpoint_state, restore_state!))
 
 # NEW SECTION: the condition of a coupled field
@@ -84,6 +91,8 @@ end
 dependencies(bc::InterfaceCondition) = dependencies(bc.law, bc.side)
 setup(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))
 @inline boundary_law(bc::InterfaceCondition, face, data, step) = boundary_laws(bc.law, bc.side, face, data)
+iswall(bc::InterfaceCondition) = acts_as_wall(bc.law, bc.side)
+impermeable(bc::InterfaceCondition) = iswall(bc)
 
 # NEW SECTION: the two sides
 
@@ -111,23 +120,32 @@ mutable struct InterfaceSide <: RegionPatch
     const region::Symbol
     const patch::Symbol
     const law::Any
-    const position::Int # of the patch among those of its mesh
+    const position::Int # of the patch among those of its mesh, 0 for the surface of a film
     const faces::UnitRange{Int}
+    const geometry::Any # the mesh that holds the faces, or SurfaceFaces
     const fields::NamedTuple # those of its region, by name
     const names::Tuple{Vararg{Symbol}} # the coupled fields as its region solves them
     const relax::Float64 # of the values that cross the interface
     const received::Vector{Pair{Symbol,Any}} # field => its values on the other side, asked for with other_side
     bound::Any # the Region
     const coupled::Vector{CoupledField} # one for each name
+    conditions::Vector{InterfaceCondition} # those of the names on the surface of a film, which no field of its region holds
     map::Any # brings the values of the other side here
     fresh::Bool # nothing sent yet: the first values are taken as they are
     other::Any # an InterfaceSide or a Port
-    InterfaceSide(interface, index, region, patch, law, relax, mesh, fields, names) = new(interface, index, region, patch, law,
-        something(boundary_index(mesh.boundaries, patch), 0), patch_ids(mesh, patch), fields, names, relax, Pair{Symbol,Any}[], nothing, CoupledField[],
-        nothing, true, nothing)
+    function InterfaceSide(interface, index, region, patch, law, relax, mesh, fields, names)
+        on_film = is_side(mesh, patch)
+        on_film || patch ∉ (:surface, :underside) || !isnothing(boundary_index(mesh.boundaries, patch)) || throw(ArgumentError(
+            "the interface $interface takes the region $region as a film: give it `domain=surface_mesh(mesh, patches...)`, or name a patch, `:$region => :patch`"))
+        geometry, faces = on_film ? (SurfaceFaces(mesh, patch), 1:n_owned_cells(mesh)) : (mesh, patch_ids(mesh, patch))
+        new(interface, index, region, patch, law, on_film ? 0 : something(boundary_index(mesh.boundaries, patch), 0), faces, geometry, fields,
+            names, relax, Pair{Symbol,Any}[], nothing, CoupledField[], InterfaceCondition[], nothing, true, nothing)
+    end
 end
 Base.show(io::IO, s::InterfaceSide) = print(io, "InterfaceSide(", s.interface, ", :", s.region, " => :", s.patch, ")")
 place(s::InterfaceSide) = s.region => s.patch
+on_film(s::InterfaceSide) = s.position == 0
+on_film(s) = false
 join_sides!(a, b) = (a.other = b; b.other = a; (a, b))
 # the type of side `s` for the k-th field the law couples
 side_type(s::InterfaceSide, k) = Side{s.index,s.names[k]}()
@@ -148,6 +166,14 @@ function received!(sides, d::OtherSide, bc, mesh, label)
     push!(s.received, d.field => patch_field(s.other.fields[d.field], PatchView(mesh, bc)))
     last(s.received).second
 end
+# the condition of the k-th field on the surface of a film: what its law reads of the region, and the fields of the region that take
+# what the other side sends
+function film_condition(s::InterfaceSide, k, law)
+    side = side_type(s, k)
+    bc = InterfaceCondition(BoundPatch(0, s.faces), law, side, Val(sends(law, side_type(s.other, k))))
+    data = map(d -> s.fields[d], ModelFramework.reads(bc))
+    @set bc.patch = BoundPatch(0, s.faces, (; data..., other=receivers(law, side, s.fields)), patch_cells(s.geometry, s.faces))
+end
 # values like those of φ on the faces of a patch
 patch_field(φ, patch) = throw(ArgumentError("other_side reads scalar and vector fields, not a $(nameof(typeof(φ)))"))
 patch_field(φ::AbstractScalarField, patch) = ScalarField(face_array(patch))
@@ -161,8 +187,8 @@ conditions of the coupled fields.
 """
 function bind_interface!(a::InterfaceSide, b::InterfaceSide, how)
     for s ∈ (a, b)
-        s.map = face_map(how, mesh(s.bound), s.faces, mesh(s.other.bound), s.other.faces)
-        append!(s.coupled, (CoupledField(condition_of(s, n), mesh(s.bound)) for n ∈ s.names))
+        s.map = face_map(how, s.geometry, s.faces, s.other.geometry, s.other.faces)
+        append!(s.coupled, (CoupledField(condition_of(s, n), s.geometry) for n ∈ s.names))
     end
     check_given(a, b)
 end
@@ -178,7 +204,9 @@ function check_given(sides...)
 end
 
 # the bound condition of field `name` on the side's patch
-condition_of(s::RegionPatch, name) = only(filter(bc -> patch_index(bc) == s.position, region_boundaries(s.bound)[name]))
+condition_of(s::InterfaceSide, name) = on_film(s) ? s.conditions[findfirst(==(name), s.names)] : _condition_of(s, name)
+condition_of(s::RegionPatch, name) = _condition_of(s, name)
+_condition_of(s, name) = only(filter(bc -> patch_index(bc) == s.position, region_boundaries(s.bound)[name]))
 
 # NEW SECTION: values across
 
@@ -195,7 +223,7 @@ send_initial!(s, other::InterfaceSide) = _send!(s, other, cells_on_patch, 1.0)
 # each value moves the fraction `relax` of the way to its new one; a flux of the balance is not relaxed
 function _send!(s, to::InterfaceSide, on_patch, relax)
     foreach(s.coupled, to.coupled) do c, d
-        side_values!(c, mesh(s.bound))
+        side_values!(c, s.geometry)
         received = values(patch_data(d.condition).other)
         relaxed!(received, relax) do
             map_faces!((received..., d.flux_other), (values(c.out)..., c.flux), to.map)
@@ -282,19 +310,18 @@ struct ImplicitExchange{S,U,V}
 end
 function ImplicitExchange(s::InterfaceSide, k)
     o = s.other
-    array(s) = face_array(PatchView(mesh(s.bound), s.faces))
+    array(s) = face_array(PatchView(s.geometry, s.faces))
     ImplicitExchange(s, k, o.fields[o.names[k]], array(s), array(o), array(s))
 end
-# whether the law of an interface has the exchange, both its sides patches
-has_exchange(::InterfaceSide, ::InterfaceSide, law) = _defines(implicit_exchange, law)
+# whether the law of an interface has the exchange, both its sides regions
+has_exchange(a::InterfaceSide, b::InterfaceSide, law) = _defines(implicit_exchange, law)
 has_exchange(a, b, law) = false
 _defines(f, law) = which(f, Tuple{typeof(law),Any,Any,Any}) !== which(f, Tuple{Any,Any,Any,Any})
 
 function linearise!(x::ImplicitExchange)
     (; side, index, slope, beyond, here) = x
-    m, mₒ = mesh(side.bound), mesh(side.other.bound)
-    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, m)
-    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, mₒ)
+    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, side.geometry)
+    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, side.other.geometry)
     map_faces!(here, beyond, side.map)
     slope .*= here
 end
@@ -308,7 +335,7 @@ function _exchange_part!(f, to, condition, (; faces, boundary_cellsID))
 end
 
 function add_exchange!(b, (; side, index, unknown, slope, beyond, here)::ImplicitExchange, sign)
-    cells, i0 = mesh(side.other.bound).boundary_cellsID, first(side.other.faces) - 1
+    cells, i0 = side.other.geometry.boundary_cellsID, first(side.other.faces) - 1
     isempty(beyond) || foreach_face(i -> beyond[i] = unknown[cells[i+i0]], beyond)
     map_faces!(here, beyond, side.map)
     add_patch_sum!(i -> sign*slope[i]*here[i], b, side.coupled[index].condition)
@@ -337,7 +364,7 @@ end
 # `imbalance` measures, Σ|q₁ + q₂|A, Σ|q₁|A, Σ|q₂|A and Σ q_ref A
 flux_balance(a::InterfaceSide, b::InterfaceSide) = [flux_balance(a, c) for c ∈ a.coupled if has_flux(c)]
 function flux_balance(s::InterfaceSide, (; condition, flux, flux_other, scale)::CoupledField)
-    area, i0 = mesh(s.bound).faces.area, first(s.faces) - 1
+    area, i0 = s.geometry.faces.area, first(s.faces) - 1
     sums = allreduce_sum(s.bound, patch_sum(s.faces, area) do f
         q, q_other = flux[f-i0], flux_other[f-i0]
         SVector(abs(q + q_other), abs(q), abs(q_other), scale[f-i0], q, q_other)*area[f]

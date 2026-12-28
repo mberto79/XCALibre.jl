@@ -83,15 +83,15 @@ struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
 end
 NutMixingLengthWallFunction(patch::Symbol; kappa=0.41, E=9.8) = NutMixingLengthWallFunction(patch, LogLaw(; kappa, E))
 
-dependencies(::Type{<:NutMixingLengthWallFunction}) = (U=:U, nu=:nu)
+dependencies(::Type{<:NutMixingLengthWallFunction}) = (U=:U, Uf=:Uf, nu=:nu)
 @inline cell_value(bc::NutMixingLengthWallFunction, face, data) = log_layer_nut(bc, face, data)
 
-# of the friction velocity of the log law at the tangential cell velocity (wall at rest), by Newton
+# of the friction velocity of the log law at the tangential velocity of the cell over the wall, by Newton
 @inline function y_plus(bc::NutMixingLengthWallFunction, face, data)
     (; kappa, E) = bc.value
     y, nu = face.delta, data.nu[face.cell]
     T = typeof(y)
-    Ut = norm(tangential(data.U[face.cell], face.normal))
+    Ut = norm(tangential(data.U[face.cell] - data.Uf[face.index], face.normal))
     u_tau = sqrt(nu*Ut/y + T(1e-20))
     for _ in 1:10
         lv = log(max(E*u_tau*y/nu, T(1.0 + 1e-4)))

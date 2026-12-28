@@ -36,7 +36,7 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
         sim = run(sides, Partitioned(passes=5))
         i = only(sim.interfaces)
         for s ∈ i.sides, c ∈ s.coupled
-            _interface_checks(c.condition, mesh(s.bound))
+            _interface_checks(c.condition, s)
         end
         @test sim.log.tested.imbalance[end] <= rtol
         @test all(((q, q_other),) -> isapprox(q, -q_other; rtol=10rtol, atol=floatmin()), i.fluxes)
@@ -54,15 +54,16 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
     end
 end
 
-function _interface_checks((; law, side, patch)::Simulate.InterfaceCondition, (; faces, boundary_cellsID))
-    data = patch.data
+function _interface_checks((; law, side, patch)::Simulate.InterfaceCondition, s)
+    data, (; faces, boundary_cellsID) = patch.data, s.geometry
+    film = Simulate.on_film(s) # which takes no condition
     face(i) = (f = patch.faces[i]; BoundaryFace(faces, f, boundary_cellsID[f], i))
     f1 = face(1)
-    @test (@inferred Simulate.boundary_laws(law, side, f1, data)) isa BoundaryResponse
+    @test film || (@inferred Simulate.boundary_laws(law, side, f1, data)) isa BoundaryResponse
     @test (@inferred Simulate.coupled_flux(law, side, f1, data)) isa eltype(faces.area)
-    @test all(f -> _allocations(f, law, side, f1, data) == 0, (Simulate.boundary_laws, Simulate.sent, Simulate.coupled_flux))
+    @test all(f -> _allocations(f, law, side, f1, data) == 0, ((film ? () : (Simulate.boundary_laws,))..., Simulate.sent, Simulate.coupled_flux))
     @test all(eachindex(patch.faces)) do i
-        s = @inferred Simulate.sent(law, side, face(i), data)
-        keys(s) == Simulate.sends(law) && all(isfinite, s) && isfinite(Simulate.coupled_flux(law, side, face(i), data))
+        given = @inferred Simulate.sent(law, side, face(i), data)
+        keys(given) == Simulate.sends(law, side) && all(isfinite, given) && isfinite(Simulate.coupled_flux(law, side, face(i), data))
     end
 end

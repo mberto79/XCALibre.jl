@@ -158,7 +158,7 @@ end
 _consistent(::Nothing, r, region) = nothing
 function _consistent((∇p, jump), r, region)
     r0 = zero(r)
-    Consistent(r0, FaceView(Pointwise(-, r, r0); region, ∇p.mesh), ∇p, jump, _unfitted_faces(∇p.bcs))
+    Consistent(r0, FaceView(Pointwise(-, r, r0); region, ∇p.mesh), ∇p, jump, _unfitted_faces(∇p.bcs, mesh(∇p)))
 end
 
 function _coefficient!(c::Consistent, m)

@@ -4,13 +4,17 @@ export Interface, Monolithic, Partitioned, InterfaceLog, InterfaceBalance
 
 """
     Interface(:fluid => :heated_wall, :solid => :outer; law, map=Conformal(), rtol=1e-4, relax=1)
+    Interface(:gas => :floor, :film; law=FilmSurface())
 
 Couples a patch of one region to a patch of another by `law` (`ConjugateHeat()`, or an `AbstractInterfaceLaw` of your
 own), which gives the condition of the fields it couples on both patches: the two configurations give none for them
-there. `law=nothing` couples no field: conditions of the regions read the other side with `other_side(:T)`. The faces
-are matched by `map`: `Conformal()` face to face, or [`Averaged`](@ref) where a side is the port of a component,
-`:core => :inlet`. The values each side receives move the fraction `relax` of the way to their new ones in each pass. The coupling loop stops, and a steady run is converged, once the imbalance of the coupled flux,
-`Σ|q₁ + q₂|A` over the larger of `Σ|q₁|A` and `Σ|q₂|A`, is at most `rtol`.
+there. `law=nothing` couples no field: conditions of the regions read the other side with `other_side(:T)`. The name of the
+region of a film alone stands for the film's surface, `:film => :underside` for its side on the wall.
+
+The faces are matched by `map`: `Conformal()` face to face, or [`Averaged`](@ref) where a side is the port of a component,
+`:core => :inlet`. The values each side receives move the fraction `relax` of the way to their new ones in each pass. The
+coupling loop stops, and a steady run is converged, once the imbalance of the coupled flux, `Σ|q₁ + q₂|A` over the larger of
+`Σ|q₁|A` and `Σ|q₂|A`, is at most `rtol`.
 """
 struct Interface{L,M}
     sides::NTuple{2,Pair{Symbol,Symbol}}
@@ -19,10 +23,12 @@ struct Interface{L,M}
     rtol::Float64
     relax::Float64
 end
-function Interface(a::Pair{Symbol,Symbol}, b::Pair{Symbol,Symbol}; law, map=Conformal(), rtol=1e-4, relax=1)
+function Interface(a::Union{Symbol,Pair{Symbol,Symbol}}, b::Union{Symbol,Pair{Symbol,Symbol}}; law, map=Conformal(), rtol=1e-4, relax=1)
     0 < relax <= 1 || throw(ArgumentError("Interface: `relax` is above 0 and at most 1, got $relax"))
-    Interface((a, b), law, map, Float64(rtol), Float64(relax))
+    Interface((_place(a), _place(b)), law, map, Float64(rtol), Float64(relax))
 end
+_place(p::Pair) = p
+_place(film::Symbol) = film => :surface
 units(::Type{<:Interface}) = (;)
 
 abstract type AbstractCoupling end
@@ -139,16 +145,17 @@ end
 
 joint_fields(::Partitioned, runs, interfaces) = JointFields[]
 function joint_fields(c::Monolithic, runs, interfaces)
-    sides = [s for i ∈ interfaces if joins(i, runs) for s ∈ i.sides]
-    places = unique((s.region, n) for s ∈ sides for n ∈ s.names)
-    place(s, k) = findfirst(==((s.region, s.names[k])), places)
-    root = joined(length(places), [(place(s, k), place(s.other, k)) for s ∈ sides for k ∈ eachindex(s.names)])
+    sides = [(s, k) for i ∈ interfaces for k ∈ joined_fields(i, runs) for s ∈ i.sides] # and the index of the coupled field
+    solved(s, k) = (s.region, s.names[k])
+    places = unique(solved(s, k) for (s, k) ∈ sides)
+    place(s, k) = findfirst(==(solved(s, k)), places)
+    root = joined(length(places), [(place(s, k), place(s.other, k)) for (s, k) ∈ sides])
     [joint_fields(c, runs, [places[n] for n ∈ eachindex(places) if root[n] == r], sides) for r ∈ unique(root)]
 end
 function joint_fields((; rtol, itmax, memory)::Monolithic, runs, places, sides)
     runs = RegionRun[only(filter(r -> r.name === region, runs)) for (region, _) ∈ places]
     equations = [solved_equation(r, n) for (r, (_, n)) ∈ zip(runs, places)]
-    exchanges = [ImplicitExchange[ImplicitExchange(s, k) for s ∈ sides if s.region === region for k ∈ findall(==(n), s.names)] for (region, n) ∈ places]
+    exchanges = [ImplicitExchange[ImplicitExchange(s, k) for (s, k) ∈ sides if s.region === region && s.names[k] === n] for (region, n) ∈ places]
     into = [-find_term(Laplacian, e.eqn.model.terms).sign for e ∈ equations] # of a flux into the region, on the right-hand side
     add!(b, k, sign) = foreach(x -> add_exchange!(b, x, sign*into[k]), exchanges[k])
     _launched(first(runs)) do
@@ -156,10 +163,11 @@ function joint_fields((; rtol, itmax, memory)::Monolithic, runs, places, sides)
             Float64(something(rtol, minimum(e -> e.method.setup.rtol, equations))), itmax)
     end
 end
-# whether the coupled fields of an interface can be solved together: the law has the exchange, each region a matrix
-joins((; sides, law)::BoundInterface, runs) = has_exchange(sides..., law) && all(sides) do s
-    r = only(filter(r -> r.name === s.region, runs))
-    s.relax == 1 && !isempty(s.names) && all(n -> _solves(solved_equation(r, n)), s.names)
+# the coupled fields of an interface that can be solved together: the law has the exchange, each region a matrix
+function joined_fields((; sides, law)::BoundInterface, runs)
+    has_exchange(sides..., law) || return Int[]
+    solves(s, k) = s.relax == 1 && _solves(solved_equation(only(filter(r -> r.name === s.region, runs)), s.names[k]))
+    [k for k ∈ eachindex(first(sides).names) if all(s -> solves(s, k), sides)]
 end
 solved_equation(r, name) = (i = findfirst(e -> e isa Equation && e.unknown === r.region.fields[name], r.region.equations); isnothing(i) ? nothing : r.region.equations[i])
 _solves(e) = _has_matrix(e) && e.unknown isa ScalarField && !isnothing(find_term(Laplacian, e.eqn.model.terms))

@@ -50,16 +50,18 @@ end
     h₁*(T - T₁) - first(absorbed(law.extra_flux, face, data, T))
 end
 @inline implicit_exchange(law::ConjugateHeat, side, face, data) =
-    (slope=exchange_slope(law, face, data), response=temperature_slope(law.own, data, face.cell))
+    (slope=in_equation(law.own, exchange_slope(law, face, data)), response=temperature_slope(law.own, data, face.cell))
 # ∂q₁/∂T₂ = h₁h₂/(h₁ + h₂ - dq), dq the slope of the heat absorbed between the two sides
 @inline exchange_slope(law::PlainConjugateHeat, face, data) = conductance(law, face, data)
 @inline function exchange_slope(law, face, data)
     h₁, h₂, T = cell_conductance(law.own, face, data), data.other.h[face.patch_index], data.other.T[face.patch_index]
     h₁*(h₂/(h₁ + h₂ - last(absorbed_by_both(law, face, data, T))))
 end
+@inline in_equation(own, q) = q # a heat flux as the equation of the side has it
 @inline flux_scale(law::ConjugateHeat, side, face, data) = (H = conductance(law, face, data); H*oftype(H, law.dT_ref))
 @inline conductance(law, face, data) = harmonic(cell_conductance(law.own, face, data), data.other.h[face.patch_index])
-@inline harmonic(a, b) = iszero(a + b) ? zero(a) : a*b/(a + b)
+# of two conductances in series, the first infinite where a surface has a given temperature
+@inline harmonic(a, b) = isinf(a) ? b : iszero(a + b) ? zero(a) : a*b/(a + b)
 
 # NEW SECTION: the heat a component gives a surface, `on_patch(name)`: a number (W/m²), or `SVector(q, dq/dT, T)`, linear
 # about the temperature T
@@ -115,11 +117,11 @@ conducting_fields(::EnthalpySide) = (T=:T, e=:he, keff=:keff)
 end
 
 bind_side(law::ConjugateHeat, side, model, patch) =
-    ConjugateHeat(law.extra_flux, law.dT_ref, conducting_side(ModelFramework.params(model.energy), ModelFramework.params(model.material), patch))
-conducting_side(e::HeEnergy, material, patch) = EnthalpySide(e, material)
-conducting_side(::Union{MixtureEnthalpy,ConvectedHeat,TotalEnergy}, material, patch) = ConductionSide(nothing)
-conducting_side(::Conduction, material, patch) = ConductionSide(_tensor(material.kappa, patch))
-conducting_side(e, material, patch) = throw(ArgumentError("ConjugateHeat() and ExternalWall() take a solid (Conduction()), a compressible " *
+    ConjugateHeat(law.extra_flux, law.dT_ref, conducting_side(ModelFramework.params(model.energy), model, patch))
+conducting_side(e::HeEnergy, model, patch) = EnthalpySide(e, ModelFramework.params(model.material))
+conducting_side(::Union{MixtureEnthalpy,ConvectedHeat,TotalEnergy}, model, patch) = ConductionSide(nothing)
+conducting_side(::Conduction, model, patch) = ConductionSide(_tensor(ModelFramework.params(model.material).kappa, patch))
+conducting_side(e, model, patch) = throw(ArgumentError("ConjugateHeat() and ExternalWall() take a solid (Conduction()), a compressible " *
     "flow (SensibleEnthalpy, InternalEnergy, TotalEnergy) or an incompressible or two-phase flow (SensibleEnthalpy); this region has energy = $(nameof(typeof(e)))()"))
 conducts(energy) = energy isa Union{HeEnergy,TotalEnergy,ConvectedHeat,MixtureEnthalpy,Conduction}
 _tensor(kappa, patch) = nothing

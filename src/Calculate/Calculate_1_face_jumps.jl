@@ -99,11 +99,15 @@ face_work(region, ::AbstractJump, mesh=nothing) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
 specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
 _grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =
-    (refresh!(J); _least_squares!(grad, J, _unfitted_faces(BCs)))
+    (refresh!(J); _least_squares!(grad, J, _unfitted_faces(BCs, mesh(grad))))
 # the faces a least-squares gradient leaves out: an empty patch carries no information, an open one no value
-_unfitted_faces(bcs) = Tuple(patch_faces(bc) for bc ∈ bcs if bc isa Empty || leaves_value(bc))
-_open_faces(bcs) = ()
-_open_faces(bcs::Tuple) = Tuple(patch_faces(bc) for bc ∈ bcs if leaves_value(bc))
+_unfitted_faces(bcs, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if out_of_plane(bc) || leaves_value(bc))
+_open_faces(bcs, mesh) = ()
+_open_faces(bcs::Tuple, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if leaves_value(bc))
+_unfitted_faces(::CellsOnly, mesh) = (1:total_boundary_faces(mesh),)
+_open_faces(bcs::CellsOnly, mesh) = _unfitted_faces(bcs, mesh)
+_given(bcs) = bcs
+_given(::CellsOnly) = ()
 
 """
     corrected(∇J::Grad)

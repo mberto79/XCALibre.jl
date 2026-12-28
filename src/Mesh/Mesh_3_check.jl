@@ -68,7 +68,7 @@ function _mesh_quality(mesh; ncells=length(mesh.cell_volume), owned=c -> true)
         V > 0 || continue
         s = surface[c]
         ar = dim == 3 ? max(maximum(s)/max(minimum(s), floatmin()), sum(s)/(6V^(2/3))) :
-            max(s[1], s[2])/max(min(s[1], s[2]), floatmin()) # 2D meshes lie in the x-y plane
+            (extents = sort(s); extents[3]/max(extents[2], floatmin())) # none along the normal of a 2D mesh
         max_ar = max(max_ar, ar)
     end
     (; min_vol, max_vol, max_angle, sum_angle, sum_area, max_skew, max_ar)

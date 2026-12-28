@@ -29,7 +29,7 @@ force_jump(I::SharpInterface, Δα) = _sum_jumps(I.sigma*(I.kappaf*Δα), _press
 _pressure_jump(::Nothing, Δα) = nothing
 _pressure_jump(p, Δα) = (-1)*(p.face*Δα)
 
-update_motion!(I::SharpInterface, solver) = interpolate!(solver.model.domain, I.∇alphaf, I.∇alpha.result)
+update_motion!(I::SharpInterface, solver) = interpolate!(solver.region, I.∇alphaf, I.∇alpha.result)
 
 # the compression ϕ_c α(1 - α) along the normal of the interface
 function relative_flux!(ϕ_r, I::SharpInterface, solver)
@@ -50,19 +50,19 @@ end
 # κ = ∇⋅n̂ and the interface pressure on the faces, weighted by |∇α|
 function phase_forces!(I::SharpInterface, solver)
     (; ∇alpha, ∇alphaf, normal, kappa, kappaf, weight) = I
-    mesh = solver.model.domain
-    interpolate!(mesh, ∇alphaf, ∇alpha.result)
-    interface_normal!(mesh, normal, ∇alphaf)
+    (; region) = solver
+    interpolate!(region, ∇alphaf, ∇alpha.result)
+    interface_normal!(solver.model.domain, normal, ∇alphaf)
     div!(kappa)
     @. weight = norm(∇alpha)
-    interpolate_weighted!(mesh, kappaf, kappa, weight)
-    interface_pressure!(I.pressure, weight, solver.region.clock, mesh)
+    interpolate!(region, kappaf, kappa, Weighted(weight))
+    interface_pressure!(I.pressure, region, weight)
 end
-interface_pressure!(::Nothing, weight, clock, mesh) = nothing
-function interface_pressure!((; sources, face), weight, clock, mesh)
-    coefficients!(sources, clock)
-    exchange!(mesh, sources.Su)
-    interpolate_weighted!(mesh, face, sources.Su, weight)
+interface_pressure!(::Nothing, region, weight) = nothing
+function interface_pressure!((; sources, face), region, weight)
+    coefficients!(sources, region.clock)
+    exchange!(region, sources.Su)
+    interpolate!(region, face, sources.Su, Weighted(weight))
 end
 
 """
@@ -75,8 +75,7 @@ Anti-diffusive compression face flux:
 function compression_flux!(mesh, phirf, ∇alphaf, phif, C_alpha)
     area = mesh.faces.area
     TF = value_type(area)
-    # Phi max limits the compression flux for numerical stability; a lazy reduction, nothing allocated
-    phimax = global_max(maximum(Broadcast.instantiate(Broadcast.broadcasted(_phi_over_S, phif.values, area)); init=zero(TF)), mesh)
+    phimax = largest(_phi_over_S, mesh, phif.values, area) # limits the compression flux, for stability
     face_term!(mesh, phirf, _compression_flux, ∇alphaf, phif, TF(C_alpha), TF(phimax))
 end
 

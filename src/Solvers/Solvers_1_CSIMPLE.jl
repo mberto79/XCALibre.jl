@@ -93,15 +93,9 @@ end
 
 # NEW SECTION: density and face fluxes
 
-# ψ = ρ/p of the energy model's state, in cells and faces
-function compressibility!(solver)
-    (; model, Psi, Psif, config) = solver
-    thermo_Psi!(model, Psi)
-    thermo_Psi!(model, Psif, solver.region.clock.time, config.boundaries)
-end
 # ρ = ψp of the state equation
 function state_density!(solver)
-    compressibility!(solver)
+    compressibility!(solver.Psi, solver.Psif, solver.model, solver.region)
     @. solver.model.material.rho = solver.Psi*solver.p
     face_density!(solver)
 end

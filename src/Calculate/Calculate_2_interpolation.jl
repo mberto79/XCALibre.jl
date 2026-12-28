@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, interpolate_harmonic!, interpolate_weighted!, face_flux!, flux!
+export interpolate!, Harmonic, Weighted, face_flux!, flux!
 export FaceView, BoundaryCell
 
 ## BOUND FACE VALUES
@@ -87,9 +87,24 @@ end
 ## FACE VALUES OF A CONVECTION SCHEME
 
 """
+    interpolate!(region, φf, φ, scheme=Linear(), flux=nothing; grad=nothing)
+
+The face values `φf` of the cell field `φ` of `region` by `scheme`: a convection scheme (`Upwind()`, `TVD(VanLeer())`, ...) for the
+face flux `flux`, or a mean of the two cells (`Linear()`, [`Harmonic`](@ref), [`Weighted`](@ref)). The boundary faces take the
+conditions of `φ` at the time of the region, or the cell value where it has none. `grad` is the cell gradient of `φ`, for a scheme that
+`requires` it.
+"""
+interpolate!(r::Region, φf::ConstantScalar, φ::ConstantScalar, args...) = nothing # set at bind
+function interpolate!(r::Region, φf, φ, scheme=Linear(), flux=nothing; grad=nothing)
+    name, bcs = findfirst(f -> f === φ, r.fields), region_boundaries(r)
+    given = isnothing(name) || isnothing(bcs) ? nothing : get(bcs, name, nothing)
+    isnothing(given) ? interpolate!(mesh(r), φf, φ, scheme, flux; grad) : interpolate!(mesh(r), φf, φ, scheme, flux, given, r.clock.time; grad)
+end
+
+"""
     interpolate!(mesh, φf, φ)
     interpolate!(mesh, φf, φ, bcs, time)
-    interpolate!(mesh, φf, φ, scheme, flux; grad=nothing)
+    interpolate!(mesh, φf, φ, scheme, flux=nothing; grad=nothing)
     interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
 
 Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` given by the convection scheme
@@ -105,9 +120,8 @@ function interpolate!(mesh::AbstractMesh, phif, phi, bcs::Union{Tuple,Nothing,Po
 end
 # the face value of a constant is the constant, set at bind
 interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
-interpolate_harmonic!(mesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
 
-function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux; grad=nothing)
+function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux=nothing; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
     connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
 end
@@ -162,15 +176,30 @@ end
 @inline _face_flux(flux, fID) = flux[fID]
 @inline _face_flux(::Nothing, fID) = nothing
 
-## HARMONIC SCALAR INTERPOLATION
+## MEANS OF TWO CELLS
 
-interpolate_harmonic!(mesh, phif::FaceScalarField, phi::ScalarField) = face_term!(mesh, phif, _harmonic, phi; partner=identity)
-# in series over the two distances to the face, w that of N over their sum
-@inline _harmonic(face, φ) = (a = φ[face.P]; b = φ[face.N]; w = face.weight; (a*b)/(w*a + (1 - w)*b))
+"""
+    Harmonic()
 
-# (w_P φ_P + w_N φ_N)/(w_P + w_N), zero where the cell weights `w` vanish
-interpolate_weighted!(mesh, phif::FaceScalarField, phi, w) = face_term!(mesh, phif, _weighted, phi, w; partner=identity)
-@inline _weighted(face, φ, w) = ((; P, N) = face; (φ[P]*w[P] + φ[N]*w[N])/(w[P] + w[N] + eps(typeof(w[P]))))
+The harmonic mean of two cells over their distances to the face, the conductivity of two layers in series.
+"""
+struct Harmonic end
+
+"""
+    Weighted(w)
+
+The mean of two cells with the cell weights `w`, `(w_P φ_P + w_N φ_N)/(w_P + w_N)`; zero where the weights vanish.
+"""
+struct Weighted{W}
+    weight::W
+end
+Adapt.@adapt_structure Weighted
+Discretise.requires(::Union{Harmonic,Weighted}) = ()
+@inline Discretise.face_value(::Harmonic, face, flux, c) = (a = c.φ_owner; b = c.φ_neighbour; w = face.weight; (a*b)/(w*a + (1 - w)*b))
+@inline function Discretise.face_value(s::Weighted, face, flux, c)
+    wP, wN = s.weight[face.P], s.weight[face.N]
+    (wP*c.φ_owner + wN*c.φ_neighbour)/(wP + wN + eps(typeof(wP)))
+end
 
 # NEW SECTION: the flux of face values
 

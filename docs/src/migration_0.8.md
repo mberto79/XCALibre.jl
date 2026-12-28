@@ -52,7 +52,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `IdealGas(kappa = κ)` | `IdealGas(kappa = PrandtlNumber(Pr))`; give `R` instead of `gamma` when `cp` is a law |
 | `update_mixture_properties!(...)`, `blend_properties!(...)` in a custom multiphase solver | `update_models!(solver, AfterPhase())`: the `TwoPhaseMixture` sets `rho`, `rhof`, `nu`, `nuf` from `alpha` |
 | `turbulence = RANS{Laminar}()` | omit `turbulence` |
-| `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`) |
+| `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`); `κ=` is replaced by `gamma1=` and `gamma2=`, `β/β⁺ - σω κ²/√β⁺` of each set |
 | `RANS{KOmega}()`, `LES{Smagorinsky}()`, `LES{WALE}()` ... | `KOmega()`, `Smagorinsky()`, `WALE()` ... |
 | `energy = Energy{Isothermal}()` | omit `energy` |
 | `energy = Energy{SensibleEnthalpy}(Tref=T0)` | `energy = SensibleEnthalpy(Tref=T0)` |

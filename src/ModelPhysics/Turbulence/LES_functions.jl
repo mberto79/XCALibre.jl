@@ -20,7 +20,7 @@ delta_scaling(::Val{2}, mesh, bcs) = (F = value_type(mesh); (one(F), F(0.5))) # 
 # every cell of a one-cell-thick mesh touches both Empty planes, so a rank's extent along their normal is the thickness
 function delta_scaling(::Val{3}, mesh, bcs)
     F = value_type(mesh)
-    i = findfirst(bc -> bc isa Empty, bcs)
+    i = findfirst(bc -> out_of_plane(bc), bcs)
     isnothing(i) && return one(F), F(1/3)
     faces = patch_faces(bcs[i])
     # a rank may hold none of the patch's faces; the planes are the same on every rank

@@ -226,17 +226,17 @@ dependencies(m::AbstractMaterial) = _laws_read(m)
 update!(m::Bound{<:AbstractMaterial}) = derived!(m)
 
 derived!(m::Bound{<:IdealGas}) = (_viscosity!(m.params.nu, m.params.mu, m); _heat_capacity!(m.params.cp, m); nothing)
-_viscosity!(nu, ::Nothing, m) = (evaluate!(m.nu, nu, m); interpolate!(mesh(m.region), m.nuf, m.nu))
+_viscosity!(nu, ::Nothing, m) = (evaluate!(m.nu, nu, m); interpolate!(m.region, m.nuf, m.nu))
 # ν = μ/ρ
-_viscosity!(::Nothing, mu::Real, m) = (@. m.nu = mu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
-_viscosity!(::Nothing, mu, m) = (evaluate!(m.nu, mu, m); @. m.nu = m.nu/m.rho; interpolate!(mesh(m.region), m.nuf, m.nu))
+_viscosity!(::Nothing, mu::Real, m) = (@. m.nu = mu/m.rho; interpolate!(m.region, m.nuf, m.nu))
+_viscosity!(::Nothing, mu, m) = (evaluate!(m.nu, mu, m); @. m.nu = m.nu/m.rho; interpolate!(m.region, m.nuf, m.nu))
 _heat_capacity!(::Real, m) = nothing
 function _heat_capacity!(law, m)
     (; cp, gamma, gammaf) = m
     R = _R(m.params)
     evaluate!(cp, law, m)
     @. gamma = _gamma(cp, R)
-    interpolate!(mesh(m.region), gammaf, gamma)
+    interpolate!(m.region, gammaf, gamma)
 end
 
 # the properties of the solid given as laws of T, with the face conductivity and ρcₚ the conduction equation reads
@@ -245,7 +245,7 @@ function derived!(m::Bound{<:ConductingSolid})
     evaluate!(m.rho, rho, m)
     evaluate!(m.cp, cp, m)
     _conductivity!(kappa, m)
-    rho isa Real && cp isa Real || (@. m.rhocp = m.rho*m.cp; interpolate!(mesh(m.region), m.rhocpf, m.rhocp))
+    rho isa Real && cp isa Real || (@. m.rhocp = m.rho*m.cp; interpolate!(m.region, m.rhocpf, m.rhocp))
     nothing
 end
 
@@ -286,7 +286,7 @@ function _mixture!(rho, nu, α, a, b, inputs)
     end
 end
 
-_conductivity!(kappa, m) = (evaluate!(m.kappa, kappa, m); interpolate_harmonic!(mesh(m.region), m.kappaf, m.kappa))
+_conductivity!(kappa, m) = (evaluate!(m.kappa, kappa, m); interpolate!(m.region, m.kappaf, m.kappa, Harmonic()))
 _conductivity!(::Orthotropic, m) = nothing
 
 """

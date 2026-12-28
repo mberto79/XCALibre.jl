@@ -19,13 +19,14 @@ const CONVENTION_BUDGET = (
     abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
     hardware_argument = 59,
-    mesh_read = 33,
+    mesh_read = 32,
     hardware_unpack = 0,
     untyped_lookup = 10,
     nested_index = 0,
     periodic = 0,
     solver_kernel = 0, # solvers and models as maths
     mesh_traversal = 0,
+    mesh_interpolation = 0,
     case_name = 51, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
@@ -83,6 +84,7 @@ CPU_RUN && @testset "coding rules" begin
             t(A) = A.nzval
             u(f) = isfile(f)
             v(a, b) = cross(a, b)
+            x!(mesh, φf, φ) = interpolate!(mesh, φf, φ)
             w1(a, b) = a*b + a/b - b
             w2(a, b) = a*b + a/b - b
             "doc"

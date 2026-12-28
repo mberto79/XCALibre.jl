@@ -361,27 +361,29 @@ end
             (; faces, boundary_cellsID) = mesh
             top = mesh_patch_faces(mesh, :top)
             U, T, p, rho = VectorField(mesh), ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
-            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= 1.2
+            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= ρP = 1.0e5/(287.0*300.0)
             gradU = TensorField(mesh)
             Uf = FaceVectorField(mesh); initialise!(Uf, [1.0, 2.0, 0.0])
             κ = fill(0.03, length(faces))
-            g = (; U, T, p, rho, gradU, Uf, gamma=1.4, R=287.0)
+            law = XCALibre.ModelPhysics.PerfectGas(Float64, IdealGas(nu=1e-5, cp=1004.5, gamma=1.4))
+            g = (; U, T, p, rho, gradU, Uf, law, gravity=nothing)
             step = (; time=2.0)
             W = StateField((; rho, rhoU=U, rhoE=p))
-            inviscid, viscous = InviscidFlux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
+            inviscid, viscous = map(F -> Operator(F, W, 1, Divergence(Upwind())), (InviscidFlux(Rusanov(), g), ViscousFlux(zero(κ), κ, g)))
             flux(t, face, bcs...) = D.patch_flux(t, NamedTuple{(:U, :p, :T)}(bcs), face, step)
             P = BP(4, top)
             zg, wall = Zerogradient(P, 0), Wall(P, SVector(0.0, 0.0, 0.0))
             bv, bs = NeumannFunction(P, nf_gv_ghost), NeumannFunction(P, nf_gs)
-            γ, UP, pP, TP = 1.4, U[1], 1.0e5, 300.0
+            UP, pP, TP = U[1], 1.0e5, 300.0
+            state(ρ, U, p) = XCALibre.ModelPhysics.gas_state(law, ρ, U, p)
             for (i, fID) ∈ enumerate(top)
                 face = D.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
                 (; delta, centre, area, normal) = face
                 gs = nf_gs(centre, 2.0, i)
                 # velocity and pressure mirrored about the face value, the temperature the face value itself
                 pR = pP + 2delta*gs
-                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
-                    XCALibre.ModelPhysics.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
+                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), law, state(ρP, UP, pP),
+                    state(pR/(287.0*(TP + delta*gs)), UP + 2delta*nf_gv_ghost(centre, 2.0, i), pR), normal, area)
                 @test all(flux(inviscid, face, bv, bs, bs) .≈ ghost)
                 @test flux(inviscid, face, wall, bs, bs) == (0.0, pP*area*normal, 0.0)
                 @test flux(inviscid, face, Slip(P, 0), bs, bs) == (0.0, pP*area*normal, 0.0)

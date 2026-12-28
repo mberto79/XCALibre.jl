@@ -223,7 +223,7 @@ abstract type AbstractSourceTerm <: AbstractSource end
     Source(field)
 
 Explicit source `+∫ field dV` (`-Source(field)` subtracts it). `field` is a cell field, or a uniform value: a number,
-or a vector `(0, 0, -9.81)`.
+or a vector `(0, 0, -9.81)`; of a state, those of its quantities by name, `(; rhoU=..., rhoE=...)`.
 """
 struct Source{F,S} <: AbstractSourceTerm
     field::F
@@ -231,6 +231,7 @@ struct Source{F,S} <: AbstractSourceTerm
 end
 Adapt.@adapt_structure Source
 Source(f) = Source(uniform(f), 1)
+Source(by_quantity::NamedTuple) = Source(by_quantity, 1) # of a state
 
 source_field(s::AbstractSourceTerm) = s.field
 _flip(s::AbstractSourceTerm) = @set s.sign = -s.sign

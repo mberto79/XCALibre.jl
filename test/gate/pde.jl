@@ -2,6 +2,8 @@
 # kind solved together (phase field, elasticity, consolidation), tensors. On cuda and mpi one row per kernel family.
 include(joinpath(@__DIR__, "common.jl"))
 import XCALibre.ModelFramework: fields, setup, update!
+import XCALibre: state_flux, conditions, conserved, physical_flux, wave_speed
+import Adapt
 import XCALibre.Simulate as SI
 
 const SIDES = (:left, :right, :bottom, :top)
@@ -67,6 +69,47 @@ TB.name === :cpu && @testset "a coefficient that follows the unknown keeps the o
     @test maximum(abs, solved(400; scheme=Euler(), integrator=RK2()) - φ) < 1e-4
 end
 
+# NEW SECTION: a conservation law of your own, that of the contributor guide
+
+struct ShallowWater{H,V,T} <: StateFlux # W = (h, hU)
+    h::H
+    U::V
+    g::T
+end
+Adapt.@adapt_structure ShallowWater
+conserved(::ShallowWater, (h, U)) = (h, h*U)
+physical_flux(F::ShallowWater, (h, U), n) = (h*(U⋅n), h*(U⋅n)*U + F.g*h^2/2*n)
+wave_speed(F::ShallowWater, (h, U), n) = abs(U⋅n) + sqrt(F.g*h)
+conditions(::ShallowWater) = (:h, :U)
+function state_flux(F::ShallowWater, face, scheme)
+    hs, Us = face_states(scheme, F.h, nothing, face), face_states(scheme, F.U, nothing, face)
+    riemann_flux(Rusanov(), F, (hs[1], Us[1]), (hs[2], Us[2]), face.normal, face.area)
+end
+function state_flux(F::ShallowWater, face, c, laws)
+    P = face.cell
+    hb, Ub = face_value(c.h, laws.h, F.h, face), face_value(c.U, laws.U, F.U, face)
+    riemann_flux(Rusanov(), F, (F.h[P], F.U[P]), (hb, 2Ub - F.U[P]), face.normal, face.area)
+end
+struct Water <: AbstractModel end
+fields(::Water) = (h=FieldSpec(ScalarField), U=FieldSpec(VectorField), hU=FieldSpec(VectorField))
+function setup(::Water, (; h, U, hU, region))
+    W = StateField((; h, hU))
+    (; W, W_eqn=Equation(Time(W) + Divergence(ShallowWater(h, U, 9.81), W; scheme=Upwind()) == 0; region, integrator=RK2()))
+end
+update!((; h, U, hU, W_eqn)::Bound{<:Water}) = (@. hU = h*U; advance!(() -> (@. U = hU/h), W_eqn); @. U = hU/h)
+
+# 2 m of water beside 1 m: Stoker's plateau, 1.4538 m deep at 1.3058 m/s, between the bore and the rarefaction
+@testset "a dam breaks: a conservation law of three functions" begin
+    mesh = test_mesh_2d(200, 1; lengths=(40.0, 0.2))
+    sim = run_model(Water(), mesh; time=Transient(dt=0.01, iterations=200), solvers=(;), schemes=(;), initial=(h=x -> x[1] < 20 ? 2.0 : 1.0, U=[0.0, 0.0, 0.0]),
+        boundaries=(h=[Zerogradient(n) for n ∈ SIDES], U=[Slip(n) for n ∈ SIDES]))
+    h, U = values_of(sim, :h), values_of(sim, :U)
+    at = argmin(i -> abs(mesh.cell_centre[i][1] - 24.0), eachindex(h))
+    @test h[at] ≈ 1.4538 rtol=5e-3
+    @test U[at][1] ≈ 1.3058 rtol=1e-2
+    @test sum(h)*0.2 ≈ 60.0 rtol=1e-12
+end
+
 # NEW SECTION: scalars solved together: the Cahn-Hilliard equation
 
 struct CahnHilliard{S} <: AbstractModel
@@ -107,8 +150,8 @@ elastic(m, mesh, u) = run_model(m, mesh; time=Steady(iterations=1), boundaries=(
 @testset "elasticity: a uniform strain is exact on an orthogonal mesh and close to it on others ($name)" for (name, ν, tol, mesh) ∈ on_device((
         ("ν = 0.3", 0.3, 1e-8, test_mesh_2d(6, 5)), ("ν = 0.49", 0.49, 1e-8, test_mesh_2d(6, 5)),
         ("jittered", 0.3, 1e-2, test_mesh_2d(8, 8; jitter=0.2)), ("triangles", 0.3, 3e-2, test_mesh_2d(8, 8; cells=:tri))), 1)
-    G = [1.0 0.5 0.0; -0.2 0.3 0.0; 0.0 0.0 0.0]*1e-4
-    sim = elastic(Elastic(lame(E, ν)...), mesh, [DirichletFunction(n, (x, t, i) -> SVector{3}(G*x)) for n ∈ SIDES])
+    G = SMatrix{3,3}(1.0, -0.2, 0.0, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0)*1e-4 # isbits, read on a device
+    sim = elastic(Elastic(lame(E, ν)...), mesh, [DirichletFunction(n, (x, t, i) -> G*x) for n ∈ SIDES])
     @test only(sim.algorithm.models).taken[].converged
     @test maximum(((u, x),) -> norm(u - G*x), zip(values_of(sim, :u), centres(mesh))) < 1e-4*tol
 end

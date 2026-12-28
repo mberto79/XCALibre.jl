@@ -55,6 +55,11 @@ The value of the result is `objective(sim, p)`.
 struct CellSum{F}
     f::F
 end
+"""
+    PatchSum(patch, f)
+
+The sum of `f(fields, face, p)` over the faces of `patch`: see [`CellSum`](@ref).
+"""
 struct PatchSum{F}
     patch::Symbol
     f::F

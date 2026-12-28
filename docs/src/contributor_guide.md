@@ -143,6 +143,7 @@ On a distributed mesh each rank holds its owned cells and one layer of ghost cel
 
 * `solve!` (a vector in one message), `bound!`, `grad!` (after the limiter), `H!`, `inverse_diagonal!`, `reconstruct!` and `advance!` exchange their result; `relax!` is pointwise and needs none.
 * The driver exchanges every cell field of a region once before the first iteration, so fields set by hand on owned cells reach the ghosts.
+* Solvers and models interpolate with the region, `interpolate!(region, φf, φ)`, which takes the conditions of the field from it; `Harmonic()` and `Weighted(w)` are the schemes of a conductivity and of a value weighted by `w`. A mesh in place of the region is for code below them.
 * A face operation (`interpolate!`, `face_term!`) given a `Div` first exchanges its result: `div!` fills owned cells only.
 * Field broadcasts and `foreach_cell` run over owned and ghost cells and exchange nothing: current inputs give current results. `div!` and `surface_sum!` exchange nothing either: their cell results are complete on owned cells only.
 * Global values go through the reductions `global_sum`, `global_max`, `global_min` and `global_any` (one all-reduce each, the identity on a serial mesh).
@@ -369,27 +370,45 @@ What code has to hold to be differentiable:
 
 ### Several fields as one unknown
 
-A `StateField` holds the conserved fields of a system of conservation laws, `W[i]` the tuple of their values in a cell, and an `Equation` with an `integrator` advances them together. This is the whole of the `Godunov` algorithm's equation:
+A `StateField` holds the conserved fields of a system of conservation laws, `W[i]` the tuple of their values in a cell, and one `Equation` advances them together. This is the equation of the `Godunov` algorithm, ``\partial W/\partial t + \nabla\cdot F(W) - \nabla\cdot F_v(W) = S``:
 
 ```julia
 W = StateField((; rho, rhoU, rhoE))
-W_eqn = Equation(Time(W) + InviscidFlux(HLLC(), MUSCL(VanLeer()), W, gas) - ViscousFlux(μf, κf, W, gas) == 0;
-    name=:W, region, bcs=(; U=bcs.U, p=bcs.p, T=bcs.T), schemes=nothing, integrator=RK2(), bounds=(; rho=(1e-10, Inf)))
-advance!(() -> primitives!(gas, W), W_eqn; dt)   # `dt` a number or one per cell
+F, Fv = InviscidFlux(HLLC(), gas), ViscousFlux(μf, κf, gas)      # `gas` names the primitives and gradients they read
+W_eqn = Equation(Time(W) + Divergence(F, W; scheme=MUSCL(VanLeer())) - Divergence(Fv, W) == Source((; rhoU=ρg)); region)
+advance!(() -> primitives!(gas, W), W_eqn; dt)                   # `dt` a number or one per cell
 ```
 
-`gas` names the primitive fields, gradients and constants the fluxes read; the function given to `advance!` brings them up to date before each stage after the first. `bcs` holds the bound conditions of the primitives (those of the region, `XCALibre.Simulate.region_boundaries(region)`), and a flux reads those of a patch together. A flux of your own is a type with two methods of `state_flux` (see `?StateFlux`), and its term is an `Operator`:
+In a region the equation takes the conditions its fluxes read and the time scheme of the case. An explicit one (`RK2()`, or `integrator=RK2()` given to the equation of a model of your own) is advanced with `advance!`, whose function brings up to date what the fluxes read before each stage after the first; with another the equation is solved at the new time by `solve!(W_eqn)` with the settings `solvers.W`: one linearised step per call, `(V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R)`, whose matrix is made of the `state_jacobian` of its fluxes. A simplified Jacobian changes how fast the calls converge, not the solution. Sources go by quantity, in the equation or, implicit in their `Sp`, in the case: `sources=(rhoU=..., rhoE=...)`.
+
+A flux of your own holds what it reads. Two methods give it between two cells and at a boundary face, and `riemann_flux` with `Rusanov()` needs only three functions of the law:
 
 ```julia
-import XCALibre: state_flux, state_jacobian
-struct ShallowWater <: StateFlux end                        # W = (h, hU), `data` holds h, U and g
-state_flux(::ShallowWater, flux, data, face) = ...          # between the cells face.P and face.N
-state_flux(::ShallowWater, flux, data, face, c, laws) = ... # at a boundary face, from its conditions and their laws
-state_jacobian(::ShallowWater, flux, data, face) = ...      # optional: (∂F/∂W_P, ∂F/∂W_N), and ∂F/∂W_P at a boundary face
-Equation(Time(W) + Operator(nothing, W, 1, ShallowWater(), data) == 0; name=:W, region, bcs, schemes=nothing, integrator=RK2())
+using Adapt
+import XCALibre: state_flux, conditions, conserved, physical_flux, wave_speed
+struct ShallowWater{H,V,T} <: StateFlux                    # W = (h, hU)
+    h::H
+    U::V
+    g::T
+end
+Adapt.@adapt_structure ShallowWater
+conserved(::ShallowWater, (h, U)) = (h, h*U)
+physical_flux(F::ShallowWater, (h, U), n) = (h*(U⋅n), h*(U⋅n)*U + F.g*h^2/2*n)
+wave_speed(F::ShallowWater, (h, U), n) = abs(U⋅n) + sqrt(F.g*h)
+
+conditions(::ShallowWater) = (:h, :U)                      # the fields whose conditions it reads
+function state_flux(F::ShallowWater, face, scheme)         # between the cells face.P and face.N
+    hs, Us = face_states(scheme, F.h, nothing, face), face_states(scheme, F.U, nothing, face)
+    riemann_flux(Rusanov(), F, (hs[1], Us[1]), (hs[2], Us[2]), face.normal, face.area)
+end
+function state_flux(F::ShallowWater, face, c, laws)        # at a boundary face, from its conditions and their laws
+    P = face.cell
+    hb, Ub = face_value(c.h, laws.h, F.h, face), face_value(c.U, laws.U, F.U, face)
+    riemann_flux(Rusanov(), F, (F.h[P], F.U[P]), (hb, 2Ub - F.U[P]), face.normal, face.area)
+end
 ```
 
-Without an `integrator` the equation takes `solver=` and is solved at the new time with `solve!(W_eqn)`: one linearised step per call, `(V a₀/Δt + ∂R/∂W) δW = -(V ∂W/∂t + R)`, whose matrix is made of the `state_jacobian` of its fluxes. A simplified Jacobian changes how fast the calls converge, not the solution. The time scheme is that of the region. The sources of a state are those the case gives its quantities by name, `sources=(rhoU=..., rhoE=...)`, implicit in their `Sp`.
+`state_jacobian` (see `?state_jacobian`) is needed only for a state solved implicitly. `nothing` stands for the gradient a scheme such as `Upwind()` does not read; give the bound `Grad` of the field for `MUSCL`.
 
 ## Implementing new convection schemes
 
@@ -642,7 +661,7 @@ What a model can list in `dependencies`, by the part of the case that provides i
 | material | `nu`, `nuf`, `rho`, `rhof`; `IdealGas`: `cp`, `gamma`, `gammaf`, `Pr`, `R`; `ConductingSolid`: `rho`, `cp`, `rhocp`, `rhocpf`, `kappa`, `kappaf` (not for an `Orthotropic` conductivity: `face_conductivity(material, mesh)`); `TwoPhaseMixture` with `kappa`: `kappa` |
 | algorithm | `mueff` (CSIMPLE, CSIMPLEC, CPISO), `gradU`, `gradp` |
 | turbulence | `nut`, `nutf`; k-ω family: `k`, `omega`; SST and LKE: `y` (wall distance); LKE: `kl`; KEquation: `k` |
-| energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T`, `Tf` (conduction); `T`, `Tf`, `he`, `rhoh`, `kappaf` and, where a phase melts, `f_l`, `alpha_solid` (two-phase flow); `T`, `Tf`, `kappaf` (incompressible flow); `kappaf` also with total energy |
+| energy | `he`, `T` (enthalpy or internal energy); `rhoE`, `T` (total energy); `T` (conduction); `T`, `Tf`, `he`, `rhoh`, `kappaf` and, where a phase melts, `f_l`, `alpha_solid` (two-phase flow); `T`, `Tf`, `kappaf` (incompressible flow); `kappaf` also with total energy |
 | your models | the names of their `fields` |
 
 `describe(sim)` lists the registry of a bound simulation, with each read and the pass it sees.

@@ -18,6 +18,7 @@ chosen package. PETSc is initialised here if it is not already, so start-up entr
 """
 function repartition(dm::DistributedMesh; method=:ptscotch, petsc_options="")
     method ∈ (:parmetis, :ptscotch) || error("repartition: method must be :ptscotch or :parmetis")
+    _in_plane(getfield(dm, :mesh), "repartition")
     _migrate(dm, _parallel_partition(dm, method, petsc_options))
 end
 

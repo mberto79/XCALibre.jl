@@ -17,7 +17,7 @@ derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, sol
 
 # after a midpoint advance of ρ, ρU, ρhe: ψ, the pressure of the state equation, the face density and the viscosities
 function advanced!(solver::Bound{<:CPISO})
-    compressibility!(solver)
+    compressibility!(solver.Psi, solver.Psif, solver.model, solver.region)
     @. solver.p = solver.model.material.rho/solver.Psi
     face_density!(solver)
     grad!(solver.∇p)

@@ -114,7 +114,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `CSIMPLE`, `CSIMPLEC` and `CPISO` run on distributed meshes, with `IdealGas`, `SensibleEnthalpy` and `InternalEnergy`; their OpenFOAM output is a restart source.
 * Matrix views `diagonal`, `row_sum`, `neighbour_sum` and `rhs` of a solved equation, and `add_flux!(flux, term, equation)`, the face flux of an assembled term.
 * `restart_flux(solver)` algorithm trait: the face flux written with the results so that they restart a run exactly.
-* `surface_sum!(g, result, mesh; op, init)`, a reduction over the faces of each cell, and `reconstruct!(mesh, U, flux)`, the cell vectors fitting a face flux.
+* `surface_sum!(g, result, mesh; op, init)`, a reduction over the faces of each cell, and `reconstruct!(Reconstruction(mesh), U, flux)`, the cell vectors fitting a face flux.
 * `Courant()` monitor of the maximum and volume-mean Courant numbers of each criterion, read from the time-step control; on by default in transient runs with output.
 * `petsc_options=(all=..., U=..., k=..., he=...)` reaches every equation by name, including model equations (`k`, `omega`, `he`). An unknown name is an error when the simulation binds.
 * `surface_sum!(...; boundary=nothing)` leaves out boundary faces; `boundary=f` sums boundary faces with their own function.
@@ -191,6 +191,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Periodic(:a, :b; axis, origin)` joins the two cuts of a sector, turned about an axis, in every algorithm and operator, on CPU, GPU and distributed meshes.
 * `Monolithic()` solves the energy of regions joined by `ConjugateHeat` as one linear system, so the interface takes no iterations and its heat fluxes balance in every step.
 * An interface law gives `implicit_exchange` to be solved implicitly; without it the field is exchanged between the solves of the regions.
+* The coefficients of `Time`, `Laplacian` and `Si`, `Source` and the case `sources` take a number or a 3-vector: `Laplacian(0.1, φ)`, `sources=(U=(0.1, 0, 0),)`.
+* Walls with a wall function on `nut` take the thermal log law, for every energy model.
+* `TotalPressure`, `TotalTemperature`, `FlowDirection` and `MassFlowInlet`, conditions of an inlet from a reservoir or of a given mass flow.
+* `Incompressible()` takes `energy=SensibleEnthalpy(Tref=...)` with `Newtonian(...; cp, kappa)`, and joins solids by `ConjugateHeat`.
+* `Godunov` flows exchange heat with `ConjugateHeat`, `ExternalWall` and `FixedHeatFlux`; its time step also bounds the diffusion of heat.
+* `newton!(system)`, Newton's method for equations of your own, nonlinear and coupled in any way; `FieldSplit()` solves scalars and vectors of a `System` with a solver each.
+* Coefficients that are functions of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)` and `map(f, a, b)`; tensor unknowns; `ElasticStress` and `Traction` for elastic solids.
+* `adjoint_gradient` of a steady flow with its turbulence, wall functions and heat, for results given as `CellSum` or `PatchSum`.
+* `gravity` of `Incompressible` (buoyancy by `Newtonian(beta=...)`), `WeaklyCompressible` and `Compressible`, balanced with the pressure so that a fluid at rest stays at rest on any mesh.
+* A thin film as a region under a gas (`FilmSurface()`), on the `surface_mesh` of patches of a 3D mesh, flat or curved, with moving walls; the gas is laminar, RANS or LES.
+* `FilmTurbulence()` and `FilmEnergy()` for thin films, which exchange heat with solids (`ConjugateHeat`) and gases.
+* `split_patch` cuts a patch in two, for a drain or a heated part.
+* `Godunov` flows take `Sutherland`, `Polynomial` and `Tabulated` properties and `gravity`, balanced in a gas at rest.
+* `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
+* `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.
 * `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver.
 
 ### Changed
@@ -354,6 +369,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Flow algorithms give their equations the region alone: name, conditions, schemes and solver settings come from it.
 * Periodic pairs carry the interpolation weights and the non-orthogonal correction of interior faces, so results on skewed periodic patches change.
 * `Monolithic()` is the default `coupling` of the regions of a `Simulation`; `Partitioned(passes=n)` solves them in turn.
+* Heat in a turbulent flow diffuses with `ν/Pr + ν_t/Pr_t`; it was `(ν + ν_t)/Pr`. The energy models take `Pr_t` (default 0.85).
+* `generate!(builder)` returns a mesh ready to use, and all shapes take `inside=`.
+* Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
 * `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch.
@@ -443,6 +461,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * averages and other post-processed fields are written with zero-gradient patches in OpenFOAM format, no longer with the conditions of the field they come from.
 * `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.
 * Boundary and initial vectors may be given as tuples, `(0, 0, 0)`; they failed inside a kernel before.
+* `Source` of a constant vector read past its end; a number or a 3-vector is now a uniform value.
+* `SIMPLEC` and `CSIMPLEC` left the non-orthogonal part of the pressure gradient out of their consistency term: on distorted meshes they now converge to the solution of `SIMPLE`.
+* `Bicgstab()` with `ILU0GPU` and `Cg()` with `IC0GPU` on AMD devices.
+* Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -497,6 +519,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `TwoPhaseMixture(; tracked=:water, ...)` names the phase whose fraction is `alpha`.
 * `using XCALibre` exports the names of a case and of the extension points only; internal ones are read with `using XCALibre.Mesh: ...`. The operator `→` is `ModelEquation(model, eqn)`.
 * `mdotf` is always the mass flux and `phif` the volume flux. An `Equation` whose rate and convection mix the two is refused.
+* The conductivity fields of a material are `kappa` and `kappaf` (were `k`, `kf`), so that heat and turbulence models share a region.
+* `RotatingWall` and `Cylindrical` take `origin=`, as `Periodic` and `RotatingZone` do (was `centre=`).
+* The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
+* `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
 
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.

@@ -15,7 +15,7 @@ using XCALibre.Fields
 import XCALibre.Fields: in_precision
 using XCALibre.Fields: face_normals, parts, part_names, field_kind, arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Stored, Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
+using XCALibre.ModelFramework: Stored, Unbound, Coupled, Deferred, TermSum, unmarked, uniform, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, cell_dt,
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
@@ -38,7 +38,7 @@ using XCALibre.ModelFramework: TurnedPairs, turned_pairs
 import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, leaves_value, NonOrthogonal, TransposeStress, ElasticRest, NormalDiffusivity, CrossDiffusion,
     PointSource, coefficients, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate
 using XCALibre.Calculate: _unfitted_faces, _in as _among, face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work

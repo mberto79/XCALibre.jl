@@ -48,8 +48,9 @@ Flows:
 - `Compressible(; gravity=nothing)`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
   `algorithm = Godunov(...)` it covers supersonic flows with shocks.
 - `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
-- `DriftFlux(; diameter, gravity)`: two phases with one mixture velocity and the slip of the dispersed phase.
-- `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface mesh.
+- `DriftFlux(; diameter, gravity, Sc_t=0.7, alpha_min=1e-3)`: two phases with one mixture velocity and the slip of the dispersed
+  phase, which turbulence disperses with the Schmidt number `Sc_t`.
+- `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface, alone or under a gas ([Thin films](@ref)).
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
   `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`
   (`ρcₚ ∂T/∂t + ∇·(ρcₚ U T) = ∇·(κ∇T)`), so a spinning disc runs `HeatConduction()`. Give `T` a divergence scheme.
@@ -384,7 +385,7 @@ sim = Simulation(
 ```
 
 - **Regions** are solved in the order given. They are all steady or all transient, share one clock, one time scheme and one float type, and take the smallest time step any of them allows.
-- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of compressible flows (`SensibleEnthalpy`, `InternalEnergy`) and of two-phase flows (`SensibleEnthalpy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
+- **The law** gives the condition of the fields it couples on both patches, so the `boundaries` of the regions leave those fields out there. `ConjugateHeat()` couples the temperature of solids (`Conduction()`) of flows (`SensibleEnthalpy`, `InternalEnergy`, `TotalEnergy`) and of films (`FilmEnergy`): both sides take one surface temperature and one heat flux, whatever the ratio of their conductivities. The axes of an `Orthotropic` conductivity must be aligned with the normal of the patch.
 - **The two patches** have the same faces, in the same place. On a distributed run the regions are distributed separately and matching faces may be on different ranks.
 - **The coupling** is implicit by default, `coupling=Monolithic()`: once the regions are solved in turn, their energy equations are solved together as one linear system, on any mix of solids and flows, so the interface takes no iterations and the heat that leaves one region enters the other in every step. `passes=n` repeats a step up to `n` times where the properties or the flow change strongly with the temperature. `rtol`, `itmax` and `memory` set the linear solve.
 - **`coupling=Partitioned(passes=n)`** solves the regions in turn only, up to `n` times in each time step (or iteration of a steady run), and stops earlier once the imbalance of every interface is within its `rtol`; what is left of it is an error in the energy exchanged. The ports of components, regions under an explicit integrator, interfaces with `relax` below 1 and laws without an implicit form are always coupled this way. Follow the imbalance with `InterfaceBalance(:heated)` or `sim.log.heated.imbalance`.
@@ -400,6 +401,47 @@ Monolithic
 Partitioned
 InterfaceBalance
 other_side
+```
+
+## Thin films
+---
+
+`EFM` solves the thickness `h` and the depth-averaged velocity `U` of a liquid film. Its mesh is a 2D mesh, or the surface of a 3D one:
+
+```julia
+floor = surface_mesh(mesh, :floor)             # a cell on each face of the patch, flat or curved; several patches may be given
+film = Physics(flow=EFM(sigma=0.07, beta=1, theta_m=75, gravity=(0, 0, -9.81)),
+    material=Newtonian(nu=1e-6, rho=1000, cp=4180, kappa=0.6), energy=FilmEnergy(), turbulence=FilmTurbulence(), domain=floor)
+```
+
+The boundary patches of `floor` are named after the patches of `mesh` it meets, so the film leaves at `Extrapolated(:outlet)`. `split_patch(mesh, :floor, :drain, shape)` cuts a hole for a drain first.
+
+- **Turbulence.** `Laminar()` takes a parabolic profile across the film. `FilmTurbulence()` changes to turbulent friction, profile and heat transfer above a Reynolds number `Uh/ν` of about 500.
+- **Heat.** `FilmEnergy(; T_wall, q_wall)` solves the mean temperature `T` of the film, heated or cooled by its wall.
+- **A moving wall.** `EFM(...; wall_motion=(u, v, w))`, or a `RigidRotation` for a rotating part.
+
+A gas flows over the film when both are regions of one simulation:
+
+```julia
+sim = Simulation(
+    regions = (gas = (gas, gas_numerics), film = (film, film_numerics), wall = (wall, wall_numerics)),
+    interfaces = (
+        surface = Interface(:gas => :floor, :film; law=FilmSurface()),                   # shear, pressure and heat
+        base = Interface(:film => :underside, :wall => :top; law=ConjugateHeat())        # heat into a solid, optional
+    ),
+    time = Transient(dt=Adaptive(initial=1e-5, max_courant=0.5), end_time=1.0)
+)
+```
+
+The gas is any `Incompressible`, `WeaklyCompressible` or `Compressible` flow, laminar, RANS or LES. It drives the film by the shear at the patch, wall functions included, and by its pressure, and it moves over the patch with the surface of the film. The interface gives the conditions of `U`, and of `T` when both regions have an energy model; the fields of the turbulence model keep their wall conditions on the patch. The mesh of the gas does not move with the film, which is taken as thin beside the cells of the gas.
+
+```@docs; canonical=false
+EFM
+FilmTurbulence
+FilmEnergy
+FilmSurface
+surface_mesh
+split_patch
 ```
 
 ## Components with ports

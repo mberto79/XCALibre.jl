@@ -1,4 +1,4 @@
-export Grad, Prefilled
+export Grad, Prefilled, CellsOnly
 export grad!, refresh!, kept!
 
 """
@@ -27,6 +27,7 @@ struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
     raw::G
     kept::Base.RefValue{Bool} # its owner computes it each time it changes the field
 end
+mesh(∇::Grad) = ∇.mesh
 function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
@@ -44,13 +45,23 @@ Boundary conditions of a gradient whose face buffer the caller fills: `grad!` us
 """
 struct Prefilled end
 
+"""
+    CellsOnly()
+
+Boundary conditions of a `LeastSquares()` gradient that fits the cells alone: the field has no value on the boundary, where `bcs=()`
+takes that of the cell.
+"""
+struct CellsOnly end
+
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
 _grad_correctors(::Type{S}, mesh, region, bcs) where S = one(_get_int(mesh))
 # G⁻¹ is of the mesh and its open patches only: one per region, refreshed with its geometry
-_grad_correctors(::Type{LeastSquares}, mesh, region::Region, bcs) =
-    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, _open_faces(bcs)).Ginv, region.cache, (LSQGeometry, _open_faces(bcs)...)))
-_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs))
+function _grad_correctors(::Type{LeastSquares}, mesh, region::Region, bcs)
+    open = _open_faces(bcs, mesh)
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, open).Ginv, region.cache, (LSQGeometry, open...)))
+end
+_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs, mesh))
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
@@ -216,8 +227,8 @@ end
 
 function _grad!(grad::Grad{LeastSquares}, phif, phi, BCs, time)
     (; mesh) = grad
-    interpolate!(mesh, phif, phi, BCs, time)
-    least_squares!(grad, phif, phi, _unfitted_faces(BCs))
+    interpolate!(mesh, phif, phi, _given(BCs), time)
+    least_squares!(grad, phif, phi, _unfitted_faces(BCs, mesh))
 end
 
 # Without BCs: boundary faces use the values already stored in the face field

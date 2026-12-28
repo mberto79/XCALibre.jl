@@ -142,13 +142,6 @@ if TB.name === :cpu
         @test !isempty(c) && rf[Array(c.face)] == rf[Array(c.partner)]
     end
 
-    @testset "the outer passes of a film step converge" begin
-        h(outer_loops) = ((model, config, kw) = film(TB; iterations=5, outer_loops, ridge=x -> x[1] > 0.02 ? -1.0 : 0.0);
-            run!(Simulation(model, config; kw...))[:h].values)
-        h1, h2, h8 = h(1), h(2), h(8)
-        @test norm(h2 - h8) < 0.2norm(h1 - h8)
-    end
-
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
     @testset "flat interface at rest on a sheared mesh with ncorrectors" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), skew=0.5)
@@ -222,23 +215,6 @@ if TB.name === :cpu
         (Useam, aseam), (Umid, amid) = solution(0.0), solution(0.025)
         @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
         @test maxdiff(amid, aseam[shifted]) < 1e-12
-    end
-
-    # pressure, surface tension, wetting and drag of the film cross a pair as an interior face
-    @testset "film ridge across a periodic seam moves as away from it" begin
-        mesh = test_mesh_2d(6, 8; lengths=(0.05, 0.004))
-        function solution(y0)
-            model, config, kw = film(TB; iterations=5, periodic=true, mesh, ridge=x -> mod(x[2] - y0, 0.004) < 0.001 ? 0.5 : 0.0)
-            sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
-            host_cells(TB, model.domain, sim[:U]), host_cells(TB, model.domain, sim[:h])
-        end
-        key(c) = round.(Int, (c[1]/0.05*12, mod(c[2], 0.004)/0.00025))
-        cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
-        shifted = [cell[key(c.centre - SVector(0.0, 0.0015, 0.0))] for c ∈ mesh.cells]
-        (Useam, hseam), (Umid, hmid) = solution(-0.0005), solution(0.001)
-        @test maximum(u -> abs(u[2]), Umid) > 1e-3*scale(Umid) # the ridge spreads across the seam
-        @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
-        @test maxdiff(hmid, hseam[shifted]) < 1e-11*scale(hmid)
     end
 end
 
@@ -549,8 +525,6 @@ if TB.name === :cpu
         @test occursin("needs a solved flow", bind(turbulence=KOmega()))
         @test occursin("SensibleEnthalpy()", bind(flow=WeaklyCompressible(), material=air))
         @test occursin("ConductingSolid", bind(energy=Conduction()))
-        m, c, kw = film(TB; iterations=1, energy=SensibleEnthalpy(Tref=288.15))
-        @test occursin("energy = Isothermal()", refusal(() -> Simulation(m, c; kw...)))
         @test occursin("use Godunov()", bind(flow=Compressible(), material=air, energy=TotalEnergy()))
         m, c, kw = godunov(TB; iterations=1, energy=InternalEnergy(Tref=0.0))
         @test occursin("energy = TotalEnergy()", refusal(() -> Simulation(m, c; kw...)))

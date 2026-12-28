@@ -92,13 +92,13 @@ quantity: `Time(rho, φ)` with the mass flux `mdotf`, or `Time(φ)` with the vol
 """
 function Equation(model::Model; name=nothing, region=nothing, kwargs...)
     isnothing(name) || return _equation(model; name, region, kwargs...)
-    _equation(model; merge(_from_region(region, _unknown(model, :equation)), values(kwargs))...)
+    _equation(model; merge(_from_region(region, _unknown(model, :equation), model.terms), values(kwargs))...)
 end
 
 # the settings of an unknown found by its name in the region: its schemes, boundary conditions, solver and declared
 # bounds, the matrix storage the region's scalar equations share
 # and the gradients bound on the region
-function _from_region(r::Region, phi)
+function _from_region(r::Region, phi, terms)
     field = findfirst(f -> f === phi, r.fields)
     isnothing(field) && throw(ArgumentError(
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
@@ -107,7 +107,14 @@ function _from_region(r::Region, phi)
     (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=n.schemes[field], solver=get(n.solvers, field, nothing),
         bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
 end
-_from_region(::Nothing, phi) = throw(ArgumentError(
+# a state is `W` of the case: the conditions its fluxes read, and a solve with `solvers.W` unless the time scheme is explicit
+function _from_region(r::Region, ::StateField, terms)
+    (; boundaries, solvers) = r.numerics
+    names = Tuple(union((conditions(t.flux) for t ∈ terms if t.flux isa StateFlux)...))
+    how = r.scheme isa AbstractIntegrator ? (; integrator=r.scheme) : (; solver=get(solvers, :W, nothing))
+    (; name=:W, region=r, bcs=NamedTuple{names}(boundaries), schemes=nothing, how...)
+end
+_from_region(::Nothing, phi, terms) = throw(ArgumentError(
     "Equation: give `name`, `bcs`, `schemes` and `solver`, or `region` to take them from the name of its unknown"))
 _shared(r, phi) = nothing
 _has_matrix(e) = e isa Equation && e.method isa LinearSolve
@@ -130,9 +137,8 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     check_cell_sources(bcs, model.sources, mesh, name)
     _check_integration(integrator, solver, name, bcs, relaxation, correctors)
     bounds = _bind_bounds(bounds, unknown, integrator, name)
-    unknown isa StateField && !(isempty(model.sources) && all(t -> _kind(t) === :Time || t.type isa StateFlux, model.terms)) && throw(ArgumentError(
-        "equation $name: a state takes `Time` and flux terms (`InviscidFlux`, `ViscousFlux` or a `StateFlux` of your own); its sources are those " *
-        "of its quantities in the case, `sources=($(first(keys(unknown.fields)))=...,)`"))
+    unknown isa StateField && !all(t -> _kind(t) === :Time || t.flux isa StateFlux, model.terms) && throw(ArgumentError(
+        "equation $name: a state takes `Time(W)` and `Divergence(F, W)` of its fluxes (`InviscidFlux`, `ViscousFlux` or a `StateFlux` of your own)"))
     correctors > 0 && any(t -> _orthogonal(t, schemes), own) && throw(ArgumentError(
         "equation $name: correctors = $correctors (the solver's ncorrectors) needs a Laplacian scheme with " *
         "the non-orthogonal correction; the Laplacian scheme of $name is Orthogonal(): use Corrected() or ncorrectors = 0"))
@@ -159,7 +165,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     _check_correctors(name, correctors, grad, terms)
     user, source_gradients = bind_sources(region, name, unknown, bindings, N)
     gradients = (coefficients..., (isnothing(∇φ) ? () : (∇φ,))..., source_gradients...)
-    sources = (map(s -> in_precision(float_type(mesh), s), model.sources)..., user...)
+    sources = (map(s -> _bind_source(s, unknown, mesh, name), model.sources)..., user...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
@@ -176,7 +182,7 @@ end
 
 # solved components, or quantities of a state
 _solved(::AbstractScalarField, mesh) = 1
-_solved(::AbstractVectorField, mesh) = _mesh_dim(mesh)
+_solved(::AbstractVectorField, mesh) = n_components(mesh)
 _solved(W::StateField, mesh) = length(W.fields)
 
 # a state takes the conditions of the fields its terms read, by name, together on each patch
@@ -371,11 +377,13 @@ function _at_patches(p::Pointwise, views)
 end
 
 in_precision(T, s::Source) = @set s.field = in_precision(T, s.field)
+_bind_source(s, φ, mesh, name) = in_precision(float_type(mesh), s)
+_bind_source(s, W::StateField, mesh, name) = _state_source(in_precision(float_type(mesh), s), W, name)
 
 # `t` bound as an equation on `region` binds it, ∇φ the cell gradient of its unknown: for a model that evaluates the
 # face fluxes of a term of another model's equation (the work of the momentum stress)
 bind_term(t::Operator, schemes, region, ∇φ) = _bind_term(t, schemes, (; region, mesh=region_mesh(region),
-    clock=region.clock, time=_time_scheme(region), ∇φ, correction=nothing, solved=t.phi isa AbstractVectorField ? _mesh_dim(region_mesh(region)) : 1))
+    clock=region.clock, time=_time_scheme(region), ∇φ, correction=nothing, solved=_solved(t.phi, region_mesh(region))))
 
 _lower(::Unbound{Time}, flux, phi, schemes, b) = Time{b.time}(flux, phi)
 function _lower(u::Unbound{Laplacian}, flux, phi, schemes, b)
@@ -388,6 +396,7 @@ function _lower(u::Unbound{Laplacian}, K::AbstractTensorField, phi, schemes, b)
     Operator(NormalDiffusivity(K, face_normals(K)), phi, 1, Laplacian{Linear}(),
         (_nonorthogonal(s, b.∇φ, b.correction)..., CrossDiffusion(K, b.∇φ)))
 end
+_lower(u::Unbound{Divergence}, F::StateFlux, W, schemes, b) = (s = something(u.scheme, Upwind()); check_scheme(s); Operator(F, W, 1, Divergence(s)))
 function _lower(u::Unbound{Divergence}, flux, phi, schemes, b)
     s = something(u.scheme, schemes.divergence)
     isempty(requires(s)) ? Divergence(s, flux, phi) : Divergence(s, flux, phi, b.∇φ)
@@ -415,6 +424,7 @@ _diffusion(t::Marked, schemes) = _diffusion(unmarked(t), schemes)
 _diffusion(t, schemes) = nothing
 _orthogonal(t, schemes) = _diffusion(t, schemes) isa Orthogonal
 
+_reads_gradient(t::Operator{<:StateFlux,<:Any,<:Any,<:Unbound{Divergence}}, schemes) = false # it holds what it reads
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:Unbound{Divergence}}, schemes) =
     !isempty(requires(something(t.type.scheme, schemes.divergence)))
 _reads_gradient(t::Operator{<:Any,<:Any,<:Any,<:UnboundStress}, schemes) = true

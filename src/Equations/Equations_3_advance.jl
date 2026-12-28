@@ -74,7 +74,7 @@ end
 
 # the implicit and explicit parts of terms and sources in a cell
 _cell_balance!(R, φ, terms, sources, mesh, step) =
-    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,FaceFlux,StateFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
+    isempty(sources) && all(t -> t.type isa Union{Laplacian,Divergence,FaceFlux}, terms) ? nothing : _add_cells!(R, φ, terms, sources, mesh.cells, step)
 function _add_cells!(R, φ, terms, sources, cells, step, prev=(), rho_prev=())
     foreach_cell(R) do i
         @inbounds begin

@@ -19,7 +19,7 @@ function DistributedEqn(eqn, solver, dmesh::DistributedMesh)
     DistributedEqn(eqn, solver, dmesh, p, 1, _ref_local(dmesh, 1), zeros(eltype(nzval), 4n), diagonals)
 end
 
-_n_components(::ModelEquation{<:VectorModel}, dmesh) = _mesh_dim(dmesh) # solved components
+_n_components(::ModelEquation{<:VectorModel}, dmesh) = n_components(dmesh) # solved components
 _n_components(_, dmesh) = 1
 
 # local id of an original global cell id on this rank's owned block, 0 when not owned
@@ -197,6 +197,7 @@ Solve.global_cell_index(dm::DistributedMesh, i) = getfield(dm, :orig_cells)[i]
 Solve.global_max(v, dm::DistributedMesh) =
     (ALLREDUCE_COUNT[] += 1; MPI.Allreduce(v, max, getfield(dm, :comm)))
 Mesh._mesh_dim(dm::DistributedMesh) = _mesh_dim(getfield(dm, :mesh))
+Mesh.n_components(dm::DistributedMesh) = n_components(getfield(dm, :mesh))
 # bounding box over all ranks; a rank's local box (owned and ghost cells) is only part of it
 function bounding_box(dm::DistributedMesh)
     pmin, pmax = bounding_box(getfield(dm, :mesh))

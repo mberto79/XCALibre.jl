@@ -52,7 +52,7 @@ function wall_distance_BCs(mesh, walls, config)
     missing_walls = setdiff(walls, names)
     isempty(missing_walls) || error("Wall distance patches not found in mesh: $(Tuple(missing_walls)). Available patches: $(Tuple(names))")
     isempty(walls) && error("Wall distance needs at least one wall patch")
-    empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if bc isa Empty)
+    empties = Set(names[patch_index(bc)] for bcs ∈ config.boundaries for bc ∈ bcs if out_of_plane(bc))
     connected = Set(Iterators.flatten(connected_patches(mesh)))
     Any[n ∈ walls ? Dirichlet(n, 0.0) : n ∈ empties ? Empty(n) : n ∈ connected ? Periodic(n) : Extrapolated(n) for n ∈ names]
 end

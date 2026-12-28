@@ -16,3 +16,11 @@
 * changed: Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
 * fixed: `Bicgstab()` with `ILU0GPU` and `Cg()` with `IC0GPU` on AMD devices.
 * fixed: Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.
+* added: A thin film as a region under a gas (`FilmSurface()`), on the `surface_mesh` of patches of a 3D mesh, flat or curved, with moving walls; the gas is laminar, RANS or LES.
+* added: `FilmTurbulence()` and `FilmEnergy()` for thin films, which exchange heat with solids (`ConjugateHeat`) and gases.
+* added: `split_patch` cuts a patch in two, for a drain or a heated part.
+* added: `Godunov` flows take `Sutherland`, `Polynomial` and `Tabulated` properties and `gravity`, balanced in a gas at rest.
+* breaking: The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
+* added: `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
+* breaking: `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
+* added: `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.

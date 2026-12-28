@@ -37,6 +37,7 @@ _key_hash(key) = key === nothing ? 0 : reinterpret(Int64, hash(key))
 _source(h) = (h.source_cells, h.source_nodes, h.source_hash, h.key_hash)
 
 function _xdm_header(mesh, part, source, key)
+    _in_plane(mesh, "a mesh file")
     TI, TF = _get_int(mesh), float_type(mesh)
     xv = pkgversion(parentmodule(@__MODULE__))
     names = join(string.(getfield.(mesh.boundaries, :name)), '\n')

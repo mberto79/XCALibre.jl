@@ -38,7 +38,7 @@ using XCALibre.Equations
 using XCALibre.ModelPhysics: cell_nueff, cell_mueff, eddy_diffusivity, eddy_diffusivity!
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, positive, sound_speed, gas_density, total_energy, primitive
+using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, weight_power, material, wall_friction, wall_share, momentum_factor
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames

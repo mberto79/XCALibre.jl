@@ -118,7 +118,9 @@ end
     ]
     for (label, flux, recon, ts, time_step, gradient) in cases
         @testset "$label" begin
-            run_godunov_test(flux, recon, Transient(ts; dt=time_step, iterations=30); gradient)
+            # the start sends out a density peak of 3.1 rho_inf within 5 µs, whatever the step; the adaptive run goes past it
+            run = time_step isa Adaptive ? (; end_time=2e-5) : (; iterations=30)
+            run_godunov_test(flux, recon, Transient(ts; dt=time_step, run...); gradient)
         end
     end
 end

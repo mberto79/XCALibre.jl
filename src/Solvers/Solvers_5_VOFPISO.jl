@@ -166,9 +166,9 @@ function advance_alpha!(solver)
 end
 
 # the volume fraction on the faces, as the mixture carries it
-function carried_fraction!((; model, config, phif, ∇alpha, region))
+function carried_fraction!((; model, phif, ∇alpha, region))
     (; alpha, alphaf) = model.flow
-    interpolate!(model.domain, alphaf, alpha, TVD(VanLeer()), phif, config.boundaries.alpha, region.clock.time; grad=∇alpha)
+    interpolate!(region, alphaf, alpha, TVD(VanLeer()), phif; grad=∇alpha)
 end
 
 # NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_interface_courant

@@ -77,16 +77,22 @@ The list of turbulence models available is expected to expand. The following tur
 * Euler - first order semi-implicit time scheme
 * CrankNicolson, GeneralizedAlpha(ρ∞) - second order midpoint time schemes; BDF2 - second order backward differentiation; TRBDF2, ESDIRK3, ESDIRK4 - multi-stage implicit schemes of second, third and fourth order with an error estimate for adaptive steps (PISO, CPISO, Coupled, transient HeatConduction, implicit Godunov)
 
-### Simple API for transport equations
+### Models written as their equations
 
-Code example
+A model is a struct with its parameters, the fields it owns, and its equations. This one transports a scalar with the flow:
 
 ```julia
-U_eqn = Equation(Time(U) + Divergence(phif, U) - Laplacian(nueff, U) == 0; region)
-solve!(U_eqn, -∇p)
+import XCALibre.ModelFramework: fields, update!
+
+struct PassiveScalar <: AbstractModel
+    Sc_t::Float64
+end
+fields(::PassiveScalar) = (phi=FieldSpec(ScalarField),)
+@maths update!((; phi, phif, nu, nut, Sc_t)::PassiveScalar) =
+    solve!(Time(phi) + Divergence(phif, phi) - Laplacian(nu + nut/Sc_t, phi) == 0)
 ```
 
-The schemes, boundary conditions and solver of `U` are bound from the case's `Configuration`.
+The schemes, boundary conditions and solver of `phi` are those of the case, and the model runs on every backend and on distributed meshes. The [Contributor Guide](contributor_guide.md) describes the form.
 
 ## Planned development
 ---

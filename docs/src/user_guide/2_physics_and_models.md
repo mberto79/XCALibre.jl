@@ -66,8 +66,8 @@ Materials:
 - `IdealGas(; cp, gamma or R, nu or mu, kappa=PrandtlNumber(Pr))`: `nu` or `mu` a number or a law of `T`
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
-- `TwoPhaseMixture(; sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
-  `DriftFlux`, `alpha` the fraction of the first, with the surface tension `sigma` of a `VOF` flow. The material blends
+- `TwoPhaseMixture(; tracked=:water, sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
+  `DriftFlux`, `alpha` the fraction of the `tracked` one (required), with the surface tension `sigma` of a `VOF` flow. The material blends
   `ρ = ρ₁α + ρ₂(1 - α)` and `ν = (μ₁α + μ₂(1 - α))/ρ` in cells and faces.
 - `ConductingSolid(; rho, cp, kappa)`: each a number or a law of `T`; `kappa` may also be
   `Orthotropic(kx, ky, kz; axes)`, principal conductivities along `Cartesian(e1, e2)` axes fixed in space or
@@ -301,7 +301,7 @@ steel = Newtonian(rho=7000.0, mu=6e-3, cp=Polynomial(:T, (500.0, 0.15)), kappa=3
 argon = Newtonian(rho=1.6, mu=2.2e-5, cp=520.0, kappa=0.018)
 Physics(
     flow = VOF(gravity=(0.0, -9.81, 0.0)),
-    material = TwoPhaseMixture(; sigma=1.8, steel, argon),
+    material = TwoPhaseMixture(; tracked=:steel, sigma=1.8, steel, argon),
     energy = SensibleEnthalpy(Tref=300.0),
     sources = (U=MushyZoneDarcy(C=1e8),),
     models = (Evaporation(:steel; T_boiling=3100.0, L=6.1e6, molar_mass=0.056),),
@@ -324,23 +324,21 @@ Evaporation
 A trained network (Flux, Lux, ONNX: any callable on arrays on the device of the mesh) enters a case where its
 output belongs: a boundary condition on a patch (a `prepare!` that calls it, as the inlet of the `Flux.jl` example
 does), a field source on
-cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one feature layer:
+cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one list of features, by name:
 
-- `FeatureBuffer(region, names; location=AtCell())`, made once in a `setup`: the features `names`, one row each and
-  one column per owned cell, in the mesh float type on the device. A name is a field of the region (a vector or
-  tensor gives a row per component: `Ux`, `Uy`, `Uz`), `:wall_distance`, `:cell_volume` or `invariants(:gradU)` (the
-  rows `S:S` and `W:W` of the strain-rate and rotation tensors). `location=AtPatch(:inlet)` takes a column per face
-  of the patch with the values of its cell; in a boundary condition's `setup`, `FeatureBuffer(patch, names)` takes
-  fields of the region and `:cell_volume` (the derived features are bound after the conditions).
-- `pack!(X)` gathers them into `X.data` in one pass on the device; the network reads `X.data`.
-- `owned(region, φ) .= vec(net(X.data))` writes the result into the owned cells of a field, and
-  `exchange!(region, φ)` fills its ghost cells on a distributed mesh.
+- a field of the region (a vector or tensor gives a row per component: `Ux`, `Uy`, `Uz`), `grad(:U)`, its invariants
+  `invariants(grad(:U))` (the rows `S:S` and `W:W` of the strain-rate and rotation tensors), `:wall_distance`,
+  `:cell_volume`, or a formula with a label, `:speed => @field(norm(:U))`.
+- A model takes them with `feature_matrix(names)`: a row for each and a column per owned cell, in the mesh float type on
+  the device, of the present fields.
+- A boundary condition declares `FeatureBuffer(patch, names)` in its `fields(bc, patch)`, a column per face of the patch
+  with the values of its cell, and gathers it with `pack!` in `prepare!`. It takes fields of the region and `:cell_volume`.
 
-The buffer holds physical values: a network scales its own inputs (a first layer), so the same trained network works
+The features are physical values: a network scales its own inputs (a first layer), so the same trained network works
 in every case. Training data come from a run with the monitor `Sample`, given the same list of features:
 
 ```julia
-features = (invariants(:gradU), :wall_distance)
+features = (invariants(grad(:U)), :wall_distance)
 monitors = (Sample(features; targets=(:nut,), every=Iterations(100)),)
 ```
 
@@ -351,8 +349,21 @@ order of the undecomposed mesh. Writing a learned model is described in the cont
 ## Equations of your own
 ---
 
-A model of a few lines solves equations XCALibre does not have, alone or beside a flow: it declares its fields, writes its equations with the terms `Time`,
-`Divergence`, `Laplacian`, `Si`, `ElasticStress` and `Source`, and solves them each pass. `docs/templates/pde_template.jl` and `docs/templates/coupled_pde_template.jl` are
+A model of a few lines solves equations XCALibre does not have, alone or beside a flow. It declares its fields and writes its equations in a function marked
+[`@maths`](@ref), with terms such as `Time`, `Divergence`, `Laplacian`, `Si` and `ElasticStress` and with formulas of the fields:
+
+```julia
+import XCALibre.ModelFramework: fields, update!
+
+struct DiffusionDecay{F} <: AbstractModel
+    D::F
+    λ::F
+end
+fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
+@maths update!((; phi, D, λ)::DiffusionDecay) = solve!(Time(phi) - Laplacian(D, phi) + Si(λ, phi) == 0)
+```
+
+Boundary and initial values, schemes and solver of `phi` are given in the `Configuration` as for any field. `docs/templates/pde_template.jl` and `docs/templates/coupled_pde_template.jl` are
 complete files to start from, and three examples solve known problems this way: `examples/2D_phase_separation.jl` (Cahn-Hilliard, two scalars with a mobility that
 depends on the solution), `examples/2D_consolidation.jl` (a soil and its water, a displacement and a pressure) and, with the flow equations alone,
 `examples/2D_pore_permeability.jl` (the permeability of a pore from one periodic cell). *Defining and solving equations* in the contributor guide has the rules.

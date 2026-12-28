@@ -92,11 +92,11 @@ All schemes above first order share these properties:
 
 An equation binds the gradient its convection scheme needs, limited with `Schemes(limiter=...)` of the field. For the energy equation of a compressible flow the kinetic energy K = |U|²/2 of the explicit flux ∇·(ṁK) takes the face value of the scheme of `T`, and h and K are limited as one total enthalpy H = h + K: its limiter acts on ∇(h + K) and ∇K, h takes their difference, and K is the face value of H less that of h, so that a uniform h + K stays a discrete solution with any scheme.
 
-The gradient of a ghost cell is taken from its owner on distributed meshes. An operator built outside an `Equation` takes the gradient as a fourth argument, e.g. `Divergence(LinearUpwind(), phif, phi, ∇phi)`; without it a scheme that needs one is an error.
+The gradient of a ghost cell is taken from its owner on distributed meshes.
 
 `LUSTDC` is `LUST` with the same face values but an upwind matrix: the 75% (`Linear` - `Upwind`) part of the face value is added explicitly from the current field, and boundary faces use the `LUST` boundary coefficients. It needs no gradient. A converged steady solution therefore matches `LUST` up to the momentum diagonal used in the face-flux (Rhie-Chow) interpolation, a difference of the same size as changing the velocity relaxation factor. Use it for steady runs (`SIMPLE`, `CSIMPLE`) that diverge with `LUST` where convection dominates. In transient runs the explicit part lags one time step: results match `LUST` as the time step goes to zero, but the scheme becomes unstable at smaller Courant numbers than `LUST`, so `LUST`, which is unchanged, remains the recommended scheme for transient and LES runs. Both use the plain upwind value for the remaining quarter; `LUSTLU` corrects it with the upwind-cell gradient.
 
-`LUSTLU` is the opt-in second-order variant of `LUST` for transient and LES runs. The matrix has exactly the `LUST` coefficients (75% linear, 25% upwind, so the same implicit coupling and time-step limit), and the upwind quarter of the face value is corrected explicitly with the gradient of the upwind cell, `φ_f = ¾ φ_lin + ¼ [φ_U + (∇φ)_U · (x_f − x_U)]`, which removes the first-order dissipation `LUST` retains from that quarter (the gradient is limited with `Schemes(limiter=...)`, as for `LinearUpwind`). On a Taylor-Green vortex at Re 1600 with WALE it raises the kinetic energy at t = 10 by about 37% relative to `LUST`; the stability limit of `PISO` on a Re 100 cylinder is that of `LUST`. `LUST` itself is unchanged and boundary faces use the `LUST` coefficients. It is available for every transported field except the film thickness `h`, whose conservative flux is rebuilt without a gradient.
+`LUSTLU` is the opt-in second-order variant of `LUST` for transient and LES runs. The matrix has exactly the `LUST` coefficients (75% linear, 25% upwind, so the same implicit coupling and time-step limit), and the upwind quarter of the face value is corrected explicitly with the gradient of the upwind cell, `φ_f = ¾ φ_lin + ¼ [φ_U + (∇φ)_U · (x_f − x_U)]`, which removes the first-order dissipation `LUST` retains from that quarter (the gradient is limited with `Schemes(limiter=...)`, as for `LinearUpwind`). On a Taylor-Green vortex at Re 1600 with WALE it raises the kinetic energy at t = 10 by about 37% relative to `LUST`; the stability limit of `PISO` on a Re 100 cylinder is that of `LUST`. `LUST` itself is unchanged and boundary faces use the `LUST` coefficients. It is available for every transported field.
 
 ---
 #### Gradient schemes
@@ -169,7 +169,18 @@ A boundary patch on which `U`, `p` and `T` are all `Dirichlet` (or `DirichletFun
 ---
 ### Specifying schemes
 
-XCALibre.jl flow solvers offer considerable flexibility to users for defining discretisation schemes. Each solved field takes its own; `default` serves every field without an entry, `schemes = (U = Schemes(divergence=LUST()), default = Schemes(divergence=Upwind()))`, and `solvers` takes a `default` in the same way. An entry nothing reads is an error, so a misspelt or misplaced field never goes unnoticed, and a `divergence` given to a field that is not convected is warned about. The pressure equation of a `Compressible` flow convects `p`: from Mach numbers of about 0.7, use `p = Schemes(divergence=Upwind())`. The schemes are provided as a `NamedTuple` where each keyword corresponds to the fields being solved, e.g. (U = ..., p = ..., k = ..., <field> = ...). To facilitate this process, the [`Schemes`](@ref) function is provided. Used without any inputs `Schemes` uses the default values provided (see details below).
+XCALibre.jl flow solvers offer considerable flexibility to users for defining discretisation schemes. Each solved field takes its own; `default` serves every field without an entry, `schemes = (U = Schemes(divergence=LUST()), default = Schemes(divergence=Upwind()))`, and `solvers` takes a `default` in the same way. An entry nothing reads is an error, so a misspelt or misplaced field never goes unnoticed, and a `divergence` given to a field that is not convected is warned about. The pressure equation of a `Compressible` flow convects `p`: from Mach numbers of about 0.7, use `p = Schemes(divergence=Upwind())`.
+
+Some algorithms need another default for one of their fields. There, what the case leaves out, the whole entry or one keyword of `Schemes`, takes the default of the algorithm, also where the case has a `default` entry; what the entry of the field gives is always used:
+
+| Algorithm | Field | Default |
+|:-------|:-------|:------------|
+| `VOFPISO`, `DriftFluxPISO` | `alpha` | `divergence=Bounded(TVD(VanLeer()))` |
+| `DriftFluxPISO` | `Ur`, the drift velocity | `divergence=TVD(VanLeer())` |
+| `FilmPISO` | `h` | `divergence=LUST()` |
+| `FilmPISO` | `p_gas`, the gas pressure on the film | `gradient=LeastSquares()` |
+
+The schemes are provided as a `NamedTuple` where each keyword corresponds to the fields being solved, e.g. (U = ..., p = ..., k = ..., <field> = ...). To facilitate this process, the [`Schemes`](@ref) function is provided. Used without any inputs `Schemes` uses the default values provided (see details below).
 
 ```@docs; canonical=false
 Schemes

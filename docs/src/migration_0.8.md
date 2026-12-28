@@ -48,7 +48,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `MaterialCoefficients`, `material_coefficients(Aluminium())` (`Steel()`, `Copper()`) | `ConductingSolid(; rho=ρ, cryogenic_properties(:aluminium)...)` (`:steel`, `:copper`): the same fits as laws `cp` and `kappa` |
 | the conductivity `k`, `kf` of a solid | `kappa`, `kappaf`, as its keyword |
 | heat of a turbulent flow with the laminar Prandtl number, `(ν + ν_t)/Pr` | `ν/Pr + ν_t/Pr_t`, `energy = SensibleEnthalpy(Tref=..., Pr_t=0.85)`, and the thermal log law at walls with a wall function: heat fluxes change |
-| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kappaf`, or `face_conductivity(material, mesh)`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
+| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kappaf`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
 | `IdealGas(kappa = κ)` | `IdealGas(kappa = PrandtlNumber(Pr))`; give `R` instead of `gamma` when `cp` is a law |
 | `update_mixture_properties!(...)`, `blend_properties!(...)` in a custom multiphase solver | `update_models!(solver, AfterPhase())`: the `TwoPhaseMixture` sets `rho`, `rhof`, `nu`, `nuf` from `alpha` |
 | `turbulence = RANS{Laminar}()` | omit `turbulence` |
@@ -67,18 +67,21 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `he = [FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1)), ...]` | `T = [Dirichlet(:p, T0), ...]`: the energy equation takes its conditions, schemes and solver under `T`, and any condition of a scalar |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, origin=c, axis=a)`, `ω` in rad/s |
 | `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
-| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
+| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `fields(bc, patch)` (storage from `face_array(patch)`; `setup(bc, patch)` in development versions of 0.8), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics
 
 | 0.7 | 0.8 |
 |---|---|
 | `Schemes(divergence=Linear, gradient=Gauss)` | `Schemes(divergence=Linear(), gradient=Gauss())`: schemes are instances |
+| `alpha` of a two-phase flow convected with the van Leer scheme, whatever `schemes.alpha.divergence` said | the scheme of the case, `alpha = Schemes(divergence=...)`; left out, `Bounded(TVD(VanLeer()))`. Remove a `divergence` that 0.7 ignored |
+| `h = Schemes(divergence=Linear)` of a film, replaced by `LUST` | `Linear()` is used as given; left out, `LUST()` |
+| a keyword left out of `Schemes` | the default of the algorithm for that field where it has one ([Specifying schemes](@ref)), else that of `Schemes()` |
 | `Schemes(limiter=FaceBased(mesh))` | `Schemes(limiter=FaceBased())`; `limiter=nothing` is `NoLimiter()`; `laplacian=Linear` is `Corrected()` |
 | `BoundedUpwind()`, `LimitedLinearUpwind()` | `Bounded(Upwind())`, `Limited(LinearUpwind())` |
 | `mdotf` of an incompressible or two-phase flow, a volume flux; `rhoPhi` of a two-phase flow | `phif` is the volume flux and `mdotf` the mass flux of every flow, in m³/s and kg/s |
-| `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(phif, φ; scheme=Upwind())` in an `Equation`, or `Divergence(Upwind(), phif, φ)` |
-| `(Time{Euler}(φ) + Divergence{Upwind}(mdotf, φ) - Laplacian{Linear}(D, φ) == Source(S)) → ScalarEquation(mesh)`, `discretise!`, `apply_boundary_conditions!`, `solve_system!` | `eqn = Equation(Time(φ) + Divergence(phif, φ) - Laplacian(D, φ) == Source(S); region)`, `solve!(eqn)` |
+| `Divergence{Upwind}(mdotf, φ)` in an equation of your own | `Divergence(phif, φ)` with the scheme the case gives for `φ`, or `Divergence(phif, φ; scheme=Upwind())` |
+| `(Time{Euler}(φ) + Divergence{Upwind}(mdotf, φ) - Laplacian{Linear}(D, φ) == Source(S)) → ScalarEquation(φ, BCs.φ)`, `discretise!`, `apply_boundary_conditions!`, `solve_system!` | `solve!(Time(φ) + Divergence(phif, φ) - Laplacian(D, φ) == S)` in a function marked `@maths` ([Models and algorithms of your own](@ref)) |
 | internal names such as `discretise!` or `halo_exchange!` after `using XCALibre` | `using XCALibre.Discretise: discretise!`, from the module that defines the name |
 | `solvers = (he = SolverSetup(..., limit=(Tmin, Tmax)),)` | `energy = SensibleEnthalpy(Tref=..., T_limits=(Tmin, Tmax))` |
 | `Schemes(time=Euler)` for each field | `time = Transient(Euler(); dt, end_time)`, one time scheme for the case. In 0.7 a field whose `Schemes` gave no `time` ran steady in a transient case |
@@ -92,6 +95,40 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `solvers = (p = SolverSetup(..., limit=(pmin, pmax)),)` | `algorithm = CSIMPLE(p_limits=(pmin, pmax))` (`CSIMPLEC`, `CPISO`) |
 | an entry of `schemes` or `solvers` for a field the case does not solve | an error naming it; `default = Schemes(...)` and `default = SolverSetup(...)` serve every field without an entry |
 | `Configuration(solvers, schemes, runtime, hardware, boundaries, postprocess)` | `Configuration(; solvers, schemes, boundaries, initial, algorithm)` |
+
+## Models and algorithms of your own
+
+A model, algorithm or monitor is a struct of parameters and functions marked [`@maths`](@ref) that hold its equations. The framework allocates its fields, binds its equations and keeps gradients, face values and ghost cells current. A scalar carried by the flow in 0.7:
+
+```julia
+phi_eqn = (Time{Euler}(phi) + Divergence{Upwind}(mdotf, phi) - Laplacian{Linear}(Df, phi) == Source(zero_field)) → ScalarEquation(phi, boundaries.phi)
+# in each iteration
+interpolate!(Df, D, config)
+discretise!(phi_eqn, phi, config)
+apply_boundary_conditions!(phi_eqn, boundaries.phi, nothing, time, config)
+solve_system!(phi_eqn, solvers.phi, phi, nothing, config)
+```
+
+and in 0.8, used as `Physics(...; models=(Carried(1e-3),))`:
+
+```julia
+import XCALibre.ModelFramework: fields, update!
+
+struct Carried{T} <: AbstractModel
+    D::T
+end
+fields(::Carried) = (phi=FieldSpec(ScalarField),)
+@maths update!((; phi, phif, D)::Carried) = solve!(Time(phi) + Divergence(phif, phi) - Laplacian(D, phi) == 0)
+```
+
+| 0.7 | 0.8 |
+|---|---|
+| `initialise(model, ...)`, `turbulence!(model, ...)` of a turbulence model, with its state struct | `fields(model)`, `update!(model)`, `derived!(model)`: [A model written as its equations](@ref) |
+| `grad!(∇φ, φf, φ, BCs, time, config)`, `interpolate!(φf, φ, config)`, `div!(...)`, `correct_boundaries!(...)` | `grad(φ)`, `div(ϕ)`; a cell field in a face formula is taken at the faces. Nothing is called to refresh them |
+| a solver function with its own time loop | an `AbstractAlgorithm` with `iterate!`, one outer pass: [Implementing new algorithms](@ref) |
+| a function that computes a quantity after the run | an `AbstractMonitor` with `measure`: [Implementing new monitors](@ref) |
+
+`docs/templates/` has a file to copy for each.
 
 ## Running
 

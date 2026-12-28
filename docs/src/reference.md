@@ -16,6 +16,7 @@ Modules = [
     XCALibre.Solve,
     XCALibre.Calculate, 
     XCALibre.Equations,
+    XCALibre.Maths,
     XCALibre.ModelPhysics,
     XCALibre.Simulate,
     XCALibre.ReferenceFrames,

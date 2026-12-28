@@ -5,7 +5,7 @@
 
 In this example a simple neural network is constructed and used to define an inlet boundary condition for the x-component of the velocity vector. This example serves to illustrate how other packages from the Julia ecosystem can be integrated into `XCALibre.jl` to extend its functionality. In particular, this example will show how to build a basic neural network using `Flux.jl` to represent a parabolic velocity profile and how this neural network can be used to define an inlet condition in `XCALibre.jl`. 
 
-The inlet is a boundary condition of its own: a type holding the network, the storage it needs on its patch (`setup`), a batched inference over the patch (`prepare!`) and the value of each face (`boundary_law`). The framework sizes the storage, calls the network outside kernels and keeps the network out of the kernels (`kernel_view`), so the same code runs on a CPU or a GPU. The contract of a boundary condition is in `?check_bc`; `docs/templates/bc_template.jl` is a template.
+The inlet is a boundary condition of its own: a type holding the network, the storage it needs on its patch (`fields`), a batched inference over the patch (`prepare!`) and the value of each face (`boundary_law`). The framework sizes the storage, calls the network outside kernels and keeps the network out of the kernels (`kernel_view`), so the same code runs on a CPU or a GPU. The contract of a boundary condition is in `?check_bc`; `docs/templates/bc_template.jl` is a template.
 
 # Set up steps
 ---
@@ -120,13 +120,13 @@ struct NNInlet{P,N,T} <: AbstractBoundary
 end
 ```
 
-`setup` returns the storage of the condition on its patch, made once when the simulation is built: here the network's input (one row, a column per face) and the velocity it gives. `face_array` makes them on the device of the mesh, in its float type; the user never counts faces.
+`fields` returns the storage of the condition on its patch, made once when the simulation is built: here the network's input (one row, a column per face) and the velocity it gives. `face_array` makes them on the device of the mesh, in its float type; the user never counts faces.
 
 ```@example flux
-XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 ```
 
-`prepare!` fills that storage on the whole patch, outside kernels, at start-up and on every outer pass: one call of the network for every face. Here the inlet does not change, so a single inference would do; it is repeated to show the interface. A condition whose inputs are flow quantities rather than coordinates returns `FeatureBuffer(patch, (:U, :p))` from `setup` and calls `pack!` here.
+`prepare!` fills that storage on the whole patch, outside kernels, at start-up and on every outer pass: one call of the network for every face. Here the inlet does not change, so a single inference would do; it is repeated to show the interface. A condition whose inputs are flow quantities rather than coordinates returns `FeatureBuffer(patch, (:U, :p))` from `fields` and calls `pack!` here.
 
 ```@example flux
 function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)

@@ -130,7 +130,7 @@ function predicted_flux!(solver)
     volume_flux!(solver, solver.U_starface)
 end
 
-courant_criteria((; film_flux, hf, coeffs)::Bound{<:FilmPISO}) = (ConvectiveCo(), FluxCo(:film, @field(abs(film_flux)/max(abs(hf), $(coeffs.h_crit)))))
+courant_criteria((; film_flux, hf, coeffs)::Bound{<:FilmPISO}) = (ConvectiveCo(), FluxCo(:film, @field(abs(film_flux)/max(abs(hf), $(max(coeffs.h_crit, floatmin(coeffs.h_crit)))))))
 time_step_limits(s::Bound{<:FilmPISO}) = (CapillaryLimit(s.region, s.capillary_dt, s.coeffs.sigma, s.params.max_capillary_courant),)
 
 start!(solver::Bound{<:FilmPISO}) = film_state!(solver)

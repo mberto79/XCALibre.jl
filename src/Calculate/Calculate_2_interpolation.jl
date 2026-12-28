@@ -94,6 +94,7 @@ struct FromSolved{V,F}
     value::F
 end
 specialise(b::FromSolved, φ, mesh, name=:field) = b
+_unfitted_faces(::Union{Nothing,FromSolved}, mesh) = ()
 function Discretise.correct_boundaries!(mesh, φf, φ, b::FromSolved, time)
     boundary_values!(b.solved)
     (; value, solved), cells = b, mesh.boundary_cellsID

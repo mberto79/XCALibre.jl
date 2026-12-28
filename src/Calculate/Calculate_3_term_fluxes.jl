@@ -4,11 +4,12 @@ export NormalGradient, ViscousTraction, StressFlux, by_condition
 
 """
     NormalGradient(φf::FaceView)
-    NormalGradient(J; region)
+    NormalGradient(J; region, bcs=())
 
 `|S_f| ∂φ/∂n` at the faces along the cell centres, evaluated where it is read: `(φ_N - φ_P) gDiff` between two cells (the pairs of
 connections too), and to the boundary value on a boundary face, that `interpolate!(φf)` or `grad!` last made. `J` is a face jump, the
-sum of what acts on the faces, `FaceJump(∇p) + gh_f*FaceJump(ρ, ρ_f)`, or a [`corrected`](@ref) one with its non-orthogonal part.
+sum of what acts on the faces, `FaceJump(∇p) + gh_f*FaceJump(ρ, ρ_f)`, or a [`corrected`](@ref) one with its non-orthogonal part. `bcs`: the conditions of the unknown, of which an `Empty` one
+carries nothing.
 """
 struct NormalGradient{J,C,FS,CS,G,B,S} <: AbstractScalarField
     jump::J
@@ -20,7 +21,7 @@ struct NormalGradient{J,C,FS,CS,G,B,S} <: AbstractScalarField
     closed::S # ranges of faces that carry none
 end
 NormalGradient(J, m::AbstractMesh, closed=()) = NormalGradient(J, m.connections, m.faces, m.cells, m.face_gDiff, m.boundary_cellsID, closed)
-NormalGradient(J; region) = NormalGradient(J, region_mesh(region))
+NormalGradient(J; region, bcs=()) = (m = region_mesh(region); NormalGradient(J, m, _unfitted_faces(bcs, m)))
 NormalGradient(v::FaceView) = NormalGradient(FaceJump(v), v.mesh)
 Adapt.@adapt_structure NormalGradient
 Base.@propagate_inbounds function Base.getindex(g::NormalGradient, f::Integer)

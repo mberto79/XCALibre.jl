@@ -115,6 +115,8 @@ TB.name === :cpu && @testset "@field: the value of the formula, each field held 
     x, half = ScalarField(m32), ConstantScalar(0.5f0)
     initialise!(m32, x, (x, y, z) -> 1 + x/3)
     @test (@field 0.1*half) === ConstantScalar(0.05f0) # and of the constant fields where there is no other
+    @test (@field $(Int32[1, 2, 3, 4]) + 0.5)[2] === 2.5 # an index field has no precision to give
+    @test isbits((@field SVector(x, x, 0)).f) && (@field SVector(x, x, 0))[1] isa SVector{3,Float32}
     y = zero(x)
     @. y = x*0.1 + 0.7
     @test y.values == x.values .* 0.1f0 .+ 0.7f0 # a stored formula too

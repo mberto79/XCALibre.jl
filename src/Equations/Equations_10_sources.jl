@@ -22,10 +22,19 @@ ModelFramework.dependencies((; Su, Sp)::LinearSource) = (; Su, Sp)
 @inline ModelFramework.source(::LinearSource, cell, data, step) = (data.Su[cell], data.Sp[cell])
 function bind_source(s::LinearSource, region, b, φ, N, owner)
     data, grads = source_data(s, region, b, owner)
+    _check_rank(φ, data.Su)
     src, groups = bind_group(LinearSource(nothing, nothing, s.group), region) # its formulas are in `data`
     (PointSource{N}(src, data, groups), grads)
 end
 bind_source(formula::Pointwise, region, b, φ, N, owner) = bind_source(LinearSource(formula, 0), region, b, φ, N, owner)
+bind_source(c::Union{ConstantScalar,ConstantVector}, region, b, φ, N, owner) = bind_source(c[1], region, b, φ, N, owner)
+ModelFramework._scoped_source(s, equation, x::LinearSource) = LinearSource(scoped_name(s, x.Su), scoped_name(s, x.Sp), x.group)
+# a vector equation takes a vector source, or none
+function _check_rank(φ, Su)
+    s, vector = value_like(Su), φ isa AbstractVectorField
+    vector == (s isa StaticVector) || vector && Su isa ConstantScalar && iszero(Su[1]) || throw(ArgumentError(
+        "the source of a $(vector ? "vector" : "scalar") has $(s isa Number ? "scalar" : "vector") values"))
+end
 
 # the user sources of `name` as the assembly reads them, and the gradients they bound that the equation refreshes
 function bind_sources(region, name, phi, bindings, N)
@@ -86,7 +95,7 @@ scoped_name(owner, d::GradDescription{Symbol}) = GradDescription(scoped_name(own
 _scoped(s::Scoped, d::GradDescription{Symbol}) = GradDescription(_scoped(s, d.field), d.limited, d.buffer)
 
 # a dependency resolved on the region
-dependency(x::Number, region, b, reader) = uniform(x)
+dependency(x::Union{Number,StaticVector,NTuple{3,Number},ConstantScalar,ConstantVector}, region, b, reader) = uniform(x)
 dependency(p::Pointwise, region, b, reader) = named(p, region, reader)
 function dependency(n::Union{Symbol,Lagged}, region, b, reader)
     f = lookup(region, registry_name(n))

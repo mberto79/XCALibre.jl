@@ -34,18 +34,20 @@ function setup(algorithm::DriftFluxPISO, state)
     D = @field $(_nutf(model.turbulence))/Sc_t # of the turbulent dispersion
     α_eqn = Equation(Time(alpha) + Divergence(phif, alpha; scheme=Bounded(TVD(VanLeer()))) + FaceFlux(ϕ_d, alpha) - Laplacian(D, alpha) == 0;
         region, integrator=FEuler(), grad=∇alpha, bounds=FluxCorrected((0, 1))) # not local extrema: a uniform α keeps its drift flux
+    δ = FaceScalarField(mesh)
+    on_geometry!(region, () -> cell_distance!(δ, mesh))
     continuous, dispersed = values(params(model.material).phases)
     mu = dynamic_viscosity(continuous)
     ρ1ρ2, rhof = continuous.rho*dispersed.rho, model.material.rhof
     # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur), the momentum the phases carry relative to the mixture
     stress = bind!(region, div(@field(alphaf*(1 - alphaf)*ρ1ρ2/rhof*slip*Urface.result)))
-    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU, source=-Source(stress.result))..., ϕ_d, slip, Ur, Urface, grainface, D,
+    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU, source=-Source(stress.result))..., ϕ_d, slip, Ur, Urface, grainface, D, δ,
         stress, dUdt, DUDt=@field(dUdt.result + gradU.result*U), old_Ur=old(region, Ur),
         particle=(; dispersed.rho, tau=dispersed.rho*diameter^2/18mu, reynolds=continuous.rho*diameter/mu)) # Re per m/s
 end
 
-courant_criteria((; model, phif, slip, grainface, D)::Bound{<:DriftFluxPISO}) = (ConvectiveCo(),
-    FluxCo(:phase, @field(faster_phase(phif, slip, $(grainface.result), D, $(model.domain.face_gDiff)))))
+courant_criteria((; model, phif, slip, grainface, D, δ)::Bound{<:DriftFluxPISO}) = (ConvectiveCo(),
+    FluxCo(:phase, @field(faster_phase(phif, slip, $(grainface.result), D*$(model.domain.faces.area)/δ))))
 
 function iterate!(solver::Bound{<:DriftFluxPISO})
     grad!(solver.∇alpha)
@@ -95,5 +97,5 @@ end
     ifelse(Re < T(1000), Re, sqrt(Re_s/T(0.0183)))
 end
 
-# the flux of the faster phase, no slower than the waves of the volume fraction, with 2 D A/δ of the dispersion; α of the continuous phase
-@inline faster_phase(ϕ, slip, α, D, gDiff) = max(abs(ϕ + α*slip), abs(ϕ - (1 - α)*slip)) + 2*D*gDiff
+# the flux of the faster phase, no slower than the waves of the volume fraction, and that of the dispersion, twice d = D A/δ; α of the continuous phase
+@inline faster_phase(ϕ, slip, α, d) = max(abs(ϕ + α*slip), abs(ϕ - (1 - α)*slip)) + 2*d

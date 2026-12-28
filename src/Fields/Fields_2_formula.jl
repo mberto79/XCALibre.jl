@@ -46,13 +46,16 @@ function _formula(expression)
     t, fields = _term((), expression)
     any(_named, fields) && return Pointwise(t, fields) # their precision is known once they are found
     T = @something(_first_precision(fields), _precision(expression), Some(nothing))
+    t, fields = _term((), _in_precision(T, expression)) # before the constants among them are combined
     t isa Uniform && return uniform(_in_precision(T, t.value))
     _of_fields(t, fields, T)
 end
 # constants in the precision of the fields, else of the constant fields
 _of_fields(::Slot, fields, T=nothing) = only(fields)
-_of_fields(t, fields, T=_first_precision(fields)) = all(φ -> φ isa Union{ConstantScalar,ConstantVector}, fields) ? uniform(_in_precision(T, t(map(φ -> φ[1], fields)...))) : Pointwise(_in_precision(T, t), fields)
-_precision(φ) = value_type(φ)
+_of_fields(t, fields, T=_first_precision(fields)) = all(φ -> φ isa Union{ConstantScalar,ConstantVector}, fields) ? uniform(_in_precision(T, _in_precision(T, t)(map(φ -> φ[1], fields)...))) : Pointwise(_in_precision(T, t), fields)
+_precision(φ) = _real(value_type(φ))
+_real(T) = T
+_real(::Type{<:Integer}) = nothing # an index or a flag has no precision to give
 _precision(a::AbstractArray{<:StaticArray}) = eltype(eltype(a))
 _precision(::Union{Number,StaticArray,Base.RefValue}) = nothing
 _precision(bc::Broadcast.Broadcasted) = _first_precision(bc.args)
@@ -73,7 +76,7 @@ function _term(fields, bc::Broadcast.Broadcasted)
     d = x isa Base.RefValue{Symbol} ? _described(bc.f, x[]) : nothing
     isnothing(d) || return _term(fields, d)
     args, fields = _terms(fields, bc.args)
-    (all(a -> a isa Union{Uniform,UniformType}, args) ? Uniform(bc.f(map(_constant, args)...)) : Term(bc.f, args)), fields
+    (all(a -> a isa Union{Uniform,UniformType}, args) ? Uniform(bc.f(map(_constant, args)...)) : Term(_callable(bc.f), args)), fields
 end
 _term(fields, x::Union{Number,StaticArray}) = Uniform(x), fields
 _term(fields, x::Base.RefValue) = Uniform(x[]), fields

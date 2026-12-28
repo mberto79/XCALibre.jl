@@ -164,6 +164,16 @@ end
 fields(::Flatness) = (m4=FieldSpec(ScalarField), m2=FieldSpec(ScalarField))
 XCALibre.add_sample!((; m4, m2, source)::Bound{Flatness}, α) = (@. m4 += α*(source^4 - m4); @. m2 += α*(source^2 - m2))
 
+TB.name === :cpu && @testset "HeatFlow: κ ∂T/∂n of the patch, and what enters a solid leaves it" begin
+    mesh, dir = test_mesh_2d(8, 8), mktempdir()
+    model, config, kw = conduction_case(; transient=false, mesh, iterations=400)
+    sim = cd(() -> quietly(() -> (s = Simulation(model, config; kw..., monitors=[HeatFlow(:left), HeatFlow(:bottom)]); run!(s); s)), dir)
+    Q(p) = last(read_series(dir, "postProcessing/heatflow_$p.csv", ','))[2]
+    T = sim[:T].values
+    @test Q(:left) ≈ sum(10.0*mesh.faces.area[f]*(T[mesh.boundary_cellsID[f]] - 10.0)/mesh.faces.delta[f] for f ∈ patch_range(mesh, :left)) rtol=1e-6
+    @test abs(Q(:left) + Q(:bottom)) < 1e-3*Q(:left)
+end
+
 # a user's quantity written as the maths, over a patch, the cells or in time, against the fields at the end of the run
 @testset "monitors of a formula of names" begin
     c = incompressible(TB; iterations=3, transient=true)

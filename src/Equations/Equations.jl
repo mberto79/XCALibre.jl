@@ -26,7 +26,7 @@ import XCALibre.Discretise: patch_flux, assembly_source, _update_source!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
-using XCALibre.Calculate: _each, _face_buffer, FromSolved, wall_distance_config, normal_distance!
+using XCALibre.Calculate: value_like, _each, _face_buffer, FromSolved, wall_distance_config, normal_distance!
 using XCALibre.Simulate
 import XCALibre.Simulate: mesh
 import XCALibre.Solve: owned

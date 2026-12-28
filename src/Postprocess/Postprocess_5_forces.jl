@@ -59,7 +59,7 @@ end
 is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
 
 # the gradient of the velocity now, whatever the algorithm keeps
-velocity_gradient(region) = Equations.bound_grad(Bindings(region), grad(region.models.flow.U))
+velocity_gradient(region) = Equations.bound_grad(Bindings(region), grad(region.models.flow.U); shared=false)
 # what a fluid exerts on the faces of a patch per area: its pressure, its viscous stress, and their moment about `point`
 function force_fields(region, ∇U; rho=nothing, p_ref=0.0, point=(0.0, 0.0, 0.0))
     (; flow, material) = model = region.models
@@ -145,7 +145,7 @@ function setup(::HeatFlow, (; region))
     unknown = region.fields[first(face_source(region.models, :T))]
     i = findfirst(e -> hasproperty(e, :unknown) && e.unknown === unknown, region.equations)
     F = Calculate.face_work(region, region.fields.T)
-    (; F, scale=ModelPhysics.heat_scale(region.models.energy), flux=@field(F/$(mesh(region).faces.area)), equation=isnothing(i) ? nothing : region.equations[i],
+    (; F, scale=ModelPhysics.heat_scale(region.models), flux=@field(F/$(mesh(region).faces.area)), equation=isnothing(i) ? nothing : region.equations[i],
         ∂T∂n=NormalGradient(bind!(region, face(region.fields.T))))
 end
 function row((; region, params, F, scale, flux, equation, ∂T∂n)::Bound{HeatFlow})

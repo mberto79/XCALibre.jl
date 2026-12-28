@@ -379,7 +379,7 @@ if TB.name === :cpu
         frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
         for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
                 (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)),
-                (LinearSource(@field(:U⋅grad(:p)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
+                (LinearSource(@field(:U⋅grad(:T)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
     end

@@ -38,7 +38,7 @@ function setup(m::FilmEnergy, state)
     (; T_eqn, half, H, S, depth, ρcp, q, ε)
 end
 
-heat_scale(m::Bound{<:FilmEnergy}) = m.ρcp
+heat_scale(::FilmEnergy, material) = material.rho*material.cp
 update!(m::Bound{<:FilmEnergy}) = (linearise!(m); solve!(m.T_eqn))
 function linearise!(m::Bound{<:FilmEnergy})
     (; T, h, U, wall_velocity, T_gas, h_gas, T_under, h_under, half, H, S, depth, ρcp, q, ε) = m

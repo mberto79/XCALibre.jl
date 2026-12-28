@@ -63,15 +63,15 @@ function bind!(b::Bindings, d::GradDescription)
     g
 end
 
-# the gradient of a description with the schemes and conditions of its field, not kept in `b`
-function bound_grad(b::Bindings, d::GradDescription)
-    name = _name(b, d.field)
-    s = b.schemes[name]
+# the gradient of a description with the schemes and conditions of its field, not kept in `b`; `shared`: it may limit the raw one bound before
+function bound_grad(b::Bindings, d::GradDescription; shared=true)
+    s = _schemes(b, _name(b, d.field))
     limiter = d.limited ? s.limiter : NoLimiter()
-    raw = limiter isa NoLimiter ? nothing : _find(b, grad(d.field; limited=false))
-    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=b.boundaries[name], raw,
+    raw = limiter isa NoLimiter || !shared ? nothing : _find(b, grad(d.field; limited=false))
+    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_face_bcs(b, OwnConditions(), d.field), raw,
         (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
+_schemes(b, name) = get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
 function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field, d.scheme; b.common..., d.flux, d.grad, bcs=_face_bcs(b, d.bcs, d.field), _buffer(d.buffer)...), b.cache, _key(b, d))
 end
@@ -107,7 +107,7 @@ end
 
 function _key(b::Bindings, d::GradDescription)
     name = _name(b, d.field)
-    s = b.schemes[name]
+    s = _schemes(b, name)
     (Grad, name, typeof(s.gradient), d.limited ? s.limiter : NoLimiter())
 end
 _key(b::Bindings, d::FaceDescription) = (FaceView, d.field, d.scheme, d.flux, d.grad, d.bcs, d.buffer)
@@ -143,7 +143,7 @@ _in_a_cell(φ, region, reader) = named(φ.name, region, reader), ()
 _in_a_cell(φ::GradDescription, region, reader) = (∇ = _gradient(φ, region, reader); (∇.result, (∇,)))
 # the gradient a monitor shares with the algorithm, and for a query of a region that of its fields now, whatever the algorithm keeps
 _gradient(d, region, reader) = dependency(d, region, Bindings(region), reader)
-_gradient(d, region, ::Region) = bound_grad(Bindings(region), grad(dependency(d.field, region, nothing, region); d.limited))
+_gradient(d, region, ::Region) = bound_grad(Bindings(region), grad(dependency(d.field, region, nothing, region); d.limited); shared=false)
 _in_a_cell(::TractionDescription, region, reader) = throw(ArgumentError("a ViscousTraction acts on a patch: integrate it over one"))
 # the geometry a formula names, unless a field has the name: `:centre`, `:volume` of a cell, `:centre`, `:normal`, `:area`, `:delta` of a face
 const GEOMETRY = (:centre, :volume, :normal, :area, :delta)
@@ -164,7 +164,7 @@ function _at_a_face(φ::TractionDescription, region, reader)
     @field($(region.models.material.rhof)*τ), (∇U,)
 end
 # ν + ν_t at the faces
-viscosity_at_faces((; material, turbulence)) = isnothing(turbulence) ? material.nuf : @field material.nuf + turbulence.nutf
+viscosity_at_faces((; material, turbulence)) = !hasproperty(turbulence, :nutf) ? material.nuf : @field material.nuf + turbulence.nutf
 _with_reads(φ) = φ, ()
 _with_reads(v::FaceView) = v.result, (v,)
 function _quantity(found, formula)

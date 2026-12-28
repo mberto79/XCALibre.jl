@@ -50,7 +50,7 @@ function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradie
     ϕ_H = on_faces()
     Uface = bind!(region, face(U; buffer=Uf))
     (; model, config, U, p, p_rgh, phif, ϕ_H, mdotf, beta_flux, nueff=on_faces(), mueff, m, α_eqn, ∇alpha, alphaface, gradU, pface,
-        U_eqn, p_eqn, corrects, div_ϕ, Uface, ∂J∂n=NormalGradient(corrects ? corrected(Ψ) : driving; region), ∂body∂n=NormalGradient(body; region),
+        U_eqn, p_eqn, corrects, div_ϕ, Uface, ∂J∂n=NormalGradient(corrects ? corrected(Ψ) : driving; region, bcs=config.boundaries.p_rgh), ∂body∂n=NormalGradient(body; region),
         added=@field((phif - ϕ_H)/max(m.rf, $(floatmin(float_type(mesh))))), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
 end
 derived!(solver::Bound{<:TwoPhasePISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)

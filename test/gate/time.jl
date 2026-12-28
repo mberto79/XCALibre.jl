@@ -106,7 +106,7 @@ end
     hf.values .= 1
     alpha.values .= 0.5
     # the faster phase: the mixture at 1.6 and the grains, half of it, at 0.8 past the fluid
-    phase(D) = FluxCo(:phase, @field faster_phase(0.8*phif, 0.4*phif, 0.5*hf, D, $(TS_MESH.face_gDiff)))
+    phase(D) = FluxCo(:phase, @field faster_phase(0.8*phif, 0.4*phif, 0.5*hf, D*$(TS_MESH.face_gDiff)))
     c = name === :film ? FluxCo(:film, @field abs(phif)/max(abs(hf), 1e-6)) :
         name === :interface ? FluxCo(:interface, phif; weight=@field(2*alpha), target=0.5) : phase(0.0)
     rate = similar(alpha.values)

@@ -1,4 +1,4 @@
-export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
+export XCALibreUserFunctor, BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
 export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, outflow, out_of_plane, connects, leaves_value, foam_patch_type
 
 # NEW SECTION: responses
@@ -134,6 +134,8 @@ function ModelFramework.of_a_place((; f, args, options, names, T, body))
     Expr(:call, f, options..., :(self::$T), args..., hidden...), Expr(:block, Expr(:meta, :inline), unpacked..., body)
 end
 
+# which patch of an interface, or of a component, a law is asked for
+abstract type AbstractSide end
 # parameters that name what another part of the case gives
 abstract type Reference end
 
@@ -144,14 +146,20 @@ abstract type Reference end
     has(here.data, name) ? there(getfield(here.data, S), here) : own ? nothing : place(here, name)
 end
 @inline has(::Nothing, name) = false
-@inline has(::NamedTuple{N}, ::Val{S}) where {N,S} = S ∈ N
+@inline has(::D, ::Val{S}) where {D<:NamedTuple,S} = hasfield(D, S)
+"""
+    XCALibreUserFunctor
+
+Supertype of structs that are called as a function of position, time and the index of the face on its patch, `f(x, t, i)`, where a condition takes one.
+"""
+abstract type XCALibreUserFunctor end
 # a parameter that is a function of position, time and the index of the face
 @inline given(x, here) = x
 @inline given(x::Base.IEEEFloat, here::Here) = _like(here.face.area, x)
 @inline given(x::StaticArray, here::Here) = map(v -> given(v, here), x)
 @inline _like(area::Base.IEEEFloat, x) = oftype(area, x)
 @inline _like(area, x) = x # a mesh that carries derivatives
-@inline given(f::Function, here::Here) = at_face(f, here)
+@inline given(f::Union{Function,XCALibreUserFunctor}, here::Here) = at_face(f, here)
 @inline at_face(value::Union{Number,StaticArray}, here) = value
 @inline at_face(f, here) = f(here.face.centre, here.time, here.face.patch_index)
 # at the face: the value of its cell, of the face itself, or of the face in an array of the patch
@@ -160,9 +168,16 @@ end
 @inline there(φ::Union{FaceScalarField,FaceVectorField}, here::Here) = @inbounds φ[here.face.index]
 @inline there(xs::AbstractVector, here::Here) = @inbounds xs[here.face.patch_index]
 @inline there(x::StaticArray, here::Here) = x
+@inline there(x::StaticVector, here::Here) = x
+@inline there(v::NamedValue, here::Here) = v[]
 @inline there(xs::NamedTuple, here::Here) = map(x -> there(x, here), xs)
 const PLACE_NAMES = (:face, :time, :normal, :centre, :area, :delta, :patch_index)
-@inline place(here::Here, ::Val{S}) where S = S === :face ? here.face : S === :time ? here.time : S ∈ PLACE_NAMES ? getproperty(here.face, S) : _names_nothing(S)
+@inline place(here::Here, ::Val{:face}) = here.face
+@inline place(here::Here, ::Val{:time}) = here.time
+for n ∈ PLACE_NAMES[3:end]
+    @eval @inline place(here::Here, ::Val{$(QuoteNode(n))}) = here.face.$n
+end
+@inline place(here::Here, ::Val{S}) where S = _names_nothing(S)
 @noinline _names_nothing(S) = throw(ArgumentError(string("a law reads `", S, "`, which is no parameter of the condition, no field it was bound to and nothing of the face")))
 
 """

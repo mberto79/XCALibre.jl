@@ -42,6 +42,7 @@ Adapt.@adapt_structure Term
 @inline _parts(args::Tuple, x) = (_part(first(args), x), _parts(Base.tail(args), x)...)
 @inline _parts(::Tuple{}, x) = ()
 
+_formula(name::Symbol) = _formula(Ref(name))
 function _formula(expression)
     t, fields = _term((), expression)
     any(_named, fields) && return Pointwise(t, fields) # their precision is known once they are found

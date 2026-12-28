@@ -136,7 +136,7 @@ metal_of(sim, flip) = flip ? 1 .- values_of(sim, :alpha) : values_of(sim, :alpha
 
 TB.name === :cpu && @testset "MushyZoneDarcy: its coefficient, whichever phase melts" begin
     test_source(MushyZoneDarcy(C=1e6); field=:U, case=() -> metal_box(TB; iterations=1, melting=STEEL, T=1670.0))
-    C(f, solid) = XCALibre.ModelFramework.source(XCALibre.ModelFramework.Bound(MushyZoneDarcy(C=1e6), (; f_l=f, alpha_solid=solid), nothing))[2]
+    C(f, solid) = XCALibre.Maths.number(XCALibre.ModelFramework.source(XCALibre.ModelFramework.Bound(MushyZoneDarcy(C=1e6), (; C=1e6, f_l=f, alpha_solid=solid), nothing))[2])
     @test C(1.0, 0.0) == 0 && C(0.0, 1.0) ≈ -1e9 && C(0.5, 0.3*0.5) ≈ -1e6*0.3*0.25/0.126
 end
 

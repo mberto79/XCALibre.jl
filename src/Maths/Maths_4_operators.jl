@@ -47,7 +47,7 @@ normal_gradient
 apply(self, ::typeof(normal_gradient), φ; like=φ) = _normal_gradient(self.region, _done(φ), _done(like))
 function _normal_gradient(r, φ, like)
     beside = get(r.cache, (:driving, φ), nothing)
-    isnothing(beside) || return _over_area(r, corrected_part(beside))
+    isnothing(beside) || like !== φ || return _over_area(r, corrected_part(beside))
     _cached(r, :normal_gradient, φ, like) do
         J = two_cells(r, φ)
         s = schemes_of(r, like).laplacian
@@ -79,6 +79,7 @@ function convected end
 _unbounded(s) = s
 _unbounded(s::Bounded) = s.scheme
 function apply(self, ::typeof(convected), φ, ϕ; boundary=nothing)
+    ϕ === false && return false # carried by nothing
     r, φ = self.region, _done(φ)
     ϕ = at_faces(r, _done(ϕ))
     v = _cached(r, :convected, φ, ϕ, boundary) do
@@ -218,7 +219,7 @@ function apply(self, ::typeof(driving_force), F, p; head=nothing)
     f = _cached(r, :driving_force, F, p) do
         haskey(r.cache, (:normal_gradient, p, p)) && throw(ArgumentError("give driving_force(F, $(_name(r, p))) before the first normal_gradient($(_name(r, p)))"))
         J, bcs = two_cells(r, p), conditions(r, p)
-        f = Pointwise(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock))
+        f = Pointwise(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock, length(mesh(r).boundary_cellsID)))
         plain = NormalGradient(J; region=r, bcs)
         Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, mesh(r).faces.area); region=r, scheme=LeastSquares(), bcs)
         made_by!(() -> grad!(Ψ), r, Ψ.result, J, f, conditions(r, p))
@@ -233,13 +234,15 @@ struct GivenValue{B,F,C} <: AbstractScalarField
     bcs::B
     faces::F
     clock::C
+    n::Int # of boundary faces
 end
 Adapt.@adapt_structure GivenValue
 Base.length(g::GivenValue) = length(g.faces)
 Fields.value_type(g::GivenValue) = value_type(g.faces.area)
 Calculate._on_faces(::GivenValue) = true
 of_faces(::GivenValue) = true
-Base.@propagate_inbounds function Base.getindex((; bcs, faces, clock)::GivenValue, f::Integer)
+Base.@propagate_inbounds function Base.getindex((; bcs, faces, clock, n)::GivenValue, f::Integer)
+    f > n && return one(faces.area[f])
     given = Calculate.with_condition((bc, i) -> _gives(Discretise.respond(bc, Discretise.BoundaryFace(faces, f, faces.ownerCells[f][1], i), clock.time)), bcs, f)
     oftype(faces.area[f], something(given, true))
 end

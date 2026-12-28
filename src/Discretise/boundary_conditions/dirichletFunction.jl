@@ -1,7 +1,4 @@
-export XCALibreUserFunctor
 export DirichletFunction
-
-abstract type XCALibreUserFunctor end
 
 """
     DirichletFunction(patch, value) <: AbstractDirichlet

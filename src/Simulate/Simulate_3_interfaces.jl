@@ -50,8 +50,8 @@ condition: `receivers(law, side, fields)` names the cell fields of its region th
 """
 abstract type AbstractInterfaceLaw end
 
-struct Side{K,name} end
-struct PortSide{K,name} end
+struct Side{K,name} <: AbstractSide end
+struct PortSide{K,name} <: AbstractSide end
 Adapt.adapt_structure(to, s::Union{Side,PortSide}) = s
 
 function coupled_fields end

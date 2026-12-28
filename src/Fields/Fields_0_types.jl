@@ -463,5 +463,5 @@ _flat(::Tuple{}) = ()
 value_type(W::StateField) = value_type(first(W.fields))
 
 # what two fields share when a work array of one serves the other
-field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ)))
+field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ))) # that of a formula: its values (Calculate)
 field_kind(W::StateField) = map(field_kind, values(W.fields))

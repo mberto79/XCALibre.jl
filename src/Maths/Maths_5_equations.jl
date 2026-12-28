@@ -181,6 +181,8 @@ function apply(self, ::typeof(advance!), between, d::Model; integrator=nothing, 
     advance!(p.equation; dt=something(dt, r.clock.dt)) do
         isnothing(between) || (wrote!(p.equation.unknown); between())
     end
+    F = get(r.cache, (:advanced_flux, p.equation), nothing)
+    isnothing(F) || (F .= p.equation.method.fluxes)
     nothing
 end
 """
@@ -231,7 +233,8 @@ function store!(self, φ::FaceScalarField, (; ϕ, equation)::WithFlux)
 end
 function apply(self, ::typeof(flux), d::Union{Model,Incremented})
     e = posed(self, d).equation
-    e.method isa Equations.LinearSolve ? SolvedFlux(e) : e.method.fluxes
+    # the array of an explicit step serves other operations after it
+    e.method isa Equations.LinearSolve ? SolvedFlux(e) : _cached(() -> zero(e.method.fluxes), self.region, :advanced_flux, e)
 end
 
 # NEW SECTION: the velocity in terms of the pressure
@@ -260,9 +263,10 @@ elimination(r, e, ϕ; memory, consistent=nothing) = _cached(r, :elimination, e.u
     rhof = !isnothing(ϕ) && ϕ === carried ? _density_at_faces(r, e) : nothing
     m = Elimination(e; region=r, flux=something(ϕ, carried), rhof, memory, consistent=isnothing(consistent) ? nothing : _consistent_with(r, consistent))
     r.cache[(:at_faces, m.r)] = m.rf
-    made_by!(() -> Equations.eliminated!(m), r, m.H, e.unknown, e)
+    checked = isnothing(m.consistent) # H of SIMPLEC keeps the ∇p it was solved with
+    made_by!(() -> Equations.eliminated!(m), r, m.H, e.unknown, e; checked)
     ϕH = FaceScalarField(mesh(r))
-    r.cache[(:flux_H, m.H)] = made_by!(() -> (Equations.eliminated_flux!(ϕH, m); wrote!(m.H); stamp!(maker(m.H))), r, ϕH, e.unknown, m.rf, e)
+    r.cache[(:flux_H, m.H)] = made_by!(() -> (Equations.eliminated_flux!(ϕH, m); wrote!(m.H); stamp!(maker(m.H))), r, ϕH, e.unknown, m.rf, e; checked)
     m
 end
 _density_at_faces(r, e) = (ρ = e.levels.term; isnothing(ρ) || !(ρ.flux isa ScalarField) ? nothing : at_faces(r, ρ.flux))

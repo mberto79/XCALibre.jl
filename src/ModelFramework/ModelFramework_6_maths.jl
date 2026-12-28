@@ -50,7 +50,7 @@ macro maths(ex)
     s = (; f, args, options, names, T, under, body)
     place = _name_of(f) ∈ OF_A_PLACE || _last_name(args) === :here
     head, body = place ? of_a_place(s) : of_fields(s)
-    id = Val(Symbol(__module__, :_, hash(ex)))
+    id = Val(Symbol(__module__, :_, hash((f, T, map(_type_of, args), params)))) # an edited method replaces its names
     esc(quote
         Base.@__doc__ $(Expr(:function, under(head), Expr(:block, __source__, body.args...)))
         $(GlobalRef(@__MODULE__, :signature))(::$(typeof(id))) = ($f, $(under(:(Tuple{$T,$(map(_type_of, args)...)}))), $(Tuple(names)), $place)

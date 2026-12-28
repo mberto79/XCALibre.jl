@@ -210,13 +210,20 @@ function names_used(x, side=nothing, functions=nothing)
     used = Symbol[]
     here = [s for s ∈ ModelFramework.signatures() if last(s) && _takes(s, x, side) && (isnothing(functions) || first(s) ∈ functions)]
     for (f, S, names) ∈ here # of several methods of a function, the one it would call
-        any(((g, R, _),) -> g === f && R !== S && R <: S, here) || append!(used, names)
+        any(((g, R, _),) -> g === f && R !== S && _shadows(R, S, side), here) || append!(used, names)
     end
     foreach(p -> append!(used, names_used(p)), parts_of(x))
     unique!(used)
 end
 _takes((f, S, _), x, ::Nothing) = typeof(x) <: ModelFramework.component_type(S)
-_takes((f, S, _), x, side) = Tuple{typeof(x),typeof(side)} <: S || Tuple{typeof(x)} <: S
+_takes((f, S, _), x, side) = _takes(S, x) && (!_of_a_side(S) || _on_side(S, typeof(side)))
+_takes(S::Type, x) = typeof(x) <: ModelFramework.component_type(S)
+_second(S) = (p = Base.unwrap_unionall(S).parameters; length(p) > 1 ? Base.rewrap_unionall(p[2], S) : Any)
+_of_a_side(S) = _second(S) !== Any && typeintersect(_second(S), AbstractSide) !== Union{}
+_on_side(S, side) = side <: _second(S)
+# of two methods for x and its side, the one called
+_shadows(R, S, ::Nothing) = R <: S
+_shadows(R, S, side) = R <: S || _of_a_side(R) && _of_a_side(S) && Base.morespecific(R, S)
 parts_of(x) = [getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))]
 _is_part(x) = !(x isa Union{Number,Symbol,AbstractArray,Function,Nothing,Reference,Val,Type,AbstractString,Tuple,NamedTuple}) && isstructtype(typeof(x))
 

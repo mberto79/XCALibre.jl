@@ -11,6 +11,7 @@ mutable struct Maker{F,R}
     const inputs::Vector{Track}
     const across::Any # what it reads in the two cells of a face, whose ghost cells it needs
     const timed::Bool # reads the time
+    const checked::Bool
     seen::Tuple{Int,Float64}
 end
 _state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), m.timed ? Float64(m.region.clock.time) + m.region.clock.step : 0.0)
@@ -23,7 +24,7 @@ function current!(@nospecialize(m::Maker))
     foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
     if m.seen != _state(m)
         _make!(m)
-    elseif CHECKING[]
+    elseif CHECKING[] && m.checked
         kept = map(Array, arrays(m.result))
         _make!(m)
         all(map(isequal, kept, map(Array, arrays(m.result)))) || error("$(label(m.region, m.result)), made from " *
@@ -40,16 +41,17 @@ function _make!(m)
 end
 
 """
-    made_by!(make, region, result, reads...; across=true)
+    made_by!(make, region, result, reads...; across=true, checked=true)
 
 Declares that `make()` gives the values of the field `result` from `reads`, anything that holds fields. The framework calls it where `result` is
-read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have. Returns `result`.
+read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have; `checked=false`: it also reads what it keeps from an
+earlier moment on purpose, which the check mode leaves. Returns `result`.
 """
-function made_by!(make::F, region::Region, result, reads...; across=true) where F
+function made_by!(make::F, region::Region, result, reads...; across=true, checked=true) where F
     t = track(result)
     isnothing(t.maker) || return result
     (; tracks, timed) = visit(Reads(region), reads)
-    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], (-1, NaN))
+    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], checked, (-1, NaN))
     t.maker = m
     push!(region.refresh, () -> forget!(m)) # the geometry changed
     result
@@ -72,7 +74,7 @@ reads(r::Region, x) = visit(Reads(r), x)
 
 visit(v, x) = (_visit(v, x); v)
 _visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString,Track,UnitRange,Region}) = nothing
-_visit(v, ::Function) = (v.timed[] = true; nothing) # a value given as a function of position and time
+_visit(v, ::Union{Function,XCALibreUserFunctor}) = (v.timed[] = true; nothing) # a value given as a function of position and time
 _visit(v, x::Union{Tuple,NamedTuple}) = foreach(y -> _visit(v, y), x)
 _visit(v, p::Pointwise) = _visit(v, p.fields)
 _visit(v, x::NamedValue) = _read!(v, x.track)

@@ -12,3 +12,6 @@
 * fixed: `consistent=true` with `Empty` patches no longer adds a false mass flux through them, which made runs fail.
 * fixed: `Midpoint` pressure gradients on distributed meshes read current values of the ghost cells.
 * fixed: `csimple!` limits the initial pressure gradient like every later one.
+* fixed: The momentum of a `Mixture` is carried by the mass flux of its two phases, drift included; a uniform flow stays uniform while the dispersed phase settles.
+* fixed: The stress of the drift in `Mixture` has the factor `ρ₁ρ₂/ρ` in place of `(ρ₁+ρ₂)/ρ`, which had the wrong units and was far too small.
+* fixed: `VOF` and `Mixture` take the full pressure gradient in cells beside a fixed or periodic `p_rgh`; they took about half of it.

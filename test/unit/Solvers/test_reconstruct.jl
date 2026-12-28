@@ -41,7 +41,7 @@ end
 
     # surface tension: the momentum equation takes -∇p_rgh with the force of the face flux in it
     moments = KernelAbstractions.allocate(CPU(), Float64, length(mesh.cells), 9)
-    XCALibre.Solvers.well_balanced_pressure_grad!(g, force, p, rho, ghf, mesh, moments, config; sigma=0.07, kappaf=kappaf, alpha=alpha)
+    XCALibre.Solvers.well_balanced_pressure_grad!(g, force, p, FaceScalarField(mesh), rho, ghf, mesh, moments, config; sigma=0.07, kappaf=kappaf, alpha=alpha)
     XCALibre.Solvers.surface_tension_flux!(rDf, 0.07, kappaf, alpha, phi, config)
     @test force.values ≈ -phi.values && maximum(abs, phi.values) > 0
 
@@ -55,4 +55,23 @@ end
         interpolate_vanleer!(alphaf, alpha, ∇alpha, phi, config)
         @test alphaf.values ≈ linear.values rtol=1e-8
     end
+end
+
+@testset "a linear p_rgh gives its gradient in every cell: beside walls of given value, top $(nameof(typeof(top)))" for (G, top) in (
+        (SVector(3.0, 2.0, 1.0), Neumann(:top, 1.0)), (SVector(3.0, 2.0, 0.0), Empty(:top)))
+    mesh = FOAM3D_mesh(joinpath(pkgdir(XCALibre), "test", "grids", "OF_cavity_hex", "polyMesh"), scale=0.001)
+    BCs = assign(region=mesh, (p_rgh=[DirichletFunction(:walls, (x, t, i) -> G⋅x), top],)).p_rgh
+    config = (hardware=Hardware(backend=CPU(), workgroup=1024),)
+    p, uniform, g = ScalarField(mesh), ScalarField(mesh), VectorField(mesh)
+    pf, zerof, rDf, force = ntuple(_ -> FaceScalarField(mesh), 4)
+    p.values .= [G⋅c.centre for c in mesh.cells]
+    initialise!(uniform, 1.0); initialise!(rDf, 0.5)
+    moments = KernelAbstractions.allocate(CPU(), Float64, length(mesh.cells), 9)
+
+    XCALibre.Solvers.pressure_face_values!(pf, p, BCs, 0.0, config)
+    XCALibre.Solvers.well_balanced_pressure_grad!(g, force, p, pf, uniform, zerof, mesh, moments, config; kappaf=zerof, alpha=uniform)
+    @test maximum(norm(g[i] - G) for i in eachindex(g)) < 1e-10
+    XCALibre.Solvers.pressure_grad!(p, pf, force, zerof, rDf, config) # -∇p_rgh
+    XCALibre.Solvers.reconstruct!(g, force, moments, config)
+    @test maximum(norm(g[i] + G) for i in eachindex(g)) < 1e-10
 end

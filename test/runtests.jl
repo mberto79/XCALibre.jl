@@ -73,6 +73,7 @@ const TIERS = [
         "unit/ModelPhysics/test_omega_gradient_scheme.jl",
         "unit/ModelPhysics/test_les_steady_error.jl",
         "unit/ModelPhysics/test_transpose_stress.jl",
+        "unit/ModelPhysics/test_mixture_multiphase.jl",
         "unit/ModelPhysics/test_thermo_psi_time.jl",
         "unit/ModelPhysics/test_viscous_work.jl",
         "unit/ModelPhysics/test_kinetic_energy_flux.jl",

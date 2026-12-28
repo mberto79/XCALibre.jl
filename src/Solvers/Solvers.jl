@@ -20,7 +20,7 @@ using XCALibre.Multithread: _sized
 using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Fields: field_values, transpose_values
-import XCALibre.Calculate: _kernel_values, _boundary_sngrad, _patch_gradient, div_tensor_periodic!
+import XCALibre.Calculate: _kernel_values, _boundary_sngrad, _patch_gradient, div_tensor_periodic!, _lsq_empty_faces!
 using XCALibre.ModelFramework
 using XCALibre.Discretise
 using XCALibre.Discretise: AbstractPeriodic

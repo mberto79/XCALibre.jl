@@ -1,12 +1,12 @@
 export Grad, Prefilled, CellsOnly
-export grad!, refresh!, kept!
+export grad!, refresh!
 
 """
     Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, buffer, raw=nothing)
     Grad(φ; mesh, clock=Clock(F), kwargs...)
 
 The gradient of the cell field `φ`, bound to its scheme, limiter and boundary conditions: `grad!(∇φ)`
-computes and limits it, `refresh!(∇φ)` unless its owner keeps it current ([`kept!`](@ref)). A raw gradient has
+computes and limits it, `refresh!(∇φ)` where its field may have changed since. A raw gradient has
 `limiter=NoLimiter()`; a limited gradient bound over the raw gradient `raw` of the same field limits a copy of it. `buffer` is the
 face field the boundary values are written to (if not given, the region's face work array, whose values
 last only until `grad!` returns); with `bcs=Prefilled()` the caller fills it and `grad!` uses it as it is.
@@ -25,13 +25,12 @@ struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
     work::W
     clock::C
     raw::G
-    kept::Base.RefValue{Bool} # its owner computes it each time it changes the field
 end
 mesh(∇::Grad) = ∇.mesh
 function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
-        a(g.work), g.clock, a(g.raw), g.kept)
+        a(g.work), g.clock, a(g.raw))
     Grad{S}(args...)
 end
 Adapt.adapt_structure(a::KernelView, g::Grad) = Adapt.adapt(a, g.result)
@@ -73,7 +72,7 @@ function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientSche
     S, bcs = typeof(scheme), specialise(bcs, φ, mesh)
     correctors = isnothing(raw) ? _grad_correctors(S, mesh, region, bcs) : raw.correctors
     Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer,
-        _limiter_work(limiter, φ, region), clock, raw, Ref(false))
+        _limiter_work(limiter, φ, region), clock, raw)
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
 
@@ -122,35 +121,15 @@ _compute!(∇φ, raw::Grad, bcs) = (refresh!(raw); ∇φ.result .= raw.result)
 """
     refresh!(∇φ::Grad)
 
-Computes `∇φ` before it is read, but for a gradient its owner keeps current ([`kept!`](@ref)). Every reader calls it: an
-equation for the gradients of its terms, a model or a source for those it depends on.
+Computes `∇φ` before it is read; in a region only when what it is made from has changed. Every reader calls it: an
+equation for the gradients of its terms, a formula for those it names.
 """
-refresh!(∇φ::Grad) = ∇φ.kept[] ? nothing : (m = Fields.maker(∇φ.result); isnothing(m) ? grad!(∇φ) : current!(m))
+refresh!(∇φ::Grad) = (m = Fields.maker(∇φ.result); isnothing(m) ? grad!(∇φ) : current!(m))
 # what a tracked value is made by is made again when what it reads changed (Maths)
 function current! end
 made!(φ; ghosts=true) = (Fields.wrote!(φ; ghosts); m = Fields.maker(φ); isnothing(m) || stamp!(m); nothing)
 function stamp! end
 
-"""
-    kept!(∇φ::Grad)
-
-Declares that the caller, the one that changes the field, computes `∇φ` after each change, so no reader has to. Returns `∇φ`.
-"""
-kept!(∇φ::Grad) = (∇φ.kept[] = true; ∇φ)
-"""
-    kept!(f, ∇s...)
-
-Runs `f` with the gradients `∇s` kept: the caller has just computed them, and their fields do not change before `f` reads them.
-"""
-function kept!(f::F, ∇s::Grad...) where F
-    before = map(∇ -> ∇.kept[], ∇s)
-    foreach(kept!, ∇s)
-    try
-        f()
-    finally
-        foreach((∇, k) -> ∇.kept[] = k, ∇s, before)
-    end
-end
 
 """
     limit!(∇φ::Grad)

@@ -4,7 +4,7 @@
 Conformance tests of a material (`?AbstractMaterial` has the contract) at the temperatures `T` (the values given to
 every field it reads: volume fractions for a `TwoPhaseMixture`) and pressure `p`. Checks:
 
-- `fields` declares only properties (none solved), and a material that reads fields (`dependencies`)
+- `fields` declares only properties (none solved), and a material that reads fields
   sets its varying properties from them in `derived!`, finite and positive;
 - each law among its parameters reads what it declares and answers in the precision of its input;
 - where it answers them, `temperature` inverts `enthalpy`, `specific_heat` is d`enthalpy`/dT,
@@ -14,7 +14,7 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     @testset "test_material $(nameof(typeof(m)))" begin
         specs = ModelFramework.fields(m)
         @test specs isa NamedTuple && all(s -> s isa FieldSpec && !s.solved, specs)
-        deps = keys(ModelFramework.reads(m))
+        deps = _outside_names(m, specs)
         if !isempty(deps) || any(s -> !(s isa FieldSpec{ConstantScalar}), specs)
             mesh = test_mesh_2d(2, 2)
             own = getfield(ModelFramework.Declared(m, mesh), :fields) # constants set as at bind
@@ -50,5 +50,8 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
     end
 end
 
+# the fields of others that a material and its laws name
+_outside_names(m, specs) = Tuple(n for n ∈ union(keys(ModelFramework.reads(m)), names_read(typeof(m)))
+    if n !== :self && !haskey(specs, n) && !hasproperty(m, n))
 # a name read as face values ends in f, the registry's convention (rhof, alphaf)
 _read_field(n, mesh) = endswith(string(n), "f") ? FaceScalarField(mesh) : ScalarField(mesh)

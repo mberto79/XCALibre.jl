@@ -22,7 +22,7 @@ end
     update_geometry!(sim::Simulation)
 
 Recomputes the mesh geometry of `region` in place from its node coordinates (same topology, new
-points) with `compute_geometry!`, then the data registered with `on_geometry!` during setup.
+points) with `compute_geometry!`, then the data registered with `on_geometry!`.
 Distributed meshes and meshes in device memory raise a `MeshChangeError`. The `Simulation`
 method runs it on the simulation's hardware; between runs, the next run starts afresh (`start!`).
 """
@@ -50,7 +50,7 @@ end
     rebind!(sim, domain, map=nothing)
 
 Binds the algorithm of `sim` again on `domain`: the region is rebuilt around the same fields and
-clock, `setup` runs again with the options `sim` was built with, and the old levels start afresh.
+clock, its equations and operators are made again with the options `sim` was built with, and the old levels start afresh.
 Only the domain `sim` already holds is supported, with no field `map`, and one region; a `MeshChangeError`
 otherwise. Call it between runs.
 """
@@ -69,7 +69,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
     union!(region.register, r.register) # the output list, the given fields and what the monitors registered
     levels = _launched(() -> time_levels(region, solver), run)
     typeof((solver, log, levels)) === typeof((run.algorithm, run.log, run.levels)) ||
-        throw(MeshChangeError(:rebind!, "setup on the new region built parts of other types"))
+        throw(MeshChangeError(:rebind!, "the new region gives parts of other types"))
     run.region, run.algorithm, run.log, run.levels = region, solver, log, levels
     foreach(rebind_monitor!, sim.monitors)
     start_afresh!(sim)

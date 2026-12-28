@@ -18,7 +18,7 @@ function test_monitor(monitor::AbstractMonitor, case)
             sim = bound(case(); monitors=(monitor,))
             s = first(sim.monitors) # a transient run with output adds the default Courant after the user's monitors
             b, region, given = s.monitor, sim.region, s.given
-            run!(sim)
+            checked(() -> run!(sim))
             @test sim.status ∈ (:max_iterations, :converged)
             r = Driver.measure(b)
             if r !== nothing

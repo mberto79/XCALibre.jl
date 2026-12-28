@@ -57,7 +57,7 @@ Adapt.adapt_structure(to::Fix, c::Clock{T}) where T = Clock{Fixed{T}}(ntuple(i -
 function Adapt.adapt_structure(to::Fix, g::Grad{S}) where S
     isnothing(g.raw) && any(h -> h === g, to.refreshed) || throw(ArgumentError(
         "no reverse pass through a gradient that the equation does not refresh itself (of a solver's `grad`, of `bindings` or a copy of a raw one)"))
-    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, g.work, adapt(to, g.clock), g.raw, g.kept)
+    Grad{S}(g.field, g.result, g.correctors, g.mesh, adapt(to, g.limiter), g.bcs, g.buffer, g.work, adapt(to, g.clock), g.raw)
 end
 
 # a gradient with its conditions by their types
@@ -66,7 +66,7 @@ struct TypedGrad{G,B}
     bcs::B
 end
 grad!(g::TypedGrad) = grad!(g.grad, g.bcs)
-refresh!(g::TypedGrad) = g.grad.kept[] ? nothing : grad!(g)
+refresh!(g::TypedGrad) = grad!(g)
 
 inactive(::typeof(made!), args...; kw...) = nothing # the count of the writes of a field
 

@@ -70,9 +70,7 @@ end
 function restart_region!((; region, algorithm), before)
     restore_boundary_states!(region_boundaries(region), before.boundaries)
     foreach(restore_state!, algorithm.models, before.models)
-    # the gradients of the fields put back, those an algorithm keeps first: ∇U gives the face velocity that a pressure condition may read
-    ∇s = filter(x -> x isa Grad, collect(Any, getfield(algorithm, :parts)))
-    foreach(grad!, sort!(∇s; by=∇ -> !∇.kept[]))
+    changed_by_hand!(region)
     begin_region_step!(region, algorithm)
     foreach(q -> empty!(q.state.history), region.equations) # the log holds the solves of the step taken
 end

@@ -7,10 +7,14 @@ The gradient of a field or formula in the cells, with the schemes and conditions
 the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`; `cells_only=true`: from the cells
 alone, for a field whose values on the boundary nothing gives (`LeastSquares()`).
 """
-function apply(self, ::typeof(grad), φ; beside=false, like=φ, cells_only=false, kw...)
+grad
+function apply(self, ::typeof(grad), φ; beside=false, like=φ, cells_only=false, limited=true)
     φ, like = _done(φ), _done(like)
-    like === φ && !cells_only || return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), true, cells_only), self.region, :gradient, φ, like, cells_only).result
-    beside === false && return gradient(self.region, φ; kw...).result
+    if like !== φ || cells_only
+        beside === false || throw(ArgumentError("grad(φ; beside) takes the schemes of φ"))
+        return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), limited, cells_only), self.region, :gradient, φ, like, cells_only, limited).result
+    end
+    beside === false && return gradient(self.region, φ; limited).result
     apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), beside))
 end
 function gradient(r, φ; limited=true)
@@ -39,6 +43,7 @@ end
 `∂φ/∂n` at the faces, along their normals out of the cell that owns each: from the two cells, with the non-orthogonal correction where the Laplacian scheme of
 `φ` has it (`like=p`: that of `p`), and to the boundary value on a boundary face.
 """
+normal_gradient
 apply(self, ::typeof(normal_gradient), φ; like=φ) = _normal_gradient(self.region, _done(φ), _done(like))
 function _normal_gradient(r, φ, like)
     beside = get(r.cache, (:driving, φ), nothing)
@@ -74,7 +79,8 @@ function convected end
 _unbounded(s) = s
 _unbounded(s::Bounded) = s.scheme
 function apply(self, ::typeof(convected), φ, ϕ; boundary=nothing)
-    r, φ, ϕ = self.region, _done(φ), _done(ϕ)
+    r, φ = self.region, _done(φ)
+    ϕ = at_faces(r, _done(ϕ))
     v = _cached(r, :convected, φ, ϕ, boundary) do
         s = schemes_of(r, φ)
         scheme = _unbounded(s.divergence)
@@ -90,6 +96,7 @@ end
 
 The formula `x` at the faces, from the face values of each field in it, for an operator that takes a formula as it is.
 """
+at_faces
 apply(self, ::typeof(at_faces), x) = at_faces(self.region, _done(x))
 
 """
@@ -102,7 +109,7 @@ apply(self, ::typeof(upwind), φ, ϕ) = (r = self.region; _scheme_at_faces(r, _d
 """
     mean(φ; scheme=Linear(), boundary=nothing, conditions=nothing)
 
-`φ` at the faces by a mean of its two cells: `Linear()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()`. `boundary`: a value for every boundary face in place of the
+`φ` at the faces by a mean of its two cells: `Linear()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()` (on a boundary face that of the cell and the boundary value). `boundary`: a value for every boundary face in place of the
 conditions of `φ`; `conditions=U`: with those of `U`.
 """
 function mean end
@@ -165,15 +172,17 @@ end
 """
     div(ϕ)
 
-The divergence of the flux `ϕ`, `Σ_f ϕ_f/V`; of face vectors, of what they carry through the faces.
+The divergence `Σ_f ϕ_f/V` of what crosses each face out of the cell, a number or a vector (a force): that of a velocity is `div(flux(U))`.
 """
+div
 function apply(self, ::typeof(div), ϕ)
     r, ϕ = self.region, _done(ϕ)
-    d = _cached(r, :div, ϕ) do
-        x = at_faces(r, ϕ)
-        Div(x isa FaceVectorField ? Pointwise(identity, x) : x; mesh=mesh(r))
-    end
-    made_by!(() -> div!(d), r, d.result, d.flux)
+    x = at_faces(r, ϕ)
+    stored = x isa Union{FaceScalarField,FaceVectorField}
+    sums = Pointwise(identity, x)
+    w = stored ? x : face_work(r, sums, mesh(r)) # each face is read by its two cells
+    d = _cached(() -> Div(w isa FaceVectorField ? Pointwise(identity, w) : w; mesh=mesh(r)), r, :div, ϕ)
+    made_by!(() -> (stored || (w .= sums); div!(d)), r, d.result, x)
 end
 
 """
@@ -181,6 +190,7 @@ end
 
 The cell vectors whose components along the normals fit `F` at the faces best.
 """
+reconstruct
 function apply(self, ::typeof(reconstruct), F)
     r, F = self.region, _done(F)
     R = _cached(() -> Reconstruction(mesh(r); region=r), r, :reconstruction)
@@ -206,19 +216,34 @@ function apply(self, ::typeof(driving_force), F, p; head=nothing)
     r, F = self.region, _two_cell_part(_done(F))
     isnothing(head) || isempty(mesh(r).connections) || (F = Pointwise(-, at_faces(r, F), ShiftStep(_done(head), mesh(r))))
     f = _cached(r, :driving_force, F, p) do
-        haskey(r.cache, (:normal_gradient, p)) && throw(ArgumentError("give driving_force(F, $(_name(r, p))) before the first normal_gradient($(_name(r, p)))"))
-        open = by_condition(fixes_value, conditions(r, p); region=r, inside=true)
-        f = Pointwise(*, at_faces(r, F), open)
+        haskey(r.cache, (:normal_gradient, p, p)) && throw(ArgumentError("give driving_force(F, $(_name(r, p))) before the first normal_gradient($(_name(r, p)))"))
         J, bcs = two_cells(r, p), conditions(r, p)
+        f = Pointwise(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock))
         plain = NormalGradient(J; region=r, bcs)
         Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, mesh(r).faces.area); region=r, scheme=LeastSquares(), bcs)
-        made_by!(() -> grad!(Ψ), r, Ψ.result, p, f, conditions(r, p))
+        made_by!(() -> grad!(Ψ), r, Ψ.result, J, f, conditions(r, p))
         r.cache[(:driving, p)] = Driving(plain, Ψ, schemes_of(r, p).laplacian isa Corrected ? NormalGradient(corrected(GradientOf(J, Ψ)); region=r, bcs) : plain)
         f
     end
     f
 end
 apply(self, ::typeof(driving_force), F::Bool, p; head=nothing) = F
+# one between two cells and on a boundary face whose condition gives the value now, else zero
+struct GivenValue{B,F,C} <: AbstractScalarField
+    bcs::B
+    faces::F
+    clock::C
+end
+Adapt.@adapt_structure GivenValue
+Base.length(g::GivenValue) = length(g.faces)
+Fields.value_type(g::GivenValue) = value_type(g.faces.area)
+Calculate._on_faces(::GivenValue) = true
+of_faces(::GivenValue) = true
+Base.@propagate_inbounds function Base.getindex((; bcs, faces, clock)::GivenValue, f::Integer)
+    given = Calculate.with_condition((bc, i) -> _gives(Discretise.respond(bc, Discretise.BoundaryFace(faces, f, faces.ownerCells[f][1], i), clock.time)), bcs, f)
+    oftype(faces.area[f], something(given, true))
+end
+@inline _gives(response) = response isa Discretise.Value || response isa Discretise.Mixed && iszero(response.b)
 # the gradient of p less the force beside it: ∂p/∂n, the vector it all fits in the cells and ∂p/∂n with the correction of both
 struct Driving{P,G,C}
     plain::P
@@ -241,7 +266,7 @@ end
 Adapt.@adapt_structure DrivingJump
 @inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*J.force[face.id]*J.area[face.id]/conductance(face, J.gDiff)
 @inline Calculate.boundary_jump(J::DrivingJump, f, P) = boundary_jump(J.jump, f, P) - J.force[f]*J.area[f]/J.gDiff[f]
-Calculate.refresh!(::DrivingJump) = nothing # made current with what it reads
+Calculate.refresh!((; jump)::DrivingJump) = current!(maker(jump.boundary)) # after a pass of the pressure
 Calculate.read_ghosts!(mesh, J::DrivingJump) = (read_ghosts!(mesh, J.jump); read_ghosts!(mesh, J.force))
 # what h, a formula of the position, steps by over the shift of a connection, per distance; zero on every other face
 struct ShiftStep{H,C,FS,CS,B} <: AbstractScalarField
@@ -257,6 +282,7 @@ Base.length(s::ShiftStep) = length(s.faces)
 Fields.value_type(s::ShiftStep) = value_type(s.head)
 Calculate._on_faces(::ShiftStep) = true
 of_faces(::ShiftStep) = true
+Calculate.read_ghosts!(mesh, s::ShiftStep) = read_ghosts!(mesh, s.head)
 Base.@propagate_inbounds function Base.getindex((; head, connections, faces, cells, boundary_cellsID)::ShiftStep, f::Integer)
     is_paired(connections.pair, f) || return zero(value_type(faces.area))
     face = Discretise.seen_from_here(pair_side(connections, faces, cells, boundary_cellsID, f))
@@ -276,7 +302,7 @@ function distance_to_walls((; region)::Union{Bound,NamedTuple}, U=:U; method=Cal
     walls = conditions(r, U)
     walls isa Tuple || throw(ArgumentError("the wall distance needs the walls of a flow: this region has no conditions on the velocity"))
     m = mesh(r)
-    made_with_geometry(y -> Calculate.wall_distance!(method, y, m, Discretise.wall_patches(walls, m), r.numerics), r, :distance_to_walls)
+    made_with_geometry(y -> Calculate.wall_distance!(method, y, m, Discretise.wall_patches(walls, m), r.numerics), r, (:distance_to_walls, _name(r, U), method))
 end
 
 """
@@ -284,6 +310,7 @@ end
 
 A number for each face by the condition of `φ` there: `rule(bc)` on the patch of the condition `bc`, `inside` between two cells.
 """
+by_condition
 apply(self, ::typeof(by_condition), rule, φ; inside) = by_condition(rule, conditions(self.region, φ); self.region, inside=in_precision(value_type(φ), inside))
 
 """
@@ -317,6 +344,7 @@ stored_field(self, x) = apply(self, stored, x)
 
 `φ` at the start of the time step.
 """
+old
 apply(self, ::typeof(old), φ, k=1) = old(self.region, stored_field(self, φ), k)
 apply(self, ::typeof(old), v::NamedValue) = Live(OldValue(v), typeof(v[]))
 apply(self, ::typeof(old), v::Live{<:NamedValue}) = apply(self, old, v.source)

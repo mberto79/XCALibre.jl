@@ -42,7 +42,7 @@ function adjoint_gradient(case, objective::Union{CellSum,PatchSum}, p::AbstractV
         s = started(case(q))
         x = unknowns(s)
         load!(x, w)
-        pass!(s, x, sim)
+        pass!(s, x, sim.clock)
         total = objective(s, q) + sum(((r, x),) -> sum(λ[r] .* Array(x)), zip(offsets(w), x))
         foreach(k -> dJ[block[k]] = partials(total, k), eachindex(block))
     end
@@ -74,9 +74,9 @@ carried(r) = [[(e.unknown, length(e.stats)) for e ∈ r.equations if e isa Equat
 unknowns(sim) = Any[a for (φ, n) ∈ carried(only_region(sim)) for a ∈ arrays(φ)[1:n]]
 offsets(w) = (stops = cumsum(length.(w)); [stop - length(a) + 1:stop for (a, stop) ∈ zip(w, stops)])
 
-# one pass from the unknowns `x`, at the time of the run `sim`: what follows from them is made as at the start of a run
-function pass!(s, x, sim)
-    foreach(f -> setfield!(s.clock, f, getfield(sim.clock, f)), (:time, :dt, :step))
+# one pass from the unknowns `x`, at the time of `clock`: what follows from them is made as at the start of a run
+function pass!(s, x, clock)
+    set_clock!(s.clock, clock)
     run, given = first(s.runs), map(copy, x)
     (; region, algorithm) = run
     changed() = foreach(((φ, _),) -> wrote!(φ), carried(region))
@@ -100,7 +100,7 @@ end
 function check_fixed_point(dual, w, sim)
     x = unknowns(dual)
     load!(x, w)
-    pass!(dual, x, sim)
+    pass!(dual, x, sim.clock)
     for (x, w) ∈ zip(x, w)
         d = norm(value.(Array(x)) - w)
         d ≤ 1e-4*max(norm(w), eps(eltype(w))) || throw(ArgumentError("adjoint_gradient: a pass from the solved fields of the run moves them by " *
@@ -140,7 +140,7 @@ function coloured_derivative(dual, objective, x, w, rows, at, reach, q, sim)
         for (k, (a, slot, c)) ∈ enumerate(batch)
             seed!(x[a], k, (value_index(w[a], at, slot, i) for i ∈ findall(==(c), colours)))
         end
-        pass!(dual, x, sim)
+        pass!(dual, x, sim.clock)
         # the unknown that the k-th derivative at cell i is of, 0 for none
         function column(k, i)
             a, slot, c = batch[k]
@@ -180,7 +180,7 @@ function pass_reach(dual, x, w, at, sim)
         for a ∈ eachindex(w), (k, c) ∈ enumerate(batch)
             seed!(x[a], k, (i for i ∈ eachindex(w[a]) if anchor(w[a], at, i) == c))
         end
-        pass!(dual, x, sim)
+        pass!(dual, x, sim.clock)
         distances = map(c -> distances_from(at.graph, c), batch)
         for b ∈ eachindex(w), (i, v) ∈ enumerate(Array(x[b])), k ∈ eachindex(batch)
             iszero(partials(v, k)) || (reach = max(reach, distances[k][anchor(w[b], at, i)]))
@@ -194,7 +194,7 @@ function agrees(∂P, g, dual, objective, x, w, rows, q, sim)
     v = direction(g)
     load!(x, w)
     foreach(a -> copyto!(x[a], with_partial.(eltype(x[a]).(w[a]), v[rows[a]], 1)), eachindex(w))
-    pass!(dual, x, sim)
+    pass!(dual, x, sim.clock)
     direct = reduce(vcat, [partials.(Array(x[a]), 1) for a ∈ eachindex(w)])
     dJ = partials(objective(dual, q), 1)
     near(a, b, size) = norm(a - b) ≤ 100*eps(eltype(g))^eltype(g)(0.7)*size

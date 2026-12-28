@@ -153,21 +153,14 @@ on_geometry!(::Nothing, f) = (f(); nothing)
 pooled(make, r::Region, key) = get!(make, r.cache, key)
 pooled(make, ::Nothing, key) = make()
 
-# the region whose components are being bound: `old(φ)` in a setup takes its levels from it
-const BINDING = ScopedValues.ScopedValue{Any}(nothing)
-
 """
-    old(φ, k=1)
     old(region, φ, k=1)
 
 The old level `k` of `φ`: its value at the start of the current time step (`k = 1`, before any
 prediction) or `k - 1` steps before. Made on the first request; the driver keeps it in a transient
-run, and the first step of a run sets every level. A constant has no level and is returned as it
-is. `old(φ)` is written in a model's or algorithm's `setup`, which binds it to the region being set up.
+run, and the first step of a run sets every level. A constant has no level and is returned as it is.
 """
 old(r::Region, φ, k::Integer=1) = old(r.history, φ, k)
-old(φ::AbstractField, k::Integer=1) = (r = BINDING[]; r isa Region || throw(ArgumentError(
-    "old(φ) is written in a setup, which binds it to the region of the simulation; elsewhere give the region, old(region, φ)")); old(r, φ, k))
 # the rate a Time term keeps under its scheme (restart data `name`), and the source array its assembly reads
 keep_rate!(r::Region, name::Symbol, phi, rho, rate, source; oriented=false) =
     (restart_data!(r, name, rate; oriented); keep_rate!(r.history, phi, rho, rate, source))

@@ -14,7 +14,7 @@ Adapt.@adapt_structure AtFaces
 Base.length(r::AtFaces) = length(r.faces)
 Fields.value_type(r::AtFaces) = value_type(r.field)
 Calculate._on_faces(::AtFaces) = true
-Calculate.read_ghosts!(mesh, r::AtFaces) = read_ghosts!(mesh, r.field)
+Calculate.read_ghosts!(mesh, r::AtFaces) = read_ghosts!(mesh, (r.field, r.scheme, r.flux))
 Fields.ghosts_current(::AtFaces) = true
 Base.@propagate_inbounds function Base.getindex(r::AtFaces, f::Integer)
     f <= r.n_bfaces && return r.boundary[f]
@@ -78,6 +78,8 @@ function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ)
     cells = m.boundary_cellsID
     foreach_face(f -> (@inbounds φb[f] = φ[cells[f]]; nothing), cells)
     Discretise.correct_boundaries!(m, φb, φ, bcs, time)
+    # between the cell and the face, as between two cells
+    scheme isa Midpoint && foreach_face(f -> (@inbounds φb[f] = (φ[cells[f]] + φb[f])/2; nothing), cells)
     scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
 end
 

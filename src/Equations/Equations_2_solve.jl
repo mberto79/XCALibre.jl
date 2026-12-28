@@ -28,9 +28,7 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     _keep_start!(e.method.relaxation, e.unknown)
     stats = _pass!(e, extra, reference, _renews(e))
     for _ ∈ 1:e.method.correctors
-        ∇s = filter(g -> g isa Grad, e.gradients)
-        foreach(grad!, ∇s) # the pass before changed the unknown, also of a gradient its owner keeps
-        stats = kept!(() -> _pass!(e, extra, reference, false), ∇s...)
+        stats = _pass!(e, extra, reference, false)
     end
     finish_solve!(e)
     stats

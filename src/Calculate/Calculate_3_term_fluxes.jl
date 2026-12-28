@@ -24,6 +24,7 @@ NormalGradient(J, m::AbstractMesh, closed=()) = NormalGradient(J, m.connections,
 NormalGradient(J; region, bcs=()) = (m = region_mesh(region); NormalGradient(J, m, _unfitted_faces(bcs, m)))
 NormalGradient(v::FaceView) = NormalGradient(FaceJump(v), v.mesh)
 Adapt.@adapt_structure NormalGradient
+read_ghosts!(mesh, g::NormalGradient) = read_ghosts!(mesh, g.jump)
 Base.@propagate_inbounds function Base.getindex(g::NormalGradient, f::Integer)
     (; jump, connections, faces, cells, gDiff, boundary_cellsID, closed) = g
     if is_paired(connections.pair, f)
@@ -115,6 +116,7 @@ struct StressFlux{S,B,C,FS,CS,G,I} <: AbstractVectorField
 end
 StressFlux(stress, ∇U::Grad) = (m = mesh(∇U); StressFlux(stress, ViscousTraction(∇U, stress.flux), m.connections, m.faces, m.cells, m.face_gDiff, m.boundary_cellsID))
 Adapt.@adapt_structure StressFlux
+read_ghosts!(mesh, F::StressFlux) = read_ghosts!(mesh, (F.stress.phi, F.stress.flux, F.stress.grad))
 Base.@propagate_inbounds function Base.getindex((; stress, boundary, connections, faces, cells, gDiff, boundary_cellsID)::StressFlux, f::Integer)
     if is_paired(connections.pair, f)
         s = pair_side(connections, faces, cells, boundary_cellsID, f)

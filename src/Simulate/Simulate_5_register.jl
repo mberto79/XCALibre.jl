@@ -51,13 +51,13 @@ function restart_data!(r::Region, name::Symbol, field; oriented=false)
 end
 restart_data!(::Nothing, name, field; oriented=false) = nothing
 
-# the field marked `name` with restart_data! (the face flux `phi`, a gradient `gradU`), or nothing
+# the field marked `name` with restart_data! (the face flux `phi`, the rate of a time scheme), or nothing
 restart_field(r::Region, name::Symbol) = entry(r, :restart, name)
 
 """
     share!(region, name, field)
 
-Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the models of `region` under
+Offers `field`, made by the algorithm (the effective viscosity `nueff`), to the models of `region` under
 `name`.
 """
 share!(r::Region, name::Symbol, field) = (push!(r.register.entries, Entry(:shared, name, field, false)); field)

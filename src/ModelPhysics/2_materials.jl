@@ -336,8 +336,5 @@ end
     inverse_integral(c + λ/(Tl - Ts), Ts, H - Hs, clamp(guess, Ts, Tl))
 end
 
-# the bound material of an algorithm, whose properties its start reads
-material(solver::Bound) = _material(solver.models...)
-_material(m::Bound{<:AbstractMaterial}, ms...) = m
-_material(m, ms...) = _material(ms...)
-_material() = nothing
+# the properties of the material at the state an algorithm has inside its step; the first reading comes before the models
+properties!(solver::Bound) = hasproperty(solver, :models) && foreach(m -> m.params isa AbstractMaterial && derived!(m), solver.models)

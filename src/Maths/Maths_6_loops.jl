@@ -67,19 +67,20 @@ function _run_loop(body::B, dests::D, range, r, sums, counted) where {B,D}
     s = isempty(range) ? zeros : reduce((a, b) -> map(+, a, b), vals; init=zeros)
     map(x -> Calculate._global_sum(x, m), s)
 end
-# whether this rank counts each cell or face of a loop: its own cells, and a face between two ranks once; `nothing`: all of them
+# whether this rank counts each cell or face of a loop: its own cells, a face between two ranks and one that two patches share once; `nothing`: all of them
 _counted(r, ::Val{:faces}, ::Symbol) = nothing
 _counted(r, ::Val{:faces}, ::Nothing) = counted_faces(r)
 _counted(r, ::Val{:cells}, ::Nothing) = (n = n_owned_cells(mesh(r)); n == length(mesh(r).cells) ? nothing : n)
 function counted_faces(r)
     m = mesh(r)
     n = n_owned_cells(m)
-    n == length(m.cells) && return nothing
+    n == length(m.cells) && isempty(m.connections) && return nothing
     _cached(r, :counted_faces) do
         counts((a, b)) = a <= n && (b <= n || Mesh.global_cell_index(m, a) < Mesh.global_cell_index(m, b)) || b <= n < a && Mesh.global_cell_index(m, b) < Mesh.global_cell_index(m, a)
-        adapt(KernelAbstractions.get_backend(m.boundary_cellsID), map(counts, Array(m.face_ownerCells)))
+        adapt(KernelAbstractions.get_backend(m.boundary_cellsID), (first_side = _first_side(m); [first_side(f) && counts(cs) for (f, cs) ∈ enumerate(Array(m.face_ownerCells))]))
     end
 end
+_first_side(m) = isempty(m.connections) ? f -> true : (pair = Array(m.connections.pair); f -> f > length(pair) || pair[f] >= 0)
 @inline _is_counted(::Nothing, f) = true
 @inline _is_counted(n::Integer, i) = i <= n
 @inline _is_counted(counted, f) = counted[f]

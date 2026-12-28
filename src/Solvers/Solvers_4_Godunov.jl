@@ -69,6 +69,7 @@ end
 @maths function start!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
     law = once(PerfectGas, value_type(U), material)
     (rho, rhoU, rhoE) .= conserved.(law, density.(law, p, T), U, p)
+    properties!(self)
     transport!(self)
 end
 
@@ -91,11 +92,14 @@ cell_step(self) = hasproperty(self, :dt_control) ? cell_time_step(self.dt_contro
 # velocity, pressure and temperature of the conserved state, then what follows from them at the faces
 @maths function primitives!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
     (U, p, T) .= primitive.(once(PerfectGas, value_type(U), material), rho, rhoU, rhoE, T)
+    properties!(self)
     transport!(self)
 end
-# the mass flux and the conductivity ρcₚ(ν/Pr + α_t)
-@maths function transport!((; U, rho, rhof, mdotf, nu, nut, gamma, R, Pr, Pr_t, kappaf, normal, area)::Godunov)
+@maths function transport!((; U, rho, rhof, mdotf, normal, area, self)::Godunov)
     rhof .= mean(rho)
     mdotf .= rho*(U ⋅ normal)*area
-    kappaf .= rho*(gamma/(gamma - 1)*R)*(nu/Pr + eddy_diffusivity(nut, Pr; Pr_t))
+    derived!(self)
 end
+# the conductivity ρcₚ(ν/Pr + α_t), also of the eddy viscosity that the turbulence model leaves
+@maths derived!((; rho, nu, nut, gamma, R, Pr, Pr_t, kappaf)::Godunov) =
+    kappaf .= rho*(gamma/(gamma - 1)*R)*(nu/Pr + eddy_diffusivity(nut, Pr; Pr_t))

@@ -50,6 +50,7 @@ function SaddlePoint(r, U_eqn, p, ϕ, force; memory, restart)
     pressure = -Laplacian(m.rf, p)
     force === false || (pressure += FaceFlux(Pointwise((r, b, A) -> r*b*A, m.rf, force, mesh.faces.area), p))
     p_eqn = Equation(pressure == -Source(div_ṁ.result); region=r, relaxation=nothing, grad=∇p, preconditioner=Own())
+    _keep_current!(r, p_eqn, pressure == 0; explicit=true)
     krylov = FlexibleGCR(p.values, n_owned_cells(mesh)*(length(U_eqn.stats) + 1), restart)
     SaddlePoint(U_eqn, p_eqn, m, ∇p, div_ṁ, AssembledSystem(U_eqn), AssembledSystem(p_eqn), ṁ, zero(U), zero(U), zero(U), zero(p), zero(p),
         krylov, similar(krylov.x), similar(krylov.x))
@@ -84,7 +85,14 @@ function solve_together!(s::SaddlePoint, ϕ; reference, rtol, itmax)
     foreach((e, r) -> keep_stats!(e, r, iterations, reduction, reduction ≤ rtol, seconds), (U_eqn, p_eqn), residuals)
 end
 
-pressure_gradient!(s, seen) = (track(_velocity(s)).writes = seen; wrote!(_pressure(s)); current!(maker(s.∇p.result)))
+# ∇p of the direction p holds, whose conditions keep the velocity of the start
+function pressure_gradient!(s, seen)
+    t = track(_velocity(s))
+    writes, t.writes = t.writes, seen
+    wrote!(_pressure(s))
+    current!(maker(s.∇p.result))
+    t.writes = writes
+end
 
 # the flux of H/a_P = U + r ∇p
 function momentum_flux!(s)

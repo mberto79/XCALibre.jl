@@ -47,7 +47,7 @@ fields(::KOmegaLKE) = (
     S2, Ω, speed = 2*magsqr(dev(symm(G))), sqrt(2*magsqr(skew(G))), norm(U)
     η = C1*tanh(C2*Tu^C3 + C4)
     PL = laminar_production.(S2, η, nu, kl, y, max(speed, eps(value_type(U)))*y/nu)
-    S2, Ω, PL, laminar_viscosity.(PL, S2, speed, y)
+    stored(S2), stored(Ω), stored(PL), laminar_viscosity.(PL, S2, speed, y)
 end
 
 @maths function update!((; k, omega, kl, y, U, rho, nu, mdotf, Cmu, Comega1, Comega2, Ccrit, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega, self)::KOmegaLKE)
@@ -58,7 +58,7 @@ end
     γ .= intermittency.(nu, kl, νL, Ω, Ccrit)
     solve!(Time(rho, kl) + Divergence(mdotf, kl) - Laplacian(rho*(nu + sigma_kl*sqrt(max(kl, 0))*y), kl) + Si(rho*2*nu/y^2, kl) == rho*PL;
         relaxation=MatrixRelaxation())
-    νt = γ*max(k, 0)/max(omega, ϵ)
+    νt = stored(γ*max(k, 0)/max(omega, ϵ))
     CD = max(sigma_d/max(omega, ϵ)^2*(grad(k; limited=false) ⋅ grad(omega; limited=false)), 0)
     solve!(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(rho*(nu + sigma_omega*νt), omega) + Si(rho*Comega2*omega, omega) - Si(rho*CD, omega) ==
         rho*Comega1*(S2 - 2/3*divU*omega); relaxation=MatrixRelaxation())

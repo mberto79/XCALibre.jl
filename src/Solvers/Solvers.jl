@@ -22,7 +22,7 @@ using XCALibre.Fields
 using XCALibre.Fields: arrays, wrote!
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: params, SI, InSI
-using XCALibre.ModelPhysics: default_flux_memory
+using XCALibre.ModelPhysics: default_flux_memory, properties!
 import XCALibre.ModelFramework: update!, derived!, advanced!, linearise!
 import XCALibre.ModelFramework: units
 using XCALibre.Discretise

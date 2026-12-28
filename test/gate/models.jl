@@ -172,9 +172,9 @@ if !is_distributed(TB)
 
     TB.name === :cpu && @testset "laws: values in the precision of their input, cryogenic fits" begin
         p = Polynomial(:T, (1, 2, 3))
-        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && XCALibre.dependencies(p) == (:T,)
+        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && MF.dependencies(p) == (:T,)
         t = Tabulated(:x, (0, 1, 3), (1, 2, 0))
-        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && XCALibre.dependencies(t) == (:x,)
+        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && MF.dependencies(t) == (:x,)
         @test_throws ArgumentError Tabulated(:T, (1, 0), (0, 1))
         c = MP.CRYOGENIC.steel.kappa
         @test cryogenic_properties(:steel).kappa(77.0) ≈ 10^sum(c[i]*log10(77.0)^(i - 1) for i ∈ eachindex(c)) rtol=1e-13
@@ -211,7 +211,7 @@ if !is_distributed(TB)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
         model, config, kw = compressible(TB; iterations=1, material=IdealGas(mu=Sutherland(mu_ref=mu, T_ref=Tr, S=S), cp=1000.0, gamma=1.4))
         sim = Simulation(model, config; kw...)
-        gas = sim.region.models.material
+        gas = only(m for m ∈ sim.algorithm.models if m.params isa IdealGas)
         for T ∈ (300.0, 150.0)
             initialise!(sim[:T], T)
             initialise!(sim[:rho], 2.0)

@@ -104,10 +104,13 @@ _unknown(d::Incremented) = _unknown(d.term)
 _elliptic(d::Model) = all(t -> Equations._kind(t) ∈ (:Laplacian, :FaceFlux), d.terms)
 _kinds(d::Model) = map(Equations._kind, d.terms)
 _kinds(d::Incremented) = _kinds(d.term)
+_same_options(a, b) = a === b
+_same_options(a::NamedTuple{N}, b::NamedTuple{N}) where N = all(map(_same_options, a, b))
+_same_options(::FieldRelaxation, ::FieldRelaxation) = true
 function posed(self, d; kw...)
     r, φ = self.region, _unknown(d)
     p = _cached(() -> Posed(_pose(r, φ, d; kw...), d, values(kw)), r, :posed, φ, _kinds(d))
-    isempty(kw) || values(kw) === p.options || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given other options before, $(p.options): an " *
+    isempty(kw) || _same_options(values(kw), p.options) || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given other options before, $(p.options): an " *
         "equation has the options of its first solve"))
     p.description === d || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given another coefficient of the same kind: a number that " *
         "changes from step to step is `Δt`, `time` or a value declared with `ScalarSpec`, or is stored in a field"))

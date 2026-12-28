@@ -85,7 +85,13 @@ struct InterfaceCondition{P,L,S,N} <: AbstractBoundary
     side::S
     received::Val{N} # the names the other side sends
 end
-Discretise.condition_reads(bc::InterfaceCondition, known) = Discretise.reads_of(bc, known, bc.side, acting(bc.law, bc.side))
+# the coupled field too, which a law written for any of them finds by the name in its side
+function Discretise.condition_reads(bc::InterfaceCondition, known)
+    name = coupled_name(bc.side)
+    own = haskey(known, name) && !hasproperty(bc.law, name) ? NamedTuple{(name,)}((name,)) : (;)
+    (; own..., Discretise.reads_of(bc, known, bc.side, acting(bc.law, bc.side))...)
+end
+coupled_name(::Union{Side{K,name},PortSide{K,name}}) where {K,name} = name
 # the law whose functions a side runs, where a law is made of others
 acting(law, side) = law
 fields(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))

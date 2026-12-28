@@ -79,7 +79,8 @@ function convected end
 _unbounded(s) = s
 _unbounded(s::Bounded) = s.scheme
 function apply(self, ::typeof(convected), φ, ϕ; boundary=nothing)
-    r, φ, ϕ = self.region, _done(φ), _done(ϕ)
+    r, φ = self.region, _done(φ)
+    ϕ = at_faces(r, _done(ϕ))
     v = _cached(r, :convected, φ, ϕ, boundary) do
         s = schemes_of(r, φ)
         scheme = _unbounded(s.divergence)
@@ -176,11 +177,12 @@ The divergence `Σ_f ϕ_f/V` of what crosses each face out of the cell, a number
 div
 function apply(self, ::typeof(div), ϕ)
     r, ϕ = self.region, _done(ϕ)
-    d = _cached(r, :div, ϕ) do
-        x = at_faces(r, ϕ)
-        Div(x isa Union{FaceVectorField,AtFaces} ? Pointwise(identity, x) : x; mesh=mesh(r))
-    end
-    made_by!(() -> div!(d), r, d.result, d.flux)
+    x = at_faces(r, ϕ)
+    stored = x isa Union{FaceScalarField,FaceVectorField}
+    sums = Pointwise(identity, x)
+    w = stored ? x : face_work(r, sums, mesh(r)) # each face is read by its two cells
+    d = _cached(() -> Div(w isa FaceVectorField ? Pointwise(identity, w) : w; mesh=mesh(r)), r, :div, ϕ)
+    made_by!(() -> (stored || (w .= sums); div!(d)), r, d.result, x)
 end
 
 """

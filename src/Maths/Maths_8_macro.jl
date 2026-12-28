@@ -38,7 +38,7 @@ macro maths(ex)
     isnothing(params) || (head = Expr(:where, head, params...))
     C = Context(self, names)
     esc(quote
-        Base.@__doc__ $(Expr(:function, head, Expr(:block, __source__, unpacked..., _statement(body, C))))
+        Base.@__doc__ $(Expr(:function, head, Expr(:block, __source__, unpacked..., _statement(body, C, true))))
         push!($SIGNATURES, ($f, $(isnothing(params) ? T : Expr(:where, T, params...)), $(Tuple(names))))
         $f
     end)
@@ -53,15 +53,16 @@ _place() = QuoteNode(gensym(:place))
 
 const _STORES = Dict(:.+= => :+, :.-= => :-, :.*= => :*, :./= => :/)
 const _UPDATES = Dict(:+= => :+, :-= => :-, :*= => :*, :/= => :/)
-_statement(x, C) = _value(x, C)
-function _statement(ex::Expr, C)
+_statement(x, C, last=false) = _value(x, C)
+# `last`: whether its value is that of the function
+function _statement(ex::Expr, C, last=false)
     s(x) = _statement(x, C)
     h = ex.head
-    h === :block && return Expr(:block, map(s, ex.args)...)
+    h === :block && return Expr(:block, map(s, ex.args[1:end-1])..., _statement(ex.args[end], C, last))
     h ∈ (:for, :let) && return Expr(h, ex.args[1], s(ex.args[2]))
     # the first reading goes once through a loop whose condition is of values
     h === :while && return Expr(:while, :($(RECORDING)[] ? (_first && (_first = false; true)) : $(ex.args[1])), s(ex.args[2])) |> w -> Expr(:let, :(_first = true), Expr(:block, w))
-    h ∈ (:if, :elseif) && return Expr(h, ex.args[1], map(s, ex.args[2:end])...)
+    h ∈ (:if, :elseif) && return Expr(h, ex.args[1], map(x -> _statement(x, C, last), ex.args[2:end])...)
     h ∈ (:&&, :||) && return Expr(h, ex.args[1], s(ex.args[2]))
     h === :return && return Expr(:return, map(x -> _value(x, C), ex.args)...)
     h === :local && return Expr(:local, map(s, ex.args)...)
@@ -74,9 +75,10 @@ function _statement(ex::Expr, C)
     h === :.= && return :($(store!)($(C.self), $(ex.args[1]), $(_finished(ex.args[2], C))))
     h === :(=) && return _assignment(ex.args..., C)
     h === :do && return _command(ex.args[1], C, Expr(:->, ex.args[2].args[1], s(ex.args[2].args[2])))
-    h === :call && return _command(ex, C)
-    _value(ex, C)
+    h === :call && !(last && _gives_a_value(ex.args[1])) && return _command(ex, C)
+    _finished(ex, C)
 end
+_gives_a_value(f) = !endswith(string(f), '!')
 
 function _assignment(lhs, rhs, C)
     lhs isa Symbol && lhs ∈ C.names && error("`$lhs = ...`: `$lhs` is given in the signature. To store into the field write `$lhs .= ...`; name a formula with another name")

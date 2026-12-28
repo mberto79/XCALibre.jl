@@ -1,32 +1,22 @@
 # NEW SECTION: the eddy diffusivity of heat
 
-# α_t = ν_t/Pr_t at the faces; at the walls whose ν_t is from the log law, that of the thermal log law
-struct EddyDiffusivity{A,N,T,W<:Tuple,R}
-    result::A
-    nutf::N
-    Pr_t::T
-    walls::W
-    region::R
-end
-
 """
-    eddy_diffusivity(region, nutf, Pr, Pr_t; buffer=FaceScalarField(mesh(region)))
+    eddy_diffusivity(nut, Pr; Pr_t)
 
-The eddy diffusivity of heat at the faces, `α_t = ν_t/Pr_t` in `result`, updated with `eddy_diffusivity!`; zero without a
-turbulence model. Where the condition of `nut` is a wall function, the wall takes `α_t` from the thermal log law
-`T⁺ = Pr_t (u⁺ + P)`, with the Prandtl number `Pr` of the cells. `buffer` may be the conductivity made from it.
+The eddy diffusivity of heat at the faces, `α_t = ν_t/Pr_t`. Where the condition of `nut` is a wall function, the wall takes that of the thermal log law
+`T⁺ = Pr_t (u⁺ + P)`, with the Prandtl number `Pr` of the cells.
 """
-eddy_diffusivity(region, nutf::ConstantScalar, Pr, Pr_t; buffer=nothing) = EddyDiffusivity(nutf, nutf, Pr_t, (), region)
-function eddy_diffusivity(region, nutf, Pr, Pr_t; buffer=FaceScalarField(mesh(region)))
+function eddy_diffusivity end
+Maths.apply(self, ::typeof(eddy_diffusivity), nut::ConstantScalar, Pr; Pr_t) = nut
+function Maths.apply(self, ::typeof(eddy_diffusivity), nut, Pr; Pr_t)
+    region = self.region
     T = value_type(mesh(region))
-    walls = map(bc -> HeatWallFunction(bc, Pr, T(Pr_t)), filter(bc -> bc isa LogLayerNut, region.numerics.boundaries.nut))
-    EddyDiffusivity(buffer, nutf, T(Pr_t), walls, region)
-end
-
-eddy_diffusivity!(a::EddyDiffusivity{<:ConstantScalar}) = nothing
-function eddy_diffusivity!((; result, nutf, Pr_t, walls, region)::EddyDiffusivity)
-    @. result = nutf/Pr_t
-    patch_face_values!(mesh(region), result, nutf, walls, region.clock.time)
+    α, Pr = @field(nut/$(T(Pr_t))), Maths._done(Pr)
+    walls = filter(bc -> bc isa LogLayerNut, region.numerics.boundaries.nut)
+    isempty(walls) && return α
+    Maths.with_boundary_values(region, α, (Pr, walls)) do αb, time
+        patch_face_values!(mesh(region), αb, nut, map(bc -> HeatWallFunction(bc, Pr, T(Pr_t)), walls), time)
+    end
 end
 
 struct HeatWallFunction{P,V,N,T} <: AbstractWallFunction

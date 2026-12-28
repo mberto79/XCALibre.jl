@@ -100,6 +100,22 @@ function _scheme_at_faces(r, φ::Pointwise, scheme, ϕ)
     end
 end
 
+"""
+    traction(ViscousStress(μ, U))
+
+The viscous stress `τ⋅n` at the faces, per unit area, as the momentum equation with that term applies it: `μ(∇U + ∇Uᵀ - ⅔(∇⋅U)I)⋅n`, on a boundary face from the
+condition of the velocity, zero where it carries no shear.
+"""
+traction
+function apply(self, ::typeof(traction), τ::Operator)
+    r, U = self.region, τ.phi
+    F = _cached(r, :traction, τ) do
+        ∇U = gradient(r, U)
+        Calculate.StressFlux(Equations.bind_term(τ, schemes_of(r, U), r, ∇U), ∇U)
+    end
+    Pointwise(/, F, mesh(r).faces.area)
+end
+
 # NEW SECTION: fluxes and divergences
 
 """

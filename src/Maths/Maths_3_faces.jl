@@ -62,7 +62,24 @@ function _boundary_faces!(m, φb, φ, bcs, time, scheme, ϕ)
     cells = m.boundary_cellsID
     foreach_face(f -> (@inbounds φb[f] = φ[cells[f]]; nothing), cells)
     Discretise.correct_boundaries!(m, φb, φ, bcs, time)
-    scheme isa Linear || Discretise.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
+    scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
+end
+
+"""
+    with_boundary_values(set!, region, x, reads)
+
+The values of `x` at the faces, those that `set!(xb, time)` gives in place of its own on some of the boundary faces; `reads`: what these are made from.
+"""
+function with_boundary_values(set!::F, r, x, reads) where F
+    _cached(r, :with_boundary_values, F, x, reads) do
+        m, own = mesh(r), at_faces(r, x)
+        xb = _boundary_store(like(r, x), m, length(m.boundary_cellsID))
+        made_by!(r, xb, own, reads) do
+            foreach_face(f -> (@inbounds xb[f] = own[f]; nothing), m.boundary_cellsID)
+            set!(xb, r.clock.time)
+        end
+        AtFaces(Linear(), x, xb, nothing, m.faces, m.cells, length(m.boundary_cellsID))
+    end
 end
 
 # NEW SECTION: a field by its name in the region
@@ -90,5 +107,4 @@ function schemes_of(r, φ)
     n = _name(r, φ)
     isnothing(n) ? Schemes() : schemes_of(r, n)
 end
-schemes_of(r, n::Symbol) = _given(r, n) ? Equations._schemes(Bindings(r), n) : get(r.default_schemes, n, Schemes())
-_given(r, n) = hasproperty(r.numerics, :schemes) && !isnothing(Simulate.own_entry(r.numerics.schemes, n))
+schemes_of(r, n::Symbol) = hasproperty(r.numerics, :schemes) && Equations.given_schemes(r, n) ? Equations._schemes(Bindings(r), n) : get(r.default_schemes, n, Schemes())

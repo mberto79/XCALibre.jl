@@ -107,10 +107,13 @@ function _from_region(r::Region, phi, terms)
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
     spec = get(r.register.declared, field, nothing)
-    (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=n.schemes[field], solver=get(n.solvers, field, nothing),
+    (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=field_schemes(r, field), solver=get(n.solvers, field, nothing),
         bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r),
         velocity=_carries_continuity(r, field) ? r.fields.U : nothing)
 end
+# the schemes of a field: those of the case, else the default of the algorithm or model that solves it
+given_schemes(r, field) = (s = r.numerics.schemes; haskey(s, case_name(s, field)) || haskey(s, :default))
+field_schemes(r, field) = !given_schemes(r, field) && haskey(r.default_schemes, field) ? r.default_schemes[field] : r.numerics.schemes[field]
 # the pressure of a flow, whose equation completes the flux of `U`
 _carries_continuity(r, field) = haskey(r.fields, :U) && :continuity ∈ source_keys(r.models, field)
 # a state is `W` of the case: the conditions its fluxes read, and a solve with `solvers.W` unless the time scheme is explicit
@@ -176,7 +179,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
-        NTuple{N,SolveStats{F}}[], NaN, Track(), -1)
+        NTuple{N,SolveStats{F}}[], NaN, Track(), -1, () -> nothing)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
             _reference(bcs, unknown), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :

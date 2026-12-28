@@ -35,10 +35,10 @@ using XCALibre.Calculate
 using XCALibre.Calculate: jump_of, cell_distance!
 using XCALibre.Equations
 using XCALibre.Maths
-using XCALibre.ModelPhysics: cell_nueff, cell_mueff, eddy_diffusivity, eddy_diffusivity!
+using XCALibre.ModelPhysics: eddy_diffusivity
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, weight_power, wall_friction, wall_share, momentum_factor
+using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, wall_friction, wall_share, momentum_factor
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
@@ -62,7 +62,7 @@ const PressureBasedAlgorithm = Union{IncompressibleFamily,CompressibleFamily}
 include("Solvers_0_buoyancy.jl")
 include("Solvers_0_incompressible.jl")
 include("Solvers_1_HeatConduction.jl")
-# include("Solvers_2_CPISO.jl")
+include("Solvers_2_CPISO.jl")
 # include("Solvers_4_Godunov.jl")
 # include("Solvers_5_VOFPISO.jl")
 # include("Solvers_5_DriftFluxPISO.jl")

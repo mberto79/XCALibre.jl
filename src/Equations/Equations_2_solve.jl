@@ -141,6 +141,7 @@ function _assemble!(e, extra, solved=())
 end
 # what its terms and sources read, made from the current fields
 function _refresh!(e, mesh)
+    e.state.prepare()
     foreach(refresh!, e.gradients)
     cell_sources!(e.eqn.model.sources, e.bcs, mesh)
     update_sources!(e.eqn.model.sources, e.clock)

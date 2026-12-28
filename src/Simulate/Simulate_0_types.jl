@@ -68,6 +68,7 @@ case_name(entries, name) = name
 given(s::Settings) = _part(s, :entries) # what the case gives, with `default`
 given(entries) = entries
 Base.keys(s::Settings) = keys(_part(s, :entries))
+Base.haskey(s::Settings, name::Symbol) = haskey(_part(s, :entries), name)
 Base.getproperty(s::Settings, name::Symbol) = s[name]
 function Base.get(s::Settings, name::Symbol, missing_entry)
     entries, key = _part(s, :entries), case_name(s, name)

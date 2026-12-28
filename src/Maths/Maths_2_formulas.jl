@@ -12,6 +12,7 @@ apply(self, ::typeof(+), b::Bool, x) = b ? apply(self, +, 1, x) : x
 apply(self, ::typeof(-), b::Bool, x) = b ? apply(self, -, 1, x) : apply(self, -, x)
 apply(self, f::Union{typeof(+),typeof(-)}, a::Bool, b::Bool) = f(a, b)
 apply(self, ::typeof(-), b::Bool) = b ? -1 : false
+apply(self, f::Union{typeof(+),typeof(*)}, a, b, c, xs...) = apply(self, f, apply(self, f, a, b), c, xs...)
 _varies(x) = x isa Union{AbstractField,AbstractArray{<:StaticArray},AbstractVector{<:AbstractFloat},Broadcast.Broadcasted,NamedValue} && !(x isa StaticArray)
 _operand(x::Union{AbstractField,Number,AbstractArray,Broadcast.Broadcasted,Type}) = x
 _operand(x::NamedValue) = Live(x)
@@ -113,6 +114,7 @@ function apply(self, ::typeof(stored), x)
     x isa Union{ScalarField,VectorField,TensorField,FaceScalarField,FaceVectorField} && return x
     r = self.region
     φ = _cached(() -> like(r, x), r, :stored, x)
+    r.cache[(:formula, φ)] = x
     y = _at_the_faces(φ) ? at_faces(r, x) : x
     made_by!(() -> (φ .= y), r, φ, y)
 end

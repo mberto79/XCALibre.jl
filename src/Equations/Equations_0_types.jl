@@ -129,6 +129,7 @@ mutable struct EquationState{N,F}
     prepared::Float64 # time at which its preconditioner was last made
     const track::Track # its writes count the solves, each with a matrix of its own
     solved_at::Int # the writes of the unknown when it was solved
+    prepare::Any # makes what its terms, sources and conditions read current, before each assembly
 end
 
 # descriptions record a field and options and allocate nothing; bind! makes the bound object

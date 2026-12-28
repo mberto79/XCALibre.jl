@@ -1,7 +1,12 @@
 # NEW SECTION: terms and equations
 
 apply(self, K::Type{Time}, args...; from=nothing) = isnothing(from) ? Time(map(_coefficient, args)...) : Incremented(Time(map(_coefficient, args)...), from)
-apply(self, K::Type{Divergence}, args...; kw...) = Divergence(map(_flux_of, args)...; kw...)
+function apply(self, ::Type{Divergence}, ϕ, φ; with=nothing, kw...)
+    isnothing(with) && return Divergence(_flux_of(self.region, ϕ), φ; kw...)
+    ϕ = _flux_of(self.region, ϕ)
+    term, Kf = _divergence_with(self.region, ϕ, φ, apply(self, stored, with))
+    WithSources(term, -Source(apply(self, div, Pointwise(*, ϕ, Kf))))
+end
 apply(self, K::Type{Laplacian}, args...; kw...) = _diffusion(self.region, args...; kw...)
 apply(self, K::Type{Si}, S, φ) = Si(_coefficient(S), φ)
 apply(self, K::Type{FaceFlux}, ϕ, φ) = FaceFlux(at_faces(self.region, _done(ϕ)), φ)
@@ -16,7 +21,7 @@ function apply(self, K::Type{ViscousStress}, μ, U)
 end
 apply(self, K::Union{Type{Implicit},Type{Explicit}}, term) = K(term)
 _coefficient(x) = (x = _done(x); x isa Union{Number,NamedValue} ? _of_values(_operand(x)) : x)
-_flux_of(x) = _coefficient(x)
+_flux_of(r, x) = at_faces(r, _coefficient(x))
 _diffusion(r, Γ, φ; kw...) = Laplacian(_diffusivity(r, _coefficient(Γ)), φ; kw...)
 _diffusivity(r, Γ) = at_faces(r, Γ)
 _diffusivity(r, K::AbstractTensorField) = K
@@ -41,13 +46,43 @@ _source(s::AnySource) = s
 _source(n::Integer) = n
 _source(x) = Source(_of_values(_done(x)))
 
+# terms with sources beside them: `Divergence(ϕ, φ; with=K)`, whose part of the known field K is explicit
+struct WithSources{T,S}
+    terms::T
+    sources::S # on the right-hand side
+end
+_split(a::WithSources) = a.terms, a.sources
+_split(a::AnyTerm) = a, nothing
+_add(f, ::Nothing, ::Nothing) = nothing
+_add(f, a, ::Nothing) = a
+_add(f, ::Nothing, b) = f === (+) ? b : -b
+_add(f, a, b) = f(a, b)
+const Terms = Union{AnyTerm,WithSources}
+apply(self, f::Union{typeof(+),typeof(-)}, a::WithSources, b::Terms) = _joined(f, _split(a), _split(b))
+apply(self, f::Union{typeof(+),typeof(-)}, a::AnyTerm, b::WithSources) = _joined(f, _split(a), _split(b))
+_joined(f, (t, s), (u, q)) = WithSources(f(t, u), _add(f, s, q))
+apply(self, ::typeof(==), a::WithSources, b) = a.terms == (iszero_source(b) ? a.sources : _source(b) + a.sources)
+iszero_source(b) = b isa Number && iszero(b)
+
+function _divergence_with(r, ϕ, φ, K)
+    s = schemes_of(r, φ)
+    g = isempty(Discretise.requires(s.divergence)) ? nothing : _cached(() -> GradientTogether(φ, K, s, conditions(r, φ); region=r), r, :together, φ, K)
+    isnothing(g) || made_by!(() -> grad!(g), r, g.φ.result, φ, K, g.φ.bcs)
+    Kf = _cached(r, :carried_with, ϕ, φ, K) do
+        FaceView(K, isnothing(g) ? s.divergence : TogetherScheme(s.divergence, g); region=r, bcs=conditions_with(r, K), flux=ϕ)
+    end
+    made_by!(() -> interpolate!(Kf), r, Kf.result, K, ϕ, Kf.bcs, isnothing(g) ? nothing : g.φ.result)
+    isnothing(g) ? Divergence(ϕ, φ) : Divergence(s.divergence, ϕ, φ, g.φ.result), Kf.result
+end
+# the boundary values of a stored formula are those of the formula
+conditions_with(r, K) = (m = maker(K); isnothing(m) ? conditions(r, K) : at_faces(r, get(r.cache, (:formula, K), K)))
+
 # NEW SECTION: an equation solved
 
 # an equation posed on a region: bound once, with every value it reads
 struct Posed{E,D}
     equation::E
     description::D
-    reads::Vector{Track}
 end
 _unknown(d::Model) = first(t.phi for t ∈ d.terms if !(t isa Equations.Marked))
 _unknown(d::Incremented) = _unknown(d.term)
@@ -56,7 +91,7 @@ _kinds(d::Model) = map(Equations._kind, d.terms)
 _kinds(d::Incremented) = _kinds(d.term)
 function posed(self, d; kw...)
     r, φ = self.region, _unknown(d)
-    p = _cached(() -> _pose(r, φ, d; kw...), r, :posed, φ, _kinds(d))
+    p = _cached(() -> Posed(_pose(r, φ, d; kw...), d), r, :posed, φ, _kinds(d))
     p.description === d || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given another coefficient of the same kind: a number that " *
         "changes from step to step is `Δt`, `time` or a value declared with `ScalarSpec`, or is stored in a field"))
     p
@@ -75,25 +110,20 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     increment && (d = Model{length(d.terms),length(d.sources)}(map(t -> Equations._kind(t) === :Time ? Time{TimeIntegration.Increment(r.scheme)}(t.flux, t.phi) : t, d.terms), d.sources))
     options = _elliptic(d) || increment ? (; relaxation=haskey(kw, :integrator) ? nothing : FieldRelaxation(), grad=isnothing(driving) ? gradient(r, φ) : driving.gradient) : (;)
     φ isa Union{ScalarField,VectorField} && !haskey(options, :grad) && gradient(r, φ)
-    e = Equation(_with_schemes(r, φ, d); region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
+    e = Equation(d; region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
     foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
     φ isa Union{ScalarField,VectorField} && !haskey(kw, :integrator) && _predicted!(r, e)
-    v = visit(Reads(r), (map(t -> t.flux, d.terms), d.sources, e.bcs))
-    foreach(t -> Equations._kind(t) ∈ (:Divergence, :Laplacian, :FaceFlux) && t.flux isa AbstractField && read_ghosts!(mesh(r), t.flux), d.terms)
-    Posed(e, d, v.tracks)
+    reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), d.sources, e.bcs)).tracks
+    e.state.prepare = () -> _current_reads!(r, reads, d.terms)
+    e
 end
 # what the terms read explicitly is made from the unknown, which starts the step on the line through its last values
 _predicted!(r, e) = isnothing(e.levels.term) || TimeIntegration.extrapolated!(r.history, e.unknown, (-Inf, Inf))
-function _with_schemes(r, φ, d)
-    n = _name(r, φ)
-    (isnothing(n) || _given(r, n) || !haskey(r.default_schemes, n)) && return d
-    s = r.default_schemes[n]
-    Model{length(d.terms),length(d.sources)}(map(t -> _with_scheme(t, s), d.terms), d.sources)
+# what the terms, sources and conditions of an equation read, current: before each assembly, whoever asks for it
+function _current_reads!(r, reads, terms)
+    foreach(t -> current!(t.maker), reads)
+    foreach(t -> read_ghosts!(mesh(r), t.flux), terms)
 end
-_with_scheme(t, s) = t
-_with_scheme(t::Operator{<:Any,<:Any,<:Any,<:ModelFramework.Unbound{Divergence}}, s) = isnothing(t.type.scheme) ? Divergence(t.flux, t.phi; scheme=s.divergence) : t
-_with_scheme(t::Operator{<:Any,<:Any,<:Any,<:ModelFramework.Unbound{Laplacian}}, s) = isnothing(t.type.scheme) ? (@set t.type.scheme = s.laplacian) : t
-refresh_reads!(r::Region, p::Posed) = (foreach(t -> current!(t.maker), p.reads); foreach(t -> read_ghosts!(mesh(r), t.flux), p.description isa Model ? p.description.terms : p.description.term.terms))
 
 """
     solve!(equation; force=nothing, reference=nothing, options...)
@@ -105,7 +135,6 @@ function apply(self, ::typeof(solve!), d::Union{Model,Incremented}; force=nothin
     r = self.region
     p = posed(self, d; kw...)
     RECORDING[] && return nothing
-    refresh_reads!(r, p)
     if isnothing(force)
         solve!(p.equation; reference)
     else
@@ -123,10 +152,8 @@ function apply(self, ::typeof(advance!), between, d::Model; integrator=nothing, 
     r = self.region
     p = posed(self, d; integrator=something(integrator, r.scheme isa AbstractIntegrator ? r.scheme : FEuler()), kw...)
     RECORDING[] && return (isnothing(between) || between(); nothing)
-    refresh_reads!(r, p)
     advance!(p.equation; dt=something(dt, r.clock.dt)) do
         isnothing(between) || (wrote!(p.equation.unknown); between())
-        refresh_reads!(r, p)
     end
     nothing
 end

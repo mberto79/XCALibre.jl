@@ -1,5 +1,5 @@
 export SensibleEnthalpy, InternalEnergy, TotalEnergy
-export Compressibility, compressibility!, pressure_compressibility
+export pressure_compressibility, viscous_dissipation
 
 """
     SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85)
@@ -47,119 +47,59 @@ TotalEnergy(; Pr_t=0.85) = TotalEnergy(Pr_t)
 units(::Type{<:TotalEnergy}) = (Pr_t=SI.dimensionless,)
 
 fields(::TotalEnergy) = (rhoE=work_field(ScalarField; units=SI.pressure),
-    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=work_field(FaceScalarField; units=SI.temperature),
+    T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false), Tf=face_values(FaceScalarField, :T; units=SI.temperature),
     kappaf=work_field(FaceScalarField; units=SI.conductivity))
 update!(::Bound{<:TotalEnergy}) = nothing
 
 fields(::SensibleEnthalpy) = (; _he_fields()..., rhoK=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false))
 fields(::InternalEnergy) = _he_fields()
 _he_fields() = (he=FieldSpec(ScalarField; units=SI.specific_energy, predicted=false), T=FieldSpec(ScalarField; units=SI.temperature, solved=false, predicted=false),
-    hef=work_field(FaceScalarField; units=SI.specific_energy), keff=work_field(FaceScalarField; units=SI.dynamic_viscosity))
-dependencies(::Type{<:HeEnergy}) = (:U, :Uf, :p, :rho, :rhof, :mdotf, :mueff, :nuf, :nutf, :gammaf, :Pr)
+    hef=face_values(FaceScalarField, :he; units=SI.specific_energy), keff=work_field(FaceScalarField; units=SI.dynamic_viscosity))
 slot(::HeEnergy) = AfterCorrection()
 
-function setup(m::HeEnergy, state)
-    (; region) = state
-    gradU = bind!(region, grad(state.U; buffer=state.Uf)) # the viscous work reads its face values
-    alphat = eddy_diffusivity(region, state.nutf, state.Pr, m.Pr_t; buffer=state.keff)
-    (; energy_terms(m, state, gradU)..., gradU, alphat, gas=ModelFramework.params(region.models.material))
+# ∂(ρh)/∂t + ∇⋅(ṁh) - ∇⋅(κ∇h) = ∂p/∂t - ∂(ρK)/∂t - ∇⋅(ṁK) + ∇⋅(τ⋅U) + ρU⋅g, h and K convected as one total enthalpy
+@maths function energy_equation((; he, U, p, rho, rhoK, mdotf, nu, nut, keff, gravity, area)::SensibleEnthalpy)
+    τ = ViscousStress(rho*(nu + nut), U)
+    work = div(upwind(U, mdotf) ⋅ traction(τ)*area)
+    weight = isnothing(gravity) ? false : rho*(U ⋅ gravity)
+    Time(rho, he) + Divergence(mdotf, he; with=magsqr(U)/2) - Laplacian(keff, he) == ddt(p) - ddt(rhoK) + work + weight
 end
-
-# ∂(ρh)/∂t + ∇⋅(ṁh) - ∇⋅(κ∇h) = ∂p/∂t - ∂(ρK)/∂t - ∇⋅(ṁK) + ∇⋅(τ⋅U) + ρU⋅g; ρK has old levels: a midpoint step advances it
-# with ρh and p (see advanced!)
-function energy_terms(::SensibleEnthalpy, (; he, U, Uf, p, rho, rhoK, mdotf, mueff, keff, region), gradU)
-    (; schemes, boundaries) = region.numerics
-    K = ScalarField(region)
-    ∂p, ∂ρK = map(q -> rate(q; region, result=ScalarField(region)), (p, rhoK))
-    scheme = schemes.T.divergence
-    ∇H = total_enthalpy_grad(schemes.T, he, K, boundaries.he; region)
-    # K is convected by the operator of he; boundary faces keep K of the boundary velocity
-    Kface = bind!(region, face(K, kinetic_scheme(scheme, he, K, ∇H); flux=mdotf, bcs=@field(_kinetic(Uf))))
-    ∇ṁK = bind!(region, div(@field(mdotf*Kface)))
-    Udonor = bind!(region, face(U, Upwind(); flux=mdotf, buffer=face_work(region, U)))
-    ∇τU = viscous_work(Udonor, bind_term(ViscousStress(mueff, U), schemes.U, region, gradU), gradU)
-    sources = Source(∂p.result) - Source(∂ρK.result) - Source(∇ṁK) + Source(∇τU)
-    energy_eqn = Equation(Time(rho, he) + _he_convection(scheme, mdotf, he, ∇H) - Laplacian(keff, he)
-        == with_weight(sources, gravity(ModelFramework.params(region.models.flow)), rho, U); region)
-    (; energy_eqn, K, Kface, ∇H, ∂p, ∂ρK, ∇ṁK, Udonor, ∇τU)
-end
-with_weight(sources, ::Nothing, rho, U) = sources
-with_weight(sources, g, rho, U) = sources + Source(weight_power(SVector{3,value_type(U)}(g), rho, U))
-weight_power(g, rho, U) = @field(rho*(U ⋅ g))
-
 # ∂(ρe)/∂t + ∇⋅(ṁe) - ∇⋅(κ∇e) = τ:∇U - p∇⋅U
-function energy_terms(::InternalEnergy, (; he, p, rho, mdotf, keff, region), gradU)
-    τ∇U = ScalarField(region)
-    energy_eqn = Equation(Time(rho, he) + Divergence(mdotf, he) - Laplacian(keff, he)
-        == Source(τ∇U) - Source(@field(p*tr(gradU.result))); region)
-    (; energy_eqn, τ∇U)
-end
+@maths energy_equation((; he, U, p, rho, mdotf, nu, nut, keff)::InternalEnergy) =
+    Time(rho, he) + Divergence(mdotf, he) - Laplacian(keff, he) == viscous_dissipation(rho*(nu + nut), U) - p*tr(grad(U))
 
-# the he equation with the coefficients and sources of the current flow, then T from he
-function update!(m::Bound{<:HeEnergy})
-    diffusivity!(m)
-    refresh!(m.gradU) # of the corrected U
-    update_sources!(m.params, m)
-    solve!(m.energy_eqn)
-    solved!(m)
+@maths function update!((; he, T_limits, material, self)::HeEnergy)
+    linearise!(self)
+    solve!(energy_equation(self); bounds=isnothing(T_limits) ? () : energy.(self.params, material, T_limits))
 end
-function solved!(m::Bound{<:HeEnergy})
-    (; he, params, gas) = m
-    isnothing(params.T_limits) || clamp!(he.values, (energy(params, gas, eltype(he.values)(Tl)) for Tl ∈ params.T_limits)...)
-    temperature!(m)
-    true
-end
-# T from he, Newton from the current T where cₚ is a law
-temperature!(m) = (m.T .= temperature.(m.params, m.gas, m.he, m.T); nothing)
+# the diffusivity of he at the faces, ρ(ν/Pr + α_t)cₚ/c
+@maths linearise!((; keff, rho, nu, nut, Pr, Pr_t, gamma, self)::HeEnergy) =
+    keff .= rho*(nu/Pr + eddy_diffusivity(nut, Pr; Pr_t))*heat_ratio(self.params, gamma)
+heat_ratio(::SensibleEnthalpy, γ) = 1
+heat_ratio(::InternalEnergy, γ) = γ
 
 # he where it does not yield T: T is what the case gives (initial value, initialise!, a restart holding T only)
-function start!(m::Bound{<:HeEnergy})
-    (; he, T, gas, params) = m
-    @. he = ifelse(temperature(params, gas, he, T) == T, he, energy(params, gas, T))
-end
+@maths start!((; he, T, material, self)::HeEnergy) = he .= energy_giving.(self.params, material, he, T)
+@inline energy_giving(e, gas, he, T) = ifelse(temperature(e, gas, he, T) == T, he, energy(e, gas, T))
 
-# ρK and T of the state; after a midpoint advance, h from the total energy kept
-derived!(m::Bound{<:HeEnergy}) = (kinetic_energy!(m.params, m); temperature!(m))
-advanced!(m::Bound{<:HeEnergy}) = (total_energy!(m.params, m); temperature!(m))
-kinetic_energy!(::InternalEnergy, m) = nothing
-kinetic_energy!(::SensibleEnthalpy, (; rhoK, rho, U)) = @. rhoK = rho*_kinetic(U)
-# ρh, ρK and p advanced: K follows the advanced U and h keeps ρ(h + K) - p, so h - RT = s
-total_energy!(::InternalEnergy, m) = nothing
-function total_energy!(e::SensibleEnthalpy, m)
-    (; he, rhoK, rho, U, p, T, gas) = m
-    @. he = advanced_enthalpy(e, gas, he + (rhoK - rho*_kinetic(U) - p)/rho, T)
-    kinetic_energy!(e, m)
+# T from he, Newton from the current T where cₚ is a law, and ρK, whose old levels a time scheme keeps
+@maths function derived!((; he, T, material, self)::HeEnergy)
+    T .= temperature.(self.params, material, he, T)
+    kinetic!(self)
 end
+kinetic!(::Bound{<:InternalEnergy}) = nothing
+@maths kinetic!((; rhoK, rho, U)::SensibleEnthalpy) = rhoK .= rho*magsqr(U)/2
+
+# after a midpoint advance of ρh, ρK and p: K follows the advanced U and h keeps ρ(h + K) - p, so h - RT = s
+advanced!(m::Bound{<:HeEnergy}) = (total_enthalpy!(m); derived!(m))
+total_enthalpy!(::Bound{<:InternalEnergy}) = nothing
+@maths total_enthalpy!((; he, rhoK, rho, U, p, T, material, self)::SensibleEnthalpy) =
+    he .= advanced_enthalpy.(self.params, material, he + (rhoK - rho*magsqr(U)/2 - p)/rho, T)
 # with a constant cₚ, h - RT = s is h = γ(s + R·Tref); else T solves e(T) = s + R·Tref, e the internal energy
 @inline advanced_enthalpy(e, gas::IdealGas{<:Real}, s, guess) =
     (γ = _gamma(gas); γ*(s + _R(gas)*oftype(γ, e.Tref)))
 @inline advanced_enthalpy(e, gas, s, guess) =
     energy(e, gas, temperature(InternalEnergy(; e.Tref), gas, s + _R(gas)*oftype(s, e.Tref), guess))
-
-# the diffusivity of he at the faces, ρ(ν/Pr + α_t) cₚ/c
-diffusivity!(m) = nothing
-function diffusivity!(m::Bound{<:HeEnergy})
-    (; keff, rhof, nuf, Pr, alphat) = m
-    eddy_diffusivity!(alphat)
-    @. keff = rhof*(nuf/Pr + alphat.result)
-    _of_energy!(m.params, m)
-end
-_of_energy!(::SensibleEnthalpy, m) = nothing
-_of_energy!(::InternalEnergy, m) = @. m.keff = m.keff*m.gammaf
-
-function update_sources!(::SensibleEnthalpy, m)
-    (; U, rho, K, Kface, rhoK, ∇H, ∂p, ∂ρK, ∇ṁK, Udonor, ∇τU) = m
-    @. K = _kinetic(U)
-    isnothing(∇H) || grad!(∇H)
-    interpolate!(Kface)
-    div!(∇ṁK)
-    @. rhoK = rho*K
-    foreach(ddt!, (∂ρK, ∂p))
-    interpolate!(Udonor)
-    div!(∇τU)
-end
-update_sources!(::InternalEnergy, (; τ∇U, mueff, gradU, region)) =
-    viscous_dissipation!(τ∇U, declared_view(region, mueff), gradU) # the momentum's cell μ_eff
 
 # NEW SECTION: thermodynamics of he = ∫c dT from Tref: c = cₚ for the enthalpy, cᵥ for the internal energy
 
@@ -195,89 +135,20 @@ part of the compression would lag a step and second-order schemes amplify sound.
 pressure_compressibility(::Union{SensibleEnthalpy,InternalEnergy}, ψ, γ) = ψ/γ
 
 """
-    Compressibility(region, model)
+    viscous_dissipation(μ, U)
 
-The compressibility `ψ = ρ/p` of the gas of a compressible `model` in the cells, `cell`, and at the faces, `face` (its energy
-variable with its boundary values), updated by `compressibility!(ψ)`.
+The heat that friction gives per unit volume, `τ:∇U = 2μ dev(S):dev(S)`, zero beside a patch that carries no shear.
 """
-struct Compressibility{C,F,E,M,H,T}
-    cell::C
-    face::F
-    energy::E
-    material::M
-    heface::H
-    Tface::T # the guess for a law of cₚ
-end
-function Compressibility(region, (; energy, material, domain))
-    ψ, ψf = ScalarField(domain), FaceScalarField(domain)
-    Compressibility(ψ, ψf, energy, material, bind!(region, face(energy.he; buffer=energy.hef)), bind!(region, face(energy.T; buffer=ψf)))
-end
-function compressibility!((; cell, face, energy, material, heface, Tface)::Compressibility)
-    e, gas = ModelFramework.params(energy), ModelFramework.params(material)
-    cell .= compressibility.(e, gas, energy.he, energy.T)
-    interpolate!(heface)
-    gas.cp isa Real || interpolate!(Tface)
-    face .= compressibility.(e, gas, heface, face)
-end
-
-# NEW SECTION: total enthalpy gradient and kinetic-energy face values
-
-# Second-order he with the kinetic flux: h and K are limited as one total enthalpy H = h + K, so that a
-# uniform H stays a discrete solution: ∇H = lim(∇h + ∇K), ∇h = ∇H - lim ∇K.
-struct TotalEnthalpyGrad{GH,GK,S}
-    h::GH # raw gradient of he with its bcs; ∇H - lim ∇K after grad!, read by the he convection term
-    K::GK # gradient of K, limited with the he limiter: across connections as h, cell values on other boundary faces
-    H::S # h + K, the field the limiter bounds
-end
-
-function total_enthalpy_grad(s::Schemes, he, K, bcs; on...)
-    isempty(requires(s.divergence)) && return nothing
-    rawK = Grad(K; on..., scheme=s.gradient, bcs=())
-    ∇K = s.limiter isa NoLimiter ? rawK : Grad(K; on..., scheme=s.gradient, limiter=s.limiter, bcs=(), raw=rawK)
-    TotalEnthalpyGrad(Grad(he; on..., scheme=s.gradient, bcs), ∇K, zero(K))
-end
-
-function grad!(g::TotalEnthalpyGrad)
-    grad!(g.h)
-    grad!(g.K)
-    _limit_total!(g.K.limiter, g)
-end
-
-_limit_total!(::NoLimiter, g) = nothing
-function _limit_total!(limiter, g)
-    ∇h, ∇K, rawK = g.h.result, g.K.result, g.K.raw.result
-    @. g.H = g.h.field + g.K.field
-    @. ∇h += rawK
-    limit!(limiter, g.h, g.H, g.K.work)
-    @. ∇h -= ∇K
-end
-
-# without the kinetic flux the equation binds and refreshes the gradient of he
-_he_convection(scheme, mdotf, he, ::Nothing) = Divergence(mdotf, he)
-_he_convection(scheme, mdotf, he, g) = Divergence(scheme, mdotf, he, g.h)
-
-# the face value of K by the scheme of he: with its weights, and the correction of h + K less that of h, so that h ≫ K cancels no digits of K
-struct KineticScheme{S,H,GH,T,GT}
-    scheme::S
-    h::H
-    ∇h::GH
-    total::T
-    ∇total::GT
-end
-Adapt.@adapt_structure KineticScheme
-kinetic_scheme(scheme, he, K, ::Nothing) = scheme
-kinetic_scheme(scheme, he, K, g) = KineticScheme(scheme, he, g.h.result, @field(he + K), @field(g.h.result + g.K.result))
-Discretise.requires(::KineticScheme) = ()
-@inline function Discretise.face_value((; scheme, h, ∇h, total, ∇total)::KineticScheme, face, flux, K)
-    (; P, N), (wP, wN) = face, face_weights(scheme, face, flux)
-    wP*K.φ_owner + wN*K.φ_neighbour + face_correction(scheme, face, flux, CellPair(total, ∇total, P, N)) -
-        face_correction(scheme, face, flux, CellPair(h, ∇h, P, N))
-end
-
-# τ:∇U = μ 2 dev(S):dev(S), zero beside a patch that carries no shear stress
-function viscous_dissipation!(Phi::ScalarField, mu, gradU)
-    @. Phi = mu*_devS2(gradU)
-    zero_patch_cells!(bc -> bc isa Union{Slip,Symmetry}, Phi, mesh(gradU), gradU.bcs)
+function viscous_dissipation end
+function Maths.apply(self, ::typeof(viscous_dissipation), μ, U)
+    region = self.region
+    ∇U = Maths.gradient(region, U)
+    formula = @field $(Maths._done(μ))*2*magsqr(dev(symm(∇U.result)))
+    ε = get!(() -> ScalarField(region), region.cache, (viscous_dissipation, formula))
+    made_by!(region, ε, formula) do
+        ε .= formula
+        zero_patch_cells!(bc -> bc isa Union{Slip,Symmetry}, ε, mesh(region), ∇U.bcs)
+    end
 end
 
 # NEW SECTION: the temperature at a face, from the condition of the energy variable

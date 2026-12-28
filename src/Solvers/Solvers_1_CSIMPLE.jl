@@ -46,8 +46,56 @@ const PressureBased = Union{WeaklyCompressible,Compressible}
 built_on(::Type{<:CompressibleFamily}) = :flow
 accepts(::Type{<:CompressibleFamily}, fluid) = fluid isa PressureBased
 writes(::Type{<:CompressibleFamily}) = (:rho, :rhof) # ρ from the equation of state
-restart_flux(solver::Bound{<:CompressibleFamily}) = solver.flux
+restart_flux(solver::Bound{<:CompressibleFamily}) = solver.mdotf
 default_algorithm(::PressureBased, ::Steady) = CSIMPLE()
 default_algorithm(::PressureBased, ::Transient) = CPISO()
 supports(::Type{<:SteadyCompressible}, ::Euler) = false
 
+# NEW SECTION: the density
+
+# ψ = ρ/p of the gas, at the faces of the energy there
+@maths compressibility((; he, T, energy, material)::CompressibleFamily) = ModelPhysics.compressibility.(energy, material, he, T)
+@maths function state_density!((; p, rho, rhof, self)::CompressibleFamily)
+    ψ = compressibility(self)
+    rho .= ψ*p
+    rhof .= ψ*p
+end
+
+@maths function start!((; U, rho, mdotf, self)::CompressibleFamily)
+    state_density!(self)
+    mdotf .= rho*flux(U)
+end
+derived!(self::Bound{<:SteadyCompressible}) = state_density!(self)
+
+# NEW SECTION: the pass
+
+@maths function iterate!((; U, p, rho, mdotf, nu, nut, p_limits, self)::SteadyCompressible)
+    U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == 0
+    b = weight(self)
+    solve!(U_eqn; force=-grad(p; beside=b))
+    χ = pressure_convected(self) ? compressibility(self) : false
+    correct_pressure!(self, U_eqn, b, χ; bounds=p_limits, memory=NoFluxMemory(), consistent=consistent(self.params, p))
+end
+consistent(::CSIMPLE, p) = nothing
+consistent(::CSIMPLEC, p) = p
+pressure_convected(self) = ModelPhysics.pressure_convected(ModelFramework.params(self.region.models.flow))
+
+# the pressure whose mass flux satisfies continuity, ∇⋅(ρ_f(H - r∇p)) = -∂ρ/∂t, then the flux and the velocity of it. Where the density follows the pressure,
+# ρ_f = ρ_f⁰ + χ(p - p⁰), the part χ p of it that the present flux ϕ carries is solved with p
+@maths function correct_pressure!((; U, p, rho, mdotf, pref, ncorrectors)::CompressibleFamily, U_eqn, b, χ, rate...; bounds=nothing, final=false, coupling...)
+    H, r = split_pressure(U_eqn, mdotf; coupling...)
+    terms, ϕ = -Laplacian(rho*r, p), similar(mdotf)
+    if χ === false
+        mdotf .= rho*(flux(H) + flux(r*b))
+    else
+        ϕ .= mdotf/rho
+        mdotf .= rho*(flux(H) + flux(r*b)) - χ*p*ϕ
+    end
+    p_eqn = pressure_equation(self, terms, χ === false ? false : Divergence(χ*ϕ, p), rate...)
+    solve!(p_eqn; reference=pref, correctors=ncorrectors, bounds, relaxation=FieldRelaxation())
+    mdotf .= mdotf + flux(p_eqn)
+    relax!(p_eqn; final)
+    U .= H - r*grad(p; beside=b)
+end
+@maths pressure_equation((; mdotf)::CompressibleFamily, terms, convection) = terms + convection == -div(mdotf)
+@maths pressure_equation((; mdotf)::CompressibleFamily, terms, convection, stored, rate) = stored + terms + convection == -div(mdotf) - rate

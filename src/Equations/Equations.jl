@@ -21,7 +21,7 @@ using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, Mu
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve
-using XCALibre.Solve: anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm
+using XCALibre.Solve: anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm, filled
 import XCALibre.Discretise: patch_flux, assembly_source, _update_source!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue

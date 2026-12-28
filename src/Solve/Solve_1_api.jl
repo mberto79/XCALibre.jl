@@ -89,17 +89,28 @@ The discretisation schemes of one field, given per field name in `Configuration(
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
 - `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
+
+What is left out is what the algorithm or model that solves the field takes by default (van Leer for the fraction of `VOF`), else the values above.
 """
 struct Schemes{D<:ConvectionScheme,L<:DiffusionScheme,G<:GradientScheme,Lim<:GradientLimiter}
     divergence::D
     laplacian::L
     gradient::G
     limiter::Lim
+    given::NTuple{4,Bool} # which of them were
 end
-function Schemes(; time=nothing, divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter())
+Schemes(divergence, laplacian, gradient, limiter) = Schemes(divergence, laplacian, gradient, limiter, (true, true, true, true))
+function Schemes(; time=nothing, kw...)
     time === nothing || throw(Removed08("Schemes(time=...)", "give one time scheme to the run, `Simulation(model, config; time=Transient(scheme; dt, end_time))`"))
-    Schemes(_scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter))
+    (; divergence, laplacian, gradient, limiter) = _schemes(; kw...)
+    Schemes(_scheme(divergence), _laplacian_scheme(laplacian), _scheme(gradient), _scheme(limiter), map(n -> haskey(kw, n), (:divergence, :laplacian, :gradient, :limiter)))
 end
+_schemes(; divergence=Linear(), laplacian=Corrected(), gradient=Gauss(), limiter=NoLimiter()) = (; divergence, laplacian, gradient, limiter)
+# those of `s`, with those of `default` where it leaves one out
+filled(s::Schemes, default::Schemes) = Schemes(map((g, a, b) -> g ? a : b, s.given, _four(s), _four(default))...,
+    map(|, s.given, default.given))
+filled(s::Schemes, ::Nothing) = s
+_four(s) = (s.divergence, s.laplacian, s.gradient, s.limiter)
 
 _scheme(s::AbstractScheme) = s
 _scheme(::Type{S}) where S<:AbstractScheme = throw(Removed08("the scheme type $(nameof(S)) in Schemes", "give the instance, $(nameof(S))()"))

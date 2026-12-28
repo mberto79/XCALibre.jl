@@ -48,7 +48,7 @@ BCs = (
 schemes = (
     U =     Schemes(divergence=Upwind(), laplacian=Corrected()),
     p_rgh = Schemes(gradient=Gauss(),    laplacian=Corrected()),
-    alpha = Schemes(divergence=Upwind(), laplacian=Corrected()),
+    alpha = Schemes(),
 )
 
 solvers = (

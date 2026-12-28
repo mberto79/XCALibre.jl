@@ -71,7 +71,7 @@ function bound_grad(b::Bindings, d::GradDescription; shared=true)
     Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_face_bcs(b, OwnConditions(), d.field), raw,
         (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
-_schemes(b, name) = get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
+_schemes(b, name) = haskey(b.common, :region) ? _field_schemes(b.common[:region], name, Schemes()) : get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
 function bind!(b::Bindings, d::FaceDescription)
     get!(() -> FaceView(d.field, d.scheme; b.common..., d.flux, d.grad, bcs=_face_bcs(b, d.bcs, d.field), _buffer(d.buffer)...), b.cache, _key(b, d))
 end

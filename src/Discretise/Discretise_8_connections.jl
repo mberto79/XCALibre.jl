@@ -14,6 +14,11 @@ end
     f, p = c.face[kk], c.partner[kk]
     PairSide(ConnectionFace(faces, cells, f, p, boundary_cellsID[f], boundary_cellsID[p], c.transform[kk]), k > 0)
 end
+# the pair as if this side owned it
+@inline function seen_from_here(s)
+    f = s.face
+    s.owning ? f : ConnectionFace(getfield(f, :faces), getfield(f, :cells), getfield(f, :partner), getfield(f, :fID), getfield(f, :N), getfield(f, :P), inv(getfield(f, :transform)))
+end
 @inline is_paired(pair, fID) = fID <= length(pair) && !iszero(pair[fID])
 
 # this side's face and cell, and the cell across, whose values it indexes in the axes of this side

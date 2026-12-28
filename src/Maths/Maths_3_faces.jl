@@ -40,18 +40,19 @@ face field is as it is, and so is a property whose owner gives it there (`rhof` 
 at_faces(r, x) = x
 at_faces(r, x::Centre) = Centre(x.faces, x.faces)
 at_faces(r, x::Union{Div,Grad}) = at_faces(r, x.result)
-at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing), r, :at_faces, φ)
+at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing; own=true), r, :at_faces, φ)
 function at_faces(r, p::Pointwise)
     fields = map(φ -> at_faces(r, φ), p.fields)
     all(map(===, fields, p.fields)) ? p : Pointwise(p.f, fields)
 end
-function _at_faces(r, φ, scheme, ϕ)
-    of_owner = _own_face_values(r, φ)
+# `own`: the values its owner gives, where it does, in place of a scheme
+function _at_faces(r, φ, scheme, ϕ; own=false)
+    of_owner = own ? _own_face_values(r, φ) : nothing
     isnothing(of_owner) || return of_owner
     m = mesh(r)
     φb = something(scheme isa Linear ? _companion(r, φ) : nothing, _boundary_values(φ, m))
     bcs = conditions(r, φ)
-    made_by!(() -> _boundary_faces!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ)
+    made_by!(() -> _boundary_faces!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ, scheme)
     AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
 end
 _boundary_values(φ, m) = _boundary_store(φ, m, length(m.boundary_cellsID))
@@ -107,4 +108,4 @@ function schemes_of(r, φ)
     n = _name(r, φ)
     isnothing(n) ? Schemes() : schemes_of(r, n)
 end
-schemes_of(r, n::Symbol) = hasproperty(r.numerics, :schemes) && Equations.given_schemes(r, n) ? Equations._schemes(Bindings(r), n) : get(r.default_schemes, n, Schemes())
+schemes_of(r, n::Symbol) = Equations._field_schemes(r, n, Schemes())

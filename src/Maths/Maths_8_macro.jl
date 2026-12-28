@@ -90,9 +90,10 @@ end
 # a call by itself: an operator of the framework or another function marked @maths, read in the first reading too; any other function is not run then
 function _command(ex, C, between=nothing)
     f, args, kws = _parts_of(ex, C)
+    f === :once && return Expr(:call, keep_once, Expr(:parameters, kws...), C.self, _place(), args...)
     isnothing(between) || pushfirst!(args, between)
     call = Expr(:call, _operator(f, C), Expr(:parameters, kws...), args...)
-    f ∈ (:solve!, :advance!, :relax!, :integrate!, :once) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
+    f ∈ (:solve!, :advance!, :relax!, :integrate!) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
     :($(command)($(C.self), $f, () -> $call))
 end
 command(self, f, call) = RECORDING[] ? (_reads_on(f) ? (call(); nothing) : nothing) : (all_current!(self.region); call())

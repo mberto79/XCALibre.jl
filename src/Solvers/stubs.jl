@@ -55,51 +55,6 @@ courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.diffusivity, s.gas.law),)
 
 # ∂W/∂t + ∇⋅F(W) - ∇⋅Fv(W) = S of the conserved state W = (ρ, ρU, ρE)
 
-export VOFPISO
-
-"""
-    VOFPISO(; ncorrectors=0, pref=nothing, inner_loops=3, cAlpha=1.0, max_interface_courant=0.5, flux_memory=nothing)
-
-Transient flow of two immiscible phases (`VOF`): the volume fraction as a bounded explicit transport that keeps the interface
-sharp, then a PISO step for `U` and `p_rgh` with surface tension. `cAlpha`: compression of the interface;
-`max_interface_courant`: the Courant number an `Adaptive` step aims at in the cells of the interface;
-`ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref).
-"""
-@kwdef struct VOFPISO{P,T,C,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
-    pref::P = nothing
-    inner_loops::Int = 3
-    ncorrectors::Int = 0
-    cAlpha::T = 1.0
-    max_interface_courant::C = 0.5
-    flux_memory::Y = nothing
-end
-
-accepts(::Type{<:VOFPISO}, flow) = flow isa VOF
-default_algorithm(::VOF, ::Transient) = VOFPISO()
-
-# surface tension σκ∇α and the sources `interface_pressure` (Pa) act on the faces, as the pressure does: a cell force
-# would drive the light phase
-
-export DriftFluxPISO
-
-"""
-    DriftFluxPISO(; ncorrectors=0, pref=nothing, inner_loops=3, flux_memory=nothing)
-
-Transient flow of a mixture whose dispersed phase drifts through the continuous one (`DriftFlux`): the drift velocity
-from drag, buoyancy and the inertia of the grains, the volume fraction as a bounded explicit transport with the drift and the turbulent dispersion, then
-a PISO step for `U` and `p_rgh` with the stress of the drift. An `Adaptive` step follows the faster of the two phases. `ncorrectors`, `pref`, `inner_loops`, `flux_memory`: as in [`PISO`](@ref).
-"""
-@kwdef struct DriftFluxPISO{P,Y<:Union{Nothing,FluxMemory}} <: AbstractAlgorithm
-    pref::P = nothing
-    inner_loops::Int = 3
-    ncorrectors::Int = 0
-    flux_memory::Y = nothing
-end
-
-accepts(::Type{<:DriftFluxPISO}, flow) = flow isa DriftFlux
-default_algorithm(::DriftFlux, ::Transient) = DriftFluxPISO()
-
-
 export FilmPISO
 
 """

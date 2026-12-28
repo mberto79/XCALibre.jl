@@ -111,9 +111,13 @@ function _from_region(r::Region, phi, terms)
         bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r),
         velocity=_carries_continuity(r, field) ? r.fields.U : nothing)
 end
-# the schemes of a field: those of the case, else the default of the algorithm or model that solves it
-given_schemes(r, field) = (s = r.numerics.schemes; haskey(s, case_name(s, field)) || haskey(s, :default))
-field_schemes(r, field) = !given_schemes(r, field) && haskey(r.default_schemes, field) ? r.default_schemes[field] : r.numerics.schemes[field]
+# the schemes of a field: what its entry in the case gives, then the default of the algorithm or model that solves it, then the `default` of the case
+field_schemes(r, field) = _field_schemes(r, field, nothing)
+function _field_schemes(r, field, missing_entry)
+    s, default = hasproperty(r.numerics, :schemes) ? r.numerics.schemes : (;), get(r.default_schemes, field, nothing)
+    isnothing(default) || haskey(s, case_name(s, field)) || return default
+    filled(isnothing(missing_entry) ? s[field] : get(s, field, missing_entry), default)
+end
 # the pressure of a flow, whose equation completes the flux of `U`
 _carries_continuity(r, field) = haskey(r.fields, :U) && :continuity ∈ source_keys(r.models, field)
 # a state is `W` of the case: the conditions its fluxes read, and a solve with `solvers.W` unless the time scheme is explicit

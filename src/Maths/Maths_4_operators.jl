@@ -11,7 +11,7 @@ function apply(self, ::typeof(grad), φ; beside=false, kw...)
     apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), beside))
 end
 function gradient(r, φ; limited=true)
-    isnothing(_name(r, φ)) ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin
+    get(r.fields, something(_name(r, φ), :none), nothing) !== φ ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin
         g = bind!(r, grad(φ; limited))
         isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, φ, g.bcs, g.raw)
         g
@@ -84,18 +84,24 @@ end
 function upwind end
 apply(self, ::typeof(upwind), φ, ϕ) = (r = self.region; _scheme_at_faces(r, _done(φ), Upwind(), at_faces(r, _done(ϕ))))
 """
-    mean(φ; scheme=Linear())
+    mean(φ; scheme=Linear(), boundary=nothing)
 
-`φ` at the faces by a mean of its two cells other than the linear one: `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()`.
+`φ` at the faces by a mean of its two cells: `Linear()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()`. `boundary`: a value for every boundary face in place of the
+conditions of `φ`.
 """
 function mean end
-apply(self, ::typeof(mean), φ; scheme=Linear()) = _scheme_at_faces(self.region, _done(φ), scheme, nothing)
-_scheme_at_faces(r, φ::Union{ScalarField,VectorField}, scheme, ϕ) = _cached(() -> _at_faces(r, φ, scheme, ϕ), r, :at_faces, φ, scheme, ϕ)
-function _scheme_at_faces(r, φ::Pointwise, scheme, ϕ)
-    _cached(r, :at_faces, φ, scheme, ϕ) do
-        v, m = like(r, φ), mesh(r)
-        φb, b = _boundary_store(v, m, length(m.boundary_cellsID)), at_faces(r, φ)
-        made_by!(() -> _boundary_faces!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ)
+function apply(self, ::typeof(mean), φ; scheme=Linear(), boundary=nothing)
+    φ === false && return false
+    φ = _done(φ)
+    _scheme_at_faces(self.region, φ, scheme, nothing, isnothing(boundary) ? nothing : in_precision(value_type(φ), uniform(boundary)))
+end
+# `given`: a value for every boundary face
+function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
+    _cached(r, :at_faces, φ, scheme, ϕ, given) do
+        φ isa Pointwise || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
+        m, b = mesh(r), isnothing(given) ? at_faces(r, φ) : given
+        φb = _boundary_store(like(r, φ), m, length(m.boundary_cellsID))
+        made_by!(() -> _boundary_faces!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ, scheme)
         AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
     end
 end
@@ -217,9 +223,8 @@ struct DrivingJump{J,F,G,A} <: AbstractJump
     area::A
 end
 Adapt.@adapt_structure DrivingJump
-@inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*_step(J, face.id)
-@inline Calculate.boundary_jump(J::DrivingJump, f, P) = boundary_jump(J.jump, f, P) - _step(J, f)
-@inline _step(J, f) = J.force[f]*J.area[f]/J.gDiff[f]
+@inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*J.force[face.id]*J.area[face.id]/conductance(face, J.gDiff)
+@inline Calculate.boundary_jump(J::DrivingJump, f, P) = boundary_jump(J.jump, f, P) - J.force[f]*J.area[f]/J.gDiff[f]
 Calculate.refresh!(::DrivingJump) = nothing # made current with what it reads
 Calculate.read_ghosts!(mesh, J::DrivingJump) = (read_ghosts!(mesh, J.jump); read_ghosts!(mesh, J.force))
 # what h, a formula of the position, steps by over the shift of a connection, per distance; zero on every other face
@@ -238,10 +243,8 @@ Calculate._on_faces(::ShiftStep) = true
 of_faces(::ShiftStep) = true
 Base.@propagate_inbounds function Base.getindex((; head, connections, faces, cells, boundary_cellsID)::ShiftStep, f::Integer)
     is_paired(connections.pair, f) || return zero(value_type(faces.area))
-    s = pair_side(connections, faces, cells, boundary_cellsID, f)
-    face = s.face
-    v = (head[face.N] - beyond(head, face))*conductance(face)/face.area
-    s.owning ? v : -v
+    face = Discretise.seen_from_here(pair_side(connections, faces, cells, boundary_cellsID, f))
+    (head[face.N] - beyond(head, face))*conductance(face)/face.area
 end
 
 """
@@ -256,6 +259,18 @@ function apply(self, ::typeof(distance_to_walls), U; method=Calculate.MeshWave()
     walls isa Tuple || throw(ArgumentError("the wall distance needs the walls of a flow: this region has no conditions on the velocity"))
     m = mesh(r)
     made_with_geometry(y -> Calculate.wall_distance!(method, y, m, Discretise.wall_patches(walls, m), r.numerics), r, :distance_to_walls)
+end
+
+"""
+    given_sources(name, φ)
+
+The sum per cell of the sources that the case and its models give under a name which is no unknown (`:interface_pressure`), of the kind of `φ`; `false` without any.
+"""
+function given_sources end
+function apply(self, ::typeof(given_sources), name::Symbol, φ)
+    r = self.region
+    s = _cached(() -> Equations.field_sources(r, name, φ), r, :given_sources, name)
+    isnothing(s) ? false : made_by!(() -> Equations.coefficients!(s), r, s.Su, s.sources, s.gradients)
 end
 
 # NEW SECTION: time

@@ -101,6 +101,7 @@ _data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? stri
 _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
 _data(s::Settings, d) = _data(getfield(s, :entries), d) # as the case gives them
+_data(s::Schemes, d) = (; type="Schemes", (n => _data(getfield(s, n), d + 1) for n ∈ (:divergence, :laplacian, :gradient, :limiter))...)
 _data(x::Declared, d) = _data(x.params, d) # the description, not its fields
 _data(::Val{x}, d) where x = string(x)
 _data(r::Recorded, d) = (; _record(_data(r.monitor, d))..., every=_data(r.every), start=_data(r.start), stop=_data(r.stop),

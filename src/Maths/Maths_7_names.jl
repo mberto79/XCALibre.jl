@@ -43,7 +43,7 @@ function find_name(component, r, S::Symbol)
         g = geometry(r, Val(S))
         isnothing(g) || return Some(g)
         S === :centre && return Some(Centre(mesh(r)))
-        S ∈ (:normal, :area, :delta) && return Some(getproperty(mesh(r).faces, S))
+        S ∈ (:normal, :area) && return Some(getproperty(mesh(r).faces, S))
         S === :volume && return Some(mesh(r).cells.volume)
         S ∈ (:nut, :nutf) && return Some(ConstantScalar(zero(value_type(mesh(r))))) # a laminar flow
     end
@@ -59,8 +59,13 @@ function find_name(component, r, S::Symbol)
 end
 # a quantity of the mesh by name: `geometry(region, ::Val{:filter_width})` of the LES models
 geometry(region, name) = nothing
-# a cell field that `make!(φ)` fills from the mesh alone, now and after each change of its geometry
-made_with_geometry(make!, region, name) = _cached(() -> (φ = ScalarField(mesh(region)); made_by!(() -> make!(φ), region, φ)), region, :geometry, name)
+# a cell field, or a face field `F`, that `make!(φ)` fills from the mesh alone, now and after each change of its geometry
+made_with_geometry(make!, region, name; F=ScalarField) = _cached(() -> (φ = F(mesh(region)); made_by!(() -> make!(φ), region, φ)), region, :geometry, name)
+# between the two cells of a face, across a connection too
+function geometry(r, ::Val{:delta})
+    m = mesh(r)
+    isempty(m.connections) ? m.faces.delta : made_with_geometry(δ -> Calculate.cell_distance!(δ, m), r, :delta; F=FaceScalarField)
+end
 _part(models, S) = hasproperty(models, S) ? params(getproperty(models, S)) : nothing
 _field_named(φ) = φ isa NamedValue ? Live(φ) : φ
 _in_values(r, x) = x

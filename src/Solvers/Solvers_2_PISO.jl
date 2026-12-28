@@ -27,6 +27,6 @@ restart_flux(solver::Bound{<:PISO}) = solver.phif
     b = weight(self)
     solve!(U_eqn; force=-grad(p; beside=b))
     for i ∈ 1:inner_loops
-        correct_pressure!(self, U_eqn, b; memory=face_memory(self), final=last_pass(self) && i == inner_loops)
+        correct_pressure!(self, U_eqn, b, p; memory=face_memory(self), final=last_pass(self) && i == inner_loops)
     end
 end

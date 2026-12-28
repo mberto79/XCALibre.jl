@@ -1,9 +1,9 @@
-# NEW SECTION: what the segregated algorithms of a flow of constant density share
+# NEW SECTION: what the segregated algorithms of a flow of constant density share, and those of a mixture, whose volume flux satisfies the same continuity
 
 @maths start!((; U, phif)::IncompressibleFamily) = phif .= flux(U)
 
 # the pressure p that makes the flux of the velocity H - r∇p satisfy continuity, then the flux and the velocity of it; b: the force on the faces beside p
-@maths function correct_pressure!((; U, p, phif, pref, ncorrectors)::Segregated, U_eqn, b; final=false, coupling...)
+@maths function correct_pressure!((; U, phif, pref, ncorrectors)::Union{Segregated,TwoPhasePISO}, U_eqn, b, p; final=false, coupling...)
     H, r = split_pressure(U_eqn, phif; coupling...)
     p_eqn = -Laplacian(r, p) == -div(phif)
     phif .= flux(H) + flux(r*b)

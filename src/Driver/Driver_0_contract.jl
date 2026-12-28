@@ -195,6 +195,7 @@ function own_fields!(component, region)
     foreach((n, spec) -> declare!(region, n, spec, component), keys(own), values(own))
     mine = NamedTuple{keys(own)}(map(n -> @something(lookup(region, n), share!(region, n, allocate(own[n], domain(region)))), keys(own)))
     foreach((f, spec) -> _predicted(spec) && extrapolated!(region.history, f, spec.range), mine, own)
+    foreach((n, spec) -> spec isa FieldSpec && spec.restart && restart_data!(region, n, mine[n]), keys(own), values(own))
     foreach((n, s) -> get!(region.default_schemes, n, s), keys(default_schemes(component)), values(default_schemes(component)))
     mine
 end

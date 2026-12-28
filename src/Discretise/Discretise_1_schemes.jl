@@ -237,6 +237,7 @@ end
 @inline from_owner(f::OrientedFace) = OrientedFace(_field(f, :faces), _field(f, :cells), _field(f, :fID), one(_field(f, :ns)))
 @inline orientation(f::OrientedFace) = _field(f, :ns)
 @inline conductance(f::OrientedFace, gDiff) = gDiff[_field(f, :fID)] # |S_f|/(n⋅d)
+@inline conductance(f::NamedTuple, gDiff) = gDiff[f.id]
 @inline _owner(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[2] : c[1])
 @inline _other(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[1] : c[2])
 @inline _face_property(f, ::Val{:weight}) =

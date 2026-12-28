@@ -175,7 +175,7 @@ units(::Type) = (;)
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
 """
-    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing, of=nothing)
+    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing, of=nothing, restart=false)
 
 Declares a field a model or algorithm owns, in `fields(model)`: `F` is its type (`ScalarField`,
 `VectorField`, `FaceScalarField`, ...), and so its location; `solved=false` for a field derived from
@@ -184,7 +184,7 @@ results, by default a field of cell or node values but not a constant or a face 
 buffer); `units`, the SI dimensions written with it; `range = (lo, hi)` the values a predicted scalar must lie in
 (`(-Inf, Inf)` for a signed scalar that crosses zero; by default it keeps the sign of its old level and is not zero, or
 keeps that level); `of=:U`, a face field that holds the values of the cell field `U` at the faces, which the framework keeps
-current. The simulation allocates the field at bind.
+current; `restart=true`, a field that is not solved but whose last value the next step reads (a rate, a velocity it relaxes from). The simulation allocates the field at bind.
 """
 struct FieldSpec{F,B,U,R}
     solved::Bool
@@ -194,21 +194,22 @@ struct FieldSpec{F,B,U,R}
     units::U
     range::R
     of::Union{Nothing,Symbol}
+    restart::Bool
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing,
-    range=nothing, of=nothing) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range, of)
+    range=nothing, of=nothing, restart::Bool=false) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range, of, restart)
 # written with the results by default: the fields of cell or node values; a constant or a face field is not
 writable(F::Type) = true
 writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
 
 """
-    work_field(F; units=nothing)
+    work_field(F; units=nothing, restart=false)
     face_values(F, name; units=nothing)
 
 A field a component computes and reads itself (a property, a face value, a work array): not solved, not
 written, not predicted. `face_values`: that of the cell field `name` at the faces, `Uf=face_values(FaceVectorField, :U)`, which the framework keeps current.
 """
-work_field(F::Type; units=nothing, of=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false, of)
+work_field(F::Type; units=nothing, of=nothing, restart=false) = FieldSpec(F; units, solved=false, output=false, predicted=false, of, restart)
 face_values(F::Type, name::Symbol; units=nothing) = work_field(F; units, of=name)
 
 """

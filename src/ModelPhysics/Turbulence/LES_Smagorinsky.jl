@@ -22,11 +22,8 @@ end
 update!(model::Bound{<:Smagorinsky}) = derived!(model)
 
 function derived!(model::Bound{<:Smagorinsky})
-    (; nut, nutf, Δ, ∇U, region) = model
+    (; nut, Δ, ∇U) = model
     refresh!(∇U)
-    ∇Ur = ∇U.result
-    foreach_cell(nut) do i
-        nut[i] = Δ[i]*sqrt(_S2(∇Ur[i])) # Δ is (CΔ)²
-    end
+    @. nut = Δ*sqrt(_S2(∇U)) # Δ is (CΔ)²
     face_viscosity!(model.nutface)
 end

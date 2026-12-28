@@ -1,5 +1,5 @@
 # export correct_boundaries!
-export interpolate!, Harmonic, Weighted, face_flux!, flux!
+export interpolate!, Harmonic, Weighted, Smallest, face_flux!, flux!
 export FaceView, BoundaryCell, boundary_values!
 
 ## BOUND FACE VALUES
@@ -10,7 +10,7 @@ export FaceView, BoundaryCell, boundary_values!
 
 The face values of the cell field `φ`: `interpolate!(φf)` fills `φf.result`. All they need is given once, here:
 
-- `scheme`: a mean of the two cells (`Linear()`, [`Harmonic`](@ref), [`Weighted`](@ref)) or a convection scheme (`Upwind()`,
+- `scheme`: of the two cells (`Linear()`, `Midpoint()`, [`Harmonic`](@ref), [`Weighted`](@ref), [`Smallest`](@ref)) or a convection scheme (`Upwind()`,
   `TVD(VanLeer())`, ...) for the face flux `flux`; `grad` is the bound gradient of `φ` for a scheme that `requires` it, refreshed
   before it is read.
 - `bcs`: the boundary conditions, often those of another field (`bcs=boundaries.U` for `Hv`), or a `Pointwise` expression or a
@@ -43,13 +43,16 @@ _frame(φ, region) = nothing
 _face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
 _face_buffer(φ::Union{Div,Grad}, mesh) = _face_buffer(φ.result, mesh)
+_face_buffer(φ::Pointwise, mesh) = value_like(φ) isa Number ? FaceScalarField(mesh) : FaceVectorField(mesh)
 _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W.fields))
 
 # cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
 cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
 face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
-Base.broadcastable(v::FaceView) = v.result
+stored(v::FaceView) = v.result
+value_type(v::FaceView) = value_type(v.result)
+Base.length(v::FaceView) = length(v.result)
 Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 
 """
@@ -57,7 +60,7 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 
 Fills the bound face values `φf` from its cell field, scheme and boundary conditions.
 """
-interpolate!(v::FaceView{<:Any,<:ConstantScalar}) = nothing # set at bind
+interpolate!(v::FaceView{<:Any,<:ConstantScalar,<:ConstantScalar}) = nothing # one value, set when it was made
 function interpolate!((; mesh, result, field, scheme, flux, grad, bcs, clock)::FaceView)
     grad isa Grad && refresh!(grad) # a field given as the gradient is read as it is
     face_values!(mesh, result, field, bcs, clock.time, scheme, flux; grad)
@@ -68,13 +71,35 @@ refresh!(v::FaceView) = interpolate!(v)
     boundary_values!(φf::FaceView)
     boundary_values!(φf::FaceView, patch)
 
-Sets the boundary faces of the bound face values `φf` alone, or those of `patch` (its range of faces), from the boundary conditions.
+Sets the boundary faces of the bound face values `φf` alone, or those of `patch`, from the boundary conditions.
 """
 boundary_values!((; mesh, result, field, bcs, clock)::FaceView) = correct_boundaries!(mesh, result, field, bcs, clock.time)
-function boundary_values!(v::FaceView, patch)
-    (; mesh, result, field, bcs, clock) = v
-    of_patch = filter(bc -> patch_faces(bc) == patch, unconnected(something(bcs, ())))
-    isempty(of_patch) ? interpolate!(v) : patch_face_values!(mesh, result, field, of_patch, clock.time)
+boundary_values!(v::FaceView, patch::Symbol) = _patch_values!(v, v.bcs, patch)
+_patch_values!(v, bcs, patch) = interpolate!(v)
+function _patch_values!(v, bcs::Tuple, patch)
+    k = boundary_index(v.mesh.boundaries, patch)
+    of_patch = filter(bc -> patch_index(bc) == k, unconnected(bcs)) # none on a connection, whose faces are interior ones
+    isempty(of_patch) ? interpolate!(v) : patch_face_values!(v.mesh, v.result, v.field, of_patch, v.clock.time)
+end
+# a formula, and what else is read where it stands
+boundary_values!(p::Pointwise, patch) = foreach(φ -> boundary_values!(φ, patch), p.fields)
+boundary_values!(v::FaceView, patches::Tuple) = foreach(p -> boundary_values!(v, p), patches)
+boundary_values!(φ, patch) = refresh!(φ)
+refresh!(p::Pointwise) = foreach(refresh!, p.fields)
+refresh!(φ) = nothing
+
+# the boundary values of a field derived from a solved one, T of the enthalpy: value(φ_f, cell) of those of `solved`
+struct FromSolved{V,F}
+    solved::V
+    value::F
+end
+specialise(b::FromSolved, φ, mesh, name=:field) = b
+function Discretise.correct_boundaries!(mesh, φf, φ, b::FromSolved, time)
+    boundary_values!(b.solved)
+    (; value, solved), cells = b, mesh.boundary_cellsID
+    ef = solved.result
+    foreach_face(f -> (@inbounds φf[f] = value(ef[f], cells[f])), cells)
+    correct_boundaries!(mesh, φf, φ, nothing, time)
 end
 FaceJump(v::FaceView) = FaceJump(v.field, v.result, v)
 
@@ -102,6 +127,8 @@ end
 Adapt.@adapt_structure BoundaryCell
 BoundaryCell(φ, mesh::AbstractMesh) = BoundaryCell(φ, mesh.boundary_cellsID)
 Base.@propagate_inbounds Base.getindex(b::BoundaryCell, f::Integer) = b.field[b.cells[f]]
+Base.length(b::BoundaryCell) = length(b.cells)
+value_type(b::BoundaryCell) = value_type(b.field)
 
 ## FACE VALUES BY A SCHEME
 
@@ -116,6 +143,7 @@ end
 function _face_values!(mesh, phif, phi, scheme, flux, grad)
     (; faces, cells) = mesh
     read_ghosts!(mesh, phi)
+    read_ghosts!(mesh, scheme)
     launch!(_interpolate_faces!, length(faces), phif, phi, scheme, flux, grad, faces, cells)
 end
 
@@ -128,6 +156,7 @@ end
 
 @inline _scheme_pair!(face, phif, phi, scheme, flux, grad) =
     _both_faces!(phif, face, face_value(scheme, face, _face_flux(flux, face.id), CellPair(phi, grad, face.P, face.N)))
+# the index of the partner face stores the value in the axes there
 @inline _both_faces!(φf, face, v) = (φf[face.id] = v; φf[face.partner] = v; nothing)
 
 """
@@ -172,8 +201,21 @@ struct Weighted{W}
     weight::W
 end
 Adapt.@adapt_structure Weighted
-Discretise.requires(::Union{Harmonic,Weighted}) = ()
-@inline Discretise.face_value(::Harmonic, face, flux, c) = (a = c.φ_owner; b = c.φ_neighbour; w = face.weight; (a*b)/(w*a + (1 - w)*b))
+read_ghosts!(mesh, s::Weighted) = read_ghosts!(mesh, s.weight)
+"""
+    Smallest()
+
+The smaller value of the two cells.
+"""
+struct Smallest end
+Discretise.requires(::Union{Harmonic,Weighted,Smallest,Midpoint}) = ()
+@inline Discretise.face_value(::Midpoint, face, flux, c) = (c.φ_owner + c.φ_neighbour)/2
+@inline Discretise.face_value(::Smallest, face, flux, c) = min(c.φ_owner, c.φ_neighbour)
+@inline function Discretise.face_value(::Harmonic, face, flux, c)
+    a, b, w = c.φ_owner, c.φ_neighbour, face.weight
+    d = w*a + (1 - w)*b
+    iszero(d) ? zero(d) : a*b/d # two insulators
+end
 @inline function Discretise.face_value(s::Weighted, face, flux, c)
     wP, wN = s.weight[face.P], s.weight[face.N]
     (wP*c.φ_owner + wN*c.φ_neighbour)/(wP + wN + eps(typeof(wP)))

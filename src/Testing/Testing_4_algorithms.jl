@@ -68,6 +68,7 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
                 @test sim.status ∈ (:max_iterations, :converged)
                 @test !isempty(sim.log.names)
                 @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
+                @test all(e -> !isempty(e.method.fixed), filter(e -> Equations._has_matrix(e) && Equations._carries_continuity(sim.region, e.name), sim.region.equations))
                 @test all(_is_current, (g for g ∈ values(sim.region.cache) if g isa Grad && g.kept[]))
                 sim2 = start_run!(_simulation(case, algorithm, n))
                 while sim2.status === :running

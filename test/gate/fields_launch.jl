@@ -77,7 +77,7 @@ function integrals(tb)
     p, U = ScalarField(m), VectorField(m)
     initialise!(m, p, fr); initialise!(m, U, fh)
     (total_volume(m), volume_integral(m, p), volume_average(m, p), weighted_volume_integral(m, p, fr),
-        volume_integral(m, U), volume_average(m, U))
+        volume_integral(m, U), volume_average(m, U), volume_integral(m, @field(p*(U ⋅ U)/2)))
 end
 
 # not on cuda (time); last in the file: skipped on_backend calls would shift later serial keys
@@ -85,14 +85,42 @@ TB.name === :cuda || @testset "initial-value regions and volume integrals" begin
     for (f, n) ∈ zip(on_backend(regions; rtol=0.0), (4, 3, 3))
         @test count(==(1.0), f) == n && count(iszero, f) == NC - n && f[end] == 1.0
     end
-    V, ∫p, p̄, ∫wp, ∫U, Ū = on_backend(integrals; rtol=1e-12)
+    V, ∫p, p̄, ∫wp, ∫U, Ū, ∫pk = on_backend(integrals; rtol=1e-12)
     pe, Ue = fr.(first.(C), getindex.(C, 2), 0.0), [fh(c...) for c ∈ C]
     ≅(a, b) = isapprox(a, b; rtol=1e-12)
     @test V ≅ sum(VOL) && ∫p ≅ sum(pe .* VOL) && p̄ ≅ ∫p/V && ∫wp ≅ sum(pe .^ 2 .* VOL)
-    @test ∫U ≅ sum(Ue .* VOL) && Ū ≅ ∫U/V
+    @test ∫U ≅ sum(Ue .* VOL) && Ū ≅ ∫U/V && ∫pk ≅ sum(pe .* dot.(Ue, Ue)/2 .* VOL)
 end
 
 # NEW SECTION: host properties of fields and the launch layer
+bind_face(m, φ) = FaceView(φ; mesh=m).result
+TB.name === :cpu && @testset "@field: the value of the formula, each field held once, no allocation" begin
+    a, U, b = ScalarField(M), VectorField(M), ScalarField(M)
+    initialise!(M, a, fr); initialise!(M, U, fh)
+    g, c = SVector(0.0, -9.81, 0.0), 0.5
+    f = @field c*a^2 + (g ⋅ U)/3 + a
+    @test all(i -> f[i] ≈ c*a[i]^2 + (g ⋅ U[i])/3 + a[i], 1:NC) && length(f.fields) == 2
+    w = @field 2f + a # of a formula
+    @test w[3] ≈ 2f[3] + a[3] && length(w.fields) == 2
+    v = @field a*g
+    @test v[2] ≈ a[2]*g
+    @. b = f - a
+    @test b[2] ≈ f[2] - a[2]
+    at(f, i) = f[i]
+    at(f, 1)
+    @test (@allocated at(f, 1)) == 0 && @inferred(at(f, 1)) isa Float64
+    f32 = @field 0.1*$(ScalarField(test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32))) # constants in the precision of the fields
+    @test f32[1] isa Float32
+    m32 = test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32)
+    x, half = ScalarField(m32), ConstantScalar(0.5f0)
+    initialise!(m32, x, (x, y, z) -> 1 + x/3)
+    @test (@field 0.1*half) === ConstantScalar(0.05f0) # and of the constant fields where there is no other
+    y = zero(x)
+    @. y = x*0.1 + 0.7
+    @test y.values == x.values .* 0.1f0 .+ 0.7f0 # a stored formula too
+    @test bind_face(m32, @field x*$(SVector(1.0, 0.0, 0.0))) isa FaceVectorField
+end
+
 if TB.name === :cpu
     @testset "value types; fields hold their values only; KernelView keeps them, a Grad becomes its result" begin
         s, v, t, fs = ScalarField(M), VectorField(M), TensorField(M), FaceScalarField(M)

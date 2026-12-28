@@ -147,6 +147,13 @@ struct DivDescription{F,R}
     flux::F
     result::R
 end
+Fields._named(::GradDescription{Symbol}) = true
+Fields.field_names(d::GradDescription{Symbol}) = (d.field,)
+struct TractionDescription
+    velocity::Symbol
+end
+Fields._named(::TractionDescription) = true
+Fields.field_names(d::TractionDescription) = (d.velocity,)
 struct NodeDescription{F,B}
     field::F
     buffer::B

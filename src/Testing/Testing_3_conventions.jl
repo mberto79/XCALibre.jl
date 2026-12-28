@@ -13,7 +13,8 @@ const CONVENTION_RULES = (
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
     periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
-    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, field broadcast, `foreach_cell`/`foreach_face`); add the missing generic operation to the framework",
+    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, formulas of fields); add the missing generic operation to the framework",
+    loop_formula = "a loop (`foreach_cell`, `foreach_face`, `face_term!`) or a function over fields (`Pointwise(f, ...)`) in solver, model or monitor code: write the formula, stored with `@.` or read where it is needed with `@field`",
     mesh_traversal = "mesh connectivity (`ownerCells`, `cell_faces`, `cell_neighbours`, boundary cell tables) in solver or model code: use a framework operation over faces or cells",
     unbound_interpolation = "`interpolate!` given its fields, scheme or mesh in solver or model code: describe the face values once in `setup`, `φface = bind!(region, face(φ, scheme; flux, grad))`, then `interpolate!(φface)`",
     case_name = "function named after a case (`_internal`, `_boundary`, `kernel`, `2D`, `3D`): one generic operation that dispatches on the kind",
@@ -26,7 +27,7 @@ const CONVENTION_RULES = (
 
 # rules checked only in files under one of these directories
 const _SOLVER_DIRS = ("Solvers", "ModelPhysics")
-const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, mesh_traversal = _SOLVER_DIRS, unbound_interpolation = (_SOLVER_DIRS..., "Postprocess", "Driver", "Preprocess"))
+const _RULE_DIRS = (periodic = _SOLVER_DIRS, solver_kernel = _SOLVER_DIRS, loop_formula = (_SOLVER_DIRS..., "Postprocess"), mesh_traversal = _SOLVER_DIRS, unbound_interpolation = (_SOLVER_DIRS..., "Postprocess", "Driver", "Preprocess"))
 # rules checked only outside the home of their concern
 const _RULE_HOMES = (matrix_leak = ("Solve", "Discretise", "Equations", "ModelFramework"),
     io_leak = ("IOFormats", "Driver", "FoamMesh", "UNV2", "UNV3"), geometry_leak = ("Mesh",))
@@ -122,6 +123,7 @@ function _rule(e::Expr)
         e.args[1] ∈ _FILE_CALLS && return :io_leak
         e.args[1] === :cross && return :geometry_leak
         e.args[1] === :interpolate! && length(e.args) > 2 && return :unbound_interpolation
+        e.args[1] ∈ (:foreach_cell, :foreach_face, :face_term!, :Pointwise) && return :loop_formula
     end
     e.head === :. && length(e.args) == 2 && e.args[2] isa QuoteNode && e.args[2].value ∈ _MATRIX_INTERNALS && return :matrix_leak
     e.head === :. && length(e.args) == 2 && e.args[2] == QuoteNode(:mesh) && return :mesh_read

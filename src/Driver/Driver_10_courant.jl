@@ -16,7 +16,7 @@ struct ConvectiveCo <: CourantCriterion end
 function courant_rate!(rate, ::ConvectiveCo, model)
     mesh, U = model.domain, model.flow.U
     V, dim = mesh.cells.volume, Val(_mesh_dim(mesh))
-    foreach_cell(i -> rate[i] = norm(U[i])/_cell_length(V[i], dim), rate)
+    @. rate = norm(U)/_cell_length(V, dim)
 end
 
 @inline _cell_length(volume, ::Val{2}) = sqrt(volume)
@@ -24,16 +24,27 @@ end
 
 # NEW SECTION: face-flux Courant number ½ w Σ|F_f|/V, |U|/Δx for a uniform flow through a uniform cell
 
-# a criterion over face fluxes gives face_flux(c, fID) ≥ 0 and may weight cells by cell_weight(c, cID)
-abstract type FluxCourant <: CourantCriterion end
-function face_flux end
-@inline cell_weight(::FluxCourant, cID) = true
+"""
+    FluxCo(name, flux; weight=true, target=nothing)
 
-function courant_rate!(rate, c::FluxCourant, model)
+A Courant number of the rate `½ weight Σ|flux|/V` of each cell, for `courant_criteria` of an algorithm. `flux` ≥ 0 on the faces and
+`weight` in the cells are fields or formulas (`@field`); an `Adaptive` step holds it to `target`, by default its `max_courant`.
+`name`: of its columns in the log and in [`Courant`](@ref).
+"""
+struct FluxCo{F,W,T} <: CourantCriterion
+    name::Symbol
+    flux::F
+    weight::W
+    target::T
+end
+FluxCo(name::Symbol, flux; weight=true, target=nothing) = FluxCo(name, flux, weight, target)
+target_courant(c::FluxCo, mode) = something(c.target, mode.max_courant)
+
+function courant_rate!(rate, (; flux, weight)::FluxCo, model)
     mesh = model.domain
-    surface_sum!((f, s, i, j) -> face_flux(c, f), rate, mesh)
+    surface_sum!((f, s, i, j) -> flux[f], rate, mesh)
     V = mesh.cells.volume
-    foreach_cell(i -> rate[i] = cell_weight(c, i)*rate[i]/(2*V[i]), rate)
+    @. rate = weight*rate/(2*V)
 end
 
 # NEW SECTION: the Courant numbers of a region
@@ -42,32 +53,28 @@ end
 mutable struct CourantNumbers{C<:Tuple,V<:AbstractVector,TF<:Real,N}
     const criteria::C
     const rate::V # of the cells, for the last criterion computed; their time steps under LocalTimeStepping
-    const volume::TF # of the owned cells of every rank
     read::Bool
     dt::TF
     max_rate::NTuple{N,TF}
     mean_rate::NTuple{N,TF}
 end
-function CourantNumbers(criteria::Tuple, mesh, rate, dt)
-    zs = map(_ -> zero(dt), criteria)
-    CourantNumbers(criteria, rate, global_sum(plain(sum(owned(mesh, mesh.cells.volume))), mesh), false, dt, zs, zs)
-end
+CourantNumbers(criteria::Tuple, rate, dt) = (zs = map(_ -> zero(dt), criteria); CourantNumbers(criteria, rate, false, dt, zs, zs))
 courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.max_rate)
 mean_courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.mean_rate)
 
 function update!(c::CourantNumbers, model, dt)
     rates = map(x -> _rates!(c.rate, x, model, c.read), c.criteria)
-    c.dt, c.max_rate, c.mean_rate = dt, map(first, rates), map(r -> last(r)/c.volume, rates)
+    c.dt, c.max_rate, c.mean_rate = dt, map(first, rates), map(last, rates)
     c
 end
 
-# the largest cell rate and, if `mean`, the volume integral of the rates, over the owned cells of every rank
+# the largest cell rate and, if `mean`, the volume mean of the rates, over the owned cells of every rank
 function _rates!(rate, criterion, model, mean)
     courant_rate!(rate, criterion, model)
     mesh = model.domain
-    r = owned(mesh, rate)
+    r, V = owned(mesh, rate), owned(mesh, mesh.cells.volume)
     λ = plain(maximum(r; init=zero(eltype(r))))
-    global_max(λ, mesh), mean ? global_sum(plain(dot(r, owned(mesh, mesh.cells.volume))), mesh) : zero(λ)
+    global_max(λ, mesh), mean ? global_sum(plain(dot(r, V)), mesh)/global_sum(plain(sum(V)), mesh) : zero(λ)
 end
 
 checkpoint_state(c::CourantNumbers) = (; c.dt, c.max_rate, c.mean_rate)
@@ -104,7 +111,7 @@ end
 row_units(m::Bound{Courant}) = map(_ -> SI.dimensionless, row(m))
 checkpoint_state(::Bound{Courant}) = nothing # that of the time-step control
 
-# `InterfaceCo` gives `interface`
+courant_kind(c::FluxCo) = c.name
 courant_kind(c::CourantCriterion) = Symbol(lowercase(replace(string(nameof(typeof(c))), r"Co$" => "")))
 
 has_courant(::Nothing) = false

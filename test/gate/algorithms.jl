@@ -214,6 +214,18 @@ if TB.name === :cpu
     end
 
     # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur) of a drift Ur = y along y in a uniform mixture: 2y α(1 - α)ρ₁ρ₂/ρ
+    @testset "$name between two fixed pressures: U = Δt Δp/(ρL) in every cell, those at the ends too" for (name, algorithm, flow, material) ∈ (
+            ("VOF", VOFPISO(), VOF(gravity=(0.0, 0.0, 0.0)), TwoPhaseMixture(tracked=:a, a=Newtonian(mu=0.0, rho=1000.0), b=Newtonian(mu=0.0, rho=1.0), sigma=0.0)),
+            ("mixture", DriftFluxPISO(), DriftFlux(gravity=(0.0, 0.0, 0.0), diameter=1e-4), TwoPhaseMixture(tracked=:a, a=Newtonian(mu=1e-9, rho=1000.0), b=Newtonian(mu=1e-9, rho=1.0))))
+        sides(ends) = [ends..., Symmetry(:bottom), Symmetry(:top)]
+        free = [Zerogradient(:left), Zerogradient(:right)]
+        config = Configuration(; algorithm, solvers=(U=tight12(Bicgstab()), p_rgh=tight12(Cg()), alpha=tight12(Bicgstab())),
+            schemes=(U=Schemes(), p_rgh=Schemes(), alpha=Schemes()), initial=(U=[0.0, 0.0, 0.0], p_rgh=0.0, alpha=1.0),
+            boundaries=(U=sides(free), alpha=sides(free), p_rgh=sides([Dirichlet(:left, 8.0), Dirichlet(:right, 0.0)])))
+        sim = run!(Simulation(Physics(; flow, material, domain=test_mesh_2d(8, 3; lengths=(0.08, 0.03))), config; time=Transient(dt=1e-3, iterations=1), output=nothing))
+        @test all(≈(1e-4; rtol=1e-6), sim[:U].x.values)
+    end
+
     @testset "stress of the drift" begin
         mesh = test_mesh_2d(4, 4)
         model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true, alpha=(x, y, z) -> 0.8)
@@ -222,10 +234,10 @@ if TB.name === :cpu
         fill!(s.model.material.rhof.values, 0.8*1000 + 0.2*2500)
         copyto!(s.Urface.result.y.values, [f.centre[2] for f ∈ mesh.faces])
         copyto!(s.slip.values, [f.centre[2]*f.normal[2]*f.area for f ∈ mesh.faces])
-        XCALibre.Solvers.drift_stress!(s)
+        div!(s.stress)
         c = 0.8*0.2*1000*2500/(0.8*1000 + 0.2*2500)
-        @test s.stress.y.values ≈ [2c*x.centre[2] for x ∈ mesh.cells]
-        @test iszero(s.stress.x.values)
+        @test s.stress.result.y.values ≈ [2c*x.centre[2] for x ∈ mesh.cells]
+        @test iszero(s.stress.result.x.values)
     end
 
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior

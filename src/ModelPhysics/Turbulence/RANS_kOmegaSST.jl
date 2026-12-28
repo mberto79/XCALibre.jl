@@ -44,18 +44,18 @@ function setup(model::KOmegaSST, state)
     ∇k = bind!(region, grad(k; limited=false, buffer=kf))
     ∇ω = bind!(region, grad(omega; limited=false, buffer=omegaf))
     ∇U = bind!(region, grad(U))
-    # read by the ω equation right after the pass that sets F1 and SF2
-    Dω = Pointwise((ρ, F, ω) -> ρ*_blend(F, beta1, beta2)*ω, rho, F1, omega)
-    CD = Pointwise((F, ρ, gk, gω, ω) -> 2*(F - 1)*ρ*sigma_omega2*(gk⋅gω)/ω/ω, F1, rho, ∇k.result, ∇ω.result, omega)
-    Pω = Pointwise((ρ, F, G, ω, SF) -> ρ*_blend(F, gamma1, gamma2)*min(_S2(G), (10/alpha1)*beta_plus*ω*max(alpha1*ω, SF)),
-        rho, F1, ∇U.result, omega, SF2) # production limiter
-    μk = Pointwise((ρ, ν, νt, F) -> ρ*(ν + _blend(F, sigma_k1, sigma_k2)*νt), rhof, nuf, nutf, F1f)
-    μω = Pointwise((ρ, ν, νt, F) -> ρ*(ν + _blend(F, sigma_omega1, sigma_omega2)*νt), rhof, nuf, nutf, F1f)
+    S2, ∇k∇ω = @field(_S2(∇U.result)), @field(∇k.result ⋅ ∇ω.result)
+    # read by the ω equation right after F1 and SF2 are set
+    Dω = @field rho*_blend(F1, beta1, beta2)*omega
+    CD = @field 2*(F1 - 1)*rho*sigma_omega2*∇k∇ω/omega/omega
+    Pω = @field rho*_blend(F1, gamma1, gamma2)*min(S2, (10/alpha1)*beta_plus*omega*max(alpha1*omega, SF2)) # limited
+    μk = @field rhof*(nuf + _blend(F1f, sigma_k1, sigma_k2)*nutf)
+    μω = @field rhof*(nuf + _blend(F1f, sigma_omega1, sigma_omega2)*nutf)
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
     wall_distance!(region, y, model.wall_distance)
-    (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1face=bind!(region, face(F1; buffer=F1f)), ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; buffer=nutf)))
+    (; k_eqn, ω_eqn, Pk, Dk, S2, ∇k∇ω, F1, SF2, F1face=bind!(region, face(F1; buffer=F1f)), ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 # the SST blending of two coefficients by F
@@ -67,26 +67,23 @@ end
     tanh(arg2^2)*sqrt(S2)
 end
 
+# the blending F1, one in the boundary layer
+@inline function _F1(∇k∇ω, k, ω, y, ν, β⁺, σω2)
+    TF = typeof(k)
+    CDkω = max(2*σω2*∇k∇ω/ω, TF(1e-10))
+    arg1 = min(max(sqrt(max(k, eps(TF)))/(β⁺*ω*y), 500*ν/(ω*y^2)), 4*σω2*k/(CDkω*y^2), TF(10))
+    tanh(arg1^4)
+end
+
 function update!(model::Bound{<:KOmegaSST})
-    (; k, omega, nut, y, rho, nu, k_eqn, ω_eqn, ∇U, ∇k, ∇ω, Pk, Dk, F1, SF2, F1face) = model
+    (; k, omega, nut, y, rho, nu, k_eqn, ω_eqn, ∇U, ∇k, ∇ω, S2, ∇k∇ω, Pk, Dk, F1, SF2, F1face) = model
     (; beta_plus, sigma_omega2) = model.params
     grad!((∇ω, ∇k))
     refresh!(∇U)
-    ∇Ur, ∇kr, ∇ωr = ∇U.result, ∇k.result, ∇ω.result
-    TF = eltype(k.values)
-    ϵ, CDmin, arg1max = eps(TF), TF(1e-10), TF(10) # a captured Type is not isbits on the device
-    foreach_cell(k) do i
-        @inbounds begin
-            S2 = _S2(∇Ur[i])
-            SF2[i] = _SF2(S2, k[i], omega[i], y[i], nu[i], beta_plus)
-            CDkω = max(2*sigma_omega2*(∇kr[i]⋅∇ωr[i])/omega[i], CDmin)
-            arg1 = min(min(max(sqrt(max(k[i], ϵ))/(beta_plus*omega[i]*y[i]), 500*nu[i]/(omega[i]*y[i]^2)),
-                4*sigma_omega2*k[i]/(CDkω*y[i]^2)), arg1max)
-            F1[i] = tanh(arg1^4)
-            Dk[i] = rho[i]*beta_plus*omega[i]
-            Pk[i] = min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
-        end
-    end
+    @. SF2 = _SF2(S2, k, omega, y, nu, beta_plus)
+    @. F1 = _F1(∇k∇ω, k, omega, y, nu, beta_plus, sigma_omega2)
+    @. Dk = rho*beta_plus*omega
+    @. Pk = min(S2*nut, 10*beta_plus*k*omega)
     interpolate!(F1face)
     kept!(∇k, ∇ω) do # computed above
         solve!(ω_eqn)
@@ -97,21 +94,16 @@ end
 
 # at start-up the limiter F2 S from the initial fields
 function derived!(model::Bound{<:KOmegaSST})
-    (; k, omega, y, nu, ∇U, SF2) = model
+    (; k, omega, y, nu, ∇U, S2, SF2) = model
     (; beta_plus) = model.params
     refresh!(∇U)
-    ∇Ur = ∇U.result
-    foreach_cell(k) do i
-        @inbounds SF2[i] = _SF2(_S2(∇Ur[i]), k[i], omega[i], y[i], nu[i], beta_plus)
-    end
+    @. SF2 = _SF2(S2, k, omega, y, nu, beta_plus)
     eddy_viscosity!(model)
 end
 
 function eddy_viscosity!(model::Bound{<:KOmegaSST})
     (; k, omega, nut, nutface, SF2) = model
     (; alpha1) = model.params
-    foreach_cell(nut) do i
-        @inbounds nut[i] = alpha1*k[i]/max(alpha1*omega[i], SF2[i])
-    end
+    @. nut = alpha1*k/max(alpha1*omega, SF2)
     face_viscosity!(nutface)
 end

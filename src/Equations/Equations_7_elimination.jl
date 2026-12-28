@@ -149,17 +149,16 @@ _add_turned!((; coefficient)::TurnedPairs, y, φ, scale, mesh) =
 # NEW SECTION: the consistent coefficient of SIMPLEC
 
 # r = V/(a_P + Σ a_N) does not shrink with the relaxation of U, as r₀ = V/a_P does
-struct Consistent{R,D,G,J,S<:Tuple}
+struct Consistent{R,D,G,P}
     r0::R
     Δrf::D # face view of r - r₀
     ∇p::G
-    jump::J
-    closed::S # the faces of empty patches
+    ∂p∂n::P # none on empty patches
 end
 _consistent(::Nothing, r, region) = nothing
 function _consistent((∇p, jump), r, region)
     r0 = zero(r)
-    Consistent(r0, FaceView(Pointwise(-, r, r0); region, ∇p.mesh), ∇p, jump, _unfitted_faces(∇p.bcs, mesh(∇p)))
+    Consistent(r0, FaceView(@field(r - r0); region, ∇p.mesh), ∇p, NormalGradient(jump, mesh(∇p), _unfitted_faces(∇p.bcs, mesh(∇p))))
 end
 
 function _coefficient!(c::Consistent, m)
@@ -183,15 +182,11 @@ of SIMPLE: `ρ_f (r - r₀)_f |S_f| ∂p/∂n` to the face flux `F` and `(r - r�
 """
 add_consistent!(F, m::Elimination, rhof=ConstantScalar(true)) = _add_consistent!(m.consistent, F, m, rhof)
 _add_consistent!(::Nothing, F, m, rhof) = nothing
-function _add_consistent!((; r0, Δrf, ∇p, jump, closed)::Consistent, F, m, rhof)
+function _add_consistent!((; r0, Δrf, ∇p, ∂p∂n)::Consistent, F, m, rhof)
     interpolate!(Δrf)
-    face_term!(m.momentum.mesh, F, _with_jump_flux, F, jump, Δrf, rhof, closed; boundary=true)
+    @. F = F + rhof*Δrf*∂p∂n
     @. m.H = m.H + (m.r - r0)*∇p
 end
-
-@inline _with_jump_flux(face, F, J, Δr, ρ, closed) = (f = face.id; F[f] + ρ[f]*Δr[f]*jump_flux(face, J))
-@inline _with_jump_flux(face::BoundaryFace, F, J, Δr, ρ, closed) =
-    (f = face.index; _among(f, closed) ? F[f] : F[f] + ρ[f]*Δr[f]*jump_flux(face, J))
 
 # NEW SECTION: the old flux a face keeps
 

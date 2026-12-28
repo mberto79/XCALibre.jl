@@ -37,6 +37,7 @@ struct LinearSolve{D,S,R,G,C,Y}
     grad::G         # gradient of a pressure equation
     correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
     reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
+    fixed # the conditions of the velocity, which fix the flux of a pressure equation; untyped, as Configuration.boundaries
 end
 
 # the Time term (or `nothing`), the levels of the unknown it reads and those of its coefficient
@@ -74,6 +75,8 @@ quantity: `Time(rho, φ)` with the mass flux `mdotf`, or `Time(φ)` with the vol
   gradient its terms read, refreshed before each pass: of the unknown, or a least-squares `Grad` of a
   `FaceJump` balanced with it (p_rgh with gravity); with `grad` a `Corrected()` Laplacian keeps its
   correction per face (`correction`) for the flux correction of a pressure–velocity coupling.
+- `velocity`: that whose flux a pressure equation completes (`add_flux!`), a field of the region or its conditions: where they fix it the flux stays. The
+  pressure of a flow has its `U`.
 - `storage`: `nothing` (new storage), `Own()`, or an equation whose matrix storage is shared.
 - `preconditioner`: an equation whose preconditioner is shared, or `Own()` for one kept while other equations are solved.
 - `bindings`: the `Bindings` of the solver, whose bound gradient of the unknown the terms use
@@ -105,8 +108,11 @@ function _from_region(r::Region, phi, terms)
     n = r.numerics
     spec = get(r.register.declared, field, nothing)
     (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=n.schemes[field], solver=get(n.solvers, field, nothing),
-        bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r))
+        bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r),
+        velocity=_carries_continuity(r, field) ? r.fields.U : nothing)
 end
+# the pressure of a flow, whose equation completes the flux of `U`
+_carries_continuity(r, field) = haskey(r.fields, :U) && :continuity ∈ source_keys(r.models, field)
 # a state is `W` of the case: the conditions its fluxes read, and a solve with `solvers.W` unless the time scheme is explicit
 function _from_region(r::Region, ::StateField, terms)
     (; boundaries, solvers) = r.numerics
@@ -125,7 +131,7 @@ end
 
 function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(region), bcs, schemes,
         solver=nothing, integrator::Union{Nothing,AbstractIntegrator}=nothing, time=_time_scheme(region),
-        relaxation::RelaxationMode=isnothing(integrator) ? DiagonalDominance() : nothing, correctors::Integer=0, grad=nothing,
+        relaxation::RelaxationMode=isnothing(integrator) ? DiagonalDominance() : nothing, correctors::Integer=0, grad=nothing, velocity=nothing,
         storage=nothing, preconditioner=nothing, bindings=nothing, old=nothing, rho_old=nothing,
         bounds=(), clock=region_clock(region, mesh),
         petsc_options=PETSC_OPTIONS[])
@@ -172,13 +178,17 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
         NTuple{N,SolveStats{F}}[], NaN)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
-            _reference(bcs, unknown)) : stepper(integrator, bounds, terms, unknown, region, mesh)
+            _reference(bcs, unknown), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
         ((), _start_density(time_term, region, name, rho_old)))...)
     e = Equation(name, unknown, eqn, method, couplings, bcs, gradients, levels, bounds, mesh, clock, state)
     register!(region, e)
     e
 end
+
+_flux_conditions(::Nothing, region) = ()
+_flux_conditions(bcs::Tuple, region) = bcs
+_flux_conditions(U::AbstractField, region) = region_boundaries(region)[registered_name(region, U)]
 
 # solved components, or quantities of a state
 _solved(::AbstractScalarField, mesh) = 1
@@ -361,7 +371,7 @@ function _at_faces!(views, Γ, bindings, common)
     last(views)
 end
 _in_cells(Γ) = Γ isa ScalarField
-_in_cells(p::Pointwise) = any(φ -> φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField} || _in_cells(φ), p.fields)
+_in_cells(p::Pointwise) = any(φ -> φ isa Union{ScalarField,VectorField,TensorField,SymmetricTensorField,Div} || _in_cells(φ), p.fields)
 # the face values of the fields of an expression that have conditions, from which it takes its boundary values
 _field_views(Γ, bindings, common) = ()
 function _field_views(p::Pointwise, bindings, common)

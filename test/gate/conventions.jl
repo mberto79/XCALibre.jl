@@ -19,21 +19,26 @@ const CONVENTION_BUDGET = (
     abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
     hardware_argument = 59,
-    mesh_read = 32,
+    mesh_read = 31,
     hardware_unpack = 0,
     untyped_lookup = 10,
     nested_index = 0,
     periodic = 0,
     solver_kernel = 0, # solvers and models as maths
+    loop_formula = 0,
     mesh_traversal = 0,
     unbound_interpolation = 0,
-    case_name = 51, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
+    case_name = 49, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
     geometry_leak = 0,
     duplicate_definition = 0,
     detached_docstring = 0,
 )
+
+@testset "no exported name hides one of Base, which a user would then have to qualify" begin
+    @test filter(n -> !isdefined(XCALibre, n), names(XCALibre)) == []
+end
 
 CPU_RUN && @testset "coding rules" begin
     hits = check_conventions(pkgdir(XCALibre, "src"); exclude=OLD_FORMS)
@@ -90,6 +95,7 @@ CPU_RUN && @testset "coding rules" begin
             "doc"
             # c
             y(a) = a
+            z(φ) = foreach_cell(φ, φ)
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))

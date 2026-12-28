@@ -1,4 +1,4 @@
-export ForceCoefficients, YPlus, FlowRate, MassBalance, FieldMinMax, VolumeAverage, MomentumFlux
+export ForceCoefficients, YPlus, FlowRate, MassBalance, FieldMinMax, VolumeAverage, VolumeIntegral, MomentumFlux
 
 # NEW SECTION. Force coefficients
 
@@ -26,6 +26,7 @@ units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref
 
 monitor_name(m::ForceCoefficients) = "coefficients_" * join(_patches_of(m.forces.patch), '_')
 watches(m::ForceCoefficients, r) = watches(m.forces, r)
+dependencies(m::ForceCoefficients) = dependencies(m.forces)
 function setup(m::ForceCoefficients, state)
     region = state.region
     rho_ref = something(m.forces.rho, is_kinematic(region) ? Float64(region.models.material.rho[1]) :
@@ -34,7 +35,7 @@ function setup(m::ForceCoefficients, state)
 end
 function row(b::Bound{<:ForceCoefficients})
     (; forces, Uref, Aref, lref, drag, lift) = b.params
-    (; pressure, viscous, moment) = _forces(b, b.region, forces.patch, forces.p_ref, forces.point)
+    (; pressure, viscous, moment) = _forces(b, b.region, forces.patch)
     q = b.rho_ref*Uref^2*Aref/2
     F = pressure + viscous
     (Cd=(F ⋅ drag)/q, Cl=(F ⋅ lift)/q, Cm=(moment ⋅ (drag × lift))/(q*lref))
@@ -55,32 +56,29 @@ its last row on the patch are written with the results as the wall field `yplus`
 struct YPlus <: AbstractMonitor
     patch::Symbol
 end
-setup(::YPlus, (; region)) = (; _force_inputs(region, nothing; bound=true)..., last=Ref{Any}(nothing))
-outputs(m::Bound{YPlus}) = m.last[] === nothing ? () : (:yplus => m.last[],)
-function row(s::Bound{YPlus})
-    region, patch = s.region, s.params.patch
-    τ = _traction(s, region, patch, _patch_bc(s.bcs, boundary_index(s.boundary_info, patch)))
-    τf, i0, nu = τ.values, first(τ.faces) - 1, s.nu
-    yplus = PatchField(region, patch, (fID, d) -> (t = τf[fID - i0]; n = d.faces.normal[fID];
-        d.faces.delta[fID]*sqrt(norm(tangential(t, n)))/nu[d.owner[fID]]))
-    s.last[] = yplus
-    (min=_extreme(region, min, yplus.values), mean=surface_average(yplus), max=_extreme(region, max, yplus.values))
+dependencies(::YPlus) = (∇U=grad(:U),)
+function setup(::YPlus, (; region, ∇U))
+    (; normal, delta) = mesh(region).faces
+    (; material) = model = region.models
+    τ = ViscousTraction(∇U, Equations.viscosity_at_faces(model)) # over the density
+    (; ∇U, yplus=@field(delta*sqrt(norm(tangential(τ, normal)))/material.nuf), last=Ref{Union{Nothing,PatchField}}(nothing))
 end
-
+outputs(m::Bound{YPlus}) = m.last[] === nothing ? () : (:yplus => m.last[],)
+function row((; region, params, ∇U, yplus, last)::Bound{YPlus})
+    refresh!(∇U)
+    (; patch) = params
+    last[] = PatchField(region, patch, yplus)
+    (min=minimum(region, yplus, patch), mean=surface_average(region, yplus, patch), max=maximum(region, yplus, patch))
+end
 row_units(::Bound{YPlus}) = (min=SI.dimensionless, mean=SI.dimensionless, max=SI.dimensionless)
-
-# min or max over ranks; a rank without values gives the neutral value
-_extreme(region, op, v) = (T = value_type(mesh(region)); allreduce(region, op, reduce(op, v; init=_neutral(op, T))))
-_neutral(::typeof(min), T) = typemax(T)
-_neutral(::typeof(max), T) = typemin(T)
 
 # NEW SECTION. Flow through patches
 
 """
     FlowRate(patch; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
-Monitor of the flow out through `patch`, the sum of the face flux of the flow algorithm (volume flow in an
-incompressible run, mass flow in a compressible one; negative inwards). Column `flow`; series
+Monitor of the flow out through `patch`, the sum of the face flux of the flow algorithm (of mass, or of volume in a
+flow of constant density; negative inwards). Column `flow`; series
 `postProcessing/flowrate_<patch>.csv`.
 """
 struct FlowRate <: AbstractMonitor
@@ -88,8 +86,8 @@ struct FlowRate <: AbstractMonitor
 end
 row(m::Bound{FlowRate}) = (flow=_flow(m.region, m.params.patch),)
 row_units(m::Bound{FlowRate}) = (flow=_flow_units(m.region),)
-_flow(region, patch) = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight=MassFlux())
-_flow_units(region) = field_units(region, conserved_flux(params(region.models.flow)))
+_flow(region, patch) = surface_integral(region, 1, patch; weight=MassFlux())
+_flow_units(region) = mass_flux_units(params(region.models.flow), region)
 
 """
     MassBalance(; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
@@ -122,21 +120,15 @@ struct MomentumFlux{T,R} <: AbstractMonitor
 end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, schedule...) = Recorded(MomentumFlux(patch, p_ref, rho); schedule...)
 units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
-setup(m::MomentumFlux, (; region)) = (U=_boundary_values(region, :U), p=_boundary_values(region, :p), flux=_corrected_flux(params(region.models.flow), region),
-    rho=is_kinematic(region) ? something(m.rho, Float64(region.models.material.rho[1])) : 1.0)
-# the flux after the pressure corrected it: `mdotf` of a mixture is that of the α transport, made before
-_corrected_flux(flow, region) = lookup(region, conserved_flux(flow))
-_corrected_flux(::AbstractMultiphase, region) = Pointwise(*, lookup(region, :rhof), lookup(region, :phif))
-function row(m::Bound{<:MomentumFlux})
-    region = m.region
-    foreach(φf -> boundary_values!(φf, patch_faces(region, m.params.patch)), (m.U, m.p))
-    Uf, pf, flux = m.U.result, m.p.result, m.flux
-    TF = float_type(mesh(region))
-    p_ref, rho = TF(m.params.p_ref), TF(m.rho)
-    (; faces) = mesh(region)
-    F = rho*allreduce_sum(region, patch_sum(patch_faces(region, m.params.patch), faces.area) do fID
-        flux[fID]*Uf[fID] + (pf[fID] - p_ref)*faces.area[fID]*faces.normal[fID]
-    end)
+dependencies(::MomentumFlux) = (U=face(:U), p=face(:p))
+function setup((; p_ref, rho)::MomentumFlux, (; region, U, p))
+    (; normal) = mesh(region).faces
+    (thrust=@field((p - p_ref)*normal), rho=is_kinematic(region) ? something(rho, Float64(region.models.material.rho[1])) : 1.0)
+end
+# ∫ U dṁ + ∫ (p - p_ref) n dA
+function row((; region, params, U, p, thrust, rho)::Bound{<:MomentumFlux})
+    boundary_values!(p, params.patch)
+    F = rho*(surface_integral(region, U, params.patch; weight=MassFlux()) + surface_integral(region, thrust, params.patch))
     (x=F[1], y=F[2], z=F[3])
 end
 row_units(::Bound{<:MomentumFlux}) = (x=SI.force, y=SI.force, z=SI.force)
@@ -146,40 +138,51 @@ row_units(::Bound{<:MomentumFlux}) = (x=SI.force, y=SI.force, z=SI.force)
 """
     FieldMinMax(fields...; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
 
-Monitor of the minimum and maximum over the cells of each field named (the magnitude of a vector field).
-Columns `<field>_min`, `<field>_max`; series `postProcessing/fieldminmax_<fields>.csv`.
+Monitor of the minimum and maximum over the cells of each field named (the magnitude of a vector field), or of one formula of names,
+`FieldMinMax(@field(norm(:U)/sqrt(1.4*287*:T)); name="mach")`.
+Columns `<field>_min`, `<field>_max` (`min`, `max` of a formula); series `postProcessing/fieldminmax_<fields>.csv`.
 """
 struct FieldMinMax{F<:Tuple} <: AbstractMonitor
     field::F
 end
-FieldMinMax(fields::Symbol...; schedule...) = Recorded(FieldMinMax(fields); schedule...)
-function row(m::Bound{<:FieldMinMax})
-    region, names = m.region, m.params.field
-    msh = mesh(region)
-    vals = map(names) do name
-        v = _magnitudes(_cell_values(msh, _region_field(region, name))...)
-        (_extreme(region, min, v), _extreme(region, max, v))
-    end
-    NamedTuple{_min_max(names)}(Tuple(x for v ∈ vals for x ∈ v))
-end
-row_units(m::Bound{<:FieldMinMax}) = NamedTuple{_min_max(m.params.field)}(Tuple(field_units(m.region, n) for n ∈ m.params.field for _ ∈ 1:2))
-_min_max(names) = Tuple(Symbol(n, s) for n ∈ names for s ∈ (:_min, :_max))
-_cell_values(mesh, φ) = map(a -> owned(mesh, a), arrays(φ))
-_cell_values(mesh, φ::ConstantScalar) = ((φ[1],),)
-_magnitudes(a) = a
-_magnitudes(a...) = Broadcast.instantiate(Broadcast.broadcasted((x...) -> norm(SVector(x)), a...)) # a lazy reduction, nothing allocated
-
 """
-    VolumeAverage(fields...; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
+    VolumeAverage(fields...; group=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())
+    VolumeIntegral(fields...; group=nothing, ...)
 
-Monitor of the volume-weighted mean of each field named, as [`volume_average`](@ref). Columns `<field>`,
-or `<field>_x`, `_y`, `_z` for a vector field; series `postProcessing/volumeaverage_<fields>.csv`.
+Monitors of the volume-weighted mean and the volume integral of each field named, or of one formula of names (`@field(2*:nu*magsqr(symm(grad(:U))))`), over the region or its cells of
+`group`, as [`volume_average`](@ref) and [`volume_integral`](@ref). Columns `<field>` (`<field>_x`, `_y`, `_z` of a vector field; `mean` or `integral`
+of a formula); series `postProcessing/volumeaverage_<fields>.csv`.
 """
-struct VolumeAverage{F<:Tuple} <: AbstractMonitor
+struct VolumeAverage{F<:Tuple,G} <: AbstractMonitor
     field::F
+    group::G
 end
-VolumeAverage(fields::Symbol...; schedule...) = Recorded(VolumeAverage(fields); schedule...)
-row(m::Bound{<:VolumeAverage}) = merge(map(n -> _averaged(n, volume_average(m.region, n)), m.params.field)...)
-row_units(m::Bound{<:VolumeAverage}) = merge(map(n -> _units_of(m.region, n, x -> _averaged(n, x)), m.params.field)...)
-_averaged(n, x::Number) = NamedTuple{(n,)}((x,))
-_averaged(n, x::AbstractVector) = NamedTuple{(Symbol(n, :_x), Symbol(n, :_y), Symbol(n, :_z))}(Tuple(x))
+struct VolumeIntegral{F<:Tuple,G} <: AbstractMonitor
+    field::F
+    group::G
+end
+@doc (@doc VolumeAverage) VolumeIntegral
+const OfCells = Union{FieldMinMax,VolumeAverage,VolumeIntegral}
+FieldMinMax(fields::Union{Symbol,Pointwise}...; schedule...) = Recorded(FieldMinMax(_each_or_one(fields)); schedule...)
+VolumeAverage(fields::Union{Symbol,Pointwise}...; group=nothing, schedule...) = Recorded(VolumeAverage(_each_or_one(fields), group); schedule...)
+VolumeIntegral(fields::Union{Symbol,Pointwise}...; group=nothing, schedule...) = Recorded(VolumeIntegral(_each_or_one(fields), group); schedule...)
+_each_or_one(fields) = all(f -> f isa Symbol, fields) || length(fields) == 1 ? fields :
+    throw(ArgumentError("a monitor takes names, or one formula: give each formula a monitor of its own"))
+
+setup(m::OfCells, (; region)) = (φ=map(f -> Equations.named(f, region, m), m.field),)
+row((; region, params, φ)::Bound{<:FieldMinMax}) = _columns(params, (a, name) -> (m = _magnitude(a); refresh!(a);
+    _label(name, (min=minimum(region, m), max=maximum(region, m)))), φ)
+row((; region, params, φ)::Bound{<:VolumeAverage}) = _columns(params, (a, name) -> _parts(name, volume_average(region, a; params.group), :mean), φ)
+row((; region, params, φ)::Bound{<:VolumeIntegral}) = _columns(params, (a, name) -> _parts(name, volume_integral(region, a; params.group), :integral), φ)
+row_units((; region, params, φ)::Bound{<:FieldMinMax}) = _columns(params, (a, name) -> (u = units_of(region, name); _label(name, (min=u, max=u))), φ)
+row_units((; region, params, φ)::Bound{<:VolumeAverage}) =
+    _columns(params, (a, name) -> map(_ -> units_of(region, name), _parts(name, value_like(a), :mean)), φ)
+row_units((; region, params, φ)::Bound{<:VolumeIntegral}) =
+    _columns(params, (a, name) -> map(_ -> _times(units_of(region, name), SI.distance^3), _parts(name, value_like(a), :integral)), φ)
+_columns(params, f, φ) = merge(map(f, φ, params.field)...)
+_magnitude(φ) = value_like(φ) isa Number ? φ : @field norm(φ)
+_label(name::Symbol, x::NamedTuple) = NamedTuple{map(n -> Symbol(name, :_, n), keys(x))}(values(x))
+_label(formula, x::NamedTuple) = x
+_parts(name::Symbol, x::Number, kind) = NamedTuple{(name,)}((x,))
+_parts(name::Symbol, x::StaticVector{3}, kind) = _label(name, (x=x[1], y=x[2], z=x[3]))
+_parts(formula, x, kind) = _named(x, kind)

@@ -102,8 +102,8 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
         @test log(errs[1]/errs[3])/log(h[1]/h[3]) > 0.8 # boundary cells keep the maximum error first order
     end
 
-    # the gradient of a jump is linear in its jumps; a corrected jump_flux is A ∂φ/∂n exactly for a linear field
-    @testset "LeastSquares of face jumps: linear in the jumps; corrected jump_flux exact on skewed faces" begin
+    # the gradient of a jump is linear in its jumps; a the normal derivative of a corrected jump is ∂φ/∂n exactly for a linear field
+    @testset "LeastSquares of face jumps: linear in the jumps; the normal derivative of a corrected one exact on skewed faces" begin
         function jumps(tb; fluxes=false)
             m = backend_mesh(tb, QUAD)
             a, b, gh = ScalarField(m), ScalarField(m), FaceScalarField(m)
@@ -114,7 +114,7 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
             Ψ = Grad(FaceJump(∇a) + 2.0*(gh*FaceJump(∇b)); mesh=m, scheme=LeastSquares(), bcs=())
             grad!(Ψ) # refreshes the face values of ∇a and ∇b
             grad!(∇a); grad!(∇b)
-            fluxes && return map(J -> (f = FaceScalarField(m); XCALibre.Calculate.face_term!(m, f, jump_flux, J); Array(f.values)),
+            fluxes && return map(J -> (f = FaceScalarField(m); f .= NormalGradient(J, m); Array(f.values)),
                 (corrected(∇a), FaceJump(∇a)))
             host_cells(tb, m, Ψ.result), host_cells(tb, m, ∇a.result) .+ 0.6 .* host_cells(tb, m, ∇b.result)
         end

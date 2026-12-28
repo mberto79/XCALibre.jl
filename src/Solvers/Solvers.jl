@@ -15,44 +15,41 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: moving_frame, on_geometry!, cell_view!, old, restart_data!, share!, lookup, region_mesh
+using XCALibre.Simulate: mesh, moving_frame, on_geometry!, cell_view!, old, restart_data!, share!, lookup
 using XCALibre.Mesh
 using XCALibre.Mesh: refuse_derivatives, keeps
 using XCALibre.Fields
 using XCALibre.Fields: arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: find_term, History, restore_history!, Declared, max_dt, step_limits, params, SI, InSI
+using XCALibre.ModelFramework: params, SI, InSI
 using XCALibre.ModelPhysics: default_flux_memory
 import XCALibre.ModelFramework: derived!, advanced!, linearise!
-import XCALibre.ModelFramework: contract, units
+import XCALibre.ModelFramework: units
 using XCALibre.Discretise
-using XCALibre.Discretise: depends, reads, bind_patches, OrientedFace, joins_cells, CellPair, limiter_value, ddt_scheme,
-    BoundaryFace, boundary_flux, unconnected
+using XCALibre.Discretise: depends, reads
 using XCALibre.TimeIntegration
-using XCALibre.TimeIntegration: ddt_weights, OldSum, Increment, PredictedScheme, time_accurate
+using XCALibre.TimeIntegration: Increment, PredictedScheme, time_accurate
 using XCALibre.Solve
-using XCALibre.Solve: _index_type, FlexibleGCR, flexible_solve!, anchor!
+using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: jump_of, face_work, face_term!, zero_boundary_faces!, with_condition, map_patches!
+using XCALibre.Calculate: jump_of, cell_distance!
 using XCALibre.Equations
 using XCALibre.ModelPhysics: cell_nueff, cell_mueff, eddy_diffusivity, eddy_diffusivity!
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: kinematic_viscosity, dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, weight_power, material, wall_friction, wall_share, momentum_factor
+using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, weight_power, material, wall_friction, wall_share, momentum_factor
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass,
-    update_models!, default_algorithm, max_outer_loops, step_dt, supports,
-    output_fields, restart_flux
+import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass, update_models!, default_algorithm, supports, output_fields,
+    restart_flux
 using XCALibre.Driver: first_pass, last_pass
-import XCALibre.Driver: courant_criteria, time_step_limits, pseudo_time, courant_rate!, face_flux, cell_weight, target_courant,
+import XCALibre.Driver: courant_criteria, time_step_limits, pseudo_time, courant_rate!,
     max_time_step
-using XCALibre.Driver: CourantCriterion, FluxCourant, TimeStepLimit, TimeStepControl, ConvectiveCo, update_time_step!,
-    cell_time_step, courant_numbers
+using XCALibre.Driver: CourantCriterion, FluxCo, TimeStepLimit, ConvectiveCo, cell_time_step
 
 include("Solvers_0_functions.jl")
 include("Solvers_0_viscous_stress.jl")

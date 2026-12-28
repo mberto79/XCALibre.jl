@@ -67,19 +67,15 @@ end
 # vanishes with the liquid
 function update!(m::Bound{<:Evaporation})
     (; mdot_ev, p_recoil, dalpha_ev, alpha, alpha0, T, grad_alpha, kinetics, first, rho_liquid, expansion) = m
-    dt = m.region.clock.dt
+    (; dt) = m.region.clock
     refresh!(grad_alpha)
-    foreach_cell(mdot_ev) do i
-        x, x⁰ = phase_fraction(first, alpha[i]), phase_fraction(first, alpha0[i])
-        pₛ = vapour_pressure(kinetics, T[i])
-        ṁ = 2x*norm(grad_alpha[i])*evaporation_flux(kinetics, T[i], pₛ)
-        ṁ = clamp(ṁ, zero(ṁ), max(oftype(ṁ, rho_liquid)*x⁰/oftype(ṁ, dt), zero(ṁ)))
-        p_recoil[i] = oftype(pₛ, kinetics.recoil)*pₛ
-        # ∂x/∂t; the volume flux still holds the expansion of the rate before, which the equation of α takes as x∇⋅ϕ
-        dx = -ṁ/oftype(ṁ, rho_liquid) - x⁰*mdot_ev[i]*oftype(ṁ, expansion)
-        dalpha_ev[i] = first ? dx : -dx
-        mdot_ev[i] = ṁ
-    end
+    e, x, x₀ = Ref(kinetics), @field(phase_fraction(first, alpha)), @field(phase_fraction(first, alpha0))
+    pₛ = @field vapour_pressure(e, T)
+    @. p_recoil = kinetics.recoil*pₛ
+    # ∂x/∂t; the volume flux still holds the expansion of the rate before, which the equation of α takes as x∇⋅ϕ
+    @. dalpha_ev = -x₀*mdot_ev*expansion
+    @. mdot_ev = clamp(2x*norm(grad_alpha)*evaporation_flux(e, T, pₛ), 0, max(rho_liquid*x₀/dt, 0))
+    @. dalpha_ev = (2first - 1)*(dalpha_ev - mdot_ev/rho_liquid)
 end
 function sources(e::Evaporation, physics)
     flow = ModelFramework.params(physics.flow)

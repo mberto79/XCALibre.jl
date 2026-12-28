@@ -201,10 +201,19 @@ momentum_density(flow) = nothing
 conserved_flux(::AbstractCompressible) = :mdotf
 conserved_flux(flow) = :phif
 
+# the flux of mass (of volume at constant density) after the pressure corrected it, and its units: `mdotf` of a mixture is that of the
+# transport of its phases, made before
+mass_flux(m::Physics, r::Region) = mass_flux(ModelFramework.params(m.flow), r)
+mass_flux(flow::AbstractFlow, r::Region) = lookup(r, conserved_flux(flow))
+mass_flux(::AbstractMultiphase, r::Region) = (ρf = lookup(r, :rhof); ϕ = lookup(r, :phif); @field ρf*ϕ)
+mass_flux(::EFM, r::Region) = lookup(r, :film_flux)
+mass_flux_units(flow, r) = field_units(r, conserved_flux(flow))
+mass_flux_units(::AbstractMultiphase, r) = SI.mass_flux
+
 # the volume flux `phif` and the mass flux `mdotf` of a region, the one its flow does not store as an expression of the other
 face_fluxes(flow, material) = (;)
-face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=Pointwise(*, material.rhof, phif),)
-face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=Pointwise(/, mdotf, material.rhof),)
+face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=@field(material.rhof*phif),)
+face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=@field(mdotf/material.rhof),)
 flux_field(name) = work_field(FaceScalarField; units=(phif=SI.volume_flux, mdotf=SI.mass_flux)[name])
 
 # NEW SECTION: declared fields

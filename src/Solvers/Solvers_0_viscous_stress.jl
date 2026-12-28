@@ -11,7 +11,8 @@ velocity_gradient(region, (; U, Uf)) = kept!(bind!(region, grad(U; buffer=Uf)))
 
 # read by the next iteration before it rewrites them (the flow model declares them from 7a); the flux named phi,
 # as the flux among the region's fields is kept for a later run!(model, config)
-function flow_restart_data!(region, flux, ∇p, gradU)
-    restart_data!(region, :phi, flux; oriented=true)
-    foreach(((n, f),) -> restart_data!(region, n, f), (:gradU => gradU.result, :gradp => ∇p.result))
+function flow_restart_data!(region, flux, gradU, ∇p)
+    flow_restart_data!(region, flux, gradU)
+    restart_data!(region, :gradp, ∇p.result)
 end
+flow_restart_data!(region, flux, gradU) = (restart_data!(region, :phi, flux; oriented=true); restart_data!(region, :gradU, gradU.result))

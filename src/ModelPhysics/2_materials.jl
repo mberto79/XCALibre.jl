@@ -53,6 +53,7 @@ function Melting(; T_solidus, T_liquidus, L)
         "range about its melting temperature"))
     Melting(promote(_float(T_solidus), _float(T_liquidus))..., _float(L))
 end
+Base.broadcastable(m::Melting) = Ref(m)
 units(::Type{<:Melting}) = (T_solidus=SI.temperature, T_liquidus=SI.temperature, L=SI.specific_energy)
 @inline _melting_range(m, T) = (oftype(T, m.T_solidus), oftype(T, m.T_liquidus))
 @inline liquid_fraction(m::Melting, T) = ((Ts, Tl) = _melting_range(m, T); clamp((T - Ts)/(Tl - Ts), zero(T), one(T)))
@@ -273,24 +274,16 @@ slot(::TwoPhaseMixture) = AfterPhase()
 @inline blend(a, b, α) = oftype(α, a)*α + oftype(α, b)*(1 - α)
 # the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
 function derived!(m::Bound{<:TwoPhaseMixture})
-    phases = values(m.params.phases)
-    _mixture!(m.rho, m.nu, m.alpha, phases..., law -> law_inputs(law, m))
-    _mixture!(m.rhof, m.nuf, m.alphaf, phases..., law -> law_inputs(law, m, _at_faces))
-    conducts(m.params) && blend!(m.kappa, m.alpha, map(p -> p.kappa, phases), m)
+    a, b = values(m.params.phases)
+    mixture!(m.rho, m.nu, m.alpha, a, b, m)
+    mixture!(m.rhof, m.nuf, m.alphaf, a, b, m, _at_faces)
+    conducts(m.params) && (@. m.kappa = blend($(property(a.kappa, m)), $(property(b.kappa, m)), m.alpha))
     nothing
 end
-function blend!(f, α, (a, b), m)
-    xa, xb = law_inputs(a, m), law_inputs(b, m)
-    foreach_cell(i -> f[i] = blend(value_at(a, xa, i), value_at(b, xb, i), α[i]), f)
-end
-function _mixture!(rho, nu, α, a, b, inputs)
-    ρa, ρb, μa, μb = a.rho, b.rho, dynamic_viscosity(a), dynamic_viscosity(b)
-    xa, xb = inputs(μa), inputs(μb)
-    # one launch for both: the mixture is updated on every pass
-    foreach_cell(rho) do i
-        rho[i] = blend(ρa, ρb, α[i])
-        nu[i] = blend(value_at(μa, xa, i), value_at(μb, xb, i), α[i])/rho[i]
-    end
+function mixture!(rho, nu, α, a, b, m, at=identity)
+    μa, μb = property(dynamic_viscosity(a), m, at), property(dynamic_viscosity(b), m, at)
+    @. rho = blend(a.rho, b.rho, α)
+    @. nu = blend(μa, μb, α)/rho
 end
 
 _conductivity!(kappa, m) = (evaluate!(m.kappa, kappa, m); interpolate!(m.kappaface))
@@ -323,7 +316,7 @@ sound_speed(m::IdealGas, p, T) = sqrt(_gamma(m, T)*_R(m)*T)
 const CaloricMaterial = Union{IdealGas,ConductingSolid}
 enthalpy(m::CaloricMaterial, T) = integral(m.cp, _reference(m.cp, T), T)
 temperature(m::CaloricMaterial, h, guess=300.0) = inverse_integral(m.cp, _reference(m.cp, h), h, oftype(h, guess))
-specific_heat(m::CaloricMaterial, T) = oftype(T, value_at(m.cp, (T,), 1))
+specific_heat(m::CaloricMaterial, T) = value_at(m.cp, T)
 _reference(::Real, T) = zero(T)
 _reference(law, T) = oftype(T, 298.15)
 
@@ -335,7 +328,7 @@ melting_phase(m::TwoPhaseMixture) = findfirst(p -> p.melting !== nothing, values
 
 # h of a phase from Tref, its cₚ, and its heat capacity where it melts
 @inline enthalpy(m::Newtonian, T, Tref) = integral(m.cp, oftype(T, Tref), T) + _latent_heat(m.melting, T)
-@inline specific_heat(m::Newtonian, T) = oftype(T, value_at(m.cp, (T,), 1))
+@inline specific_heat(m::Newtonian, T) = value_at(m.cp, T)
 @inline apparent_heat(m::Newtonian, T) = specific_heat(m, T) + _latent_slope(m.melting, T)
 @inline _latent_heat(::Nothing, T) = zero(T)
 @inline _latent_heat(m, T) = oftype(T, m.L)*liquid_fraction(m, T)

@@ -19,7 +19,7 @@ function setup(::HeatConduction, state)
     (; T) = model.energy
     (; rhocp, rhocpf) = model.material
     source_field = ScalarField(model.domain)
-    convection = convection_flux(lookup(region, :phif), rhocpf, model.domain)
+    convection = convection_flux(lookup(region, :phif), rhocpf, region)
     terms = convected(Time(rhocp, T) - Laplacian(face_conductivity(model.material, model.domain), T), convection, T)
     T_eqn = Equation(terms == -Source(source_field); region, relaxation=nothing)
     (; T_eqn, model, convection)
@@ -27,10 +27,10 @@ end
 
 # ρcₚ u·∇T = ∇·(F T) - T ∇·F with F = (ρcₚ)_f ϕ, where the region has a face flux ϕ: a ρcₚ that varies adds no
 # T u·∇(ρcₚ); F follows ρcₚ before each solve
-convection_flux(::Nothing, rhocpf, mesh) = nothing
-function convection_flux(ϕ, rhocpf, mesh)
-    F, divF = FaceScalarField(mesh), ScalarField(mesh)
-    (; F, divF, ϕ, rhocpf, div=Div(F; mesh, result=divF))
+convection_flux(::Nothing, rhocpf, region) = nothing
+function convection_flux(ϕ, rhocpf, region)
+    F, divF = FaceScalarField(region), ScalarField(region)
+    (; F, divF, ϕ, rhocpf, div=bind!(region, div(F; result=divF)))
 end
 convected(terms, c::NamedTuple, T) = terms + Divergence(c.F, T) - Si(c.divF, T)
 convect!(::Nothing) = nothing

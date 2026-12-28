@@ -52,7 +52,7 @@ function on_wall(mesh; sides, U=[0.0, 0.0, 0.0], h, gravity=(0.0, -9.81, 0.0), t
             material=Newtonian(; nu, rho=1000.0, cp=100.0, kappa=0.5)),
         Configuration(; schemes=(default=Schemes(divergence=Upwind()),), solvers=(default=exact(),), boundaries=bcs, initial=(; U, h, T...));
         time=Transient(; dt, iterations), output=nothing)
-    isnothing(p_gas) || (host = p_gas.(Array(SI.mesh(sim.region).cell_centre)); n = n_owned_cells(SI.mesh(sim.region)); copyto!(sim.region.fields.p_gas.values, host[1:n])) # the cells of this rank, as an interface does
+    isnothing(p_gas) || (host = p_gas.(Array(SI.mesh(sim.region).cell_centre)); n = n_owned_cells(SI.mesh(sim.region)); copyto!(sim.region.fields.p_gas.values, host[1:n]); exchange!(sim.region, sim.region.fields.p_gas)) # as an interface does
     run!(sim)
 end
 

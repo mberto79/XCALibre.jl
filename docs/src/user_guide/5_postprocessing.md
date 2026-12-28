@@ -32,6 +32,7 @@ ReynoldsStress
 Qcriterion
 CylindricalVelocity
 Probe
+AbstractAccumulator
 ```
 
 On a distributed mesh the rank that owns the cell nearest a probe samples it and rank 0 writes the file.
@@ -55,8 +56,28 @@ volume_average(sim, :p)
 ```@docs; canonical=false
 Forces
 forces
+HeatFlow
 SurfaceAverage
 surface_average
+```
+
+A quantity that is no field of the run is given by its formula, with the names of the fields and `grad(:U)` of a gradient. The monitors `SurfaceAverage`,
+`SurfaceIntegral`, `VolumeAverage`, `VolumeIntegral`, `FieldMinMax`, `FieldAverage` and `FieldRMS` and the queries take one; give the monitor a `name`:
+
+```julia
+total_pressure = @field(:p + :rho*(:U⋅:U)/2)
+monitors = [SurfaceAverage(total_pressure, :outlet; weight=MassFlux(), name="p0_outlet"),
+    VolumeIntegral(@field(2*:nu*magsqr(symm(grad(:U)))); group=:rotor, name="dissipation"),
+    FieldAverage(@field(:U⋅grad(:T)); name="advection_T")]
+volume_integral(sim, @field(:rho*(:U⋅:U)/2))   # after the run
+```
+
+A formula also names the geometry, `:centre` and `:volume` of a cell and `:centre`, `:normal`, `:area` of a face, and on a patch the stress `ViscousTraction(:U)` (Pa) that
+the wall puts on the fluid. The power a moving wall gives a fluid is then `SurfaceIntegral(@field((ViscousTraction(:U) - :rho*:p*:normal)⋅:U), :lid; name="power")`,
+with a kinematic pressure (`Incompressible`).
+
+```@docs; canonical=false
+@field
 ```
 
 The header of each series names the units of its columns (`time [s],Fpx [N],...,Mz [N*m]`, `Cd [-]`), and
@@ -75,6 +96,8 @@ MassBalance
 MomentumFlux
 FieldMinMax
 VolumeAverage
+VolumeIntegral
+SurfaceIntegral
 ```
 
 A run can stop on a monitored value, by the name of its series: `Settled` when it no longer changes, `Below`
@@ -90,8 +113,7 @@ Settled
 Below
 ```
 
-Models, sources, boundary conditions and monitors reduce over a patch with `surface_integral`, and keep
-the values on a patch with `PatchField`:
+Integrals over patches, and the values on the faces of one:
 
 ```@docs; canonical=false
 surface_integral
@@ -112,4 +134,4 @@ volume_average
 total_volume
 ```
 
-For example, the volume-averaged velocity of a run is `volume_average(sim, :U)`; in a monitor, `volume_average(region, φ)`.
+For example, the volume-averaged velocity of a run is `volume_average(sim, :U)`, and over a cell group `volume_average(sim, :U; group=:rotor)`.

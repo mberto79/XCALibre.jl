@@ -22,19 +22,17 @@ end
 update!(model::Bound{<:WALE}) = derived!(model)
 
 function derived!(model::Bound{<:WALE})
-    (; nut, nutf, Δ, ∇U, region) = model
+    (; nut, Δ, ∇U) = model
     refresh!(∇U)
-    ∇Ur = ∇U.result
-    foreach_cell(nut) do i
-        G = ∇Ur[i]
-        Tf = eltype(G)
-        S = symm(G)
-        SS = S⋅S
-        Sd = dev(symm(G*G)) # traceless symmetric part of the squared velocity gradient
-        SdSd = Sd⋅Sd
-        num = SdSd^Tf(1.5)
-        den = SS^Tf(2.5) + SdSd^Tf(1.25)
-        nut[i] = ifelse(den > 0, Δ[i]*num/den, zero(num)) # Δ is (CΔ)²; den = 0 where ∇U = 0
-    end
+    @. nut = Δ*wale_rate(∇U) # Δ is (CΔ)²
     face_viscosity!(model.nutface)
+end
+
+# (Sᵈ:Sᵈ)^(3/2)/((S:S)^(5/2) + (Sᵈ:Sᵈ)^(5/4)), Sᵈ the traceless symmetric part of ∇U²; zero where ∇U is
+@inline function wale_rate(G)
+    TF = eltype(G)
+    S, Sd = symm(G), dev(symm(G*G))
+    SS, SdSd = S⋅S, Sd⋅Sd
+    num, den = SdSd^TF(1.5), SS^TF(2.5) + SdSd^TF(1.25)
+    ifelse(den > 0, num/den, zero(num))
 end

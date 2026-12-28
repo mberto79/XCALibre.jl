@@ -46,7 +46,7 @@ dependencies(::Type{<:KOmegaLKE}) = (:U, :nu, :nuf, :rho, :rhof, :mdotf)
 
 function setup(model::KOmegaLKE, state)
     (; k, omega, kl, kf, omegaf, klf, nut, nutf, y, nu, nuf, U, rho, rhof, mdotf, region) = state
-    weighted(x) = Pointwise(*, rho, x)
+    weighted(x) = @field rho*x
     (; Comega1, Comega2, Cmu, Cv, sigma_k, sigma_d, sigma_kl, sigma_omega) = model
     @info "Initialising k-ω LKE model..."
     m = mesh(region)
@@ -60,33 +60,28 @@ function setup(model::KOmegaLKE, state)
     ∇U = bind!(region, grad(U))
     # flow state of the current velocity
     G = ∇U.result
-    divU = Pointwise(tr, G)
-    S2 = Pointwise(_devS2, G) # also the production per unit νt
-    Ω = Pointwise(g -> sqrt(2*magsqr(skew(g))), G)
-    normU = Pointwise(u -> sqrt(magsqr(u)), U)
-    ReΛ = Pointwise((u, y, ν) -> max(u, ϵU)*y/ν, normU, y, nu)
-    PkL = Pointwise((s2, ν, kl, y, r) -> _PkL(s2, η, ν, kl, y, r), S2, nu, kl, y, ReΛ)
-    DkL = Pointwise((ν, y) -> 2*ν/y^2, nu, y)
-    Pω = Pointwise((s2, d, ω) -> Comega1*s2 - c23*Comega1*d*ω, S2, divU, omega)
-    Dω = Pointwise(ω -> Comega2*ω, omega)
-    CD = Pointwise((gk, gω, ω) -> max((sigma_d/(max(ω, ϵ)^2))*(gk⋅gω), 0), ∇k.result, ∇ω.result, omega)
+    divU, S2, Ω = @field(tr(G)), @field(_devS2(G)), @field(sqrt(2*magsqr(skew(G)))) # S2 is also the production per unit νt
+    normU = @field sqrt(magsqr(U))
+    ReΛ = @field max(normU, ϵU)*y/nu
+    PkL, DkL = @field(_PkL(S2, η, nu, kl, y, ReΛ)), @field(2*nu/y^2)
+    Pω, Dω = @field(Comega1*S2 - c23*Comega1*divU*omega), @field(Comega2*omega)
+    CD = @field max((sigma_d/(max(omega, ϵ)^2))*(∇k.result ⋅ ∇ω.result), 0)
     Pk = ScalarField(m) # stored: wall functions set it in their cells
-    Dk = Pointwise((g, ω) -> Cmu*g*ω, γ, omega)
+    Dk = @field Cmu*γ*omega
     # diffusivities (Medina et al. 2018, Eqs. 22-23): boundary faces evaluate them at the boundary values
-    νkL_f = (ν, kl, y) -> ν + sigma_kl*sqrt(max(kl, 0))*y
-    νω_f = (ν, g, k, ω) -> ν + sigma_omega*g*max(k, 0)/max(ω, ϵ)
-    νk_f = (ν, g, k, ω) -> ν + sigma_k*g*max(k, 0)/max(ω, ϵ)
+    laminar(ν, kl, y) = @field ν + sigma_kl*sqrt(max(kl, 0))*y
+    turbulent(σ, ν, γ, k, ω) = @field ν + σ*γ*max(k, 0)/max(ω, ϵ)
     γb = BoundaryCell(γ, m)
     klface, ωface = bind!(region, face(kl; buffer=klf)), bind!(region, face(omega; buffer=omegaf))
     νf = FaceScalarField(m) # each diffusivity is interpolated just before its equation is solved
-    νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m)), buffer=νf))
-    νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf), buffer=νf))
-    νk = bind!(region, face(Pointwise(νk_f, nu, γ, k, omega); bcs=Pointwise(νk_f, nuf, γb, kf, omegaf), buffer=νf))
-    kl_eqn = Equation(Time(rho, kl) + Divergence(mdotf, kl) - Laplacian(Pointwise(*, rhof, νkL.result), kl) + Si(weighted(DkL), kl) == Source(weighted(PkL));
+    νkL = bind!(region, face(laminar(nu, kl, y); bcs=laminar(nuf, klf, BoundaryCell(y, m)), buffer=νf))
+    νω = bind!(region, face(turbulent(sigma_omega, nu, γ, k, omega); bcs=turbulent(sigma_omega, nuf, γb, kf, omegaf), buffer=νf))
+    νk = bind!(region, face(turbulent(sigma_k, nu, γ, k, omega); bcs=turbulent(sigma_k, nuf, γb, kf, omegaf), buffer=νf))
+    kl_eqn = Equation(Time(rho, kl) + Divergence(mdotf, kl) - Laplacian(@field(rhof*νkL), kl) + Si(weighted(DkL), kl) == Source(weighted(PkL));
         region, relaxation=MatrixRelaxation())
-    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(Pointwise(*, rhof, νk.result), k) + Si(weighted(Dk), k) == Production(rho, Pk);
+    k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(@field(rhof*νk), k) + Si(weighted(Dk), k) == Production(rho, Pk);
         region, relaxation=MatrixRelaxation())
-    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(Pointwise(*, rhof, νω.result), omega) + Si(weighted(Dω), omega)
+    ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(@field(rhof*νω), omega) + Si(weighted(Dω), omega)
         - Si(weighted(CD), omega) == Source(weighted(Pω)); region, relaxation=MatrixRelaxation())
     wall_distance!(region, y, model.wall_distance)
     (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, klface, ωface, ∇k, ∇ω, ∇U,
@@ -126,9 +121,7 @@ function update!(model::Bound{<:KOmegaLKE})
     refresh!(model.∇U)
     (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
     (; Ccrit, Cmu, Cv) = model.params
-    foreach_cell(γ) do i
-        @inbounds γ[i] = _γ(nu[i], kl[i], y[i], S2[i], normU[i], ReΛ[i], Ω[i], η, Ccrit)
-    end
+    @. γ = _γ(nu, kl, y, S2, normU, ReΛ, Ω, η, Ccrit)
     boundary_values!(klface)
     interpolate!(νkL)
     solve!(kl_eqn)
@@ -138,9 +131,7 @@ function update!(model::Bound{<:KOmegaLKE})
     interpolate!(νω)
     solve!(ω_eqn)
 
-    foreach_cell(Pk) do i
-        @inbounds Pk[i] = _Pk(k[i], omega[i], nu[i], γ[i], S2[i], divU[i], Cmu, Cv)
-    end
+    @. Pk = _Pk(k, omega, nu, γ, S2, divU, Cmu, Cv)
     boundary_values!(ωface) # omega was just solved
     interpolate!(νk)
     solve!(k_eqn)
@@ -153,14 +144,7 @@ derived!(model::Bound{<:KOmegaLKE}) = eddy_viscosity!(model)
 function eddy_viscosity!(model::Bound{<:KOmegaLKE})
     (; k, omega, kl, nut, y, nu, Ω, normU, S2, ReΛ, η) = model
     (; CSS) = model.params
-    TF = eltype(nut.values)
-    ϵ = TF(1e-15)
-    foreach_cell(nut) do i
-        @inbounds begin
-            νL = _νL(_PkL(S2[i], η, nu[i], kl[i], y[i], ReΛ[i]), S2[i], normU[i], y[i])
-            fSS = exp(-(CSS*nu[i]*Ω[i]/max(k[i], ϵ))^2)
-            nut[i] = fSS*(max(k[i], ϵ)/max(omega[i], ϵ)) + νL
-        end
-    end
+    ϵ = value_type(nut)(1e-15)
+    @. nut = exp(-(CSS*nu*Ω/max(k, ϵ))^2)*(max(k, ϵ)/max(omega, ϵ)) + _νL(_PkL(S2, η, nu, kl, y, ReΛ), S2, normU, y)
     face_viscosity!(model.nutface)
 end

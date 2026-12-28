@@ -18,10 +18,9 @@ dependencies(m::PeakTracker) = (φ=m.field,)
 # once, when the simulation is built: start afresh; it may return more, by name
 setup(::PeakTracker, state) = (set!(state.peak, -Inf); (;))
 
-# when the schedule fires; every rank calls it, so the reduction over ranks is here
+# when the schedule fires; every rank calls it, as `maximum`, `volume_integral` and `surface_integral` are over all of them
 function update!((; region, peak, φ)::Bound{PeakTracker})
-    largest = maximum(Array(φ.values)[1:n_owned_cells(region.domain)])
-    set!(peak, max(peak[], allreduce(region, max, largest)))
+    set!(peak, max(peak[], maximum(region, φ)))
 end
 
 # one line of postProcessing/peaktracker_p.csv each time the schedule fires

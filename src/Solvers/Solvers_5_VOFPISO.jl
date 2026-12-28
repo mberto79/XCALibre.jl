@@ -26,10 +26,12 @@ function setup(algorithm::VOFPISO, state)
     (; model, region) = state
     (; alpha, alphaf, phif) = model.flow
     mesh = model.domain
+    (; area, normal, delta) = mesh.faces
     ∇alpha = kept!(bind!(region, grad(alpha; buffer=alphaf)))
-    ∇alphaface = bind!(region, face(∇alpha))
+    ∇alphaface = bind!(region, face(∇alpha; bcs=ConstantVector(mesh))) # an interface meets a boundary at right angles
+    n̂S = @field (interface_normal(∇alphaface.result, delta) ⋅ normal)*area
+    kappa = bind!(region, div(n̂S)) # κ = ∇⋅n̂
     ϕ_c = FaceScalarField(mesh)
-    kappa = Div(FaceVectorField(mesh); mesh) # ∇⋅n̂: its face field holds n̂_f⋅S_f
     weight = ScalarField(mesh)
     kappaface = bind!(region, face(kappa, Weighted(weight)))
     sources = field_sources(region, :interface_pressure, alpha)
@@ -38,12 +40,14 @@ function setup(algorithm::VOFPISO, state)
         region, integrator=FEuler(), bounds=FluxCorrected(LocalExtrema(0, 1))) # local extrema, so no isolated α = 1 cell appears
     Δα = FaceJump(alpha, alphaf)
     surface_force = _sum_jumps(params(model.material).sigma*(kappaface*Δα), _pressure_jump(pressure, Δα))
-    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; surface_force)..., ϕ_c, ∇alphaface, kappa, kappaface, weight, pressure)
+    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; surface_force)..., ϕ_c, n̂S, ∇alphaface, kappa, kappaface, weight, pressure,
+        speed=@field abs(phif)/area)
 end
 _pressure_jump(::Nothing, Δα) = nothing
 _pressure_jump(p, Δα) = (-1)*(p.face*Δα)
 
-courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.phif, s.params.max_interface_courant))
+courant_criteria((; model, phif, params)::Bound{<:VOFPISO}) = (ConvectiveCo(),
+    FluxCo(:interface, @field(abs(phif)); weight=@field(near_interface($(model.flow.alpha))), target=params.max_interface_courant))
 
 function iterate!(solver::Bound{<:VOFPISO})
     grad!(solver.∇alpha)
@@ -58,76 +62,25 @@ end
 
 # NEW SECTION: the interface
 
-# the compression ϕ_c α(1 - α) along the normal of the interface
-function compress!((; model, params, phif, alphaface, ∇alphaface, ϕ_c))
+# the flux min(cα |u⋅n|, max|u⋅n|) n̂⋅S α(1 - α), which compresses the interface along its normal
+function compress!((; region, params, speed, n̂S, alphaface, ∇alphaface, ϕ_c))
     interpolate!(∇alphaface)
     interpolate!(alphaface)
-    compression_flux!(model.domain, ϕ_c, ∇alphaface, phif, params.cAlpha)
-    @. ϕ_c = ϕ_c*alphaface*(1 - alphaface)
+    fastest = maximum(region, speed) # for stability
+    @. ϕ_c = min(params.cAlpha*speed, fastest)*n̂S*alphaface*(1 - alphaface)
 end
 
-# κ = ∇⋅n̂ and the interface pressure on the faces, weighted by |∇α|
-function interface_forces!((; model, region, ∇alpha, ∇alphaface, kappa, kappaface, weight, pressure))
+# κ and the interface pressure on the faces, weighted by |∇α|
+function interface_forces!((; ∇alpha, ∇alphaface, kappa, kappaface, weight, pressure))
     interpolate!(∇alphaface)
-    interface_normal!(model.domain, kappa.flux, ∇alphaface)
     div!(kappa)
     @. weight = norm(∇alpha)
     interpolate!(kappaface)
-    interface_pressure!(pressure, region)
+    interface_pressure!(pressure)
 end
-interface_pressure!(::Nothing, region) = nothing
-function interface_pressure!((; sources, face), region)
-    coefficients!(sources, region.clock)
-    exchange!(region, sources.Su)
-    interpolate!(face)
-end
+interface_pressure!(::Nothing) = nothing
+interface_pressure!((; sources, face)) = (coefficients!(sources); interpolate!(face))
 
-"""
-    compression_flux!(mesh, phirf, ∇alphaf, phif, C_alpha)
-
-Anti-diffusive compression face flux:
-
-    phir_f · Sf = min(Cα · |phi_f|/|Sf|, Phi_max) · (nnhatf · Sf)
-"""
-function compression_flux!(mesh, phirf, ∇alphaf, phif, C_alpha)
-    area = mesh.faces.area
-    TF = value_type(area)
-    phimax = largest(_phi_over_S, mesh, phif.values, area) # limits the compression flux, for stability
-    face_term!(mesh, phirf, _compression_flux, ∇alphaf, phif, TF(C_alpha), TF(phimax))
-end
-
-@inline _phi_over_S(phi, area) = abs(phi) / (area + eps(typeof(phi)))
-
-@inline function _compression_flux(face, ∇alphaf, phif, C_alpha, phimax)
-    area, normal, f = face.area, face.normal, face.id
-    compr_speed = min(C_alpha * _phi_over_S(phif[f], area), phimax)
-    compr_speed * (interface_normal(∇alphaf[f], face.delta) ⋅ (area * normal))
-end
-
-# the interface unit normal ∇α/|∇α|, zero below a noise floor of 1e-8 per cell distance
-@inline interface_normal(g, delta) = (m = norm(g); m > typeof(m)(1.0e-8) / delta ? g / m : zero(g))
-
-"""
-    interface_normal!(mesh, nhatf_prep, ∇alphaf)
-
-Builds a face-normal unit vector field from the face-interpolated alpha grad.
-"""
-interface_normal!(mesh, nhatf_prep, ∇alphaf) = face_term!(mesh, nhatf_prep, _nhat, ∇alphaf; partner=identity)
-
-# zero on a boundary face (one cell), as on a face of negligible alpha gradient
-@inline _nhat(face, ∇alphaf) = joins_cells(face) ? interface_normal(∇alphaf[face.id], face.delta) : zero(∇alphaf[face.id])
-
-# NEW SECTION: interface Courant number ½Σ|φ|/V in cells near the interface, held to max_interface_courant
-
-struct InterfaceCo{A,F,T} <: FluxCourant
-    alpha::A
-    phif::F
-    target::T
-end
-Adapt.@adapt_structure InterfaceCo
-
-target_courant(c::InterfaceCo, mode) = c.target
-@inline face_flux(c::InterfaceCo, fID) = abs(c.phif[fID])
-@inline cell_weight(c::InterfaceCo, cID) = nearInterface(c.alpha[cID])
-
-@inline nearInterface(alpha) = ifelse((alpha > 0.01) & (alpha < 0.99), one(alpha), zero(alpha))
+# the unit normal ∇α/|∇α|, zero below a noise floor of 1e-8 per cell distance
+@inline interface_normal(g, delta) = (m = norm(g); m > oftype(m, 1e-8)/delta ? g/m : zero(g))
+@inline near_interface(α) = (α > 0.01) & (α < 0.99)

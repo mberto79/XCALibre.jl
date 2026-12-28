@@ -224,6 +224,7 @@ takes a hydrostatic one. In both the weight is balanced with the pressure on the
 `sources` gives, per solved field, a tuple of sources `S = Su + Sp·φ` (per unit volume), added to that field's
 equation. `Sp ≤ 0` keeps the matrix diagonally dominant; a positive `Sp` is an error. A source is
 
+- a formula of the fields by their names, [`@field`](@ref), explicit, or `LinearSource(Su, Sp)` with a part `Sp φ` solved with the field;
 - a function of the cell centre and the time, `(x, t) -> Su`, explicit;
 - a pointwise source, a type with `source(src, cell, data, step)` returning `(Su, Sp)`, evaluated inside the
   assembly; it names the fields it reads (`dependencies`);
@@ -236,9 +237,17 @@ Physics(
     sources = (
         T = ((x, t) -> 1e4*exp(-norm(x)^2/0.01),),   # a heat source W/m³ round the origin
         k = (MySink(:wake; rate=0.1),),             # in the cell group :wake only
-        U = (0.1, 0, 0),                            # the same in every cell: a body force per unit mass (incompressible)
+        # a porous plug (Darcy and Forchheimer) in the cell group :plug, per unit mass (incompressible)
+        U = LinearSource(0, @field(-(:nu/1e-8 + 0.5e4*norm(:U))); group=:plug),
     ),
 )
+```
+
+A formula names any field of the region (`:rho`, `:nut`, `grad(:T)`) and the cell geometry (`:centre`, `:volume`). It is a term of the equation as that
+is solved: per unit mass in the momentum of an `Incompressible` flow, per unit volume in every other. A number or a vector, `U = (0.1, 0, 0)`, is the same source in every cell.
+
+```@docs; canonical=false
+LinearSource
 ```
 
 A source with a field `group` acts in that cell group only ([Cell groups](@ref)); by convention its constructor

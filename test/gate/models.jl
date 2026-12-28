@@ -225,7 +225,7 @@ if !is_distributed(TB)
             T_ref=Tr, S=S), cp=1000.0, gamma=1.4), energy=SensibleEnthalpy(Tref=Tr), domain=m))
         initialise!(model.material.rho, 2.0)
         (; nu, nuf, rho) = model.material
-        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuf, rho, model.energy.T), m)
+        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuface=FaceView(nu; mesh=m, buffer=nuf), rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
             XCALibre.ModelFramework.update!(gas)
@@ -378,7 +378,8 @@ if TB.name === :cpu
         RF = XCALibre.ReferenceFrames
         frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
         for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
-                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)))
+                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)),
+                (LinearSource(@field(:U⋅grad(:p)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
     end
@@ -498,7 +499,10 @@ if TB.name === :cpu
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
         stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
-        MP.viscous_work!(work, stress, gradU, mdotf)
+        Uf = FaceView(U, Upwind(); mesh=VWM, bcs, flux=mdotf)
+        Φ = MP.viscous_work(Uf, stress, gradU)
+        interpolate!(Uf); div!(Φ)
+        copyto!(work, Φ.result)
         MP.viscous_dissipation!(diss, muc.values, gradU)
         work.values, diss.values, Uw
     end
@@ -521,7 +525,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: kinetic-energy flux of the enthalpy equation (∇·(ṁ K) with the he convection scheme's face value)
-    @testset "face value of a divergence scheme equals the implicit operator's face flux" begin
+    @testset "face value by a divergence scheme equals the implicit operator's face flux" begin
         mesh = test_mesh_2d(12, 10; jitter=0.15)
         (; cells, faces) = mesh
         phi = ScalarField(mesh); phi.values .= 0.5 .+ 0.4sin.(1:length(cells))
@@ -531,22 +535,17 @@ if TB.name === :cpu
         upwind(f) = phi.values[faces[f].ownerCells[mdotf.values[f] >= 0 ? 1 : 2]]
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind(), upwind), (Bounded(Upwind()), upwind), (Linear(), linear), (LUST(), f -> 0.75linear(f) + 0.25upwind(f)))
-            phif = FaceScalarField(mesh); phif.values .= -1
-            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S)
-            @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
-            @test all(f -> phif.values[f] ≈ val(f), internal)
+            phif = FaceView(phi, S; mesh, flux=mdotf)
+            interpolate!(phif)
+            @test all(f -> phif[f] ≈ val(f), internal)
             S isa Bounded && continue
             term = Divergence(S, mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
                 ac, an, _ = XCALibre.Discretise.face_coeffs(term, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), o, n, mesh.face_gDiff)
-                mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
+                mdotf.values[f]*phif[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end
-        phif, phiu = FaceScalarField(mesh), FaceView(phi, Upwind(); mesh, flux=mdotf)
-        MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(phiu)
-        @test phif.values[internal] == phiu.result.values[internal]
     end
 
     # uniform quads: the face value of a linear K is exact where the upwind cell is interior; with h + K uniform the
@@ -566,14 +565,14 @@ if TB.name === :cpu
         function kface(s, lim, Kfun)
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= 5 .- K.values
-            Kf = FaceScalarField(mesh); Kf.values .= -1
-            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.T)
-            MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
-            Kf, he, g
+            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, bcs.T; mesh)
+            isnothing(g) || MP.grad!(g)
+            Kf = FaceView(K, MP.kinetic_scheme(s, he, K, g); mesh, flux=mdotf)
+            interpolate!(Kf)
+            Kf.result, he, g
         end
         for s ∈ (LinearUpwind(), Limited(LinearUpwind()), Upwind())
             Kf, _, _ = kface(s, NoLimiter(), c -> a⋅c + 2)
-            @test all(==(-1), Kf.values[1:nb])
             @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (s !== Upwind())
         end
         for s ∈ (LinearUpwind(), Limited(LinearUpwind()), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
@@ -588,7 +587,7 @@ if TB.name === :cpu
         bcs = bind_patches((T=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
-        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.T)
+        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, bcs.T; mesh)
         MP.grad!(g)
         @test maximum(i -> norm(g.h[i] + g.K[i]), eachindex(mesh.cells)) < 1e-10
     end

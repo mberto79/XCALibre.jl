@@ -44,7 +44,7 @@ the numbers the component set under the names of `sends(law, side)`. For a port 
   it did not) and the fluxes it read. Default: the one it read.
 
 A side may be the whole region of a film, `:film` (its surface) or `:film => :underside`, whose cells are then the faces. It has no
-condition: `receivers(law, side, fields)` names the arrays of the cell fields of its region that take what the other side sends,
+condition: `receivers(law, side, fields)` names the cell fields of its region that take what the other side sends,
 `(; h=fields.h_gas.values)`, from which its equations make their sources. `sent` and `coupled_flux` are as on a patch.
 
 `XCALibre.Testing.test_interface` checks a law.
@@ -172,7 +172,7 @@ function film_condition(s::InterfaceSide, k, law)
     side = side_type(s, k)
     bc = InterfaceCondition(BoundPatch(0, s.faces), law, side, Val(sends(law, side_type(s.other, k))))
     data = map(d -> s.fields[d], ModelFramework.reads(bc))
-    @set bc.patch = BoundPatch(0, s.faces, (; data..., other=receivers(law, side, s.fields)), patch_cells(s.geometry, s.faces))
+    @set bc.patch = BoundPatch(0, s.faces, (; data..., other=map(φ -> φ.values, receivers(law, side, s.fields))), patch_cells(s.geometry, s.faces))
 end
 # values like those of φ on the faces of a patch
 patch_field(φ, patch) = throw(ArgumentError("other_side reads scalar and vector fields, not a $(nameof(typeof(φ)))"))
@@ -228,6 +228,7 @@ function _send!(s, to::InterfaceSide, on_patch, relax)
         relaxed!(received, relax) do
             map_faces!((received..., d.flux_other), (values(c.out)..., c.flux), to.map)
         end
+        on_film(to) && exchange!(to.bound, values(receivers(d.condition.law, d.condition.side, to.fields)))
     end
     foreach(((n, φ),) -> relaxed!(() -> map_faces!(φ, on_patch(s, n), to.map), arrays(φ), relax), to.received)
 end

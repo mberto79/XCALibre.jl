@@ -34,19 +34,6 @@ end
 
 # NEW SECTION: face terms that difference the two cells of a face
 
-"""
-    map_patches!(g, φf, bcs, mesh)
-
-`φf[f] = g(bc, φf[f], f)` at every boundary face `f` of a patch of `bcs`, `bc` the condition of that patch. The faces
-of a connection are interior faces and keep their value.
-"""
-map_patches!(g::G, φf, bcs, mesh) where G = launch!(_map_patches!, length(mesh.boundary_cellsID), g, φf, unconnected(bcs))
-
-@kernel inbounds=true function _map_patches!(g::G, φf, bcs) where G
-    f = @index(Global)
-    with_condition((bc, i) -> (φf[f] = g(bc, φf[f], f); nothing), bcs, f)
-end
-
 # buf = term(face, args...) per face: an `OrientedFace` from its owner, or the `ConnectionFace` of a pair, whose partner face
 # takes `partner` of the value (`-` flux, `identity` value); `buf` may be a tuple of fields. With `boundary=true` boundary
 # faces are `BoundaryFace`s in a kernel of their own: on a GPU the code of the conditions would slow every face
@@ -68,6 +55,13 @@ end
 end
 @inline owner_face(faces, cells, fID) = OrientedFace(faces, cells, fID, one(Int8))
 @inline boundary_face(faces, cells, fID) = BoundaryFace(faces, fID, faces.ownerCells[fID][1], nothing)
+
+"""
+    cell_distance!(δ, mesh)
+
+Fills the face field `δ` with the distance of the two cells of each face, across a connection too, or of the cell and its boundary face.
+"""
+cell_distance!(δ, mesh) = (face_term!(mesh, δ, face -> face.delta; partner=identity); δ)
 
 @inline function _term_pair!(face, buf, term, partner, args)
     v = term(face, args...)

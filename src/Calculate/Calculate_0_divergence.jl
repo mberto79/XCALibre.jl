@@ -2,10 +2,11 @@ export Div
 export div!
 
 """
-    Div(flux; mesh, result=ScalarField(mesh))
+    Div(flux; mesh, result)
 
 The divergence of the face field `flux` (a face flux, or face vectors dotted with the face area),
-bound to its result: `div!(d)` computes `d.result` = Σ_f flux_f / V (or Σ_f flux_f⋅S_f / V).
+bound to its result: `div!(d)` computes `d.result` = Σ_f flux_f / V (or Σ_f flux_f⋅S_f / V). A formula ([`@field`](@ref)) states the flux
+through the face itself, `@field(ϕ*Uf)` of a vector too, whose divergence is a vector field.
 `result` may be an existing cell field the caller reads.
 """
 struct Div{F,R,M} <: AbstractField
@@ -13,9 +14,13 @@ struct Div{F,R,M} <: AbstractField
     result::R
     mesh::M
 end
-Div(flux; mesh, result=ScalarField(mesh)) = Div(flux, result, mesh)
+Div(flux; mesh, result=_div_result(flux, mesh)) = Div(flux, result, mesh)
+_div_result(flux, mesh) = ScalarField(mesh)
+_div_result(flux::Pointwise, mesh) = value_like(flux) isa Number ? ScalarField(mesh) : VectorField(mesh)
 Adapt.adapt_structure(a::KernelView, d::Div) = Adapt.adapt(a, d.result)
-Base.broadcastable(d::Div) = d.result
+stored(d::Div) = d.result
+value_type(d::Div) = value_type(d.result)
+Base.length(d::Div) = length(d.result)
 Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
 
 """

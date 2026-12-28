@@ -125,7 +125,8 @@ of_region(has, sim, x) = find_run(r -> has(r, x), sim, x).region, x
 has_field(r, x) = all(n -> !isnothing(lookup(r, n)), _symbols(x))
 has_patch(r, x) = (names = [b.name for b ∈ _boundaries(mesh(r))]; all(∈(names), _symbols(x)))
 _symbols(x::Symbol) = (x,)
-_symbols(x::Union{Tuple{Vararg{Symbol}},AbstractVector{Symbol}}) = x
+_symbols(x::Pointwise) = filter(∉(Equations.GEOMETRY), field_names(x))
+_symbols(x::Union{Tuple,AbstractVector}) = Iterators.flatten(map(_symbols, x))
 _symbols(x) = ()
 
 Base.show(io::IO, sim::Simulation) = print(io, "Simulation(", join((nameof(typeof(r.algorithm.params)) for r ∈ sim.runs), ", "),

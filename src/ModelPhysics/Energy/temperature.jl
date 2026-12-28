@@ -1,3 +1,6 @@
+# what turns the diffusive flux of the energy equation into W: 1 unless the equation is that of T alone
+heat_scale(energy) = 1
+
 # the energy of a fluid of constant density, which `SensibleEnthalpy` becomes there: ρcₚ(∂T/∂t + ∇⋅(U T)) = ∇⋅(κ_eff ∇T) + S
 struct ConvectedHeat{T,L,P} <: AbstractEnergyModel
     Tref::T
@@ -18,7 +21,7 @@ function setup(m::ConvectedHeat, state)
     material = ModelFramework.params(region.models.material)
     κ, ρcp = map(ConstantScalar ∘ F, (material.kappa, material.rho*material.cp))
     alphat = eddy_diffusivity(region, nutf, ConstantScalar(nu[1]*ρcp[1]/κ[1]), m.Pr_t; buffer=kappaf)
-    T_eqn = Equation(Time(ρcp, T) + Divergence(Pointwise(*, ρcp, phif), T) - Laplacian(kappaf, T) == 0;
+    T_eqn = Equation(Time(ρcp, T) + Divergence(@field(ρcp*phif), T) - Laplacian(kappaf, T) == 0;
         region, bounds=something(m.T_limits, ()))
     (; T_eqn, κ, ρcp, alphat, Tface=bind!(region, face(T; buffer=Tf)))
 end

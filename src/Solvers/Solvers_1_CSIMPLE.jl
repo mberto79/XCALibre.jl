@@ -69,7 +69,7 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
     rhorf = FaceScalarField(mesh) # ρ_f r_f
     initialise!(rhorf, 1.0)
     p_flux = ModelPhysics.pressure_convected(params(model.flow)) ? FaceScalarField(mesh) : nothing
-    div_flux = Div(mdotf; mesh)
+    div_flux = bind!(region, div(mdotf))
     terms = weighted(convected(-Laplacian(rhorf, p), p_flux, p), buoyancy, rhorf, p)
     p_eqn = Equation((isnothing(density) ? terms == -Source(div_flux.result) :
             Time{Increment(region.scheme)}(density.chi, p) + terms == -Source(div_flux.result) - Source(density.drho_dt.result));
@@ -77,7 +77,7 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
         (isnothing(density) ? (; bounds=p_limits) :
             (; bounds=_positive_pressure(p_limits, density.p0), old=density.p0, rho_old=density.chi))...)
 
-    flow_restart_data!(region, mdotf, ∇p, gradU)
+    flow_restart_data!(region, mdotf, gradU, ∇p)
     Uface = bind!(region, face(U; buffer=Uf))
     ψ = Compressibility(region, model)
     (; model, config, U, p, pf, flux=mdotf, mueff, nueff=FaceScalarField(mesh), m, rhorf, p_flux, div_flux,

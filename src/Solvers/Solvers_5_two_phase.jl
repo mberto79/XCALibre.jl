@@ -16,19 +16,13 @@ function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradie
     (; model, config, region) = state
     moving_frame(region) && throw(ArgumentError("$(nameof(typeof(algorithm))) takes no rotating zone: the transport " *
         "of the volume fraction in a moving frame is not verified; use PISO for a single-phase flow"))
-    (; boundaries) = config
     (; U, Uf, p, alpha, alphaf, p_rgh, p_rghf, phif, mdotf, gh, ghf) = model.flow
     (; rho, nu) = model.material
-    flow = params(model.flow)
     mesh = model.domain
-    g = checked_gravity(mesh, flow.gravity)
+    g = checked_gravity(mesh, params(model.flow).gravity)
     ρ1, ρ2 = phase_densities(model.material)
-    TF = value_type(mesh)
-
-    ∇p_rgh = bind!(region, grad(p_rgh; buffer=p_rghf))
-    grad!(∇p_rgh)
-    flow_restart_data!(region, phif, ∇p_rgh, gradU)
-    on_geometry!(region, () -> (head!(gh, g, mesh.cell_centre); head!(ghf, g, mesh.faces.centre)))
+    flow_restart_data!(region, phif, gradU)
+    on_geometry!(region, () -> (@. gh = g ⋅ mesh.cells.centre; @. ghf = g ⋅ mesh.faces.centre))
 
     alphaface = bind!(region, face(alpha, TVD(VanLeer()); flux=phif, grad=∇alpha, buffer=alphaf)) # as the mixture carries it
     on_faces() = FaceScalarField(mesh)
@@ -40,30 +34,32 @@ function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradie
     U_eqn = Equation(Time(rho, U) + Divergence(mdotf, U) - stress == source; region)
     m = Elimination(U_eqn; region, flux=phif, memory=face_memory(algorithm, model))
 
-    # the face jump p_rgh balances: Δp_rgh + gh_f Δρ + the forces of the phases; at rest it is zero on every face.
+    # what acts on the faces with p_rgh: Δp_rgh + gh_f Δρ + the forces of the phases, zero on every face of a mixture at rest.
     # Across a connection it is p, not p_rgh, that is periodic: gh of the cell across is off by g⋅shift
     # ρ = ρ₁α + ρ₂(1 - α): Δρ from α, whose face values interpolate as those of p_rgh
-    Δp, Δα = FaceJump(∇p_rgh), FaceJump(alpha, alphaf)
-    body = _sum_jumps((ρ1 - ρ2)*(ghf*Δα), surface_force) + ShiftJump(rho, g)
-    Ψ = Grad(Δp + body; region, scheme=LeastSquares(), bcs=boundaries.p_rgh)
+    pface = bind!(region, face(p_rgh; buffer=p_rghf))
+    body = balanced_by(_sum_jumps((ρ1 - ρ2)*(ghf*FaceJump(alpha, alphaf)), surface_force) + ShiftJump(rho, g), p_rgh; region)
+    driving = FaceJump(pface) + body
+    Ψ = Grad(driving; region, scheme=LeastSquares(), bcs=config.boundaries.p_rgh)
 
-    div_ϕ = Div(phif; mesh)
+    div_ϕ = bind!(region, div(phif))
     p_eqn = Equation(-Laplacian(m.rf, p_rgh) == -Source(div_ϕ.result);
         region, relaxation=nothing, correctors=algorithm.ncorrectors, grad=Ψ)
-    balanced = isnothing(p_eqn.method.correction) ? Δp + body : corrected(Ψ)
-    correction = something(p_eqn.method.correction, zero(TF))
+    corrects = !isnothing(p_eqn.method.correction)
 
+    ϕ_H = on_faces()
     Uface = bind!(region, face(U; buffer=Uf))
-    (; model, config, U, p, p_rgh, phif, mdotf, beta_flux, nueff=on_faces(), mueff, m, α_eqn, ∇alpha, alphaface, gradU, ∇p_rgh,
-        U_eqn, p_eqn, div_ϕ, Uface, jumps=(; pressure=Δp, body, balanced), correction,
-        body_flux=on_faces(), face_force=on_faces(), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
+    (; model, config, U, p, p_rgh, phif, ϕ_H, mdotf, beta_flux, nueff=on_faces(), mueff, m, α_eqn, ∇alpha, alphaface, gradU, pface,
+        U_eqn, p_eqn, corrects, div_ϕ, Uface, ∂J∂n=NormalGradient(corrects ? corrected(Ψ) : driving; region), ∂body∂n=NormalGradient(body; region),
+        added=@field((phif - ϕ_H)/max(m.rf, $(floatmin(float_type(mesh))))), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
 end
 derived!(solver::Bound{<:TwoPhasePISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
 # the mass flux and effective viscosity are made after the first alpha step, from the mixture of the new alpha
 function start!(solver::Bound{<:TwoPhasePISO})
-    (; phif, gradU, Uface, ∇alpha) = solver
+    (; phif, gradU, Uface, ∇alpha, pface) = solver
     grad!(∇alpha) # alphaf
+    interpolate!(pface)
     update_models!(solver, AfterPhase()) # the mixture of the start-up alpha, before the models that read it
     flux!(phif, Uface)
     foreach(ModelPhysics.diffusivity!, solver.models)
@@ -87,33 +83,26 @@ end
 
 # a PISO step of the mixture: `U` predicted with the forces on the faces, then `inner_loops` corrections with `p_rgh`
 function piso_step!(solver)
-    (; model, p, p_rgh, m, gradU, ∇p_rgh, U_eqn, p_eqn, jumps, face_force, force, reconstruction) = solver
-    isnothing(p_eqn.method.correction) || grad!(p_eqn.method.grad) # Ψ of this step's ρ, α and forces
-    face_term!(model.domain, face_force, jump_flux, jumps.balanced) # A_f ∂J/∂n
-    reconstruct!(reconstruction, force, face_force)
+    (; model, p, p_rgh, m, gradU, pface, U_eqn, p_eqn, corrects, ∂J∂n, force, reconstruction) = solver
+    corrects ? grad!(p_eqn.method.grad) : boundary_values!(pface) # of this step's ρ, α, forces and conditions
+    reconstruct!(reconstruction, force, ∂J∂n)
     solve!(U_eqn, -Source(force))
     eliminate!(m)
     foreach(_ -> correct_pressure!(solver), 1:solver.params.inner_loops)
 
     grad!(gradU) # read by the models and the next momentum solve; its face values are momentum.Uf
-    grad!(∇p_rgh) # p_rghf: face values of the step's p_rgh
+    interpolate!(pface)
     @. p = p_rgh + model.material.rho*model.flow.gh
 end
 
-# a corrector whose forces act on the faces with the pressure: U takes their reconstruction in the cells
+# a corrector whose forces act on the faces with the pressure: U takes in the cells what they add to the flux of H/a_P, per r_f
 function correct_pressure!(solver::Bound{<:TwoPhasePISO})
-    (; model, config, U, phif, m, p_eqn, div_ϕ, jumps, correction, body_flux, face_force, force, reconstruction) = solver
-    mesh, rf = model.domain, m.rf
-    flux!(phif, m)
-    face_term!(mesh, body_flux, jump_flux, jumps.body) # -r_f A_f ∂J/∂n of the body forces
-    @. body_flux = -body_flux*rf
-    @. phif = phif + body_flux
+    (; U, phif, ϕ_H, m, p_eqn, div_ϕ, ∂body∂n, added, force, reconstruction) = solver
+    flux!(ϕ_H, m)
+    @. phif = ϕ_H - m.rf*∂body∂n
     div!(div_ϕ)
     solve!(p_eqn; reference=solver.params.pref)
-    add_flux!(phif, p_eqn; fixed=config.boundaries.U)
-
-    face_term!(mesh, face_force, jump_flux, jumps.pressure) # the face force per r_f that made the flux
-    @. face_force = (body_flux - (face_force*rf + correction))/(rf + eps(eltype(rf.values)))
-    reconstruct!(reconstruction, force, face_force)
+    add_flux!(phif, p_eqn)
+    reconstruct!(reconstruction, force, added)
     @. U = m.H + m.r*force
 end

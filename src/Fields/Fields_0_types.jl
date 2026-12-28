@@ -155,9 +155,9 @@ KA.get_backend(v::AbstractVectorField) = KA.get_backend(v.x)
 """
     Pointwise(f, fields...)
 
-A scalar field defined pointwise, `p[i] = f(fields[1][i], fields[2][i], ...)`, evaluated where it is read
-(an equation's assembly, an interpolation) and never stored: the coefficient of a term that is a formula
-of other fields. `f` captures numbers only; every field it reads is in `fields`.
+A field defined pointwise, `p[i] = f(fields[1][i], fields[2][i], ...)`, evaluated where it is read
+(an equation's assembly, an interpolation) and never stored. [`@field`](@ref) makes one from a formula.
+`f` captures numbers only; every field it reads is in `fields`.
 """
 struct Pointwise{F,A<:Tuple} <: AbstractScalarField
     f::F
@@ -174,7 +174,7 @@ Pointwise(f, fields...) = Pointwise(f, fields)
 Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
 Base.length(p::Pointwise) = length(_carrier(p))
 # the first operand with a value per index (a constant has one)
-_carrier(p::Pointwise) = p.fields[findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields)]
+_carrier(p::Pointwise) = p.fields[something(findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields), 1)]
 
 # TENSORFIELD IMPLEMENTATION
 
@@ -248,6 +248,8 @@ value_type(f::ConstantVector) = typeof(f.x)
 value_type(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = value_type(f.values)
 value_type(f::Union{VectorField,FaceVectorField,NodeVectorField}) = value_type(f.x)
 value_type(f::AbstractTensorField) = value_type(f.xx)
+value_type(::AbstractField) = nothing # of a lazy field that does not state it
+value_type(p::Pointwise) = value_type(_carrier(p))
 
 # where the values of a field live, read by the writers and describe; face fields have no MeshLocation yet
 location(::AbstractField) = AtCell()
@@ -443,6 +445,7 @@ Adapt.adapt_structure(to, W::StateField) = StateField(map(f -> adapt(to, f), W.f
 
 Base.@propagate_inbounds Base.getindex(W::StateField, i::Integer) = map(f -> f[i], values(W.fields))
 Base.@propagate_inbounds Base.setindex!(W::StateField, w::Tuple, i::Integer) = (map((f, x) -> (f[i] = x; nothing), values(W.fields), w); W)
+Base.length(W::StateField) = length(first(W.fields))
 Base.zero(W::StateField) = StateField(map(zero, W.fields))
 Base.copyto!(a::StateField, b::StateField) = (foreach(copyto!, values(a.fields), values(b.fields)); a)
 parts(W::StateField) = _flat(map(parts, values(W.fields)))

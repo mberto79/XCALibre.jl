@@ -243,18 +243,23 @@ Solve.neighbour_sum(e::Equation, φ) = neighbour_sum(e.eqn, φ)
 Solve.rhs(e::Equation) = rhs(e.eqn)
 
 """
-    add_flux!(F, eqn; fixed=())
+    add_flux!(F, eqn)
 
 Adds to the face field `F` the flux of the unknown of the solved equation `eqn` out of the owner of each face, that of all
 its `Laplacian` and `Divergence` terms as the matrix balances them: the outward fluxes of a cell sum to its row of `A φ - b`,
 less sources. A non-orthogonal correction is the one last assembled. Where a condition lags the boundary value, the flux
-takes the change of the solve only on patches whose condition in `fixed`, those of the velocity for a pressure equation,
-leaves the flux free (`fixes_value`).
+takes the change of the solve only on patches whose condition of the `velocity` given to a pressure equation leaves the flux free
+(`fixes_value`).
 """
-function add_flux!(F, e::Equation; fixed=())
+function add_flux!(F, e::Equation)
     terms = map(unmarked, e.eqn.model.terms)
     foreach(_check_face_flux, terms)
-    g = (; terms, bcs=unconnected(e.bcs), fixed, previous=e.method.reference, e.clock.time, gDiff=mesh(e).face_gDiff)
+    _add_flux!(F, e, terms)
+end
+# that of its diffusion alone, in `F`
+diffusive_flux!(F, e::Equation) = (fill!(F.values, 0); _add_flux!(F, e, filter(t -> _kind(t) === :Laplacian, map(unmarked, e.eqn.model.terms))))
+function _add_flux!(F, e, terms)
+    g = (; terms, bcs=unconnected(e.bcs), e.method.fixed, previous=e.method.reference, e.clock.time, gDiff=mesh(e).face_gDiff)
     face_term!(mesh(e), F, with_solved_flux, F, g; boundary=true)
 end
 _check_face_flux(t) = nothing

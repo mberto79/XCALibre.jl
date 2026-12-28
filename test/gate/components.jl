@@ -115,8 +115,8 @@ MF.update!(::MF.Bound{Profile}) = nothing
     s = first(only(sim.interfaces).sides)
     T, y = Array(XCALibre.Discretise.patch_data(only(s.coupled).condition).other.T), [x[2] for x ∈ Array(SI.PatchView(SI.mesh(s.bound), s.faces).centres)]
     @test T ≈ 300 .+ 100y
-    average(T) = SI.surface_integral(sim.regions.a, :right, (f, data) -> T[data.owner[f]])/0.1
-    @test sim.components[1].model.skin.T ≈ average(sim[:a => :T]) rtol=1e-9
+    near = Array(sim[:a => :T].values)[Array(SI.mesh(s.bound).boundary_cellsID)[s.faces]] # equal faces
+    @test sim.components[1].model.skin.T ≈ sum(near)/length(near) rtol=1e-9
 end
 
 struct Heater <: AbstractComponent

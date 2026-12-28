@@ -128,7 +128,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `wall_shear_stress(:p, model, config)` | `wall_shear_stress(sim, :p)`: a `PatchField` of the traction with `values` and the mesh face range `faces` |
 | `stress_tensor(U, ν, νt, config)` | removed: form `-ν_eff (∇U + ∇Uᵀ)` from a gradient of `sim[:U]` if needed |
 | `owned_cells(v, mesh)` | `owned(mesh, v)` or `owned(region, φ)` |
-| `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim.region, sim[:φ])`, `volume_average(sim, :φ)` |
+| `volume_integral(φ, config)`, `volume_average(φ, config)` | `volume_integral(sim, :φ)`, `volume_average(sim, :φ)` |
 | `model.turbulence isa Laminar` | `sim.region.models.turbulence` |
 | `Output(format=OpenFOAM())` writes ASCII 3D fields | binary OpenFOAM (`format binary`), 2D meshes one cell thick, with `phi` and `uniform/time`; read it back with `initial = FromFile(dir)` or `restart = <iteration or time>` |
 | the MRF solver's polar output `Up` and zone `mask` | `monitors = (CylindricalVelocity(:U; axis, origin),)` writes `Up` (`sim[:Up]`); the cell groups are the binary VTK cell array `cellgroup` and OpenFOAM `cellZones` |

@@ -1,37 +1,36 @@
 export Probe
 
-struct Probe{P} <: AbstractMonitor
-    field::Symbol
+struct Probe{F,P} <: AbstractMonitor
+    field::F
     point::P
     function Probe(field::Union{Symbol,AbstractField}, point::Union{AbstractVector,Tuple})
         length(point) == 3 || throw(ArgumentError("Probe: the point has 3 coordinates, also in 2D; got $point"))
         p = Tuple(point)
-        new{typeof(p)}(_by_name(:Probe, field), p)
+        (f = _by_name(:Probe, field); new{typeof(f),typeof(p)}(f, p))
     end
 end
 """
-    Probe(field::Symbol, point; name="probe_<field>", format=CSV(), start=nothing, stop=nothing, every=Iterations(1))
+    Probe(field, point; name="probe_<field>", format=CSV(), start=nothing, stop=nothing, every=Iterations(1))
 
-The value of the field `field` (e.g. `:p`) in the cell whose centre is nearest `point` (3 coordinates, also in
+The value of the field `field`, a name (`:p`) or a formula of names, in the cell whose centre is nearest `point` (3 coordinates, also in
 2D), every `every` within the window `start` to `stop` (`AtIteration(n)`, `AtTime(t)` or `nothing`), written to
 `postProcessing/<name>.csv` (`format`: `CSV()`, `TXT()` or `TextTable()`). The cell is found when the simulation is
 built; on a distributed mesh the rank owning it samples the field and rank 0 writes the file.
 """
 Probe
 units(::Type{<:Probe}) = (point=SI.distance,)
-function setup(prb::Probe, (; region))
-    m = mesh(region)
-    index, best_centre = find_nearest_cell_index(Array(m.cell_centre), SVector{3,Float64}(prb.point...), m)
-    is_report_rank(m) && @info "Nearest cell centre located at $best_centre "
-    (; source=_source(prb, region), index)
+dependencies(m::Probe) = (φ=m.field,)
+function setup(m::Probe, (; region, φ))
+    check_cells(m, φ)
+    domain = mesh(region)
+    index, best_centre = find_nearest_cell_index(Array(domain.cell_centre), SVector{3,Float64}(m.point...), domain)
+    is_report_rank(domain) && @info "Nearest cell centre located at $best_centre "
+    (; index)
 end
-
-# only the rank owning the probed cell has index > 0; the others add zero to the sum over ranks
-_value_at(φ::ScalarField, i) = i > 0 ? @allowscalar(φ.values[i]) : zero(eltype(φ.values))
-row(m::Bound{<:Probe}) = _per_component(x -> allreduce(m.region, +, _value_at(x, m.index)), m.source)
-row_units(m::Bound{<:Probe}) = (d = field_units(m.region, m.params.field); _per_component(x -> d, m.source))
-_per_component(f, φ::ScalarField) = (f=f(φ),)
-_per_component(f, φ::VectorField) = (fx=f(φ.x), fy=f(φ.y), fz=f(φ.z))
+row(m::Bound{<:Probe}) = _per_component(value_in(m.region, m.φ, m.index))
+row_units(m::Bound{<:Probe}) = map(_ -> units_of(m.region, m.params.field), _per_component(value_like(m.φ)))
+_per_component(x::Number) = (f=x,)
+_per_component(x::StaticVector{3}) = (fx=x[1], fy=x[2], fz=x[3])
 
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.

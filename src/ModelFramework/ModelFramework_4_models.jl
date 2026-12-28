@@ -291,6 +291,7 @@ and implements:
 `XCALibre.Testing.test_model` checks a model; `docs/templates/model_template.jl` is a starting point.
 """
 abstract type AbstractModel end
+Base.broadcastable(m::AbstractModel) = Ref(m) # one for every index of a formula
 
 """
     fields(component)

@@ -276,7 +276,7 @@ if TB.name === :mpi
         dtc = TimeStepControl((ConvectiveCo(),), model; dt=sim.region.clock.dt)
         dtc.courant.read = true
         a = (halo=alloc(() -> exchange!(m, U)), U=alloc(() -> solve!(U_eqn, -∇p)), p=alloc(() -> solve!(p_eqn)),
-            flux=alloc(() -> add_flux!(flux, p_eqn; fixed=cfg.boundaries.U)),
+            flux=alloc(() -> add_flux!(flux, p_eqn)),
             courant=alloc(() -> update_time_step!(dtc, model, 2)))
         rank() == 0 && println("PERF ranks=$(nranks()) threads=$(Threads.nthreads()) rounds=$rounds ", a)
         # the measured solves did Krylov work

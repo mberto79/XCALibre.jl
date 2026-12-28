@@ -46,6 +46,12 @@ function start_afresh!(sim::Simulation)
     sim
 end
 
+# what the case declared of the fields of its flow, which no component does when it is bound
+function declare_flow!(region, r, algorithm)
+    owned = union((keys(fields(c)) for c ∈ (algorithm, region_models(r.models)...))...)
+    foreach(((n, spec),) -> n ∉ owned && haskey(r.fields, n) && (region.register.declared[n] = spec), r.register.declared)
+end
+
 """
     rebind!(sim, domain, map=nothing)
 
@@ -63,6 +69,7 @@ function rebind!(sim::Simulation, domain, map=nothing)
         "a new domain needs its fields mapped from the old one, which is not supported yet"))
     map === nothing || throw(MeshChangeError(:rebind!, "field maps are not supported yet"))
     region = Region(r.name, domain, r.clock, r.fields, r.numerics, r.models; r.scheme, values=physics_values(r.models))
+    declare_flow!(region, r, run.algorithm.params)
     solver, log = _bind(region, run.algorithm.params, run.options, run.launch, last(marching(sim.time, pseudo_time(run.algorithm.params))))
     log = RunLog(run.log, getfield(log, :equations))
     restore_state!(solver.dt_control, checkpoint_state(run.algorithm.dt_control)) # not the clock's landed step

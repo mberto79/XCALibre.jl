@@ -264,7 +264,7 @@ CPU_RUN && @testset "components() lists the kinds of every extension point; ever
             d.contract === nothing || T === CrankNicolson || @test all(r -> r.defined, d.contract.required)
         end
     end
-    @test describe(AbstractAlgorithm).contract.required == [:setup, :iterate!, :built_on]
+    @test describe(AbstractAlgorithm).contract.required == [:iterate!, :built_on]
     @test SIMPLE ∈ describe(AbstractAlgorithm).kinds && describe(SIMPLE).defaults.ncorrectors == SIMPLE().ncorrectors
     @test [r.name for r ∈ describe(ConvectiveCo).contract.required if r.defined] == [:courant_rate!]
     d = describe(algorithm_template.SweptConduction) # a kind outside the package

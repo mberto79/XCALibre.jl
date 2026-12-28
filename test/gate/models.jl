@@ -363,7 +363,7 @@ if TB.name === :cpu
     end
 
     @testset "every built-in source passes test_source" begin
-        for (src, field, case) ∈ ((LinearSource(0, -cross_matrix(SVector(0.0, 0.0, 2.0))), :U, nothing), # of a rotating zone
+        for (src, field, case) ∈ ((LinearSource(0, -XCALibre.Fields.cross_matrix(SVector(0.0, 0.0, 2.0))), :U, nothing), # of a rotating zone
                 (LinearSource(@field(-(XCALibre.ModelPhysics.Frame(SVector(0.0, 0.0, 2.0), SVector(0.0, 0.0, 0.0))(:centre)⋅grad(:p))), 0), :T, () -> compressible(TB; iterations=4)),
                 (LinearSource(@field(:U⋅grad(:T)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
@@ -440,7 +440,7 @@ if TB.name === :cpu
 
     @testset "KOmegaLKE: the diffusivity of each equation, in the cells and by the conditions at the faces" begin
         sim, rans = lke_setup(KOmegaLKE(Tu=0.01))
-        XCALibre.ModelFramework.update!(rans)
+        foreach(f -> f(rans), (MF.start!, MF.update!))
         (; nu, k, kl, ω) = LKE
         diffusivity(n) = MA.refresh_reads!(sim.region, XCALibre.Equations.find_term(Laplacian, solved(sim, n)).flux)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)

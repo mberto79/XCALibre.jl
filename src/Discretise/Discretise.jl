@@ -24,7 +24,7 @@ using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: ddt_diagonal, ddt_source, new_volume, old_volume, old_sum, stage_value
 using XCALibre.ModelFramework: Stored, Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name, turned_pairs
 import XCALibre.ModelFramework: units, to_si, source_field
-import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, reads, fields,
+import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, fields,
     begin_step!, source
 # # using XCALibre.Energy
 

@@ -229,7 +229,7 @@ send_initial!(s, other::InterfaceSide) = _send!(s, other, cells_on_patch, 1.0)
 # each value moves the fraction `relax` of the way to its new one; a flux of the balance is not relaxed
 function _send!(s, to::InterfaceSide, on_patch, relax)
     foreach(s.coupled, to.coupled) do c, d
-        side_values!(c, s.geometry)
+        side_values!(c, s.geometry, s.bound.clock.time)
         received = values(patch_data(d.condition).other)
         relaxed!(received, relax) do
             map_faces!((received..., d.flux_other), (values(c.out)..., c.flux), to.map)
@@ -245,12 +245,12 @@ function relaxed!(f, xs, relax)
     foreach((x, x₀) -> isempty(x) || (r = eltype(x)(relax); x .= x₀ .+ r.*(x .- x₀)), xs, old)
 end
 
-function side_values!((; condition, out, flux, scale), mesh)
+function side_values!((; condition, out, flux, scale), mesh, time)
     (; faces, boundary_cellsID) = mesh
     i0 = first(patch_faces(condition)) - 1
     isempty(flux) || foreach_face(flux) do i
         (; law, side) = condition
-        here = Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), nothing)
+        here = Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time)
         _set_each!(values(out), values(sent(law, side, here)), i)
         isnothing(flux_name(law, side)) && return nothing
         flux[i] = coupled_flux(law, side, here)
@@ -327,17 +327,18 @@ _defines(f, law) = which(f, Tuple{typeof(law),Any,Any}) !== which(f, Tuple{Any,A
 
 function linearise!(x::ImplicitExchange)
     (; side, index, slope, beyond, here) = x
-    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, side.geometry)
-    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, side.other.geometry)
+    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, side)
+    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, side.other)
     map_faces!(here, beyond, side.map)
     slope .*= here
 end
-function _exchange_part!(f, to, condition, (; faces, boundary_cellsID))
+function _exchange_part!(f, to, condition, s)
+    (; faces, boundary_cellsID), time = s.geometry, s.bound.clock.time
     i0 = first(patch_faces(condition)) - 1
     isempty(to) || foreach_face(to) do i
         (; law, side) = condition
         face = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i)
-        to[i] = f(implicit_exchange(law, side, Here(face, patch_data(condition), nothing)), face)
+        to[i] = f(implicit_exchange(law, side, Here(face, patch_data(condition), time)), face)
     end
 end
 

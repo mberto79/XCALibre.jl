@@ -312,12 +312,12 @@ The fields and named values a model or algorithm owns, as `(name = FieldSpec(...
 fields(component) = (;)
 
 """
-    dependencies(component)
+    dependencies(law)
 
-The fields the point function of a source, a boundary condition or a law reads, by name: `(:U, :rho)`, or `(Uf = :U, ...)` to read one under
-another name, `(gT = grad(:T),)` for the cell gradient of a field, bound once and shared with every reader. Define it on the type, or on the instance when the inputs depend on parameters. Default none.
+The fields a law of a material property takes, by name and in the order of its arguments: `(:T,)`. Define it on the type, or on the instance when they
+depend on parameters. Default none.
 """
-dependencies(component) = dependencies(typeof(component))
+dependencies(law) = dependencies(typeof(law))
 dependencies(::Type) = ()
 
 """
@@ -518,10 +518,6 @@ of which binding warns otherwise. Default none.
 """
 lagged(model) = ()
 
-# the dependencies of a component as `local name = registry name`
-reads(component) = _pairs(dependencies(component))
-_pairs(d::NamedTuple) = d
-_pairs(d::Tuple) = NamedTuple{d}(d)
 
 # NEW SECTION: modifiers
 

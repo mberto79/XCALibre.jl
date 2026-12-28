@@ -47,7 +47,7 @@ function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
     s, ρP = Production(model.material.rho, ScalarField(m)), ScalarField(m)
-    D.cell_sources!((s,), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
+    D.cell_sources!((s,), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m, 0.0)
     ρP .= source_field(s)
     gather_cells(tb, m, ρP.values)
 end
@@ -77,7 +77,7 @@ end
     @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = bind_patches((nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).nut
-    cell_values!(m, nut, wf_data(m, model, (nut=mbcs,)).nut)
+    cell_values!(m, nut, wf_data(m, model, (nut=mbcs,)).nut, 0.0)
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 

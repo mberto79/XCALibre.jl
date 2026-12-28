@@ -111,7 +111,7 @@ function _after_store!(r, φ)
     φ isa ScalarField || return nothing
     n = Simulate.registered_name(r, φ)
     bcs = isnothing(n) ? nothing : _own_conditions(r, n)
-    bcs isa Tuple && any(Discretise.has_cell_value, bcs) && cell_values!(mesh(r), φ, refresh_reads!(r, bcs))
+    bcs isa Tuple && any(Discretise.has_cell_value, bcs) && cell_values!(mesh(r), φ, refresh_reads!(r, bcs), r.clock.time)
     nothing
 end
 _own_conditions(r, n) = (b = Simulate.region_boundaries(r); b isa NamedTuple ? get(b, n, nothing) : nothing)

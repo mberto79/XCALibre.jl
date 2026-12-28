@@ -343,27 +343,27 @@ _gather(hook, t::Tuple) = has_hook(hook, first(t)) ? patch_data(first(t)).gather
 
 # sums of the hook over the patches in BC order, the faces of a cell in face order; then each cell with a
 # contribution takes the average; returns whether any BC has the hook
-function cell_average!(values, hook, BCs::Tuple, mesh)
+function cell_average!(values, hook, BCs::Tuple, mesh, time)
     g = _gather(hook, BCs)
     g === nothing && return false
     (; sums, counts) = g
     _each_hook(bc -> _clear!(sums, counts, patch_cell_table(bc).cells), hook, BCs)
-    _each_hook(bc -> _gather!(sums, counts, hook, bc, mesh), hook, BCs)
+    _each_hook(bc -> _gather!(sums, counts, hook, bc, mesh, time), hook, BCs)
     _each_hook(bc -> _average!(values, sums, counts, bc, mesh), hook, BCs)
     true
 end
-cell_average!(values, hook, BCs, mesh) = false
+cell_average!(values, hook, BCs, mesh, time) = false
 
 _clear!(sums, counts, cells) = foreach_cell(cells) do j
     @inbounds sums[cells[j]], counts[cells[j]] = zero(eltype(sums)), zero(eltype(counts))
 end
 
-function _gather!(sums, counts, hook, bc, mesh)
+function _gather!(sums, counts, hook, bc, mesh, time)
     n = length(patch_cell_table(bc).cells)
-    n == 0 || launch!(_gather_hook!, n, sums, counts, hook, bc, mesh.faces)
+    n == 0 || launch!(_gather_hook!, n, sums, counts, hook, bc, mesh.faces, time)
 end
 
-@kernel function _gather_hook!(sums, counts, hook, bc, faces)
+@kernel function _gather_hook!(sums, counts, hook, bc, faces, time)
     j = @index(Global)
     @inbounds begin
         table = patch_cell_table(bc)
@@ -371,7 +371,7 @@ end
         start = first(patch_faces(bc))
         for k ∈ table.ranges[j]
             fID = table.faces[k]
-            v = cell_hook(hook, bc, Here(BoundaryFace(faces, fID, cID, fID - start + 1), patch_data(bc), nothing))
+            v = cell_hook(hook, bc, Here(BoundaryFace(faces, fID, cID, fID - start + 1), patch_data(bc), time))
             if v !== nothing
                 sums[cID] += v
                 counts[cID] += one(eltype(counts))
@@ -407,23 +407,23 @@ end
 check_cell_sources(bcs, sources, mesh, name) = nothing
 
 # the source fields of `sources` that BCs set in their cells, before assembly
-cell_sources!(sources::Tuple, BCs, mesh) = _each(s -> _cell_source!(s, BCs, mesh), sources)
-_cell_source!(s::Source, BCs, mesh) = nothing
-_cell_source!(s::AbstractSourceTerm, BCs, mesh) = (cell_average!(s.field.values, SourceHook(s), BCs, mesh); nothing)
-_cell_source!(s, BCs, mesh) = nothing
+cell_sources!(sources::Tuple, BCs, mesh, time) = _each(s -> _cell_source!(s, BCs, mesh, time), sources)
+_cell_source!(s::Source, BCs, mesh, time) = nothing
+_cell_source!(s::AbstractSourceTerm, BCs, mesh, time) = (cell_average!(s.field.values, SourceHook(s), BCs, mesh, time); nothing)
+_cell_source!(s, BCs, mesh, time) = nothing
 
 # rows of the cells BCs constrain: zero off-diagonals, unit diagonal, the averaged value on the right
-function cell_constraints!(eqn, BCs::Tuple, mesh)
+function cell_constraints!(eqn, BCs::Tuple, mesh, time)
     _gather(ConstraintHook(), BCs) === nothing && return nothing
     A, b = _A(eqn), _b(eqn, nothing)
     _each_hook(ConstraintHook(), BCs) do bc
         isempty(patch_faces(bc)) || launch!(_fix_row!, length(patch_faces(bc)),
             _rowptr(A), _nzval(A), eqn.equation.diag_nz, b, mesh.boundary_cellsID, first(patch_faces(bc)))
     end
-    cell_average!(b, ConstraintHook(), BCs, mesh)
+    cell_average!(b, ConstraintHook(), BCs, mesh, time)
     nothing
 end
-cell_constraints!(eqn, BCs, mesh) = nothing
+cell_constraints!(eqn, BCs, mesh, time) = nothing
 
 # every face of a cell writes the same row
 @kernel function _fix_row!(rowptr, nzval, diag_nz, b, boundary_cellsID, start)

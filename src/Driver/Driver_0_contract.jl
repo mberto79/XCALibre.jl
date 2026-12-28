@@ -32,7 +32,7 @@ default_schemes(component) = (;)
 The equations of one outer pass of the algorithm. Required.
 """
 iterate!(solver::Bound) = throw(MissingMethodError(:iterate!, typeof(solver.params),
-    "Define `iterate!(solver::Bound{<:$(nameof(typeof(solver.params)))})`."))
+    "Define `@maths function iterate!((; U, p)::$(nameof(typeof(solver.params))))`, with the names it uses."))
 
 """
     built_on(::Type{<:AbstractAlgorithm})
@@ -92,15 +92,17 @@ end
 function updated!(m)
     all_current!(m.region)
     update!(m)
-    is_maths(update!, typeof(unwrapped(m.params))) || _changed!(m)
+    marked(update!, m) || _changed!(m)
     derived!(m)
     nothing
 end
+# is_maths reads the method tables: once per simulation
+marked(f, b::Bound) = (T = typeof(unwrapped(b.params)); get!(() -> is_maths(f, T), b.region.cache, (is_maths, f, T))::Bool)
 # a function not marked @maths may have written any field of its own
 _changed!(m) = foreach(x -> x isa AbstractField && Fields.wrote!(x), values(getfield(m, :parts)))
 function iterated!(solver)
     iterate!(solver)
-    solver.params isa ModelLoop || is_maths(iterate!, typeof(solver.params)) || (_changed!(solver); foreach(x -> x isa AbstractField && Fields.wrote!(x), values(solver.region.fields)))
+    solver.params isa ModelLoop || marked(iterate!, solver) || (_changed!(solver); foreach(x -> x isa AbstractField && Fields.wrote!(x), values(solver.region.fields)))
 end
 
 first_pass(solver::Bound) = first_pass(solver.region)

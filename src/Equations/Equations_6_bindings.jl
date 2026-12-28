@@ -3,7 +3,7 @@ export grad
 """
     grad(name::Symbol; limited=true)
 
-The gradient of the cell field of that name, in a formula of names, a feature or what a source reads (`dependencies(::Type{<:MySource}) = (gT = grad(:T),)`), with the gradient
+The gradient of the cell field of that name, in a formula of names or a feature, with the gradient
 scheme, limiter and conditions of the field; `limited=false`: without the limiter. In a function marked [`@maths`](@ref) it is `grad(φ)`, of a field or a formula.
 """
 grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited)

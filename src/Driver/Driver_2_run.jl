@@ -277,7 +277,7 @@ function _bind(region, algorithm, options, launch, mode)
     warn_lagged_reads(algorithm, models)
     _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
-    check_settings(region.numerics, filter(e -> e isa Equation, region.equations))
+    check_settings(region.numerics, filter(e -> e isa Equation, region.equations), keys(region.default_schemes))
     solver = Bound(algorithm, (; parts..., models), region, cache)
     steps(region) && foreach(e -> e isa Equation && step_quantities!(region.history, e), solved)
     dt_control = steps(region) ? _launched(() -> time_step_control(solver, mode), launch) : nothing
@@ -293,9 +293,9 @@ function flux_restart_data!(region)
 end
 
 # every entry of the case has an effect; a region bound without a configuration has none
-check_settings(::Nothing, equations) = nothing
-function check_settings((; schemes, solvers), equations)
-    foreach(s -> check_read(s, [e.name for e ∈ equations]), (schemes, solvers))
+check_settings(::Nothing, equations, others) = nothing
+function check_settings((; schemes, solvers), equations, others)
+    foreach((s, known) -> check_read(s, [e.name for e ∈ equations], known), (schemes, solvers), (others, ()))
     foreach(e -> _warn_unused(own_entry(schemes, e.name), e), equations)
 end
 # a convection scheme that no term of its equation takes

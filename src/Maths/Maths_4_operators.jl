@@ -4,9 +4,10 @@
     grad(φ)
 
 The gradient of a field or formula in the cells, with the schemes and conditions of the field: `∇φ` of a scalar, `G[a, b] = ∂U_a/∂x_b` of a vector. At a face,
-the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces.
+the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`.
 """
-function apply(self, ::typeof(grad), φ; beside=false, kw...)
+function apply(self, ::typeof(grad), φ; beside=false, like=nothing, kw...)
+    isnothing(like) || return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), true), self.region, :gradient, φ, like).result
     beside === false && return gradient(self.region, _done(φ); kw...).result
     apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), beside))
 end
@@ -75,6 +76,13 @@ function apply(self, ::typeof(convected), φ, ϕ; boundary=nothing)
     end
     made_by!(() -> interpolate!(v), r, v.result, φ, ϕ, v.grad, v.bcs)
 end
+
+"""
+    at_faces(x)
+
+The formula `x` at the faces, from the face values of each field in it, for an operator that takes a formula as it is.
+"""
+apply(self, ::typeof(at_faces), x) = at_faces(self.region, _done(x))
 
 """
     upwind(φ, ϕ)

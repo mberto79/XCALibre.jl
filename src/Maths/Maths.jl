@@ -30,7 +30,7 @@ import XCALibre.ModelFramework: dependencies
 
 import Statistics: mean
 
-export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources, solve_with_pressure!
+export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources, solve_with_pressure!, at_faces
 
 include("Maths_1_current.jl")
 include("Maths_2_formulas.jl")

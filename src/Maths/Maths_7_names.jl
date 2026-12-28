@@ -36,7 +36,7 @@ function find_name(component, r, S::Symbol)
     own && !isnothing(getfield(p, S)) && return Some(_in_values(r, getfield(p, S)))
     n = ModelFramework.scoped_name(component, S)
     φ = Simulate.lookup(r, n)
-    isnothing(φ) || return Some(_field_named(φ))
+    isnothing(φ) || return Some(_field_named(r, n, φ))
     S === :Δt && return Some(Live(StepSize(r.clock), typeof(r.clock.dt)))
     S === :time && return Some(Live(TimeNow(r.clock), typeof(r.clock.time)))
     if domain(r) isa AbstractMesh
@@ -67,7 +67,8 @@ function geometry(r, ::Val{:delta})
     isempty(m.connections) ? m.faces.delta : made_with_geometry(δ -> Calculate.cell_distance!(δ, m), r, :delta; F=FaceScalarField)
 end
 _part(models, S) = hasproperty(models, S) ? params(getproperty(models, S)) : nothing
-_field_named(φ) = φ isa NamedValue ? Live(φ) : φ
+# the values at the faces that the framework keeps current, by the name of their field (`Uf`)
+_field_named(r, n, φ) = (s = _spec(r, n); s isa FieldSpec && !isnothing(s.of) ? at_faces(r, Simulate.lookup(r, s.of)) : φ isa NamedValue ? Live(φ) : φ)
 _in_values(r, x) = x
 _in_values(r, x::AbstractFloat) = value_type(mesh(r))(x)
 _in_values(r, x::StaticArray{<:Any,<:AbstractFloat}) = value_type(mesh(r)).(x)

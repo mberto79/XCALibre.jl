@@ -453,6 +453,7 @@ Adapt.adapt_structure(to, W::StateField) = StateField(map(f -> adapt(to, f), W.f
 
 Base.@propagate_inbounds Base.getindex(W::StateField, i::Integer) = map(f -> f[i], values(W.fields))
 Base.@propagate_inbounds Base.setindex!(W::StateField, w::Tuple, i::Integer) = (map((f, x) -> (f[i] = x; nothing), values(W.fields), w); W)
+wrote!(W::StateField; ghosts=true) = foreach(φ -> wrote!(φ; ghosts), values(W.fields))
 Base.length(W::StateField) = length(first(W.fields))
 Base.zero(W::StateField) = StateField(map(zero, W.fields))
 Base.copyto!(a::StateField, b::StateField) = (foreach(copyto!, values(a.fields), values(b.fields)); a)

@@ -18,7 +18,7 @@ function courant_rate!(rate, (; diffusivity, gas)::AcousticCo, model)
     end
 end
 
-# NEW SECTION: Setup and main solver loop
+# NEW SECTION: the algorithm
 
 """
     Godunov(; flux=Rusanov(), reconstruction=Upwind(), pseudo_time=LocalTimeStepping())
@@ -49,106 +49,53 @@ closes_pass(::Type{<:Godunov}) = true
 supports(::Type{<:Godunov}, ::Union{BDF2,MultistageScheme}) = true
 supports(::Type{<:Godunov}, s::AbstractIntegrator) = time_accurate(s)
 pseudo_time(a::Godunov) = a.pseudo_time
-courant_criteria(s::Bound{<:Godunov}) = (AcousticCo(s.diffusivity, s.gas.law),)
+fields(::Godunov) = (rhoU=work_field(VectorField; units=SI.mass_flux/SI.area, restart=true),) # not bitwise that of ρ and U
+default_schemes(::Godunov) = (p=Schemes(),) # of the gradients that the reconstruction reads
+@maths courant_criteria((; nu, nut, gamma, Pr, Pr_t, material, U)::Godunov) =
+    (AcousticCo(max(nu + nut, gamma*(nu/Pr + nut/Pr_t)), once(PerfectGas, value_type(U), material)),)
 
-# ∂W/∂t + ∇⋅F(W) - ∇⋅Fv(W) = S of the conserved state W = (ρ, ρU, ρE)
-function setup(algorithm::Godunov, state)
-    (; model, config, region) = state
-    (; schemes, boundaries) = config
-    (; U, p, Uf, pf) = model.flow
-    (; rho, rhof, nu, gamma) = model.material
-    (; T, Tf, rhoE, kappaf) = model.energy
-    mesh = model.domain
-    TF = value_type(mesh)
-    law = PerfectGas(TF, params(model.material))
-    g = checked_gravity(mesh, ModelPhysics.gravity(params(model.flow)))
-    gravity = isnothing(g) ? nothing : SVector{3,TF}(g)
-
-    gradU = velocity_gradient(region, model.flow) # the turbulence model's ∇U
-    gradT = Grad(T, schemes.T; region, bcs=boundaries.T, buffer=Tf)
-    # read by the reconstruction alone; ρ has no schemes and takes p's
-    p_schemes = schemes.p
-    gradRho, gradP = isempty(requires(algorithm.reconstruction)) ? (nothing, nothing) :
-        (Grad(rho, p_schemes; region, bcs=(), buffer=rhof), Grad(p, p_schemes; region, bcs=boundaries.p, buffer=pf))
-    pface, rhoface = bind!(region, face(p; buffer=pf)), bind!(region, face(rho; buffer=rhof))
-    nueff = FaceScalarField(mesh)
-
-    W = StateField((; rho, rhoU=VectorField(mesh), rhoE))
-    gas = (; rho, U, p, T, Uf, gradRho, gradU, gradP, gradT, law, gravity, centre=mesh.cells.centre)
-    F, Fv = InviscidFlux(algorithm.flux, gas), ViscousFlux(@field(rhof*nueff), kappaf, gas)
-    W_eqn = Equation(Time(W) + Divergence(F, W; scheme=algorithm.reconstruction) - Divergence(Fv, W) == weight_of(gravity, rho, U);
-        region, bounds=(; rho=(eps(TF), typemax(TF))))
-
-    # the conserved state the stages advance; the primitives are derived from it (rebuilt from them, not bitwise)
-    restart_data!(region, :rhoU, W.fields.rhoU)
-    # the end of a step computes them for the next
-    gradients = filter(!isnothing, (; gradU, gradT, gradRho, gradP))
-    foreach(((n, f),) -> restart_data!(region, n, f), pairs((; map(∇ -> ∇.result, gradients)..., nueff, kappa_eff=kappaf)))
-    Pr, Pr_t = TF(model.material.Pr[1]), TF(params(model.energy).Pr_t)
-    alphat = eddy_diffusivity(region, model.turbulence.nutf, model.material.Pr, Pr_t)
-    diffusivity = @field max(nu + model.turbulence.nut, gamma*(nu/Pr + model.turbulence.nut/Pr_t))
-    (; model, config, W, primitives=StateField((; U, p, T)), W_eqn, gas, gradU, gradT, gradRho, gradP, pface, rhoface, nueff, alphat, diffusivity)
-end
-weight_of(::Nothing, rho, U) = 0
-weight_of(g, rho, U) = Source((; rhoU=@field(rho*g), rhoE=weight_power(g, rho, U)))
-
-# effective viscosity, and thermal conductivity ρ cₚ(ν/Pr + α_t)
-function derived!((; model, nueff, alphat, gas)::Bound{<:Godunov})
-    (; rhof, nuf, gammaf, Pr) = model.material
-    (; kappaf) = model.energy
-    (; R) = gas.law
-    update_nueff!(nueff, nuf, model.turbulence)
-    eddy_diffusivity!(alphat)
-    @. kappaf = rhof*heat_capacity(gammaf, R)*(nuf/Pr + alphat.result)
-    nothing
-end
-@inline heat_capacity(γ, R) = γ/(γ - 1)*R
-
-# conserved state, face fields, gradients and viscous coefficients from the primitive fields
-function start!(solver::Bound{<:Godunov})
-    (; model, W, gas) = solver
-    (; U, p, T, law) = gas
-    @. W = conserved(law, gas_state(law, density(law, p, T), U, p))
-    interpolate!(solver.rhoface)
-    derived!(material(solver))
-    derived!(solver) # the temperature of a wall that takes a heat flux reads the conductivity
-    gradients!(solver)
+# ∂W/∂t + ∇⋅F(W) - ∇⋅Fᵥ(W) = S of the conserved state W = (ρ, ρU, ρE)
+@maths function state_equation((; rho, rhoU, rhoE, U, p, T, Uf, nu, nut, kappaf, centre, gravity, material, flux, reconstruction, self)::Godunov)
+    law = once(PerfectGas, value_type(U), material)
+    g = isnothing(gravity) ? nothing : once(checked_gravity, mesh(self.region), gravity)
+    limited = !isempty(requires(reconstruction)) # it reads ∇ρ and ∇p, with the schemes of p
+    gas = (; rho, U, p, T, Uf, gradRho=limited ? grad(rho; like=p) : nothing, gradU=grad(U), gradP=limited ? grad(p) : nothing, gradT=grad(T), law, gravity=g, centre)
+    F, Fᵥ = InviscidFlux(flux, gas), ViscousFlux(at_faces(rho*(nu + nut)), kappaf, gas)
+    S = isnothing(g) ? 0 : Source((; rhoU=rho*g, rhoE=rho*(U ⋅ g)))
+    W = StateField((; rho, rhoU, rhoE))
+    Time(W) + Divergence(F, W; scheme=reconstruction) - Divergence(Fᵥ, W) == S
 end
 
-iterate!(solver::Bound{<:Godunov}) = advance_state!(solver, solver.region.scheme)
-function advance_state!(solver, ::AbstractIntegrator)
-    advance!(() -> (gas_state!(solver); derived!(solver)), solver.W_eqn; dt=cell_time_step(solver.dt_control, solver.region.clock))
-    gas_state!(solver)
+@maths function start!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
+    law = once(PerfectGas, value_type(U), material)
+    (rho, rhoU, rhoE) .= conserved.(law, density.(law, p, T), U, p)
+    transport!(self)
 end
 
-# a linearised solve of W at the time of the step or stage
-function advance_state!(solver, ::TimeScheme)
-    if first_pass(solver) # the conditions are of another time than the last solve's, the state of another try of the step
-        gas_state!(solver)
-        foreach(derived!, solver.models)
-        derived!(solver)
-    end
-    solve!(solver.W_eqn)
-    gas_state!(solver)
-end
-
-# the primitives, properties, face values and gradients of the conserved state
-function gas_state!(solver)
-    (; W, primitives, gas) = solver
-    @. primitives = primitive(gas.law, W, gas.T)
-    derived!(material(solver))
-    gradients!(solver)
-end
-
-# the face values and gradients of the primitives, those the reconstruction reads among them, and the mass flux
-function gradients!((; model, gradU, gradT, gradRho, gradP, pface, rhoface))
-    if isnothing(gradP)
-        interpolate!(rhoface)
-        grad!((gradU, gradT))
-        interpolate!(pface) # a total pressure reads Uf
+@maths function iterate!((; rho, self)::Godunov)
+    positive = (; rho=(eps(value_type(rho)), typemax(value_type(rho))))
+    W_eqn = state_equation(self)
+    if self.region.scheme isa AbstractIntegrator
+        advance!(W_eqn; bounds=positive, dt=cell_step(self)) do
+            primitives!(self)
+        end
     else
-        grad!((gradRho, gradU, gradP, gradT)) # rhof first: the condition of a mass flow reads it
+        first_pass(self) && primitives!(self) # that of another try of the step
+        solve!(W_eqn; bounds=positive)
     end
-    (; mdotf, Uf), (; rhof), (; area, normal) = model.flow, model.material, model.domain.faces
-    @. mdotf = rhof*(Uf ⋅ (area*normal))
+    primitives!(self)
+end
+# of each cell under a pseudo time
+cell_step(self) = hasproperty(self, :dt_control) ? cell_time_step(self.dt_control, self.region.clock) : nothing
+
+# velocity, pressure and temperature of the conserved state, then what follows from them at the faces
+@maths function primitives!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
+    (U, p, T) .= primitive.(once(PerfectGas, value_type(U), material), rho, rhoU, rhoE, T)
+    transport!(self)
+end
+# the mass flux and the conductivity ρcₚ(ν/Pr + α_t)
+@maths function transport!((; U, rho, rhof, mdotf, nu, nut, gamma, R, Pr, Pr_t, kappaf, normal, area)::Godunov)
+    rhof .= mean(rho)
+    mdotf .= rho*(U ⋅ normal)*area
+    kappaf .= rho*(gamma/(gamma - 1)*R)*(nu/Pr + eddy_diffusivity(nut, Pr; Pr_t))
 end

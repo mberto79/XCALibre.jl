@@ -57,6 +57,7 @@ PerfectGas(T, m::IdealGas) = PerfectGas(in_precision(T, cv(m)), T(_R(m)), _refer
 # a state of the gas, its conserved form (ρ, ρU, ρE) and Euler flux
 @inline gas_state(gas, ρ, U, p) = (; ρ, U, p, T=p/(ρ*gas.R))
 @inline total_energy(gas, (; ρ, U, T)) = ρ*(internal_energy(gas, T) + U⋅U/2)
+@inline conserved(gas::PerfectGas, ρ, U, p) = conserved(gas, gas_state(gas, ρ, U, p))
 @inline conserved(gas::PerfectGas, w) = (w.ρ, w.ρ*w.U, total_energy(gas, w))
 @inline wave_speed(gas::PerfectGas, (; U, T), n) = abs(U ⋅ n) + sound_speed(gas, T)
 @inline function physical_flux(gas::PerfectGas, w, n)

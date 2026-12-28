@@ -88,6 +88,8 @@ function store!(self, φ::AbstractField, x)
     _after_store!(self.region, φ)
     φ
 end
+# several fields from one function of the point
+store!(self, φs::Tuple{Vararg{AbstractField}}, x) = (store!(self, StateField(NamedTuple{ntuple(k -> Symbol(:_, k), length(φs))}(φs)), x); φs)
 store!(self, φ, x) = φ isa AbstractArray ? (φ .= _done(x)) : throw(ArgumentError("`.=` stores into a field, and this is $(_kind_of(φ)): name a new quantity with `=`"))
 _kind_of(φ) = φ isa Number ? "a number" : "a $(nameof(typeof(φ)))"
 _on_the(self, φ, x) = (x = _of_values(x); _at_the_faces(φ) ? at_faces(self.region, x) : x)

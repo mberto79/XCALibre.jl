@@ -38,7 +38,7 @@ using XCALibre.Maths
 using XCALibre.ModelPhysics: eddy_diffusivity
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
-using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, wall_friction, wall_share, momentum_factor
+using XCALibre.ModelPhysics: dynamic_viscosity, sound_speed, density, PerfectGas, gas_state, primitive, conserved,  wall_friction, wall_share, momentum_factor
 using XCALibre.IOFormats
 using XCALibre.Postprocess
 using XCALibre.ReferenceFrames
@@ -66,7 +66,7 @@ include("Solvers_0_buoyancy.jl")
 include("Solvers_0_incompressible.jl")
 include("Solvers_1_HeatConduction.jl")
 include("Solvers_2_CPISO.jl")
-# include("Solvers_4_Godunov.jl")
+include("Solvers_4_Godunov.jl")
 include("stubs.jl")
 include("Solvers_6_potential_flow.jl")
 # include("Solvers_2_Film.jl")

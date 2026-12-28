@@ -222,9 +222,10 @@ end
 # a region of a case for the driver: its inputs in SI, its conditions bound, those of the interfaces on its `sides` among
 # them, its initial values applied, its algorithm set up
 function bind_region(name, model, given::Configuration, clock, sides; time, output, options, launch)
-    algorithm = to_si(given.algorithm, nothing, "the algorithm")
+    in_si(a) = to_si(a, nothing, "the algorithm")
+    algorithm = in_si(given.algorithm)
     check_physics(model, time)
-    algorithm = something(algorithm, default_algorithm(model, time), Some(nothing))
+    algorithm = something(algorithm, in_si(default_algorithm(model, time)), Some(nothing))
     algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
         "$(lowercase(string(nameof(typeof(time))))) case: give `Configuration(algorithm=...)`"))
     check_algorithm(model, algorithm, time)

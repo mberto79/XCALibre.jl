@@ -69,13 +69,11 @@ function _divergence_with(r, ϕ, φ, K)
     g = isempty(Discretise.requires(s.divergence)) ? nothing : _cached(() -> GradientTogether(φ, K, s, conditions(r, φ); region=r), r, :together, φ, K)
     isnothing(g) || made_by!(() -> grad!(g), r, g.φ.result, φ, K, g.φ.bcs)
     Kf = _cached(r, :carried_with, ϕ, φ, K) do
-        FaceView(K, isnothing(g) ? s.divergence : TogetherScheme(s.divergence, g); region=r, bcs=conditions_with(r, K), flux=ϕ)
+        FaceView(K, isnothing(g) ? s.divergence : TogetherScheme(s.divergence, g); region=r, bcs=conditions(r, K), flux=ϕ)
     end
     made_by!(() -> interpolate!(Kf), r, Kf.result, K, ϕ, Kf.bcs, isnothing(g) ? nothing : g.φ.result)
     isnothing(g) ? Divergence(ϕ, φ) : Divergence(s.divergence, ϕ, φ, g.φ.result), Kf.result
 end
-# the boundary values of a stored formula are those of the formula
-conditions_with(r, K) = (m = maker(K); isnothing(m) ? conditions(r, K) : at_faces(r, get(r.cache, (:formula, K), K)))
 
 # NEW SECTION: an equation solved
 

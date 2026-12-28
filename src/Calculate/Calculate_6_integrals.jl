@@ -23,7 +23,24 @@ on_faces(r, x::Union{Number,StaticVector}) = uniform(x)
 # zero of the values of φ, and the value of φ in cell i of the one rank where i > 0
 function value_like(φ)
     T = Base.promote_op((φ, i) -> φ[i], typeof(adapt(KernelView(), φ)), Int)
+    T === Union{} && throw(ArgumentError("a formula cannot be evaluated" * _failing(adapt(KernelView(), φ))))
     isconcretetype(T) ? zero(T) : T <: Real ? 0.0 : throw(ArgumentError("a formula must have values of one type, got $T"))
+end
+# the innermost function of a formula that has no value for its arguments
+_failing(φ) = ""
+function _failing(p::Pointwise)
+    values = Tuple{map(φ -> Base.promote_op((φ, i) -> φ[i], typeof(φ), Int), p.fields)...}
+    _failing(p.f, values)
+end
+_failing(t, values) = ""
+function _failing(t::Fields.Term, values)
+    of(x) = Base.promote_op(Fields._part, typeof(x), values)
+    of(t) === Union{} || return ""
+    for x ∈ t.args
+        inner = _failing(x, values)
+        isempty(inner) || return inner
+    end
+    ": `$(t.f isa Fields.UniformType ? typeof(t.f).parameters[1] : t.f)` of $(join(map(of, t.args), ", "))"
 end
 # φ with 1 beside it, whose integral is that of the mean, and the mean from both
 _with_one(x::Number) = SVector(x, one(x))

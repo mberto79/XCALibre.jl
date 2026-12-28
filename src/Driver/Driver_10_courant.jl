@@ -38,6 +38,7 @@ struct FluxCo{F,W,T} <: CourantCriterion
     target::T
 end
 FluxCo(name::Symbol, flux; weight=true, target=nothing) = FluxCo(name, flux, weight, target)
+Maths.apply(self, ::Type{FluxCo}, name, flux; weight=true, target=nothing) = FluxCo(name, Maths.at_faces(self.region, Maths._done(flux)), Maths._done(weight), target)
 target_courant(c::FluxCo, mode) = something(c.target, mode.max_courant)
 
 function courant_rate!(rate, (; flux, weight)::FluxCo, model)
@@ -52,17 +53,19 @@ end
 # the largest rate of each criterion over the cells of every rank and, for a monitor (`read`), their volume mean, at the step `dt`
 mutable struct CourantNumbers{C<:Tuple,V<:AbstractVector,TF<:Real,N}
     const criteria::C
+    const prepare::Any # makes current what they read
     const rate::V # of the cells, for the last criterion computed; their time steps under LocalTimeStepping
     read::Bool
     dt::TF
     max_rate::NTuple{N,TF}
     mean_rate::NTuple{N,TF}
 end
-CourantNumbers(criteria::Tuple, rate, dt) = (zs = map(_ -> zero(dt), criteria); CourantNumbers(criteria, rate, false, dt, zs, zs))
+CourantNumbers(criteria::Tuple, rate, dt; prepare=() -> nothing) = (zs = map(_ -> zero(dt), criteria); CourantNumbers(criteria, prepare, rate, false, dt, zs, zs))
 courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.max_rate)
 mean_courant_numbers(c::CourantNumbers) = map(λ -> λ*c.dt, c.mean_rate)
 
 function update!(c::CourantNumbers, model, dt)
+    c.prepare()
     rates = map(x -> _rates!(c.rate, x, model, c.read), c.criteria)
     c.dt, c.max_rate, c.mean_rate = dt, map(first, rates), map(last, rates)
     c

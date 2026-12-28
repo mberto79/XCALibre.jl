@@ -26,9 +26,23 @@ Base.@propagate_inbounds _at(ϕ, f) = ϕ[f]
 
 _visit(v, ::Centre) = nothing
 
+# a quantity of the mesh, of its `:faces` or its `:cells`: a formula of the one is not read at the other
+struct OfMesh{W,A} <: AbstractField
+    values::A
+end
+OfMesh{W}(values) where W = OfMesh{W,typeof(values)}(values)
+Adapt.adapt_structure(to, x::OfMesh{W}) where W = OfMesh{W}(adapt(to, x.values))
+Base.@propagate_inbounds Base.getindex(x::OfMesh, i::Integer) = x.values[i]
+Base.length(x::OfMesh) = length(x.values)
+Fields.value_type(x::OfMesh) = eltype(eltype(x.values))
+Calculate._on_faces(::OfMesh{W}) where W = W === :faces
+Fields.ghosts_current(::OfMesh) = true
+Calculate.read_ghosts!(mesh, ::OfMesh) = nothing
+
 # whether a formula has a value for each face
 of_faces(x) = false
 of_faces(x::Union{AtFaces,NormalGradient,FaceScalarField,FaceVectorField,ByCondition,FaceView,Calculate.StressFlux,ViscousTraction}) = true
+of_faces(::OfMesh{W}) where W = W === :faces
 of_faces(p::Pointwise) = any(of_faces, p.fields)
 
 """
@@ -38,6 +52,7 @@ The values at the faces of a field, a formula or a number: of a cell field by it
 face field is as it is, and so is a property whose owner gives it there (`rhof` of `rho`).
 """
 at_faces(r, x) = x
+at_faces(r, ::OfMesh{:cells}) = throw(ArgumentError("the volume of the cells has no value at the faces"))
 at_faces(r, x::Centre) = Centre(x.faces, x.faces)
 at_faces(r, x::Union{Div,Grad}) = at_faces(r, x.result)
 at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing; own=true), r, :at_faces, φ)
@@ -102,7 +117,10 @@ function _own_face_values(r, φ)
     isnothing(s) || s isa FieldSpec && s.of === n ? nothing : Simulate.lookup(r, _face_name(n))
 end
 # what gives the boundary faces of φ: its conditions, those of the field it follows from, or none
-conditions(r, φ) = Equations._face_bcs(Bindings(r), OwnConditions(), φ)
+function conditions(r, φ)
+    formula = isnothing(_name(r, φ)) && φ isa AbstractField ? get(r.cache, (:formula, φ), nothing) : nothing
+    isnothing(formula) ? Equations._face_bcs(Bindings(r), OwnConditions(), φ) : at_faces(r, formula) # a stored formula has the values of the formula
+end
 # the schemes of φ: those of the case, else the default of its algorithm or model
 function schemes_of(r, φ)
     n = _name(r, φ)

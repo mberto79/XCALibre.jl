@@ -21,31 +21,23 @@ units(::Type{<:FilmEnergy}) = (T_wall=SI.temperature, q_wall=SI.heat_flux, T_lim
 _exchange_fields(names...) = NamedTuple{names}((work_field(ScalarField; units=SI.temperature), work_field(ScalarField)))
 fields(::FilmEnergy) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted=false),
     _exchange_fields(:T_gas, :h_gas)..., _exchange_fields(:T_under, :h_under)...) # and the conductances (W/m²/K) beyond the film
-dependencies(::Type{<:FilmEnergy}) = (:h, :hf, :U, :wall_velocity, :film_flux)
 slot(::FilmEnergy) = AfterFlow()
+heat_scale(::FilmEnergy, material) = material.rho*material.cp
 
-# ∂(hT)/∂t + ∇⋅(hU T) - ∇⋅(αh ∇T) = [H_g(T_g - T) + H_w(T_w - T) + q_w]/ρcₚ
-function setup(m::FilmEnergy, state)
-    (; T, h, hf, U, wall_velocity, film_flux, T_gas, h_gas, T_under, h_under, region) = state
-    F = value_type(mesh(region))
-    depth = FilmDepth(region.models, F)
-    isnothing(m.T_wall) || (initialise!(T_under, m.T_wall); initialise!(h_under, Inf))
-    ρcp, q, α = depth.ρcp, F(m.q_wall), depth.κ/depth.ρcp
-    half, H, S = (ScalarField(region) for _ ∈ 1:3)
-    ε = eps(F)*α/depth.h_min
-    T_eqn = Equation(Time(h, T) + Divergence(film_flux, T) - Laplacian(@field(α*hf), T) + Si(H, T) == Source(S);
-        region, bounds=something(m.T_limits, ()))
-    (; T_eqn, half, H, S, depth, ρcp, q, ε)
+@maths function start!((; T_under, h_under, T_wall)::FilmEnergy)
+    isnothing(T_wall) || (initialise!(T_under, T_wall); initialise!(h_under, Inf))
 end
 
-heat_scale(::FilmEnergy, material) = material.rho*material.cp
-update!(m::Bound{<:FilmEnergy}) = (linearise!(m); solve!(m.T_eqn))
-function linearise!(m::Bound{<:FilmEnergy})
-    (; T, h, U, wall_velocity, T_gas, h_gas, T_under, h_under, half, H, S, depth, ρcp, q, ε) = m
-    @. half = conductance($(Ref(depth)), U - wall_velocity, h)
+# ∂(hT)/∂t + ∇⋅(hU T) - ∇⋅(αh ∇T) = [H_g(T_g - T) + H_w(T_w - T) + q_w]/ρcₚ
+@maths function update!((; T, h, U, wall_velocity, film_flux, T_gas, h_gas, T_under, h_under, q_wall, T_limits, self)::FilmEnergy)
+    film = once(FilmDepth, self.region.models, value_type(T))
+    (; ρcp, κ, h_min) = film
+    half = conductance.(film, U - wall_velocity, h)
+    H_g, H_w = harmonic.(h_gas, half), harmonic.(h_under, half)
     # a dry cell takes no heat from q, and by ε keeps its temperature where nothing else gives it one
-    @. H = (harmonic(h_gas, half) + harmonic(h_under, half))/ρcp + ε*(h <= depth.h_min)
-    @. S = (harmonic(h_gas, half)*T_gas + harmonic(h_under, half)*T_under + q*(h > depth.h_min))/ρcp + ε*(h <= depth.h_min)*T
+    dry, ε = h <= h_min, eps(κ)*κ/ρcp/h_min
+    T_eqn = Time(h, T) + Divergence(film_flux, T) - Laplacian(κ/ρcp*h, T) + Si((H_g + H_w)/ρcp + ε*dry, T) == (H_g*T_gas + H_w*T_under + q_wall*(1 - dry))/ρcp + ε*dry*T
+    solve!(T_eqn; bounds=something(T_limits, ()))
 end
 
 # what the profile of a film across its depth gives, in the precision F: its closure and properties

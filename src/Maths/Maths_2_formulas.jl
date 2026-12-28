@@ -92,7 +92,12 @@ end
 store!(self, φs::Tuple{Vararg{AbstractField}}, x) = (store!(self, StateField(NamedTuple{ntuple(k -> Symbol(:_, k), length(φs))}(φs)), x); φs)
 store!(self, φ, x) = φ isa AbstractArray ? (φ .= _done(x)) : throw(ArgumentError("`.=` stores into a field, and this is $(_kind_of(φ)): name a new quantity with `=`"))
 _kind_of(φ) = φ isa Number ? "a number" : "a $(nameof(typeof(φ)))"
-_on_the(self, φ, x) = (x = _of_values(x); _at_the_faces(φ) ? at_faces(self.region, x) : x)
+function _on_the(self, φ, x)
+    x = _of_values(x)
+    _at_the_faces(φ) && return at_faces(self.region, x)
+    of_faces(x) && throw(ArgumentError("$(label(self.region, φ)) holds values of the cells, and the formula stored in it is of the faces: take its `div`, `reconstruct` or `grad`"))
+    x
+end
 _of_values(x) = x
 _of_values(x::Union{Number,StaticVector{3}}) = uniform(x)
 _at_the_faces(φ) = φ isa Union{FaceScalarField,FaceVectorField}

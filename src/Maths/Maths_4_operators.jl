@@ -4,11 +4,13 @@
     grad(φ)
 
 The gradient of a field or formula in the cells, with the schemes and conditions of the field: `∇φ` of a scalar, `G[a, b] = ∂U_a/∂x_b` of a vector. At a face,
-the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`.
+the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`; `cells_only=true`: from the cells
+alone, for a field whose values on the boundary nothing gives (`LeastSquares()`).
 """
-function apply(self, ::typeof(grad), φ; beside=false, like=nothing, kw...)
-    isnothing(like) || return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), true), self.region, :gradient, φ, like).result
-    beside === false && return gradient(self.region, _done(φ); kw...).result
+function apply(self, ::typeof(grad), φ; beside=false, like=φ, cells_only=false, kw...)
+    φ, like = _done(φ), _done(like)
+    like === φ && !cells_only || return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), true, cells_only), self.region, :gradient, φ, like, cells_only).result
+    beside === false && return gradient(self.region, φ; kw...).result
     apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), beside))
 end
 function gradient(r, φ; limited=true)
@@ -18,8 +20,14 @@ function gradient(r, φ; limited=true)
         g
     end
 end
-function _gradient(r, φ, s, limited)
-    bcs = φ isa Pointwise ? at_faces(r, φ) : ()
+function _gradient(r, φ, s, limited, cells_only=false)
+    if of_faces(φ) # Gauss' theorem with the values given
+        f = apply((; region=r), stored, φ)
+        g = Grad(f; region=r, bcs=Prefilled(), buffer=f)
+        made_by!(() -> grad!(g), r, g.result, f)
+        return g
+    end
+    bcs = cells_only ? CellsOnly() : φ isa Pointwise ? at_faces(r, φ) : something(conditions(r, φ), ())
     g = Grad(φ; region=r, scheme=s.gradient, limiter=limited ? s.limiter : NoLimiter(), bcs)
     made_by!(() -> grad!(g), r, g.result, φ, bcs)
     g
@@ -29,15 +37,15 @@ end
     normal_gradient(φ)
 
 `∂φ/∂n` at the faces, along their normals out of the cell that owns each: from the two cells, with the non-orthogonal correction where the Laplacian scheme of
-`φ` has it, and to the boundary value on a boundary face.
+`φ` has it (`like=p`: that of `p`), and to the boundary value on a boundary face.
 """
-apply(self, ::typeof(normal_gradient), φ) = _normal_gradient(self.region, _done(φ))
-function _normal_gradient(r, φ)
+apply(self, ::typeof(normal_gradient), φ; like=φ) = _normal_gradient(self.region, _done(φ), _done(like))
+function _normal_gradient(r, φ, like)
     beside = get(r.cache, (:driving, φ), nothing)
     isnothing(beside) || return _over_area(r, corrected_part(beside))
-    _cached(r, :normal_gradient, φ) do
+    _cached(r, :normal_gradient, φ, like) do
         J = two_cells(r, φ)
-        s = schemes_of(r, φ).laplacian
+        s = schemes_of(r, like).laplacian
         _over_area(r, NormalGradient(s isa Corrected ? corrected(_with_jump(gradient(r, φ), J)) : J; region=r, bcs=something(_patch_conditions(r, φ), ())))
     end
 end
@@ -92,16 +100,16 @@ apply(self, ::typeof(at_faces), x) = at_faces(self.region, _done(x))
 function upwind end
 apply(self, ::typeof(upwind), φ, ϕ) = (r = self.region; _scheme_at_faces(r, _done(φ), Upwind(), at_faces(r, _done(ϕ))))
 """
-    mean(φ; scheme=Linear(), boundary=nothing)
+    mean(φ; scheme=Linear(), boundary=nothing, conditions=nothing)
 
 `φ` at the faces by a mean of its two cells: `Linear()`, `Harmonic()`, `Weighted(w)`, `Smallest()`, `Midpoint()`. `boundary`: a value for every boundary face in place of the
-conditions of `φ`.
+conditions of `φ`; `conditions=U`: with those of `U`.
 """
 function mean end
-function apply(self, ::typeof(mean), φ; scheme=Linear(), boundary=nothing)
+function apply(self, ::typeof(mean), φ; scheme=Linear(), boundary=nothing, conditions=nothing)
     φ === false && return false
     φ = _done(φ)
-    _scheme_at_faces(self.region, φ, scheme, nothing, isnothing(boundary) ? nothing : in_precision(value_type(φ), uniform(boundary)))
+    _scheme_at_faces(self.region, φ, scheme, nothing, !isnothing(boundary) ? in_precision(value_type(φ), uniform(boundary)) : isnothing(conditions) ? nothing : Maths.conditions(self.region, conditions))
 end
 # `given`: a value for every boundary face
 function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
@@ -268,6 +276,13 @@ function apply(self, ::typeof(distance_to_walls), U; method=Calculate.MeshWave()
     m = mesh(r)
     made_with_geometry(y -> Calculate.wall_distance!(method, y, m, Discretise.wall_patches(walls, m), r.numerics), r, :distance_to_walls)
 end
+
+"""
+    by_condition(rule, φ; inside)
+
+A number for each face by the condition of `φ` there: `rule(bc)` on the patch of the condition `bc`, `inside` between two cells.
+"""
+apply(self, ::typeof(by_condition), rule, φ; inside) = by_condition(rule, conditions(self.region, φ); self.region, inside=in_precision(value_type(φ), inside))
 
 """
     given_sources(name, φ)

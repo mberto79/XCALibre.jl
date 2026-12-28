@@ -15,7 +15,7 @@ using Accessors: @set
 using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fixes_value, prepares
 using XCALibre.Simulate: mesh, Region, Passes, field_units
 using XCALibre.Calculate: TogetherScheme, Grad, FaceView, Div, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
-    reconstruct!, OrientedFace, CellPair, read_ghosts!, corrected, unconnected, face_work, pooled, Centre, beyond, conductance, is_paired, pair_side
+    reconstruct!, OrientedFace, CellPair, read_ghosts!, corrected, unconnected, face_work, pooled, Centre, Prefilled, CellsOnly, beyond, conductance, is_paired, pair_side
 using XCALibre.Equations: Equation, Elimination, OwnConditions, Bindings, rate, ddt!, _nzval, _A
 import XCALibre.Calculate: current!, stamp!, normal_gradient, flux!, interpolate!, grad!, div!, reconstruct
 import XCALibre.Calculate: surface_integral, surface_average, volume_integral, volume_average, jump, boundary_jump, refresh!

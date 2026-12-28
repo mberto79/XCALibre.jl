@@ -230,8 +230,8 @@ fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f))..., _flux(
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=face_values(FaceScalarField, :p_rgh; units=SI.pressure))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
     Uf=face_values(FaceVectorField, :U; units=SI.velocity), hf=face_values(FaceScalarField, :h; units=SI.distance), _flux(:phif)...,
-    film_flux=work_field(FaceScalarField), wall_velocity=work_field(VectorField; units=SI.velocity), # h U⋅S; that of the surface
-    tau_gas=work_field(VectorField; units=SI.pressure), p_gas=work_field(ScalarField; units=SI.pressure))
+    film_flux=work_field(FaceScalarField; restart=true), wall_velocity=work_field(VectorField; units=SI.velocity), # h U⋅S; that of the surface
+    tau_gas=work_field(VectorField; units=SI.pressure, restart=true), p_gas=work_field(ScalarField; units=SI.pressure, restart=true))
 
 # a flux not yet computed (no run has stored one): what a continued run checks
 prime!(d::Declared{<:AbstractFlow}) = (fill!(getproperty(d, conserved_flux(d.params)).values, NaN); d)

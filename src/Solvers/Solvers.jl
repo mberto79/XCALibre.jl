@@ -35,6 +35,7 @@ using XCALibre.Calculate
 using XCALibre.Calculate: jump_of, cell_distance!
 using XCALibre.Equations
 using XCALibre.Maths
+using XCALibre.Maths: made_with_geometry, conditions
 using XCALibre.ModelPhysics: eddy_diffusivity
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
@@ -67,9 +68,8 @@ include("Solvers_0_incompressible.jl")
 include("Solvers_1_HeatConduction.jl")
 include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
-include("stubs.jl")
 include("Solvers_6_potential_flow.jl")
-# include("Solvers_2_Film.jl")
+include("Solvers_2_Film.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
 units(::Type{<:Union{SIMPLE,SIMPLEC,Coupled,PISO}}) = (pref=SI.of(:p),)

@@ -32,7 +32,8 @@ using XCALibre.Mesh: Conformal, joined
 using XCALibre.Equations
 using XCALibre.Equations: step_quantities!, starts_from_solves!, _has_matrix, JointSystem, Quantity
 using XCALibre.ModelPhysics: Physics, declare, prescribed, physics_values, conserved_flux
-using XCALibre.Maths: is_maths, unwrapped, resolved, all_current!
+import XCALibre.Maths
+using XCALibre.Maths: is_maths, unwrapped, resolved, all_current!, refresh_reads!
 import XCALibre.Maths: define!
 using XCALibre.ModelFramework: params, to_si
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,

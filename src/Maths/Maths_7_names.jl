@@ -43,8 +43,8 @@ function find_name(component, r, S::Symbol)
         g = geometry(r, Val(S))
         isnothing(g) || return Some(g)
         S === :centre && return Some(Centre(mesh(r)))
-        S ∈ (:normal, :area) && return Some(getproperty(mesh(r).faces, S))
-        S === :volume && return Some(mesh(r).cells.volume)
+        S ∈ (:normal, :area) && return Some(OfMesh{:faces}(getproperty(mesh(r).faces, S)))
+        S === :volume && return Some(OfMesh{:cells}(mesh(r).cells.volume))
         S ∈ (:nut, :nutf) && return Some(ConstantScalar(zero(value_type(mesh(r))))) # a laminar flow
     end
     own && return Some(nothing)
@@ -64,7 +64,7 @@ made_with_geometry(make!, region, name; F=ScalarField) = _cached(() -> (φ = F(m
 # between the two cells of a face, across a connection too
 function geometry(r, ::Val{:delta})
     m = mesh(r)
-    isempty(m.connections) ? m.faces.delta : made_with_geometry(δ -> Calculate.cell_distance!(δ, m), r, :delta; F=FaceScalarField)
+    isempty(m.connections) ? OfMesh{:faces}(m.faces.delta) : made_with_geometry(δ -> Calculate.cell_distance!(δ, m), r, :delta; F=FaceScalarField)
 end
 _part(models, S) = hasproperty(models, S) ? params(getproperty(models, S)) : nothing
 # the values at the faces that the framework keeps current, by the name of their field (`Uf`)

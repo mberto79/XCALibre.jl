@@ -119,7 +119,7 @@ function _value(ex::Expr, C)
     h === :block && return Expr(:block, map(v, ex.args)...)
     h === :comparison && return _comparison(ex, C)
     if h === :. && length(ex.args) == 2 && ex.args[2] isa Expr && ex.args[2].head === :tuple # f.(args...)
-        return Expr(:call, dotted, C.self, ex.args[1], map(v, ex.args[2].args)...)
+        return Expr(:call, dotted, C.self, v(ex.args[1]), map(v, ex.args[2].args)...)
     end
     h === :call || return ex
     f, args, kws = _parts_of(ex, C)

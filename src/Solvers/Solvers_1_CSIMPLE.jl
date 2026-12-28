@@ -59,18 +59,18 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
     (; rho, rhof, nu) = model.material
     mesh = model.domain
 
-    ∇p, gradU = bind!(region, grad(p; buffer=pf)), velocity_gradient(region, model.flow)
+    pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
+    (∇p, buoyancy), gradU = driving_gradient(state), velocity_gradient(region, model.flow)
     mueff = share!(region, :mueff, FaceScalarField(mesh)) # read by the energy model
     stress = viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(Time(rho, U) + Divergence(mdotf, U) - stress == 0; region)
-    pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
-    m = Elimination(U_eqn; region, memory, rhof, consistent=consistent ? (pface, ∇p) : nothing)
+    m = Elimination(U_eqn; region, memory, rhof, consistent=consistent ? driving_jump(∇p, config.schemes.p.laplacian) : nothing)
 
     rhorf = FaceScalarField(mesh) # ρ_f r_f
     initialise!(rhorf, 1.0)
     p_flux = ModelPhysics.pressure_convected(params(model.flow)) ? FaceScalarField(mesh) : nothing
     div_flux = Div(mdotf; mesh)
-    terms = convected(-Laplacian(rhorf, p), p_flux, p)
+    terms = weighted(convected(-Laplacian(rhorf, p), p_flux, p), buoyancy, rhorf, p)
     p_eqn = Equation((isnothing(density) ? terms == -Source(div_flux.result) :
             Time{Increment(region.scheme)}(density.chi, p) + terms == -Source(div_flux.result) - Source(density.drho_dt.result));
         region, relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p,
@@ -80,7 +80,7 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
     flow_restart_data!(region, mdotf, ∇p, gradU)
     Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
     (; model, config, U, p, pf, flux=mdotf, mueff, nueff=FaceScalarField(mesh), m, rhorf, p_flux, div_flux,
-        ∇p, gradU, U_eqn, p_eqn, Uface, pface, Psi=ScalarField(mesh), Psif=FaceScalarField(mesh))
+        ∇p, buoyancy, gradU, U_eqn, p_eqn, Uface, pface, Psi=ScalarField(mesh), Psif=FaceScalarField(mesh))
 end
 convected(terms, F, φ) = terms + Divergence(F, φ)
 convected(terms, ::Nothing, φ) = terms
@@ -93,15 +93,9 @@ end
 
 # NEW SECTION: density and face fluxes
 
-# ψ = ρ/p of the energy model's state, in cells and faces
-function compressibility!(solver)
-    (; model, Psi, Psif, config) = solver
-    thermo_Psi!(model, Psi)
-    thermo_Psi!(model, Psif, solver.region.clock.time, config.boundaries)
-end
 # ρ = ψp of the state equation
 function state_density!(solver)
-    compressibility!(solver)
+    compressibility!(solver.Psi, solver.Psif, solver.model, solver.region)
     @. solver.model.material.rho = solver.Psi*solver.p
     face_density!(solver)
 end
@@ -136,6 +130,7 @@ function start!(solver::Bound{<:CompressibleFamily})
     derived!(ModelPhysics.material(solver))
     derived!(solver)
     foreach(ModelPhysics.diffusivity!, solver.models)
+    drive!(solver)
     corrected_gradients!(solver) # for the stress term of the first iteration
 end
 
@@ -145,11 +140,11 @@ function derived!(solver::Bound{<:SteadyCompressible})
 end
 
 function iterate!(solver::Bound{<:SteadyCompressible})
-    (; model, U_eqn, ∇p, m, rhorf, pface) = solver
+    (; model, U_eqn, ∇p, m, rhorf) = solver
+    drive!(solver)
     solve!(U_eqn, -∇p)
     eliminate!(m)
     @. rhorf = m.rf*model.material.rhof
-    interpolate!(pface)
     correct_pressure!(solver)
     corrected_gradients!(solver)
 end

@@ -55,20 +55,6 @@ function delta_lambda(rho::F, T::F, constants::constants_k_H2) where F <:Real
 end
 
 
-function delta_lambda_c_empirical(rho::F, T::F, constants::constants_k_H2) where F <:Real #The easy version
-    (; T_c, rho_c, C1, C2, C3) = constants
-
-    delta_T_c   = (T / T_c) - one(F)
-    delta_rho_c   = (rho / rho_c) - one(F)
-    denominator  = C2 + abs(delta_T_c)
-
-    if denominator <= zero(F)
-        return zero(F)
-    else
-        return (C1 / denominator) * exp(-(C3 * delta_rho_c)^2)
-    end
-end
-
 function xi(rho::F, T::F, kT::F, kT_ref::F, constants::constants_k_H2) where F <:Real
     (; T_c, rho_c, P_CRIT, A1, A2, B1, B2, C1, C2, C3, R_D, ν, γ_crit, xi_0, GAMMA_0, qD, T_ref, k_B) = constants
     # kT = (1/rho) * (d rho / d p) at constant T

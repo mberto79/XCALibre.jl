@@ -11,15 +11,6 @@ function alpha_0(δ::F, τ::F, constants, fluid::N2) where F <:Real
 end
 
 
-function d_alpha_0_d_delta(δ::F, τ::F, constants, fluid::N2) where F <:Real
-    return one(F) / δ
-end
-
-function d2_alpha_0_d_delta2(δ::F, τ::F, constants, fluid::N2) where F <:Real
-    return -one(F) / (δ^2)
-end
-
-
 function d_alpha_0_d_tau(δ::F, τ::F, constants, fluid::N2) where F <:Real
     (; a_coeffs) = constants
     last_term = (a_coeffs[7]*a_coeffs[8])/(exp(a_coeffs[8]*τ)-one(F))

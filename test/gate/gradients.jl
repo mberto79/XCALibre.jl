@@ -66,6 +66,19 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
         @test cellerror(TRI, g, _ -> SVector(2.0, -0.7, 0.0)) > 1e-3
     end
 
+    # quads: the cell of a corner has two neighbours, enough for an exact fit of the cells alone
+    @testset "LeastSquares without conditions takes the value of the cell on the boundary; CellsOnly leaves it out" begin
+        function fit(tb, bcs)
+            m = backend_mesh(tb, QUAD)
+            φ = ScalarField(m); initialise!(m, φ, lin2d)
+            ∇φ = Grad(φ; mesh=m, scheme=LeastSquares(), bcs=bcs isa Type ? bind_patches((phi=patch_bcs(QUAD, bcs),), m).phi : bcs)
+            grad!(∇φ)
+            host_cells(tb, m, ∇φ.result)
+        end
+        @test on_backend(tb -> fit(tb, ()); rtol=1e-10) ≈ fit(SERIAL, Zerogradient)
+        @test cellerror(QUAD, on_backend(tb -> fit(tb, XCALibre.Calculate.CellsOnly()); rtol=1e-10), _ -> SVector(2.0, -0.7, 0.0)) < 1e-9
+    end
+
     @testset "LeastSquares with empty patches adds no z-variation" begin
         bc = n -> n ∈ (:back, :front) ? Empty(n) : Zerogradient(n)
         g, _ = on_backend(tb -> gradient(tb, SLAB, lin2d, bc); rtol=1e-10)

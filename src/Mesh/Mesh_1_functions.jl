@@ -1,5 +1,5 @@
 export get_boundaries
-export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _convert_array!, _mesh_dim
+export value_type, float_type, with_value_type, carries_derivatives, n_owned_cells, global_cell_index, _get_int, _get_backend, _mesh_dim, n_components
 export bounding_box
 export boundary_info, boundary_map
 export total_boundary_faces, boundary_index
@@ -32,9 +32,13 @@ n_owned_cells(mesh) = length(mesh.cells)
 global_cell_index(mesh, i) = i
 # the cell of each boundary face of `faces`
 owner_cells(mesh, faces) = view(mesh.boundary_cellsID, faces)
-_get_backend(mesh) = _active_backend(get_backend(mesh.cell_faces))
+_get_backend(mesh) = _active_backend(get_backend(mesh.boundary_cellsID))
 _mesh_dim(::Mesh2) = 2
 _mesh_dim(::Mesh3) = 3
+# a mesh of a surface in space (`surface_mesh`), whose vectors have three components
+const SurfaceMesh = Mesh2{<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:Any,<:AbstractArray}
+n_components(mesh) = _mesh_dim(mesh)
+n_components(::SurfaceMesh) = 3
 
 _index_capacity_error(::Type{TI}, what) where TI = ArgumentError(
     "$what does not fit the mesh integer type $TI; read the mesh with integer_type=Int64")
@@ -355,10 +359,6 @@ function face_geometry(nodes, nIDs, apex::SVector{3, TF}) where {TF<:Real}
     return normal, area, centre
 end
 
-function _convert_array!(arr, backend::CPU)
-    return arr
-end
-
 # Function to prevent redundant CPU copy
 function get_boundaries(boundaries::Array)
     return boundaries
@@ -463,9 +463,9 @@ function _rebuild_mesh_float(mesh::Mesh2, ::Type{TF}) where {TF<:Real}
     cells = [Cell(SVector{3,TF}(c.centre), TF(c.volume), c.nodes_range, c.faces_range) for c in mesh.cells]
     faces = [Face2D(f.nodes_range, f.ownerCells, SVector{3,TF}(f.centre), SVector{3,TF}(f.normal),
                     SVector{3,TF}(f.e), TF(f.area), TF(f.delta), TF(f.weight)) for f in mesh.faces]
-    Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
+    _embedded(Mesh2(cells, mesh.cell_nodes, mesh.cell_faces, mesh.cell_neighbours, mesh.cell_nsign,
           faces, mesh.face_nodes, mesh.boundaries, nodes, mesh.node_cells,
-          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups))
+          mesh.boundary_cellsID, copy(mesh.cell_group), copy(mesh.groups), deepcopy(mesh.face_groups)), mesh, :)
 end
 
 # Cheap check: volumes/areas/deltas/weights finite & positive and length scales above Float32 spacing.

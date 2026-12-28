@@ -1,4 +1,4 @@
-export volume_integral, weighted_volume_integral, volume_average, total_volume
+export volume_integral, weighted_volume_integral, volume_average, total_volume, largest
 
 """
     total_volume(region) → Tf
@@ -91,4 +91,14 @@ end
         products[i] = phi[i]*volume
         vols[i] = volume
     end
+end
+
+"""
+    largest(f, region, xs...)
+
+The largest `f(x...)` over the elements of the arrays `xs` on every rank of `region` (or a mesh), at least zero.
+"""
+function largest(f::F, r, xs...) where F
+    values = Broadcast.instantiate(Broadcast.broadcasted(f, xs...)) # lazy, nothing allocated
+    global_max(maximum(values; init=zero(eltype(first(xs)))), mesh(r))
 end

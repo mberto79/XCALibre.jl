@@ -10,9 +10,13 @@ Base.broadcastable(f::AbstractField) = f
 
 Broadcast.materialize!(dest::AbstractField, bc::Broadcast.Broadcasted) = _field_broadcast!(dest, bc)
 Broadcast.materialize!(dest::AbstractField, x) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
+# an array of one value for each index of the fields
+Broadcast.materialize!(dest::DenseArray, bc::Broadcast.Broadcasted{FieldStyle}) = _field_broadcast!(dest, bc)
+Broadcast.materialize!(dest::DenseArray, x::AbstractField) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
 
 function _field_broadcast!(dest, bc0)
     bc = _unref(bc0)
+    _args_backend(dest, _leaves(bc))
     _check_lengths(length(dest), bc)
     foreach_cell(dest) do i
         @inbounds dest[i] = _bceval(bc, i)
@@ -32,6 +36,9 @@ Uniform(::Type{T}) where T = UniformType{T}()
 _unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
 _unref(x::Base.RefValue) = Uniform(x[])
 _unref(x) = x
+# the arguments of a broadcast as nested tuples
+_leaves(bc::Broadcast.Broadcasted) = map(_leaves, bc.args)
+_leaves(x) = x
 
 @inline _bceval(x::Number, i) = x
 @inline _bceval(x::Uniform, i) = x.value

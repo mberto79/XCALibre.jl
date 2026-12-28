@@ -16,8 +16,8 @@ closes_pass(::Type{<:SweptConduction}) = true # each pass updates the region's m
 function setup(::SweptConduction, state)
     (; model, config) = state                   # the case's Physics and Configuration
     (; T) = model.energy
-    (; rhocp, kf) = model.material
-    T_eqn = Equation(Time(rhocp, T) - Laplacian(kf, T) == 0;
+    (; rhocp, kappaf) = model.material
+    T_eqn = Equation(Time(rhocp, T) - Laplacian(kappaf, T) == 0;
         name=:T, region=state.region, bcs=config.boundaries.T, schemes=config.schemes.T,
         solver=config.solvers.T)
     (; T_eqn)

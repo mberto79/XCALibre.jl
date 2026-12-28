@@ -9,7 +9,7 @@ _patch_bc(BCs, ID) = begin
     error("No boundary condition found for boundary index $ID")
 end
 _shear_patch_bc(BCs, ID, patch) = _check_shear_patch(_patch_bc(BCs, ID), patch)
-_check_shear_patch(BC, patch) = connects(BC) || BC isa Empty ? throw(ArgumentError(
+_check_shear_patch(BC, patch) = connects(BC) || out_of_plane(BC) ? throw(ArgumentError(
     "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear")) : BC
 
 """
@@ -28,7 +28,7 @@ end
 
 # the viscous traction on the faces of `patch` under its velocity condition `bc`, from the inputs of a force
 function _traction(s, region, patch, bc)
-    grad!(s.gradU)
+    refresh!(s.gradU)
     (; U, nu, nut) = s
     gradU = s.gradU.result
     t = value_type(mesh(region))(region.clock.time)

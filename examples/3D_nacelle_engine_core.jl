@@ -50,7 +50,7 @@ model = Physics(;
 
 # the patches that are not ports: `inlet` and `outlet` of the domain, then slip and no-slip surfaces
 conditions(inlet, outlet, wall) = [inlet, outlet, Slip(:farfield), Slip(:hub), wall.((:nacelle, :blades, :casing))...]
-blades = RotatingWall(:blades; omega=omega_fan, centre=[0.0, 0.0, 0.0], axis=[1.0, 0.0, 0.0])
+blades = RotatingWall(:blades; omega=omega_fan, origin=[0.0, 0.0, 0.0], axis=[1.0, 0.0, 0.0])
 boundaries = (
     U = conditions(Dirichlet(:inlet, U∞), Zerogradient(:outlet), w -> w === :blades ? blades : Wall(w, [0.0, 0.0, 0.0])),
     p = conditions(Zerogradient(:inlet), Dirichlet(:outlet, p∞), Wall),

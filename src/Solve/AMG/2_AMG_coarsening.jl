@@ -77,37 +77,6 @@ function _rs_strength_graph(A, threshold)
     return strong
 end
 
-function _coarse_graph(strong)
-    n = length(strong)
-    counts = zeros(Int, n)
-    for i in 1:n
-        counts[i] += length(strong[i])
-        for j in strong[i]
-            counts[j] += 1
-        end
-    end
-
-    coarse = Vector{Vector{Int}}(undef, n)
-    for i in 1:n
-        coarse[i] = Vector{Int}(undef, counts[i])
-    end
-
-    next = ones(Int, n)
-    for i in 1:n
-        for j in strong[i]
-            coarse[i][next[i]] = j
-            next[i] += 1
-            coarse[j][next[j]] = i
-            next[j] += 1
-        end
-    end
-    for i in 1:n
-        sort!(coarse[i])
-        unique!(coarse[i])
-    end
-    return coarse
-end
-
 _initial_candidates(coarsening::SmoothedAggregation) = coarsening.near_nullspace
 _initial_candidates(::AbstractAMGCoarsening) = nothing
 

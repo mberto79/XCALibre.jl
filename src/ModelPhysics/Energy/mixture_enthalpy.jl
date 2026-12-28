@@ -1,41 +1,45 @@
 # the energy of a two-phase flow, which `SensibleEnthalpy` becomes there: ∂(ρh)/∂t + ∇⋅(Σₖ Fₖhₖ) = ∇⋅(κ∇T) + S with
 # ρh = Σₖ αₖρₖhₖ(T), Fₖ the mass flux of phase k and hₖ its enthalpy, latent heat included. The unknown is T: where the cₚ
 # of the phases differ, κ/cₚ ∇h is no heat flux and ρϕ h is not Σₖ Fₖhₖ, so a uniform T would not stay uniform
-struct MixtureEnthalpy{T,L,M} <: AbstractEnergyModel
+struct MixtureEnthalpy{T,L,P,M} <: AbstractEnergyModel
     Tref::T
     T_limits::L
+    Pr_t::P
     melting::M # of the phase that melts, or `nothing`
 end
 units(::Type{<:MixtureEnthalpy}) = units(SensibleEnthalpy)
 _energy(e, flow, material) = e
-_energy(e::SensibleEnthalpy, ::AbstractMultiphase, material::TwoPhaseMixture) = MixtureEnthalpy(e.Tref, e.T_limits, melting(material))
+_energy(e::SensibleEnthalpy, ::AbstractMultiphase, material::TwoPhaseMixture) = MixtureEnthalpy(e.Tref, e.T_limits, e.Pr_t, melting(material))
 
 fields(m::MixtureEnthalpy) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted=false),
     Tf=work_field(FaceScalarField; units=SI.temperature),
     he=FieldSpec(ScalarField; units=SI.specific_energy, solved=false, predicted=false),
     rhoh=FieldSpec(ScalarField; units=SI.pressure, solved=false, output=false),
-    kf=work_field(FaceScalarField; units=SI.conductivity), _melt_fields(m.melting)...)
+    kappaf=work_field(FaceScalarField; units=SI.conductivity), _melt_fields(m.melting)...)
 _melt_fields(::Nothing) = (;)
 _melt_fields(::Melting) = (f_l=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false),
     alpha_solid=FieldSpec(ScalarField; units=SI.dimensionless, solved=false, predicted=false))
-dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :k, :alpha_flux, :beta_flux, :nutf)
+dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :nu, :kappa, :alpha_flux, :beta_flux, :nutf)
 slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
-    (; T, Tf, rhoh, kf, alpha, region) = state
+    (; T, rhoh, kappaf, alpha, region) = state
     (; schemes) = region.numerics
     bounded(schemes.T.divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
         "the phases carry: give the convection scheme alone"))
     msh = mesh(region)
-    cell() = ScalarField(msh)
-    face() = FaceScalarField(msh)
+    cell() = ScalarField(region)
+    face() = FaceScalarField(region)
     C, T0, defect = cell(), cell(), cell()
     F, Φ, E = (face(), face()), (face(), face()), face()
     stored, dalpha_dt = rate(rhoh; region, result=cell()), rate(alpha; region, result=cell())
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
-    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kf, T)
+    T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kappaf, T)
         == Source(defect) - Source(stored.result) - Source(divE.result); region, relaxation=nothing, old=T0, rho_old=C)
-    (; Tface=FaceView(T; region, bcs=region.numerics.boundaries.T, buffer=Tf), T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, mixture=ModelFramework.params(region.models.material))
+    mixture = ModelFramework.params(region.models.material)
+    Pr = Pointwise((ν, α, T, κ) -> ν*heat_capacity(mixture, α, T)/κ, state.nu, alpha, T, state.kappa)
+    alphat = eddy_diffusivity(region, state.nutf, Pr, m.Pr_t)
+    (; T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, alphat, mixture)
 end
 
 start!(m::Bound{<:MixtureEnthalpy}) = derived!(m)
@@ -48,7 +52,7 @@ function derived!(m::Bound{<:MixtureEnthalpy})
         he[i] = rhoh[i]/density(mixture, alpha[i])
     end
     melt_fraction!(m.params.melting, m)
-    interpolate!(m.Tface)
+    interpolate!(m.region, m.Tf, T)
 end
 melt_fraction!(::Nothing, m) = nothing
 # the liquid fraction of the phase that melts, and the fraction of the cell its solid fills
@@ -63,16 +67,14 @@ end
 
 # κ between the cells and its turbulent part, of the cₚ of the phases (no eddy carries latent heat along ∇T)
 function diffusivity!(m::Bound{<:MixtureEnthalpy})
-    interpolate_harmonic!(mesh(m.region), m.kf, m.k)
-    turbulent_conductivity!(m.nutf, m)
+    interpolate!(m.region, m.kappaf, m.kappa, Harmonic())
+    eddy_diffusivity!(m.alphat)
+    turbulent_conductivity!(m.alphat.result, m)
 end
-const TURBULENT_PRANDTL = 0.85
 turbulent_conductivity!(::ConstantScalar, m) = nothing
-function turbulent_conductivity!(nutf, m)
-    (; kf, alphaf, Tf, mixture) = m
-    foreach_face(kf) do f
-        kf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*nutf[f]/oftype(nutf[f], TURBULENT_PRANDTL)
-    end
+function turbulent_conductivity!(alphat, m)
+    (; kappaf, alphaf, Tf, mixture) = m
+    foreach_face(f -> kappaf[f] += heat_capacity(mixture, alphaf[f], Tf[f])*alphat[f], kappaf)
 end
 
 # the temperature of the pass, by Newton steps in T where ρh(T) is not linear. ρh takes the change the equation gave it, so
@@ -80,11 +82,13 @@ end
 function update!(m::Bound{<:MixtureEnthalpy})
     diffusivity!(m)
     phase_fluxes!(m)
-    for _ ∈ 1:20
+    converged = any(1:20) do _
         linearise!(m)
         solve!(m.T_eqn)
-        solved!(m) && break
+        solved!(m)
     end
+    converged || is_report_rank(mesh(m.region)) && @warn "The temperature of the two-phase energy equation is not converged after 20 Newton steps: " *
+        "reduce the time step or tighten `solvers.T`" maxlog=1
     derived!(m)
 end
 function solved!(m::Bound{<:MixtureEnthalpy})
@@ -125,7 +129,7 @@ end
 function enthalpy_flux!(Φₖ, E, phase, Fₖ, m)
     (; T, Tf, region) = m
     Tref = m.params.Tref
-    interpolate!(mesh(region), Tf, T, Upwind(), Fₖ, region.numerics.boundaries.T, region.clock.time)
+    interpolate!(region, Tf, T, Upwind(), Fₖ)
     foreach_face(E) do f
         c = specific_heat(phase, Tf[f])
         Φₖ[f] = Fₖ[f]*c
@@ -145,5 +149,5 @@ function temperature!(m::Bound{<:MixtureEnthalpy})
         T0[i] = isfinite(d) ? d : typemax(d) # one answer for `max` on every rank
     end
     ε = eltype(T.values)
-    global_max(maximum(owned(mesh(region), T0); init=zero(ε)), mesh(region)) <= max(ε(1e-6), 100eps(ε))
+    largest(identity, region, owned(region, T0)) <= max(ε(1e-6), 100eps(ε))
 end

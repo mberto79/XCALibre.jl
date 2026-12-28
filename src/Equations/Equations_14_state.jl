@@ -11,7 +11,7 @@ sparsity(s::StateSystem) = s.pattern
 residual_scratch(s::StateSystem) = s.scratch
 
 function _system(::Nothing, bound, W::StateField, mesh, bcs, region; name, solver, petsc_options, kw...)
-    all(t -> _is_time(t) || has_jacobian(t.type), bound.terms) || throw(ArgumentError(
+    all(t -> _is_time(t) || has_jacobian(t.flux), bound.terms) || throw(ArgumentError(
         "equation $name: an implicit state needs the `state_jacobian` of each of its fluxes; or advance it with an explicit `integrator`"))
     any(_is_time, bound.terms) || throw(ArgumentError("equation $name: an implicit state needs a `Time` term"))
     pattern, scratch = _system_parts(region, mesh)
@@ -47,8 +47,7 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
         foreach(s -> _linearise!(matrix, assembly_source(s), W, m.cells, step), e.eqn.model.sources)
         foreach(((k, R),) -> set_component!(b, R, k, N), enumerate(arrays(residual)))
         b .*= -1
-        fill!(x, 0)
-        iterations, converged = solve_block!(blocks)
+        iterations, converged = solve_from_zero!(blocks)
         foreach(((k, R),) -> get_component!(R, x, k, N), enumerate(arrays(residual)))
         α, limit = value_type(m)(e.method.setup.relax), _clamps(e.bounds)
         foreach_cell(i -> @inbounds(W[i] = _limited(limit, map((w, d) -> w + α*d, W[i], residual[i]))), W)
@@ -61,10 +60,18 @@ end
 
 # NEW SECTION: the sources of a state
 
-# the user sources of each quantity, by name
+# the sources of each quantity, by name
 struct QuantitySources{S<:NamedTuple}
     sources::S
 end
+# those the equation is written with, `Source((; rhoU=ρg, rhoE=...))`
+_state_source(s, W, name) = throw(ArgumentError("equation $name: the sources of a state are given by quantity ($(join(keys(W.fields), ", "))): " *
+    "`Source((; $(last(keys(W.fields)))=...))`"))
+function _state_source(s::Source{<:NamedTuple}, W, name)
+    keys(s.field) ⊆ keys(W.fields) || _state_source(nothing, W, name)
+    QuantitySources(map((k, φ) -> haskey(s.field, k) ? (Source(uniform(s.field[k]), s.sign),) : (), _names(W), W.fields))
+end
+_names(W) = NamedTuple{keys(W.fields)}(keys(W.fields))
 function bind_sources(region::Region, name, W::StateField, bindings, N)
     found = map((k, φ) -> bind_sources(region, k, φ, bindings, _solved(φ, region_mesh(region))), keys(W.fields), values(W.fields))
     all(isempty ∘ first, found) && return ((), ())
@@ -106,7 +113,8 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
         boundary_cell_faces) = mesh
     fluxes, (; type, phi) = filter(!_is_time, terms), find_term(Time, terms)
     scheme, W = ddt_scheme(type), phi
-    Discretise.fill_nzval!(nzval)
+    shared = Discretise._shares_entries(nzval, mesh)
+    shared && Discretise.fill_nzval!(nzval)
     foreach_cell(diag_nz) do i
         @inbounds begin
             a = ddt_diagonal(scheme, one(step.dt), cells.volume[i], step)
@@ -114,9 +122,9 @@ function _linearise!(A::BlockMatrix, terms, (; diag_nz, face_nz), bcs, mesh, ste
             for k ∈ cells.faces_range[i]
                 JP, JN = sum_jacobians(fluxes, eltype(nzval), OrientedFace(faces, cells, cell_faces[k], cell_nsign[k]))
                 D += JP
-                nzval[face_nz[k]] += JN
+                nzval[face_nz[k]] = shared ? nzval[face_nz[k]] + JN : JN
             end
-            nzval[diag_nz[i]] += D
+            nzval[diag_nz[i]] = D
         end
     end
     foreach_cell(boundary_cells) do j
@@ -153,4 +161,4 @@ end
     laws = patch_laws(c, face, step)
     fold_terms(_with_jacobian, zero(M), terms, face, c, laws)
 end
-@inline _with_jacobian(J, t, at...) = _add_flux(J, scaled(t.sign, state_jacobian(t.type, t.flux, t.grad, at...)))
+@inline _with_jacobian(J, t, at...) = _add_flux(J, scaled(t.sign, state_jacobian(t.flux, at...)))

@@ -34,7 +34,7 @@ _bicg_update!(h, x, r, y, z, s, t, alpha, omega) =
 # survives a nonlinear `M^-1` (`scale_correction=true`). The recursion can still drift in
 # finite precision, so convergence is confirmed on the true residual.
 function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHierarchy,
-                             solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing)
+                             solver::AMG, A, b, x; itmax, atol, rtol, dscale=nothing, start=nothing)
     T = eltype(x)
     r    = workspace.residual
     rhat = workspace.shadow
@@ -45,7 +45,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
     s    = workspace.svec        # NOT workspace.solution - that IS x
     t    = workspace.t
 
-    _residual!(hierarchy, r, A, x, b)
+    _start_residual!(hierarchy, r, A, x, b, start)
     _reset_residual_history!(workspace)
     rnorm = _scaled_norm(r, dscale)
     r0 = max(rnorm, floatmin(T)) # rel is relative to ‖D⁻¹r₀‖, in the stopping norm
@@ -78,7 +78,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
     true_checked = false
     while k < itmax
         k += 1
-        rho_new = dot(rhat, r)
+        rho_new = _dot(rhat, r)
         # Floor scales like `rho_new` itself (||rhat||*||r||), NOT like ||b||: a warm
         # start has ||r|| << ||b||, so an ||b||-scaled floor trips on iteration 1 and
         # returns `x` untouched with `iterations = 0` - a silent no-op solve.
@@ -106,7 +106,7 @@ function amg_bicgstab_solve!(workspace::AMGWorkspace, hierarchy::AbstractAMGHier
         amg_apply_preconditioner!(y, hierarchy, solver, p)
         _matvec!(hierarchy, v, A, y)
 
-        rhat_v = dot(rhat, v)
+        rhat_v = _dot(rhat, v)
         # No eps floor: this scales with ||v||, which nothing held here bounds. A
         # genuinely tiny value blows `alpha` up, which the next guard catches.
         if !isfinite(rhat_v) || iszero(rhat_v)

@@ -142,13 +142,6 @@ if TB.name === :cpu
         @test !isempty(c) && rf[Array(c.face)] == rf[Array(c.partner)]
     end
 
-    @testset "the outer passes of a film step converge" begin
-        h(outer_loops) = ((model, config, kw) = film(TB; iterations=5, outer_loops, ridge=x -> x[1] > 0.02 ? -1.0 : 0.0);
-            run!(Simulation(model, config; kw...))[:h].values)
-        h1, h2, h8 = h(1), h(2), h(8)
-        @test norm(h2 - h8) < 0.2norm(h1 - h8)
-    end
-
     # p_rgh's correction acts on the joint face jump of p_rgh, gh ρ and σκ α, zero in hydrostatic balance
     @testset "flat interface at rest on a sheared mesh with ncorrectors" begin
         mesh = test_mesh_2d(8, 8; lengths=(0.1, 0.1), skew=0.5)
@@ -223,23 +216,6 @@ if TB.name === :cpu
         @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
         @test maxdiff(amid, aseam[shifted]) < 1e-12
     end
-
-    # pressure, surface tension, wetting and drag of the film cross a pair as an interior face
-    @testset "film ridge across a periodic seam moves as away from it" begin
-        mesh = test_mesh_2d(6, 8; lengths=(0.05, 0.004))
-        function solution(y0)
-            model, config, kw = film(TB; iterations=5, periodic=true, mesh, ridge=x -> mod(x[2] - y0, 0.004) < 0.001 ? 0.5 : 0.0)
-            sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
-            host_cells(TB, model.domain, sim[:U]), host_cells(TB, model.domain, sim[:h])
-        end
-        key(c) = round.(Int, (c[1]/0.05*12, mod(c[2], 0.004)/0.00025))
-        cell = Dict(key(c.centre) => i for (i, c) ∈ enumerate(mesh.cells))
-        shifted = [cell[key(c.centre - SVector(0.0, 0.0015, 0.0))] for c ∈ mesh.cells]
-        (Useam, hseam), (Umid, hmid) = solution(-0.0005), solution(0.001)
-        @test maximum(u -> abs(u[2]), Umid) > 1e-3*scale(Umid) # the ridge spreads across the seam
-        @test maxdiff(Umid, Useam[shifted]) < 1e-11*scale(Umid)
-        @test maxdiff(hmid, hseam[shifted]) < 1e-11*scale(hmid)
-    end
 end
 
 # NEW SECTION: shared gradients
@@ -306,6 +282,18 @@ function coupled_channel(tb, algorithm, relax)
     sim = run!(Simulation(model, config; time=Steady(iterations=400, stop_when=Converged(1e-10)), output=nothing))
     @test sim.status === :converged
     (host_cells(tb, m, sim[:U]), host_cells(tb, m, sim[:p])), sim.clock.step
+end
+
+TB.name === :cpu && @testset "SIMPLEC: the steady solution of SIMPLE, $name" for (name, mesh, sides) ∈ (
+        ("on a non-orthogonal mesh", test_mesh_2d(12, 12; skew=0.5), ()), ("one cell thick between Empty patches", test_mesh_3d(10, 10, 1), (Empty(:back), Empty(:front))))
+    w, names = [0.0, 0.0, 0.0], (:left, :right, :bottom, :top)
+    cavity(algorithm, p) = (s = run!(Simulation(Physics(flow=Incompressible(), material=Newtonian(nu=0.1), domain=mesh),
+        Configuration(; algorithm, solvers=(U=tight(Bicgstab(), 0.9), p=tight(Cg(), p)), schemes=(U=Schemes(), p=Schemes()), initial=(U=w, p=100.0),
+            boundaries=(U=[Wall(:left), Wall(:right), Wall(:bottom), Wall(:top, [1.0, 0.0, 0.0]), sides...], p=[Wall.(names)...; sides...]));
+        time=Steady(iterations=2000, stop_when=Converged(1e-9)), output=nothing)); (s.status, host_cells(TB, s.region.domain, s[:U])))
+    (status, U), (_, V) = cavity(SIMPLEC(pref=100.0), 1.0), cavity(SIMPLE(pref=100.0), 0.2)
+    @test status === :converged
+    @test maximum(norm, U .- V) < 1e-6
 end
 
 @testset "Coupled: the steady solution of SIMPLE in fewer passes" begin
@@ -396,8 +384,8 @@ struct DiffusionDecay{T} <: AbstractModel
 end
 XCALibre.ModelFramework.fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
 XCALibre.ModelFramework.setup(m::DiffusionDecay, state) =
-    (; eqn=Equation(Time(state.phi) - Laplacian(ConstantScalar(m.D), state.phi) + Si(ConstantScalar(m.k), state.phi)
-        == Source(ConstantScalar(0.0)); state.region))
+    (; eqn=Equation(Time(state.phi) - Laplacian(m.D, state.phi) + Si(m.k, state.phi)
+        == 0; state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
 
 @testset "steady diffusion with decay on ModelLoop against cosh(m(L-x))/cosh(mL)" begin
@@ -437,7 +425,7 @@ end
 XCALibre.ModelFramework.fields(::Follower) = (psi=FieldSpec(ScalarField),)
 XCALibre.ModelFramework.dependencies(f::Follower) = (src=f.reads,)
 XCALibre.ModelFramework.setup(::Follower, state) =
-    (; eqn=Equation(Time(state.psi) - Laplacian(ConstantScalar(1.0), state.psi) == Source(state.src); state.region))
+    (; eqn=Equation(Time(state.psi) - Laplacian(1.0, state.psi) == Source(state.src); state.region))
 XCALibre.ModelFramework.update!(m::Bound{<:Follower}) = solve!(m.eqn)
 # a source of what a field reads: phi, which a scoped field reads under its scope
 struct Feed <: AbstractSource end
@@ -537,8 +525,6 @@ if TB.name === :cpu
         @test occursin("needs a solved flow", bind(turbulence=KOmega()))
         @test occursin("SensibleEnthalpy()", bind(flow=WeaklyCompressible(), material=air))
         @test occursin("ConductingSolid", bind(energy=Conduction()))
-        m, c, kw = film(TB; iterations=1, energy=SensibleEnthalpy(Tref=288.15))
-        @test occursin("energy = Isothermal()", refusal(() -> Simulation(m, c; kw...)))
         @test occursin("use Godunov()", bind(flow=Compressible(), material=air, energy=TotalEnergy()))
         m, c, kw = godunov(TB; iterations=1, energy=InternalEnergy(Tref=0.0))
         @test occursin("energy = TotalEnergy()", refusal(() -> Simulation(m, c; kw...)))

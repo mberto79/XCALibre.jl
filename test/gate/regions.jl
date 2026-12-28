@@ -89,9 +89,10 @@ end
 # the heat a flow entering at 300 K carries out: ∑ ṁ(h + K) - keff ∂h/∂n over the inlet and the outlet
 function enthalpy_out(r)
     m = SI.mesh(r)
-    (; he, mdotf, keff, K) = r.fields
+    (; he, mdotf, keff, U) = r.fields
+    K = sum(c -> Array(c.values).^2, (U.x, U.y, U.z))/2
     out(patch, h, k) = (f = SI.patch_faces(r, patch); on(a) = Array(a)[f]; c = on(m.boundary_cellsID); hc = Array(he.values)[c];
-        sum(on(mdotf.values).*(something(h, hc) .+ something(k, Array(K.values)[c])) .- on(keff.values).*(something(h, hc) .- hc)./on(m.faces.delta).*on(m.faces.area); init=0.0))
+        sum(on(mdotf.values).*(something(h, hc) .+ something(k, K[c])) .- on(keff.values).*(something(h, hc) .- hc)./on(m.faces.delta).*on(m.faces.area); init=0.0))
     SI.allreduce_sum(r, out(:left, 1005.0*(300.0 - 288.15), 0.5) + out(:right, nothing, nothing))
 end
 

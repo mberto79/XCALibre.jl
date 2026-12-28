@@ -5,7 +5,7 @@ function correct_boundaries!(mesh, phif, phi, BCs, time)
     (; faces, cells, boundary_cellsID, connections) = mesh
     launch!(_correct_boundaries!, length(boundary_cellsID), shared(BCs), connections, phif, phi, faces, cells,
         boundary_cellsID, time)
-    _dependent_faces!(dependent(BCs), phif, phi, faces, boundary_cellsID, time)
+    patch_face_values!(mesh, phif, phi, dependent(BCs), time)
 end
 
 """
@@ -34,13 +34,13 @@ end
     adjust_boundaries!(Base.tail(BCs), phif, phi, faces, boundary_cellsID, time, fID)
 end
 
-# a BC with data in a launch of its own over its faces
-_dependent_faces!(::Tuple{}, args...) = nothing
-function _dependent_faces!(BCs::Tuple, phif, phi, faces, boundary_cellsID, time)
+# face values of the patches of `BCs` alone, each in a launch of its own
+patch_face_values!(mesh, phif, phi, ::Tuple{}, time) = nothing
+function patch_face_values!(mesh, phif, phi, BCs::Tuple, time)
     BC = first(BCs)
     r = patch_faces(BC)
-    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, faces, boundary_cellsID, time, first(r))
-    _dependent_faces!(Base.tail(BCs), phif, phi, faces, boundary_cellsID, time)
+    isempty(r) || launch!(_patch_face_values!, length(r), BC, phif, phi, mesh.faces, mesh.boundary_cellsID, time, first(r))
+    patch_face_values!(mesh, phif, phi, Base.tail(BCs), time)
 end
 
 @kernel function _patch_face_values!(BC, phif, phi, faces, boundary_cellsID, time, start)

@@ -35,7 +35,11 @@ function bind_group(s, region)
     (@set(s.group = cellgroup_index(mesh, s.group)), mesh.cell_group)
 end
 bind_source(s::AbstractSourceTerm, region, b, φ, N, owner) = (s, ())
-bind_source(s, region, b, φ, N, owner) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a function `(x, t) -> Su`, " *
+bind_source(c::Union{Number,NTuple{3,Number},StaticVector{3}}, region, b, φ, N, owner) = (_uniform_source(φ, Source(c), region_mesh(region)), ())
+_uniform_source(φ, s, mesh) = in_precision(float_type(mesh), s)
+_uniform_source(φ::AbstractScalarField, s::Source{<:ConstantVector}, mesh) = throw(ArgumentError("a source of a scalar is a number, got the vector $(s.field[1])"))
+_uniform_source(φ::AbstractVectorField, s::Source{<:ConstantScalar}, mesh) = throw(ArgumentError("a source of a vector is a vector, got the number $(s.field[1])"))
+bind_source(s, region, b, φ, N, owner) = throw(ArgumentError("$(typeof(s)) in `sources`: a source is a number or a vector, a function `(x, t) -> Su`, " *
     "a pointwise `AbstractSource` or an `AbstractFieldSource` (see ?AbstractSource)"))
 
 # the dependencies of `s` by local name with the cell centres `centre`, and the gradients among them, which its reader refreshes

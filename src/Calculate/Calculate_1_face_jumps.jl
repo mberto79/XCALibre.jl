@@ -5,10 +5,11 @@ abstract type AbstractJump end
 """
     FaceJump(φ, φb)
     FaceJump(∇φ::Grad)
+    FaceJump(φf::FaceView)
 
 The jump of the cell field `φ` across each face: `φ_N - φ_P` between two cells (a connection takes the
 cell across), `φb_f - φ_P` on a boundary face, `φb` holding the boundary face values. From a `Grad`
-the boundary values are its face buffer, refreshed by computing the gradient. Jumps combine linearly
+or a `FaceView` the boundary values are those it holds, computed again before they are read. Jumps combine linearly
 with face coefficients and numbers, `FaceJump(∇p) + gh_f*FaceJump(ρ, ρ_f)`. A least-squares `Grad` of
 a jump, `Grad(J; region, scheme=LeastSquares(), bcs)`, fits its cell gradient (the
 gradient of `φ` is that of `FaceJump(φ, φb)`); with `bcs` the conditions of the unknown it balances, its
@@ -98,8 +99,15 @@ face_work(region, ::AbstractJump, mesh=nothing) = nothing
 # a jump's gradient takes the conditions of the unknown it balances only to find its empty patches
 specialise(bcs::Tuple, ::AbstractJump, mesh, name=:field) = bcs
 _grad!(grad::Grad{LeastSquares}, ::Nothing, J::AbstractJump, BCs, time) =
-    (refresh!(J); _least_squares!(grad, J, _empty_faces(BCs)))
-_empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
+    (refresh!(J); _least_squares!(grad, J, _unfitted_faces(BCs, mesh(grad))))
+# the faces a least-squares gradient leaves out: an empty patch carries no information, an open one no value
+_unfitted_faces(bcs, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if out_of_plane(bc) || leaves_value(bc))
+_open_faces(bcs, mesh) = ()
+_open_faces(bcs::Tuple, mesh) = Tuple(patch_faces(bc) for bc ∈ bcs if leaves_value(bc))
+_unfitted_faces(::CellsOnly, mesh) = (1:total_boundary_faces(mesh),)
+_open_faces(bcs::CellsOnly, mesh) = _unfitted_faces(bcs, mesh)
+_given(bcs) = bcs
+_given(::CellsOnly) = ()
 
 """
     corrected(∇J::Grad)
@@ -107,7 +115,9 @@ _empty_faces(BCs) = Tuple(patch_faces(bc) for bc ∈ BCs if bc isa Empty)
 The jump of `∇J` (its field's `FaceJump`, or the jump it fits) with its non-orthogonal correction: its [`jump_flux`](@ref) adds
 `A_f k_f⋅(∇J)_f` on faces between two cells, as a `Corrected()` Laplacian does.
 """
-corrected(∇J::Grad) = CorrectedJump(_jump_of(∇J.field, ∇J), ∇J)
+corrected(∇J::Grad) = CorrectedJump(jump_of(∇J), ∇J)
+# the face jump a gradient fits, or that of its field
+jump_of(∇J::Grad) = _jump_of(∇J.field, ∇J)
 _jump_of(J::AbstractJump, ∇J) = J
 _jump_of(φ, ∇φ) = FaceJump(∇φ)
 struct CorrectedJump{J,G}
@@ -120,9 +130,11 @@ read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 """
     jump_flux(face, J)
 
-`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part, zero on a
-boundary face. A [`corrected`](@ref) jump adds its non-orthogonal correction.
+`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part; on a boundary face
+zero, or with `boundary=true` that to the boundary value. A [`corrected`](@ref) jump adds its non-orthogonal correction.
 """
 @inline jump_flux(face, J) = joins_cells(face) ? conductance(face)*jump(J, face) : zero(face.area)
+@inline jump_flux(face::BoundaryFace, J) = face.area/face.delta*boundary_jump(J, face.index, face.cell)
+@inline jump_flux(face::BoundaryFace, J::CorrectedJump) = jump_flux(face, J.jump) # the correction stops at the boundary
 @inline jump_flux(face, J::CorrectedJump) = (flux = jump_flux(face, J.jump);
     joins_cells(face) ? flux + nonorthogonal_flux(face, J.grad, one(flux)) : flux)

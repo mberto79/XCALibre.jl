@@ -12,8 +12,8 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
 - `material`: `Newtonian(...)`, `IdealGas(...)`, `ConductingSolid(...)`, `TwoPhaseMixture(...)`.
 - `turbulence`: `KOmega()`, `KOmegaSST()`, `Smagorinsky()`, ...; laminar when omitted.
 - `energy`: `Isothermal()`, `SensibleEnthalpy(Tref=...)`, `InternalEnergy(Tref=...)`, `TotalEnergy()`, `Conduction()`.
-- `sources`: field name => tuple of sources (`U = (RotatingZone(...),)`, `T = (heater,)`), added to the equation of
-  that field; see `?AbstractSource`.
+- `sources`: field name => source or tuple of sources (`U = (0.1, 0, 0)`, `U = (RotatingZone(...),)`, `T = (heater,)`),
+  added to the equation of that field: a number or vector, a function `(x, t)` or an [`AbstractSource`](@ref).
 - `models`: other physics, each following the model contract (`?AbstractModel`).
 
 `structure` (solid mechanics) and per-phase `turbulence` and `energy` are reserved: bind refuses them until a
@@ -42,6 +42,7 @@ function Physics(; domain, flow=nothing, material=nothing, turbulence=nothing, e
     Physics(flow, material, turbulence, energy, map(_tuple, sources), Tuple(models), domain)
 end
 _tuple(s::Tuple) = s
+_tuple(s::NTuple{3,Number}) = (s,) # a uniform vector
 _tuple(s) = (s,)
 # of the user, then of the models in their order
 Simulate.case_sources(m::Physics) = foldl(m.models; init=m.sources) do all, model

@@ -23,6 +23,7 @@ Modules = [
     XCALibre.Solvers,
     XCALibre.Postprocess,
     XCALibre.Preprocess,
+    XCALibre.BlockMesher2D,
     XCALibre.Distribute,
     XCALibre.Testing
     ]

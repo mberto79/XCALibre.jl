@@ -113,14 +113,14 @@ SolverSetup(
 
 ### Native settings
 
-`NativeAMG(; coarse=Direct(), scale_correction=true, fuse=0)`:
+`NativeAMG(; coarse=Direct(), scale_correction=nothing, fuse=0)`:
 
 - `coarse`: the coarsest-level solve, visited on every V-cycle.
   - `Direct(; max_rows=512)` (default): exact solve. On a GPU the factor stays on the device while the coarsest level has at most `max_rows` rows, otherwise it is solved on the host; `max_rows = 0` always uses the host.
   - `Smoothed(smoother=Chebyshev(degree=10); sweeps=1)`: fixed sweeps of `Jacobi()` or `Chebyshev()` on the device, a fixed linear operator valid with `Cg()`. Suits a large `coarsest` on a GPU.
   - `Iterative(solver=Bicgstab(); rtol=1e-2, itmax=50)`: a Jacobi-preconditioned Krylov solve on the device. It depends on the right-hand side, so it needs `solver = Richardson()`.
   - On a CPU backend every choice is a `Direct()` solve.
-- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm.
+- `scale_correction`: scales each coarse correction by `(r·c)/(c·Ac)`, the factor that minimises the error in the energy norm. By default on with every solver but `Bicgstab()`, which converges more reliably without it.
 - `fuse`: with `Pairwise()`, the number of coarse levels below the finest that are not stored but applied through the finer matrix. Saves memory at the cost of extra matrix products per V-cycle; worthwhile when the hierarchy does not fit on a GPU. Needs `Jacobi()` or `Chebyshev()`.
 
 ```julia
@@ -228,7 +228,7 @@ config = Configuration(algorithm = Coupled(); schemes, solvers, boundaries, init
 
 ## Derivatives of a run
 
-With `using ForwardDiff`, the derivatives of any result with respect to the inputs of a case come from the run itself: write the case as a function of its parameters and give `Simulation` their number type, `value_type=eltype(p)`. [`adjoint_gradient`](@ref) gives the gradient of a steady scalar case for any number of parameters at the cost of one more linear solve. The page [Derivatives of a simulation](../examples/09_2d-sensitivities-and-design.md) shows both, for the sensitivity and uncertainty of a flow and for a design with ten parameters.
+With `using ForwardDiff`, the derivatives of any result with respect to the inputs of a case come from the run itself: write the case as a function of its parameters and give `Simulation` their number type, `value_type=eltype(p)`. [`adjoint_gradient`](@ref) gives the gradient of a steady case, a flow with its turbulence and heat included, for any number of parameters at a cost that does not grow with it. The page [Derivatives of a simulation](../examples/09_2d-sensitivities-and-design.md) shows both, for the sensitivity and uncertainty of a flow and for a design with ten parameters.
 
 ## Restarting simulations
 ---

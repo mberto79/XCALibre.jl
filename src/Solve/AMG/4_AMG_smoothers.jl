@@ -1,8 +1,3 @@
-@kernel function _amg_residual!(r, Ax, b)
-    i = @index(Global)
-    @inbounds r[i] = b[i] - Ax[i]
-end
-
 @kernel function _amg_fill!(x, value)
     i = @index(Global)
     @inbounds x[i] = value
@@ -24,6 +19,12 @@ end
         end
         x_new[i] = x_old[i] + omega * invdiag[i] * (b[i] - sigma)
     end
+end
+
+# the same sweep from x = 0, whose residual is b
+@kernel function _amg_jacobi_from_zero!(x, b, invdiag, omega)
+    i = @index(Global)
+    @inbounds x[i] = omega * invdiag[i] * b[i]
 end
 
 @kernel function _amg_weighted_diagonal_correction!(x, residual, invdiag, omega)
@@ -53,31 +54,21 @@ end
     end
 end
 
-@kernel function _amg_powiter_seed!(v, invn)
+@kernel function _amg_scaled_rowsum!(rowsums, @Const(rowptr), @Const(nzval), @Const(invdiag))
     i = @index(Global)
-    T = eltype(v)
-    @inbounds v[i] = (isodd(i) ? one(T) : -one(T)) * invn
-end
-
-@kernel function _amg_powiter_scale!(w, invdiag)
-    i = @index(Global)
-    @inbounds w[i] *= invdiag[i]
-end
-
-@kernel function _amg_powiter_normalize!(v, w, lambda)
-    i = @index(Global)
-    @inbounds v[i] = w[i] / lambda
-end
-
-@kernel function _amg_gershgorin!(bound, rowptr, colval, nzval, invdiag)
-    i = @index(Global)
-    T = eltype(bound)
-    acc = zero(T)
+    s = zero(eltype(rowsums))
     @inbounds for p in rowptr[i]:(rowptr[i + 1] - 1)
-        acc += abs(nzval[p])
+        s += abs(nzval[p])
     end
-    @inbounds bound[i] = acc * abs(invdiag[i])
+    @inbounds rowsums[i] = s * abs(invdiag[i])
 end
+
+# ‖D⁻¹A‖∞ ≥ λmax(D⁻¹A) (Gershgorin), at least 1; `rowsums` is scratch
+function _lambda_bound!(rowsums, A, invdiag)
+    launch!(_amg_scaled_rowsum!, _m(A), rowsums, _rowptr(A), _nzval(A), invdiag)
+    return _lambda_bound(rowsums)
+end
+_lambda_bound(rowsums) = max(maximum(rowsums), one(eltype(rowsums)))
 
 @kernel function _amg_chebyshev_first_step!(x, direction, residual, invdiag, alpha)
     i = @index(Global)
@@ -117,14 +108,17 @@ function _level_jacobi_omega(smoother::Jacobi, level::AMGLevel)
     return min(T(smoother.weight), T(2) - eps(T)) / lambda_max
 end
 
-function _apply_level_smoother!(hierarchy::AMGHierarchy, smoother, level::AMGLevel, b, loops)
+# `from_zero`: level.x is zero, so the first sweep takes `b` as its residual
+function _apply_level_smoother!(hierarchy::AMGHierarchy, smoother, level::AMGLevel, b, loops, from_zero=false)
     loops > 0 || return level.x
     _check_smoother_backend(hierarchy.backend, smoother)
-    return _apply_level_smoother_impl!(hierarchy, smoother, level, b, loops)
+    return _apply_level_smoother_impl!(hierarchy, smoother, level, b, loops, from_zero)
 end
 
-_apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel, b, loops) =
-    _amg_jacobi!(hierarchy, smoother, level, level.A, b, loops)
+function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel, b, loops, from_zero=false)
+    from_zero && launch!(_amg_jacobi_from_zero!, length(level.x), level.x, b, level.inv_diagonal, _level_jacobi_omega(smoother, level))
+    return _amg_jacobi!(hierarchy, smoother, level, level.A, b, loops - from_zero)
+end
 
 function _amg_jacobi!(hierarchy::AMGHierarchy, smoother::Jacobi, level::AMGLevel, A::AMGMatrixCSR, b, loops)
     omega = _level_jacobi_omega(smoother, level)
@@ -154,21 +148,21 @@ function _chebyshev_bounds(smoother::Chebyshev, level::AMGLevel)
     return center, radius
 end
 
-function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshev, level::AMGLevel, b, loops)
+function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::Chebyshev, level::AMGLevel, b, loops, from_zero=false)
     T = eltype(level.x)
-    for _ in 1:loops
+    for k in 1:loops
         center, radius = _chebyshev_bounds(smoother, level)
         alpha = inv(center)
-        _residual!(hierarchy, level.tmp, level.A, level.x, b)
+        residual = from_zero && k == 1 ? b : _residual!(hierarchy, level.tmp, level.A, level.x, b)
         launch!(_amg_chebyshev_first_step!,
             length(level.x),
             level.x,
             level.direction,
-            level.tmp,
+            residual,
             level.inv_diagonal,
             alpha
         )
-        for k in 2:smoother.degree
+        for _ in 2:smoother.degree
             beta = (T(0.5) * radius * alpha)^2
             alpha = inv(center - beta / alpha)
             _residual!(hierarchy, level.tmp, level.A, level.x, b)
@@ -236,7 +230,7 @@ function _apply_sweep!(::_Symmetric, x, A::AMGMatrixCSR, b, diagonal, omega)
     return x
 end
 
-function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::SweepSmoother, level::AMGLevel, b, loops)
+function _apply_level_smoother_impl!(hierarchy::AMGHierarchy, smoother::SweepSmoother, level::AMGLevel, b, loops, from_zero=false)
     order, omega = _sweep_order(smoother), eltype(level.x)(_sweep_omega(smoother))
     for _ in 1:loops
         _apply_sweep!(order, level.x, level.A, b, level.diagonal, omega)

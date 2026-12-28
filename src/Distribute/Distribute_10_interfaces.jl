@@ -6,6 +6,11 @@ struct RankFaceMap{F,H}
     halos::Dict{Int,H}
 end
 
+# the surface of a film, of which each rank holds the cells it owns
+Mesh.is_side(dm::DistributedMesh, side) = Mesh.is_side(getfield(dm, :mesh), side)
+Mesh.on_surface(dm::DistributedMesh) = Mesh.on_surface(getfield(dm, :mesh))
+Mesh.SurfaceFaces(dm::DistributedMesh, side::Symbol) = _part_like(dm, Mesh.SurfaceFaces(getfield(dm, :mesh), side))
+
 function Mesh.face_map(how::Conformal, to::DistributedMesh, faces, from::DistributedMesh, faces_from)
     comm = getfield(to, :comm)
     parts = _allgather(patch_geometry(from, faces_from), comm)

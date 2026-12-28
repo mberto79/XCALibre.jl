@@ -57,4 +57,4 @@ FieldAverage(field::Union{Symbol,AbstractField}; name=nothing, schedule...) =
 fields(m::FieldAverage) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{m.field}),))
 roles(::FieldAverage) = (:mean,)
 _accumulate!(avg::Bound{FieldAverage}, α) =
-    foreach((m, x) -> (@. m.values += α*(x.values - m.values)), parts(avg.mean), parts(avg.source))
+    foreach((m, x) -> (@. m += α*(x - m)), parts(avg.mean), parts(avg.source))

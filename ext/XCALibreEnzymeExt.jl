@@ -79,6 +79,7 @@ end
 
 function residual_transpose(e::Equation{<:AbstractScalarField})
     refuse(what) = throw(ArgumentError("equation $(e.name): no reverse pass $what"))
+    any(g -> g isa FaceView, e.gradients) && refuse("through a coefficient given in the cells or as a function; give the objective as a CellSum")
     conditions = (e.bcs, map(g -> g.bcs, e.gradients)...)
     e.mesh isa DistributedMesh && refuse("on a distributed mesh")
     isempty(e.couplings) || refuse("with terms on another unknown")

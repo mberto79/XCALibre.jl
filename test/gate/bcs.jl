@@ -26,19 +26,24 @@ cf_vector(x, t, i) = SVector(0.3 + x[2], -0.2*x[1], 0.1)
 # as a solid region binds it, and the fields it reads there
 const OUTER_WALL = (bc = ExternalWall(:left; h=5.0, T_inf=290.0, emissivity=0.8, T_rad=280.0);
     ExternalWall(bc.patch, bc.value, bc.extra_flux, XCALibre.ModelPhysics.ConductionSide(nothing)))
-solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kf=(k = FaceScalarField(m); k.values .= 2; k))
+solid_fields(m) = (T=(T = ScalarField(m); T.values .= 300; T), kappaf=(k = FaceScalarField(m); k.values .= 2; k))
+read_by(bc::MassFlowInlet) = (; rhof=ConstantScalar(1.2))
 read_by(bc) = hasproperty(bc, :own) && !isnothing(bc.own) ? solid_fields(CT_MESH) : (;)
 
-# every built-in kind but the periodic pair , on the patch test_bc puts it on
+const GAS = XCALibre.ModelPhysics.EnergyOf(SensibleEnthalpy(Tref=300.0), IdealGas(cp=1005.0, gamma=1.4, nu=1e-5))
+
+# every built-in kind but the periodic pair, on the patch test_bc puts it on
 const BC_KINDS = (Dirichlet(:left, 1.0), DirichletFunction(:left, cf_scalar), DirichletFunction(:left, cf_vector),
     Dirichlet(:left, 300.0), Extrapolated(:left), FixedHeatFlux(:left, 50.0),
     FixedHeatFlux(:left, 50.0, XCALibre.ModelPhysics.ConductionSide(nothing)),
     Neumann(:left, 0.1), NeumannFunction(:left, cf_scalar), Outlet(:left), Zerogradient(:left), Empty(:left),
-    RotatingWall(:left; centre=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
+    RotatingWall(:left; origin=[0.1, 0.2, 0.0], axis=[0.0, 0.0, 1.0], rpm=60.0), Slip(:left), Symmetry(:left),
     Wall(:left, [0.4, 0.0, 0.0]), Wall(:left), KWallFunction(:left), OmegaWallFunction(:left), NutWallFunction(:left),
     NutMixingLengthWallFunction(:left), InletOutlet(:left, [1.0, 0.0, 0.0]), InletOutlet(:left, 2.0),
-    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL)
-const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry)
+    Robin(:left; a=2.0, b=0.5, value=1.5), OUTER_WALL, TotalPressure(:left, 2.0), TotalTemperature(:left, 400.0, GAS),
+    TotalPressure(:left, 2e5, GAS, TotalTemperature(:left, 400.0, GAS)), FlowDirection(:left), FlowDirection(:left, [1.0, 0.2, 0.0]),
+    Traction(:left, [1.0, 0.2, 0.0]), MassFlowInlet(:left, 0.1, nothing, 2.0), MassFlowInlet(:left, t -> 0.1, SVector(1.0, 0.1, 0.0), 2.0))
+const VECTOR_KINDS = (DirichletFunction, RotatingWall, Slip, Symmetry, FlowDirection, MassFlowInlet)
 _vector_kind(bc) = any(T -> bc isa T, VECTOR_KINDS) && !(bc isa DirichletFunction && bc.value === cf_scalar) ||
     (hasproperty(bc, :value) && bc.value isa AbstractVector)
 bc_leaves(T) = isabstracttype(T) ? reduce(vcat, bc_leaves.(InteractiveUtils.subtypes(T)); init=Any[]) : Any[T]
@@ -49,7 +54,7 @@ TB.name === :cpu && @testset "boundary condition contract" begin
     @test_throws XCALibre.ModelFramework.MissingMethodError bind_patches((p=[NoLawBC(:left, 0.0),
         Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), CT_MESH)
     @test Set(nameof(typeof(bc)) for bc ∈ BC_KINDS) == Set(nameof(T) for T ∈ bc_leaves(AbstractBoundary)
-        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition)) # the law of an interface: test_interface
+        if Base.moduleroot(parentmodule(T)) === XCALibre && T ∉ (Periodic, XCALibre.Simulate.InterfaceCondition, XCALibre.ModelPhysics.HeatWallFunction)) # test_interface; the eddy diffusivity rows of models.jl
     for bc ∈ BC_KINDS
         test_bc(bc; vector=_vector_kind(bc), fields=read_by(bc), float_types=(Float64,))
     end
@@ -123,7 +128,7 @@ if TB.name === :cpu
         faces[fID] = face
         wall_value = SVector(0.5, -0.5, 1.0)
         wall, fixed = Wall(BP(1, fID:fID), wall_value), Dirichlet(BP(1, fID:fID), wall_value)
-        rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(centre=SVector(0.0, 0.0, 0.0),
+        rotating = RotatingWall(BP(1, fID:fID), XCALibre.Discretise.RotatingWallValue(origin=SVector(0.0, 0.0, 0.0),
             axis=SVector(0.0, 0.0, 1.0), omega=2π))
         slip, symmetry, extrapolated = Slip(BP(1, fID:fID), 0.0), Symmetry(BP(1, fID:fID), 0.0), Extrapolated(BP(1, fID:fID), 0.0)
         laplacian_ap = -term.sign[1]*term.flux[fID]*face.area/face.delta
@@ -356,27 +361,29 @@ end
             (; faces, boundary_cellsID) = mesh
             top = mesh_patch_faces(mesh, :top)
             U, T, p, rho = VectorField(mesh), ScalarField(mesh), ScalarField(mesh), ScalarField(mesh)
-            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= 1.2
+            initialise!(U, [1.0, 2.0, 0.0]); T.values .= 300.0; p.values .= 1.0e5; rho.values .= ρP = 1.0e5/(287.0*300.0)
             gradU = TensorField(mesh)
             Uf = FaceVectorField(mesh); initialise!(Uf, [1.0, 2.0, 0.0])
             κ = fill(0.03, length(faces))
-            g = (; U, T, p, rho, gradU, Uf, gamma=1.4, R=287.0)
+            law = XCALibre.ModelPhysics.PerfectGas(Float64, IdealGas(nu=1e-5, cp=1004.5, gamma=1.4))
+            g = (; U, T, p, rho, gradU, Uf, law, gravity=nothing)
             step = (; time=2.0)
             W = StateField((; rho, rhoU=U, rhoE=p))
-            inviscid, viscous = InviscidFlux(Rusanov(), Upwind(), W, g), ViscousFlux(zero(κ), κ, W, g)
+            inviscid, viscous = map(F -> Operator(F, W, 1, Divergence(Upwind())), (InviscidFlux(Rusanov(), g), ViscousFlux(zero(κ), κ, g)))
             flux(t, face, bcs...) = D.patch_flux(t, NamedTuple{(:U, :p, :T)}(bcs), face, step)
             P = BP(4, top)
             zg, wall = Zerogradient(P, 0), Wall(P, SVector(0.0, 0.0, 0.0))
             bv, bs = NeumannFunction(P, nf_gv_ghost), NeumannFunction(P, nf_gs)
-            γ, UP, pP, TP = 1.4, U[1], 1.0e5, 300.0
+            UP, pP, TP = U[1], 1.0e5, 300.0
+            state(ρ, U, p) = XCALibre.ModelPhysics.gas_state(law, ρ, U, p)
             for (i, fID) ∈ enumerate(top)
                 face = D.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
                 (; delta, centre, area, normal) = face
                 gs = nf_gs(centre, 2.0, i)
                 # velocity and pressure mirrored about the face value, the temperature the face value itself
                 pR = pP + 2delta*gs
-                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), UP, UP + 2delta*nf_gv_ghost(centre, 2.0, i), pP, pR, 1.2,
-                    XCALibre.ModelPhysics.gas_density(pR, TP + delta*gs, 287.0), normal, area, γ)
+                ghost = XCALibre.ModelPhysics.riemann_flux(Rusanov(), law, state(ρP, UP, pP),
+                    state(pR/(287.0*(TP + delta*gs)), UP + 2delta*nf_gv_ghost(centre, 2.0, i), pR), normal, area)
                 @test all(flux(inviscid, face, bv, bs, bs) .≈ ghost)
                 @test flux(inviscid, face, wall, bs, bs) == (0.0, pP*area*normal, 0.0)
                 @test flux(inviscid, face, Slip(P, 0), bs, bs) == (0.0, pP*area*normal, 0.0)

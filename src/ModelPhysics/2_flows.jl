@@ -13,27 +13,46 @@ abstract type AbstractCompressible <: AbstractFlow end
 abstract type AbstractMultiphase <: AbstractFlow end
 
 """
-    Incompressible()
+    Incompressible(; gravity=nothing)
 
-Constant-density flow: kinematic pressure, volume flux. Needs a `Newtonian` material.
+Constant-density flow: kinematic pressure, volume flux. Needs a `Newtonian` material. With `gravity`, a 3-vector, and an
+energy model the fluid is buoyant (Boussinesq): the force per unit mass is `β(Tref - T) g`, `β` that of the material and `Tref` of
+the energy model, and `p` is the pressure less its hydrostatic part at `Tref`.
 """
-struct Incompressible <: AbstractIncompressible end
+struct Incompressible{G} <: AbstractIncompressible
+    gravity::G
+end
+Incompressible(; gravity=nothing) = Incompressible(_gravity(gravity))
+_gravity(::Nothing) = nothing
+_gravity(g) = SVector{3}(float.(g))
 
 """
-    WeaklyCompressible()
+    WeaklyCompressible(; gravity=nothing)
 
-Flow whose density follows the temperature only (an ideal gas at a reference pressure). Needs `IdealGas`.
+Flow whose density follows the temperature only (an ideal gas at a reference pressure). Needs `IdealGas`. `gravity`: as in
+[`Compressible`](@ref).
 """
-struct WeaklyCompressible <: AbstractCompressible end
+struct WeaklyCompressible{G} <: AbstractCompressible
+    gravity::G
+end
+WeaklyCompressible(; gravity=nothing) = WeaklyCompressible(_gravity(gravity))
 
 """
-    Compressible()
+    Compressible(; gravity=nothing)
 
 Flow whose density follows the pressure and the temperature (`IdealGas`): mass flux, static pressure. The pressure
 equation of a pressure-based algorithm convects `p`: from Mach numbers of about 0.7, give `p` a scheme with
-`divergence=Upwind()`.
+`divergence=Upwind()`. `gravity`, a 3-vector, adds the weight `ρ g`, balanced with the static pressure `p` on the faces: an outlet
+of some height takes a hydrostatic `p`, `DirichletFunction(:outlet, (x, t, i) -> p0 - ρ0*9.81*x[2])`.
 """
-struct Compressible <: AbstractCompressible end
+struct Compressible{G} <: AbstractCompressible
+    gravity::G
+end
+Compressible(; gravity=nothing) = Compressible(_gravity(gravity))
+units(::Type{<:Union{Incompressible,WeaklyCompressible,Compressible}}) = (gravity=SI.acceleration,)
+# the acceleration that weighs the fluid of a pressure-based or density-based flow, or `nothing`
+gravity(flow) = nothing
+gravity(flow::Union{Incompressible,WeaklyCompressible,Compressible}) = flow.gravity
 
 # whether the mass flux changes with the pressure, so that the pressure equation convects p
 pressure_convected(flow) = false
@@ -53,40 +72,48 @@ function VOF(; gravity=nothing, sigma=nothing, cAlpha=nothing)
     sigma === cAlpha === nothing || throw(ArgumentError("VOF takes `gravity` only: give `sigma` to `TwoPhaseMixture` " *
         "and `cAlpha` to `VOFPISO` (0.7 `VOF(sigma, cAlpha)`; see docs/src/migration_0.8.md)"))
     gravity === nothing && throw(ArgumentError("VOF needs `gravity`, a 3-vector"))
-    VOF(SVector{3}(float.(gravity)))
+    VOF(_gravity(gravity))
 end
 units(::Type{<:VOF}) = (gravity=SI.acceleration,)
 
 """
-    DriftFlux(; diameter=1e-3, gravity)
+    DriftFlux(; diameter=1e-3, gravity, Sc_t=0.7, alpha_min=1e-3)
 
 Two phases with one mixture velocity and the slip of the dispersed phase (the one the `TwoPhaseMixture` does not track)
-from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`.
+from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`. `Sc_t`: the turbulent Schmidt number of its
+dispersion; `alpha_min`: the least fraction of a phase the slip and the dispersion divide by.
 """
-struct DriftFlux{T,G} <: AbstractMultiphase
+struct DriftFlux{T,G,S} <: AbstractMultiphase
     diameter::T
     gravity::G
+    Sc_t::S
+    alpha_min::S
 end
-DriftFlux(; diameter=InSI(1e-3), gravity) = DriftFlux(diameter, SVector{3}(float.(gravity)))
+DriftFlux(; diameter=InSI(1e-3), gravity, Sc_t=0.7, alpha_min=1e-3) = DriftFlux(diameter, _gravity(gravity), promote(Sc_t, alpha_min)...)
 units(::Type{<:DriftFlux}) = (diameter=SI.distance, gravity=SI.acceleration)
 
 """
-    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, wetting_mode="hard")
+    EFM(; sigma, beta, theta_m, gravity, h_crit=1e-10, wetting_mode="hard", wall_motion=nothing)
 
-A thin liquid film on a surface: owns the film velocity `U` and its height `h`. `sigma` surface tension,
-`beta` and `theta_m` the contact-line model, `wetting_mode` one of "hard", "smooth", "allwet".
+A thin liquid film on a surface: owns the film velocity `U`, the mean over its depth, and its height `h`. `sigma` surface tension,
+`beta` and `theta_m` the contact-line model, `wetting_mode` one of "hard", "smooth", "allwet". `wall_motion`: that of the surface,
+a velocity vector or a [`RigidRotation`](@ref). The mesh is a 2D mesh, whose normal is turned against gravity, or the
+[`surface_mesh`](@ref) of a 3D one. With `turbulence=FilmTurbulence()` the film is turbulent where its Reynolds number is high;
+`energy=FilmEnergy(...)` gives it a temperature. A gas flows over it through an `Interface` with the law [`FilmSurface`](@ref),
+which sets the shear `tau_gas` and the pressure `p_gas` on the film.
 """
-struct EFM{S,H,B,A,G,W} <: AbstractFlow
+struct EFM{S,H,B,A,G,W,M} <: AbstractFlow
     sigma::S
     h_crit::H
     beta::B
     theta_m::A
     gravity::G
     wetting_mode::W
+    wall_motion::M
 end
-EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), wetting_mode="hard") =
-    EFM(float(sigma), h_crit, float(beta), float(theta_m), SVector{3}(float.(gravity)), _efm_wetting_mode(wetting_mode))
-units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, gravity=SI.acceleration)
+EFM(; sigma, beta, theta_m, gravity, h_crit=InSI(1e-10), wetting_mode="hard", wall_motion=nothing) =
+    EFM(float(sigma), h_crit, float(beta), float(theta_m), _gravity(gravity), _efm_wetting_mode(wetting_mode), wall_motion)
+units(::Type{<:EFM}) = (sigma=SI.surface_tension, h_crit=SI.distance, gravity=SI.acceleration, wall_motion=SI.velocity)
 
 """
     RigidRotation(omega, axis; origin=(0, 0, 0))
@@ -192,8 +219,9 @@ fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f))..., _flux(
     p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
     gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
-    Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance),
-    _flux(:phif)...)
+    Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance), _flux(:phif)...,
+    film_flux=work_field(FaceScalarField), wall_velocity=work_field(VectorField; units=SI.velocity), # h U⋅S; that of the surface
+    tau_gas=work_field(VectorField; units=SI.pressure), p_gas=work_field(ScalarField; units=SI.pressure))
 
 # a flux not yet computed (no run has stored one): what a continued run checks
 prime!(d::Declared{<:AbstractFlow}) = (fill!(getproperty(d, conserved_flux(d.params)).values, NaN); d)

@@ -18,17 +18,18 @@ function discretise!(mesh,
 
     nzval = _nzval(_A(eqn))
     (; bx, by, bz, diag_nz, face_nz, assembled) = eqn.equation
-    _pattern_extended(nzval, mesh) && fill_nzval!(nzval)
+    shared = _shares_entries(nzval, mesh)
+    shared && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_vector_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
-        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev)
+        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev, shared)
     stash!(assembled, nzval)
 end
 
 @kernel function _discretise_vector_model!(
     terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
-    nzval::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev) where {F,TERMS,SRCS}
+    nzval::AbstractArray{F}, diag_nz, face_nz, bx, by, bz, prev, step, rho_prev, shared) where {F,TERMS,SRCS}
     i = @index(Global)
 
     @inbounds begin
@@ -47,7 +48,7 @@ end
 
             ac, an, bf = _face_coeffs(terms, bf, OrientedFace(faces, cells, fID, ns), i, nID, face_gDiff)
             ac_sum += ac
-            nzval[nIndex] = an
+            nzval[nIndex] = shared ? nzval[nIndex] + an : an
         end
 
 
@@ -77,16 +78,17 @@ function discretise!(mesh,
     nzval = _nzval(A)
     (; diag_nz, face_nz) = eqn.equation
 
-    _pattern_extended(nzval, mesh) && fill_nzval!(nzval)
+    shared = _shares_entries(nzval, mesh)
+    shared && fill_nzval!(nzval)
 
     (; cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign) = mesh
     launch!(_discretise_scalar_model!, length(cells), model.terms, _assembly_sources(model, extra), cells, faces,
-        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, b, prev, step, rho_prev)
+        face_gDiff, cell_faces, cell_neighbours, cell_nsign, nzval, diag_nz, face_nz, b, prev, step, rho_prev, shared)
 end
 
-# the kernels assign every diagonal and one entry per cell face, which is the whole pattern unless the
-# connections added entries or two faces share a cell pair; only then is a reset needed
-_pattern_extended(nzval, mesh) = length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
+# one entry per cell and per face of a cell is the whole pattern, unless two faces join the same two cells or a connection
+# adds to it: such entries start from zero and add up
+_shares_entries(nzval, mesh) = !isempty(mesh.connections) || length(nzval) != length(mesh.cells) + length(mesh.cell_faces)
 
 fill_nzval!(nzval) = begin
     z = zero(eltype(nzval))
@@ -97,7 +99,7 @@ end
 
 @kernel function _discretise_scalar_model!(
     terms::TERMS, sources::SRCS, cells, faces, face_gDiff, cell_faces, cell_neighbours, cell_nsign,
-    nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, step, rho_prev) where {F,TERMS,SRCS}
+    nzval::AbstractArray{F}, diag_nz, face_nz, b, prev, step, rho_prev, shared) where {F,TERMS,SRCS}
 
     i = @index(Global)
 
@@ -117,7 +119,7 @@ end
 
             ac, an, bf = _face_coeffs(terms, bf, OrientedFace(faces, cells, fID, ns), i, nID, face_gDiff)
             ac_sum += ac
-            nzval[nIndex] = an
+            nzval[nIndex] = shared ? nzval[nIndex] + an : an
         end
         
         ac, b1 = _cell_fold(terms, zero(F), zero(F), cells, i, prev, step, rho_prev)

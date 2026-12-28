@@ -108,11 +108,12 @@ Computes the geometry of `mesh` in place from its node coordinates and its orien
 [`orient_faces!`](@ref)): face centres, normals and areas, cell centroids and volumes, the
 distances, directions and interpolation weights between them, and the Laplacian face
 coefficients. Every mesh reader uses it, and so does `update_geometry!`. 2D meshes lie in the
-x-y plane.
+x-y plane, but those of [`surface_mesh`](@ref).
 """
 function compute_geometry!(mesh::Union{Mesh2,Mesh3})
     (; cells, faces, nodes, face_nodes, boundary_cellsID) = mesh
     n_bfaces = length(boundary_cellsID)
+    mesh isa SurfaceMesh && cell_normals!(mesh.cell_normal, mesh)
     _face_geometry!(mesh)
     centres, volumes = _cell_centroids(mesh)
     for (cID, cell) ∈ enumerate(cells)
@@ -167,7 +168,7 @@ function _face_geometry!(mesh::Mesh2)
     for (fID, face) ∈ enumerate(faces)
         a, b = nodes[face_nodes[face.nodes_range[1]]].coords, nodes[face_nodes[face.nodes_range[2]]].coords
         area = norm(b - a)
-        normal = edge_normal(a, b)/area
+        normal = normalize(edge_normal(a, b, up(mesh, face)))
         faces[fID] = _face(face, (a + b)/2, normal, face.e, area, face.delta, face.weight)
     end
 end
@@ -221,6 +222,7 @@ function _cell_centroids(mesh::Mesh2)
         moments[c] += area*(c0 + a + b)/3
     end
     centres = [areas[c] > 0 ? moments[c]/areas[c] : estimates[c] for c ∈ eachindex(estimates)]
+    mesh isa SurfaceMesh && return centres, areas
     volumes = zeros(TF, length(estimates)) # divergence theorem, exact for any simple polygon
     for (fID, face) ∈ enumerate(faces), (c, s) ∈ _roles(face, fID, n_bfaces)
         volumes[c] += s*((face.centre - centres[c]) ⋅ face.normal)*face.area/2
@@ -232,8 +234,11 @@ end
 _roles(face, fID, n_bfaces) = fID <= n_bfaces ? ((face.ownerCells[1], 1),) :
     ((face.ownerCells[1], 1), (face.ownerCells[2], -1))
 
-# the normal (b - a) × ẑ of the edge from `a` to `b` of a 2D mesh, of the edge's length
-@inline edge_normal(a, b) = (b - a) × SVector{3,eltype(a)}(0, 0, 1)
+# the normal (b - a) × n of the edge from `a` to `b` of a mesh in the plane of normal n, of the edge's length
+@inline edge_normal(a, b, n=SVector{3,eltype(a)}(0, 0, 1)) = (b - a) × n
+# the normal of the surface at a face of a 2D mesh, the mean of its cells'
+up(mesh::Mesh2, face) = SVector{3,float_type(mesh)}(0, 0, 1)
+up((; cell_normal)::SurfaceMesh, face) = normalize(sum(c -> cell_normal[c], face.ownerCells))
 # the part of `v` tangential to the plane of unit normal `n`
 @inline tangential(v, n) = v - (v ⋅ n)*n
 # the unit radial direction of the offset `r` from the unit axis `a`; zero on the axis

@@ -16,16 +16,17 @@ const TEMPLATES = pkgdir(XCALibre, "docs", "templates")
 const OLD_FORMS = ("deprecations.jl",)
 # each count may only go down: lower a budget when a change removes hits
 const CONVENTION_BUDGET = (
-    abstractfloat_bound = 25, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
+    abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 61,
-    mesh_read = 34,
+    hardware_argument = 59,
+    mesh_read = 32,
     hardware_unpack = 0,
-    untyped_lookup = 11,
+    untyped_lookup = 10,
     nested_index = 0,
     periodic = 0,
     solver_kernel = 0, # solvers and models as maths
     mesh_traversal = 0,
+    mesh_interpolation = 0,
     case_name = 51, # all of src/; the rest name boundary conditions, mesh readers and the launch layer
     matrix_leak = 10, # concern leaks and duplicates: one home per concern
     io_leak = 14,
@@ -83,6 +84,7 @@ CPU_RUN && @testset "coding rules" begin
             t(A) = A.nzval
             u(f) = isfile(f)
             v(a, b) = cross(a, b)
+            x!(mesh, φf, φ) = interpolate!(mesh, φf, φ)
             w1(a, b) = a*b + a/b - b
             w2(a, b) = a*b + a/b - b
             "doc"
@@ -166,9 +168,9 @@ end
 
 # NEW SECTION: docs templates, each in a module of its own as a user runs it (their test_* functions run here)
 # the learned-model template runs in models.jl, on every backend (test_model on 2 ranks)
-scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, source_template, component_template =
+scheme_template, algorithm_template, monitor_template, bc_template, model_template, pde_template, coupled_pde_template, source_template, component_template =
     Module(:scheme_template), Module(:algorithm_template), Module(:monitor_template), Module(:bc_template),
-    Module(:model_template), Module(:pde_template), Module(:source_template), Module(:component_template)
+    Module(:model_template), Module(:pde_template), Module(:coupled_pde_template), Module(:source_template), Module(:component_template)
 CPU_RUN && @testset "scheme template runs" begin
     Base.include(scheme_template, joinpath(TEMPLATES, "scheme_template.jl"))
 end

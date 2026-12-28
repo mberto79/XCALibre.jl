@@ -20,7 +20,7 @@ function setup(m::ScalarTransport, state)
     (; face_normal, face_area) = mesh(region)
     U = m.U
     foreach_face(f -> phif[f] = (U ⋅ face_normal[f])*face_area[f], phif)
-    eqn = Equation(Divergence(phif, phi) - Laplacian(ConstantScalar(m.D), phi) == 0; region)
+    eqn = Equation(Divergence(phif, phi) - Laplacian(m.D, phi) == 0; region)
     (; eqn)
 end
 

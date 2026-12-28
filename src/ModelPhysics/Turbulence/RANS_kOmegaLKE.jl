@@ -121,7 +121,7 @@ end
 end
 
 function update!(model::Bound{<:KOmegaLKE})
-    (; k, omega, kl, y, kf, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
+    (; k, omega, kl, y, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
     refresh!(model.∇U)
     (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
     (; Ccrit, Cmu, Cv) = model.params
@@ -132,10 +132,8 @@ function update!(model::Bound{<:KOmegaLKE})
     interpolate!(νkL)
     solve!(kl_eqn)
 
-    grad!(∇ω)
-    grad!(∇k)
-    correct_boundaries!(region, kf, k)
-    correct_boundaries!(region, omegaf, omega)
+    grad!(∇ω) # omegaf
+    grad!(∇k) # kf
     interpolate!(νω)
     solve!(ω_eqn)
 

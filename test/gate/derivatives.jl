@@ -110,3 +110,36 @@ if TB.name === :cpu
         @test eltype(ScalarField(m).values) === value_type(m) !== value_type(FLAT) && with_value_type(FLAT, Float64) === FLAT
     end
 end
+
+# NEW SECTION: the adjoint of a flow against dual numbers through its run
+
+const DUCT = test_mesh_2d(8, 5; lengths=(0.4, 0.1), jitter=0.1)
+ends(φ) = [Dirichlet(:left, φ), Zerogradient(:right)]
+steady_flow(q, model, solved, boundaries, initial; algorithm=nothing, tolerance=1e-10) = Simulation(Physics(; model..., domain=DUCT),
+    Configuration(; algorithm, boundaries, initial, solvers=(; (n => tight(; solver, relax) for (n, solver, relax) ∈ solved)...),
+        schemes=(; (n => Schemes(divergence=n === :p ? Linear() : Upwind()) for (n, _) ∈ solved)...));
+    time=Steady(iterations=3000, stop_when=Converged(tolerance)), output=nothing, value_type=eltype(q))
+walls(bc) = [bc(:bottom), bc(:top)]
+# water over a heated wall with wall functions: the inlet speed, viscosity and k, the wall temperature
+function heated_water((U, nu, k, T) = q; ω=100.0)
+    steady_flow([U, nu, k, T], (flow=Incompressible(gravity=(0, -9.81, 0)), material=Newtonian(; nu, cp=1000.0, kappa=1.0, beta=3e-3), turbulence=KOmegaSST(), energy=SensibleEnthalpy(Tref=300.0)),
+        [(:U, Bicgstab(), 0.7), (:p, Cg(), 0.3), (:T, Bicgstab(), 0.9), (:k, Bicgstab(), 0.6), (:omega, Bicgstab(), 0.6)],
+        (U=[ends([U, 0.0, 0.0]); walls(Wall)], p=[Zerogradient(:left); Dirichlet(:right, 0.0); walls(Wall)], T=[ends(300.0); Dirichlet(:bottom, T); Zerogradient(:top)],
+            k=[ends(k); walls(KWallFunction)], omega=[ends(ω); walls(OmegaWallFunction)], nut=[Extrapolated(:left); Extrapolated(:right); walls(NutWallFunction)]),
+        (U=[1.0, 0.0, 0.0], p=0.0, T=300.0, k=0.01, omega=ω, nut=1e-4))
+end
+function hot_gas((U, mu, T) = q)
+    steady_flow([U, mu, T], (flow=Compressible(), material=IdealGas(; cp=1005.0, gamma=1.4, mu), energy=SensibleEnthalpy(Tref=288.0)),
+        [(:U, Bicgstab(), 0.7), (:p, Bicgstab(), 0.7), (:T, Bicgstab(), 0.8)],
+        (U=[ends([U, 0.0, 0.0]); walls(Wall)], p=[Zerogradient(:left); Dirichlet(:right, 1e5); walls(Wall)], T=[ends(300.0); Dirichlet(:bottom, T); Zerogradient(:top)]),
+        (U=[50.0, 0.0, 0.0], p=1e5, T=300.0); algorithm=CSIMPLEC())
+end
+if TB.name === :cpu
+    @testset "the gradient of a flow by its adjoint is that of dual numbers: $name" for (name, case, J, q) ∈ (
+            ("the heat of a turbulent, buoyant flow over a wall function", heated_water, PatchSum(:bottom, (w, face, p) -> w.kappaf*(p[4] - w.T)/face.delta*face.area), [2.0, 1e-5, 0.02, 310.0]),
+            ("the kinetic energy and pressure of a gas", hot_gas, CellSum((w, cell, p) -> (w.rho*(w.U⋅w.U)/2 + w.p)*cell.volume), [60.0, 0.05, 350.0]))
+        @test adjoint_gradient(case, J, q) ≈ gradient(p -> J(run!(case(p)), p), q) rtol=1e-7
+    end
+    @test contains(errmsg(() -> adjoint_gradient(q -> (s = hot_gas(q); s.last_step = 2; s), CellSum((w, c, p) -> w.p), [60.0, 0.05, 350.0])), "needs a converged run")
+    @test contains(errmsg(() -> adjoint_gradient(hot_gas, CellSum((w, c, p) -> w.speed), [60.0, 0.05, 350.0])), "no field of the region")
+end

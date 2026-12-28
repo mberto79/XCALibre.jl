@@ -78,6 +78,39 @@ end
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
+# NEW SECTION: the eddy diffusivity of heat on every backend
+
+if !is_distributed(TB)
+    law = NutWallFunction(:bottom).value
+    @testset "thermal log law: α_t = ν_t/Pr_t at Pr = Pr_t, no jump where it meets the sublayer (Pr = $Pr)" for Pr ∈ (0.02, 0.7, 7.0)
+        α(y, Pr) = MP.alphat_wall(law, y, 1.0, Pr, 0.85)
+        @test α(100.0, 0.85) ≈ MP.nut_wall(1.0, 100.0, law.kappa, law.E)/0.85 rtol=1e-12
+        y = findfirst(y -> α(Float64(y), Pr) > 0, 1:5000)
+        @test all(iszero, α.(range(0.0, y - 1.0; length=50), Pr)) && α(Float64(y), Pr) < 0.1/Pr
+        @test α(100f0, Float32(Pr)) isa Float64 # of the law, set in the precision of the field at bind
+    end
+    @testset "the heat flux of a turbulent flow: ρ(ν/Pr + α_t), the wall by the thermal log law ($name)" for (name, case, coefficient, cp, wall) ∈ on_device((
+            ("enthalpy", tb -> compressible(tb; iterations=3, turbulence=KOmega(), wallfn=true, material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-6)), s -> s[:keff], 1, true),
+            ("internal energy", tb -> compressible(tb; iterations=3, energy=InternalEnergy, turbulence=KOmega(), material=IdealGas(cp=1005.0, gamma=1.4, nu=1e-6)), s -> s[:keff], 1.4, false),
+            ("total energy", tb -> godunov(tb; iterations=3, turbulence=KOmegaSST()), s -> s[:kappaf], 1005.0, true)), (1, 3))
+        model, config, kw = case(TB)
+        sim = run!(Simulation(model, config; kw...))
+        host(f) = Array(f.values)
+        XCALibre.ModelFramework.derived!(sim.algorithm)
+        foreach(MP.diffusivity!, sim.algorithm.models)
+        m = channel_mesh()
+        k, nut, nu, ν = host(sim[:k]), host(sim[:nutf]), sim[:nuf].values, sim[:nuf].values
+        αt = nut./0.85
+        if wall
+            f = patch(m, :bottom)
+            y = [law.cmu^0.25*m.faces[f].delta*sqrt(k[m.boundary_cellsID[f]])/ν for f ∈ f]
+            αt[f] = MP.alphat_wall.(Ref(law), y, ν, 0.7, 0.85)
+            @test any(>(0), αt[f])
+        end
+        @test host(coefficient(sim)) ≈ cp.*host(sim[:rhof]).*(ν/0.7 .+ αt) rtol=1e-10
+    end
+end
+
 # NEW SECTION: bound! on every backend
 # negative in bands with adjacent negative cells: an in-place sweep differs from the Jacobi update
 const BND = test_mesh_2d(14, 10; jitter=0.2, cells=:tri)
@@ -123,8 +156,9 @@ if !is_distributed(TB)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
             he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
+            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs), model)
             Psif = FaceScalarField(m)
-            MP.thermo_Psi!(model, Psif, 5.0, bcs)
+            MP.compressibility!(ScalarField(m), Psif, model, region)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
             @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
@@ -163,6 +197,10 @@ if !is_distributed(TB)
             @test MP.temperature(e, gas, he, 300.0) ≈ T rtol=1e-14
             @test MP.compressibility(e, gas, he, 300.0) ≈ 1/(287.0T) rtol=1e-14
         end
+        # a cubic fit of steam far beyond its range, where a full Newton step crosses to where cₚ is negative
+        steam, T = Polynomial(:T, (1789.3, 0.10676, 5.856e-4, -1.9950e-7)), 3300.0
+        @test MP.inverse_integral(steam, 298.15, MP.integral(steam, 298.15, T), 300.0) ≈ T
+        @test isnan(MP.inverse_integral(steam, 298.15, 1e9, 300.0)) # no temperature has it
         XCALibre.Testing.test_material(gas)
         XCALibre.Testing.test_material(ConductingSolid(; rho=2700.0, cryogenic_properties(:aluminium)...); T=(50.0, 250.0))
     end
@@ -452,18 +490,16 @@ if TB.name === :cpu
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
         U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
         bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
-        gradU = Grad(U; mesh=VWM, bcs=Prefilled())
+        gradU = Grad(U; mesh=VWM, bcs, buffer=FaceVectorField(VWM))
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
-        Uf = FaceVectorField(VWM)
-        interpolate!(VWM, Uf, U)
-        correct_boundaries!(VWM, Uf, U, bcs, 0.0)
+        interpolate!(VWM, gradU.buffer, U, bcs, 0.0)
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
         stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
-        MP.viscous_work!(VWM, work, stress, gradU, Uf, mdotf, bcs, 0.0)
-        MP.viscous_dissipation!(diss, muc.values, gradU, bcs, VWM)
+        MP.viscous_work!(work, stress, gradU, mdotf)
+        MP.viscous_dissipation!(diss, muc.values, gradU)
         work.values, diss.values, Uw
     end
 
@@ -581,35 +617,6 @@ if TB.name === :cpu
         @test maximum(abs, T0 ./ (T + Umag^2/(2cp)) .- 1) < 1e-4 # upwind K: 3e-2 to 5e-2; h and K limited apart: 5e-3
     end
 
-    # NEW SECTION: film
-    # inclined plate, h and U fixed at the inlet, σ = 0: main fef95b73 gave max|Δh|/h_N = 1.06e-3, max|ΔUx|/U_N = 5.5e-4
-    # between Δt = 5e-5 and 6e-4; 2e-4 and 6e-4 differ by 3.9e-5 in h
-    function film_run(dt; tend=0.5, σ=0.0, nx=50)
-        mesh = test_mesh_2d(nx, 4; lengths=(0.05, 0.004))
-        nu, rho, g, ϕ = 0.001003/998.2, 998.2, 9.81, 30
-        hN = (3nu*(25.53e-5/0.51)/(g*sind(ϕ)))^(1/3)
-        UN = 25.53e-5/0.51/hN
-        model = Physics(flow=EFM(sigma=σ, beta=1, theta_m=75, gravity=(g*sind(ϕ), 0.0, -g*cosd(ϕ))),
-            material=Newtonian(nu=nu, rho=rho), domain=mesh)
-        ex = (Extrapolated(:right), Extrapolated(:bottom), Extrapolated(:top))
-        s() = SolverSetup(solver=Bicgstab(), rtol=0.0, atol=1e-12)
-        config = Configuration(solvers=(U=s(), h=s()), schemes=(U=Schemes(divergence=Upwind()), h=Schemes(divergence=LUST())),
-            boundaries=(U=[Dirichlet(:left, [UN/1.5, 0.0, 0.0]), ex...], h=[Dirichlet(:left, 1.5hN), ex...]),
-            initial=(U=[UN, 0.0, 0.0], h=hN))
-        sim = run!(Simulation(model, config; time=Transient(; dt, iterations=round(Int, tend/dt)), output=nothing))
-        sim[:h].values./hN, sim[:U].x.values./UN
-    end
-
-    @testset "film steady state independent of Δt; σ = 0 survives a localised initial residual" begin
-        (h1, u1), (h2, u2) = film_run(2e-4), film_run(6e-4)
-        @test all(isfinite, h1) && all(isfinite, h2)
-        @test maximum(abs.(h1 .- h2)) < 2e-4 && maximum(abs.(u1 .- u2)) < 1e-5
-        # the uniform start is a discrete steady state away from the inlet: BiCGStab broke down (NaN)
-        (h0, u0), (h3, u3) = film_run(2.5e-5; tend=5e-5, nx=100), film_run(2.5e-5; tend=5e-5, nx=100, σ=1e-12)
-        @test all(isfinite, h0) && all(isfinite, u0)
-        @test maximum(abs.(h0 .- h3)) < 1e-9 && maximum(abs.(u0 .- u3)) < 1e-9
-    end
-
     # NEW SECTION: mixture slip velocity
     @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, Schiller-Naumann terminal slip" begin
         mesh = test_mesh_2d(4, 4)
@@ -626,6 +633,7 @@ if TB.name === :cpu
         end
         DUmDt = VectorField(mesh)
         rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
+        flow = DriftFlux(diameter=d, gravity=(0.0, -g, 0.0))
         tau = rho_d*d^2/(18mu_c)
         u = tau*(rho_d - rho_c)/rho_d*g # dilute limit: rho_m = rho_c; fixed point of the Schiller-Naumann drag
         for _ ∈ 1:500
@@ -635,9 +643,8 @@ if TB.name === :cpu
         rho, Ur = ScalarField(mesh), VectorField(mesh)
         initialise!(alpha, 1 - 1e-3)
         rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
-        c(x) = ConstantScalar(x)
         for _ ∈ 1:200 # Picard
-            XCALibre.Solvers.drift_velocity!(Ur, alpha, rho, SVector(0.0, -g, 0.0), DUmDt, c(rho_c), c(rho_d), c(mu_c), d, c(tau))
+            Ur .= XCALibre.Solvers.drift_velocity.(Ur, alpha, rho, rho_c, rho_d, mu_c, tau, DUmDt, Ref(flow))
         end
         @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
         @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))

@@ -17,9 +17,10 @@ derived!(solver::Bound{<:CPISO}) = update_effective_viscosity!(solver.model, sol
 
 # after a midpoint advance of ρ, ρU, ρhe: ψ, the pressure of the state equation, the face density and the viscosities
 function advanced!(solver::Bound{<:CPISO})
-    compressibility!(solver)
+    compressibility!(solver.Psi, solver.Psif, solver.model, solver.region)
     @. solver.p = solver.model.material.rho/solver.Psi
     face_density!(solver)
+    grad!(solver.∇p)
     derived!(solver)
 end
 
@@ -32,16 +33,19 @@ function iterate!(solver::Bound{<:CPISO})
     (; rho, rhof) = model.material
 
     first_pass(solver) && continuity_density!(solver)
+    drive!(solver)
     solve!(U_eqn, -∇p)
     linearise_density!(solver)
+    weigh!(solver.buoyancy, solver)
     ddt!(drho_dt)
 
     eliminate!(m)
     @. rhorf = m.rf*rhof
     for i ∈ 1:inner_loops
-        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops)
+        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops, first=i == 1)
         @. rho = Psi*p0 + chi*(p - p0) # continuity's
-        face_density!(solver)
+        @. rhof = solver.Psif*solver.pf # with pf of the corrected p
+        weigh!(solver.buoyancy, solver)
     end
     ddt!(drho_dt) # of continuity's density: the rate a midpoint scheme keeps
     corrected_gradients!(solver)

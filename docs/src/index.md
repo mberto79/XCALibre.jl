@@ -47,7 +47,7 @@ XCALibre.jl ships with algorithms for steady and transient simulations. A case p
 * [Transient weakly compressible and compressible flows](@ref XCALibre.Solvers.CPISO): `CPISO()`
 * [Density-based compressible flows with shock capturing](@ref XCALibre.Solvers.Godunov): `Godunov()`
 * [Heat conduction in solids](@ref XCALibre.Solvers.HeatConduction): `HeatConduction()`
-* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`), and rotating zones (multiple reference frames, `RotatingZone`) in every pressure-based algorithm but `VOFPISO`
+* Two-phase flows (`VOFPISO()`), thin films (`FilmPISO()`), alone or under a gas and on curved surfaces, and rotating zones (multiple reference frames, `RotatingZone`) in every pressure-based algorithm but `VOFPISO`
 
 ### Turbulence and energy models
 The list of turbulence models available is expected to expand. The following turbulence models are already available in XCALibre.jl:

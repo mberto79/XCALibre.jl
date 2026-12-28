@@ -59,7 +59,7 @@ _stop_kwargs(ws, P, scale, atol, rtol, r0) = (; _sides(P, scale)..., atol, rtol)
 
 _sides(P::_JacobiLike, scale) = (; M=_prec_op(P), ldiv=false)
 _sides(P, scale) = (; M=_DiagScale(scale.nzval, scale.dptr),
-    N=_RightPrec(_prec_op(P), _prec_ldiv(P), scale.nzval, scale.dptr, scale.tmp), ldiv=false)
+    N=_RightPrec(_prec_op(P), _prec_ldiv(P), scale.nzval, scale.dptr), ldiv=false)
 
 # Jacobi CG already holds z = D⁻¹r; otherwise 1/|a_ii| is formed once per solve in tmp
 _cg_scale(P::_JacobiLike, scale) = nothing
@@ -81,40 +81,37 @@ end
 LinearAlgebra.mul!(y, S::_DiagScale, x) = _scale_rows!(y, x, S.nzval, S.dptr, Val(true))
 LinearAlgebra.ldiv!(y, S::_DiagScale, x) = mul!(y, S, x)
 
-# y = P(Dx)
-struct _RightPrec{P,V,I,T}
+# y = P(Dx), in y: a preconditioner may be applied in place
+struct _RightPrec{P,V,I}
     P::P
     ldiv::Bool
     nzval::V
     dptr::I
-    tmp::T
 end
 function LinearAlgebra.mul!(y, N::_RightPrec, x)
-    _scale_rows!(N.tmp, x, N.nzval, N.dptr, Val(false))
-    N.ldiv ? ldiv!(y, N.P, N.tmp) : mul!(y, N.P, N.tmp)
+    _scale_rows!(y, x, N.nzval, N.dptr, Val(false))
+    N.ldiv ? ldiv!(y, N.P, y) : mul!(y, N.P, y)
 end
 LinearAlgebra.ldiv!(y, N::_RightPrec, x) = mul!(y, N, x)
 
 _data(v::XVector) = parent(v)
 _data(v) = v
 
+# a⋅b and ‖a‖₂, host vectors in the chunks of the Krylov vectors: a sum repeats from run to run
+_dot(a, b) = dot(a, b)
+_dot(a::Vector, b::Vector) = _chunk_dot(length(a), a, b)
+_norm(a) = (v = _data(a); sqrt(_dot(v, v)))
+
 # ‖D⁻¹r‖₂ for dinv = 1/|diag(A)| (`nothing`: ‖r‖₂)
-_scaled_norm(r, ::Nothing) = norm(r)
+_scaled_norm(r, ::Nothing) = _norm(r)
 _scaled_norm(r, dinv) = convert(eltype(r), sqrt(_scaled_dot(r, dinv)))
 
 # Σ(rᵢ·dinvᵢ)² in one pass, writing nothing: GPUArrays' multi-array mapreduce is lazy, Base's is not
 _scaled_dot(r, dinv) = _scaled_dot_data(_data(r), _data(dinv))
 _scaled_dot_data(r, dinv) = mapreduce((ri, di) -> abs2(ri*di), +, r, dinv)
-function _scaled_dot_data(r::Vector{T}, dinv::Vector) where T
-    _reduce_chunks(length(r), _acc_type(T)) do rng
-        # derived from r, not captured: a captured type is a DataType field on Julia 1.10
-        TA = _acc_type(eltype(r))
-        s = zero(TA)
-        @inbounds @simd for i ∈ rng
-            s += abs2(TA(r[i])*TA(dinv[i]))
-        end
-        s
-    end
+function _scaled_dot_data(r::Vector, dinv::Vector)
+    z = zero(_acc_type(eltype(r)))
+    _chunk_sum(i -> @inbounds(abs2(oftype(z, r[i])*oftype(z, dinv[i]))), length(r), z)
 end
 
 # dinv = 1/|a_ii|

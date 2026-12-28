@@ -10,6 +10,7 @@ import KernelAbstractions as KA
 
 using XCALibre.Multithread
 import XCALibre.Multithread: kernel_backend, kernel_index_array, value_type
+using XCALibre.Multithread: _args_backend
 using XCALibre.Mesh
 using XCALibre.Mesh: rotate, Across
 

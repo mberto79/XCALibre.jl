@@ -15,84 +15,71 @@ end
     end
 end
 
-function diagonal_indices!(Di, A::SparseMatrixCSC{Tf,Ti}) where {Tf,Ti} 
-    (; colptr, n, rowval) = A
-    idx_diagonal = zero(Ti) # index to diagonal element
-    @inbounds for i ∈ 1:n
-        idx_diagonal = spindex_csc(colptr, rowval, i, i)
-        Di[i] = idx_diagonal
-    end
-end
-
-function diagonal_indices!(Di, A::SparseMatrixCSR{N, Tf,Ti}) where {N, Tf,Ti} 
-    (; rowptr, n, colval) = A
-    idx_diagonal = zero(Ti) # index to diagonal element
-    @inbounds for i ∈ 1:n
-        idx_diagonal = spindex(rowptr, colval, i, i)
-        Di[i] = idx_diagonal
-    end
-end
-
-function update_dilu_diagonal!(P, mesh) # must rename
-    (; storage) = P 
-    A = storage.A
-    (; rowptr, colval, nzval, m, n) = storage.A
-    (; D, Di) = storage
-    extract_diagonal!(D, Di, A)
+# D[j] = a_jj - Σ_{i<j} a_ij a_ji/D[i]: row i ends D[i] and takes its part from the rows below
+function update_dilu!((; A, dinv, Di)::DILUprecon)
+    (; rowptr, colval, nzval, m) = A
+    extract_diagonal!(dinv, Di, A)
     @inbounds for i ∈ 1:m
-        start_index = rowptr[i]
-        end_index = rowptr[i+1] - 1
-        @inbounds for nzi ∈ start_index:end_index # j ∈ (i+1):m
+        dinv[i] = inv(dinv[i])
+        for nzi ∈ Di[i] + 1:rowptr[i+1] - 1
             j = colval[nzi]
-            if j > i
-                nzIndex1 = nzi # spindex(rowptr, colval, i, j)
-                nzIndex2 = spindex(rowptr, colval, j, i)
-                if nzIndex2 !== 0
-                    D[j] = D[j] - nzval[nzIndex1]*nzval[nzIndex2]/D[i]
-                end
-            end
+            nzj = spindex(rowptr, colval, j, i)
+            iszero(nzj) || (dinv[j] -= nzval[nzi]*nzval[nzj]*dinv[i])
         end
-    end
-    nothing
-end
-
-# Decomposition: L, U = strict lower/upper parts of A, D_star = DILU diagonal
-# PL = (D_star + L)*D_star_inv, PU = (D_star + U)
-
-function forward_substitution!(y, P::DILUprecon{M,V,VI}, b) where {M,V,VI}
-    (; A, D, Di) = P
-    (; rowptr, colval, nzval, n, m) = A
-    for i ∈ 1:n
-        start_index = rowptr[i]
-        end_index = Di[i] - 1
-        sum = 0.0
-        for nzi ∈ start_index:end_index
-            j = colval[nzi]
-            A_ij = nzval[nzi]
-            sum += A_ij*y[j]*(1/D[j]) # Aii of P is equal to Di, thus (1/Dj) makes Aii = 1
-        end
-        y[i] = (b[i] - sum)
     end
 end
 
-function backward_substitution!(x, P::DILUprecon{M,V,VI}, y) where {M,V,VI}
-    (; A, D, Di) = P
-    (; rowptr, colval, nzval, n, m) = A
-    for i ∈ n:-1:1
-        start_index = Di[i] + 1
-        end_index = rowptr[i+1] - 1
-        sum = 0.0
-        for nzi ∈ start_index:end_index
+# Decomposition: L, U = strict lower/upper parts of A, D = DILU diagonal
+# PL = (D + L)*D⁻¹, PU = (D + U)
+
+function forward_substitution!(y, (; A, dinv, Di)::DILUprecon, b)
+    (; rowptr, colval, nzval, n) = A
+    @inbounds for i ∈ 1:n
+        s = zero(eltype(dinv))
+        for nzi ∈ rowptr[i]:Di[i] - 1
             j = colval[nzi]
-                A_ij = ifelse(i == j, D[i], nzval[nzi])
-                sum += A_ij*x[j]
+            s += nzval[nzi]*y[j]*dinv[j]
         end
-        x[i] = (y[i] - sum)/D[i]
+        y[i] = b[i] - s
     end
 end
 
-ldiv!(x, P::DILUprecon{M,V,VI}, b) where {M<:AbstractSparseArray,V,VI} =
-begin
+function backward_substitution!(x, (; A, dinv, Di)::DILUprecon, y)
+    (; rowptr, colval, nzval, n) = A
+    @inbounds for i ∈ n:-1:1
+        s = zero(eltype(dinv))
+        for nzi ∈ Di[i] + 1:rowptr[i+1] - 1
+            s += nzval[nzi]*x[colval[nzi]]
+        end
+        x[i] = (y[i] - s)*dinv[i]
+    end
+end
+
+# the substitutions run on the host, where the factors of a device matrix are
+ldiv!(x, P::DILUprecon, b) = _substitute!(get_backend(x), x, P, b)
+function _substitute!(::CPU, x, P, b)
+    length(x) == length(b) == length(P.dinv) || throw(DimensionMismatch("DILU of $(length(P.dinv)) rows"))
     forward_substitution!(x, P, b)
     backward_substitution!(x, P, x)
+end
+function _substitute!(backend::GPU, x, P, b)
+    xcpu = Vector(b)
+    _substitute!(CPU(), xcpu, P, xcpu)
+    KernelAbstractions.copyto!(backend, x, xcpu)
+end
+
+# the CSR matrix of a sparse matrix of any backend, on the host
+host_csr(A) = sparsecsr(map(v -> adapt(CPU(), v), findnz(A))..., size(A, 1), size(A, 2))
+
+# DILU of a device matrix: the factors of its host copy, whose values each update takes from the device
+Preconditioner{DILU}(A::AbstractSparseArray) = begin
+    S = Preconditioner{DILU}(SparseXCSR(host_csr(A))).storage
+    Preconditioner{DILU,typeof(A),typeof(S),typeof(S)}(A,S,S)
+end
+
+update_preconditioner!(P::Preconditioner{DILU}, mesh) = begin
+    host = P.storage.A
+    host === P.A || KernelAbstractions.copyto!(CPU(), host.nzval, _nzval(P.A))
+    update_dilu!(P.storage)
+    nothing
 end

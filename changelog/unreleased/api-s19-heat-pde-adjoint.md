@@ -1,0 +1,26 @@
+* fixed: `Source` of a constant vector read past its end; a number or a 3-vector is now a uniform value.
+* added: The coefficients of `Time`, `Laplacian` and `Si`, `Source` and the case `sources` take a number or a 3-vector: `Laplacian(0.1, φ)`, `sources=(U=(0.1, 0, 0),)`.
+* changed: Heat in a turbulent flow diffuses with `ν/Pr + ν_t/Pr_t`; it was `(ν + ν_t)/Pr`. The energy models take `Pr_t` (default 0.85).
+* added: Walls with a wall function on `nut` take the thermal log law, for every energy model.
+* added: `TotalPressure`, `TotalTemperature`, `FlowDirection` and `MassFlowInlet`, conditions of an inlet from a reservoir or of a given mass flow.
+* added: `Incompressible()` takes `energy=SensibleEnthalpy(Tref=...)` with `Newtonian(...; cp, kappa)`, and joins solids by `ConjugateHeat`.
+* fixed: `SIMPLEC` and `CSIMPLEC` left the non-orthogonal part of the pressure gradient out of their consistency term: on distorted meshes they now converge to the solution of `SIMPLE`.
+* added: `Godunov` flows exchange heat with `ConjugateHeat`, `ExternalWall` and `FixedHeatFlux`; its time step also bounds the diffusion of heat.
+* breaking: The conductivity fields of a material are `kappa` and `kappaf` (were `k`, `kf`), so that heat and turbulence models share a region.
+* added: `newton!(system)`, Newton's method for equations of your own, nonlinear and coupled in any way; `FieldSplit()` solves scalars and vectors of a `System` with a solver each.
+* added: Coefficients that are functions of the unknown, `Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)` and `map(f, a, b)`; tensor unknowns; `ElasticStress` and `Traction` for elastic solids.
+* added: `adjoint_gradient` of a steady flow with its turbulence, wall functions and heat, for results given as `CellSum` or `PatchSum`.
+* added: `gravity` of `Incompressible` (buoyancy by `Newtonian(beta=...)`), `WeaklyCompressible` and `Compressible`, balanced with the pressure so that a fluid at rest stays at rest on any mesh.
+* breaking: `RotatingWall` and `Cylindrical` take `origin=`, as `Periodic` and `RotatingZone` do (was `centre=`).
+* changed: `generate!(builder)` returns a mesh ready to use, and all shapes take `inside=`.
+* changed: Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
+* fixed: `Bicgstab()` with `ILU0GPU` and `Cg()` with `IC0GPU` on AMD devices.
+* fixed: Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.
+* added: A thin film as a region under a gas (`FilmSurface()`), on the `surface_mesh` of patches of a 3D mesh, flat or curved, with moving walls; the gas is laminar, RANS or LES.
+* added: `FilmTurbulence()` and `FilmEnergy()` for thin films, which exchange heat with solids (`ConjugateHeat`) and gases.
+* added: `split_patch` cuts a patch in two, for a drain or a heated part.
+* added: `Godunov` flows take `Sutherland`, `Polynomial` and `Tabulated` properties and `gravity`, balanced in a gas at rest.
+* breaking: The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
+* added: `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
+* breaking: `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
+* added: `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.

@@ -209,10 +209,10 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     s = stress_source(nuf, gradU, BCs, t)
     sc = stress_source(nuf, gradU, BCs, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(nuf, nuc, gradU), gradU, Uf, mdotf, BCs, t)
+    XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, gradU), gradU, mdotf)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
-const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; centre=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
+const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; origin=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
 
 @testset "viscous stress and work: DirichletFunction, Outlet, RotatingWall; periodic" begin
     for periodic ∈ (false, true)
@@ -294,8 +294,8 @@ function operations(tb, m, fields, motions)
     tight = SolverSetup(solver=Bicgstab(), preconditioner=Jacobi(), rtol=1e-13, atol=1e-15)
     schemes = Schemes(divergence=LinearUpwind(), limiter=CellBased())
     kw = (; mesh=m, solver=tight, relaxation=nothing)
-    solve!(Equation(Divergence(phif, φ) - Laplacian(one_f, φ) == Source(ConstantScalar(1.0)); name=:φ, bcs=bcs.φ, schemes, kw...)); keep(φ)
-    u_eqn = Equation(Divergence(phif, U) - ViscousStress(one_f, U) + Si(ConstantScalar(5.0), U) == Source(ConstantVector(0.0, 0.0, 0.0)); name=:U, bcs=bcs.U, schemes, kw...)
+    solve!(Equation(Divergence(phif, φ) - Laplacian(0.3, φ) == Source(1); name=:φ, bcs=bcs.φ, schemes, kw...)); keep(φ)
+    u_eqn = Equation(Divergence(phif, U) - ViscousStress(one_f, U) + Si(5, U) == Source((0, 0, 0)); name=:U, bcs=bcs.U, schemes, kw...)
     A, AU, H = XCALibre.Equations.AssembledSystem(u_eqn), VectorField(m), VectorField(m)
     XCALibre.Equations.assemble!(A); XCALibre.Equations.product!(AU, A, U); keep(AU)
     H!(H, u_eqn); keep(H)
@@ -304,7 +304,7 @@ function operations(tb, m, fields, motions)
     w, μ = ScalarField(m), ScalarField(m)
     initialise!(m, μ, (x...) -> 1 + x[1]^2 + x[2]^2)
     length(motions) == 2 && fill!(μ.values, 2.0)
-    XCALibre.ModelPhysics.viscous_work!(m, w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, ∇U.buffer, phif, bcs.U, 0.0); keep(w)
+    XCALibre.ModelPhysics.viscous_work!(w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, phif); keep(w)
     y = ScalarField(m)
     wall_distance!(MeshWave(), y, m, Tuple(filter(∉((:back, :front)), walls)), Configuration(solvers=(y=tight,), schemes=(y=Schemes(),), boundaries=(;))); keep(y)
     nodes, ranges = Array(m.cell_nodes), Array(m.cell_nodes_range)
@@ -367,9 +367,28 @@ XCALibre.ModelFramework.update!(::GroupFill, S, data, clock) = (S.values .= 3.0;
 struct GradReader <: AbstractModel end
 XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
 XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
-with_sources(m, s) = Physics(m.flow, m.material, m.turbulence, m.energy, s, m.models, m.domain)
+with_sources(m, s) = Physics(; m.flow, m.material, m.turbulence, m.energy, sources=s, m.models, m.domain)
 with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
+
+# NEW SECTION: two cells that share two faces
+# three unit cells in a row, the edge between the first two cut at mid height: the solution is that of the uncut row
+if TB.name === :cpu
+    @testset "two faces between the same cells both count in the matrix: $(nameof(typeof(φ)))" for φ ∈ (1.0, SVector(1.0, 2.0, 0.0))
+        U2 = XCALibre.UNV2
+        points = [U2.Point(SVector(x, y, 0.0)) for (x, y) ∈ ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (1, 1), (2, 1), (3, 1), (1, 0.5))]
+        nodes = [[5, 1], [4, 8], [1, 2], [2, 3], [3, 4], [6, 5], [7, 6], [8, 7], [1, 2, 9, 6, 5], [2, 3, 7, 6, 9], [3, 4, 8, 7]]
+        elements = [U2.Element(Int32(k), Int32(length(n)), Int32.(n)) for (k, n) ∈ enumerate(nodes)]
+        patches = [U2.BoundaryLoader(n, Int32(g), Int32.(ids)) for (g, (n, ids)) ∈ enumerate(("left" => [1], "right" => [2], "sides" => 3:8))]
+        mesh = U2.build_mesh(points, elements, patches, Int32, Float64)
+        @test length(mesh.faces) == 11
+        T = φ isa Number ? ScalarField(mesh) : VectorField(mesh)
+        bcs = bind_patches((T=[Dirichlet(:left, zero(φ)), Dirichlet(:right, 3φ), Zerogradient(:sides)],), mesh).T
+        eqn = Equation(-Laplacian(1.0, T) == 0; name=:T, mesh, bcs, schemes=Schemes(), solver=SolverSetup(solver=Bicgstab(), rtol=1e-12))
+        solve!(eqn)
+        @test all(i -> T[i] ≈ (i - 0.5)*φ, 1:3)
+    end
+end
 
 # NEW SECTION: reconstruction of a cell vector from its face flux
 # a one-cell-thick 3D mesh has no internal face along z: m33 is zero without the boundary faces; 2D takes its own branch
@@ -380,7 +399,7 @@ with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.s
     Uf, phif, U = FaceVectorField(m), FaceScalarField(m), VectorField(m)
     initialise!(Uf, E)
     XCALibre.Solvers.flux!(m, phif, Uf)
-    reconstruct!(m, U, phif)
+    reconstruct!(Reconstruction(m), U, phif)
     @test maxdiff(host_cells(TB, m, U), Iterators.repeated(E)) < 1e-12
 end
 
@@ -588,7 +607,7 @@ if TB.name === :cpu
         R, Dx = zeros(2), zeros(2)
         csr = ([1, 3, 5], [1, 2, 1, 2], [4.0, -1.0, 2.0, 3.0])
         x, b = [1.0, 2.0], [3.0, 7.0]
-        XCALibre.Solve._scaled_residual!(CPU(), 2)(R, Dx, csr..., x, b; ndrange=2)
+        XCALibre.Solve._scaled_residual!(CPU(), 2)(R, Dx, csr..., [1, 4], x, b; ndrange=2)
         KernelAbstractions.synchronize(CPU())
         @test R == [1.0, -1.0] && Dx == [4.0, 6.0]
     end
@@ -804,7 +823,7 @@ if TB.name === :cpu
         reference = stress(TB, QUAD, (Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0]));
             inlet=Dirichlet(:left, [1.0, 0.0, 0.0]), outlet=Zerogradient(:right))
         functions = stress(TB, QUAD, (DirichletFunction(:bottom, zero_wall),
-            RotatingWall(:top; centre=[0.0, 0.0, 0.0], axis=[0.0, 0.0, 1.0], rpm=0.0));
+            RotatingWall(:top; origin=[0.0, 0.0, 0.0], axis=[0.0, 0.0, 1.0], rpm=0.0));
             inlet=DirichletFunction(:left, (x, t, i) -> SVector{3}(1.0, 0.0, 0.0)))
         @test functions == reference
     end
@@ -835,7 +854,7 @@ if TB.name === :cpu
         pair = Tuple(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), Periodic(:bottom, :top)],), QUADP).U[3:4])
         U = VectorField(QUAD); initialise!(QUAD, U, Uwave)
         grads = map((QUADP, QUAD)) do m # with the pairs and without
-            g = Grad(U; mesh=m, bcs=Prefilled())
+            g = Grad(U; mesh=m, bcs=m === QUADP ? pair : (), buffer=FaceVectorField(m))
             foreach(i -> ((x, y, _) = m.cells[i].centre; g.result[i] = SMatrix{3,3}(1, y, 0, 6cos(6y), x, 0, 0, 0, 0)), eachindex(m.cells))
             g
         end
@@ -845,12 +864,12 @@ if TB.name === :cpu
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing)))
-        wk(g, bcs) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(g.mesh, w, work_stress(nuf, nuc, g), g, FaceVectorField(QUAD), mdotf, bcs, 0.0); w.values)
+        wk(g) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, g), g, mdotf); w.values)
         paired, inside = grads
         @test conservative(st(paired, pair) - st(inside, ()))
-        @test conservative(wk(paired, pair) - wk(inside, ()))
+        @test conservative(wk(paired) - wk(inside))
         # each interior face force is evaluated once, in its owner's orientation: the two cells see exactly opposite forces
-        @test abs(sum(wk(inside, ()) .* V)) < 1e-14*sum(abs.(wk(inside, ()) .* V))
+        @test abs(sum(wk(inside) .* V)) < 1e-14*sum(abs.(wk(inside) .* V))
     end
 
     # shifting the fields one column across a periodic seam moves the pair's face values onto an interior face; with no
@@ -906,8 +925,10 @@ if TB.name === :cpu
         # the values between two cells take the cell across: harmonic, normal gradient, kinetic energy with the he scheme
         k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
         k.values .= 2 .+ φ.values
-        interpolate_harmonic!(QUADP, kf, k)
+        interpolate!(QUADP, kf, k, Harmonic(), nothing)
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); wN = normal_weight(f, pf); kf[f] ≈ kf[pf] ≈ 1/(wN/k[P] + (1 - wN)/k[N])), pairs) # in series
+        interpolate!(QUADP, Kf, φ, Weighted(k))
+        @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); Kf[f] == Kf[pf] ≈ (k[P]*φ[P] + k[N]*φ[N])/(k[P] + k[N])), pairs)
         ∇ₙ = NormalGradient(bare)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)
@@ -1084,9 +1105,17 @@ if TB.name === :cpu
         U = sim[:U]
         @test a1 - a0 ≈ 2 .* V
         @test b1[1] - b0[1] ≈ V .* (1 .+ U.x.values) && b1[2] ≈ b0[2]
+        # a number and a vector are the same in every cell, in the precision of the mesh
+        _, b2, _, sim = rows(cavity_case, :U, (1, 0, 0))
+        @test b2[1] - b0[1] ≈ V && b2[2] ≈ b0[2]
+        @test value_type(only(filter(e -> e.name === :U, sim.region.equations)).eqn.model.sources[1].field) === eltype(V)
+        _, bT, _, _ = rows(conduction_case, :T, ())
+        @test rows(conduction_case, :T, 2.0)[2][1] - bT[1] ≈ 2 .* Array(conduction_case()[1].domain.cell_volume)
         model, config, kw = conduction_case()
+        @test_throws "a source of a scalar is a number" Simulation(with_sources(model, (T = (1.0, 0.0, 0.0),)), config; kw...)
+        @test_throws "a number or a vector of three" Laplacian((1.0, 2.0), ScalarField(m))
         @test_throws "the solved fields are T" Simulation(with_sources(model, (k = (heater,),)), config; kw...)
-        @test_throws "a source is a function" Simulation(with_sources(model, (T = (1.0,),)), config; kw...)
+        @test_throws "a source is a number or a vector, a function" Simulation(with_sources(model, (T = ("1",),)), config; kw...)
     end
 
     @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin

@@ -1,5 +1,5 @@
 export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
-export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, connects, foam_patch_type
+export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, outflow, out_of_plane, connects, leaves_value, foam_patch_type
 
 # NEW SECTION: responses
 
@@ -157,14 +157,17 @@ end
 # the cross diffusion reads the owner's gradient: K n - (n·K·n) n is tangential, so its normal part is not needed
 @inline explicit_flux(p::CrossDiffusion, t, bc, r, face) =
     cross_diffusion((@inbounds p.K[face.index]), face.normal, (@inbounds p.grad[face.cell]), face.area)
-# a prescribed diffusive flux is the whole of (K∇φ)·n
+# a prescribed flux is the whole of it
 @inline explicit_flux(::CrossDiffusion, t, bc, ::DiffusiveFlux, face) = nothing
-@inline function explicit_flux(p::TransposeStress, t, bc, r, face)
-    c = face.cell
-    n = face.normal
-    Mb = _patch_gradient((@inbounds p.grad[c]), normal_gradient(bc, r, (@inbounds t.phi[c]), face), n)
-    ((@inbounds t.flux[face.index])*(dev2(Mb')*n))*face.area
-end
+@inline explicit_flux(::TransposeStress, t, bc, ::DiffusiveFlux, face) = nothing
+@inline explicit_flux(::ElasticRest, t, bc, ::DiffusiveFlux, face) = nothing
+@inline explicit_flux(p::TransposeStress, t, bc, r, face) =
+    ((@inbounds t.flux[face.index])*(dev2(_gradient_at(p.grad, t.phi, bc, r, face)')*face.normal))*face.area
+@inline explicit_flux(p::ElasticRest, t, bc, r, face) = (f = face.index;
+    elastic_rest(_gradient_at(p.grad, t.phi, bc, r, face), (@inbounds p.λ[f]), (@inbounds p.μ[f]), face.normal)*face.area)
+# the cell gradient with the normal gradient of the law
+@inline _gradient_at(∇U, U, bc, r, face) = (c = face.cell;
+    _patch_gradient((@inbounds ∇U[c]), normal_gradient(bc, r, (@inbounds U[c]), face), face.normal))
 @inline function lower_term(op::Divergence, t, bc, r, face, i)
     ϕ = t.sign*(@inbounds t.flux[face.index])
     bounded(op.scheme) ? lower_bounded(bc, r, face, ϕ, t.phi, i) :
@@ -305,6 +308,14 @@ end
 @inline traction(∇Un, ∇U, n) = ∇Un + dev2(∇U')*n
 
 """
+    leaves_value(bc)
+
+`true` for a condition that gives a flux whose diffusivity it does not know, so that the value on its patch stays open: a
+least-squares gradient leaves its faces out.
+"""
+leaves_value(bc) = false
+
+"""
     iswall(bc)
 
 `true` for a wall: wall distance and wall functions take its patches.
@@ -319,6 +330,20 @@ wall_patches(bcs, mesh) = Tuple(get_boundaries(mesh.boundaries)[patch_index(bc)]
 `false` for a condition whose faces carry no wall shear (mirror, periodic and empty patches).
 """
 carries_shear(bc) = true
+
+"""
+    outflow(bc)
+
+`true` for a condition of the velocity whose patch the flow leaves through; a density-based flow that comes back in there is at rest.
+"""
+outflow(bc) = false
+
+"""
+    out_of_plane(bc)
+
+`true` for the condition of the patches beside the plane of a two-dimensional case, which take no part in it.
+"""
+out_of_plane(bc) = false
 
 """
     connects(bc)

@@ -386,8 +386,8 @@ if TB.name === :cpu
         pts = [P(0.0, 0.0, 0.0), P(1.0, 0.0, 0.0), P(0.0, 1.0, 0.0), P(1.3, 1.1, 0.0)]
         edges = [line(pts, 1, 2, 4), line(pts, 3, 4, 4), line(pts, 1, 3, 4), line(pts, 2, 4, 4)]
         patches = [XCALibre.Patch(:left, [3]), XCALibre.Patch(:right, [4]), XCALibre.Patch(:bottom, [1]), XCALibre.Patch(:top, [2])]
-        quiet(() -> XCALibre.UNV2.update_mesh_format(XCALibre.generate!(XCALibre.MeshBuilder2D(pts, edges, patches,
-            [XCALibre.quad(edges, [1, 2, 3, 4])])), Int64, Float64))
+        quiet(() -> XCALibre.generate!(XCALibre.MeshBuilder2D(pts, edges, patches,
+            [XCALibre.quad(edges, [1, 2, 3, 4])])))
     end
 
     # compute_geometry! reproduces each reader's geometry, the mesh read at another scale, and a move and back

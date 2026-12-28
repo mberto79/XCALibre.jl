@@ -22,7 +22,7 @@ import XCALibre.Fields: feature_rows, FeatureBuffer
 using XCALibre.ModelFramework
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: ddt_diagonal, ddt_source, new_volume, old_volume, old_sum, stage_value
-using XCALibre.ModelFramework: Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name, turned_pairs
+using XCALibre.ModelFramework: Stored, Deferred, unmarked, find_term, MissingMethodError, has_units, si_dimension, InSI, field_owner, scoped_name, turned_pairs
 import XCALibre.ModelFramework: units, to_si
 import XCALibre.ModelFramework: Divergence, Laplacian, checkpoint_state, restore_state!, contract, dependencies, reads, setup,
     begin_step!, source
@@ -44,6 +44,7 @@ include("boundary_conditions/dirichlet.jl")
 include("boundary_conditions/dirichletFunction.jl")
 include("boundary_conditions/empty.jl")
 include("boundary_conditions/neumann.jl")
+include("boundary_conditions/traction.jl")
 include("boundary_conditions/extrapolated.jl")
 include("boundary_conditions/zerogradient.jl")
 include("boundary_conditions/outlet.jl")

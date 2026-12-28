@@ -38,6 +38,8 @@ const heat_flux = Dimension(1, 0, -3)
 const acceleration = Dimension(0, 1, -2)
 const force = Dimension(1, 1, -2)
 const power = Dimension(1, 2, -3)
+const area = Dimension(0, 2, 0)
+const thermal_expansion = Dimension(0, 0, 0, -1)
 const heat_capacity = Dimension(1, 2, -2, -1)
 const heat_transfer_coefficient = Dimension(1, 0, -3, -1)
 

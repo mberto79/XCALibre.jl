@@ -90,6 +90,7 @@ end
 # root of its diagonal: ‖r‖² is a power for momentum and continuity alike. Returns the residuals `solve!` reports
 function assemble_residual!(solver)
     (; config, U, ∇p, m, U_eqn, p_eqn, A, L, AU, V, ṁ, div_ṁ, weight, krylov) = solver
+    weigh!(solver.buoyancy, solver)
     grad!(∇p) # its conditions may be of another time than the last solve's
     momentum = assemble!(A, -∇p)
     eliminate!(m)

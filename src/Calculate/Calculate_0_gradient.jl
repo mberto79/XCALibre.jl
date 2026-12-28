@@ -1,5 +1,5 @@
-export Grad, Prefilled
-export grad!, refresh!, kept!, source!
+export Grad, Prefilled, CellsOnly
+export grad!, refresh!, kept!
 
 """
     Grad(φ; region, scheme=Gauss(), limiter=NoLimiter(), bcs, buffer, raw=nothing)
@@ -27,6 +27,7 @@ struct Grad{S<:AbstractScheme,F,R,I,M,L,FB,W,C,G} <: AbstractField
     raw::G
     kept::Base.RefValue{Bool} # its owner computes it each time it changes the field
 end
+mesh(∇::Grad) = ∇.mesh
 function Adapt.adapt_structure(to, g::Grad{S}) where {S}
     a(x) = Adapt.adapt_structure(to, x)
     args = (a(g.field), a(g.result), a(g.correctors), a(g.mesh), a(g.limiter), a(g.bcs), a(g.buffer),
@@ -44,13 +45,23 @@ Boundary conditions of a gradient whose face buffer the caller fills: `grad!` us
 """
 struct Prefilled end
 
+"""
+    CellsOnly()
+
+Boundary conditions of a `LeastSquares()` gradient that fits the cells alone: the field has no value on the boundary, where `bcs=()`
+takes that of the cell.
+"""
+struct CellsOnly end
+
 # `correctors` holds the mesh-only data a scheme needs: nothing for Gauss and Midpoint, the
 # inverse normal matrices for the least-squares schemes (built in Calculate_1_least_squares.jl)
-_grad_correctors(::Type{S}, mesh, region) where S = one(_get_int(mesh))
-# G⁻¹ is of the mesh only: one per region, refreshed with its geometry
-_grad_correctors(::Type{LeastSquares}, mesh, region::Region) =
-    LSQGeometry(get!(() -> _lsq_geometry(mesh, region).Ginv, region.cache, (LSQGeometry,)))
-_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing) = _lsq_geometry(mesh, nothing)
+_grad_correctors(::Type{S}, mesh, region, bcs) where S = one(_get_int(mesh))
+# G⁻¹ is of the mesh and its open patches only: one per region, refreshed with its geometry
+function _grad_correctors(::Type{LeastSquares}, mesh, region::Region, bcs)
+    open = _open_faces(bcs, mesh)
+    LSQGeometry(get!(() -> _lsq_geometry(mesh, region, open).Ginv, region.cache, (LSQGeometry, open...)))
+end
+_grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mesh, nothing, _open_faces(bcs, mesh))
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
@@ -58,9 +69,9 @@ _grad_result(::VectorField, mesh) = TensorField(mesh)
 function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
         limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, region, mesh),
         clock=region_clock(region, mesh))
-    S = typeof(scheme)
-    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region) : raw.correctors
-    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, specialise(bcs, φ, mesh), buffer,
+    S, bcs = typeof(scheme), specialise(bcs, φ, mesh)
+    correctors = isnothing(raw) ? _grad_correctors(S, mesh, region, bcs) : raw.correctors
+    Grad{S}(φ, _grad_result(φ, mesh), correctors, mesh, limiter, bcs, buffer,
         _limiter_work(limiter, φ, region), clock, raw, Ref(false))
 end
 Grad{S}(args...) where S = Grad{S,map(typeof, args[[1:5; 7:10]])...}(args...)
@@ -82,6 +93,18 @@ limited gradient bound over a raw one refreshes the raw one, copies it and limit
 parallel runs.
 """
 grad!(∇φ::Grad) = grad!(∇φ, ∇φ.bcs)
+"""
+    grad!((∇φ, ∇ψ, ...))
+
+Several bound gradients of one mesh: with the scheme `Gauss()` and a face buffer each, in one loop over the faces and one over
+the cells.
+"""
+function grad!(∇s::Tuple)
+    all(∇ -> ∇ isa Grad{Gauss} && isnothing(∇.raw) && !(∇.bcs isa Prefilled), ∇s) && allunique(map(∇ -> objectid(∇.buffer), ∇s)) ||
+        return foreach(grad!, ∇s)
+    _gauss!(∇s, map(∇ -> ∇.bcs, ∇s))
+    foreach(limit!, ∇s)
+end
 function grad!(∇φ::Grad, bcs)
     _compute!(∇φ, ∇φ.raw, bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
@@ -92,12 +115,8 @@ _compute!(∇φ, ::Nothing, ::Prefilled) =
     _grad!(∇φ, ∇φ.buffer, ∇φ.field, ∇φ.clock.time)
 _compute!(∇φ, ::Nothing, bcs) =
     _grad!(∇φ, ∇φ.buffer, ∇φ.field, bcs, ∇φ.clock.time)
-_compute!(∇φ, raw::Grad, bcs) = (refresh!(raw); _copy!(∇φ.result, raw.result))
+_compute!(∇φ, raw::Grad, bcs) = (refresh!(raw); ∇φ.result .= raw.result)
 
-_copy!(a::VectorField, b::VectorField) = (copyto!(a.x.values, b.x.values); copyto!(a.y.values, b.y.values);
-    copyto!(a.z.values, b.z.values))
-_copy!(a::TensorField, b::TensorField) = foreach(n -> copyto!(getfield(a, n).values, getfield(b, n).values),
-    (:xx, :xy, :xz, :yx, :yy, :yz, :zx, :zy, :zz))
 
 """
     refresh!(∇φ::Grad)
@@ -113,6 +132,20 @@ refresh!(∇φ::Grad) = ∇φ.kept[] ? nothing : grad!(∇φ)
 Declares that the caller, the one that changes the field, computes `∇φ` after each change, so no reader has to. Returns `∇φ`.
 """
 kept!(∇φ::Grad) = (∇φ.kept[] = true; ∇φ)
+"""
+    kept!(f, ∇s...)
+
+Runs `f` with the gradients `∇s` kept: the caller has just computed them, and their fields do not change before `f` reads them.
+"""
+function kept!(f::F, ∇s::Grad...) where F
+    before = map(∇ -> ∇.kept[], ∇s)
+    foreach(kept!, ∇s)
+    try
+        f()
+    finally
+        foreach((∇, k) -> ∇.kept[] = k, ∇s, before)
+    end
+end
 
 """
     limit!(∇φ::Grad)
@@ -159,10 +192,14 @@ end
 
 ## Gauss (uncorrected) gradient calculation
 
-function _grad!(grad::Grad{Gauss}, phif, phi, BCs, time)
-    (; mesh) = grad
-    interpolate!(mesh, phif, phi, BCs, time)
-    _grad!(grad, phif, phi, time)
+_grad!(grad::Grad{Gauss}, phif, phi, BCs, time) = _gauss!((grad,), (BCs,))
+function _gauss!(∇s, bcs)
+    (; mesh, clock) = first(∇s)
+    φ, φf = map(∇ -> ∇.field, ∇s), map(∇ -> ∇.buffer, ∇s)
+    _face_values!(mesh, φf, φ, Linear(), nothing, nothing)
+    foreach((φf, φ, b) -> correct_boundaries!(mesh, φf, φ, b, clock.time), φf, φ, bcs)
+    green_gauss!(∇s, φf)
+    foreach(∇ -> exchange!(mesh, ∇.result), ∇s)
 end
 # from face values the caller filled
 _grad!(grad::Grad{Gauss}, phif, phi, time) = (green_gauss!(grad, phif); exchange!(grad.mesh, grad.result))
@@ -190,8 +227,8 @@ end
 
 function _grad!(grad::Grad{LeastSquares}, phif, phi, BCs, time)
     (; mesh) = grad
-    interpolate!(mesh, phif, phi, BCs, time)
-    least_squares!(grad, phif, phi, _empty_faces(BCs)) # empty patches carry no information
+    interpolate!(mesh, phif, phi, _given(BCs), time)
+    least_squares!(grad, phif, phi, _unfitted_faces(BCs, mesh))
 end
 
 # Without BCs: boundary faces use the values already stored in the face field

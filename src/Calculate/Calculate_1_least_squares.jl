@@ -9,16 +9,17 @@ struct LSQGeometry{T} # G⁻¹ per cell, a SymmetricTensorField
 end
 Adapt.@adapt_structure LSQGeometry
 
-_lsq_geometry(mesh, region) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh)); g)
+# `open`: the faces of boundary conditions that leave the value open, not fitted
+_lsq_geometry(mesh, region, open=()) = (g = LSQGeometry(SymmetricTensorField(mesh)); on_geometry!(region, () -> _lsq_geometry!(g.Ginv, mesh, open)); g)
 
 @inline _lsq_weight(d2::T) where T = d2 > zero(T) ? inv(d2) : zero(T)
 
 # w d dᵀ of an offset d of weight 1/|d|²
 @inline _lsq_square(d) = _lsq_weight(d ⋅ d)*(d*d')
 
-function _lsq_geometry!(G, mesh)
+function _lsq_geometry!(G, mesh, open)
     (; cells, faces) = mesh
-    boundary(f, s, i, j) = _lsq_square(faces.centre[f] - cells.centre[i])
+    boundary(f, s, i, j) = (S = _lsq_square(faces.centre[f] - cells.centre[i]); _in(f, open) ? zero(S) : S)
     pair(side) = to_side(side, _lsq_square(side.face.dPN))
     surface_sum!((f, s, i, j) -> _lsq_square(cells.centre[j] - cells.centre[i]), G, mesh; boundary, pair)
     foreach_cell(i -> G[i] = _lsq_inverse(G[i]), G)
@@ -30,7 +31,8 @@ end
 # linear fields.
 @inline function _lsq_inverse(G::SMatrix{3,3,TF}) where TF
     tol = TF(100)*eps(TF)*tr(G)
-    inv(G + Diagonal(SVector(G[1,1] <= tol, G[2,2] <= tol, G[3,3] <= tol)))
+    G += Diagonal(SVector{3,TF}(G[1,1] <= tol, G[2,2] <= tol, G[3,3] <= tol))
+    det(G/tr(G)) > eps(TF) ? inv(G) : inv(G + sqrt(eps(TF))*tr(G)*I) # a cell with open faces may keep neighbours on one line only
 end
 
 # NEW SECTION: gradients
@@ -42,22 +44,22 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 function _least_squares!(grad, J, skip=())
     (; mesh, result) = grad
     (; cells, faces) = mesh
+    Ginv = grad.correctors.Ginv
     read_ghosts!(mesh, J)
     function boundary(f, s, i, j)
-        t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i])
+        t = _lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i], Ginv[i])
         _in(f, skip) ? zero(t) : t
     end
-    pair(side) = to_side(side, _lsq_term(jump(J, side.face), side.face.dPN)) # J d is the same from either side
+    # J d is the same from either side
+    pair(side) = _lsq_solve(Ginv[own_cell(side)], to_side(side, _lsq_term(jump(J, side.face), side.face.dPN, I)))
     surface_sum!(result, mesh; boundary, pair) do f, s, i, j
-        _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i])
+        _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i], Ginv[i])
     end
-    Ginv = grad.correctors.Ginv
-    foreach_cell(i -> result[i] = _lsq_solve(Ginv[i], result[i]), result)
     exchange!(mesh, result)
     nothing
 end
 
-@inline _lsq_term(J, d) = _lsq_weight(d ⋅ d)*along(J, d)
+@inline _lsq_term(J, d, Ginv) = along(J, _lsq_weight(d ⋅ d)*(Ginv*d))
 @inline _lsq_solve(Ginv, r::AbstractVector) = Ginv*r
 @inline _lsq_solve(Ginv, r::AbstractMatrix) = r*Ginv
 

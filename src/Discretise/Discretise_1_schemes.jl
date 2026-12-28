@@ -12,6 +12,15 @@ export face_weights, face_correction, has_correction, requires, reconstruct, Cel
     b = keeps_rate(s) ? prev[cID]*vol : ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
     ac, b
 end
+# of f(φ), linear about the current φ*: f(φ) = f(φ*) + f'(φ*)(φ - φ*)
+@inline function cell_coeffs(term::Operator{<:Stored,<:Any,<:Any,<:Time}, cells, cID, prev, step, rho_prev)
+    s, f, φ, vol = ddt_scheme(term.type), term.flux.f, term.phi[cID], cells.volume[cID]
+    s isa SteadyState && return zero(φ), zero(φ)
+    ac = ddt_diagonal(s, slope(f, φ), vol, step)
+    ac, ac*φ - ddt_diagonal(s, f(φ), vol, step) + ddt_source(s, _ρφ_olds(prev, rho_prev, cID), nothing, vol, step)
+end
+# f'(φ) by a difference: it leads to the solution but is not part of it. Forward, as many f end at zero
+@inline slope(f, φ) = (h = sqrt(eps(typeof(φ)))*max(abs(φ), one(φ)); (f(φ + h) - f(φ))/h)
 
 @inline ddt_scheme(::Time{T}) where T = ModelFramework._scheme_instance(T)
 
@@ -23,7 +32,9 @@ function check_clock(term, clock)
 end
 
 # the old levels (ρφ)ⁿ, (ρφ)ⁿ⁻¹, ... of a cell from the tuples of old levels of φ and ρ
-@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> ρ[cID]*φ[cID], rho_prev, prev)
+@inline _ρφ_olds(prev::Tuple, rho_prev::Tuple, cID) = map((ρ, φ) -> _stored(ρ, φ, cID), rho_prev, prev)
+@inline _stored(ρ, φ, i) = ρ[i]*φ[i]
+@inline _stored(s::Stored, φ, i) = s.f(φ[i])
 
 # LAPLACIAN
 
@@ -39,7 +50,7 @@ end
 # NEW SECTION: explicit face fluxes of a Laplacian
 # `grad` of a bound Laplacian: explicit parts whose face fluxes go to the right-hand side (assembly loop, boundary laws)
 
-# floor on dPN⋅n/|dPN|: past it the correction is clamped, a bounded explicit source in place of the exact gradient
+# floor on e⋅n, e = d/|d|: past it the correction is clamped, a bounded explicit source in place of the exact gradient
 const MIN_PROJECTED_DELTA_RATIO = 0.05
 
 """
@@ -49,10 +60,9 @@ Explicit non-orthogonal part of the Laplacian flux of a face between two cells o
 `coefficient·A·(∇φ)_f⋅(n - d/(n⋅d))`, with `(∇φ)_f` the linear interpolation of the cell gradient `grad`.
 """
 @inline function nonorthogonal_flux(face, grad, coefficient)
-    (; area, normal, weight, dPN) = face
+    (; area, normal, weight, e) = face
     gradi = mean_gradient(grad, face, weight)
-    projected_delta = max(dPN⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO)*norm(dPN))
-    coefficient*area*reconstruct(gradi, normal - dPN/projected_delta)
+    coefficient*area*reconstruct(gradi, normal - e*inv(max(e⋅normal, oftype(area, MIN_PROJECTED_DELTA_RATIO))))
 end
 @inline mean_gradient(grad, face, w) = w*grad[face.P] + (one(w) - w)*grad[face.N]
 
@@ -71,6 +81,14 @@ struct TransposeStress{G,C}
 end
 Adapt.@adapt_structure TransposeStress
 
+# σ⋅n - (2μ + λ)∂u/∂n of a linear elastic solid, μ(∇u + ∇uᵀ) + λ(∇·u)I less the implicit Laplacian of its ElasticStress term
+struct ElasticRest{G,L,M}
+    grad::G
+    λ::L
+    μ::M
+end
+Adapt.@adapt_structure ElasticRest
+@inline elastic_rest(G, λ, μ, n) = μ*(G'*n) + λ*tr(G)*n - (μ + λ)*(G*n)
 
 # explicit_flux(part, term, face, assembling): out of `face.P`, `face` seen from its owner
 @inline function explicit_flux(p::NonOrthogonal, t, face, assembling)
@@ -86,6 +104,8 @@ end
     μT = _stress_product(p.cell, t.flux, id, P, N, weight, dev2(p.grad[P]'), dev2(p.grad[N]'))
     (μT*normal)*area
 end
+@inline explicit_flux(p::ElasticRest, t, face, assembling) =
+    elastic_rest(mean_gradient(p.grad, face, face.weight), p.λ[face.id], p.μ[face.id], face.normal)*face.area
 @inline _stress_product(::Nothing, μf, fID, o, n, w, To, Tn) = μf[fID]*(w*To + (one(w) - w)*Tn)
 @inline _stress_product(μc, μf, fID, o, n, w, To, Tn) = (T = eltype(To); w*T(μc[local_index(o)])*To + (one(w) - w)*T(μc[local_index(n)])*Tn)
 
@@ -415,19 +435,19 @@ The limiter function ``\psi(r)`` of `limiter`.
 @inline limiter_value(::VanLeer, r) = (r + abs(r))/(one(r) + abs(r))
 @inline limiter_value(::MinMod, r) = max(zero(r), min(one(r), r))
 @inline limiter_value(::Superbee, r) = max(zero(r), min(2*r, one(r)), min(r, 2*one(r)))
+# ψ(a/Δ)Δ/2 of the changes `a` and `Δ` on the two sides of the upwind cell; those of the package need no ratio, whose division
+# is slow on a GPU
+@inline limited_change(l::FluxLimiter, a, Δ) = (r = a/Δ; isfinite(r) ? limiter_value(l, r)*Δ/2 : zero(Δ))
+@inline limited_change(::VanLeer, a, Δ) = a*Δ > zero(Δ) ? a*Δ/(a + Δ) : zero(Δ)
+@inline limited_change(::MinMod, a, Δ) = a*Δ > zero(Δ) ? ifelse(abs(a) < abs(Δ), a, Δ)/2 : zero(Δ)
 
 # TVD: upwind matrix, the limited share ψ(r)/2 of φD - φU as the correction
 @inline face_weights(::TVD, face, flux) = face_weights(Upwind(), face, flux)
 requires(::TVD) = (CellGradient(),)
 has_correction(::TVD) = true
-@inline face_correction(s::TVD, face, flux, c) = ((φU, φD, g) = _upwind_downwind(face, flux, c); _tvd(s.limiter, φD - φU, g))
-# upwind where Δ vanishes: a uniform region skips the divisions, a tiny Δ gives a non-finite ratio
-@inline function _tvd(l, Δ::Number, g)
-    iszero(Δ) && return zero(Δ)
-    r = 2*g/Δ - one(Δ)
-    isfinite(r) ? limiter_value(l, r)*Δ/2 : zero(Δ)
-end
-@inline _tvd(l, Δ::SVector, g::SVector) = map((Δi, gi) -> _tvd(l, Δi, gi), Δ, g)
+@inline face_correction(s::TVD, face, flux, c) = ((φU, φD, g) = _upwind_downwind(face, flux, c); Δ = φD - φU; _limited_change(s.limiter, 2g - Δ, Δ))
+@inline _limited_change(l, a::Number, Δ) = limited_change(l, a, Δ)
+@inline _limited_change(l, a::SVector, Δ) = map((aᵢ, Δᵢ) -> limited_change(l, aᵢ, Δᵢ), a, Δ)
 
 # Limited: the face value of the wrapped scheme kept in the TVD region of the upwind cell
 requires(l::Limited) = (r = requires(l.scheme); CellGradient() in r ? r : (r..., CellGradient()))

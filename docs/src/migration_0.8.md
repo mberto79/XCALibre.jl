@@ -46,11 +46,13 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `momentum = Momentum{EFM}(σ, β, θm, gravity)` | `flow = EFM(sigma=σ, beta=β, theta_m=θm, gravity=g)` with `material = Newtonian(...)` |
 | `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; each a number or a law of `T` (`Polynomial`, `Tabulated`, ...), `kappa` also `Orthotropic(kx, ky, kz; axes)`. All three are required |
 | `MaterialCoefficients`, `material_coefficients(Aluminium())` (`Steel()`, `Copper()`) | `ConductingSolid(; rho=ρ, cryogenic_properties(:aluminium)...)` (`:steel`, `:copper`): the same fits as laws `cp` and `kappa` |
-| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kf`, or `face_conductivity(material, mesh)`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
+| the conductivity `k`, `kf` of a solid | `kappa`, `kappaf`, as its keyword |
+| heat of a turbulent flow with the laminar Prandtl number, `(ν + ν_t)/Pr` | `ν/Pr + ν_t/Pr_t`, `energy = SensibleEnthalpy(Tref=..., Pr_t=0.85)`, and the thermal log law at walls with a wall function: heat fluxes change |
+| `ConductingSolid`'s face field `rDf` (1/κ), read by a custom conduction solver | `kappaf`, or `face_conductivity(material, mesh)`: `HeatConduction` assembles `∇·(κ∇T)`; 0.7 assembled `∇·(κ⁻¹∇T)`, which changes transient results with κ ≠ 1 |
 | `IdealGas(kappa = κ)` | `IdealGas(kappa = PrandtlNumber(Pr))`; give `R` instead of `gamma` when `cp` is a law |
 | `update_mixture_properties!(...)`, `blend_properties!(...)` in a custom multiphase solver | `update_models!(solver, AfterPhase())`: the `TwoPhaseMixture` sets `rho`, `rhof`, `nu`, `nuf` from `alpha` |
 | `turbulence = RANS{Laminar}()` | omit `turbulence` |
-| `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`) |
+| `turbulence = RANS{KOmegaSST}(walls=(:wall,))` | `turbulence = KOmegaSST()`: the wall patches are those with `Wall(...)` for `U` (a no-slip `Dirichlet` becomes `Wall`); `κ=` is replaced by `gamma1=` and `gamma2=`, `β/β⁺ - σω κ²/√β⁺` of each set |
 | `RANS{KOmega}()`, `LES{Smagorinsky}()`, `LES{WALE}()` ... | `KOmega()`, `Smagorinsky()`, `WALE()` ... |
 | `energy = Energy{Isothermal}()` | omit `energy` |
 | `energy = Energy{SensibleEnthalpy}(Tref=T0)` | `energy = SensibleEnthalpy(Tref=T0)` |
@@ -63,7 +65,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `BCs = assign(region=mesh, (U = [...], p = [...]))` | `BCs = (U = [...], p = [...])`: `Simulation` binds them |
 | `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field, with `axis=(0, 0, 1)` for the cuts of a sector; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
 | `he = [FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1)), ...]` | `T = [Dirichlet(:p, T0), ...]`: the energy equation takes its conditions, schemes and solver under `T`, and any condition of a scalar |
-| `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, centre=c, axis=a)`, `ω` in rad/s |
+| `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, origin=c, axis=a)`, `ω` in rad/s |
 | `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
 | a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `setup` (storage from `face_array(patch)`), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
 

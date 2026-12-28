@@ -30,7 +30,8 @@ import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, region_mesh, region_clock, region_boundaries, frame_flux, pooled
+using XCALibre.Simulate: region_mesh, region_clock, region_boundaries, frame_flux, pooled
+import XCALibre.Simulate: mesh
 
 
 include("Calculate_0_gradient.jl")

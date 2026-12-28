@@ -74,12 +74,7 @@ end
 NutWallFunction(patch::Symbol; law...) = NutWallFunction(patch, LogLaw(; law...))
 
 dependencies(::Type{<:NutWallFunction}) = (k=:k, nu=:nu)
-@inline function boundary_law(bc::NutWallFunction, face, data, step)
-    (; kappa, cmu, E, yPlusLam) = bc.value
-    nu = data.nu[face.cell]
-    yplus = y_plus(data.k[face.cell], nu, face.delta, cmu)
-    Value(yplus > yPlusLam ? nut_wall(nu, yplus, kappa, E) : zero(yplus))
-end
+@inline y_plus(bc::NutWallFunction, face, data) = y_plus(data.k[face.cell], data.nu[face.cell], face.delta, bc.value.cmu)
 
 # the wall model of LES, which needs no k
 struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
@@ -88,22 +83,28 @@ struct NutMixingLengthWallFunction{P,V} <: AbstractWallFunction
 end
 NutMixingLengthWallFunction(patch::Symbol; kappa=0.41, E=9.8) = NutMixingLengthWallFunction(patch, LogLaw(; kappa, E))
 
-dependencies(::Type{<:NutMixingLengthWallFunction}) = (U=:U, nu=:nu)
-@inline boundary_law(bc::NutMixingLengthWallFunction, face, data, step) = Value(something(log_layer_nut(bc, face, data), zero(face.delta)))
+dependencies(::Type{<:NutMixingLengthWallFunction}) = (U=:U, Uf=:Uf, nu=:nu)
 @inline cell_value(bc::NutMixingLengthWallFunction, face, data) = log_layer_nut(bc, face, data)
 
-# νt from the friction velocity of the log law at the tangential cell velocity (wall at rest), by Newton; `nothing` in
-# the viscous sublayer
-@inline function log_layer_nut(bc, face, data)
-    (; kappa, E, yPlusLam) = bc.value
+# of the friction velocity of the log law at the tangential velocity of the cell over the wall, by Newton
+@inline function y_plus(bc::NutMixingLengthWallFunction, face, data)
+    (; kappa, E) = bc.value
     y, nu = face.delta, data.nu[face.cell]
     T = typeof(y)
-    Ut = norm(tangential(data.U[face.cell], face.normal))
+    Ut = norm(tangential(data.U[face.cell] - data.Uf[face.index], face.normal))
     u_tau = sqrt(nu*Ut/y + T(1e-20))
     for _ in 1:10
         lv = log(max(E*u_tau*y/nu, T(1.0 + 1e-4)))
         u_tau = max(u_tau + (Ut*kappa - u_tau*lv)/(lv + one(T)), T(1e-20))
     end
-    yplus = u_tau*y/nu
-    yplus > yPlusLam ? nut_wall(nu, yplus, kappa, E) : nothing
+    u_tau*y/nu
+end
+
+# νt of the log law; `nothing` in the viscous sublayer
+const LogLayerNut = Union{NutWallFunction,NutMixingLengthWallFunction}
+@inline boundary_law(bc::LogLayerNut, face, data, step) = Value(something(log_layer_nut(bc, face, data), zero(face.delta)))
+@inline function log_layer_nut(bc, face, data)
+    (; kappa, E, yPlusLam) = bc.value
+    yplus = y_plus(bc, face, data)
+    yplus > yPlusLam ? nut_wall(data.nu[face.cell], yplus, kappa, E) : nothing
 end

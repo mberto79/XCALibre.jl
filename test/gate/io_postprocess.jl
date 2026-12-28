@@ -63,7 +63,7 @@ at(sim, t) = (sim.region.clock.time = t; sim)
 function patch_forces(tb)
     m, sim = force_case(tb)
     wall, wall2, fun = sim(Wall(:bottom, collect(UW))), sim(Wall(:bottom, collect(2UW))), sim(DirichletFunction(:bottom, wall_t))
-    rot = sim(RotatingWall(:bottom; centre=collect(ROT_C), axis=collect(ROT_A), rpm=RPM))
+    rot = sim(RotatingWall(:bottom; origin=collect(ROT_C), axis=collect(ROT_A), rpm=RPM))
     rotf, slip = sim(DirichletFunction(:bottom, wall_rot)), sim(Wall(:bottom, collect(UW)); top=Slip(:top))
     A = Array(m.faces.area[patch_range(m, :bottom)])
     vf(patch, s) = SVector{3}(forces(s, patch).viscous...)
@@ -154,7 +154,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
 @testset "FlowRate, MassBalance, MomentumFlux, YPlus, Courant, FieldMinMax, VolumeAverage, ForceCoefficients" begin
     c = incompressible(TB; iterations=5, transient=true)
     ms = [FlowRate(:left), MassBalance(), MomentumFlux(:left; p_ref=0.1), YPlus(:bottom), Courant(),
-        FieldMinMax(:p, :U), VolumeAverage(:p, :U), ForceCoefficients(:bottom; Uref=U_IN, Aref=0.06, lref=0.02),
+        FieldMinMax(:p, :U, :rho), VolumeAverage(:p, :U), ForceCoefficients(:bottom; Uref=U_IN, Aref=0.06, lref=0.02),
         Forces(:bottom)]
     dir = shared_dir(TB)
     sim = cd(() -> bound(c; monitors=ms), dir)
@@ -182,7 +182,7 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
         @test last_row("momentumflux_left.csv") ≈ ρ*(Q*SVector(U_IN, 0.0, 0.0) + (pl - 0.1)*A_left*n_left) rtol=1e-10
         @test last_row("courant.csv") ≈ [maximum(norm.(Uc)*sim.clock.dt ./ sqrt.(V)),
             sum(norm.(Uc)*sim.clock.dt ./ sqrt.(V) .* V)/sum(V)] rtol=1e-12
-        @test last_row("fieldminmax_p_U.csv") ≈ [minimum(pc), maximum(pc), minimum(norm.(Uc)), maximum(norm.(Uc))] rtol=1e-12
+        @test last_row("fieldminmax_p_U_rho.csv") ≈ [minimum(pc), maximum(pc), minimum(norm.(Uc)), maximum(norm.(Uc)), ρ, ρ] rtol=1e-12
         @test last_row("volumeaverage_p_U.csv") ≈ vcat(sum(pc .* V), sum(Uc .* V))/sum(V) rtol=1e-12
         Fb = F.pressure + F.viscous
         q = ρ*U_IN^2*0.06/2

@@ -30,11 +30,14 @@ function check_physics(m::Physics, time)
         _refuse("a $(nameof(typeof(flow))) flow needs two phases: give `material = TwoPhaseMixture(...)`")
     ModelPhysics.compressible(flow) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
         _refuse("a $(nameof(typeof(flow)))() flow needs an energy model that gives T: $_GIVES_T")
-    flow isa EFM && e !== nothing &&
-        _refuse("a film flow (EFM) has no film energy model yet: give `energy = Isothermal()`")
+    flow isa EFM && !(e isa Union{Nothing,FilmEnergy}) &&
+        _refuse("a film flow (EFM) takes `energy = FilmEnergy(...)`, not $(nameof(typeof(e)))()")
+    e isa FilmEnergy && !(flow isa EFM && mat.cp isa Real && mat.kappa isa Real) &&
+        _refuse("FilmEnergy() is that of a film: give `flow = EFM(...)` and `material = Newtonian(...; cp, kappa)`")
+    (flow isa EFM) == (params(m.turbulence) isa AbstractFilmClosure) || params(m.turbulence) isa Union{Nothing,Laminar} ||
+        _refuse("the turbulence of a film (EFM) is `FilmTurbulence()` or another AbstractFilmClosure, which is that of a film only")
     flow isa AbstractMultiphase && _check_mixture_energy(e, flow, mat)
-    flow isa AbstractIncompressible && e !== nothing &&
-        _refuse("a $(nameof(typeof(flow)))() flow has no energy equation: give `energy = Isothermal()`")
+    flow isa Incompressible && _check_heat(e, flow, mat)
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
     mat !== nothing && :T ∈ values(map(ModelFramework.registry_name, ModelFramework.reads(mat))) && e === nothing &&
@@ -44,6 +47,18 @@ end
 
 _solved_energy(e) = e
 _solved_energy(::Isothermal) = nothing # as declared
+
+function _check_heat(::Nothing, flow, mat)
+    flow.gravity === nothing || _refuse("the pressure of an Incompressible() flow is less its hydrostatic part, so `gravity` acts on " *
+        "differences of temperature only: give `energy = SensibleEnthalpy(Tref=...)`")
+end
+_check_heat(e, flow, mat) = _refuse("an Incompressible() flow takes `energy = SensibleEnthalpy(Tref=...)`, not $(nameof(typeof(e)))()")
+function _check_heat(e::Union{SensibleEnthalpy,ModelPhysics.ConvectedHeat}, flow, mat)
+    mat.cp isa Real && mat.kappa isa Real || _refuse("the energy equation of an Incompressible() flow needs constant cp and kappa: give " *
+        "`material = Newtonian(...; cp, kappa)`")
+    flow.gravity === nothing || mat.beta isa Real || _refuse("the buoyancy of an Incompressible() flow needs the thermal expansion " *
+        "coefficient: give `material = Newtonian(...; beta)`")
+end
 
 _check_mixture_energy(::Nothing, flow, mat) = nothing
 _check_mixture_energy(e, flow, mat) = _refuse("a $(nameof(typeof(flow))) flow takes `energy = SensibleEnthalpy(Tref=...)`, not $(nameof(typeof(e)))()")
@@ -147,6 +162,7 @@ function Driver.Simulation(; regions::NamedTuple, interfaces::NamedTuple=(;), co
         # every region's fields are made before the conditions that read those of another
         models = NamedTuple{keys(regions)}(map(name -> in_region(() -> declare_region(first(regions[name]), last(regions[name]).boundaries), name), keys(regions)))
         joined = [name => _sides(name, i, models) for (name, i) ∈ pairs(interfaces)]
+        foreach(((name, sides),) -> _check_coupled(name, sides), joined)
         faced = map(c -> [Simulate.FacedPatch(region, patch, models[region].domain, ModelPhysics.physics_fields(models[region]))
             for (region, patch) ∈ Driver.faced_patches(c)], components)
         on_patch(spec, region) = in_region(() -> ModelFramework.allocate(spec, models[region].domain), region)
@@ -284,16 +300,26 @@ _sides(name, i::Interface, models) = Simulate.join_sides!(map((1, 2), i.sides) d
     names = isnothing(i.law) ? () : Tuple(first(Simulate.face_source(m, f)) for f ∈ Simulate.coupled_fields(i.law, m))
     Simulate.InterfaceSide(name, k, part, place, i.law, i.relax, m.domain, ModelPhysics.physics_fields(m), names)
 end...)
+function _check_coupled(name, (a, b))
+    film = count(Simulate.on_film, (a, b))
+    a.law isa FilmSurface && film != 1 && _refuse("the interface $name: FilmSurface() joins the surface of a film to a gas, " *
+        "`Interface(:gas => :floor, :film; law=FilmSurface())`")
+    film > 0 && any(s -> Simulate.on_film(s) && s.patch !== (a.law isa FilmSurface ? :surface : :underside), (a, b)) && a.law isa Union{FilmSurface,ConjugateHeat} &&
+        _refuse("the interface $name: FilmSurface() joins the `:surface` of a film, ConjugateHeat() its `:underside`")
+    a isa Simulate.InterfaceSide && b isa Simulate.InterfaceSide && length(a.names) != length(b.names) && _refuse("the interface $name couples " *
+        "$(join(a.names, ", ")) of $(a.region) and $(join(b.names, ", ")) of $(b.region): give both regions an energy model or neither")
+end
 
 # the conditions of a region with those of the interfaces on it, for the variables that solve the coupled fields
 function _with_interfaces(boundaries, model, sides)
     given = boundaries
     for s ∈ sides, (k, name) ∈ (s isa Simulate.InterfaceSide ? pairs(s.names) : ())
+        side = Simulate.side_type(s, k)
+        law = Driver._on_ranks(() -> Simulate.bind_side(s.law, side, model, Discretise.PatchView(s.geometry, s.faces)), model.domain, "the interface $(s.interface)")
+        Simulate.on_film(s) && (push!(s.conditions, Simulate.film_condition(s, k, law)); continue)
         bcs = get(given, name, AbstractBoundary[])
         any(bc -> hasproperty(bc, :patch) && bc.patch === s.patch, bcs) && _refuse("the interface $(s.interface) gives `$name` on " *
             "the patch $(s.patch) of the region $(s.region): remove the condition the case has there")
-        side = Simulate.side_type(s, k)
-        law = Driver._on_ranks(() -> Simulate.bind_side(s.law, side, model, Discretise.PatchView(model.domain, s.faces)), model.domain, "the interface $(s.interface)")
         given = merge(given, NamedTuple{(name,)}(([bcs...; Simulate.InterfaceCondition(s.patch, law, side, Val(Simulate.sends(law, Simulate.side_type(s.other, k))))],)))
     end
     given
@@ -345,22 +371,52 @@ function _bind_boundaries(boundaries, m::Physics)
     in_si(n, bcs::AbstractVector) = [to_si(bc, get(dims, get(solved, n, n), nothing), "the condition of `$(get(solved, n, n))`$(_on(bc))") for bc ∈ bcs]
     in_si(n, bcs::Tuple) = bcs
     bcs = Discretise.bind_patches(NamedTuple{keys(boundaries)}(map(in_si, keys(boundaries), values(boundaries))), m.domain)
-    NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m), bcs[n]), keys(bcs)))
+    NamedTuple{keys(bcs)}(map(n -> map(bc -> bind_parts(bc, n, m, bcs), bcs[n]), keys(bcs)))
 end
-bind_parts(bc, name, m) = haskey(_solved_names(m), name) ?
+bind_parts(bc, name, m, bcs) = haskey(_solved_names(m), name) ?
     ModelPhysics.energy_condition(bc, ModelPhysics.EnergyOf(params(m.energy), params(m.material))) : bc
-function bind_parts(bc::ModelPhysics.ExternalWall, name, m)
+function bind_parts(bc::ModelPhysics.ExternalWall, name, m, bcs)
     solved = first(Simulate.face_source(m, :T))
-    name === solved || _refuse("ExternalWall$(_on(bc)) is a condition of `T`, not of `$name`")
+    name === solved || _refuse("ExternalWall$(_on(bc, m)) is a condition of `T`, not of `$name`")
     at = Discretise.PatchView(m.domain, bc)
-    own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), params(m.material), at), m.domain, "ExternalWall$(_on(bc))")
+    own = Driver._on_ranks(() -> ModelPhysics.conducting_side(params(m.energy), m, at), m.domain, "ExternalWall$(_on(bc, m))")
     ModelPhysics.ExternalWall(bc.patch, bc.value, bc.extra_flux, own)
 end
-function bind_parts(bc::FixedHeatFlux, name, m)
+function bind_parts(bc::FixedHeatFlux, name, m, bcs)
+    params(m.energy) isa FilmEnergy && _refuse("FixedHeatFlux$(_on(bc, m)): no heat enters through the edge of a film; its wall gives it `FilmEnergy(q_wall=...)`")
     ModelPhysics.conducts(params(m.energy)) && name === first(Simulate.face_source(m, :T)) || return bc
-    FixedHeatFlux(bc.patch, bc.value, ModelPhysics.conducting_side(params(m.energy), params(m.material), nothing))
+    FixedHeatFlux(bc.patch, bc.value, ModelPhysics.conducting_side(params(m.energy), m, nothing))
 end
+# the conditions of an inlet with the gas of the region and the area of the patch
+function bind_parts(bc::TotalTemperature, name, m, bcs)
+    name === first(Simulate.face_source(m, :T)) && m.material !== nothing && params(m.material) isa IdealGas ||
+        _refuse("TotalTemperature$(_on(bc, m)) is a condition of the temperature of a gas: give Dirichlet")
+    TotalTemperature(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material)))
+end
+function bind_parts(bc::TotalPressure, name, m, bcs)
+    name === :p || _refuse("TotalPressure$(_on(bc, m)) is a condition of `p`, not of `$name`")
+    params(m.flow) isa Incompressible && return bc
+    params(m.material) isa IdealGas || _refuse("TotalPressure$(_on(bc, m)) takes an Incompressible() flow or a gas")
+    T = only(T for T ∈ bcs[first(Simulate.face_source(m, :T))] if patch_index(T) == patch_index(bc))
+    T isa Union{TotalTemperature,Dirichlet,DirichletFunction} || _refuse("TotalPressure$(_on(bc, m)) needs the temperature of the gas that " *
+        "enters: give TotalTemperature or Dirichlet for `T` there, not $(nameof(typeof(T)))")
+    TotalPressure(bc.patch, bc.value, ModelPhysics.EnergyOf(params(m.energy), params(m.material)), T)
+end
+function bind_parts(bc::MassFlowInlet, name, m, bcs)
+    name === :U || _refuse("MassFlowInlet$(_on(bc, m)) is a condition of `U`, not of `$name`")
+    params(m.flow) isa EFM && _refuse("MassFlowInlet$(_on(bc, m)) is no condition of a film: give the velocity, Dirichlet")
+    patch = Discretise.PatchView(m.domain, bc)
+    bc.direction isa Discretise.VectorValue && (_inwards(bc.direction, patch) || _refuse("MassFlowInlet$(_on(bc, m)): its `direction` does not point into the region"))
+    MassFlowInlet(bc.patch, bc.mdot, bc.direction, ModelPhysics.patch_area(patch))
+end
+function bind_parts(bc::FlowDirection, name, m, bcs)
+    name === :U || _refuse("FlowDirection$(_on(bc, m)) is a condition of `U`, not of `$name`")
+    bc.value isa Discretise.VectorValue && (_inwards(bc.value, Discretise.PatchView(m.domain, bc)) || _refuse("FlowDirection$(_on(bc, m)): the direction does not point into the region"))
+    bc
+end
+_inwards(d, patch) = !global_any(any(>=(0), Array(patch.normals .⋅ Ref(SVector{3}(d)))), getfield(patch, :mesh))
 _on(bc) = hasproperty(bc, :patch) ? " on $(repr(bc.patch))" : ""
+_on(bc, m) = " on $(repr(Discretise._patch_name(bc.patch, get_boundaries(m.domain.boundaries))))"
 
 # the dimension of each field the parts of a declared model own, by name
 _field_units(m::Physics) = Dict(n => s.units for part ∈ (m.flow, m.material, m.turbulence, m.energy, m.models...)

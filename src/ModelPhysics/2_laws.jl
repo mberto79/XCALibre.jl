@@ -55,19 +55,26 @@ end
 
 const GL_NODES, GL_WEIGHTS = map(Tuple, gauss_legendre(16))
 
-# b with integral(law, a, b) = y for a positive law: Newton from `guess`, halving a step that would leave x > 0,
-# until the residual (quadrature round-off) or the step is at round-off; a converged guess is returned unchanged
+# b with integral(law, a, b) = y for a positive law: Newton from `guess`, halving a step to where x or the law (a fit beyond
+# its range) is not positive, until the residual (quadrature round-off) or the step is at round-off; a converged guess is
+# returned unchanged, and NaN, which ends the run, where there is no answer
 inverse_integral(c::Real, a, y, guess) = y/oftype(y, c) + a
 function inverse_integral(law, a, y, guess)
-    x = guess > 0 ? guess : a
+    x = guess > 0 && law(guess) > 0 ? guess : a
+    c, dx = law(x), zero(x)
     for _ ∈ 1:50
         r = integral(law, a, x) - y
-        abs(r) ≤ 16eps(abs(y)) && break
-        dx = r/law(x)
-        x = x - dx > 0 ? x - dx : x/2
-        abs(dx) ≤ 4eps(abs(x)) && break
+        abs(r) ≤ 16eps(abs(y)) && return x
+        dx = r/c
+        for _ ∈ 1:60
+            x - dx > 0 && (c = law(x - dx)) > 0 && break
+            dx /= 2
+        end
+        c > 0 || return oftype(x, NaN)
+        x -= dx
+        abs(dx) ≤ 4eps(abs(x)) && return x
     end
-    x
+    abs(dx) ≤ sqrt(eps(typeof(x)))*x ? x : oftype(x, NaN)
 end
 
 """

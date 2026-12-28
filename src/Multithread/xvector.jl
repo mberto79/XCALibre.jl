@@ -111,25 +111,42 @@ function Base.copyto!(y::XVector, x::XVector)
     y
 end
 
-# NEW SECTION: Krylov.jl vector primitives
+# NEW SECTION: reductions of host vectors
 
 # half-precision sums stagnate after a few hundred terms, so they accumulate in Float32
 _acc_type(::Type{T}) where T = T
 _acc_type(::Type{Float16}) = Float32
 
-function Krylov.kdot(n::Integer, x::XVector{T}, y::XVector{T}) where T<:AbstractFloat
-    xd, yd = x.data, y.data
-    acc = _reduce_chunks(n, _acc_type(T)) do r
-        # derived from xd, not captured: a captured type is a DataType field on Julia 1.10
-        TA = _acc_type(eltype(xd))
-        s = zero(TA)
+# Σ f(i) over 1:n, of zero `z`
+function _chunk_sum(f::F, n, z::T) where {F,T}
+    _reduce_chunks(n, T) do r
+        s = z
         @inbounds @simd for i ∈ r
-            s += TA(xd[i])*TA(yd[i])
+            s += f(i)
         end
         s
     end
-    T(acc)
 end
+# (Σ f(i), Σ g(i)) in one pass; two numbers, since a static vector as accumulator is not vectorised
+function _chunk_sum2(f::F, g::G, n, z::T) where {F,G,T}
+    Tuple(_reduce_chunks(n, SVector{2,T}) do r
+        s = t = z
+        @inbounds @simd for i ∈ r
+            s += f(i)
+            t += g(i)
+        end
+        SVector(s, t)
+    end)
+end
+function _chunk_dot(n, a, b)
+    z = zero(promote_type(eltype(a), eltype(b)))
+    acc = zero(_acc_type(typeof(z)))
+    oftype(z, _chunk_sum(i -> @inbounds(oftype(acc, a[i])*oftype(acc, b[i])), n, acc))
+end
+
+# NEW SECTION: Krylov.jl vector primitives
+
+Krylov.kdot(n::Integer, x::XVector{T}, y::XVector{T}) where T<:AbstractFloat = _chunk_dot(n, x.data, y.data)
 
 Krylov.knorm(n::Integer, x::XVector{T}) where T<:AbstractFloat = sqrt(Krylov.kdot(n, x, x))
 

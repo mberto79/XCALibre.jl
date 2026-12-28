@@ -517,10 +517,15 @@ end
 end
 
 # a flux of a user on two fields advanced as one unknown, against the framework's scalar equations: upwind transport of each
-struct CarriedPair <: StateFlux end
-XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face) = (q = flux[face.id]; map(x -> q*x, ifelse(q >= 0, g.W[face.P], g.W[face.N])))
-XCALibre.Discretise.state_flux(::CarriedPair, flux, g, face, c, laws) =
-    map((bc, r, φ) -> flux[face.index]*face_value(bc, r, φ[face.cell], face), values(c), values(laws), values(g.W.fields))
+struct CarriedPair{Q,S} <: StateFlux
+    flux::Q
+    W::S
+end
+XCALibre.Adapt.@adapt_structure CarriedPair
+XCALibre.conditions(::CarriedPair) = (:a, :b)
+XCALibre.state_flux((; flux, W)::CarriedPair, face, scheme) = (q = flux[face.id]; map(x -> q*x, ifelse(q >= 0, W[face.P], W[face.N])))
+XCALibre.state_flux((; flux, W)::CarriedPair, face, c, laws) =
+    map((bc, r, φ) -> flux[face.index]*face_value(bc, r, φ[face.cell], face), values(c), values(laws), values(W.fields))
 
 TB.name === :cpu && @testset "two fields with a flux of a user advance as their scalar equations" begin
     m = test_mesh_2d(6, 5; jitter=0.15)
@@ -531,12 +536,13 @@ TB.name === :cpu && @testset "two fields with a flux of a user advance as their 
     W = copyto!(StateField((; a=zero(a), b=zero(b))), StateField((; a, b)))
     bcs = bind_patches((a=patch_bcs(m, Zerogradient), b=[Dirichlet(:left, 2.0), Neumann(:right, 0.3), Dirichlet(:top, 1.0), Zerogradient(:bottom)]), m)
     kw = (; mesh=m, time=Euler(), clock, integrator=RK2())
-    pair = Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, kw...)
-    scalars = map((φ, name) -> Equation(Time(φ) + Divergence(flux, φ) == 0; name, bcs=bcs[name], schemes=Schemes(divergence=Upwind()), kw...), (a, b), (:a, :b))
+    carried(sources=0; more...) = Equation(Time(W) + Divergence(CarriedPair(flux, W), W) == sources; name=:W, bcs, schemes=nothing, kw..., more...)
+    pair = carried(Source((; b=2.0)))
+    scalars = map((φ, name, S) -> Equation(Time(φ) + Divergence(flux, φ) == Source(S); name, bcs=bcs[name], schemes=Schemes(divergence=Upwind()), kw...), (a, b), (:a, :b), (0.0, 2.0))
     stats = advance!(pair)
     @test occursin("state of a, b", sprint(show, MIME"text/plain"(), pair))
-    @test_throws "its sources are those" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == Source(1.0); name=:W, bcs, schemes=nothing, kw...)
-    @test_throws "by quantity" Equation(Time(W) + Operator(flux, W, 1, CarriedPair(), (; W)) == 0; name=:W, bcs, schemes=nothing, bounds=(0, 1), kw...)
+    @test_throws "given by quantity" carried(Source(1.0))
+    @test_throws "by quantity" carried(; bounds=(0, 1))
     @test_throws "advance!" solve!(pair)
     @test all(map((r, e) -> r.initial_residual ≈ advance!(e).initial_residual, stats, scalars))
     @test W.fields.a.values ≈ a.values rtol=1e-14
@@ -560,8 +566,8 @@ end
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step
 @testset "godunov! diffusive time step reads ν + ν_t" begin
     sim = bound(godunov(TB; iterations=1, turbulence=KOmegaSST()))
-    nu_eff = only(sim.algorithm.dt_control.courant.criteria).nu_eff
-    @test nu_eff.nut === sim[:nut] && nu_eff.nu[1] == 1e-5
+    Γ = only(sim.algorithm.dt_control.courant.criteria).diffusivity
+    @test sim[:nut] ∈ Γ.fields
 end
 
 # NEW SECTION: cpiso! midpoint schemes and BDF2

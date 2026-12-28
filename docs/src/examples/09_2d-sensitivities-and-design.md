@@ -89,7 +89,21 @@ One run and one solve with the transposed matrix give all ten derivatives. With 
 35.3, 39.0, 46.1, 17.5, 18.7, 14.1, 18.8, 45.9, 39.0, 35.3
 ```
 
-The adjoint is for one steady equation (heat conduction, a transported scalar). Flows, which solve several equations together, take derivatives as in the first case.
+This form of the adjoint is for one steady equation (heat conduction, a transported scalar).
+
+# Twenty pieces of a heated wall, with the adjoint of a flow
+---
+
+Which part of the lower wall of a water duct, 3 m long and 10 cm high, is best heated? The flow is turbulent and buoyant, with wall functions, and the temperatures of twenty pieces of the wall are the parameters. The results are sums over the faces of a patch (or over the cells, `CellSum`) of a function of the fields there, by their names:
+
+```julia
+outlet_heat = PatchSum(:right, (w, face, T_wall) -> 1000.0*4180.0*w.phif*(w.T - 293.0))
+inlet_pressure = PatchSum(:left, (w, face, T_wall) -> 1000.0*w.p*face.area/0.1)
+
+dJ = adjoint_gradient(duct, outlet_heat, fill(323.0, 20))
+```
+
+One run and one adjoint give the twenty derivatives, in about the time of the run on this mesh of 960 cells; dual numbers through the run give the same to twelve digits. It works for the steady algorithms (`SIMPLE`, `SIMPLEC`, `CSIMPLE`, `CSIMPLEC`) with any turbulence and energy model, on one process and up to some 10⁴ cells. The script is `examples/2D_duct_wall_heating_adjoint.jl`.
 
 # What to look out for
 ---

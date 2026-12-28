@@ -11,7 +11,7 @@ points = [Point(0.0, 0.0, 0.0), Point(1e-3, 0.0, 0.0), Point(0.0, 6e-4, 0.0), Po
 edges = [line!(points, 1, 2, 100), line!(points, 3, 4, 100), line!(points, 1, 3, 60), line!(points, 2, 4, 60)]
 patches = [Patch(:left, [3]), Patch(:right, [4]), Patch(:bottom, [1]), Patch(:top, [2])]
 mesh = generate!(MeshBuilder2D(points, edges, patches, [quad(edges, [1, 2, 3, 4])]))
-mesh_dev = adapt(backend, XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64))
+mesh_dev = adapt(backend, mesh)
 
 # NEW SECTION: the physics
 

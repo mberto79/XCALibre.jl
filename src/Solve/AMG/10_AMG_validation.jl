@@ -193,7 +193,7 @@ function host_frozen_rap_oracle(handle, A2)
         cols = [Int(cpos[rm[k]]) for k in 1:n]; vals = [iw[rm[k]] for k in 1:n]
         Pperm = sparse(collect(1:n), cols, vals, n, nc)
         push!(ops, _amg_matrix(sparse(Pperm') * _csr_to_csc(ops[l]) * Pperm))
-        _, invd = _diag_inverse(ops[l]); push!(omegas, _estimate_lambda_max(ops[l], invd))
+        _, invd = _diag_inverse(ops[l]); push!(omegas, _lambda_bound!(similar(invd), ops[l], invd))
     end
     return ops, omegas
 end

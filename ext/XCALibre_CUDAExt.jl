@@ -6,18 +6,12 @@ else
     using ..CUDA
 end
 
-using XCALibre, Adapt, SparseArrays, SparseMatricesCSR, KernelAbstractions
-using LinearAlgebra, LinearOperators
-import KrylovPreconditioners as KP
+using XCALibre, Adapt, SparseArrays, KernelAbstractions
+using LinearAlgebra
 
 const SPARSEGPU = CUDA.CUSPARSE.CuSparseMatrixCSR
 const BACKEND = CUDABackend
-const GPUARRAY = CuArray
-using CUDA.CUSPARSE: ilu02, ilu02!, ic02, ic02!
-
-function XCALibre.Mesh._convert_array!(arr, backend::BACKEND)
-    return adapt(GPUARRAY, arr) # using GPUARRAY
-end
+using CUDA.CUSPARSE: ilu02!, ic02!
 
 # NEW SECTION: distributed meshes
 
@@ -50,20 +44,13 @@ with_values(A::SPARSEGPU, nzval) = SPARSEGPU{eltype(nzval),eltype(A.rowPtr)}(A.r
 @inline _nzval(A::SPARSEGPU) = A.nzVal
 @inline _rowptr(A::SPARSEGPU) = A.rowPtr
 @inline _colval(A::SPARSEGPU) = A.colVal
-@inline XCALibre.Solve._nzval(A::SPARSEGPU) = A.nzVal
-@inline XCALibre.Solve._rowptr(A::SPARSEGPU) = A.rowPtr
-@inline XCALibre.Solve._colval(A::SPARSEGPU) = A.colVal
 @inline get_sparse_fields(A::SPARSEGPU) = begin
     A.nzVal, A.colVal, A.rowPtr
 end
 
 using XCALibre.Multithread: SparseXCSR
-import XCALibre.Solve: Preconditioner, DILUprecon, _m, _n, update_preconditioner!, _amg_setup_backend, _amg_setup_matrix
-
-function sparse_array_deconstructor_preconditioners(arr::SPARSEGPU)
-    (; colVal, rowPtr, nzVal, dims) = arr
-    return colVal, rowPtr, nzVal, dims[1], dims[2]
-end
+import XCALibre.Solve: _m, _n, factorise!, _amg_setup_backend, _amg_setup_matrix
+using XCALibre.Solve: host_csr
 
 _m(A::SPARSEGPU) = A.dims[1]
 _n(A::SPARSEGPU) = A.dims[2]
@@ -73,123 +60,10 @@ XCALibre.Solve._lowprecision_operator(A::SPARSEGPU, nzval::CuVector{T}) where T<
 
 _amg_setup_backend(::BACKEND) = CPU()
 
-function _amg_setup_matrix(A::SPARSEGPU, ::CPU)
-    i, j, v = findnz(A)
-    ih = adapt(CPU(), i)
-    jh = adapt(CPU(), j)
-    vh = adapt(CPU(), v)
-    SparseXCSR(sparsecsr(ih, jh, vh, size(A, 1), size(A, 2)))
-end
+_amg_setup_matrix(A::SPARSEGPU, ::CPU) = SparseXCSR(host_csr(A))
 
-# DILU Preconditioner (hybrid implementation for now)
-
-Preconditioner{DILU}(Agpu::SPARSEGPU{F,I}) where {F,I} = begin
-    i, j, v = findnz(Agpu)
-    ih = adapt(CPU(), i)
-    jh = adapt(CPU(), j)
-    vh = adapt(CPU(), v)
-    n = max(maximum(ih), maximum(jh))
-    A = sparsecsr(ih, jh, vh, n , n)
-    m, n = size(A)
-    m == n || throw("Matrix not square")
-    D = zeros(F, m)
-    Di = zeros(I, m)
-    XCALibre.Solve.diagonal_indices!(Di, A)
-    S = DILUprecon(A, D, Di)
-    P = S
-    Preconditioner{DILU,typeof(Agpu),typeof(P),typeof(S)}(Agpu,P,S)
-end
-
-update_preconditioner!(P::Preconditioner{DILU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} =
-begin
-    KernelAbstractions.copyto!(CPU(), P.storage.A.nzval, P.A.nzVal)
-    XCALibre.Solve.update_dilu_diagonal!(P, mesh)
-    nothing
-end
-
-# IC0GPU
-
-struct GPUPredonditionerStorage{A,B,C}
-    P::A
-    L::B 
-    U::C
-end
-
-Preconditioner{IC0GPU}(A::SPARSEGPU) = begin
-    m, n = size(A)
-    m == n || throw("Matrix not square")
-    PS = ic02(A)
-    L = KP.TriangularOperator(PS, 'L', 'N', nrhs=1, transa='N')
-    U = KP.TriangularOperator(PS, 'L', 'N', nrhs=1, transa='T')
-    S = GPUPredonditionerStorage(PS,L,U)
-
-    T = eltype(A.nzVal)
-    z = KernelAbstractions.zeros(BACKEND(), T, n)
-
-    P = LinearOperator(T, n, n, true, true, (y, x) -> ldiv_ic0!(S, x, y, z))
-
-    Preconditioner{IC0GPU,typeof(A),typeof(P),typeof(S)}(A,P,S)
-end
-
-function ldiv_ic0!(S, x, y, z)
-    ldiv!(z, S.L, x)   # Forward substitution with L
-    ldiv!(y, S.U, z)  # Backward substitution with Lᴴ
-    return y
-end
-
-update_preconditioner!(P::Preconditioner{IC0GPU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} = 
-begin
-    P.storage.P.nzVal .= P.A.nzVal
-    ic02!(P.storage.P)
-    KP.update!(P.storage.L, P.storage.P)
-    KP.update!(P.storage.U, P.storage.P)
-    nothing
-end
-
-# ILU0GPU
-
-Preconditioner{ILU0GPU}(A::SPARSEGPU) = begin
-    m, n = size(A)
-    m == n || throw("Matrix not square")
-    PS = ilu02(A)
-    L = KP.TriangularOperator(PS, 'L', 'U', nrhs=1, transa='N')
-    U = KP.TriangularOperator(PS, 'U', 'N', nrhs=1, transa='N')
-    S = GPUPredonditionerStorage(PS,L,U)
-
-    T = eltype(A.nzVal)
-    z = KernelAbstractions.zeros(BACKEND(), T, n)
-
-    P = LinearOperator(T, n, n, true, true, (y, x) -> ldiv_ilu0!(S, x, y, z))
-
-    Preconditioner{ILU0GPU,typeof(A),typeof(P),typeof(S)}(A,P,S)
-end
-
-function ldiv_ilu0!(S, x, y, z)
-    ldiv!(z, S.L, x)   # Forward substitution with L
-    ldiv!(y, S.U, z)  # Backward substitution with Lᴴ
-    return y
-end
-
-update_preconditioner!(P::Preconditioner{ILU0GPU,M,PT,S},  mesh) where {M<:SPARSEGPU,PT,S} = 
-begin
-    P.storage.P.nzVal .= P.A.nzVal
-    ilu02!(P.storage.P)
-    KP.update!(P.storage.L, P.storage.P)
-    KP.update!(P.storage.U, P.storage.P)
-    nothing
-end
-
-import LinearAlgebra.ldiv!, LinearAlgebra.\
-export ldiv!
-
-ldiv!(x::GPUARRAY, P::DILUprecon{M,V,VI}, b) where {M<:AbstractSparseArray,V,VI} =
-begin
-    xcpu = Vector(x)
-    bcpu = Vector(b)
-    XCALibre.Solve.forward_substitution!(xcpu, P, bcpu)
-    XCALibre.Solve.backward_substitution!(xcpu, P, xcpu)
-    KernelAbstractions.copyto!(BACKEND(), x, xcpu)
-end
+factorise!(::Type{IC0GPU}, A::SPARSEGPU) = ic02!(A)
+factorise!(::Type{ILU0GPU}, A::SPARSEGPU) = ilu02!(A)
 
 # AMG: cuSPARSE-backed finest-level operators and device RAP plans
 
@@ -203,9 +77,9 @@ import XCALibre.Solve: _matvec!, _residual!, _prolongate_add!, _amg_jacobi!,
 
 # Wrap a device AMGMatrixCSR as CuSparseMatrixCSR, sharing nzVal so numeric refresh updates the operator
 function _amg_csr_to_cusparse(A::AMGMatrixCSR)
-    nzval = XCALibre.Solve._nzval(A)
-    rowPtr = CuArray{Cint}(XCALibre.Solve._rowptr(A))
-    colVal = CuArray{Cint}(XCALibre.Solve._colval(A))
+    nzval = _nzval(A)
+    rowPtr = CuArray{Cint}(_rowptr(A))
+    colVal = CuArray{Cint}(_colval(A))
     return SPARSEGPU{eltype(nzval)}(rowPtr, colVal, nzval, (_m(A), _n(A)))
 end
 
@@ -263,8 +137,8 @@ mutable struct AMGRAPPlanCUDA{T}
 end
 
 function _cuda_rap_pattern_matches_host(C::SPARSEGPU, A_host)
-    Int.(Array(C.rowPtr)) == XCALibre.Solve._rowptr(A_host) || return false
-    Int.(Array(C.colVal)) == XCALibre.Solve._colval(A_host) || return false
+    Int.(Array(C.rowPtr)) == _rowptr(A_host) || return false
+    Int.(Array(C.colVal)) == _colval(A_host) || return false
     return true
 end
 
@@ -322,7 +196,7 @@ function _refresh_coarse_level!(coarse_A_host, fine_level::AMGLevel, plan::AMGRA
 end
 
 # Device-resident coarse-operator refresh: Galerkin RAP, diag and lambda_max all on the GPU.
-# Avoids host RAP (CPU fallback for coarse levels) and host power iteration. Same math.
+# Avoids host RAP (CPU fallback for coarse levels). Same math.
 
 # Overwrite target.nzVal with (R*A)*P in place (pattern verified == target at setup; guard on nnz).
 function _device_rap_into!(target::SPARSEGPU, R::SPARSEGPU, A::SPARSEGPU, P::SPARSEGPU)

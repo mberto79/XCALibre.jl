@@ -39,7 +39,8 @@ face value `rf`, the coefficient of the pressure Laplacian, and what a face keep
 
 - `flux`: the face flux of `U` that is kept between time steps (default: that of the Divergence term) and `rhof` its
   density when it is a mass flux; `memory`: how much of it, a [`FluxMemory`](@ref) (a steady equation keeps none).
-- `consistent=(p_f, ∇p)`, the bound face values and gradient of the pressure: `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
+- `consistent=(∇p, J)`, the bound gradient of the pressure and its face jump, `corrected(∇p)` where the pressure equation has the
+  non-orthogonal correction: `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
 
 A pass of an algorithm:
 
@@ -147,17 +148,17 @@ _add_turned!((; coefficient)::TurnedPairs, y, φ, scale, mesh) =
 # NEW SECTION: the consistent coefficient of SIMPLEC
 
 # r = V/(a_P + Σ a_N) does not shrink with the relaxation of U, as r₀ = V/a_P does
-struct Consistent{R,D,N,P,G}
+struct Consistent{R,D,G,J,S<:Tuple}
     r0::R
-    Δrf::D    # face view of r - r₀
-    ∇ₙp::N    # |S_f| ∂p/∂n, with the boundary values of p
-    pf::P
+    Δrf::D # face view of r - r₀
     ∇p::G
+    jump::J
+    closed::S # the faces of empty patches
 end
 _consistent(::Nothing, r, region) = nothing
-function _consistent((pf, ∇p), r, region)
+function _consistent((∇p, jump), r, region)
     r0 = zero(r)
-    Consistent(r0, FaceView(Pointwise(-, r, r0); region, pf.mesh), NormalGradient(pf), pf, ∇p)
+    Consistent(r0, FaceView(Pointwise(-, r, r0); region, ∇p.mesh), ∇p, jump, _unfitted_faces(∇p.bcs, mesh(∇p)))
 end
 
 function _coefficient!(c::Consistent, m)
@@ -181,14 +182,15 @@ of SIMPLE: `ρ_f (r - r₀)_f |S_f| ∂p/∂n` to the face flux `F` and `(r - r�
 """
 add_consistent!(F, m::Elimination, rhof=ConstantScalar(true)) = _add_consistent!(m.consistent, F, m, rhof)
 _add_consistent!(::Nothing, F, m, rhof) = nothing
-function _add_consistent!((; r0, Δrf, ∇ₙp, pf, ∇p)::Consistent, F, m, rhof)
-    interpolate!(pf)
+function _add_consistent!((; r0, Δrf, ∇p, jump, closed)::Consistent, F, m, rhof)
     interpolate!(Δrf)
-    foreach_face(F) do f
-        F[f] += rhof[f]*Δrf[f]*∇ₙp[f]
-    end
+    face_term!(m.momentum.mesh, F, _with_jump_flux, F, jump, Δrf, rhof, closed; boundary=true)
     @. m.H = m.H + (m.r - r0)*∇p
 end
+
+@inline _with_jump_flux(face, F, J, Δr, ρ, closed) = (f = face.id; F[f] + ρ[f]*Δr[f]*jump_flux(face, J))
+@inline _with_jump_flux(face::BoundaryFace, F, J, Δr, ρ, closed) =
+    (f = face.index; _among(f, closed) ? F[f] : F[f] + ρ[f]*Δr[f]*jump_flux(face, J))
 
 # NEW SECTION: the old flux a face keeps
 
@@ -232,8 +234,9 @@ function _old_flux(memory, momentum, flux, rhof, region)
     c = mesh.connections
     mask[Array(c.face)] .= true
     # wf and phi live inside one call (_old_flux_coefficients!, add_old_flux!); phiw is read by every corrector
-    OldFlux(s, memory, levels(unknown), rhos, levels(flux), coefficients, VectorField(mesh),
-        face_work(region, unknown, mesh), FaceScalarField(mesh), face_work(region, unknown.x, mesh),
+    w = VectorField(mesh)
+    OldFlux(s, memory, levels(unknown), rhos, levels(flux), coefficients, w,
+        FaceView(w; mesh, momentum.bcs, momentum.clock, buffer=face_work(region, unknown, mesh)), FaceScalarField(mesh), face_work(region, unknown.x, mesh),
         adapt(_get_backend(mesh), mask), (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, unknown, flux, rhof))
 end
 
@@ -263,8 +266,8 @@ function _add_old_flux!(d::OldFlux, flux, rDf, clock)
     a0, a = _old_weights(d.scheme, clock, typeof(dt))
     C, Mⁿ = _old_face_flux(d.coefficients, d, rDf, a0, a)
     M = _add_stage_flux(d.sources, Mⁿ, d, rDf, a0, dt)
-    @. phi.values = ifelse(mask, flux_correction(memory, face_flux_weight(C, dt, a0), M/dt, phiw.values), zero(dt))
-    @. flux.values += phi.values
+    @. phi = ifelse(mask, flux_correction(memory, face_flux_weight(C, dt, a0), M/dt, phiw), zero(dt))
+    @. flux += phi
     parents, partners = pairs
     isempty(parents) || (@views flux.values[partners] .-= phi.values[parents])
     nothing
@@ -292,7 +295,7 @@ _absolute(ϕ, frame) = Base.broadcasted(+, ϕ, frame.values)
 _face_coefficients!(mesh, ::Nothing, rD) = nothing
 function _face_coefficients!(mesh, (rDρ, rhos, faces, _), rD)
     foreach(rhos, faces) do ρ, f
-        @. rDρ.values = rD.values*ρ.values
+        @. rDρ = rD*ρ
         interpolate!(mesh, f, rDρ)
     end
 end
@@ -307,22 +310,19 @@ end
 # coefficients of a volume flux
 _old_flux_coefficients!(::Nothing, m) = nothing
 function _old_flux_coefficients!(d::OldFlux, m)
-    (; mesh, clock, bcs) = m.momentum
+    (; mesh, clock) = m.momentum
     rD, dt = m.r, eltype(m.rf.values)(clock.dt)
     (; w, wf, phiw) = d
     _old_momentum!(d.sources, w, rD, d, last(_old_weights(d.scheme, clock, typeof(dt))), dt)
-    interpolate!(mesh, wf, w, bcs, clock.time)
-    flux!(mesh, phiw, wf)
+    flux!(phiw, wf)
     _face_coefficients!(mesh, d.coefficients, rD)
 end
 
 function _old_momentum!(::Nothing, w, rD, d, a, dt)
-    foreach(arrays(w), map(arrays, d.U0)...) do x, us...
-        ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ.values, u), d.rho0, us)...)
-        @. x = rD.values*ρU/dt
-    end
+    ρU = Base.broadcasted(OldSum(a), map((ρ, u) -> Base.broadcasted(*, ρ, u), d.rho0, d.U0)...)
+    @. w = rD*ρU/dt
 end
-_old_momentum!(s, w, rD, d, a, dt) = foreach((x, b) -> (@. x = rD.values*b), arrays(w), arrays(s.momentum))
+_old_momentum!(s, w, rD, d, a, dt) = (@. w = rD*s.momentum)
 
 # θ_f of the face memory e = ṁⁿ - (ρU)ⁿ_f·S, which evolves as e ← g(a₁eⁿ - |a₂|eⁿ⁻¹), g = θ_f·ρ_f·rD_f/Δt: Schur-stable
 # iff g·a₀ < 1 (a₀ = a₁ - |a₂|); with x = Δt/(a₀ρ_f·rD_f) < 1 only where the spatial a_P < 0, θ_f = x/(2 - x) gives

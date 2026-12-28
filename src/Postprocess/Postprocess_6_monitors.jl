@@ -70,7 +70,7 @@ end
 row_units(::Bound{YPlus}) = (min=SI.dimensionless, mean=SI.dimensionless, max=SI.dimensionless)
 
 # min or max over ranks; a rank without values gives the neutral value
-_extreme(region, op, v) = allreduce(region, op, isempty(v) ? _neutral(op, eltype(v)) : reduce(op, v))
+_extreme(region, op, v) = (T = value_type(mesh(region)); allreduce(region, op, reduce(op, v; init=_neutral(op, T))))
 _neutral(::typeof(min), T) = typemax(T)
 _neutral(::typeof(max), T) = typemin(T)
 
@@ -129,7 +129,7 @@ _corrected_flux(flow, region) = lookup(region, conserved_flux(flow))
 _corrected_flux(::AbstractMultiphase, region) = Pointwise(*, lookup(region, :rhof), lookup(region, :phif))
 function row(m::Bound{<:MomentumFlux})
     region = m.region
-    foreach(s -> _set_boundary_values!(s, region), (m.U, m.p))
+    foreach(s -> _set_boundary_values!(s, region, m.params.patch), (m.U, m.p))
     Uf, pf, flux = m.U.φf, m.p.φf, m.flux
     TF = float_type(mesh(region))
     p_ref, rho = TF(m.params.p_ref), TF(m.rho)
@@ -157,16 +157,17 @@ function row(m::Bound{<:FieldMinMax})
     region, names = m.region, m.params.field
     msh = mesh(region)
     vals = map(names) do name
-        φ = _region_field(region, name)
-        v = patch_values(c -> _magnitude(φ[c]), 1:n_owned_cells(msh), msh.faces.area)
+        v = _magnitudes(_cell_values(msh, _region_field(region, name))...)
         (_extreme(region, min, v), _extreme(region, max, v))
     end
     NamedTuple{_min_max(names)}(Tuple(x for v ∈ vals for x ∈ v))
 end
 row_units(m::Bound{<:FieldMinMax}) = NamedTuple{_min_max(m.params.field)}(Tuple(field_units(m.region, n) for n ∈ m.params.field for _ ∈ 1:2))
 _min_max(names) = Tuple(Symbol(n, s) for n ∈ names for s ∈ (:_min, :_max))
-_magnitude(x::Number) = x
-_magnitude(x::SVector) = norm(x)
+_cell_values(mesh, φ) = map(a -> owned(mesh, a), arrays(φ))
+_cell_values(mesh, φ::ConstantScalar) = ((φ[1],),)
+_magnitudes(a) = a
+_magnitudes(a...) = Broadcast.instantiate(Broadcast.broadcasted((x...) -> norm(SVector(x)), a...)) # a lazy reduction, nothing allocated
 
 """
     VolumeAverage(fields...; every=Iterations(1), start=nothing, stop=nothing, name=nothing, format=CSV())

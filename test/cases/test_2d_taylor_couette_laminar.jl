@@ -22,7 +22,7 @@ model = Physics(
 
 BCs = (
         U = [
-            RotatingWall(:inner_wall, rpm=rpm, centre=centre, axis=axis),
+            RotatingWall(:inner_wall, rpm=rpm, origin=centre, axis=axis),
             Wall(:outer_wall, [0,0,0]),
         ],
         p = [
@@ -62,7 +62,7 @@ GC.gc()
 sim = run!(Simulation(model, config; time = time, output = nothing, workgroup = workgroup, progress = false))
 
 bc = sim.region.numerics.boundaries.U[1] # bound: vectors static, omega a float
-@test bc isa RotatingWall && bc.value.centre isa SVector && bc.value.axis isa SVector && bc.value.omega isa AbstractFloat
+@test bc isa RotatingWall && bc.value.origin isa SVector && bc.value.axis isa SVector && bc.value.omega isa AbstractFloat
 
 wall_avg = surface_average(sim, :U, :inner_wall)
 

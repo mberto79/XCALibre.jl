@@ -12,7 +12,6 @@ edges = [line!(points, 1, 2, 2), line!(points, 3, 4, 2),
 patches = [Patch(:left, [3]), Patch(:right, [4]), Patch(:bottom, [1]), Patch(:top, [2])]
 blocks = [quad(edges, [1, 2, 3, 4])]
 mesh = generate!(MeshBuilder2D(points, edges, patches, blocks))
-mesh = XCALibre.UNV2.update_mesh_format(mesh, Int64, Float64)
 
 backend = CPU(); workgroup = 1024
 

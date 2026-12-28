@@ -12,15 +12,16 @@ using XCALibre.Multithread: Stash, stash!, unstash!, zeros_like, plain
 using XCALibre.Mesh
 using XCALibre.Mesh: owner_cells, local_index
 using XCALibre.Fields
-using XCALibre.Fields: face_normals, parts, field_kind, arrays
+import XCALibre.Fields: in_precision
+using XCALibre.Fields: face_normals, parts, part_names, field_kind, arrays
 using XCALibre.ModelFramework
-using XCALibre.ModelFramework: Unbound, Coupled, Deferred, TermSum, unmarked, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
+using XCALibre.ModelFramework: Stored, Unbound, Coupled, Deferred, TermSum, unmarked, uniform, _terms, _sources, _model_kind, Sparsity, with_new_matrix, with_values, transpose_values!
 using XCALibre.TimeIntegration
-using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, in_precision, cell_dt,
+using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, MultistageScheme, rate_part, ddt_weights, OldSum, ddt_diagonal, step_alphas, RKJST, stage_value, stage_densities, cell_dt,
     Increment, TimeHistory, integrated!, extrapolated!, held!, rate_source
 using XCALibre.Discretise
 using XCALibre.Solve
-using XCALibre.Solve: solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm
+using XCALibre.Solve: anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm
 import XCALibre.Discretise: patch_flux, assembly_source, _update_source!
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
@@ -35,12 +36,12 @@ using XCALibre.ModelFramework: Lagged, registry_name, reads, field_owner
 import XCALibre.ModelFramework: scoped_name, _scoped
 using XCALibre.ModelFramework: TurnedPairs, turned_pairs
 import XCALibre.Fields: feature_rows, FeatureBuffer
-using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, NonOrthogonal, TransposeStress, NormalDiffusivity, CrossDiffusion,
+using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, leaves_value, NonOrthogonal, TransposeStress, ElasticRest, NormalDiffusivity, CrossDiffusion,
     PointSource, coefficients, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
-    face_flux, StateFlux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
+    face_flux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate
-using XCALibre.Calculate: face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work
+using XCALibre.Calculate: _unfitted_faces, _in as _among, face_term!, pair_sum!, zero_boundary_faces!, with_condition, _fixes_value, face_work, cell_work
 import XCALibre.Calculate: limit!, flux!
 
 include("Equations_0_types.jl")
@@ -56,7 +57,9 @@ include("Equations_9_explicit_reads.jl")
 include("Equations_10_sources.jl")
 include("Equations_11_features.jl")
 include("Equations_12_flux_correction.jl")
+include("Equations_13_tensors.jl")
 include("Equations_13_system.jl")
+include("Equations_13_newton.jl")
 include("Equations_14_state.jl")
 include("Equations_15_coupling.jl")
 

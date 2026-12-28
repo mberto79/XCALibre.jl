@@ -1,5 +1,5 @@
 
-potential_condition(bc::AbstractDirichlet, value) = Dirichlet(bc.patch, value)
+potential_condition(bc::Union{AbstractDirichlet,ModelPhysics.TotalPressure}, value) = Dirichlet(bc.patch, value)
 potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
 
 # divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic
@@ -14,7 +14,6 @@ function potential_flow!(
     (; schemes, solvers) = config
     boundaries = specialise(config.boundaries, (; model.flow.U), model.domain)
     TF = value_type(mesh)
-    time_value = TF(time)
 
     potential_BCs = map(boundaries.p) do bc
         potential_condition(bc, zero(TF))
@@ -24,7 +23,7 @@ function potential_flow!(
     divphi = ScalarField(mesh)
     phif = FaceScalarField(mesh)
     unit_flux = ConstantScalar(one(TF))
-    clock = Clock(TF; time=time_value)
+    clock = Clock(TF; time=TF(time))
     gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
     Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
         name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p,
@@ -35,15 +34,16 @@ function potential_flow!(
     end
     # nothing has run before this call, so a distributed U still has unset ghosts
     exchange!(mesh, U)
-    flux!(phif, FaceView(U; mesh, bcs=boundaries.U, buffer=Uf, clock=Clock(TF; time=time_value)))
+    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf, clock)
+    flux!(phif, Uface)
     div!(Div(phif; mesh, result=divphi))
 
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
     add_flux!(phif, Phi_eqn; fixed=boundaries.U)
-    reconstruct!(mesh, U, phif)
-    interpolate!(mesh, Uf, U, boundaries.U, time_value)
+    reconstruct!(Reconstruction(mesh), U, phif)
+    interpolate!(Uface)
 
     return (; residual, flux=phif, potential=Phi)
 end

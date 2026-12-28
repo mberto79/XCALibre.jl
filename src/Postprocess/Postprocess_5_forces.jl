@@ -67,17 +67,17 @@ function _force_inputs(region, rho; bound=false)
     rhov = kinematic && rho !== nothing ? ConstantScalar(TF(rho)) : model.material.rho
     rhop = kinematic ? rhov : ConstantScalar(one(TF)) # absolute pressure is not scaled
     nut = hasproperty(model.turbulence, :nutf) ? model.turbulence.nutf : ConstantScalar(zero(TF)) # wall-face νt
-    # a monitor's gradient follows the region (clock, mesh changes); a query's is made for the time now
-    at = bound ? (; region) : (; mesh=mesh(region), clock=Clock(TF; time=region.clock.time))
     schemes = config.schemes
     bcs = specialise(config.boundaries.U, U, mesh(region), :U)
-    gradU = schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
+    # a monitor reads the gradient of the region, which the algorithm keeps; a query makes one for the time now
+    at = (; mesh=mesh(region), clock=Clock(TF; time=region.clock.time))
+    gradU = bound ? bind!(region, grad(U)) : schemes isa NamedTuple && haskey(schemes, :U) ? Grad(U, schemes.U; bcs, at...) : Grad(U; bcs, at...)
     (; U, p, gradU, rhop, rhov, nu=model.material.nu, nut, bcs, boundary_info=boundary_map(model.domain))
 end
 
 # pressure and viscous force and moment, summed over the patches
 function _forces(s, region, patches, p_ref, point)
-    grad!(s.gradU)
+    refresh!(s.gradU)
     TF = value_type(mesh(region))
     t = TF(region.clock.time)
     F = sum(_patches_of(patches)) do patch
@@ -152,12 +152,15 @@ function _boundary_values(region, name::Symbol)
         bcs=getproperty(region.numerics.boundaries, name))
 end
 
-function _set_boundary_values!((; φ, φf, bcs), region)
-    interpolate!(mesh(region), φf, φ, bcs, region.clock.time)
+# on `patch` alone, where one of the conditions gives them
+function _set_boundary_values!((; φ, φf, bcs), region, patch)
+    of_patch = filter(bc -> patch_faces(bc) == patch_faces(region, patch), unconnected(bcs))
+    isempty(of_patch) ? interpolate!(mesh(region), φf, φ, bcs, region.clock.time) :
+        patch_face_values!(mesh(region), φf, φ, of_patch, region.clock.time)
 end
 
 function _surface_average(s, region, patch, weight)
-    _set_boundary_values!(s, region)
+    _set_boundary_values!(s, region, patch)
     φf = s.φf
     w = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight)
     surface_integral(region, patch, (fID, d) -> φf[fID]; weight)/w

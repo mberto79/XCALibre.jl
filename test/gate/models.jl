@@ -618,7 +618,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: mixture slip velocity
-    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, Schiller-Naumann terminal slip" begin
+    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, terminal slip" begin
         mesh = test_mesh_2d(4, 4)
         MF = XCALibre.ModelFramework
         mix = TwoPhaseMixture(tracked=:water, water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
@@ -631,23 +631,18 @@ if TB.name === :cpu
             @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
             @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))
         end
-        DUmDt = VectorField(mesh)
-        rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
-        flow = DriftFlux(diameter=d, gravity=(0.0, -g, 0.0))
-        tau = rho_d*d^2/(18mu_c)
-        u = tau*(rho_d - rho_c)/rho_d*g # dilute limit: rho_m = rho_c; fixed point of the Schiller-Naumann drag
-        for _ ∈ 1:500
-            Re = rho_c*u*d/mu_c
-            u = tau/max(Re < 1000 ? 1 + 0.15Re^0.687 : 0.0183Re, 1.0)*(rho_d - rho_c)/rho_d*g
+        # the terminal velocity balances weight and Schiller-Naumann drag, for grains and for pebbles (Re of 5 and 3500)
+        g, ρc, ρd, μ = 9.81, 1000.0, 2500.0, 1e-3
+        for d ∈ (2e-4, 8e-3), TF ∈ (Float32, Float64)
+            flow = DriftFlux(diameter=d, gravity=(0.0, -g, 0.0))
+            particle = (rho=ρd, tau=ρd*d^2/18μ, reynolds=ρc*d/μ)
+            α = TF(0.9)
+            u = XCALibre.Solvers.drift_velocity(zero(SVector{3,TF}), α, TF(ρc*α + ρd*(1 - α)), zero(SVector{3,TF}), TF(1e12), particle, flow)
+            Re = ρc*d*norm(u)/μ
+            f = Re < 1000 ? 1 + 0.15Re^0.687 : 0.0183Re
+            @test eltype(u) === TF && u[1] == u[3] == 0 > u[2]
+            @test 18μ*f*norm(u)/d^2 ≈ (ρd - ρc)*g rtol=100eps(TF)
         end
-        rho, Ur = ScalarField(mesh), VectorField(mesh)
-        initialise!(alpha, 1 - 1e-3)
-        rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
-        for _ ∈ 1:200 # Picard
-            Ur .= XCALibre.Solvers.drift_velocity.(Ur, alpha, rho, rho_c, rho_d, mu_c, tau, DUmDt, Ref(flow))
-        end
-        @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
-        @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))
     end
 
     # NEW SECTION: equations of state against NIST data

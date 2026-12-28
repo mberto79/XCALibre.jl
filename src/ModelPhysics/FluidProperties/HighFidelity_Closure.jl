@@ -21,22 +21,22 @@ function (eos::HelmholtzEnergy)(T, p)
 end
 
 """
-    TwoPhaseMixture(fluid; p)
+    TwoPhaseMixture(fluid; p, sigma)
 
 The `liquid` and `vapour` of a real fluid (`N2()`, `H2()` or `H2_para()`) at saturation at the pressure `p` (Pa), with their
-surface tension. `HelmholtzEnergy(name=fluid)(T, p)` gives the boiling temperature `T_sat` and the latent heat `L_vap` that
+surface tension unless `sigma` is given (0 for a `DriftFlux` flow). `HelmholtzEnergy(name=fluid)(T, p)` gives the boiling temperature `T_sat` and the latent heat `L_vap` that
 `Evaporation` takes.
 
 # Example
     material = TwoPhaseMixture(N2(); p=101325.0)
 """
-function TwoPhaseMixture(fluid::HelmholtzEnergyFluid; p)
+function TwoPhaseMixture(fluid::HelmholtzEnergyFluid; p, sigma=nothing)
     eos = HelmholtzEnergy(name=fluid)
     (; T_c, p_triple, p_c) = helmholtz_constants(fluid, Float64)
     p_triple < p < p_c || throw(ArgumentError("TwoPhaseMixture($(nameof(typeof(fluid)))()): no saturation at p = $p Pa, " *
         "outside the pressures of its triple and critical points, $p_triple and $p_c Pa"))
     (; T_sat) = eos(0.98T_c, p)
-    (; rho, mu, cp, k, sigma) = eos(T_sat, p)
-    liquid, vapour = map(i -> Newtonian(; rho=rho[i], mu=mu[i], cp=cp[i], kappa=k[i]), (1, 2))
-    TwoPhaseMixture(; tracked=:liquid, sigma, liquid, vapour)
+    s = eos(T_sat, p)
+    liquid, vapour = map(i -> Newtonian(; rho=s.rho[i], mu=s.mu[i], cp=s.cp[i], kappa=s.k[i]), (1, 2))
+    TwoPhaseMixture(; tracked=:liquid, sigma=something(sigma, s.sigma), liquid, vapour)
 end

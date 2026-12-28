@@ -5,7 +5,7 @@ include(joinpath(@__DIR__, "common.jl"))
 include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Driver: TimeStepControl, ConvectiveCo, CourantCriterion, TimeStepLimit, courant_rate!, max_time_step,
     target_courant, update_time_step!, time_step, cell_time_step, courant_numbers, update_dt!, set_time_step!, terms_dt
-import XCALibre.Solvers: FilmCo, InterfaceCo
+import XCALibre.Solvers: FilmCo, InterfaceCo, PhaseCo
 import XCALibre.TimeIntegration: AbstractTimeStepping, first_step, marching
 
 cn_tight(solver) = SolverSetup(solver=solver, preconditioner=Jacobi(), rtol=1e-12, atol=1e-15)
@@ -98,17 +98,20 @@ end
 end
 
 # face-flux Courant rates ½Σ|φf|/V count boundary faces: a uniform flow along x gives |U|/Δx in every cell, as ConvectiveCo
-@testset "face-flux Courant rate: $name" for name ∈ (:film, :interface)
+@testset "face-flux Courant rate: $name" for name ∈ (:film, :interface, :phase)
     model, _ = ts_case(0.01, 2.0)
     phif, hf, alpha = FaceScalarField(TS_MESH), FaceScalarField(TS_MESH), ScalarField(TS_MESH)
     (; normal, area) = TS_MESH.faces
     phif.values .= 2 .* abs.(getindex.(normal, 1)) .* area
     hf.values .= 1
     alpha.values .= 0.5
-    c = name === :film ? FilmCo(phif, hf, 1e-6) : InterfaceCo(alpha, phif, 0.5)
+    # the faster phase: the mixture at 1.6 and the grains, half of it, at 0.8 past the fluid
+    phase(D) = PhaseCo(map(ϕ -> 0.8ϕ, phif), map(ϕ -> 0.4ϕ, phif), map(h -> 0.5h, hf), ConstantScalar(D), TS_MESH.face_gDiff)
+    c = name === :film ? FilmCo(phif, hf, 1e-6) : name === :interface ? InterfaceCo(alpha, phif, 0.5) : phase(0.0)
     rate = similar(alpha.values)
     courant_rate!(rate, c, model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
+    name === :phase && (courant_rate!(rate, phase(0.1), model); @test minimum(gather_cells(TB, TS_MESH, rate)) ≈ 20 + 0.1*4/0.1^2) # D Σ A/δ/V
     courant_rate!(rate, ConvectiveCo(), model)
     @test all(≈(20.0), gather_cells(TB, TS_MESH, rate))
 end

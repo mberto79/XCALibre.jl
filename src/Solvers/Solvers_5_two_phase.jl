@@ -14,8 +14,8 @@ _sum_jumps(J, K) = J + K
 # `surface_force`: a face jump the pressure balances with gravity
 function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradient(state.region, state.model.flow), source=0, surface_force=nothing)
     (; model, config, region) = state
-    moving_frame(region) && throw(ArgumentError("$(nameof(typeof(algorithm))) takes no rotating zone: the interface " *
-        "transport in a moving frame is not verified; use PISO for a single-phase flow"))
+    moving_frame(region) && throw(ArgumentError("$(nameof(typeof(algorithm))) takes no rotating zone: the transport " *
+        "of the volume fraction in a moving frame is not verified; use PISO for a single-phase flow"))
     (; boundaries) = config
     (; U, Uf, p, alpha, alphaf, p_rgh, p_rghf, phif, mdotf, gh, ghf) = model.flow
     (; rho, nu) = model.material
@@ -75,7 +75,16 @@ function advance_alpha!((; model, region, phif, beta_flux, α_eqn, ∇alpha))
     advance!(α_eqn)
     @. beta_flux = phif - α_eqn.method.fluxes
     grad!(∇alpha)
-    interpolate!(region, alphaf, alpha, TVD(VanLeer()), phif; grad=∇alpha)
+    carried_fraction!(region, alphaf, alpha, phif, ∇alpha)
+end
+# the volume fraction on the faces, as the mixture carries it
+carried_fraction!(region, alphaf, alpha, phif, ∇alpha) = interpolate!(region, alphaf, alpha, TVD(VanLeer()), phif; grad=∇alpha)
+
+# ρ₁ αϕ + ρ₂ (1 - α)ϕ, of the fluxes that moved α, so that ρ and ρU of the mixture are carried by one mass flux
+function mass_flux!((; model, mdotf, phif, α_eqn))
+    ρ1, ρ2 = phase_densities(model.material)
+    αϕ = α_eqn.method.fluxes
+    @. mdotf = αϕ*(ρ1 - ρ2) + phif*ρ2
 end
 
 # a PISO step of the mixture: `U` predicted with the forces on the faces, then `inner_loops` corrections with `p_rgh`

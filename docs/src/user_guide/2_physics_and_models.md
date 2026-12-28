@@ -51,7 +51,8 @@ Flows:
   with `VOFPISO(...)`.
 - `DriftFlux(; diameter, gravity, Sc_t=0.7, alpha_min=1e-3)`: two phases with one mixture velocity and the slip of the dispersed
   phase (particles, drops or bubbles much smaller than a cell), which turbulence disperses with the Schmidt number `Sc_t`;
-  solves `p_rgh` with `DriftFluxPISO(...)`.
+  solves `p_rgh` with `DriftFluxPISO(...)`. The slip follows drag, buoyancy, the acceleration of the flow and the response time of
+  the grains. The material takes no `sigma`.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface, alone or under a gas ([Thin films](@ref)).
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
   `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`

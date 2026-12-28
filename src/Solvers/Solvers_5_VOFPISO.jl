@@ -45,15 +45,12 @@ _pressure_jump(p, Δα) = (-1)*(p.face*Δα)
 courant_criteria(s::Bound{<:VOFPISO}) = (ConvectiveCo(), InterfaceCo(s.model.flow.alpha, s.phif, s.params.max_interface_courant))
 
 function iterate!(solver::Bound{<:VOFPISO})
-    (; model, phif, mdotf, ∇alpha, α_eqn) = solver
-    grad!(∇alpha)
+    grad!(solver.∇alpha)
     compress!(solver)
     advance_alpha!(solver)
     update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
     derived!(solver)
-    ρ1, ρ2 = phase_densities(model.material)
-    αϕ = α_eqn.method.fluxes
-    @. mdotf = αϕ*(ρ1 - ρ2) + phif*ρ2 # ρ₁ αϕ + ρ₂ (1 - α)ϕ, of the fluxes that moved α
+    mass_flux!(solver)
     interface_forces!(solver)
     piso_step!(solver)
 end
@@ -64,7 +61,7 @@ end
 function compress!((; model, region, params, phif, ∇alpha, ∇alphaf, ϕ_c))
     (; alpha, alphaf) = model.flow
     interpolate!(region, ∇alphaf, ∇alpha.result)
-    interpolate!(region, alphaf, alpha, TVD(VanLeer()), phif; grad=∇alpha)
+    carried_fraction!(region, alphaf, alpha, phif, ∇alpha)
     compression_flux!(model.domain, ϕ_c, ∇alphaf, phif, params.cAlpha)
     @. ϕ_c = ϕ_c*alphaf*(1 - alphaf)
 end
@@ -120,7 +117,7 @@ interface_normal!(mesh, nhatf_prep, ∇alphaf) = face_term!(mesh, nhatf_prep, _n
 # zero on a boundary face (one cell), as on a face of negligible alpha gradient
 @inline _nhat(face, ∇alphaf) = joins_cells(face) ? interface_normal(∇alphaf[face.id], face.delta) : zero(∇alphaf[face.id])
 
-# NEW SECTION: interface Courant number ½Σ|ṁf|/V in cells near the interface, held to max_interface_courant
+# NEW SECTION: interface Courant number ½Σ|φ|/V in cells near the interface, held to max_interface_courant
 
 struct InterfaceCo{A,F,T} <: FluxCourant
     alpha::A

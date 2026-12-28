@@ -24,3 +24,8 @@
 * added: `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
 * breaking: `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
 * added: `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.
+* breaking: `VOFPISO` solves `VOF` flows only; `DriftFluxPISO()` is the algorithm of `DriftFlux` flows and the default there.
+* fixed: The adaptive time step of a `DriftFlux` flow follows its faster phase and the turbulent dispersion; it read the mixture alone, and an interface limit.
+* fixed: The momentum of a `DriftFlux` flow is carried by the mass flux of its two phases, and the stress of the drift has the factor `ρ₁ρ₂/ρ`; its results change.
+* changed: The slip of `DriftFlux` follows the response time of the grains, so that it converges with the time step also for heavy ones.
+* changed: A `DriftFlux` flow refuses a `sigma` that is not zero, which had no effect; `TwoPhaseMixture(N2(); p, sigma=0.0)` gives a real fluid without it.

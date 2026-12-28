@@ -195,6 +195,38 @@ if TB.name === :cpu
         @test Array(sim.algorithm.ϕ_d.values)[inner] ≈ -αo .* (1 .- αo)
     end
 
+    # the mass flux of the momentum equation is that of the density: a flow of uniform velocity along x keeps it while its grains settle
+    @testset "$name carried along x: mass of the mixture kept, uniform velocity kept" for (name, mixture) ∈ (("VOF", false), ("mixture", true))
+        model, config, kw = multiphase(TB; iterations=1, mixture, periodic=true, closed=true, sigma=0.0, mesh=test_mesh_2d(4, 8; lengths=(0.05, 0.1)),
+            alpha=(x, y, z) -> mixture ? 0.8 : y < 0.05 ? 1.0 : 0.0, initial=(U=[1.0, 0.0, 0.0],), algorithm=(pref=0.0,))
+        slip = [bc isa Wall ? Slip(bc.patch) : bc for bc ∈ config.boundaries.U]
+        config = Configuration(; config.algorithm, config.solvers, config.schemes, boundaries=(; config.boundaries..., U=slip), config.initial)
+        sim = start_run!(Simulation(model, config; kw...))
+        ρ0 = Array(sim[:rho].values)
+        step!(sim)
+        divF = Div(sim[:mdotf]; mesh=model.domain)
+        div!(divF)
+        dρdt = (Array(sim[:rho].values) .- ρ0) ./ 1e-4
+        mixture && @test maximum(abs, dρdt) > 1 # they settle
+        @test maximum(abs, dρdt .+ Array(divF.result.values)) < 1e-9*2500/1e-4
+        @test maximum(abs, Array(sim[:U].x.values) .- 1) < 1e-10
+        finish!(sim)
+    end
+
+    # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur) of a drift Ur = y along y in a uniform mixture: 2y α(1 - α)ρ₁ρ₂/ρ
+    @testset "stress of the drift" begin
+        mesh = test_mesh_2d(4, 4)
+        model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true, alpha=(x, y, z) -> 0.8)
+        s = Simulation(model, config; kw...).algorithm
+        fill!(s.model.flow.alphaf.values, 0.8)
+        fill!(s.model.material.rhof.values, 0.8*1000 + 0.2*2500)
+        copyto!(s.Urf.y.values, [f.centre[2] for f ∈ mesh.faces])
+        XCALibre.Solvers.drift_stress!(s)
+        c = 0.8*0.2*1000*2500/(0.8*1000 + 0.2*2500)
+        @test s.stress.y.values ≈ [2c*x.centre[2] for x ∈ mesh.cells]
+        @test iszero(s.stress.x.values)
+    end
+
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
     # face: on a uniform mesh a water column cut by the seam moves as the same column two cells away, gravity along the
     # shift included (p is periodic there, p_rgh is not: a closed box, as a fixed p_rgh depends on x)
@@ -524,6 +556,10 @@ if TB.name === :cpu
         @test occursin("SensibleEnthalpy()", bind(flow=WeaklyCompressible(), material=air))
         @test occursin("ConductingSolid", bind(energy=Conduction()))
         @test occursin("use Godunov()", bind(flow=Compressible(), material=air, energy=TotalEnergy()))
+        two = (material=TwoPhaseMixture(tracked=:a, sigma=0.07, a=Newtonian(mu=1e-3, rho=1000.0), b=Newtonian(mu=1e-5, rho=1.0)),)
+        @test occursin("holds no surface", bind(; two..., flow=DriftFlux(gravity=(0, -9.81, 0))))
+        m, c, kw = multiphase(TB; iterations=1, mixture=true)
+        @test occursin("use DriftFluxPISO()", refusal(() -> Simulation(m, Accessors.@set(c.algorithm = VOFPISO()); kw...)))
         m, c, kw = godunov(TB; iterations=1, energy=InternalEnergy(Tref=0.0))
         @test occursin("energy = TotalEnergy()", refusal(() -> Simulation(m, c; kw...)))
     end

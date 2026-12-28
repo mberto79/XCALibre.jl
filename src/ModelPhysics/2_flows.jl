@@ -80,8 +80,10 @@ units(::Type{<:VOF}) = (gravity=SI.acceleration,)
     DriftFlux(; diameter=1e-3, gravity, Sc_t=0.7, alpha_min=1e-3)
 
 Two phases with one mixture velocity and the slip of the dispersed phase (the one the `TwoPhaseMixture` does not track)
-from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`. Such a mixture has no surface to hold: `VOF` does. `Sc_t`: the turbulent Schmidt number of its
-dispersion; `alpha_min`: the least fraction of a phase the slip and the dispersion divide by.
+from its particle or bubble `diameter`: it relaxes, in the response time of the grain, to the velocity at which the drag of
+Schiller and Naumann balances its buoyancy. Solves `p_rgh` with gravity `gravity`. `Sc_t`: the turbulent Schmidt number of the
+dispersion; `alpha_min`: the least fraction of the continuous phase the slip divides by. For phases with a surface between
+them use [`VOF`](@ref).
 """
 struct DriftFlux{T,G,S} <: AbstractMultiphase
     diameter::T

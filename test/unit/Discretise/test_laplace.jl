@@ -137,3 +137,38 @@ kernel!(R, Dx, rowptr, colval, nzval, x, b; ndrange=2)
 KernelAbstractions.synchronize(CPU())
 
 @test R == [1.0, 1.0] && Dx == [4.0, 6.0] && sum(R) / sum(Dx) ≈ 0.2
+
+# Two faces between the same two cells both count in the matrix. Three unit cells in a row, the edge between the
+# first two cut at mid height: the solution is that of the uncut row.
+shared_faces_mesh() = begin
+    U2 = XCALibre.UNV2
+    points = [U2.Point(SVector{3,Float64}(x, y, 0)) for (x, y) ∈
+        ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (1, 1), (2, 1), (3, 1), (1, 0.5))]
+    nodes = [[5, 1], [4, 8], [1, 2], [2, 3], [3, 4], [6, 5], [7, 6], [8, 7],
+        [1, 2, 9, 6, 5], [2, 3, 7, 6, 9], [3, 4, 8, 7]]
+    elements = [U2.Element(Int32(k), Int32(length(n)), Int32.(n)) for (k, n) ∈ enumerate(nodes)]
+    patches = [U2.BoundaryLoader(name, Int32(k), Int32.(ids)) for (k, (name, ids)) ∈
+        enumerate(("left" => [1], "right" => [2], "sides" => 3:8))]
+    nb = U2.total_boundary_faces(patches)
+    cells, faces, mesh_nodes, bounds = U2.generate(points, elements, patches, nb)
+    U2.connect!(cells, faces, mesh_nodes, bounds, nb)
+    raw = U2.Mesh2(cells, faces, bounds, mesh_nodes)
+    U2.process_geometry!(raw)
+    U2.update_mesh_format(raw, Int32, Float64)
+end
+
+@testset "two faces between the same cells: $Field" for (Field, Eqn, φ, components) ∈ (
+        (ScalarField, ScalarEquation, 1.0, ((nothing, :b, 1.0),)),
+        (VectorField, VectorEquation, [1.0, 2.0, 0.0], ((XDir(), :bx, 1.0), (YDir(), :by, 2.0))))
+    mesh = shared_faces_mesh()
+    @test length(mesh.faces) == 11
+    T = Field(mesh)
+    BCs = assign(region=mesh, (T=[Dirichlet(:left, 0φ), Dirichlet(:right, 3φ), Zerogradient(:sides)],)).T
+    eqn = (Time{SteadyState}(T) - Laplacian{Linear}(ConstantScalar(1.0), T) == Source(Field(mesh))) → Eqn(T, BCs)
+    discretise!(eqn, T, config)
+    for (component, b, φi) ∈ components
+        isnothing(component) || update_equation!(eqn, config)
+        apply_boundary_conditions!(eqn, BCs, component, 1, config)
+        @test Matrix(eqn.equation.A.parent) \ getproperty(eqn.equation, b) ≈ φi*[0.5, 1.5, 2.5]
+    end
+end

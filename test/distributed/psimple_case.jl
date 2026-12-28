@@ -6,6 +6,7 @@ bfs_mesh() = UNV2D_mesh(
     joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "backwardFacingStep_10mm.unv"), scale=0.001)
 cavity_mesh() = UNV2D_mesh(
     joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "quad40.unv"), scale=0.001)
+triangle_cavity_mesh() = UNV2D_mesh(pkgdir(XCALibre, "test", "grids", "trig40.unv"), scale=0.001)
 
 bfs_bcs(mesh) = assign(region=mesh, (
     U = [Dirichlet(:inlet, [0.5, 0.0, 0.0]), Extrapolated(:outlet),

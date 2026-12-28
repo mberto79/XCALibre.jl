@@ -7,3 +7,8 @@
 * fixed: `MFaceBased()` limits each component of a vector by its own values; velocities were compared as whole vectors, so second-order convection with it changes.
 * fixed: `HelmholtzEnergy` gives the specific heat `cp` and the expansion coefficient correctly, and no longer exchanges the latter with the entropy.
 * fixed: `AMG` on a singular matrix, the pressure of a closed domain with no `pref`, no longer lets the mean of the solution grow until the run fails.
+* fixed: Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.
+* fixed: `consistent=true` converges to the solution of the default coupling on non-orthogonal meshes with `ncorrectors` above 0 and across periodic patches.
+* fixed: `consistent=true` with `Empty` patches no longer adds a false mass flux through them, which made runs fail.
+* fixed: `Midpoint` pressure gradients on distributed meshes read current values of the ghost cells.
+* fixed: `csimple!` limits the initial pressure gradient like every later one.

@@ -276,9 +276,11 @@ function grad!(grad::Grad{Midpoint,F,R,I,M}, phif, phi, BCs, time, config) where
 
     # Loop to run correction and green-gauss required number of times over all dimensions
     for i ∈ 1:2
+        sync!(grad.result, grad.result.mesh, config) # self-syncing seam (no-op serial)
         correct_interpolation!(grad, phif, phi, config)
         green_gauss!(grad, phif, config)
     end
+    sync!(grad.result, grad.result.mesh, config)
 end
 
 # This is a gradient method that does not take BCs as arguments (implicitly assuming the the gradient at boundaries is 0)

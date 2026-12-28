@@ -132,6 +132,7 @@ struct ScalarEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     Fx::VTf
     diag_nz::VTi  # nzval index of A[i,i]
     face_nz::VTi  # nzval index of A[owner, neighbour], indexed like mesh.cell_neighbours
+    shared::Bool  # some entries take more than one face, or faces of a periodic patch
 end
 Adapt.@adapt_structure ScalarEquation
 
@@ -163,7 +164,7 @@ ScalarEquation(phi::ScalarField, BCs) = begin
     backend = _get_backend(mesh)
     # A = _convert_array!(sparse(i, j, v), backend)
     A = _build_A(backend, i, j, v, nCells)
-    diag_nz, face_nz = nz_index_maps(mesh_temp, A, backend)
+    diag_nz, face_nz, shared = nz_index_maps(mesh_temp, A, backend)
     ScalarEquation(
         A,
 
@@ -173,7 +174,8 @@ ScalarEquation(phi::ScalarField, BCs) = begin
         KernelAbstractions.zeros(backend, Tf, nCells),
         KernelAbstractions.zeros(backend, Tf, nCells),
         diag_nz,
-        face_nz
+        face_nz,
+        shared
         )
 end
 
@@ -188,6 +190,7 @@ struct VectorEquation{VTf<:AbstractVector, VTi<:AbstractVector, ASA<:AbstractSpa
     Fx::VTf
     diag_nz::VTi
     face_nz::VTi
+    shared::Bool
 end
 Adapt.@adapt_structure VectorEquation
 
@@ -204,7 +207,7 @@ VectorEquation(psi::VectorField, BCs) = begin
 
     A = _build_A(backend, i, j, v, nCells)
     A0 = _build_A(backend, i, j, v, nCells)
-    diag_nz, face_nz = nz_index_maps(mesh_temp, A, backend)
+    diag_nz, face_nz, shared = nz_index_maps(mesh_temp, A, backend)
     VectorEquation(
         A0,
         A,
@@ -217,7 +220,8 @@ VectorEquation(psi::VectorField, BCs) = begin
         KernelAbstractions.zeros(backend, Tf, nCells),
         KernelAbstractions.zeros(backend, Tf, nCells),
         diag_nz,
-        face_nz
+        face_nz,
+        shared
         )
 end
 
@@ -259,13 +263,16 @@ function nz_index_maps(mesh, A, backend)
     (; cells, cell_neighbours) = mesh
     diag_nz = KernelAbstractions.zeros(_active_backend(CPU()), TI, length(cells))
     face_nz = KernelAbstractions.zeros(_active_backend(CPU()), TI, length(cell_neighbours))
+    shared = length(colval) != length(cells) + length(cell_neighbours)
     for cID ∈ eachindex(cells)
         diag_nz[cID] = spindex(rowptr, colval, cID, cID)
-        for fi ∈ cells[cID].faces_range
+        (; faces_range) = cells[cID]
+        shared = shared || !allunique(view(cell_neighbours, faces_range))
+        for fi ∈ faces_range
             face_nz[fi] = spindex(rowptr, colval, cID, cell_neighbours[fi])
         end
     end
-    (adapt(backend, diag_nz), adapt(backend, face_nz))
+    (adapt(backend, diag_nz), adapt(backend, face_nz), shared)
 end
 
 # Sparse CSR format

@@ -66,14 +66,14 @@ include("Solvers_0_incompressible.jl")
 include("Solvers_2_CPISO.jl")
 include("Solvers_4_Godunov.jl")
 include("Solvers_5_VOFPISO.jl")
-include("Solvers_5_sharp_interface.jl")
-include("Solvers_5_drift_flux.jl")
+include("Solvers_5_DriftFluxPISO.jl")
+include("Solvers_5_two_phase.jl")
 include("Solvers_6_potential_flow.jl")
 include("Solvers_2_Film.jl")
 
 # the reference pressure of the pressure-based algorithms, in the units of the pressure each solves
 units(::Type{<:Union{SIMPLE,SIMPLEC,Coupled,PISO}}) = (pref=SI.of(:p),)
 units(::Type{<:CompressibleFamily}) = (pref=SI.of(:p), p_limits=SI.of(:p))
-units(::Type{<:VOFPISO}) = (pref=SI.of(:p_rgh),)
+units(::Type{<:TwoPhasePISO}) = (pref=SI.of(:p_rgh),)
 
 end

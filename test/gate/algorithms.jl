@@ -186,15 +186,13 @@ if TB.name === :cpu
         mesh = test_mesh_2d(4, 4; lengths=(0.1, 0.1))
         model, config, kw = multiphase(TB; iterations=1, mesh, mixture=true)
         sim = Simulation(model, config; kw...)
-        (; motion) = sim.algorithm
         αh = [0.1 + 0.8i/length(mesh.cells) for i ∈ eachindex(mesh.cells)]
         copyto!(sim[:alpha].values, αh)
-        phiAf = FaceScalarField(model.domain)
-        fill!(motion.flux.values, 1.0)
-        XCALibre.Solvers.relative_flux!(phiAf, motion, sim.algorithm)
+        fill!(sim.algorithm.slip.values, 1.0)
+        XCALibre.Solvers.drift_flux!(sim.algorithm)
         inner = [c1 != c2 for (c1, c2) ∈ mesh.faces.ownerCells]
         αo = [αh[c1] for (c1, _) ∈ mesh.faces.ownerCells[inner]]
-        @test Array(phiAf.values)[inner] ≈ -αo .* (1 .- αo)
+        @test Array(sim.algorithm.ϕ_d.values)[inner] ≈ -αo .* (1 .- αo)
     end
 
     # gravity, surface tension, alpha transport and mixture drift act across a periodic pair as across an interior
@@ -534,7 +532,7 @@ if TB.name === :cpu
     @testset "every fingerprint case runs the algorithm its name gives" begin
         today = ("csimplec" => CSIMPLEC, "csimple" => CSIMPLE, "cpiso" => CPISO, "simplec" => SIMPLEC, "simple" => SIMPLE,
             "piso" => PISO, "coupled" => Coupled, "les" => PISO, "heat" => HeatConduction, "mrf" => SIMPLE, "godunov" => Godunov,
-            "film" => FilmPISO, "vof" => VOFPISO, "mixture" => VOFPISO)
+            "film" => FilmPISO, "vof" => VOFPISO, "mixture" => DriftFluxPISO)
         for (name, c) ∈ CELLS
             model, config, kw = c.case(TB; iterations=1, c.kw...)
             algorithm = something(config.algorithm, XCALibre.Driver.default_algorithm(model, kw.time))

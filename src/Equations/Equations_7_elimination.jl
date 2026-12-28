@@ -6,8 +6,8 @@ export FluxMemory, FullFluxMemory, LimitedFluxMemory, NoFluxMemory
 """
     FluxMemory
 
-How much of its own old flux each face keeps from one time step to the next, `flux_memory` of `PISO`, `CPISO`, `VOFPISO`
-and `Coupled` in a transient run (a steady algorithm keeps none):
+How much of its own old flux each face keeps from one time step to the next, `flux_memory` of `PISO`, `CPISO`, `VOFPISO`,
+`DriftFluxPISO` and `Coupled` in a transient run (a steady algorithm keeps none):
 
 - `FullFluxMemory()`: all of it. The steady state a transient run reaches does not depend on the time step, and the
   pressure stays smooth at small steps. In an under-resolved turbulent flow the face flux departs from the cell velocity

@@ -41,7 +41,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `nu = Viscosity{SutherlandViscosity}(mu_ref, T_ref, S)` | `IdealGas(mu = Sutherland(mu_ref=..., T_ref=..., S=...), ...)` |
 | `nu = Viscosity{ConstantViscosity}(nu=ν)` | `IdealGas(nu = ν, ...)` |
 | `fluid = Fluid{Multiphase}(model=VOF(sigma, cAlpha), phases=(Phase(rho, mu), Phase(...)), gravity=Gravity(g))` | `flow = VOF(gravity=g), material = TwoPhaseMixture(tracked=:phase1, sigma=σ, phase1=Newtonian(rho=..., mu=...), phase2=Newtonian(...))`, with `algorithm = VOFPISO(cAlpha=...)` |
-| drift-flux multiphase | `flow = DriftFlux(diameter=d, gravity=g)` with a `TwoPhaseMixture` |
+| drift-flux multiphase | `flow = DriftFlux(diameter=d, gravity=g)` with a `TwoPhaseMixture` and `algorithm = DriftFluxPISO()` |
 | `fluid = Fluid{Incompressible_MRF}(nu, refFrames=RotatingFrames2D(...))` | `flow = Incompressible(), material = Newtonian(nu=ν), sources = (U = (RotatingZone(:zone; omega, axis, origin),),)` after `add_cellgroup!(mesh, :zone, Circle(centre, radius))` (`Cylinder` in 3D), with any pressure-based algorithm but `VOFPISO` |
 | `momentum = Momentum{EFM}(σ, β, θm, gravity)` | `flow = EFM(sigma=σ, beta=β, theta_m=θm, gravity=g)` with `material = Newtonian(...)` |
 | `solid = Solid{Uniform}(k=κ, cp=c, rho=ρ)`, `Solid{NonUniform}(...)` | `material = ConductingSolid(rho=ρ, cp=c, kappa=κ)`; each a number or a law of `T` (`Polynomial`, `Tabulated`, ...), `kappa` also `Orthotropic(kx, ky, kz; axes)`. All three are required |
@@ -85,7 +85,7 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `Schemes(time=CrankNicolson(ψ))` | `Transient(CrankNicolson(); ...)` (undamped) or, damped, `GeneralizedAlpha(ρ∞)` with `ρ∞ < 1`, `BDF2()` |
 | `schemes = (..., flux=HLLC(), reconstruction=MUSCL{VanLeer}(), time_stepping=RK2())` | `algorithm = Godunov(flux=HLLC(), reconstruction=MUSCL(VanLeer()))` with `time = Transient(RK2(); dt, end_time)` |
 | `Schemes(...)`, `SolverSetup(...)` for the only field of a solid | `schemes = (T = Schemes(...),)`, `solvers = (T = SolverSetup(...),)` |
-| `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `FilmPISO` |
+| `run!(model, config; ncorrectors=n, pref=p, inner_loops=m)` | `Configuration(algorithm = PISO(ncorrectors=n, pref=p, inner_loops=m))`; also `SIMPLE`, `CSIMPLE`, `CPISO`, `VOFPISO`, `DriftFluxPISO`, `FilmPISO` |
 | `run!(model, config; consistent=true)` | `algorithm = CSIMPLEC()` (or `SIMPLEC()`) |
 | `algorithm = SIMPLE_MRF()` | `SIMPLE()` or none: a `RotatingZone` source works in `SIMPLE`, `PISO`, `CSIMPLE` and `CPISO` |
 | `SolverSetup(solver, preconditioner, convergence=1e-7, relax, rtol, atol)` | `SolverSetup(; preconditioner, relax, rtol, atol)`: `solver` and `preconditioner` default to what suits the equation (`Cg()` with `AMG()` for the pressure of an incompressible flow, `Bicgstab()` with `Jacobi()` for a convected quantity); the residual that ends a run is `Steady(stop_when=Converged(1e-7; p=1e-5))` |

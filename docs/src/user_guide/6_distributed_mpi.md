@@ -730,7 +730,7 @@ automatically when the mesh is distributed, and your script needs nothing extra.
 Every algorithm, model and monitor runs on a distributed mesh, and a run matches the serial one to
 round-off, or to the linear-solver tolerance where an equation is solved: the SIMPLE, PISO and
 pressure-based compressible families, `Godunov`, `HeatConduction`, the film (`FilmPISO`) and
-multiphase (`VOFPISO`: `VOF` and `DriftFlux`) solvers, every RANS and LES turbulence model, every
+two-phase (`VOFPISO`, `DriftFluxPISO`) solvers, every RANS and LES turbulence model, every
 energy model, rotating zones, sources and `PotentialFlow()`. CPU and GPU backends, periodic patches,
 results in OpenFOAM's decomposed layout that the usual tools reconstruct, and checkpoints that
 restart on another number of ranks.

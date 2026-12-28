@@ -45,7 +45,7 @@ const REMOVED_08 = (
     var"setField_Expression!" = "setField_Expression!(...)" => "give `initial = (φ = x -> ...,)`, a function of the cell centre, in Configuration",
     LimitedLinearUpwind = "LimitedLinearUpwind()" => "give `Limited(LinearUpwind())`",
     BoundedUpwind = "BoundedUpwind()" => "give `Bounded(Upwind())`",
-    var"multiphase!" = "multiphase!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = VOFPISO()` in Configuration",
+    var"multiphase!" = "multiphase!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = VOFPISO()` or `DriftFluxPISO()` in Configuration",
     var"filmModel!" = "filmModel!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = FilmPISO()` in Configuration",
     boundary_average = "boundary_average(patch, φ, bcs, config)" => "surface_average(sim, :φ, :patch)",
     pressure_force = "pressure_force(patch, p, rho)" => "forces(sim, :patch).pressure, or the Forces(:patch) monitor",

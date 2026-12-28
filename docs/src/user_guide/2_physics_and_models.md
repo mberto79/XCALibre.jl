@@ -47,9 +47,11 @@ Flows:
   heat transfer.
 - `Compressible(; gravity=nothing)`: density from the local pressure and temperature; with `energy = TotalEnergy()` and
   `algorithm = Godunov(...)` it covers supersonic flows with shocks.
-- `VOF(; gravity)`: two immiscible phases captured by the volume fraction `alpha`; solves `p_rgh`.
+- `VOF(; gravity)`: two immiscible phases with a sharp interface, captured by the volume fraction `alpha`; solves `p_rgh`
+  with `VOFPISO(...)`.
 - `DriftFlux(; diameter, gravity, Sc_t=0.7, alpha_min=1e-3)`: two phases with one mixture velocity and the slip of the dispersed
-  phase, which turbulence disperses with the Schmidt number `Sc_t`.
+  phase (particles, drops or bubbles much smaller than a cell), which turbulence disperses with the Schmidt number `Sc_t`;
+  solves `p_rgh` with `DriftFluxPISO(...)`.
 - `EFM(; sigma, beta, theta_m, gravity, ...)`: a thin liquid film on a surface, alone or under a gas ([Thin films](@ref)).
 - `PrescribedMotion(RigidRotation(omega, axis; origin=(0, 0, 0)))`: a body moving with a given velocity, here
   `Ω × (x - origin)`. It solves nothing: it sets `U` and the volume flux `phif`, by which `Conduction()` convects `T`
@@ -64,7 +66,7 @@ Materials:
   (`Sutherland(; mu_ref, T_ref, S)`, `Polynomial`, ...). A law of `cp` makes a thermally perfect gas: give `R`, and
   `γ = cₚ/(cₚ - R)` follows per cell; the energy is `∫cₚ dT` from `Tref`, inverted by Newton for `T`.
 - `TwoPhaseMixture(; sigma=0.0, water=Newtonian(...), air=Newtonian(...))`: two named phases of `VOF` and
-  `DriftFlux`, `alpha` the fraction of the first, with surface tension `sigma`. The material blends
+  `DriftFlux`, `alpha` the fraction of the first, with the surface tension `sigma` of a `VOF` flow. The material blends
   `ρ = ρ₁α + ρ₂(1 - α)` and `ν = (μ₁α + μ₂(1 - α))/ρ` in cells and faces.
 - `ConductingSolid(; rho, cp, kappa)`: each a number or a law of `T`; `kappa` may also be
   `Orthotropic(kx, ky, kz; axes)`, principal conductivities along `Cartesian(e1, e2)` axes fixed in space or

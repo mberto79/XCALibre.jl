@@ -70,7 +70,8 @@ All schemes above first order share these properties:
 
 | **Scheme** | **Description** |
 |:-------|:------------|
-| Linear | 2nd order Gauss gradient scheme with linear interpolation |
+| Corrected() | The two cells of each face, with an explicit correction of the part of the gradient along the face where the mesh is not orthogonal (the default) |
+| Orthogonal() | The two cells alone, for orthogonal meshes |
 ---
 #### Divergence schemes
 

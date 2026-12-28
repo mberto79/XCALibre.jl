@@ -82,11 +82,15 @@ config = Configuration(
 sim = run!(Simulation(model, config; time=Transient(BDF2(); dt=5e-3, end_time=5.0)))
 ```
 
-An equation of your own:
+An equation of your own, a model like the ones of the package:
 
 ```julia
-eqn = Equation(Time(φ) + Divergence(phif, φ) - Laplacian(D, φ) == Source(S); region)
-solve!(eqn)
+struct DiffusionDecay{T} <: AbstractModel
+    D::T
+    k::T
+end
+fields(::DiffusionDecay) = (φ = FieldSpec(ScalarField),)
+@maths update!((; φ, D, k)::DiffusionDecay) = solve!(Time(φ) - Laplacian(D, φ) + Si(k, φ) == 0)
 ```
 
 ## Main dependencies

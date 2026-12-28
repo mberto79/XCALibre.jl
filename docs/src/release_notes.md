@@ -23,7 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `Equation(description; name, mesh, bcs, schemes, solver, runtime, ...)` binds a transport equation once (schemes, boundary conditions, solver settings, preconditioner, storage); `solve!(eqn)` and `solve!(eqn, source)` assemble and solve it and return `SolveStats`. See `?Equation` and the contributor guide.
 * Relaxation modes `DiagonalDominance()`, `Implicit()` and `Explicit()` with `relax!(eqn)`; `correctors=` runs the non-orthogonal passes of a pressure equation inside `solve!`.
 * The `ViscousStress(μ, U)` term: the implicit Laplacian and the explicit transpose part of the viscous stress.
-* `grad`, `face` and `div` descriptions bound with `Bindings` and `bind!`; identical gradient requests bind to one object.
 * `Simulation(model, config; ...)` binds a case without running it; `run!(sim)` runs it, or `start_run!`, `step!(sim; dt)` and `finish!` drive it step by step.
 * `sim.status`, `sim.log` (every linear solve, by equation) and `run_summary(sim)` describe a run.
 * Run log: a report line at the schedule `Simulation(...; report)`, `log.txt` with a header and a footer, and `residuals.csv` with one row per step.
@@ -42,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Convection scheme `TVD(limiter)`, ``\phi_f = \phi_U + \psi(r)(\phi_D - \phi_U)/2`` with the ratio of `Limited`; the limiters `VanLeer`, `MinMod`, `Superbee` (exported as before, now subtypes of the new `FluxLimiter`) serve `TVD` and `MUSCL`.
 * `SolveStats.final_residual` and `sim.log.<name>.final_residual`: the scaled residual after each linear solve, normalised as `initial_residual`, on every solver path.
 * schedules `AtIteration(n)` and `AtTime(t)` beside `Iterations(n)` and `TimeInterval(t)`; `Simulation(...; report=TimeInterval(t))` now reports at multiples of `t`.
-* `AbstractMonitor` contract (`setup`, `update!`, `row`, `outputs`, `finish!`, `checkpoint_state`/`restore_state!`) with driver-kept schedules, series files `postProcessing/<name>.csv` and `XCALibre.Testing.test_monitor`.
+* `AbstractMonitor` contract (`update!`, `measure`, `table`, `outputs`, `checkpoint_state`/`restore_state!`) with driver-kept schedules, series files `postProcessing/<name>.csv` and `XCALibre.Testing.test_monitor`.
 * `allreduce(region, op, x)`, `broadcast(region, x; root=1)` and `is_root(region)`, reductions over ranks for monitors, models and sources.
 * `snapshot(sim)` and `restore!(sim, s)`: an in-memory copy of everything a run carries between steps; the steps after `restore!` repeat those after the snapshot.
 * `Checkpoint(every, keep)` and `restart = LatestCheckpoint()` or a checkpoint directory, on `Simulation` and `run!(model, config; ...)`: serial runs resume bitwise from OpenFOAM binary checkpoints.
@@ -60,22 +59,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `node(φ)` (bound `NodeView`, `interpolate!`): node values of a cell field, the mean of its cells, across periodic pairs and ranks; written as VTK point data and OpenFOAM point fields.
 * `Qcriterion(U; location=AtNode())` evaluates Q at nodes (`AtCell()` default; nodes become the default in 0.8.0, a planned change of results); `MeshLocation`, `AtCell`, `AtNode` exported.
 * `FieldAverage`, `FieldRMS`, `ReynoldsStress`, `Qcriterion` and `Probe` take `start`/`stop` as `AtIteration(n)`/`AtTime(t)` and `update_interval` as `Iterations(n)`/`TimeInterval(t)`, as other monitors.
-* `boundary_law(bc, face, data, step)` defines a boundary condition by one response (`Value`, `Gradient`, `Mixed`, `DiffusiveFlux`, `Tangential`, `LaggedValue`); matrix rows, face values and fluxes follow from it.
+* `@maths boundary_law((; U, value)::MyBC) = Value(...)` defines a boundary condition by one response (`Value`, `Gradient`, `Mixed`, `DiffusiveFlux`, `Tangential`, `LaggedValue`); matrix rows, face values and fluxes follow.
 * `specialise(bc, E)` and `kernel_view(bc)` for conditions whose value needs converting or holds data kernels do not read.
-* `dependencies(bc)`, `setup` and `prepare!` give a condition fields by name and patch storage refreshed every outer pass; `cell_source`, `cell_constraint`, `cell_value` act on its wall cells.
+* The signature of a condition names what it reads; `fields` and `prepare!` give it patch arrays renewed every outer pass; `cell_source`, `cell_constraint`, `cell_value` act on its wall cells.
 * `InletOutlet(patch, value)`: zero gradient on outflow, `value` on inflow.
 * `test_bc(bc)` in `XCALibre.Testing` checks a new boundary condition; `docs/templates/bc_template.jl` is a worked example.
 * `foam_patch_type(bc)` sets the OpenFOAM patch type written for a field; `couples_cells(bc)` marks conditions that couple cells.
 * `FaceJump`, face jumps combined with face coefficients; a least-squares `Grad` of a jump, `corrected(∇J)` and `jump_flux` for face terms that difference cells as a Laplacian does.
 * `dev(A)` and `dev2(A)`, the deviatoric parts of a tensor; `Dev`, `Dev2`, the viscous stress and the viscous work use them.
 * `check_conventions` rules `matrix_leak`, `io_leak`, `geometry_leak` and `duplicate_definition`; `case_name` covers all of `src/`.
-* the model contract (`fields`, `dependencies`, `setup`, `update!`), `Physics(...; models=(...))` and `ModelLoop`; `Every`, `At`, `Scoped` and `lagged` schedule, place, rename and lag models.
+* the model contract (`fields`, `update!`, `derived!`), `Physics(...; models=(...))` and `ModelLoop`; `Every`, `At`, `Scoped` and `lagged` schedule, place, rename and lag models.
 * materials `Newtonian`, `IdealGas`, `ConductingSolid` and `Sutherland`, which own the fluid and solid properties; `compressible(flow)`.
 * `TotalEnergy` energy model (`Energy{TotalEnergy}()`); `Godunov`, `FilmPISO` and `VOFPISO` name today's algorithms.
 * SI dimensions on every field (`FieldSpec(...; units)`, `SI`, `field_units`); OpenFOAM `dimensions` come from them, so `p` is written in Pa in a compressible case.
-* monitors declare their fields with `fields(monitor)` (`FieldSpec`, `Like{name}`); the simulation allocates them and `setup` binds.
+* monitors declare their fields with `fields(monitor)` (`FieldSpec`, `Like{name}`), and the simulation allocates them.
 * `Pointwise(f, fields...)`, a field computed where it is read; `symm`, `skew`, `magsqr`; `BoundaryCell`; `zero(φ)` for every mesh field.
-* `test_model` (a rebuilt `setup` and a restored snapshot repeat the run bit for bit), `model_case`, `test_material`; `docs/templates/model_template.jl` and `pde_template.jl`; the contributor guide on models.
+* `test_model` (a rebuilt region and a restored snapshot repeat the run bit for bit), `model_case`, `test_material`; `docs/templates/model_template.jl` and `pde_template.jl`; the contributor guide on models.
 * `SensibleEnthalpy(T_limits=(Tmin, Tmax))` and `InternalEnergy(T_limits=...)` clamp the temperature after each energy solve (replaces `solvers.he.limit`).
 * `structure=` and per-phase `turbulence`/`energy` are reserved: `Physics` refuses them with a message.
 * `initial = (U = v, p = 0.0, ...)` takes numbers, vectors, functions `x -> ...` of the cell centre, `Box(lo, hi; inside)`, `Sphere(centre, r; inside)`, `PotentialFlow()`; `initialise!(sim, :U, f)` after bind.
@@ -102,7 +101,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `forces(sim, patch; units=true)` returns quantities (`using Unitful`).
 * `Physics(sources = (φ = (...),))` reaches the equation of any solved field: functions `(x, t) -> Su`, pointwise `AbstractSource`s (`source` returns `(Su, Sp)`, `Sp ≤ 0`) and field sources.
 * Source keys `continuity` (mass source of the pressure equation) and `alpha` (volume fraction, taken by MULES as `Su + Sp α`).
-* `dependencies` of sources and models may name gradients, `grad(:T)`, sharing the one an algorithm binds.
 * `test_source` in `XCALibre.Testing` and `docs/templates/source_template.jl`.
 * Cell groups: `add_cellgroup!(mesh, :name, shape)` with `Box`, `Sphere`, `Cylinder`, `Cone`, `Rectangle`, `Circle`, `∪`, `∩`, `setdiff` or a predicate; `cellgroups`, `cellgroup`.
 * OpenFOAM `cellZones` and UNV volume groups are read as cell groups; groups are written as `cellZones` and as the binary VTK cell array `cellgroup`.
@@ -132,7 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `face_flux!(ϕ, mesh, u)`, the face flux `u(x_f)⋅S_f` of a velocity given pointwise; `ConductingSolid` declares the face field `rhocpf`.
 * `FeatureBuffer(region, names; location)` and `pack!`: the features of a learned model as a matrix on the device, one column per owned cell or patch face, gathered in one pass.
 * Features are fields by name (a row per component), `:wall_distance`, `:cell_volume` and `invariants(:gradU)`; an unknown name is an error listing the known ones.
-* `FeatureBuffer(patch, names)` in a boundary condition's `setup`: the values of the patch cells, resolved at bind and packed in `prepare!`.
+* `FeatureBuffer(patch, names)` among the `fields` of a boundary condition: the values of the patch cells, resolved at bind and packed in `prepare!`.
 * `owned(region, φ)`, the owned cells of a field, and `gather(v, mesh)`, its owned values on rank 0 in the serial cell order.
 * `Sample(features; targets, every)` writes training data with the feature list of a model; monitors may write a `table` per due step.
 * `docs/templates/learned_model_template.jl`, a learned eddy viscosity that passes `test_model` on 1 and 2 ranks.
@@ -164,7 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `MushyZoneDarcy(C=...)`, a source of `U` that holds the solid of a melting phase still.
 * `Evaporation(phase; T_boiling, L, molar_mass)`: mass, latent heat and recoil pressure of a liquid that evaporates in a `VOF` flow.
 * `sources = (interface_pressure = ...,)`: a pressure on the surface of the first phase of a `VOF` flow.
-* `sources(model, physics)`: a model feeds the equations of other components; `ProportionalTo(field, c)` is the source `c φ`.
+* `sources(model, physics)`: a model feeds the equations of other components.
 * `interface_facets!`, `gather!` and `sum_by_cell!` for models that work on the surface of a two-phase flow; `examples/2D_laser_melting.jl` traces a laser with them.
 * models without a mesh as `components` of a `Simulation`, joined to patches of its regions by ports with `Interface(...; map=Averaged(; weight), relax)`.
 * `FlowPort()`, the flow through a patch taken from and given to a component by pressure or mass flow, with total temperature, turbulence and swirl.
@@ -182,7 +180,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled`: `FullFluxMemory()`, `LimitedFluxMemory()` (the form of 0.7) or `NoFluxMemory()`.
 * `FluxCorrected(bounds)`, the bounds of an explicit transport kept by limiting its fluxes, and the term `FaceFlux(F, φ)`; `VOFPISO` solves `alpha` as such an equation and logs its residual.
 * bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
-* `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.
 * sources of the conserved quantities of a density-based flow, `sources = (rhoU = ..., rhoE = ...)`.
 * `TwoPhaseMixture(N2(); p)`, the liquid and vapour of a real fluid at saturation.
 * `default` entries of `schemes` and `solvers` for every field without its own; an entry nothing reads is an error, an unused `divergence` a warning.
@@ -205,11 +202,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `split_patch` cuts a patch in two, for a drain or a heated part.
 * `Godunov` flows take `Sutherland`, `Polynomial` and `Tabulated` properties and `gravity`, balanced in a gas at rest.
 * `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
-* `face(φ, scheme; flux, grad)` and `FaceView(φ, scheme; ...)` hold the scheme of their face values, so that `interpolate!(φf)` needs nothing else; `Harmonic()` and `Weighted(w)` interpolation.
+* `FaceView(φ, scheme; flux, grad)` holds the scheme of its face values, so that `interpolate!(φf)` needs nothing else; `Harmonic()` and `Weighted(w)` interpolation.
 * `@field formula`, a field given by a formula of others: a coefficient, a flux, an integrand, or by names (`@field(:p + :rho*(:U⋅:U)/2)`) what a monitor or a query takes.
 * Monitors `SurfaceIntegral`, `VolumeIntegral` and `HeatFlow`; averages, integrals, extremes and running means take a formula of names, and volume ones a cell `group`.
 * Sources given by formulas, `sources = (T = @field(...), U = LinearSource(0, @field(-:nu/K); group=:plug))`, without a type of one's own.
 * Formulas name the geometry (`:centre`, `:normal`, `:area`, `:volume`) and the wall stress, `ViscousTraction(:U)`.
+* `@maths` functions state models, algorithms, conditions, sources, monitors and components as their equations. The signature names what is used; the framework finds, allocates and keeps it current.
+* In them `=` names a formula and `.=` stores it, over `grad`, `div`, `mean`, `old`, `ddt`, `normal_gradient`, `convected`, `driving_force`, `split_pressure` and others; `@cells` and `@faces` write loops.
+* Fields count their writes: gradients, face values, coefficients and ghost cells are made again only when what they read has changed. `wrote!(φ)` counts a write made by hand.
+* `test_model`, `test_monitor` and `test_algorithm` check that no value is read stale; `docs/templates/k_omega_both_ways.jl` writes one model with formulas and with loops.
 * `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver.
 
 ### Changed
@@ -303,7 +304,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * every declared field is written but constants and face fields; `he` and a variable `rho` are now in the output files.
 * `SensibleEnthalpy` viscous work is the work of the momentum stress term, now with its `Corrected()` non-orthogonal part and cell viscosity (about 1e-8 relative); tensor `div!` goes.
 * a monitor given a field object instead of its name (`FieldAverage(U)`) is an error naming the name form.
-* The driver keeps old levels and predicts explicitly read fields at each step start, as algorithms declare in `setup`; `LaggedTerms` and `extrapolate_lagged!` are removed.
+* The driver keeps old levels and predicts explicitly read fields at each step start, as the equations ask; `LaggedTerms` and `extrapolate_lagged!` are removed.
 * `ddt_correction!(flux, rD, rDf, U_eqn)` replaces `TimeFlux`, `begin_time_flux!`, `time_flux!` and `OldPressure`; old levels come from one store per field (`old(region, φ)`).
 * Energy rates dp/dt and d(ρK)/dt read old levels kept by the driver (`rate`, `ddt!`); `TimeRate`, `rate!` and the energy fields `prevP`, `prevRhoK` are removed.
 * Steady CSIMPLE and CSIMPLEC no longer add the per-iteration Δ(ρK)/Δt source to the energy equation; converged solutions are unchanged.
@@ -343,14 +344,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Multiphase functions renamed: `drift_velocity!` (was `compute_Ur!`), `interface_normal!` (was `nhat_prep!`), `drift_stress_divergence!` (was `div_slip_outer!`).
 * `IdealGas` declares the face field `gammaf`; `Godunov()` refuses a law of `cp`.
 * `TwoPhaseMixture` derives `rho`, `rhof`, `nu` and `nuf` from `alpha` itself (μ-weighted ν, also at start-up); `VOFPISO` no longer writes material fields.
-* The neural-network inlet example is a boundary condition with `setup`, `prepare!` and `boundary_law`.
+* The neural-network inlet example is a boundary condition with `prepare!` and `boundary_law`.
 * Version 0.8.0. `LocalTimeStepping(max_courant=..., start_courant=...)` names its Courant numbers as `Adaptive` does; `maxCo` and `startCo` give an error naming the new keywords.
 * Every algorithm and model runs on a distributed mesh, matching the serial run to round-off: `VOFPISO`, `FilmPISO`, `Godunov` with LES, and the rest; the `distributed_ready` refusal is gone.
 * `reconstruct!` exchanges its result; `interpolate!` and face operations fill the ghosts of a `Div` they read; `relax!` is pointwise and exchanges nothing.
 * A vector solve exchanges its result in one message after all components; SIMPLE takes 6 exchanges and 3 all-reduces per iteration (was 8 and 3).
 * Memory per cell down by about 17% (SIMPLE + KOmega, 32³ hexahedra), results unchanged: a region's equations share one sparsity pattern, residual scratch, Krylov workspace and preconditioner vector.
 * A vector equation keeps its diagonal and boundary-cell rows between components, in place of three matrix copies per momentum solve.
-* Work arrays that live inside one call come from one pool per region. `grad(φ; buffer)` names the face values a model reads after `grad!`.
+* Work arrays that live inside one call come from one pool per region.
 * The mesh holds the face pairs of periodic patches (`mesh.connections`, `connect(mesh, [(:a, :b)])`), and the operators read the pairs there instead of from the boundary conditions.
 * A term of an equation states `face_coeffs`, `cell_coeffs` and `face_flux` in place of `scheme!`, `scheme_source!` and `scheme_face_source!`.
 * CPU results of some incompressible cases change by up to 1e-14 relative, from a different fused multiply-add order.
@@ -378,6 +379,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
 * The slip of `DriftFlux` follows the response time of the grains, so that it converges with the time step also for heavy ones.
 * A `DriftFlux` flow refuses a `sigma` that is not zero, which had no effect; `TwoPhaseMixture(N2(); p, sigma=0.0)` gives a real fluid without it.
+* The schemes of a case win over the defaults of its algorithm everywhere, for the volume fraction of a two-phase flow too.
+* The turbulent kinetic energy equation reads the specific dissipation just solved in its pass.
+* `div` of a face formula evaluates each face once.
 * `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch.
@@ -440,7 +444,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * With `outer_loops` of 3 or more the volume fraction of `VOFPISO` could leave [0, 1] at large density ratios.
 * The conductivity between two cells of unequal size weights them by their distances to the face.
 * Solver tolerances given in Float64 are accepted on a Float32 mesh.
-* Named values of a model (`ScalarSpec`) are read by name, as `sim[:name]` and in `dependencies`.
+* Named values of a model (`ScalarSpec`) are read by name, as `sim[:name]` and in signatures.
 * a `PatchFieldSpec` could not be allocated.
 * `CellBased(level)` checks that `level` is between 0 and 1.
 * on MPI a simulation can be continued after another case was made: each keeps its own PETSc solvers, freed once every rank has dropped it. It crashed.
@@ -478,6 +482,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `MassFlux()` weights of `VOF`, `DriftFlux` and film flows are mass fluxes.
 * The face density of `CPISO` follows the pressure of its corrector, so that one pass is more accurate for sound waves; results change slightly.
 * Broadcasts of fields take their constants in the precision of the result, so `Float32` runs on a GPU compute no `Float64`.
+* Flows driven by buoyancy or surface tension keep a fluid at rest beside a boundary of given pressure that lets it enter, and on periodic pairs.
+* A condition whose parameters are functions of time follows it where it sets wall cells, and across interfaces.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -537,6 +543,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
 * `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
 * `VOFPISO` solves `VOF` flows only; `DriftFluxPISO()` is the algorithm of `DriftFlux` flows and the default there.
+* `setup`, `dependencies` of models and conditions, and descriptions bound by hand are gone; the signature of each function takes their place.
+* `source` returns `(Su, Sp)` as formulas; `ProportionalTo`, `FieldSource` and `FunctionSource` are `LinearSource` and `@field(...)`.
 
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.

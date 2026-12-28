@@ -17,7 +17,6 @@
 * added: bounded transport of any explicit equation: `bounds=FluxCorrected(...)`.
 * changed: matrix relaxation is `MatrixRelaxation()` and field relaxation `FieldRelaxation()`; `Implicit(term)` and `Explicit(term)` mark terms only.
 * changed: `Equation` takes one `bounds` keyword in place of `bounds` and `limit`.
-* added: `kept!(∇φ)`: a gradient is computed by its readers with `refresh!`, unless its owner declares that it keeps it current.
 * added: sources of the conserved quantities of a density-based flow, `sources = (rhoU = ..., rhoE = ...)`.
 * fixed: surface tension of a film on non-orthogonal faces takes the same normal gradient as the thickness equation.
 * fixed: an eddy viscosity set in wall cells is set before the face values are interpolated from them.

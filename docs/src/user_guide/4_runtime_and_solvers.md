@@ -180,7 +180,7 @@ The transient algorithms have no consistent variant.
 
 ### Memory of the face flux
 
-`U` is stored in the cells, and mass is conserved by the fluxes through the faces. In a transient run the flux of the new step starts partly from the old velocity, which a face can take from its own old flux or from the cells around it. `flux_memory` of `PISO`, `CPISO`, `VOFPISO` and `Coupled` sets which:
+`U` is stored in the cells, and mass is conserved by the fluxes through the faces. In a transient run the flux of the new step starts partly from the old velocity, which a face can take from its own old flux or from the cells around it. `flux_memory` of `PISO`, `CPISO`, `VOFPISO`, `DriftFluxPISO` and `Coupled` sets which:
 
 - `FullFluxMemory()`: its own old flux. This is the default, except with an LES model.
 - `NoFluxMemory()`: interpolated from the cells. This is the default with an LES model (`Smagorinsky`, `WALE`, `KEquation`).

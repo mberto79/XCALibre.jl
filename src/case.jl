@@ -28,6 +28,8 @@ function check_physics(m::Physics, time)
         _refuse("a $(nameof(typeof(flow)))() flow needs a material with an equation of state: give `material = IdealGas(...)`")
     flow isa AbstractMultiphase && !(mat isa TwoPhaseMixture) &&
         _refuse("a $(nameof(typeof(flow))) flow needs two phases: give `material = TwoPhaseMixture(...)`")
+    flow isa DriftFlux && !iszero(mat.sigma) &&
+        _refuse("a DriftFlux flow holds no surface for the surface tension: give `TwoPhaseMixture(...; sigma=0.0)`, or `flow = VOF(...)`")
     ModelPhysics.compressible(flow) && !(e isa Union{SensibleEnthalpy,InternalEnergy,TotalEnergy}) &&
         _refuse("a $(nameof(typeof(flow)))() flow needs an energy model that gives T: $_GIVES_T")
     flow isa EFM && !(e isa Union{Nothing,FilmEnergy}) &&

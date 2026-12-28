@@ -41,7 +41,7 @@ function setup(algorithm::Coupled, state)
     # U⁰, p⁰: the solution at the start of the pass, while U and p hold the Krylov directions; ṁ their face flux, as the
     # conditions read the flow direction from the flux of the region
     U⁰, p⁰, ṁ = VectorField(mesh), ScalarField(mesh), FaceScalarField(mesh)
-    AU, div_ṁ = VectorField(mesh), Div(ṁ; mesh, base.div_flux.result)
+    AU, div_ṁ = VectorField(mesh), bind!(region, div(ṁ; base.div_flux.result))
     # what the values of the conditions add to ∇p, ∇⋅W and K(U, p)
     ∇p⁰, div⁰ = VectorField(mesh), ScalarField(mesh)
     krylov = FlexibleGCR(p.values, n_owned_cells(mesh)*(length(U_eqn.stats) + 1), algorithm.memory)
@@ -69,7 +69,7 @@ function iterate!(solver::Bound{<:Coupled})
     grad!(∇p)
     momentum_flux!(solver)
     add_old_flux!(ṁ, m)
-    add_flux!(ṁ, p_eqn; fixed=config.boundaries.U)
+    add_flux!(ṁ, p_eqn)
     @. flux = ṁ
     anchor!(mesh, p, pref)
     corrected_gradients!(solver)
@@ -90,7 +90,7 @@ end
 # root of its diagonal: ‖r‖² is a power for momentum and continuity alike. Returns the residuals `solve!` reports
 function assemble_residual!(solver)
     (; config, U, ∇p, m, U_eqn, p_eqn, A, L, AU, V, ṁ, div_ṁ, weight, krylov) = solver
-    weigh!(solver.buoyancy, solver)
+    weigh!(solver.buoyancy)
     grad!(∇p) # its conditions may be of another time than the last solve's
     momentum = assemble!(A, -∇p)
     eliminate!(m)
@@ -98,7 +98,7 @@ function assemble_residual!(solver)
     add_old_flux!(ṁ, m)
     div!(div_ṁ)
     continuity = assemble!(L; reference=solver.params.pref)
-    add_flux!(ṁ, p_eqn; fixed=config.boundaries.U)
+    add_flux!(ṁ, p_eqn)
     div!(div_ṁ)
     product!(AU, A, U)
     AU .= rhs(U_eqn) .- AU
@@ -116,7 +116,7 @@ power_scale(solver) = sqrt(global_sum(sum(a -> sum(abs, a), Base.front(pair(solv
 function apply_operator!(q, solver)
     (; config, p_eqn, A, AU, U, V, ∇p, ṁ, div_ṁ) = solver
     momentum_flux!(solver)
-    add_flux!(ṁ, p_eqn; fixed=config.boundaries.U)
+    add_flux!(ṁ, p_eqn)
     div!(div_ṁ)
     div_ṁ.result .*= V
     product!(AU, A, U)

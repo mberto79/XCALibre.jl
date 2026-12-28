@@ -53,7 +53,7 @@ solvers = (
 )
 
 time = Transient(dt=1.0e-4, iterations=5)
-config  = Configuration(algorithm=VOFPISO(cAlpha=0.0), solvers=solvers, schemes=schemes, boundaries=BCs,
+config  = Configuration(algorithm=DriftFluxPISO(), solvers=solvers, schemes=schemes, boundaries=BCs,
     initial = (p = 0.0, U = noSlipVelocity, alpha = Box([0.0, 0.0, -0.5], [0.3, 0.4, 0.5]; inside=1.0)))
 
 sim = Simulation(model, config; time = time, output = nothing, workgroup = workgroup, progress = false)

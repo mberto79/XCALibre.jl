@@ -222,7 +222,7 @@ function multiphase(tb; iterations, mixture=false, periodic=false, closed=false,
     Usch = variant ? Schemes(divergence=LinearUpwind(), limiter=MFaceBased(), laplacian=laplacian) :
         Schemes(divergence=Upwind(), laplacian=laplacian)
     schemes = (U=Usch, p_rgh=Schemes(laplacian=laplacian), alpha=Schemes())
-    config = Configuration(algorithm=VOFPISO(; cAlpha=mixture ? 0.0 : 1.0, algorithm...),
+    config = Configuration(algorithm=(mixture ? DriftFluxPISO : VOFPISO)(; algorithm...),
         solvers=(U=tight(Bicgstab(), 1.0), p_rgh=tight(Cg(), 1.0)), schemes=schemes,
         boundaries=bcs, initial=(p=0.0, U=w, alpha=x -> alpha(x...), initial...))
     model, config, simulation(; iterations, dt=1e-4, kw...)
@@ -244,7 +244,7 @@ function metal_box(tb; iterations, mesh=test_mesh_2d(8, 8; lengths=(0.1, 0.1), j
         material=TwoPhaseMixture(; (flip ? reverse(phases) : phases)..., tracked=flip ? :gas : :metal))
     linear(solver) = SolverSetup(; preconditioner=Jacobi(), solver, rtol=0.0, atol=1e-12, itmax=1000)
     upwind = Schemes(divergence=Upwind())
-    config = Configuration(; algorithm=VOFPISO(pref=isempty(open) ? 0.0 : nothing), schemes=(U=upwind, p_rgh=Schemes(), alpha=Schemes(), T=upwind),
+    config = Configuration(; algorithm=(flow isa DriftFlux ? DriftFluxPISO : VOFPISO)(pref=isempty(open) ? 0.0 : nothing), schemes=(U=upwind, p_rgh=Schemes(), alpha=Schemes(), T=upwind),
         solvers=(U=linear(Bicgstab()), p_rgh=linear(Cg()), T=linear(Bicgstab())),
         boundaries=(U=closed(p -> p ∈ open ? Zerogradient(p) : Wall(p, [0.0, 0.0, 0.0])),
             p_rgh=closed(p -> p ∈ open ? Dirichlet(p, 0.0) : Zerogradient(p)), alpha=closed(Zerogradient),

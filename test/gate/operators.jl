@@ -193,6 +193,13 @@ function stress_source(mu, gradU, BCs, t; cell=nothing)
 end
 
 # the momentum stress term on face viscosity μf, transpose stress on the cell viscosity μc, as viscous work reads it
+# the work of the bound stress, the velocity upwind of mdotf
+function viscous_work!(w, stress, ∇U, mdotf)
+    Uf = FaceView(∇U.field, Upwind(); ∇U.mesh, ∇U.clock, ∇U.bcs, flux=mdotf)
+    Φ = XCALibre.ModelPhysics.viscous_work(Uf, stress, ∇U)
+    interpolate!(Uf); div!(Φ)
+    copyto!(w, Φ.result)
+end
 work_stress(μf, μc, gradU) = Operator(μf, gradU.field, -1, Laplacian{Linear}(), (D.TransposeStress(gradU, μc.values),))
 
 # ∇·(ν dev2((∇U)ᵀ)) with face and cell viscosity, and the viscous work; ∇U from grad! (ghost gradients exchanged)
@@ -209,7 +216,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     s = stress_source(nuf, gradU, BCs, t)
     sc = stress_source(nuf, gradU, BCs, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
     w = ScalarField(m)
-    XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, gradU), gradU, mdotf)
+    viscous_work!(w, work_stress(nuf, nuc, gradU), gradU, mdotf)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
 end
 const ROTATING = (DirichletFunction(:bottom, zero_wall), RotatingWall(:top; origin=[0.5, 0.5, 0.0], axis=[0.0, 0.0, 1.0], rpm=30.0))
@@ -304,7 +311,7 @@ function operations(tb, m, fields, motions)
     w, μ = ScalarField(m), ScalarField(m)
     initialise!(m, μ, (x...) -> 1 + x[1]^2 + x[2]^2)
     length(motions) == 2 && fill!(μ.values, 2.0)
-    XCALibre.ModelPhysics.viscous_work!(w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, phif); keep(w)
+    viscous_work!(w, work_stress(ConstantScalar(2.0), μ, ∇U), ∇U, phif); keep(w)
     y = ScalarField(m)
     wall_distance!(MeshWave(), y, m, Tuple(filter(∉((:back, :front)), walls)), Configuration(solvers=(y=tight,), schemes=(y=Schemes(),), boundaries=(;))); keep(y)
     nodes, ranges = Array(m.cell_nodes), Array(m.cell_nodes_range)
@@ -538,11 +545,12 @@ if TB.name === :cpu
         @test N.values == [length(c.faces_range) for c ∈ mesh.cells] .+ 10nb
     end
 
-    @testset "map_patches!: each boundary face by the condition of its patch, interior faces untouched" begin
+    @testset "by_condition: each boundary face by the condition of its patch, one value inside" begin
         mesh = test_mesh_2d(5, 4)
         bcs = bind_patches((φ=[Dirichlet(:left, 1.0), Zerogradient(:right), Zerogradient(:bottom), Zerogradient(:top)],), mesh).φ
         φf = FaceScalarField(mesh); φf.values .= 2.0
-        XCALibre.Calculate.map_patches!((bc, v, f) -> bc isa Dirichlet ? v + bc.value : -v, φf, bcs, mesh)
+        kind = by_condition(bc -> bc isa Dirichlet ? 1.5 : -1, bcs; mesh, inside=1.0)
+        @. φf = φf*kind
         left = mesh.boundaries[findfirst(b -> b.name == :left, mesh.boundaries)].IDs_range
         nbf = length(mesh.boundary_cellsID)
         @test all(==(3.0), φf.values[left]) && all(==(-2.0), φf.values[setdiff(1:nbf, left)]) && all(==(2.0), φf.values[nbf+1:end])
@@ -864,7 +872,7 @@ if TB.name === :cpu
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
         st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing)))
-        wk(g) = (w = ScalarField(QUAD); XCALibre.ModelPhysics.viscous_work!(w, work_stress(nuf, nuc, g), g, mdotf); w.values)
+        wk(g) = (w = ScalarField(QUAD); viscous_work!(w, work_stress(nuf, nuc, g), g, mdotf); w.values)
         paired, inside = grads
         @test conservative(st(paired, pair) - st(inside, ()))
         @test conservative(wk(paired) - wk(inside))
@@ -890,9 +898,8 @@ if TB.name === :cpu
         g.x.values .= [k*cos(k*x[1]) for x ∈ c]; gs.x.values[to] .= g.x.values
         g.y.values .= 0.3; gs.y.values .= 0.3
         mdotf = face_flux(mesh, _ -> U0)
-        φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(mesh, φf, φ, s, mdotf; grad=g)
-        interpolate!(mesh, φsf, φs, s, mdotf; grad=gs)
+        φf, φsf = FaceView(φ, s; mesh, flux=mdotf, grad=g), FaceView(φs, s; mesh, flux=mdotf, grad=gs)
+        foreach(interpolate!, (φf, φsf))
         @test all(zip(mesh.connections.face, mesh.connections.partner)) do (fID, pfID)
             P, N = mesh.faces[fID].ownerCells[1], mesh.faces[pfID].ownerCells[1]
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
@@ -906,9 +913,10 @@ if TB.name === :cpu
     @testset "periodic pair linear weight on a jittered seam" begin
         (; faces, cells) = QUAD
         bcs = bind_patches((φ=[Zerogradient(:left), Zerogradient(:right), Periodic(:bottom, :top)],), QUADP).φ
-        φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
+        φ = ScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
-        interpolate!(QUADP, φf, φ)
+        φf = FaceView(φ; mesh=QUADP) # a view without conditions takes the pairs too
+        interpolate!(φf)
         c = QUADP.connections
         pairs = collect(zip(c.face, c.partner))
         cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
@@ -919,25 +927,24 @@ if TB.name === :cpu
         end
         linear(fID, pfID, wN) = ((P, N) = cellsof(fID, pfID); (1 - wN)*φ[P] + wN*φ[N])
         @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
-        bare = FaceView(φ; mesh=QUADP); interpolate!(bare) # a view without conditions takes the pairs too
-        @test all(((f, pf),) -> bare[f] == bare[pf] == φf[f], pairs)
 
         # the values between two cells take the cell across: harmonic, normal gradient, kinetic energy with the he scheme
-        k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
+        k = ScalarField(QUAD)
         k.values .= 2 .+ φ.values
-        interpolate!(QUADP, kf, k, Harmonic(), nothing)
+        kf, Kf = FaceView(k, Harmonic(); mesh=QUADP), FaceView(φ, Weighted(k); mesh=QUADP)
+        foreach(interpolate!, (kf, Kf))
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); wN = normal_weight(f, pf); kf[f] ≈ kf[pf] ≈ 1/(wN/k[P] + (1 - wN)/k[N])), pairs) # in series
-        interpolate!(QUADP, Kf, φ, Weighted(k))
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); Kf[f] == Kf[pf] ≈ (k[P]*φ[P] + k[N]*φ[N])/(k[P] + k[N])), pairs)
-        ∇ₙ = NormalGradient(bare)
+        ∇ₙ = NormalGradient(φf)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)
             d = cells[N].centre - only(unique(c.transform)).distance - cells[P].centre
             ∇ₙ[f] == -∇ₙ[pf] ≈ (φ[N] - φ[P])*faces[f].area/(faces[f].normal⋅d)
         end
         up = face_flux(QUADP, _ -> SVector(0.0, 1.0, 0.0))
-        XCALibre.ModelPhysics.kinetic_face!(QUADP, Kf, k, φ, nothing, up, Upwind())
-        @test all(((f, pf),) -> Kf[f] == Kf[pf] == k[cellsof(f, pf)[up[f] >= 0 ? 1 : 2]], pairs)
+        ku = FaceView(k, Upwind(); mesh=QUADP, flux=up)
+        interpolate!(ku)
+        @test all(((f, pf),) -> ku[f] == ku[pf] == k[cellsof(f, pf)[up[f] >= 0 ? 1 : 2]], pairs)
     end
 
     # NEW SECTION: Equation and Bindings
@@ -1115,7 +1122,7 @@ if TB.name === :cpu
         @test_throws "a source of a scalar is a number" Simulation(with_sources(model, (T = (1.0, 0.0, 0.0),)), config; kw...)
         @test_throws "a number or a vector of three" Laplacian((1.0, 2.0), ScalarField(m))
         @test_throws "the solved fields are T" Simulation(with_sources(model, (k = (heater,),)), config; kw...)
-        @test_throws "a source is a number or a vector, a function" Simulation(with_sources(model, (T = ("1",),)), config; kw...)
+        @test_throws "a source is a number or a vector, a formula" Simulation(with_sources(model, (T = ("1",),)), config; kw...)
     end
 
     @testset "node values: constant everywhere, linear at interior nodes, periodic pairs and corners" begin

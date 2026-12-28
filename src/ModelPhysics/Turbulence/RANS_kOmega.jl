@@ -29,26 +29,20 @@ function setup(model::KOmega, state)
     (; beta1, alpha1, sigma_k, sigma_omega) = model
     Pk, Dk = ScalarField(mesh(region)), ScalarField(mesh(region)) # stored: wall functions set Pk; Dk reads ω before its solve
     ∇U = bind!(region, grad(U))
-    Pω = Pointwise((ρ, G) -> ρ*alpha1*_S2(G), rho, ∇U.result)
-    Dω = Pointwise((ρ, ω) -> ρ*beta1*ω, rho, omega)
-    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_k*νt), rhof, nuf, nutf)
-    μω = Pointwise((ρ, ν, νt) -> ρ*(ν + sigma_omega*νt), rhof, nuf, nutf)
+    S2 = @field _S2(∇U.result)
+    Pω, Dω = @field(rho*alpha1*S2), @field(rho*beta1*omega)
+    μk, μω = @field(rhof*(nuf + sigma_k*nutf)), @field(rhof*(nuf + sigma_omega*nutf))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) == Production(rho, Pk); region)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) == Source(Pω); region)
-    (; k_eqn, ω_eqn, Pk, Dk, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, ω_eqn, Pk, Dk, S2, ∇U, nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 function update!(model::Bound{<:KOmega})
-    (; omega, nut, rho, k_eqn, ω_eqn, ∇U, Pk, Dk) = model
+    (; omega, nut, rho, k_eqn, ω_eqn, ∇U, S2, Pk, Dk) = model
     (; beta_plus) = model.params
     refresh!(∇U)
-    ∇Ur = ∇U.result
-    foreach_cell(Pk) do i
-        @inbounds begin
-            Pk[i] = nut[i]*_S2(∇Ur[i])
-            Dk[i] = rho[i]*beta_plus*omega[i]
-        end
-    end
+    @. Pk = nut*S2
+    @. Dk = rho*beta_plus*omega
     solve!(ω_eqn)
     solve!(k_eqn)
     derived!(model)
@@ -56,8 +50,6 @@ end
 
 function derived!(model::Bound{<:KOmega})
     (; k, omega, nut, nutface) = model
-    foreach_cell(nut) do i
-        @inbounds nut[i] = k[i]/omega[i]
-    end
+    @. nut = k/omega
     face_viscosity!(nutface)
 end

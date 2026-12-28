@@ -1,17 +1,5 @@
 export wall_shear_stress
 
-# Host-side lookup of the velocity condition of a boundary ID (BCs is a heterogeneous tuple);
-# periodic and empty patches have no wall, so no wall shear
-_patch_bc(BCs, ID) = begin
-    for bc ∈ BCs
-        patch_index(bc) == ID && return bc
-    end
-    error("No boundary condition found for boundary index $ID")
-end
-_shear_patch_bc(BCs, ID, patch) = _check_shear_patch(_patch_bc(BCs, ID), patch)
-_check_shear_patch(BC, patch) = connects(BC) || out_of_plane(BC) ? throw(ArgumentError(
-    "patch $patch has a $(nameof(typeof(BC))) velocity condition, which carries no wall shear")) : BC
-
 """
     wall_shear_stress(sim, patch)
 
@@ -22,16 +10,10 @@ distributed mesh.
 """
 function wall_shear_stress(sim, name)
     region, patch = of_region(has_patch, sim, name)
-    s = _force_inputs(region, nothing)
-    _traction(s, region, patch, _shear_patch_bc(s.bcs, boundary_index(s.boundary_info, patch), patch))
-end
-
-# the viscous traction on the faces of `patch` under its velocity condition `bc`, from the inputs of a force
-function _traction(s, region, patch, bc)
-    refresh!(s.gradU)
-    (; U, nu, nut) = s
-    gradU = s.gradU.result
-    t = value_type(mesh(region))(region.clock.time)
-    PatchField(region, patch, (fID, d) -> (c = d.owner[fID];
-        _viscous_traction(bc, U[c], gradU[c], nu[c] + nut[fID], d.faces, fID, t)))
+    k = boundary_index(mesh(region).boundaries, patch)
+    bc = only(bc for bc ∈ region_boundaries(region).U if patch_index(bc) == k)
+    connects(bc) || out_of_plane(bc) ? throw(ArgumentError(
+        "patch $patch has a $(nameof(typeof(bc))) velocity condition, which carries no wall shear")) : nothing
+    τ = ViscousTraction(velocity_gradient(region), Equations.viscosity_at_faces(region.models))
+    PatchField(region, patch, @field -τ)
 end

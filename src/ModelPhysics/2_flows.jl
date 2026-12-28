@@ -80,8 +80,10 @@ units(::Type{<:VOF}) = (gravity=SI.acceleration,)
     DriftFlux(; diameter=1e-3, gravity, Sc_t=0.7, alpha_min=1e-3)
 
 Two phases with one mixture velocity and the slip of the dispersed phase (the one the `TwoPhaseMixture` does not track)
-from its particle or bubble `diameter`; solves `p_rgh` with gravity `gravity`. `Sc_t`: the turbulent Schmidt number of its
-dispersion; `alpha_min`: the least fraction of a phase the slip and the dispersion divide by.
+from its particle or bubble `diameter`: it relaxes, in the response time of the grain, to the velocity at which the drag of
+Schiller and Naumann balances its buoyancy. Solves `p_rgh` with gravity `gravity`. `Sc_t`: the turbulent Schmidt number of the
+dispersion; `alpha_min`: the least fraction of the continuous phase the slip divides by. For phases with a surface between
+them use [`VOF`](@ref).
 """
 struct DriftFlux{T,G,S} <: AbstractMultiphase
     diameter::T
@@ -199,10 +201,19 @@ momentum_density(flow) = nothing
 conserved_flux(::AbstractCompressible) = :mdotf
 conserved_flux(flow) = :phif
 
+# the flux of mass (of volume at constant density) after the pressure corrected it, and its units: `mdotf` of a mixture is that of the
+# transport of its phases, made before
+mass_flux(m::Physics, r::Region) = mass_flux(ModelFramework.params(m.flow), r)
+mass_flux(flow::AbstractFlow, r::Region) = lookup(r, conserved_flux(flow))
+mass_flux(::AbstractMultiphase, r::Region) = (ρf = lookup(r, :rhof); ϕ = lookup(r, :phif); @field ρf*ϕ)
+mass_flux(::EFM, r::Region) = lookup(r, :film_flux)
+mass_flux_units(flow, r) = field_units(r, conserved_flux(flow))
+mass_flux_units(::AbstractMultiphase, r) = SI.mass_flux
+
 # the volume flux `phif` and the mass flux `mdotf` of a region, the one its flow does not store as an expression of the other
 face_fluxes(flow, material) = (;)
-face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=Pointwise(*, material.rhof, phif),)
-face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=Pointwise(/, mdotf, material.rhof),)
+face_fluxes((; phif)::Declared{<:Union{AbstractIncompressible,EFM}}, material) = (mdotf=@field(material.rhof*phif),)
+face_fluxes((; mdotf)::Declared{<:AbstractCompressible}, material) = (phif=@field(mdotf/material.rhof),)
 flux_field(name) = work_field(FaceScalarField; units=(phif=SI.volume_flux, mdotf=SI.mass_flux)[name])
 
 # NEW SECTION: declared fields

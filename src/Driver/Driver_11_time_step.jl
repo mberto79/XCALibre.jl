@@ -22,7 +22,7 @@ function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple
         scheme=nothing, rate=ScalarField(model.domain).values)
     _check_mode(mode, criteria, limits, explicit)
     TF = float_type(model.domain)
-    ctrl = TimeStepControl(CourantNumbers(criteria, model.domain, rate, TF(dt)), limits, mode, explicit,
+    ctrl = TimeStepControl(CourantNumbers(criteria, rate, TF(dt)), limits, mode, explicit,
         error_control(mode, scheme, TF), TF(dt))
     _limit_dt!(ctrl, model)
     return ctrl
@@ -117,7 +117,8 @@ set_time_step!(ctrl, dt) = (ctrl.dt = dt; nothing)
     courant_criteria(solver)
 
 The Courant criteria a transient algorithm holds its step to, on the bound algorithm (a criterion may
-read its fields). Default `(ConvectiveCo(),)` with a flow, none without; `VOFPISO` adds `InterfaceCo`.
+read its fields). Default `(ConvectiveCo(),)` with a flow, none without; `VOFPISO` adds `FluxCo(:interface, ...)`, `DriftFluxPISO`
+`FluxCo(:phase, ...)`.
 """
 courant_criteria(solver::Bound) = flow_criteria(hasproperty(solver.region.models, :flow) ? solver.region.models.flow : nothing)
 flow_criteria(::Nothing) = ()

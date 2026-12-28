@@ -25,14 +25,12 @@ function setup(model::KEquation, state)
     (; ce) = model
     Δ = ScalarField(m)
     G = bind!(region, grad(U))
-    twoThirds = eltype(Δ.values)(2/3)
-    Pk = Pointwise((νt, ρ, g) -> νt*ρ*_devS2(g), nut, rho, G.result)
-    Dk = Pointwise((ρ, k, d) -> ce*ρ*sqrt(k)/d, rho, k, Δ)
-    divU = Pointwise((ρ, g) -> twoThirds*ρ*tr(g), rho, G.result)
-    μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
-    on_geometry!(region, () -> delta!(Δ, m, first(region.numerics.boundaries)))
+    Pk, Dk = @field(nut*rho*_devS2(G.result)), @field(ce*rho*sqrt(k)/Δ)
+    divU = @field 2/3*rho*tr(G.result)
+    μk = @field rhof*(nuf + nutf)
+    on_geometry!(region, () -> delta!(Δ, region))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
-    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 function update!(model::Bound{<:KEquation})
@@ -42,10 +40,8 @@ function update!(model::Bound{<:KEquation})
 end
 
 function derived!(model::Bound{<:KEquation})
-    (; k, nut, nutf, Δ, region) = model
+    (; k, nut, Δ) = model
     (; ck) = model.params
-    foreach_cell(nut) do i
-        nut[i] = ck*Δ[i]*sqrt(max(k[i], zero(eltype(nut.values))))
-    end
+    @. nut = ck*Δ*sqrt(max(k, 0))
     face_viscosity!(model.nutface)
 end

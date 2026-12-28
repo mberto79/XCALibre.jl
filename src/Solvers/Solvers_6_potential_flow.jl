@@ -27,7 +27,7 @@ function potential_flow!(
     gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
     Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
         name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p,
-        relaxation=nothing, correctors=ncorrectors, grad=gradPhi, clock, petsc_options)
+        relaxation=nothing, correctors=ncorrectors, grad=gradPhi, velocity=boundaries.U, clock, petsc_options)
 
     if from_rest # the initial flux comes from the boundary conditions only
         fill!(U.x.values, zero(TF)); fill!(U.y.values, zero(TF)); fill!(U.z.values, zero(TF))
@@ -41,7 +41,7 @@ function potential_flow!(
     has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
     reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
     residual = solve!(Phi_eqn; reference).initial_residual
-    add_flux!(phif, Phi_eqn; fixed=boundaries.U)
+    add_flux!(phif, Phi_eqn)
     reconstruct!(Reconstruction(mesh), U, phif)
     interpolate!(Uface)
 

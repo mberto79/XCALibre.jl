@@ -70,12 +70,12 @@ function setup(algorithm::Godunov, state)
     p_schemes = schemes.p
     gradRho, gradP = isempty(requires(algorithm.reconstruction)) ? (nothing, nothing) :
         (Grad(rho, p_schemes; region, bcs=(), buffer=rhof), Grad(p, p_schemes; region, bcs=boundaries.p, buffer=pf))
-    pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
+    pface, rhoface = bind!(region, face(p; buffer=pf)), bind!(region, face(rho; buffer=rhof))
     nueff = FaceScalarField(mesh)
 
     W = StateField((; rho, rhoU=VectorField(mesh), rhoE))
     gas = (; rho, U, p, T, Uf, gradRho, gradU, gradP, gradT, law, gravity, centre=mesh.cells.centre)
-    F, Fv = InviscidFlux(algorithm.flux, gas), ViscousFlux(Pointwise(*, rhof, nueff), kappaf, gas)
+    F, Fv = InviscidFlux(algorithm.flux, gas), ViscousFlux(@field(rhof*nueff), kappaf, gas)
     W_eqn = Equation(Time(W) + Divergence(F, W; scheme=algorithm.reconstruction) - Divergence(Fv, W) == weight_of(gravity, rho, U);
         region, bounds=(; rho=(eps(TF), typemax(TF))))
 
@@ -86,11 +86,11 @@ function setup(algorithm::Godunov, state)
     foreach(((n, f),) -> restart_data!(region, n, f), pairs((; map(∇ -> ∇.result, gradients)..., nueff, kappa_eff=kappaf)))
     Pr, Pr_t = TF(model.material.Pr[1]), TF(params(model.energy).Pr_t)
     alphat = eddy_diffusivity(region, model.turbulence.nutf, model.material.Pr, Pr_t)
-    diffusivity = Pointwise((ν, νt, γ) -> max(ν + νt, γ*(ν/Pr + νt/Pr_t)), nu, model.turbulence.nut, gamma)
-    (; model, config, W, W_eqn, gas, gradU, gradT, gradRho, gradP, pface, nueff, alphat, diffusivity)
+    diffusivity = @field max(nu + model.turbulence.nut, gamma*(nu/Pr + model.turbulence.nut/Pr_t))
+    (; model, config, W, primitives=StateField((; U, p, T)), W_eqn, gas, gradU, gradT, gradRho, gradP, pface, rhoface, nueff, alphat, diffusivity)
 end
 weight_of(::Nothing, rho, U) = 0
-weight_of(g, rho, U) = Source((; rhoU=Pointwise(ρ -> ρ*g, rho), rhoE=weight_power(g, rho, U)))
+weight_of(g, rho, U) = Source((; rhoU=@field(rho*g), rhoE=weight_power(g, rho, U)))
 
 # effective viscosity, and thermal conductivity ρ cₚ(ν/Pr + α_t)
 function derived!((; model, nueff, alphat, gas)::Bound{<:Godunov})
@@ -108,8 +108,8 @@ end
 function start!(solver::Bound{<:Godunov})
     (; model, W, gas) = solver
     (; U, p, T, law) = gas
-    foreach_cell(i -> W[i] = conserved(law, gas_state(law, density(law, p[i], T[i]), U[i], p[i])), W)
-    interpolate!(solver.region, model.material.rhof, model.material.rho)
+    @. W = conserved(law, gas_state(law, density(law, p, T), U, p))
+    interpolate!(solver.rhoface)
     derived!(material(solver))
     derived!(solver) # the temperature of a wall that takes a heat flux reads the conductivity
     gradients!(solver)
@@ -134,22 +134,21 @@ end
 
 # the primitives, properties, face values and gradients of the conserved state
 function gas_state!(solver)
-    (; W, gas) = solver
-    (; U, p, T, law) = gas
-    foreach_cell(i -> ((U[i], p[i], T[i]) = primitive(law, W[i]..., T[i])), W)
+    (; W, primitives, gas) = solver
+    @. primitives = primitive(gas.law, W, gas.T)
     derived!(material(solver))
     gradients!(solver)
 end
 
 # the face values and gradients of the primitives, those the reconstruction reads among them, and the mass flux
-function gradients!((; model, region, gradU, gradT, gradRho, gradP, pface))
-    (; rho, rhof) = model.material
+function gradients!((; model, gradU, gradT, gradRho, gradP, pface, rhoface))
     if isnothing(gradP)
-        interpolate!(region, rhof, rho)
+        interpolate!(rhoface)
         grad!((gradU, gradT))
         interpolate!(pface) # a total pressure reads Uf
     else
         grad!((gradRho, gradU, gradP, gradT)) # rhof first: the condition of a mass flow reads it
     end
-    flux!(model.domain, model.flow.mdotf, model.flow.Uf, rhof)
+    (; mdotf, Uf), (; rhof), (; area, normal) = model.flow, model.material, model.domain.faces
+    @. mdotf = rhof*(Uf ⋅ (area*normal))
 end

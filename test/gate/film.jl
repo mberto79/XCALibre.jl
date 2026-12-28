@@ -52,7 +52,7 @@ function on_wall(mesh; sides, U=[0.0, 0.0, 0.0], h, gravity=(0.0, -9.81, 0.0), t
             material=Newtonian(; nu, rho=1000.0, cp=100.0, kappa=0.5)),
         Configuration(; schemes=(default=Schemes(divergence=Upwind()),), solvers=(default=exact(),), boundaries=bcs, initial=(; U, h, T...));
         time=Transient(; dt, iterations), output=nothing)
-    isnothing(p_gas) || (host = p_gas.(Array(SI.mesh(sim.region).cell_centre)); n = n_owned_cells(SI.mesh(sim.region)); copyto!(sim.region.fields.p_gas.values, host[1:n])) # the cells of this rank, as an interface does
+    isnothing(p_gas) || (host = p_gas.(Array(SI.mesh(sim.region).cell_centre)); n = n_owned_cells(SI.mesh(sim.region)); copyto!(sim.region.fields.p_gas.values, host[1:n]); exchange!(sim.region, sim.region.fields.p_gas)) # as an interface does
     run!(sim)
 end
 
@@ -132,6 +132,8 @@ if TB.name === :cpu
     @testset "the temperature of a film: heated by its wall, at the temperature of its wall, dry" begin
         floor, sides = surface_mesh(test_mesh_3d(4, 1, 2), :bottom), Zerogradient.((:left, :right, :back, :front))
         T(energy; h=1e-3, iterations=5) = on_wall(floor; sides, h, energy, T=(T=300.0,), dt=0.1, iterations)[:T].values
+        film = on_wall(floor; sides, h=1e-3, energy=FilmEnergy(), T=(T=300.0,), dt=0.1, iterations=1)
+        @test XCALibre.ModelPhysics.heat_scale(film.region.models) ≈ 1000*100 # its equation is that of hT; `HeatFlow` is in W
         @test all(≈(300 + 1e4*0.5/(1000*100*1e-3)), T(FilmEnergy(q_wall=1e4))) # q t/ρcₚh
         # ∂T/∂t = (2k/h)(T_w - T)/ρcₚh, by Euler's steps
         @test all(≈(350 - 50/(1 + 0.1*2*0.5/(1e5*1e-6))^5), T(FilmEnergy(T_wall=350.0)))

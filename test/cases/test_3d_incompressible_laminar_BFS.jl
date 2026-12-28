@@ -86,9 +86,8 @@ outlet = surface_average(sim, :U, :outlet)
 function patch_flux(patch)
     mesh = sim.region.domain
     rng = mesh.boundaries[boundary_index(mesh.boundaries, patch)].IDs_range
-    Uf = FaceVectorField(mesh)
-    interpolate!(mesh, Uf, sim[:U])
-    correct_boundaries!(mesh, Uf, sim[:U], sim.region.numerics.boundaries.U, 0.0)
+    Uf = FaceView(sim[:U]; region=sim.region, bcs=sim.region.numerics.boundaries.U)
+    interpolate!(Uf)
     sum(mesh.faces[fID].area*(Uf[fID] ⋅ mesh.faces[fID].normal) for fID ∈ rng)
 end
 

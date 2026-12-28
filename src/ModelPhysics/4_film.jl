@@ -33,11 +33,12 @@ function setup(m::FilmEnergy, state)
     ρcp, q, α = depth.ρcp, F(m.q_wall), depth.κ/depth.ρcp
     half, H, S = (ScalarField(region) for _ ∈ 1:3)
     ε = eps(F)*α/depth.h_min
-    T_eqn = Equation(Time(h, T) + Divergence(film_flux, T) - Laplacian(Pointwise(h -> α*h, hf), T) + Si(H, T) == Source(S);
+    T_eqn = Equation(Time(h, T) + Divergence(film_flux, T) - Laplacian(@field(α*hf), T) + Si(H, T) == Source(S);
         region, bounds=something(m.T_limits, ()))
     (; T_eqn, half, H, S, depth, ρcp, q, ε)
 end
 
+heat_scale(::FilmEnergy, material) = material.rho*material.cp
 update!(m::Bound{<:FilmEnergy}) = (linearise!(m); solve!(m.T_eqn))
 function linearise!(m::Bound{<:FilmEnergy})
     (; T, h, U, wall_velocity, T_gas, h_gas, T_under, h_under, half, H, S, depth, ρcp, q, ε) = m
@@ -75,7 +76,7 @@ conducting_fields(::FilmDepth) = (T=:T, h=:h, U=:U, Uw=:wall_velocity)
 @inline cell_conductance(d::FilmDepth, face, data) = (i = face.cell; conductance(d, data.U[i] - data.Uw[i], data.h[i]))
 @inline temperature_slope(::FilmDepth, data, cell) = one(data.T[cell])
 @inline in_equation(d::FilmDepth, q) = q/d.ρcp
-receivers(::PlainConjugateHeat, side, fields) = (h=fields.h_under.values, T=fields.T_under.values)
+receivers(::PlainConjugateHeat, side, fields) = (h=fields.h_under, T=fields.T_under)
 receivers(::ConjugateHeat, side, fields) = throw(ArgumentError("ConjugateHeat(extra_flux=...) does not join a film: give the film the heat by FilmEnergy(q_wall=...)"))
 
 # NEW SECTION: a film under a gas
@@ -124,9 +125,9 @@ dependencies(law::FilmSurface, side) = dependencies(_heat(law), side)
 @inline coupled_flux(law::FilmSurface, side, face, data) = coupled_flux(_heat(law), side, face, data)
 @inline flux_scale(law::FilmSurface, side, face, data) = flux_scale(_heat(law), side, face, data)
 @inline implicit_exchange(law::FilmSurface, side, face, data) = implicit_exchange(_heat(law), side, face, data)
-receivers(::FilmSurface, side, fields) = (h=fields.h_gas.values, T=fields.T_gas.values)
+receivers(::FilmSurface, side, fields) = (h=fields.h_gas, T=fields.T_gas)
 receivers(::FilmSurface, ::Side{K,:U}, (; tau_gas, p_gas)) where K =
-    (x=tau_gas.x.values, y=tau_gas.y.values, z=tau_gas.z.values, p=p_gas.values)
+    (; tau_gas.x, tau_gas.y, tau_gas.z, p=p_gas)
 
 # the gas: its shear on the film and its pressure; it moves with the surface of the film
 const OverFilm = FilmSurface{<:Any,GasOver}

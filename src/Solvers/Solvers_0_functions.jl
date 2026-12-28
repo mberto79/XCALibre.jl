@@ -42,7 +42,7 @@ function correct_pressure!(solver; final=false, first=true)
     div!(div_flux)
     pressure!() = solve!(p_eqn; reference=solver.params.pref)
     first || !isnothing(solver.buoyancy) || reads_velocity(p_eqn.method.grad) ? pressure!() : kept!(pressure!, p_eqn.method.grad)
-    add_flux!(flux, p_eqn; fixed=solver.config.boundaries.U) # of the pressure before its relaxation
+    add_flux!(flux, p_eqn) # of the pressure before its relaxation
     correct!(U, m, p_eqn; final)
 end
 

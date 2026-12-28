@@ -15,6 +15,7 @@ mutable struct Clock{T<:Real}
     step::Int
     history::Int
 end
+Adapt.adapt_structure(::KernelView, c::Clock) = (; c.time)
 Clock(::Type{T}=Float64; time=zero(T), dt=zero(T), step=0) where T<:Real = Clock{T}(T(time), T(dt), T(dt), step, 0)
 
 """

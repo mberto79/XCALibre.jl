@@ -205,7 +205,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `split_patch` cuts a patch in two, for a drain or a heated part.
 * `Godunov` flows take `Sutherland`, `Polynomial` and `Tabulated` properties and `gravity`, balanced in a gas at rest.
 * `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
-* `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.
+* `face(φ, scheme; flux, grad)` and `FaceView(φ, scheme; ...)` hold the scheme of their face values, so that `interpolate!(φf)` needs nothing else; `Harmonic()` and `Weighted(w)` interpolation.
+* `@field formula`, a field given by a formula of others: a coefficient, a flux, an integrand, or by names (`@field(:p + :rho*(:U⋅:U)/2)`) what a monitor or a query takes.
+* Monitors `SurfaceIntegral`, `VolumeIntegral` and `HeatFlow`; averages, integrals, extremes and running means take a formula of names, and volume ones a cell `group`.
+* Sources given by formulas, `sources = (T = @field(...), U = LinearSource(0, @field(-:nu/K); group=:plug))`, without a type of one's own.
+* Formulas name the geometry (`:centre`, `:normal`, `:area`, `:volume`) and the wall stress, `ViscousTraction(:U)`.
 * `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver.
 
 ### Changed
@@ -372,6 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Heat in a turbulent flow diffuses with `ν/Pr + ν_t/Pr_t`; it was `(ν + ν_t)/Pr`. The energy models take `Pr_t` (default 0.85).
 * `generate!(builder)` returns a mesh ready to use, and all shapes take `inside=`.
 * Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
+* The slip of `DriftFlux` follows the response time of the grains, so that it converges with the time step also for heavy ones.
+* A `DriftFlux` flow refuses a `sigma` that is not zero, which had no effect; `TwoPhaseMixture(N2(); p, sigma=0.0)` gives a real fluid without it.
 * `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
 * The Jacobi preconditioner, the Jacobi smoother and boundary-condition assembly read each diagonal position from the equation's stored index instead of searching the matrix row.
 * `boundary_average` returns the area-weighted mean over the patch, so results change on patches with unequal faces; on a distributed mesh it averages the whole patch.
@@ -443,7 +449,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * 0.7 forms left in `2D_flatplate_laminar.jl`, `2D_pitzDailyLES.jl`, `3D_box_UNV_mesh.jl` and `benchmark/divergence_assembly.jl`; `T3A_SST.jl` uses the T3A mesh of the repository.
 * turbulence models are carried by the mass flux and density of the flow; with a density other than one, `k` and `ω` were convected by the volume flux.
 * gradient limiters and `bound!` read the neighbours across periodic patches; `MFaceBased` limits each component of a vector.
-* the slip velocity of `DriftFlux` includes `∂U/∂t`; the film restarts with the wetting of its fields.
+* the film restarts with the wetting of its fields.
 * `relax` of the pressure holds in every outer pass but the last of `PISO` and `CPISO`.
 * `CPISO` no longer holds the density above 0.001 kg/m³; a pressure corrector keeps the pressure positive instead.
 * a rejected time step restores the state of the models; `update_geometry!` starts the time scheme afresh.
@@ -465,6 +471,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `SIMPLEC` and `CSIMPLEC` left the non-orthogonal part of the pressure gradient out of their consistency term: on distorted meshes they now converge to the solution of `SIMPLE`.
 * `Bicgstab()` with `ILU0GPU` and `Cg()` with `IC0GPU` on AMD devices.
 * Two faces between the same two cells, as in some polyhedral meshes, both count in the matrix; one of them was lost.
+* The adaptive time step of a `DriftFlux` flow follows its faster phase and the turbulent dispersion; it read the mixture alone, and an interface limit.
+* The momentum of a `DriftFlux` flow is carried by the mass flux of its two phases, and the stress of the drift has the factor `ρ₁ρ₂/ρ`; its results change.
+* Cells next to a fixed `p_rgh` took half of its gradient into their velocity in `VOF` and `DriftFlux` flows.
+* `Forces` takes the pressure and the viscosity at the faces, as the momentum equation does, in place of those of the cells.
+* `MassFlux()` weights of `VOF`, `DriftFlux` and film flows are mass fluxes.
+* The face density of `CPISO` follows the pressure of its corrector, so that one pass is more accurate for sound waves; results change slightly.
+* Broadcasts of fields take their constants in the precision of the result, so `Float32` runs on a GPU compute no `Float64`.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -523,6 +536,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `RotatingWall` and `Cylindrical` take `origin=`, as `Periodic` and `RotatingZone` do (was `centre=`).
 * The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
 * `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
+* `VOFPISO` solves `VOF` flows only; `DriftFluxPISO()` is the algorithm of `DriftFlux` flows and the default there.
 
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.

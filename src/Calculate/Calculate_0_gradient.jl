@@ -65,6 +65,7 @@ _grad_correctors(::Type{LeastSquares}, mesh, ::Nothing, bcs) = _lsq_geometry(mes
 
 _grad_result(::AbstractScalarField, mesh) = VectorField(mesh)
 _grad_result(::VectorField, mesh) = TensorField(mesh)
+_grad_result(φ::Pointwise, mesh) = value_like(φ) isa Number ? VectorField(mesh) : TensorField(mesh)
 
 function Grad(φ; region=nothing, mesh=region_mesh(region), scheme::GradientScheme=Gauss(),
         limiter::GradientLimiter=NoLimiter(), bcs, raw=nothing, buffer=_raw_buffer(raw, φ, region, mesh),
@@ -210,8 +211,7 @@ _grad!(grad::Grad{Gauss}, phif, phi, time) = (green_gauss!(grad, phif); exchange
 function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
     (; mesh, result) = grad
     half = value_type(phif)(0.5)
-    interpolate!(mesh, phif, phi, BCs, time)
-    interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
+    face_values!(mesh, phif, phi, BCs, time, Midpoint())
     green_gauss!(grad, phif)
     for _ ∈ 1:2
         exchange!(mesh, result)
@@ -227,7 +227,7 @@ end
 
 function _grad!(grad::Grad{LeastSquares}, phif, phi, BCs, time)
     (; mesh) = grad
-    interpolate!(mesh, phif, phi, _given(BCs), time)
+    face_values!(mesh, phif, phi, _given(BCs), time)
     least_squares!(grad, phif, phi, _unfitted_faces(BCs, mesh))
 end
 

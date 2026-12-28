@@ -291,6 +291,7 @@ and implements:
 `XCALibre.Testing.test_model` checks a model; `docs/templates/model_template.jl` is a starting point.
 """
 abstract type AbstractModel end
+Base.broadcastable(m::AbstractModel) = Ref(m) # one for every index of a formula
 
 """
     fields(component)
@@ -639,6 +640,7 @@ function sources(s::Scoped, physics)
 end
 _scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
 _scoped_source(s, equation, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
+_scoped_source(s, equation, formula::Pointwise) = scoped_name(s, formula)
 # the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
 function _scoped_source(s, equation, given)
     haskey(fields(s.model), equation) || all(d -> scoped_name(s, d) === d, values(reads(given))) || throw(ArgumentError(

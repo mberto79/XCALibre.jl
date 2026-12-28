@@ -16,17 +16,14 @@ dependencies(::Type{<:Smagorinsky}) = (:U,)
 function setup(model::Smagorinsky, state)
     (; U, nut, nutf, region) = state
     Δ = _filter_width2(region, model.C)
-    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 update!(model::Bound{<:Smagorinsky}) = derived!(model)
 
 function derived!(model::Bound{<:Smagorinsky})
-    (; nut, nutf, Δ, ∇U, region) = model
+    (; nut, Δ, ∇U) = model
     refresh!(∇U)
-    ∇Ur = ∇U.result
-    foreach_cell(nut) do i
-        nut[i] = Δ[i]*sqrt(_S2(∇Ur[i])) # Δ is (CΔ)²
-    end
+    @. nut = Δ*sqrt(_S2(∇U)) # Δ is (CΔ)²
     face_viscosity!(model.nutface)
 end

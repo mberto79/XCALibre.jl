@@ -1,4 +1,4 @@
-export allreduce, allgather, is_root, surface_integral, Area, MassFlux
+export allreduce, allgather, is_root, Area, MassFlux
 
 # NEW SECTION. Reductions over ranks, public to monitors, models, sources and boundary conditions
 
@@ -46,15 +46,14 @@ is_root(r::Region) = is_report_rank(domain(r))
 """
     Area()
 
-Weight of [`surface_integral`](@ref): the face area, `Σ f A_f`.
+Weight of `surface_integral`: the face area, `Σ f A_f`.
 """
 struct Area end
 
 """
     MassFlux()
 
-Weight of [`surface_integral`](@ref): the face flux of the flow algorithm, `Σ f ṁ_f` (the volume flux in
-an incompressible run); for mass-weighted averages.
+Weight of `surface_integral`: the face flux of mass, `Σ f ṁ_f` (of volume in a flow of constant density); for mass-weighted averages.
 """
 struct MassFlux end
 
@@ -65,30 +64,10 @@ The faces of `patch` in the mesh of `region`, a range of face indices (empty on 
 """
 patch_faces(r::Region, patch::Symbol) = patch_ids(mesh(r), patch)
 
-"""
-    surface_integral(region, patch, f; weight=Area())
-
-`Σ f(face, data) w_f` over the faces of `patch`, summed on the device and over the ranks: a number or an
-`SVector`, the same on every rank. `face` is the index of a face in the mesh and `data` holds the mesh
-geometry as kernels see it: `data.faces` (`area`, `normal`, `centre` of each face) and `data.owner`
-(the cell of each boundary face). Fields reach `f` captured, as in `foreach_face`; `f` returns the same
-type on every face. `weight` is [`Area`](@ref) or [`MassFlux`](@ref). Every rank calls it, also a rank
-that owns no face of `patch` (it adds zero). Public to monitors, models, sources and boundary conditions.
-"""
-function surface_integral(r::Region, patch::Symbol, f::F; weight=Area()) where F
-    m = mesh(r)
-    faces = patch_faces(r, patch)
-    data = (; faces=m.faces, owner=m.boundary_cellsID)
-    w = _weights(weight, r)
-    allreduce_sum(r, patch_sum(fID -> w[fID]*f(fID, data), faces, w))
-end
-
 _weights(::Area, r) = mesh(r).faces.area
-function _weights(::MassFlux, r)
-    phi = restart_field(r, :phi)
-    phi === nothing && throw(ArgumentError("weight=MassFlux(): the algorithm of this region has no face flux"))
-    phi.values
-end
+_weights(::MassFlux, r) = mass_flux(r.models, r)
+# the face flux `MassFlux()` weighs with, by the flow of the models
+mass_flux(models, r) = throw(ArgumentError("weight=MassFlux(): this region has no flow, and no face flux"))
 
 # g(face) for each of `faces`, by kernel on the backend of `like`
 function patch_values(g::G, faces, like) where G

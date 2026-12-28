@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "cases.jl"))
 import XCALibre.Distribute as D
 import XCALibre.Driver: update!, row, checkpoint_state, restore_state!, accumulates, setup, fields, dependencies, monitor_name
 using XCALibre.Driver: bind_monitor, recorded
-using XCALibre.ModelFramework: Bound, ScalarSpec, set!
+using XCALibre.ModelFramework: Bound, ScalarSpec, FieldSpec, set!
 bind(m, region) = bind_monitor(recorded(m).monitor, region)
 const CL = Base.CoreLogging
 
@@ -67,7 +67,7 @@ function patch_forces(tb)
     rotf, slip = sim(DirichletFunction(:bottom, wall_rot)), sim(Wall(:bottom, collect(UW)); top=Slip(:top))
     A = Array(m.faces.area[patch_range(m, :bottom)])
     vf(patch, s) = SVector{3}(forces(s, patch).viscous...)
-    shear(s) = surface_integral(wall_shear_stress(s, :bottom)) # ρ = 1
+    shear(s) = XCALibre.Calculate._global_sum(sum(wall_shear_stress(s, :bottom).values .* m.faces.area[patch_range(m, :bottom)]), m) # ρ = 1
     out = [vf(:bottom, wall), vf(:bottom, wall2), vf(:bottom, at(fun, 1.0)), vf(:bottom, at(fun, 2.0)), vf(:bottom, rot),
         vf(:bottom, rotf), vf(:top, wall), vf(:top, slip), shear(wall), shear(fun), shear(rot),
         (SVector{3}(forces(wall, n).pressure...) for n ∈ SIDES)...]
@@ -97,13 +97,14 @@ function reductions(tb)
     F, Fx0 = forces(r, :bottom), forces(r, :bottom; point=x0)
     closed, closed7 = forces(r, SIDES), forces(r, SIDES; p_ref=7.0)
     open7 = forces(r, :left; p_ref=7.0).pressure - forces(r, :left).pressure
-    A_left = surface_integral(r, :left, (f, d) -> 1.0)
-    pf = PatchField(r, :left, (f, d) -> d.faces.centre[f][2])
+    (; normal, centre) = r.domain.faces
+    A_left = surface_integral(r, 1.0, :left)
+    y = @field centre ⋅ $(SVector(0.0, 1.0, 0.0))
     [F.pressure, F.viscous, F.moment, Fx0.moment - (F.moment - x0 × (F.pressure + F.viscous)),
         closed7.pressure - closed.pressure, open7 - SVector(7.0*1.0*A_left, 0.0, 0.0), SVector(A_left, 0.0, 0.0),
-        surface_integral(r, :left, (f, d) -> d.faces.normal[f]), SVector(surface_integral(r, :right, (f, d) -> 2.0), 0.0, 0.0),
-        surface_average(r, :U, :left), SVector(surface_average(r, :p, :left), sum(pf), surface_integral(pf)),
-        SVector(surface_average(pf), volume_average(r, :p), 0.0), SVector{3}(volume_average(r, :U))]
+        surface_integral(r, @field(1.0*normal), :left), SVector(surface_integral(r, 2.0, :right), 0.0, 0.0),
+        surface_average(r, :U, :left), SVector(surface_average(r, :p, :left), XCALibre.Calculate._global_sum(sum(PatchField(r, :left, y).values), r.domain), surface_integral(r, y, :left)),
+        SVector(surface_average(r, y, :left), volume_average(r, :p), 0.0), SVector{3}(volume_average(r, :U))]
 end
 function left_faces_min(tb)
     _, sim = force_case(tb)
@@ -143,9 +144,62 @@ end
     if TB.name === :cpu
         r = patch_range(sim.region.domain, :right)
         phi = XCALibre.Simulate.restart_field(sim.region, :phi).values
-        Uf = XCALibre.Postprocess._boundary_values(sim.region, :U)
-        XCALibre.Postprocess._surface_average(Uf, sim.region, :right, Area())
-        @test Ur ≈ sum(Uf.φf[f]*phi[f] for f ∈ r)/sum(phi[f] for f ∈ r) rtol=1e-12
+        Uf = PatchField(sim.region, :right, :U).values
+        @test Ur ≈ sum(Uf .* phi[r])/sum(phi[r]) rtol=1e-12
+    end
+end
+
+# NEW SECTION: monitors of formulas
+# monitors of a user, as the guide writes them
+struct TotalPressureLoss <: AbstractMonitor
+    inlet::Symbol
+    outlet::Symbol
+end
+dependencies(::TotalPressureLoss) = (p₀=face(@field(:p + (:U ⋅ :U)/2)),)
+row((; region, params, p₀)::Bound{TotalPressureLoss}) =
+    (loss=surface_average(region, p₀, params.inlet; weight=MassFlux()) - surface_average(region, p₀, params.outlet; weight=MassFlux()),)
+struct Flatness <: AbstractAccumulator
+    field::Symbol
+end
+fields(::Flatness) = (m4=FieldSpec(ScalarField), m2=FieldSpec(ScalarField))
+XCALibre.add_sample!((; m4, m2, source)::Bound{Flatness}, α) = (@. m4 += α*(source^4 - m4); @. m2 += α*(source^2 - m2))
+
+TB.name === :cpu && @testset "HeatFlow: κ ∂T/∂n of the patch, and what enters a solid leaves it" begin
+    mesh, dir = test_mesh_2d(8, 8), mktempdir()
+    model, config, kw = conduction_case(; transient=false, mesh, iterations=400)
+    sim = cd(() -> quietly(() -> (s = Simulation(model, config; kw..., monitors=[HeatFlow(:left), HeatFlow(:bottom)]); run!(s); s)), dir)
+    Q(p) = last(read_series(dir, "postProcessing/heatflow_$p.csv", ','))[2]
+    T = sim[:T].values
+    @test Q(:left) ≈ sum(10.0*mesh.faces.area[f]*(T[mesh.boundary_cellsID[f]] - 10.0)/mesh.faces.delta[f] for f ∈ patch_range(mesh, :left)) rtol=1e-6
+    @test abs(Q(:left) + Q(:bottom)) < 1e-3*Q(:left)
+end
+
+# a user's quantity written as the maths, over a patch, the cells or in time, against the fields at the end of the run
+@testset "monitors of a formula of names" begin
+    c = incompressible(TB; iterations=3, transient=true)
+    ptot, Φ, UdU = @field(:p + (:U ⋅ :U)/2), @field(2*:nu*magsqr(symm(grad(:U)))), @field(:U ⋅ :U)
+    ms = [SurfaceAverage(ptot, :right; weight=MassFlux(), name="ptot"), SurfaceIntegral(@field(:U ⋅ :U), :right; name="UU"), VolumeIntegral(Φ; name="phi"),
+        VolumeAverage(UdU; name="uu"), FieldMinMax(@field(norm(:U)); name="speed"), FieldAverage(UdU; name="UU_mean")]
+    dir = shared_dir(TB)
+    sim = cd(() -> bound(c; monitors=ms), dir)
+    cd(() -> quietly(() -> run!(sim)), dir)
+    r = sim.region
+    last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))[2:end]
+    patch(φ) = PatchField(r, :right, φ).values
+    host = [surface_average(sim, ptot, :right; weight=MassFlux()), volume_integral(sim, Φ), volume_average(sim, UdU)]
+    U = host_cells(TB, r.domain, sim[:U])
+    if rank() == 0
+        @test [last_row(f)[1] for f ∈ ("ptot.csv", "phi.csv", "uu.csv")] ≈ host rtol=1e-12
+        @test host[2] > 0
+        @test last_row("speed.csv") ≈ collect(extrema(norm.(U))) rtol=1e-12
+    end
+    if TB.name === :cpu
+        ṁ = XCALibre.Simulate.restart_field(r, :phi).values[patch_range(r.domain, :right)]
+        Ub, A = patch(:U), r.domain.faces.area[patch_range(r.domain, :right)]
+        @test host[1] ≈ sum((patch(:p) .+ dot.(Ub, Ub)/2) .* ṁ)/sum(ṁ) rtol=1e-12
+        @test last_row("UU.csv")[1] ≈ sum(dot.(Ub, Ub) .* A) rtol=1e-12
+        G = sim[:gradU]
+        @test host[2] ≈ sum(i -> 2sim[:nu][i]*sum(abs2, (G[i] + G[i]')/2)*r.domain.cells.volume[i], eachindex(U)) rtol=1e-10
     end
 end
 
@@ -162,8 +216,9 @@ host_faces(tb, m, patch) = get_boundaries(m.boundaries)[findfirst(b -> b.name ==
     r = sim.region
     last_row(f) = last(read_series(dir, "postProcessing/" * f, ','))[2:end]
     # inflow U_in ⋅ ΣS on the Dirichlet inlet (a straight, tilted line); walls and symmetry carry none
-    A_left = surface_integral(r, :left, (f, d) -> 1.0)
-    n_left = surface_integral(r, :left, (f, d) -> d.faces.normal[f])/A_left
+    normal = r.domain.faces.normal
+    A_left = surface_integral(r, 1.0, :left)
+    n_left = surface_integral(r, @field(1.0*normal), :left)/A_left
     Q = U_IN*n_left[1]*A_left
     pl = surface_average(sim, :p, :left)
     Uc, pc = host_cells(TB, r.domain, sim[:U]), host_cells(TB, r.domain, sim[:p])
@@ -284,7 +339,7 @@ end
 
 # accumulated fields, each scaled by its own size so the small ones are compared too
 function accumulated(tb, m, pp)
-    f = (pp[1].mean.x, pp[1].mean.y, pp[2].mean, pp[3].rms.x, pp[3].rms.y, pp[4].rs.xx, pp[4].rs.xy, pp[4].rs.yy, pp[5].Q)
+    f = (pp[1].mean.x, pp[1].mean.y, pp[2].mean, pp[3].rms.x, pp[3].rms.y, pp[4].stress.xx, pp[4].stress.xy, pp[4].stress.yy, pp[5].Q)
     [(v = gather_cells(tb, m, a.values); v ./ maximum(abs, v)) for a ∈ f]
 end
 
@@ -303,8 +358,8 @@ TB.name === :cuda || @testset "FieldAverage, FieldRMS, ReynoldsStress, Qcriterio
     g(f) = gather_cells(TB, m, f)
     @test all(maximum(cov(k, k)) > 1e-6U_IN^2 for k ∈ 1:2) # the inlet oscillates
     @test close_to(g(pp[3].rms.x).^2, cov(1, 1); rtol=1e-8) && close_to(g(pp[3].rms.y).^2, cov(2, 2); rtol=1e-8)
-    @test close_to(g(pp[4].rs.xx), cov(1, 1); rtol=1e-8) && close_to(g(pp[4].rs.xy), cov(1, 2); rtol=1e-8) &&
-        close_to(g(pp[4].rs.yy), cov(2, 2); rtol=1e-8)
+    @test close_to(g(pp[4].stress.xx), cov(1, 1); rtol=1e-8) && close_to(g(pp[4].stress.xy), cov(1, 2); rtol=1e-8) &&
+        close_to(g(pp[4].stress.yy), cov(2, 2); rtol=1e-8)
     # Q is computed on the window only and keeps its last value outside it
     @test all(iszero, Qs[1]) && [k for k ∈ 2:NSTEP if Qs[k] != Qs[k-1]] == collect(W_ITERS)
     barrier()
@@ -348,7 +403,7 @@ weighted(w, xs) = sum(w .* xs)/sum(w)
         Um, xm = weighted(w, Us), weighted(w, xs)
         @test close_to(host_cells(TB, m, a.mean), Um; rtol=rtol/10)
         @test close_to(gather_cells(TB, m, r.rms), sqrt.(weighted(w, [(x .- xm).^2 for x ∈ xs])); rtol)
-        @test close_to(host_cells(TB, m, rs.rs), weighted(w, [[(u - um)*(u - um)' for (u, um) ∈ zip(v, Um)] for v ∈ Us]); rtol)
+        @test close_to(host_cells(TB, m, rs.stress), weighted(w, [[(u - um)*(u - um)' for (u, um) ∈ zip(v, Um)] for v ∈ Us]); rtol)
     end
 end
 
@@ -476,15 +531,10 @@ end
 # NEW SECTION: host-only rows
 if TB.name === :cpu
     @testset "Qcriterion of solid-body rotation is 1" begin
-        U = VectorField(PP_MESH)
-        gradU = Grad(U; mesh=PP_MESH, bcs=Prefilled())
-        @test transpose(gradU)[1] == XCALibre.T(gradU)[1] # T(gradU) kept until 0.8.0 (B11)
-        gradU.result.xy.values .= 1.0 # zero strain, |Ω|² = 2
-        gradU.result.yx.values .= -1.0
-        region = Region(:main, PP_MESH, Clock(Float64), (; U), (;))
-        @test_throws "flow case" bind(Qcriterion(:U; name="Q0"), region)
-        XCALibre.Simulate.restart_data!(region, :gradU, gradU.result) # as a flow algorithm marks it
-        q = bind(Qcriterion(:U), region)
+        U, spin = VectorField(PP_MESH), (x, y, z) -> SVector(y, -x, 0.0) # zero strain, |Ω|² = 2
+        initialise!(PP_MESH, U, spin)
+        bcs = bind_patches((U=[DirichletFunction(s, (x, t, i) -> spin(x...)) for s ∈ SIDES],), PP_MESH)
+        q = bind(Qcriterion(:U), Region(:main, PP_MESH, Clock(Float64), (; U), (; schemes=(U=Schemes(gradient=LeastSquares()),), boundaries=bcs)))
         update!(q)
         @test all(≈(1.0), q.Q.values)
     end
@@ -528,7 +578,7 @@ if TB.name === :cpu
                 Forces((:top, :bottom); p_ref=1.0, every=Iterations(2)), SurfaceAverage(:U, :top),
                 ForceCoefficients(:top; Uref=1.0, Aref=1.0), YPlus(:top), Courant(every=Iterations(3)), FlowRate(:left),
                 MassBalance(), FieldMinMax(:p, :U), VolumeAverage(:U), MomentumFlux(:top; p_ref=1.0),
-                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), Sample((:U, invariants(:gradU)); targets=(:p,), every=Iterations(2)))
+                CylindricalVelocity(:U; axis=(0, 0, 1), origin=(0.5, 0.5, 0)), TotalPressureLoss(:left, :right), Flatness(:p), VolumeIntegral(@field(:U ⋅ :U); name="UU"), FieldAverage(@field(:p*:U); name="pU"), Sample((:U, invariants(:gradU)); targets=(:p,), every=Iterations(2)))
             quietly(() -> test_monitor(m, () -> cavity_case(transient=true, iterations=6)))
         end
     end
@@ -550,6 +600,12 @@ if TB.name === :cpu
         @test forces(wall, :bottom).viscous ≈ by_hand(:bottom, UW, wall) rtol=1e-12
         @test forces(sim(Dirichlet(:bottom, collect(UW))), :bottom).viscous == forces(wall, :bottom).viscous
         @test forces(wall, :top).viscous ≈ by_hand(:top, nothing, wall) rtol=1e-12 # zero gradient: transposed term
+        # by names: the stress, the normal, and the power the wall gives the fluid
+        power(s) = surface_integral(s, @field(ViscousTraction(:U) ⋅ :U), :bottom)
+        @test -surface_integral(wall, @field(ViscousTraction(:U)), :bottom) ≈ forces(wall, :bottom).viscous rtol=1e-12
+        @test power(wall) ≈ -forces(wall, :bottom).viscous ⋅ UW rtol=1e-12
+        @test surface_integral(wall, @field(:p*:normal*:rho), :bottom) ≈ forces(wall, :bottom).pressure rtol=1e-12
+        @test volume_average(wall, @field(1.0*:centre)) ≈ sum(m.cells.centre .* m.cells.volume)/sum(m.cells.volume)
         @test wall_shear_stress(wall, :bottom).faces == patch_range(m, :bottom)
         @test_throws "carries no wall shear" wall_shear_stress(bound(periodic_channel(TB; iterations=1)), :top)
     end
@@ -740,15 +796,12 @@ TB.name === :cpu && @testset "binary vtu equals the ASCII values; .pvd/.vtk.seri
 end
 
 # NEW SECTION: Qcriterion at the nodes: periodic seams and point data in each format
-# Q of a velocity gradient marked as a flow algorithm marks it; cell and node values
+# cell and node values
 function q_of(m, bcs, U0, scheme=Gauss())
     U = VectorField(m)
     initialise!(m, U, U0)
-    g = Grad(U; mesh=m, bcs, scheme)
-    grad!(g)
     map((AtCell(), AtNode())) do location
-        r = Region(:main, m, Clock(Float64), (; U), (; boundaries=(; U=bcs)))
-        XCALibre.Simulate.restart_data!(r, :gradU, g.result)
+        r = Region(:main, m, Clock(Float64), (; U), (; schemes=(U=Schemes(gradient=scheme),), boundaries=(; U=bcs)))
         q = bind(Qcriterion(:U; location), r)
         update!(q)
         q.Q

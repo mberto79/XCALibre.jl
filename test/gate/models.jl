@@ -156,12 +156,12 @@ if !is_distributed(TB)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
             he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
-            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs), model)
-            Psif = FaceScalarField(m)
-            MP.compressibility!(ScalarField(m), Psif, model, region)
+            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs, schemes=(;)), model)
+            ψ = MP.Compressibility(region, model)
+            MP.compressibility!(ψ)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
-            @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
+            @test all(isapprox.(Array(ψ.face.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
         end
     end
 
@@ -225,7 +225,7 @@ if !is_distributed(TB)
             T_ref=Tr, S=S), cp=1000.0, gamma=1.4), energy=SensibleEnthalpy(Tref=Tr), domain=m))
         initialise!(model.material.rho, 2.0)
         (; nu, nuf, rho) = model.material
-        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuf, rho, model.energy.T), m)
+        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuface=FaceView(nu; mesh=m, buffer=nuf), rho, model.energy.T), m)
         for T ∈ (300.0, 150.0)
             initialise!(model.energy.T, T)
             XCALibre.ModelFramework.update!(gas)
@@ -378,7 +378,8 @@ if TB.name === :cpu
         RF = XCALibre.ReferenceFrames
         frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
         for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
-                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)))
+                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)),
+                (LinearSource(@field(:U⋅grad(:T)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
     end
@@ -492,13 +493,16 @@ if TB.name === :cpu
         bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
         gradU = Grad(U; mesh=VWM, bcs, buffer=FaceVectorField(VWM))
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
-        interpolate!(VWM, gradU.buffer, U, bcs, 0.0)
+        interpolate!(FaceView(U; mesh=VWM, bcs, gradU.buffer))
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
         work, diss = ScalarField(VWM), ScalarField(VWM)
         stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
-        MP.viscous_work!(work, stress, gradU, mdotf)
+        Uf = FaceView(U, Upwind(); mesh=VWM, bcs, flux=mdotf)
+        Φ = MP.viscous_work(Uf, stress, gradU)
+        interpolate!(Uf); div!(Φ)
+        copyto!(work, Φ.result)
         MP.viscous_dissipation!(diss, muc.values, gradU)
         work.values, diss.values, Uw
     end
@@ -521,7 +525,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: kinetic-energy flux of the enthalpy equation (∇·(ṁ K) with the he convection scheme's face value)
-    @testset "face value of a divergence scheme equals the implicit operator's face flux" begin
+    @testset "face value by a divergence scheme equals the implicit operator's face flux" begin
         mesh = test_mesh_2d(12, 10; jitter=0.15)
         (; cells, faces) = mesh
         phi = ScalarField(mesh); phi.values .= 0.5 .+ 0.4sin.(1:length(cells))
@@ -531,22 +535,17 @@ if TB.name === :cpu
         upwind(f) = phi.values[faces[f].ownerCells[mdotf.values[f] >= 0 ? 1 : 2]]
         linear(f) = faces[f].weight*phi.values[faces[f].ownerCells[1]] + (1 - faces[f].weight)*phi.values[faces[f].ownerCells[2]]
         for (S, val) ∈ ((Upwind(), upwind), (Bounded(Upwind()), upwind), (Linear(), linear), (LUST(), f -> 0.75linear(f) + 0.25upwind(f)))
-            phif = FaceScalarField(mesh); phif.values .= -1
-            MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, S)
-            @test all(==(-1), phif.values[1:nb]) # boundary faces untouched
-            @test all(f -> phif.values[f] ≈ val(f), internal)
+            phif = FaceView(phi, S; mesh, flux=mdotf)
+            interpolate!(phif)
+            @test all(f -> phif[f] ≈ val(f), internal)
             S isa Bounded && continue
             term = Divergence(S, mdotf, phi)
             @test all(internal) do f
                 o, n = faces[f].ownerCells
                 ac, an, _ = XCALibre.Discretise.face_coeffs(term, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), o, n, mesh.face_gDiff)
-                mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
+                mdotf.values[f]*phif[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end
-        phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
-        MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(mesh, phiu, phi, Upwind(), mdotf)
-        @test phif.values[internal] == phiu.values[internal]
     end
 
     # uniform quads: the face value of a linear K is exact where the upwind cell is interior; with h + K uniform the
@@ -566,14 +565,14 @@ if TB.name === :cpu
         function kface(s, lim, Kfun)
             K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
             he = ScalarField(mesh); he.values .= 5 .- K.values
-            Kf = FaceScalarField(mesh); Kf.values .= -1
-            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, mesh, nothing, bcs.T)
-            MP.kinetic_face!(mesh, Kf, K, he, g, mdotf, s)
-            Kf, he, g
+            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, bcs.T; mesh)
+            isnothing(g) || MP.grad!(g)
+            Kf = FaceView(K, MP.kinetic_scheme(s, he, K, g); mesh, flux=mdotf)
+            interpolate!(Kf)
+            Kf.result, he, g
         end
         for s ∈ (LinearUpwind(), Limited(LinearUpwind()), Upwind())
             Kf, _, _ = kface(s, NoLimiter(), c -> a⋅c + 2)
-            @test all(==(-1), Kf.values[1:nb])
             @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (s !== Upwind())
         end
         for s ∈ (LinearUpwind(), Limited(LinearUpwind()), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
@@ -588,7 +587,7 @@ if TB.name === :cpu
         bcs = bind_patches((T=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
         K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
         he = ScalarField(mesh); he.values .= 5 .- K.values
-        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, mesh, nothing, bcs.T)
+        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, bcs.T; mesh)
         MP.grad!(g)
         @test maximum(i -> norm(g.h[i] + g.K[i]), eachindex(mesh.cells)) < 1e-10
     end
@@ -618,7 +617,7 @@ if TB.name === :cpu
     end
 
     # NEW SECTION: mixture slip velocity
-    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, Schiller-Naumann terminal slip" begin
+    @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, terminal slip" begin
         mesh = test_mesh_2d(4, 4)
         MF = XCALibre.ModelFramework
         mix = TwoPhaseMixture(tracked=:water, water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
@@ -631,23 +630,18 @@ if TB.name === :cpu
             @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
             @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))
         end
-        DUmDt = VectorField(mesh)
-        rho_d, rho_c, mu_c, d, g = 2500.0, 1000.0, 1e-3, 2e-4, 9.81
-        flow = DriftFlux(diameter=d, gravity=(0.0, -g, 0.0))
-        tau = rho_d*d^2/(18mu_c)
-        u = tau*(rho_d - rho_c)/rho_d*g # dilute limit: rho_m = rho_c; fixed point of the Schiller-Naumann drag
-        for _ ∈ 1:500
-            Re = rho_c*u*d/mu_c
-            u = tau/max(Re < 1000 ? 1 + 0.15Re^0.687 : 0.0183Re, 1.0)*(rho_d - rho_c)/rho_d*g
+        # the terminal velocity balances weight and Schiller-Naumann drag, for grains and for pebbles (Re of 5 and 3500)
+        g, ρc, ρd, μ = 9.81, 1000.0, 2500.0, 1e-3
+        for d ∈ (2e-4, 8e-3), TF ∈ (Float32, Float64)
+            flow = DriftFlux(diameter=d, gravity=(0.0, -g, 0.0))
+            particle = (rho=ρd, tau=ρd*d^2/18μ, reynolds=ρc*d/μ)
+            α = TF(0.9)
+            u = XCALibre.Solvers.drift_velocity(zero(SVector{3,TF}), α, TF(ρc*α + ρd*(1 - α)), zero(SVector{3,TF}), TF(1e12), particle, flow)
+            Re = ρc*d*norm(u)/μ
+            f = Re < 1000 ? 1 + 0.15Re^0.687 : 0.0183Re
+            @test eltype(u) === TF && u[1] == u[3] == 0 > u[2]
+            @test 18μ*f*norm(u)/d^2 ≈ (ρd - ρc)*g rtol=4000eps(TF)
         end
-        rho, Ur = ScalarField(mesh), VectorField(mesh)
-        initialise!(alpha, 1 - 1e-3)
-        rho.values .= (1 - 1e-3)*rho_c + 1e-3*rho_d
-        for _ ∈ 1:200 # Picard
-            Ur .= XCALibre.Solvers.drift_velocity.(Ur, alpha, rho, rho_c, rho_d, mu_c, tau, DUmDt, Ref(flow))
-        end
-        @test maximum(abs, Ur.x.values) < 1e-10 && maximum(abs, Ur.z.values) < 1e-10
-        @test all(isapprox.(Ur.y.values, -u; rtol=5e-2))
     end
 
     # NEW SECTION: equations of state against NIST data

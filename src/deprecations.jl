@@ -45,7 +45,7 @@ const REMOVED_08 = (
     var"setField_Expression!" = "setField_Expression!(...)" => "give `initial = (φ = x -> ...,)`, a function of the cell centre, in Configuration",
     LimitedLinearUpwind = "LimitedLinearUpwind()" => "give `Limited(LinearUpwind())`",
     BoundedUpwind = "BoundedUpwind()" => "give `Bounded(Upwind())`",
-    var"multiphase!" = "multiphase!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = VOFPISO()` in Configuration",
+    var"multiphase!" = "multiphase!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = VOFPISO()` or `DriftFluxPISO()` in Configuration",
     var"filmModel!" = "filmModel!(model, config)" => "run!(Simulation(model, config; time)) with `algorithm = FilmPISO()` in Configuration",
     boundary_average = "boundary_average(patch, φ, bcs, config)" => "surface_average(sim, :φ, :patch)",
     pressure_force = "pressure_force(patch, p, rho)" => "forces(sim, :patch).pressure, or the Forces(:patch) monitor",
@@ -53,7 +53,7 @@ const REMOVED_08 = (
     stress_tensor = "stress_tensor(U, ν, νt, config)" => "form -ν_eff (∇U + ∇Uᵀ) from a gradient of sim[:U]",
     var"potential_flow!" = "potential_flow!(model, config)" => "give `initial = (U = PotentialFlow(),)` in Configuration",
     var"limit_gradient!" = "limit_gradient!(limiter, ∇φ, φ, config)" => "Grad(φ; mesh, scheme, limiter, bcs) and grad!(∇φ), which limits",
-    var"interpolate_upwind!" = "interpolate_upwind!(φf, φ, mdotf, config)" => "interpolate!(mesh, φf, φ, Upwind(), mdotf)",
+    var"interpolate_upwind!" = "interpolate_upwind!(φf, φ, mdotf, config)" => "φf = FaceView(φ, Upwind(); mesh, flux=mdotf); interpolate!(φf)",
     StrainRate = "StrainRate(∇U, ∇Uᵀ, U)" => "symm(∇U[i]) where it is read; bind ∇U with `grad(U)`",
     Vorticity = "Vorticity(U, ∇U)" => "skew(∇U[i]) where it is read",
     Dev = "Dev(S)" => "dev(S[i]) where it is read",
@@ -61,7 +61,7 @@ const REMOVED_08 = (
     Sqr = "Sqr(U)" => "U[i]*U[i]' where it is read",
     MagSqr = "MagSqr(U)" => "magsqr(U[i]) where it is read",
     activate_multithread = "activate_multithread(backend)" => "give `backend = CPU(static=true)` to Simulation for NUMA first touch; Julia's threads (`-t`) are used, and MPI ranks take one BLAS thread each",
-    var"interpolate_vanleer!" = "interpolate_vanleer!(φf, φ, ∇φ, mdotf, config)" => "interpolate!(mesh, φf, φ, TVD(VanLeer()), mdotf; grad=∇φ)",
+    var"interpolate_vanleer!" = "interpolate_vanleer!(φf, φ, ∇φ, mdotf, config)" => "φf = FaceView(φ, TVD(VanLeer()); mesh, flux=mdotf, grad=∇φ); interpolate!(φf)",
 )
 
 removed(name::Symbol) = throw(Removed08(REMOVED_08[name]...))

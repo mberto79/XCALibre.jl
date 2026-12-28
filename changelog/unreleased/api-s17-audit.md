@@ -1,6 +1,6 @@
 * fixed: turbulence models are carried by the mass flux and density of the flow; with a density other than one, `k` and `ω` were convected by the volume flux.
 * fixed: gradient limiters and `bound!` read the neighbours across periodic patches; `MFaceBased` limits each component of a vector.
-* fixed: the slip velocity of `DriftFlux` includes `∂U/∂t`; the film restarts with the wetting of its fields.
+* fixed: the film restarts with the wetting of its fields.
 * fixed: `relax` of the pressure holds in every outer pass but the last of `PISO` and `CPISO`.
 * fixed: `CPISO` no longer holds the density above 0.001 kg/m³; a pressure corrector keeps the pressure positive instead.
 * fixed: a rejected time step restores the state of the models; `update_geometry!` starts the time scheme afresh.

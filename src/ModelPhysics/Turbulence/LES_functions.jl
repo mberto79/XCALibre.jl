@@ -1,16 +1,16 @@
 # (CΔ)², refreshed when the geometry changes
 function _filter_width2(region, C)
     Δ = ScalarField(mesh(region))
-    on_geometry!(region, () -> (delta!(Δ, mesh(region), first(region.numerics.boundaries)); @. Δ.values = (Δ.values*C)^2))
+    on_geometry!(region, () -> (delta!(Δ, region); @. Δ = (Δ*C)^2))
     Δ
 end
 
 # Δ = V^(1/3), or (V/h)^(1/2) between the Empty patches (distance h) of a one-cell-thick mesh; any field's conditions
 # name the Empty patches
-function delta!(Δ, mesh, bcs)
-    distance, power = delta_scaling(mesh, bcs)
-    V = mesh.cell_volume
-    foreach_cell(i -> Δ[i] = (V[i]/distance)^power, Δ)
+function delta!(Δ, region)
+    (; volume) = mesh(region).cells
+    distance, power = delta_scaling(mesh(region), first(region.numerics.boundaries))
+    @. Δ = (volume/distance)^power
 end
 
 # by the dimension, so a distributed mesh keeps its global reductions

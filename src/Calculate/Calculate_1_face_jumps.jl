@@ -1,4 +1,4 @@
-export FaceJump, ShiftJump, corrected, jump_flux
+export FaceJump, ShiftJump, corrected, balanced_by
 
 abstract type AbstractJump end
 
@@ -13,7 +13,7 @@ or a `FaceView` the boundary values are those it holds, computed again before th
 with face coefficients and numbers, `FaceJump(∇p) + gh_f*FaceJump(ρ, ρ_f)`. A least-squares `Grad` of
 a jump, `Grad(J; region, scheme=LeastSquares(), bcs)`, fits its cell gradient (the
 gradient of `φ` is that of `FaceJump(φ, φb)`); with `bcs` the conditions of the unknown it balances, its
-empty patches carry no jump. [`jump_flux`](@ref) gives its face flux.
+empty patches carry no jump. [`NormalGradient`](@ref) gives its face flux.
 """
 struct FaceJump{F,B,G} <: AbstractJump
     field::F
@@ -36,6 +36,30 @@ struct ShiftJump{F,V} <: AbstractJump
     vector::V
 end
 Adapt.@adapt_structure ShiftJump
+
+"""
+    balanced_by(J, p; region)
+
+The jump `J` of what drives a flow beside its pressure `p`, whose boundary faces carry it only where the condition of `p` gives a value.
+On the others (a wall) no flow answers to it: the pressure there balances it.
+"""
+balanced_by(J, p; region) = BalancedJump(J, unconnected(region_boundaries(region)[registered_name(region, p)]), region_mesh(region).faces, region.clock)
+struct BalancedJump{J,B,F,C} <: AbstractJump
+    jump::J
+    bcs::B
+    faces::F
+    clock::C
+end
+Adapt.@adapt_structure BalancedJump
+@inline function boundary_jump(J::BalancedJump, fID, P)
+    Δ = boundary_jump(J.jump, fID, P)
+    given = with_condition((bc, i) -> boundary_law(bc, BoundaryFace(J.faces, fID, P, i), patch_data(bc), (; J.clock.time)) isa Value, J.bcs, fID)
+    ifelse(something(given, false), Δ, zero(Δ))
+end
+@inline jump(J::BalancedJump, face) = jump(J.jump, face)
+refresh!(J::BalancedJump) = refresh!(J.jump)
+read_ghosts!(mesh, J::BalancedJump) = read_ghosts!(mesh, J.jump)
+_unscaled(J::BalancedJump) = _unscaled(J.jump)
 
 struct ScaledJump{C,J,T} <: AbstractJump
     coefficient::C
@@ -112,7 +136,7 @@ _given(::CellsOnly) = ()
 """
     corrected(∇J::Grad)
 
-The jump of `∇J` (its field's `FaceJump`, or the jump it fits) with its non-orthogonal correction: its [`jump_flux`](@ref) adds
+The jump of `∇J` (its field's `FaceJump`, or the jump it fits) with its non-orthogonal correction: its [`NormalGradient`](@ref) adds
 `A_f k_f⋅(∇J)_f` on faces between two cells, as a `Corrected()` Laplacian does.
 """
 corrected(∇J::Grad) = CorrectedJump(jump_of(∇J), ∇J)
@@ -127,14 +151,8 @@ end
 Adapt.@adapt_structure CorrectedJump
 read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
 
-"""
-    jump_flux(face, J)
-
-`A_f ∂J/∂n` of the face jump `J` at a `face` of `face_term!`: over `n⋅d` as a Laplacian's implicit part; on a boundary face
-zero, or with `boundary=true` that to the boundary value. A [`corrected`](@ref) jump adds its non-orthogonal correction.
-"""
-@inline jump_flux(face, J) = joins_cells(face) ? conductance(face)*jump(J, face) : zero(face.area)
-@inline jump_flux(face::BoundaryFace, J) = face.area/face.delta*boundary_jump(J, face.index, face.cell)
-@inline jump_flux(face::BoundaryFace, J::CorrectedJump) = jump_flux(face, J.jump) # the correction stops at the boundary
-@inline jump_flux(face, J::CorrectedJump) = (flux = jump_flux(face, J.jump);
-    joins_cells(face) ? flux + nonorthogonal_flux(face, J.grad, one(flux)) : flux)
+# A_f ∂J/∂n on a face, over n⋅d as a Laplacian's implicit part, to the boundary value on a boundary face (`NormalGradient`)
+@inline jump_flux(face, J, gDiff) = conductance(face, gDiff)*jump(J, face)
+@inline jump_flux(face::BoundaryFace, J, gDiff) = gDiff[face.index]*boundary_jump(J, face.index, face.cell)
+@inline jump_flux(face::BoundaryFace, J::CorrectedJump, gDiff) = jump_flux(face, J.jump, gDiff) # the correction stops at the boundary
+@inline jump_flux(face, J::CorrectedJump, gDiff) = (flux = jump_flux(face, J.jump, gDiff); flux + nonorthogonal_flux(face, J.grad, one(flux)))

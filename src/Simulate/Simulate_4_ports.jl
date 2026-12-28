@@ -141,7 +141,7 @@ function _send!(s::InterfaceSide, p::Port, on_patch, relax)
     nothing
 end
 # Σwx/Σw, by area where the weights cancel (a mass flux that enters and leaves)
-average(r, (w, w_abs, A), by_weight, by_area) = abs(w) > sqrt(eps(value_type(mesh(r))))*w_abs ? by_weight./w : by_area./A
+average(r, (w, w_abs, area), by_weight, by_area) = abs(w) > sqrt(eps(value_type(mesh(r))))*w_abs ? by_weight./w : by_area./area
 # over the patch: Σw, Σ|w|, ΣA, Σw x and ΣA x of each value x sent, ΣqA and Σq_ref A
 function station_sums((; out, flux, scale)::CoupledField, faces, area, weight)
     xs, i0 = values(out), first(faces) - 1
@@ -157,10 +157,13 @@ send_initial!(s::InterfaceSide, ::Port) = nothing
 function send_initial!(p::Port)
     s = p.other
     p.fresh = true
-    area = surface_integral(s.bound, s.patch, (f, data) -> one(eltype(data.faces.area)))
+    (; faces, boundary_cellsID) = mesh(s.bound)
+    A = faces.area
+    integral(x) = allreduce_sum(s.bound, patch_sum(f -> A[f]*x(f), s.faces, A))
+    area = integral(one)
     p.start = NamedTuple{keys(p.start)}(map(keys(p.start)) do n
         φ = get(s.fields, starts_from(s.law, n), nothing)
-        φ isa AbstractScalarField ? Float64(surface_integral(s.bound, s.patch, (f, data) -> φ[data.owner[f]])/area) : 0.0
+        φ isa AbstractScalarField ? Float64(integral(f -> φ[boundary_cellsID[f]])/area) : 0.0
     end)
     each_given((x, n) -> spread!(x, something(p.given[n], p.start[n]), s, 1.0), p)
 end
@@ -198,10 +201,11 @@ function given_number(p::Port, v)
     s = p.other
     r, x, i0 = s.bound, face_array(PatchView(mesh(s.bound), s.faces)), first(s.faces) - 1
     _spread!(x, v, s)
-    weight = _weights(getfield(p, :map).weight, r)
-    w, w_abs, A, by_weight, by_area = surface_integral(r, s.patch, (f, data) ->
-        (g = weight[f]/data.faces.area[f]; SVector(g, abs(g), one(g), g*x[f-i0], x[f-i0])))
-    Float64(average(r, (w, w_abs, A), by_weight, by_area))
+    weight, A = _weights(getfield(p, :map).weight, r), mesh(r).faces.area
+    w, w_abs, area, by_weight, by_area = allreduce_sum(r, patch_sum(s.faces, A) do f
+        SVector(weight[f], abs(weight[f]), A[f], weight[f]*x[f-i0], A[f]*x[f-i0])
+    end)
+    Float64(average(r, (w, w_abs, area), by_weight, by_area))
 end
 
 flux_balance(a::Port, b::InterfaceSide) = map(q -> (; q..., into=reverse(q.into)), flux_balance(b, a))

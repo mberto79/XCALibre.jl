@@ -165,14 +165,14 @@ if TB.name === :cpu
         initialise!(pressure_flux, 2.0)
         corrected_flux = FaceScalarField(mesh)
         expected_correction = (-pressure_flux[fID]*original.area/original.delta)*(phi[cID] - previous[cID])
-        p_eqn = Equation(Laplacian(pressure_flux, phi) == 0; name=:p, mesh, bcs=(extrapolated,), schemes=Schemes(),
-            solver=SolverSetup(solver=Cg(), preconditioner=Jacobi()), relaxation=FieldRelaxation())
-        copyto!(p_eqn.method.reference, previous)
-        add_flux!(corrected_flux, p_eqn; fixed=(Zerogradient(BP(1, fID:fID), 0.0),))
-        @test corrected_flux[fID] ≈ expected_correction
-        initialise!(corrected_flux, 0.0)
-        add_flux!(corrected_flux, p_eqn; fixed=(Dirichlet(BP(1, fID:fID), wall_value),))
-        @test iszero(corrected_flux[fID])
+        for (velocity, expected) ∈ ((Zerogradient(BP(1, fID:fID), 0.0), expected_correction), (Dirichlet(BP(1, fID:fID), wall_value), 0.0))
+            p_eqn = Equation(Laplacian(pressure_flux, phi) == 0; name=:p, mesh, bcs=(extrapolated,), schemes=Schemes(),
+                solver=SolverSetup(solver=Cg(), preconditioner=Jacobi()), relaxation=FieldRelaxation(), velocity=(velocity,))
+            copyto!(p_eqn.method.reference, previous)
+            initialise!(corrected_flux, 0.0)
+            add_flux!(corrected_flux, p_eqn)
+            @test corrected_flux[fID] ≈ expected
+        end
 
         mdot = FaceScalarField(mesh)
         for scheme ∈ (Linear(), Upwind(), LUST(), Bounded(Upwind())), flux ∈ (-3.0, 3.0)

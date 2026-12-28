@@ -10,8 +10,10 @@ the results or a time series. A monitor is a parameter struct, plain data, bound
 implements (from `XCALibre.Driver`; import them to add methods) at least one of `update!`, `row` and `table`:
 
 - `fields(monitor)`: the fields it writes, `name => FieldSpec` (a `NamedTuple`; `FieldSpec(Like{:U})` for a field like
-  `U`), allocated by the simulation; default none. A `ScalarSpec` is a number kept from step to step, checkpointed.
-- `dependencies(monitor)`: what it reads of the region, by name, as for a model; default none.
+  `U`, or like one it reads), allocated by the simulation; default none. A `ScalarSpec` is a number kept from step to step, checkpointed;
+  so are the fields of a monitor that `accumulates`.
+- `dependencies(monitor)`: what it reads of the region: a field by its name, `:p`; its gradient, `grad(:T)`; its values at the faces,
+  `face(:p)`; or a formula of names, `@field(:U ⋅ grad(:T))`, also `face(@field(:p + :rho*(:U⋅:U)/2))`; default none.
 - `setup(monitor, state)`: a `NamedTuple` of what it needs beside them, made once when the simulation is built;
   `state` holds the region and its declared and read fields by name.
 - `update!(monitor)`: called when its schedule fires; an accumulating monitor is called every step of its window.
@@ -26,7 +28,7 @@ implements (from `XCALibre.Driver`; import them to add methods) at least one of 
 - `checkpoint_state(monitor)` and `restore_state!(monitor, data)`, both or neither: state that is neither a `ScalarSpec` nor
   a field marked with `restart_data!`, as a `NamedTuple` of numbers and small arrays.
 - `accumulates(::Type{<:MyMonitor})`: `true` for a monitor updated every step of its window and written on its schedule
-  (an average); default `false`.
+  (an average), whose fields a checkpoint keeps; default `false`.
 
 In all but the first three `monitor` is a `Bound`: `monitor.params` the struct, `monitor.region`, and by name its fields,
 what it reads and what `setup` returned. When it is taken and where its series goes is no part of it: the keywords of
@@ -230,8 +232,9 @@ watches(m::AbstractMonitor, r) = has_field(r.region, _field_or(m, :field, ())) &
 
 # `m` bound on what it watches; `held`: its fields when it has them already
 function bind_monitor(m, region, held=(;))
-    own = NamedTuple(n => haskey(held, n) ? held[n] : _declare!(region, n, s, m) for (n, s) ∈ pairs(fields(m)))
     deps = map(d -> _dependency(d, region, m), reads(m))
+    own = NamedTuple(n => haskey(held, n) ? held[n] : _declare!(region, n, s, m, deps) for (n, s) ∈ pairs(fields(m)))
+    accumulates(typeof(m)) && foreach((n, f) -> f isa AbstractField && restart_data!(region, n, f), keys(own), values(own))
     parts = setup(m, (; region, own..., deps...))
     parts isa NamedTuple || throw(ArgumentError("setup(::$(nameof(typeof(m))), state) must return a NamedTuple, got $(typeof(parts))"))
     bound = Bound(m, merge(own, deps, parts), region)
@@ -250,24 +253,31 @@ function rebind_monitor!(s::Scheduled)
 end
 
 # a monitor's declared number is its own; a field is held by the registry under `name` for other readers
-_declare!(region, n, spec::ScalarSpec, m) = allocate(spec, mesh(region))
-function _declare!(region, n, spec, m)
+_declare!(region, n, spec::ScalarSpec, m, deps) = allocate(spec, mesh(region))
+function _declare!(region, n, spec, m, deps)
     isnothing(lookup(region, n)) || throw(ArgumentError(
         "$(model_name(m)) declares `$n`, which the region already has: give the monitor another name"))
-    f = _allocate(spec, region, m)
-    declare!(region, n, _resolved(spec, f, region), m)
+    f = _allocate(spec, region, m, deps)
+    declare!(region, n, _resolved(spec, f, region, m), m)
     share!(region, n, f)
 end
-_allocate(spec, region, m) = allocate(spec, mesh(region))
-_allocate(::FieldSpec{Like{n}}, region, m) where n = zero(cell_field(m, n, registered(region, n, m)))
+_allocate(spec, region, m, deps) = allocate(spec, mesh(region))
+_allocate(::FieldSpec{Like{n}}, region, m, deps) where n = like(m, haskey(deps, n) ? deps[n] : registered(region, n, m), region)
 
-# the cell values a monitor reads: a constant, face or node field is refused by name
-cell_field(m, n, φ::Union{ScalarField,VectorField}) = φ
-cell_field(m, n, φ) = throw(ArgumentError("$(model_name(m)) reads the cell values of `$n`, a " *
+# a new cell field for values like those of φ
+like(m, φ, region) = (check_cells(m, φ); _cell_field(value_like(φ), mesh(region)))
+_cell_field(::Number, mesh) = ScalarField(mesh)
+_cell_field(::StaticVector{3}, mesh) = VectorField(mesh)
+# a monitor that reads cell values refuses a constant, face or node field by name
+check_cells(m, φ::Union{ScalarField,VectorField,Pointwise,Quantity}) = nothing
+check_cells(m, φ) = throw(ArgumentError("$(model_name(m)) reads the cell values of `$(_field_or(m, :field, ""))`, a " *
     "$(nameof(typeof(φ))) here: give a cell scalar or vector field"))
-_resolved(spec, f, region) = spec
-_resolved(s::FieldSpec{Like{n}}, f, region) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
-    s.predicted, units=something(s.units, field_units(region, n), Some(nothing)), s.range)
+_resolved(spec, f, region, m) = spec
+_resolved(s::FieldSpec{Like{n}}, f, region, m) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
+    s.predicted, units=something(s.units, _units_of(region, get(reads(m), n, n)), Some(nothing)), s.range)
+# the units of a field by its name; a formula states none
+_units_of(region, name::Symbol) = field_units(region, name)
+_units_of(region, x) = nothing
 
 function _scheduled(m::Recorded, sim, owner, file)
     bound = owner isa RegionRun ? _launched(() -> bind_monitor(m.monitor, owner.region), owner) : bind_monitor(m.monitor, sim)

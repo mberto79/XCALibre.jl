@@ -1,7 +1,7 @@
 # NEW SECTION: field broadcast
 
 # `@. U = Hv - rD*∇p` runs as one pass over the indices of the destination; vector fields are
-# read and written as SVectors, tensor fields as SMatrices
+# read and written as SVectors, tensor fields as SMatrices; a static vector is one value for every index
 struct FieldStyle <: Broadcast.BroadcastStyle end
 
 Base.BroadcastStyle(::Type{<:AbstractField}) = FieldStyle()
@@ -15,7 +15,7 @@ Broadcast.materialize!(dest::DenseArray, bc::Broadcast.Broadcasted{FieldStyle}) 
 Broadcast.materialize!(dest::DenseArray, x::AbstractField) = _field_broadcast!(dest, Broadcast.broadcasted(identity, x))
 
 function _field_broadcast!(dest, bc0)
-    bc = _unref(bc0)
+    bc = _like(_precision(dest), _unref(bc0)) # its constants in the precision of the result, as those of @field
     _args_backend(dest, _leaves(bc))
     _check_lengths(length(dest), bc)
     foreach_cell(dest) do i
@@ -32,10 +32,18 @@ end
 Adapt.@adapt_structure Uniform
 # a type argument (`convert.(Float32, φ)`) as a field-free struct: a `Type` field is not isbits
 struct UniformType{T} end
+@inline (::UniformType{T})(x...) where T = T(x...)
+_callable(f) = f
+_callable(::Type{T}) where T = UniformType{T}()
 Uniform(::Type{T}) where T = UniformType{T}()
-_unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, bc.f, map(_unref, bc.args), bc.axes)
+_unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, _callable(bc.f), map(_unref, bc.args), bc.axes)
 _unref(x::Base.RefValue) = Uniform(x[])
-_unref(x) = x
+_unref(x::StaticArray) = Uniform(x)
+_unref(x) = stored(x)
+# the values of a bound object read in a broadcast; a formula keeps the object, which knows its mesh
+stored(x) = x
+_like(::Type{T}, bc) where T<:Real = _in_precision(T, bc)
+_like(::Nothing, bc) = bc
 # the arguments of a broadcast as nested tuples
 _leaves(bc::Broadcast.Broadcasted) = map(_leaves, bc.args)
 _leaves(x) = x

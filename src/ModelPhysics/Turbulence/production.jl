@@ -15,4 +15,4 @@ end
 Adapt.@adapt_structure Production
 Production(rho, f) = Production(rho, f, 1)
 Production(f) = Production(ConstantScalar(one(value_type(f))), f)
-source_field(s::Production) = Pointwise(*, s.rho, s.field)
+source_field(s::Production) = @field s.rho*s.field

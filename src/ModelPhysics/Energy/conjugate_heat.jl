@@ -103,7 +103,7 @@ struct EnthalpySide{E,M}
     material::M
 end
 conducting_fields(::EnthalpySide) = (T=:T, e=:he, keff=:keff)
-@inline specific_capacity(s::EnthalpySide, T) = oftype(T, value_at(capacity(s.energy, s.material), (T,), 1))
+@inline specific_capacity(s::EnthalpySide, T) = value_at(capacity(s.energy, s.material), T)
 # keff is zero before the first viscosity
 @inline cell_conductance(s::EnthalpySide, face, data) =
     (Γ = data.keff[face.index]; max(Γ, floatmin(Γ))*specific_capacity(s, data.T[face.cell])/face.delta)

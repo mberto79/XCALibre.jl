@@ -10,20 +10,18 @@ material evaluates it in every cell. A law of the specific heat may define `inte
 """
 abstract type AbstractLaw end
 
-# a property given as a constant or a law: its value in cell i, from the fields `x` the law reads
-law_inputs(::Real, m, at=identity) = ()
-law_inputs(law::AbstractLaw, m, at=identity) = map(n -> getproperty(m, at(n)), dependencies(law))
-@inline value_at(c::Real, x, i) = c
-@inline value_at(law::AbstractLaw, x, i) = law(map(xi -> @inbounds(xi[i]), x)...)
+Base.broadcastable(law::AbstractLaw) = Ref(law)
+
+# a property given as a constant or a law, as a formula of the fields the law reads; `at` the names of those at the faces
+property(c::Real, m, at=identity) = c
+property(law::AbstractLaw, m, at=identity) = (fields = map(n -> getproperty(m, at(n)), dependencies(law)); @field law(fields...))
+# its value at `x`
+@inline value_at(c::Real, x) = oftype(x, c)
+@inline value_at(law::AbstractLaw, x) = law(x)
 
 # f = law in every cell; nothing to do for a constant (a ConstantScalar set at bind)
 evaluate!(f, ::Real, m) = nothing
-function evaluate!(f, law::AbstractLaw, m)
-    x = law_inputs(law, m)
-    foreach_cell(f) do i
-        @inbounds f[i] = value_at(law, x, i)
-    end
-end
+evaluate!(f, law::AbstractLaw, m) = f .= property(law, m)
 
 # the laws among `x`: a law, the parameters of a material or model (phases included), tuples of them
 laws(x) = ()
@@ -102,7 +100,7 @@ end
 @inline weighted_sum(a::Real, b::Real, wa, wb) = oftype(wa, a)*wa + oftype(wb, b)*wb
 @inline weighted_sum(a, b, wa, wb) = WeightedSum(a, b, wa, wb)
 dependencies(s::WeightedSum) = Tuple(union(map(dependencies, laws((s.a, s.b)))...))
-@inline (s::WeightedSum)(x) = weighted_sum(value_at(s.a, (x,), 1), value_at(s.b, (x,), 1), s.wa, s.wb)
+@inline (s::WeightedSum)(x) = weighted_sum(value_at(s.a, x), value_at(s.b, x), s.wa, s.wb)
 @inline integral(s::WeightedSum, a, b) = weighted_sum(integral(s.a, a, b), integral(s.b, a, b), s.wa, s.wb)
 
 """

@@ -135,8 +135,11 @@ struct GradDescription{F,B}
     limited::Bool
     buffer::B
 end
-struct FaceDescription{F,B,FB}
+struct FaceDescription{F,S,Q,G,B,FB}
     field::F
+    scheme::S
+    flux::Q
+    grad::G
     bcs::B
     buffer::FB
 end
@@ -144,6 +147,13 @@ struct DivDescription{F,R}
     flux::F
     result::R
 end
+Fields._named(::GradDescription{Symbol}) = true
+Fields.field_names(d::GradDescription{Symbol}) = (d.field,)
+struct TractionDescription
+    velocity::Symbol
+end
+Fields._named(::TractionDescription) = true
+Fields.field_names(d::TractionDescription) = (d.velocity,)
 struct NodeDescription{F,B}
     field::F
     buffer::B

@@ -91,10 +91,7 @@ TB.name === :cpu && @testset "T does not depend on the reference of the enthalpy
 end
 
 TB.name === :cpu && @testset "an eddy carries the sensible heat of both phases, not the latent heat" begin
-    kappaf, alphaf, Tf, alphat = (FaceScalarField(SQUARE) for _ ∈ 1:4)
-    fill!(alphaf.values, 0.25); fill!(Tf.values, 1670.0); fill!(alphat.values, 1e-3)
-    MP.turbulent_conductivity!(alphat, (; kappaf, alphaf, Tf, mixture=mixture(METAL, STEEL)))
-    @test all(≈((0.25*7000*700 + 0.75*1500)*1e-3), kappaf.values)
+    @test MP.heat_capacity(mixture(METAL, STEEL), 0.25, 1670.0) ≈ 0.25*7000*700 + 0.75*1500
 end
 
 # NEW SECTION: conduction and melting at rest

@@ -1,27 +1,7 @@
-# NEW SECTION: viscous work
-
 """
-    viscous_work!(Φ, stress, gradU, mdotf)
+    viscous_work(Uf::FaceView, stress, ∇U)
 
-Viscous work ∇·(τ·U) per cell as Σ_f U_f⋅F_f/V, `F_f` the face flux of `stress` without its sign, the momentum stress term as the
-momentum equation binds it (`bind_term`), and `U_f` upwinded by `mdotf`. Boundary faces take the conditions, the time and the
-face values of the bound gradient `gradU`; slip, symmetry and empty faces do no work.
+The work of the viscous stress `∇⋅(τ⋅U)` as a bound divergence: the force of the momentum's bound term `stress` through each face ([`StressFlux`](@ref))
+times the velocity `Uf` there. Slip, symmetry and empty faces do no work.
 """
-function viscous_work!(Phi::ScalarField, stress, gradU, mdotf)
-    m, Uf, time = mesh(gradU), gradU.buffer, gradU.clock.time
-    (; cells, faces, face_gDiff) = m
-    U, ∇U, z = stress.phi, gradU.result, zero(eltype(faces.area)) # a captured type is not isbits
-    laws = unconnected(gradU.bcs)
-    # through a face between two cells, out of its owner
-    work(face) = stress.sign*((mdotf[face.id] >= z ? U[face.P] : U[face.N])⋅face_flux(stress, face, face_gDiff))
-    pair(side) = side.owning ? work(side.face) : -work(side.face)
-    boundary(f, s, i, j) =
-        something(with_condition((bc, _) -> boundary_work(bc, stress, ∇U, Uf, faces, i, f, time), laws, f), z)
-    surface_sum!((f, s, i, j) -> s*work(OrientedFace(faces, cells, f, Int8(1))), Phi, m; boundary, pair)
-    @. Phi = Phi/cells.volume
-    nothing
-end
-
-# U_f⋅F_f A_f through boundary face f of cell c by the velocity condition of its patch
-@inline boundary_work(bc, stress, ∇U, Uf, faces, c, f, time) = carries_shear(bc) ?
-    (Uf[f]⋅(stress.flux[f]*boundary_stress(bc, stress.phi[c], ∇U[c], faces, f, time)))*faces.area[f] : zero(eltype(faces.area))
+viscous_work(Uf::FaceView, stress, ∇U) = Div(@field(Uf ⋅ $(StressFlux(stress, ∇U))); mesh=mesh(∇U))

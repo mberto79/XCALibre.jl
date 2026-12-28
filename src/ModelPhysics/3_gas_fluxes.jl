@@ -46,10 +46,11 @@ struct PerfectGas{C,T}
     R::T
     T0::T
 end
+Base.broadcastable(gas::PerfectGas) = Ref(gas)
 PerfectGas(T, m::IdealGas) = PerfectGas(in_precision(T, cv(m)), T(_R(m)), _reference(m.cp, zero(T)))
 @inline internal_energy(gas::PerfectGas, T) = integral(gas.cv, gas.T0, T)
 @inline temperature(gas::PerfectGas, e, guess) = inverse_integral(gas.cv, gas.T0, e, guess)
-@inline heat_ratio((; cv, R)::PerfectGas, T) = 1 + R/oftype(T, value_at(cv, (T,), 1))
+@inline heat_ratio((; cv, R)::PerfectGas, T) = 1 + R/value_at(cv, T)
 @inline density(gas::PerfectGas, p, T) = p/(gas.R*T)
 @inline sound_speed(gas::PerfectGas, T) = sqrt(heat_ratio(gas, T)*gas.R*T)
 
@@ -66,6 +67,7 @@ end
 
 # velocity, pressure and temperature of the conserved state (ρ, ρU, ρE); an expansion leaves at least a tenth of the temperature
 # `T` before it, so that the state stays one of a gas
+@inline primitive(gas, W::Tuple, T) = primitive(gas, W..., T)
 @inline function primitive(gas, ρ, ρU, ρE, T)
     U = ρU/ρ
     e = max(ρE/ρ - U⋅U/2, internal_energy(gas, T/10))

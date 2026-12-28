@@ -575,8 +575,10 @@ function update_mixture_properties!(model, alpha_fluxf, mdotf, rhoPhi, nueff, mu
 end
 
 # ρ₁ϕ₁ + ρ₂ϕ₂ of the fluxes that moved alpha, so that rho and rho*U are carried by one mass flux
-phase_mass_flux!(rhoPhi, alpha_fluxf, mdotf, rho1_val, rho2_val) =
-    @. rhoPhi.values = alpha_fluxf.values * (rho1_val - rho2_val) + mdotf.values * rho2_val
+function phase_mass_flux!(rhoPhi, alpha_fluxf, mdotf, rho1_val, rho2_val)
+    ρ1, ρ2 = convert.(eltype(rhoPhi.values), (rho1_val, rho2_val))
+    @. rhoPhi.values = alpha_fluxf.values * (ρ1 - ρ2) + mdotf.values * ρ2
+end
 
 
 
@@ -741,7 +743,7 @@ end
 
     face_grad = area * pressure_jump(p_rgh, p_rghf, ownerCells, i) / delta
 
-    ∇p_rghf_deconstructed[i] = (phi_gf[i] - (face_grad * rDf[i])) / (rDf[i] + eps())
+    ∇p_rghf_deconstructed[i] = (phi_gf[i] - (face_grad * rDf[i])) / (rDf[i] + eps(typeof(rDf[i])))
 end
 
 """

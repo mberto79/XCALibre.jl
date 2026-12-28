@@ -2,49 +2,12 @@ export @maths, @cells, @faces
 
 # NEW SECTION: the macro
 
-"""
-    @maths function update!((; k, U, nut, sigma)::MyModel)
-        ...
-    end
-
-A function of a model, algorithm or monitor written as its maths. The signature names what it uses: its fields and parameters, any field of the region, `Δt`, `time`, and the
-geometry `centre`, `volume` of the cells and `centre`, `normal`, `area`, `delta` of the faces.
-
-- `S = 2*magsqr(symm(grad(U)))` names a formula: that of the present fields wherever it is read, as in a book.
-- `nut .= k/omega` stores its values in a field.
-- `solve!(Time(k) + Divergence(phif, k) - Laplacian(nu + nut, k) == P - ε)` solves an equation as it is written.
-- `f.(k, omega)` applies a function of numbers of your own at each point; arithmetic and the usual functions need no dot.
-
-`self` is the bound component. A formula is current whenever it is read: nothing is refreshed or ordered by hand. What is expensive is kept and made again only when what
-it reads changed. For what a formula does not say (several results from one pass) there are the loops [`@cells`](@ref) and [`@faces`](@ref).
-"""
-macro maths(ex)
-    ex isa Expr && ex.head ∈ (:function, :(=)) && ex.args[1] isa Expr || error("@maths marks a function")
-    sig, body = ex.args
-    params = nothing
-    sig.head === :where && ((sig, params) = (sig.args[1], sig.args[2:end]))
-    sig.head === :call || error("@maths marks a function with a name")
-    f, args = sig.args[1], sig.args[2:end]
-    options = !isempty(args) && args[1] isa Expr && args[1].head === :parameters ? [popfirst!(args)] : []
-    isempty(args) && error("a function marked @maths takes a component")
-    own = popfirst!(args)
-    own isa Expr && own.head === :(::) && length(own.args) == 2 && own.args[1] isa Expr && own.args[1].head === :tuple ||
-        error("the first argument of a function marked @maths is `(; names...)::MyComponent`")
-    names = Symbol[_plain_name(n) for n ∈ (isempty(own.args[1].args) ? [] : own.args[1].args[1].args)]
-    T = own.args[2]
+function ModelFramework.of_fields((; f, args, options, names, T, body))
     self = :self
     unpacked = (:($n = $(value_of)($self, $(Val(n)))) for n ∈ names if n !== :self)
-    head = Expr(:call, f, options..., :($self::$(ModelFramework.Bound){<:$T}), args...)
-    isnothing(params) || (head = Expr(:where, head, params...))
     C = Context(self, names)
-    esc(quote
-        Base.@__doc__ $(Expr(:function, head, Expr(:block, __source__, unpacked..., _statement(body, C, true))))
-        push!($SIGNATURES, ($f, $(isnothing(params) ? T : Expr(:where, T, params...)), $(Tuple(names))))
-        $f
-    end)
+    Expr(:call, f, options..., :($self::$(ModelFramework.Bound){<:$T}), args...), Expr(:block, unpacked..., _statement(body, C, true))
 end
-_plain_name(n::Symbol) = n
-_plain_name(n) = error("a name of the signature stands alone, `(; k, omega)::MyModel`: got `$n`")
 struct Context
     self::Symbol
     names::Vector{Symbol}
@@ -107,7 +70,9 @@ function command(self, f::F, args...; kw...) where F
     foreach(x -> x isa AbstractField && isnothing(maker(x)) && wrote!(x; ghosts=false), args)
     y
 end
-_reads_on(f) = any(((g, _, _),) -> g === f, SIGNATURES)
+# found once for each function, again when a simulation is built
+const READS_ON = IdDict{Any,Bool}()
+_reads_on(f) = RECORDING[] ? (READS_ON[f] = any(s -> first(s) === f, signatures())) : get(READS_ON, f, false)
 # the fields of the region that are made from others, current for a function that reads them as they are
 all_current!(r) = foreach(φ -> current!(maker(φ)), values(r.fields))
 

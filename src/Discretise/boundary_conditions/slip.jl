@@ -22,5 +22,5 @@ end
 
 Slip(name::Symbol) = Slip(name, 0)
 
-@inline boundary_law(bc::Slip, face, data, step) = Tangential()
+@maths boundary_law(::Slip) = Tangential()
 carries_shear(::Slip) = false

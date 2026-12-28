@@ -447,8 +447,7 @@ XCALibre.ModelFramework.lagged(f::Follower) = f.meant ? (:phi,) : ()
 @maths XCALibre.ModelFramework.update!((; psi, phi)::Follower) = solve!(Time(psi) - Laplacian(1.0, psi) == phi)
 # a source of what a field reads: phi, which a scoped field reads under its scope
 struct Feed <: AbstractSource end
-XCALibre.ModelFramework.dependencies(::Type{Feed}) = (phi=:phi,)
-@inline XCALibre.ModelFramework.source(::Feed, cell, data, step) = (data.phi[cell], 0.0)
+@maths XCALibre.ModelFramework.source((; phi)::Feed) = phi
 struct Counter <: AbstractModel end
 XCALibre.ModelFramework.fields(::Counter) = (count=FieldSpec(ScalarField; solved=false),)
 XCALibre.ModelFramework.update!(m::Bound{Counter}) = (m.count.values .+= 1; nothing)
@@ -461,8 +460,7 @@ struct Ramp <: AbstractModel end
 struct RampCount{P} <: AbstractBoundary
     patch::P
 end
-XCALibre.dependencies(::Type{<:RampCount}) = (n=:n,)
-XCALibre.boundary_law(::RampCount, face, data, step) = Value(data.n)
+@maths XCALibre.boundary_law((; n)::RampCount) = Value(n)
 XCALibre.ModelFramework.fields(::Ramp) = (phi=FieldSpec(ScalarField; solved=false), n=ScalarSpec())
 @maths function XCALibre.ModelFramework.update!((; phi, n)::Ramp)
     n .+= 1
@@ -480,14 +478,14 @@ if TB.name === :cpu
         sim6(model, config; time=Steady(iterations=6, stop_when=Converged(1e-12))) = Simulation(model, config; time, output=nothing)
         wrong = case((Follower(), DiffusionDecay(1.0, 1.0), Every(3, Counter())))
         sim = @test_logs (:warn, r"Follower reads `phi`, which DiffusionDecay solves later") match_mode=:any sim6(wrong...)
-        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        @test only(describe(sim).update_order[1].reads).pass == "previous pass"
         @test describe(sim).update_order[2].model == "DiffusionDecay"
         cd(() -> run!(sim), mktempdir())
         @test sim.clock.step ≥ 3 && all(==(sim.clock.step ÷ 3), sim.region.models.models[3].count.values)
         sim = @test_logs min_level=Base.CoreLogging.Warn sim6(case((Follower(true), DiffusionDecay(1.0, 1.0)))...)
-        @test describe(sim).update_order[1].reads[1].pass == "previous pass"
+        @test only(describe(sim).update_order[1].reads).pass == "previous pass"
         sim = @test_logs min_level=Base.CoreLogging.Warn sim6(case((DiffusionDecay(1.0, 1.0), Follower()))...)
-        @test describe(sim).update_order[2].reads[1].pass == "this pass"
+        @test only(describe(sim).update_order[2].reads).pass == "this pass"
         model, config = case((DiffusionDecay(1.0, 1.0), Every(2, Follower())))
         @test_throws r"Every\(2, Follower\): its equations have a time derivative" sim6(model, config; time=Transient(dt=1.0, iterations=6))
     end
@@ -508,7 +506,7 @@ if TB.name === :cpu
         @test XCALibre.ModelFramework.scoped_name(At(BeforeFlow(), follower), :phi) === :phi_a
         fed(equation) = XCALibre.ModelFramework._scoped_source(follower, equation, Feed()) # reads phi
         @test fed(:psi) === Feed()
-        @test_throws "give a ProportionalTo" fed(:T)
+        @test_throws "give a formula" fed(:T)
         nested = run((Scoped(:b, Scoped(:a, DiffusionDecay(1.0, 1.0))),), (:phi_a_b,))
         @test plain.region.fields[:phi].values == nested.region.fields[:phi_a_b].values
         sim = sim3(case((At(BeforeFlow(), Counter()),), ())...)
@@ -585,7 +583,7 @@ end
 end
 
 struct Generation <: AbstractSource end
-@inline XCALibre.ModelFramework.source(::Generation, cell, data, step) = (2.0, -5.0)
+@maths XCALibre.ModelFramework.source(::Generation) = (2.0, -5.0)
 is_distributed(TB) || @testset "alpha source: Su + Sp α, implicit in Sp; continuity goes to p_rgh" begin
     model, config, kw = multiphase(TB; iterations=1, gravity=[0.0, 0.0, 0.0], sigma=0.0, alpha=(x, y, z) -> 0.4)
     model = Physics(model.flow, model.material, model.turbulence, model.energy,

@@ -317,9 +317,8 @@ struct Recorder{B} <: AbstractMonitor
     Q::Base.RefValue{Any}
     samples::Vector{Any}
 end
-dependencies(::Recorder) = (:U, :p)
-update!((; params, region, U, p)::Bound{<:Recorder}) = ((; tb, Q, samples) = params; m = region.domain; push!(samples,
-    (host_cells(tb, m, U), gather_cells(tb, m, p), gather_cells(tb, m, Q[]))))
+@maths update!((; tb, Q, samples, U, p, self)::Recorder) = record!(samples, tb, self.region.domain, U, p, Q)
+record!(samples, tb, m, U, p, Q) = push!(samples, (host_cells(tb, m, U), gather_cells(tb, m, p), gather_cells(tb, m, Q[])))
 
 function pp_run(tb)
     m = backend_mesh(tb, PP_MESH)

@@ -1,4 +1,4 @@
-export check_bc, dependencies, other_side, on_patch, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value, law_reads_data
+export check_bc, other_side, on_patch, prepare!, face_array, patch_data, bind_data, cell_source, cell_constraint, cell_value
 
 # NEW SECTION: the contract of a boundary condition
 
@@ -6,8 +6,8 @@ export check_bc, dependencies, other_side, on_patch, prepare!, face_array, patch
     check_bc(bc)
 
 Checks the required part of the boundary-condition contract, as bind does: a field `patch` (the patch name,
-swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`, unless `connects(bc)`. Optional, with documented
-defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `fields(bc, patch)`,
+swapped at bind for the patch) and a law, `@maths boundary_law((; ...)::MyBC) = response`, unless `connects(bc)`. Optional, with documented
+defaults: a field `value` (in the element type of its field after `specialise`), `fields(bc, patch)`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
 `kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
 `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
@@ -17,15 +17,15 @@ function check_bc(bc::AbstractBoundary)
     hasfield(B, :patch) || throw(ArgumentError("$(nameof(B)) has no field `patch`: a boundary condition is " *
         "`struct $(nameof(B)){P,V} <: AbstractBoundary; patch::P; value::V; end` (docs/templates/bc_template.jl)"))
     # a law may dispatch on the value type, which specialise sets after bind
-    connects(bc) || !isempty(methods(boundary_law, Tuple{Base.typename(B).wrapper,Any,Any,Any})) || throw(MissingMethodError(:boundary_law, B,
-        "Define `boundary_law(bc::$(nameof(B)), face, data, step)` returning a response (`Value`, `Gradient`, " *
+    connects(bc) || !isempty(methods(boundary_law, Tuple{Base.typename(B).wrapper,Any})) || throw(MissingMethodError(:boundary_law, B,
+        "Define `@maths boundary_law((; names...)::$(nameof(B))) = response`, a response (`Value`, `Gradient`, " *
         "`Mixed`, `DiffusiveFlux`, `Tangential` or `LaggedValue`); see docs/templates/bc_template.jl."))
     nothing
 end
 
-contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, fields, prepare!, begin_step!,
+contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(fields, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
-    normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
+    normal_gradient, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
 
 # per-cell sums and counts shared by the cell hooks of one field's BCs
 struct CellGather{S}
@@ -34,97 +34,102 @@ struct CellGather{S}
 end
 Adapt.@adapt_structure CellGather
 
-# NEW SECTION: dependencies and hooks of a boundary condition
-
-"""
-    dependencies(bc)
-
-The fields the law and hooks of `bc` read, as `(name = :field, ...)` or `(:field, ...)`. Bind resolves them
-by field name into the `data` that `boundary_law`, `prepare!` and the cell hooks receive. Define it on the
-type (or the instance); default none. A BC whose law reads its data is applied in launches of its own; one whose data
-only its cell hooks read defines `law_reads_data(::Type{<:MyBC}) = false` and stays in the shared kernel.
-"""
-dependencies(::Type{<:AbstractBoundary}) = ()
+# NEW SECTION: what a boundary condition reads beside the fields of its region, and keeps
 
 """
     other_side(name; interface=nothing)
 
-In the `dependencies` of a boundary condition on a patch of an `Interface`, `(T_other = other_side(:T),)`: the values of
-the field `name` on the other side, at the faces of the patch, `data.T_other[face.patch_index]`. They are those of the
-last pass of the other region. On a patch of several interfaces, `interface` names one.
+A parameter of a boundary condition on a patch of an `Interface`, `Follows(patch) = Follows(patch, other_side(:T))`: in its law it stands for the
+value of the field `name` on the other side of the face, that of the last pass of the other region. On a patch of several interfaces, `interface` names one.
 """
-other_side(name::Symbol; interface=nothing) = OtherSide(name, interface)
-struct OtherSide
-    field::Symbol
-    interface::Union{Nothing,Symbol}
-end
+other_side(name::Symbol; interface=nothing) = OtherSide{name,interface}()
+struct OtherSide{field,interface} <: Reference end
 
 """
     on_patch(name; optional=false)
 
-In the `dependencies` of a boundary condition, `(q = on_patch(:q_rad),)`: the face data `name` that a component of the
-simulation owns on the patch (`PatchFieldSpec`), at a face `data.q[face.patch_index]`. Where none gives it: an error, or with `optional` `data.q === nothing`.
+A parameter of a boundary condition, `Heated(patch) = Heated(patch, on_patch(:q_rad))`: in its law it stands for the value at the face of the data `name` that a component of
+the simulation owns on the patch (`PatchFieldSpec`). Where none gives it: an error, or with `optional` it is `nothing`.
 """
-on_patch(name::Symbol; optional=false) = OnPatch(name, optional)
-struct OnPatch
-    name::Symbol
-    optional::Bool
+on_patch(name::Symbol; optional=false) = OnPatch{name,optional}()
+struct OnPatch{name,optional} <: Reference end
+
+# the values of a field at the faces of a patch
+struct PatchValues{F}
+    field::F
 end
+Adapt.@adapt_structure PatchValues
+@inline there(x::PatchValues, here::Here) = @inbounds x.field[here.face.patch_index]
 
 """
     fields(bc, patch)
 
 The values a boundary condition keeps on its patch, by name: `(height=face_array(patch),)`, `(X=FeatureBuffer(patch, names),)`. They are made once
-and are part of the `data` of its law; its `prepare!` fills them. Default none.
+and named in its functions as its parameters are; its `prepare!` fills them. Default none.
 """
 fields(bc::AbstractBoundary, patch) = (;)
 
 """
-    prepare!(bc, patch, data, clock)
+    @maths prepare!((; names...)::MyBC) = ...
 
-Fills the values `bc` keeps (`fields(bc, patch)`) on its whole patch, outside kernels: at start-up, after a restart,
-and on every outer pass after the models' `BeforeFlow()` update. Default: nothing.
+Fills the values a condition keeps (`fields(bc, patch)`) on its whole patch: at start-up, after a restart, and on every outer pass after the models'
+`BeforeFlow()` update. Each name of the signature stands for the array over the faces of the patch: what it keeps, `centre`, `normal`, `area`; a parameter, a field of the region and `time` as
+they are. The body is plain Julia. Default: nothing.
+
+# Example
+    @maths prepare!((; X, Ux, network)::LearnedInlet) = (pack!(X); Ux .= vec(network(X.data)))
 """
-prepare!(bc::AbstractBoundary, patch, data, clock) = nothing
+prepare!(bc::AbstractBoundary, there) = nothing
+# the whole patch, where the names of `prepare!` stand for arrays
+struct WholePatch{P,D,T}
+    patch::P
+    data::D
+    time::T
+end
+@inline given(f::Function, ::WholePatch) = f
+@inline there(x, ::WholePatch) = x
+place(w::WholePatch, ::Val{S}) where S = S === :time ? w.time : S === :patch ? w.patch : S === :faces ? w.patch.faces :
+    S ∈ (:centre, :normal, :area) ? getproperty(w.patch, Symbol(S, :s)) : _names_nothing(S)
 
 # whether `bc` holds values beside fields, of its `prepare!`, a component or another region: written before each pass
-prepares(bc) = which(prepare!, Tuple{typeof(bc),Any,Any,Any}) !== which(prepare!, Tuple{AbstractBoundary,Any,Any,Any}) || _holds_array(patch_data(bc))
+prepares(bc) = which(prepare!, Tuple{typeof(bc),Any}) !== which(prepare!, Tuple{AbstractBoundary,Any}) || _holds_array(patch_data(bc))
 _holds_array(x::AbstractArray) = !(x isa Union{StaticArray,AbstractRange})
 _holds_array(::Union{AbstractField,CellGather,Nothing}) = false
 _holds_array(xs::Union{Tuple,NamedTuple}) = any(_holds_array, values(xs))
+_holds_array(::PatchValues) = true
 _holds_array(x) = false
 
 # start of a time step, for a BC with state of its own; checkpoint_state/restore_state! keep that state
 begin_step!(bc::AbstractBoundary, clock) = nothing
 
 """
-    cell_source(bc, term, face, data)
+    @maths cell_source((; names...)::MyBC, ::Production) = value
 
-An optional method: the value of the source `term` in the cell of `face`, dispatched on the role of the source (`::Production`); the framework averages it
+An optional method, written as a law: the value of a source in the cell of the face, by the role of the source; the framework averages it
 over the cell's faces with this hook and writes it into the source field before assembly.
 """
 function cell_source end
 
 """
-    cell_constraint(bc, face, data)
+    @maths cell_constraint((; names...)::MyBC) = value
 
-An optional method: the value the cell of `face` is fixed to; after relaxation the framework replaces the cell's
+An optional method, written as a law: the value the cell of the face is fixed to; after relaxation the framework replaces the cell's
 matrix row by it, averaged over the cell's faces with this hook.
 """
 function cell_constraint end
 
 """
-    cell_value(bc, face, data)
+    @maths cell_value((; names...)::MyBC) = value
 
-An optional method: the value of the field in the cell of `face`, or `nothing` for a face that sets none; the model that computes the
+An optional method, written as a law: the value of the field in the cell of the face, or `nothing` for a face that sets none; the model that computes the
 field averages it over the cell's faces with this hook (`cell_values!`).
 """
 function cell_value end
 
-has_cell_source(bc) = !isempty(methods(cell_source, Tuple{typeof(bc),AbstractSourceTerm,Any,Any}))
-has_cell_source(bc, term) = hasmethod(cell_source, Tuple{typeof(bc),term,Any,Any})
-has_cell_constraint(bc) = hasmethod(cell_constraint, Tuple{typeof(bc),Any,Any})
-has_cell_value(bc) = hasmethod(cell_value, Tuple{typeof(bc),Any,Any})
+has_cell_source(bc) = !isempty(methods(cell_source, Tuple{typeof(bc),AbstractSourceTerm,Any}))
+has_cell_source(bc, term) = hasmethod(cell_source, Tuple{typeof(bc),term,Any})
+has_cell_constraint(bc) = hasmethod(cell_constraint, Tuple{typeof(bc),Any})
+has_cell_value(bc) = hasmethod(cell_value, Tuple{typeof(bc),Any})
 has_cell_hook(bc) = has_cell_source(bc) || has_cell_constraint(bc) || has_cell_value(bc)
 
 # NEW SECTION: the patch seen by fields and prepare!
@@ -200,8 +205,33 @@ feature_rows(known::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a 
 CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backend(mesh.boundary_cellsID),
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
-# each field's BCs with their data: dependencies resolved by field name (scoped as the model of `models` that owns the
-# field), the values it keeps and the cell gather; `sides` those of the interfaces on the region
+# the names the functions marked @maths of `x`, a condition or an interface law, and of its parts use; `side`: only those of that side
+function names_used(x, side=nothing, functions=nothing)
+    used = Symbol[]
+    here = [s for s ∈ ModelFramework.signatures() if last(s) && _takes(s, x, side) && (isnothing(functions) || first(s) ∈ functions)]
+    for (f, S, names) ∈ here # of several methods of a function, the one it would call
+        any(((g, R, _),) -> g === f && R !== S && R <: S, here) || append!(used, names)
+    end
+    foreach(p -> append!(used, names_used(p)), parts_of(x))
+    unique!(used)
+end
+_takes((f, S, _), x, ::Nothing) = typeof(x) <: ModelFramework.component_type(S)
+_takes((f, S, _), x, side) = Tuple{typeof(x),typeof(side)} <: S || Tuple{typeof(x)} <: S
+parts_of(x) = [getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))]
+_is_part(x) = !(x isa Union{Number,Symbol,AbstractArray,Function,Nothing,Reference,Val,Type,AbstractString,Tuple,NamedTuple}) && isstructtype(typeof(x))
+
+# what a condition reads: fields of its region by name, and what its parameters refer to
+function reads_of(bc, known, side=nothing, x=bc)
+    own = fieldnames(typeof(x))
+    names = filter(n -> n ∉ (:self, :here, :patch, :faces, :other, PLACE_NAMES...) && (n ∉ own || isnothing(getfield(x, n)) && haskey(known, n)), names_used(x, side))
+    parts = Iterators.flatten((parts_of(x),))
+    inside = [n for p ∈ parts for n ∈ fieldnames(typeof(p)) if !isnothing(getfield(p, n))] # parameters of its parts
+    refs = [n => getfield(x, n) for n ∈ own if getfield(x, n) isa Reference]
+    (; (n => n for n ∈ names if n ∉ inside || haskey(known, n))..., refs...)
+end
+
+# each field's BCs with what they read (by the names of the region, scoped as the model of `models` that owns the
+# field), the values they keep and the cell gather; `sides` those of the interfaces on the region
 bind_data(bcs::NamedTuple, known::NamedTuple, mesh, models=nothing; sides=()) =
     NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], known, mesh, k, field_owner(models, k), sides), keys(bcs)))
 function _bind_data(bcs::Tuple, known, mesh, name, owner, sides)
@@ -210,54 +240,53 @@ function _bind_data(bcs::Tuple, known, mesh, name, owner, sides)
 end
 _bind_data(bcs, known, mesh, name, owner, sides) = bcs
 
-# a dependency of a BC: a field of its region, or the values of one across an interface
+# what a condition reads: a field of its region, the values of one across an interface, those of a component
 function resolve(f, known, sides, bc, mesh, label)
-    haskey(known, f) || throw(ArgumentError("$label reads `$f`, not a field of the region; its fields are " *
+    haskey(known, f) || throw(ArgumentError("$label reads `$f`, which is no parameter of it and no field of the region; its fields are " *
         join(keys(known), ", ")))
     known[f]
 end
-resolve(d::OtherSide, known, sides, bc, mesh, label) = received!(sides, d, bc, mesh, label)
+resolve(d::OtherSide, known, sides, bc, mesh, label) = PatchValues(received!(sides, d, bc, mesh, label))
 resolve(d::OnPatch, known, sides, bc, mesh, label) = patch_values!(sides, d, bc, label)
 function received! end
 function patch_values! end
 
+condition_reads(bc, known) = reads_of(bc, known)
 function _bind_data(bc, known, mesh, name, owner, sides, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
-    deps = map(d -> scoped_name(owner, d), reads(bc))
     storage = map(s -> bind_storage(s, known, owner), fields(bc, PatchView(mesh, bc)))
+    deps = map(d -> d isa Symbol ? scoped_name(owner, d) : d, Base.structdiff(condition_reads(bc, known), storage))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"
-    clash = intersect(keys(deps), keys(storage))
-    isempty(clash) || throw(ArgumentError("$label: `fields` has $(join(clash, ", ")), also names of its dependencies"))
     data = merge(map(d -> resolve(d, known, sides, bc, mesh, label), deps), storage, hooks)
-    @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces))
+    @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces), Val(law_reads(bc, data)))
+end
+# whether the law itself reads any of it, or its functions of the cells alone
+function law_reads(bc, data)
+    names = names_used(bc, nothing, (boundary_law,))
+    :here ∈ names || any(n -> haskey(data, n), names) || !any(((f, S, _),) -> f === boundary_law && typeof(bc) <: ModelFramework.component_type(S), ModelFramework.signatures())
 end
 
 # a BC that reads data must have been through bind_data (a Region does it); checked when an equation,
 # gradient or face view binds its BCs
 function check_bound(bc, mesh, name)
     p = bc.patch
-    p isa BoundPatch && p.data === nothing && _needs_data(bc) || return nothing
-    what = isempty(dependencies(bc)) ? "the values of `fields(bc, patch)`" : join(("`$f`" for f ∈ values(reads(bc))), ", ")
+    p isa BoundPatch && p.data === nothing || return nothing
+    reads = keys(condition_reads(bc, (;)))
+    isempty(reads) && !has_cell_hook(bc) && which(fields, Tuple{typeof(bc),Any}) === which(fields, Tuple{AbstractBoundary,Any}) && return nothing
+    what = isempty(reads) ? "the values of `fields(bc, patch)`" : join(("`$f`" for f ∈ reads), ", ")
     throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name` " *
         "reads $what, which a Region (a Simulation) binds by field name; bind the BCs with `bind_data(bcs, fields, mesh)` outside one"))
 end
-_needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
-    which(fields, Tuple{typeof(bc),Any}) !== which(fields, Tuple{AbstractBoundary,Any})
 
 # a BC whose law reads its data is applied in launches of its own; the others share one kernel, without their data
 # (read by the cell hooks only), so its arguments do not grow
-law_reads_data(::Type{<:AbstractBoundary}) = true
-law_reads_data(bc) = law_reads_data(typeof(bc))
-depends(bc) = !(patch_data(bc) isa Nothing) && law_reads_data(bc)
+depends(bc) = _bound(bc, bc.patch).law isa Val{true}
 shared(bcs::Tuple) = map(_law_view, filter(bc -> !depends(bc), unconnected(bcs)))
 dependent(bcs::Tuple) = filter(depends, unconnected(bcs))
-@inline _law_view(bc) = patch_data(bc) isa Nothing ? _unbound(bc) : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
-# the type-level part of check_bound, at every launch: free for a BC without dependencies
-@inline _unbound(bc) = isempty(dependencies(bc)) ? bc : throw(ArgumentError(
-    "$(nameof(typeof(bc))) on patch $(patch_index(bc)) reads fields it was not bound to; see `bind_data`"))
+@inline _law_view(bc) = patch_data(bc) isa Nothing ? bc : (@set bc.patch = BoundPatch(patch_index(bc), patch_faces(bc)))
 
 patch_cell_table(bc) = _bound(bc, bc.patch).cells
 
@@ -277,7 +306,7 @@ for_boundaries(f, bcs::NamedTuple) = foreach(field -> foreach(f, field), values(
 for_boundaries(f, bcs) = nothing
 
 prepare_boundaries!(bcs, mesh, clock) = for_boundaries(bc -> _prepare!(bc, mesh, clock), bcs)
-_prepare!(bc, mesh, clock) = bc.patch isa BoundPatch ? prepare!(bc, PatchView(mesh, bc), patch_data(bc), clock) : nothing
+_prepare!(bc, mesh, clock) = bc.patch isa BoundPatch ? prepare!(bc, WholePatch(PatchView(mesh, bc), patch_data(bc), clock.time)) : nothing
 begin_boundaries_step!(bcs, clock) = for_boundaries(bc -> begin_step!(bc, clock), bcs)
 
 # the states of the BCs in field and BC order, `nothing` when no BC has one
@@ -296,9 +325,9 @@ end
 Adapt.@adapt_structure SourceHook
 struct ConstraintHook end
 struct ValueHook end
-@inline cell_hook(h::SourceHook, bc, face, data) = cell_source(bc, h.term, face, data)
-@inline cell_hook(::ConstraintHook, bc, face, data) = cell_constraint(bc, face, data)
-@inline cell_hook(::ValueHook, bc, face, data) = cell_value(bc, face, data)
+@inline cell_hook(h::SourceHook, bc, here) = cell_source(bc, h.term, here)
+@inline cell_hook(::ConstraintHook, bc, here) = cell_constraint(bc, here)
+@inline cell_hook(::ValueHook, bc, here) = cell_value(bc, here)
 # a BC has a hook only with a gather in its data, so BCs without data skip the method lookup
 has_hook(h::SourceHook, bc) = _gathers(patch_data(bc)) && has_cell_source(bc, typeof(h.term))
 has_hook(::ConstraintHook, bc) = _gathers(patch_data(bc)) && has_cell_constraint(bc)
@@ -342,7 +371,7 @@ end
         start = first(patch_faces(bc))
         for k ∈ table.ranges[j]
             fID = table.faces[k]
-            v = cell_hook(hook, bc, BoundaryFace(faces, fID, cID, fID - start + 1), patch_data(bc))
+            v = cell_hook(hook, bc, Here(BoundaryFace(faces, fID, cID, fID - start + 1), patch_data(bc), nothing))
             if v !== nothing
                 sums[cID] += v
                 counts[cID] += one(eltype(counts))
@@ -370,7 +399,7 @@ end
 function check_cell_sources(bcs::Tuple, sources, mesh, name)
     for bc ∈ bcs
         has_cell_source(bc) && !any(s -> has_cell_source(bc, typeof(s)), sources) || continue
-        role = nameof(Base.unwrap_unionall(first(methods(cell_source, Tuple{typeof(bc),Any,Any,Any})).sig.parameters[3]))
+        role = nameof(Base.unwrap_unionall(first(methods(cell_source, Tuple{typeof(bc),Any,Any})).sig.parameters[3]))
         throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(bc.patch, get_boundaries(mesh.boundaries)))) sets the $role source " *
             "of `$name` in its cells, but the equation of `$name` has none. Fix: write `== $role(S)` in place of `== Source(S)`"))
     end

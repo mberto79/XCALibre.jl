@@ -30,5 +30,6 @@ include("ModelFramework_2_access_functions.jl")
 include("ModelFramework_3_checkpoint.jl")
 include("ModelFramework_4_models.jl")
 include("ModelFramework_5_components.jl")
+include("ModelFramework_6_maths.jl")
 
 end

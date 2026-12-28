@@ -100,14 +100,14 @@ component gives on the patch (`SurfaceRadiation`).
 struct ExternalWall{P,V,X,S} <: AbstractBoundary
     patch::P
     value::V # the Surroundings
-    extra_flux::X # the name in a Val
+    extra_flux::X # that of a component
     own::S # how the region conducts, set when the condition binds
 end
 function ExternalWall(patch::Symbol; h=0.0, T_inf=nothing, emissivity=0.0, T_rad=T_inf, extra_flux=nothing)
     h >= zero(h) && 0 <= emissivity <= 1 || throw(ArgumentError("ExternalWall(:$patch): `h` is not negative and `emissivity` between 0 and 1, got $h and $emissivity"))
     iszero(h) || !isnothing(T_inf) || throw(ArgumentError("ExternalWall(:$patch): `h` needs the temperature of the fluid, `T_inf`"))
     iszero(emissivity) || !isnothing(T_rad) || throw(ArgumentError("ExternalWall(:$patch): `emissivity` needs that of the surroundings, `T_rad`"))
-    ExternalWall(patch, Surroundings(h, something(T_inf, InSI(0.0)), emissivity, something(T_rad, InSI(0.0))), _named(extra_flux), nothing)
+    ExternalWall(patch, Surroundings(h, something(T_inf, InSI(0.0)), emissivity, something(T_rad, InSI(0.0))), _given_by(extra_flux), nothing)
 end
 
 struct Surroundings{H,T,E,R}
@@ -124,12 +124,11 @@ convert_value(::Type{E}, (; h, T_inf, emissivity, T_rad)::Surroundings) where E 
     h*(T_inf - T) + εσ*(T_rad - T)*(T_rad + T)*(T_rad^2 + T^2), -h - 4εσ*T^3
 end
 
-dependencies(bc::ExternalWall) = (; conducting_fields(bc.own)..., absorbed_fields(bc.extra_flux)...)
-@inline function boundary_law(bc::ExternalWall, face, data, step)
-    Tc = data.T[face.cell]
+@maths function boundary_law((; T, value, extra_flux, own, here)::ExternalWall)
+    Tc = T
     # from the warmest of what it sees, where Newton falls to the root without overshoot
-    k, T = cell_conductance(bc.own, face, data), max(Tc, bc.value.T_inf, bc.value.T_rad)
-    heat(T) = map(+, heat_at(bc.value, T), absorbed(bc.extra_flux, face, data, T))
+    k, T = cell_conductance(own, here), max(Tc, value.T_inf, value.T_rad)
+    heat(T) = map(+, heat_at(value, T), heat_at(extra_flux, T))
     # the surface temperature that balances the cell and the surroundings, by Newton
     for _ ∈ 1:30
         q, dq = heat(T)
@@ -138,5 +137,5 @@ dependencies(bc::ExternalWall) = (; conducting_fields(bc.own)..., absorbed_field
         abs(ΔT) <= sqrt(eps(T))*T && break
     end
     q, dq = heat(T)
-    heat_exchange(bc.own, face, data, -dq, T, q)
+    heat_exchange(own, -dq, T, q, here)
 end

@@ -25,7 +25,7 @@ LaserRayTracer(; power, spot_radius, position, direction, absorptivity, rays=100
 
 fields(::LaserRayTracer) = (q_laser=FieldSpec(ScalarField; solved=false, predicted=false), escaped_power=ScalarSpec())
 slot(::LaserRayTracer) = AfterPhase()
-sources(::LaserRayTracer, physics) = (T=ProportionalTo(:q_laser),)
+sources(::LaserRayTracer, physics) = (T=@field(:q_laser),)
 # half a spot of travel per step
 function max_dt(m::Bound{<:LaserRayTracer})
     (; position, spot_radius) = m.params

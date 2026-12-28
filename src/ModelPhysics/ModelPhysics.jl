@@ -24,16 +24,16 @@ using XCALibre.Calculate
 using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term, quantity_of
 using XCALibre.Maths
-import XCALibre.Maths: geometry
+import XCALibre.Maths: geometry, _diffusivity
 using XCALibre.Simulate: old, mesh, declared_view
-using XCALibre.Discretise: at_face, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
-import XCALibre.Discretise: specialise, fixes_value, boundary_law, law_reads_data, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux
+using XCALibre.Discretise: at_face, at, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
+import XCALibre.Discretise: specialise, fixes_value, boundary_law, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux, parts_of
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: Increment
 using XCALibre.Discretise: RobinValue, CrossDiffusion, bounded, inlet_outlet
 using XCALibre.Simulate: allgather, values_on_patch, AbstractInterfaceLaw, InterfaceCondition, Side, PortSide
 using XCALibre.Simulate: lookup, field_units
-import XCALibre.Simulate: mass_flux, coupled_fields, boundary_laws, sends, sent, coupled_flux, implicit_exchange, flux_name, flux_scale, bind_side, face_source, maps, needs, starts_from, port_flux, acts_as_wall, receivers
+import XCALibre.Simulate: mass_flux, coupled_fields, sends, sent, coupled_flux, implicit_exchange, flux_name, flux_scale, bind_side, face_source, maps, needs, starts_from, port_flux, acts_as_wall, receivers, acting
 using XCALibre.Calculate: zero_patch_cells!, face_work
 import XCALibre.Calculate: grad!
 using XCALibre.Simulate

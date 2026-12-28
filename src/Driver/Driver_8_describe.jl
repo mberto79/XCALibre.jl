@@ -55,7 +55,7 @@ end
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
 _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(slot(solver.params, m.params)))),
     reads=[(name=n, pass=behind(solver.params, solver.models, i, n) ? "previous pass" : "this pass")
-        for n ∈ read_names(m.params) if !isnothing(lookup(m.region, n))]) for (i, m) ∈ _in_update_order(solver)]
+        for n ∈ read_names(m.params) if !isnothing(lookup(m.region, n)) && n ∉ keys(fields(m.params))]) for (i, m) ∈ _in_update_order(solver)]
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)

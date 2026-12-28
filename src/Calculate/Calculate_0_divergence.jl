@@ -28,7 +28,7 @@ Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
 
 Computes the bound divergence `d` from its face field. There is no halo exchange.
 """
-div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
+div!(d::Div) = (_div!(d.result, d.flux, d.mesh); made!(d.result))
 
 # a face operation reading a divergence first gives its ghost cells their owners' values (div! fills owned cells only)
 read_ghosts!(mesh, d::Div) = exchange!(mesh, d.result)

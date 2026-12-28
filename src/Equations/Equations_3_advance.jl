@@ -121,6 +121,7 @@ function advance!(between, e::Equation; dt=e.clock.dt)
     stats = _advance!(e.method, between, e, dt isa Number ? float_type(mesh(e))(dt) : dt)
     stats = map(r -> (@set r.seconds = device_time(e.unknown) - t0), stats)
     _keep!(e.state, stats)
+    Fields.wrote!(e.unknown)
     length(stats) == 1 ? only(stats) : stats
 end
 _advance!(::LinearSolve, between, e, dt) = throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *

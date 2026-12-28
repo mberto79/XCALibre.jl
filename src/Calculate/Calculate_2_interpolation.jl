@@ -64,6 +64,7 @@ interpolate!(v::FaceView{<:Any,<:ConstantScalar,<:ConstantScalar}) = nothing # o
 function interpolate!((; mesh, result, field, scheme, flux, grad, bcs, clock)::FaceView)
     grad isa Grad && refresh!(grad) # a field given as the gradient is read as it is
     face_values!(mesh, result, field, bcs, clock.time, scheme, flux; grad)
+    made!(result)
 end
 refresh!(v::FaceView) = interpolate!(v)
 

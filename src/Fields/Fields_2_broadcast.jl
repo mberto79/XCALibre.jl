@@ -21,6 +21,7 @@ function _field_broadcast!(dest, bc0)
     foreach_cell(dest) do i
         @inbounds dest[i] = _bceval(bc, i)
     end
+    wrote!(dest)
     dest
 end
 

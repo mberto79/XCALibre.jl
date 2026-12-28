@@ -109,7 +109,7 @@ end
 function grad!(∇φ::Grad, bcs)
     _compute!(∇φ, ∇φ.raw, bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
-    nothing
+    made!(∇φ.result)
 end
 
 _compute!(∇φ, ::Nothing, ::Prefilled) =
@@ -125,7 +125,11 @@ _compute!(∇φ, raw::Grad, bcs) = (refresh!(raw); ∇φ.result .= raw.result)
 Computes `∇φ` before it is read, but for a gradient its owner keeps current ([`kept!`](@ref)). Every reader calls it: an
 equation for the gradients of its terms, a model or a source for those it depends on.
 """
-refresh!(∇φ::Grad) = ∇φ.kept[] ? nothing : grad!(∇φ)
+refresh!(∇φ::Grad) = ∇φ.kept[] ? nothing : (m = Fields.maker(∇φ.result); isnothing(m) ? grad!(∇φ) : current!(m))
+# what a tracked value is made by is made again when what it reads changed (Maths)
+function current! end
+made!(φ) = (Fields.wrote!(φ); m = Fields.maker(φ); isnothing(m) || stamp!(m); nothing)
+function stamp! end
 
 """
     kept!(∇φ::Grad)

@@ -93,7 +93,7 @@ end
 # per region, the fields given: the case's, none (`nothing`) of a snapshot's state is derived again
 _put_fields!(sim, ::Nothing) = [r.region.register.given for r ∈ sim.runs]
 _put_fields!(@nospecialize(sim), s::Snapshot) = map(sim.runs, s.fields) do r, saved
-    foreach(((_, f), (_, a)) -> foreach(copyto!, arrays(f), a), state_fields(r.region), saved)
+    foreach(((_, f), (_, a)) -> (foreach(copyto!, arrays(f), a); Fields.wrote!(f)), state_fields(r.region), saved)
 end
 
 # a snapshot before the first run starts it afresh (start!); any other continues, in this run (started by start_run!,

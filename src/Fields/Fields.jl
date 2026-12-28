@@ -20,5 +20,6 @@ include("Fields_1_kernel_view.jl")
 include("Fields_2_broadcast.jl")
 include("Fields_2_formula.jl")
 include("Fields_3_features.jl")
+include("Fields_4_writes.jl")
 
 end

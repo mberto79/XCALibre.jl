@@ -126,7 +126,10 @@ function begin_step!(tl::TimeLevels, c::Clock, ratio, cold)
     foreach(q -> shift!(q, ratio, α, cold), tl.carried)
     cold || foreach(q -> foreach(copyto!, q.values, q.before), tl.held)
     make_sources!(tl, step, 1)
+    count_writes!(tl)
 end
+# what the levels step was written: the values made from it follow
+count_writes!(tl) = (foreach(q -> Fields.wrote!(first(q.values)), (tl.carried..., tl.held...)); foreach(q -> Fields.wrote!(first(q.result)), tl.results))
 
 # at the end of a step of a midpoint scheme: the rates from the solution, then every quantity advanced to tⁿ⁺¹, what is
 # derived from them, and each held field written there; `step`, from before the clock closed it
@@ -138,7 +141,7 @@ function end_step!(tl::TimeLevels{<:AlphaScheme}, step, c::Clock, w::StepWindow)
     αf = α[2]
     isone(αf) || tl.derive()
     foreach(q -> advance!(q, (1 - αf)*c.dt/w.interval), tl.held) # from the two last solves
-    nothing
+    count_writes!(tl)
 end
 end_step!(tl::TimeLevels{<:MultistageScheme}, step, c::Clock, w::StepWindow) = end_stage!(tl, step, n_stages(tl.scheme))
 
@@ -150,6 +153,7 @@ function next_stage!(tl::TimeLevels, c::Clock, stage)
     end_stage!(tl, step, stage - 1)
     predict!(tl, at[stage - 1]/at[stage])
     make_sources!(tl, step, stage)
+    count_writes!(tl)
 end
 # the rates of `stage`; that of the last, at tⁿ⁺¹, is the first of the next step
 function end_stage!(tl, step, stage)
@@ -164,6 +168,7 @@ predict!(tl, α) = foreach(q -> isnothing(q.start) || advance!(q, α, nothing), 
 function reject_step!(tl::TimeLevels, c::Clock, dt)
     predict!(tl, c.dt/(first_fraction(tl.scheme, StepData(c))*dt))
     foreach(q -> isnothing(q.start) && foreach(copyto!, q.values, map(first, q.levels)), tl.carried)
+    count_writes!(tl)
     isnothing(tl.derive) || tl.derive()
     nothing
 end

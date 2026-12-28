@@ -40,6 +40,7 @@ end
 function finish_solve!(e)
     foreach(b -> apply_bound!(b, e), e.bounds)
     _note_solve!(e.method.relaxation)
+    Fields.wrote!(e.unknown)
 end
 # the values a solve starts from: read by the relaxation, and by the patches of Extrapolated before each pass
 _keep_start!(e) = (_keep_start!(e.method.relaxation, e.unknown); _keep_reference!(e))
@@ -82,6 +83,8 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
+    Fields.wrote!(e.unknown)
+    Fields.wrote!(_nzval(_A(e.eqn)))
     stats
 end
 

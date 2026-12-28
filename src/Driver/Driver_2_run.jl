@@ -398,7 +398,7 @@ function start_derived!(solver, given)
         kept = [φ => copy.(arrays(φ)) for (n, φ) ∈ pairs(m.region.fields) if n ∈ d && n ∈ given]
         !isempty(kept) && length(kept) == length(d) && return false
         derived!(m)
-        foreach(((φ, x),) -> foreach(copyto!, arrays(φ), x), kept)
+        foreach(((φ, x),) -> (foreach(copyto!, arrays(φ), x); Fields.wrote!(φ)), kept)
         isempty(kept) || start!(m) # what follows from the fields given
         !isempty(d)
     end

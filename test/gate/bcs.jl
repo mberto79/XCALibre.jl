@@ -205,7 +205,7 @@ if TB.name === :cpu
 end
 
 # NEW SECTION: bind, the boundary value in the element type of its field
-const NOWHERE = XCALibre.Discretise.Here(nothing, nothing, 0.0)
+const A_FACE = (m = test_mesh_2d(2, 2); XCALibre.Discretise.Here(XCALibre.Discretise.BoundaryFace(m.faces, 1, m.boundary_cellsID[1], 1), nothing, 0.0))
 if TB.name === :cpu
     @testset "specialise to the field element type" begin
         m = test_mesh_2d(2, 2)
@@ -213,10 +213,10 @@ if TB.name === :cpu
         patches(bcs) = Tuple(XCALibre.Discretise.bind_patches(bcs, m))
         su = specialise(patches([Wall(:left), Wall(:right, (1, 0, 0)), Dirichlet(:bottom, 0), Zerogradient(:top)]), U, m, :U)
         @test su[1].value === SVector(0.0, 0.0, 0.0) && su[2].value === SVector(1.0, 0.0, 0.0) && su[3].value === SVector(0.0, 0.0, 0.0)
-        @test boundary_law(su[1], NOWHERE) isa Value
+        @test boundary_law(su[1], A_FACE) isa Value
         @test specialise(su, U, m, :U) === su
         sp = specialise(patches([Wall(:left), Dirichlet(:bottom, 1)]), p, m, :p)
-        @test sp[1].value === 0.0 && sp[2].value === 1.0 && boundary_law(sp[1], NOWHERE) isa Gradient
+        @test sp[1].value === 0.0 && sp[2].value === 1.0 && boundary_law(sp[1], A_FACE) isa Gradient
         message(bcs, φ, name) = try specialise(patches(bcs), φ, m, name); "" catch e; e isa ArgumentError ? e.msg : "" end
         @test occursin("Dirichlet(:bottom) on field `U`", message([Dirichlet(:bottom, 5.0)], U, :U))
         @test occursin("Dirichlet(:left) on field `p`", message([Dirichlet(:left, [1, 0, 0])], p, :p))

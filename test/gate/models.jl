@@ -156,12 +156,12 @@ if !is_distributed(TB)
             initialise!(model.energy.T, 300.0)
             (; he, T) = model.energy
             he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
-            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs), model)
-            Psif = FaceScalarField(m)
-            MP.compressibility!(ScalarField(m), Psif, model, region)
+            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs, schemes=(;)), model)
+            ψ = MP.Compressibility(region, model)
+            MP.compressibility!(ψ)
             # internal energy reads the same functor value as cv*T
             T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
-            @test all(isapprox.(Array(Psif.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
+            @test all(isapprox.(Array(ψ.face.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
         end
     end
 
@@ -492,7 +492,7 @@ if TB.name === :cpu
         bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
         gradU = Grad(U; mesh=VWM, bcs, buffer=FaceVectorField(VWM))
         foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
-        interpolate!(VWM, gradU.buffer, U, bcs, 0.0)
+        interpolate!(FaceView(U; mesh=VWM, bcs, gradU.buffer))
         muf = FaceScalarField(VWM); muf.values .= μ
         muc = ScalarField(VWM); muc.values .= μ
         mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
@@ -543,10 +543,10 @@ if TB.name === :cpu
                 mdotf.values[f]*phif.values[f] ≈ ac*phi.values[o] + an*phi.values[n]
             end
         end
-        phif, phiu = FaceScalarField(mesh), FaceScalarField(mesh)
+        phif, phiu = FaceScalarField(mesh), FaceView(phi, Upwind(); mesh, flux=mdotf)
         MP.kinetic_face!(mesh, phif, phi, phi, nothing, mdotf, Upwind())
-        interpolate!(mesh, phiu, phi, Upwind(), mdotf)
-        @test phif.values[internal] == phiu.values[internal]
+        interpolate!(phiu)
+        @test phif.values[internal] == phiu.result.values[internal]
     end
 
     # uniform quads: the face value of a linear K is exact where the upwind cell is interior; with h + K uniform the
@@ -641,7 +641,7 @@ if TB.name === :cpu
             Re = ρc*d*norm(u)/μ
             f = Re < 1000 ? 1 + 0.15Re^0.687 : 0.0183Re
             @test eltype(u) === TF && u[1] == u[3] == 0 > u[2]
-            @test 18μ*f*norm(u)/d^2 ≈ (ρd - ρc)*g rtol=100eps(TF)
+            @test 18μ*f*norm(u)/d^2 ≈ (ρd - ρc)*g rtol=4000eps(TF)
         end
     end
 

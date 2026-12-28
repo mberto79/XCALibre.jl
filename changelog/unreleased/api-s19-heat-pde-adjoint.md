@@ -23,7 +23,7 @@
 * breaking: The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
 * added: `Sc_t` and `alpha_min` of `DriftFlux`, constants until now.
 * breaking: `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
-* added: `Harmonic()` and `Weighted(w)` interpolation, and `interpolate!(region, φf, φ)` with the conditions of the field.
+* added: `face(φ, scheme; flux, grad)` and `FaceView(φ, scheme; ...)` hold the scheme of their face values, so that `interpolate!(φf)` needs nothing else; `Harmonic()` and `Weighted(w)` interpolation.
 * breaking: `VOFPISO` solves `VOF` flows only; `DriftFluxPISO()` is the algorithm of `DriftFlux` flows and the default there.
 * fixed: The adaptive time step of a `DriftFlux` flow follows its faster phase and the turbulent dispersion; it read the mixture alone, and an interface limit.
 * fixed: The momentum of a `DriftFlux` flow is carried by the mass flux of its two phases, and the stress of the drift has the factor `ρ₁ρ₂/ρ`; its results change.

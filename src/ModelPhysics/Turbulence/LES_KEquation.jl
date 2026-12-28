@@ -32,7 +32,7 @@ function setup(model::KEquation, state)
     μk = Pointwise((ρ, ν, νt) -> ρ*(ν + νt), rhof, nuf, nutf)
     on_geometry!(region, () -> delta!(Δ, m, first(region.numerics.boundaries)))
     k_eqn = Equation(Time(rho, k) + Divergence(mdotf, k) - Laplacian(μk, k) + Si(Dk, k) + Si(divU, k) == Source(Pk); region)
-    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, Δ, ∇U=G, nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 function update!(model::Bound{<:KEquation})

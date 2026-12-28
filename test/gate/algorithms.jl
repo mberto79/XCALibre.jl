@@ -220,7 +220,8 @@ if TB.name === :cpu
         s = Simulation(model, config; kw...).algorithm
         fill!(s.model.flow.alphaf.values, 0.8)
         fill!(s.model.material.rhof.values, 0.8*1000 + 0.2*2500)
-        copyto!(s.Urf.y.values, [f.centre[2] for f ∈ mesh.faces])
+        copyto!(s.Urface.result.y.values, [f.centre[2] for f ∈ mesh.faces])
+        copyto!(s.slip.values, [f.centre[2]*f.normal[2]*f.area for f ∈ mesh.faces])
         XCALibre.Solvers.drift_stress!(s)
         c = 0.8*0.2*1000*2500/(0.8*1000 + 0.2*2500)
         @test s.stress.y.values ≈ [2c*x.centre[2] for x ∈ mesh.cells]

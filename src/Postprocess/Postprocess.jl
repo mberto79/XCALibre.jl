@@ -14,8 +14,8 @@ using XCALibre.Fields
 using XCALibre.Fields: parts, arrays
 using XCALibre.Calculate
 using XCALibre.Discretise
-using XCALibre.Discretise: boundary_stress, patch_face_values!, unconnected
-using XCALibre.Equations: bind!, grad
+using XCALibre.Discretise: boundary_stress, unconnected, patch_faces
+using XCALibre.Equations: bind!, grad, face
 using XCALibre.ModelPhysics
 using XCALibre.ModelPhysics: momentum_density, conserved_flux, AbstractMultiphase
 using XCALibre.Solve

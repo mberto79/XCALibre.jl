@@ -77,6 +77,7 @@ function setup(model::KOmegaLKE, state)
     νω_f = (ν, g, k, ω) -> ν + sigma_omega*g*max(k, 0)/max(ω, ϵ)
     νk_f = (ν, g, k, ω) -> ν + sigma_k*g*max(k, 0)/max(ω, ϵ)
     γb = BoundaryCell(γ, m)
+    klface, ωface = bind!(region, face(kl; buffer=klf)), bind!(region, face(omega; buffer=omegaf))
     νf = FaceScalarField(m) # each diffusivity is interpolated just before its equation is solved
     νkL = bind!(region, face(Pointwise(νkL_f, nu, kl, y); bcs=Pointwise(νkL_f, nuf, klf, BoundaryCell(y, m)), buffer=νf))
     νω = bind!(region, face(Pointwise(νω_f, nu, γ, k, omega); bcs=Pointwise(νω_f, nuf, γb, kf, omegaf), buffer=νf))
@@ -88,8 +89,8 @@ function setup(model::KOmegaLKE, state)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(Pointwise(*, rhof, νω.result), omega) + Si(weighted(Dω), omega)
         - Si(weighted(CD), omega) == Source(weighted(Pω)); region, relaxation=MatrixRelaxation())
     wall_distance!(region, y, model.wall_distance)
-    (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, ∇k, ∇ω, ∇U,
-        nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; kl_eqn, k_eqn, ω_eqn, γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk, klface, ωface, ∇k, ∇ω, ∇U,
+        nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 # laminar kinetic energy production (Medina et al. 2018); its limit 0 at kl = 0 (a laminar start)
@@ -121,14 +122,14 @@ end
 end
 
 function update!(model::Bound{<:KOmegaLKE})
-    (; k, omega, kl, y, omegaf, klf, nu, region, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
+    (; k, omega, kl, y, klface, ωface, nu, kl_eqn, k_eqn, ω_eqn, ∇k, ∇ω) = model
     refresh!(model.∇U)
     (; γ, Pk, divU, η, S2, Ω, normU, ReΛ, νkL, νω, νk) = model
     (; Ccrit, Cmu, Cv) = model.params
     foreach_cell(γ) do i
         @inbounds γ[i] = _γ(nu[i], kl[i], y[i], S2[i], normU[i], ReΛ[i], Ω[i], η, Ccrit)
     end
-    correct_boundaries!(region, klf, kl)
+    boundary_values!(klface)
     interpolate!(νkL)
     solve!(kl_eqn)
 
@@ -140,7 +141,7 @@ function update!(model::Bound{<:KOmegaLKE})
     foreach_cell(Pk) do i
         @inbounds Pk[i] = _Pk(k[i], omega[i], nu[i], γ[i], S2[i], divU[i], Cmu, Cv)
     end
-    correct_boundaries!(region, omegaf, omega) # omega was just solved
+    boundary_values!(ωface) # omega was just solved
     interpolate!(νk)
     solve!(k_eqn)
     eddy_viscosity!(model)

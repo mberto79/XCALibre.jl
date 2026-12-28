@@ -16,13 +16,16 @@ grad(name::Symbol; limited::Bool=true) = GradDescription(name, limited, nothing)
 ModelFramework.registry_name(d::GradDescription{Symbol}) = d.field
 
 """
-    face(φ; bcs=nothing, buffer=nothing)
+    face(φ, scheme=Linear(); flux=nothing, grad=nothing, bcs, buffer=nothing)
 
-Description of the face values of the cell field `φ`. `bind!` returns the bound `FaceView`; `bcs`
-is the field whose boundary conditions apply (`face(Hv; bcs=U)`) or a `Pointwise` expression of face values
-the boundary faces take; without it boundary faces take the cell value. `buffer` is the face field written (a new one if not given).
+Description of the face values of the cell field `φ`, a [`FaceView`](@ref) once bound: `interpolate!(φf)` then fills them. `scheme`: a mean of
+the two cells (`Linear()`, `Harmonic()`, `Weighted(w)`) or a convection scheme for the face flux `flux`, with the bound gradient `grad` where
+it needs one. `bcs`: the field whose boundary conditions apply (`face(Hv; bcs=U)`), those of `φ` if not given, `nothing`, or a `Pointwise` expression or a constant field the
+boundary faces take; boundary faces without a condition take the cell value. `buffer`: the face field written (a new one if not given).
 """
-face(φ::AbstractField; bcs=nothing, buffer=nothing) = FaceDescription(φ, bcs, buffer)
+face(φ::AbstractField, scheme=Linear(); flux=nothing, grad=nothing, bcs=OwnConditions(), buffer=nothing) =
+    FaceDescription(φ, scheme, flux, grad, bcs, buffer)
+struct OwnConditions end # those of the field described, if it has any
 
 """
     node(φ; buffer=nothing)
@@ -64,7 +67,7 @@ function bound_grad(b::Bindings, d::GradDescription)
         (isnothing(raw) ? _buffer(d.buffer) : (;))...)
 end
 function bind!(b::Bindings, d::FaceDescription)
-    get!(() -> FaceView(d.field; b.common..., bcs=_face_bcs(b, d.bcs), _buffer(d.buffer)...), b.cache, _key(b, d))
+    get!(() -> FaceView(d.field, d.scheme; b.common..., d.flux, d.grad, bcs=_face_bcs(b, d.bcs, d.field), _buffer(d.buffer)...), b.cache, _key(b, d))
 end
 bind!(b::Bindings, d::NodeDescription) =
     get!(() -> NodeView(d.field; b.common..., _buffer(d.buffer)...), b.cache, _key(b, d))
@@ -73,9 +76,9 @@ bind!(b::Bindings, d::DivDescription) =
 
 bind!(r::Region, d) = bind!(Bindings(r), d)
 
-_face_bcs(b, ::Nothing) = nothing
-_face_bcs(b, p::Pointwise) = p
-_face_bcs(b, φ) = b.boundaries[_name(b, φ)]
+_face_bcs(b, bcs::Union{Nothing,Pointwise,ConstantScalar,ConstantVector}, φ) = bcs
+_face_bcs(b, other, φ) = b.boundaries[_name(b, other)]
+_face_bcs(b, ::OwnConditions, φ) = (name = _field_name(b, φ); isnothing(name) ? nothing : get(b.boundaries, name, nothing))
 
 _buffer(::Nothing) = (;)
 _buffer(buffer) = (; buffer)
@@ -95,7 +98,7 @@ function _key(b::Bindings, d::GradDescription)
     s = b.schemes[name]
     (Grad, name, typeof(s.gradient), d.limited ? s.limiter : NoLimiter())
 end
-_key(b::Bindings, d::FaceDescription) = (FaceView, d.field, d.bcs)
+_key(b::Bindings, d::FaceDescription) = (FaceView, d.field, d.scheme, d.flux, d.grad, d.bcs, d.buffer)
 _key(b::Bindings, d::DivDescription) = (Div, d.flux, d.result)
 _key(b::Bindings, d::NodeDescription) = (NodeView, d.field)
 

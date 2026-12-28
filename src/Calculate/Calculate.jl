@@ -25,7 +25,7 @@ using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
 using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
     face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, scaled, conductance, to_side, from_across, connects,
-    own_cell, other_cell, _own_face, joins_cells, reconstruct
+    own_cell, other_cell, _own_face, joins_cells, reconstruct, patch_face_values!, patch_faces
 import XCALibre.Discretise: specialise
 using XCALibre.Solve
 using XCALibre.Solve: _index_type

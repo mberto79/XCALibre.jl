@@ -125,8 +125,8 @@ struct SurfaceAverage{W} <: AbstractMonitor
 end
 SurfaceAverage(field::Symbol, patch::Symbol; weight=Area(), schedule...) = Recorded(SurfaceAverage(field, patch, weight); schedule...)
 
-setup(m::SurfaceAverage, (; region)) = _boundary_values(region, m.field)
-row(m::Bound{<:SurfaceAverage}) = _named(_surface_average(m, m.region, m.params.patch, m.params.weight))
+setup(m::SurfaceAverage, (; region)) = (; φf=_boundary_values(region, m.field))
+row(m::Bound{<:SurfaceAverage}) = _named(_surface_average(m.φf, m.region, m.params.patch, m.params.weight))
 row_units(m::Bound{<:SurfaceAverage}) = _units_of(m.region, m.params.field, _named)
 # `name(x)` of a sample value of field `n`, each entry the field's dimension
 _units_of(region, n, name) = (d = field_units(region, n); map(_ -> d, name(_region_field(region, n) isa VectorField ? zero(SVector{3,Float64}) : 0.0)))
@@ -145,23 +145,11 @@ function surface_average(sim, field::Symbol, patch; weight=Area())
     _surface_average(_boundary_values(region, field), region, p, weight)
 end
 
-# the cell field, its face field and conditions: the boundary values are set at each evaluation
-function _boundary_values(region, name::Symbol)
-    φ = _region_field(region, name)
-    (; φ, φf=φ isa VectorField ? FaceVectorField(mesh(region)) : FaceScalarField(mesh(region)),
-        bcs=getproperty(region.numerics.boundaries, name))
-end
+_boundary_values(region, name::Symbol) = bind!(region, face(_region_field(region, name)))
 
-# on `patch` alone, where one of the conditions gives them
-function _set_boundary_values!((; φ, φf, bcs), region, patch)
-    of_patch = filter(bc -> patch_faces(bc) == patch_faces(region, patch), unconnected(bcs))
-    isempty(of_patch) ? interpolate!(mesh(region), φf, φ, bcs, region.clock.time) :
-        patch_face_values!(mesh(region), φf, φ, of_patch, region.clock.time)
-end
-
-function _surface_average(s, region, patch, weight)
-    _set_boundary_values!(s, region, patch)
-    φf = s.φf
+function _surface_average(view, region, patch, weight)
+    boundary_values!(view, patch_faces(region, patch))
+    φf = view.result
     w = surface_integral(region, patch, (fID, d) -> one(eltype(d.faces.area)); weight)
     surface_integral(region, patch, (fID, d) -> φf[fID]; weight)/w
 end

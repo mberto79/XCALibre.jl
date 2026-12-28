@@ -210,7 +210,7 @@ _grad!(grad::Grad{Gauss}, phif, phi, time) = (green_gauss!(grad, phif); exchange
 function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
     (; mesh, result) = grad
     half = value_type(phif)(0.5)
-    interpolate!(mesh, phif, phi, BCs, time)
+    face_values!(mesh, phif, phi, BCs, time)
     interior_face_values!((face, f, P, N) -> half*(phi[P] + phi[N]), mesh, phif)
     green_gauss!(grad, phif)
     for _ ∈ 1:2
@@ -227,7 +227,7 @@ end
 
 function _grad!(grad::Grad{LeastSquares}, phif, phi, BCs, time)
     (; mesh) = grad
-    interpolate!(mesh, phif, phi, _given(BCs), time)
+    face_values!(mesh, phif, phi, _given(BCs), time)
     least_squares!(grad, phif, phi, _unfitted_faces(BCs, mesh))
 end
 

@@ -26,18 +26,19 @@ function setup(algorithm::VOFPISO, state)
     (; model, region) = state
     (; alpha, alphaf, phif) = model.flow
     mesh = model.domain
-    face() = FaceScalarField(mesh)
     ∇alpha = kept!(bind!(region, grad(alpha; buffer=alphaf)))
-    normal = FaceVectorField(mesh) # n̂_f⋅S_f sits in its divergence's face field
-    kappaf, ϕ_c = face(), face()
+    ∇alphaface = bind!(region, face(∇alpha))
+    ϕ_c = FaceScalarField(mesh)
+    kappa = Div(FaceVectorField(mesh); mesh) # ∇⋅n̂: its face field holds n̂_f⋅S_f
+    weight = ScalarField(mesh)
+    kappaface = bind!(region, face(kappa, Weighted(weight)))
     sources = field_sources(region, :interface_pressure, alpha)
-    pressure = isnothing(sources) ? nothing : (; sources, face=face())
+    pressure = isnothing(sources) ? nothing : (; sources, face=bind!(region, face(sources.Su, Weighted(weight))))
     α_eqn = Equation(Time(alpha) + Divergence(phif, alpha; scheme=Bounded(TVD(VanLeer()))) + FaceFlux(ϕ_c, alpha) == 0;
         region, integrator=FEuler(), bounds=FluxCorrected(LocalExtrema(0, 1))) # local extrema, so no isolated α = 1 cell appears
     Δα = FaceJump(alpha, alphaf)
-    surface_force = _sum_jumps(params(model.material).sigma*(kappaf*Δα), _pressure_jump(pressure, Δα))
-    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; surface_force)..., ϕ_c, ∇alphaf=FaceVectorField(mesh), normal,
-        kappa=Div(normal; mesh), kappaf, weight=ScalarField(mesh), pressure)
+    surface_force = _sum_jumps(params(model.material).sigma*(kappaface*Δα), _pressure_jump(pressure, Δα))
+    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; surface_force)..., ϕ_c, ∇alphaface, kappa, kappaface, weight, pressure)
 end
 _pressure_jump(::Nothing, Δα) = nothing
 _pressure_jump(p, Δα) = (-1)*(p.face*Δα)
@@ -58,28 +59,27 @@ end
 # NEW SECTION: the interface
 
 # the compression ϕ_c α(1 - α) along the normal of the interface
-function compress!((; model, region, params, phif, ∇alpha, ∇alphaf, ϕ_c))
-    (; alpha, alphaf) = model.flow
-    interpolate!(region, ∇alphaf, ∇alpha.result)
-    carried_fraction!(region, alphaf, alpha, phif, ∇alpha)
-    compression_flux!(model.domain, ϕ_c, ∇alphaf, phif, params.cAlpha)
-    @. ϕ_c = ϕ_c*alphaf*(1 - alphaf)
+function compress!((; model, params, phif, alphaface, ∇alphaface, ϕ_c))
+    interpolate!(∇alphaface)
+    interpolate!(alphaface)
+    compression_flux!(model.domain, ϕ_c, ∇alphaface, phif, params.cAlpha)
+    @. ϕ_c = ϕ_c*alphaface*(1 - alphaface)
 end
 
 # κ = ∇⋅n̂ and the interface pressure on the faces, weighted by |∇α|
-function interface_forces!((; model, region, ∇alpha, ∇alphaf, normal, kappa, kappaf, weight, pressure))
-    interpolate!(region, ∇alphaf, ∇alpha.result)
-    interface_normal!(model.domain, normal, ∇alphaf)
+function interface_forces!((; model, region, ∇alpha, ∇alphaface, kappa, kappaface, weight, pressure))
+    interpolate!(∇alphaface)
+    interface_normal!(model.domain, kappa.flux, ∇alphaface)
     div!(kappa)
     @. weight = norm(∇alpha)
-    interpolate!(region, kappaf, kappa, Weighted(weight))
-    interface_pressure!(pressure, region, weight)
+    interpolate!(kappaface)
+    interface_pressure!(pressure, region)
 end
-interface_pressure!(::Nothing, region, weight) = nothing
-function interface_pressure!((; sources, face), region, weight)
+interface_pressure!(::Nothing, region) = nothing
+function interface_pressure!((; sources, face), region)
     coefficients!(sources, region.clock)
     exchange!(region, sources.Su)
-    interpolate!(region, face, sources.Su, Weighted(weight))
+    interpolate!(face)
 end
 
 """

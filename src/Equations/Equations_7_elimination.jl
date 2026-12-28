@@ -51,12 +51,13 @@ A pass of an algorithm:
     add_flux!(ϕ, pressure)        # - rf ∇p⋅S_f
     correct!(U, m, pressure)      # U = H/a_P - r ∇p
 """
-struct Elimination{E<:Equation,V,VF,R,RF,O,C}
+struct Elimination{E<:Equation,V,VF,R,RF,RV,O,C}
     momentum::E
     H::V
     Hf::VF
     r::R
     rf::RF
+    rface::RV # its face view
     old_flux::O
     consistent::C
 end
@@ -65,7 +66,7 @@ function Elimination(momentum::Equation; region=nothing, flux=find_term(Divergen
     (; mesh, bcs) = momentum
     H, r, rf = VectorField(mesh), ScalarField(mesh), FaceScalarField(mesh)
     initialise!(rf, 1.0)
-    Elimination(momentum, H, FaceView(H; region, mesh, bcs, buffer=face_work(region, H, mesh)), r, rf,
+    Elimination(momentum, H, FaceView(H; region, mesh, bcs, buffer=face_work(region, H, mesh)), r, rf, FaceView(r; mesh, buffer=rf),
         _old_flux(memory, momentum, flux, rhof, region), _consistent(consistent, r, region))
 end
 
@@ -76,7 +77,7 @@ end
 """
 function eliminate!(m::Elimination)
     _coefficient!(m.consistent, m)
-    interpolate!(m.momentum.mesh, m.rf, m.r)
+    interpolate!(m.rface)
     _old_flux_coefficients!(m.old_flux, m)
 end
 _coefficient!(::Nothing, m) = inverse_diagonal!(m.r, m.momentum)
@@ -227,7 +228,7 @@ function _old_flux(memory, momentum, flux, rhof, region)
     rhos = levels(time_term.flux)
     convected = find_term(Divergence, momentum).flux === flux
     coefficients = convected && isnothing(rhof) ? nothing :
-        (ScalarField(mesh), rhos, map(_ -> FaceScalarField(mesh), rhos), isnothing(rhof) ? nothing : levels(rhof))
+        (rρ = ScalarField(mesh); (rρ, rhos, map(_ -> FaceView(rρ; mesh), rhos), isnothing(rhof) ? nothing : levels(rhof)))
     nb = length(mesh.boundary_cellsID)
     mask = zeros(Bool, length(mesh.faces))
     mask[nb+1:end] .= true
@@ -277,7 +278,7 @@ end
 _old_face_flux(::Nothing, d, rDf, a0, a) =
     rDf.values, Base.broadcasted(*, rDf.values, Base.broadcasted(OldSum(a), _volume_fluxes(d.m0, nothing, d.frame)...))
 function _old_face_flux((_, _, faces, rhofs), d, rDf, a0, a)
-    c = map(f -> f.values, faces)
+    c = map(f -> f.result.values, faces)
     Base.broadcasted(old_face_coefficient, Ref(a), a0, c...),
         Base.broadcasted(OldSum(a), map((cₖ, ϕ) -> Base.broadcasted(*, cₖ, ϕ), c, _volume_fluxes(d.m0, rhofs, d.frame))...)
 end
@@ -292,11 +293,11 @@ _absolute(ϕ, frame) = Base.broadcasted(+, ϕ, frame.values)
 # the coefficient of θ_f from the old levels, whose face memory it bounds: each of a₁, |a₂| (BDF2) within Schur stability
 @inline old_face_coefficient(a, a0, c...) = max(OldSum(a)(c...), map((aₖ, cₖ) -> abs(aₖ)*cₖ, Base.tail(a), Base.tail(c))...)/a0
 
-_face_coefficients!(mesh, ::Nothing, rD) = nothing
-function _face_coefficients!(mesh, (rDρ, rhos, faces, _), rD)
+_face_coefficients!(::Nothing, rD) = nothing
+function _face_coefficients!((rDρ, rhos, faces, _), rD)
     foreach(rhos, faces) do ρ, f
         @. rDρ = rD*ρ
-        interpolate!(mesh, f, rDρ)
+        interpolate!(f)
     end
 end
 
@@ -315,7 +316,7 @@ function _old_flux_coefficients!(d::OldFlux, m)
     (; w, wf, phiw) = d
     _old_momentum!(d.sources, w, rD, d, last(_old_weights(d.scheme, clock, typeof(dt))), dt)
     flux!(phiw, wf)
-    _face_coefficients!(mesh, d.coefficients, rD)
+    _face_coefficients!(d.coefficients, rD)
 end
 
 function _old_momentum!(::Nothing, w, rD, d, a, dt)

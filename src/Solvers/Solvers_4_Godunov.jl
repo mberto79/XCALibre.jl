@@ -70,7 +70,7 @@ function setup(algorithm::Godunov, state)
     p_schemes = schemes.p
     gradRho, gradP = isempty(requires(algorithm.reconstruction)) ? (nothing, nothing) :
         (Grad(rho, p_schemes; region, bcs=(), buffer=rhof), Grad(p, p_schemes; region, bcs=boundaries.p, buffer=pf))
-    pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
+    pface, rhoface = bind!(region, face(p; buffer=pf)), bind!(region, face(rho; buffer=rhof))
     nueff = FaceScalarField(mesh)
 
     W = StateField((; rho, rhoU=VectorField(mesh), rhoE))
@@ -87,7 +87,7 @@ function setup(algorithm::Godunov, state)
     Pr, Pr_t = TF(model.material.Pr[1]), TF(params(model.energy).Pr_t)
     alphat = eddy_diffusivity(region, model.turbulence.nutf, model.material.Pr, Pr_t)
     diffusivity = Pointwise((ν, νt, γ) -> max(ν + νt, γ*(ν/Pr + νt/Pr_t)), nu, model.turbulence.nut, gamma)
-    (; model, config, W, W_eqn, gas, gradU, gradT, gradRho, gradP, pface, nueff, alphat, diffusivity)
+    (; model, config, W, W_eqn, gas, gradU, gradT, gradRho, gradP, pface, rhoface, nueff, alphat, diffusivity)
 end
 weight_of(::Nothing, rho, U) = 0
 weight_of(g, rho, U) = Source((; rhoU=Pointwise(ρ -> ρ*g, rho), rhoE=weight_power(g, rho, U)))
@@ -109,7 +109,7 @@ function start!(solver::Bound{<:Godunov})
     (; model, W, gas) = solver
     (; U, p, T, law) = gas
     foreach_cell(i -> W[i] = conserved(law, gas_state(law, density(law, p[i], T[i]), U[i], p[i])), W)
-    interpolate!(solver.region, model.material.rhof, model.material.rho)
+    interpolate!(solver.rhoface)
     derived!(material(solver))
     derived!(solver) # the temperature of a wall that takes a heat flux reads the conductivity
     gradients!(solver)
@@ -142,14 +142,13 @@ function gas_state!(solver)
 end
 
 # the face values and gradients of the primitives, those the reconstruction reads among them, and the mass flux
-function gradients!((; model, region, gradU, gradT, gradRho, gradP, pface))
-    (; rho, rhof) = model.material
+function gradients!((; model, gradU, gradT, gradRho, gradP, pface, rhoface))
     if isnothing(gradP)
-        interpolate!(region, rhof, rho)
+        interpolate!(rhoface)
         grad!((gradU, gradT))
         interpolate!(pface) # a total pressure reads Uf
     else
         grad!((gradRho, gradU, gradP, gradT)) # rhof first: the condition of a mass flow reads it
     end
-    flux!(model.domain, model.flow.mdotf, model.flow.Uf, rhof)
+    flux!(model.domain, model.flow.mdotf, model.flow.Uf, model.material.rhof)
 end

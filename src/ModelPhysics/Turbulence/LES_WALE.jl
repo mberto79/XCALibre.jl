@@ -16,7 +16,7 @@ dependencies(::Type{<:WALE}) = (:U,)
 function setup(model::WALE, state)
     (; U, nut, nutf, region) = state
     Δ = _filter_width2(region, model.C)
-    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 update!(model::Bound{<:WALE}) = derived!(model)

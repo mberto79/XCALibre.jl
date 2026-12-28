@@ -135,8 +135,11 @@ struct GradDescription{F,B}
     limited::Bool
     buffer::B
 end
-struct FaceDescription{F,B,FB}
+struct FaceDescription{F,S,Q,G,B,FB}
     field::F
+    scheme::S
+    flux::Q
+    grad::G
     bcs::B
     buffer::FB
 end

@@ -21,7 +21,7 @@ function driving_gradient((; model, config, region))
     on_geometry!(region, () -> (head!(gx, g, mesh.cell_centre); head!(gxf, g, mesh.faces.centre)))
     head = FaceJump(gx, gxf) + ShiftJump(ConstantScalar(one(value_type(mesh))), g)
     weight = Weight(weighed_density(flow, model)..., ρf, FaceScalarField(mesh), head, ρf*head)
-    Δp = FaceJump(FaceView(p; region, bcs=config.boundaries.p, buffer=pf))
+    Δp = FaceJump(bind!(region, face(p; buffer=pf)))
     Grad(Δp + (-1)*weight.jump; region, scheme=LeastSquares(), bcs=config.boundaries.p), weight
 end
 # the hydrostatic head g⋅x at the points x (cell or face centres)

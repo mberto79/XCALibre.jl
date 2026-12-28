@@ -23,15 +23,15 @@ dependencies(::Type{<:MixtureEnthalpy}) = (:alpha, :alphaf, :nu, :kappa, :alpha_
 slot(::MixtureEnthalpy) = AfterCorrection()
 
 function setup(m::MixtureEnthalpy, state)
-    (; T, rhoh, kappaf, alpha, region) = state
+    (; T, Tf, rhoh, kappaf, alpha, region) = state
     (; schemes) = region.numerics
     bounded(schemes.T.divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
         "the phases carry: give the convection scheme alone"))
     msh = mesh(region)
     cell() = ScalarField(region)
-    face() = FaceScalarField(region)
+    on_faces() = FaceScalarField(region)
     C, T0, defect = cell(), cell(), cell()
-    F, Φ, E = (face(), face()), (face(), face()), face()
+    F, Φ, E = (on_faces(), on_faces()), (on_faces(), on_faces()), on_faces()
     stored, dalpha_dt = rate(rhoh; region, result=cell()), rate(alpha; region, result=cell())
     divF, divE = map(f -> Div(f; mesh=msh, result=cell()), F), Div(E; mesh=msh, result=cell())
     T_eqn = Equation(Time{Increment(region.scheme)}(C, T) + Divergence(Φ[1], T) + Divergence(Φ[2], T) - Laplacian(kappaf, T)
@@ -39,7 +39,9 @@ function setup(m::MixtureEnthalpy, state)
     mixture = ModelFramework.params(region.models.material)
     Pr = Pointwise((ν, α, T, κ) -> ν*heat_capacity(mixture, α, T)/κ, state.nu, alpha, T, state.kappa)
     alphat = eddy_diffusivity(region, state.nutf, Pr, m.Pr_t)
-    (; T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, alphat, mixture)
+    Tface, kappaface = bind!(region, face(T; buffer=Tf)), bind!(region, face(state.kappa, Harmonic(); buffer=kappaf))
+    carried = map(Fₖ -> bind!(region, face(T, Upwind(); flux=Fₖ, buffer=Tf)), F) # T as each phase carries it
+    (; T_eqn, C, T0, defect, F, Φ, E, divF, divE, stored, dalpha_dt, alphat, mixture, Tface, kappaface, carried)
 end
 
 start!(m::Bound{<:MixtureEnthalpy}) = derived!(m)
@@ -52,7 +54,7 @@ function derived!(m::Bound{<:MixtureEnthalpy})
         he[i] = rhoh[i]/density(mixture, alpha[i])
     end
     melt_fraction!(m.params.melting, m)
-    interpolate!(m.region, m.Tf, T)
+    interpolate!(m.Tface)
 end
 melt_fraction!(::Nothing, m) = nothing
 # the liquid fraction of the phase that melts, and the fraction of the cell its solid fills
@@ -67,7 +69,7 @@ end
 
 # κ between the cells and its turbulent part, of the cₚ of the phases (no eddy carries latent heat along ∇T)
 function diffusivity!(m::Bound{<:MixtureEnthalpy})
-    interpolate!(m.region, m.kappaf, m.kappa, Harmonic())
+    interpolate!(m.kappaface)
     eddy_diffusivity!(m.alphat)
     turbulent_conductivity!(m.alphat.result, m)
 end
@@ -122,14 +124,13 @@ function linearise!(m::Bound{<:MixtureEnthalpy})
     end
     ddt!(m.stored)
     fill!(E.values, 0)
-    foreach((phase, Fₖ, Φₖ) -> enthalpy_flux!(Φₖ, E, phase, Fₖ, m), (a, b), F, Φ)
+    foreach((phase, Fₖ, Φₖ, Tₖ) -> enthalpy_flux!(Φₖ, E, phase, Fₖ, Tₖ, m.params.Tref), (a, b), F, Φ, m.carried)
     div!(m.divE)
 end
 # the part Φₖ T of the enthalpy flux of a phase, and the rest, added to E
-function enthalpy_flux!(Φₖ, E, phase, Fₖ, m)
-    (; T, Tf, region) = m
-    Tref = m.params.Tref
-    interpolate!(region, Tf, T, Upwind(), Fₖ)
+function enthalpy_flux!(Φₖ, E, phase, Fₖ, Tₖ, Tref)
+    interpolate!(Tₖ)
+    Tf = Tₖ.result
     foreach_face(E) do f
         c = specific_heat(phase, Tf[f])
         Φₖ[f] = Fₖ[f]*c

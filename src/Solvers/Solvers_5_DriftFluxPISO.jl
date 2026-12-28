@@ -24,22 +24,24 @@ function setup(algorithm::DriftFluxPISO, state)
     ∇alpha = kept!(bind!(region, grad(alpha; buffer=alphaf)))
     gradU = velocity_gradient(region, model.flow)
     (; diameter, Sc_t) = params(model.flow)
-    Ur, Urf, stress, ϕ_d = VectorField(mesh), FaceVectorField(mesh), VectorField(mesh), FaceScalarField(mesh)
+    Ur, stress, ϕ_d, slip = VectorField(mesh), VectorField(mesh), FaceScalarField(mesh), FaceScalarField(mesh)
+    # of the slip Ur⋅S: van Leer, none through a boundary face but a connection
+    Urface = bind!(region, face(Ur, TVD(VanLeer()); flux=phif, grad=Grad(Ur; region, bcs=()), bcs=ConstantVector(mesh)))
+    grainface = bind!(region, face(alpha, Upwind(); flux=slip)) # α as the grains carry it
     dUdt = rate(U; region, result=VectorField(mesh)) # of the pass before
     restart_data!(region, :Ur, Ur)
     restart_data!(region, :dUdt, dUdt.result)
-    D = map(/, model.turbulence.nutf, ConstantScalar(value_type(mesh)(Sc_t))) # of the turbulent dispersion
+    D = map(/, _nutf(model.turbulence), ConstantScalar(value_type(mesh)(Sc_t))) # of the turbulent dispersion
     α_eqn = Equation(Time(alpha) + Divergence(phif, alpha; scheme=Bounded(TVD(VanLeer()))) + FaceFlux(ϕ_d, alpha) - Laplacian(D, alpha) == 0;
         region, integrator=FEuler(), grad=∇alpha, bounds=FluxCorrected((0, 1))) # not local extrema: a uniform α keeps its drift flux
     continuous, dispersed = values(params(model.material).phases)
     mu = dynamic_viscosity(continuous)
-    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU, source=-Source(stress))..., ϕ_d, Ur, Urf,
-        ∇Ur=Grad(Ur; region, bcs=Prefilled(), buffer=Urf), slip=FaceScalarField(mesh), alpha_slip=FaceScalarField(mesh), D,
+    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU, source=-Source(stress))..., ϕ_d, slip, Ur, Urface, grainface, D,
         stress, dUdt, DUDt=Pointwise((a, G, u) -> a + G*u, dUdt.result, gradU.result, U), old_Ur=old(region, Ur),
         particle=(; dispersed.rho, tau=dispersed.rho*diameter^2/18mu, reynolds=continuous.rho*diameter/mu)) # Re per m/s
 end
 
-courant_criteria(s::Bound{<:DriftFluxPISO}) = (ConvectiveCo(), PhaseCo(s.phif, s.slip, s.alpha_slip, s.D, s.model.domain.face_gDiff))
+courant_criteria(s::Bound{<:DriftFluxPISO}) = (ConvectiveCo(), PhaseCo(s.phif, s.slip, s.grainface.result, s.D, s.model.domain.face_gDiff))
 
 function iterate!(solver::Bound{<:DriftFluxPISO})
     grad!(solver.∇alpha)
@@ -57,34 +59,25 @@ end
 # NEW SECTION: the drift of the dispersed phase
 
 # Ur over the step, on the faces, and its flux
-function drift_velocity!((; model, region, phif, Ur, old_Ur, Urf, ∇Ur, slip, DUDt, particle))
+function drift_velocity!((; model, region, Ur, old_Ur, Urface, slip, DUDt, particle))
     Ur .= drift_velocity.(old_Ur, model.flow.alpha, model.material.rho, DUDt, region.clock.dt, Ref(particle), Ref(params(model.flow)))
-    drift_face_velocity!(region, Urf, Ur, ∇Ur, phif)
-    flux!(model.domain, slip, Urf)
-end
-
-# van Leer, none through a boundary face but a connection (gradient from the connection's value)
-function drift_face_velocity!(region, Urf, Ur, ∇Ur, phif)
-    interpolate!(region, Urf, Ur)
-    grad!(∇Ur)
-    interpolate!(region, Urf, Ur, TVD(VanLeer()), phif; grad=∇Ur)
-    zero_boundary_faces!(Urf, region_mesh(region))
+    flux!(slip, Urface)
 end
 
 # the drift of the dispersed phase 1 - α, with α upwind by the sign of the drift flux
-function drift_flux!((; model, region, ϕ_d, slip, alpha_slip))
-    interpolate!(region, alpha_slip, model.flow.alpha, Upwind(), slip)
-    @. ϕ_d = -slip*alpha_slip*(1 - alpha_slip)
+function drift_flux!((; ϕ_d, slip, grainface))
+    interpolate!(grainface)
+    @. ϕ_d = -slip*grainface*(1 - grainface)
 end
 
 # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur), the momentum the phases carry relative to the mixture
-function drift_stress!((; model, stress, Urf, slip))
+function drift_stress!((; model, stress, Urface, slip))
     mesh, alphaf, rhof = model.domain, model.flow.alphaf, model.material.rhof
     V = mesh.cells.volume
     ρ1ρ2 = value_type(mesh)(prod(phase_densities(model.material)))
     surface_sum!(stress, mesh) do f, s, i, j
         α = alphaf[f]
-        (α*(1 - α)*ρ1ρ2/rhof[f]*slip[f]*s)*Urf[f]
+        (α*(1 - α)*ρ1ρ2/rhof[f]*slip[f]*s)*Urface[f]
     end
     @. stress = stress/V
 end

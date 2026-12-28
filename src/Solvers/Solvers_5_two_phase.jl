@@ -30,11 +30,12 @@ function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradie
     flow_restart_data!(region, phif, ∇p_rgh, gradU)
     on_geometry!(region, () -> (head!(gh, g, mesh.cell_centre); head!(ghf, g, mesh.faces.centre)))
 
-    face() = FaceScalarField(mesh)
+    alphaface = bind!(region, face(alpha, TVD(VanLeer()); flux=phif, grad=∇alpha, buffer=alphaf)) # as the mixture carries it
+    on_faces() = FaceScalarField(mesh)
     share!(region, :alpha_flux, α_eqn.method.fluxes) # the volume flux of each phase, read by the energy model
-    beta_flux = share!(region, :beta_flux, face())
+    beta_flux = share!(region, :beta_flux, on_faces())
 
-    mueff = face() # zero until the first viscosity update
+    mueff = on_faces() # zero until the first viscosity update
     stress = viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
     U_eqn = Equation(Time(rho, U) + Divergence(mdotf, U) - stress == source; region)
     m = Elimination(U_eqn; region, flux=phif, memory=face_memory(algorithm, model))
@@ -52,10 +53,10 @@ function mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU=velocity_gradie
     balanced = isnothing(p_eqn.method.correction) ? Δp + body : corrected(Ψ)
     correction = something(p_eqn.method.correction, zero(TF))
 
-    Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
-    (; model, config, U, p, p_rgh, phif, mdotf, beta_flux, nueff=face(), mueff, m, α_eqn, ∇alpha, gradU, ∇p_rgh,
+    Uface = bind!(region, face(U; buffer=Uf))
+    (; model, config, U, p, p_rgh, phif, mdotf, beta_flux, nueff=on_faces(), mueff, m, α_eqn, ∇alpha, alphaface, gradU, ∇p_rgh,
         U_eqn, p_eqn, div_ϕ, Uface, jumps=(; pressure=Δp, body, balanced), correction,
-        body_flux=face(), face_force=face(), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
+        body_flux=on_faces(), face_force=on_faces(), force=VectorField(mesh), reconstruction=Reconstruction(mesh; region))
 end
 derived!(solver::Bound{<:TwoPhasePISO}) = update_effective_viscosity!(solver.model, solver.nueff, solver.mueff)
 
@@ -70,15 +71,12 @@ function start!(solver::Bound{<:TwoPhasePISO})
 end
 
 # the volume fraction, carried by the mixture and by the relative motion of the phases within its bounds, and its face values
-function advance_alpha!((; model, region, phif, beta_flux, α_eqn, ∇alpha))
-    (; alpha, alphaf) = model.flow
+function advance_alpha!((; phif, beta_flux, α_eqn, ∇alpha, alphaface))
     advance!(α_eqn)
     @. beta_flux = phif - α_eqn.method.fluxes
     grad!(∇alpha)
-    carried_fraction!(region, alphaf, alpha, phif, ∇alpha)
+    interpolate!(alphaface)
 end
-# the volume fraction on the faces, as the mixture carries it
-carried_fraction!(region, alphaf, alpha, phif, ∇alpha) = interpolate!(region, alphaf, alpha, TVD(VanLeer()), phif; grad=∇alpha)
 
 # ρ₁ αϕ + ρ₂ (1 - α)ϕ, of the fluxes that moved α, so that ρ and ρU of the mixture are carried by one mass flux
 function mass_flux!((; model, mdotf, phif, α_eqn))

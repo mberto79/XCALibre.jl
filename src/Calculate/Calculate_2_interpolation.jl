@@ -1,35 +1,48 @@
 # export correct_boundaries!
 export interpolate!, Harmonic, Weighted, face_flux!, flux!
-export FaceView, BoundaryCell
+export FaceView, BoundaryCell, boundary_values!
 
 ## BOUND FACE VALUES
 
 """
-    FaceView(φ; region, bcs=nothing, buffer)
-    FaceView(φ; mesh, clock=Clock(F), kwargs...)
+    FaceView(φ, scheme=Linear(); region, bcs=nothing, flux=nothing, grad=nothing, buffer)
+    FaceView(φ, scheme; mesh, clock=Clock(F), kwargs...)
 
-The face values of the cell field `φ`, bound to the boundary conditions `bcs` (often those of
-another field, e.g. `bcs=boundaries.U` for `Hv`): `interpolate!(φf)` fills `φf.result` with the
-linear interpolation and then the boundary values. `bcs` may instead be a `Pointwise` expression of face
-values, which the boundary faces take. Without `bcs` boundary faces take the cell value.
-`buffer` is the face field written (a new one if not given). With `region=` it takes the region's
-mesh and clock, whose time the time-dependent boundary values read, and for a vector its `frame_flux`, which
-`flux!` subtracts; outside a simulation give `mesh` (and `clock`).
+The face values of the cell field `φ`: `interpolate!(φf)` fills `φf.result`. All they need is given once, here:
+
+- `scheme`: a mean of the two cells (`Linear()`, [`Harmonic`](@ref), [`Weighted`](@ref)) or a convection scheme (`Upwind()`,
+  `TVD(VanLeer())`, ...) for the face flux `flux`; `grad` is the bound gradient of `φ` for a scheme that `requires` it, refreshed
+  before it is read.
+- `bcs`: the boundary conditions, often those of another field (`bcs=boundaries.U` for `Hv`), or a `Pointwise` expression or a
+  constant field the boundary faces take. Without `bcs` boundary faces take the cell value.
+- `buffer`: the face field written (a new one if not given).
+
+With `region=` it takes the region's mesh and clock, whose time the time-dependent boundary values read, and for a vector its
+`frame_flux`, which `flux!` subtracts; outside a simulation give `mesh` (and `clock`). In a `setup`,
+`bind!(region, face(φ, scheme; ...))` also finds the conditions of `φ`.
 """
-struct FaceView{F,R,M,C,FR} <: AbstractField
+struct FaceView{S,F,R,Q,G,M,C,FR} <: AbstractField
+    scheme::S
     field::F
     result::R
+    flux::Q
+    grad::G
     bcs # untyped, as Configuration.boundaries
     mesh::M
     clock::C
     frame::FR
 end
-FaceView(φ; region=nothing, mesh=region_mesh(region), bcs=nothing, buffer=_face_buffer(φ, mesh),
-    clock=region_clock(region, mesh)) = FaceView(φ, buffer, specialise(bcs, φ, mesh), mesh, clock, _frame(φ, region))
+function FaceView(φ, scheme=Linear(); region=nothing, mesh=region_mesh(region), bcs=nothing, flux=nothing, grad=nothing,
+        buffer=_face_buffer(φ, mesh), clock=region_clock(region, mesh))
+    isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
+        "$(typeof(scheme)) requires the cell gradient of the interpolated field: give `grad`"))
+    FaceView(scheme, φ, buffer, flux, grad, specialise(bcs, φ, mesh), mesh, clock, _frame(φ, region))
+end
 _frame(::VectorField, region) = frame_flux(region)
 _frame(φ, region) = nothing
 _face_buffer(::AbstractScalarField, mesh) = FaceScalarField(mesh)
 _face_buffer(::VectorField, mesh) = FaceVectorField(mesh)
+_face_buffer(φ::Union{Div,Grad}, mesh) = _face_buffer(φ.result, mesh)
 _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W.fields))
 
 # cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
@@ -42,10 +55,27 @@ Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
 """
     interpolate!(φf::FaceView)
 
-Fills the bound face values `φf` from its cell field and boundary conditions.
+Fills the bound face values `φf` from its cell field, scheme and boundary conditions.
 """
-interpolate!(v::FaceView) = interpolate!(v.mesh, v.result, v.field, v.bcs, v.clock.time)
+interpolate!(v::FaceView{<:Any,<:ConstantScalar}) = nothing # set at bind
+function interpolate!((; mesh, result, field, scheme, flux, grad, bcs, clock)::FaceView)
+    grad isa Grad && refresh!(grad) # a field given as the gradient is read as it is
+    face_values!(mesh, result, field, bcs, clock.time, scheme, flux; grad)
+end
 refresh!(v::FaceView) = interpolate!(v)
+
+"""
+    boundary_values!(φf::FaceView)
+    boundary_values!(φf::FaceView, patch)
+
+Sets the boundary faces of the bound face values `φf` alone, or those of `patch` (its range of faces), from the boundary conditions.
+"""
+boundary_values!((; mesh, result, field, bcs, clock)::FaceView) = correct_boundaries!(mesh, result, field, bcs, clock.time)
+function boundary_values!(v::FaceView, patch)
+    (; mesh, result, field, bcs, clock) = v
+    of_patch = filter(bc -> patch_faces(bc) == patch, unconnected(something(bcs, ())))
+    isempty(of_patch) ? interpolate!(v) : patch_face_values!(mesh, result, field, of_patch, clock.time)
+end
 FaceJump(v::FaceView) = FaceJump(v.field, v.result, v)
 
 Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
@@ -53,7 +83,7 @@ Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
 # the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
 Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =
     isempty(mesh.connections) ? nothing : correct_boundaries!(mesh, φf, φ, (), time)
-function Discretise.correct_boundaries!(mesh, φf, φ, b::Pointwise, time)
+function Discretise.correct_boundaries!(mesh, φf, φ, b::Union{Pointwise,ConstantScalar,ConstantVector}, time)
     foreach_face(mesh.boundary_cellsID) do f
         @inbounds φf[f] = b[f]
     end
@@ -73,69 +103,17 @@ Adapt.@adapt_structure BoundaryCell
 BoundaryCell(φ, mesh::AbstractMesh) = BoundaryCell(φ, mesh.boundary_cellsID)
 Base.@propagate_inbounds Base.getindex(b::BoundaryCell, f::Integer) = b.field[b.cells[f]]
 
-"""
-    correct_boundaries!(region, φf, φ)
+## FACE VALUES BY A SCHEME
 
-Sets the boundary faces of `φf` from the boundary conditions of the field `φ` of `region` at its clock's time.
-"""
-function Discretise.correct_boundaries!(r::Region, phif, phi)
-    name = findfirst(f -> f === phi, r.fields)
-    isnothing(name) && throw(ArgumentError("correct_boundaries!: the field is none of the region's fields"))
-    correct_boundaries!(mesh(r), phif, phi, region_boundaries(r)[name], r.clock.time)
-end
-
-## FACE VALUES OF A CONVECTION SCHEME
-
-"""
-    interpolate!(region, φf, φ, scheme=Linear(), flux=nothing; grad=nothing)
-
-The face values `φf` of the cell field `φ` of `region` by `scheme`: a convection scheme (`Upwind()`, `TVD(VanLeer())`, ...) for the
-face flux `flux`, or a mean of the two cells (`Linear()`, [`Harmonic`](@ref), [`Weighted`](@ref)). The boundary faces take the
-conditions of `φ` at the time of the region, or the cell value where it has none. `grad` is the cell gradient of `φ`, for a scheme that
-`requires` it.
-"""
-interpolate!(r::Region, φf::ConstantScalar, φ::ConstantScalar, args...) = nothing # set at bind
-function interpolate!(r::Region, φf, φ, scheme=Linear(), flux=nothing; grad=nothing)
-    name, bcs = findfirst(f -> f === φ, r.fields), region_boundaries(r)
-    given = isnothing(name) || isnothing(bcs) ? nothing : get(bcs, name, nothing)
-    isnothing(given) ? interpolate!(mesh(r), φf, φ, scheme, flux; grad) : interpolate!(mesh(r), φf, φ, scheme, flux, given, r.clock.time; grad)
-end
-
-"""
-    interpolate!(mesh, φf, φ)
-    interpolate!(mesh, φf, φ, bcs, time)
-    interpolate!(mesh, φf, φ, scheme, flux=nothing; grad=nothing)
-    interpolate!(mesh, φf, φ, scheme, flux, bcs, time; grad=nothing)
-
-Fills `φf` on `mesh` with the face values of the scalar or vector field `φ` given by the convection scheme
-`scheme` (`Linear()`, `Upwind()`, `TVD(VanLeer())`, ...) for the face flux `flux` (`nothing` when
-the scheme does not read it). `grad` is the cell gradient of `φ`, needed by a scheme that
-`requires` it. Interior faces and the face pairs of `mesh.connections` take the scheme's value. Boundary
-faces take the values of `bcs` at `time`, or the cell value without them. Without a scheme it is linear.
-"""
-interpolate!(mesh::AbstractMesh, phif, phi) = interpolate!(mesh, phif, phi, Linear(), nothing)
-function interpolate!(mesh::AbstractMesh, phif, phi, bcs::Union{Tuple,Nothing,Pointwise}, time)
-    _face_values!(mesh, phif, phi, Linear(), nothing, nothing)
-    correct_boundaries!(mesh, phif, phi, bcs, time)
-end
-# the face value of a constant is the constant, set at bind
-interpolate!(mesh::AbstractMesh, phif::ConstantScalar, phi::ConstantScalar) = nothing
-
-function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux=nothing; grad=nothing)
-    _face_values!(mesh, phif, phi, scheme, flux, grad)
-    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
-end
-
-# the pairs take the scheme's value in place of the linear one of `correct_boundaries!`
-function interpolate!(mesh::AbstractMesh, phif, phi, scheme, flux, bcs, time; grad=nothing)
+# φf of the scalar or vector field φ, or of a tuple of them: `scheme` between two cells and on connections, `bcs` at `time` on the boundary, or the
+# cell value without them
+function face_values!(mesh, phif, phi, bcs, time, scheme=Linear(), flux=nothing; grad=nothing)
     _face_values!(mesh, phif, phi, scheme, flux, grad)
     correct_boundaries!(mesh, phif, phi, bcs, time)
-    connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad)
+    scheme isa Linear || connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad) # those of `correct_boundaries!` are linear
 end
 
 function _face_values!(mesh, phif, phi, scheme, flux, grad)
-    isnothing(grad) && !isempty(requires(scheme)) && throw(ArgumentError(
-        "$(typeof(scheme)) requires the cell gradient of the interpolated field: pass `grad`"))
     (; faces, cells) = mesh
     read_ghosts!(mesh, phi)
     launch!(_interpolate_faces!, length(faces), phif, phi, scheme, flux, grad, faces, cells)
@@ -207,9 +185,11 @@ end
     flux!(ϕ, φf::FaceView[, rhof])
 
 The face flux `ϕ = φf⋅S_f` of the bound face values (times `rhof` when given), in one loop: of `φf.result` only the
-boundary faces are filled. A reader of the others calls `interpolate!(φf)`.
+boundary faces are filled for a linear scheme. A reader of the others calls `interpolate!(φf)`.
 """
-function flux!(ϕ::FaceScalarField, v::FaceView, rhof=nothing)
+flux!(ϕ::FaceScalarField, v::FaceView, rhof=nothing) = (interpolate!(v); _flux!(ϕ, v, rhof))
+_flux!(ϕ, (; mesh, result, frame)::FaceView, rhof) = flux!(mesh, ϕ, result, rhof, frame)
+function flux!(ϕ::FaceScalarField, v::FaceView{Linear}, rhof=nothing)
     (; mesh, field, result, bcs, clock, frame) = v
     (; faces, cells, boundary_cellsID) = mesh
     foreach_face(f -> (@inbounds result[f] = field[boundary_cellsID[f]]; nothing), boundary_cellsID)

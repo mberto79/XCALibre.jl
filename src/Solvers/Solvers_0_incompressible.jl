@@ -18,7 +18,7 @@ function incompressible_setup(state; ncorrectors=0, preconditioner=nothing, memo
         region, relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p, preconditioner)
 
     flow_restart_data!(region, phif, ∇p, gradU)
-    Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
+    Uface = bind!(region, face(U; buffer=Uf))
     (; model, config, U, p, flux=phif, nueff, m, div_flux, ∇p, buoyancy, gradU, U_eqn, p_eqn, Uface)
 end
 

@@ -55,7 +55,7 @@ function setup(model::KOmegaSST, state)
     ω_eqn = Equation(Time(rho, omega) + Divergence(mdotf, omega) - Laplacian(μω, omega) + Si(Dω, omega) + Si(CD, omega)
         == Source(Pω); region)
     wall_distance!(region, y, model.wall_distance)
-    (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1f, ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; bcs=nut, buffer=nutf)))
+    (; k_eqn, ω_eqn, Pk, Dk, F1, SF2, F1face=bind!(region, face(F1; buffer=F1f)), ∇k, ∇ω, ∇U, nutface=bind!(region, face(nut; buffer=nutf)))
 end
 
 # the SST blending of two coefficients by F
@@ -68,7 +68,7 @@ end
 end
 
 function update!(model::Bound{<:KOmegaSST})
-    (; k, omega, nut, y, rho, nu, k_eqn, ω_eqn, ∇U, ∇k, ∇ω, Pk, Dk, F1, SF2, F1f) = model
+    (; k, omega, nut, y, rho, nu, k_eqn, ω_eqn, ∇U, ∇k, ∇ω, Pk, Dk, F1, SF2, F1face) = model
     (; beta_plus, sigma_omega2) = model.params
     grad!((∇ω, ∇k))
     refresh!(∇U)
@@ -87,7 +87,7 @@ function update!(model::Bound{<:KOmegaSST})
             Pk[i] = min(S2*nut[i], 10*beta_plus*k[i]*omega[i])
         end
     end
-    interpolate!(model.region, F1f, F1)
+    interpolate!(F1face)
     kept!(∇k, ∇ω) do # computed above
         solve!(ω_eqn)
         solve!(k_eqn)

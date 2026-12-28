@@ -1,5 +1,5 @@
 export SensibleEnthalpy, InternalEnergy, TotalEnergy
-export compressibility!, pressure_compressibility
+export Compressibility, compressibility!, pressure_compressibility
 
 """
     SensibleEnthalpy(; Tref, T_limits=nothing, Pr_t=0.85)
@@ -197,17 +197,29 @@ part of the compression would lag a step and second-order schemes amplify sound.
 pressure_compressibility(::Union{SensibleEnthalpy,InternalEnergy}, ψ, γ) = ψ/γ
 
 """
-    compressibility!(ψ, ψf, model, region)
+    Compressibility(region, model)
 
-The compressibility `ψ = ρ/p` of the gas of a compressible `model`, in the cells and at the faces (its energy variable with its boundary values).
+The compressibility `ψ = ρ/p` of the gas of a compressible `model` in the cells, `cell`, and at the faces, `face` (its energy
+variable with its boundary values), updated by `compressibility!(ψ)`.
 """
-function compressibility!(ψ, ψf, (; energy, material), region)
-    (; he, hef, T) = energy
+struct Compressibility{C,F,E,M,H,T}
+    cell::C
+    face::F
+    energy::E
+    material::M
+    heface::H
+    Tface::T # the guess for a law of cₚ
+end
+function Compressibility(region, (; energy, material, domain))
+    ψ, ψf = ScalarField(domain), FaceScalarField(domain)
+    Compressibility(ψ, ψf, energy, material, bind!(region, face(energy.he; buffer=energy.hef)), bind!(region, face(energy.T; buffer=ψf)))
+end
+function compressibility!((; cell, face, energy, material, heface, Tface)::Compressibility)
     e, gas = Ref(ModelFramework.params(energy)), Ref(ModelFramework.params(material))
-    ψ .= compressibility.(e, gas, he, T)
-    interpolate!(region, hef, he)
-    gas[].cp isa Real || interpolate!(region, ψf, T) # the guess for a law
-    ψf .= compressibility.(e, gas, hef, ψf)
+    cell .= compressibility.(e, gas, energy.he, energy.T)
+    interpolate!(heface)
+    gas[].cp isa Real || interpolate!(Tface)
+    face .= compressibility.(e, gas, heface, face)
 end
 
 # NEW SECTION: total enthalpy gradient and kinetic-energy face values

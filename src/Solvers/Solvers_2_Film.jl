@@ -52,11 +52,11 @@ function setup(algorithm::FilmPISO, state)
 
     given(f) = Grad(f; region, bcs=Prefilled(), buffer=f)
     PLf, P_hydrf, P_surf, w, U_star = faces(), faces(), cells(), cells(), vectors()
-    P_surface = FaceView(P_surf; region)
+    P_surface = bind!(region, face(P_surf))
     ∇PL, ∇P_hydr, ∇P_surf = given(PLf), given(P_hydrf), given(P_surface.result)
     ∇p_gas = Grad(p_gas; region, scheme=LeastSquares(), bcs=CellsOnly()) # exact for the uniform pressure of a gas on a curved surface
-    Uface, U_starface = (FaceView(u; region, bcs=boundaries.U, buffer=Uf) for u ∈ (U, U_star))
-    hface = FaceView(h; region, bcs=boundaries.h, buffer=hf)
+    Uface, U_starface = (bind!(region, face(u; bcs=U, buffer=Uf)) for u ∈ (U, U_star))
+    hface = bind!(region, face(h; buffer=hf))
     Δh = Div(NormalGradient(hface); mesh)
 
     wetting_bcs = Tuple(bind_patches([bc isa AbstractDirichlet ? Dirichlet(b.name, 1) : connects(bc) ? bc : Zerogradient(b.name)

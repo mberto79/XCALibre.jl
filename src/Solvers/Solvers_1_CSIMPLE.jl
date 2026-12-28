@@ -59,7 +59,7 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
     (; rho, rhof, nu) = model.material
     mesh = model.domain
 
-    pface = FaceView(p; region, bcs=boundaries.p, buffer=pf)
+    pface = bind!(region, face(p; buffer=pf))
     (∇p, buoyancy), gradU = driving_gradient(state), velocity_gradient(region, model.flow)
     mueff = share!(region, :mueff, FaceScalarField(mesh)) # read by the energy model
     stress = viscous_stress(state, mueff, U, cell_mueff(rho, nu, model.turbulence))
@@ -78,9 +78,10 @@ function compressible_setup(state; ncorrectors, p_limits, memory=NoFluxMemory(),
             (; bounds=_positive_pressure(p_limits, density.p0), old=density.p0, rho_old=density.chi))...)
 
     flow_restart_data!(region, mdotf, ∇p, gradU)
-    Uface = FaceView(U; region, bcs=boundaries.U, buffer=Uf)
+    Uface = bind!(region, face(U; buffer=Uf))
+    ψ = Compressibility(region, model)
     (; model, config, U, p, pf, flux=mdotf, mueff, nueff=FaceScalarField(mesh), m, rhorf, p_flux, div_flux,
-        ∇p, buoyancy, gradU, U_eqn, p_eqn, Uface, pface, Psi=ScalarField(mesh), Psif=FaceScalarField(mesh))
+        ∇p, buoyancy, gradU, U_eqn, p_eqn, Uface, pface, ψ, Psi=ψ.cell, Psif=ψ.face)
 end
 convected(terms, F, φ) = terms + Divergence(F, φ)
 convected(terms, ::Nothing, φ) = terms
@@ -95,7 +96,7 @@ end
 
 # ρ = ψp of the state equation
 function state_density!(solver)
-    compressibility!(solver.Psi, solver.Psif, solver.model, solver.region)
+    compressibility!(solver.ψ)
     @. solver.model.material.rho = solver.Psi*solver.p
     face_density!(solver)
 end

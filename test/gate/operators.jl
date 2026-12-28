@@ -890,9 +890,8 @@ if TB.name === :cpu
         g.x.values .= [k*cos(k*x[1]) for x ∈ c]; gs.x.values[to] .= g.x.values
         g.y.values .= 0.3; gs.y.values .= 0.3
         mdotf = face_flux(mesh, _ -> U0)
-        φf, φsf = FaceScalarField(mesh), FaceScalarField(mesh)
-        interpolate!(mesh, φf, φ, s, mdotf; grad=g)
-        interpolate!(mesh, φsf, φs, s, mdotf; grad=gs)
+        φf, φsf = FaceView(φ, s; mesh, flux=mdotf, grad=g), FaceView(φs, s; mesh, flux=mdotf, grad=gs)
+        foreach(interpolate!, (φf, φsf))
         @test all(zip(mesh.connections.face, mesh.connections.partner)) do (fID, pfID)
             P, N = mesh.faces[fID].ownerCells[1], mesh.faces[pfID].ownerCells[1]
             f = findfirst(f -> Set(f.ownerCells) == Set((to[P], to[N])), mesh.faces)
@@ -906,9 +905,10 @@ if TB.name === :cpu
     @testset "periodic pair linear weight on a jittered seam" begin
         (; faces, cells) = QUAD
         bcs = bind_patches((φ=[Zerogradient(:left), Zerogradient(:right), Periodic(:bottom, :top)],), QUADP).φ
-        φ, φf = ScalarField(QUAD), FaceScalarField(QUAD)
+        φ = ScalarField(QUAD)
         φ.values .= sin.(1:length(cells))
-        interpolate!(QUADP, φf, φ)
+        φf = FaceView(φ; mesh=QUADP) # a view without conditions takes the pairs too
+        interpolate!(φf)
         c = QUADP.connections
         pairs = collect(zip(c.face, c.partner))
         cellsof(fID, pfID) = (faces[fID].ownerCells[1], faces[pfID].ownerCells[1])
@@ -919,17 +919,15 @@ if TB.name === :cpu
         end
         linear(fID, pfID, wN) = ((P, N) = cellsof(fID, pfID); (1 - wN)*φ[P] + wN*φ[N])
         @test all(((f, pf),) -> φf[f] ≈ linear(f, pf, normal_weight(f, pf)) && φf[pf] == φf[f], pairs)
-        bare = FaceView(φ; mesh=QUADP); interpolate!(bare) # a view without conditions takes the pairs too
-        @test all(((f, pf),) -> bare[f] == bare[pf] == φf[f], pairs)
 
         # the values between two cells take the cell across: harmonic, normal gradient, kinetic energy with the he scheme
-        k, kf, Kf = ScalarField(QUAD), FaceScalarField(QUAD), FaceScalarField(QUAD)
+        k = ScalarField(QUAD)
         k.values .= 2 .+ φ.values
-        interpolate!(QUADP, kf, k, Harmonic(), nothing)
+        kf, Kf = FaceView(k, Harmonic(); mesh=QUADP), FaceView(φ, Weighted(k); mesh=QUADP)
+        foreach(interpolate!, (kf, Kf))
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); wN = normal_weight(f, pf); kf[f] ≈ kf[pf] ≈ 1/(wN/k[P] + (1 - wN)/k[N])), pairs) # in series
-        interpolate!(QUADP, Kf, φ, Weighted(k))
         @test all(((f, pf),) -> ((P, N) = cellsof(f, pf); Kf[f] == Kf[pf] ≈ (k[P]*φ[P] + k[N]*φ[N])/(k[P] + k[N])), pairs)
-        ∇ₙ = NormalGradient(bare)
+        ∇ₙ = NormalGradient(φf)
         @test all(pairs) do (f, pf)
             P, N = cellsof(f, pf)
             d = cells[N].centre - only(unique(c.transform)).distance - cells[P].centre

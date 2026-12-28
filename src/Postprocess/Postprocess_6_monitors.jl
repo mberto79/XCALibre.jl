@@ -129,8 +129,8 @@ _corrected_flux(flow, region) = lookup(region, conserved_flux(flow))
 _corrected_flux(::AbstractMultiphase, region) = Pointwise(*, lookup(region, :rhof), lookup(region, :phif))
 function row(m::Bound{<:MomentumFlux})
     region = m.region
-    foreach(s -> _set_boundary_values!(s, region, m.params.patch), (m.U, m.p))
-    Uf, pf, flux = m.U.φf, m.p.φf, m.flux
+    foreach(φf -> boundary_values!(φf, patch_faces(region, m.params.patch)), (m.U, m.p))
+    Uf, pf, flux = m.U.result, m.p.result, m.flux
     TF = float_type(mesh(region))
     p_ref, rho = TF(m.params.p_ref), TF(m.rho)
     (; faces) = mesh(region)

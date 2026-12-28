@@ -34,6 +34,7 @@ end
 Solves linear equations together, each for its own unknown, the unknown of the first of its terms that no equation before it has. Their terms on one another are
 implicit. `solver`: as in [`System`](@ref); `reference=(p=0.0,)` sets an unknown known up to a constant.
 """
+solve!(::Model, ::Model)
 function apply(self, ::typeof(solve!), d₁::Model, d₂::Model, ds::Model...; solver=FieldSplit(), reference=(;))
     s = system_of(self, (d₁, d₂, ds...), solver)
     RECORDING[] || _solve_together!(s; reference)
@@ -45,6 +46,7 @@ end
 Solves equations, nonlinear or not, together by Newton's method: coefficients, sources and what they are made from (gradients, rates) follow the unknowns in each
 evaluation of the residual. Returns `(; converged, iterations, residual, linear_iterations)`.
 """
+newton!
 function apply(self, ::typeof(newton!), d₁::Model, ds::Model...; solver=FieldSplit(), kw...)
     s = system_of(self, (d₁, ds...), solver)
     RECORDING[] ? (; converged=true, iterations=0, residual=0.0, linear_iterations=0) : newton!(() -> _follow!(s), s; kw...)

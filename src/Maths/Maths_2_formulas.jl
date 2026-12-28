@@ -75,6 +75,7 @@ uniform_value(x::StaticVector{3}) = ConstantVector(x...)
 Fields.value_type(x::Live) = eltype(x.type)
 Fields._check_lengths(n, ::Live) = nothing
 _visit(v, ::Live) = (v.timed[] = true; nothing)
+_visit(v, x::Live{<:NamedValue}) = _visit(v, x.source)
 
 # NEW SECTION: storing
 
@@ -109,7 +110,8 @@ _at_the_faces(φ) = φ isa Union{FaceScalarField,FaceVectorField}
 function _after_store!(r, φ)
     φ isa ScalarField || return nothing
     n = Simulate.registered_name(r, φ)
-    isnothing(n) || cell_values!(mesh(r), φ, _own_conditions(r, n))
+    bcs = isnothing(n) ? nothing : _own_conditions(r, n)
+    bcs isa Tuple && any(Discretise.has_cell_value, bcs) && cell_values!(mesh(r), φ, refresh_reads!(r, bcs))
     nothing
 end
 _own_conditions(r, n) = (b = Simulate.region_boundaries(r); b isa NamedTuple ? get(b, n, nothing) : nothing)
@@ -127,7 +129,7 @@ function apply(self, ::typeof(stored), x)
     φ = _cached(() -> like(r, x), r, :stored, x)
     r.cache[(:formula, φ)] = x
     y = _at_the_faces(φ) ? at_faces(r, x) : x
-    made_by!(() -> (φ .= y), r, φ, y)
+    made_by!(() -> (φ .= y), r, φ, y; across=_at_the_faces(φ))
 end
 # a new field for the values of x
 function like(r::Region, x)

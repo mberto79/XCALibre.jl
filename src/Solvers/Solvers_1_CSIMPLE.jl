@@ -83,11 +83,11 @@ consistent(::CSIMPLEC, p) = p
 pressure_convected(self) = ModelPhysics.pressure_convected(ModelFramework.params(self.region.models.flow))
 
 # the pressure whose mass flux satisfies continuity, ∇⋅(ρ_f(H - r∇p)) = -∂ρ/∂t, then the flux and the velocity of it. Where the density follows the pressure,
-# ρ_f = ρ_f⁰ + χ(p - p⁰), the part χ p of it that the present flux carries is solved with p. `mdotf` is that flux until the new one is known: conditions read its sign
+# ρ_f = ρ_f⁰ + χ(p - p⁰), the part χ p of it that the present flux carries is solved with p, at the faces by the convection scheme of p. `mdotf` is that flux until the new one is known: conditions read its sign
 @maths function correct_pressure!((; U, p, rho, mdotf, pref, ncorrectors)::CompressibleFamily, U_eqn, b, χ, rate...; bounds=nothing, final=false, coupling...)
     H, r = split_pressure(U_eqn, mdotf; coupling...)
     ϕ, ṁ = χ === false ? false : χ*mdotf/rho, similar(mdotf)
-    ṁ .= rho*(flux(H) + flux(r*b)) - ϕ*p
+    ṁ .= rho*(flux(H) + flux(r*b)) - ϕ*convected(p, ϕ)
     p_eqn = pressure_equation(self, (ϕ === false ? false : Divergence(ϕ, p)) - Laplacian(rho*r, p), ṁ, rate...)
     solve!(p_eqn; reference=pref, correctors=ncorrectors, bounds, relaxation=FieldRelaxation())
     ṁ .= ṁ + flux(p_eqn)

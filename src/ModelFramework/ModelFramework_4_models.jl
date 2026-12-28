@@ -251,8 +251,9 @@ PatchFieldSpec(patch, T::Type=Float64) = PatchFieldSpec{T,typeof(patch)}(patch)
 mutable struct NamedValue{T}
     value::T
     old::T # at the start of the time step
+    const track::Fields.Track
 end
-NamedValue(x) = NamedValue(x, x)
+NamedValue(x) = NamedValue(x, x, Fields.Track())
 keep_old!(v::NamedValue) = (v.old = v.value; nothing)
 Base.getindex(v::NamedValue) = v.value
 """
@@ -260,10 +261,10 @@ Base.getindex(v::NamedValue) = v.value
 
 Writes the named value `v` (declared with `ScalarSpec`).
 """
-set!(v::NamedValue{T}, x) where T = (v.value = convert(T, x); v)
+set!(v::NamedValue{T}, x) where T = (v.value = convert(T, x); v.track.writes += 1; v)
 Adapt.adapt_structure(to, v::NamedValue) = v.value
 checkpoint_state(v::NamedValue) = (; value=v.value)
-restore_state!(v::NamedValue, data::NamedTuple) = (v.value = data.value; nothing)
+restore_state!(v::NamedValue, data::NamedTuple) = (set!(v, data.value); nothing)
 
 """
     allocate(spec, mesh)

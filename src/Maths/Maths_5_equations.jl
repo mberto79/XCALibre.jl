@@ -94,9 +94,10 @@ end
 # NEW SECTION: an equation solved
 
 # an equation posed on a region: bound once, with every value it reads
-struct Posed{E,D}
+struct Posed{E,D,O}
     equation::E
     description::D
+    options::O
 end
 _unknown(d::Model) = first(t.phi for t ∈ d.terms if !(t isa Equations.Marked))
 _unknown(d::Incremented) = _unknown(d.term)
@@ -105,7 +106,9 @@ _kinds(d::Model) = map(Equations._kind, d.terms)
 _kinds(d::Incremented) = _kinds(d.term)
 function posed(self, d; kw...)
     r, φ = self.region, _unknown(d)
-    p = _cached(() -> Posed(_pose(r, φ, d; kw...), d), r, :posed, φ, _kinds(d))
+    p = _cached(() -> Posed(_pose(r, φ, d; kw...), d, values(kw)), r, :posed, φ, _kinds(d))
+    isempty(kw) || values(kw) === p.options || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given other options before, $(p.options): an " *
+        "equation has the options of its first solve"))
     p.description === d || throw(ArgumentError("the equation of $(something(_name(r, φ), "a field")) was given another coefficient of the same kind: a number that " *
         "changes from step to step is `Δt`, `time` or a value declared with `ScalarSpec`, or is stored in a field"))
     p
@@ -149,6 +152,7 @@ end
 Solves the equation written, with the settings of its unknown. `force`: a source of the momentum equation that `split_pressure` leaves out, that of the pressure; `reference`: the
 value that fixes a pressure no boundary does; `options` those of an [`Equation`](@ref) (`correctors`, `bounds`, `relaxation`, `preconditioner`).
 """
+solve!
 function apply(self, ::typeof(solve!), d::Union{Model,Incremented}; force=nothing, reference=nothing, kw...)
     r = self.region
     p = posed(self, d; kw...)
@@ -165,6 +169,7 @@ end
 Advances the unknown of the equation written over the time step with an explicit integrator, by default that of the run, or `FEuler()`. In a `do` block after it: what is stored between
 the stages.
 """
+advance!
 apply(self, ::typeof(advance!), d::Model; kw...) = apply(self, advance!, nothing, d; kw...)
 function apply(self, ::typeof(advance!), between, d::Model; integrator=nothing, dt=nothing, kw...)
     r = self.region
@@ -180,12 +185,14 @@ end
 
 Relaxes the unknown of an equation without a rate, a pressure, towards its value before the solve; not in the `final` pass of a time step.
 """
+relax!
 apply(self, ::typeof(relax!), d::Union{Model,Incremented}; final=false) = (e = posed(self, d).equation; RECORDING[] || relax!(e; final); nothing)
 """
     integrate!(Time(ρ) == S)
 
 `ρ` at the end of the step by the time scheme of the run, from its rate `S` of the present fields.
 """
+integrate!
 function apply(self, ::typeof(integrate!), d)
     r, ρ = self.region, _unknown(d)
     d.terms isa Tuple{Any} && Equations._kind(only(d.terms)) === :Time || throw(ArgumentError("integrate! takes `Time(ρ) == S`"))
@@ -245,7 +252,7 @@ function apply(self, ::typeof(split_pressure), d::Model, ϕ=nothing; memory=isno
     end
     m.H, m.r
 end
-elimination(r, e, ϕ; memory, consistent=nothing) = _cached(r, :elimination, e.unknown) do
+elimination(r, e, ϕ; memory, consistent=nothing) = _cached(r, :elimination, e.unknown, ϕ, memory, consistent) do
     carried = find_term(Divergence, e).flux
     rhof = !isnothing(ϕ) && ϕ === carried ? _density_at_faces(r, e) : nothing
     m = Elimination(e; region=r, flux=something(ϕ, carried), rhof, memory, consistent=isnothing(consistent) ? nothing : _consistent_with(r, consistent))

@@ -139,7 +139,6 @@ function _advance!(s::Stepper, between, e, dt)
         for (k, stage) ∈ enumerate(stages(s.integrator))
             clock.time = start + oftype(now, stage.from)*step
             k == 1 || between()
-            k == 1 || foreach(g -> g isa Grad && g.kept[] && grad!(g), e.gradients) # the last stage changed φ, not its owner
             residual!(s.residual, e; buffer=s.fluxes)
             if k == 1
                 stats = _advance_stats(relative_residuals(s.residual, e, dt, m), e, t0)

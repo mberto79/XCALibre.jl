@@ -58,7 +58,7 @@ name gives the schemes, boundary conditions, solver settings and declared bounds
 of the region share one matrix storage. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown). The cell gradient of the unknown that its terms read (a convection scheme that
 requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one of `bindings` (same field,
-gradient scheme and limiter). The equation refreshes it before each assembly, unless its owner keeps it current (`kept!`).
+gradient scheme and limiter). The equation refreshes it before each assembly.
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
 the region (or of `bindings`), whose boundary conditions and schemes they take. In a region the rate and the convection carry one

@@ -24,7 +24,7 @@ mutable struct RegionRun{R<:Region,A<:Bound,TL<:TimeLevels,L<:RunLog,LS}
     levels::TL
     log::L
     const launch::LS # the LaunchSettings of its kernels, nothing for the defaults
-    const options::NamedTuple # keywords of the case for setup (petsc_options, forces)
+    const options::NamedTuple # keywords of the case (petsc_options, forces)
     output::Any
     csvio::Union{Nothing,IOStream} # residuals.csv
     const csv_names::Vector{Symbol}
@@ -150,15 +150,16 @@ function time_levels(region, solver)
     equations = filter(e -> e isa Equation, region.equations)
     foreach(e -> _has_matrix(e) || explicit!(h, e.unknown), equations)
     s isa AlphaScheme && foreach(e -> starts_from_solves!(h, e), equations)
-    TimeLevels(h, s; derive=() -> (foreach(advanced!, solver.models); advanced!(solver)))
+    levels = TimeLevels(h, s; derive=() -> (foreach(advanced!, solver.models); advanced!(solver)))
+    h.stepped[] = true
+    levels
 end
 
 """
     RegionRun(region, algorithm; time, options=(;), launch=nothing)
 
-Binds `algorithm` on `region`, whose `scheme` is that of `time`, for the driver: calls `setup(algorithm, state)`, where `state` holds the region, its
-models (`state.model`), its numerics (`state.config`) and `options`, and logs the equations bound with `region=`
-during it.
+Binds `algorithm` and the models of `region`, whose `scheme` is that of `time`, for the driver: their fields are made, and the first
+reading of their functions makes every equation and operator that these name. `options`: the keywords of the case (`petsc_options`, `forces`).
 """
 function RegionRun(region::Region, algorithm::AbstractAlgorithm; time, options::NamedTuple=(;), launch=nothing)
     scheme, mode = marching(time, pseudo_time(algorithm))
@@ -178,7 +179,7 @@ end
 
 The simulation of bound regions (`RegionRun`s with one clock, in the order they are solved), or of `algorithm` bound on
 one. `interfaces` couple them and `components`, in the loop `coupling`. `monitors`, a
-collection of `AbstractMonitor`s, are set up on their region (`setup(monitor, region)`) and kept with their schedules. `checkpoint`, a `Checkpoint`, writes
+collection of `AbstractMonitor`s, are bound to their region and kept with their schedules. `checkpoint`, a `Checkpoint`, writes
 checkpoints; `restart` (`LatestCheckpoint()` or a checkpoint directory) continues the run from one when it starts. With
 output on, a `directory` holding the files of another run (`log.txt`, `case.json`) is an error unless the run restarts
 or `overwrite=true`.
@@ -194,7 +195,7 @@ function Simulation(runs::Vector{RegionRun}; time::AbstractRunTime, interfaces=(
     share_time_step!(runs, components)
     region = first(runs).region
     _check_overwrite(region, output, directory, restart, overwrite)
-    # after setup: a refused case writes nothing
+    # after binding: a refused case writes nothing
     foreach(r -> r.output = _launched(() -> _open(output, r.region, directory, _folder(runs, r)), r), runs)
     due = (output=due_from(_every(output), clock), report=due_from(report, clock),
         checkpoint=due_from(_every(checkpoint), clock))
@@ -266,7 +267,7 @@ function _bind(region, algorithm, options, launch, mode)
     given = region_models(region.models)
     foreach(m -> _check_slot(algorithm, m), given)
     solving = (PETSC_OPTIONS => get(options, :petsc_options, ""), SOLVER_REGION => region.name)
-    binding(f) = _launched(() -> with(f, BINDING => region, solving...), launch)
+    binding(f) = _launched(() -> with(f, solving...), launch)
     mine, own = binding(() -> (own_fields!(algorithm, region), map(m -> own_fields!(m, region), given)))
     flux_restart_data!(region)
     b = binding(() -> define!(bind_component(algorithm, region, mine)))

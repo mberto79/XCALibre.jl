@@ -81,7 +81,7 @@ struct CorrectedJump{J,G}
     grad::G
 end
 Adapt.@adapt_structure CorrectedJump
-read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, J.jump)
+read_ghosts!(mesh, J::CorrectedJump) = read_ghosts!(mesh, (J.jump, J.grad))
 
 # A_f ∂J/∂n on a face, over n⋅d as a Laplacian's implicit part, to the boundary value on a boundary face (`NormalGradient`)
 @inline jump_flux(face, J, gDiff) = conductance(face, gDiff)*jump(J, face)

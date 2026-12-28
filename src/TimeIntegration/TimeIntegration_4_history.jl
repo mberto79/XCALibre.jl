@@ -16,8 +16,9 @@ struct TimeHistory
     explicit::Vector{AbstractField} # unknowns of explicit equations: a step takes them from tⁿ to tⁿ⁺¹
     held::Vector{AbstractField}
     rates::Vector{NamedTuple}  # (; phi, weight, rate, source) of a Time term, (; result, part) of a rate()
+    stepped::Base.RefValue{Bool} # the driver has them: no other old level is kept
 end
-TimeHistory() = TimeHistory(Pair[], Pair[], Pair[], Pair[], AbstractField[], AbstractField[], NamedTuple[])
+TimeHistory() = TimeHistory(Pair[], Pair[], Pair[], Pair[], AbstractField[], AbstractField[], NamedTuple[], Ref(false))
 
 _find(pairs, φ) = (i = findfirst(p -> p.first === φ, pairs); isnothing(i) ? nothing : pairs[i].second)
 _declare!(pairs, φ, x) = (any(p -> p.first === φ, pairs) || push!(pairs, φ => x); nothing)
@@ -30,7 +31,11 @@ The old level `k` of `φ`, made on the first request: its value at the start of 
 `k - 1` steps before.
 """
 old(h::TimeHistory, φ, k::Integer) = k == 1 ? old(h, φ) : old(h, old(h, φ, k - 1)) # level k is level 1 of level k - 1
-old(h::TimeHistory, φ) = _level!(h.old, φ)
+function old(h::TimeHistory, φ)
+    h.stepped[] && isnothing(_find(h.old, φ)) && throw(ArgumentError("an old value or a rate is named that was not when the simulation was built, behind a condition that " *
+        "was false then: name it outside the `if`, `φ₀ = old(φ)`"))
+    _level!(h.old, φ)
+end
 old(h::TimeHistory, φ::Union{ConstantScalar,Stored}) = φ
 
 # the value of φ where a midpoint scheme last solved it, before the advance to tⁿ⁺¹

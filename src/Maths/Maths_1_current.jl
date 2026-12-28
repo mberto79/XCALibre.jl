@@ -9,6 +9,7 @@ mutable struct Maker{F,R}
     const result::R
     const region::Region
     const inputs::Vector{Track}
+    const across::Any # what it reads in the two cells of a face, whose ghost cells it needs
     const timed::Bool # reads the time
     seen::Tuple{Int,Float64}
 end
@@ -30,19 +31,25 @@ function current!(@nospecialize(m::Maker))
     end
     nothing
 end
-_make!(m) = (writes = track(m.result).writes; m.make(); track(m.result).writes == writes && wrote!(m.result); stamp!(m))
+function _make!(m)
+    read_ghosts!(mesh(m.region), m.across)
+    writes = track(m.result).writes
+    m.make()
+    track(m.result).writes == writes && wrote!(m.result; ghosts=_at_the_faces(m.result)) # of owned cells alone
+    stamp!(m)
+end
 
 """
-    made_by!(make, region, result, reads...)
+    made_by!(make, region, result, reads...; across=true)
 
 Declares that `make()` gives the values of the field `result` from `reads`, anything that holds fields. The framework calls it where `result` is
-read after one of them changed, and never otherwise. Returns `result`.
+read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have. Returns `result`.
 """
-function made_by!(make::F, region::Region, result, reads...) where F
+function made_by!(make::F, region::Region, result, reads...; across=true) where F
     t = track(result)
     isnothing(t.maker) || return result
     (; tracks, timed) = visit(Reads(region), reads)
-    m = Maker(make, result, region, filter!(k -> k !== t, tracks), timed[], (-1, NaN))
+    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], (-1, NaN))
     t.maker = m
     push!(region.refresh, () -> forget!(m)) # the geometry changed
     result
@@ -68,6 +75,7 @@ _visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,Abstract
 _visit(v, ::Function) = (v.timed[] = true; nothing) # a value given as a function of position and time
 _visit(v, x::Union{Tuple,NamedTuple}) = foreach(y -> _visit(v, y), x)
 _visit(v, p::Pointwise) = _visit(v, p.fields)
+_visit(v, x::NamedValue) = _read!(v, x.track)
 _visit(v, φ::AbstractField) = (t = track(φ); isnothing(t) ? _visit_parts(v, φ) : _read!(v, t))
 _visit(v, W::StateField) = _visit(v, W.fields)
 _visit(v, x::Union{Grad,Div}) = _read!(v, track(x.result))

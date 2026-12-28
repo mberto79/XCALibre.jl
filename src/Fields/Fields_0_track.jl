@@ -1,3 +1,5 @@
+export wrote!
+
 # NEW SECTION: the writes of a field
 
 # what the framework knows of the values of a field: how often they were written, whether those of the ghost cells follow, and what makes

@@ -23,7 +23,7 @@ function _bound_grad(b, d)
     raw = limiter isa NoLimiter ? nothing : get(b.cache, _key(b, grad(d.field; limited=false)), nothing) # it limits a copy
     Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_own_conditions(b, d.field), raw)
 end
-_schemes(b, name) = haskey(b.common, :region) ? _field_schemes(b.common[:region], name, Schemes()) : get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
+_schemes(b, name) = b.common.region isa Region ? _field_schemes(b.region, name, Schemes()) : get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
 _key(b::Bindings, d::GradDescription) = (n = _name(b, d.field); s = _schemes(b, n); (Grad, n, typeof(s.gradient), d.limited ? s.limiter : NoLimiter()))
 
 # the conditions of φ: its own, those of the solved field it follows, or none
@@ -31,8 +31,8 @@ function _own_conditions(b, φ)
     name = _field_name(b, φ)
     isnothing(name) && return nothing
     haskey(b.boundaries, name) && return b.boundaries[name]
-    solved, value = face_source(b.common[:region].models, name)
-    solved === name ? nothing : FromSolved(_face_view(b, solved), value)
+    solved, value = isnothing(b.common.region) ? (nothing, nothing) : face_source(b.common.region.models, name)
+    solved === name || isnothing(solved) ? nothing : FromSolved(_face_view(b, solved), value)
 end
 _face_view(b, name) = get!(() -> FaceView(b.fields[name]; b.common..., bcs=b.boundaries[name]), b.cache, (FaceView, name))
 

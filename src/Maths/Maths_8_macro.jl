@@ -73,8 +73,8 @@ end
 # found once for each function, again when a simulation is built
 const READS_ON = IdDict{Any,Bool}()
 _reads_on(f) = RECORDING[] ? (READS_ON[f] = any(s -> first(s) === f, signatures())) : get(READS_ON, f, false)
-# the fields of the region that are made from others, current for a function that reads them as they are
-all_current!(r) = foreach(φ -> current!(maker(φ)), values(r.fields))
+# the fields of the region that are made from others and the rates its time scheme keeps, current for a function that reads them as they are
+all_current!(r) = (foreach(φ -> current!(maker(φ)), values(r.fields)); foreach(q -> hasproperty(q, :result) && current!(maker(q.result)), r.history.rates))
 
 # NEW SECTION: the values of expressions
 

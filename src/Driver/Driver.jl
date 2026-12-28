@@ -25,7 +25,7 @@ using XCALibre.Discretise: ddt_scheme, Linear, begin_boundaries_step!, boundary_
 using XCALibre.Solve
 using XCALibre.Calculate: surface_sum!, Grad, grad!, value_like
 using XCALibre.Simulate
-using XCALibre.Simulate: mesh, domain, old, restart_data!, BINDING, share!, state_fields, declare!, entries, oriented_fields, rank_broadcast, region_boundaries, prepare_boundaries!, lookup, check_sources, registry_names, check_read, own_entry, given, Settings
+using XCALibre.Simulate: mesh, domain, old, restart_data!, share!, state_fields, declare!, entries, oriented_fields, rank_broadcast, region_boundaries, prepare_boundaries!, lookup, check_sources, registry_names, check_read, own_entry, given, Settings
 import XCALibre.Simulate: first_pass, last_pass, is_root
 using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interface!, join_sides!, place, send!, send_initial!, took!, flux_balance, flux_name, has_flux, patch_side, imbalance, sides_state, restore_sides!, ImplicitExchange, add_exchange!, has_exchange
 using XCALibre.Mesh: Conformal, joined

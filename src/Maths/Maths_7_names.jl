@@ -61,6 +61,7 @@ _part(models, S) = hasproperty(models, S) ? params(getproperty(models, S)) : not
 _field_named(r, n, φ) = (s = _spec(r, n); s isa FieldSpec && !isnothing(s.of) ? at_faces(r, Simulate.lookup(r, s.of)) : φ isa NamedValue ? Live(φ) : φ)
 _in_values(r, x) = x
 _in_values(r, x::AbstractFloat) = value_type(domain(r))(x)
+_in_values(r, x::NTuple{3,AbstractFloat}) = value_type(domain(r)).(x)
 _in_values(r, x::StaticArray{<:Any,<:Real}) = value_type(domain(r)).(x)
 
 """

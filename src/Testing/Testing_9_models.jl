@@ -31,14 +31,14 @@ takes a case of its own). For every model the case binds:
 
 - `fields` declares `FieldSpec`s (or `ScalarSpec`, `PatchFieldSpec`), and all its functions name is found;
 - with state, `checkpoint_state` and `restore_state!` round trip;
-- the run ends at the iteration limit or converged, with finite residuals;
+- the run ends at the iteration limit or converged, with finite residuals, and every value it reads is current;
 - G1, state is restart-complete: after `steps` steps, `steps` more give the same fields as taking a
   snapshot, binding the case again (`rebind!`), restoring the snapshot and taking them again.
 """
 function test_model(model, case=() -> model_case(model); steps=2)
     @testset "test_model $(_title(model))" begin
         cd(mktempdir()) do
-            sim = run!(bound(case()))
+            sim = checked(() -> run!(bound(case())))
             @test sim.status ∈ (:max_iterations, :converged)
             @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
             for b ∈ sim.algorithm.models

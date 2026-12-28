@@ -69,6 +69,7 @@ end
 @maths function start!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
     law = once(PerfectGas, value_type(U), material)
     (rho, rhoU, rhoE) .= conserved.(law, density.(law, p, T), U, p)
+    derived!(self.region.models.material)
     transport!(self)
 end
 
@@ -91,6 +92,7 @@ cell_step(self) = hasproperty(self, :dt_control) ? cell_time_step(self.dt_contro
 # velocity, pressure and temperature of the conserved state, then what follows from them at the faces
 @maths function primitives!((; rho, rhoU, rhoE, U, p, T, material, self)::Godunov)
     (U, p, T) .= primitive.(once(PerfectGas, value_type(U), material), rho, rhoU, rhoE, T)
+    derived!(self.region.models.material)
     transport!(self)
 end
 # the mass flux and the conductivity ρcₚ(ν/Pr + α_t)

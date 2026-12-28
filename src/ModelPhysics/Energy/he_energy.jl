@@ -70,6 +70,7 @@ end
 
 @maths function update!((; he, T_limits, material, self)::HeEnergy)
     linearise!(self)
+    kinetic!(self) # of the corrected velocity
     solve!(energy_equation(self); bounds=isnothing(T_limits) ? () : energy.(self.params, material, T_limits))
 end
 # the diffusivity of he at the faces, ρ(ν/Pr + α_t)cₚ/c

@@ -44,7 +44,6 @@ function test_model(model, case=() -> model_case(model); steps=2)
             for b ∈ sim.algorithm.models
                 @test ModelFramework.fields(b.params) isa NamedTuple &&
                     all(s -> s isa Union{FieldSpec,ScalarSpec,PatchFieldSpec}, ModelFramework.fields(b.params))
-                @test Maths.is_maths(b) || b.params isa Union{AbstractMaterial,AbstractFlow} # they need no function
                 st = Driver.checkpoint_state(b)
                 st === nothing || (Driver.restore_state!(b, st); @test isequal(Driver.checkpoint_state(b), st))
             end

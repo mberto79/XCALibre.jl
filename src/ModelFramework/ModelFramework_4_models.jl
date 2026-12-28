@@ -302,6 +302,9 @@ and implements:
 `XCALibre.Testing.test_model` checks a model; `docs/templates/model_template.jl` is a starting point.
 """
 abstract type AbstractModel end
+contract(::Type{<:AbstractModel}) = (required=(), optional=(fields, start!, begin_step!, update!, derived!, advanced!, linearise!, solved!, residuals, sources, slot,
+    lagged, checkpoint_state, restore_state!))
+contract(::Type{<:AbstractSource}) = (required=(), optional=(source,))
 Base.broadcastable(m::AbstractModel) = Ref(m) # one for every index of a formula
 
 """

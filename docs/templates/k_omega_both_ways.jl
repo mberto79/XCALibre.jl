@@ -1,4 +1,4 @@
-# Wilcox's k-ω model written twice: as its formulas, the form the package is written in, and with a loop over the cells, for a model of your own
+# Wilcox's k-ω model written twice: as its formulas, the form the package is written in, and with loops over cells and faces, for a model of your own
 # that is easier to think of that way. Both are functions marked `@maths`, are bound, run, restart and are tested the same, on every backend, and
 # give the same fields. Copy the one you prefer. XCALibre's CI runs this file (test/gate/maths.jl).
 using XCALibre, LinearAlgebra

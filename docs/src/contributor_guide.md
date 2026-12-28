@@ -2,47 +2,28 @@
 *Guidelines and practical information for contributing to XCALibre.jl*
 
 ## Introduction
----  
 
-This page gives what is needed to customise, improve or extend XCALibre.jl; the [API reference](reference.md) lists every documented function.
-
-XCALibre.jl began as a 1D diffusion code written to explore the Julia language, and was meant to be shared, to help students understand the Finite Volume Method and the implementation details that underpin CFD. That purpose remains, although it is now a more complete CFD package used by researchers and students to test new ideas. We welcome code contributions and hope to make the process as simple as possible; a few guidelines help us grow the package in a sustainable manner.
+XCALibre.jl began as a 1D diffusion code written to explore the Julia language, and was meant to be shared, to help students understand the Finite Volume Method and the implementation details that underpin CFD. That purpose remains, although it is now a more complete CFD package used by researchers and students to test new ideas. We welcome code contributions; a few guidelines help us grow the package in a sustainable manner. The [API reference](reference.md) lists every documented function.
 
 ## Some guidelines
----
-
-To help use keep the codebase consistent and allow us to merge future Pull Requests (PRs) more easily, we kindly request that contributors adhere to some basic guidelines. We are trying to strike a balance between consistency and ease of contribution by aiming not to be overly demanding on contributors. A minimum set of guidelines is provided below (subject to review as the codebase evolves), in no particular order:
 
 ### Code style
 
-* Follow the [style guide](https://docs.julialang.org/en/v1/manual/style-guide/) recommended in the official Julia documentation
-* Use camel case format for custom types e.g. `MyType`
-* We prefer easy-to-read function names e.g. use `calculate_flux` over `calf` or similar. All in lower case and words separated with an underscore
-* For internal variables feel free to use Unicode symbols, or camel case identifiers. However, please refrain from doing this for any top-level or user-facing API variables.
-* Although Julia allows some impressive one-liners, please avoid. These can be hard to reason sometimes, aim to strike a balance between succinctness and clarity. 
-
-### Code that reads like the maths
-
+* Follow the [style guide](https://docs.julialang.org/en/v1/manual/style-guide/) recommended in the official Julia documentation, with camel case for types, `MyType`, and lower case with underscores for functions.
+* Function names are easy to read, `calculate_flux` rather than `calf`. Unicode symbols are welcome for internal variables, not in top-level or user-facing names.
+* Avoid one-liners that are hard to reason about: aim for a balance between succinctness and clarity.
 * Every layer, the framework included, is written as the maths it implements: a function is one concept, named as the maths names it, and composes the generic operations of the layer below.
 * Each concern has one home that offers its operations ([Module organisation](@ref)). Other code composes them; a missing operation is added to its home, with its contract test.
 * A name that joins two concepts is written as their composition (`dev2(G')`, not a `dev2_transpose`); a formula lives in one place; a name that spells out a case (`_internal`, `_boundary_kernel!`) asks for one generic operation that dispatches on the kind.
-* `check_conventions` (run by the CI) counts kernels, loops and mesh connectivity in solver and model code, case names, concern leaks and duplicated one-line formulas; each count has a budget that only goes down.
 
-### Code contribution
-* Please open a PR for any code contributions against our `main` branch if your are contributing top level functionality that builds on existing code e.g. a new turbulence model or a new boundary condition (these contributions will typically be included inside one of the existing sub modules)
-* For contributions that may require code reorganisation please do get in touch to ensure this aligns with any planned changes (open an issue). PRs will likely be requested against the current `dev` branch
-* Ideally, all contributions will also include basic documentation and tests.
+### Contributions
 
-### Changelog entries
-* Do not edit `CHANGELOG.md`. Instead, add one file per PR, `changelog/unreleased/<branch-name>.md`, with one line per entry starting with its category, e.g. `* fixed: ...` or `* added: ...`
-* Categories are `added`, `changed`, `fixed`, `breaking`, `deprecated` and `removed`; one file can hold entries of several categories
-* The PR link `[#N](@ref)` is added automatically at release time. Small changes users would not notice need no entry. See `changelog/README.md` for details
-
-### Help wanted
-* If you have specific expertise in MPI or Multi-GPU implementation and wish to get involved please get in touch.
+* Please open a PR against our `main` branch for top level functionality that builds on existing code, e.g. a new turbulence model or a new boundary condition. For contributions that may require code reorganisation please get in touch first (open an issue), to ensure this aligns with any planned changes.
+* Ideally, all contributions include basic documentation and tests ([Checking your work](@ref)).
+* If you have expertise in MPI or multi-GPU implementation and wish to get involved, please get in touch.
+* Do not edit `CHANGELOG.md`. Add one file per PR, `changelog/unreleased/<branch-name>.md`, with one line per entry starting with its category (`added`, `changed`, `fixed`, `breaking`, `deprecated`, `removed`), e.g. `* fixed: ...`. The PR link is added at release time, and small changes users would not notice need no entry (`changelog/README.md`).
 
 ## A model written as its equations
----
 
 Models, algorithms, monitors, components and equations of your own are written in one form: a struct with the parameters, `fields` with what it owns, and functions marked [`@maths`](@ref) with its equations. This is Wilcox's k-ω model, complete:
 
@@ -89,7 +70,7 @@ Nothing is refreshed by hand. There is no call that updates a gradient, interpol
 
 ### Formulas or loops
 
-Formulas are the house style. In `src/`, models, algorithms and monitors are formulas; a loop there needs a reason, given in a comment on the line above it, `# loop: ...`, which `check_conventions` asks for. A formula that gets long or has branches becomes a small function of numbers used with a dot, as `strain_limiter.(S2, k, omega, y, nu, beta_plus)` in `RANS_kOmegaSST.jl`.
+Formulas are the house style. In `src/`, models, algorithms and monitors are formulas, and a loop needs a reason in one line, `# loop: ...`, on the line above it; `check_conventions` asks for it. A formula that gets long or has branches becomes a small function of numbers used with a dot, as `strain_limiter.(S2, k, omega, y, nu, beta_plus)` in `RANS_kOmegaSST.jl`.
 
 In your own code use the form you think in. `@cells` and `@faces` are loops over the cells and the faces, each one kernel on the device of the mesh. They suit a pass that gives several results at once, an iteration within a cell, and a calculation that is easier to follow step by step. This is the `update!` above with loops, which gives the same fields (`docs/templates/k_omega_both_ways.jl` has both):
 
@@ -142,7 +123,7 @@ An operator reads whole fields. Its result is made when it is first read, kept, 
 | Written | Is |
 |:--------|:---|
 | `grad(φ)` | ``\nabla\phi`` in the cells, `G[a, b] = ∂U_a/∂x_b` of a vector, with the gradient scheme and limiter of `φ`; `limited=false` without the limiter |
-| `div(F)` | ``\nabla\cdot F`` of a flux or of vectors on the faces |
+| `div(F)` | ``\nabla\cdot F`` of a flux or of vectors on the faces, or of their formula, evaluated once for each face; that of a velocity is `div(flux(U))` |
 | `flux(u)` | the flux through each face, `u⋅S`, relative to the frame in a rotating zone |
 | `flux(equation)` | the flux of the solution of an equation just solved, as its matrix balances it |
 | `convected(φ, ϕ)` | `φ` at the faces as the flux `ϕ` carries it, by the convection scheme of `φ` |
@@ -166,40 +147,23 @@ A cell field read together with face values, or inside an operator that acts on 
 
 When the simulation is built, each function marked `@maths` is read once. This first reading makes the equations, operators, old levels and work fields that it names and computes nothing, so a name that does not exist, a scalar stored in a vector field or an equation without a solver is an error before the run starts. Three consequences:
 
-- A function you call for its effect ends in `!` and stands alone on its line, `trace!(beam, time)`. In the first reading it is skipped, unless it is itself marked `@maths`: then it is read too.
+- A function you call for its effect ends in `!` and stands alone on its line, `trace!(beam, params, time)`. In the first reading it is skipped, unless it is itself marked `@maths`: then it is read too.
 - A function you call for a value is run in the first reading as well, on fields that hold no result yet: keep it free of side effects.
-- An `if` is read along the branch it takes then. Let it depend on parameters; equations first met later are not in the run log.
-
-An equation is made once. A coefficient that is a plain Julia number may not change from one call to the next, which is an error: a number that changes is `Δt`, `time`, a `ScalarSpec` of the model, or is stored in a field.
+- An `if` is read along the branch it takes then. Let it depend on parameters. Name an old value outside the `if`, `φ₀ = old(φ)`: one met first during the run is an error, and an equation met first during the run is not in the log.
 
 ### How values stay current
 
-Each field counts how often it was written. A gradient, a divergence, the values at the boundary faces or a `stored` formula remember the counts of all they were made from, and are made again where they are read after one of these changed. `.=`, `solve!`, the loops and every operation of the framework count their writes, and a field given to a function that stands alone counts as written by it. So does any field of a component whose `update!` is not marked `@maths`.
+Each field counts how often it was written. A gradient, a divergence, the values at the boundary faces or a `stored` formula remember the counts of all they were made from, and are made again where they are read after one of these changed. `.=`, `solve!`, the loops and every operation of the framework count their writes, and a field given to a function that stands alone counts as written by it. So does any field of a component whose `update!` is not marked `@maths`, and every field between two runs or steps, `run!(sim)` and `step!(sim)`.
 
-One case is left to you: code that writes into the arrays of a field by other means says so with `wrote!`.
-
-```julia
-using XCALibre.Fields: wrote!
-copyto!(T.values, table)
-wrote!(T; ghosts=false) # the ghost cells do not hold the new values yet
-```
-
-`XCALibre.Maths.CHECKING[] = true` finds a missing `wrote!`: every kept value is then made again where it is read and compared, and a difference is an error that names the fields. It is slow, and `test_algorithm` runs with it.
+One case is left to you: code that writes into the arrays of a field by other means during a step, `copyto!(T.values, table)`, says so with `wrote!(T)`, or `wrote!(T; ghosts=false)` where the ghost cells of a distributed mesh do not hold the new values yet. A missing `wrote!` leaves a stale value, which the check mode finds ([Checking your work](@ref)).
 
 ### Schemes are the user's
 
-A model or algorithm never chooses a scheme for good. `Divergence(mdotf, k)`, `Laplacian(Γ, k)`, `grad(k)`, `convected(k, mdotf)` and `normal_gradient(k)` take the scheme, limiter and correction that the case gives for `k` in its `Schemes`. Where a field needs another default than that of `Schemes()`, the model or algorithm that solves it declares one, and the case overrides it:
-
-```julia
-default_schemes(::VOFPISO) = (alpha=Schemes(divergence=Bounded(TVD(VanLeer()))),)
-```
-
-What the case gives for `alpha` is taken; what it leaves out, all of it or one of its schemes, is this default, which also comes before the `default` entry of the case. `mean` and `upwind` name a scheme because the maths does: a harmonic mean of two conductivities in series, an upwind thickness of a film.
+A model or algorithm never chooses a scheme for good. `Divergence(mdotf, k)`, `Laplacian(Γ, k)`, `grad(k)`, `convected(k, mdotf)` and `normal_gradient(k)` take the scheme, limiter and correction that the case gives for `k` in its `Schemes`. Where a field needs another default than that of `Schemes()`, the model or algorithm that solves it declares one, `default_schemes(::VOFPISO) = (alpha=Schemes(divergence=Bounded(TVD(VanLeer()))),)`. What the case gives for `alpha` is taken; what it leaves out, all of it or one of its schemes, is this default, which also comes before the `default` entry of the case. `mean` and `upwind` name a scheme because the maths does: a harmonic mean of two conductivities in series, an upwind thickness of a film.
 
 ## Implementing new models
----
 
-`?AbstractModel` lists the contract. Start from a template, each a complete file that the CI runs: `docs/templates/model_template.jl` (a scalar carried by a flow), `pde_template.jl` (an equation solved alone, without flow or material), `coupled_pde_template.jl` (several equations solved together), `learned_model_template.jl` and `k_omega_both_ways.jl`.
+A model is a subtype of `AbstractModel` (`AbstractRANSModel` and `AbstractLESModel` for turbulence). Its parameters, fields and equations are described here; `?AbstractModel` lists the contract.
 
 ### Parameters
 
@@ -242,45 +206,17 @@ A model that reads a field another model solves later in the same pass sees the 
 
 ### A learned model
 
-`feature_matrix(names)` gives the present values of a list of features, a row for each and a column for every owned cell, on the device of the mesh; the network, any callable on a matrix, returns a value per cell. From `docs/templates/learned_model_template.jl`:
-
-```julia
-@maths function update!((; nut_ml, network, features)::LearnedViscosity)
-    X = feature_matrix(features)
-    nut_ml .= $(vec(network(X)))
-end
-```
+`X = feature_matrix(features)` gives the present values of a list of features, a row for each and a column for every owned cell, on the device of the mesh. The network, any callable on a matrix, gives a value for each cell, `nut_ml .= $(vec(network(X)))` (`docs/templates/learned_model_template.jl`).
 
 `Sample(features; targets=(:nut,))` writes the training data from the same list, for example `(invariants(grad(:U)), :wall_distance)`, so training and inference read the same features.
 
 ### Models that act on other equations
 
-A model gives sources to the equations of other components with `sources(model, physics)`, keyed as the `sources` of `Physics`, so the user lists the model alone. `ProportionalTo(:q, c)` is `c` times a field the model computes. `examples/laser_ray_tracer.jl` heats the surface of a melt this way:
+A model gives sources to the equations of other components with `sources(model, physics)`, keyed as the `sources` of `Physics`, so the user lists the model alone. A source is a formula of names, of the fields the model computes among others: `sources(::LaserRayTracer, physics) = (T=@field(:q_laser),)` heats the surface of a melt with the field `q_laser` of the model (`examples/laser_ray_tracer.jl`). A network that gives a source for every cell in one batch is written the same way.
 
-```julia
-fields(::LaserRayTracer) = (q_laser=FieldSpec(ScalarField; solved=false, predicted=false), escaped_power=ScalarSpec())
-slot(::LaserRayTracer) = AfterPhase()
-sources(::LaserRayTracer, physics) = (T=ProportionalTo(:q_laser),)
-
-@maths function update!((; q_laser, escaped_power, alpha, volume, time, self)::LaserRayTracer)
-    beam = once(traced, self.params, self.region)
-    interface_facets!(self.region, beam.facets, alpha, grad(alpha))
-    gather!(self.region, beam.facets)
-    trace!(beam, self.params, time)
-    sum_by_cell!(q_laser, beam.cell, beam.absorbed)
-    q_laser ./= volume
-    escaped_power .= $(sum(beam.escaped))
-end
-```
-
-Three operations for the surface of a two-phase flow run on every backend: [`interface_facets!`](@ref) lists its pieces in the cells of this rank, [`gather!`](@ref) gives every rank the whole list, and [`sum_by_cell!`](@ref) adds a list of values to their cells in an order that depends on neither threads nor ranks.
-
-### Testing
-
-The conformance tests are in `XCALibre.Testing`: `test_model(DiffusionDecay(1.0, 1.0))` for a model that stands alone, and with a case for one that reads the flow, `test_model(PassiveScalar(), () -> cavity_case(transient=true, iterations=4, models=(PassiveScalar(),)))`. `test_model` runs the case and checks the declarations, that the residuals are finite, and that the state is complete: after a few steps a snapshot is taken, the case is bound again (`rebind!`), the snapshot is restored, and the next steps must repeat bit for bit. The test is the same for formulas and loops. `check_conventions("src/MyModel.jl")` checks the coding rules.
+The `update!` of the ray tracer uses three operations for the surface of a two-phase flow, which run on every backend: [`interface_facets!`](@ref) lists its pieces in the cells of this rank, [`gather!`](@ref) gives every rank the whole list, and [`sum_by_cell!`](@ref) adds a list of values to their cells in an order that depends on neither threads nor ranks.
 
 ## Defining and solving equations
----
 
 The terms of an equation of `φ`:
 
@@ -297,9 +233,10 @@ The terms of an equation of `φ`:
 
 - What is no term is a source: `== rho*α*S²`, `== -grad(p)`, `== 0`. A coefficient or source is a number, a field or a formula, of the unknown too.
 - `mdotf` carries a quantity per unit mass and goes with a density, `Time(rho, k) + Divergence(mdotf, k)`; `phif` carries one per unit volume, `Time(φ) + Divergence(phif, φ)`. A mix of the two is an error. Both fluxes are there in every flow.
-- An equation can be given a name first and used several times: `U_eqn = Time(U) + ... == 0`, then `solve!(U_eqn)`, `flux(U_eqn)`.
-- An equation of a `TensorField` or `SymmetricTensorField` is one of each component; its conditions take an `SMatrix{3,3}`.
-- `solve!(equation; options...)` takes `bounds`, `correctors` (non-orthogonal corrections of a pressure), `reference` (the value that fixes a pressure no boundary does) and `relaxation`: `DiagonalDominance()` (the default), `MatrixRelaxation()`, `FieldRelaxation()` or `nothing`. With `FieldRelaxation()`, the default of a pressure, `relax!(equation)` blends the solution with the value before the solve. `?Equation` lists the rest.
+- An equation can be given a name first and used several times: `U_eqn = Time(U) + ... == 0`, then `solve!(U_eqn)`, `flux(U_eqn)`. An equation of a `TensorField` or `SymmetricTensorField` is one of each component; its conditions take an `SMatrix{3,3}`.
+- `solve!(equation; options...)` takes `bounds`, `correctors` (non-orthogonal corrections of a pressure) and `relaxation`: `DiagonalDominance()` (the default), `MatrixRelaxation()`, `FieldRelaxation()` or `nothing`. With `FieldRelaxation()`, the default of a pressure, `relax!(equation)` blends the solution with the value before the solve. `?Equation` lists the rest.
+- An equation is bound once and keeps the options of its first `solve!` or `advance!`. Other ones given later are an error; a later call may leave them out. `reference`, the value that fixes a pressure no boundary does, and `force`, a source that [`split_pressure`](@ref) leaves out, are no options and may change.
+- For the same reason a coefficient that is a plain Julia number may not change from one call to the next, which is an error: a number that changes is `Δt`, `time`, a `ScalarSpec` of the model, or is stored in a field.
 - `sim.region.equations` holds the bound equations of a run; showing one prints its schemes, conditions, solver settings and last residuals.
 
 ### Explicit integration
@@ -332,15 +269,7 @@ The default `solver=FieldSplit()` is a flexible Krylov method on all unknowns, s
 
 ### Nonlinear equations
 
-`newton!` solves equations, nonlinear or not, together by Newton's method on their residuals, time derivatives included. Coefficients, sources and what they are made from follow the unknowns at each evaluation. The phase field of `docs/templates/coupled_pde_template.jl`:
-
-```julia
-@maths function update!((; phi, mu, M, kappa)::PhaseField)
-    phi_eqn = Time(phi) - Laplacian(M, mu) == 0
-    mu_eqn = Si(1, mu) + Laplacian(kappa, phi) == phi^3 - phi
-    newton!(phi_eqn, mu_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4), rtol=1e-8)
-end
-```
+`newton!(phi_eqn, mu_eqn; solver, rtol)` solves equations, nonlinear or not, together by Newton's method on their residuals, time derivatives included. Coefficients, sources and what they are made from follow the unknowns at each evaluation. `docs/templates/coupled_pde_template.jl` solves the two equations of a phase field so.
 
 No derivative is written: the Krylov method takes the action of the Jacobian from differences of the residual, and the matrices of the equations precondition it. So the converged solution does not depend on what the matrices leave out, only the number of iterations does. `step=Backtracking()` shortens a step that does not reduce the residual, `FullStep()` takes it whole. It returns `(; converged, iterations, residual, linear_iterations)`.
 
@@ -348,14 +277,11 @@ Where the second unknown depends strongly on the first, as the pressure of a por
 
 ### Several fields as one unknown
 
-A `StateField` holds the conserved fields of a system of conservation laws, and one equation advances them together. A flux of your own is a type that holds what it reads. Two methods give it between two cells and at a boundary face, and `riemann_flux` with `Rusanov()` needs only three functions of the law. The shallow-water equations, ``W = (h, hU)``:
+A `StateField` holds the conserved fields of a system of conservation laws, and one equation advances them together. A flux of your own is a type that holds what it reads, with three functions of the law. For the shallow-water equations, ``W = (h, hU)``:
 
 ```julia
-using LinearAlgebra
 import Adapt
 import XCALibre: state_flux, conditions, conserved, physical_flux, wave_speed
-import XCALibre.ModelFramework: fields, update!
-
 struct ShallowWater{H,V,T} <: StateFlux
     h::H
     U::V
@@ -366,19 +292,6 @@ conserved(::ShallowWater, (h, U)) = (h, h*U)
 physical_flux(F::ShallowWater, (h, U), n) = (h*(U⋅n), h*(U⋅n)*U + F.g*h^2/2*n)
 wave_speed(F::ShallowWater, (h, U), n) = abs(U⋅n) + sqrt(F.g*h)
 
-conditions(::ShallowWater) = (:h, :U)                      # the fields whose conditions it reads
-function state_flux(F::ShallowWater, face, scheme)         # between the cells face.P and face.N
-    hs, Us = face_states(scheme, F.h, nothing, face), face_states(scheme, F.U, nothing, face)
-    riemann_flux(Rusanov(), F, (hs[1], Us[1]), (hs[2], Us[2]), face.normal, face.area)
-end
-function state_flux(F::ShallowWater, face, c, laws)        # at a boundary face, from its conditions and their laws
-    P = face.cell
-    hb, Ub = face_value(c.h, laws.h, F.h, face), face_value(c.U, laws.U, F.U, face)
-    riemann_flux(Rusanov(), F, (F.h[P], F.U[P]), (hb, 2Ub - F.U[P]), face.normal, face.area)
-end
-
-struct Water <: AbstractModel end
-fields(::Water) = (h=FieldSpec(ScalarField), U=FieldSpec(VectorField), hU=FieldSpec(VectorField))
 @maths function update!((; h, U, hU)::Water)
     hU .= h*U
     W = StateField((; h, hU))
@@ -389,7 +302,7 @@ fields(::Water) = (h=FieldSpec(ScalarField), U=FieldSpec(VectorField), hU=FieldS
 end
 ```
 
-`nothing` stands for the gradient a scheme such as `Upwind()` does not read; hold `grad(h)` in the flux for `MUSCL`. Sources go by quantity, `Source((; hU=...))`. With `solve!` in place of `advance!` the state is solved at the new time with the settings `solvers.W`, one linearised step per call, whose matrix is made of the `state_jacobian` of the fluxes (`?state_jacobian`): a simplified one changes how fast the calls converge, not the solution. `Godunov` solves the equations of a gas this way (`src/Solvers/Solvers_4_Godunov.jl`).
+`conditions(::ShallowWater) = (:h, :U)` names the fields whose boundary conditions the flux reads. Two methods of [`state_flux`](@ref) give it on the faces, `state_flux(F, face, scheme)` between two cells, from the `face_states` of the scheme, and `state_flux(F, face, c, laws)` at a boundary face, from the `face_value` of each condition; both end in `riemann_flux(Rusanov(), F, left, right, face.normal, face.area)`. `test/gate/pde.jl` has this example complete, with a dam break. A flux whose scheme reads gradients (`MUSCL`) holds them, `grad(h)`. Sources go by quantity, `Source((; hU=...))`. With `solve!` in place of `advance!` the state is solved at the new time with the settings `solvers.W`, one linearised step per call, whose matrix is made of the `state_jacobian` of the fluxes (`?state_jacobian`): a simplified one changes how fast the calls converge, not the solution. `Godunov` solves the equations of a gas this way (`src/Solvers/Solvers_4_Godunov.jl`).
 
 ### Derivatives of a run
 
@@ -403,9 +316,8 @@ With `using ForwardDiff`, a case written as a function of its parameters is diff
 Files, mixed-precision solves, `Coupled()`, a matrix of blocks and an implicit state are refused in such a run.
 
 ## Implementing new algorithms
----
 
-An algorithm (`SIMPLE`, `PISO`, ...) is the numerical content of one iteration; the driver, `run!(sim)`, owns the loop, the clock, the run log, stops and output. An algorithm is a struct of options, a subtype of `AbstractAlgorithm`, with functions of `XCALibre.Driver` (`?AbstractAlgorithm` has the contract). `docs/templates/algorithm_template.jl` writes a small one, a pressure–velocity coupling is shown below.
+An algorithm (`SIMPLE`, `PISO`, ...) is the numerical content of one iteration; the driver, `run!(sim)`, owns the loop, the clock, the run log, stops and output. An algorithm is a struct of options, a subtype of `AbstractAlgorithm`, with functions of `XCALibre.Driver` (`?AbstractAlgorithm` has the contract). `docs/templates/algorithm_template.jl` writes a small one; a pressure–velocity coupling is shown below.
 
 Required are `iterate!(solver)`, the equations of one outer pass, and `built_on`. Optional:
 
@@ -444,7 +356,7 @@ end
 - `integrate!(Time(rho) == -div(mdotf))` sets a quantity from its rate, and `Time(χ, p; from=p⁰)` is the rate of the change of `p` since `p⁰` (`CPISO`).
 - `first_pass(self)` and `last_pass(self)` tell the outer pass; `final` leaves out the relaxation in the last one.
 
-Under a time scheme above first order the driver extrapolates to the evaluation time what the terms read explicitly, the fields declared `predicted` among them, and a midpoint scheme ends a step by advancing each level to ``t^{n+1}``, then calls `advanced!` (by default `derived!`). An algorithm needs no code for it. Check one with `test_algorithm(SweptConduction(), () -> conduction_case(transient=true); outer_loops=(1, 2))`, which also makes every value again where it is read, to find a stale one, and compares `run!` with single steps.
+Under a time scheme above first order the driver extrapolates to the evaluation time what the terms read explicitly, the fields declared `predicted` among them, and a midpoint scheme ends a step by advancing each level to ``t^{n+1}``, then calls `advanced!` (by default `derived!`). An algorithm needs no code for it.
 
 ### Time-step control
 
@@ -461,7 +373,6 @@ Every transient algorithm chooses its time step through one shared `TimeStepCont
 Under `Adaptive` the next step is `dt·clamp(min_k(Co_k^target/Co_k), min_shrink, max_grow)`; a `tolerance` adds the factor of the error estimate, and the driver takes a step above it again. An explicit algorithm is one whose time scheme is an integrator (`supports(::Type{<:MyAlgorithm}, ::AbstractIntegrator)`): its shrink is not clamped, so `dt` never exceeds the stability limit, and it may take `LocalTimeStepping` (one criterion, then `cell_time_step(dt_control, clock)` holds the steps of the cells). A mode of your own is a subtype of `XCALibre.TimeIntegration.AbstractTimeStepping` with `update_dt!(ctrl, mode, model, iteration)`, which sets the step with `set_time_step!(ctrl, dt)`. Under a fixed `dt` the Courant numbers are computed only when a `Courant()` monitor reads them; a transient run with output adds one by default.
 
 ## Implementing new monitors
----
 
 A monitor computes something from a region during a run: a line of a time series, a field written with the results, or both. It is a parameter struct, a subtype of `AbstractMonitor`, with one or more functions of `XCALibre.Driver` marked `@maths`. `?AbstractMonitor` has the contract. The loss of total pressure between two patches:
 
@@ -485,92 +396,103 @@ end
 
 A running mean is a subtype of `AbstractAccumulator` whose `add_sample!` moves its fields by the weight of a sample. The window, the time weights and the checkpoint are the framework's (`?XCALibre.Driver.AbstractAccumulator` has an example).
 
-When a monitor is taken and where its series goes is no concern of its own: `every`, `start`, `stop`, `name` and `format` are keywords every monitor constructor takes, and make a [`Recorded`](@ref) of it. A constructor with keywords of its own passes the rest on, `MyMonitor(field; level=0.5, schedule...) = Recorded(MyMonitor(field, level); schedule...)`. Every rank calls `measure` and `update!`; the reductions of the framework are over all of them, others take `allreduce(region, op, x)`, and `is_root(region)` or `broadcast(region, x; root=1)` serve host work done on one rank. Many monitors need no type: `SurfaceAverage`, `SurfaceIntegral`, `VolumeAverage`, `VolumeIntegral`, `FieldMinMax`, `FieldAverage` and `FieldRMS` take a formula of names. Check one with `test_monitor(TotalPressureLoss(:left, :right), () -> cavity_case(transient=true, iterations=6))`.
+When a monitor is taken and where its series goes is no concern of its own: `every`, `start`, `stop`, `name` and `format` are keywords every monitor constructor takes, and make a [`Recorded`](@ref) of it. A constructor with keywords of its own passes the rest on, `MyMonitor(field; level=0.5, schedule...) = Recorded(MyMonitor(field, level); schedule...)`. Every rank calls `measure` and `update!`; the reductions of the framework are over all of them, others take `allreduce(region, op, x)`, and `is_root(region)` or `broadcast(region, x; root=1)` serve host work done on one rank. Many monitors need no type: `SurfaceAverage`, `SurfaceIntegral`, `VolumeAverage`, `VolumeIntegral`, `FieldMinMax`, `FieldAverage` and `FieldRMS` take a formula of names.
 
 ## Implementing new sources
----
 
-A source adds `S = Su + Sp·φ` (per unit volume) to the equation of the solved field it is given under (`Physics(sources = (φ = (src,),))`; `?AbstractSource` has the contract). Most sources need no type: a formula of names, `@field(...)`, or `LinearSource(Su, Sp; group)` with two of them (user guide, *Sources*). A source that needs one is a struct, a subtype of `AbstractSource`, with a function of the values in one cell:
-
-- `source(src, cell, data, step)`: required. `(Su, Sp)` in cell `cell`, run inside the assembly, so it is type-stable and allocates nothing; `step.time` and `step.dt` are the time. `Sp ≤ 0` (checked): a positive `Sp` belongs in `Su`, lagged. On a vector field `Sp` is a number, a vector (one coefficient per component) or a 3×3 matrix, whose diagonal is implicit and the rest explicit (the Coriolis force of a rotating zone).
-- `dependencies(::Type{<:MySource})`, optional: what it reads by local name, `(rho=:rho, gT=grad(:T))`, read as `data.rho[cell]`, `data.gT[cell]`. `data.centre` holds the cell centres.
-- `units(::Type{<:MySource})`, optional: the dimensions of its parameters.
-
-A field `group` whose type is a parameter restricts the source to a cell group: the user gives the group's name, and the source contributes nothing outside the group. An `AbstractFieldSource` instead fills a whole cell field with `update!(src, S, data, clock)` before each assembly, for work done in batches. A source that is a shorthand for others binds as them through `Equations.bind_source(src, region, φ, N, owner)` and may add sources to other equations through `Simulate.implied_sources(src, models, name)`; one that moves the frame of its cells sets `Simulate.moves_frame(src) = true` and gives the flux of the frame with `Simulate.frame_flux!(flux, src, mesh)`, which `flux(U)` subtracts. `RotatingZone` does all three. `docs/templates/source_template.jl` writes a small source, and `test_source(MySource(...); field=:T)` checks one.
-
-## Boundary conditions
----
-
-A boundary condition is a type with a field `patch` (the patch name; binding swaps it for the patch) and, usually, `value`, and one required method, its law: `boundary_law(bc, face, data, step)` returns one response per boundary face, `Value(v)`, `Gradient(g)`, `Mixed(w, g, v)`, `DiffusiveFlux(q)`, `Tangential()` or `LaggedValue()`. The framework lowers the response for every term and convection scheme, and takes face values, normal gradients and boundary mass fluxes from it. `face` gives `index`, `cell`, `patch_index`, `area`, `normal`, `centre` and `delta`, and `step.time` the time. A total pressure at an inlet:
+A source adds `S = Su + Sp·φ` (per unit volume) to the equation of the solved field it is given under, `Physics(sources = (φ = (src,),))`. Most sources need no type: a formula of names, `@field(...)`, or `LinearSource(Su, Sp; group)` with two of them (user guide, [Sources](@ref)). A source with parameters of its own, units or a name in `describe(sim)` is a subtype of `AbstractSource` with one function, [`source`](@ref), here for a struct with the parameters `hv` and `T_inf`:
 
 ```julia
-import XCALibre: boundary_law, dependencies
-
-struct TotalPressure{P,V} <: AbstractBoundary
-    patch::P    # the patch name; bind swaps it for the patch
-    value::V    # p0, in the element type of the field once bound
-end
-dependencies(::Type{<:TotalPressure}) = (U=:U,)
-@inline function boundary_law(bc::TotalPressure, face, data, step)
-    U = data.U[face.cell]
-    Value(bc.value - (U⋅U)/2)
-end
+@maths XCALibre.source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)
 ```
 
-The optional functions have defaults (`?check_bc`):
+- It gives `(Su, Sp)`, or `Su` alone, as formulas. The names are those of a model ([What it reads](@ref)): the parameters, any field of the region, `centre`, `volume`, `time` and `Δt`. Operators work too, `grad(T)`.
+- `Sp ≤ 0` (checked): a positive `Sp` belongs in `Su`. In the equation of a vector `Sp` is a number, a vector (one coefficient for each component) or a 3×3 matrix, whose diagonal is implicit and the rest explicit.
+- A parameter named `group`, the name of a cell group, restricts the source to it. `units(::Type{<:Cooling}) = (T_inf=SI.temperature,)` gives the dimensions of the parameters.
 
-- `dependencies(::Type{<:MyBC}) = (U=:U,)`: the fields the law reads, passed in `data`.
-- `fields(bc, patch)`: values the condition keeps on its patch, `(height=face_array(patch, 1), Ux=face_array(patch))`. They are made once, are part of `data`, and `prepare!(bc, patch, data, clock)` fills them at the start of every outer pass, for work on the whole patch such as a network. `patch` has `faces`, `centres`, `normals` and `areas`. `begin_step!`, `checkpoint_state` and `restore_state!` keep state across steps and restarts.
-- `cell_source`, `cell_constraint` and `cell_value` act on the cells next to the patch (wall functions: the `Production` source, the row of a cell, an eddy viscosity); the framework averages them over the faces of each cell.
-- Traits: `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased`, `foam_patch_type` (the OpenFOAM patch type written for the field).
-- `specialise(bc, E)` converts the value to the element type of the field; `kernel_view(bc)` gives the device form of what the law reads.
+A source that is a shorthand for others defines `Equations.bind_source(src, region, φ, N, owner)`, which binds them, and may add sources to other equations through `Simulate.implied_sources(src, models, name)`; one that moves the frame of its cells sets `Simulate.moves_frame(src) = true` and gives the flux of the frame with `Simulate.frame_flux!(flux, src, mesh)`, which `flux(U)` subtracts. `RotatingZone` does all three.
 
-Define these as methods of the framework's functions, with the `import` above (`import XCALibre.Discretise: fields, prepare!, kernel_view` for the others); a function of the same name in your module is not called. `test_bc(MyBC(:inlet, 1.0))` of `XCALibre.Testing` checks the contract, that the law is inferred and allocates nothing, every lowering, the constant solution and `Float32`.
+## Boundary conditions
 
-A condition of a patch whose faces the mesh connects (`Periodic`) defines `connects(bc) = true` and no law ([Periodic pairs](@ref)). A condition on a patch of an `Interface` reads a field of the other region with `dependencies(::Type{<:MyBC}) = (T_other=other_side(:T),)`, one value per face: `data.T_other[face.patch_index]`.
-
-## Interface laws
----
-
-The law of an `Interface` is a subtype of `AbstractInterfaceLaw` (`?AbstractInterfaceLaw` has the contract; its functions are those of `XCALibre.Simulate`). It names the fields it couples, says what each side sends the other per face, gives the response of the field on each side as a boundary condition does, and gives the flux through a face into its region. The framework binds the condition on both patches, matches the faces, moves the values (also between ranks) and tests that the two fluxes cancel. A contact resistance `R` between two solids, for example:
+A boundary condition is a subtype of `AbstractBoundary` with a field `patch` and, usually, `value`, and its law, [`boundary_law`](@ref). The law gives the response of the field at a face of the patch. A total pressure at an inlet:
 
 ```julia
-using XCALibre.Testing
-import XCALibre.Simulate: coupled_fields, sends, sent, boundary_laws, coupled_flux, implicit_exchange, dependencies
+using LinearAlgebra
+import XCALibre: boundary_law
+struct TotalPressure{P,V} <: AbstractBoundary
+    patch::P    # the patch name; binding swaps it for the patch
+    value::V    # p0, in the element type of the field once bound
+end
+@maths boundary_law((; U, value)::TotalPressure) = Value(value - (U⋅U)/2)
+```
 
+A law is plain Julia for numbers, not a formula of fields: each name of the signature stands for its value at the face.
+
+| Name | Is |
+|:-----|:---|
+| a parameter of the condition | its value; a function `(x, t, i)` of position, time and face index is evaluated at the face |
+| a field of the region | `U`: in the cell of the face; a field of the faces, `phif`, `Uf`, `rhof`: on the face |
+| what the condition keeps (`fields(bc, patch)`) | the value of the face |
+| `normal`, `centre`, `area`, `delta` | the normal out of the region, the centre and area of the face, its distance to the centre of the cell |
+| `time` | the time at which the equation is evaluated |
+
+`grad(U)` and other formulas are no names of a signature. Two references may be given as the value of a parameter: [`other_side`](@ref)`(:T)` is the value of `T` across an interface, [`on_patch`](@ref)`(:q)` the data `q` that a component owns on the patch. With `Heated(patch) = Heated(patch, on_patch(:q))` the law of a heated wall is `@maths boundary_law((; q)::Heated) = DiffusiveFlux(q)`.
+
+The law returns one of these responses. The framework lowers it for every term and convection scheme, and takes face values, normal gradients and boundary mass fluxes from it.
+
+| Response | At the face |
+|:---------|:------------|
+| `Value(v)`, `Gradient(g)` | ``\varphi_f = v``, ``\partial\varphi/\partial n = g`` |
+| `Mixed(a, b, v)` | ``a\varphi_f + b\,\partial\varphi/\partial n = v`` |
+| `DiffusiveFlux(q)` | the diffusion term carries `q` per unit area, whatever the diffusivity |
+| `Tangential(uₙ=0)` | the vector of the cell with the normal component `uₙ`; a scalar keeps the value of the cell |
+| `Directed(d)` | the direction `d` with the normal component of the cell: a flow that enters under a pressure |
+| `LaggedValue()` | the value of the cell, taken explicitly |
+
+A law returns one type for all faces: where the kind depends on the face, both branches give a `Mixed`, as `InletOutlet` does. A function of your own that needs names of the face is marked `@maths` with `here` as its last argument, and the law names `self` and `here` to call it, `y_plus(self, here)` (`wall_functions.jl`).
+
+**Work on the whole patch.** `fields(bc, patch)` gives arrays the condition keeps, made with `face_array(patch, dims...)`, and `@maths prepare!((; X, Ux, network)::MyInlet) = ...` fills them at the start of every pass. Its names stand for whole arrays over the faces of the patch, and its body is plain Julia, so a network gives the velocity of an inlet with one call; the law then reads `Ux`, the value of its face. `kernel_view(bc)` gives the condition without what a kernel cannot hold, the network. The page [Inflow condition using Machine Learning](examples/04_2d-inflow-using-Flux.md) writes one.
+
+**The cells beside the patch.** Wall functions set values in the cells: `cell_source((; ...)::MyBC, ::Production)` a source, `cell_constraint((; ...)::MyBC)` the value that a cell is fixed to, `cell_value((; ...)::MyBC)` the value of a derived field. They are marked `@maths` and read the same names as a law, except `time`; the framework averages them over the faces of each cell.
+
+The rest has defaults (`?check_bc`): `begin_step!`, `checkpoint_state` and `restore_state!` for state kept across steps; `specialise(bc, E)`, which converts `value` to the element type of the field, for a condition whose value has another name; `units`; and the traits `impermeable`, `iswall`, `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased` and `foam_patch_type` (the OpenFOAM patch type written for the field). A condition of a patch whose faces the mesh connects (`Periodic`) has `connects(bc) = true` and no law ([Periodic pairs](@ref)). Add methods to the functions of the framework, by `import` or with their module as above: a function of the same name in your own module is not called.
+
+## Interface laws
+
+The law of an `Interface` is a subtype of `AbstractInterfaceLaw`, with functions of `XCALibre.Simulate` (`?AbstractInterfaceLaw` has the contract). It names the fields it couples, what each side sends the other, the response of the field on each side and the flux into the region of a side. These are written as the law of a boundary condition, with the side as a further argument. `other` holds what the other side sends. A contact resistance `R` between two solids:
+
+```julia
+import XCALibre: boundary_law
+import XCALibre.Simulate: coupled_fields, sends, sent, coupled_flux, implicit_exchange
 struct Contact{V} <: AbstractInterfaceLaw
     R::V # m²K/W
 end
 coupled_fields(::Contact) = (:T,)
-dependencies(::Contact, side) = (T=:T, k=:kappaf)
 sends(::Contact) = (:r, :T) # the resistance from the cell to the face, and the temperature of the cell
-sent(::Contact, side, face, data) = (r=face.delta/data.k[face.index], T=data.T[face.cell])
-function boundary_laws(law::Contact, side, face, data)
-    h = 1/(oftype(face.delta, law.R) + data.other.r[face.patch_index])
-    Mixed(h, data.k[face.index], h*data.other.T[face.patch_index])
+@maths sent((; T, kappaf, delta)::Contact, side) = (; r=delta/kappaf, T)
+@maths function boundary_law((; R, kappaf, other)::Contact, side)
+    h = 1/(oftype(kappaf, R) + other.r)
+    Mixed(h, kappaf, h*other.T)
 end
-conductance(law::Contact, face, data) =
-    1/(oftype(face.delta, law.R) + data.other.r[face.patch_index] + face.delta/data.k[face.index])
-coupled_flux(law::Contact, side, face, data) =
-    conductance(law, face, data)*(data.other.T[face.patch_index] - data.T[face.cell])
-implicit_exchange(law::Contact, side, face, data) = (slope=conductance(law, face, data), response=one(face.delta))
-
-test_interface(Contact(0.1)) # on two conducting slabs
+# the conductance between the two cells
+@maths cell_to_cell((; R, kappaf, delta, other)::Contact, here) = 1/(oftype(delta, R) + other.r + delta/kappaf)
+@maths coupled_flux((; T, other, self, here)::Contact, side) = cell_to_cell(self, here)*(other.T - T)
+@maths implicit_exchange((; delta, self, here)::Contact, side) = (slope=cell_to_cell(self, here), response=one(delta))
 ```
 
-`implicit_exchange` is optional: the slope of the flux with the field of the other side, and that of this field with the unknown of its equation (`1/cₚ` for an enthalpy). With it `Monolithic` solves the coupled equations of the regions together; without it the field is exchanged between their solves. A model whose equation is solved so gives `linearise!(model)`, the coefficients that follow the unknown, and `solved!(model)`, what the unknown gives once solved, which returns whether the equation holds with it (`?AbstractModel`); its `update!` calls the same two.
-
-The flux a law gives a name with `flux_name` is a column of `InterfaceBalance`. A law that also works at the port of a component says with `sends(law, side)` what a `PortSide` gives, and with `maps(law) = (Averaged,)` that it works at ports only (`FlowPort` in `src/ModelPhysics/4_flow_port.jl`).
+- The framework binds the condition on both patches, matches the faces, moves the values (also between ranks) and tests that the two fluxes cancel.
+- `side` is a `Side{k,name}`, `k` the first or second side of the `Interface` and `name` the coupled field: a law of several fields or of unlike sides has a method for each, `boundary_law((; ...)::MyLaw, ::Side{1,:U})`.
+- `implicit_exchange` is optional: the `slope` of the flux with the field of the other side, and the `response` of the field this side sends to the unknown of its equation (`1/cₚ` for an enthalpy). With it `Monolithic` solves the coupled equations of the regions together; without it the field is exchanged between their solves. A model whose equation is solved so gives `linearise!(model)`, the coefficients that follow the unknown, and `solved!(model)`, what the unknown gives once solved, which returns whether the equation holds with it.
+- `flux_scale` gives a flux below which the imbalance does not count. The flux named by `flux_name` is a column of `InterfaceBalance`.
+- A law that also works at the port of a component says with `sends(law, side)` what a `PortSide` gives, and with `maps(law) = (Averaged,)` that it works at ports only (`FlowPort` in `src/ModelPhysics/4_flow_port.jl`).
 
 ## Components
----
 
-A model without a mesh that is coupled to patches of the regions is an `AbstractComponent` (`?AbstractComponent` has the contract). It is written as a model is and names its `ports` beside. A port in the signature gives what its patch has, and `set!` gives what it shall have. This is the battery of `docs/templates/component_template.jl`, of heat capacity `C`, cooled through a plate:
+A model without a mesh that is coupled to patches of the regions is an `AbstractComponent` (`?AbstractComponent` has the contract). It is written as a model is and names its `ports` beside. A port in the signature gives what its patch has, and `set!` gives what it shall have. The battery of `docs/templates/component_template.jl`, of heat capacity `C`, is cooled through a plate:
 
 ```julia
 ports(::CellPack) = (:plate,)
 fields(c::CellPack) = (T=ScalarSpec(c.T0),)
-
 @maths function update!((; T, C, P, h, plate, Δt)::CellPack)
     T .= old(T) + Δt/C*(P + plate.Q)
     set!(plate; T, h)
@@ -579,12 +501,11 @@ end
 
 It runs on the host, once per coupling pass before the regions, with the same inputs on every rank. Its named values are written to `postProcessing/<name>/values.csv`, kept by checkpoints, and the change of each in a pass is its residual, tested by the coupling loop and `Converged()`; `tolerance(component, name)` sets the limit (`1e-6`). `begin_step!` starts a time step, `max_dt` limits it.
 
-A component that needs the faces of a patch rather than averages names the patches among its ports, `ports(c) = (:gas => :liner, :disc => :rim)`. It gives data per face with a `PatchFieldSpec`, which a boundary condition reads with `on_patch(:name)` among its dependencies; `SurfaceRadiation` is an example. `XCALibre.Testing.test_component` runs a component in a case and checks its contract, that it repeats after `restore!` and that a restart continues it.
+A component that needs the faces of a patch rather than averages names the patches among its ports, `ports(c) = (:gas => :liner, :disc => :rim)`. It gives data per face with a `PatchFieldSpec`, which the condition of the patch reads with `on_patch(:name)` ([Boundary conditions](@ref)); `SurfaceRadiation` is an example.
 
 ## Implementing new material laws
----
 
-A material property that varies is a law: a struct `<: AbstractLaw` that declares the fields it reads and is called with numbers, `law(x...)`, in the precision of `x`. The material evaluates it in every cell; a property given as a number stays a constant.
+A material property that varies is a law: a struct `<: AbstractLaw` that declares the fields it reads with `dependencies` and is called with numbers, `law(x...)`, in the precision of `x`. The material evaluates it in every cell; a property given as a number stays a constant.
 
 ```julia
 struct AffineCp{T} <: AbstractLaw
@@ -597,10 +518,9 @@ XCALibre.ModelPhysics.integral(l::AffineCp, t0, t1) =         # optional: ∫c�
     (l(t0) + l(t1))/2*(t1 - t0)
 ```
 
-Any property of `ConductingSolid` (`rho`, `cp`, `kappa`) and the viscosity and `cp` of `IdealGas` take a law. A law of `cp` defines the energy `he = ∫cₚ dT` (`integral`, by default Gauss-Legendre quadrature in `ln T`) and its inverse (`inverse_integral`, Newton on the integral), which the energy model, the conditions of `T` and the compressibility read. `test_material(ConductingSolid(rho=8000.0, cp=AffineCp(400.0, 0.2), kappa=15.0))` checks a material with laws: it evaluates the laws in `Float64` and `Float32`, runs `update!` of the material on a small mesh, and checks that `temperature` inverts `enthalpy` and that `specific_heat` is its derivative.
+Any property of `ConductingSolid` (`rho`, `cp`, `kappa`) and the viscosity and `cp` of `IdealGas` take a law. A law of `cp` defines the energy `he = ∫cₚ dT` (`integral`, by default Gauss-Legendre quadrature in `ln T`) and its inverse (`inverse_integral`, Newton on the integral), which the energy model, the conditions of `T` and the compressibility read. `test_material(ConductingSolid(rho=8000.0, cp=AffineCp(400.0, 0.2), kappa=15.0))` checks a law in the material that holds it: its values in `Float64` and `Float32`, the properties the material makes of it, that `temperature` inverts `enthalpy` and that `specific_heat` is its derivative.
 
 ## Implementing new convection schemes
----
 
 A convection scheme gives the face value of the transported field seen from the cell ``P`` of the matrix row, for the flux ``\dot{m}`` leaving ``P``: ``\phi_f = w_P \phi_P + w_N \phi_N + \delta_f``. A new scheme is a singleton type and a few methods (see `?ConvectionScheme`):
 
@@ -608,24 +528,44 @@ A convection scheme gives the face value of the transported field seen from the 
 - `has_correction(::MyScheme) = true` and `face_correction(::MyScheme, face, flux, c)` for an explicit (deferred) part ``\delta_f``.
 - `requires(::MyScheme) = (CellGradient(),)` when the correction reads `c.∇φ_owner` or `c.∇φ_neighbour`; the framework then gives the gradient of the transported field, with its limiter.
 
-Assembly, explicit face values (`face_value`), the `Bounded` wrapper and boundary faces (upwind values unless a boundary condition has code for the scheme) need nothing more. `docs/templates/scheme_template.jl` writes QUICK this way. `test_scheme(MyScheme())` checks the contract, consistency, assembly, order, `Float32` and that nothing is allocated.
-
-`XCALibre.Testing` also builds meshes in memory (`test_mesh_2d`, `test_mesh_3d`) and runs the coding rules of the CI on a file or folder (`check_conventions`).
+Assembly, explicit face values (`face_value`), the `Bounded` wrapper and boundary faces (upwind values unless a boundary condition has code for the scheme) need nothing more.
 
 ## Implementing new time schemes
----
 
 The `Time` term of every scheme is assembled by one operator, which calls two functions of the scheme (`XCALibre.Discretise`) per cell:
 
 - `ddt_diagonal(::MyScheme, ρ, vol, step)`: the diagonal coefficient, from `ρ` at the new level, the volume levels `vol` (`new_volume(vol)`, `old_volume(vol, k)`; one value on a fixed mesh) and `step::StepData` (`dt`, `dt_prev`, `history`, the valid old levels).
 - `ddt_source(::MyScheme, ρφ_olds, rate_old, vol, step)`: the right-hand side, from the tuple of previous levels `(ρⁿφⁿ, ρⁿ⁻¹φⁿ⁻¹, ...)`, `previous_levels(::MyScheme)` long (default 1, `BDF2` 2): the driver keeps them (`old(region, φ, k)`) and sets every level on the first step of a run.
 
-`Euler` is `ρV/Δt` and `ρⁿφⁿV/Δt`. A scheme without a rate also gives its weights, `ddt_weights(::MyScheme, step) = (a₀, (a₁, a₂, ...))` for ∂ρφ/∂t = (a₀ρφⁿ⁺¹ − Σₖ aₖρφₖ)/Δt, which the rates (`ddt!`) combine old levels with; `BDF2` takes backward-Euler weights while `step.history < 2`. A transient algorithm accepts a scheme other than `Euler` through `supports` ([Implementing new algorithms](@ref)). A scheme that keeps the rate of the step before (`keeps_rate(scheme) = true`, `GeneralizedAlpha`) has the driver keep that rate with the old levels and fill the source of each `Time` term once per step with `ddt_source`; the assembly reads it. The midpoint schemes (`CrankNicolson`, `GeneralizedAlpha`) solve the step at tⁿ⁺ᵅᶠ, and the driver ends it by advancing every level to tⁿ⁺¹.
+`Euler` is `ρV/Δt` and `ρⁿφⁿV/Δt`. A scheme without a rate also gives its weights, `ddt_weights(::MyScheme, step) = (a₀, (a₁, a₂, ...))` for ∂ρφ/∂t = (a₀ρφⁿ⁺¹ − Σₖ aₖρφₖ)/Δt, which the rates (`ddt!`) combine old levels with; `BDF2` takes backward-Euler weights while `step.history < 2`.
+
+A transient algorithm accepts a scheme other than `Euler` through `supports` ([Implementing new algorithms](@ref)). A scheme that keeps the rate of the step before (`keeps_rate(scheme) = true`, `GeneralizedAlpha`) has the driver keep that rate with the old levels and fill the source of each `Time` term once per step with `ddt_source`; the assembly reads it. The midpoint schemes (`CrankNicolson`, `GeneralizedAlpha`) solve the step at tⁿ⁺ᵅᶠ, and the driver ends it by advancing every level to tⁿ⁺¹.
 
 A scheme of several implicit stages is a subtype of `MultistageScheme` and gives coefficients only: `tableau(::MyScheme)` (a `Tableau`: the stage weights, the stage times, the weights of the error estimate and its order), `starting_tableau(::MyScheme)` for the first step of a run, when no rate is known, and `stage_diagonal(::MyScheme)`, the diagonal γ of both. The driver repeats the outer passes at the time of each stage: between stages it keeps the rate of every `Time` term and fills the source of the next one, and the explicitly read fields are predicted from the last stage. An algorithm that `supports` these schemes needs no code for them. At the end of the step, `step_error!` combines the rates with the weights of the estimate (one reduction, so every rank decides the same); a step above `Adaptive(tolerance=...)` starts again from the old levels, which it has not changed.
 
+## Checking your work
+
+Every kind of extension has a file to copy and a conformance test, which runs the kind on a small mesh in memory and checks its contract. The CI runs the templates.
+
+| Kind | Start from `docs/templates/` | Test (`using XCALibre.Testing`) |
+|:-----|:-----------------------------|:--------------------------------|
+| model | `model_template.jl` (a scalar carried by a flow), `pde_template.jl` (an equation without a flow), `coupled_pde_template.jl`, `learned_model_template.jl`, `k_omega_both_ways.jl` | `test_model(MyModel())`; with a case where it reads a flow, `test_model(MyModel(), () -> cavity_case(transient=true, models=(MyModel(),)))` |
+| algorithm | `algorithm_template.jl` | `test_algorithm(MyAlgorithm(), () -> conduction_case(transient=true); outer_loops=(1, 2))` |
+| monitor | `monitor_template.jl` | `test_monitor(MyMonitor(:p), () -> cavity_case(transient=true, iterations=6))` |
+| source | `source_template.jl` | `test_source(MySource(...); field=:T)` |
+| boundary condition | `bc_template.jl` | `test_bc(MyBC(:left, 1.0))` |
+| interface law | [Interface laws](@ref) | `test_interface(MyLaw(...))` |
+| component | `component_template.jl` | `test_component(MyComponent(), my_case)` |
+| material law | [Implementing new material laws](@ref) | `test_material(ConductingSolid(...))` |
+| convection scheme | `scheme_template.jl` | `test_scheme(MyScheme())` |
+
+- **State.** `test_model` runs a case, takes a snapshot after a few steps, binds the case again, restores the snapshot, and asks that the next steps repeat bit for bit. A model that fails keeps state outside its `fields` ([State carried between steps](@ref)).
+- **Stale values: the check mode.** `test_model`, `test_monitor` and `test_algorithm` run with `XCALibre.Maths.CHECKING[] = true`. Every kept value is then made again where it is read and compared, and a difference is an error that names the fields written without a `wrote!`. It is slow: set it for a few steps of a case of your own, and back to `false` after.
+- **Coding rules.** `check_conventions("src/MyModel.jl")`, for a file or a folder, returns the places that break each rule; `CONVENTION_RULES` says what to write instead. They cover kernels, loops and mesh connectivity in solver and model code, names that spell out a case and duplicated one-line formulas, among others. The CI counts the places in `src/`, and each count may only go down.
+- **What there is.** `XCALibre.components()` lists the kinds of each extension point, those of your own modules among them, `describe(T)` the contract of a kind and what it defines, and `describe(sim)` the fields and settings of a bound case. The contract is declared beside the abstract type, `contract(::Type{<:AbstractMonitor}) = (required=(), optional=(update!, measure, ...))`; a new extension point adds its type to `EXTENSION_POINTS` (`src/components.jl`) and declares its own.
+- **The package.** `] test XCALibre` runs every tier, `Pkg.test("XCALibre"; test_args=["unit"])` one of them. The files of `test/gate/` check one theme each, on the CPU, a GPU and two MPI ranks; `julia -t 8 --project=<env> test/gate/run.jl cpu maths.jl` runs one file on one backend. `test/README.md` says what belongs where. `julia --project=docs docs/makeLocal.jl` builds the documentation with its examples.
+
 ## State carried between steps
----
 
 State that lives from one step to the next is a field or a `ScalarSpec` of the component: these are saved and restored without code. `similar` and `stored` hold nothing that a later step may rely on. What follows is for the rest.
 
@@ -634,12 +574,11 @@ State that lives from one step to the next is a field or a `ScalarSpec` of the c
 - fields, `XCALibre.Simulate.state_fields(region)`: the cell and face fields of `region.fields`, the old levels the driver keeps, and what a component marks with `XCALibre.Simulate.restart_data!(region, name, field)` where it allocates it (a face flux, gradients an iteration starts from, the running mean of a monitor). Mark only what cannot be rebuilt from the other fields.
 - other state, `checkpoint_state(x)` and `restore_state!(x, data)` (from `XCALibre.ModelFramework`, both or neither): a `NamedTuple` of numbers, symbols, tuples and small arrays (a time-step control, the accumulated weight of an average). The driver asks the algorithm, its models, the equations of the region, the boundary conditions and the monitors. A file checkpoint stores it as TOML and reads it back in the types of a newly bound component. Wrap in `BinaryState(x)` what TOML should not hold (an AMG hierarchy, a matrix-sized array) and in `History(x)` state that only grows (a log), which a snapshot holds by length and `restore_history!(x, data)` cuts back.
 
-The clock, schedules, run log and the lengths of the series files are the driver's. `restore!` does not run `start!` again: a restored run continues from its face flux and old levels; it cuts `log.txt`, `residuals.csv` and the monitor files back to their length at the snapshot. `test/gate/restart.jl` checks one case per algorithm, model and time scheme: a snapshot, ten steps, `restore!` and the same ten steps repeat bitwise.
+The clock, schedules, run log and the lengths of the series files are the driver's. `restore!` does not run `start!` again: a restored run continues from its face flux and old levels, and its log and series files are cut back to their length at the snapshot. `test/gate/restart.jl` checks one case per algorithm, model and time scheme.
 
 A checkpoint (`Checkpoint(every=...)`) writes the same two parts under `checkpoints/<step>/` (`checkpoints/processor<rank>/<step>/` per rank): each field as an OpenFOAM binary file whose name is that of the field, the rest in `uniform/xcalibre/` with a manifest of the mesh, fields and numerical settings. A run with `restart = LatestCheckpoint()` puts the fields in, runs `start!`, which computes from them what the checkpoint lacks, and puts the whole checkpoint back over it. Decomposed `Output(format=OpenFOAM())` output is a restart source too: its cell fields go in before `start!`, its face flux after; there is no other state, so the first step is backward Euler and the log says so.
 
 ## Module organisation
----
 
 Each concern has one home, and a module uses only those above it in the table (`Preprocess` and the mesh readers stand beside them). Look here first for where an operation belongs: a missing one is added to its home, not written where it is needed.
 
@@ -667,84 +606,44 @@ Each concern has one home, and a module uses only those above it in the table (`
 | `XCALibre.UNV2`, `UNV3`, `FoamMesh`, `BlockMesher2D` | Mesh readers and a block mesher. |
 | `XCALibre.Testing` | The conformance tests of the contracts (`test_model`, `test_scheme`, ...) and small meshes and cases to run them on. |
 
-## Key types and structures
----
+## Mesh and fields
 
-### Mesh type and  format
-
-The definitions of the data structures used to define `Mesh3` objects is given below. Note that for succinctness only 3D structures are shown since all the 2D structures are identical. The type is only used for dispatching solvers to operate in 2D or 3D. 
-
-```@docs; canonical=false
-Mesh3
-Node
-Face3D
-Cell
-Boundary
-```
-
-To fully characterise how mesh information is represented in XCALibre.jl, it is important to highlight the following "contracts" that are exploited throughout:
+What the code relies on ([`Mesh3`](@ref), [`Face3D`](@ref), [`Cell`](@ref) and [`Boundary`](@ref) list the arrays):
 
 * Node, face and cell IDs are the index of their properties in the mesh arrays, e.g. `mesh.face_area[10]` (or `mesh.faces.area[10]`) is the area of the face whose ID is 10, and `mesh.faces[10]` builds that whole `Face3D`. Each property is its own array (`cell_volume`, `face_area`, `node_coords`, ...), so a kernel reads only the arrays it needs. Arrays are 1-indexed as standard in Julia.
-* Face normals at boundary faces is always pointing outside the domain e.g. they point in the direction expected in the FVM
-* Face normals for internal faces is always pointing in the direction from the ownerCell with the smallest ID to the largest. Since the discretisation loop is cell based, for the cell with the highest ID the direction must be reversed. This information is tracked in `mesh.cell_nsign` (`Int8`, aligned with `mesh.cell_faces`), which stores 1 if the face normal is correctly aligned or -1 if the normal needs to be reversed.
-* Boundary faces (e.g. patches) are stored consecutively in the face arrays starting at the beginning of the array followed by all the internal faces.
-* Boundary faces are those connected only to 1 `Cell`, thus, for these faces the entry `Face3D.ownerCells` is a 2-element vector with a repeated index e.g. [3, 3]
-* Boundary cells only store information for internal faces. This improves performance for the main discretisation loop (cell based) since it can always been assumed that none of the faces will be a boundary face, which are dealt with in a separate loop.
+* The normal of a boundary face points out of the domain. That of an internal face points from its owner cell with the smaller ID to the one with the larger. Since the discretisation loop is cell based, `mesh.cell_nsign` (`Int8`, aligned with `mesh.cell_faces`) stores 1 where the normal points out of the cell and -1 where it must be reversed.
+* Boundary faces come first in the face arrays, patch by patch, followed by all the internal faces.
+* A boundary face has one cell: its entry `Face3D.ownerCells` repeats the index, e.g. [3, 3].
+* `mesh.cell_faces` lists the internal faces of a cell only, so the main loop never meets a boundary face; these have a loop of their own.
 
+A [`ScalarField`](@ref) holds one value for each cell, a `FaceScalarField` one for each face (normally a flux). Vector and tensor fields hold one scalar field for each component. A field is indexed like an array: `p[i]` is a number, `U[i]` the `SVector{3}` of cell `i`, and an element of a tensor field an `SMatrix{3,3}`. Outside `@maths` functions fields broadcast on any backend, as one kernel for the whole expression, `@. U = H - r*G`, and [`@field`](@ref) makes a formula that is evaluated where it is read, `@field(rho*(nu + nut))`. A formula of names, `@field(:p + :rho*(:U⋅:U)/2)`, is for what is written before the fields exist: a monitor, a source, `sim[@field(...)]`.
 
-### Field types
+## Work on the framework
 
-Flow variables are fields. A `ScalarField` holds one value for each cell and a `FaceScalarField` one for each face (normally a flux); both have the same structure:
+Models, algorithms and monitors write formulas or the loops `@cells` and `@faces`, and need none of this.
 
-```@docs; canonical=false
-ScalarField
-```
-
-Vector and tensor fields hold one scalar field for each component:
-
-```@docs; canonical=false
-VectorField
-```
-
-A field is indexed like an array: `p[i]` is a number, `U[i]` the `SVector{3}` of cell `i`, and an element of a tensor field an `SMatrix{3,3}`. Outside `@maths` functions fields broadcast on any backend, as one kernel for the whole expression, `@. U = H - r*G`, and [`@field`](@ref) makes a formula that is evaluated where it is read, `@field(rho*(nu + nut))`. A formula of names, `@field(:p + :rho*(:U⋅:U)/2)`, is for what is written before the fields exist: a monitor, a source, `sim[@field(...)]`.
-
-## Kernel launches
----
-
-This section and the next are for work on the framework. Models, algorithms and monitors write formulas or the loops `@cells` and `@faces`, and need none of it.
+### Kernel launches
 
 * `foreach_cell(f, field)` and `foreach_face(f, field)` call `f(i)` for every cell or face of `field`, as one kernel on its backend. Write `f` as a `do i` block; the fields it captures reach the kernel without their mesh.
 * `launch!(kernel, n, args...)` runs a `KernelAbstractions` kernel over `1:n` on the backend its array and field arguments share; arguments on different backends are an error.
 * `surface_sum!(g, result, mesh)` adds `g(f, s, i, j)` (face, outward sign, cell, cell across) over the faces of each cell. The gradients, the divergence and the flux correction of a bounded transport are written with it.
-* A kernel that fills a field calls `wrote!(φ)` after it.
+* A kernel that fills a field calls `wrote!(φ)` after it; with `ghosts=false` if it filled the owned cells only, or `exchange!(region, φ)`, which takes a tuple of fields as one message.
 
 The first two reject a captured variable that is reassigned after capture (a `Core.Box`) or a captured mesh, with an error that names it. The workgroup size comes from the run (`Simulation(...; workgroup)`). On a GPU both return before the kernel ends: work on one backend runs in launch order, and a copy to the host or a reduction waits for it. Code that hands device memory to MPI or a raw pointer (PETSc), uses it from another task (CUDA streams are per task), or reads a wall-clock timer, calls `wait_device(x)` first, or times with `device_time(x)`.
 
 ### Halo exchanges
 
-On a distributed mesh each rank holds its owned cells and one layer of ghost cells, copies of the cells across its processor faces. Each field records whether its ghost cells hold their owners' values, and an operation that reads a field across faces exchanges them first where they do not. So a model or algorithm needs no exchange of its own:
+On a distributed mesh each rank holds its owned cells and one layer of ghost cells, copies of the cells across its processor faces. Each field records whether its ghost cells hold their owners' values, and an operation that reads a field across faces exchanges them first where they do not. The driver exchanges every cell field of a region before the first iteration. So a model or algorithm needs no exchange of its own:
 
 * `solve!`, `advance!` and the operators exchange what they compute, a vector in one message. A formula of fields whose ghost cells are current is current there too. `div` fills owned cells only and is exchanged when it is read across faces.
-* The driver exchanges every cell field of a region before the first iteration, so fields set by hand on owned cells reach the ghosts.
 * Global values go through the reductions `global_sum`, `global_max`, `global_min` and `global_any` (one all-reduce each, the identity on a serial mesh), or `allreduce(region, op, x)`; `maximum(φ)` and the integrals of an `@maths` function use them.
-* A hand-written kernel that fills a field from the faces of each cell says `wrote!(φ; ghosts=false)`, or calls `exchange!(region, φ)`, which takes a tuple of fields as one message and does nothing on a serial mesh.
 
 ### Periodic pairs
 
 Periodic patches join their faces in pairs, held by the mesh: `mesh.connections` gives the owning and partner face of each pair and the motion of the one onto the other (`LinearTransform`: a translation, or a turn about an axis), set by `connect(mesh, [(:a, :b)])`, by `distribute(...; periodic_patches)` or when `Simulation` binds a case with `Periodic(:a, :b)`. A pair is an interior face whose two cells sit on either side of the seam, and every operator treats it so; algorithm and model code does not name periodic types (a coding rule). Across a turn the cell beyond is an `Across` index: `φ[j]` is the value there in the axes of this side, so a face function written for interior faces needs no change; a formula that reads an array of its own at such an index takes `local_index(j)`. A new operator of the framework that needs something else per pair uses `connection_loop!` (`src/Calculate/Calculate_7_connections.jl`) and adds its result to the test *periodic pairs are faces of the whole domain* (`test/gate/operators.jl`).
 
-### Data that follow the mesh
-
-Data computed once from the mesh geometry and kept between steps is registered where it is computed, with `on_geometry!(region, () -> recompute!(...))`. `update_geometry!(sim)` recomputes the mesh geometry after its points move and then runs these functions; what `@maths` functions keep, a wall distance included, is made again too.
+**Data that follow the mesh.** Data computed once from the mesh geometry and kept between steps is registered where it is computed, `on_geometry!(region, () -> recompute!(...))`. `update_geometry!(sim)` runs these functions after the points of the mesh move; what `@maths` functions keep, a wall distance included, is made again too.
 
 ## Field output
----
 
-A run holds an `Output` (format, `fields`, schedule `every`, `directory`), given as `Simulation(...; output=Output(format=VTK(), every=Iterations(n)))` (`every=nothing` writes the final state only, `output=nothing` nothing). At each write the driver takes the fields the models declare with `FieldSpec` (`output=true` by default for a field of cells or nodes; `work_field` is not written), passes them through the algorithm's `output_fields(solver, fields)`, keeps the names the `Output` selects and hands them to the format's `write_results`. Schedules (`Iterations`, `TimeInterval`, `AtIteration`, `AtTime`) are kept by the driver; writers hold no clock. A writer sorts its fields by `Fields.location`, `AtCell()`, `AtNode()` or `AtPatch(patch)`. With an adaptive step and a time schedule the step or two before a write are shortened to land on its time.
-
-At the start of its first run a simulation with output on writes `case.json` in the case directory: `describe(sim)` (models, algorithm, schemes, solvers, boundary conditions, fields with their units, run settings, package version and commit, backend, ranks) through the JSON writer of `XCALibre.IOFormats`. `describe(sim)` turns any object into data generically: a new model or condition needs nothing to appear there. Binding over the `log.txt` or `case.json` of another run is an error, unless the run restarts or `Simulation(...; overwrite=true)` is given.
-
-## Extension points: contracts, `describe` and `components()`
----
-
-Each extension point declares its contract next to its abstract type, `contract(::Type{<:AbstractMonitor}) = (required=(), optional=(update!, measure, ...))` (`XCALibre.ModelFramework.contract`): the functions a kind must define and those with a default. `describe(T)` (a method of `DataAPI.describe`, so `using DataFrames` does not clash) reads it and shows which ones a kind defines itself, with the kind's fields, the defaults of its zero-argument constructor and its keywords. `XCALibre.components()` finds the kinds of each extension point among the loaded modules, so a new kind, in XCALibre or in a package, needs no registration; a new extension point adds its abstract type to `EXTENSION_POINTS` in `src/components.jl` and declares its `contract`. `test/gate/conventions.jl` checks that every built-in kind defines its required functions.
+At each write of the `Output` of a run the driver takes the fields the models declare with `FieldSpec` (`output=true` by default for a field of cells or nodes; `work_field` is not written), passes them through `output_fields(solver, fields)` of the algorithm, keeps the names the `Output` selects and hands them to `write_results` of the format. The driver keeps the schedules; writers hold no clock. A writer sorts its fields by `Fields.location`, `AtCell()`, `AtNode()` or `AtPatch(patch)`. A run with output on starts by writing `case.json`, which is `describe(sim)` as data; a new model or condition needs nothing to appear there.

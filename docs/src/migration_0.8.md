@@ -66,8 +66,8 @@ Each file is rewritten in place. The forms the script cannot rewrite are printed
 | `construct_periodic(mesh, backend, :a, :b)` | `Periodic(:a, :b)` in the list of each field, with `axis=(0, 0, 1)` for the cuts of a sector; `connect(mesh, [(:a, :b)])` for operators used outside a simulation |
 | `he = [FixedTemperature(:p, T=T0, Enthalpy(cp=c, Tref=T1)), ...]` | `T = [Dirichlet(:p, T0), ...]`: the energy equation takes its conditions, schemes and solver under `T`, and any condition of a scalar |
 | `RotatingWall(:p, rpm=n, centre=c, axis=a)` | `RotatingWall(:p, omega=ω, origin=c, axis=a)`, `ω` in rad/s |
-| `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law, `boundary_law(bc::MyBC, face, data, step) = Value(v)` (or `Gradient`, `Mixed`, ...): `docs/templates/bc_template.jl` |
-| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `fields(bc, patch)` (storage from `face_array(patch)`; `setup(bc, patch)` in development versions of 0.8), `prepare!` (the network on the whole patch) and `boundary_law`: `examples/2D_BFS_neural_network.jl` |
+| `XCALibre.Discretise.@define_boundary MyBC Laplacian{Linear} begin ... end`, one body per operator and scheme | one law for every operator and scheme, `@maths XCALibre.boundary_law((; value)::MyBC) = Value(value)` (or `Gradient`, `Mixed`, ...), whose signature names what it uses at the face: parameters, fields, `normal`, `centre`, `delta`, `time` ([Boundary conditions](contributor_guide.md#Boundary-conditions), `docs/templates/bc_template.jl`) |
+| a network inlet as `DirichletFunction(:inlet, f)`, `f <: XCALibreUserFunctor` holding input and output arrays sized from the mesh | a boundary condition of its own with `fields(bc, patch)` (storage from `face_array(patch)`), `@maths prepare!((; X, Ux, network)::MyInlet) = ...` (the network on the whole patch) and `@maths boundary_law((; Ux)::MyInlet) = Value(SVector(Ux, 0, 0))`: `examples/2D_BFS_neural_network.jl` |
 
 ## Numerics
 
@@ -125,6 +125,7 @@ fields(::Carried) = (phi=FieldSpec(ScalarField),)
 |---|---|
 | `initialise(model, ...)`, `turbulence!(model, ...)` of a turbulence model, with its state struct | `fields(model)`, `update!(model)`, `derived!(model)`: [A model written as its equations](@ref) |
 | `grad!(∇φ, φf, φ, BCs, time, config)`, `interpolate!(φf, φ, config)`, `div!(...)`, `correct_boundaries!(...)` | `grad(φ)`, `div(ϕ)`; a cell field in a face formula is taken at the faces. Nothing is called to refresh them |
+| a loop or kernel that writes `φ.values` | a formula, `φ .= ...`, or a loop, `@cells i begin φ[i] = ... end`, in an `@maths` function; code that writes the array by other means calls `wrote!(φ)` after it: [How values stay current](@ref) |
 | a solver function with its own time loop | an `AbstractAlgorithm` with `iterate!`, one outer pass: [Implementing new algorithms](@ref) |
 | a function that computes a quantity after the run | an `AbstractMonitor` with `measure`: [Implementing new monitors](@ref) |
 

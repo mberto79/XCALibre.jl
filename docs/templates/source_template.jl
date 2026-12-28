@@ -12,7 +12,7 @@ struct Cooling{H,T} <: AbstractSource
 end
 Cooling(group; hv, T_inf) = Cooling(group, hv, T_inf)
 
-# Su and Sp, formulas of what the signature names: the parameters, the fields of the region (`rho`) and their gradients (`grad(T)`)
+# (Su, Sp), or Su alone, formulas of what the signature names: the parameters, the fields of the region (`rho`) and their gradients (`grad(T)`)
 @maths source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)
 
 # binds on the T equation, inferred, allocation-free, Sp ≤ 0, assembles finite rows

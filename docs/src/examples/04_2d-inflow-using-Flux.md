@@ -126,21 +126,20 @@ end
 XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 ```
 
-`prepare!` fills that storage on the whole patch, outside kernels, at start-up and on every outer pass: one call of the network for every face. Here the inlet does not change, so a single inference would do; it is repeated to show the interface. A condition whose inputs are flow quantities rather than coordinates returns `FeatureBuffer(patch, (:U, :p))` from `fields` and calls `pack!` here.
+`prepare!` fills that storage at start-up and on every outer pass, with one call of the network for all faces. Its signature names what it uses: the storage, the parameters of the condition and `centre`, the centres of the faces, each a whole array over the patch. Here the inlet does not change, so a single inference would do; it is repeated to show the interface. A condition whose inputs are flow quantities rather than coordinates returns `FeatureBuffer(patch, (:U, :p))` from `fields` and calls `pack!` here.
 
 ```@example flux
-function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
-    H = bc.H # bound locally: the closure must not capture bc
-    map!(centre -> centre[2]/H, vec(data.height), patch.centres)
-    data.Ux .= bc.Umax .* vec(bc.network(data.height))
+@maths function XCALibre.Discretise.prepare!((; height, Ux, network, Umax, H, centre)::NNInlet)
+    map!(x -> x[2]/H, vec(height), centre)
+    Ux .= Umax .* vec(network(height))
 end
 ```
 
-Finally, the kernels receive the condition without its network (`kernel_view`), and `boundary_law` gives the value of each face from the storage.
+Finally, the kernels receive the condition without its network (`kernel_view`), and `boundary_law` gives the response at a face. There each name is the value at that face, `Ux` the velocity the network gave it.
 
 ```@example flux
 XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
-@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+@maths XCALibre.boundary_law((; Ux)::NNInlet) = Value(SVector(Ux, 0, 0))
 ```
 
 The mesh is loaded next.

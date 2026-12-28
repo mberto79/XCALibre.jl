@@ -13,7 +13,7 @@ end
 
 # the signature names what the law uses, each the value at a face of the patch: a parameter (`value`, evaluated there when it is a function of position and
 # time), a field of the region (`U` in the cell of the face, `Uf` on it), the geometry (`normal`, `centre`, `area`, `delta`), `time`. One response (Value,
-# Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue): the framework lowers it for every term and scheme, and takes face values, normal gradients and
+# Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue): the framework lowers it for every term and scheme, and takes face values, normal gradients and
 # boundary fluxes from it
 @maths boundary_law((; U, value)::TotalPressure) = Value(value - (U⋅U)/2)
 

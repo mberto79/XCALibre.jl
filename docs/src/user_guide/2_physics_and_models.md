@@ -226,10 +226,12 @@ equation. `Sp ≤ 0` keeps the matrix diagonally dominant; a positive `Sp` is an
 
 - a formula of the fields by their names, [`@field`](@ref), explicit, or `LinearSource(Su, Sp)` with a part `Sp φ` solved with the field;
 - a function of the cell centre and the time, `(x, t) -> Su`, explicit;
-- a pointwise source, a type with `source(src, cell, data, step)` returning `(Su, Sp)`, evaluated inside the
-  assembly; it names the fields it reads (`dependencies`);
-- a field source (`AbstractFieldSource`), which fills a whole cell field before each assembly (batched work such
-  as the inference of a neural network).
+- a type of your own, a subtype of `AbstractSource` with its parameters and one function,
+  `@maths source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)`, which gives `(Su, Sp)` or `Su` alone
+  ([Implementing new sources](@ref)).
+
+A source computed for all cells at once, such as the inference of a neural network, is a model that stores it in a field and gives it to the
+equation ([Models that act on other equations](@ref)).
 
 ```julia
 Physics(
@@ -323,8 +325,8 @@ Evaporation
 
 A trained network (Flux, Lux, ONNX: any callable on arrays on the device of the mesh) enters a case where its
 output belongs: a boundary condition on a patch (a `prepare!` that calls it, as the inlet of the `Flux.jl` example
-does), a field source on
-cells, a model's `update!` (a learned eddy viscosity) or a material law. They share one list of features, by name:
+does), a model's `update!` (a learned eddy viscosity, or a source for the cells that the model gives to an equation) or
+a material law. They share one list of features, by name:
 
 - a field of the region (a vector or tensor gives a row per component: `Ux`, `Uy`, `Uz`), `grad(:U)`, its invariants
   `invariants(grad(:U))` (the rows `S:S` and `W:W` of the strain-rate and rotation tensors), `:wall_distance`,
@@ -415,7 +417,7 @@ sim = Simulation(
 
 A name that several regions share is given with its region: `sim[:solid => :T]`, `sim.log.solid.T`, `monitors = [:fluid => Forces(:wall)]`. Each region writes to a folder of its name. The VTK output has one `.vtm` file per time with all regions, and the OpenFOAM output has the layout of a multi-region case (`<time>/<region>/T`).
 
-A condition of your own reads a field of the other region with [`other_side`](@ref) among its `dependencies`, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
+A condition of your own reads a field of the other region with [`other_side`](@ref)`(:T)` given as the value of one of its parameters, and a law of your own is an `AbstractInterfaceLaw`, checked with `XCALibre.Testing.test_interface`. See the example *Conjugate heat transfer: air over a heated plate*.
 
 ```@docs; canonical=false
 Interface

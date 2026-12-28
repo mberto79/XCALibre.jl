@@ -85,6 +85,9 @@ function Base.getproperty(p::Port, s::Symbol)
     getfield(p, s)
 end
 
+port_value(x) = x # a number, or a function of the position
+port_value(x::ModelFramework.NamedValue) = x[]
+
 """
     set!(port; names...)
 
@@ -94,7 +97,7 @@ again stays. A checkpoint keeps the numbers; a function is set again by `start!`
 function set!(p::Port; names...)
     unknown = setdiff(keys(names), keys(p.given))
     isempty(unknown) || throw(ArgumentError("the port $(getfield(p, :name)) takes $(join(keys(p.given), ", ")), not $(join(unknown, ", "))"))
-    p.given = merge(p.given, NamedTuple(names))
+    p.given = merge(p.given, map(port_value, NamedTuple(names)))
     p
 end
 

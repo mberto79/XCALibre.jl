@@ -149,12 +149,11 @@ struct PrescribedMotion{M} <: AbstractFlow
 end
 fields(::PrescribedMotion) = (U=FieldSpec(VectorField; units=SI.velocity, solved=false, predicted=false),
     phif=work_field(FaceScalarField; units=SI.volume_flux))
-# U and its flux at the cell and face centres, again after the mesh moves
-function setup(f::PrescribedMotion, state)
-    (; region, U, phif) = state
-    u = Frame(f.motion, value_type(mesh(region)))
-    on_geometry!(region, () -> (m = mesh(region); initialise!(m, U, (x, y, z) -> u(SVector(x, y, z))); face_flux!(phif, m, u)))
-    (;)
+# the velocity of the body in its cells, and its flux from that at the face centres
+@maths function derived!((; U, phif, motion, centre, volume)::PrescribedMotion)
+    u = $(Frame(motion, value_type(volume)))
+    U .= u.(centre)
+    phif .= flux(u.(centre))
 end
 update!(::Bound{<:PrescribedMotion}) = nothing
 _turbulence(::Nothing, ::PrescribedMotion) = nothing # a moving body has no closure

@@ -29,7 +29,7 @@ function loop!(self, where::Val, patch, names, dests, sums, g, reads)
     body = LoopBody(g, reads)
     RECORDING[] && return sums
     foreach(x -> refresh_reads!(r, x), reads)
-    total = _run_loop(body, dests, _range(r, where, patch), r, sums)
+    total = _run_loop(body, dests, _range(r, where, patch), r, sums, _counted(r, where, patch))
     ghosts = all(ghosts_current, reads)
     foreach(φ -> (wrote!(φ; ghosts); _after_store!(r, φ)), dests)
     map(+, sums, total)
@@ -42,31 +42,46 @@ _range(r, ::Val{:cells}, ::Nothing) = 1:length(mesh(r).cells)
 _range(r, ::Val{:faces}, ::Nothing) = 1:length(mesh(r).faces)
 _range(r, ::Val{:faces}, patch::Symbol) = Calculate.patch_faces(r, patch)
 
-function _run_loop(body::B, dests::D, range, r, ::Tuple{}) where {B,D}
+function _run_loop(body::B, dests::D, range, r, ::Tuple{}, counted) where {B,D}
     launch!(_loop!, length(range), body, dests, first(range) - 1)
     ()
 end
 @kernel inbounds=true function _loop!(body, dests, i0)
-    i = @index(Global) + i0
-    _put!(dests, i, first(body(i)))
+    i = @index(Global)
+    _put!(dests, i + i0, first(body(i + i0)))
 end
-@kernel inbounds=true function _summing_loop!(body, dests, vals, i0)
+@kernel inbounds=true function _summing_loop!(body, dests, vals, counted, i0)
     k = @index(Global)
     stored, added = body(k + i0)
     _put!(dests, k + i0, stored)
-    vals[k] = _as(eltype(vals), added)
+    vals[k] = _is_counted(counted, k + i0) ? _as(eltype(vals), added) : _as(eltype(vals), map(zero, added))
 end
 @inline _as(::Type{T}, added) where T<:Tuple = map((t, x) -> convert(t, x), fieldtypes(T), added)
 # the values to add go through a work array of the device
-function _run_loop(body::B, dests::D, range, r, sums) where {B,D}
+function _run_loop(body::B, dests::D, range, r, sums, counted) where {B,D}
     m, i0 = mesh(r), first(range) - 1
-    owned = length(range) == length(m.cells) ? Discretise.n_owned_cells(m) : length(range)
     T = map(typeof, sums)
     vals = pooled(() -> KernelAbstractions.allocate(KernelAbstractions.get_backend(m.boundary_cellsID), Tuple{T...}, length(range)), r, (:loop_sums, T, length(range)))
-    launch!(_summing_loop!, length(range), body, dests, vals, i0)
+    launch!(_summing_loop!, length(range), body, dests, vals, counted, i0)
     zeros = map(zero, sums)
-    s = isempty(range) ? zeros : reduce((a, b) -> map(+, a, b), view(vals, 1:owned); init=zeros)
+    s = isempty(range) ? zeros : reduce((a, b) -> map(+, a, b), vals; init=zeros)
     map(x -> Calculate._global_sum(x, m), s)
 end
+# whether this rank counts each cell or face of a loop: its own cells, and a face between two ranks once; `nothing`: all of them
+_counted(r, ::Val{:faces}, ::Symbol) = nothing
+_counted(r, ::Val{:faces}, ::Nothing) = counted_faces(r)
+_counted(r, ::Val{:cells}, ::Nothing) = (n = n_owned_cells(mesh(r)); n == length(mesh(r).cells) ? nothing : n)
+function counted_faces(r)
+    m = mesh(r)
+    n = n_owned_cells(m)
+    n == length(m.cells) && return nothing
+    _cached(r, :counted_faces) do
+        counts((a, b)) = a <= n && (b <= n || Mesh.global_cell_index(m, a) < Mesh.global_cell_index(m, b)) || b <= n < a && Mesh.global_cell_index(m, b) < Mesh.global_cell_index(m, a)
+        adapt(KernelAbstractions.get_backend(m.boundary_cellsID), map(counts, Array(m.face_ownerCells)))
+    end
+end
+@inline _is_counted(::Nothing, f) = true
+@inline _is_counted(n::Integer, i) = i <= n
+@inline _is_counted(counted, f) = counted[f]
 @inline _put!(::Tuple{}, i, ::Tuple{}) = nothing
 @inline _put!(out::Tuple, i, v::Tuple) = (first(out)[i] = first(v); _put!(Base.tail(out), i, Base.tail(v)))

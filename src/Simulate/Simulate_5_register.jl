@@ -58,7 +58,7 @@ restart_field(r::Region, name::Symbol) = entry(r, :restart, name)
     share!(region, name, field)
 
 Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the models of `region` under
-`name`: a model lists `name` in its `dependencies`. Interim until the flow model owns these fields.
+`name`.
 """
 share!(r::Region, name::Symbol, field) = (push!(r.register.entries, Entry(:shared, name, field, false)); field)
 shared_field(r::Region, name::Symbol) = entry(r, :shared, name)
@@ -78,33 +78,20 @@ _carried(_) = false
 
 `name => field` pairs of every field `region` carries from one step to the next: its cell and face fields, the
 restart data marked with `restart_data!`, then each field the driver keeps old levels of and those
-levels (`<name>_0`, `<name>_0_0`), and the values of the last solve of a midpoint scheme (`<name>_solved`). A field that is not the region's takes the name it has in the parts of the
-algorithm or model that made it (`name_parts!`), or else `level<i>`, its place in the list.
+levels (`<name>_0`, `<name>_0_0`), and the values of the last solve of a midpoint scheme (`<name>_solved`). A field that is not the region's is `level<i>`, its place in the list.
 """
 function state_fields(r::Region)
     list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
     known(f) = findfirst(p -> p.second === f, list)
-    parts = entries(r, :part)
     taken(name) = any(p -> p.first === name, list)
     add!(name, f) = (isnothing(known(f)) && push!(list, (taken(name) ? Symbol(:level, length(list) + 1) : name) => f); list[known(f)].first)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), entries(r, :restart))
     for (kept, suffix) ∈ ((r.history.old, :_0), (r.history.solved, :_solved)), (f, o) ∈ kept
-        i = findfirst(p -> p.second === f, parts)
-        name = add!(isnothing(i) ? Symbol(:level, length(list) + 1) : parts[i].first, f)
+        name = add!(Symbol(:level, length(list) + 1), f)
         add!(Symbol(name, suffix), o)
     end
     list
-end
-
-# names the fields of `parts` (a gradient by its result), each by its key, unless the field or the name is taken
-function name_parts!(r::Region, parts::NamedTuple)
-    for (n, v) ∈ pairs(parts)
-        f = hasproperty(v, :result) && getproperty(v, :result) isa AbstractField ? v.result : v
-        f isa AbstractField && !any(e -> e.role === :part && (e.field === f || e.name === n), r.register.entries) &&
-            push!(r.register.entries, Entry(:part, n, f, false))
-    end
-    nothing
 end
 
 # the face fluxes the region carries and their old levels, whose sign follows the faces

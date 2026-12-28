@@ -62,8 +62,8 @@ function _statement(ex::Expr, C, last=false)
     h ∈ (:for, :let) && return Expr(h, ex.args[1], s(ex.args[2]))
     # the first reading goes once through a loop whose condition is of values
     h === :while && return Expr(:while, :($(RECORDING)[] ? (_first && (_first = false; true)) : $(ex.args[1])), s(ex.args[2])) |> w -> Expr(:let, :(_first = true), Expr(:block, w))
-    h ∈ (:if, :elseif) && return Expr(h, ex.args[1], map(x -> _statement(x, C, last), ex.args[2:end])...)
-    h ∈ (:&&, :||) && return Expr(h, ex.args[1], s(ex.args[2]))
+    h ∈ (:if, :elseif) && return Expr(h, _plain(ex.args[1]), map(x -> _statement(x, C, last), ex.args[2:end])...)
+    h ∈ (:&&, :||) && return Expr(h, _plain(ex.args[1]), s(ex.args[2]))
     h === :return && return Expr(:return, map(x -> _value(x, C), ex.args)...)
     h === :local && return Expr(:local, map(s, ex.args)...)
     if h === :macrocall
@@ -92,13 +92,22 @@ function _command(ex, C, between=nothing)
     f, args, kws = _parts_of(ex, C)
     f === :once && return Expr(:call, keep_once, Expr(:parameters, kws...), C.self, _place(), args...)
     isnothing(between) || pushfirst!(args, between)
-    call = Expr(:call, _operator(f, C), Expr(:parameters, kws...), args...)
-    f ∈ (:solve!, :advance!, :relax!, :integrate!, :solve_with_pressure!) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
-    :($(command)($(C.self), $f, () -> $call))
+    call = Expr(:call, command, Expr(:parameters, kws...), C.self, f, args...)
+    f ∈ (:solve!, :advance!, :relax!, :integrate!, :solve_with_pressure!, :newton!) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
+    call
 end
-command(self, f, call) = RECORDING[] ? (_reads_on(f) ? (call(); nothing) : nothing) : (all_current!(self.region); call())
+# what a function of its own reads is current when it is called, and the fields it is given may have been written
+function command(self, f::F, args...; kw...) where F
+    ours = _reads_on(f)
+    RECORDING[] && return ours ? (f(args...; kw...); nothing) : nothing
+    all_current!(self.region)
+    ours && return f(args...; kw...)
+    foreach(x -> x isa AbstractField && refresh_reads!(self.region, x), args)
+    y = f(args...; kw...)
+    foreach(x -> x isa AbstractField && isnothing(maker(x)) && wrote!(x; ghosts=false), args)
+    y
+end
 _reads_on(f) = any(((g, _, _),) -> g === f, SIGNATURES)
-_operator(f, C) = f
 # the fields of the region that are made from others, current for a function that reads them as they are
 all_current!(r) = foreach(φ -> current!(maker(φ)), values(r.fields))
 
@@ -106,6 +115,9 @@ all_current!(r) = foreach(φ -> current!(maker(φ)), values(r.fields))
 
 _finished(x, C) = _value(x, C)
 _finished(x::Expr, C) = x.head ∈ (:call, :., :comparison, Symbol("'")) ? :($(_done)($(C.self), $(_value(x, C)), $(_place()))) : _value(x, C)
+
+# a condition is plain Julia, with or without its `$`
+_plain(x) = x isa Expr && x.head === :$ ? x.args[1] : x
 
 # an expression as a formula of what it names
 _value(x, C) = x
@@ -115,7 +127,7 @@ function _value(ex::Expr, C)
     h === :$ && return ex.args[1] # plain Julia
     h === :tuple && return Expr(:tuple, map(x -> x isa Expr && x.head === :parameters ? Expr(:parameters, map(y -> _pair(y, C), x.args)...) : _pair(x, C), ex.args)...)
     h === Symbol("'") && return :($(apply)($(C.self), adjoint, $(v(ex.args[1]))))
-    h === :if && return Expr(:if, ex.args[1], map(x -> _finished(x, C), ex.args[2:end])...)
+    h === :if && return Expr(:if, _plain(ex.args[1]), map(x -> _finished(x, C), ex.args[2:end])...)
     h === :block && return Expr(:block, map(v, ex.args)...)
     h === :comparison && return _comparison(ex, C)
     if h === :. && length(ex.args) == 2 && ex.args[2] isa Expr && ex.args[2].head === :tuple # f.(args...)
@@ -132,7 +144,7 @@ _pair(x, C) = x isa Expr && x.head ∈ (:kw, :(=)) ? Expr(x.head, x.args[1], _fi
 function _parts_of(ex, C)
     f = ex.args[1]
     f isa Symbol && length(String(f)) > 1 && startswith(String(f), '.') && !startswith(String(f), "..") && (f = Symbol(String(f)[nextind(String(f), 1):end]))
-    args, kws = Any[], Any[]
+    args, kws = [], []
     for a ∈ ex.args[2:end]
         if a isa Expr && a.head ∈ (:kw, :parameters)
             for e ∈ (a.head === :parameters ? a.args : [a])
@@ -158,10 +170,11 @@ function _loop(args, where, C)
     patch = nothing
     index isa Expr && index.head === :call && index.args[1] ∈ (:∈, :in) && ((index, patch) = index.args[2:3])
     index isa Symbol || error("a loop is `@cells i begin ... end` or `@faces f ∈ patch begin ... end`")
-    reads, outer, constants = Any[], Any[], Any[]
+    reads, outer, constants = [], [], []
     stored, summed = Symbol[], Symbol[]
     _collect_stores!(stored, summed, body, index, Set{Symbol}())
     firsts = _always_set(body, index)
+    added = Dict(s => gensym(s) for s ∈ summed) # the part of a sum at an index
     at(n) = Symbol(n, :_at)
     function read!(x)
         k = findfirst(==(x), reads)
@@ -170,6 +183,7 @@ function _loop(args, where, C)
     end
     function inside(x)
         x isa AbstractFloat && (c = gensym(:c); push!(constants, :($c = $(value_type)($(mesh)($(C.self).region))($x))); return c)
+        x isa Symbol && return get(added, x, x)
         x isa Expr || return x
         h = x.head
         if h === :ref && length(x.args) == 2 && x.args[2] === index
@@ -177,15 +191,15 @@ function _loop(args, where, C)
         end
         haskey(_UPDATES, h) && return inside(Expr(:(=), x.args[1], Expr(:call, _UPDATES[h], x.args...)))
         h === :. && !(x.args[2] isa Expr && x.args[2].head === :tuple) && return x
-        h === :call ? Expr(:call, x.args[1], map(inside, x.args[2:end])...) : h === :(=) ? Expr(:(=), _is_ref(x.args[1], index) ? at(x.args[1].args[1]) : x.args[1], inside(x.args[2])) :
+        h === :call ? Expr(:call, x.args[1], map(inside, x.args[2:end])...) : h === :(=) ? Expr(:(=), _is_ref(x.args[1], index) ? at(x.args[1].args[1]) : inside(x.args[1]), inside(x.args[2])) :
             Expr(h, map(inside, x.args)...)
     end
     kept = [n for n ∈ stored if n ∉ firsts] # those whose value before is read
     begins = [:($(at(n)) = $(read!(n))) for n ∈ kept]
     before = gensym.(summed)
-    zeros = [:($s = zero($(b))) for (s, b) ∈ zip(summed, before)]
+    zeros = [:($(added[s]) = zero($(b))) for (s, b) ∈ zip(summed, before)]
     lines = inside(body)
-    g = Expr(:->, Expr(:tuple, index, outer...), Expr(:block, begins..., zeros..., lines, Expr(:tuple, Expr(:tuple, map(at, stored)...), Expr(:tuple, summed...))))
+    g = Expr(:->, Expr(:tuple, index, outer...), Expr(:block, begins..., zeros..., lines, Expr(:tuple, Expr(:tuple, map(at, stored)...), Expr(:tuple, (added[s] for s ∈ summed)...))))
     where === :cells && !isnothing(patch) && error("a loop over a patch is of its faces: `@faces f ∈ $patch`")
     call = Expr(:let, Expr(:block, constants..., (:($b = $s) for (s, b) ∈ zip(summed, before))...),
         :($(loop!)($(C.self), $(Val(where)), $patch, $(Tuple(stored)), $(Expr(:tuple, stored...)), $(Expr(:tuple, before...)), $g, $(Expr(:tuple, map(x -> _finished(x, C), reads)...)))))

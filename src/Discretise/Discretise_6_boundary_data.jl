@@ -7,7 +7,7 @@ export check_bc, dependencies, other_side, on_patch, prepare!, face_array, patch
 
 Checks the required part of the boundary-condition contract, as bind does: a field `patch` (the patch name,
 swapped at bind for the patch) and a method `boundary_law(bc, face, data, step)`, unless `connects(bc)`. Optional, with documented
-defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `setup`,
+defaults: a field `value` (in the element type of its field after `specialise`), `dependencies`, `fields(bc, patch)`,
 `prepare!`, `begin_step!`, `checkpoint_state`, `restore_state!`, `cell_source`, `cell_constraint`, `cell_value`,
 `kernel_view`, `face_value` and `normal_gradient` overrides, and the traits `impermeable`, `iswall`,
 `carries_shear`, `connects`, `fixes_value`, `leaves_value`, `upwind_biased`, `foam_patch_type`. Template: `docs/templates/bc_template.jl`.
@@ -23,7 +23,7 @@ function check_bc(bc::AbstractBoundary)
     nothing
 end
 
-contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, setup, prepare!, begin_step!,
+contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(dependencies, fields, prepare!, begin_step!,
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
     normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
 
@@ -71,13 +71,18 @@ struct OnPatch
     optional::Bool
 end
 
-# per-patch storage of `bc`, made once at bind (`face_array(patch)`, `FeatureBuffer(patch, names)`) and added to its data
-setup(bc::AbstractBoundary, patch) = (;)
+"""
+    fields(bc, patch)
+
+The values a boundary condition keeps on its patch, by name: `(height=face_array(patch),)`, `(X=FeatureBuffer(patch, names),)`. They are made once
+and are part of the `data` of its law; its `prepare!` fills them. Default none.
+"""
+fields(bc::AbstractBoundary, patch) = (;)
 
 """
     prepare!(bc, patch, data, clock)
 
-Fills the storage of `bc` (from `setup`) on its whole patch, outside kernels: at start-up, after a restart,
+Fills the values `bc` keeps (`fields(bc, patch)`) on its whole patch, outside kernels: at start-up, after a restart,
 and on every outer pass after the models' `BeforeFlow()` update. Default: nothing.
 """
 prepare!(bc::AbstractBoundary, patch, data, clock) = nothing
@@ -122,7 +127,7 @@ has_cell_constraint(bc) = hasmethod(cell_constraint, Tuple{typeof(bc),Any,Any})
 has_cell_value(bc) = hasmethod(cell_value, Tuple{typeof(bc),Any,Any})
 has_cell_hook(bc) = has_cell_source(bc) || has_cell_constraint(bc) || has_cell_value(bc)
 
-# NEW SECTION: the patch seen by setup and prepare!
+# NEW SECTION: the patch seen by fields and prepare!
 
 # the faces of a patch: `patch.faces` (indices), `patch.centres`, `patch.normals`, `patch.areas`
 struct PatchView{M,R}
@@ -175,20 +180,20 @@ end
 """
     FeatureBuffer(patch, names)
 
-In the `setup` of a boundary condition: the features `names` on `patch`, a column per face with the values of its
+In the `fields` of a boundary condition: the features `names` on `patch`, a column per face with the values of its
 cell, resolved by name at bind (a field of the region, a row per component of a vector or tensor, or `:cell_volume`;
 derived features such as `:wall_distance` are bound later, with the models); its `prepare!` calls `pack!`.
 """
 FeatureBuffer(p::PatchView, names) = PatchFeatures(p, Tuple(names))
-bind_storage(s, fields, owner) = s
-function bind_storage(s::PatchFeatures, fields, owner)
+bind_storage(s, known, owner) = s
+function bind_storage(s::PatchFeatures, known, owner)
     m = getfield(s.patch, :mesh)
-    FeatureBuffer(n -> feature_rows(fields, m, scoped_name(owner, n)), s.names, owner_cells(m, getfield(s.patch, :faces)), m)
+    FeatureBuffer(n -> feature_rows(known, m, scoped_name(owner, n)), s.names, owner_cells(m, getfield(s.patch, :faces)), m)
 end
-feature_rows(fields::NamedTuple, m, n::Symbol) = n === :cell_volume ? feature_rows(m, Val(n)) : haskey(fields, n) ?
-    feature_rows(n, fields[n]) : throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; " *
-    "its fields are $(join(keys(fields), ", ")), and :cell_volume"))
-feature_rows(fields::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a patch: a feature is a name, got $n"))
+feature_rows(known::NamedTuple, m, n::Symbol) = n === :cell_volume ? feature_rows(m, Val(n)) : haskey(known, n) ?
+    feature_rows(n, known[n]) : throw(ArgumentError("FeatureBuffer on a patch: `$n` is not a field of the region; " *
+    "its fields are $(join(keys(known), ", ")), and :cell_volume"))
+feature_rows(known::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a patch: a feature is a name, got $n"))
 
 # NEW SECTION: binding the data
 
@@ -196,37 +201,37 @@ CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backen
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
 # each field's BCs with their data: dependencies resolved by field name (scoped as the model of `models` that owns the
-# field), setup storage and the cell gather; `sides` those of the interfaces on the region
-bind_data(bcs::NamedTuple, fields::NamedTuple, mesh, models=nothing; sides=()) =
-    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], fields, mesh, k, field_owner(models, k), sides), keys(bcs)))
-function _bind_data(bcs::Tuple, fields, mesh, name, owner, sides)
+# field), the values it keeps and the cell gather; `sides` those of the interfaces on the region
+bind_data(bcs::NamedTuple, known::NamedTuple, mesh, models=nothing; sides=()) =
+    NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], known, mesh, k, field_owner(models, k), sides), keys(bcs)))
+function _bind_data(bcs::Tuple, known, mesh, name, owner, sides)
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
-    map(bc -> _bind_data(bc, fields, mesh, name, owner, sides, gather), bcs)
+    map(bc -> _bind_data(bc, known, mesh, name, owner, sides, gather), bcs)
 end
-_bind_data(bcs, fields, mesh, name, owner, sides) = bcs
+_bind_data(bcs, known, mesh, name, owner, sides) = bcs
 
 # a dependency of a BC: a field of its region, or the values of one across an interface
-function resolve(f, fields, sides, bc, mesh, label)
-    haskey(fields, f) || throw(ArgumentError("$label reads `$f`, not a field of the region; its fields are " *
-        join(keys(fields), ", ")))
-    fields[f]
+function resolve(f, known, sides, bc, mesh, label)
+    haskey(known, f) || throw(ArgumentError("$label reads `$f`, not a field of the region; its fields are " *
+        join(keys(known), ", ")))
+    known[f]
 end
-resolve(d::OtherSide, fields, sides, bc, mesh, label) = received!(sides, d, bc, mesh, label)
-resolve(d::OnPatch, fields, sides, bc, mesh, label) = patch_values!(sides, d, bc, label)
+resolve(d::OtherSide, known, sides, bc, mesh, label) = received!(sides, d, bc, mesh, label)
+resolve(d::OnPatch, known, sides, bc, mesh, label) = patch_values!(sides, d, bc, label)
 function received! end
 function patch_values! end
 
-function _bind_data(bc, fields, mesh, name, owner, sides, gather)
+function _bind_data(bc, known, mesh, name, owner, sides, gather)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     deps = map(d -> scoped_name(owner, d), reads(bc))
-    storage = map(s -> bind_storage(s, fields, owner), setup(bc, PatchView(mesh, bc)))
+    storage = map(s -> bind_storage(s, known, owner), fields(bc, PatchView(mesh, bc)))
     hooks = has_cell_hook(bc) ? (; gather) : (;)
     isempty(deps) && isempty(storage) && isempty(hooks) && return bc
     label = "$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name`"
     clash = intersect(keys(deps), keys(storage))
-    isempty(clash) || throw(ArgumentError("$label: setup returns $(join(clash, ", ")), also names of its dependencies"))
-    data = merge(map(d -> resolve(d, fields, sides, bc, mesh, label), deps), storage, hooks)
+    isempty(clash) || throw(ArgumentError("$label: `fields` has $(join(clash, ", ")), also names of its dependencies"))
+    data = merge(map(d -> resolve(d, known, sides, bc, mesh, label), deps), storage, hooks)
     @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces))
 end
 
@@ -235,12 +240,12 @@ end
 function check_bound(bc, mesh, name)
     p = bc.patch
     p isa BoundPatch && p.data === nothing && _needs_data(bc) || return nothing
-    what = isempty(dependencies(bc)) ? "storage from `setup`" : join(("`$f`" for f ∈ values(reads(bc))), ", ")
+    what = isempty(dependencies(bc)) ? "the values of `fields(bc, patch)`" : join(("`$f`" for f ∈ values(reads(bc))), ", ")
     throw(ArgumentError("$(nameof(typeof(bc)))(:$(_patch_name(p, get_boundaries(mesh.boundaries)))) on `$name` " *
         "reads $what, which a Region (a Simulation) binds by field name; bind the BCs with `bind_data(bcs, fields, mesh)` outside one"))
 end
 _needs_data(bc) = !isempty(dependencies(bc)) || has_cell_hook(bc) ||
-    which(setup, Tuple{typeof(bc),Any}) !== which(setup, Tuple{AbstractBoundary,Any})
+    which(fields, Tuple{typeof(bc),Any}) !== which(fields, Tuple{AbstractBoundary,Any})
 
 # a BC whose law reads its data is applied in launches of its own; the others share one kernel, without their data
 # (read by the cell hooks only), so its arguments do not grow

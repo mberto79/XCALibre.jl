@@ -42,7 +42,7 @@ function check_physics(m::Physics, time)
     flow isa Incompressible && _check_heat(e, flow, mat)
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
-    mat !== nothing && :T ∈ values(map(ModelFramework.registry_name, ModelFramework.reads(mat))) && e === nothing &&
+    mat !== nothing && :T ∈ values(ModelFramework.reads(mat)) && e === nothing &&
         _refuse("a law of the material reads T: give an energy model, $_GIVES_T")
     nothing
 end

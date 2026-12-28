@@ -16,13 +16,13 @@ using XCALibre.Fields
 using XCALibre.Fields: in_precision
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Declared, InSI, to_si, Removed08
-import XCALibre.ModelFramework: units, fields, dependencies, setup, ports, set!, checkpoint_state, restore_state!, update!, derived!, linearise!, solved!, advanced!, start!,
+import XCALibre.ModelFramework: units, fields, dependencies, lagged, ports, set!, checkpoint_state, restore_state!, update!, derived!, linearise!, solved!, advanced!, start!,
     slot, residuals, constants, source, sources, source_field
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Calculate
 using XCALibre.Equations
-using XCALibre.Equations: rate, ddt!, bind_term
+using XCALibre.Equations: rate, ddt!, bind_term, quantity_of
 using XCALibre.Maths
 import XCALibre.Maths: geometry
 using XCALibre.Simulate: old, mesh, declared_view
@@ -40,7 +40,6 @@ using XCALibre.Simulate
 
 include("0_type_definition.jl")
 include("1_kinematics.jl")
-include("2_cell_viscosity.jl")
 include("2_flows.jl")
 include("2_thermophysical_models.jl")
 include("2_laws.jl")

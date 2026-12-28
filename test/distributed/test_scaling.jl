@@ -37,7 +37,7 @@ if get(ENV, "XCAL_SCALING_WORKER", "") == "1"
     ncells = MPI.bcast(rank == 0 ? length(gmesh.cells) : 0, comm; root=0)
     dm = distribute(gmesh; comm=comm)
     sim = start_run!(bound(laplace_case(dm, fine2d_bcs)))
-    T_eqn, T = sim.algorithm.T_eqn, sim[:T]
+    T_eqn, T = XCALibre.Driver.solved_equation(sim, :T), sim[:T]
 
     solve_iter!() = solve!(T_eqn)
     reset!() = initialise!(T, 15.0)

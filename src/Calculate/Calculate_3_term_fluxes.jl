@@ -7,8 +7,8 @@ export NormalGradient, ViscousTraction, StressFlux, by_condition
     NormalGradient(J; region, bcs=())
 
 `|S_f| ∂φ/∂n` at the faces along the cell centres, evaluated where it is read: `(φ_N - φ_P) gDiff` between two cells (the pairs of
-connections too), and to the boundary value on a boundary face, that `interpolate!(φf)` or `grad!` last made. `J` is a face jump, the
-sum of what acts on the faces, `FaceJump(∇p) + gh_f*FaceJump(ρ, ρ_f)`, or a [`corrected`](@ref) one with its non-orthogonal part. `bcs`: the conditions of the unknown, of which an `Empty` one
+connections too), and to the boundary value on a boundary face, that `interpolate!(φf)` or `grad!` last made. `J` is a face jump
+or a [`corrected`](@ref) one with its non-orthogonal part. `bcs`: the conditions of the unknown, of which an `Empty` one
 carries nothing.
 """
 struct NormalGradient{J,C,FS,CS,G,B,S} <: AbstractScalarField

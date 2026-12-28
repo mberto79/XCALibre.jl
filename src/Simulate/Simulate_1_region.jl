@@ -50,12 +50,12 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M,S}
     const history::TimeHistory # what its equations carry from step to step
     const passes::Passes
     const prepared::Track # its writes count what the boundary conditions were prepared from
-    const default_schemes::Dict{Symbol,Any} # those of the algorithm and models, where the case gives none
+    const default_schemes::Dict{Symbol,Schemes} # those of the algorithm and models, where the case gives none
 end
 # `sides`: those of the interfaces the region is on; `values`: what its models own that is not a field, by name
 function Region(name, domain, clock, fields, numerics, models=nothing; scheme=SteadyState(), sides=(), values=(;))
     r = Region(name, domain, clock, fields, _specialised(numerics, merge(fields, values), domain, models, sides), models, scheme,
-        Register(), IdDict{Any,Any}(), Function[], AbstractBoundEquation[], TimeHistory(), Passes(), Track(), Dict{Symbol,Any}())
+        Register(), IdDict{Any,Any}(), Function[], AbstractBoundEquation[], TimeHistory(), Passes(), Track(), Dict{Symbol,Schemes}())
     foreach((n, v) -> share!(r, n, v), keys(values), Tuple(values))
     r
 end

@@ -1,4 +1,4 @@
-export Elimination, eliminate!, correct!, add_consistent!, add_old_flux!, H!, inverse_diagonal!
+export Elimination, eliminate!, add_old_flux!, H!, inverse_diagonal!
 export FluxMemory, FullFluxMemory, LimitedFluxMemory, NoFluxMemory
 
 # NEW SECTION: how much of its old flux a face keeps
@@ -30,27 +30,9 @@ Base.broadcastable(m::FluxMemory) = Ref(m)
 
 # NEW SECTION: the velocity eliminated from its momentum equation
 
-"""
-    Elimination(momentum; region, flux, rhof=nothing, memory=FullFluxMemory(), consistent=nothing)
-
-The velocity of the bound equation `momentum` in terms of the pressure, `U = H/a_P - r ∇p`: what every segregated and
-coupled pressure–velocity algorithm builds its pressure equation from. Holds `H` (the field H/a_P), `r = V/a_P` and its
-face value `rf`, the coefficient of the pressure Laplacian, and what a face keeps of its old flux.
-
-- `flux`: the face flux of `U` that is kept between time steps (default: that of the Divergence term) and `rhof` its
-  density when it is a mass flux; `memory`: how much of it, a [`FluxMemory`](@ref) (a steady equation keeps none).
-- `consistent=(∇p, J)`, the bound gradient of the pressure and its face jump, `corrected(∇p)` where the pressure equation has the
-  non-orthogonal correction: `r = V/(a_P + Σ a_N)`, the coefficient of SIMPLEC.
-
-A pass of an algorithm:
-
-    solve!(momentum, -∇p)
-    eliminate!(m)                 # r = V/a_P
-    flux!(ϕ, m)                   # (H/a_P)_f⋅S_f, from the present U
-    solve!(pressure)              # -∇⋅(rf ∇p) = -∇⋅ϕ
-    add_flux!(ϕ, pressure)        # - rf ∇p⋅S_f
-    correct!(U, m, pressure)      # U = H/a_P - r ∇p
-"""
+# the velocity of a bound momentum equation in terms of the pressure, U = H - r∇p (`split_pressure`): `H = (S - Σ a_N U_N)/a_P`, `r = V/a_P` and its face value `rf`, and what a
+# face keeps of its old flux: that of `flux`, a mass flux of the face density `rhof`, by `memory`. `consistent=(∇p, J)`, the gradient of the pressure and its
+# face jump: `r = V/(a_P + Σ a_N)` of SIMPLEC
 struct Elimination{E<:Equation,V,VF,R,RF,RV,O,C}
     momentum::E
     H::V
@@ -63,57 +45,29 @@ struct Elimination{E<:Equation,V,VF,R,RF,RV,O,C}
 end
 function Elimination(momentum::Equation; region=nothing, flux=find_term(Divergence, momentum).flux, rhof=nothing,
         memory::FluxMemory=FullFluxMemory(), consistent=nothing)
-    (; mesh, bcs) = momentum
-    H, r, rf = VectorField(mesh), ScalarField(mesh), FaceScalarField(mesh)
+    m, bcs = mesh(momentum), momentum.bcs
+    H, r, rf = VectorField(m), ScalarField(m), FaceScalarField(m)
     initialise!(rf, 1.0)
-    Elimination(momentum, H, FaceView(H; region, mesh, bcs, buffer=face_work(region, H, mesh)), r, rf, FaceView(r; mesh, buffer=rf),
+    Elimination(momentum, H, FaceView(H; region, mesh=m, bcs, buffer=face_work(region, H, m)), r, rf, FaceView(r; mesh=m, buffer=rf),
         _old_flux(memory, momentum, flux, rhof, region), _consistent(consistent, r, region))
 end
 
-"""
-    eliminate!(m::Elimination)
-
-`r = V/a_P` (cells and faces) of the momentum equation as last assembled and solved.
-"""
+# r = V/a_P in the cells and at the faces, of the equation as last assembled and solved
 function eliminate!(m::Elimination)
     _coefficient!(m.consistent, m)
     interpolate!(m.rface)
     _old_flux_coefficients!(m.old_flux, m)
 end
 _coefficient!(::Nothing, m) = inverse_diagonal!(m.r, m.momentum)
-
-"""
-    flux!(ϕ, m::Elimination)
-
-`ϕ = (H/a_P)_f⋅S_f` from the present velocity, with the old flux each face keeps: a volume flux.
-"""
+# H of the present velocity
+eliminated!(m::Elimination) = (H!(m.H, m.momentum); _add_consistent!(m.consistent, m))
+# and its flux H_f⋅S_f, with the old flux each face keeps
 function flux!(ϕ, m::Elimination)
     H!(m.H, m.momentum)
     flux!(ϕ, m.Hf)
     add_old_flux!(ϕ, m)
 end
-
-# H/a_P of the present velocity with what the coefficient of SIMPLEC adds to it, and the flux of it with the old flux each face keeps
-function eliminated!(m::Elimination)
-    H!(m.H, m.momentum)
-    _add_consistent!(m.consistent, m)
-end
-eliminated_flux!(ϕ, m::Elimination) = (flux!(ϕ, m); add_consistent!(ϕ, m))
-
-"""
-    correct!(U, m::Elimination, pressure; final=false)
-
-`U = H/a_P - r ∇p` after a solve of the bound `pressure` equation, relaxed first (`relax!`, `final` as there) when it is
-bound with `FieldRelaxation()`.
-"""
-function correct!(U, m::Elimination, pressure::Equation; final=false)
-    pressure.method.relaxation isa FieldRelaxation && relax!(pressure; final)
-    ∇p, H, r = pressure.method.grad, m.H, m.r
-    any(s -> s isa Source && s.field === ∇p.result, m.momentum.eqn.model.sources) && throw(ArgumentError("the gradient of " *
-        "$(pressure.name) is a source of the $(m.momentum.name) equation, so H/a_P holds it: give it to the solve, `solve!(eqn, -∇p)`"))
-    grad!(∇p)
-    @. U = H - ∇p*r # ghosts need no exchange: H, r and ∇p have theirs
-end
+eliminated_flux!(ϕ, m::Elimination) = (flux!(ϕ, m); _add_consistent!(m.consistent, ϕ, m))
 
 """
     inverse_diagonal!(r, eqn)
@@ -164,8 +118,8 @@ struct Consistent{R,D,G,P}
 end
 _consistent(::Nothing, r, region) = nothing
 function _consistent((∇p, jump), r, region)
-    r0 = zero(r)
-    Consistent(r0, FaceView(@field(r - r0); region, ∇p.mesh), ∇p, NormalGradient(jump, mesh(∇p), _unfitted_faces(∇p.bcs, mesh(∇p))))
+    r0, m = zero(r), mesh(∇p)
+    Consistent(r0, FaceView(@field(r - r0); region, mesh=m), ∇p, NormalGradient(jump, m, _unfitted_faces(∇p.bcs, m)))
 end
 
 function _coefficient!(c::Consistent, m)
@@ -178,24 +132,19 @@ function _coefficient!(c::Consistent, m)
         s = r[i]
         r[i] = s > aP[i]/1000 ? V[i]/s : r0[i] # a row whose sum is not clearly positive keeps r₀
     end
-    exchange!(m.momentum.mesh, r)
+    exchange!(mesh(m.momentum), r)
 end
 
-"""
-    add_consistent!(F, m::Elimination[, rhof])
-
-What the larger coefficient of SIMPLEC adds with the pressure of the pass before, so that the converged solution is that
-of SIMPLE: `ρ_f (r - r₀)_f |S_f| ∂p/∂n` to the face flux `F` and `(r - r₀) ∇p` to `H/a_P`. Nothing for `r = V/a_P`.
-"""
-add_consistent!(F, m::Elimination, rhof=ConstantScalar(true)) = _add_consistent!(m.consistent, F, m, rhof)
-_add_consistent!(::Nothing, F, m, rhof) = nothing
-function _add_consistent!((; Δrf, ∂p∂n)::Consistent, F, m, rhof)
-    interpolate!(Δrf)
-    @. F = F + rhof*Δrf*∂p∂n
-    _add_consistent!(m.consistent, m)
-end
+# what the larger coefficient adds with the pressure of the pass before, so that the converged solution is that of SIMPLE: (r - r₀)∇p to H, (r - r₀)_f|S_f|∂p/∂n to its flux
 _add_consistent!(::Nothing, m) = nothing
 _add_consistent!((; r0, ∇p)::Consistent, m) = (@. m.H = m.H + (m.r - r0)*∇p; nothing)
+_add_consistent!(::Nothing, F, m) = nothing
+function _add_consistent!(c::Consistent, F, m)
+    (; Δrf, ∂p∂n) = c
+    interpolate!(Δrf)
+    @. F = F + Δrf*∂p∂n
+    _add_consistent!(c, m)
+end
 
 # NEW SECTION: the old flux a face keeps
 
@@ -222,7 +171,8 @@ _transient(::Nothing) = false
 _transient(t) = !(ddt_scheme(t.type) isa SteadyState)
 _old_flux(::NoFluxMemory, momentum, flux, rhof, region) = nothing
 function _old_flux(memory, momentum, flux, rhof, region)
-    (; name, mesh, unknown) = momentum
+    (; name, unknown) = momentum
+    Ω = mesh(momentum)
     time_term = momentum.levels.term
     _transient(time_term) || return nothing
     isnothing(region) && throw(ArgumentError("Elimination of $name: a transient one needs `region=`, whose driver keeps the old levels"))
@@ -232,17 +182,17 @@ function _old_flux(memory, momentum, flux, rhof, region)
     rhos = levels(time_term.flux)
     convected = find_term(Divergence, momentum).flux === flux
     coefficients = convected && isnothing(rhof) ? nothing :
-        (rρ = ScalarField(mesh); (rρ, rhos, map(_ -> FaceView(rρ; mesh), rhos), isnothing(rhof) ? nothing : levels(rhof)))
-    nb = length(mesh.boundary_cellsID)
-    mask = zeros(Bool, length(mesh.faces))
+        (rρ = ScalarField(Ω); (rρ, rhos, map(_ -> FaceView(rρ; mesh=Ω), rhos), isnothing(rhof) ? nothing : levels(rhof)))
+    nb = length(Ω.boundary_cellsID)
+    mask = zeros(Bool, length(Ω.faces))
     mask[nb+1:end] .= true
-    c = mesh.connections
+    c = Ω.connections
     mask[Array(c.face)] .= true
     # wf and phi live inside one call (_old_flux_coefficients!, add_old_flux!); phiw is read by every corrector
-    w = VectorField(mesh)
+    w = VectorField(Ω)
     OldFlux(s, memory, levels(unknown), rhos, levels(flux), coefficients, w,
-        FaceView(w; mesh, momentum.bcs, momentum.clock, buffer=face_work(region, unknown, mesh)), FaceScalarField(mesh), face_work(region, unknown.x, mesh),
-        adapt(_get_backend(mesh), mask), (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, unknown, flux, rhof))
+        FaceView(w; mesh=Ω, momentum.bcs, momentum.clock, buffer=face_work(region, unknown, Ω)), FaceScalarField(Ω), face_work(region, unknown.x, Ω),
+        adapt(_get_backend(Ω), mask), (c.face, c.partner), frame_flux(region), _stage_sources(s, region, name, unknown, flux, rhof))
 end
 
 # the flux as a quantity with a rate of its own beside that of ρU
@@ -315,7 +265,7 @@ end
 # coefficients of a volume flux
 _old_flux_coefficients!(::Nothing, m) = nothing
 function _old_flux_coefficients!(d::OldFlux, m)
-    (; mesh, clock) = m.momentum
+    (; clock) = m.momentum
     rD, dt = m.r, eltype(m.rf.values)(clock.dt)
     (; w, wf, phiw) = d
     _old_momentum!(d.sources, w, rD, d, last(_old_weights(d.scheme, clock, typeof(dt))), dt)

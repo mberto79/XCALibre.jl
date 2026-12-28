@@ -65,7 +65,7 @@ struct NNInlet{P,N,T} <: AbstractBoundary
 end
 
 # at bind: storage for the patch, on the device, in the mesh float type
-XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 
 # at start-up and on every outer pass: one batched inference for the patch
 function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)

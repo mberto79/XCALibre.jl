@@ -95,12 +95,20 @@ Base.propertynames(l::RunLogs) = keys(getfield(l, :logs))
 
 # a field of a region, of a monitor (`U_mean`) or restart data; a bare name is that of the one region that has it
 Base.getindex(sim::Simulation, name::Symbol) = _field(find_run(r -> !isnothing(lookup(r, name)), sim, name).region, name)
+Base.getindex(sim::Simulation, x::Union{Pointwise,Equations.GradDescription}) = (changed_by_hand!(sim.region); Maths.values_of(sim.region, x)) # a formula of names
 Base.getindex(sim::Simulation, (region, name)::Pair{Symbol,Symbol}) = _field(@something(find_component(sim, region), find_run(sim, region)).region, name)
 function _field(r, name)
     f = lookup(r, name)
     isnothing(f) && throw(ArgumentError("the $(r.name === :main ? "simulation" : "region $(r.name)") has no field $name; it has " *
         join((keys(r.fields)..., first.(entries(r, :shared))...), ", ")))
-    f
+    s = get(r.register.declared, name, nothing)
+    s isa FieldSpec && !isnothing(s.of) ? at_every_face(r, f, lookup(r, s.of)) : f
+end
+# the face field a component declares of φ, of which the framework keeps the boundary faces, with its values between two cells too
+function at_every_face(r, φf, φ)
+    x = refresh_reads!(r, Maths.at_faces(r, φ))
+    x === φf || foreach_face(f -> (@inbounds φf[f] = x[f]; nothing), φf)
+    φf
 end
 
 # the run of the region `name`
@@ -252,28 +260,21 @@ function _check_slot(algorithm, model)
         "have: give At(slot, model) with one of " * join(("$(nameof(typeof(x)))()" for x ∈ slots(A)), ", ")))
 end
 
-# the run log holds the equations bound with `region=` during setup
+# the run log holds the equations that the first reading makes
 function _bind(region, algorithm, options, launch, mode)
     _check_writes(typeof(algorithm), region)
     given = region_models(region.models)
     foreach(m -> _check_slot(algorithm, m), given)
-    state = (; region, model=region.models, config=region.numerics, options...)
     solving = (PETSC_OPTIONS => get(options, :petsc_options, ""), SOLVER_REGION => region.name)
     binding(f) = _launched(() -> with(f, BINDING => region, solving...), launch)
     mine, own = binding(() -> (own_fields!(algorithm, region), map(m -> own_fields!(m, region), given)))
     flux_restart_data!(region)
-    parts, cache = if is_maths(typeof(algorithm))
-        b = binding(() -> define!(bind_maths(algorithm, region, mine)))
-        getfield(b, :parts), b.cache
-    else
-        p = binding(() -> setup(algorithm, state))
-        p isa NamedTuple || throw(ArgumentError("setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(p))"))
-        p, IdDict{Any,Any}()
-    end
-    name_parts!(region, parts)
+    b = binding(() -> define!(bind_component(algorithm, region, mine)))
+    parts, cache = getfield(b, :parts), b.cache
     solved = copy(region.equations) # by the algorithm itself
-    models = binding(() -> map((m, own) -> bind_model(m, region, own), given, own))
-    binding(() -> foreach(define!, models))
+    models = binding(() -> map((m, own) -> bind_component(m, region, own), given, own))
+    binding(() -> foreach(define_model!, models))
+    binding(() -> face_values!(region))
     warn_lagged_reads(algorithm, models)
     _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
@@ -283,6 +284,9 @@ function _bind(region, algorithm, options, launch, mode)
     dt_control = steps(region) ? _launched(() -> time_step_control(solver, mode), launch) : nothing
     Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region, cache), RunLog{typeof(region.clock.time)}(region.name, (region.equations...,))
 end
+
+# the values at the faces that a component declares of its fields (`Uf` of `U`), current for whoever reads them by name, a condition too
+face_values!(r) = foreach(s -> s isa FieldSpec && !isnothing(s.of) && Maths.at_faces(r, lookup(r, s.of)), values(r.register.declared))
 
 # the face fluxes the flow and the models store: what a restart takes as they are, the one continuity constrains as `phi`
 function flux_restart_data!(region)
@@ -339,7 +343,7 @@ function run!(sim::Simulation; extension...)
     start_run!(sim; extension...)
     try
         while sim.status === :running
-            step!(sim)
+            _launched_step!(sim)
         end
     catch e
         sim.status = e isa InterruptException ? :interrupted : :error
@@ -394,11 +398,12 @@ end
 
 # what the first iteration reads: `given`, per region, the fields the case or restart source gave (nothing: the whole state)
 function _start_up!(sim, given)
-    foreach(c -> _launched(() -> start!(c.model), first(sim.runs)), sim.components)
+    foreach(c -> _launched(() -> start_values!(c), first(sim.runs)), sim.components)
     foreach(s -> _on_side(send_initial!, sim, s), _sides(sim))
     foreach((r, g) -> _launched(() -> start_up!(r.region, r.algorithm, g), r), sim.runs, given)
 end
 function start_up!(region, solver, given)
+    changed_by_hand!(region)
     exchange!(region, cell_fields(region))
     prepare_boundaries!(region)
     foreach(start!, solver.models)
@@ -436,7 +441,10 @@ _derived(f) = false
 One time step (one outer iteration of a steady run): clock, the algorithm's passes, log, report,
 monitors, stop checks and scheduled writes. `dt` replaces the time step of a transient run.
 """
-step!(sim::Simulation; dt=nothing) = _launched(() -> _step!(sim, dt), first(sim.runs))
+step!(sim::Simulation; dt=nothing) = (foreach(r -> changed_by_hand!(r.region), sim.runs); _launched_step!(sim, dt))
+_launched_step!(sim, dt=nothing) = _launched(() -> _step!(sim, dt), first(sim.runs))
+# whoever drives the run may have written into the fields: what follows from them is made again
+changed_by_hand!(region) = foreach(φ -> (t = Fields.track(φ); isnothing(t) || isnothing(t.maker) && (t.writes += 1)), values(region.fields))
 function _step!(sim, dt)
     sim.status === :running || throw(ArgumentError("step!: the run is not running (status :$(sim.status))"))
     t0 = _device_time(sim)
@@ -492,7 +500,7 @@ end
 function iterate_pass!(region, solver)
     update_models!(solver, BeforeFlow())
     prepare_boundaries!(region)
-    iterate!(solver)
+    iterated!(solver)
     all(_finite, region.equations) || return nothing # no model reads a diverged solution; the log stops the run
     update_models!(solver, AfterCorrection())
     last_pass(solver) || closes_pass(typeof(solver.params)) || return nothing
@@ -528,7 +536,7 @@ function begin_step!(sim::Simulation; dt=nothing)
     _advance_time!(sim, c, dt)
     _scheme(sim) isa SteadyState || start_step!(sim, _scheme(sim))
     foreach(r -> _launched(() -> begin_region_step!(r.region, r.algorithm), r), sim.runs)
-    foreach(c -> begin_step!(c.model), sim.components)
+    foreach(begin_step!, sim.components)
 end
 function start_step!(sim::Simulation, s)
     c, w = sim.clock, sim.window
@@ -539,7 +547,10 @@ function start_step!(sim::Simulation, s)
 end
 function begin_region_step!(region, solver)
     begin_boundaries_step!(region_boundaries(region), region.clock)
-    foreach(begin_step!, solver.models)
+    for m ∈ solver.models
+        foreach(v -> v isa NamedValue && keep_old!(v), values(getfield(m, :parts)))
+        begin_step!(m)
+    end
 end
 
 # the time an adaptive step lands on: the next write or the end of the run

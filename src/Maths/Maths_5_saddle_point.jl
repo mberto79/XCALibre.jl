@@ -55,11 +55,12 @@ function SaddlePoint(r, U_eqn, p, ϕ, force; memory, restart)
         krylov, similar(krylov.x), similar(krylov.x))
 end
 _velocity(s) = s.U_eqn.unknown
+_mesh(s) = Equations.mesh(s.U_eqn)
 _pressure(s) = s.p_eqn.unknown
 
 function solve_together!(s::SaddlePoint, ϕ; reference, rtol, itmax)
     (; U_eqn, p_eqn, m, ṁ, U⁰, p⁰, krylov) = s
-    U, p, mesh = _velocity(s), _pressure(s), Equations.mesh(s.U_eqn)
+    U, p, Ω = _velocity(s), _pressure(s), _mesh(s)
     t0 = device_time(U)
     U⁰ .= U
     p⁰ .= p
@@ -67,9 +68,9 @@ function solve_together!(s::SaddlePoint, ϕ; reference, rtol, itmax)
     seen = track(U).writes # a condition of p that reads U has that of the start
     boundary_part!(s, seen)
     size = power_scale(s)
-    iterations, reduction = flexible_solve!((z, q, r, ρ) -> precondition!(z, q, r, size/ρ, s, seen), krylov, mesh; rtol, itmax)
+    iterations, reduction = flexible_solve!((z, q, r, ρ) -> precondition!(z, q, r, size/ρ, s, seen), krylov, Ω; rtol, itmax)
     foreach(copyto!, pair(s, U, p), columns(krylov.x, s))
-    exchange!(mesh, (U, p))
+    exchange!(Ω, (U, p))
     U .= U⁰ .+ U
     p .= p⁰ .+ p
     pressure_gradient!(s, seen)
@@ -77,7 +78,7 @@ function solve_together!(s::SaddlePoint, ϕ; reference, rtol, itmax)
     add_old_flux!(ṁ, m)
     add_flux!(ṁ, p_eqn)
     ϕ .= ṁ
-    anchor!(mesh, p, reference)
+    anchor!(Ω, p, reference)
     foreach(wrote!, (U, p))
     seconds = device_time(U) - t0
     foreach((e, r) -> keep_stats!(e, r, iterations, reduction, reduction ≤ rtol, seconds), (U_eqn, p_eqn), residuals)
@@ -112,10 +113,10 @@ function assemble_residual!(s, reference)
     weighted!(krylov.r, s, AU, div_ṁ.result)
     momentum, continuity
 end
-_volume(s) = Equations.mesh(s.U_eqn).cell_volume
+_volume(s) = _mesh(s).cell_volume
 
 # √Σ a_P: the norm of a weighted residual that asks for velocities of order one, the size of the directions given to the solves
-power_scale(s) = sqrt(global_sum(sum(a -> sum(abs, a), Base.front(pair(s, s.A.diagonal, s.L.diagonal))), Equations.mesh(s.U_eqn)))
+power_scale(s) = sqrt(global_sum(sum(a -> sum(abs, a), Base.front(pair(s, s.A.diagonal, s.L.diagonal))), _mesh(s)))
 
 # q = K(U, p) at the values U, p and ∇p hold, without the old face fluxes of a transient run
 function apply_operator!(q, s)
@@ -156,7 +157,7 @@ function precondition!(z, q, r, size, s, seen)
     pressure_correction!(s, seen)
     product!(AU, A, W)
     @. W = W - m.r/V*AU
-    exchange!(Equations.mesh(U_eqn), W)
+    exchange!(_mesh(s), W)
     b .+= volume_divergence!(s)
     pressure_correction!(s, seen)
     U .= U .- W
@@ -186,7 +187,7 @@ end
 # the owned values of the solved components of a velocity and a pressure, and the parts of a Krylov vector that hold them
 function pair(s, U, p)
     components = arrays(U)[eachindex(s.U_eqn.stats)]
-    map(a -> owned(Equations.mesh(s.U_eqn), a), (components..., arrays(p)...))
+    map(a -> owned(_mesh(s), a), (components..., arrays(p)...))
 end
 columns(v, s) = eachcol(reshape(v, :, length(s.U_eqn.stats) + 1))
 weighted!(q, s, U, p) = foreach((q, w, a) -> (@. q = w*a), columns(q, s), columns(s.weight, s), pair(s, U, p))

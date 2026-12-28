@@ -16,7 +16,7 @@ using KernelAbstractions: CPU
 using XCALibre.Driver: Driver, start_run!, start_up!, begin_step!, solve_step!, end_step!, steps
 using XCALibre.Simulate: region_mesh
 using XCALibre.ModelFramework: derived!
-using XCALibre.Fields: arrays
+using XCALibre.Fields: arrays, wrote!
 using XCALibre.Distribute: DistributedMesh
 using XCALibre.Equations: CellSum, PatchSum, HostFields, contributions
 using XCALibre.Equations: linsolve_transpose!, residual_transpose, residual!, assemble_system!, product!, transposed

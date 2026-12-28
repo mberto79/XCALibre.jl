@@ -89,7 +89,7 @@ struct InterfaceCondition{P,L,S,N} <: AbstractBoundary
     received::Val{N} # the names the other side sends
 end
 dependencies(bc::InterfaceCondition) = dependencies(bc.law, bc.side)
-setup(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))
+fields(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))
 @inline boundary_law(bc::InterfaceCondition, face, data, step) = boundary_laws(bc.law, bc.side, face, data)
 iswall(bc::InterfaceCondition) = acts_as_wall(bc.law, bc.side)
 impermeable(bc::InterfaceCondition) = iswall(bc)

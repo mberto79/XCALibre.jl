@@ -48,3 +48,9 @@ run_time(; iterations, dt=nothing, scheme=Euler(), outer_loops=1, tolerance=4e-1
 # one boundary condition per patch of the host mesh, made by bc(patch name)
 patch_bcs(mesh, bc) = [bc(b.name) for b ∈ mesh.boundaries]
 
+# the bound equation of an unknown of the first region
+solved(sim, name) = XCALibre.Driver.solved_equation(sim.runs[1], name)
+# the flux of the flow
+flux_of(sim) = sim[haskey(sim.region.fields, :mdotf) ? :mdotf : :phif]
+# a case with other conditions for some of its fields
+with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...), c.initial)

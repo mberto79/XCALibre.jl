@@ -425,7 +425,7 @@ struct Parabola # host-only parameters, as a network's
     w::Vector{Float64}
 end
 (n::Parabola)(h) = n.w[1] .* h .* (1 .- h)
-XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
     H = bc.H
     map!(c -> c[2]/H, vec(data.height), patch.centres)
@@ -446,7 +446,7 @@ struct PressureLift{P,T} <: AbstractBoundary
     patch::P
     c::T
 end
-XCALibre.Discretise.setup(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U, :cell_volume)), Ux=face_array(patch))
+XCALibre.Discretise.fields(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U, :cell_volume)), Ux=face_array(patch))
 XCALibre.Discretise.prepare!(bc::PressureLift, patch, data, clock) = (pack!(data.X); data.Ux .= bc.c .* view(data.X.data, 1, :))
 @inline XCALibre.Discretise.boundary_law(bc::PressureLift, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
 
@@ -613,7 +613,7 @@ function dff_flux(tb, Uin, pout; transient)
         schemes=(U=Schemes(), p=Schemes()), boundaries=dff_bcs(Uin, pout))
     time = transient ? Transient(dt=0.01, iterations=5) : Steady(iterations=20, stop_when=Converged(1e-15))
     sim = run!(Simulation(model, config; time, output=nothing))
-    mdot, fc = Array(sim.algorithm.flux.values), Array(m.face_centre)
+    mdot, fc = Array(flux_of(sim).values), Array(m.face_centre)
     area, normal = Array(m.face_area), Array(m.face_normal)
     patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
 end

@@ -14,8 +14,9 @@ using XCALibre.Fields
 using XCALibre.Calculate
 using XCALibre.Discretise
 import XCALibre.Calculate: value_like, value_in, on_faces
-using XCALibre.Equations: Equations, bind!, grad, face, node, Bindings
+using XCALibre.Equations: Equations, grad
 using XCALibre.ModelPhysics
+using XCALibre.ModelFramework: ViscousStress
 using XCALibre.ModelPhysics: momentum_density, mass_flux_units
 using XCALibre.Solve
 using XCALibre.Simulate
@@ -25,7 +26,9 @@ using XCALibre.Driver
 using XCALibre.Driver: of_region, has_field, has_patch, check_cells
 using XCALibre.ModelFramework: Bound, NamedValue, set!, FieldSpec, Like, SI, params, to_si, with_units, InSI, Removed08
 import XCALibre.ModelFramework: units
-import XCALibre.Driver: watches, monitor_name, setup, fields, dependencies, update!, row, table, row_units, outputs, accumulates
+import XCALibre.Driver: watches, monitor_name, fields, update!, measure, measure_units, table, roles, own_state, outputs, accumulates
+import XCALibre.Maths
+using XCALibre.Maths
 
 include("Postprocess_functions.jl")
 include("Postprocess_0_field_average.jl")

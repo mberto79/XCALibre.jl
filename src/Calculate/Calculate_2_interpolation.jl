@@ -18,8 +18,7 @@ The face values of the cell field `φ`: `interpolate!(φf)` fills `φf.result`. 
 - `buffer`: the face field written (a new one if not given).
 
 With `region=` it takes the region's mesh and clock, whose time the time-dependent boundary values read, and for a vector its
-`frame_flux`, which `flux!` subtracts; outside a simulation give `mesh` (and `clock`). In a `setup`,
-`bind!(region, face(φ, scheme; ...))` also finds the conditions of `φ`.
+`frame_flux`, which `flux!` subtracts; outside a simulation give `mesh` (and `clock`).
 """
 struct FaceView{S,F,R,Q,G,M,C,FR} <: AbstractField
     scheme::S

@@ -41,10 +41,10 @@ ModelFramework.dependencies(::Type{<:Coriolis{G,V,Val{:rho}}}) where {G,V} = (rh
 @inline _density(::Val{:rho}, data, cell) = data.rho[cell]
 @inline _density(::Nothing, data, cell) = true
 
-function Equations.bind_source(z::RotatingZone, region, b, φ, N, owner)
+function Equations.bind_source(z::RotatingZone, region, φ, N, owner)
     ρ = ModelPhysics.momentum_density(ModelFramework.params(region.models.flow))
     Ω = Frame(z, value_type(region_mesh(region))).Ω
-    Equations.bind_source(Coriolis(z.group, Ω, isnothing(ρ) ? nothing : Val(ρ)), region, b, φ, N, owner)
+    Equations.bind_source(Coriolis(z.group, Ω, isnothing(ρ) ? nothing : Val(ρ)), region, φ, N, owner)
 end
 
 # NEW SECTION: the energy source

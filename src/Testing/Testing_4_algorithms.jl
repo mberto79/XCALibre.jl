@@ -46,9 +46,9 @@ Conformance tests of an algorithm on the driver (`?AbstractAlgorithm` has the co
 returns fresh arguments of `Simulation`, `(model, config, keywords)`, on each call, e.g. [`cavity_case`](@ref) or
 [`conduction_case`](@ref) with its keywords. For each number of outer passes:
 
-- `built_on` and `slots` are declared; `setup` binds on the case (it returns a `NamedTuple`);
+- `built_on` and `slots` are declared; it binds on the case;
 - `run!` ends at the iteration limit or converged, with finite residuals in the log;
-- the gradients it keeps for its readers (`kept!`) are those of the fields at the end of the run;
+- every value it reads is that of the present fields (`Maths.CHECKING`, which makes each again where it is read);
 - driving the same case with `start_run!`, `step!` and `finish!` gives the fields of `run!` bit
   for bit, so the algorithm keeps no state outside its bound parts and the clock.
 
@@ -64,12 +64,11 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
                 # never-written arrays may hold NaN, so the comparison is `isequal`
                 sim = _simulation(case, algorithm, n)
                 @test sim.algorithm isa Bound{T}
-                run!(sim)
+                checked(() -> run!(sim))
                 @test sim.status ∈ (:max_iterations, :converged)
                 @test !isempty(sim.log.names)
                 @test all(s -> all(isfinite, sim.log.series[s].initial_residual), sim.log.names)
                 @test all(e -> !isempty(e.method.fixed), filter(e -> Equations._has_matrix(e) && Equations._carries_continuity(sim.region, e.name), sim.region.equations))
-                @test all(_is_current, (g for g ∈ values(sim.region.cache) if g isa Grad && g.kept[]))
                 sim2 = start_run!(_simulation(case, algorithm, n))
                 while sim2.status === :running
                     step!(sim2)
@@ -98,11 +97,8 @@ end
 
 _with_passes(kw, n) = kw.time isa Transient ? @set(kw.time.outer_loops = n) : kw
 
-function _is_current(∇φ)
-    kept = map(copy, _arrays(∇φ.result))
-    grad!(∇φ)
-    all(((a, b),) -> isapprox(a, b; rtol=1e-10, atol=1e-10), zip(kept, _arrays(∇φ.result)))
-end
+# `f()` with each value a formula reads made again and compared
+checked(f) = (Maths.CHECKING[] = true; try f() finally Maths.CHECKING[] = false end)
 _arrays(f::Union{AbstractScalarField,AbstractVectorField,AbstractTensorField}) = map(_host, Fields.arrays(f))
 _arrays(f) = f
 _host(v::AbstractArray) = Array(v)

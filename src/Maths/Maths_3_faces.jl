@@ -65,16 +65,16 @@ function _at_faces(r, φ, scheme, ϕ; own=false)
     of_owner = own ? _own_face_values(r, φ) : nothing
     isnothing(of_owner) || return of_owner
     m = mesh(r)
-    φb = something(scheme isa Linear ? _companion(r, φ) : nothing, _boundary_values(φ, m))
+    φb = something(scheme isa Linear ? _companion(r, φ) : nothing, _patch_values(φ, m))
     bcs = conditions(r, φ)
-    made_by!(() -> _boundary_faces!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ, scheme)
+    made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ, scheme)
     AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
 end
-_boundary_values(φ, m) = _boundary_store(φ, m, length(m.boundary_cellsID))
-_boundary_store(::ScalarField, m, n) = FaceScalarField(Fields._zeros(m, n))
-_boundary_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> FaceScalarField(Fields._zeros(m, n)), 3))...)
-_boundary_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
-function _boundary_faces!(m, φb, φ, bcs, time, scheme, ϕ)
+_patch_values(φ, m) = _patch_store(φ, m, length(m.boundary_cellsID))
+_patch_store(::ScalarField, m, n) = FaceScalarField(Fields._zeros(m, n))
+_patch_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> FaceScalarField(Fields._zeros(m, n)), 3))...)
+_patch_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
+function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ)
     cells = m.boundary_cellsID
     foreach_face(f -> (@inbounds φb[f] = φ[cells[f]]; nothing), cells)
     Discretise.correct_boundaries!(m, φb, φ, bcs, time)
@@ -82,14 +82,14 @@ function _boundary_faces!(m, φb, φ, bcs, time, scheme, ϕ)
 end
 
 """
-    with_boundary_values(set!, region, x, reads)
+    with_patch_values(set!, region, x, reads)
 
 The values of `x` at the faces, those that `set!(xb, time)` gives in place of its own on some of the boundary faces; `reads`: what these are made from.
 """
-function with_boundary_values(set!::F, r, x, reads) where F
-    _cached(r, :with_boundary_values, F, x, reads) do
+function with_patch_values(set!::F, r, x, reads) where F
+    _cached(r, :with_patch_values, F, x, reads) do
         m, own = mesh(r), at_faces(r, x)
-        xb = _boundary_store(like(r, x), m, length(m.boundary_cellsID))
+        xb = _patch_store(like(r, x), m, length(m.boundary_cellsID))
         made_by!(r, xb, own, reads) do
             foreach_face(f -> (@inbounds xb[f] = own[f]; nothing), m.boundary_cellsID)
             set!(xb, r.clock.time)
@@ -119,7 +119,7 @@ end
 # what gives the boundary faces of φ: its conditions, those of the field it follows from, or none
 function conditions(r, φ)
     formula = isnothing(_name(r, φ)) && φ isa AbstractField ? get(r.cache, (:formula, φ), nothing) : nothing
-    isnothing(formula) ? Equations._face_bcs(Bindings(r), OwnConditions(), φ) : at_faces(r, formula) # a stored formula has the values of the formula
+    isnothing(formula) ? Equations._own_conditions(Bindings(r), φ) : at_faces(r, formula) # a stored formula has the values of the formula
 end
 # the schemes of φ: those of the case, else the default of its algorithm or model
 function schemes_of(r, φ)

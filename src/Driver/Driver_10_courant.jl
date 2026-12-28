@@ -98,20 +98,20 @@ algorithm with Courant criteria.
 """
 struct Courant <: AbstractMonitor end
 watches(::Courant, r) = has_courant(r.algorithm.dt_control)
-function setup(::Courant, (; region))
-    numbers = get(region.cache, (CourantNumbers,), nothing)
+function define!(m::Bound{Courant})
+    numbers = get(m.region.cache, (CourantNumbers,), nothing)
     (isnothing(numbers) || isempty(numbers.criteria)) && throw(ArgumentError(
         "Courant(): this run has no Courant numbers: they are those of a transient algorithm with Courant criteria"))
     numbers.read = true
-    (; numbers)
+    m
 end
-function row(m::Bound{Courant})
-    c = m.numbers
+function measure(m::Bound{Courant})
+    c = m.region.cache[(CourantNumbers,)]
     names = map((k, x) -> k == 1 ? (:max, :mean) : (Symbol(courant_kind(x), :_max), Symbol(courant_kind(x), :_mean)),
         ntuple(identity, length(c.criteria)), c.criteria)
     NamedTuple{_flat(names)}(_flat(map(tuple, courant_numbers(c), mean_courant_numbers(c))))
 end
-row_units(m::Bound{Courant}) = map(_ -> SI.dimensionless, row(m))
+measure_units(m::Bound{Courant}) = map(_ -> SI.dimensionless, measure(m))
 checkpoint_state(::Bound{Courant}) = nothing # that of the time-step control
 
 courant_kind(c::FluxCo) = c.name

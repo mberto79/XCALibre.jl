@@ -15,7 +15,7 @@ function apply(self, ::typeof(grad), φ; beside=false, like=φ, cells_only=false
 end
 function gradient(r, φ; limited=true)
     get(r.fields, something(_name(r, φ), :none), nothing) !== φ ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin
-        g = bind!(r, grad(φ; limited))
+        g = bind!(Bindings(r), grad(φ; limited))
         isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, φ, g.bcs, g.raw)
         g
     end
@@ -52,10 +52,10 @@ end
 _over_area(r, g) = Pointwise(/, g, mesh(r).faces.area)
 _patch_conditions(r, φ) = (b = conditions(r, φ); b isa Tuple ? b : ())
 # the jump of φ between two cells, and from the cell to the boundary value
-two_cells(r, φ::Union{ScalarField,VectorField}) = FaceJump(φ, _boundary_of(at_faces(r, φ)))
+two_cells(r, φ::Union{ScalarField,VectorField}) = FaceJump(φ, _patches_of(at_faces(r, φ)))
 two_cells(r, φ::Pointwise) = FaceJump(φ, at_faces(r, φ))
-_boundary_of(x::AtFaces) = x.boundary
-_boundary_of(x) = x
+_patches_of(x::AtFaces) = x.boundary
+_patches_of(x) = x
 # a correction by the gradient ∇φ beside the jump J
 _with_jump(g::Grad, J) = GradientOf(J, g)
 struct GradientOf{J,G}
@@ -116,8 +116,8 @@ function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
     _cached(r, :at_faces, φ, scheme, ϕ, given) do
         φ isa Pointwise || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
         m, b = mesh(r), isnothing(given) ? at_faces(r, φ) : given
-        φb = _boundary_store(like(r, φ), m, length(m.boundary_cellsID))
-        made_by!(() -> _boundary_faces!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ, scheme)
+        φb = _patch_store(like(r, φ), m, length(m.boundary_cellsID))
+        made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ, scheme)
         AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
     end
 end
@@ -269,8 +269,10 @@ end
 The distance of each cell to the nearest wall, the patches where the condition of `U` is a wall.
 """
 function distance_to_walls end
-function apply(self, ::typeof(distance_to_walls), U; method=Calculate.MeshWave())
-    r = self.region
+apply(self, ::typeof(distance_to_walls), U; kw...) = distance_to_walls(self, U; kw...)
+function distance_to_walls((; region)::Union{Bound,NamedTuple}, U=:U; method=Calculate.MeshWave())
+    r = region
+    U = U isa Symbol ? Simulate.lookup(r, U) : U
     walls = conditions(r, U)
     walls isa Tuple || throw(ArgumentError("the wall distance needs the walls of a flow: this region has no conditions on the velocity"))
     m = mesh(r)
@@ -293,7 +295,7 @@ function given_sources end
 function apply(self, ::typeof(given_sources), name::Symbol, φ)
     r = self.region
     s = _cached(() -> Equations.field_sources(r, name, φ), r, :given_sources, name)
-    isnothing(s) ? false : made_by!(() -> Equations.coefficients!(s), r, s.Su, s.sources, s.gradients)
+    isnothing(s) ? false : made_by!(() -> Equations.coefficients!(s), r, s.Su, s.sources)
 end
 
 # NEW SECTION: time
@@ -316,3 +318,5 @@ stored_field(self, x) = apply(self, stored, x)
 `φ` at the start of the time step.
 """
 apply(self, ::typeof(old), φ, k=1) = old(self.region, stored_field(self, φ), k)
+apply(self, ::typeof(old), v::NamedValue) = Live(OldValue(v), typeof(v[]))
+apply(self, ::typeof(old), v::Live{<:NamedValue}) = apply(self, old, v.source)

@@ -102,32 +102,16 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
         @test log(errs[1]/errs[3])/log(h[1]/h[3]) > 0.8 # boundary cells keep the maximum error first order
     end
 
-    # the gradient of a jump is linear in its jumps; a the normal derivative of a corrected jump is ∂φ/∂n exactly for a linear field
-    @testset "LeastSquares of face jumps: linear in the jumps; the normal derivative of a corrected one exact on skewed faces" begin
-        function jumps(tb; fluxes=false)
-            m = backend_mesh(tb, QUAD)
-            a, b, gh = ScalarField(m), ScalarField(m), FaceScalarField(m)
-            initialise!(m, a, lin2d); initialise!(m, b, wave); fill!(gh.values, 0.3)
-            bcs(f) = bind_patches((phi=patch_bcs(QUAD, n -> DirichletFunction(n, f)),), m).phi
-            ∇a = Grad(a; mesh=m, scheme=LeastSquares(), bcs=bcs(lin2d_face))
-            ∇b = Grad(b; mesh=m, scheme=LeastSquares(), bcs=bcs(wave_face))
-            Ψ = Grad(FaceJump(∇a) + 2.0*(gh*FaceJump(∇b)); mesh=m, scheme=LeastSquares(), bcs=())
-            grad!(Ψ) # refreshes the face values of ∇a and ∇b
-            grad!(∇a); grad!(∇b)
-            fluxes && return map(J -> (f = FaceScalarField(m); f .= NormalGradient(J, m); Array(f.values)),
-                (corrected(∇a), FaceJump(∇a)))
-            host_cells(tb, m, Ψ.result), host_cells(tb, m, ∇a.result) .+ 0.6 .* host_cells(tb, m, ∇b.result)
-        end
-        Ψ, combo = on_backend(jumps; rtol=1e-10)
-        @test maxdiff(Ψ, combo) < 1e-12*scale(combo)
-        fc, fo = jumps(SERIAL; fluxes=true) # exactness is CPU maths, on the whole mesh
+    @testset "the normal derivative of a corrected jump is exact on skewed faces for a linear field" begin
+        a = ScalarField(QUAD)
+        initialise!(QUAD, a, lin2d)
+        ∇a = Grad(a; mesh=QUAD, scheme=LeastSquares(), bcs=bind_patches((phi=patch_bcs(QUAD, n -> DirichletFunction(n, lin2d_face)),), QUAD).phi)
+        grad!(∇a)
+        fc, fo = map(J -> (f = FaceScalarField(QUAD); f .= NormalGradient(J, QUAD); f.values), (corrected(∇a), FaceJump(∇a)))
         inner = length(QUAD.boundary_cellsID)+1:length(QUAD.faces)
         exact = [QUAD.faces.area[f]*(SVector(2.0, -0.7, 0.0)⋅QUAD.faces.normal[f]) for f ∈ inner]
         @test maximum(abs, fc[inner] .- exact) < 1e-10*maximum(abs, exact)
         @test maximum(abs, fo[inner] .- exact) > 1e-2*maximum(abs, exact)
-        a, b = ScalarField(QUAD), ScalarField(QUAD) # two gradients filling one face buffer, as a region's pooled one
-        ∇a = Grad(a; mesh=QUAD, bcs=())
-        @test_throws "share a face buffer" FaceJump(∇a) + FaceJump(Grad(b; mesh=QUAD, bcs=(), buffer=∇a.buffer))
     end
 
     @testset "$TF mesh keeps $TF results" for (TF, TI) ∈ ((Float32, Int32), (Float64, Int64))
@@ -152,24 +136,21 @@ const SLOPE = SVector(0.3e-3, -0.7e-3, 0.0)
 linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors(mesh,
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
-# grad! of a limited gradient over a kept raw one limits a copy of it as its owner computed it
+# grad! of a limited gradient over a raw one limits a copy of it
 @testset "limited copy of a raw gradient" begin
     m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
     initialise!(m, phi, ramp)
     bcs = bind_patches((phi=patch_bcs(LQUAD, Zerogradient),), m).phi
-    raw = kept!(Grad(phi; mesh=m, bcs))
+    raw = Grad(phi; mesh=m, bcs)
     lim = Grad(phi; mesh=m, limiter=MFaceBased(), bcs, raw)
     alone = Grad(phi; mesh=m, limiter=MFaceBased(), bcs)
     host(g) = map(c -> Array(getfield(g.result, c).values), (:x, :y, :z))
     grad!(raw); grad!(lim); grad!(alone)
     @test host(lim) == host(alone)
     @test host(raw) != host(lim)
-    before = host(raw)
     phi.values .*= 2
-    grad!(lim)
-    @test host(raw) == before # not recomputed
-    grad!(raw); grad!(lim); grad!(alone)
+    grad!(lim); grad!(alone)
     @test host(lim) == host(alone)
 end
 

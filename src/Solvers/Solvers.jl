@@ -15,15 +15,15 @@ using LinearAlgebra
 using SparseMatricesCSR
 
 using XCALibre.Multithread
-using XCALibre.Simulate: mesh, moving_frame, on_geometry!, cell_view!, old, restart_data!, share!, lookup
+using XCALibre.Simulate: Region, mesh, moving_frame, cell_view!, old, restart_data!, share!, lookup, declare!
 using XCALibre.Mesh
 using XCALibre.Mesh: refuse_derivatives, keeps
 using XCALibre.Fields
-using XCALibre.Fields: arrays
+using XCALibre.Fields: arrays, wrote!
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: params, SI, InSI
 using XCALibre.ModelPhysics: default_flux_memory
-import XCALibre.ModelFramework: derived!, advanced!, linearise!
+import XCALibre.ModelFramework: update!, derived!, advanced!, linearise!
 import XCALibre.ModelFramework: units
 using XCALibre.Discretise
 using XCALibre.Discretise: depends, reads
@@ -32,10 +32,10 @@ using XCALibre.TimeIntegration: Increment, PredictedScheme, time_accurate
 using XCALibre.Solve
 using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!
 using XCALibre.Calculate
-using XCALibre.Calculate: jump_of, cell_distance!
+using XCALibre.Calculate: cell_distance!
 using XCALibre.Equations
 using XCALibre.Maths
-using XCALibre.Maths: made_with_geometry, conditions
+using XCALibre.Maths: made_with_geometry, conditions, refresh_reads!, define!
 using XCALibre.ModelPhysics: eddy_diffusivity
 using XCALibre.Equations: rate, ddt!, integrate!, field_sources, coefficients!, AssembledSystem, product!, keep_stats!, FluxMemory
 using XCALibre.ModelPhysics
@@ -46,7 +46,7 @@ using XCALibre.ReferenceFrames
 
 import XCALibre.ModelPhysics as ModelPhysics
 using XCALibre.Driver
-import XCALibre.Driver: run!, setup, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass, update_models!, default_algorithm, supports, output_fields,
+import XCALibre.Driver: run!, start!, iterate!, built_on, accepts, writes, residuals, slots, closes_pass, update_models!, default_algorithm, supports, output_fields,
     restart_flux, default_schemes, fields
 using XCALibre.Driver: first_pass, last_pass
 import XCALibre.Driver: courant_criteria, time_step_limits, pseudo_time, courant_rate!,

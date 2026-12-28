@@ -21,16 +21,9 @@ Qcriterion(field::Union{Symbol,AbstractField}=:U; name="Q-criterion", location::
 fields(q::Qcriterion) = NamedTuple{(Symbol(q.name),)}((FieldSpec(_scalar_at(q.location); units=SI.frequency^2),))
 _scalar_at(::AtCell) = ScalarField
 _scalar_at(::AtNode) = NodeScalarField
-dependencies(q::Qcriterion) = (∇U=grad(q.field),)
-setup((; name, location)::Qcriterion, state) = (Q=state[Symbol(name)], G=_gradient_at(location, state.∇U, state.region))
-_gradient_at(::AtCell, ∇U, region) = ∇U
-_gradient_at(::AtNode, ∇U, region) = bind!(region, node(∇U.result))
-
-# ½(|Ω|² - |S|²) of a velocity gradient
-q_criterion(G) = (magsqr(skew(G)) - magsqr(symm(G)))/2
-
-function update!((; Q, ∇U, G)::Bound{<:Qcriterion})
-    refresh!(∇U)
-    refresh!(G)
-    @. Q = q_criterion(G)
+roles(::Qcriterion) = (:Q,)
+@maths function update!((; Q, field, location)::Qcriterion)
+    ∇U = grad(quantity(field))
+    G = location isa AtNode ? at_nodes(∇U) : ∇U
+    Q .= (magsqr(skew(G)) - magsqr(symm(G)))/2
 end

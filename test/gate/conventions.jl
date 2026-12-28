@@ -18,8 +18,8 @@ const OLD_FORMS = ("deprecations.jl",)
 const CONVENTION_BUDGET = (
     abstractfloat_bound = 20, # the XVector Krylov methods keep theirs: Real is ambiguous with Krylov.jl
     generated = 0,
-    hardware_argument = 59,
-    mesh_read = 31,
+    hardware_argument = 58,
+    mesh_read = 27,
     hardware_unpack = 0,
     untyped_lookup = 10,
     nested_index = 0,
@@ -96,6 +96,8 @@ CPU_RUN && @testset "coding rules" begin
             # c
             y(a) = a
             z(φ) = foreach_cell(φ, φ)
+            # loop: two results of one pass
+            @cells i (a[i] = b[i])
             """)
         hits = check_conventions(bad)
         @test all(r -> length(hits[r]) == 1, keys(CONVENTION_RULES))

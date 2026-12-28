@@ -15,9 +15,8 @@ the undecomposed mesh; rank 0 writes it.
 """
 Sample(features::Union{Tuple,AbstractVector}; targets=(), schedule...) = Recorded(Sample(Tuple(features), Tuple(targets)); schedule...)
 
-setup(s::Sample, (; region)) = (buffers=Tuple(FeatureBuffer(region, names) for names ∈ (s.features, s.targets) if !isempty(names)),)
-update!(s::Bound{<:Sample}) = foreach(pack!, s.buffers)
-function table(s::Bound{<:Sample})
-    m = mesh(s.region)
-    [l => gather(view(H, i, :), m) for B ∈ s.buffers for H ∈ (Array(B.data),) for (i, l) ∈ enumerate(B.labels)]
+function table((; region, params)::Bound{<:Sample})
+    m = mesh(region)
+    buffers = (Maths.features_of(region, names) for names ∈ (params.features, params.targets) if !isempty(names))
+    [l => gather(view(H, i, :), m) for B ∈ buffers for H ∈ (Array(Calculate.refresh!(B, region).data),) for (i, l) ∈ enumerate(B.labels)]
 end

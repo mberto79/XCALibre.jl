@@ -1,38 +1,27 @@
-export AbstractMonitor, Recorded, CSV, TXT, TextTable
+export AbstractMonitor, Recorded, CSV, TXT, TextTable, measure
 
 # NEW SECTION. Monitor contract
 
 """
     AbstractMonitor
 
-Supertype of run-time monitors (`FieldAverage`, `Probe`, ...): what a simulation computes from a region during a run, for
-the results or a time series. A monitor is a parameter struct, plain data, bound to its region as a model is; it
-implements (from `XCALibre.Driver`; import them to add methods) at least one of `update!`, `row` and `table`:
+Supertype of run-time monitors (`FieldAverage`, `Forces`, ...): what a simulation computes from a region during a run, for the results or a time series. A monitor is a
+parameter struct, plain data, and one or more functions marked [`@maths`](@ref) of what they name (import them from `XCALibre.Driver` to add methods):
 
-- `fields(monitor)`: the fields it writes, `name => FieldSpec` (a `NamedTuple`; `FieldSpec(Like{:U})` for a field like
-  `U`, or like one it reads), allocated by the simulation; default none. A `ScalarSpec` is a number kept from step to step, checkpointed;
-  so are the fields of a monitor that `accumulates`.
-- `dependencies(monitor)`: what it reads of the region: a field by its name, `:p`; its gradient, `grad(:T)`; its values at the faces,
-  `face(:p)`; or a formula of names, `@field(:U ⋅ grad(:T))`, also `face(@field(:p + :rho*(:U⋅:U)/2))`; default none.
-- `setup(monitor, state)`: a `NamedTuple` of what it needs beside them, made once when the simulation is built;
-  `state` holds the region and its declared and read fields by name.
-- `update!(monitor)`: called when its schedule fires; an accumulating monitor is called every step of its window.
-- `row(monitor)`: a `NamedTuple` of numbers appended to its time series when its schedule fires; default `nothing`, no
-  series. Every rank calls it: reduce with [`allreduce`](@ref).
-- `table(monitor)`: `label => column` pairs (columns of equal length on rank 0), written whole to
-  `postProcessing/<name>/<step>.csv` when its schedule fires; default `nothing`, no table. Every rank calls it.
-- `row_units(monitor)`: the dimension (`SI.Dimension`) of entries of the row, by name, labelling the series' header
-  (`Fx [N]`) and `describe(sim)`; default none. Not collective: one rank may call it.
+- `measure(monitor)`: a `NamedTuple` of numbers and vectors, a line of its time series each time its schedule fires (`F` of a vector gives the columns `Fx`, `Fy`, `Fz`).
+  Every rank calls it: the reductions of the framework (`surface_integral`, `maximum`, ...) are over all of them, others need [`allreduce`](@ref).
+- `measure_units(monitor)`: the dimensions (`SI.Dimension`) of its entries by name, which label the header of the series (`Fx [N]`); default none. One rank may call it alone.
+- `update!(monitor)`: what it stores in its fields when its schedule fires; of a monitor that accumulates, every step of its window.
+- `fields(monitor)`: the fields it owns, `name => FieldSpec`, allocated by the simulation and written with the results; default none. `FieldSpec(Like{:U})` is a field
+  like `U`, `FieldSpec(Like{:field})` one like what its parameter `field` names. A `ScalarSpec` is a number kept from step to step.
+- `table(monitor)`: `label => column` pairs (columns of equal length on rank 0), written whole to `postProcessing/<name>/<step>.csv` when its schedule fires.
 - `outputs(monitor)`: `name => field` pairs written with the results; default the fields it declares with `output=true`.
+- `roles(monitor)`: the names its functions use for its fields, in their order, where the user names them; default those of `fields`.
 - `finish!(monitor)`: at the end of each run, before the final write.
-- `checkpoint_state(monitor)` and `restore_state!(monitor, data)`, both or neither: state that is neither a `ScalarSpec` nor
-  a field marked with `restart_data!`, as a `NamedTuple` of numbers and small arrays.
-- `accumulates(::Type{<:MyMonitor})`: `true` for a monitor updated every step of its window and written on its schedule
-  (an average), whose fields a checkpoint keeps; default `false`.
+- `accumulates(::Type{<:MyMonitor})`: `true` for a monitor updated every step of its window (an average), whose fields a checkpoint keeps; default `false`.
 
-In all but the first three `monitor` is a `Bound`: `monitor.params` the struct, `monitor.region`, and by name its fields,
-what it reads and what `setup` returned. When it is taken and where its series goes is no part of it: the keywords of
-[`Recorded`](@ref), which the constructor of every monitor takes (`Forces(:wall; every=Iterations(10))`).
+[`quantity`](@ref)`(field)` is what a parameter names, a field or a formula of names. When a monitor is taken and where its series goes is no part of it: the keywords of
+[`Recorded`](@ref), which the constructor of every monitor takes (`Forces(:wall; every=Iterations(10))`). [`measure`](@ref)`(sim, monitor)` gives its numbers now.
 `XCALibre.Testing.test_monitor` checks a monitor; `docs/templates/monitor_template.jl` is one.
 """
 abstract type AbstractMonitor end
@@ -72,15 +61,17 @@ recorded(m::AbstractMonitor) = Recorded(m)
 (::Type{M})((region, x)::Pair{Symbol}, args...; kw...) where M<:AbstractMonitor = region => M(x, args...; kw...)
 
 update!(::Bound{<:AbstractMonitor}) = nothing
-setup(m::AbstractMonitor, state) = (;)
 
 """
-    row(monitor)
+    measure(monitor)
+    measure(sim, monitor)
 
-The entry of `monitor`'s time series when its schedule fires: a `NamedTuple` of numbers, the same
-names every time; `nothing` (the default) for a monitor without a series. Called on every rank.
+What `monitor` gives when its schedule fires: a `NamedTuple` of numbers and vectors, the same names every time; `nothing` (the default) for a monitor without a series. Called
+on every rank. Of a simulation: the numbers of a monitor now, `measure(sim, Forces(:wall)).Fp`.
 """
-row(::Bound{<:AbstractMonitor}) = nothing
+measure(::Bound{<:AbstractMonitor}) = nothing
+measure(sim::Simulation, m) = ((m, run) = _owned(m, sim); _launched(() -> (changed_by_hand!(run.region); measure(run.region, m)), run))
+measure(region::Region, m) = _numbers(measure(bind_monitor(recorded(m).monitor, region)))
 
 """
     table(monitor)
@@ -91,13 +82,28 @@ rank 0 (a sample of the cells); `nothing` (the default) for a monitor without on
 table(::Bound{<:AbstractMonitor}) = nothing
 
 """
-    row_units(monitor)
+    measure_units(monitor)
 
-The dimensions of entries of `monitor`'s row, `name => SI.Dimension` (a `NamedTuple`, any subset of the row's
-names), labelling the header of its series (`Fx [N]`, `Cd [-]`); `(;)` by default. Not collective: the rank that
-writes the series calls it alone.
+The dimensions of the entries of [`measure`](@ref), `name => SI.Dimension` (a `NamedTuple`, any subset of the names; of a vector, that of its components), which label the
+header of the series (`Fpx [N]`, `Cd [-]`); `(;)` by default.
 """
-row_units(::Bound{<:AbstractMonitor}) = (;)
+measure_units(::Bound{<:AbstractMonitor}) = (;)
+
+_numbers(::Nothing) = nothing
+_numbers(x::NamedTuple) = map(Maths.number, x)
+# a line of the series: a column per number, and per component of a vector
+row(m) = (x = measure(m); isnothing(x) ? nothing : _flat_row(_numbers(x), (n, v) -> v))
+_flat_row(x::NamedTuple, value) = (; (k => value(n, v) for (n, xs) ∈ pairs(x) for (k, v) ∈ _of_columns(n, xs))...)
+_of_columns(n, x) = (n => x,)
+_of_columns(n, x::StaticVector{3}) = (Symbol(n, c) => x[i] for (i, c) ∈ enumerate((:x, :y, :z)))
+_column_unit(units, column) = @something(get(units, column, nothing), get(units, Symbol(chop(String(column))), nothing), Some(nothing))
+
+"""
+    roles(monitor)
+
+The names that the functions of a monitor use for its fields, in the order of `fields(monitor)`, where the user names them; by default those of `fields`.
+"""
+roles(m::AbstractMonitor) = keys(fields(m))
 
 """
     outputs(monitor)
@@ -105,10 +111,9 @@ row_units(::Bound{<:AbstractMonitor}) = (;)
 `name => field` pairs of `monitor` written with the results: by default the fields it declares with `output=true`.
 """
 outputs(m::Bound{<:AbstractMonitor}) =
-    Tuple(String(n) => getproperty(m, n) for (n, s) ∈ pairs(fields(m.params)) if s isa FieldSpec && s.output)
+    Tuple(String(n) => getproperty(m, role) for ((n, s), role) ∈ zip(pairs(fields(m.params)), roles(m.params)) if s isa FieldSpec && s.output)
 
-contract(::Type{<:AbstractMonitor}) = (required=(), optional=(update!, row, table, fields, dependencies, setup, row_units,
-    outputs, finish!, checkpoint_state, restore_state!, accumulates))
+contract(::Type{<:AbstractMonitor}) = (required=(), optional=(update!, measure, measure_units, table, fields, roles, outputs, finish!, accumulates))
 
 finish!(::Bound{<:AbstractMonitor}) = nothing
 
@@ -231,19 +236,19 @@ _recorded(m) = m isa AbstractMonitor ? recorded(m) : throw(ArgumentError("a moni
 watches(m::AbstractMonitor, r) = has_field(r.region, _field_or(m, :field, ())) && has_patch(r.region, _field_or(m, :patch, ()))
 
 # `m` bound on what it watches; `held`: its fields when it has them already
-function bind_monitor(m, region, held=(;))
-    deps = map(d -> _dependency(d, region, m), reads(m))
-    own = NamedTuple(n => haskey(held, n) ? held[n] : _declare!(region, n, s, m, deps) for (n, s) ∈ pairs(fields(m)))
-    accumulates(typeof(m)) && foreach((n, f) -> f isa AbstractField && restart_data!(region, n, f), keys(own), values(own))
-    parts = setup(m, (; region, own..., deps...))
-    parts isa NamedTuple || throw(ArgumentError("setup(::$(nameof(typeof(m))), state) must return a NamedTuple, got $(typeof(parts))"))
-    bound = Bound(m, merge(own, deps, parts), region)
-    any(f -> _defined(f, bound), (update!, row, table)) || throw(MissingMethodError(:update!, typeof(m),
-        "Define `update!(monitor::Bound{<:$(nameof(typeof(m)))})`, `row` or `table`."))
-    bound
+function bind_monitor(m, region, held=nothing)
+    names, specs = roles(m), fields(m)
+    own = something(held, NamedTuple{names}(map((n, s) -> _declare!(region, n, s, m), keys(specs), values(specs))))
+    accumulates(typeof(m)) && foreach((n, f) -> f isa AbstractField && restart_data!(region, n, f), keys(specs), values(own))
+    b = Bound(m, merge(own, own_state(m)), region)
+    any(f -> _defined(f, b), (update!, measure, table)) || throw(MissingMethodError(:update!, typeof(m),
+        "Define `update!((; names...)::$(nameof(typeof(m))))`, `measure` or `table`, marked `@maths`."))
+    region isa Region || return define!(b)
+    define!(Bound(m, merge(resolved(b), getfield(b, :parts)), region))
 end
+own_state(m) = (;) # kept beside its fields by its kind
 _defined(f, bound) = which(f, Tuple{typeof(bound)}) != which(f, Tuple{Bound{AbstractMonitor,@NamedTuple{},Nothing}})
-_own_fields(b::Bound) = (names = keys(fields(b.params)); NamedTuple{names}(map(n -> getproperty(b, n), names)))
+_own_fields(b::Bound) = (names = roles(b.params); NamedTuple{names}(map(n -> getproperty(b, n), names)))
 # bound again on the region its simulation rebuilt, with its fields and state
 function rebind_monitor!(s::Scheduled)
     s.owner isa RegionRun || return
@@ -253,28 +258,28 @@ function rebind_monitor!(s::Scheduled)
 end
 
 # a monitor's declared number is its own; a field is held by the registry under `name` for other readers
-_declare!(region, n, spec::ScalarSpec, m, deps) = allocate(spec, mesh(region))
-function _declare!(region, n, spec, m, deps)
+_declare!(region, n, spec::ScalarSpec, m) = allocate(spec, mesh(region))
+function _declare!(region, n, spec, m)
     isnothing(lookup(region, n)) || throw(ArgumentError(
         "$(model_name(m)) declares `$n`, which the region already has: give the monitor another name"))
-    f = _allocate(spec, region, m, deps)
+    f = _allocate(spec, region, m)
     declare!(region, n, _resolved(spec, f, region, m), m)
     share!(region, n, f)
 end
-_allocate(spec, region, m, deps) = allocate(spec, mesh(region))
-_allocate(::FieldSpec{Like{n}}, region, m, deps) where n = like(m, haskey(deps, n) ? deps[n] : registered(region, n, m), region)
+_allocate(spec, region, m) = allocate(spec, mesh(region))
+_allocate(::FieldSpec{Like{n}}, region, m) where n = like(m, Maths.quantity_of(region, _field_or(m, n, n)), region)
 
 # a new cell field for values like those of φ
 like(m, φ, region) = (check_cells(m, φ); _cell_field(value_like(φ), mesh(region)))
 _cell_field(::Number, mesh) = ScalarField(mesh)
 _cell_field(::StaticVector{3}, mesh) = VectorField(mesh)
 # a monitor that reads cell values refuses a constant, face or node field by name
-check_cells(m, φ::Union{ScalarField,VectorField,Pointwise,Quantity}) = nothing
+check_cells(m, φ::Union{ScalarField,VectorField,Pointwise}) = nothing
 check_cells(m, φ) = throw(ArgumentError("$(model_name(m)) reads the cell values of `$(_field_or(m, :field, ""))`, a " *
     "$(nameof(typeof(φ))) here: give a cell scalar or vector field"))
 _resolved(spec, f, region, m) = spec
 _resolved(s::FieldSpec{Like{n}}, f, region, m) where n = FieldSpec(typeof(f).name.wrapper; s.solved, s.bounds, s.output,
-    s.predicted, units=something(s.units, _units_of(region, get(reads(m), n, n)), Some(nothing)), s.range)
+    s.predicted, units=something(s.units, _units_of(region, _field_or(m, n, n)), Some(nothing)), s.range)
 # the units of a field by its name; a formula states none
 _units_of(region, name::Symbol) = field_units(region, name)
 _units_of(region, x) = nothing
@@ -337,8 +342,8 @@ function _series_io!(s, sim, names)
     s.io = open(path, s.append ? "a" : "w")
     s.append = true
     position(s.io) == 0 || return s.io
-    units = row_units(s.monitor)
-    _series_header(s.io, s.given.format, (_label(:time, transient(sim) ? SI.time : nothing), (_label(n, get(units, n, nothing)) for n ∈ names)...))
+    units = measure_units(s.monitor)
+    _series_header(s.io, s.given.format, (_label(:time, transient(sim) ? SI.time : nothing), (_label(n, _column_unit(units, n)) for n ∈ names)...))
     s.io
 end
 

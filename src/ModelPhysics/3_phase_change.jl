@@ -50,8 +50,7 @@ fields(::Evaporation) = (mdot_ev=FieldSpec(ScalarField; units=SI.density/SI.time
     p_recoil=FieldSpec(ScalarField; units=SI.pressure, solved=false, predicted=false),
     dalpha_ev=FieldSpec(ScalarField; units=SI.frequency, solved=false, output=false, predicted=false))
 slot(::Evaporation) = BeforeFlow()
-setup(e::Evaporation, state) = (; alpha0=old(state.region, state.alpha), kinetics=_kinetics(e), _exchange(e, ModelFramework.params(state.region.models.material))...)
-dependencies(::Type{<:Evaporation}) = (alpha=:alpha, T=lagged(:T), grad_alpha=grad(:alpha))
+lagged(::Evaporation) = (:T,)
 _kinetics(e) = (; e.T_boiling, e.L, e.molar_mass, e.p_boiling, e.accommodation, e.recoil)
 _exchange(e, material) = throw(ArgumentError("Evaporation(:$(e.phase)) needs a TwoPhaseMixture, got $(nameof(typeof(material)))"))
 # whether the first phase, of fraction α, evaporates; the density of the liquid and the volume a unit of mass gains
@@ -65,17 +64,16 @@ end
 
 # one rate for every equation of the pass; the surface density 2x|∇x| of the liquid fraction x adds up to the area and
 # vanishes with the liquid
-function update!(m::Bound{<:Evaporation})
-    (; mdot_ev, p_recoil, dalpha_ev, alpha, alpha0, T, grad_alpha, kinetics, first, rho_liquid, expansion) = m
-    (; dt) = m.region.clock
-    refresh!(grad_alpha)
-    e, x, x₀ = Ref(kinetics), @field(phase_fraction(first, alpha)), @field(phase_fraction(first, alpha0))
-    pₛ = @field vapour_pressure(e, T)
-    @. p_recoil = kinetics.recoil*pₛ
+@maths function update!((; mdot_ev, p_recoil, dalpha_ev, alpha, T, Δt, material, self)::Evaporation)
+    e = $(_kinetics(self.params))
+    (; first, rho_liquid, expansion) = $(_exchange(self.params, material))
+    x, x₀ = phase_fraction.(first, alpha), phase_fraction.(first, old(alpha))
+    pₛ = vapour_pressure.(e, T)
+    p_recoil .= e.recoil*pₛ
     # ∂x/∂t; the volume flux still holds the expansion of the rate before, which the equation of α takes as x∇⋅ϕ
-    @. dalpha_ev = -x₀*mdot_ev*expansion
-    @. mdot_ev = clamp(2x*norm(grad_alpha)*evaporation_flux(e, T, pₛ), 0, max(rho_liquid*x₀/dt, 0))
-    @. dalpha_ev = (2first - 1)*(dalpha_ev - mdot_ev/rho_liquid)
+    dalpha_ev .= -x₀*mdot_ev*expansion
+    mdot_ev .= clamp(2x*norm(grad(alpha))*evaporation_flux.(e, T, pₛ), 0, max(rho_liquid*x₀/Δt, 0))
+    dalpha_ev .= (2first - 1)*(dalpha_ev - mdot_ev/rho_liquid)
 end
 function sources(e::Evaporation, physics)
     flow = ModelFramework.params(physics.flow)

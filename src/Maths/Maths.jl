@@ -16,21 +16,24 @@ using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fi
 using XCALibre.Simulate: mesh, Region, Passes, field_units
 using XCALibre.Calculate: TogetherScheme, Grad, FaceView, Div, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
     reconstruct!, OrientedFace, CellPair, read_ghosts!, corrected, unconnected, face_work, pooled, Centre, Prefilled, CellsOnly, beyond, conductance, is_paired, pair_side
-using XCALibre.Equations: Equation, Elimination, OwnConditions, Bindings, rate, ddt!, _nzval, _A
+using XCALibre.Equations: Equation, Elimination, Bindings, rate, ddt!, _nzval, _A
 import XCALibre.Calculate: current!, stamp!, normal_gradient, flux!, interpolate!, grad!, div!, reconstruct
 import XCALibre.Calculate: surface_integral, surface_average, volume_integral, volume_average, jump, boundary_jump, refresh!
 import XCALibre.Discretise: face_value, traction
-import XCALibre.Equations: grad, solve!, advance!, relax!, eliminate!, integrate!
+using XCALibre.Equations: System, FieldSplit
+import XCALibre.Equations: newton!, grad, solve!, advance!, relax!, eliminate!, integrate!, quantity_of, bind!
 using XCALibre.Simulate: domain
 import XCALibre.Simulate: old
-using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, eliminate!, Own
+using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, Own
 using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!, owned
-using XCALibre.Mesh: refuse_derivatives, n_owned_cells
+using XCALibre.Mesh: refuse_derivatives, n_owned_cells, owner_cells
 import XCALibre.ModelFramework: dependencies
+
+import XCALibre.Fields: feature_rows, FeatureBuffer
 
 import Statistics: mean
 
-export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources, solve_with_pressure!, at_faces
+export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources, solve_with_pressure!, at_faces, quantity, at_nodes, diffusive_flux, feature_matrix, bound_to
 
 include("Maths_1_current.jl")
 include("Maths_2_formulas.jl")
@@ -38,7 +41,10 @@ include("Maths_3_faces.jl")
 include("Maths_4_operators.jl")
 include("Maths_5_equations.jl")
 include("Maths_5_saddle_point.jl")
+include("Maths_5_systems.jl")
 include("Maths_6_loops.jl")
 include("Maths_7_names.jl")
 include("Maths_8_macro.jl")
+include("Maths_9_quantities.jl")
+include("Maths_10_features.jl")
 end

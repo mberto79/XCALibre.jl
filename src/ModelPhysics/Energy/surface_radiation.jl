@@ -33,15 +33,22 @@ function SurfaceRadiation(; patches, emissivity, T_environment=nothing)
     SurfaceRadiation(patches, emissivity isa Number ? map(_ -> emissivity, patches) : Tuple(emissivity), T_environment)
 end
 units(::Type{<:SurfaceRadiation}) = (T_environment=SI.temperature,)
-const BoundRadiation = ModelFramework.Bound{<:SurfaceRadiation}
 
 ports(c::SurfaceRadiation) = c.patches
 # q_rad: the heat absorbed, linear about the surface temperature
 fields(c::SurfaceRadiation) = (q_rad=PatchFieldSpec(c.patches, SVector{3}), Q=ScalarSpec(SVector{length(c.patches)}))
 
-# J = εσT⁴ + (1 - ε)G and G = F J + F∞ σT∞⁴
-function setup(c::SurfaceRadiation, state)
-    sides = map(s -> surfaces(s), state.patches)
+# the space between the patches: the view factors F of all their faces, and J = εσT⁴ + (1 - ε)G with G = F J + F∞ σT∞⁴
+struct Enclosure{L}
+    F::Matrix{Float64}
+    area::Vector{Float64}
+    ε::Vector{Float64}
+    G_outside::Vector{Float64}
+    of_patch::Vector{Int}
+    radiosity::L
+end
+function Enclosure(c::SurfaceRadiation, patches)
+    sides = map(s -> surfaces(s), patches)
     polygons, normals = (reduce(vcat, map(x -> x[k], sides)) for k ∈ 1:2)
     length(polygons) <= 12_000 || throw(ArgumentError("SurfaceRadiation: $(length(polygons)) faces, of at most 12000: give fewer or coarser patches"))
     of_patch = reduce(vcat, map((s, k) -> fill(k, length(first(s))), sides, eachindex(sides)))
@@ -49,8 +56,7 @@ function setup(c::SurfaceRadiation, state)
     F, area = view_factors(polygons, normals; closed=!open)
     ε = Float64[c.emissivity[k] for k ∈ of_patch]
     outside = open ? 1 .- vec(sum(F; dims=2)) : zeros(length(area))
-    G_outside = outside.*STEFAN_BOLTZMANN*Float64(something(c.T_environment, 0))^4
-    (; F, area, ε, G_outside, of_patch, radiosity=lu!(I - (1 .- ε).*F), change=Ref(Inf))
+    Enclosure(F, area, ε, outside.*STEFAN_BOLTZMANN*Float64(something(c.T_environment, 0))^4, of_patch, lu!(I - (1 .- ε).*F))
 end
 
 # the corners and the normals into the gap of the faces of a patch, those of every rank
@@ -62,8 +68,8 @@ function surfaces(s)
     first(allgather(s.bound, face_polygons(m, s.faces))), first(allgather(s.bound, normals))
 end
 
-function update!(m::BoundRadiation)
-    (; F, area, ε, G_outside, of_patch, radiosity) = m
+@maths update!((; patches, self)::SurfaceRadiation) = radiate!(self, once(Enclosure, self.params, patches))
+function radiate!(m, (; F, area, ε, G_outside, of_patch, radiosity)::Enclosure)
     gathered = map(s -> allgather(s.bound, Float64.(Array(values_on_patch(s, :T).values))), m.patches)
     T = reduce(vcat, map(first, gathered))
     emitted = STEFAN_BOLTZMANN.*T.^4
@@ -75,13 +81,8 @@ function update!(m::BoundRadiation)
         copyto!(x, eltype(x)[SVector(q[i], -4ε[i]*STEFAN_BOLTZMANN*T[i]^3, T[i]) for i ∈ own])
         start += length(all)
     end
-    Q = typeof(m.Q[])(ntuple(k -> sum(q[i]*area[i] for i ∈ eachindex(q) if of_patch[i] == k; init=0.0), length(m.patches)))
-    m.change[] = norm(Q - m.Q[])/max(sum(abs(q)*a for (q, a) ∈ zip(q, area)), floatmin())
-    set!(m.Q, Q)
+    set!(m.Q, ntuple(k -> sum(q[i]*area[i] for i ∈ eachindex(q) if of_patch[i] == k; init=0.0), length(m.patches)))
 end
-residuals(m::BoundRadiation) = (; Q=m.change[])
-checkpoint_state(m::BoundRadiation) = (; change=m.change[])
-restore_state!(m::BoundRadiation, s::NamedTuple) = (m.change[] = s.change; nothing)
 
 # NEW SECTION: the outer surface of a wall
 

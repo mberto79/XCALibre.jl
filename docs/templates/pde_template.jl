@@ -3,7 +3,7 @@
 # XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 
 # diffusion with first-order decay: ∂φ/∂t − ∇·(D∇φ) + kφ = 0
 struct DiffusionDecay{T} <: AbstractModel
@@ -14,13 +14,7 @@ end
 fields(::DiffusionDecay) = (phi=FieldSpec(ScalarField),)
 units(::Type{<:DiffusionDecay}) = (D=SI.kinematic_viscosity, k=SI.frequency)
 
-function setup(m::DiffusionDecay, state)
-    (; phi, region) = state
-    eqn = Equation(Time(phi) - Laplacian(m.D, phi) + Si(m.k, phi) == 0; region)
-    (; eqn)
-end
-
-update!(m::Bound{<:DiffusionDecay}) = solve!(m.eqn)
+@maths update!((; phi, D, k)::DiffusionDecay) = solve!(Time(phi) - Laplacian(D, phi) + Si(k, phi) == 0)
 
 test_model(DiffusionDecay(1.0, 1.0))
 

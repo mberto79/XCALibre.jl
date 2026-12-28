@@ -222,13 +222,17 @@ struct Like{name} end
 
 """
     ScalarSpec(T=Float64)
+    ScalarSpec(start)
 
-Declares a named value a model owns that is not a field (a number, an `SVector`): the registry holds
-it by name, BCs, sources, monitors and models read it through `dependencies`, and checkpoints keep it.
-The owner writes it with `set!(m.name, value)`; kernels read it as a plain number.
+Declares a named value a model owns that is not a field, a number or an `SVector`, zero or `start` at first: the registry holds
+it by name for conditions, sources, monitors and models, and checkpoints keep it. Its owner stores into it, `T .= ...`, and
+`old(T)` is its value at the start of the time step.
 """
-struct ScalarSpec{T} end
-ScalarSpec(T::Type=Float64) = ScalarSpec{T}()
+struct ScalarSpec{T,S}
+    start::S
+end
+ScalarSpec(T::Type=Float64) = ScalarSpec{T,Nothing}(nothing)
+ScalarSpec(start) = ScalarSpec{typeof(start),typeof(start)}(start)
 
 """
     PatchFieldSpec(patch, T=Float64)
@@ -246,7 +250,10 @@ PatchFieldSpec(patch, T::Type=Float64) = PatchFieldSpec{T,typeof(patch)}(patch)
 # a named value: one number for every rank, read in kernels as the number
 mutable struct NamedValue{T}
     value::T
+    old::T # at the start of the time step
 end
+NamedValue(x) = NamedValue(x, x)
+keep_old!(v::NamedValue) = (v.old = v.value; nothing)
 Base.getindex(v::NamedValue) = v.value
 """
     set!(v::NamedValue, x)
@@ -265,7 +272,7 @@ The storage a declaration asks for on `mesh`, in the float type of the mesh: the
 registry kind (`FieldSpec`, `ScalarSpec`, `PatchFieldSpec`).
 """
 allocate(::FieldSpec{F}, mesh) where F = F(mesh)
-allocate(::ScalarSpec{T}, mesh) where T = NamedValue(zero(_value_type(T, mesh)))
+allocate(s::ScalarSpec{T}, mesh) where T = (V = _value_type(T, mesh); NamedValue(isnothing(s.start) ? zero(V) : convert(V, s.start)))
 allocate(s::PatchFieldSpec{T}, mesh) where T = KernelAbstractions.zeros(_get_backend(mesh), _value_type(T, mesh), length(patch_ids(mesh, s.patch)))
 # Float64 and an SVector without its element type take the value type of the simulation
 _value_type(::Type{Float64}, mesh) = value_type(mesh)
@@ -281,12 +288,10 @@ Supertype of models (turbulence, energy, user models). A model is a parameter st
 and implements:
 
 - `fields(model)`: what it owns, as `name = FieldSpec(...)` (or `ScalarSpec`, `PatchFieldSpec`).
-- `dependencies(model)` (optional): the registry names it reads from other components; `grad(:φ)` gives the bound
-  gradient of φ (shared with every reader, each of which calls `refresh!` before it reads it).
-- `setup(model, state)` (optional): equations, operators and work arrays, built once; a `NamedTuple`.
-- `update!(model)`: once per outer iteration, at its slot; `model` is a `Bound`.
-- `derived!(model)` (optional): its derived fields from the solved ones; also at start-up. `advanced!(model)` (optional):
+- `update!(model)`: its equations, once per outer iteration at its slot: a function marked `@maths`, whose signature names what it uses.
+- `derived!(model)` (optional): its derived fields from the solved ones, after each update and at start-up. `advanced!(model)` (optional):
   the same after a midpoint step advanced the solved fields.
+- `lagged(model)` (optional): the names it reads one pass behind on purpose.
 - `linearise!(model)`, `solved!(model)` (optional): for a model whose equation an interface solves together with that of
   another region.
 - `sources(model, physics)` (optional): the sources it gives to the equations of other components.
@@ -308,21 +313,11 @@ fields(component) = (;)
 """
     dependencies(component)
 
-The registry names a component reads from others: `(:U, :rho)`, or `(Uf = :U, ...)` to read one under
-another name, `(gT = grad(:T),)` for the cell gradient of a field, bound once and shared with every reader (sources
-and models). Define it on the type, or on the instance when the inputs depend on parameters. Default none.
+The fields the point function of a source, a boundary condition or a law reads, by name: `(:U, :rho)`, or `(Uf = :U, ...)` to read one under
+another name, `(gT = grad(:T),)` for the cell gradient of a field, bound once and shared with every reader. Define it on the type, or on the instance when the inputs depend on parameters. Default none.
 """
 dependencies(component) = dependencies(typeof(component))
 dependencies(::Type) = ()
-
-"""
-    setup(component, state)
-
-Builds the equations, operators and work arrays of a component, once, and returns them as a
-`NamedTuple`. `state` holds the region and the component's own and declared fields by name.
-"""
-setup(m::AbstractModel, state) = (;)
-
 
 """
     derived!(model)
@@ -419,8 +414,7 @@ function max_dt end
     Bound{A}
 
 A bound model or algorithm: `.params` (the parameter struct, coefficients in the value type of the
-simulation), `.region` (mesh, clock), its own and declared fields by name and every object its `setup`
-returned, as properties.
+simulation), `.region` (mesh, clock), its own fields and what its functions name, as properties.
 """
 mutable struct Bound{A,N<:NamedTuple,R}
     const params::A
@@ -461,7 +455,7 @@ function params(model, ::Type{T}) where T
     typeof(model).name.wrapper((_convert(T, getfield(model, f)) for f ∈ fieldnames(typeof(model)))...)
 end
 _convert(::Type{T}, x::AbstractFloat) where T = T(x) # integers (counts, flags) stay as they are
-_convert(::Type{T}, x::SVector{N,<:AbstractFloat}) where {T,N} = SVector{N,T}(x)
+_convert(::Type{T}, x::SVector{N,<:Real}) where {T,N} = SVector{N,T}(x)
 _convert(::Type{T}, x::Union{Tuple,NamedTuple}) where T = map(v -> _convert(T, v), x)
 _convert(::Type{T}, m::AbstractModel) where T = params(m, T)
 _convert(::Type{T}, x) where T = _coefficients(x) ? params(x, T) : x # a law's coefficients (Sutherland) too
@@ -526,26 +520,20 @@ to `AfterFlow()`.
 slot(model) = AfterFlow()
 slot(algorithm, model) = slot(model)
 
-# NEW SECTION: lagged reads
-
-struct Lagged
-    name::Symbol
-end
+# NEW SECTION: what a component reads
 
 """
-    lagged(name)
+    lagged(model)
 
-A read in `dependencies` that is one pass behind on purpose (`(T = lagged(:T),)`): the model reads the
-same field, and bind does not warn that a model updated later in the pass solves it.
+The names a model reads one pass behind on purpose (`lagged(::MyModel) = (:T,)`): a model updated later in the pass solves them,
+of which binding warns otherwise. Default none.
 """
-lagged(name::Symbol) = Lagged(name)
-registry_name(n::Symbol) = n
-registry_name(l::Lagged) = l.name
+lagged(model) = ()
 
 # the dependencies of a component as `local name = registry name`
 reads(component) = _pairs(dependencies(component))
 _pairs(d::NamedTuple) = d
-_pairs(d::Tuple) = NamedTuple{map(registry_name, d)}(d)
+_pairs(d::Tuple) = NamedTuple{d}(d)
 
 # NEW SECTION: modifiers
 
@@ -557,8 +545,7 @@ changes one thing.
 """
 abstract type AbstractModifier <: AbstractModel end
 fields(w::AbstractModifier) = fields(w.model)
-dependencies(w::AbstractModifier) = dependencies(w.model)
-setup(w::AbstractModifier, state) = setup(w.model, state)
+lagged(w::AbstractModifier) = lagged(w.model)
 slot(w::AbstractModifier) = slot(w.model)
 slot(algorithm, w::AbstractModifier) = slot(algorithm, w.model)
 local_names(w::AbstractModifier, named) = local_names(w.model, named)
@@ -630,14 +617,11 @@ struct Scoped{M,R<:Tuple} <: AbstractModifier
 end
 Scoped(scope::Symbol, model; reads=()) = Scoped(scope, model, Tuple(reads))
 _scoped(s::Scoped, n::Symbol) = Symbol(n, :_, s.scope)
-_scoped(s::Scoped, l::Lagged) = Lagged(_scoped(s, l.name))
 fields(s::Scoped) = (f = fields(s.model); NamedTuple{map(n -> _scoped(s, n), keys(f))}(values(f)))
-dependencies(s::Scoped) = map(d -> registry_name(d) ∈ s.reads ? _scoped(s, d) : d, reads(s.model))
 local_names(s::Scoped, named) = local_names(s.model, NamedTuple{keys(fields(s.model))}(values(named)))
 
 # the region name of `n` read by a part (BC, source) of a field `owner` owns: scoped as the owner's own reads
 scoped_name(owner, n) = n
-scoped_name(owner, l::Lagged) = Lagged(scoped_name(owner, l.name))
 scoped_name(w::AbstractModifier, n::Symbol) = scoped_name(w.model, n)
 scoped_name(s::Scoped, n::Symbol) = (m = scoped_name(s.model, n); m ∈ keys(fields(s.model)) || m ∈ s.reads ? _scoped(s, m) : m)
 

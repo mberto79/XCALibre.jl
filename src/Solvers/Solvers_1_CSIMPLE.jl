@@ -61,7 +61,9 @@ supports(::Type{<:SteadyCompressible}, ::Euler) = false
     rhof .= ψ*p
 end
 
-@maths function start!((; U, rho, mdotf, self)::CompressibleFamily)
+@maths function start!((; U, p, rho, rhof, mdotf, self)::CompressibleFamily)
+    rho .= compressibility(self)*p
+    rhof .= mean(rho) # the conditions of an inlet may read the density they set
     state_density!(self)
     mdotf .= rho*flux(U)
 end
@@ -81,21 +83,17 @@ consistent(::CSIMPLEC, p) = p
 pressure_convected(self) = ModelPhysics.pressure_convected(ModelFramework.params(self.region.models.flow))
 
 # the pressure whose mass flux satisfies continuity, ∇⋅(ρ_f(H - r∇p)) = -∂ρ/∂t, then the flux and the velocity of it. Where the density follows the pressure,
-# ρ_f = ρ_f⁰ + χ(p - p⁰), the part χ p of it that the present flux ϕ carries is solved with p
+# ρ_f = ρ_f⁰ + χ(p - p⁰), the part χ p of it that the present flux carries is solved with p. `mdotf` is that flux until the new one is known: conditions read its sign
 @maths function correct_pressure!((; U, p, rho, mdotf, pref, ncorrectors)::CompressibleFamily, U_eqn, b, χ, rate...; bounds=nothing, final=false, coupling...)
     H, r = split_pressure(U_eqn, mdotf; coupling...)
-    terms, ϕ = -Laplacian(rho*r, p), similar(mdotf)
-    if χ === false
-        mdotf .= rho*(flux(H) + flux(r*b))
-    else
-        ϕ .= mdotf/rho
-        mdotf .= rho*(flux(H) + flux(r*b)) - χ*p*ϕ
-    end
-    p_eqn = pressure_equation(self, terms, χ === false ? false : Divergence(χ*ϕ, p), rate...)
+    ϕ, ṁ = χ === false ? false : χ*mdotf/rho, similar(mdotf)
+    ṁ .= rho*(flux(H) + flux(r*b)) - ϕ*p
+    p_eqn = pressure_equation(self, (ϕ === false ? false : Divergence(ϕ, p)) - Laplacian(rho*r, p), ṁ, rate...)
     solve!(p_eqn; reference=pref, correctors=ncorrectors, bounds, relaxation=FieldRelaxation())
-    mdotf .= mdotf + flux(p_eqn)
+    ṁ .= ṁ + flux(p_eqn)
+    mdotf .= ṁ
     relax!(p_eqn; final)
     U .= H - r*grad(p; beside=b)
 end
-@maths pressure_equation((; mdotf)::CompressibleFamily, terms, convection) = terms + convection == -div(mdotf)
-@maths pressure_equation((; mdotf)::CompressibleFamily, terms, convection, stored, rate) = stored + terms + convection == -div(mdotf) - rate
+@maths pressure_equation((; self)::CompressibleFamily, terms, ṁ) = terms == -div(ṁ)
+@maths pressure_equation((; self)::CompressibleFamily, terms, ṁ, stored, rate) = stored + terms == -div(ṁ) - rate

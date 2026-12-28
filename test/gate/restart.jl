@@ -282,7 +282,7 @@ end
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
             solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:phif,)})
             @test isequal(solution(resumed), solution(straight))
-            @test resumed.algorithm.flux.values == straight.algorithm.flux.values
+            @test flux_of(resumed).values == flux_of(straight).values
         end
         rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
         rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))

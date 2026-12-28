@@ -57,7 +57,7 @@ function _accept_step!(e::ErrorControl, sim, before, tries)
     evaluate_at!(w, c, s)
     foreach((r, states) -> _launched(() -> restart_region!(r, states), r), sim.runs, before.regions)
     foreach((i, state) -> restore_sides!(i.sides, state), sim.interfaces, before.interfaces)
-    foreach((k, state) -> (restore_values!(k, state); begin_step!(k.model)), sim.components, before.components)
+    foreach((k, state) -> (restore_values!(k, state); begin_step!(k)), sim.components, before.components)
     false
 end
 note_error!(e::ErrorControl, error, dt) = ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, dt); nothing)

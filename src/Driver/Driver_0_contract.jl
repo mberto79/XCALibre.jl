@@ -1,4 +1,4 @@
-# the contract functions stay unexported: generic names (`setup`, `residuals`) would clash in case scripts
+# the contract functions stay unexported: generic names (`fields`, `residuals`) would clash in case scripts
 export AbstractAlgorithm, ModelLoop
 
 """
@@ -7,7 +7,7 @@ export AbstractAlgorithm, ModelLoop
 Supertype of solution algorithms (`SIMPLE`, `PISO`, ...). An algorithm is a parameter struct with
 its options and implements:
 
-- `setup(algorithm, state)`: equations, operators and work arrays, built once; returns a `NamedTuple`.
+- `fields(algorithm)`: the fields it owns beside those of the flow, `name => FieldSpec` (a face flux, a pressure correction).
 - `start!(solver)` (optional): what the first iteration reads (first flux, gradients), on the first run.
 - `iterate!(solver)`: the equations of one outer pass. The driver updates the models before and after it (`slots`).
 - `derived!(solver)` (optional): what follows from the solved fields and the models at the end of a step (effective viscosity).
@@ -15,18 +15,9 @@ its options and implements:
 - `writes(::Type{<:A})` (optional): fields of other parts it writes; default `()`.
 - `residuals(solver)` (optional): normalised residuals of an algorithm that calls no `solve!`.
 
-`solver` is a `Bound{A}`: `solver.params` is the algorithm, the other properties are what `setup`
-returned. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
+Each is a function marked [`@maths`](@ref) whose signature names what it uses. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
 """
 abstract type AbstractAlgorithm end
-
-"""
-    setup(algorithm, state)
-
-Builds the equations, operators and work arrays of `algorithm`, once, and returns them as a
-`NamedTuple`. Required.
-"""
-setup(a::AbstractAlgorithm, state) = (;)
 
 """
     default_schemes(algorithm)
@@ -101,8 +92,15 @@ end
 function updated!(m)
     all_current!(m.region)
     update!(m)
-    is_maths(m) && derived!(m)
+    is_maths(update!, typeof(unwrapped(m.params))) || _changed!(m)
+    derived!(m)
     nothing
+end
+# a function not marked @maths may have written any field of its own
+_changed!(m) = foreach(x -> x isa AbstractField && Fields.wrote!(x), values(getfield(m, :parts)))
+function iterated!(solver)
+    iterate!(solver)
+    solver.params isa ModelLoop || is_maths(iterate!, typeof(solver.params)) || (_changed!(solver); foreach(x -> x isa AbstractField && Fields.wrote!(x), values(solver.region.fields)))
 end
 
 first_pass(solver::Bound) = first_pass(solver.region)
@@ -159,7 +157,7 @@ for an algorithm without one. Optional; by default (`missing`) the results are n
 """
 restart_flux(solver::Bound) = missing
 
-contract(::Type{<:AbstractAlgorithm}) = (required=(setup, iterate!, built_on), optional=(start!, writes, residuals,
+contract(::Type{<:AbstractAlgorithm}) = (required=(iterate!, built_on), optional=(fields, default_schemes, start!, derived!, writes, residuals,
     slots, closes_pass, accepts, max_outer_loops, supports, output_fields, restart_flux,
     courant_criteria, time_step_limits, pseudo_time))
 
@@ -177,7 +175,6 @@ struct ModelLoop <: AbstractAlgorithm end
 built_on(::Type{ModelLoop}) = nothing
 slots(::Type{ModelLoop}) = (BeforeFlow(), AfterPhase(), AfterCorrection(), AfterFlow())
 closes_pass(::Type{ModelLoop}) = true
-setup(::ModelLoop, state) = (;)
 iterate!(solver::Bound{ModelLoop}) = update_models!(solver, AfterPhase())
 supports(::Type{ModelLoop}, ::PredictedScheme) = true
 restart_flux(::Bound{ModelLoop}) = nothing
@@ -187,9 +184,7 @@ restart_flux(::Bound{ModelLoop}) = nothing
 # the models of a region
 region_models(::Nothing) = ()
 
-# a model bound on `region`: what it declares (held by the region, else allocated) and its inputs by name, then what its setup
-# returns; under a time scheme with a predictor the driver predicts the fields it declares predicted
-bind_model(model, region) = bind_model(model, region, own_fields!(model, region))
+# the fields a component declares, held by the region, else allocated; under a time scheme with a predictor the driver predicts those it declares predicted
 function own_fields!(component, region)
     own = fields(component)
     foreach((n, spec) -> declare!(region, n, spec, component), keys(own), values(own))
@@ -199,38 +194,22 @@ function own_fields!(component, region)
     foreach((n, s) -> get!(region.default_schemes, n, s), keys(default_schemes(component)), values(default_schemes(component)))
     mine
 end
-# a component written as its maths: its fields and what its signatures name
-function bind_maths(component, region, mine)
-    own = local_names(component, mine)
-    parts = with(() -> setup(component, (; region, own...)), BINDING => region)
-    name_parts!(region, parts)
-    b = Bound(component, merge(own, map(d -> _dependency(d, region, component), field_reads(component)), parts), region)
+# a component bound on `region`: its fields `mine`, what its kind keeps beside them and what its signatures name
+function bind_component(component, region, mine=own_fields!(component, region))
+    b = Bound(component, merge(local_names(component, mine), beside(component, region)), region)
     Bound(component, merge(getfield(b, :parts), resolved(b)), region, b.cache)
 end
-field_reads(m::AbstractModel) = reads(m)
-field_reads(algorithm) = (;)
+beside(component, region) = (;)
 # the first reading of its functions
 define!(b::Bound) = (foreach(f -> is_maths(f, typeof(unwrapped(b.params))) && define!(f, b),
-    (iterate!, update!, linearise!, solved!, derived!, start!, begin_step!, residuals, max_dt)); b)
+    (iterate!, update!, linearise!, solved!, derived!, advanced!, start!, begin_step!, residuals, max_dt, measure, table)); b)
 
-function bind_model(model, region, mine)
-    is_maths(typeof(unwrapped(model))) && return bind_maths(model, region, mine)
-    own = fields(model)
-    deps = map(d -> _dependency(d, region, model), reads(model))
-    mine = local_names(model, mine)
-    n = length(region.equations)
-    parts = with(() -> setup(model, (; region, mine..., deps...)), BINDING => region)
-    _check_every(model, view(region.equations, n+1:length(region.equations)))
-    parts isa NamedTuple || throw(ArgumentError(
-        "setup(::$(model_name(model)), state) must return a NamedTuple, got $(typeof(parts))"))
-    named = merge(mine, deps)
-    clash = filter(n -> haskey(named, n) && parts[n] !== named[n], keys(parts))
-    isempty(clash) || throw(ArgumentError("setup(::$(model_name(model)), state) returns $(join(clash, ", ")), " *
-        "also names of its fields or dependencies: give them other names"))
-    name_parts!(region, parts)
-    Bound(model, merge(named, parts), region)
+# a model with its equations made
+function define_model!(m::Bound)
+    n = length(m.region.equations)
+    define!(m)
+    _check_every(m.params, view(m.region.equations, n+1:length(m.region.equations)))
 end
-
 
 # a model updated every n-th step would integrate its time derivative over one step of n
 _check_every(model, equations) = nothing
@@ -247,29 +226,18 @@ function _later_solver(algorithm, models, i, name)
     j = findfirst(j -> solves(j) && _position(algorithm, models, j) > _position(algorithm, models, i), 1:length(models))
     isnothing(j) ? nothing : models[j]
 end
-behind(algorithm, models, i, d) = !isnothing(_later_solver(algorithm, models, i, registry_name(d)))
+# the names a model reads from others, those of the region
+read_names(m) = Tuple(scoped_name(m, n) for n ∈ names_read(typeof(unwrapped(m))) if n !== :self)
+behind(algorithm, models, i, name) = !isnothing(_later_solver(algorithm, models, i, name))
 
 function warn_lagged_reads(algorithm, models)
-    for (i, m) ∈ enumerate(models), d ∈ values(reads(m.params))
-        d isa Lagged && continue
-        o = _later_solver(algorithm, models, i, registry_name(d))
-        a, b = model_name(m.params), isnothing(o) ? nothing : model_name(o.params)
-        isnothing(o) || @warn "$a reads `$(registry_name(d))`, which $b solves later in the same pass: it sees the value of the " *
-            "previous pass. Put $b first in `models=`, move a model with `At(slot, model)`, or declare the read " *
-            "`lagged(:$(registry_name(d)))` in the dependencies of $a."
+    for (i, m) ∈ enumerate(models), n ∈ setdiff(read_names(m.params), map(n -> scoped_name(m.params, n), lagged(m.params)))
+        o = _later_solver(algorithm, models, i, n)
+        isnothing(o) && continue
+        a, b = model_name(m.params), model_name(o.params)
+        @warn "$a reads `$n`, which $b solves later in the same pass: it sees the value of the previous pass. Put $b first in `models=`, " *
+            "move a model with `At(slot, model)`, or say that it is meant, `lagged(::$a) = (:$n,)`."
     end
-end
-
-# a dependency of a model: a registry entry, the gradient of `grad(:φ)` (its owner's, else the one its readers share), the face values
-# of `face(:φ)` or a formula of names
-_dependency(d, region, model) = registered(region, registry_name(d), model)
-_dependency(d::Equations.GradDescription{Symbol}, region, model) = Equations.dependency(d, region, Bindings(region), model)
-_dependency(d::Union{Pointwise,Equations.FaceDescription}, region, model) = Equations.named(d, region, model)
-function registered(region, name, model)
-    f = lookup(region, name)
-    isnothing(f) || return f
-    throw(ArgumentError("$(model_name(model)) reads `$name`, which the region lacks; it has " *
-        join(registry_names(region), ", ")))
 end
 
 _predicted(s::FieldSpec) = s.predicted

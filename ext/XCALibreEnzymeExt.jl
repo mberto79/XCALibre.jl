@@ -2,10 +2,10 @@ module XCALibreEnzymeExt
 
 using XCALibre
 using Enzyme: Enzyme, Reverse, Const, Duplicated, autodiff, make_zero, make_zero!, set_runtime_activity
-import Enzyme.EnzymeRules: inactive_type
+import Enzyme.EnzymeRules: inactive, inactive_type
 using Adapt: Adapt, adapt
 using XCALibre.StaticArrays: StaticArray
-import XCALibre.Calculate: grad!, refresh!
+import XCALibre.Calculate: grad!, refresh!, made!
 import XCALibre.Equations: residual_transpose, product!
 using XCALibre.Equations: _residual!, _is_time, _face_buffer
 using XCALibre.Discretise: has_cell_hook
@@ -68,6 +68,8 @@ end
 grad!(g::TypedGrad) = grad!(g.grad, g.bcs)
 refresh!(g::TypedGrad) = g.grad.kept[] ? nothing : grad!(g)
 
+inactive(::typeof(made!), args...; kw...) = nothing # the count of the writes of a field
+
 # NEW SECTION: the reverse pass through a residual
 
 struct ResidualTranspose{B,F}
@@ -88,7 +90,7 @@ function residual_transpose(e::Equation{<:AbstractScalarField})
     fixed = Fix(e.gradients)
     model = (; terms=map(t -> adapt(fixed, unmarked(t)), filter(!_is_time, e.eqn.model.terms)), sources=adapt(fixed, e.eqn.model.sources))
     equation = Ref((; e.unknown, e.mesh, bcs=adapt(fixed, e.bcs), gradients=map(g -> TypedGrad(adapt(fixed, g), adapt(fixed, g.bcs)), e.gradients),
-        eqn=(; model), clock=adapt(fixed, e.clock), couplings=(), buffer=_face_buffer(e.unknown, e.mesh)))
+        eqn=(; model), clock=adapt(fixed, e.clock), couplings=(), state=(; prepare=Returns(nothing)), buffer=_face_buffer(e.unknown, e.mesh)))
     ResidualTranspose(equation, make_zero(equation), zero(e.unknown), zero(e.unknown))
 end
 

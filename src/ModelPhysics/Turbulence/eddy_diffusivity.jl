@@ -14,7 +14,7 @@ function Maths.apply(self, ::typeof(eddy_diffusivity), nut, Pr; Pr_t)
     α, Pr = @field(nut/$(T(Pr_t))), Maths._done(Pr)
     walls = filter(bc -> bc isa LogLayerNut, region.numerics.boundaries.nut)
     isempty(walls) && return α
-    Maths.with_boundary_values(region, α, (Pr, walls)) do αb, time
+    Maths.with_patch_values(region, α, (Pr, walls)) do αb, time
         patch_face_values!(mesh(region), αb, nut, map(bc -> HeatWallFunction(bc, Pr, T(Pr_t)), walls), time)
     end
 end

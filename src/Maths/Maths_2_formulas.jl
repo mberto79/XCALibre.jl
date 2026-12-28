@@ -13,7 +13,7 @@ apply(self, ::typeof(-), b::Bool, x) = b ? apply(self, -, 1, x) : apply(self, -,
 apply(self, f::Union{typeof(+),typeof(-)}, a::Bool, b::Bool) = f(a, b)
 apply(self, ::typeof(-), b::Bool) = b ? -1 : false
 apply(self, f::Union{typeof(+),typeof(*)}, a, b, c, xs...) = apply(self, f, apply(self, f, a, b), c, xs...)
-_varies(x) = x isa Union{AbstractField,AbstractArray{<:StaticArray},AbstractVector{<:AbstractFloat},Broadcast.Broadcasted,NamedValue} && !(x isa StaticArray)
+_varies(x) = x isa Union{AbstractField,AbstractArray{<:StaticArray},AbstractVector{<:Real},Broadcast.Broadcasted,NamedValue} && !(x isa StaticArray)
 _operand(x::Union{AbstractField,Number,AbstractArray,Broadcast.Broadcasted,Type}) = x
 _operand(x::NamedValue) = Live(x)
 _operand(x) = Ref(x)
@@ -63,6 +63,8 @@ Base.getindex(x::Live) = convert(x.type, _now(x.source))
 Base.getindex(x::Live, i::Integer) = x[]
 Base.length(::Live) = 1
 _now(v::NamedValue) = v[]
+struct OldValue{V} value::V end
+_now(v::OldValue) = v.value.old
 struct StepSize{C} clock::C end
 struct TimeNow{C} clock::C end
 _now(s::StepSize) = s.clock.dt
@@ -94,11 +96,13 @@ store!(self, φ, x) = φ isa AbstractArray ? (φ .= _done(x)) : throw(ArgumentEr
 _kind_of(φ) = φ isa Number ? "a number" : "a $(nameof(typeof(φ)))"
 function _on_the(self, φ, x)
     x = _of_values(x)
+    φ isa StateField || _kind(φ) === _kind(x) || throw(ArgumentError("$(label(self.region, φ)) is a $(_kind(φ)) field, and what is stored in it is a $(_kind(x))"))
     _at_the_faces(φ) && return at_faces(self.region, x)
     of_faces(x) && throw(ArgumentError("$(label(self.region, φ)) holds values of the cells, and the formula stored in it is of the faces: take its `div`, `reconstruct` or `grad`"))
     x
 end
 _of_values(x) = x
+_kind(x) = (v = value_like(x); v isa Number ? "scalar" : v isa StaticVector ? "vector" : "tensor")
 _of_values(x::Union{Number,StaticVector{3}}) = uniform(x)
 _at_the_faces(φ) = φ isa Union{FaceScalarField,FaceVectorField}
 # the conditions that set the value of the cells beside them (a mixing-length wall function) act on every value stored

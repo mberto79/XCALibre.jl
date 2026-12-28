@@ -20,16 +20,16 @@ struct Transport{T,I,R} <: AbstractModel
     relaxation::R
 end
 MF.fields(::Transport) = (phi=FieldSpec(ScalarField), phif=FieldSpec(FaceScalarField))
-function MF.setup(m::Transport, state)
-    (; phi, phif, region) = state
-    (; face_normal, face_area) = SI.mesh(region)
-    u = SVector(m.u, 0.0, 0.0)
-    phif.values .= dot.(Ref(u), face_normal) .* face_area
-    flux = Divergence(phif, phi) - Laplacian(m.D, phi)
-    (; eqn=isnothing(m.integrator) ? Equation(flux == 0; region, m.relaxation) : Equation(Time(phi) + flux == 0; region, m.integrator))
+@maths function MF.update!((; phi, phif, D, u, integrator, relaxation, normal, area)::Transport)
+    phif .= ($(SVector(u, zero(u), zero(u))) ⋅ normal)*area
+    if isnothing(integrator)
+        phi_eqn = Divergence(phif, phi) - Laplacian(D, phi) == 0
+        solve!(phi_eqn; relaxation)
+        relaxation isa FieldRelaxation && relax!(phi_eqn)
+    else
+        advance!(Time(phi) + Divergence(phif, phi) - Laplacian(D, phi) == 0; integrator)
+    end
 end
-MF.update!(m::MF.Bound{<:Transport{<:Any,Nothing}}) = (solve!(m.eqn); m.eqn.method.relaxation isa FieldRelaxation && relax!(m.eqn))
-MF.update!(m::MF.Bound{<:Transport}) = advance!(m.eqn)
 
 tight(; solver=Bicgstab(), preconditioner=Jacobi(), kw...) =
     SolverSetup(; solver, preconditioner, rtol=1e-13, atol=1e-15, kw...)

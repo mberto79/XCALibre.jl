@@ -5,7 +5,7 @@ Conformance tests of a material (`?AbstractMaterial` has the contract) at the te
 every field it reads: volume fractions for a `TwoPhaseMixture`) and pressure `p`. Checks:
 
 - `fields` declares only properties (none solved), and a material that reads fields (`dependencies`)
-  sets its varying properties from them in `update!`, finite and positive;
+  sets its varying properties from them in `derived!`, finite and positive;
 - each law among its parameters reads what it declares and answers in the precision of its input;
 - where it answers them, `temperature` inverts `enthalpy`, `specific_heat` is d`enthalpy`/dT,
   `psi` is ∂`density`/∂p and `sound_speed` is positive.
@@ -23,7 +23,7 @@ function test_material(m::AbstractMaterial; T=(300.0, 600.0), p=1e5)
                 foreach(f -> f isa Union{ScalarField,FaceScalarField} && (f.values .= 1), own) # a property the law does not set stays valid
                 state = merge(own, read)
                 region = Region(:test, mesh, Clock(Float64), state, (; schemes=(;), boundaries=(;)))
-                ModelFramework.update!(Bound(m, merge(state, ModelFramework.setup(m, (; region, state...))), region))
+                ModelFramework.derived!(Driver.bind_component(m, region, own))
                 @test all(f -> !(f isa Union{ScalarField,FaceScalarField}) || all(v -> isfinite(v) && v > 0, f.values), own)
             end
         end

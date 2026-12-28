@@ -69,12 +69,9 @@ function only_region(sim)
     r
 end
 started(sim) = (only_region(sim); with_logger(() -> start_run!(sim; iterations=typemax(Int) ÷ 2), NullLogger()))
-# the arrays of the solved fields, components that are not solved left out, and of the face flux the run carries
-function unknowns(sim)
-    r = only_region(sim)
-    flux = [e.field for e ∈ r.register.entries if e.oriented]
-    Any[a for (φ, n) ∈ ((((e.unknown, length(e.stats)) for e ∈ r.equations if e isa Equation)..., ((φ, 1) for φ ∈ flux)...)) for a ∈ arrays(φ)[1:n]]
-end
+# the solved fields, with the number of their components that are, and the face flux the run carries
+carried(r) = [[(e.unknown, length(e.stats)) for e ∈ r.equations if e isa Equation]; [(e.field, 1) for e ∈ r.register.entries if e.oriented]]
+unknowns(sim) = Any[a for (φ, n) ∈ carried(only_region(sim)) for a ∈ arrays(φ)[1:n]]
 offsets(w) = (stops = cumsum(length.(w)); [stop - length(a) + 1:stop for (a, stop) ∈ zip(w, stops)])
 
 # one pass from the unknowns `x`, at the time of the run `sim`: what follows from them is made as at the start of a run
@@ -82,6 +79,8 @@ function pass!(s, x, sim)
     foreach(f -> setfield!(s.clock, f, getfield(sim.clock, f)), (:time, :dt, :step))
     run, given = first(s.runs), map(copy, x)
     (; region, algorithm) = run
+    changed() = foreach(((φ, _),) -> wrote!(φ), carried(region))
+    changed()
     with(SWEEP => true) do
         Driver._launched(run) do
             foreach(derived!, algorithm.models)
@@ -89,6 +88,7 @@ function pass!(s, x, sim)
             foreach(derived!, algorithm.models)
             derived!(algorithm)
             foreach(copyto!, x, given) # the flux a start makes is not that of the run
+            changed()
             begin_step!(s)
             solve_step!(s)
             end_step!(s)

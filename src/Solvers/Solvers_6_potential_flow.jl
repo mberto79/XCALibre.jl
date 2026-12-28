@@ -2,48 +2,33 @@
 potential_condition(bc::Union{AbstractDirichlet,ModelPhysics.TotalPressure}, value) = Dirichlet(bc.patch, value)
 potential_condition(bc, value) = connects(bc) ? bc : Zerogradient(bc.patch, value)
 
-# divergence-free velocity from a potential whose conditions follow those of p (fixed p: zero potential, periodic
-# stays periodic, else zero gradient); `from_rest` corrects the flux of the velocity conditions only, else the
-# current velocity is projected (a non-gradient remainder stays as spurious circulation)
-function potential_flow!(
-    model, config; ncorrectors=0, pref=nothing, time=0, petsc_options="", from_rest=true)
+# the velocity without divergence nearest to U: U - ∇Φ with ∇²Φ = ∇⋅U
+struct Projection <: AbstractModel end
+@maths function update!((; U, Phi, phif, area)::Projection; correctors, reference)
+    phif .= flux(U)
+    Phi_eqn = -Laplacian(1, Phi) == -div(phif)
+    solve!(Phi_eqn; correctors, reference, relaxation=nothing)
+    phif .+= flux(Phi_eqn)
+    U .= reconstruct(phif/area)
+end
+
+# the conditions of the potential follow those of p (fixed p: zero potential, periodic stays periodic, else zero gradient); `from_rest` projects the flux
+# of the velocity conditions only, else the current velocity (a non-gradient remainder stays as spurious circulation)
+function potential_flow!((; domain, flow), (; schemes, solvers, boundaries); ncorrectors=0, pref=nothing, time=0, from_rest=true)
     ncorrectors >= 0 || throw(ArgumentError("ncorrectors must be non-negative"))
-
-    mesh = model.domain
-    (; U, Uf) = model.flow
-    (; schemes, solvers) = config
-    boundaries = specialise(config.boundaries, (; model.flow.U), model.domain)
-    TF = value_type(mesh)
-
-    potential_BCs = map(boundaries.p) do bc
-        potential_condition(bc, zero(TF))
-    end
-
-    Phi = ScalarField(mesh)
-    divphi = ScalarField(mesh)
-    phif = FaceScalarField(mesh)
-    unit_flux = ConstantScalar(one(TF))
-    clock = Clock(TF; time=TF(time))
-    gradPhi = Grad(Phi, schemes.p; mesh, bcs=potential_BCs, clock)
-    Phi_eqn = Equation(-Laplacian(unit_flux, Phi) == -Source(divphi);
-        name=:Phi, mesh, bcs=potential_BCs, schemes=schemes.p, solver=solvers.p,
-        relaxation=nothing, correctors=ncorrectors, grad=gradPhi, velocity=boundaries.U, clock, petsc_options)
-
-    if from_rest # the initial flux comes from the boundary conditions only
-        fill!(U.x.values, zero(TF)); fill!(U.y.values, zero(TF)); fill!(U.z.values, zero(TF))
-    end
-    # nothing has run before this call, so a distributed U still has unset ghosts
-    exchange!(mesh, U)
-    Uface = FaceView(U; mesh, bcs=boundaries.U, buffer=Uf, clock)
-    flux!(phif, Uface)
-    div!(Div(phif; mesh, result=divphi))
-
-    has_fixed_potential = any(bc -> bc isa Dirichlet, potential_BCs)
-    reference = isnothing(pref) && !has_fixed_potential ? zero(TF) : pref
-    residual = solve!(Phi_eqn; reference).initial_residual
-    add_flux!(phif, Phi_eqn)
-    reconstruct!(Reconstruction(mesh), U, phif)
-    interpolate!(Uface)
-
-    return (; residual, flux=phif, potential=Phi)
+    (; U, Uf) = flow
+    TF = value_type(domain)
+    of_potential = map(bc -> potential_condition(bc, zero(TF)), boundaries.p)
+    from_rest && initialise!(U, [0.0, 0.0, 0.0])
+    wrote!(U; ghosts=false)
+    fields = (; U, Uf, Phi=ScalarField(domain), phif=FaceScalarField(domain))
+    region = Region(:potential_flow, domain, Clock(TF; time=TF(time)), fields,
+        (; schemes=(; schemes.U, Phi=schemes.p), solvers=(Phi=solvers.p,), boundaries=(; boundaries.U, Phi=of_potential)))
+    declare!(region, :Uf, FieldSpec(FaceVectorField; of=:U), Projection())
+    m = bound_to(region, Projection())
+    options = (correctors=ncorrectors, reference=isnothing(pref) && !any(bc -> bc isa Dirichlet, of_potential) ? zero(TF) : pref)
+    define!(m -> update!(m; options...), m)
+    update!(m; options...)
+    refresh_reads!(region, at_faces(region, U))
+    (; residual=only(region.equations).stats[1].initial_residual, flux=fields.phif, potential=fields.Phi)
 end

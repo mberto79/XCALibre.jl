@@ -11,7 +11,7 @@ struct TensorEquation{E<:NamedTuple}
     components::E
 end
 nonvalue(@nospecialize(T::Type{<:TensorEquation})) = true
-solve!(e::TensorEquation) = map(solve!, e.components)
+solve!(e::TensorEquation; kw...) = map(e -> solve!(e; kw...), e.components)
 Base.show(io::IO, e::TensorEquation) = print(io, "TensorEquation(", join(keys(e.components), ", "), ")")
 
 function _component_equations(model, τ; name, mesh, bcs, storage, kw...)

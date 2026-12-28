@@ -1,5 +1,5 @@
 export AbstractMaterial, Newtonian, Melting, IdealGas, ConductingSolid, TwoPhaseMixture, PrandtlNumber
-export Orthotropic, Cartesian, Cylindrical, face_conductivity
+export Orthotropic, Cartesian, Cylindrical
 
 """
     AbstractMaterial <: AbstractModel
@@ -209,7 +209,7 @@ constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa 
     _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp, :rhocpf))
 _conductivity_fields(kappa) = (kappa=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
     kappaf=work_field(_law_type(kappa, FaceScalarField); units=SI.conductivity))
-_conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read (face_conductivity)
+_conductivity_fields(::Orthotropic) = (;) # the tensor is evaluated at the faces where it is read
 # the constants of a property under its names; none for a law
 _constant(c::Real, names...) = NamedTuple{names}(map(_ -> c, names))
 _constant(law, names...) = (;)
@@ -225,6 +225,8 @@ units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)
 
 # a material reads the fields its laws read
 dependencies(m::AbstractMaterial) = _laws_read(m)
+dependencies(m::TwoPhaseMixture) = _laws_read((map(dynamic_viscosity, values(m.phases))..., map(p -> p.kappa, values(m.phases))...))
+_laws_read(properties) = Tuple(unique!(Symbol[n for law ∈ laws(properties) for n ∈ dependencies(law)]))
 
 update!(::Bound{<:AbstractMaterial}) = nothing # its properties follow in derived!
 
@@ -249,15 +251,6 @@ end
     kappaf .= mean(kappa; scheme=Harmonic())
 end
 
-# the energy equation solves T after the material reads it
-function dependencies(m::TwoPhaseMixture)
-    phases = values(m.phases)
-    cell, face = _laws_read(map(dynamic_viscosity, phases)), _laws_read(map(p -> p.kappa, phases))
-    lags(names) = NamedTuple{names}(map(lagged, names))
-    (; alpha=:alpha, alphaf=:alphaf, lags(Tuple(union(cell, face)))..., lags(map(_at_faces, cell))...)
-end
-_laws_read(properties) = Tuple(unique!(Symbol[n for law ∈ laws(properties) for n ∈ dependencies(law)]))
-_at_faces(name) = Symbol(name, :f)
 slot(::TwoPhaseMixture) = AfterPhase()
 
 # the fraction of a phase, the first or the second, from that of the first
@@ -275,16 +268,6 @@ slot(::TwoPhaseMixture) = AfterPhase()
     conducts(self.params) && mixture_conductivity!(self, a.kappa, b.kappa)
 end
 @maths mixture_conductivity!((; kappa, alpha, self)::TwoPhaseMixture, ka, kb) = kappa .= blend.(property(ka, self), property(kb, self), alpha)
-
-"""
-    face_conductivity(material, mesh)
-
-κ at the faces, the coefficient of a conduction `Laplacian`: the field `kappaf`, or an `Orthotropic` tensor at the face
-centres (`FaceTensor`).
-"""
-face_conductivity(material, mesh) = _face_conductivity(ModelFramework.params(material).kappa, material, mesh)
-_face_conductivity(kappa, m, mesh) = m.kappaf
-_face_conductivity(kappa::Orthotropic, m, mesh) = FaceTensor(kappa, mesh.faces)
 
 # NEW SECTION: pointwise answers
 

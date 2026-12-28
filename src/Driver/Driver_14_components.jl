@@ -15,9 +15,8 @@ _ports(component) = (p = ports(component); p isa Union{Symbol,Pair} ? (p,) : Tup
 port_names(component) = Tuple(p for p ∈ _ports(component) if p isa Symbol)
 faced_patches(component) = Tuple(p for p ∈ _ports(component) if p isa Pair)
 
-# what a component reads beside its own values: its ports by name, and the patches it faces
-reads(c::AbstractComponent) = merge(NamedTuple(n => n for n ∈ port_names(c)), isempty(faced_patches(c)) ? (;) : (; patches=:patches),
-    _pairs(dependencies(c)))
+# what a component has beside its own values: its ports by name, and the patches it faces
+beside(c::AbstractComponent, region) = (; (n => lookup(region, n) for n ∈ (port_names(c)..., (isempty(faced_patches(c)) ? () : (:patches,))...))...)
 
 # the face data the component owns (`PatchFieldSpec`), made on the patches it faces before the regions bind the conditions
 # that read them; `make(spec, region)` allocates it
@@ -46,7 +45,7 @@ function ComponentRun(name, component, ports, patches, mesh, clock)
     region = Region(name, NoCells(mesh), clock, faced, (;))
     foreach(p -> share!(region, getfield(p, :name), p), ports)
     isempty(patches) || share!(region, :patches, Tuple(patches))
-    ComponentRun(name, bind_model(component, region), ports, patches, RunLog{typeof(clock.time)}(name, ()))
+    ComponentRun(name, define!(bind_component(component, region)), ports, patches, RunLog{typeof(clock.time)}(name, ()))
 end
 _logged(sim, c::ComponentRun, n) = Symbol(c.name, '.', n)
 
@@ -57,7 +56,9 @@ find_component(sim, name) = (i = findfirst(c -> c.name === name, sim.components)
 # the patches have after it
 function update!(c::ComponentRun, sim)
     _launched(first(sim.runs)) do
+        before = map(v -> v[], _values(c))
         update!(c.model)
+        c.model.cache[:change] = map((v, x) -> _change(v[], x), _values(c), before)
         for p ∈ c.ports
             took!(p)
             _on_side(send!, sim, p)
@@ -67,17 +68,30 @@ function update!(c::ComponentRun, sim)
     isempty(c.patches) || send_all!(sim, (s for s ∈ _sides(sim) if faces(c, s)))
 end
 
+# what the last pass changed of a value, relative to it
+_change(x, before) = Float64(norm(x - before)/max(norm(x), floatmin(float(real(eltype(x))))))
+residuals(m::Bound{<:AbstractComponent}) = _changes(m)
+_changes(m) = get(() -> map(_ -> Inf, _named_values(m)), m.cache, :change)
+function start_values!((; model)::ComponentRun)
+    specs, m = fields(model.params), domain(model.region)
+    foreach((n, v) -> (set!(v, allocate(specs[n], m)[]); keep_old!(v)), keys(_named_values(model)), values(_named_values(model)))
+    delete!(model.cache, :change)
+    start!(model)
+end
+begin_step!(c::ComponentRun) = (foreach(keep_old!, _values(c)); begin_step!(c.model))
+
 record!(c::ComponentRun, step) = _record_residuals!(c.log, c.model, step)
 # whether its residuals, as they now stand, are within their tolerances
 settled(c::ComponentRun) = all(((n, r),) -> r <= tolerance(c.model, n), pairs(residuals(c.model)))
 
 # NEW SECTION. State
 
-_values(c::ComponentRun) = (own = fields(c.model.params); NamedTuple(n => getproperty(c.model, n) for (n, s) ∈ pairs(own) if s isa ScalarSpec))
+_values(c::ComponentRun) = _named_values(c.model)
+_named_values(m) = NamedTuple(n => getproperty(m, n) for (n, s) ∈ pairs(fields(m.params)) if s isa ScalarSpec)
 _patch_arrays(c::ComponentRun) = [a for p ∈ c.patches for (_, a) ∈ sort!(collect(p.data); by=first)]
-# the parts of its setup: its values are kept as such, its ports by their interfaces
-checkpoint_state(m::Bound{<:AbstractComponent}) =
-    parts_state(m, setdiff(keys(getfield(m, :parts)), keys(fields(m.params)), keys(reads(m.params))))
+# its values are kept as such, its ports by their interfaces
+checkpoint_state(m::Bound{<:AbstractComponent}) = (; change=_changes(m))
+restore_state!(m::Bound{<:AbstractComponent}, s::NamedTuple) = (m.cache[:change] = s.change; nothing)
 
 component_state(c::ComponentRun) = (; values=map(v -> v[], _values(c)), state=checkpoint_state(c.model),
     received=BinaryState(map(Array, _patch_arrays(c))))
@@ -100,7 +114,7 @@ spans_regions(::ComponentValues) = true
 monitor_name(m::ComponentValues) = String(m.component.name)
 series_file(m::ComponentValues, ::Recorded, folder) = joinpath("postProcessing", monitor_name(m), "values.csv")
 _data(m::ComponentValues, d) = (type="ComponentValues", component=m.component.name)
-row(m::Bound{ComponentValues}) = (c = m.params.component; (; _numbers_of(_values(c))...,
+measure(m::Bound{ComponentValues}) = (c = m.params.component; (; _numbers_of(_values(c))...,
     (Symbol(:residual_, n) => Float64(r) for (n, r) ∈ pairs(residuals(c.model)))...))
 _numbers_of(vs) = (; (k => x for (n, v) ∈ pairs(vs) for (k, x) ∈ _entries(n, v[]))...)
 _entries(n, x::Number) = (n => x,)

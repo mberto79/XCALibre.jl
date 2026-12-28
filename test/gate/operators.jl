@@ -192,11 +192,10 @@ function stress_source(mu, gradU, BCs, t; cell=nothing)
     s
 end
 
-# the momentum stress term on face viscosity μf, transpose stress on the cell viscosity μc, as viscous work reads it
-# the work of the bound stress, the velocity upwind of mdotf
+# the momentum stress term on face viscosity μf, transpose stress on the cell viscosity μc, and the work of the bound stress, the velocity upwind of mdotf
 function viscous_work!(w, stress, ∇U, mdotf)
     Uf = FaceView(∇U.field, Upwind(); ∇U.mesh, ∇U.clock, ∇U.bcs, flux=mdotf)
-    Φ = XCALibre.ModelPhysics.viscous_work(Uf, stress, ∇U)
+    Φ = Div(@field(Uf ⋅ $(StressFlux(stress, ∇U))); ∇U.mesh)
     interpolate!(Uf); div!(Φ)
     copyto!(w, Φ.result)
 end
@@ -214,7 +213,7 @@ function stress(tb, mesh, sides; t=0.5, inlet=DirichletFunction(:left, inflow), 
     Uf = FaceVectorField(m)
     gradU = Grad(U; mesh=m, bcs=BCs, buffer=Uf, clock=Clock(Float64; time=t)); grad!(gradU)
     s = stress_source(nuf, gradU, BCs, t)
-    sc = stress_source(nuf, gradU, BCs, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
+    sc = stress_source(nuf, gradU, BCs, t; cell=nuc)
     w = ScalarField(m)
     viscous_work!(w, work_stress(nuf, nuc, gradU), gradU, mdotf)
     host_cells(tb, m, s), host_cells(tb, m, sc), host_cells(tb, m, w)
@@ -817,15 +816,6 @@ if TB.name === :cpu
         end
     end
 
-    @testset "cell viscosity helpers" begin
-        nuc = ScalarField(QUAD); initialise!(QUAD, nuc, νwave)
-        @test XCALibre.ModelPhysics.cell_nueff(nuc, nothing)[7] == nuc.values[7] # laminar: ν alone
-        rho = ScalarField(QUAD); rho.values .= 2.0
-        nut = ScalarField(QUAD); nut.values .= 0.25
-        @test XCALibre.ModelPhysics.cell_mueff(rho, ConstantScalar(0.5), (; nut))[3] == 2.0*(0.5 + 0.25) # ρ(ν + ν_t)
-        @test XCALibre.ModelPhysics.cell_mueff(rho, FaceScalarField(QUAD), (; nut)) === nothing
-    end
-
     @testset "boundary-face gradient: DirichletFunction, RotatingWall and Outlet reproduce Dirichlet, Wall and Zerogradient" begin
         # before the fix the stress kept the owner-cell gradient at these faces and differed by O(1)
         reference = stress(TB, QUAD, (Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0]));
@@ -843,8 +833,8 @@ if TB.name === :cpu
         sheared = linear_stress(QUAD, 2.5; bcs=[DirichletFunction(:left, inflow), WALLS[2:end]...])
         _, U, gradU, nu, fixed = linear_stress(QUAD, 2.5; bcs=[Dirichlet(:left, [0.0, 0.0, 0.0]), WALLS[2:end]...])
         nuc = ScalarField(QUAD); nuc.values .= 1
-        s1 = stress_source(nu, gradU, sheared[5], t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
-        s0 = stress_source(nu, gradU, fixed, t; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing))
+        s1 = stress_source(nu, gradU, sheared[5], t; cell=nuc)
+        s0 = stress_source(nu, gradU, fixed, t; cell=nuc)
         expected = zeros(SVector{3,Float64}, length(QUAD.cells))
         for (k, fID) ∈ enumerate(QUAD.boundaries[1].IDs_range)
             f = QUAD.faces[fID]; cID = f.ownerCells[1]
@@ -871,7 +861,7 @@ if TB.name === :cpu
         mdotf = face_flux(QUAD, _ -> SVector(0.0, 1.0, 0.0))
         V = QUAD.cells.volume
         conservative(d) = maximum(norm, d) > 0.1 && norm(sum(d .* V)) < 1e-10*maximum(norm, d)*sum(V)
-        st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=XCALibre.ModelPhysics.cell_nueff(nuc, nothing)))
+        st(g, bcs) = host_cells(SERIAL, QUAD, stress_source(nuf, g, bcs, 0.0; cell=nuc))
         wk(g) = (w = ScalarField(QUAD); viscous_work!(w, work_stress(nuf, nuc, g), g, mdotf); w.values)
         paired, inside = grads
         @test conservative(st(paired, pair) - st(inside, ()))
@@ -1151,10 +1141,9 @@ if TB.name === :cpu
         per(x) = sinpi(2x[1])*cospi(2x[3]) + x[2]^2
         node_at(m, x) = argmin(n -> norm(m.node_coords[n] - x), eachindex(m.node_coords))
         box, big = connect(test_mesh_3d(4, 3, 4), [(:left, :right), (:back, :front)]), test_mesh_3d(8, 3, 8; lengths=(2.0, 1.0, 2.0))
-        bcs = bind_patches((φ=[Periodic(:left, :right), Periodic(:back, :front), Zerogradient(:bottom), Zerogradient(:top)],), box).φ
         φ, ψ = ScalarField(box), ScalarField(big)
         φ.values .= per.(box.cell_centre); ψ.values .= per.(big.cell_centre)
-        vb = bind!(Bindings(; mesh=box, schemes=(φ=Schemes(),), boundaries=(; φ=bcs), fields=(; φ)), node(φ))
+        vb = NodeView(φ; mesh=box)
         vg = NodeView(ψ; mesh=big)
         interpolate!(vb); interpolate!(vg)
         corners = [SVector(a, y, b) for a ∈ (0.0, 1.0) for b ∈ (0.0, 1.0) for y ∈ (1/3, 2/3)]
@@ -1164,9 +1153,9 @@ if TB.name === :cpu
             [SVector(0.0, y, z) for y ∈ (1/3, 2/3) for z ∈ (0.25, 0.5, 0.75)])
     end
 
-    @testset "Bindings: identical requests bind to one object" begin
+    @testset "one gradient for each field, scheme and limiter, shared by the equations that read it" begin
         mesh = test_mesh_2d(6, 6)
-        U, p, Hv = VectorField(mesh), ScalarField(mesh), VectorField(mesh)
+        U, p = VectorField(mesh), ScalarField(mesh)
         boundaries = bind_patches((
             U = [Dirichlet(:left, [1.0, 0.0, 0.0]), Zerogradient(:right), Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [0.0, 0.0, 0.0])],
             p = [Zerogradient(:left), Dirichlet(:right, 0.0), Wall(:bottom), Wall(:top)]), mesh)
@@ -1183,13 +1172,8 @@ if TB.name === :cpu
         # a second solver setup with another limiter for U binds its own gradient
         b2 = Bindings(; mesh, schemes=(; schemes..., U = Schemes(divergence=LinearUpwind())), boundaries, fields=(; U, p))
         @test bind!(b2, grad(U)).limiter !== ∇U.limiter
-        Hvf = bind!(b, face(Hv; bcs=U))
-        @test Hvf isa FaceView && Hvf.bcs === specialise(boundaries.U, Hv, mesh) && bind!(b, face(Hv; bcs=U)) === Hvf
-        @test bind!(b, face(Hv)) !== Hvf && bind!(b, face(Hv)).bcs === nothing
         mdotf = FaceScalarField(mesh)
-        d = bind!(b, div(mdotf))
-        @test d isa Div && bind!(b, div(mdotf)) === d && bind!(b, div(mdotf; result=p)).result === p
-        @test_throws ArgumentError bind!(b, grad(Hv))
+        @test_throws ArgumentError bind!(b, grad(VectorField(mesh)))
         # an equation reads the declared gradient; its ViscousStress term binds one when none is declared
         nu = FaceScalarField(mesh)
         stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
@@ -1198,16 +1182,13 @@ if TB.name === :cpu
         U_eqn = eq(b)
         @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === (∇U,)
         @test stress_part(U_eqn).cell === nothing
-        # a limited copy of a declared raw gradient, bound by the equation; a gradient its owner keeps is not computed by readers
+        # a limited copy of a declared raw gradient, bound by the equation
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
         @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
         explicit = Equation(Time(U) + Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, bindings=b4,
             integrator=RK2(), time=Euler())
         @test explicit.gradients === (bind!(b4, grad(U)),)
-        fill!(kept!(r4).result.xx.values, 7.0)
-        refresh!(r4)
-        @test all(==(7.0), r4.result.xx.values) && (grad!(r4); !any(==(7.0), r4.result.xx.values))
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         own = eq(nothing)
         @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad

@@ -27,15 +27,22 @@ units(::Type{<:Forces}) = (rho=SI.density, p_ref=SI.of(:p), point=SI.distance)
 _patches(p::Symbol) = p
 _patches(p) = Tuple(Symbol.(p))
 
-dependencies(::Forces) = (∇U=grad(:U),)
-setup(m::Forces, (; region, ∇U)) = force_fields(region, ∇U; m.rho, m.p_ref, m.point)
-function row(m::Bound{<:Forces})
-    (; pressure, viscous, moment) = _forces(m, m.region, m.params.patch)
-    (Fpx=pressure[1], Fpy=pressure[2], Fpz=pressure[3], Fvx=viscous[1], Fvy=viscous[2], Fvz=viscous[3],
-        Mx=moment[1], My=moment[2], Mz=moment[3])
+@maths function measure((; patch, rho, p_ref, point, centre, self)::Forces)
+    fₚ, fᵥ = surface_forces(self, rho, p_ref)
+    r = centre - $(SVector{3}(point))
+    (Fp=surface_integral(fₚ, patch), Fv=surface_integral(fᵥ, patch), M=surface_integral(r × (fₚ + fᵥ), patch))
 end
-row_units(::Bound{<:Forces}) = (Fpx=SI.force, Fpy=SI.force, Fpz=SI.force, Fvx=SI.force, Fvy=SI.force, Fvz=SI.force,
-    Mx=SI.force*SI.distance, My=SI.force*SI.distance, Mz=SI.force*SI.distance)
+measure_units(::Bound{<:Forces}) = (Fp=SI.force, Fv=SI.force, M=SI.force*SI.distance)
+
+# what a fluid exerts on the faces of a patch per area: its pressure over `p_ref` and its viscous stress; a flow of constant density has both over its density
+@maths function surface_forces((; U, p, nu, nut, normal, self)::AbstractMonitor, given, p_ref)
+    ρ = density_of(self, given)
+    fₚ = is_kinematic(self.region) ? ρ*(p - p_ref)*normal : (p - p_ref)*normal
+    fₚ, -traction(ViscousStress(ρ*(nu + nut), U))
+end
+density_of((; region), given) = is_kinematic(region) && !isnothing(given) ? given : region.models.material.rho
+# whether momentum is per unit density, so that pressure, stress and flux are too: ρ then scales them
+is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
 
 """
     forces(sim, patch; rho=nothing, p_ref=0, point=[0, 0, 0], units=false)
@@ -47,35 +54,9 @@ with `units=true` (`using Unitful`). Collective on a distributed mesh.
 function forces(sim, patch; rho=nothing, p_ref=0.0, point=SVector(0.0, 0.0, 0.0), units::Bool=false)
     region, p = of_region(has_patch, sim, patch)
     p = _patches(p)
-    rho, p_ref, point = to_si(rho, SI.density, "`rho`"), to_si(p_ref, field_units(region, :p), "`p_ref`"),
-        to_si(point, SI.distance, "`point`")
-    F = _forces(force_fields(region, velocity_gradient(region); rho, p_ref, point), region, p)
+    F = measure(region, Forces(p; rho, p_ref, point))
     q(x, d) = units ? with_units(x, d) : x
-    (; patch=p, time=region.clock.time, pressure=q(F.pressure, SI.force), viscous=q(F.viscous, SI.force),
-        moment=q(F.moment, SI.force*SI.distance))
-end
-
-# whether momentum is per unit density, so that pressure, stress and flux are too: ρ then scales them
-is_kinematic(region) = isnothing(momentum_density(params(region.models.flow)))
-
-# the gradient of the velocity now, whatever the algorithm keeps
-velocity_gradient(region) = Equations.bound_grad(Bindings(region), grad(region.models.flow.U); shared=false)
-# what a fluid exerts on the faces of a patch per area: its pressure, its viscous stress, and their moment about `point`
-function force_fields(region, ∇U; rho=nothing, p_ref=0.0, point=(0.0, 0.0, 0.0))
-    (; flow, material) = model = region.models
-    (; normal, centre) = mesh(region).faces
-    kinematic = is_kinematic(region)
-    ρ = kinematic && !isnothing(rho) ? rho : material.rhof
-    ρp = kinematic ? ρ : 1.0 # absolute pressure is not scaled
-    pf, x₀, ν = bind!(region, face(flow.p)), SVector{3}(point), Equations.viscosity_at_faces(model)
-    pressure = @field ρp*(pf - p_ref)*normal
-    viscous = @field -ρ*$(ViscousTraction(∇U, ν))
-    (; ∇U, forces=@field force_and_moment(pressure, viscous, centre - x₀))
-end
-@inline force_and_moment(p, τ, r) = vcat(p, τ, r × (p + τ))
-function _forces((; forces), region, patches)
-    F = surface_integral(region, forces, patches)
-    (pressure=F[SVector(1, 2, 3)], viscous=F[SVector(4, 5, 6)], moment=F[SVector(7, 8, 9)])
+    (; patch=p, time=region.clock.time, pressure=q(F.Fp, SI.force), viscous=q(F.Fv, SI.force), moment=q(F.M, SI.force*SI.distance))
 end
 _patches_of(p::Symbol) = (p,)
 _patches_of(p::Tuple) = p
@@ -107,12 +88,12 @@ SurfaceAverage(field, patch::Symbol; weight=Area(), schedule...) = Recorded(Surf
 SurfaceIntegral(field, patch::Symbol; weight=Area(), schedule...) = Recorded(SurfaceIntegral(_by_name(:SurfaceIntegral, field), patch, weight); schedule...)
 @doc (@doc SurfaceAverage) SurfaceIntegral
 
-dependencies(m::OnSurface) = (φf=face(m.field),)
-row(m::Bound{<:SurfaceAverage}) = _named(surface_average(m.region, m.φf, m.params.patch; m.params.weight))
-row(m::Bound{<:SurfaceIntegral}) = _named(surface_integral(m.region, m.φf, m.params.patch; m.params.weight), :integral)
-row_units(m::Bound{<:SurfaceAverage}) = map(_ -> units_of(m.region, m.params.field), _named(value_like(m.φf)))
-row_units(m::Bound{<:SurfaceIntegral}) = map(_ -> _times(units_of(m.region, m.params.field), m.params.weight isa Area ? SI.distance^2 : _flow_units(m.region)),
-    _named(value_like(m.φf), :integral))
+@maths measure((; field, patch, weight)::SurfaceAverage) = _named(surface_average(quantity(field), patch; weight))
+@maths measure((; field, patch, weight)::SurfaceIntegral) = _named(surface_integral(quantity(field), patch; weight), :integral)
+measure_units((; region, params)::Bound{<:SurfaceAverage}) = map(_ -> units_of(region, params.field), _named(_like(region, params.field)))
+measure_units((; region, params)::Bound{<:SurfaceIntegral}) =
+    map(_ -> _times(units_of(region, params.field), params.weight isa Area ? SI.distance^2 : _flow_units(region)), _named(_like(region, params.field), :integral))
+_like(region, field) = zero(value_like(Maths.quantity_of(region, field)))
 _times(::Nothing, u) = nothing
 _times(a, b) = a*b
 
@@ -141,21 +122,12 @@ struct HeatFlow <: AbstractMonitor
     patch::Symbol
 end
 watches(m::HeatFlow, r) = has_field(r.region, :T) && has_patch(r.region, m.patch)
-function setup(::HeatFlow, (; region))
-    unknown = region.fields[first(face_source(region.models, :T))]
-    i = findfirst(e -> hasproperty(e, :unknown) && e.unknown === unknown, region.equations)
-    F = Calculate.face_work(region, region.fields.T)
-    (; F, scale=ModelPhysics.heat_scale(region.models), flux=@field(F/$(mesh(region).faces.area)), equation=isnothing(i) ? nothing : region.equations[i],
-        ∂T∂n=NormalGradient(bind!(region, face(region.fields.T))))
+@maths function measure((; T, patch, area, self)::HeatFlow)
+    ϕ = diffusive_flux(T) # nothing where the energy is part of a state (`Godunov`)
+    q = isnothing(ϕ) ? -$(self.region.models.energy.kappaf)*normal_gradient(T) : $(ModelPhysics.heat_scale(self.region.models))*ϕ/area
+    (; Q=surface_integral(q, patch))
 end
-function row((; region, params, F, scale, flux, equation, ∂T∂n)::Bound{HeatFlow})
-    diffusive_flux!(F, equation, region, ∂T∂n)
-    (Q=scale*surface_integral(region, flux, params.patch),)
-end
-diffusive_flux!(F, e, region, ∂T∂n) = Equations.diffusive_flux!(F, e)
-# a flow whose energy is part of a state (`Godunov`)
-diffusive_flux!(F, ::Nothing, region, ∂T∂n) = (interpolate!(bind!(region, face(region.fields.T))); @. F = -region.models.energy.kappaf*∂T∂n)
-row_units(::Bound{HeatFlow}) = (Q=SI.power,)
+measure_units(::Bound{HeatFlow}) = (Q=SI.power,)
 
 # NEW SECTION. Values on one patch
 
@@ -174,7 +146,6 @@ struct PatchField{V,R,T}
 end
 function PatchField(region::Region, patch::Symbol, φ)
     φ, faces = on_faces(region, φ), patch_faces(region, patch)
-    boundary_values!(φ, patch)
     PatchField(patch, faces, region.clock.time, patch_values(f -> φ[f], faces, mesh(region).faces.area))
 end
 Fields.location(pf::PatchField) = AtPatch(pf.patch)

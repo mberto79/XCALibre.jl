@@ -110,7 +110,7 @@ end
 
 # NEW SECTION. State of the algorithm and of the log
 
-# the state of each part `setup` returned (a time-step control); equations are kept by the region
+# the state of each part of a bound component (a time-step control); equations are kept by the region
 checkpoint_state(b::Bound) = parts_state(b, keys(getfield(b, :parts)))
 function parts_state(b, of)
     parts = getfield(b, :parts)

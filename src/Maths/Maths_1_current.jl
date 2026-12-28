@@ -25,8 +25,8 @@ function current!(@nospecialize(m::Maker))
     elseif CHECKING[]
         kept = map(Array, arrays(m.result))
         _make!(m)
-        all(map(isequal, kept, map(Array, arrays(m.result)))) || error("$(label(m.region, m.result)) was read stale: something it is made from " *
-            "changed without a counted write (`wrote!`)")
+        all(map(isequal, kept, map(Array, arrays(m.result)))) || error("$(label(m.region, m.result)), made from " *
+            "$(made_from(m)), was read stale: one of them changed without a counted write (`wrote!`)")
     end
     nothing
 end
@@ -47,6 +47,7 @@ function made_by!(make::F, region::Region, result, reads...) where F
     push!(region.refresh, () -> forget!(m)) # the geometry changed
     result
 end
+made_from(m::Maker) = join(("`$n`" for (n, φ) ∈ pairs(m.region.fields) if φ isa AbstractField && any(t -> t === track(φ), m.inputs)), ", ", " and ")
 function label(region, φ)
     n = Simulate.registered_name(region, φ)
     isnothing(n) ? "a $(nameof(typeof(φ))) without a name" : "`$n`"

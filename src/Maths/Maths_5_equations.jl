@@ -1,6 +1,22 @@
 # NEW SECTION: terms and equations
 
 apply(self, K::Type{Time}, args...; from=nothing) = isnothing(from) ? Time(map(_coefficient, args)...) : Incremented(Time(map(_coefficient, args)...), from)
+# ∂f(φ)/∂t of a formula of the unknown alone
+apply(self, ::Type{Time}, x::Broadcast.Broadcasted) = apply(self, Time, _done(x))
+function apply(self, ::Type{Time}, x::Pointwise)
+    k = findall(φ -> !(φ isa Union{ConstantScalar,Live}), x.fields)
+    length(k) == 1 || throw(ArgumentError("`Time(f)` takes a formula of the unknown alone; with a coefficient ρ write `Time(ρ, φ)`"))
+    Time(FormulaOf{only(k)}(x.f, x.fields), x.fields[only(k)])
+end
+struct FormulaOf{K,F,X} <: Function
+    f::F
+    fields::X
+end
+FormulaOf{K}(f, fields) where K = FormulaOf{K,typeof(f),typeof(map(_constant_of, fields))}(f, map(_constant_of, fields))
+_constant_of(x::Union{ConstantScalar,Live}) = x
+_constant_of(x) = nothing
+@inline ((; f, fields)::FormulaOf{K})(φ) where K = f(ntuple(k -> k == K ? φ : fields[k][1], Val(length(fields)))...)
+Adapt.@adapt_structure FormulaOf
 function apply(self, ::Type{Divergence}, ϕ, φ; with=nothing, kw...)
     isnothing(with) && return Divergence(_flux_of(self.region, ϕ), φ; kw...)
     ϕ = _flux_of(self.region, ϕ)
@@ -43,7 +59,7 @@ apply(self, f::Union{typeof(+),typeof(-)}, a::Incremented, b::Incremented) = thr
 apply(self, ::typeof(==), a::AnyTerm, b) = a == _source(b)
 apply(self, ::typeof(==), a::Incremented, b) = Incremented(a.term == _source(b), a.from)
 _source(s::AnySource) = s
-_source(n::Integer) = n
+_source(n::Integer) = iszero(n) ? n : Source(_of_values(n))
 _source(x) = Source(_of_values(_done(x)))
 
 # terms with sources beside them: `Divergence(ϕ, φ; with=K)`, whose part of the known field K is explicit
@@ -106,14 +122,18 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     # a pressure: relaxed after its solve, its non-orthogonal correction with that of what drives the flow beside it
     driving = get(r.cache, (:driving, φ), nothing)
     increment && (d = Model{length(d.terms),length(d.sources)}(map(t -> Equations._kind(t) === :Time ? Time{TimeIntegration.Increment(r.scheme)}(t.flux, t.phi) : t, d.terms), d.sources))
-    options = _elliptic(d) || increment ? (; relaxation=haskey(kw, :integrator) ? nothing : FieldRelaxation(), grad=isnothing(driving) ? gradient(r, φ) : driving.gradient) : (;)
-    φ isa Union{ScalarField,VectorField} && !haskey(options, :grad) && gradient(r, φ)
+    pressure = φ isa ScalarField && _elliptic(d) && Equations._carries_continuity(r, _name(r, φ)) || increment
+    g = !(φ isa Union{ScalarField,VectorField}) ? nothing : isnothing(driving) ? gradient(r, φ) : driving.gradient
+    options = (; (pressure ? (; relaxation=haskey(kw, :integrator) ? nothing : FieldRelaxation()) : (;))..., (pressure || haskey(kw, :correctors) ? (; grad=g) : (;))...)
     e = Equation(d; region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
-    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
-    φ isa Union{ScalarField,VectorField} && !haskey(kw, :integrator) && _predicted!(r, e)
-    reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), d.sources, e.bcs)).tracks
-    e.state.prepare = () -> _current_reads!(r, reads, d.terms)
+    foreach(e -> _keep_current!(r, e, d; explicit=haskey(kw, :integrator)), Equations._equations(e))
     e
+end
+function _keep_current!(r, e, d; explicit)
+    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
+    e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
+    reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks
+    e.state.prepare = () -> _current_reads!(r, reads, d.terms)
 end
 # what the terms read explicitly is made from the unknown, which starts the step on the line through its last values
 _predicted!(r, e) = isnothing(e.levels.term) || TimeIntegration.extrapolated!(r.history, e.unknown, (-Inf, Inf))

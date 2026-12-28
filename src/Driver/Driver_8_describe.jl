@@ -49,13 +49,13 @@ function _describe_region(sim, run)
         fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
             for (name, f) ∈ pairs(r.fields)],
         equations=[e.name for e ∈ r.equations],
-        monitors=[(; _data(s.given)..., row_units=map(_unit_name, row_units(s.monitor))) for s ∈ sim.monitors if s.owner === run])
+        monitors=[(; _data(s.given)..., units=map(_unit_name, measure_units(s.monitor))) for s ∈ sim.monitors if s.owner === run])
 end
 
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
 _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(slot(solver.params, m.params)))),
-    reads=[(name=registry_name(d), pass=behind(solver.params, solver.models, i, d) ? "previous pass" : "this pass")
-        for d ∈ values(reads(m.params))]) for (i, m) ∈ _in_update_order(solver)]
+    reads=[(name=n, pass=behind(solver.params, solver.models, i, n) ? "previous pass" : "this pass")
+        for n ∈ read_names(m.params) if !isnothing(lookup(m.region, n))]) for (i, m) ∈ _in_update_order(solver)]
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)

@@ -108,7 +108,7 @@ matrix, `Aᵀλ = ∂J/∂φ`, and one residual per few parameters, `dJ/dp = ∂
 
 `case(p)` returns a `Simulation` that has not run, made with `value_type=eltype(p)`, `output=nothing` and solver
 tolerances as tight as the gradient has to be. `objective` is a function of numbers: `cell` has a `centre` and a
-`volume`. The equation must be the only one of the case, steady, with coefficients that its model sets in `setup` and that
+`volume`. The equation must be the only one of the case, steady, with coefficients that
 do not depend on φ. Where it has explicit terms, a correction read from the last φ (a `Corrected()` Laplacian on a
 non-orthogonal mesh, a deferred convection scheme), the adjoint is solved in at most `passes` passes, about as many as the
 run takes, with [`residual_transpose`](@ref): add `using Enzyme`. A run that has not converged is refused with an

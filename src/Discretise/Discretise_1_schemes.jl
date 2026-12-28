@@ -266,6 +266,7 @@ end
 @inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
 @inline from_owner(f::ConnectionFace) = f
 @inline orientation(f::ConnectionFace) = Int8(1)
+@inline orientation(f::NamedTuple) = f.side
 @inline conductance(face) = orthogonal_coefficient(face.normal, face.e, face.area, face.delta)
 @inline _store_beyond!(store, face::ConnectionFace, value) = (@inbounds store[face.partner] = value; nothing)
 @inline conductance(f::ConnectionFace, gDiff) = conductance(f)

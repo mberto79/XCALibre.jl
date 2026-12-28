@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, work_field, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
+export AbstractModel, FieldSpec, work_field, face_values, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
 export AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -175,7 +175,7 @@ units(::Type) = (;)
 # NEW SECTION: declarations of what a component owns (the registry kinds)
 
 """
-    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing)
+    FieldSpec(F; solved=true, bounds=nothing, output, predicted=true, units=nothing, range=nothing, of=nothing)
 
 Declares a field a model or algorithm owns, in `fields(model)`: `F` is its type (`ScalarField`,
 `VectorField`, `FaceScalarField`, ...), and so its location; `solved=false` for a field derived from
@@ -183,7 +183,8 @@ the solved ones (`nut`); `bounds` as the `bounds` of its equation; `output` whet
 results, by default a field of cell or node values but not a constant or a face field; `predicted=false` saves the prediction of a field recomputed before it is read (a gradient
 buffer); `units`, the SI dimensions written with it; `range = (lo, hi)` the values a predicted scalar must lie in
 (`(-Inf, Inf)` for a signed scalar that crosses zero; by default it keeps the sign of its old level and is not zero, or
-keeps that level). The simulation allocates the field at bind.
+keeps that level); `of=:U`, a face field that holds the values of the cell field `U` at the faces, which the framework keeps
+current. The simulation allocates the field at bind.
 """
 struct FieldSpec{F,B,U,R}
     solved::Bool
@@ -192,20 +193,23 @@ struct FieldSpec{F,B,U,R}
     predicted::Bool
     units::U
     range::R
+    of::Union{Nothing,Symbol}
 end
 FieldSpec(F::Type; solved::Bool=true, bounds=nothing, output::Bool=writable(F), predicted::Bool=true, units=nothing,
-    range=nothing) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range)
+    range=nothing, of=nothing) = FieldSpec{F,typeof(bounds),typeof(units),typeof(range)}(solved, bounds, output, predicted, units, range, of)
 # written with the results by default: the fields of cell or node values; a constant or a face field is not
 writable(F::Type) = true
 writable(::Type{<:Union{ConstantScalar,FaceScalarField,FaceVectorField}}) = false
 
 """
     work_field(F; units=nothing)
+    face_values(F, name; units=nothing)
 
 A field a component computes and reads itself (a property, a face value, a work array): not solved, not
-written, not predicted.
+written, not predicted. `face_values`: that of the cell field `name` at the faces, `Uf=face_values(FaceVectorField, :U)`, which the framework keeps current.
 """
-work_field(F::Type; units=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false)
+work_field(F::Type; units=nothing, of=nothing) = FieldSpec(F; units, solved=false, output=false, predicted=false, of)
+face_values(F::Type, name::Symbol; units=nothing) = work_field(F; units, of=name)
 
 """
     Like{name}
@@ -421,12 +425,15 @@ mutable struct Bound{A,N<:NamedTuple,R}
     const params::A
     const parts::N
     const region::R
+    const cache::IdDict{Any,Any} # what the places of its code keep: formulas, fields made with `similar`, things made `once`
 end
+Bound(params, parts, region) = Bound(params, parts, region, IdDict{Any,Any}())
 nonvalue(@nospecialize(T::Type{<:Bound})) = true
 
 @inline function Base.getproperty(b::Bound, s::Symbol)
     s === :params && return getfield(b, :params)
     s === :region && return getfield(b, :region)
+    s === :cache && return getfield(b, :cache)
     getproperty(getfield(b, :parts), s)
 end
 Base.hasproperty(b::Bound, s::Symbol) = s ∈ (:params, :region) || haskey(getfield(b, :parts), s)
@@ -554,7 +561,7 @@ setup(w::AbstractModifier, state) = setup(w.model, state)
 slot(w::AbstractModifier) = slot(w.model)
 slot(algorithm, w::AbstractModifier) = slot(algorithm, w.model)
 local_names(w::AbstractModifier, named) = local_names(w.model, named)
-_inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region)
+_inner(b::Bound{<:AbstractModifier}) = Bound(b.params.model, getfield(b, :parts), b.region, b.cache)
 derived!(b::Bound{<:AbstractModifier}) = derived!(_inner(b))
 advanced!(b::Bound{<:AbstractModifier}) = advanced!(_inner(b))
 update!(b::Bound{<:AbstractModifier}) = update!(_inner(b))

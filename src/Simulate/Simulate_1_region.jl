@@ -49,11 +49,13 @@ mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M,S}
     const equations::Vector{AbstractBoundEquation} # bound with region=, in order: the run log's equations
     const history::TimeHistory # what its equations carry from step to step
     const passes::Passes
+    const prepared::Track # its writes count what the boundary conditions were prepared from
+    const default_schemes::Dict{Symbol,Any} # those of the algorithm and models, where the case gives none
 end
 # `sides`: those of the interfaces the region is on; `values`: what its models own that is not a field, by name
 function Region(name, domain, clock, fields, numerics, models=nothing; scheme=SteadyState(), sides=(), values=(;))
     r = Region(name, domain, clock, fields, _specialised(numerics, merge(fields, values), domain, models, sides), models, scheme,
-        Register(), IdDict{Any,Any}(), Function[], AbstractBoundEquation[], TimeHistory(), Passes())
+        Register(), IdDict{Any,Any}(), Function[], AbstractBoundEquation[], TimeHistory(), Passes(), Track(), Dict{Symbol,Any}())
     foreach((n, v) -> share!(r, n, v), keys(values), Tuple(values))
     r
 end
@@ -90,7 +92,9 @@ _specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :bou
 _bound_data(bcs, fields, mesh, models, sides) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
-prepare_boundaries!(r::Region) = prepare_boundaries!(region_boundaries(r), r.domain, r.clock)
+prepare_boundaries!(r::Region) = (prepare_boundaries!(region_boundaries(r), r.domain, r.clock); boundary_data_changed!(r))
+# what the conditions hold beside fields was written: the values made from them follow
+boundary_data_changed!(r::Region) = (r.prepared.writes += 1; nothing)
 
 """
     NotAMeshError(domain)

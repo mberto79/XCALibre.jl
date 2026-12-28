@@ -176,7 +176,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
-        NTuple{N,SolveStats{F}}[], NaN)
+        NTuple{N,SolveStats{F}}[], NaN, Track(), -1)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
             _reference(bcs, unknown), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :

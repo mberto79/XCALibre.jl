@@ -20,18 +20,13 @@ accepts(::Type{<:PISO}, fluid) = fluid isa Incompressible
 default_algorithm(::Incompressible, ::Transient) = PISO()
 supports(::Type{<:PISO}, ::PredictedScheme) = true
 supports(::Type{<:PISO}, ::SteadyState) = false
-restart_flux(solver::Bound{<:PISO}) = solver.flux
+restart_flux(solver::Bound{<:PISO}) = solver.phif
 
-setup(algorithm::PISO, state) = incompressible_setup(state; algorithm.ncorrectors, memory=face_memory(algorithm, state.model))
-
-function iterate!(solver::Bound{<:PISO})
-    (; U_eqn, ∇p, m) = solver
-    (; inner_loops) = solver.params
-    drive!(solver)
-    solve!(U_eqn, -∇p)
-    eliminate!(m)
+@maths function iterate!((; U, p, phif, nu, nut, inner_loops, self)::PISO)
+    U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
+    b = weight(self)
+    solve!(U_eqn; force=-grad(p; beside=b))
     for i ∈ 1:inner_loops
-        correct_pressure!(solver; final=last_pass(solver) && i == inner_loops, first=i == 1)
+        correct_pressure!(self, U_eqn, b; memory=face_memory(self), final=last_pass(self) && i == inner_loops)
     end
-    corrected_gradients!(solver)
 end

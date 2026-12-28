@@ -31,7 +31,9 @@ using XCALibre.Simulate: InterfaceSide, Port, FacedPatch, NoCells, bind_interfac
 using XCALibre.Mesh: Conformal, joined
 using XCALibre.Equations
 using XCALibre.Equations: step_quantities!, starts_from_solves!, _has_matrix, JointSystem, Quantity
-using XCALibre.ModelPhysics: Physics, declare, prescribed, physics_values
+using XCALibre.ModelPhysics: Physics, declare, prescribed, physics_values, conserved_flux
+using XCALibre.Maths: is_maths, unwrapped, resolved, all_current!
+import XCALibre.Maths: define!
 using XCALibre.ModelFramework: params, to_si
 using XCALibre.IOFormats: initialise_writer, write_results, save_postprocessing, add_to_collection!, FoamLayout, write_foam_field,
     read_foam_field, read_foam_fields!, read_foam_parts, read_foam_labels, read_foam_time, polymesh_dir, region_dir, _foam_mesh_matches, write_foam_mesh, write_foam_labels, write_json

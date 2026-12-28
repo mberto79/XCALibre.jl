@@ -17,8 +17,8 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient, local_index, turns, to_partner, turns_to_root, joined, boundary_index, rotate
 using XCALibre.Fields
-using XCALibre.Fields: field_kind, uniform
-import XCALibre.Fields: value_type, stored
+using XCALibre.Fields: field_kind, uniform, wrote!, maker, ghosts_current
+import XCALibre.Fields: value_type, its_values
 using XCALibre.Fields: arrays, parts
 using XCALibre.ModelFramework
 using XCALibre.TimeIntegration

@@ -20,6 +20,7 @@ include("Solve/Solve.jl")
 include("Simulate/Simulate.jl")
 include("Calculate/Calculate.jl")
 include("Equations/Equations.jl")
+include("Maths/Maths.jl")
 include("IOFormats/IOFormats.jl")
 include("ModelPhysics/ModelPhysics.jl")
 include("ReferenceFrames/ReferenceFrames.jl")
@@ -46,7 +47,7 @@ const INTERNAL = (:T, :Across, :rotate, :PatchPair, :AbstractEquation, :Model, :
     :is_report_rank, :limiter_ratio, :limiter_work, :green_gauss!, :least_squares!, :neighbour_sum!, :nonorthogonal_flux, :add_consistent!, :cross_matrix,
     :cell_normals!, :edge_normal, :face_polygons, :gauss_legendre, :FirstTouch, :allgather, :global_sum!,
     :calculate_surface_tension, :read_UNV3, :check_face_owners, :check_cell_face_nodes, :check_node_cells, :check_all_cell_faces, :check_boundary_faces)
-for M ∈ (Multithread, Mesh, FoamMesh, Fields, ModelFramework, TimeIntegration, Discretise, Solve, Calculate, Equations, ModelPhysics, Simulate,
+for M ∈ (Multithread, Mesh, FoamMesh, Fields, ModelFramework, TimeIntegration, Discretise, Solve, Calculate, Equations, Maths, ModelPhysics, Simulate,
         Postprocess, ReferenceFrames, Driver, Solvers, Distribute, Preprocess, IOFormats, UNV3, UNV2, BlockMesher2D)
     @eval using .$(nameof(M))
     @eval export $(filter(n -> !(n ∈ INTERNAL || startswith(String(n), "_")), names(M))...)

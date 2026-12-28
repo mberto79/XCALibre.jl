@@ -255,23 +255,41 @@ end
 # the run log holds the equations bound with `region=` during setup
 function _bind(region, algorithm, options, launch, mode)
     _check_writes(typeof(algorithm), region)
+    given = region_models(region.models)
+    foreach(m -> _check_slot(algorithm, m), given)
     state = (; region, model=region.models, config=region.numerics, options...)
     solving = (PETSC_OPTIONS => get(options, :petsc_options, ""), SOLVER_REGION => region.name)
-    parts = _launched(() -> with(() -> setup(algorithm, state), BINDING => region, solving...), launch)
-    parts isa NamedTuple || throw(ArgumentError(
-        "setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(parts))"))
+    binding(f) = _launched(() -> with(f, BINDING => region, solving...), launch)
+    mine, own = binding(() -> (own_fields!(algorithm, region), map(m -> own_fields!(m, region), given)))
+    flux_restart_data!(region)
+    parts, cache = if is_maths(typeof(algorithm))
+        b = binding(() -> define!(bind_maths(algorithm, region, mine)))
+        getfield(b, :parts), b.cache
+    else
+        p = binding(() -> setup(algorithm, state))
+        p isa NamedTuple || throw(ArgumentError("setup(::$(nameof(typeof(algorithm))), state) must return a NamedTuple, got $(typeof(p))"))
+        p, IdDict{Any,Any}()
+    end
     name_parts!(region, parts)
     solved = copy(region.equations) # by the algorithm itself
-    foreach(m -> _check_slot(algorithm, m), region_models(region.models))
-    models = _launched(() -> with(() -> map(m -> bind_model(m, region), region_models(region.models)), solving...), launch)
+    models = binding(() -> map((m, own) -> bind_model(m, region, own), given, own))
+    binding(() -> foreach(define!, models))
     warn_lagged_reads(algorithm, models)
     _check_petsc_keys(get(options, :petsc_options, ""), region)
     check_sources(region)
     check_settings(region.numerics, filter(e -> e isa Equation, region.equations))
-    solver = Bound(algorithm, (; parts..., models), region)
+    solver = Bound(algorithm, (; parts..., models), region, cache)
     steps(region) && foreach(e -> e isa Equation && step_quantities!(region.history, e), solved)
     dt_control = steps(region) ? _launched(() -> time_step_control(solver, mode), launch) : nothing
-    Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region), RunLog{typeof(region.clock.time)}(region.name, (region.equations...,))
+    Bound(algorithm, (; getfield(solver, :parts)..., dt_control), region, cache), RunLog{typeof(region.clock.time)}(region.name, (region.equations...,))
+end
+
+# the face fluxes the flow and the models store: what a restart takes as they are, the one continuity constrains as `phi`
+function flux_restart_data!(region)
+    flow = isnothing(region.models) || isnothing(region.models.flow) ? nothing : conserved_flux(params(region.models.flow))
+    for (n, φ) ∈ pairs(region.fields)
+        φ isa FaceScalarField && field_units(region, n) ∈ (SI.volume_flux, SI.mass_flux) && restart_data!(region, n === flow ? :phi : n, φ; oriented=true)
+    end
 end
 
 # every entry of the case has an effect; a region bound without a configuration has none
@@ -384,8 +402,11 @@ function start_up!(region, solver, given)
     exchange!(region, cell_fields(region))
     prepare_boundaries!(region)
     foreach(start!, solver.models)
+    all_current!(region)
     start!(solver)
+    all_current!(region)
     isnothing(given) || start_derived!(solver, given)
+    all_current!(region)
 end
 
 # a cell field set by hand on owned cells only reaches the ghosts before the first iteration reads them: one message
@@ -466,6 +487,7 @@ function iterate_region!(region, solver, outer_loops, sweep=1)
         region.passes.current = (sweep - 1)*outer_loops + pass
         iterate_pass!(region, solver)
     end
+    all_current!(region) # read by interfaces, monitors and output
 end
 function iterate_pass!(region, solver)
     update_models!(solver, BeforeFlow())

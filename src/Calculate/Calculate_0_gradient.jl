@@ -128,7 +128,7 @@ equation for the gradients of its terms, a model or a source for those it depend
 refresh!(∇φ::Grad) = ∇φ.kept[] ? nothing : (m = Fields.maker(∇φ.result); isnothing(m) ? grad!(∇φ) : current!(m))
 # what a tracked value is made by is made again when what it reads changed (Maths)
 function current! end
-made!(φ) = (Fields.wrote!(φ); m = Fields.maker(φ); isnothing(m) || stamp!(m); nothing)
+made!(φ; ghosts=true) = (Fields.wrote!(φ; ghosts); m = Fields.maker(φ); isnothing(m) || stamp!(m); nothing)
 function stamp! end
 
 """

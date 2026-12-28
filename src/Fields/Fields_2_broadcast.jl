@@ -21,7 +21,7 @@ function _field_broadcast!(dest, bc0)
     foreach_cell(dest) do i
         @inbounds dest[i] = _bceval(bc, i)
     end
-    wrote!(dest)
+    wrote!(dest; ghosts=ghosts_current(bc))
     dest
 end
 
@@ -40,9 +40,9 @@ Uniform(::Type{T}) where T = UniformType{T}()
 _unref(bc::Broadcast.Broadcasted) = Broadcast.Broadcasted(bc.style, _callable(bc.f), map(_unref, bc.args), bc.axes)
 _unref(x::Base.RefValue) = Uniform(x[])
 _unref(x::StaticArray) = Uniform(x)
-_unref(x) = stored(x)
+_unref(x) = its_values(x)
 # the values of a bound object read in a broadcast; a formula keeps the object, which knows its mesh
-stored(x) = x
+its_values(x) = x
 _like(::Type{T}, bc) where T<:Real = _in_precision(T, bc)
 _like(::Nothing, bc) = bc
 # the arguments of a broadcast as nested tuples
@@ -56,6 +56,12 @@ _leaves(x) = x
 @inline _bceval(x, i) = @inbounds x[i]
 @inline _bcargs(args::Tuple, i) = (_bceval(first(args), i), _bcargs(Base.tail(args), i)...)
 @inline _bcargs(::Tuple{}, i) = ()
+
+# whether the ghost cells of what is read hold the values of their owners
+ghosts_current(x) = (t = track(x); isnothing(t) || t.ghosts)
+ghosts_current(bc::Broadcast.Broadcasted) = all(ghosts_current, bc.args)
+ghosts_current(p::Pointwise) = all(ghosts_current, p.fields)
+ghosts_current(W::StateField) = all(ghosts_current, values(W.fields))
 
 _check_lengths(n, x::Union{Number,Uniform,UniformType}) = nothing
 _check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing

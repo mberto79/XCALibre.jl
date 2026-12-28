@@ -17,7 +17,7 @@ _diffusivity_read!(h, Γ) = nothing
 _diffusivity_read!(h, Γ::FaceScalarField) = extrapolated!(h, Γ, (0, Inf))
 _diffusivity_read!(h, Γ::FaceView) = foreach(φ -> φ isa ScalarField && extrapolated!(h, φ, (-Inf, Inf)), Γ.field isa Pointwise ? Γ.field.fields : (Γ.field,))
 _gradients_read!(h, g) = nothing
-_gradients_read!(h, g::Grad) = extrapolated!(h, g.result)
+_gradients_read!(h, g::Grad) = isnothing(Fields.maker(g.result)) && extrapolated!(h, g.result) # else made from the unknown of the step
 _gradients_read!(h, parts::Tuple) = foreach(p -> _gradients_read!(h, p), parts)
 _gradients_read!(h, p::Union{NonOrthogonal,TransposeStress,ElasticRest,CrossDiffusion}) = _gradients_read!(h, p.grad)
 

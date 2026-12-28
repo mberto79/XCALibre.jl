@@ -1,9 +1,5 @@
-# (CΔ)², refreshed when the geometry changes
-function _filter_width2(region, C)
-    Δ = ScalarField(mesh(region))
-    on_geometry!(region, () -> (delta!(Δ, region); @. Δ = (Δ*C)^2))
-    Δ
-end
+# the filter width of an LES model, by name in a signature
+Maths.geometry(region, ::Val{:filter_width}) = made_with_geometry(Δ -> delta!(Δ, region), region, :filter_width)
 
 # Δ = V^(1/3), or (V/h)^(1/2) between the Empty patches (distance h) of a one-cell-thick mesh; any field's conditions
 # name the Empty patches

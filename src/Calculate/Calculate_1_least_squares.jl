@@ -53,7 +53,7 @@ function _least_squares!(grad, J, skip=())
     # J d is the same from either side
     pair(side) = _lsq_solve(Ginv[own_cell(side)], to_side(side, _lsq_term(jump(J, side.face), side.face.dPN, I)))
     surface_sum!(result, mesh; boundary, pair) do f, s, i, j
-        _lsq_term(jump(J, (; id=f, P=i, N=j)), cells.centre[j] - cells.centre[i], Ginv[i])
+        _lsq_term(jump(J, (; id=f, P=i, N=j, side=s)), cells.centre[j] - cells.centre[i], Ginv[i])
     end
     exchange!(mesh, result)
     nothing

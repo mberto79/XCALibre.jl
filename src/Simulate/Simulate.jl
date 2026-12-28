@@ -3,7 +3,7 @@ module Simulate
 using XCALibre.Mesh
 using XCALibre.Fields
 import XCALibre.Fields: exchange!
-using XCALibre.Fields: arrays
+using XCALibre.Fields: arrays, Track
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Removed08, BinaryState, model_name
 using XCALibre.TimeIntegration

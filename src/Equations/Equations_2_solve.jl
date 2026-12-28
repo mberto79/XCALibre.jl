@@ -40,8 +40,10 @@ end
 function finish_solve!(e)
     foreach(b -> apply_bound!(b, e), e.bounds)
     _note_solve!(e.method.relaxation)
-    Fields.wrote!(e.unknown)
+    note_solved!(e)
 end
+note_solved!(e) = (Fields.wrote!(e.unknown); e.state.track.writes += 1; e.state.solved_at = _writes(e.unknown); nothing)
+_writes(φ) = (t = Fields.track(φ); isnothing(t) ? 0 : t.writes)
 # the values a solve starts from: read by the relaxation, and by the patches of Extrapolated before each pass
 _keep_start!(e) = (_keep_start!(e.method.relaxation, e.unknown); _keep_reference!(e))
 _keep_reference!(e) = isnothing(e.method.reference) || (e.method.reference .= e.unknown)
@@ -66,6 +68,7 @@ function _pass!(e, extra, reference, renew)
     assemble_system!(e, extra; reference)
     stats = _stats(_linear_solve!(e, e.unknown, nothing; renew), e, t0)
     _keep!(e.state, (stats,))
+    Fields.wrote!(e.unknown)
     stats
 end
 
@@ -83,8 +86,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
-    Fields.wrote!(e.unknown)
-    Fields.wrote!(_nzval(_A(e.eqn)))
+    note_solved!(e)
     stats
 end
 

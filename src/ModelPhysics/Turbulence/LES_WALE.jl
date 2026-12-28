@@ -9,24 +9,9 @@ Wall-adapting local eddy-viscosity LES model (Nicoud and Ducros, 1999). Owns `nu
     C::T = 0.325
 end
 
-fields(::WALE) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = FieldSpec(FaceScalarField; units=SI.kinematic_viscosity, solved=false))
+fields(::WALE) = (nut = FieldSpec(ScalarField; units=SI.kinematic_viscosity, solved=false), nutf = face_values(FaceScalarField, :nut; units=SI.kinematic_viscosity))
 
-dependencies(::Type{<:WALE}) = (:U,)
-
-function setup(model::WALE, state)
-    (; U, nut, nutf, region) = state
-    Δ = _filter_width2(region, model.C)
-    (; Δ, ∇U=bind!(region, grad(U)), nutface=bind!(region, face(nut; buffer=nutf)))
-end
-
-update!(model::Bound{<:WALE}) = derived!(model)
-
-function derived!(model::Bound{<:WALE})
-    (; nut, Δ, ∇U) = model
-    refresh!(∇U)
-    @. nut = Δ*wale_rate(∇U) # Δ is (CΔ)²
-    face_viscosity!(model.nutface)
-end
+@maths derived!((; nut, U, C, filter_width)::WALE) = nut .= (C*filter_width)^2*wale_rate.(grad(U))
 
 # (Sᵈ:Sᵈ)^(3/2)/((S:S)^(5/2) + (Sᵈ:Sᵈ)^(5/4)), Sᵈ the traceless symmetric part of ∇U²; zero where ∇U is
 @inline function wale_rate(G)

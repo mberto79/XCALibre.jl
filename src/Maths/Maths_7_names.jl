@@ -1,0 +1,79 @@
+export geometry, made_with_geometry, unwrapped, resolved, is_maths, define!, all_current!, names_read
+
+# NEW SECTION: the names of a signature
+
+# the functions marked @maths: (function, component type, names it reads)
+const SIGNATURES = Tuple{Any,Any,Tuple}[]
+unwrapped(m) = m
+unwrapped(w::ModelFramework.AbstractModifier) = unwrapped(w.model)
+"""
+    names_read(T)
+
+The names in the signatures of the functions marked [`@maths`](@ref) of the component type `T`.
+"""
+names_read(T::Type) = Tuple(unique(n for (_, C, names) ∈ SIGNATURES if T <: C for n ∈ names))
+is_maths(T::Type) = any(((_, C, _),) -> T <: C, SIGNATURES)
+is_maths(f, T::Type) = any(((g, C, _),) -> g === f && T <: C, SIGNATURES)
+is_maths(b::Bound) = is_maths(typeof(unwrapped(b.params)))
+
+# what the signatures of a component name beside its own fields, found once when it is bound; a name nothing has is an error where it is read
+function resolved(b::Bound)
+    names = filter(n -> n !== :self && !haskey(getfield(b, :parts), n), names_read(typeof(unwrapped(b.params))))
+    found = [n => something(x) for (n, x) ∈ ((n, find_name(b.params, b.region, n)) for n ∈ names) if !isnothing(x)]
+    (; found...)
+end
+@inline value_of(self, ::Val{S}) where S = hasproperty(self, S) ? getproperty(self, S) : _unknown_name(self, S)
+@noinline function _unknown_name(self, S)
+    r = self.region
+    throw(ArgumentError("$(ModelFramework.model_name(self.params)) reads `$S`, which is no field of the region ($(join(Simulate.registry_names(r), ", "))), no parameter " *
+        "of the component, the flow, the material or the energy model, and nothing of the mesh or the clock"))
+end
+# what a name stands for: a parameter of the component (unless `nothing`), a field of the region, the time step, the geometry, a parameter of the flow, the
+# material or the energy model
+function find_name(component, r, S::Symbol)
+    p = unwrapped(component)
+    own = hasfield(typeof(p), S)
+    own && !isnothing(getfield(p, S)) && return Some(_in_values(r, getfield(p, S)))
+    n = ModelFramework.scoped_name(component, S)
+    φ = Simulate.lookup(r, n)
+    isnothing(φ) || return Some(_field_named(φ))
+    S === :Δt && return Some(Live(StepSize(r.clock), typeof(r.clock.dt)))
+    S === :time && return Some(Live(TimeNow(r.clock), typeof(r.clock.time)))
+    if domain(r) isa AbstractMesh
+        g = geometry(r, Val(S))
+        isnothing(g) || return Some(g)
+        S === :centre && return Some(Centre(mesh(r)))
+        S ∈ (:normal, :area, :delta) && return Some(getproperty(mesh(r).faces, S))
+        S === :volume && return Some(mesh(r).cells.volume)
+        S ∈ (:nut, :nutf) && return Some(ConstantScalar(zero(value_type(mesh(r))))) # a laminar flow
+    end
+    own && return Some(nothing)
+    isnothing(r.models) && return nothing
+    parts = (:flow, :material, :energy, :turbulence)
+    S ∈ parts && return Some(_part(r.models, S))
+    for part ∈ parts
+        q = _part(r.models, part)
+        isnothing(q) || hasfield(typeof(q), S) && return Some(_in_values(r, getfield(q, S)))
+    end
+    nothing
+end
+# a quantity of the mesh by name: `geometry(region, ::Val{:filter_width})` of the LES models
+geometry(region, name) = nothing
+# a cell field that `make!(φ)` fills from the mesh alone, now and after each change of its geometry
+made_with_geometry(make!, region, name) = _cached(() -> (φ = ScalarField(mesh(region)); made_by!(() -> make!(φ), region, φ)), region, :geometry, name)
+_part(models, S) = hasproperty(models, S) ? params(getproperty(models, S)) : nothing
+_field_named(φ) = φ isa NamedValue ? Live(φ) : φ
+_in_values(r, x) = x
+_in_values(r, x::AbstractFloat) = value_type(mesh(r))(x)
+_in_values(r, x::StaticArray{<:Any,<:AbstractFloat}) = value_type(mesh(r)).(x)
+
+"""
+    define!(f, b)
+
+The first reading of `f(b)`, when a simulation is built: every equation, operator and old level that it names is made, and nothing is computed.
+"""
+define!(f, b) = (with(() -> f(b), RECORDING => true); nothing)
+
+# a formula may not take the name of a field: the field would keep its values
+check_new(self, name) = RECORDING[] && !isnothing(Simulate.lookup(self.region, name)) && throw(ArgumentError(
+    "`$name = ...` names a formula, and `$name` is a field of the region: to store into it add it to the signature and write `$name .= ...`"))

@@ -2,6 +2,18 @@ export FaceJump, ShiftJump, corrected, balanced_by
 
 abstract type AbstractJump end
 
+# the position, of a cell or of a face where it is read there
+struct Centre{C,F} <: AbstractVectorField
+    cells::C
+    faces::F
+end
+Centre(mesh::AbstractMesh) = Centre(mesh.cells.centre, mesh.faces.centre)
+Adapt.@adapt_structure Centre
+Base.getindex(x::Centre, i::Integer) = x.cells[i]
+Base.length(x::Centre) = length(x.cells)
+value_type(x::Centre) = eltype(eltype(x.cells))
+
+
 """
     FaceJump(φ, φb)
     FaceJump(∇φ::Grad)
@@ -89,8 +101,16 @@ _unscaled(J) = J
 _terms(J::JumpSum) = J.jumps
 _terms(J::AbstractJump) = (J,)
 
+# the value of φ in the cell across a face, that of the position moved back across a connection
+@inline beyond(φ, face) = φ[face.N]
+@inline beyond(x::Centre, face) = x.cells[face.N]
+@inline beyond(x::Centre, face::ConnectionFace) = x.cells[face.P] + face.dPN
+@inline beyond(p::Pointwise, face) = p.f(_beyond(p.fields, face)...)
+@inline _beyond(φs::Tuple, face) = (beyond(first(φs), face), _beyond(Base.tail(φs), face)...)
+@inline _beyond(::Tuple{}, face) = ()
+
 # across a face from its cell P to N; `boundary_jump` to the boundary value of a face of cell P
-@inline jump(J::FaceJump, face) = J.field[face.N] - J.field[face.P]
+@inline jump(J::FaceJump, face) = beyond(J.field, face) - J.field[face.P]
 @inline jump(J::ScaledJump, face) = _scale(J, face.id, jump(J.jump, face))
 @inline jump(J::JumpSum, face) = _sum(jump, J.jumps, face)
 @inline jump(J::ShiftJump, face) = zero(J.field[face.P])

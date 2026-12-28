@@ -180,6 +180,8 @@ end
 
 # a density that varies is written with the results
 _variable_density() = FieldSpec(ScalarField; units=SI.density, solved=false, predicted=false)
+# the face values of a property that varies
+_at_faces_of(name, F; units=nothing) = F === ConstantScalar ? work_field(F; units) : face_values(F, name; units)
 # a property given as a constant is a ConstantScalar; a law of the temperature, a field
 _law_type(::Real, F) = ConstantScalar
 _law_type(::Nothing, F) = ConstantScalar
@@ -192,17 +194,17 @@ constants(m::Newtonian) = (nu=kinematic_viscosity(m), nuf=kinematic_viscosity(m)
 # ν varies with ρ when μ is given
 _nu_type(m::IdealGas, F) = m.mu === nothing ? _law_type(m.nu, F) : F
 fields(m::IdealGas) = (nu=work_field(_nu_type(m, ScalarField); units=SI.kinematic_viscosity),
-    nuf=work_field(_nu_type(m, FaceScalarField); units=SI.kinematic_viscosity),
+    nuf=_at_faces_of(:nu, _nu_type(m, FaceScalarField); units=SI.kinematic_viscosity),
     rho=_variable_density(), rhof=work_field(FaceScalarField; units=SI.density),
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat), gamma=work_field(_law_type(m.cp, ScalarField)),
-    gammaf=work_field(_law_type(m.cp, FaceScalarField)), Pr=work_field(ConstantScalar),
+    gammaf=_at_faces_of(:gamma, _law_type(m.cp, FaceScalarField)), Pr=work_field(ConstantScalar),
     R=work_field(ConstantScalar; units=SI.specific_heat))
 constants(m::IdealGas) = merge(_constant(m.mu === nothing ? m.nu : nothing, :nu, :nuf), _constant(m.cp, :cp),
     _constant(m.cp isa Real ? _gamma(m) : nothing, :gamma, :gammaf), (Pr=m.kappa.Pr, R=_R(m)))
 fields(m::ConductingSolid) = (_conductivity_fields(m.kappa)...,
     cp=work_field(_law_type(m.cp, ScalarField); units=SI.specific_heat),
     rho=work_field(_law_type(m.rho, ScalarField); units=SI.density),
-    rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)), rhocpf=work_field(_law_type((m.rho, m.cp), FaceScalarField)))
+    rhocp=work_field(_law_type((m.rho, m.cp), ScalarField)), rhocpf=_at_faces_of(:rhocp, _law_type((m.rho, m.cp), FaceScalarField)))
 constants(m::ConductingSolid) = merge(_constant(m.rho, :rho), _constant(m.kappa isa Orthotropic ? nothing : m.kappa, :kappa, :kappaf), _constant(m.cp, :cp),
     _constant(m.rho isa Real && m.cp isa Real ? m.rho*m.cp : nothing, :rhocp, :rhocpf))
 _conductivity_fields(kappa) = (kappa=work_field(_law_type(kappa, ScalarField); units=SI.conductivity),
@@ -224,37 +226,27 @@ units(::Type{<:TwoPhaseMixture}) = (sigma=SI.surface_tension,)
 # a material reads the fields its laws read
 dependencies(m::AbstractMaterial) = _laws_read(m)
 
-update!(m::Bound{<:AbstractMaterial}) = derived!(m)
+update!(::Bound{<:AbstractMaterial}) = nothing # its properties follow in derived!
 
-# the face values of the properties given as laws
-setup(m::IdealGas, (; region, nu, nuf, gamma, gammaf)) =
-    (nuface=bind!(region, face(nu; buffer=nuf)), gammaface=bind!(region, face(gamma; buffer=gammaf)))
-setup(m::ConductingSolid, state) = (; _conductivity_view(m.kappa, state)..., rhocpface=bind!(state.region, face(state.rhocp; buffer=state.rhocpf)))
-_conductivity_view(law, (; region, kappa, kappaf)) = (kappaface=bind!(region, face(kappa, Harmonic(); buffer=kappaf)),)
-_conductivity_view(::Orthotropic, state) = (;)
-
-derived!(m::Bound{<:IdealGas}) = (_viscosity!(m.params.nu, m.params.mu, m); _heat_capacity!(m.params.cp, m); nothing)
-_viscosity!(nu, ::Nothing, m) = (evaluate!(m.nu, nu, m); interpolate!(m.nuface))
-# ν = μ/ρ
-_viscosity!(::Nothing, mu::Real, m) = (@. m.nu = mu/m.rho; interpolate!(m.nuface))
-_viscosity!(::Nothing, mu, m) = (evaluate!(m.nu, mu, m); @. m.nu = m.nu/m.rho; interpolate!(m.nuface))
-_heat_capacity!(::Real, m) = nothing
-function _heat_capacity!(law, m)
-    (; cp, gamma) = m
-    R = _R(m.params)
-    evaluate!(cp, law, m)
-    @. gamma = _gamma(cp, R)
-    interpolate!(m.gammaface)
+# μ or ν as given, γ = cₚ/(cₚ - R)
+@maths function derived!((; nu, rho, cp, gamma, R, self)::IdealGas)
+    given = self.params
+    isnothing(given.mu) ? evaluate!(nu, given.nu, self) : (nu .= property(given.mu, self)/rho)
+    evaluate!(cp, given.cp, self)
+    given.cp isa Real || (gamma .= cp/(cp - R))
 end
 
-# the properties of the solid given as laws of T, with the face conductivity and ρcₚ the conduction equation reads
-function derived!(m::Bound{<:ConductingSolid})
-    (; rho, cp, kappa) = m.params
-    evaluate!(m.rho, rho, m)
-    evaluate!(m.cp, cp, m)
-    _conductivity!(kappa, m)
-    rho isa Real && cp isa Real || (@. m.rhocp = m.rho*m.cp; interpolate!(m.rhocpface))
-    nothing
+@maths function derived!((; rho, cp, rhocp, self)::ConductingSolid)
+    given = self.params
+    evaluate!(rho, given.rho, self)
+    evaluate!(cp, given.cp, self)
+    given.rho isa Real && given.cp isa Real || (rhocp .= rho*cp)
+    given.kappa isa AbstractLaw && conductivity!(self, given.kappa)
+end
+# at the faces the harmonic mean, by which two layers conduct in series
+@maths function conductivity!((; kappa, kappaf, self)::ConductingSolid, law)
+    evaluate!(kappa, law, self)
+    kappaf .= mean(kappa; scheme=Harmonic())
 end
 
 # the energy equation solves T after the material reads it
@@ -273,21 +265,16 @@ slot(::TwoPhaseMixture) = AfterPhase()
 # a property of the phases in the fraction α of the first
 @inline blend(a, b, α) = oftype(α, a)*α + oftype(α, b)*(1 - α)
 # the mixture of the phases in the fraction α of the first: ρ = ρ₁α + ρ₂(1 - α), ν = (μ₁α + μ₂(1 - α))/ρ
-function derived!(m::Bound{<:TwoPhaseMixture})
-    a, b = values(m.params.phases)
-    mixture!(m.rho, m.nu, m.alpha, a, b, m)
-    mixture!(m.rhof, m.nuf, m.alphaf, a, b, m, _at_faces)
-    conducts(m.params) && (@. m.kappa = blend($(property(a.kappa, m)), $(property(b.kappa, m)), m.alpha))
-    nothing
+@maths function derived!((; alpha, alphaf, rho, rhof, nu, nuf, self)::TwoPhaseMixture)
+    a, b = values(self.params.phases)
+    μa, μb = dynamic_viscosity(a), dynamic_viscosity(b)
+    rho .= blend.(a.rho, b.rho, alpha)
+    rhof .= blend.(a.rho, b.rho, alphaf)
+    nu .= blend.(property(μa, self), property(μb, self), alpha)/rho
+    nuf .= blend.(property(μa, self), property(μb, self), alphaf)/rhof
+    conducts(self.params) && mixture_conductivity!(self, a.kappa, b.kappa)
 end
-function mixture!(rho, nu, α, a, b, m, at=identity)
-    μa, μb = property(dynamic_viscosity(a), m, at), property(dynamic_viscosity(b), m, at)
-    @. rho = blend(a.rho, b.rho, α)
-    @. nu = blend(μa, μb, α)/rho
-end
-
-_conductivity!(kappa, m) = (evaluate!(m.kappa, kappa, m); interpolate!(m.kappaface))
-_conductivity!(::Orthotropic, m) = nothing
+@maths mixture_conductivity!((; kappa, alpha, self)::TwoPhaseMixture, ka, kb) = kappa .= blend.(property(ka, self), property(kb, self), alpha)
 
 """
     face_conductivity(material, mesh)

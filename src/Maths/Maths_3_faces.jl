@@ -1,0 +1,94 @@
+# NEW SECTION: a cell field read at the faces
+
+# the value of `field` at a face by a scheme of its two cells, evaluated where it is read; `boundary` holds those of the boundary faces
+struct AtFaces{S,F,B,Q,FS,CS} <: AbstractField
+    scheme::S
+    field::F
+    boundary::B
+    flux::Q
+    faces::FS
+    cells::CS
+    n_bfaces::Int
+end
+Adapt.@adapt_structure AtFaces
+Base.length(r::AtFaces) = length(r.faces)
+Fields.value_type(r::AtFaces) = value_type(r.field)
+Calculate._on_faces(::AtFaces) = true
+Calculate.read_ghosts!(mesh, r::AtFaces) = read_ghosts!(mesh, r.field)
+Fields.ghosts_current(::AtFaces) = true
+Base.@propagate_inbounds function Base.getindex(r::AtFaces, f::Integer)
+    f <= r.n_bfaces && return r.boundary[f]
+    face = OrientedFace(r.faces, r.cells, f, Int8(1))
+    face_value(r.scheme, face, _at(r.flux, f), CellPair(r.field, nothing, face.P, face.N))
+end
+@inline _at(::Nothing, f) = nothing
+Base.@propagate_inbounds _at(ϕ, f) = ϕ[f]
+
+_visit(v, ::Centre) = nothing
+
+# whether a formula has a value for each face
+of_faces(x) = false
+of_faces(x::Union{AtFaces,NormalGradient,FaceScalarField,FaceVectorField,ByCondition,FaceView,Calculate.StressFlux,ViscousTraction}) = true
+of_faces(p::Pointwise) = any(of_faces, p.fields)
+
+"""
+    at_faces(region, x)
+
+The values at the faces of a field, a formula or a number: of a cell field by its two cells and its conditions, of a formula by those of its fields. A
+face field is as it is, and so is a property whose owner gives it there (`rhof` of `rho`).
+"""
+at_faces(r, x) = x
+at_faces(r, x::Centre) = Centre(x.faces, x.faces)
+at_faces(r, x::Union{Div,Grad}) = at_faces(r, x.result)
+at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing), r, :at_faces, φ)
+function at_faces(r, p::Pointwise)
+    fields = map(φ -> at_faces(r, φ), p.fields)
+    all(map(===, fields, p.fields)) ? p : Pointwise(p.f, fields)
+end
+function _at_faces(r, φ, scheme, ϕ)
+    of_owner = _own_face_values(r, φ)
+    isnothing(of_owner) || return of_owner
+    m = mesh(r)
+    φb = something(scheme isa Linear ? _companion(r, φ) : nothing, _boundary_values(φ, m))
+    bcs = conditions(r, φ)
+    made_by!(() -> _boundary_faces!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ)
+    AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
+end
+_boundary_values(φ, m) = _boundary_store(φ, m, length(m.boundary_cellsID))
+_boundary_store(::ScalarField, m, n) = FaceScalarField(Fields._zeros(m, n))
+_boundary_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> FaceScalarField(Fields._zeros(m, n)), 3))...)
+_boundary_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
+function _boundary_faces!(m, φb, φ, bcs, time, scheme, ϕ)
+    cells = m.boundary_cellsID
+    foreach_face(f -> (@inbounds φb[f] = φ[cells[f]]; nothing), cells)
+    Discretise.correct_boundaries!(m, φb, φ, bcs, time)
+    scheme isa Linear || Discretise.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
+end
+
+# NEW SECTION: a field by its name in the region
+
+_name(r, φ) = Simulate.registered_name(r, φ)
+_spec(r, n) = get(r.register.declared, n, nothing)
+_face_name(n) = Symbol(n, :f)
+# the face field declared as the boundary values of φ (`FieldSpec(...; of=:U)`), and the one whose values the owner of φ gives
+function _companion(r, φ)
+    n = _name(r, φ)
+    isnothing(n) && return nothing
+    s = _spec(r, _face_name(n))
+    s isa FieldSpec && s.of === n ? Simulate.lookup(r, _face_name(n)) : nothing
+end
+function _own_face_values(r, φ)
+    n = _name(r, φ)
+    isnothing(n) && return nothing
+    s = _spec(r, _face_name(n))
+    isnothing(s) || s isa FieldSpec && s.of === n ? nothing : Simulate.lookup(r, _face_name(n))
+end
+# what gives the boundary faces of φ: its conditions, those of the field it follows from, or none
+conditions(r, φ) = Equations._face_bcs(Bindings(r), OwnConditions(), φ)
+# the schemes of φ: those of the case, else the default of its algorithm or model
+function schemes_of(r, φ)
+    n = _name(r, φ)
+    isnothing(n) ? Schemes() : schemes_of(r, n)
+end
+schemes_of(r, n::Symbol) = _given(r, n) ? Equations._schemes(Bindings(r), n) : get(r.default_schemes, n, Schemes())
+_given(r, n) = hasproperty(r.numerics, :schemes) && !isnothing(Simulate.own_entry(r.numerics.schemes, n))

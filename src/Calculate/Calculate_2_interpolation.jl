@@ -50,7 +50,7 @@ _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W
 cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
 face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
-stored(v::FaceView) = v.result
+its_values(v::FaceView) = v.result
 value_type(v::FaceView) = value_type(v.result)
 Base.length(v::FaceView) = length(v.result)
 Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]

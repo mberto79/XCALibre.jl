@@ -93,6 +93,13 @@ function flux!(ϕ, m::Elimination)
     add_old_flux!(ϕ, m)
 end
 
+# H/a_P of the present velocity with what the coefficient of SIMPLEC adds to it, and the flux of it with the old flux each face keeps
+function eliminated!(m::Elimination)
+    H!(m.H, m.momentum)
+    _add_consistent!(m.consistent, m)
+end
+eliminated_flux!(ϕ, m::Elimination) = (flux!(ϕ, m); add_consistent!(ϕ, m))
+
 """
     correct!(U, m::Elimination, pressure; final=false)
 
@@ -182,11 +189,13 @@ of SIMPLE: `ρ_f (r - r₀)_f |S_f| ∂p/∂n` to the face flux `F` and `(r - r�
 """
 add_consistent!(F, m::Elimination, rhof=ConstantScalar(true)) = _add_consistent!(m.consistent, F, m, rhof)
 _add_consistent!(::Nothing, F, m, rhof) = nothing
-function _add_consistent!((; r0, Δrf, ∇p, ∂p∂n)::Consistent, F, m, rhof)
+function _add_consistent!((; Δrf, ∂p∂n)::Consistent, F, m, rhof)
     interpolate!(Δrf)
     @. F = F + rhof*Δrf*∂p∂n
-    @. m.H = m.H + (m.r - r0)*∇p
+    _add_consistent!(m.consistent, m)
 end
+_add_consistent!(::Nothing, m) = nothing
+_add_consistent!((; r0, ∇p)::Consistent, m) = (@. m.H = m.H + (m.r - r0)*∇p; nothing)
 
 # NEW SECTION: the old flux a face keeps
 

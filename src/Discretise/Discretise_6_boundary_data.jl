@@ -27,6 +27,13 @@ contract(::Type{<:AbstractBoundary}) = (required=(boundary_law,), optional=(depe
     checkpoint_state, restore_state!, cell_source, cell_constraint, cell_value, kernel_view, specialise, face_value,
     normal_gradient, law_reads_data, impermeable, iswall, carries_shear, connects, fixes_value, leaves_value, upwind_biased, foam_patch_type))
 
+# per-cell sums and counts shared by the cell hooks of one field's BCs
+struct CellGather{S}
+    sums::S
+    counts::S
+end
+Adapt.@adapt_structure CellGather
+
 # NEW SECTION: dependencies and hooks of a boundary condition
 
 """
@@ -74,6 +81,13 @@ Fills the storage of `bc` (from `setup`) on its whole patch, outside kernels: at
 and on every outer pass after the models' `BeforeFlow()` update. Default: nothing.
 """
 prepare!(bc::AbstractBoundary, patch, data, clock) = nothing
+
+# whether `bc` holds values beside fields, of its `prepare!`, a component or another region: written before each pass
+prepares(bc) = which(prepare!, Tuple{typeof(bc),Any,Any,Any}) !== which(prepare!, Tuple{AbstractBoundary,Any,Any,Any}) || _holds_array(patch_data(bc))
+_holds_array(x::AbstractArray) = !(x isa Union{StaticArray,AbstractRange})
+_holds_array(::Union{AbstractField,CellGather,Nothing}) = false
+_holds_array(xs::Union{Tuple,NamedTuple}) = any(_holds_array, values(xs))
+_holds_array(x) = false
 
 # start of a time step, for a BC with state of its own; checkpoint_state/restore_state! keep that state
 begin_step!(bc::AbstractBoundary, clock) = nothing
@@ -178,12 +192,6 @@ feature_rows(fields::NamedTuple, m, n) = throw(ArgumentError("FeatureBuffer on a
 
 # NEW SECTION: binding the data
 
-# per-cell sums and counts shared by the cell hooks of one field's BCs
-struct CellGather{S}
-    sums::S
-    counts::S
-end
-Adapt.@adapt_structure CellGather
 CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backend(mesh.boundary_cellsID),
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 

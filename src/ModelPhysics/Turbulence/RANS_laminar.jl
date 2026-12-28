@@ -9,4 +9,3 @@ struct Laminar <: AbstractDummyTurbulenceModel end
 
 fields(::Laminar) = (nut=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false), nutf=FieldSpec(ConstantScalar; units=SI.kinematic_viscosity, solved=false, output=false))
 
-update!(::Bound{<:Laminar}) = nothing

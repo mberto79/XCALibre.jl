@@ -1,28 +1,40 @@
 """
-Prototype: models and algorithms written as their maths. In a function marked `@maths`, `=` stores into a field of the
-signature and defines anything else; `grad`, `div`, `flux`, ... are current wherever they are read.
+Models, algorithms and monitors written as their maths. In a function marked [`@maths`](@ref), `grad`, `div`, `flux`, ... are values of the
+present fields wherever they stand, `=` names a formula and `.=` stores into a field.
 """
 module Maths
-export @maths, reads_all, CHECKING, RECORDING, define!
-export normal_gradient, carried, upwind, flux, reconstruct, eliminate, balanced, ddt, stored
 
 using Adapt, StaticArrays, LinearAlgebra, Base.ScopedValues
 using XCALibre.Multithread, XCALibre.Mesh, XCALibre.Fields, XCALibre.ModelFramework, XCALibre.TimeIntegration
-using XCALibre.Discretise, XCALibre.Solve, XCALibre.Simulate, XCALibre.Calculate, XCALibre.Equations, XCALibre.ModelPhysics, XCALibre.Solvers
-using XCALibre.Fields: root, track, maker, wrote!, Track, TRACKS, uniform, _formula, _unstored, value_type
-using XCALibre.Simulate: mesh, Region
-using XCALibre.Calculate: Grad, FaceView, Div, NormalGradient, FaceJump, Reconstruction, value_like, by_condition, reconstruct!, OrientedFace, CellPair
-using XCALibre.Equations: Equation, Elimination, H!, _schemes, _face_bcs, OwnConditions, Bindings, rate, ddt!, add_flux!, _nzval, _A
-using XCALibre.Discretise: source_field
-using XCALibre.ModelFramework: AnyTerm, AnySource, Operator, Model, params
-import XCALibre.Calculate: current!, stamp!, flux!, interpolate!, grad!, div!
-import XCALibre.Discretise: face_value, normal_gradient
-import XCALibre.Equations: grad, solve!, advance!, eliminate!
+using XCALibre.Discretise, XCALibre.Solve, XCALibre.Simulate, XCALibre.Calculate, XCALibre.Equations
+using KernelAbstractions
+using XCALibre.Multithread: KernelView, foreach_cell, foreach_face, launch!
+using XCALibre.Fields: arrays, Track, track, maker, wrote!, uniform, ghosts_current, value_type, in_precision, FieldName, _formula
+using XCALibre.ModelFramework: find_term, FieldSpec, Stored, AnyTerm, AnySource, Operator, Model, TermSum, params, NamedValue, Bound
+using Accessors: @set
+using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fixes_value, prepares
+using XCALibre.Simulate: mesh, Region, Passes, field_units
+using XCALibre.Calculate: Grad, FaceView, Div, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
+    reconstruct!, OrientedFace, CellPair, read_ghosts!, corrected, unconnected, face_work, pooled, Centre, beyond, conductance, is_paired, pair_side
+using XCALibre.Equations: Equation, Elimination, OwnConditions, Bindings, rate, ddt!, _nzval, _A
+import XCALibre.Calculate: current!, stamp!, normal_gradient, flux!, interpolate!, grad!, div!, reconstruct
+import XCALibre.Calculate: surface_integral, surface_average, volume_integral, volume_average, jump, boundary_jump, refresh!
+import XCALibre.Discretise: face_value
+import XCALibre.Equations: grad, solve!, advance!, relax!, eliminate!, integrate!
+using XCALibre.Simulate: domain
 import XCALibre.Simulate: old
-using XCALibre.Driver: update_models!
+import XCALibre.ModelFramework: dependencies
+
+import Statistics: mean
+
+export made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure
 
 include("Maths_1_current.jl")
-include("Maths_2_operators.jl")
-include("Maths_3_equations.jl")
-include("Maths_4_macro.jl")
+include("Maths_2_formulas.jl")
+include("Maths_3_faces.jl")
+include("Maths_4_operators.jl")
+include("Maths_5_equations.jl")
+include("Maths_6_loops.jl")
+include("Maths_7_names.jl")
+include("Maths_8_macro.jl")
 end

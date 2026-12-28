@@ -1,77 +1,85 @@
-# NEW SECTION: what is made from fields, and when it is made again
+# NEW SECTION: what is made from fields, and made again when they change
 
-const RECORDING = ScopedValue(false) # the first reading of a function: it binds, and computes nothing
+const RECORDING = ScopedValue(false) # the first reading of a function: it binds what the function names, and computes nothing
 const CHECKING = Ref(false)          # makes every value again where it is read as current, and compares the numbers
 
-# makes the values of `result` by `make()`; `inputs`: the tracks of every field it reads
-mutable struct Maker
-    const make::Any
-    const result::Any
+# makes the values of `result` by `make()`; `inputs`: the tracks of all it reads
+mutable struct Maker{F,R}
+    const make::F
+    const result::R
+    const region::Region
     const inputs::Vector{Track}
-    const fields::Vector{Any}
-    const clock::Any # that of values that change with time, else nothing
+    const timed::Bool # reads the time
     seen::Tuple{Int,Float64}
 end
-_state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), isnothing(m.clock) ? 0.0 : Float64(m.clock.time) + m.clock.step)
-_values(φ) = map(Array, Fields.arrays(φ))
-function stamp!(m::Maker)
-    m.seen = _state(m)
-    nothing
-end
-function current!(m::Maker)
-    RECORDING[] && return nothing
-    for t ∈ m.inputs
-        isnothing(t.maker) || t.maker === m || current!(t.maker)
-    end
-    if m.seen != _state(m)
-        m.make()
-        wrote!(m.result)
-        stamp!(m)
-    elseif CHECKING[]
-        kept = _values(m.result)
-        m.make(); stamp!(m)
-        all(map(isequal, kept, _values(m.result))) || error("$(_label(m.result)) was read stale: one of $(join(map(_label, m.fields), ", ")), or something else it is made from, changed without a counted write")
-    end
-    nothing
-end
+_state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), m.timed ? Float64(m.region.clock.time) + m.region.clock.step : 0.0)
+stamp!(m::Maker) = (m.seen = _state(m); nothing)
+forget!(m::Maker) = (m.seen = (-1, NaN); nothing)
 
-# the maker of `result`, made once; `reads`: what `make` reads, anything that holds fields
-function made_by!(make, result, reads...; clock=nothing)
+current!(::Nothing) = nothing
+function current!(@nospecialize(m::Maker))
+    RECORDING[] && return nothing
+    foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
+    if m.seen != _state(m)
+        _make!(m)
+    elseif CHECKING[]
+        kept = map(Array, arrays(m.result))
+        _make!(m)
+        all(map(isequal, kept, map(Array, arrays(m.result)))) || error("$(label(m.region, m.result)) was read stale: something it is made from " *
+            "changed without a counted write (`wrote!`)")
+    end
+    nothing
+end
+_make!(m) = (writes = track(m.result).writes; m.make(); track(m.result).writes == writes && wrote!(m.result); stamp!(m))
+
+"""
+    made_by!(make, region, result, reads...)
+
+Declares that `make()` gives the values of the field `result` from `reads`, anything that holds fields. The framework calls it where `result` is
+read after one of them changed, and never otherwise. Returns `result`.
+"""
+function made_by!(make::F, region::Region, result, reads...) where F
     t = track(result)
     isnothing(t.maker) || return result
-    fields, timed = Any[], Ref(false)
-    foreach(x -> visit(φ -> push!(fields, φ), x, timed), reads)
-    filter!(φ -> root(φ) !== root(result), fields)
-    unique!(objectid ∘ root, fields) # not by content: fields are equal while they are zero
-    t.maker = Maker(make, result, Track[track(φ) for φ ∈ fields], fields, timed[] && isnothing(clock) ? CLOCK[] : clock, (-1, NaN))
+    (; tracks, timed) = visit(Reads(region), reads)
+    m = Maker(make, result, region, filter!(k -> k !== t, tracks), timed[], (-1, NaN))
+    t.maker = m
+    push!(region.refresh, () -> forget!(m)) # the geometry changed
     result
 end
-const CLOCK = Ref{Any}(nothing) # the clock of the region being recorded
-const REGION = Ref{Any}(nothing)
-function _label(φ)
-    n = isnothing(REGION[]) ? nothing : Simulate.registered_name(REGION[], φ)
+function label(region, φ)
+    n = Simulate.registered_name(region, φ)
     isnothing(n) ? "a $(nameof(typeof(φ))) without a name" : "`$n`"
 end
 
-# `f(φ)` for every stored field that x reads
-visit(f, x) = visit(f, x, Ref(false))
-visit(f, x::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString}, timed) = nothing
-visit(f, x::Function, timed) = (timed[] = true; nothing) # a value given as a function of position and time
-visit(f, x::Tuple, timed) = foreach(y -> visit(f, y, timed), x)
-visit(f, x::NamedTuple, timed) = foreach(y -> visit(f, y, timed), values(x))
-visit(f, p::Pointwise, timed) = foreach(y -> visit(f, y, timed), p.fields)
-visit(f, ::Union{ConstantScalar,ConstantVector}, timed) = nothing
-visit(f, φ::AbstractField, timed) = isnothing(root(φ)) ? _visit_parts(f, φ, timed) : f(φ)
-visit(f, x::Union{Grad,FaceView,Div}, timed) = f(x.result)
-visit(f, x, timed) = _visit_parts(f, x, timed)
-_visit_parts(f, x::T, timed) where T = isbitstype(T) ? nothing : foreach(n -> isdefined(x, n) && visit(f, getfield(x, n), timed), fieldnames(T))
+# the tracks of all that something reads, down to the fields, and whether it reads the time
+struct Reads
+    region::Region
+    tracks::Vector{Track}
+    timed::Base.RefValue{Bool}
+end
+Reads(r::Region) = Reads(r, Track[], Ref(false))
+_read!(v::Reads, t::Track) = (any(k -> k === t, v.tracks) || push!(v.tracks, t); nothing)
+reads(r::Region, x) = visit(Reads(r), x)
 
-# every value that x reads, made current
-function refresh_reads!(x)
+visit(v, x) = (_visit(v, x); v)
+_visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString,Track,UnitRange,Region}) = nothing
+_visit(v, ::Function) = (v.timed[] = true; nothing) # a value given as a function of position and time
+_visit(v, x::Union{Tuple,NamedTuple}) = foreach(y -> _visit(v, y), x)
+_visit(v, p::Pointwise) = _visit(v, p.fields)
+_visit(v, φ::AbstractField) = (t = track(φ); isnothing(t) ? _visit_parts(v, φ) : _read!(v, t))
+_visit(v, W::StateField) = _visit(v, W.fields)
+_visit(v, x::Union{Grad,Div}) = _read!(v, track(x.result))
+_visit(v, x::FaceView) = isnothing(maker(x.result)) ? _visit(v, (x.field, x.flux, x.scheme, x.grad, x.bcs)) : _read!(v, track(x.result))
+_visit(v, e::Equation) = _read!(v, e.state.track)
+_visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_parts(v, bc))
+_visit(v, x) = _visit_parts(v, x)
+_visit_parts(v, x::T) where T = isbitstype(T) ? nothing : foreach(n -> isdefined(x, n) && _visit(v, getfield(x, n)), fieldnames(T))
+
+# what x reads, made current, with the ghost cells of what it reads across faces
+function refresh_reads!(r::Region, x)
     RECORDING[] && return x
-    visit(x) do φ
-        m = maker(φ)
-        isnothing(m) || current!(m)
-    end
+    foreach(t -> current!(t.maker), reads(r, x).tracks)
+    read_ghosts!(mesh(r), x)
     x
 end

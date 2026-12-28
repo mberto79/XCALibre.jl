@@ -26,8 +26,14 @@ abstract type AbstractAlgorithm end
 Builds the equations, operators and work arrays of `algorithm`, once, and returns them as a
 `NamedTuple`. Required.
 """
-setup(a::AbstractAlgorithm, state) = throw(MissingMethodError(:setup, typeof(a),
-    "Define `setup(algorithm::$(nameof(typeof(a))), state)` returning a NamedTuple of what `iterate!` uses."))
+setup(a::AbstractAlgorithm, state) = (;)
+
+"""
+    default_schemes(algorithm)
+
+The schemes of the fields an algorithm or model solves where the case gives none, by name: `(alpha=Schemes(divergence=TVD(VanLeer())),)`. Default none.
+"""
+default_schemes(component) = (;)
 
 """
     iterate!(solver)
@@ -87,8 +93,16 @@ update_models!(solver::Bound, s::AbstractSlot) = _update!(s, solver.params, solv
 _update!(s, algorithm, ::Tuple{}) = nothing
 function _update!(s, algorithm, models::Tuple)
     m = first(models)
-    slot(algorithm, m.params) === s && due(m) && update!(m)
+    slot(algorithm, m.params) === s && due(m) && updated!(m)
     _update!(s, algorithm, Base.tail(models))
+end
+
+# an update of a model, and what follows from it
+function updated!(m)
+    all_current!(m.region)
+    update!(m)
+    is_maths(m) && derived!(m)
+    nothing
 end
 
 first_pass(solver::Bound) = first_pass(solver.region)
@@ -175,14 +189,33 @@ region_models(::Nothing) = ()
 
 # a model bound on `region`: what it declares (held by the region, else allocated) and its inputs by name, then what its setup
 # returns; under a time scheme with a predictor the driver predicts the fields it declares predicted
-function bind_model(model, region)
-    own = fields(model)
-    for (n, spec) ∈ pairs(own)
-        declare!(region, n, spec, model)
-    end
+bind_model(model, region) = bind_model(model, region, own_fields!(model, region))
+function own_fields!(component, region)
+    own = fields(component)
+    foreach((n, spec) -> declare!(region, n, spec, component), keys(own), values(own))
     mine = NamedTuple{keys(own)}(map(n -> @something(lookup(region, n), share!(region, n, allocate(own[n], domain(region)))), keys(own)))
-    deps = map(d -> _dependency(d, region, model), reads(model))
     foreach((f, spec) -> _predicted(spec) && extrapolated!(region.history, f, spec.range), mine, own)
+    foreach((n, s) -> get!(region.default_schemes, n, s), keys(default_schemes(component)), values(default_schemes(component)))
+    mine
+end
+# a component written as its maths: its fields and what its signatures name
+function bind_maths(component, region, mine)
+    own = local_names(component, mine)
+    parts = with(() -> setup(component, (; region, own...)), BINDING => region)
+    name_parts!(region, parts)
+    b = Bound(component, merge(own, map(d -> _dependency(d, region, component), field_reads(component)), parts), region)
+    Bound(component, merge(getfield(b, :parts), resolved(b)), region, b.cache)
+end
+field_reads(m::AbstractModel) = reads(m)
+field_reads(algorithm) = (;)
+# the first reading of its functions
+define!(b::Bound) = (foreach(f -> is_maths(f, typeof(unwrapped(b.params))) && define!(f, b),
+    (iterate!, update!, linearise!, solved!, derived!, start!, begin_step!, residuals, max_dt)); b)
+
+function bind_model(model, region, mine)
+    is_maths(typeof(unwrapped(model))) && return bind_maths(model, region, mine)
+    own = fields(model)
+    deps = map(d -> _dependency(d, region, model), reads(model))
     mine = local_names(model, mine)
     n = length(region.equations)
     parts = with(() -> setup(model, (; region, mine..., deps...)), BINDING => region)

@@ -23,6 +23,8 @@ using XCALibre.Solve
 using XCALibre.Calculate
 using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term
+using XCALibre.Maths
+import XCALibre.Maths: geometry
 using XCALibre.Simulate: old, mesh, declared_view
 using XCALibre.Discretise: at_face, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
 import XCALibre.Discretise: specialise, fixes_value, boundary_law, law_reads_data, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux

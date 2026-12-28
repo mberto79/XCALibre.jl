@@ -84,8 +84,13 @@ _term(fields, x::Base.RefValue{Symbol}) = _term(fields, FieldName(x[]))
 _term(fields, c::Union{ConstantScalar,ConstantVector}) = Uniform(c[1]), fields
 function _term(fields, p::Pointwise)
     args, fields = _terms(fields, p.fields)
-    Term(p.f, args), fields
+    _within(p.f, args), fields
 end
+# a formula with `args` for its fields: one tree, as a call inside a call is beyond the inference of Julia 1.10
+_within(f, args) = Term(f, args)
+_within(t::Term, args) = Term(t.f, map(a -> _within(a, args), t.args))
+_within(::Slot{K}, args) where K = args[K]
+_within(c::Union{Uniform,UniformType}, args) = c
 function _term(fields, φ) # a field or an array
     k = findfirst(x -> x === φ, fields)
     isnothing(k) ? (Slot{length(fields) + 1}(), (fields..., φ)) : (Slot{k}(), fields)

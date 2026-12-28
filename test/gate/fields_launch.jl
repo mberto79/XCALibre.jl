@@ -107,8 +107,10 @@ TB.name === :cpu && @testset "@field: the value of the formula, each field held 
     @. b = f - a
     @test b[2] ≈ f[2] - a[2]
     at(f, i) = f[i]
-    at(f, 1)
-    @test (@allocated at(f, 1)) == 0 && @inferred(at(f, 1)) isa Float64
+    allocations(f) = (at(f, 1); @allocated at(f, 1))
+    allocations(f)
+    @test allocations(f) == 0
+    @test @inferred(at(f, 1)) isa Float64
     f32 = @field 0.1*$(ScalarField(test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32))) # constants in the precision of the fields
     @test f32[1] isa Float32
     m32 = test_mesh_2d(2, 2; float_type=Float32, integer_type=Int32)

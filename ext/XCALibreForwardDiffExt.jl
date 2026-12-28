@@ -203,6 +203,7 @@ end
 # J v = ∂R/∂φ v, from the residual of the equation `e` of a case in dual numbers
 function residual_derivative(e, φ, v)
     e.unknown.values .= with_partial.(eltype(e.unknown.values).(φ.values), v.values, 1)
+    wrote!(e.unknown)
     partials.(residual!(zero(e.unknown), e).values, 1)
 end
 

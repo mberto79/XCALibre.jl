@@ -93,7 +93,7 @@ function _command(ex, C, between=nothing)
     f === :once && return Expr(:call, keep_once, Expr(:parameters, kws...), C.self, _place(), args...)
     isnothing(between) || pushfirst!(args, between)
     call = Expr(:call, _operator(f, C), Expr(:parameters, kws...), args...)
-    f ∈ (:solve!, :advance!, :relax!, :integrate!) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
+    f ∈ (:solve!, :advance!, :relax!, :integrate!, :solve_with_pressure!) && return Expr(:call, apply, Expr(:parameters, kws...), C.self, f, args...)
     :($(command)($(C.self), $f, () -> $call))
 end
 command(self, f, call) = RECORDING[] ? (_reads_on(f) ? (call(); nothing) : nothing) : (all_current!(self.region); call())

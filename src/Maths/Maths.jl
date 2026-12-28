@@ -23,17 +23,21 @@ import XCALibre.Discretise: face_value, traction
 import XCALibre.Equations: grad, solve!, advance!, relax!, eliminate!, integrate!
 using XCALibre.Simulate: domain
 import XCALibre.Simulate: old
+using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, eliminate!, Own
+using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!, owned
+using XCALibre.Mesh: refuse_derivatives, n_owned_cells
 import XCALibre.ModelFramework: dependencies
 
 import Statistics: mean
 
-export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources
+export traction, made_by!, pointwise, stored, once, normal_gradient, convected, upwind, mean, flux, reconstruct, driving_force, distance_to_walls, ddt, integrate!, split_pressure, given_sources, solve_with_pressure!
 
 include("Maths_1_current.jl")
 include("Maths_2_formulas.jl")
 include("Maths_3_faces.jl")
 include("Maths_4_operators.jl")
 include("Maths_5_equations.jl")
+include("Maths_5_saddle_point.jl")
 include("Maths_6_loops.jl")
 include("Maths_7_names.jl")
 include("Maths_8_macro.jl")

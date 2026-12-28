@@ -216,27 +216,26 @@ faces keep the part of the old time levels in `flux(H)` ([`FluxMemory`](@ref)). 
 """
 function split_pressure end
 function apply(self, ::typeof(split_pressure), d::Model, ϕ=nothing; memory=isnothing(ϕ) ? NoFluxMemory() : FullFluxMemory(), consistent=nothing)
-    r = self.region
     e = posed(self, d).equation
-    m = _cached(r, :elimination, e.unknown) do
-        carried = find_term(Divergence, e).flux
-        rhof = !isnothing(ϕ) && ϕ === carried ? _density_at_faces(r, e) : nothing
-        m = Elimination(e; region=r, flux=something(ϕ, carried), rhof, memory, consistent=isnothing(consistent) ? nothing : _consistent_with(r, consistent))
-        r.cache[(:at_faces, m.r)] = m.rf
-        r.cache[(:eliminated, m.H)] = m
-        made_by!(() -> Equations.eliminated!(m), r, m.H, e.unknown, e)
-        ϕH = FaceScalarField(mesh(r))
-        r.cache[(:flux_H, m.H)] = made_by!(() -> (Equations.eliminated_flux!(ϕH, m); wrote!(m.H); stamp!(maker(m.H))), r, ϕH, e.unknown, m.rf, e)
-        m
-    end
+    m = elimination(self.region, e, ϕ; memory, consistent)
     # once for each solve, with the pressure gradient it was solved with
     if !RECORDING[] && track(m.r).writes != e.state.track.writes
         eliminate!(m)
         c = m.consistent
-        isnothing(c) || refresh_reads!(r, (c.∇p, c.∂p∂n))
+        isnothing(c) || refresh_reads!(self.region, (c.∇p, c.∂p∂n))
         foreach(x -> (track(x).writes = e.state.track.writes; track(x).ghosts = true), (m.r, m.rf))
     end
     m.H, m.r
+end
+elimination(r, e, ϕ; memory, consistent=nothing) = _cached(r, :elimination, e.unknown) do
+    carried = find_term(Divergence, e).flux
+    rhof = !isnothing(ϕ) && ϕ === carried ? _density_at_faces(r, e) : nothing
+    m = Elimination(e; region=r, flux=something(ϕ, carried), rhof, memory, consistent=isnothing(consistent) ? nothing : _consistent_with(r, consistent))
+    r.cache[(:at_faces, m.r)] = m.rf
+    made_by!(() -> Equations.eliminated!(m), r, m.H, e.unknown, e)
+    ϕH = FaceScalarField(mesh(r))
+    r.cache[(:flux_H, m.H)] = made_by!(() -> (Equations.eliminated_flux!(ϕH, m); wrote!(m.H); stamp!(maker(m.H))), r, ϕH, e.unknown, m.rf, e)
+    m
 end
 _density_at_faces(r, e) = (ρ = e.levels.term; isnothing(ρ) || !(ρ.flux isa ScalarField) ? nothing : at_faces(r, ρ.flux))
 function _consistent_with(r, p)

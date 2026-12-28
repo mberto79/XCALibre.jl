@@ -28,5 +28,9 @@ end
 built_on(::Type{<:Coupled}) = :flow
 accepts(::Type{<:Coupled}, fluid) = fluid isa Incompressible
 supports(::Type{<:Coupled}, ::PredictedScheme) = true
-restart_flux(solver::Bound{<:Coupled}) = solver.flux
+restart_flux(solver::Bound{<:Coupled}) = solver.phif
 
+@maths function iterate!((; U, p, phif, nu, nut, pref, rtol, itmax, memory, self)::Coupled)
+    U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
+    solve_with_pressure!(U_eqn, p, phif; force=weight(self), reference=pref, memory=face_memory(self), rtol, itmax, restart=memory)
+end

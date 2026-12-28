@@ -229,15 +229,16 @@ abstract type AbstractDirichlet <: AbstractBoundary end
 abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
-# the patch of a bound BC, in place of the user's patch name: its index, faces, the data of a BC with
-# dependencies or storage, and the patch's boundary cells with their faces (for its own launches)
-struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C}
+# the patch of a bound BC, in place of the user's patch name: its index, faces, what its functions read and it keeps, by name, the
+# patch's boundary cells with their faces (for its own launches), and whether its law reads any of the data
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L}
     index::I
     faces::R
     data::D
     cells::C
+    law::Val{L}
 end
-BoundPatch(index, faces) = BoundPatch(index, faces, nothing, nothing)
+BoundPatch(index, faces, data=nothing, cells=nothing) = BoundPatch(index, faces, data, cells, Val(!isnothing(data)))
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
 _bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))
@@ -253,7 +254,7 @@ patch_faces(bc::AbstractBoundary) = _bound(bc, bc.patch).faces
 # the conditions of several fields on one patch
 patch_faces(c::NamedTuple) = patch_faces(first(c))
 patch_index(c::NamedTuple) = patch_index(first(c))
-# the data the law and hooks of a bound BC read; `nothing` for a BC without dependencies or storage
+# what the functions of a bound BC read beside the BC; `nothing` where they read nothing
 patch_data(bc::AbstractBoundary) = _bound(bc, bc.patch).data
 @doc (@doc patch_index) patch_faces
 

@@ -20,5 +20,5 @@ end
 
 Symmetry(patch::Symbol) = Symmetry(patch, 0)
 
-@inline boundary_law(bc::Symmetry, face, data, step) = Tangential()
+@maths boundary_law(::Symmetry) = Tangential()
 carries_shear(::Symmetry) = false

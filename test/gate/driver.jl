@@ -164,14 +164,14 @@ struct PrepareCount{P} <: AbstractBoundary
     patch::P
 end
 XCALibre.Discretise.fields(::PrepareCount, patch) = (; n=face_array(patch))
-XCALibre.Discretise.prepare!(::PrepareCount, patch, data, clock) = (data.n .+= 1; nothing)
-XCALibre.Discretise.boundary_law(::PrepareCount, face, data, step) = Gradient(0)
+@maths XCALibre.Discretise.prepare!((; n)::PrepareCount) = n .+= 1
+@maths XCALibre.boundary_law(::PrepareCount) = Gradient(0)
 # a BC with state of its own: steps begun, kept by checkpoint_state and restore_state!
 struct StepCount{P} <: AbstractBoundary
     patch::P
 end
 XCALibre.Discretise.fields(::StepCount, patch) = (; n=face_array(patch))
-XCALibre.Discretise.boundary_law(::StepCount, face, data, step) = Gradient(0)
+@maths XCALibre.boundary_law(::StepCount) = Gradient(0)
 XCALibre.Discretise.begin_step!(bc::StepCount, clock) = (patch_data(bc).n .+= 1; nothing)
 XCALibre.Driver.checkpoint_state(bc::StepCount) = copy(patch_data(bc).n)
 XCALibre.Driver.restore_state!(bc::StepCount, n) = (copyto!(patch_data(bc).n, n); nothing)

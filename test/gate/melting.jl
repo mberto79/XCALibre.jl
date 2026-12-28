@@ -136,7 +136,7 @@ metal_of(sim, flip) = flip ? 1 .- values_of(sim, :alpha) : values_of(sim, :alpha
 
 TB.name === :cpu && @testset "MushyZoneDarcy: its coefficient, whichever phase melts" begin
     test_source(MushyZoneDarcy(C=1e6); field=:U, case=() -> metal_box(TB; iterations=1, melting=STEEL, T=1670.0))
-    C(f, solid) = XCALibre.ModelFramework.source(MushyZoneDarcy(C=1e6), 1, (f_l=[f], solid=[solid]), nothing)[2]
+    C(f, solid) = XCALibre.ModelFramework.source(XCALibre.ModelFramework.Bound(MushyZoneDarcy(C=1e6), (; f_l=f, alpha_solid=solid), nothing))[2]
     @test C(1.0, 0.0) == 0 && C(0.0, 1.0) ≈ -1e9 && C(0.5, 0.3*0.5) ≈ -1e6*0.3*0.25/0.126
 end
 
@@ -189,10 +189,9 @@ end
 
 TB.name === :cpu && @testset "Evaporation keeps the contract; its sources join the user's, scoped with the model" begin
     test_model(steel_vapour(), () -> metal_box(TB; POOL..., open=(:top,), dt=1e-6, iterations=4, models=(steel_vapour(),)))
-    physics = metal_box(TB; POOL..., iterations=1, models=(steel_vapour(),), sources=(T=ProportionalTo(:k),))[1]
-    @test XCALibre.Simulate.case_sources(physics).T == (ProportionalTo(:k), ProportionalTo(:mdot_ev, -6.1e6))
-    @test XCALibre.ModelFramework.dependencies(Scoped(:a, steel_vapour(); reads=(:alpha,))).grad_alpha === grad(:alpha_a)
-    @test sources(Scoped(:a, steel_vapour()), physics).T == ProportionalTo(:mdot_ev_a, -6.1e6)
+    physics = metal_box(TB; POOL..., iterations=1, models=(steel_vapour(),), sources=(T=@field(1.0*:k),))[1]
+    @test XCALibre.Simulate.case_sources(physics).T == (@field(1.0*:k), @field(-6.1e6*:mdot_ev))
+    @test sources(Scoped(:a, steel_vapour()), physics).T == @field(-6.1e6*:mdot_ev_a)
     @test occursin("needs the flow VOF", errmsg(() -> two_phase(TB; POOL..., iterations=1, models=(steel_vapour(),), flow=DriftFlux(; STILL...))))
 end
 

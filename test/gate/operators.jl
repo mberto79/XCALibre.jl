@@ -1,9 +1,10 @@
 # Operators and equations: convection sources, viscous stress and node values on every backend (equal to serial at
 # round-off); matrices against hand values, scheme identities, stress exactness, boundary gradients, Equation and
-# Bindings checks, exact and periodic node values on the CPU.
+# gradients shared, exact and periodic node values on the CPU.
 include(joinpath(@__DIR__, "common.jl"))
 using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir, get_sparse_fields
 using XCALibre.Discretise: discretise!, apply_boundary_conditions!
+using XCALibre.Equations: Bindings
 using Base.CoreLogging: with_logger, NullLogger
 const D = XCALibre.Discretise
 const TI = XCALibre.TimeIntegration
@@ -349,32 +350,28 @@ struct ToyTime <: TI.TimeScheme end
 TI.ddt_diagonal(::ToyTime, ρ, vol, step) = 3ρ*TI.new_volume(vol)/step.dt
 TI.ddt_source(::ToyTime, ρφ_olds, rate_old, vol, step) = 2ρφ_olds[1]*TI.old_volume(vol, 1)/step.dt
 
-# sources as a contributor writes them: pointwise with a gradient dependency, a vector Sp, a field source
+# sources as a contributor writes them: with a gradient, a vector Sp, uniform, in a cell group
 struct HeatSink{T} <: AbstractSource
     c::T
 end
-XCALibre.ModelFramework.dependencies(::Type{<:HeatSink}) = (rho=:rho, gT=grad(:T))
-@inline XCALibre.ModelFramework.source(s::HeatSink, cell, data, step) = (s.c*data.gT[cell][1], -s.c*data.rho[cell])
+along_x(g) = g[1]
+@maths XCALibre.ModelFramework.source((; c, rho, T)::HeatSink) = (c*along_x.(grad(T)), -c*rho)
 struct Drag{T} <: AbstractSource
     c::T
 end
-@inline XCALibre.ModelFramework.source(s::Drag, cell, data, step) = (SVector(s.c, 0.0, 0.0), SVector(-s.c, -2s.c, -5s.c))
-struct Uniform <: AbstractFieldSource end
-XCALibre.ModelFramework.update!(::Uniform, S, data, clock) = (S.values .= 3.0; nothing)
+@maths XCALibre.ModelFramework.source((; self)::Drag) = $((c = self.params.c; (SVector(c, 0.0, 0.0), SVector(-c, -2c, -5c))))
+struct Uniform <: AbstractSource end
+@maths XCALibre.ModelFramework.source(::Uniform) = 3.0
 heater(x, t) = x[1] < 0.5 ? 500.0 : 0.0
 struct GroupSink{G} <: AbstractSource
     group::G
 end
-@inline XCALibre.ModelFramework.source(s::GroupSink, cell, data, step) = (0.0, -1.0)
-struct GroupFill{G} <: AbstractFieldSource
+@maths XCALibre.ModelFramework.source(::GroupSink) = (0.0, -1.0)
+struct GroupFill{G} <: AbstractSource
     group::G
 end
-XCALibre.ModelFramework.update!(::GroupFill, S, data, clock) = (S.values .= 3.0; nothing)
-struct GradReader <: AbstractModel end
-XCALibre.ModelFramework.dependencies(::Type{GradReader}) = (gT=grad(:T),)
-XCALibre.ModelFramework.update!(::XCALibre.ModelFramework.Bound{GradReader}) = nothing
+@maths XCALibre.ModelFramework.source(::GroupFill) = 3.0
 with_sources(m, s) = Physics(; m.flow, m.material, m.turbulence, m.energy, sources=s, m.models, m.domain)
-with_models(m, models) = Physics(m.flow, m.material, m.turbulence, m.energy, m.sources, models, m.domain)
 
 
 # NEW SECTION: two cells that share two faces
@@ -1088,11 +1085,9 @@ if TB.name === :cpu
         a0, b0, m, _ = rows(conduction_case, :T, ())
         hot = Box([0, 0, -1], [0.5, 0.5, 1])
         a1, b1, _, sim = rows(() -> (c = conduction_case(); add_cellgroup!(c[1].domain, :hot, hot);
-            (with_models(c[1], (GradReader(),)), c[2:3]...)), :T, (HeatSink(2.0), Uniform(), heater, GroupSink(:hot), GroupFill(:hot)))
+            c), :T, (HeatSink(2.0), Uniform(), heater, GroupSink(:hot), GroupFill(:hot)))
         V, x = m.cells.volume, m.cells.centre
-        gT = first(filter(s -> s isa D.PointSource, only(sim.region.equations).eqn.model.sources)).data.gT
-        # no owner binds ∇T here: the readers share one gradient, each refreshing it
-        @test gT isa Grad && only(filter(b -> b.params isa GradReader, sim.algorithm.models)).gT === gT
+        gT = XCALibre.Maths.values_of(sim.region, grad(:T))
         in_hot = x .∈ Ref(hot) # GroupSink adds V to the diagonal there, GroupFill 3V to the right
         @test a1 - a0 ≈ (2*8000 .+ in_hot) .* V
         @test b1[1] - b0[1] ≈ [(2gT[i][1] + 3 + heater(x[i], 0.0) + 3in_hot[i])*V[i] for i ∈ eachindex(V)]

@@ -24,7 +24,7 @@ end
 
 Outlet(name::Symbol) = Outlet(name, 0)
 
-@inline boundary_law(bc::Outlet, face, data, step) = Gradient(0)
+@maths boundary_law(::Outlet) = Gradient(0)
 # reversed flow is clipped for upwind-biased schemes only
 @inline lower(::Divergence, scheme, ::Outlet, r, face, ϕ, φ, i) =
     upwind_biased(scheme) ? (max(ϕ, zero(ϕ)), zero(ϕ)) : (ϕ, zero(ϕ))

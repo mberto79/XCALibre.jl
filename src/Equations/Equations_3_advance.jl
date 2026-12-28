@@ -49,7 +49,7 @@ end
 
 # through a boundary face: a φ_P - b by the law of its condition; a state has the conditions of several fields on a patch,
 # read together by each term
-@inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, boundary_law(bc, face, patch_data(bc), (; step.time)), face)
+@inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, respond(bc, face, step.time), face)
 @inline patch_flux(terms::Tuple, φP::Tuple, c, face, step) =
     fold_terms(_with_patch_flux, _each(zero, φP), terms, c, face, step)
 @inline _with_patch_flux(F, t, c, face, step) = _add_flux(F, patch_flux(t, c, face, step))

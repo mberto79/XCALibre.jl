@@ -1,25 +1,15 @@
-export geometry, made_with_geometry, unwrapped, resolved, is_maths, define!, all_current!, names_read
+export geometry, made_with_geometry, resolved, is_maths, define!, all_current!
 
 # NEW SECTION: the names of a signature
 
-# the functions marked @maths: (function, component type, names it reads)
-const SIGNATURES = Tuple{Any,Any,Tuple}[]
-unwrapped(m) = m
-unwrapped(w::ModelFramework.AbstractModifier) = unwrapped(w.model)
-"""
-    names_read(T)
-
-The names in the signatures of the functions marked [`@maths`](@ref) of the component type `T`.
-"""
-names_read(T::Type) = Tuple(unique(n for (_, C, names) ∈ SIGNATURES if T <: C for n ∈ names))
-is_maths(T::Type) = any(((_, C, _),) -> T <: C, SIGNATURES)
-is_maths(f, T::Type) = any(((g, C, _),) -> g === f && T <: C, SIGNATURES)
+is_maths(T::Type) = any(((_, S, _),) -> T <: component_type(S), signatures())
+is_maths(f, T::Type) = any(((g, S, _),) -> g === f && T <: component_type(S), signatures())
 is_maths(b::Bound) = is_maths(typeof(unwrapped(b.params)))
 
 # what the signatures of a component name beside its own fields, found once when it is bound; a name nothing has is an error where it is read
-function resolved(b::Bound)
+function resolved(b::Bound, owner=b.params)
     names = filter(n -> n !== :self && !haskey(getfield(b, :parts), n), names_read(typeof(unwrapped(b.params))))
-    found = [n => something(x) for (n, x) ∈ ((n, find_name(b.params, b.region, n)) for n ∈ names) if !isnothing(x)]
+    found = [n => something(x) for (n, x) ∈ ((n, find_name(b.params, b.region, n, owner)) for n ∈ names) if !isnothing(x)]
     (; found...)
 end
 @inline value_of(self, ::Val{S}) where S = hasproperty(self, S) ? getproperty(self, S) : _unknown_name(self, S)
@@ -28,13 +18,13 @@ end
     throw(ArgumentError("$(ModelFramework.model_name(self.params)) reads `$S`, which is no field of the region ($(join(Simulate.registry_names(r), ", "))), no parameter " *
         "of the component, the flow, the material or the energy model, and nothing of the mesh or the clock"))
 end
-# what a name stands for: a parameter of the component (unless `nothing`), a field of the region, the time step, the geometry, a parameter of the flow, the
+# what a name stands for, scoped as those `owner` reads: a parameter of the component (unless `nothing`), a field of the region, the time step, the geometry, a parameter of the flow, the
 # material or the energy model
-function find_name(component, r, S::Symbol)
+function find_name(component, r, S::Symbol, owner=component)
     p = unwrapped(component)
     own = hasfield(typeof(p), S)
     own && !isnothing(getfield(p, S)) && return Some(_in_values(r, getfield(p, S)))
-    n = ModelFramework.scoped_name(component, S)
+    n = ModelFramework.scoped_name(owner, S)
     φ = Simulate.lookup(r, n)
     isnothing(φ) || return Some(_field_named(r, n, φ))
     S === :Δt && return Some(Live(StepSize(r.clock), typeof(r.clock.dt)))

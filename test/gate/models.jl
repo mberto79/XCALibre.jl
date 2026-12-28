@@ -363,10 +363,8 @@ if TB.name === :cpu
     end
 
     @testset "every built-in source passes test_source" begin
-        RF = XCALibre.ReferenceFrames
-        frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
-        for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
-                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)),
+        for (src, field, case) ∈ ((LinearSource(0, -cross_matrix(SVector(0.0, 0.0, 2.0))), :U, nothing), # of a rotating zone
+                (LinearSource(@field(-(XCALibre.ModelPhysics.Frame(SVector(0.0, 0.0, 2.0), SVector(0.0, 0.0, 0.0))(:centre)⋅grad(:p))), 0), :T, () -> compressible(TB; iterations=4)),
                 (LinearSource(@field(:U⋅grad(:T)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
@@ -453,7 +451,8 @@ if TB.name === :cpu
             @test all(f -> Γ[f] ≈ nu, wall) && all(f -> nu < Γ[f] && at_inlet(Γ[f]), inlet) # k = 0 at the wall
         end
         Γ = diffusivity(:kl)
-        @test all(f -> Γ[f] ≈ nu, wall) && [Γ[f] for f ∈ inlet] ≈ nu .+ rans.params.sigma_kl .* sqrt(kl) .* y rtol=1e-12
+        @test all(f -> Γ[f] ≈ nu, wall)
+        @test [Γ[f] for f ∈ inlet] ≈ nu .+ rans.params.sigma_kl .* sqrt(kl) .* y rtol=1e-12
     end
 
     # NEW SECTION: viscous work

@@ -74,7 +74,7 @@ end
     @inbounds begin
         cellID = boundary_cellsID[fID]
         face = BoundaryFace(faces, fID, cellID, fID - start + 1)
-        r = boundary_law(BC, face, patch_data(BC), (; time))
+        r = respond(BC, face, time)
         z = zero(eltype(nzval))
         AP, BP = _sum_terms(z, z, BC, r, terms, face, component)
         nzval[diag_nz[cellID]] += AP

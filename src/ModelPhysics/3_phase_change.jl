@@ -14,12 +14,8 @@ struct MushyZoneDarcy{T} <: AbstractSource
 end
 MushyZoneDarcy(; C) = MushyZoneDarcy(_float(C))
 units(::Type{<:MushyZoneDarcy}) = (C=SI.density*SI.frequency,)
-dependencies(::Type{<:MushyZoneDarcy}) = (f_l=:f_l, solid=:alpha_solid)
-@inline function source(s::MushyZoneDarcy, cell, data, step)
-    f, solid = data.f_l[cell], data.solid[cell]
-    solid = max(solid, zero(solid)) # α passes its bounds by round-off
-    zero(SVector{3,typeof(f)}), -oftype(f, s.C)*solid*(1 - f)/(f^3 + oftype(f, 1e-3))
-end
+# α passes its bounds by round-off
+@maths source((; C, f_l, alpha_solid)::MushyZoneDarcy) = (0, -C*max(alpha_solid, 0)*(1 - f_l)/(f_l^3 + 1e-3))
 
 # NEW SECTION: evaporation
 
@@ -79,8 +75,7 @@ function sources(e::Evaporation, physics)
     flow = ModelFramework.params(physics.flow)
     flow isa VOF || throw(ArgumentError("Evaporation needs the flow VOF, which holds a surface, got $(nameof(typeof(flow)))"))
     (; first, expansion) = _exchange(e, ModelFramework.params(physics.material))
-    (alpha=ProportionalTo(:dalpha_ev), continuity=ProportionalTo(:mdot_ev, expansion), T=ProportionalTo(:mdot_ev, -e.L),
-        interface_pressure=ProportionalTo(:p_recoil, first ? 1.0 : -1.0))
+    (alpha=@field(:dalpha_ev), continuity=@field(expansion*:mdot_ev), T=@field(-e.L*:mdot_ev), interface_pressure=@field((first ? 1 : -1)*:p_recoil))
 end
 
 @inline vapour_pressure(e, T) = oftype(T, e.p_boiling)*exp(oftype(T, e.L*e.molar_mass/GAS_CONSTANT)*(1/oftype(T, e.T_boiling) - 1/T))

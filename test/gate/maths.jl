@@ -46,7 +46,8 @@ end
     end
     s = on_backend(of; rtol=1e-12)
     @test all(x -> x[1] ≈ 14.5, s)
-    @test all(x -> x[2:4] ≈ [4, -2, 0], s)
+    inside = setdiff(eachindex(MESH.cells), MESH.boundary_cellsID) # the correction of a normal gradient stops at the boundary
+    @test all(x -> x[2:4] ≈ [4, -2, 0], s[inside])
     @test all(x -> isapprox(x[5:7], [2, -1, 0]; atol=1e-10), s) # ∇⋅(p n)
 end
 

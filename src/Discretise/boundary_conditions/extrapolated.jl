@@ -16,4 +16,4 @@ end
 
 Extrapolated(name::Symbol) = Extrapolated(name , 0)
 
-@inline boundary_law(bc::Extrapolated, face, data, step) = LaggedValue()
+@maths boundary_law(::Extrapolated) = LaggedValue()

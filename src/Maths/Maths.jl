@@ -10,7 +10,7 @@ using XCALibre.Discretise, XCALibre.Solve, XCALibre.Simulate, XCALibre.Calculate
 using KernelAbstractions
 using XCALibre.Multithread: KernelView, foreach_cell, foreach_face, launch!
 using XCALibre.Fields: arrays, Track, track, maker, wrote!, uniform, ghosts_current, value_type, in_precision, FieldName, _formula
-using XCALibre.ModelFramework: find_term, FieldSpec, Stored, AnyTerm, AnySource, Operator, Model, TermSum, params, NamedValue, Bound
+using XCALibre.ModelFramework: find_term, FieldSpec, Stored, AnyTerm, AnySource, Operator, Model, TermSum, params, NamedValue, Bound, signatures, component_type
 using Accessors: @set
 using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fixes_value, prepares
 using XCALibre.Simulate: mesh, Region, Passes, field_units

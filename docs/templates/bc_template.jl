@@ -3,7 +3,7 @@
 using XCALibre
 using XCALibre.Testing
 using LinearAlgebra
-import XCALibre: boundary_law, dependencies
+import XCALibre: boundary_law
 
 # total kinematic pressure p0 at an inlet: the face pressure is p0 - |U|²/2, U the velocity of the face's cell
 struct TotalPressure{P,V} <: AbstractBoundary
@@ -11,15 +11,11 @@ struct TotalPressure{P,V} <: AbstractBoundary
     value::V    # p0, in the element type of the field once bound
 end
 
-# the fields the law reads, by name; bind passes them in `data`
-dependencies(::Type{<:TotalPressure}) = (U=:U,)
-
-# one response per face (Value, Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue): the framework lowers it
-# for every term and scheme, and takes face values, normal gradients and boundary fluxes from it
-@inline function boundary_law(bc::TotalPressure, face, data, step)
-    U = data.U[face.cell]
-    Value(bc.value - (U⋅U)/2)
-end
+# the signature names what the law uses, each the value at a face of the patch: a parameter (`value`, evaluated there when it is a function of position and
+# time), a field of the region (`U` in the cell of the face, `Uf` on it), the geometry (`normal`, `centre`, `area`, `delta`), `time`. One response (Value,
+# Gradient, Mixed, DiffusiveFlux, Tangential, LaggedValue): the framework lowers it for every term and scheme, and takes face values, normal gradients and
+# boundary fluxes from it
+@maths boundary_law((; U, value)::TotalPressure) = Value(value - (U⋅U)/2)
 
 # contract, law (inferred, allocation-free), lowerings and the constant solution on an in-memory mesh
 test_bc(TotalPressure(:left, 1e5))

@@ -22,7 +22,7 @@ end
 end
 units(::Type{<:RotatingWallValue}) = (origin=SI.distance, axis=SI.dimensionless, omega=SI.frequency)
 
-@inline (value::RotatingWallValue)(face) = -value.omega*(face.centre - value.origin) × value.axis
+@inline (value::RotatingWallValue)(x) = -value.omega*(x - value.origin) × value.axis
 
 convert_value(::Type{E}, v::RotatingWallValue) where E =
     (F = eltype(E); RotatingWallValue(SVector{3,F}(v.origin), SVector{3,F}(v.axis), F(v.omega)))
@@ -36,6 +36,6 @@ function RotatingWall(name::Symbol; axis, origin=InSI((0, 0, 0)), rpm=nothing, o
     RotatingWall(name, RotatingWallValue(origin, normalize(SVector{3}(float.(axis))), omega === nothing ? InSI(2π*rpm/60) : omega))
 end
 
-@inline boundary_law(bc::RotatingWall, face, data, step) = Value(bc.value(face))
+@maths boundary_law((; value, centre)::RotatingWall) = Value(value(centre))
 impermeable(::RotatingWall) = true
 iswall(::RotatingWall) = true

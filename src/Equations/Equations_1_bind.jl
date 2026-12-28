@@ -583,8 +583,7 @@ _rank_string(W::StateField) = "state of $(join(keys(W.fields), ", "))"
 _term_string(kind) = string(kind, "(…)")
 _sign(s) = hasproperty(s, :sign) ? s.sign : 1
 _source_string(s) = string(nameof(typeof(s)), "(…)")
-_source_string(s::Union{PointSource,FieldSource}) = _source_string(s.src)
-_source_string(s::FunctionSource) = "f(x, t)"
+_source_string(::PointSource{N,name}) where {N,name} = name === :f ? "f(x, t)" : "$name(…)"
 _condition_string(bc) = string(nameof(typeof(bc)))
 _condition_string(c::NamedTuple) = join(map(_condition_string, values(c)), "/")
 _integrator_string(s) = string(nameof(typeof(s)), "()")

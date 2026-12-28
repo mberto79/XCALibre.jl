@@ -55,15 +55,15 @@ function test_interface(law::Simulate.AbstractInterfaceLaw; regions=slab_regions
 end
 
 function _interface_checks((; law, side, patch)::Simulate.InterfaceCondition, s)
-    data, (; faces, boundary_cellsID) = patch.data, s.geometry
+    (; faces, boundary_cellsID) = s.geometry
     film = Simulate.on_film(s) # which takes no condition
-    face(i) = (f = patch.faces[i]; BoundaryFace(faces, f, boundary_cellsID[f], i))
-    f1 = face(1)
-    @test film || (@inferred Simulate.boundary_laws(law, side, f1, data)) isa BoundaryResponse
-    @test (@inferred Simulate.coupled_flux(law, side, f1, data)) isa eltype(faces.area)
-    @test all(f -> _allocations(f, law, side, f1, data) == 0, ((film ? () : (Simulate.boundary_laws,))..., Simulate.sent, Simulate.coupled_flux))
+    at_place(i) = (f = patch.faces[i]; Discretise.Here(BoundaryFace(faces, f, boundary_cellsID[f], i), patch.data, nothing))
+    here = at_place(1)
+    @test film || (@inferred boundary_law(law, side, here)) isa BoundaryResponse
+    @test (@inferred Simulate.coupled_flux(law, side, here)) isa eltype(faces.area)
+    @test all(f -> _allocations(f, law, side, here) == 0, ((film ? () : (boundary_law,))..., Simulate.sent, Simulate.coupled_flux))
     @test all(eachindex(patch.faces)) do i
-        given = @inferred Simulate.sent(law, side, face(i), data)
-        keys(given) == Simulate.sends(law, side) && all(isfinite, given) && isfinite(Simulate.coupled_flux(law, side, face(i), data))
+        given = @inferred Simulate.sent(law, side, at_place(i))
+        keys(given) == Simulate.sends(law, side) && all(isfinite, given) && isfinite(Simulate.coupled_flux(law, side, at_place(i)))
     end
 end

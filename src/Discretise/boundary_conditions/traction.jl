@@ -14,5 +14,5 @@ struct Traction{P,V} <: AbstractNeumann
     value::V
 end
 units(::Type{<:Traction}) = (value=SI.pressure,)
-@inline boundary_law(bc::Traction, face, data, step) = DiffusiveFlux(at_face(bc.value, face, step))
+@maths boundary_law((; value)::Traction) = DiffusiveFlux(value)
 leaves_value(::Traction) = true

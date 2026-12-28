@@ -34,11 +34,8 @@ TotalPressure(patch, p0) = TotalPressure(patch, p0, nothing, nothing)
 units(::Type{<:TotalPressure}) = (value=SI.of_field,)
 specialise(bc::TotalPressure, E) = TotalPressure(bc.patch, convert_value(E, bc.value), bc.gas, isnothing(bc.temperature) ? nothing : specialise(bc.temperature, E))
 
-dependencies(::Type{<:TotalPressure}) = (Uf=:Uf,)
-@inline function boundary_law(bc::TotalPressure, face, data, step)
-    U = data.Uf[face.index]
-    Value(static_pressure(bc.gas, at_face(bc.value, face, step), total_temperature(bc.temperature, bc.gas, U, face, step), U, face.normal))
-end
+@maths boundary_law((; Uf, value, gas, temperature, normal, here)::TotalPressure) =
+    Value(static_pressure(gas, value, total_temperature(temperature, gas, Uf, here), Uf, normal))
 
 """
     TotalTemperature(patch, T0)
@@ -54,15 +51,11 @@ end
 TotalTemperature(patch, T0) = TotalTemperature(patch, T0, nothing)
 units(::Type{<:TotalTemperature}) = (value=SI.of_field,)
 
-dependencies(::Type{<:TotalTemperature}) = (Uf=:Uf,)
-@inline function boundary_law(bc::TotalTemperature, face, data, step)
-    T0 = at_face(bc.value, face, step)
-    Value(static_energy(bc.gas, T0, subsonic(bc.gas, T0, _kinetic(data.Uf[face.index]))))
-end
+@maths boundary_law((; Uf, value, gas)::TotalTemperature) = Value(static_energy(gas, value, subsonic(gas, value, _kinetic(Uf))))
 
-@inline total_temperature(::Nothing, gas, U, face, step) = nothing # a fluid of constant density
-@inline total_temperature(bc::TotalTemperature, gas, U, face, step) = at_face(bc.value, face, step)
-@inline total_temperature(bc::Union{Dirichlet,DirichletFunction}, gas, U, face, step) = adiabatic(gas, at_face(bc.value, face, step), _kinetic(U))
+@inline total_temperature(::Nothing, gas, U, here) = nothing # a fluid of constant density
+@inline total_temperature(bc::TotalTemperature, gas, U, here) = at_face(bc.value, here)
+@inline total_temperature(bc::Union{Dirichlet,DirichletFunction}, gas, U, here) = adiabatic(gas, at_face(bc.value, here), _kinetic(U))
 
 """
     FlowDirection(patch, direction=nothing)
@@ -76,10 +69,8 @@ struct FlowDirection{P,V} <: AbstractBoundary
 end
 FlowDirection(patch) = FlowDirection(patch, nothing)
 units(::Type{<:FlowDirection}) = (value=SI.dimensionless,)
-@inline boundary_law(bc::FlowDirection, face, data, step) = Directed(inflow_direction(bc.value, face, step))
+@maths boundary_law((; value, normal)::FlowDirection) = Directed(something(value, -normal))
 fixes_value(::FlowDirection) = false
-@inline inflow_direction(::Nothing, face, step) = -face.normal
-@inline inflow_direction(d, face, step) = at_face(d, face, step)
 
 """
     MassFlowInlet(patch, mdot; direction=nothing)
@@ -95,14 +86,13 @@ struct MassFlowInlet{P,V,D,A} <: AbstractBoundary
     patch::P
     mdot::V
     direction::D
-    area::A # of the patch, set when the condition binds
+    area_of_patch::A # set when the condition binds
 end
 MassFlowInlet(patch, mdot; direction=nothing) = MassFlowInlet(patch, mdot, direction, nothing)
 units(::Type{<:MassFlowInlet}) = (mdot=SI.mass_flux, direction=SI.dimensionless)
-specialise(bc::MassFlowInlet, E) = MassFlowInlet(bc.patch, convert_value(eltype(E), bc.mdot), convert_value(E, bc.direction), bc.area)
+specialise(bc::MassFlowInlet, E) = MassFlowInlet(bc.patch, convert_value(eltype(E), bc.mdot), convert_value(E, bc.direction), bc.area_of_patch)
 
-dependencies(::Type{<:MassFlowInlet}) = (rhof=:rhof,)
-@inline boundary_law(bc::MassFlowInlet, face, data, step) = Value(inflow_velocity(
-    mean_speed(at_time(bc.mdot, step), bc.area, data.rhof[face.index]), inflow_direction(bc.direction, face, step), face.normal))
-@inline at_time(ṁ::Number, step) = ṁ
-@inline at_time(ṁ, step) = ṁ(step.time)
+@maths boundary_law((; rhof, area_of_patch, direction, normal, time, self)::MassFlowInlet) =
+    Value(inflow_velocity(mean_speed(at_time(self.mdot, time), area_of_patch, rhof), something(direction, -normal), normal))
+@inline at_time(ṁ::Number, time) = ṁ
+@inline at_time(ṁ, time) = ṁ(time)

@@ -359,7 +359,7 @@ end
 struct Drag <: AbstractSource
     c::Float64
 end
-@inline XCALibre.source(d::Drag, cell, data, step) = (0.0, -d.c)
+@maths XCALibre.source((; c)::Drag) = (0.0, -c)
 function dragged(tb, scheme)
     mesh, gamma = backend_mesh(tb, test_mesh_2d(4, 1); periodic_patches=[(:left, :right), (:bottom, :top)]), 1.4
     model = Physics(flow=Compressible(), energy=TotalEnergy(), domain=mesh,

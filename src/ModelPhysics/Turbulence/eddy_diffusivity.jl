@@ -27,8 +27,7 @@ struct HeatWallFunction{P,V,N,T} <: AbstractWallFunction
 end
 HeatWallFunction(nut, Pr, Pr_t) = (p = nut.patch;
     HeatWallFunction(BoundPatch(p.index, p.faces, (; p.data..., Pr), p.cells), nut.value, (@set nut.patch = nothing), Pr_t))
-@inline boundary_law(bc::HeatWallFunction, face, data, step) =
-    Value(alphat_wall(bc.value, y_plus(bc.nut, face, data), data.nu[face.cell], data.Pr[face.cell], bc.Pr_t))
+@maths boundary_law((; nut, nu, Pr, Pr_t, value, here)::HeatWallFunction) = Value(alphat_wall(value, y_plus(nut, here), nu, Pr, Pr_t))
 
 # α_t of the log profile T⁺ = Pr_t(u⁺ + P), beyond the last y⁺ where it crosses T⁺ = Pr y⁺ of the sublayer
 @inline function alphat_wall((; kappa, E)::LogLaw, yplus, nu, Pr, Pr_t)

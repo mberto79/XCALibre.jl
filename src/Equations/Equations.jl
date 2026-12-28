@@ -22,7 +22,7 @@ using XCALibre.TimeIntegration: previous_levels, implicit_scheme, keeps_rate, Mu
 using XCALibre.Discretise
 using XCALibre.Solve
 using XCALibre.Solve: anchor!, solve_from_zero!, residual, bound_setup, _scaled_residual, FlexibleGCR, flexible_solve!, global_norm, filled
-import XCALibre.Discretise: patch_flux, assembly_source, _update_source!
+import XCALibre.Discretise: patch_flux, assembly_source
 import XCALibre.ModelFramework: find_term, checkpoint_state, restore_state!, sparsity, residual_scratch
 import XCALibre.Multithread: nonvalue
 import XCALibre.Calculate as Calculate
@@ -36,8 +36,8 @@ using XCALibre.ModelFramework: reads, field_owner
 import XCALibre.ModelFramework: scoped_name, _scoped
 using XCALibre.ModelFramework: TurnedPairs, turned_pairs
 using XCALibre.Fields: FieldName
-using XCALibre.Discretise: check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, leaves_value, NonOrthogonal, TransposeStress, ElasticRest, NormalDiffusivity, CrossDiffusion,
-    PointSource, coefficients, FunctionSource, FieldSource, SolvedPart, solved_part, update_sources!, source_coefficients!, has_cell_constraint,
+using XCALibre.Discretise: respond, check_bound, joins_cells, other_cell, cell_sources!, cell_constraints!, check_cell_sources, leaves_value, NonOrthogonal, TransposeStress, ElasticRest, NormalDiffusivity, CrossDiffusion,
+    PointSource, coefficients, SolvedPart, solved_part, source_coefficients!, has_cell_constraint,
     face_flux, state_jacobian, has_jacobian, patch_laws, OrientedFace, is_paired, pair_side, conductance, own_cell, other_cell, _own_face, explicit_share, scaled, shared, dependent, BoundaryFace, own_cell, _bounded_part, _add_flux, fold_terms, _assembled_sum, _explicit_sum, boundary_flux, _sum_terms, _cell_fold, _sources!, _with_diagonal, _assembly_sources, unconnected,
     ddt_scheme
 using XCALibre.Calculate

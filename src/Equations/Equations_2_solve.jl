@@ -144,7 +144,6 @@ function _refresh!(e, mesh)
     e.state.prepare()
     foreach(refresh!, e.gradients)
     cell_sources!(e.eqn.model.sources, e.bcs, mesh)
-    update_sources!(e.eqn.model.sources, e.clock)
 end
 
 """
@@ -278,7 +277,7 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     f = face.index
     v = with_condition(g.bcs, f) do bc, i
         here = BoundaryFace(face.faces, f, face.cell, i)
-        at = (; bc, law=boundary_law(bc, here, patch_data(bc), (; g.time)), g.previous, lagged=!_fixes_value(g.fixed, f))
+        at = (; bc, law=respond(bc, here, g.time), g.previous, lagged=!_fixes_value(g.fixed, f))
         fold_terms(_with_solved_flux, F[f], g.terms, here, at)
     end
     something(v, F[f])

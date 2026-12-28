@@ -118,11 +118,12 @@ function MF.update!(m::MF.Bound{Heater})
     foreach((q, k) -> fill!(q, k*m.params.q), m.q, (1, 2))
     set!(m.total, m.params.q*0.3)
 end
-struct Heated{P} <: AbstractBoundary
+struct Heated{P,Q} <: AbstractBoundary
     patch::P
+    q::Q
 end
-XCALibre.dependencies(::Type{<:Heated}) = (q=on_patch(:q),)
-XCALibre.boundary_law(::Heated, face, data, step) = DiffusiveFlux(data.q[face.patch_index])
+Heated(patch) = Heated(patch, on_patch(:q))
+@maths XCALibre.boundary_law((; q)::Heated) = DiffusiveFlux(q)
 heated(slabs) = (a=with(slabs.a, Heated(:right)), b=with(slabs.b, Heated(:left)))
 with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, boundaries=(T=[c.boundaries.T; bc],)))
 @testset "a component heats the patches it faces; restore! and restart" begin

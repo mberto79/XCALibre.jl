@@ -77,7 +77,6 @@ function bind_sources(region::Region, name, W::StateField, N)
     found = map((k, φ) -> bind_sources(region, k, φ, _solved(φ, region_mesh(region))), _names(W), W.fields)
     all(isempty, found) ? () : (QuantitySources(found),)
 end
-_update_source!(s::QuantitySources, clock) = foreach(q -> update_sources!(q, clock), s.sources)
 assembly_source(s::QuantitySources) = map(q -> map(assembly_source, q), s.sources)
 _add_cells!(R::StateField, W::StateField, terms, sources, cells, step) =
     foreach(s -> map((r, φ, q) -> isempty(q) ? nothing : _add_cells!(r, φ, (), q, cells, step), values(R.fields), values(W.fields), values(s)), sources)

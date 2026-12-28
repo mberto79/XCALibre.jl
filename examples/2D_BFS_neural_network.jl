@@ -68,15 +68,14 @@ end
 XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
 
 # at start-up and on every outer pass: one batched inference for the patch
-function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
-    H = bc.H # bound locally: the closure must not capture bc
-    map!(centre -> centre[2]/H, vec(data.height), patch.centres)
-    data.Ux .= bc.Umax .* vec(bc.network(data.height))
+@maths function XCALibre.Discretise.prepare!((; height, Ux, network, Umax, H, centre)::NNInlet)
+    map!(x -> x[2]/H, vec(height), centre)
+    Ux .= Umax .* vec(network(height))
 end
 
 # per face, in the framework's kernels, which receive the BC without its network
 XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
-@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+@maths XCALibre.boundary_law((; Ux)::NNInlet) = Value(SVector(Ux, 0, 0))
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 grid = "backwardFacingStep_5mm.unv"

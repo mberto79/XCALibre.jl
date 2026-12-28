@@ -100,3 +100,6 @@ function apply(self, ::typeof(feature_matrix), names)
     RECORDING[] || refresh!(X, self.region)
     X.data
 end
+
+# the formulas a source gives, of the names its owner's scope gives them
+Equations.source_of(r::Region, s, owner) = with(() -> source((b = Bound(s, (;), r); Bound(s, resolved(b, owner), r, b.cache))), RECORDING => true)

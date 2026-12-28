@@ -27,11 +27,11 @@ end
 Base.show(io::IO, s::FacedPatch) = print(io, "FacedPatch(:", s.region, " => :", s.patch, ")")
 place(s::FacedPatch) = s.region => s.patch
 
-function patch_values!(sides, d::OnPatch, bc, label)
-    i = findfirst(s -> s isa FacedPatch && s.position == patch_index(bc) && haskey(s.data, d.name), sides)
-    isnothing(i) && d.optional && return nothing
-    isnothing(i) && throw(ArgumentError("$label reads on_patch(:$(d.name)), which no component of the simulation gives on its patch"))
-    sides[i].data[d.name]
+function patch_values!(sides, ::OnPatch{name,optional}, bc, label) where {name,optional}
+    i = findfirst(s -> s isa FacedPatch && s.position == patch_index(bc) && haskey(s.data, name), sides)
+    isnothing(i) && optional && return nothing
+    isnothing(i) && throw(ArgumentError("$label reads on_patch(:$name), which no component of the simulation gives on its patch"))
+    sides[i].data[name]
 end
 
 # NEW SECTION: a patch against a port

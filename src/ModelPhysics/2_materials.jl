@@ -142,6 +142,8 @@ end
 Orthotropic(kx, ky, kz; axes=Cartesian()) = Orthotropic(SVector{3}(float.((kx, ky, kz))), axes)
 units(::Type{<:Orthotropic}) = (k=SI.conductivity,)
 (o::Orthotropic)(x) = (R = frame(o.axes, x); R*Diagonal(oftype(x, o.k))*R')
+# the conductivity at the faces, that of the material there
+_diffusivity(r, k::Orthotropic) = FaceTensor(k, mesh(r).faces)
 
 """
     ConductingSolid(; rho, cp, kappa)

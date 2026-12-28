@@ -1,4 +1,4 @@
-export AbstractModel, FieldSpec, work_field, face_values, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources, ProportionalTo
+export AbstractModel, FieldSpec, work_field, face_values, ScalarSpec, PatchFieldSpec, Bound, SI, Like, to_si, sources
 export AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Every, At, Scoped, lagged
 
 # NEW SECTION: dimensions
@@ -382,22 +382,9 @@ residuals(component) = (;)
     sources(model, physics)
 
 The sources a model gives to the equations of other components, as `Physics(sources=...)` takes them:
-`sources(::MyHeater, physics) = (T=ProportionalTo(:q),)`. The user then lists the model alone. Default `(;)`.
+`sources(::MyHeater, physics) = (T=@field(:q),)`. The user then lists the model alone. Default `(;)`.
 """
 sources(model, physics) = (;)
-
-"""
-    ProportionalTo(field, c=1.0)
-
-The explicit source `c φ` of a cell scalar field `φ` of the region, by name: what a model computes, fed to an equation.
-"""
-struct ProportionalTo{name,T} <: AbstractSource
-    field::Val{name}
-    c::T
-end
-ProportionalTo(field::Symbol, c=1.0) = ProportionalTo(Val(field), c)
-dependencies(::Type{<:ProportionalTo{name}}) where name = (field=name,)
-@inline source(s::ProportionalTo, cell, data, step) = (q = data.field[cell]; (oftype(q, s.c)*q, zero(q)))
 
 """
     max_dt(model)
@@ -631,12 +618,11 @@ function sources(s::Scoped, physics)
     NamedTuple{map(n -> scoped_name(s, n), keys(given))}(map(n -> _scoped_source(s, n, given[n]), keys(given)))
 end
 _scoped_source(s, equation, given::Tuple) = map(g -> _scoped_source(s, equation, g), given)
-_scoped_source(s, equation, p::ProportionalTo{name}) where name = ProportionalTo(scoped_name(s, name), p.c)
 _scoped_source(s, equation, formula::Pointwise) = scoped_name(s, formula)
 # the reads of a source are scoped by the owner of its equation: in another's it cannot follow the scope
 function _scoped_source(s, equation, given)
-    haskey(fields(s.model), equation) || all(d -> scoped_name(s, d) === d, values(reads(given))) || throw(ArgumentError(
-        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a ProportionalTo"))
+    haskey(fields(s.model), equation) || all(n -> scoped_name(s, n) === n, names_read(typeof(given))) || throw(ArgumentError(
+        "Scoped(:$(s.scope), $(model_name(s))): its source $(nameof(typeof(given))) of `$equation` reads a field the scope renames; give a formula, `@field(...)`"))
     given
 end
 

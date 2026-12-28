@@ -5,7 +5,7 @@ export Orthotropic, Cartesian, Cylindrical
     AbstractMaterial <: AbstractModel
 
 Supertype of materials: what the substance is. A material owns every property (`rho`, `nu`, `cp`, ... and their
-face values) and updates the ones that vary (`update!`); flow, energy and turbulence models read them by name.
+face values) and updates the ones that vary (`derived!`); flow, energy and turbulence models read them by name.
 Pointwise it answers `density(m, p, T)`, `psi(m, T)`, `enthalpy(m, T)`, `temperature(m, h)`,
 `specific_heat(m, T)` and `sound_speed(m, p, T)` where they apply; `XCALibre.Testing.test_material` checks them.
 """

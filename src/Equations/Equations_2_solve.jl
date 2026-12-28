@@ -103,7 +103,7 @@ function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.m
     apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
     setReference!(e.method.seam, reference, 1)
     _relax_matrix!(relaxation, e, φ, dir)
-    cell_constraints!(e.eqn, e.bcs, m)
+    cell_constraints!(e.eqn, e.bcs, m, e.clock.time)
     first && _update_preconditioner!(e)
 end
 
@@ -141,7 +141,7 @@ end
 function _refresh!(e, mesh)
     e.state.prepare()
     foreach(refresh!, e.gradients)
-    cell_sources!(e.eqn.model.sources, e.bcs, mesh)
+    cell_sources!(e.eqn.model.sources, e.bcs, mesh, e.clock.time)
 end
 
 """

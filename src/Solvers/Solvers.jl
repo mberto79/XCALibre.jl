@@ -26,7 +26,7 @@ using XCALibre.ModelPhysics: default_flux_memory, properties!
 import XCALibre.ModelFramework: update!, derived!, advanced!, linearise!
 import XCALibre.ModelFramework: units
 using XCALibre.Discretise
-using XCALibre.Discretise: depends, reads
+using XCALibre.Discretise: depends
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: Increment, PredictedScheme, time_accurate
 using XCALibre.Solve

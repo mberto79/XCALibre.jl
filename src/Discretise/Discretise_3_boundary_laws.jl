@@ -147,6 +147,10 @@ end
 @inline has(::NamedTuple{N}, ::Val{S}) where {N,S} = S ∈ N
 # a parameter that is a function of position, time and the index of the face
 @inline given(x, here) = x
+@inline given(x::Base.IEEEFloat, here::Here) = _in_precision(here.face.area, x)
+@inline given(x::StaticArray, here::Here) = map(v -> given(v, here), x)
+@inline _in_precision(area::Base.IEEEFloat, x) = oftype(area, x)
+@inline _in_precision(area, x) = x # a mesh that carries derivatives
 @inline given(f::Function, here::Here) = at_face(f, here)
 @inline at_face(value::Union{Number,StaticArray}, here) = value
 @inline at_face(f, here) = f(here.face.centre, here.time, here.face.patch_index)

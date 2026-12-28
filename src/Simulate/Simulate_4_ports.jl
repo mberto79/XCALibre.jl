@@ -124,7 +124,7 @@ _union(names) = Tuple(unique(Iterators.flatten(names)))
 # the averages and fluxes of the patch, one reduction for all its fields
 function _send!(s::InterfaceSide, p::Port, on_patch, relax)
     r, weight = s.bound, _weights(getfield(p, :map).weight, s.bound)
-    sums = mapreduce(c -> (side_values!(c, mesh(r)); collect(Float64, station_sums(c, s.faces, mesh(r).faces.area, weight))), vcat, s.coupled)
+    sums = mapreduce(c -> (side_values!(c, mesh(r), r.clock.time); collect(Float64, station_sums(c, s.faces, mesh(r).faces.area, weight))), vcat, s.coupled)
     sums = allreduce(r, +, sums)
     now, crossing, i, σ = p.values, p.crossing, 0, s.index == 1 ? -1 : 1
     for c ∈ s.coupled

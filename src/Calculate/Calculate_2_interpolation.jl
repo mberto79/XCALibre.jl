@@ -104,7 +104,7 @@ function Discretise.correct_boundaries!(mesh, φf, φ, b::FromSolved, time)
 end
 FaceJump(v::FaceView) = FaceJump(v.field, v.result, v)
 
-Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
+Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs, v.clock.time)
 
 # the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
 Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =

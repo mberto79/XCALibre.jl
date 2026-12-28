@@ -13,7 +13,7 @@ using XCALibre.Mesh
 using XCALibre.Fields
 using XCALibre.Fields: parts, arrays, _flat, field_names
 using XCALibre.ModelFramework: find_term, unmarked, Every, Time, Divergence, Laplacian, AbstractModifier, SI
-import XCALibre.ModelFramework: units, lagged, update!, residuals, fields, dependencies, reads, local_names, model_name, max_dt, due, derived!, linearise!, solved!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, tolerance
+import XCALibre.ModelFramework: units, lagged, update!, residuals, fields, local_names, model_name, max_dt, due, derived!, linearise!, solved!, advanced!, start!, begin_step!, slot, checkpoint_state, restore_state!, write_binary, read_binary, contract, tolerance
 using XCALibre.ModelFramework: AbstractComponent, ScalarSpec, PatchFieldSpec, NamedValue, ports, Bound, AbstractModel, FieldSpec, Like, AbstractSlot, BeforeFlow, AfterPhase, AfterCorrection, AfterFlow, Declared,
     allocate, set!, scoped_name, keep_old!, step_limits, BinaryState, History, restore_history!, MissingMethodError
 using XCALibre.TimeIntegration

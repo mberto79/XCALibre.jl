@@ -4,7 +4,7 @@
 include(joinpath(@__DIR__, "common.jl"))
 using XCALibre.ModelFramework: ModelEquation, ScalarEquation, VectorEquation, XDir, YDir, ZDir, get_sparse_fields
 using XCALibre.Discretise: discretise!, apply_boundary_conditions!
-using XCALibre.Equations: Bindings
+using XCALibre.Equations: Bindings, bind!
 using Base.CoreLogging: with_logger, NullLogger
 const D = XCALibre.Discretise
 const TI = XCALibre.TimeIntegration

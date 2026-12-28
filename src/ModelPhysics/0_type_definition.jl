@@ -13,7 +13,8 @@ What is modelled in one region, as parameters only: the `Simulation` creates the
 - `turbulence`: `KOmega()`, `KOmegaSST()`, `Smagorinsky()`, ...; laminar when omitted.
 - `energy`: `Isothermal()`, `SensibleEnthalpy(Tref=...)`, `InternalEnergy(Tref=...)`, `TotalEnergy()`, `Conduction()`.
 - `sources`: field name => source or tuple of sources (`U = (0.1, 0, 0)`, `U = (RotatingZone(...),)`, `T = (heater,)`),
-  added to the equation of that field: a number or vector, a function `(x, t)` or an [`AbstractSource`](@ref).
+  added to the equation of that field: a number or vector, a function `(x, t)`, a formula `@field(...)`, or an
+  [`AbstractSource`](@ref) such as `LinearSource`.
 - `models`: other physics, each following the model contract (`?AbstractModel`).
 
 `structure` (solid mechanics) and per-phase `turbulence` and `energy` are reserved: bind refuses them until a

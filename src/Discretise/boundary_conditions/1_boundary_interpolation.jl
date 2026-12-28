@@ -10,12 +10,12 @@ end
 
 """
     cell_values!(φf::FaceView)
-    cell_values!(mesh, φ, bcs)
+    cell_values!(mesh, φ, bcs, time)
 
 Sets `φ` in the cells of the conditions that fix it there (`cell_value`), averaged over their faces, then its ghost cells.
 A model calls it for a field it computes, such as an eddy viscosity, before the face values.
 """
-cell_values!(mesh, φ, bcs) = cell_average!(φ.values, ValueHook(), bcs, mesh) && exchange!(mesh, φ)
+cell_values!(mesh, φ, bcs, time) = cell_average!(φ.values, ValueHook(), bcs, mesh, time) && exchange!(mesh, φ)
 
 @kernel function _correct_boundaries!(BCs, connections, phif, phi, faces, cells, boundary_cellsID, time)
     fID = @index(Global)

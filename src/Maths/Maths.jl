@@ -27,7 +27,6 @@ import XCALibre.Simulate: old
 using XCALibre.Equations: AssembledSystem, assemble!, product!, keep_stats!, rhs, add_old_flux!, Own
 using XCALibre.Solve: FlexibleGCR, flexible_solve!, anchor!, owned
 using XCALibre.Mesh: refuse_derivatives, n_owned_cells, owner_cells
-import XCALibre.ModelFramework: dependencies
 
 import XCALibre.Fields: feature_rows, FeatureBuffer
 

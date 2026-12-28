@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `CSIMPLEC()` algorithm (`csimple!(...; consistent=true)`).
 * `max_outer_loops(::Type{<:AbstractAlgorithm})` declares how many outer loops per time step an algorithm supports; binding with more raises an `ArgumentError`.
 * `check_conventions` rule `periodic`: solver and model code reaches periodic face pairs through `connection_loop!`, `face_term!` and the connected interpolations, not by naming periodic types.
-* `interpolate!(φf, φ, scheme, flux, bcs[, time]; grad)` gives face values of any convection scheme, periodic pairs included.
+* `FaceView(φ, scheme; mesh, flux, grad, bcs)` and `interpolate!(φf)` give face values of any convection scheme, periodic pairs included.
 * Convection scheme `TVD(limiter)`, ``\phi_f = \phi_U + \psi(r)(\phi_D - \phi_U)/2`` with the ratio of `Limited`; the limiters `VanLeer`, `MinMod`, `Superbee` (exported as before, now subtypes of the new `FluxLimiter`) serve `TVD` and `MUSCL`.
 * `SolveStats.final_residual` and `sim.log.<name>.final_residual`: the scaled residual after each linear solve, normalised as `initial_residual`, on every solver path.
 * schedules `AtIteration(n)` and `AtTime(t)` beside `Iterations(n)` and `TimeInterval(t)`; `Simulation(...; report=TimeInterval(t))` now reports at multiples of `t`.
@@ -284,7 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * bind checks the energy model against the algorithm: `TotalEnergy()` only with `Godunov()`, no energy model with a film flow (`EFM`).
 * the first run of a case compiles faster (the bound models, equations and regions are passed by reference).
 * fields hold their values only (`ScalarField{V}`; vector and tensor fields hold their components); `ScalarField(mesh)` sizes from the mesh and `adapt` copies values only.
-* operations take the mesh from their bound object or the region; unbound operations take it first: `exchange!(mesh_or_region, φ)`, `interpolate!(mesh, φf, φ, ...)`, `correct_boundaries!(mesh, ...)`, `flux!(mesh, ...)`, `div!(mesh, ...)`.
+* operations take the mesh from their bound object or the region; unbound operations take it first: `exchange!(mesh_or_region, φ)`, `correct_boundaries!(mesh, ...)` and `flux!(mesh, ...)`.
 * also mesh-first: `ScalarEquation`, `VectorEquation`, `discretise!`, `apply_boundary_conditions!`, `solve_system!`, `relax!`, `interpolate_harmonic!`, `surface_gradient!`, `initialise!(mesh, φ, f)`, `bound!(mesh, φ)`, `check_ghosts(mesh, φ)`.
 * `volume_integral(region, φ)`, `weighted_volume_integral(region, φ, w)` and `volume_average(region, φ)` take the region (or a mesh).
 * the 0.7 calls without a mesh keep working on the fields of a `Physics` model until 0.8.0: `initialise!(φ, f)`, `volume_integral(φ, config)`, `volume_average(φ, config)`, `weighted_volume_integral(φ, w, config)`, `boundary_average`, `stress_tensor`, `Grad{S}(φ)`, `div!(φ, ψf)`, `interpolate_upwind!`, `interpolate_vanleer!`.
@@ -541,7 +541,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.
 * `Grad{S}(φ)`, `grad!(∇φ, φf, φ, bcs, time, config)`, `limit_gradient!` and `div!(φ, ψf)`; use `Grad(φ; mesh, ...)`, `grad!(∇φ)`, `limit!(∇φ)` and `div!(Div(ψf; mesh))`.
-* `interpolate_upwind!(φf, φ, ṁf, config)` and `interpolate_vanleer!(φf, φ, ∇φ, ṁf, config)`; use `interpolate!(φf, φ, Upwind(), ṁf, ())` and `interpolate!(φf, φ, TVD(VanLeer()), ṁf, (); grad=∇φ)`.
+* `interpolate_upwind!(φf, φ, ṁf, config)` and `interpolate_vanleer!(φf, φ, ∇φ, ṁf, config)`; use `interpolate!(φf)` with `φf = FaceView(φ, scheme; mesh, flux=ṁf, grad=∇φ)`, `scheme` `Upwind()` or `TVD(VanLeer())`.
 
 ### Removed
 * The one-element `get_float` and `get_int` arrays of `Mesh2` and `Mesh3`; the float and integer types come from the mesh arrays. Partition files keep their format.

@@ -41,6 +41,10 @@ Adapt.@adapt_structure Term
 @inline _part(t::Term, x) = t.f(_parts(t.args, x)...)
 @inline _parts(args::Tuple, x) = (_part(first(args), x), _parts(Base.tail(args), x)...)
 @inline _parts(::Tuple{}, x) = ()
+# a formula inside a formula is always the smaller one, which Julia 1.10 does not see: it gives up the type of the value
+VERSION < v"1.11" && for m ∈ (methods(_part)..., methods(_parts)..., methods(_values_at)..., which(getindex, Tuple{Pointwise,Integer}))
+    m.recursion_relation = Returns(true)
+end
 
 const Untyped = Vector{Any} # parts of any type: what takes them compiles once
 _formula(name::Symbol) = _formula(Ref(name))

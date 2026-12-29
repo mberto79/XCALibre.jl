@@ -177,7 +177,9 @@ The scalar field `f(φ, ...)`, evaluated where it is read (`Pointwise`).
 """
 Base.map(f, φ::AbstractField, fields::AbstractField...) = Pointwise(f, φ, fields...)
 Pointwise(f, fields...) = Pointwise(f, fields)
-Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
+Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(_values_at(p.fields, i)...)
+Base.@propagate_inbounds _values_at(fields::Tuple, i) = (first(fields)[i], _values_at(Base.tail(fields), i)...)
+_values_at(::Tuple{}, i) = ()
 Base.length(p::Pointwise) = length(_carrier(p))
 # the first operand with a value per index (a constant has one)
 _carrier(p::Pointwise) = p.fields[something(findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields), 1)]

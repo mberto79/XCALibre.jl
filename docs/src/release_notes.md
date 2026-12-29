@@ -210,6 +210,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * `@maths` functions state models, algorithms, conditions, sources, monitors and components as their equations. The signature names what is used; the framework finds, allocates and keeps it current.
 * In them `=` names a formula and `.=` stores it, over `grad`, `div`, `mean`, `old`, `ddt`, `normal_gradient`, `convected`, `driving_force`, `split_pressure` and others; `@cells` and `@faces` write loops.
 * Fields count their writes: gradients, face values, coefficients and ghost cells are made again only when what they read has changed. `wrote!(φ)` counts a write made by hand.
+* `@maths source((; hv, T_inf)::Cooling) = (hv*T_inf, -hv)` gives the constant part of a source and the part proportional to the unknown.
 * `test_model`, `test_monitor` and `test_algorithm` check that no value is read stale; `docs/templates/k_omega_both_ways.jl` writes one model with formulas and with loops.
 * `NeumannFunction` now applies the face-normal gradient returned by its user function `g(coords, time, index)`, for scalar and vector fields, in every solver.
 
@@ -379,7 +380,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Loops share the threads of the solver, short ones run on one, and gradients and face values already known are not computed again.
 * The slip of `DriftFlux` follows the response time of the grains, so that it converges with the time step also for heavy ones.
 * A `DriftFlux` flow refuses a `sigma` that is not zero, which had no effect; `TwoPhaseMixture(N2(); p, sigma=0.0)` gives a real fluid without it.
-* The schemes of a case win over the defaults of its algorithm everywhere, for the volume fraction of a two-phase flow too.
+* The schemes a case names for a field always win over the defaults of its algorithm, for the volume fraction of a two-phase flow too.
 * The turbulent kinetic energy equation reads the specific dissipation just solved in its pass.
 * `div` of a face formula evaluates each face once.
 * `Simulation` throws an `ArgumentError` when an LES model is combined with `time = Steady()`; LES models need `Transient()`.
@@ -484,6 +485,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Broadcasts of fields take their constants in the precision of the result, so `Float32` runs on a GPU compute no `Float64`.
 * Flows driven by buoyancy or surface tension keep a fluid at rest beside a boundary of given pressure that lets it enter, and on periodic pairs.
 * A condition whose parameters are functions of time follows it where it sets wall cells, and across interfaces.
+* The flux of a thin film that carries its momentum is what moved its thickness, at an outlet and across a periodic pair too.
 * `KOmegaSST` and `KOmegaLKE` build the omega gradient with the omega gradient scheme, not the pressure scheme; results change only where the two schemes differ.
 * Examples and the aerofoil optimisation page call `pressure_force`, `viscous_force` and `stress_tensor` with their current signatures.
 * `volume_integral`, `weighted_volume_integral`, `volume_average` and `total_volume` sum owned cells over all ranks of a distributed mesh, so distributed results change to the whole-domain value.
@@ -543,8 +545,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * The flux of a `StateField` equation is a `StateFlux` with `state_flux` methods; `Divergence(F, W; scheme)` takes its reconstruction.
 * `KOmegaSST` takes the constants `gamma1` and `gamma2` in place of `kappa`, from which it computed them.
 * `VOFPISO` solves `VOF` flows only; `DriftFluxPISO()` is the algorithm of `DriftFlux` flows and the default there.
-* `setup`, `dependencies` of models and conditions, and descriptions bound by hand are gone; the signature of each function takes their place.
-* `source` returns `(Su, Sp)` as formulas; `ProportionalTo`, `FieldSource` and `FunctionSource` are `LinearSource` and `@field(...)`.
 
 ### Deprecated
 * `xcal_foreach(f, arr, config)`; use `foreach_cell(f, arr)`.

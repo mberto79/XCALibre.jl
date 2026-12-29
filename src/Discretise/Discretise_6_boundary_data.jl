@@ -223,7 +223,7 @@ _on_side(S, side) = side <: _second(S)
 # of two methods for x and its side, the one called
 _shadows(R, S, ::Nothing) = R <: S
 _shadows(R, S, side) = R <: S || _of_a_side(R) && _of_a_side(S) && Base.morespecific(R, S)
-Base.@nospecializeinfer parts_of(@nospecialize(x)) = Any[getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))]
+Base.@nospecializeinfer parts_of(@nospecialize(x)) = Fields.Untyped([getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))])
 _is_part(x) = !(x isa Union{Number,Symbol,AbstractArray,Function,Nothing,Reference,Val,Type,AbstractString,Tuple,NamedTuple}) && isstructtype(typeof(x))
 
 # what a condition reads: fields of its region by name, and what its parameters refer to

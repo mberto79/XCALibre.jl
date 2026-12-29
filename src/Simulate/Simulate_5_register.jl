@@ -96,7 +96,7 @@ end
 
 # the face fluxes the region carries and their old levels, whose sign follows the faces
 function oriented_fields(r::Region)
-    fluxes = Any[e.field for e ∈ r.register.entries if e.oriented]
+    fluxes = Fields.Untyped([e.field for e ∈ r.register.entries if e.oriented])
     foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), Iterators.flatten((r.history.old, r.history.solved)))
     fluxes
 end

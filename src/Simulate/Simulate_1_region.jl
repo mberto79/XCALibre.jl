@@ -27,6 +27,7 @@ end
 Register() = Register(Entry[], Dict{Symbol,Union{FieldSpec,ScalarSpec,PatchFieldSpec}}(), Set{Symbol}(), Set{Symbol}())
 
 # mutable: passed by reference, like Bound (inline copies slow native compilation)
+# its fields, numerics and models are not in its type, or every case would compile all that takes a region
 """
     Region{D,C}
 
@@ -35,7 +36,6 @@ the fields by name, the numerics (schemes, solver settings, boundary conditions)
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
-# not parameters: the fields, the numerics and the models of the case, or every case would compile all that takes a region
 mutable struct Region{D<:AbstractDomain,C<:Clock,S}
     const name::Symbol
     const domain::D

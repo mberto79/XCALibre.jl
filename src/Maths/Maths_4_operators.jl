@@ -226,7 +226,7 @@ function apply(self, ::typeof(driving_force), F, p; head=nothing)
         J, bcs = two_cells(r, p), conditions(r, p)
         f = Formula(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock, length(mesh(r).boundary_cellsID)))
         plain = NormalGradient(J; region=r, bcs)
-        Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, NeighbourCells(mesh(r)), similar(p.values, length(mesh(r).boundary_cellsID))); region=r, scheme=LeastSquares(), bcs)
+        Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, NeighbourCells(mesh(r)), similar(p.values, length(mesh(r).boundary_cellsID)), face_work(r, p, mesh(r))); region=r, scheme=LeastSquares(), bcs)
         made_by!(() -> grad!(Ψ), r, Ψ.result, J, f, conditions(r, p))
         r.cache[(:driving, p)] = Driving(plain, Ψ, schemes_of(r, p).laplacian isa Corrected ? NormalGradient(corrected(GradientOf(J, Ψ)); region=r, bcs) : plain)
         f
@@ -265,20 +265,23 @@ _two_cell_part(g::NormalGradient{<:Calculate.CorrectedJump}) =
     NormalGradient(g.jump.jump, g.connections, g.faces, g.cells, g.gDiff, g.boundary_cellsID, g.closed)
 _two_cell_part(p::Formula) = Formula(p.f, map(_two_cell_part, p.fields))
 # the jump of p less that of the force f along the normal
-struct DrivingJump{J,F,G,A,B} <: AbstractJump
+struct DrivingJump{J,F,G,A,B,W} <: AbstractJump
     jump::J
     force::F
     gDiff::G
     around::A
     at_boundary::B # its values there: the fit they come from would slow the loop over every cell
+    work::W
 end
 Adapt.@adapt_structure DrivingJump
 @inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*J.force[face.id]*J.around.faces.area[face.id]/conductance(face, J.gDiff)
 # to the value a condition of the pressure gives with that of its cell, the two together again: zero in a fluid at rest
 @inline Calculate.boundary_jump(J::DrivingJump, f, P) = J.at_boundary[f]
-function Calculate.boundary_jumps!(J::DrivingJump)
-    (; boundary_cells) = J.around
-    foreach_face(f -> J.at_boundary[f] = _fitted_jump(J, f, boundary_cells[f]), J.at_boundary)
+function Calculate.evaluated((; jump, force, gDiff, around, at_boundary, work)::DrivingJump)
+    work .= force
+    J = DrivingJump(jump, work, gDiff, around, at_boundary, work)
+    foreach_face(f -> at_boundary[f] = _fitted_jump(J, f, around.boundary_cells[f]), at_boundary)
+    J
 end
 @inline function _fitted_jump(J::DrivingJump, f, P)
     (; jump, force, gDiff, around) = J

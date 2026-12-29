@@ -25,12 +25,11 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 
 # G⁻¹ Σ w J_f dᵀ over a cell's faces but the `skip` face ranges: the gradient whose face differences fit the jumps J
 # (∇ψ[a,b] = ∂ψ_a/∂x_b for a vector ψ)
-function _least_squares!(grad, J, skip=())
+_least_squares!(grad, J, skip=()) = (read_ghosts!(grad.mesh, J); _fit!(grad, evaluated(J), skip))
+function _fit!(grad, J, skip)
     (; mesh) = grad
     (; cells, faces) = mesh
     Ginv = grad.correctors.Ginv
-    read_ghosts!(mesh, J)
-    boundary_jumps!(J)
     function boundary(f, s, i, j)
         t = lsq_term(boundary_jump(J, f, i), faces.centre[f] - cells.centre[i])
         _in(f, skip) ? zero(t) : t

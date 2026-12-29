@@ -68,10 +68,11 @@ end
 @inline _beyond(φs::Tuple, face) = (beyond(first(φs), face), _beyond(Base.tail(φs), face)...)
 @inline _beyond(::Tuple{}, face) = ()
 
-# across a face from its cell P to N; `boundary_jump` to the boundary value of a face of cell P, of a jump that has to work it out made before by `boundary_jumps!`
+# across a face from its cell P to N; `boundary_jump` to the boundary value of a face of cell P
 @inline jump(J::FaceJump, face) = beyond(J.field, face) - J.field[face.P]
 @inline boundary_jump(J::FaceJump, fID, P) = J.boundary[fID] - J.field[P]
-boundary_jumps!(J) = nothing
+# the jump with what it would work out for both cells of a face stored once
+evaluated(J) = J
 
 # boundary values read from a gradient's face buffer are refreshed with that gradient
 refresh!(J::FaceJump) = (isnothing(J.source) || refresh!(J.source); nothing)

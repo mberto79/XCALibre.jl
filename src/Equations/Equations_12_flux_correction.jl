@@ -1,4 +1,4 @@
-# NEW SECTION: a transport bounded by its face fluxes (MULES, Zalesak's limiter)
+# NEW SECTION: a transport bounded by its face fluxes (Zalesak's limiter)
 
 # what an equation with `FluxCorrected` bounds keeps: φⁿ, the face flux of its last step, its terms with upwind convection of
 # φⁿ (`low`), the flux its own schemes add to them (`added`), and cell work

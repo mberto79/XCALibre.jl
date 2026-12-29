@@ -15,8 +15,8 @@ using XCALibre.ModelFramework: find_term, FieldSpec, Stored, AnyTerm, AnySource,
 using Accessors: @set
 using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fixes_value, prepares
 using XCALibre.Simulate: mesh, Region, Passes, field_units, make_once
-using XCALibre.Calculate: TogetherScheme, Grad, FaceView, Div, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
-    reconstruct!, OrientedFace, CellPair, corrected, unconnected, face_work, in_one_loop, pooled, Centre, Prefilled, CellsOnly, beyond, conductance, is_paired, pair_side
+using XCALibre.Calculate: TogetherScheme, Grad, FaceView, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
+    reconstruct!, OrientedFace, CellPair, corrected, unconnected, face_work, in_one_loop, pooled, Centre, Prefilled, CellsOnly, PatchLaws, NeighbourCells, beyond, conductance, is_paired, pair_side
 using XCALibre.Equations: Equation, Elimination, Bindings, rate, ddt!, _nzval, _A
 import XCALibre.Calculate: current!, stamp!, read_ghosts!, normal_gradient, flux!, interpolate!, grad!, div!, reconstruct
 import XCALibre.Calculate: surface_integral, surface_average, volume_integral, volume_average, jump, boundary_jump, refresh!

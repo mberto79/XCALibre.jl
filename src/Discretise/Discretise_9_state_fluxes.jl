@@ -18,6 +18,8 @@ Both fluxes are one per field of the state, positive along the normal; `riemann_
 solved implicitly also needs their derivatives, `state_jacobian`.
 """
 abstract type StateFlux end
+# the gradient by which the flux takes the condition of `φ` at the foot of the normal, `nothing` where it reads none
+foot_gradient(F::StateFlux, φ) = nothing
 
 """
     state_flux(F, face, scheme)

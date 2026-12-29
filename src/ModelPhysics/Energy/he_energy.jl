@@ -143,7 +143,7 @@ The heat that friction gives per unit volume, `τ:∇U = 2μ dev(S):dev(S)`, zer
 function viscous_dissipation end
 function Maths.apply(self, ::typeof(viscous_dissipation), μ, U)
     region = self.region
-    ∇U = Maths.gradient(region, U)
+    ∇U = Maths.gradient(region, U; limited=false)
     formula = @field $(Maths._done(μ))*2*magsqr(dev(symm(∇U.result)))
     ε = get!(() -> ScalarField(region), region.cache, (viscous_dissipation, formula))
     made_by!(region, ε, formula) do

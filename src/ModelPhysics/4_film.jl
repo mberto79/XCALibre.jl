@@ -116,6 +116,7 @@ parts_of(::FilmSurface) = ()
 for f ∈ (:sent, :boundary_law, :coupled_flux, :flux_scale, :implicit_exchange)
     @eval @inline $f(law::FilmSurface, side, here) = $f(_heat(law), side, here)
 end
+@inline implicit_exchange(::FilmSurface, ::Side{K,:U}, here) where K = nothing
 receivers(::FilmSurface, side, fields) = (h=fields.h_gas, T=fields.T_gas)
 receivers(::FilmSurface, ::Side{K,:U}, (; tau_gas, p_gas)) where K =
     (; tau_gas.x, tau_gas.y, tau_gas.z, p=p_gas)

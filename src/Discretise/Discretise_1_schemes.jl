@@ -214,7 +214,7 @@ Tuple of the data the scheme reads beyond the cell values, e.g. `(CellGradient()
 """
 requires(::ConvectionScheme) = ()
 
-contract(::Type{<:ConvectionScheme}) = (required=(face_weights,), optional=(face_correction, has_correction, requires))
+contract(::Type{<:ConvectionScheme}) = (required=(face_weights,), optional=(face_correction, has_correction, requires, upwind_biased))
 
 """
     reconstruct(∇φ, d)

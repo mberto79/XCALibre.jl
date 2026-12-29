@@ -509,7 +509,7 @@ if TB.name === :cpu
             # the boundary delta is that distance, floored at 0.1% of |Cf - C|
             C = SVector{3,TF}(2.0, 0.5, 0.01)
             _, delta, e = weight_delta_e(centre - C, SVector{3,TF}(0, 0, 1), dist(C))
-            @test delta ≈ dist(C) && e ≈ (centre - C)/norm(centre - C)
+            @test delta ≈ dist(C) && e == SVector{3,TF}(0, 0, 1) # its normal misses the face: no part beside it
             @test weight_delta_e(centre - C, SVector{3,TF}(0, 0, 1), zero(TF))[2] ≈ TF(0.001)*norm(centre - C)
             a, b = SVector{3,TF}(0, 0, 0), SVector{3,TF}(1, 0, 0)
             @test boundary_distance(a, b, SVector{3,TF}(0.4, 0.3, 0)) ≈ TF(0.3) && boundary_distance(a, b, SVector{3,TF}(-0.3, 0.4, 0)) ≈ TF(0.5)
@@ -543,7 +543,8 @@ if TB.name === :cpu
         internal = faces[nb+1:end]
         @test all(isapprox(f.delta, norm(centre(f, 2) - centre(f, 1)); rtol=1e-10) for f ∈ internal)
         @test all(f.e ≈ (centre(f, 2) - centre(f, 1))/norm(centre(f, 2) - centre(f, 1)) for f ∈ internal)
-        @test all(f.e ≈ (f.centre - centre(f, 1))/norm(f.centre - centre(f, 1)) for f ∈ faces[1:nb])
+        d(f) = (f.centre - centre(f, 1))/f.delta # one along the normal, the rest beside it, where the normal from the cell meets the face
+        @test all(f.e ≈ d(f) for f ∈ faces[1:nb] if d(f) ⋅ f.normal ≈ 1) && count(f -> d(f) ⋅ f.normal ≈ 1, faces[1:nb]) > 0.9nb
     end
 end
 
@@ -656,7 +657,7 @@ TB.name === :cpu && @testset "named faces of a mesh file, $(dim)D" for (dim, n) 
     @test_throws "add_baffle(mesh, :shared)" bind_patches(bcs(:walls, :shared), named)
     m = add_baffle(mixed, :plate)
     @test [b.IDs_range for b ∈ m.boundaries] == [1:n-1, n:n+2] && isempty(m.face_groups) && open_area(m) < 1e-12
-    @test length(bind_patches(bcs(:walls, :plate), m).T) == 2 && isempty(m.cell_faces)
+    @test length(bind_patches(bcs(:walls, :plate), m).T) == 2 && all(isempty, m.cell_faces_range)
     @test_throws "1 outer faces of the mesh are in no group" two_cells(dim, [:walls => 1:n-1])
     @test_throws "in group :walls already" two_cells(dim, [:walls => 1:n, :inlet => [n]])
 end

@@ -21,7 +21,7 @@ end
 NodeView(φ; region=nothing, mesh=region_mesh(region), clock=nothing, buffer=_node_buffer(φ, mesh)) =
     NodeView(φ, buffer, NodeWeights(mesh), mesh)
 _node_buffer(::AbstractScalarField, mesh) = NodeScalarField(mesh)
-_node_buffer(φ::Pointwise, mesh) = value_like(φ) isa Number ? NodeScalarField(mesh) : NodeVectorField(mesh)
+_node_buffer(φ::Formula, mesh) = value_like(φ) isa Number ? NodeScalarField(mesh) : NodeVectorField(mesh)
 _node_buffer(::AbstractVectorField, mesh) = NodeVectorField(mesh)
 _node_buffer(::AbstractTensorField, mesh) = NodeTensorField(mesh)
 _node_buffer(::SymmetricTensorField, mesh) = Fields._symmetric(ntuple(_ -> NodeScalarField(mesh), 6)...)

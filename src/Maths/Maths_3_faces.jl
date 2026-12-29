@@ -43,7 +43,7 @@ Calculate.read_ghosts!(mesh, ::OfMesh) = nothing
 of_faces(x) = false
 of_faces(x::Union{AtFaces,NormalGradient,FaceScalarField,FaceVectorField,ByCondition,FaceView,Calculate.StressFlux,ViscousTraction}) = true
 of_faces(::OfMesh{W}) where W = W === :faces
-of_faces(p::Pointwise) = any(of_faces, p.fields)
+of_faces(p::Formula) = any(of_faces, p.fields)
 
 """
     at_faces(region, x)
@@ -54,11 +54,11 @@ face field is as it is, and so is a property whose owner gives it there (`rhof` 
 at_faces(r, x) = x
 at_faces(r, ::OfMesh{:cells}) = throw(ArgumentError("the volume of the cells has no value at the faces"))
 at_faces(r, x::Centre) = Centre(x.faces, x.faces)
-at_faces(r, x::Union{Div,Grad}) = at_faces(r, x.result)
+at_faces(r, x::Grad) = at_faces(r, x.result)
 at_faces(r, φ::Union{ScalarField,VectorField,TensorField}) = _cached(() -> _at_faces(r, φ, Linear(), nothing; own=true), r, :at_faces, φ)
-function at_faces(r, p::Pointwise)
+function at_faces(r, p::Formula)
     fields = map(φ -> at_faces(r, φ), p.fields)
-    all(map(===, fields, p.fields)) ? p : Pointwise(p.f, fields)
+    all(map(===, fields, p.fields)) ? p : Formula(p.f, fields)
 end
 # `own`: the values its owner gives, where it does, in place of a scheme
 function _at_faces(r, φ, scheme, ϕ; own=false)
@@ -76,7 +76,7 @@ _patch_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> Fa
 _patch_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
 function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ)
     cells = m.boundary_cellsID
-    Calculate.patch_values!(m, φb, φ, bcs, time)
+    Calculate.patch_values!(m, φb, φ, bcs, time; foot=Calculate.foot_of(scheme, ϕ, nothing))
     # between the cell and the face, as between two cells
     scheme isa Midpoint && foreach_face(f -> (@inbounds φb[f] = (φ[cells[f]] + φb[f])/2; nothing), cells)
     scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
@@ -116,6 +116,8 @@ function conditions(r, φ)
     formula = isnothing(_name(r, φ)) && φ isa AbstractField ? get(r.cache, (:formula, φ), nothing) : nothing
     isnothing(formula) ? Equations._own_conditions(Bindings(r), φ) : at_faces(r, formula) # a stored formula has the values of the formula
 end
+# the stored formula that φ is, or φ
+formula_of(r, φ) = isnothing(_name(r, φ)) ? get(r.cache, (:formula, φ), φ) : φ
 # the schemes of φ: those of the case, else the default of its algorithm or model
 function schemes_of(r, φ)
     n = _name(r, φ)

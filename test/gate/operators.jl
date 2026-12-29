@@ -196,9 +196,10 @@ end
 # the momentum stress term on face viscosity μf, transpose stress on the cell viscosity μc, and the work of the bound stress, the velocity upwind of mdotf
 function viscous_work!(w, stress, ∇U, mdotf)
     Uf = FaceView(∇U.field, Upwind(); ∇U.mesh, ∇U.clock, ∇U.bcs, flux=mdotf)
-    Φ = Div(@field(Uf ⋅ $(StressFlux(stress, ∇U))); ∇U.mesh)
-    interpolate!(Uf); div!(Φ)
-    copyto!(w, Φ.result)
+    Φ = FaceScalarField(∇U.mesh)
+    interpolate!(Uf)
+    Φ .= @field(Uf ⋅ $(StressFlux(stress, ∇U)))
+    div!(w, Φ, ∇U.mesh)
 end
 work_stress(μf, μc, gradU) = Operator(μf, gradU.field, -1, Laplacian{Linear}(), (D.TransposeStress(gradU, μc.values),))
 
@@ -475,7 +476,7 @@ if TB.name === :cpu
         @test Ap == -Am && bp == -bm
     end
 
-    function outward_sums(mesh, F) # cell_faces lists interior faces only
+    function outward_sums(mesh, F) # by hand, the boundary faces from their owners
         S = [sum(mesh.cell_nsign[k]*F[mesh.cell_faces[k]] for k ∈ mesh.cell_faces_range[i]; init=0.0) for i ∈ eachindex(mesh.cells)]
         foreach(f -> S[mesh.boundary_cellsID[f]] += F[f], eachindex(mesh.boundary_cellsID))
         S
@@ -521,6 +522,17 @@ if TB.name === :cpu
         add_flux!(G, e)
         D = bounded(scheme) ? σ*outward_sums(mesh, F) : zero(b) # the bounded diagonal is no face flux
         @test outward_sums(mesh, G) - D .* φ.values ≈ A*φ.values - b
+    end
+
+    @testset "nothing enters through an outlet of oblique cells: $scheme" for scheme ∈ (Upwind(), LinearUpwind(), TVD(VanLeer()))
+        mesh = test_mesh_2d(6, 5; skew=0.4)
+        φ, F = ScalarField(mesh), FaceScalarField(mesh)
+        initialise!(mesh, φ, φwave)
+        F.values .= rand(length(F)) .- 0.5
+        e = Equation(Divergence(F, φ) == 0; name=:φ, mesh, bcs=bind_patches((φ=[Outlet(n) for n ∈ (:left, :right, :bottom, :top)],), mesh).φ,
+            schemes=Schemes(divergence=scheme), solver=SolverSetup(solver=Bicgstab()), relaxation=nothing)
+        G = own_fluxes!(FaceScalarField(mesh), e)
+        @test all(f -> iszero(G[f]) == (F[f] < 0), eachindex(mesh.boundary_cellsID))
     end
 
     @testset "surface sums: Σ_f s S_f = 0 and the face count per closed cell; neighbour extrema with op and init" begin
@@ -1038,7 +1050,8 @@ if TB.name === :cpu
         end
         free, _ = advanced()
         wide, _ = advanced(; bounds=FluxCorrected((-100.0, 100.0)))
-        @test maxdiff(free, wide) < 1e-13
+        inside = setdiff(eachindex(host.cells), host.boundary_cellsID) # a bounded transport takes the upwind value through boundary faces
+        @test maxdiff(free[inside], wide[inside]) < 1e-13
         bounded, e = advanced(; bounds=FluxCorrected(LocalExtrema(0, 1)))
         out = zeros(length(host.cells))
         foreach(((f, (a, b)),) -> (x = Array(e.method.fluxes.values)[f]; out[a] += x; a == b || (out[b] -= x)), enumerate(host.faces.ownerCells))
@@ -1160,7 +1173,7 @@ if TB.name === :cpu
         @test ∇U isa Grad && ∇U.bcs === specialise(boundaries.U, U, mesh) && ∇U.limiter === schemes.U.limiter
         @test bind!(b, grad(U)) === ∇U && bind!(b, grad(U; limited=false)) !== ∇U && bind!(b, grad(p)) !== ∇U
         @test bind!(b, grad(U; limited=false)) === bind!(b, grad(U; limited=false)) && ∇U.raw === nothing
-        # a limited gradient bound after the raw one limits a copy of it
+        # a limited gradient bound after the raw one is made with it
         b3 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r = bind!(b3, grad(U; limited=false))
         @test r.limiter isa NoLimiter && bind!(b3, grad(U)).raw === r && bind!(b3, grad(p)).raw === nothing
@@ -1169,24 +1182,25 @@ if TB.name === :cpu
         @test bind!(b2, grad(U)).limiter !== ∇U.limiter
         mdotf = FaceScalarField(mesh)
         @test_throws ArgumentError bind!(b, grad(VectorField(mesh)))
-        # an equation reads the declared gradient; its ViscousStress term binds one when none is declared
+        # the convection of an equation reads the declared gradient, its stress that without the limiter; it binds its own when none is declared
         nu = FaceScalarField(mesh)
         stress_part(e) = only(p for p ∈ e.eqn.model.terms[2].grad if p isa D.TransposeStress)
         eq(bindings; region=nothing) = Equation(Divergence(mdotf, U) - ViscousStress(nu, U) == 0; name=:U, region, mesh,
             bcs=boundaries.U, schemes=schemes.U, solver=SolverSetup(solver=Bicgstab(), relax=0.8), bindings)
         U_eqn = eq(b)
-        @test stress_part(U_eqn).grad === ∇U && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === (∇U,)
+        raw = bind!(b, grad(U; limited=false))
+        @test stress_part(U_eqn).grad === raw && U_eqn.eqn.model.terms[1].grad === ∇U && U_eqn.gradients === (∇U, raw)
         @test stress_part(U_eqn).cell === nothing
         # a limited copy of a declared raw gradient, bound by the equation
         b4 = Bindings(; mesh, schemes, boundaries, fields=(; U, p))
         r4 = bind!(b4, grad(U; limited=false))
-        @test eq(b4).gradients === (bind!(b4, grad(U)),) && bind!(b4, grad(U)).raw === r4
+        @test eq(b4).gradients === (bind!(b4, grad(U)), r4) && bind!(b4, grad(U)).raw === r4
         explicit = Equation(Time(U) + Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U, bindings=b4,
             integrator=RK2(), time=Euler())
-        @test explicit.gradients === (bind!(b4, grad(U)),)
+        @test explicit.gradients === (bind!(b4, grad(U)), r4)
         @test occursin("ViscousStress", sprint(show, MIME"text/plain"(), U_eqn))
         own = eq(nothing)
-        @test stress_part(own).grad === only(own.gradients) === own.eqn.model.terms[1].grad
+        @test own.gradients === (own.eqn.model.terms[1].grad, stress_part(own).grad) && own.gradients[1].raw === own.gradients[2]
         # without a declared gradient the equation binds its own and refreshes it
         c_eqn = Equation(Divergence(mdotf, U) == 0; name=:U, mesh, bcs=boundaries.U, schemes=schemes.U,
             solver=SolverSetup(solver=Bicgstab(), relax=0.8))

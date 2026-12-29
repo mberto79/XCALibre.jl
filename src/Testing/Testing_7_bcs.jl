@@ -9,7 +9,7 @@ Conformance tests for a boundary condition, run as a `@testset` (returned). `bc`
 on the mesh (`U`, `Uf`, `k`, `omega`, `nut`, `nu`, `rho`), as a Region binds them.
 - contract: `check_bc`; bind, `specialise` and the names of its functions resolve;
 - law: `boundary_law` inferred and allocation-free, a response at every face; face values and normal gradients
-  finite; cell hooks inferred;
+  finite, `share` the change of the face value with the value of the cell; cell hooks inferred;
 - lowerings: `Time`, `Divergence` (each of `schemes`), `Laplacian` and `Si` assemble finite rows;
 - constant solution kept: a uniform field the law gives its own value and a zero normal gradient at every face
   leaves the assembled rows without residual.
@@ -41,6 +41,14 @@ function _bc_fields(mesh, TF)
         nu=ConstantScalar(TF(1e-5)), rho=ConstantScalar(one(TF)))
 end
 
+# ∂φ_f/∂φ_P is the share, on a vector for a change along the face; a direction given takes the normal part of the cell explicitly
+_shares(b, ::Directed, φP, face) = true
+function _shares(b, r, φP, face)
+    α, change = share(b, r, face), _along_face(φP, face)
+    isnothing(α) || isapprox(face_value(b, r, φP + change, face) - face_value(b, r, φP, face), α*change; atol=100eps(eltype(φP))*norm(φP))
+end
+_along_face(φP::Number, face) = oneunit(φP)
+_along_face(UP::SVector, face) = (n = face.normal; oftype(UP, SVector(-n[2], n[1], 0)))
 _finite(x::Number) = isfinite(x)
 _finite(x::AbstractArray) = all(isfinite, x)
 _finite(::Nothing) = true
@@ -61,6 +69,7 @@ function _bc_checks(bc, vector, user, schemes, TF)
         @test _allocations(Discretise.respond, law, f1, zero(TF)) == 0
         rs = [(face(f), Discretise.respond(law, face(f), zero(TF))) for f ∈ patch_faces(b)]
         @test all(((f, r),) -> _finite(face_value(b, r, φP, f)) && _finite(normal_gradient(b, r, φP, f)), rs)
+        @test all(((f, r),) -> _shares(b, r, φP, f), rs)
         has_cell_source(b) && @test (@inferred cell_source(b, Production(ScalarField(mesh)), here)) isa TF
         has_cell_constraint(b) && @test (@inferred cell_constraint(b, here)) isa TF
         has_cell_value(b) && @test cell_value(b, here) isa Union{TF,Nothing}

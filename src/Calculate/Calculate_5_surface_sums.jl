@@ -3,68 +3,78 @@ export surface_sum!, neighbour_sum!, reconstruct!, Reconstruction
 # NEW SECTION: sums over the faces of each cell
 
 """
-    surface_sum!(g, result, mesh; op=+, init=zero, boundary=g, pair=nothing)
+    surface_sum!(g, result, mesh; op=+, init=zero, boundary=as inside, pair=nothing, last=(sum, i) -> sum)
 
-Reduces over the faces `f` of each cell `i`: `result[i] = op(…op(init(result[i]), g(f, s, i, j))…)`, with `s` the
+The loop over the faces of each cell for a sum that needs the cell across: `result[i] = last(op(…op(init(result[i]), g(f, s, i, j))…), i)`, with `s` the
 sign that turns the normal of `f` out of `i` (`1` on a boundary face) and `j` the cell across (`i` on a boundary
-face). A cell's interior faces come first, then its boundary faces, each in face order; `boundary`, when given, takes
-the place of `g` on boundary faces, so the interior kernel holds none of its data (boundary conditions), and
+face). The order is that of [`faces_around`](@ref). `boundary`, when given, takes the place of `g` on boundary faces and
 `boundary=nothing` leaves them out (a face whose cell across is itself adds nothing to a `max`). `pair(side)`, when
 given, takes that of `boundary` on the faces of `mesh.connections` (also with `boundary=nothing`), `side` the pair seen
-from cell `i`; on a mesh with connections a sum whose `boundary` is not `g` needs it. `result` and
+from cell `i`; on a mesh with connections a sum with `boundary` needs it. `result` and
 the values of `g` may be tuples, reduced elementwise (`op` too may be a tuple). No halo exchange.
 """
-function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=g, pair=nothing) where {G,O,I,B}
-    # init=zero reads result[i] for its type only: a dead load the compiler drops
-    (; cells, cell_faces, cell_nsign, cell_neighbours, boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    isnothing(pair) && boundary !== g && !isempty(mesh.connections) && throw(ArgumentError("surface_sum!: the mesh has " *
+function surface_sum!(g::G, result, mesh; op::O=+, init::I=zero, boundary::B=AsInside(), pair=nothing, last::L=_as_summed) where {G,O,I,B,L}
+    isnothing(pair) && !(boundary isa AsInside) && !isempty(mesh.connections) && throw(ArgumentError("surface_sum!: the mesh has " *
         "connections: give `pair`, the term of a face whose cell across is that of its pair"))
-    launch!(_sum_cell_faces!, length(cells), result, g, op, init, cells.faces_range, cell_faces, cell_nsign, cell_neighbours)
-    isnothing(boundary) && isempty(mesh.connections) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(pair, boundary, mesh), op, boundary_cells,
-        boundary_cell_faces_range, boundary_cell_faces)
+    # a call for each: one variable for the two would have the type of neither
+    isnothing(pair) || isempty(mesh.connections) || return _sum_faces!(g, result, mesh, op, init, last, _or_pair(pair, boundary isa AsInside ? g : boundary, mesh))
+    _sum_faces!(g, result, mesh, op, init, last, boundary)
+end
+function _sum_faces!(g::G, result, mesh, op::O, init::I, last::L, boundary::B) where {G,O,I,L,B}
+    (; cell_sides, cell_faces, cell_nsign, cell_neighbours) = mesh
+    ranges, outer = boundary isa AsInside ? (cell_sides, nothing) : (mesh.cell_faces_range, boundary)
+    # init=zero reads result[i] for its type only: a dead load the compiler drops
+    foreach_cell(_first(result)) do i
+        @inbounds begin
+            acc, r = _each(init, _value(result, i)), ranges[i]
+            for k ∈ r
+                acc = _each(op, acc, g(cell_faces[k], cell_nsign[k], i, cell_neighbours[k]))
+            end
+            _store!(result, i, last(_add_outer(outer, op, acc, i, r, cell_sides[i], cell_faces), i))
+        end
+    end
     result
 end
+@inline _as_summed(sum, i) = sum
+struct AsInside end # a boundary face is a face as the others
+_first(r::Tuple) = first(r)
+_first(r) = r
 
-_or_pair(::Nothing, boundary, mesh) = boundary
+# with the terms `g` of the boundary faces of cell i, those of `side` after its interior ones
+@inline _add_outer(::Nothing, op, acc, i, interior, side, faces) = acc
+@inline function _add_outer(g, op, acc, i, interior, side, faces)
+    @inbounds for k ∈ first(side)+length(interior):Base.last(side)
+        v = g(faces[k], one(Int8), i, i)
+        v === nothing || (acc = _each(op, acc, v))
+    end
+    acc
+end
+
 function _or_pair(pair::H, boundary::B, mesh) where {H,B}
     (; connections, faces, cells, boundary_cellsID) = mesh
     (f, s, i, j) -> is_paired(connections.pair, f) ? pair(pair_side(connections, faces, cells, boundary_cellsID, f)) :
-        _boundary_term(boundary, f, s, i, j)
+        _if_given(boundary, f, s, i, j)
 end
-@inline _boundary_term(::Nothing, f, s, i, j) = nothing
-@inline _boundary_term(boundary, f, s, i, j) = boundary(f, s, i, j)
+@inline _if_given(::Nothing, args...) = nothing
+@inline _if_given(term, f, s, i, j) = term(f, s, i, j)
 
-# `op` and `init` are only passed on here: without a type parameter each cell would dispatch on them
-@kernel inbounds=true function _sum_cell_faces!(result, g, op::O, init::I, ranges, cell_faces, cell_nsign, cell_neighbours) where {O,I}
-    i = @index(Global)
-    acc = _each(init, _value(result, i))
-    for k ∈ ranges[i]
-        acc = _each(op, acc, g(cell_faces[k], cell_nsign[k], i, cell_neighbours[k]))
-    end
-    _store!(result, i, acc)
-end
-
-@kernel inbounds=true function _sum_patch_faces!(result, g, op::O, boundary_cells, ranges, boundary_cell_faces) where O
-    b = @index(Global)
-    i = boundary_cells[b]
-    acc = _value(result, i)
-    for k ∈ ranges[b]
-        v = g(boundary_cell_faces[k], one(Int8), i, i)
-        v === nothing || (acc = _each(op, acc, v))
-    end
-    _store!(result, i, acc)
-end
-
-@inline _value(r::Tuple, i) = map(x -> x[i], r)
+# over the members of tuples by recursion: through the closure of a `map` a GPU keeps the values in memory (up to 4 times slower)
 @inline _value(r, i) = r[i]
-@inline _store!(r::Tuple, i, v) = (map((x, y) -> x[i] = y, r, v); nothing)
+@inline _value(r::Tuple{}, i) = ()
+@inline _value(r::Tuple, i) = (_value(first(r), i), _value(Base.tail(r), i)...)
 @inline _store!(r, i, v) = (r[i] = v; nothing)
-@inline _each(f, x::Tuple) = map(f, x)
+@inline _store!(r::Tuple{}, i, v::Tuple{}) = nothing
+@inline _store!(r::Tuple, i, v::Tuple) = (_store!(first(r), i, first(v)); _store!(Base.tail(r), i, Base.tail(v)))
 @inline _each(f, x) = f(x)
-@inline _each(f::Tuple, x::Tuple) = map((g, y) -> g(y), f, x)
-@inline _each(op::Tuple, a::Tuple, b::Tuple) = map((o, x, y) -> o(x, y), op, a, b)
-@inline _each(op, a::Tuple, b::Tuple) = map(op, a, b)
-@inline _each(op, a, b) = op(a, b)
+@inline _each(f, x, y) = f(x, y)
+@inline _each(f, ::Tuple{}) = ()
+@inline _each(f, ::Tuple{}, ::Tuple{}) = ()
+@inline _each(f, x::Tuple) = (_each(_own(f), first(x)), _each(_rest(f), Base.tail(x))...)
+@inline _each(f, x::Tuple, y::Tuple) = (_each(_own(f), first(x), first(y)), _each(_rest(f), Base.tail(x), Base.tail(y))...)
+@inline _own(f) = f
+@inline _own(fs::Tuple) = first(fs)
+@inline _rest(f) = f
+@inline _rest(fs::Tuple) = Base.tail(fs)
 
 """
     neighbour_sum!(g, result, mesh; op=+, init=zero)
@@ -85,9 +95,15 @@ end
 `result[i] = op(result[i], g(side))` over the faces of each cell `i` on a connection, `side` the pair seen from the cell.
 """
 function pair_sum!(g::G, result, mesh; op::O=+) where {G,O}
-    (; boundary_cells, boundary_cell_faces_range, boundary_cell_faces) = mesh
-    isempty(mesh.connections) || launch!(_sum_patch_faces!, length(boundary_cells), result, _or_pair(g, nothing, mesh), op,
-        boundary_cells, boundary_cell_faces_range, boundary_cell_faces)
+    isempty(mesh.connections) && return result
+    (; boundary_cells, cell_faces_range, cell_sides, cell_faces) = mesh
+    term = _or_pair(g, nothing, mesh)
+    foreach_cell(boundary_cells) do b
+        @inbounds begin
+            i = boundary_cells[b]
+            _store!(result, i, _add_outer(term, op, _value(result, i), i, cell_faces_range[i], cell_sides[i], cell_faces))
+        end
+    end
     result
 end
 
@@ -107,14 +123,26 @@ struct Reconstruction{M,T}
     inverse::T
 end
 function Reconstruction(mesh; region=nothing)
-    M, A, n, dims = SymmetricTensorField(mesh), mesh.faces.area, mesh.faces.normal, Val(_mesh_dim(mesh))
-    inverse!() = (surface_sum!((f, s, i, j) -> A[f]*(n[f]*n[f]'), M, mesh); foreach_cell(i -> M[i] = _inverse(M[i], dims), M))
+    M, A, n, dims, around = SymmetricTensorField(mesh), mesh.faces.area, mesh.faces.normal, Val(_mesh_dim(mesh)), faces_around(mesh)
+    inverse!() = foreach_cell(M) do i
+        sum = @inbounds zero(M[i])
+        @inbounds for (f, s) ∈ around[i]
+            sum += A[f]*(n[f]*n[f]')
+        end
+        @inbounds M[i] = _inverse(sum, dims)
+    end
     isnothing(region) ? inverse!() : on_geometry!(region, inverse!)
     Reconstruction(mesh, M)
 end
 function reconstruct!((; mesh, inverse)::Reconstruction, U, flux)
-    n = mesh.faces.normal
-    surface_sum!((f, s, i, j) -> inverse[i]*(flux[f]*n[f]), U, mesh)
+    n, around = mesh.faces.normal, faces_around(mesh)
+    foreach_cell(U) do i
+        sum = @inbounds zero(U[i])
+        @inbounds for (f, s) ∈ around[i]
+            sum += flux[f]*n[f]
+        end
+        @inbounds U[i] = inverse[i]*sum
+    end
     exchange!(mesh, U) # a ghost's face list is partial
     nothing
 end

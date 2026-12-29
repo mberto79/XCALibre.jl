@@ -230,15 +230,16 @@ abstract type AbstractNeumann <: AbstractBoundary end
 abstract type AbstractPhysicalConstraint <: AbstractBoundary end
 
 # the patch of a bound BC, in place of the user's patch name: its index, faces, what its functions read and it keeps, by name, the
-# patch's boundary cells with their faces (for its own launches), and whether its law reads any of the data
-struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L}
+# patch's boundary cells with their faces (for its own launches), whether its law reads any of the data, and the range (lo, hi) of its field
+struct BoundPatch{I<:Integer,R<:AbstractUnitRange,D,C,L,B}
     index::I
     faces::R
     data::D
     cells::C
     law::Val{L}
+    range::B
 end
-BoundPatch(index, faces, data=nothing, cells=nothing) = BoundPatch(index, faces, data, cells, Val(!isnothing(data)))
+BoundPatch(index, faces, data=nothing, cells=nothing, law=Val(!isnothing(data)); range=nothing) = BoundPatch(index, faces, data, cells, law, range)
 Adapt.@adapt_structure BoundPatch
 _bound(bc, p::BoundPatch) = p
 _bound(bc, p) = throw(ArgumentError("$(nameof(typeof(bc)))($(repr(p))) is not bound to a mesh: give it in `Configuration(boundaries=...)`, which `Simulation` binds"))

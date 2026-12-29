@@ -11,23 +11,25 @@ errmsg(f) = try (f(); "") catch e sprint(showerror, e) end
 
 # NEW SECTION: buoyancy
 
-# T = y, hot above, and the pressure that carries the weight: ∂p/∂y = (0.3 - y) g
-function stratified(mesh, algorithm; open=false, time=Transient(dt=0.01, iterations=10))
+# T = y, hot above, and the pressure that carries the weight: ∂p/∂y = (0.3 - y) g, y the distance along `up`
+function stratified(mesh, algorithm; open=false, up=SVector(0.0, 1.0, 0.0), time=Transient(dt=0.01, iterations=10))
     walls = filter(n -> !(open && n === :top), SIDES)
     weight(y) = -100*(0.3y - y^2/2)
-    Simulation(Physics(flow=Incompressible(gravity=(0, -100, 0)), material=Newtonian(nu=1e-2, cp=1.0, kappa=1e-12, beta=1.0),
+    Simulation(Physics(flow=Incompressible(gravity=Tuple(-100up)), material=Newtonian(nu=1e-2, cp=1.0, kappa=1e-12, beta=1.0),
         energy=SensibleEnthalpy(Tref=0.3), domain=backend_mesh(TB, mesh)), Configuration(; algorithm, solvers=solvers(),
-        schemes=(U=Schemes(), p=Schemes(), T=Schemes()), initial=(U=[0.0, 0.0, 0.0], p=x -> weight(x[2]) - open*weight(1.0), T=x -> x[2]),
+        schemes=(U=Schemes(), p=Schemes(), T=Schemes()), initial=(U=[0.0, 0.0, 0.0], p=x -> weight(x ⋅ up) - open*weight(1.0), T=x -> x ⋅ up),
         boundaries=(U=[Wall.(walls)...; (open ? [Zerogradient(:top)] : [])...], p=[Wall.(walls)...; (open ? [Dirichlet(:top, 0.0)] : [])...],
             T=[Zerogradient.((:left, :right, :bottom))...; open ? Dirichlet(:top, 1.0) : Zerogradient(:top)])); time, output=nothing)
 end
-@testset "a stratified fluid stays at rest on a distorted mesh: $(nameof(typeof(algorithm))), $name" for (algorithm, name, mesh, open) ∈ on_device((
-        (PISO(pref=0.0), "jittered and skewed", test_mesh_2d(8, 8; jitter=0.2, skew=0.2), false),
-        (PISO(ncorrectors=1), "open above", test_mesh_2d(8, 8; jitter=0.2, skew=0.2), true),
-        (Coupled(pref=0.0, rtol=1e-10), "triangles", test_mesh_2d(8, 8; cells=:tri), false)), 1)
-    sim = run!(stratified(mesh, algorithm; open))
+@testset "a stratified fluid stays at rest on a distorted mesh: $(nameof(typeof(algorithm))), $name" for (algorithm, name, mesh, kw) ∈ on_device((
+        (PISO(pref=0.0), "jittered and skewed", test_mesh_2d(8, 8; jitter=0.2, skew=0.2), (;)),
+        (PISO(ncorrectors=1), "open above", test_mesh_2d(8, 8; jitter=0.2, skew=0.2), (; open=true)),
+        (PISO(pref=0.0, ncorrectors=1), "gravity across the walls", test_mesh_2d(8, 8; jitter=0.2, skew=0.4), (; up=SVector(1.0, 1.0, 0.0)/sqrt(2))),
+        (Coupled(pref=0.0, rtol=1e-10), "triangles", test_mesh_2d(8, 8; cells=:tri), (;))), 1)
+    up = get(kw, :up, SVector(0.0, 1.0, 0.0))
+    sim = run!(stratified(mesh, algorithm; kw...))
     @test maximum(norm, values_of(sim, :U)) < 1e-10
-    @test values_of(sim, :T) ≈ [c[2] for c ∈ mesh.cells.centre]
+    @test values_of(sim, :T) ≈ [c ⋅ up for c ∈ mesh.cells.centre]
 end
 
 # an isothermal gas column under gravity: at rest, p = p₀ exp(g(H - y)/RT)
@@ -173,12 +175,12 @@ end
 
 # Mach 2 air over a plate cooled from below; `wall` replaces the plate by a condition of T
 const MACH2 = 2*sqrt(1.4*287.143*300)
-function supersonic(algorithm, energy; wall=nothing, iterations=3000, time=Steady(; iterations, stop_when=Converged(1e-6)))
+function supersonic(algorithm, energy; wall=nothing, skew=0.0, iterations=3000, time=Steady(; iterations, stop_when=Converged(1e-6)))
     upwind = Schemes(divergence=Upwind())
     sides(φ, others...) = [Dirichlet(:left, φ), Extrapolated(:right), others...]
     linear = algorithm isa Godunov ? (time isa Steady ? (;) : (W=settings(Bicgstab(); rtol=1e-3),)) : solvers(; U=0.5, p=0.3, T=0.5, rtol=1e-2, solver=Bicgstab())
     gas = (Physics(flow=Compressible(), material=IdealGas(cp=1005.0, gamma=1.4, nu=2e-2, kappa=PrandtlNumber(0.7)), energy=energy,
-        domain=backend_mesh(TB, test_mesh_2d(24, 12; lengths=(0.06, 0.02)))), Configuration(; algorithm, solvers=linear, schemes=(U=upwind, p=upwind, T=upwind),
+        domain=backend_mesh(TB, test_mesh_2d(24, 12; lengths=(0.06, 0.02), skew))), Configuration(; algorithm, solvers=linear, schemes=(U=upwind, p=upwind, T=upwind),
         initial=(U=[MACH2, 0, 0], p=1e5, T=300.0), boundaries=(U=sides([MACH2, 0, 0], Wall(:bottom), Symmetry(:top)), p=sides(1e5, Wall(:bottom), Symmetry(:top)),
             T=sides(300.0, Symmetry(:top), (isnothing(wall) ? () : (wall,))...))))
     plate = (Physics(material=ConductingSolid(rho=8000.0, cp=500.0, kappa=20.0), energy=Conduction(),
@@ -193,6 +195,17 @@ end
     @test Q[1] ≈ -Q[2] rtol=1e-6
     @test Q[2] ≈ 3.03e4 rtol=1e-2
     TB.name === :cpu && @test Q[2] ≈ sum(abs, supersonic(CSIMPLE(), SensibleEnthalpy(Tref=288.15)).interfaces[1].fluxes.Q)/2 rtol=0.05
+end
+TB.name === :cpu && @testset "a gas state on oblique cells: the heat it sends to the plate is that of its own flux through the wall" begin
+    sim = supersonic(Godunov(flux=HLLC()), TotalEnergy(); skew=0.4, iterations=200)
+    side = only(sim.interfaces).sides[1]
+    r, W = sim.regions.gas, only(sim.regions.gas.equations)
+    SI.send!(side)
+    m = SI.mesh(r)
+    F = StateField((; rho=FaceScalarField(m), rhoU=FaceVectorField(m), rhoE=FaceScalarField(m)))
+    own_fluxes!(F, W, filter(t -> t.flux isa ViscousFlux, W.eqn.model.terms))
+    f = SI.patch_faces(r, :bottom)
+    @test -only(side.coupled).flux.*m.faces.area[f] ≈ F.fields.rhoE.values[f] rtol=1e-10
 end
 # what a wall lets through is fixed, so the implicit march and the steady one agree
 TB.name === :cpu && @testset "Godunov with $(nameof(typeof(wall))): the implicit solve and the march to the steady state" for wall ∈ (

@@ -28,7 +28,7 @@ function value_like(φ)
 end
 # the innermost function of a formula that has no value for its arguments
 _failing(φ) = ""
-function _failing(p::Pointwise)
+function _failing(p::Formula)
     values = Tuple{map(φ -> Base.promote_op((φ, i) -> φ[i], typeof(φ), Int), p.fields)...}
     _failing(p.f, values)
 end
@@ -75,14 +75,14 @@ end
 
 The mean `∫ φ dV / ∫ dV` of a field, a formula or the name of a field, as [`volume_integral`](@ref) takes them.
 """
-volume_average(r::Union{Region,AbstractMesh}, φ; group=nothing) = _mean(volume_integral(r, Pointwise(_with_one, in_cells(r, φ)); group))
+volume_average(r::Union{Region,AbstractMesh}, φ; group=nothing) = _mean(volume_integral(r, Formula(_with_one, in_cells(r, φ)); group))
 
 """
     weighted_volume_integral(region, φ, w)
 
 `∫ φ w(x, y, z) dV`, the weight `w` a function of the position: `volume_integral(region, @field(φ*w(x)))` with `x` the cell centres.
 """
-weighted_volume_integral(r, φ, w) = volume_integral(r, Pointwise((φ, x) -> φ*w(x...), φ, mesh(r).cells.centre))
+weighted_volume_integral(r, φ, w) = volume_integral(r, Formula((φ, x) -> φ*w(x...), φ, mesh(r).cells.centre))
 
 """
     surface_integral(sim, φ, patch; weight=Area())
@@ -109,7 +109,7 @@ end
 
 The mean of `φ` on `patch`, `∫ φ dA / ∫ dA`, or with `weight=MassFlux()` weighted by the face flux, as [`surface_integral`](@ref) takes them.
 """
-surface_average(r::Region, φ, patch; weight=Area()) = _mean(surface_integral(r, Pointwise(_with_one, on_faces(r, φ)), patch; weight))
+surface_average(r::Region, φ, patch; weight=Area()) = _mean(surface_integral(r, Formula(_with_one, on_faces(r, φ)), patch; weight))
 
 # MPI reduces arrays of plain numbers, not SVectors
 _global_sum(x::Number, mesh) = global_sum(x, mesh)
@@ -138,8 +138,8 @@ end
 has_faces(φ, m) = something(_on_faces(φ), length(φ) == length(m.faces))
 _on_faces(φ) = nothing
 _on_faces(::Union{FaceScalarField,FaceVectorField,FaceView,NormalGradient,StressFlux,ByCondition}) = true
-_on_faces(::Union{ScalarField,VectorField,TensorField,SymmetricTensorField,Div,Grad}) = false
-_on_faces(p::Pointwise) = _on_faces(p.fields...)
+_on_faces(::Union{ScalarField,VectorField,TensorField,SymmetricTensorField,Grad}) = false
+_on_faces(p::Formula) = _on_faces(p.fields...)
 _on_faces(φ, others...) = @something(_on_faces(φ), _on_faces(others...), Some(nothing))
 function _extreme(op, none, r, φ, within)
     m = mesh(r)

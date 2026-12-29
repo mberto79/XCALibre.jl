@@ -54,3 +54,10 @@ solved(sim, name) = XCALibre.Driver.solved_equation(sim.runs[1], name)
 flux_of(sim) = sim[haskey(sim.region.fields, :mdotf) ? :mdotf : :phif]
 # a case with other conditions for some of its fields
 with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...), c.initial)
+
+# the flux of the terms of equation `e` through every face at the present values, out of the owner
+function own_fluxes!(F, e, terms=filter(!XCALibre.Equations._is_time, e.eqn.model.terms))
+    foreach(XCALibre.Calculate.refresh!, e.gradients)
+    XCALibre.Equations.face_fluxes!(F, e.unknown, map(XCALibre.Equations.unmarked, terms), e.bcs, e.mesh, XCALibre.Equations.StepData(e.clock))
+    F
+end

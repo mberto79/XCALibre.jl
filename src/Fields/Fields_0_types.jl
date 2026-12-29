@@ -4,7 +4,7 @@ export AbstractScalarField, ScalarField, FaceScalarField
 export AbstractVectorField, VectorField, FaceVectorField
 export AbstractTensorField, TensorField, T, SymmetricTensorField, FaceTensor
 export NodeScalarField, NodeVectorField, NodeTensorField, StateField
-export Pointwise, dev, dev2, symm, skew, magsqr, cross_matrix
+export Formula, dev, dev2, symm, skew, magsqr, cross_matrix
 export initialise!
 
 struct ScalarFloat{DTYPE}
@@ -152,37 +152,37 @@ Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= 
 end
 Base.length(v::AbstractVectorField) = length(v.x)
 Base.eachindex(v::AbstractVectorField) = eachindex(v.x)
-Base.copyto!(a::ScalarField, b::ScalarField) = (copyto!(a.values, b.values); a)
-Base.copyto!(a::FaceScalarField, b::FaceScalarField) = (copyto!(a.values, b.values); a)
-Base.copyto!(a::VectorField, b::VectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); a)
-Base.copyto!(a::FaceVectorField, b::FaceVectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); a)
+Base.copyto!(a::ScalarField, b::ScalarField) = (copyto!(a.values, b.values); wrote!(a; ghosts=ghosts_current(b)); a)
+Base.copyto!(a::FaceScalarField, b::FaceScalarField) = (copyto!(a.values, b.values); wrote!(a; ghosts=ghosts_current(b)); a)
+Base.copyto!(a::VectorField, b::VectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); wrote!(a; ghosts=ghosts_current(b)); a)
+Base.copyto!(a::FaceVectorField, b::FaceVectorField) = (foreach(copyto!, (a.x, a.y, a.z), (b.x, b.y, b.z)); wrote!(a; ghosts=ghosts_current(b)); a)
 KA.get_backend(v::AbstractVectorField) = KA.get_backend(v.x)
 
 """
-    Pointwise(f, fields...)
+    Formula(f, fields...)
 
 A field defined pointwise, `p[i] = f(fields[1][i], fields[2][i], ...)`, evaluated where it is read
 (an equation's assembly, an interpolation) and never stored. [`@field`](@ref) makes one from a formula.
 `f` captures numbers only; every field it reads is in `fields`.
 """
-struct Pointwise{F,A<:Tuple} <: AbstractScalarField
+struct Formula{F,A<:Tuple} <: AbstractScalarField
     f::F
     fields::A
 end
-Adapt.@adapt_structure Pointwise
+Adapt.@adapt_structure Formula
 """
     map(f, φ, fields...)
 
-The scalar field `f(φ, ...)`, evaluated where it is read (`Pointwise`).
+The scalar field `f(φ, ...)`, evaluated where it is read (`Formula`).
 """
-Base.map(f, φ::AbstractField, fields::AbstractField...) = Pointwise(f, φ, fields...)
-Pointwise(f, fields...) = Pointwise(f, fields)
-Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(_values_at(p.fields, i)...)
+Base.map(f, φ::AbstractField, fields::AbstractField...) = Formula(f, φ, fields...)
+Formula(f, fields...) = Formula(f, fields)
+Base.@propagate_inbounds Base.getindex(p::Formula, i::Integer) = p.f(_values_at(p.fields, i)...)
 Base.@propagate_inbounds _values_at(fields::Tuple, i) = (first(fields)[i], _values_at(Base.tail(fields), i)...)
 _values_at(::Tuple{}, i) = ()
-Base.length(p::Pointwise) = length(_carrier(p))
+Base.length(p::Formula) = length(_carrier(p))
 # the first operand with a value per index (a constant has one)
-_carrier(p::Pointwise) = p.fields[something(findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields), 1)]
+_carrier(p::Formula) = p.fields[something(findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields), 1)]
 
 # TENSORFIELD IMPLEMENTATION
 
@@ -257,7 +257,7 @@ value_type(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = value_type(f
 value_type(f::Union{VectorField,FaceVectorField,NodeVectorField}) = value_type(f.x)
 value_type(f::AbstractTensorField) = value_type(f.xx)
 value_type(::AbstractField) = nothing # of a lazy field that does not state it
-value_type(p::Pointwise) = value_type(_carrier(p))
+value_type(p::Formula) = value_type(_carrier(p))
 
 # where the values of a field live, read by the writers and describe; face fields have no MeshLocation yet
 location(::AbstractField) = AtCell()
@@ -385,36 +385,12 @@ values with `Configuration(; initial=...)`; this is for code that builds fields 
 """
 initialise!(field, value) = throw(ArgumentError("initialise!: a ScalarField or VectorField, got $(typeof(field))"))
 
-function initialise!(v::AbstractVectorField, vec::AbstractVector)
-    n = length(vec)
-    v_type = eltype(v.x.values)
-    if n == 3
-        v.x.values .= convert(v_type, vec[1])
-        v.y.values .= convert(v_type, vec[2])
-        v.z.values .= convert(v_type, vec[3])
-    else
-        throw("Vectors should have 3 components")
-    end
-    nothing
+function initialise!(v::AbstractVectorField, value::AbstractVector)
+    length(value) == 3 || throw(ArgumentError("initialise!: a vector field takes 3 components, got $value"))
+    foreach(initialise!, (v.x, v.y, v.z), value)
+    wrote!(v)
 end
-
-function initialise!(s::AbstractScalarField, value::Number)
-    s_type = eltype(s.values)
-    if s_type <: Number
-        s.values .= convert(s_type, value)
-    else
-        throw("ScalarFields should be initialised with numbers. The value provided is of type $(typeof(value))")
-    end
-    nothing
-end
-
-function initialise!(v::FaceVectorField, value::AbstractVector)
-    @assert length(value) == 3 "Vectors should have 3 components"
-    initialise!(v.x, value[1])
-    initialise!(v.y, value[2])
-    initialise!(v.z, value[3])
-    nothing
-end
+initialise!(s::AbstractScalarField, value::Number) = (s.values .= convert(eltype(s.values), value); wrote!(s))
 
 # the function `f(x, y, z)` evaluated at the cell centres of `mesh`
 function initialise!(mesh::AbstractMesh, φ::Union{ScalarField,VectorField}, func::Func) where Func<:Function
@@ -423,7 +399,7 @@ function initialise!(mesh::AbstractMesh, φ::Union{ScalarField,VectorField}, fun
         @inbounds c = cells[i].centre
         @inbounds φ[i] = func(c[1], c[2], c[3])
     end
-    nothing
+    wrote!(φ)
 end
 
 # NEW SECTION: ghost exchange

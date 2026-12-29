@@ -27,11 +27,11 @@ function quantity_of(r::Region, d::Equations.TractionDescription)
 end
 # a field of the present values of a formula of names
 values_of(r::Region, x) = refresh_reads!(r, apply((; region=r), stored, quantity_of(r, x)))
-quantity_of(r::Region, p::Pointwise) = Fields._named(p) ? Fields.resolve(φ -> quantity_of(r, φ), p) : p
+quantity_of(r::Region, p::Formula) = Fields._named(p) ? Fields.resolve(φ -> quantity_of(r, φ), p) : p
 
 # what an integral is given, current: in the cells, or at the faces by the conditions of each field
-Calculate.in_cells(r::Region, φ::Union{Symbol,Pointwise}) = (x = quantity_of(r, φ); of_faces(x) && throw(ArgumentError("an integral over the cells reads a face field")); refresh_reads!(r, x))
-Calculate.on_faces(r::Region, φ::Union{Symbol,Pointwise,ScalarField,VectorField}) = refresh_reads!(r, at_faces(r, quantity_of(r, φ)))
+Calculate.in_cells(r::Region, φ::Union{Symbol,Formula}) = (x = quantity_of(r, φ); of_faces(x) && throw(ArgumentError("an integral over the cells reads a face field")); refresh_reads!(r, x))
+Calculate.on_faces(r::Region, φ::Union{Symbol,Formula,ScalarField,VectorField}) = refresh_reads!(r, at_faces(r, quantity_of(r, φ)))
 
 """
     at_nodes(φ)
@@ -70,9 +70,9 @@ apply(self, ::typeof(Calculate.value_in), φ, i) = (φ = _done(φ); RECORDING[] 
 # the number now of a value of a component or of a formula of such values
 number(x) = x
 number(x::Union{NamedValue,Live}) = x[]
-number(x::Union{Pointwise,ConstantScalar,ConstantVector}) = x[1]
+number(x::Union{Formula,ConstantScalar,ConstantVector}) = x[1]
 number(x::Broadcast.Broadcasted) = number(_done(x))
-Simulate.port_value(x::Union{Live,Pointwise}) = number(x)
+Simulate.port_value(x::Union{Live,Formula}) = number(x)
 store!(self, v::NamedValue, x) = (RECORDING[] || ModelFramework.set!(v, number(_done(x))); v)
 store!(self, v::Live{<:NamedValue}, x) = store!(self, v.source, x)
 

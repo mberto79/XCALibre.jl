@@ -196,11 +196,11 @@ if TB.name === :cpu
         sim = start_run!(Simulation(model, config; kw...))
         ρ0 = Array(sim[:rho].values)
         step!(sim)
-        divF = Div(sim[:mdotf]; mesh=model.domain)
-        div!(divF)
+        divF = ScalarField(model.domain)
+        div!(divF, sim[:mdotf], model.domain)
         dρdt = (Array(sim[:rho].values) .- ρ0) ./ 1e-4
         mixture && @test maximum(abs, dρdt) > 1 # they settle
-        @test maximum(abs, dρdt .+ Array(divF.result.values)) < 1e-9*2500/1e-4
+        @test maximum(abs, dρdt .+ Array(divF.values)) < 1e-9*2500/1e-4
         @test maximum(abs, Array(sim[:U].x.values) .- 1) < 1e-10
         finish!(sim)
     end
@@ -245,8 +245,8 @@ end
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         sim = bound((model, config, kw))
         @test all((:k, :omega)) do n
-            g, raw = only(solved(sim, n).gradients), XCALibre.Maths.gradient(sim.region, sim[n]; limited=false)
-            g !== raw && g.raw === raw
+            raw, g = solved(sim, n).gradients # diffusion reads the raw one
+            raw === XCALibre.Maths.gradient(sim.region, sim[n]; limited=false) && g !== raw && g.raw === raw
         end
     end
 
@@ -578,9 +578,9 @@ end
     model = Physics(model.flow, model.material, model.turbulence, model.energy, (continuity=(S,),),
         model.models, model.domain)
     sim = run!(Simulation(model, config; kw...))
-    d = Div(sim[:phif]; mesh=model.domain)
-    div!(d)
-    @test maximum(abs, host_cells(TB, model.domain, d.result) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
+    d = ScalarField(model.domain)
+    div!(d, sim[:phif], model.domain)
+    @test maximum(abs, host_cells(TB, model.domain, d) .- [S(x, 0.0) for x ∈ mesh.cells.centre]) < 1e-10
 end
 
 struct Generation <: AbstractSource end

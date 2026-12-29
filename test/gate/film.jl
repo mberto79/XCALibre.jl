@@ -172,9 +172,9 @@ if TB.name === :cpu
         of_cells(φ) = host_cells(TB, model.domain, φ)
         h₀ = of_cells(sim[:h])
         cd(() -> run!(sim), mktempdir())
-        ∇F = XCALibre.Calculate.Div(sim[:film_flux]; mesh=XCALibre.Simulate.mesh(sim.region)); div!(∇F)
+        divF = ScalarField(XCALibre.Simulate.mesh(sim.region)); div!(divF, sim[:film_flux], XCALibre.Simulate.mesh(sim.region))
         rate = (of_cells(sim[:h]) .- h₀)./1e-4
-        @test maximum(abs, rate .+ of_cells(∇F.result)) < 1e-9*maximum(abs, rate) # the solves are to 1e-8
+        @test maximum(abs, rate .+ of_cells(divF)) < 1e-9*maximum(abs, rate) # the solves are to 1e-8
     end
 
     # inclined plate, h and U fixed at the inlet, σ = 0: main fef95b73 gave max|Δh|/h_N = 1.06e-3, max|ΔUx|/U_N = 5.5e-4

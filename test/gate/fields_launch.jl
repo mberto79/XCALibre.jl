@@ -165,6 +165,19 @@ if TB.name === :cpu
         end
         @test launch_settings(CPU(), 64) == LaunchSettings(64, LaunchSettings().gpu, false)
         @test LAUNCH[] == LaunchSettings()
+        # a loop that fails in one thread has ended in the others when it returns
+        b.values .= 0
+        with(LAUNCH => LaunchSettings(cpu=1)) do
+            @test_throws Exception foreach_cell(b) do i
+                i == 1 && error("stop")
+                until = time_ns() + 50_000
+                while time_ns() < until end
+                b[i] = i
+            end
+        end
+        kept = copy(b.values)
+        sleep(0.02)
+        @test b.values == kept
     end
 
     @testset "capture check" begin

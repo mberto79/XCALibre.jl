@@ -28,7 +28,7 @@ equations with their time derivatives. `update()` runs before each evaluation of
     system = System(u_eqn, p_eqn)
     newton!(system) do
         grad!(∇p)
-        div!(div_u)
+        div!(div_u, flux_u, mesh)
     end
 
 Coefficients given as functions (`Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)`) and the terms marked `Implicit` or `Explicit` on another unknown

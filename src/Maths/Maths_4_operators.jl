@@ -20,7 +20,7 @@ end
 function gradient(r, φ; limited=true)
     get(r.fields, something(_name(r, φ), :none), nothing) !== φ ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin
         g = bind!(Bindings(r), grad(φ; limited))
-        isnothing(maker(g.result)) && made_by!(g, r, g.result, φ, g.bcs, g.raw)
+        isnothing(maker(g.result)) && made_by!(g, r, g.result, φ, g.bcs)
         g
     end
 end
@@ -31,7 +31,7 @@ function _gradient(r, φ, s, limited, cells_only=false)
         made_by!(g, r, g.result, f)
         return g
     end
-    bcs = cells_only ? CellsOnly() : φ isa Pointwise ? at_faces(r, φ) : something(conditions(r, φ), ())
+    bcs = cells_only ? CellsOnly() : φ isa Formula ? at_faces(r, φ) : something(conditions(r, φ), ())
     g = Grad(φ; region=r, scheme=s.gradient, limiter=limited ? s.limiter : NoLimiter(), bcs)
     made_by!(g, r, g.result, φ, bcs)
     g
@@ -51,14 +51,14 @@ function _normal_gradient(r, φ, like)
     _cached(r, :normal_gradient, φ, like) do
         J = two_cells(r, φ)
         s = schemes_of(r, like).laplacian
-        _over_area(r, NormalGradient(s isa Corrected ? corrected(_with_jump(gradient(r, φ), J)) : J; region=r, bcs=something(_patch_conditions(r, φ), ())))
+        _over_area(r, NormalGradient(s isa Corrected ? corrected(_with_jump(gradient(r, φ; limited=false), J)) : J; region=r, bcs=something(_patch_conditions(r, φ), ())))
     end
 end
-_over_area(r, g) = Pointwise(/, g, mesh(r).faces.area)
+_over_area(r, g) = Formula(/, g, mesh(r).faces.area)
 _patch_conditions(r, φ) = (b = conditions(r, φ); b isa Tuple ? b : ())
 # the jump of φ between two cells, and from the cell to the boundary value
-two_cells(r, φ::Union{ScalarField,VectorField}) = FaceJump(φ, _patches_of(at_faces(r, φ)))
-two_cells(r, φ::Pointwise) = FaceJump(φ, at_faces(r, φ))
+two_cells(r, φ::Union{ScalarField,VectorField}) = FaceJump(φ, _patches_of(at_faces(r, φ)); laws=PatchLaws(conditions(r, φ), r.clock))
+two_cells(r, φ::Formula) = FaceJump(φ, at_faces(r, φ))
 _patches_of(x::AtFaces) = x.boundary
 _patches_of(x) = x
 # a correction by the gradient ∇φ beside the jump J
@@ -124,7 +124,7 @@ _outer_values(φ, x::AbstractField) = x
 # `given`: a value for every boundary face
 function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
     _cached(r, :at_faces, φ, scheme, ϕ, given) do
-        φ isa Pointwise || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
+        φ isa Formula || isnothing(given) && return _at_faces(r, φ, scheme, ϕ)
         m, b = mesh(r), isnothing(given) ? at_faces(r, φ) : given
         φb = _patch_store(like(r, φ), m, length(m.boundary_cellsID))
         made_by!(() -> _fill_patches!(m, φb, φ, b, r.clock.time, scheme, ϕ), r, φb, φ, b, ϕ, scheme)
@@ -142,10 +142,10 @@ traction
 function apply(self, ::typeof(traction), τ::Operator)
     r, U = self.region, τ.phi
     F = _cached(r, :traction, τ) do
-        ∇U = gradient(r, U)
+        ∇U = gradient(r, U; limited=false)
         Calculate.StressFlux(Equations.bind_term(τ, schemes_of(r, U), r, ∇U), ∇U)
     end
-    Pointwise(/, F, mesh(r).faces.area)
+    Formula(/, F, mesh(r).faces.area)
 end
 
 # NEW SECTION: fluxes and divergences
@@ -165,9 +165,9 @@ function apply(self, ::typeof(flux), x)
     isnothing(ϕH) || return ϕH
     (; area, normal) = mesh(r).faces
     v = at_faces(r, x)
-    value_like(v) isa Number && return Pointwise(*, v, area)
+    value_like(v) isa Number && return Formula(*, v, area)
     frame = _name(r, x) === :U ? Simulate.frame_flux(r) : nothing
-    isnothing(frame) ? Pointwise(_through, v, area, normal) : Pointwise(_through, v, area, normal, frame)
+    isnothing(frame) ? Formula(_through, v, area, normal) : Formula(_through, v, area, normal, frame)
 end
 @inline _through(u, A, n) = u⋅(A*n)
 @inline _through(u, A, n, moving) = u⋅(A*n) - moving
@@ -178,15 +178,25 @@ end
 The divergence `Σ_f ϕ_f/V` of what crosses each face out of the cell, a number or a vector (a force): that of a velocity is `div(flux(U))`.
 """
 div
-function apply(self, ::typeof(div), ϕ)
-    r, ϕ = self.region, _done(ϕ)
-    x = at_faces(r, ϕ)
-    stored = x isa Union{FaceScalarField,FaceVectorField}
-    sums = Pointwise(identity, x)
-    w = stored ? x : face_work(r, sums, mesh(r)) # each face is read by its two cells
-    d = _cached(() -> Div(w isa FaceVectorField ? Pointwise(identity, w) : w; mesh=mesh(r)), r, :div, ϕ)
-    made_by!(() -> (stored || (w .= sums); div!(d)), r, d.result, x)
+apply(self, ::typeof(div), F) = from_faces(self, :div, F) do divF, F, r
+    div!(divF, F, mesh(r))
 end
+
+"""
+    from_faces(fill!, self, name, F; result=like)
+
+What an operator that sums over the faces of each cell gives: `fill!(result, F, region)` sets a cell field, `result` by default of the kind of `F`, from the values of the
+formula `F` on every face. The field is made once for `F` and filled again when `F` has changed; `F` is evaluated once for each face.
+"""
+function from_faces(fill!::G, self, name, F; result=nothing) where G
+    r, F = self.region, _done(F)
+    x = at_faces(r, F)
+    φ = _cached(() -> something(result, value_like(x) isa Number ? ScalarField : VectorField)(mesh(r)), r, name, F)
+    made_by!(() -> fill!(φ, once_per_face(r, x), r), r, φ, x)
+end
+# each face is read by its two cells: a formula is stored first
+once_per_face(r, x::Union{FaceScalarField,FaceVectorField}) = x
+once_per_face(r, x) = (w = face_work(r, x, mesh(r)); w .= x; w)
 
 """
     reconstruct(F)
@@ -195,15 +205,8 @@ The cell vectors whose components along the normals fit `F` at the faces best.
 """
 reconstruct
 function apply(self, ::typeof(reconstruct), F)
-    r, F = self.region, _done(F)
-    R = _cached(() -> Reconstruction(mesh(r); region=r), r, :reconstruction)
-    u = _cached(() -> VectorField(mesh(r)), r, :reconstructed, F)
-    ϕ = Pointwise(*, at_faces(r, F), mesh(r).faces.area)
-    made_by!(r, u, ϕ) do
-        w = face_work(r, u.x, mesh(r)) # each face is read by its two cells
-        w .= ϕ
-        reconstruct!(R, u, w)
-    end
+    R = _cached(() -> Reconstruction(mesh(self.region); self.region), self.region, :reconstruction)
+    from_faces((u, F, r) -> reconstruct!(R, u, F), self, :reconstruct, apply(self, *, F, OfMesh{:faces}(mesh(self.region).faces.area)); result=VectorField)
 end
 
 # NEW SECTION: what drives a flow beside its pressure
@@ -217,13 +220,13 @@ fixes the flux. `F - normal_gradient(p)` is then zero on every face of a fluid a
 function driving_force end
 function apply(self, ::typeof(driving_force), F, p; head=nothing)
     r, F = self.region, _two_cell_part(_done(F))
-    isnothing(head) || isempty(mesh(r).connections) || (F = Pointwise(-, at_faces(r, F), ShiftStep(_done(head), mesh(r))))
+    isnothing(head) || isempty(mesh(r).connections) || (F = Formula(-, at_faces(r, F), ShiftStep(_done(head), mesh(r))))
     f = _cached(r, :driving_force, F, p) do
         haskey(r.cache, (:normal_gradient, p, p)) && throw(ArgumentError("give driving_force(F, $(_name(r, p))) before the first normal_gradient($(_name(r, p)))"))
         J, bcs = two_cells(r, p), conditions(r, p)
-        f = Pointwise(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock, length(mesh(r).boundary_cellsID)))
+        f = Formula(*, at_faces(r, F), GivenValue(Discretise.unconnected(bcs), mesh(r).faces, r.clock, length(mesh(r).boundary_cellsID)))
         plain = NormalGradient(J; region=r, bcs)
-        Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, mesh(r).faces.area); region=r, scheme=LeastSquares(), bcs)
+        Ψ = Grad(DrivingJump(J, f, mesh(r).face_gDiff, NeighbourCells(mesh(r)), similar(p.values, length(mesh(r).boundary_cellsID))); region=r, scheme=LeastSquares(), bcs)
         made_by!(() -> grad!(Ψ), r, Ψ.result, J, f, conditions(r, p))
         r.cache[(:driving, p)] = Driving(plain, Ψ, schemes_of(r, p).laplacian isa Corrected ? NormalGradient(corrected(GradientOf(J, Ψ)); region=r, bcs) : plain)
         f
@@ -260,17 +263,34 @@ corrected_part(d::Driving) = d.corrected
 _two_cell_part(x) = x
 _two_cell_part(g::NormalGradient{<:Calculate.CorrectedJump}) =
     NormalGradient(g.jump.jump, g.connections, g.faces, g.cells, g.gDiff, g.boundary_cellsID, g.closed)
-_two_cell_part(p::Pointwise) = Pointwise(p.f, map(_two_cell_part, p.fields))
+_two_cell_part(p::Formula) = Formula(p.f, map(_two_cell_part, p.fields))
 # the jump of p less that of the force f along the normal
-struct DrivingJump{J,F,G,A} <: AbstractJump
+struct DrivingJump{J,F,G,A,B} <: AbstractJump
     jump::J
     force::F
     gDiff::G
-    area::A
+    around::A
+    at_boundary::B # its values there: the fit they come from would slow the loop over every cell
 end
 Adapt.@adapt_structure DrivingJump
-@inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*J.force[face.id]*J.area[face.id]/conductance(face, J.gDiff)
-@inline Calculate.boundary_jump(J::DrivingJump, f, P) = boundary_jump(J.jump, f, P) - J.force[f]*J.area[f]/J.gDiff[f]
+@inline Calculate.jump(J::DrivingJump, face) = jump(J.jump, face) - orientation(face)*J.force[face.id]*J.around.faces.area[face.id]/conductance(face, J.gDiff)
+# to the value a condition of the pressure gives with that of its cell, the two together again: zero in a fluid at rest
+@inline Calculate.boundary_jump(J::DrivingJump, f, P) = J.at_boundary[f]
+function Calculate.boundary_jumps!(J::DrivingJump)
+    (; boundary_cells) = J.around
+    foreach_face(f -> J.at_boundary[f] = _fitted_jump(J, f, boundary_cells[f]), J.at_boundary)
+end
+@inline function _fitted_jump(J::DrivingJump, f, P)
+    (; jump, force, gDiff, around) = J
+    face = Discretise.BoundaryFace(around.faces, f, P, nothing)
+    φP, F = jump.field[P], force[f]*face.area/gDiff[f]
+    Δ, α = something(Calculate.at_law((bc, r, here) -> (Discretise.face_value(bc, r, φP, here) - φP - F, something(Discretise.share(bc, r, here), zero(φP))), jump.laws, face),
+        (boundary_jump(jump, f, P) - F, zero(φP)))
+    # not in the function of the condition: the force that the fit reads asks for the conditions too
+    Δ + α*Discretise.step_to_foot(α, around.foot, there -> Calculate.jump(J, there), Δ, face, around)
+end
+@inline Calculate.jump_flux(face::Discretise.BoundaryFace, J::DrivingJump, gDiff) = Calculate.jump_flux(face, J.jump, gDiff) - J.force[face.index]*face.area
+@inline Calculate.corrected_flux(face, J::DrivingJump, ∇, gDiff) = Calculate.corrected_flux(face, J.jump, ∇, gDiff) - J.force[face.index]*face.area
 Calculate.refresh!((; jump)::DrivingJump) = current!(maker(jump.boundary)) # after a pass of the pressure
 Calculate.read_ghosts!(mesh, J::DrivingJump) = (read_ghosts!(mesh, J.jump); read_ghosts!(mesh, J.force))
 # what h, a formula of the position, steps by over the shift of a connection, per distance; zero on every other face

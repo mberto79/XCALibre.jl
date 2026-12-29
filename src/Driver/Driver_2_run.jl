@@ -95,7 +95,7 @@ Base.propertynames(l::RunLogs) = keys(getfield(l, :logs))
 
 # a field of a region, of a monitor (`U_mean`) or restart data; a bare name is that of the one region that has it
 Base.getindex(sim::Simulation, name::Symbol) = _field(find_run(r -> !isnothing(lookup(r, name)), sim, name).region, name)
-Base.getindex(sim::Simulation, x::Union{Pointwise,Equations.GradDescription}) = (changed_by_hand!(sim.region); Maths.values_of(sim.region, x)) # a formula of names
+Base.getindex(sim::Simulation, x::Union{Formula,Equations.GradDescription}) = (changed_by_hand!(sim.region); Maths.values_of(sim.region, x)) # a formula of names
 Base.getindex(sim::Simulation, (region, name)::Pair{Symbol,Symbol}) = _field(@something(find_component(sim, region), find_run(sim, region)).region, name)
 function _field(r, name)
     f = lookup(r, name)
@@ -133,7 +133,7 @@ of_region(has, sim, x) = find_run(r -> has(r, x), sim, x).region, x
 has_field(r, x) = all(n -> n ∈ Equations.GEOMETRY || !isnothing(lookup(r, n)), _symbols(x))
 has_patch(r, x) = (names = [b.name for b ∈ _boundaries(mesh(r))]; all(∈(names), _symbols(x)))
 _symbols(x::Symbol) = (x,)
-_symbols(x::Pointwise) = field_names(x)
+_symbols(x::Formula) = field_names(x)
 _symbols(x::Union{Tuple,AbstractVector}) = Iterators.flatten(map(_symbols, x))
 _symbols(x) = ()
 

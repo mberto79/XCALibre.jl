@@ -59,8 +59,9 @@ default_schemes(::Godunov) = (p=Schemes(),) # of the gradients that the reconstr
     law = once(PerfectGas, value_type(U), material)
     g = isnothing(gravity) ? nothing : once(checked_gravity, mesh(self.region), gravity)
     limited = !isempty(requires(reconstruction)) # it reads ∇ρ and ∇p, with the schemes of p
-    gas = (; rho, U, p, T, Uf, gradRho=limited ? grad(rho; like=p) : nothing, gradU=grad(U), gradP=limited ? grad(p) : nothing, gradT=grad(T), law, gravity=g, centre)
-    F, Fᵥ = InviscidFlux(flux, gas), ViscousFlux(at_faces(rho*(nu + nut)), kappaf, gas)
+    gas = (; rho, U, p, T, Uf, gradRho=limited ? grad(rho; like=p) : nothing, gradU=grad(U), gradP=limited ? grad(p) : nothing, law, gravity=g, centre)
+    viscous = (; gas..., gradU=grad(U; limited=false), gradT=grad(T; limited=false))
+    F, Fᵥ = InviscidFlux(flux, gas), ViscousFlux(at_faces(rho*(nu + nut)), kappaf, viscous)
     S = isnothing(g) ? 0 : Source((; rhoU=rho*g, rhoE=rho*(U ⋅ g)))
     W = StateField((; rho, rhoU, rhoE))
     Time(W) + Divergence(F, W; scheme=reconstruction) - Divergence(Fᵥ, W) == S

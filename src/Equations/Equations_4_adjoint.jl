@@ -84,7 +84,7 @@ function Base.getproperty(w::FieldsAt, name::Symbol)
         adapt(CPU(), φ)
     end
     φ isa ConstantScalar && return φ.values
-    at = φ isa Union{FaceScalarField,FaceVectorField} || φ isa Pointwise && !_in_cells(φ) ? getfield(w, :face) : getfield(w, :cell)
+    at = φ isa Union{FaceScalarField,FaceVectorField} || φ isa Formula && !_in_cells(φ) ? getfield(w, :face) : getfield(w, :cell)
     isnothing(at) && throw(ArgumentError("the objective reads the face field `$name` in a cell"))
     φ[at]
 end

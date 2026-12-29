@@ -44,12 +44,12 @@ function SaddlePoint(r, U_eqn, p, ϕ, force; memory, restart)
     isone(relax) || throw(ArgumentError("the pressure solved together with the velocity takes no relaxation: give `solvers.p` a `relax` of 1, not $relax"))
     m = elimination(r, U_eqn, ϕ; memory)
     driving = get(r.cache, (:driving, p), nothing)
-    ∇p = isnothing(driving) ? gradient(r, p) : driving.gradient
+    ∇p = isnothing(driving) ? gradient(r, p; limited=false) : driving.gradient
     ṁ = FaceScalarField(mesh)
-    div_ṁ = Div(ṁ; mesh)
+    div_ṁ = ScalarField(mesh)
     pressure = -Laplacian(m.rf, p)
-    force === false || (pressure += FaceFlux(Pointwise((r, b, A) -> r*b*A, m.rf, force, mesh.faces.area), p))
-    p_eqn = Equation(pressure == -Source(div_ṁ.result); region=r, relaxation=nothing, grad=∇p, preconditioner=Own())
+    force === false || (pressure += FaceFlux(Formula((r, b, A) -> r*b*A, m.rf, force, mesh.faces.area), p))
+    p_eqn = Equation(pressure == -Source(div_ṁ); region=r, relaxation=nothing, grad=∇p, preconditioner=Own())
     _keep_current!(r, p_eqn, pressure == 0; explicit=true)
     krylov = FlexibleGCR(p.values, n_owned_cells(mesh)*(length(U_eqn.stats) + 1), restart)
     SaddlePoint(U_eqn, p_eqn, m, ∇p, div_ṁ, AssembledSystem(U_eqn), AssembledSystem(p_eqn), ṁ, zero(U), zero(U), zero(U), zero(p), zero(p),
@@ -110,15 +110,15 @@ function assemble_residual!(s, reference)
     eliminate!(m)
     momentum_flux!(s)
     add_old_flux!(ṁ, m)
-    div!(div_ṁ)
+    div!(div_ṁ, ṁ, _mesh(s))
     continuity = assemble!(L; reference)
     add_flux!(ṁ, p_eqn)
-    div!(div_ṁ)
+    div!(div_ṁ, ṁ, _mesh(s))
     product!(AU, A, _velocity(s))
     AU .= rhs(U_eqn) .- AU
-    div_ṁ.result .*= -1 .* _volume(s)
+    div_ṁ .*= -1 .* _volume(s)
     foreach((w, d) -> (@. w = inv(sqrt(abs(d)))), columns(s.weight, s), pair(s, A.diagonal, L.diagonal))
-    weighted!(krylov.r, s, AU, div_ṁ.result)
+    weighted!(krylov.r, s, AU, div_ṁ)
     momentum, continuity
 end
 _volume(s) = _mesh(s).cell_volume
@@ -131,11 +131,11 @@ function apply_operator!(q, s)
     (; p_eqn, A, AU, ∇p, ṁ, div_ṁ) = s
     momentum_flux!(s)
     add_flux!(ṁ, p_eqn)
-    div!(div_ṁ)
-    div_ṁ.result .*= _volume(s)
+    div!(div_ṁ, ṁ, _mesh(s))
+    div_ṁ .*= _volume(s)
     product!(AU, A, _velocity(s))
     AU .+= _volume(s) .* ∇p.result
-    weighted!(q, s, AU, div_ṁ.result)
+    weighted!(q, s, AU, div_ṁ)
 end
 
 # at U = 0 and p = 0: what the values of the conditions and the force beside ∇p add
@@ -143,8 +143,8 @@ function boundary_part!(s, seen)
     (; m, ∇p, ∇p⁰, ṁ, div_ṁ, div⁰) = s
     foreach(a -> fill!(a, 0), arrays((_velocity(s), _pressure(s), m.H)))
     flux!(ṁ, m.Hf)
-    div!(div_ṁ)
-    div⁰ .= div_ṁ.result
+    div!(div_ṁ, ṁ, _mesh(s))
+    div⁰ .= div_ṁ
     pressure_gradient!(s, seen)
     ∇p⁰ .= ∇p.result
     apply_operator!(s.K⁰, s)
@@ -185,9 +185,9 @@ end
 function volume_divergence!(s)
     (; m, ṁ, div_ṁ, div⁰) = s
     flux!(ṁ, m.Hf)
-    div!(div_ṁ)
-    div_ṁ.result .= _volume(s) .* (div_ṁ.result .- div⁰)
-    div_ṁ.result.values
+    div!(div_ṁ, ṁ, _mesh(s))
+    div_ṁ .= _volume(s) .* (div_ṁ .- div⁰)
+    div_ṁ.values
 end
 
 # NEW SECTION: the unknowns as one vector

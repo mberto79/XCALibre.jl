@@ -60,8 +60,13 @@ _leaves(x) = x
 # whether the ghost cells of what is read hold the values of their owners
 ghosts_current(x) = (t = track(x); isnothing(t) || t.ghosts)
 ghosts_current(bc::Broadcast.Broadcasted) = all(ghosts_current, bc.args)
-ghosts_current(p::Pointwise) = all(ghosts_current, p.fields)
+ghosts_current(p::Formula) = all(ghosts_current, p.fields)
 ghosts_current(W::StateField) = all(ghosts_current, values(W.fields))
+# an operation at the faces gives the ghost cells of what it reads their owners' values (a divergence fills owned cells only)
+read_ghosts!(mesh, φ::AbstractField) = ghosts_current(φ) || exchange!(mesh, φ)
+read_ghosts!(mesh, p::Formula) = foreach(a -> read_ghosts!(mesh, a), p.fields)
+read_ghosts!(mesh, xs::Tuple) = foreach(x -> read_ghosts!(mesh, x), xs)
+read_ghosts!(mesh, x) = nothing
 
 _check_lengths(n, x::Union{Number,Uniform,UniformType}) = nothing
 _check_lengths(n, x::Union{ConstantScalar,ConstantVector}) = nothing

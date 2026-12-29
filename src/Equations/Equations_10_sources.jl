@@ -45,9 +45,9 @@ function bind_source(s::AbstractSource, region, φ, N, owner)
     bind_source(LinearSource((given isa Tuple ? given : (given, 0))..., hasproperty(s, :group) ? s.group : nothing), region, φ, N, owner, nameof(typeof(s)))
 end
 function source_of end
-bind_source(formula::Pointwise, region, φ, N, owner) = bind_source(LinearSource(formula, 0), region, φ, N, owner)
+bind_source(formula::Formula, region, φ, N, owner) = bind_source(LinearSource(formula, 0), region, φ, N, owner)
 bind_source(c::Union{ConstantScalar,ConstantVector}, region, φ, N, owner) = bind_source(c[1], region, φ, N, owner)
-bind_source(f::Function, region, φ, N, owner) = bind_source(LinearSource(Pointwise(f, (quantity_of(region, :centre), quantity_of(region, :time))), 0), region, φ, N, owner, :f)
+bind_source(f::Function, region, φ, N, owner) = bind_source(LinearSource(Formula(f, (quantity_of(region, :centre), quantity_of(region, :time))), 0), region, φ, N, owner, :f)
 bind_source(s::AbstractSourceTerm, region, φ, N, owner) = s
 bind_source(c::Union{Number,NTuple{3,Number},StaticVector{3}}, region, φ, N, owner) = _uniform_source(φ, Source(c), region_mesh(region))
 _uniform_source(φ, s, mesh) = in_precision(float_type(mesh), s)
@@ -66,7 +66,7 @@ end
 bind_sources(::Nothing, name, φ, N) = ()
 
 scoped_name(owner, x::Number) = x
-scoped_name(owner, p::Pointwise) = Pointwise(p.f, map(φ -> scoped_name(owner, φ), p.fields))
+scoped_name(owner, p::Formula) = Formula(p.f, map(φ -> scoped_name(owner, φ), p.fields))
 scoped_name(owner, φ::FieldName) = FieldName(scoped_name(owner, φ.name))
 scoped_name(owner, φ::AbstractField) = φ
 scoped_name(owner, d::GradDescription{Symbol}) = GradDescription(scoped_name(owner, d.field), d.limited)

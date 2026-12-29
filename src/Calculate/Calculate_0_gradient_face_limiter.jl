@@ -14,15 +14,13 @@ the other way.
 struct FaceBased <: GradientLimiter end
 FaceBased(::AbstractMesh) = throw(Removed08("FaceBased(mesh)", "give `FaceBased()`: limiters take no mesh"))
 
-limiter_work(::FaceBased, φ) = zero(first(parts(φ)))
-
-function limit!(::FaceBased, ∇φ, φ, λ)
-    (; mesh, result) = ∇φ
-    neighbour_sum!(λ, mesh; op=min, init=one) do d, i, j
-        δ = reconstruct(result[i], d)
-        _face_factor(δ⋅δ, δ⋅(φ[j] - φ[i]))
+@inline function limited(::FaceBased, G, i, φ, around)
+    φP = φ[i]
+    λ = fold_neighbours(one(first(φP)), i, around) do λ, d, j
+        δ = reconstruct(G, d)
+        min(λ, _face_factor(δ⋅δ, δ⋅(φ[j] - φP)))
     end
-    scale_gradient!(result, λ, mesh)
+    λ*G
 end
 
 # δ and Δ: the extrapolated change and the difference across the face, both times δ

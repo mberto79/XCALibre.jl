@@ -79,9 +79,18 @@ end
         AP, BP = _sum_terms(z, z, BC, r, terms, face, component)
         nzval[diag_nz[cellID]] += AP
         b[cellID] += BP
+        _store_corrections!(terms, BC, r, face)
     end
     nothing
 end
+# the non-orthogonal correction of a pressure equation, kept per face for the flux it gives, as between two cells
+@inline _store_corrections!(::Tuple{}, bc, r, face) = nothing
+@inline _store_corrections!(terms::Tuple, bc, r, face) = (_store_parts!(first(terms), bc, r, face); _store_corrections!(Base.tail(terms), bc, r, face))
+@inline _store_parts!(t, bc, r, face) = nothing
+@inline _store_parts!(t::Operator{<:Any,<:Any,<:Any,<:Laplacian}, bc, r, face) = _each(p -> _store_part!(p, t, bc, r, face), something(t.grad, ()))
+@inline _store_part!(p, t, bc, r, face) = nothing
+@inline _store_part!(::NonOrthogonal{<:Any,Nothing}, t, bc, r, face) = nothing
+@inline _store_part!(p::NonOrthogonal, t, bc, r, face) = (@inbounds p.store[face.index] = something(explicit_flux(p, t, bc, r, face), zero(face.area)); nothing)
 
 @inline _sum_terms(AP, BP, BC, r, ::Tuple{}, face, component) = (AP, BP)
 @inline function _sum_terms(AP, BP, BC, r, terms::Tuple, face, component)

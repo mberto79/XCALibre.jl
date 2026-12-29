@@ -57,8 +57,9 @@ function _run_chunks(g::G, lo, hi, off) where G
     try
         g(lo)
     finally
-        foreach(wait, tasks)
+        foreach(Base._wait, tasks) # all of them, also when one has failed
     end
+    foreach(wait, tasks)
 end
 
 _sticky(f, tid) = begin

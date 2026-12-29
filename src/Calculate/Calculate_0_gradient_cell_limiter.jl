@@ -1,7 +1,7 @@
 # Cell-based gradient limiters (Barth-Jespersen family): one factor in [0,1] per cell and component, the minimum over
 # its faces of a ratio keeping the extrapolated face value within the min/max of the cell and its neighbours.
 
-export limit!, limiter_ratio, limiter_work
+export limit!, limited, limiter_ratio
 export CellBased
 
 """
@@ -22,48 +22,37 @@ end
 Adapt.adapt_structure(to, l::CellBased) = (level = adapt(to, l.level); CellBased{typeof(level)}(level))
 
 """
-    limit!(limiter::GradientLimiter, ∇φ::Grad, φ, work)
+    limited(limiter::GradientLimiter, G, i, φ, around)
 
-Limits the gradient `∇φ` of `φ` in place and exchanges it in parallel runs. `work` is what
-`limiter_work(limiter, φ)` returned. A limiter of the neighbour min/max kind implements `limiter_ratio`
-only and inherits this pass; others (`FaceBased`, `MFaceBased`) implement `limit!` itself.
+The gradient `G` of `φ` in cell `i`, limited. A limiter that scales `G` by the smallest factor any face asks for within the largest and smallest value of the cells
+around needs [`limiter_ratio`](@ref) only; another has a method of its own, with `fold_neighbours` over the cells `around`.
 """
-limit!(::NoLimiter, ∇φ, φ, work) = nothing
-function limit!(lim::GradientLimiter, ∇φ, φ, (hi, lo, λ))
-    (; mesh, result) = ∇φ
-    (; cells) = mesh
-    foreach(x -> x .= φ, (hi, lo))
-    neighbour_sum!((d, i, j) -> (φ[j], φ[j]), (hi, lo), mesh; op=(_max, _min), init=identity)
-    dims = Val(_mesh_dim(mesh))
-    neighbour_sum!(λ, mesh; op=_min, init=_one) do d, i, j
-        cell = LimiterCell(cells.volume[i], dims)
-        map((Δmax, Δmin, Δface, x) -> limiter_ratio(lim, Δmax, Δmin, Δface, cell, x), hi[i] - φ[i], lo[i] - φ[i], reconstruct(result[i], d), φ[i])
+@inline function limited(lim::GradientLimiter, G, i, φ, around)
+    φP, cell = φ[i], LimiterCell(around.cells.volume[i], dimensions(around))
+    hi, lo = fold_neighbours(((hi, lo), d, j) -> (φN = φ[j]; (max.(hi, φN), min.(lo, φN))), (φP, φP), i, around)
+    λ = fold_neighbours(one.(φP), i, around) do λ, d, j
+        min.(λ, map((Δmax, Δmin, Δface, x) -> limiter_ratio(lim, Δmax, Δmin, Δface, cell, x), hi - φP, lo - φP, reconstruct(G, d), φP))
     end
-    scale_gradient!(result, λ, mesh)
+    λ .* G
 end
-_max(a, b) = max.(a, b)
-_min(a, b) = min.(a, b)
-_one(a) = one.(a)
-
-# each component's gradient times its factor; a ghost's face list is partial, so it takes its owner's gradient
-function scale_gradient!(∇φ, λ, mesh)
-    foreach_cell(i -> ∇φ[i] = λ[i] .* ∇φ[i], ∇φ)
-    exchange!(mesh, ∇φ)
-end
+@inline limited(::NoLimiter, G, i, φ, around) = G
 
 """
-    limiter_work(limiter::GradientLimiter, φ)
+    limit!(limiter, ∇φ::Grad, φ)
 
-Work fields that `limit!(limiter, ...)` needs for a field like `φ`, made when the gradient is bound: by default the
-largest and smallest neighbour value and the factor of a limiter of the neighbour min/max kind.
+Sets `∇φ.result` to the limited values of `∇φ`, or of its raw gradient, with the bounds of `φ`; the ghost cells take those of their owners.
 """
-limiter_work(::GradientLimiter, φ) = (zero(φ), zero(φ), zero(φ))
+function limit!(lim, ∇φ, φ)
+    (; mesh, result), G, around = ∇φ, unlimited(∇φ), Around(∇φ.mesh)
+    lim isa NoLimiter && G === result && return nothing
+    foreach_cell(i -> result[i] = (@inline limited(lim, G[i], i, φ, around)), result)
+    exchange!(mesh, result) # the faces of a ghost cell are not all here
+end
 
 """
     limiter_ratio(limiter::GradientLimiter, Δmax, Δmin, Δface, cell)
 
-The limiting factor one face asks of its cell, for limiters that inherit the neighbour min/max pass of
-`limit!`. `Δmax` and `Δmin` are the largest and smallest neighbour value minus the cell value, `Δface` the
+The limiting factor one face asks of its cell, for limiters that take [`limited`](@ref) as it is. `Δmax` and `Δmin` are the largest and smallest neighbour value minus the cell value, `Δface` the
 change extrapolated from the cell centre to the face centre with the unlimited gradient (non-zero), and `cell`
 gives `cell.volume` and `cell.h`, the cell length scale (cube root of the volume, square root of the area on 2D
 meshes). The cell keeps the smallest factor over its faces, and at most 1.

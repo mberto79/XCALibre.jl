@@ -27,8 +27,8 @@ using XCALibre.Maths
 import XCALibre.Maths: geometry, _diffusivity
 using XCALibre.Maths: schemes_of
 using XCALibre.Simulate: old, mesh, declared_view
-using XCALibre.Discretise: at_face, at, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
-import XCALibre.Discretise: specialise, fixes_value, boundary_law, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux, parts_of
+using XCALibre.Discretise: at_foot, at_face, at, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
+import XCALibre.Discretise: foot_gradient, specialise, fixes_value, boundary_law, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux, parts_of
 using XCALibre.TimeIntegration
 using XCALibre.TimeIntegration: Increment
 using XCALibre.Discretise: RobinValue, CrossDiffusion, bounded, inlet_outlet

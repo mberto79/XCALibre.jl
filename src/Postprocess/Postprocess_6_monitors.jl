@@ -147,9 +147,9 @@ struct VolumeIntegral{F<:Tuple,G} <: AbstractMonitor
 end
 @doc (@doc VolumeAverage) VolumeIntegral
 const OfCells = Union{FieldMinMax,VolumeAverage,VolumeIntegral}
-FieldMinMax(fields::Union{Symbol,Pointwise}...; schedule...) = Recorded(FieldMinMax(_each_or_one(fields)); schedule...)
-VolumeAverage(fields::Union{Symbol,Pointwise}...; group=nothing, schedule...) = Recorded(VolumeAverage(_each_or_one(fields), group); schedule...)
-VolumeIntegral(fields::Union{Symbol,Pointwise}...; group=nothing, schedule...) = Recorded(VolumeIntegral(_each_or_one(fields), group); schedule...)
+FieldMinMax(fields::Union{Symbol,Formula}...; schedule...) = Recorded(FieldMinMax(_each_or_one(fields)); schedule...)
+VolumeAverage(fields::Union{Symbol,Formula}...; group=nothing, schedule...) = Recorded(VolumeAverage(_each_or_one(fields), group); schedule...)
+VolumeIntegral(fields::Union{Symbol,Formula}...; group=nothing, schedule...) = Recorded(VolumeIntegral(_each_or_one(fields), group); schedule...)
 _each_or_one(fields) = all(f -> f isa Symbol, fields) || length(fields) == 1 ? fields :
     throw(ArgumentError("a monitor takes names, or one formula: give each formula a monitor of its own"))
 

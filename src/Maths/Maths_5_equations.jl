@@ -3,7 +3,7 @@
 apply(self, K::Type{Time}, args...; from=nothing) = isnothing(from) ? Time(map(_coefficient, args)...) : Incremented(Time(map(_coefficient, args)...), from)
 # ∂f(φ)/∂t of a formula of the unknown alone
 apply(self, ::Type{Time}, x::Broadcast.Broadcasted) = apply(self, Time, _done(x))
-function apply(self, ::Type{Time}, x::Pointwise)
+function apply(self, ::Type{Time}, x::Formula)
     k = findall(φ -> !(φ isa Union{ConstantScalar,Live}), x.fields)
     length(k) == 1 || throw(ArgumentError("`Time(f)` takes a formula of the unknown alone; with a coefficient ρ write `Time(ρ, φ)`"))
     Time(FormulaOf{only(k)}(x.f, x.fields), x.fields[only(k)])
@@ -21,7 +21,7 @@ function apply(self, ::Type{Divergence}, ϕ, φ; with=nothing, kw...)
     isnothing(with) && return Divergence(_flux_of(self.region, ϕ), φ; kw...)
     ϕ = _flux_of(self.region, ϕ)
     term, Kf = _divergence_with(self.region, ϕ, φ, apply(self, stored, with))
-    WithSources(term, -Source(apply(self, div, Pointwise(*, ϕ, Kf))))
+    WithSources(term, -Source(apply(self, div, Formula(*, ϕ, Kf))))
 end
 apply(self, K::Type{Laplacian}, args...; kw...) = _diffusion(self.region, args...; kw...)
 apply(self, K::Type{Si}, S, φ) = Si(_coefficient(S), φ)
@@ -80,12 +80,45 @@ _joined(f, (t, s), (u, q)) = WithSources(f(t, u), _add(f, s, q))
 apply(self, ::typeof(==), a::WithSources, b) = a.terms == (iszero_source(b) ? a.sources : _source(b) + a.sources)
 iszero_source(b) = b isa Number && iszero(b)
 
+# what gives the boundary faces of K carried with φ: the conditions of K; for a formula those of its fields, and from the centre of the cell to the foot of
+# the normal the gradient that its scheme takes, as for φ, so that a uniform φ + K stays one
+_carried_conditions(r, K, x, ϕ, g) = conditions(r, K)
+function _carried_conditions(r, K, x::Formula, ϕ, g)
+    at_centre = _from_cells(r, x, ϕ)
+    isnothing(g) ? at_centre : Formula(+, at_centre, OpenStep(g.K.result, _laws(r, x), mesh(r).faces, mesh(r).boundary_cellsID))
+end
+_from_cells(r, x, ϕ) = at_faces(r, x)
+_from_cells(r, x::Formula, ϕ) = Formula(x.f, map(y -> _from_cells(r, y, ϕ), x.fields))
+_from_cells(r, φ::Union{ScalarField,VectorField}, ϕ) = _scheme_at_faces(r, φ, Upwind(), ϕ)
+_laws(r, x) = ()
+_laws(r, x::Formula) = mapreduce(y -> _laws(r, y), (a, b) -> (a..., b...), x.fields; init=())
+_laws(r, φ::Union{ScalarField,VectorField}) = (b = conditions(r, φ); b isa Tuple ? (PatchLaws(b, r.clock),) : ())
+# ∇K over the offset of a boundary face, where a field of K takes its value there from the cell
+struct OpenStep{G,L,F,C} <: AbstractScalarField
+    gradient::G
+    laws::L
+    faces::F
+    cells::C
+end
+Adapt.@adapt_structure OpenStep
+Base.length(s::OpenStep) = length(s.cells)
+Fields.value_type(s::OpenStep) = value_type(s.gradient)
+Calculate._on_faces(::OpenStep) = true
+Calculate.read_ghosts!(mesh, ::OpenStep) = nothing
+_visit(v, ::OpenStep) = nothing # made with the gradient of φ, which the values of K read
+Base.@propagate_inbounds function Base.getindex(s::OpenStep, f::Integer)
+    face = Discretise.BoundaryFace(s.faces, f, s.cells[f], nothing)
+    _share(s.laws, face)*reconstruct(s.gradient[face.cell], face.offset)
+end
+@inline _share(::Tuple{}, face) = zero(face.delta)
+@inline _share(laws::Tuple, face) = max(something(Calculate.at_law((bc, r, here) -> Discretise.share(bc, r, here), first(laws), face), zero(face.delta)), _share(Base.tail(laws), face))
+
 function _divergence_with(r, ϕ, φ, K)
     s = schemes_of(r, φ)
     g = isempty(Discretise.requires(s.divergence)) ? nothing : _cached(() -> GradientTogether(φ, K, s, conditions(r, φ); region=r), r, :together, φ, K)
     isnothing(g) || made_by!(() -> grad!(g), r, g.φ.result, φ, K, g.φ.bcs)
     Kf = _cached(r, :carried_with, ϕ, φ, K) do
-        FaceView(K, isnothing(g) ? s.divergence : TogetherScheme(s.divergence, g); region=r, bcs=conditions(r, K), flux=ϕ)
+        FaceView(K, isnothing(g) ? s.divergence : TogetherScheme(s.divergence, g); region=r, bcs=_carried_conditions(r, K, formula_of(r, K), ϕ, g), flux=ϕ)
     end
     made_by!(() -> interpolate!(Kf), r, Kf.result, K, ϕ, Kf.bcs, isnothing(g) ? nothing : g.φ.result)
     isnothing(g) ? Divergence(ϕ, φ) : Divergence(s.divergence, ϕ, φ, g.φ.result), Kf.result
@@ -129,7 +162,7 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     driving = get(r.cache, (:driving, φ), nothing)
     increment && (d = Model{length(d.terms),length(d.sources)}(map(t -> Equations._kind(t) === :Time ? Time{TimeIntegration.Increment(r.scheme)}(t.flux, t.phi) : t, d.terms), d.sources))
     pressure = φ isa ScalarField && _elliptic(d) && Equations._carries_continuity(r, _name(r, φ)) || increment
-    g = !(φ isa Union{ScalarField,VectorField}) ? nothing : isnothing(driving) ? gradient(r, φ) : driving.gradient
+    g = !(φ isa Union{ScalarField,VectorField}) ? nothing : isnothing(driving) ? gradient(r, φ; limited=false) : driving.gradient
     options = (; (pressure ? (; relaxation=haskey(kw, :integrator) ? nothing : FieldRelaxation()) : (;))..., (pressure || haskey(kw, :correctors) ? (; grad=g) : (;))...)
     posed = haskey(kw, :integrator) ? d : Model{length(d.terms),length(d.sources)}(map(t -> _kept_coefficient(r, φ, t), d.terms), d.sources)
     e = Equation(posed; region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
@@ -137,7 +170,7 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     e
 end
 function _keep_current!(r, e, d, posed=d; explicit)
-    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(g, r, g.result, g.field, g.bcs, g.raw), e.gradients)
+    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(g, r, g.result, g.field, g.bcs), e.gradients)
     e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
     reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks
     kept = Tuple((k.flux, t.flux) for (k, t) ∈ zip(posed.terms, d.terms) if k.flux !== t.flux)
@@ -282,7 +315,7 @@ _density_at_faces(r, e) = (ρ = e.levels.term; isnothing(ρ) || !(ρ.flux isa Sc
 function _consistent_with(r, p)
     d = get(r.cache, (:driving, p), nothing)
     isnothing(d) || return d.gradient, schemes_of(r, p).laplacian isa Corrected ? corrected(GradientOf(d.gradient.field, d.gradient)) : d.gradient.field
-    g = gradient(r, p)
+    g = gradient(r, p; limited=false)
     J = two_cells(r, p)
     g, schemes_of(r, p).laplacian isa Corrected ? corrected(GradientOf(J, g)) : J
 end

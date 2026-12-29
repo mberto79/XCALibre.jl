@@ -22,7 +22,7 @@ function gradient(tb, mesh, init, bc; scheme=LeastSquares(), limiter=NoLimiter()
     initialise!(m, phi, init)
     bcs = bind_patches((phi=patch_bcs(mesh, bc),), m).phi
     r = Grad(phi; mesh=m, scheme, bcs)
-    g = Grad(phi; mesh=m, scheme, limiter, bcs, raw=r) # limits a copy of r
+    g = Grad(phi; mesh=m, scheme, limiter, bcs, raw=r) # beside r
     set === nothing ? (grad!(r); grad!(g)) : (initialise!(m, r.result, set); initialise!(m, g.result, set); limit!(g)) # set: by hand
     host_cells(tb, m, r.result), host_cells(tb, m, g.result)
 end
@@ -40,6 +40,13 @@ swave(x, y, z) = sin(x/90)*cos(y/130)
 tiny(x, y, z) = x < 20 && y < 20 ? 1e-170 : 0.0 # 10 eps(φ) guard sub-normal at the corner cell
 const LQUAD = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0))
 const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:tri)
+
+# a limiter of a user: the factor of one face
+struct Smooth <: GradientLimiter end
+@inline function XCALibre.limiter_ratio(::Smooth, Δmax, Δmin, Δface, cell)
+    y = (Δface > 0 ? Δmax : Δmin)/Δface
+    y < 1.5 ? y - 4*y^3/27 : one(y)
+end
 
 @testset "gradients" begin
     @testset "LeastSquares exact on linear fields: $name" for (name, mesh, f, face) ∈ (
@@ -75,7 +82,7 @@ const LTRI = test_mesh_2d(40, 40; lengths=(1000.0, 1000.0), jitter=0.2, cells=:t
             grad!(∇φ)
             host_cells(tb, m, ∇φ.result)
         end
-        @test on_backend(tb -> fit(tb, ()); rtol=1e-10) ≈ fit(SERIAL, Zerogradient)
+        @test on_backend(tb -> fit(tb, ()); rtol=1e-10) ≈ fit(SERIAL, Extrapolated)
         @test cellerror(QUAD, on_backend(tb -> fit(tb, XCALibre.Calculate.CellsOnly()); rtol=1e-10), _ -> SVector(2.0, -0.7, 0.0)) < 1e-9
     end
 
@@ -136,7 +143,7 @@ const SLOPE = SVector(0.3e-3, -0.7e-3, 0.0)
 linear_factors(mesh, limiter) = [l ⋅ SLOPE/(SLOPE ⋅ SLOPE) for l ∈ factors(mesh,
     (x, y, z) -> SLOPE ⋅ SVector(x, y, z) + 2.0, limiter; set=(x, y, z) -> SLOPE)[2]]
 
-# grad! of a limited gradient over a raw one limits a copy of it
+# grad! of a limited gradient over a raw one gives both
 @testset "limited copy of a raw gradient" begin
     m = backend_mesh(TB, LQUAD)
     phi = ScalarField(m)
@@ -165,7 +172,20 @@ end
         end
     end
 
-    @testset "factor in [0, 1]: $limiter" for limiter ∈ (Venkatakrishnan(0.0), Venkatakrishnan(5.0), CellBased(), FaceBased(), MFaceBased())
+    TB.name === :cpu && @testset "the cells across a periodic pair bound a gradient as those inside do: $limiter" for limiter ∈ (CellBased(), FaceBased(), MFaceBased())
+        mesh = connect(test_mesh_2d(8, 3), [(:left, :right)])
+        values = [sin(3i) + 0.2j for i ∈ 1:8, j ∈ 1:3]
+        function limited(shift)
+            φ = ScalarField(mesh)
+            φ.values .= vec(circshift(values, (shift, 0)))
+            g = Grad(φ; mesh, limiter, bcs=bind_patches((φ=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh).φ)
+            grad!(g)
+            reshape([g[i] for i ∈ 1:24], 8, 3)
+        end
+        @test limited(3) ≈ circshift(limited(0), (3, 0)) rtol=1e-12
+    end
+
+    @testset "factor in [0, 1]: $limiter" for limiter ∈ (Venkatakrishnan(0.0), Venkatakrishnan(5.0), CellBased(), FaceBased(), MFaceBased(), Smooth())
         for mesh ∈ (LQUAD, LTRI), f ∈ (stepf, swave)
             psi, _ = factors(mesh, f, limiter)
             @test all(p -> 0 ≤ p ≤ 1 + 1e-12, psi)
@@ -204,7 +224,7 @@ end
 
     @testset "vector field limited per component like the scalar: $limiter" for limiter ∈ (Venkatakrishnan(), MFaceBased())
         _, gU = on_backend(tb -> gradient(tb, LTRI, (x, y, z) -> SVector(stepf(x, y, z), swave(x, y, z), 0.0),
-            Extrapolated; scheme=Gauss(), limiter); rtol=1e-12)
+            Zerogradient; scheme=Gauss(), limiter); rtol=1e-12)
         limiter isa MFaceBased && continue # multidimensional: one factor for all components
         _, lx = factors(LTRI, stepf, limiter)
         _, ly = factors(LTRI, swave, limiter)

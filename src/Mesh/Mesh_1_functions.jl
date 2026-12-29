@@ -7,6 +7,7 @@ export norm_static
 export wall_normal_distance
 export is_boundary
 export convert_mesh_float
+export faces_around
 # export x, y, z # access cell centres
 # export xf, yf, zf # access face centres
 
@@ -95,19 +96,92 @@ function boundary_cell_faces!(cells, ranges, faces, owners)
     I = eltype(faces)
     perm = sortperm(owners; alg=MergeSort) # stable: faces stay ascending within a cell
     j = 0
-    for k ∈ eachindex(perm)
-        f = perm[k]
-        faces[k] = I(f)
-        if k == 1 || owners[f] != owners[perm[k - 1]]
+    for (k, f) ∈ enumerate(perm)
+        faces[k] = f
+        cell = owners[f]
+        if j == 0 || cells[j] != cell
             j += 1
-            cells[j] = owners[f]
-            ranges[j] = I(k):I(k)
+            cells[j] = cell
+            ranges[j] = UnitRange{I}(k, k)
         else
-            ranges[j] = first(ranges[j]):I(k)
+            ranges[j] = UnitRange{I}(first(ranges[j]), k)
         end
     end
     j == length(cells) || throw(ArgumentError("boundary cell count changed"))
     cells, ranges, faces
+end
+
+# `f` of the lists of the faces of each cell with those on the boundary after the interior ones, and of what is derived from
+# them; the entries outside the ranges of `cells` are not read, so the lists of a mesh may be given
+function _with_outer_faces(f, cells, cell_faces, cell_neighbours, cell_nsign, boundary_cellsID)
+    cells, grouping = _soa(cells), boundary_cell_faces(boundary_cellsID)
+    interior, faces, neighbours, signs = map(Array, (cells.faces_range, cell_faces, cell_neighbours, cell_nsign))
+    boundary_cells, boundary_ranges, boundary_faces = map(Array, grouping)
+    n = sum(length, interior; init=0) + length(boundary_faces)
+    F, N, S = similar(faces, n), similar(neighbours, n), Vector{Int8}(undef, n)
+    ranges, sides = similar(interior), similar(interior)
+    k, b = 0, 1
+    for (i, r) ∈ enumerate(interior)
+        start = k + 1
+        for j ∈ r
+            k += 1
+            F[k], N[k], S[k] = faces[j], neighbours[j], signs[j]
+        end
+        ranges[i] = typeof(r)(start, k)
+        if b <= length(boundary_cells) && boundary_cells[b] == i
+            for j ∈ boundary_ranges[b]
+                k += 1
+                F[k], N[k], S[k] = boundary_faces[j], i, 1
+            end
+            b += 1
+        end
+        sides[i] = typeof(r)(start, k)
+    end
+    ranges, F, N, S, sides = map(x -> _like(boundary_cellsID, x), (ranges, F, N, S, sides))
+    f(CellArrays(cells.centre, cells.volume, cells.nodes_range, ranges), F, N, S, grouping..., sides)
+end
+
+# NEW SECTION: the faces of a cell, in a kernel
+
+"""
+    faces_around(mesh)
+
+The faces of each cell for a loop over the cells: `for (f, s) ∈ around[i]` visits the faces `f` of cell `i`, interior ones first and then those on the
+boundary, each list in face order, with `s = 1` where the normal of `f` points out of the cell and `-1` where it points into it. A ghost cell of a distributed
+mesh has some of its faces only.
+
+```julia
+around, V = faces_around(mesh), mesh.cells.volume
+foreach_cell(divF) do i
+    outflow = zero(divF[i])
+    for (f, s) ∈ around[i]
+        outflow += s*F[f]
+    end
+    divF[i] = outflow/V[i]
+end
+```
+"""
+faces_around(mesh) = FacesAround(mesh.cell_sides, mesh.cell_faces, mesh.cell_nsign)
+struct FacesAround{R,F,S}
+    ranges::R
+    faces::F
+    signs::S
+end
+Adapt.@adapt_structure FacesAround
+Base.@propagate_inbounds Base.getindex((; ranges, faces, signs)::FacesAround, i) = FacesOfCell(ranges[i], faces, signs)
+
+struct FacesOfCell{R,F,S}
+    range::R
+    faces::F
+    signs::S
+end
+Base.length(o::FacesOfCell) = length(o.range)
+Base.eltype(::Type{FacesOfCell{R,F,S}}) where {R,F,S} = Tuple{eltype(F),eltype(S)}
+@inline function Base.iterate((; range, faces, signs)::FacesOfCell, state...)
+    next = iterate(range, state...)
+    next === nothing && return nothing
+    k, state = next
+    @inbounds (faces[k], signs[k]), state
 end
 
 # the cells around each node, ascending: (cells, range of each node in it)
@@ -203,10 +277,15 @@ end
 weight_delta_e(C1F1, normal, distance) = begin
     weight = one(eltype(C1F1))
     d = norm(C1F1)
-    e = d > zero(d) ? C1F1/d : normal
     delta = max(distance, oftype(d, 0.001)*d)
     delta = max(delta, eps(one(delta))) # keep delta > 0 for degenerate faces (area is 0 there)
-    return weight, delta, e
+    return weight, delta, _to_face_centre(C1F1/delta, normal)
+end
+# d/δ of a boundary face: exactly its normal where the foot of the normal from the cell is the centre of the face, to the precision of the coordinates.
+# Where that foot is outside the face δ is more than d⋅n, and the correction with the rest of d is not stable: it fades out as d⋅n falls from 0.8δ to 0.5δ
+function _to_face_centre(e, normal)
+    offset = norm(e - normal)
+    offset <= sqrt(eps(typeof(offset))) || !isfinite(offset) ? normal : normal + clamp((e⋅normal - oftype(offset, 0.5))/oftype(offset, 0.3), zero(offset), one(offset))*(e - normal)
 end
 
 # Closest point to p on the segment from a to b

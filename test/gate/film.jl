@@ -166,6 +166,17 @@ if TB.name === :cpu
         @test maxdiff(hmid, hseam[shifted]) < 1e-11*scale(hmid)
     end
 
+    @testset "the flux that carries the momentum is what moved the thickness" begin
+        model, config, kw = film(TB; iterations=1, periodic=true, mesh=test_mesh_2d(6, 8; lengths=(0.05, 0.004)), ridge=x -> x[2] < 0.002 ? 0.5 : 0.0)
+        sim = Simulation(model, config; kw...)
+        of_cells(φ) = host_cells(TB, model.domain, φ)
+        h₀ = of_cells(sim[:h])
+        cd(() -> run!(sim), mktempdir())
+        ∇F = XCALibre.Calculate.Div(sim[:film_flux]; mesh=XCALibre.Simulate.mesh(sim.region)); div!(∇F)
+        rate = (of_cells(sim[:h]) .- h₀)./1e-4
+        @test maximum(abs, rate .+ of_cells(∇F.result)) < 1e-9*maximum(abs, rate) # the solves are to 1e-8
+    end
+
     # inclined plate, h and U fixed at the inlet, σ = 0: main fef95b73 gave max|Δh|/h_N = 1.06e-3, max|ΔUx|/U_N = 5.5e-4
     # between Δt = 5e-5 and 6e-4; 2e-4 and 6e-4 differ by 3.9e-5 in h
     function film_run(dt; tend=0.5, σ=0.0, nx=50)

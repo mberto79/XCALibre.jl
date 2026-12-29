@@ -131,16 +131,25 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     pressure = φ isa ScalarField && _elliptic(d) && Equations._carries_continuity(r, _name(r, φ)) || increment
     g = !(φ isa Union{ScalarField,VectorField}) ? nothing : isnothing(driving) ? gradient(r, φ) : driving.gradient
     options = (; (pressure ? (; relaxation=haskey(kw, :integrator) ? nothing : FieldRelaxation()) : (;))..., (pressure || haskey(kw, :correctors) ? (; grad=g) : (;))...)
-    e = Equation(d; region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
-    foreach(e -> _keep_current!(r, e, d; explicit=haskey(kw, :integrator)), Equations._equations(e))
+    posed = haskey(kw, :integrator) ? d : Model{length(d.terms),length(d.sources)}(map(t -> _kept_coefficient(r, φ, t), d.terms), d.sources)
+    e = Equation(posed; region=r, options..., (isnothing(bounds) ? (;) : (; bounds))..., kw...)
+    foreach(e -> _keep_current!(r, e, d, posed; explicit=haskey(kw, :integrator)), Equations._equations(e))
     e
 end
-function _keep_current!(r, e, d; explicit)
+function _keep_current!(r, e, d, posed; explicit)
     foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
     e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
     reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks
-    e.state.prepare = () -> _current_reads!(r, reads, d.terms)
+    kept = Tuple((k.flux, t.flux) for (k, t) ∈ zip(posed.terms, d.terms) if k.flux !== t.flux)
+    e.state.prepare = () -> (_current_reads!(r, reads, d.terms); foreach(((k, Γ),) -> k .= Γ, kept))
 end
+# a coefficient of the faces made from the unknown, kept as the matrix takes it: the flux of the solution is what the matrix balances
+function _kept_coefficient(r, φ, t)
+    (t isa Equations.Marked || Equations._kind(t) ∉ (:Divergence, :Laplacian, :FaceFlux)) && return t
+    of = reads(r, φ).tracks
+    any(x -> _made_from(x, of), reads(r, t.flux).tracks) ? Operator(like(r, t.flux), t.phi, t.sign, t.type, t.grad) : t
+end
+_made_from(x::Track, of) = any(o -> o === x, of) || !isnothing(x.maker) && any(i -> _made_from(i, of), x.maker.inputs)
 # what the terms read explicitly is made from the unknown, which starts the step on the line through its last values
 _predicted!(r, e) = isnothing(e.levels.term) || TimeIntegration.extrapolated!(r.history, e.unknown, (-Inf, Inf))
 # what the terms, sources and conditions of an equation read, current: before each assembly, whoever asks for it

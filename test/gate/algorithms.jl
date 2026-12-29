@@ -348,7 +348,7 @@ const CAV_ROWS = [(alg, s) for alg ∈ (:piso, :cpiso) for s ∈ (Euler(), BDF2(
 end
 
 TB.name === :cpu && @testset "flux_memory: none for an LES model, full otherwise, or as asked" begin
-    memory(case; kw...) = (r = bound(case(TB; iterations=1, kw...)).region; kept = r.cache[(:elimination, r.fields.U)].old_flux; isnothing(kept) ? NoFluxMemory() : kept.memory)
+    memory(case; kw...) = (r = bound(case(TB; iterations=1, kw...)).region; kept = only(m for (k, m) ∈ r.cache if k isa Tuple && k[1] === :elimination && k[2] === r.fields.U).old_flux; isnothing(kept) ? NoFluxMemory() : kept.memory)
     @test memory(les) isa NoFluxMemory && memory(les; flux_memory=FullFluxMemory()) isa FullFluxMemory
     @test memory(incompressible; transient=true) isa FullFluxMemory && memory(compressible) isa FullFluxMemory
     for (A, m) ∈ ((PISO, LimitedFluxMemory()), (Coupled, NoFluxMemory()), (CPISO, LimitedFluxMemory()))

@@ -251,8 +251,8 @@ Solve.rhs(e::Equation) = rhs(e.eqn)
 Adds to the face field `F` the flux of the unknown of the solved equation `eqn` out of the owner of each face, that of all
 its `Laplacian` and `Divergence` terms as the matrix balances them: the outward fluxes of a cell sum to its row of `A φ - b`,
 less sources. A non-orthogonal correction is the one last assembled. Where a condition lags the boundary value, the flux
-takes the change of the solve only on patches whose condition of the `velocity` given to a pressure equation leaves the flux free
-(`fixes_value`).
+takes the change of the solve; that of a pressure equation only on patches whose condition of its `velocity` leaves the flux
+free (`fixes_value`).
 """
 function add_flux!(F, e::Equation)
     terms = map(unmarked, e.eqn.model.terms)
@@ -275,7 +275,7 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     f = face.index
     v = with_condition(g.bcs, f) do bc, i
         here = BoundaryFace(face.faces, f, face.cell, i)
-        at = (; bc, law=respond(bc, here, g.time), g.previous, lagged=!_fixes_value(g.fixed, f))
+        at = (; bc, law=respond(bc, here, g.time), g.previous, lagged=isempty(g.fixed) || !_fixes_value(g.fixed, f))
         fold_terms(_with_solved_flux, F[f], g.terms, here, at)
     end
     something(v, F[f])

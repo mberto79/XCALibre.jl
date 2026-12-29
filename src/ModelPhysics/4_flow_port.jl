@@ -103,7 +103,7 @@ end
 @maths coupled_flux((; mdotf, area)::FlowPort, ::Side{K,:p}) where K = -mdotf/area
 @maths coupled_flux((; gas, mdotf, Uf, area, self, here)::FlowPort, side::Side{K,:he}) where K =
     -mdotf/area*(enthalpy(gas, _surface_temperature(self, side, here)) + _kinetic(Uf))
-@maths _surface_temperature((; gas, he, T, face, self)::FlowPort, side, here) =
+@maths _surface_temperature((; gas, he, T, face, self)::FlowPort, side::Side{K,:he}, here) where K =
     temperature(gas.energy, gas.material, face_value(boundary_law(self, side, here), he, face), T)
 # the enthalpy from 0 K: the imbalance does not hang on Tref
 @maths flux_scale((; area)::FlowPort, side) = zero(area)

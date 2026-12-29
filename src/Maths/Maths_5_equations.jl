@@ -145,7 +145,7 @@ function _keep_current!(r, e, d, posed=d; explicit)
 end
 # a coefficient of the faces made from the unknown, kept as the matrix takes it: the flux of the solution is what the matrix balances
 function _kept_coefficient(r, φ, t)
-    (t isa Equations.Marked || Equations._kind(t) ∉ (:Divergence, :Laplacian, :FaceFlux)) && return t
+    (φ isa StateField || t isa Equations.Marked || Equations._kind(t) ∉ (:Divergence, :Laplacian, :FaceFlux)) && return t
     of = reads(r, φ).tracks
     any(x -> _made_from(x, of), reads(r, t.flux).tracks) ? Operator(like(r, t.flux), t.phi, t.sign, t.type, t.grad) : t
 end

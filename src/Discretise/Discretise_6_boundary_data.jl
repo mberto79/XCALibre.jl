@@ -208,16 +208,15 @@ CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backen
 # the names the functions marked @maths of `x`, a condition or an interface law, and of its parts use; `side`: only those of that side
 function names_used(x, side=nothing, functions=nothing)
     used = Symbol[]
-    here = [s for s ∈ ModelFramework.signatures() if last(s) && _takes(s, x, side) && (isnothing(functions) || first(s) ∈ functions)]
-    for (f, S, names) ∈ here # of several methods of a function, the one it would call
-        any(((g, R, _),) -> g === f && R !== S && _shadows(R, S, side), here) || append!(used, names)
+    here = [s for s ∈ ModelFramework.signatures() if s.of_a_place && _takes(s, x, side) && (isnothing(functions) || s.f ∈ functions)]
+    for s ∈ here # of several methods of a function, the one it would call
+        any(r -> r.f === s.f && r.takes !== s.takes && _shadows(r.takes, s.takes, side), here) || append!(used, s.names)
     end
     foreach(p -> append!(used, names_used(p)), parts_of(x))
     unique!(used)
 end
-_takes((f, S, _), x, ::Nothing) = typeof(x) <: ModelFramework.component_type(S)
-_takes((f, S, _), x, side) = _takes(S, x) && (!_of_a_side(S) || _on_side(S, typeof(side)))
-_takes(S::Type, x) = typeof(x) <: ModelFramework.component_type(S)
+_takes(s, x, ::Nothing) = typeof(x) <: ModelFramework.component_type(s)
+_takes(s, x, side) = _takes(s, x, nothing) && (!_of_a_side(s.takes) || _on_side(s.takes, typeof(side)))
 _second(S) = (p = Base.unwrap_unionall(S).parameters; length(p) > 1 ? Base.rewrap_unionall(p[2], S) : Any)
 _of_a_side(S) = _second(S) !== Any && typeintersect(_second(S), AbstractSide) !== Union{}
 _on_side(S, side) = side <: _second(S)
@@ -273,7 +272,7 @@ end
 # whether the law itself reads any of it, or its functions of the cells alone
 function law_reads(bc, data)
     names = names_used(bc, nothing, (boundary_law,))
-    :here ∈ names || any(n -> haskey(data, n), names) || !any(((f, S, _),) -> f === boundary_law && typeof(bc) <: ModelFramework.component_type(S), ModelFramework.signatures())
+    :here ∈ names || any(n -> haskey(data, n), names) || !any(s -> s.f === boundary_law && _takes(s, bc, nothing), ModelFramework.signatures())
 end
 
 # a BC that reads data must have been through bind_data (a Region does it); checked when an equation,

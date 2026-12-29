@@ -293,9 +293,11 @@ face_values!(r) = foreach(s -> s isa FieldSpec && !isnothing(s.of) && Maths.at_f
 function flux_restart_data!(region)
     flow = isnothing(region.models) || isnothing(region.models.flow) ? nothing : conserved_flux(params(region.models.flow))
     for (n, φ) ∈ pairs(region.fields)
-        φ isa FaceScalarField && field_units(region, n) ∈ (SI.volume_flux, SI.mass_flux) && restart_data!(region, n === flow ? :phi : n, φ; oriented=true)
+        φ isa FaceScalarField && (field_units(region, n) ∈ (SI.volume_flux, SI.mass_flux) || _kept_for_the_next_step(region, n)) && restart_data!(region, n === flow ? :phi : n, φ; oriented=true)
     end
 end
+
+_kept_for_the_next_step(region, n) = (s = get(region.register.declared, n, nothing); s isa FieldSpec && s.restart)
 
 # every entry of the case has an effect; a region bound without a configuration has none
 check_settings(::Nothing, equations, others) = nothing

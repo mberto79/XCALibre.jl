@@ -35,7 +35,7 @@ restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.phif
 @maths function iterate!((; U, p, phif, nu, nut, self)::SIMPLEFamily)
     U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
     b = weight(self)
-    solve!(U_eqn; force=-grad(p; beside=b))
+    solve!(U_eqn; force=-grad(p; less=b))
     correct_pressure!(self, U_eqn, b, p; memory=NoFluxMemory(), consistent=consistent(self.params, p))
 end
 consistent(::SIMPLE, p) = nothing

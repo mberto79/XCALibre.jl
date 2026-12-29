@@ -122,14 +122,15 @@ An operator reads whole fields. Its result is made when it is first read, kept, 
 
 | Written | Is |
 |:--------|:---|
-| `grad(φ)` | ``\nabla\phi`` in the cells, `G[a, b] = ∂U_a/∂x_b` of a vector, with the gradient scheme and limiter of `φ`; `limited=false` without the limiter |
+| `grad(φ)` | ``\nabla\phi`` in the cells, `G[a, b] = ∂U_a/∂x_b` of a vector, with the gradient scheme and limiter of `φ`; `limited=false` without the limiter, `like=p` with the schemes of `p`, `cells_only=true` where nothing gives the values on the boundary, `less=b` for ``\nabla p - b`` ([Implementing new algorithms](@ref)) |
 | `div(F)` | ``\nabla\cdot F`` of a flux or of vectors on the faces, or of their formula, evaluated once for each face; that of a velocity is `div(flux(U))` |
 | `flux(u)` | the flux through each face, `u⋅S`, relative to the frame in a rotating zone |
 | `flux(equation)` | the flux of the solution of an equation just solved, as its matrix balances it |
 | `convected(φ, ϕ)` | `φ` at the faces as the flux `ϕ` carries it, by the convection scheme of `φ` |
 | `upwind(φ, ϕ)` | `φ` of the cell the flux `ϕ` comes from |
-| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces from its two cells: `Linear()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
-| `normal_gradient(φ)` | ``\partial\phi/\partial n`` at the faces |
+| `mean(φ; scheme, boundary, conditions)` | `φ` at the faces, the mean of its two cells (a time average is a monitor): `Linear()`, `Midpoint()`, `Harmonic()`, `Weighted(w)`, `Smallest()` |
+| `normal_gradient(φ)` | ``\partial\phi/\partial n`` at the faces; `like=p` with the scheme of `p` |
+| `at_faces(x)` | a formula at the faces, for an operator that takes it as it is |
 | `traction(ViscousStress(μ, U))` | the viscous stress ``\tau\cdot n`` at the faces |
 | `reconstruct(F)` | the cell vectors that fit normal components `F` at the faces best |
 | `driving_force(F, p)` | the part of a force on the faces that acts with the pressure `p`, balanced with it on any mesh |
@@ -224,6 +225,7 @@ The terms of an equation of `φ`:
 |:-----|:---|
 | `Time(φ)`, `Time(ρ, φ)`, `Time(φ + φ^3)` | ``\partial\phi/\partial t``, ``\partial(\rho\phi)/\partial t``, ``\partial f(\phi)/\partial t`` |
 | `Divergence(ϕ, φ)` | ``\nabla\cdot(\phi_f\varphi)`` by the face flux `ϕ` |
+| `Divergence(ϕ, φ; with=K)` | ``\nabla\cdot(\phi_f(\varphi + K))`` of a known field `K`, the two limited together (`he` with the kinetic energy) |
 | `Laplacian(Γ, φ)` | ``\nabla\cdot(\Gamma\nabla\varphi)`` |
 | `Si(S, φ)` | ``S\varphi``, solved with `φ`; on the left `S ≥ 0` helps the solver |
 | `ViscousStress(μ, U)` | ``\nabla\cdot[\mu(\nabla U + \nabla U^T - \frac{2}{3}(\nabla\cdot U)I)]`` |
@@ -335,7 +337,7 @@ The other `@maths` functions of an algorithm take further arguments after the fi
 @maths function iterate!((; U, p, phif, nu, nut, self)::SIMPLEFamily)
     U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
     b = weight(self)
-    solve!(U_eqn; force=-grad(p; beside=b))
+    solve!(U_eqn; force=-grad(p; less=b))
     correct_pressure!(self, U_eqn, b, p; memory=NoFluxMemory(), consistent=consistent(self.params, p))
 end
 
@@ -346,12 +348,12 @@ end
     solve!(p_eqn; reference=pref, correctors=ncorrectors)
     phif .= phif + flux(p_eqn)
     relax!(p_eqn; final)
-    U .= H - r*grad(p; beside=b)
+    U .= H - r*grad(p; less=b)
 end
 ```
 
 - [`split_pressure`](@ref) gives the velocity of the solved momentum equation in terms of the pressure, ``U = H - r\nabla p``. The pressure equation is that of ``\nabla\cdot U = 0``, and `flux(p_eqn)` completes the flux exactly as its matrix balances it.
-- `b` is a force on the faces, here the weight of the fluid, or `false` without one. [`driving_force`](@ref) balances it with the pressure on every face, so a fluid at rest stays at rest, and `grad(p; beside=b)` is ``\nabla p - b`` in the cells.
+- `b` is a force on the faces, here the weight of the fluid, or `false` without one. [`driving_force`](@ref) balances it with the pressure on every face, so a fluid at rest stays at rest, and `grad(p; less=b)` is ``\nabla p - b`` in the cells.
 - [`solve_with_pressure!`](@ref)`(U_eqn, p, phif)` solves momentum and continuity together instead (`Coupled`).
 - `integrate!(Time(rho) == -div(mdotf))` sets a quantity from its rate, and `Time(χ, p; from=p⁰)` is the rate of the change of `p` since `p⁰` (`CPISO`).
 - `first_pass(self)` and `last_pass(self)` tell the outer pass; `final` leaves out the relaxation in the last one.

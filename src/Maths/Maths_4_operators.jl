@@ -4,18 +4,18 @@
     grad(φ)
 
 The gradient of a field or formula in the cells, with the schemes and conditions of the field: `∇φ` of a scalar, `G[a, b] = ∂U_a/∂x_b` of a vector. At a face,
-the mean of its two cells. `beside=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`; `cells_only=true`: from the cells
+the mean of its two cells. `less=b`: `∇p - b`, less the force `b` along the normals that acts with a pressure ([`driving_force`](@ref)), from the two together on the faces. `like=p`: with the schemes of `p`; `cells_only=true`: from the cells
 alone, for a field whose values on the boundary nothing gives (`LeastSquares()`).
 """
 grad
-function apply(self, ::typeof(grad), φ; beside=false, like=φ, cells_only=false, limited=true)
+function apply(self, ::typeof(grad), φ; less=false, like=φ, cells_only=false, limited=true)
     φ, like = _done(φ), _done(like)
     if like !== φ || cells_only
-        beside === false || throw(ArgumentError("grad(φ; beside) takes the schemes of φ"))
+        less === false || throw(ArgumentError("grad(φ; less) takes the schemes of φ"))
         return _cached(() -> _gradient(self.region, φ, schemes_of(self.region, like), limited, cells_only), self.region, :gradient, φ, like, cells_only, limited).result
     end
-    beside === false && return gradient(self.region, φ; limited).result
-    apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), beside))
+    less === false && return gradient(self.region, φ; limited).result
+    apply(self, reconstruct, apply(self, -, apply(self, normal_gradient, φ), less))
 end
 function gradient(r, φ; limited=true)
     get(r.fields, something(_name(r, φ), :none), nothing) !== φ ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin

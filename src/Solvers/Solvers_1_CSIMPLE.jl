@@ -74,7 +74,7 @@ derived!(self::Bound{<:SteadyCompressible}) = state_density!(self)
 @maths function iterate!((; U, p, rho, mdotf, nu, nut, p_limits, self)::SteadyCompressible)
     U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == 0
     b = weight(self)
-    solve!(U_eqn; force=-grad(p; beside=b))
+    solve!(U_eqn; force=-grad(p; less=b))
     χ = pressure_convected(self) ? compressibility(self) : false
     correct_pressure!(self, U_eqn, b, χ; bounds=p_limits, memory=NoFluxMemory(), consistent=consistent(self.params, p))
 end
@@ -93,7 +93,7 @@ pressure_convected(self) = ModelPhysics.pressure_convected(ModelFramework.params
     ṁ .= ṁ + flux(p_eqn)
     mdotf .= ṁ
     relax!(p_eqn; final)
-    U .= H - r*grad(p; beside=b)
+    U .= H - r*grad(p; less=b)
 end
 @maths pressure_equation((; self)::CompressibleFamily, terms, ṁ) = terms == -div(ṁ)
 @maths pressure_equation((; self)::CompressibleFamily, terms, ṁ, stored, rate) = stored + terms == -div(ṁ) - rate

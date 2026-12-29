@@ -25,7 +25,7 @@ restart_flux(solver::Bound{<:PISO}) = solver.phif
 @maths function iterate!((; U, p, phif, nu, nut, inner_loops, self)::PISO)
     U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
     b = weight(self)
-    solve!(U_eqn; force=-grad(p; beside=b))
+    solve!(U_eqn; force=-grad(p; less=b))
     for i ∈ 1:inner_loops
         correct_pressure!(self, U_eqn, b, p; memory=face_memory(self), final=last_pass(self) && i == inner_loops)
     end

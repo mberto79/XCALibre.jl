@@ -5,7 +5,7 @@ supports(::Type{<:CPISO}, ::SteadyState) = false
     first_pass(self) && integrate!(Time(rho) == -div(mdotf)) # the density of the momentum from continuity, with the first flux of the step
     U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == 0
     b = weight(self)
-    solve!(U_eqn; force=-grad(p; beside=b))
+    solve!(U_eqn; force=-grad(p; less=b))
 
     # the pass linearises ρ about that of the state equation, ρ⁰ = ψp⁰, with the χ = ∂ρ/∂p of the energy model
     state_density!(self)

@@ -10,7 +10,7 @@
     solve!(p_eqn; reference=pref, correctors=ncorrectors)
     phif .= phif + flux(p_eqn)
     relax!(p_eqn; final)
-    U .= H - r*grad(p; beside=b)
+    U .= H - r*grad(p; less=b)
 end
 
 # the old flux the faces of a transient run keep: what the algorithm asks, or what suits the turbulence model

@@ -252,9 +252,10 @@ function side_values!((; condition, out, flux, scale), s; at_foot=true)
     i0 = first(patch_faces(condition)) - 1
     ∇φ = on_film(s) || !at_foot ? nothing : correcting_gradient(s.bound, name)
     follow = filter(n -> first(face_source(s.bound.models, n)) === name, keys(patch_data(condition)))
+    unknown, following = Val(name), Val(follow) # a kernel takes no Symbol
     isempty(flux) || foreach_face(flux) do i
         (; law, side) = condition
-        here = with_foot(Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time), ∇φ, Val(name), Val(follow), law, side)
+        here = with_foot(Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time), ∇φ, unknown, following, law, side)
         _set_each!(values(out), values(sent(law, side, here)), i)
         isnothing(flux_name(law, side)) && return nothing
         flux[i] = coupled_flux(law, side, here)

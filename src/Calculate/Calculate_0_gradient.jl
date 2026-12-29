@@ -99,11 +99,10 @@ function grad!(∇s::Tuple)
     _gauss!(∇s, map(∇ -> ∇.bcs, ∇s), kept_patch_values!) # a condition of one may read the face values of another
     foreach(made!, ∇s)
 end
-in_one_loop(∇::Grad) = ∇ isa Grad{Gauss} && (isnothing(∇.raw) || !is_current(∇.raw)) && !(∇.bcs isa Prefilled)
+in_one_loop(∇::Grad) = ∇ isa Grad{Gauss} && ∇.limiter isa NoLimiter && isnothing(∇.raw) && !(∇.bcs isa Prefilled)
 in_one_loop(x) = false
 (∇φ::Grad)() = grad!(∇φ) # what makes its result
 function grad!(∇φ::Grad, bcs)
-    isnothing(∇φ.raw) || !is_current(∇φ.raw) || return (limit!(∇φ); made!(∇φ.result))
     _compute!(∇φ, bcs)
     made!(∇φ)
 end
@@ -129,7 +128,8 @@ _first(∇::LimitedGradient) = ∇.result
 @inline _keep_raw!(raw, i, G) = (raw[i] = G; nothing)
 Fields.exchange!(∇φ::Grad) = foreach(φ -> exchange!(∇φ.mesh, φ), _values(∇φ))
 _values(∇φ) = isnothing(∇φ.raw) ? (∇φ.result,) : (∇φ.raw.result, ∇φ.result)
-made!(∇φ::Grad) = foreach(made!, _values(∇φ))
+# the raw one is stored again also where it is current: the last digit of a limited gradient hangs on the loop that makes it, which is always this one
+made!(∇φ::Grad) = (isnothing(∇φ.raw) || is_current(∇φ.raw) || made!(∇φ.raw.result); made!(∇φ.result))
 
 """
     refresh!(∇φ::Grad)

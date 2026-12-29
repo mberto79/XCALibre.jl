@@ -240,12 +240,12 @@ end
 
 # NEW SECTION: shared gradients
 @testset "shared gradients" begin
-    # SST reads raw ∇k, ∇ω for cross-diffusion and limited copies of them for convection
-    TB.name === :cpu && @testset "SST convection limits copies of the raw k and ω gradients" begin
+    # SST reads raw ∇k, ∇ω for cross-diffusion and limited ones for convection
+    TB.name === :cpu && @testset "SST convection reads limited k and ω gradients, diffusion the raw ones" begin
         model, config, kw = incompressible(TB; iterations=3, turbulence=KOmegaSST(), variant=true)
         sim = bound((model, config, kw))
         @test all((:k, :omega)) do n
-            raw, g = solved(sim, n).gradients # diffusion reads the raw one
+            g, raw = solved(sim, n).gradients
             raw === XCALibre.Maths.gradient(sim.region, sim[n]; limited=false) && g !== raw && g.raw === raw
         end
     end

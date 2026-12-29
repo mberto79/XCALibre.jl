@@ -43,7 +43,7 @@ function _gradients_together!(ms)
     length(ms) > 1 || return
     foreach(_inputs_current!, ms)
     filter!(m -> m.seen != _state(m), ms)
-    unique!(m -> objectid(m.make.buffer), sort!(ms; by=m -> isnothing(m.make.raw))) # a limited gradient makes its raw one too
+    unique!(m -> objectid(m.make.buffer), ms)
     length(ms) > 1 || return
     foreach(m -> read_ghosts!(mesh(m.region), m.across), ms)
     grad!(Tuple(m.make for m ∈ ms))

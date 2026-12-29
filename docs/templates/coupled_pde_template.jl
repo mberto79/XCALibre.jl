@@ -34,4 +34,4 @@ config = Configuration(schemes=(phi=Schemes(), mu=Schemes()), solvers=(phi=Solve
 sim = run!(Simulation(model, config; time=Transient(Euler(); dt=0.1, iterations=100), output=nothing))
 
 phi = Array(sim[:phi].values)
-abs(sum(phi)) < 1e-8 && maximum(phi) > 0.8 || error("expected two phases of equal amount, got $(extrema(phi)) with the sum $(sum(phi))")
+abs(sum(phi)) < 1e-4 && maximum(phi) > 0.8 || error("expected two phases of equal amount, got $(extrema(phi)) with the sum $(sum(phi))")

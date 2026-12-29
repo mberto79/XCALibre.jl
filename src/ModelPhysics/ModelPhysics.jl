@@ -25,6 +25,7 @@ using XCALibre.Equations
 using XCALibre.Equations: rate, ddt!, bind_term, quantity_of
 using XCALibre.Maths
 import XCALibre.Maths: geometry, _diffusivity
+using XCALibre.Maths: schemes_of
 using XCALibre.Simulate: old, mesh, declared_view
 using XCALibre.Discretise: at_face, at, BoundPatch, patch_face_values!, PatchView, CellPair, face_states, patch_value, scaled, mean_value, traction, boundary_flux
 import XCALibre.Discretise: specialise, fixes_value, boundary_law, cell_source, cell_constraint, cell_value, convert_value, state_flux, state_jacobian, conditions, explicit_flux, parts_of

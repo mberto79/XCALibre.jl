@@ -25,17 +25,17 @@ default_schemes(::FilmPISO) = (h=Schemes(divergence=LUST()), p_gas=Schemes(gradi
 
 @maths courant_criteria((; film_flux, h, h_crit)::FilmPISO) = (ConvectiveCo(), FluxCo(:film, abs(film_flux)/max(abs(h), max(h_crit, floatmin(h_crit)))))
 # of a capillary wave of a shallow film, ω² = (σh/ρ)k⁴ with k = 2π/Δx, on the wet faces between two cells
-@maths function time_step_limits((; h, w, rho, sigma, h_crit, delta, max_capillary_courant, self)::FilmPISO)
+@maths function time_step_limits((; h, rho, sigma, h_crit, delta, max_capillary_courant, self)::FilmPISO)
     joined = by_condition(Returns(false), h; inside=true)
-    dt = ifelse(joined & (w > 0) & (h > h_crit), sqrt(rho*delta^4/(sigma*(2π)^2*max(h, h_crit))), Inf)
+    dt = ifelse(joined & (wetted(self) > 0) & (h > h_crit), sqrt(rho*delta^4/(sigma*(2π)^2*max(h, h_crit))), Inf)
     (CapillaryLimit(self.region, at_faces(dt), sigma, max_capillary_courant),)
 end
 
-@maths function start!((; U, h, phif, film_flux, wall_velocity, wall_motion, centre, self)::FilmPISO)
+@maths function start!((; U, h, w, phif, film_flux, wall_velocity, wall_motion, centre, self)::FilmPISO)
     any(bc -> bc isa Neumann, conditions(self.region, h)) && throw(ArgumentError("a Neumann condition of the thickness of a film is not implemented: " *
         "use Dirichlet, Extrapolated, Zerogradient, Wall or Symmetry"))
     wall_velocity .= once(wall_moving_with, wall_motion, value_type(U)).(centre)
-    wet!(self)
+    w .= wetted(self)
     phif .= passable(self, flux(U))
     film_flux .= wet_flux(self)*h
     carry_momentum!(self)
@@ -47,6 +47,7 @@ end
         turbulence, gravity, area, self)::FilmPISO)
     wall_velocity .= once(wall_moving_with, wall_motion, value_type(U)).(centre)
     n, G = film_normal(self), once(checked_gravity, mesh(self.region), gravity)
+    wet = wetted(self)
     G_n = G ⋅ normalize(mean(n; scheme=Midpoint()))
     p_σ = sigma*div(normal_gradient(h)*area)
     ∇p_L = grad(-rho*h*G_n - p_σ)
@@ -55,26 +56,26 @@ end
     K = wall_friction.(turbulence, speed, depth, nu)
     # the shear of the gas acts on the surface and, by the profile it gives the film, on the wall
     gas = (1 + wall_share.(turbulence, speed, depth, nu))*tau_gas/rho - h*tangential(grad(p_gas; cells_only=true), n)/rho
-    line = h/(h + h_crit)*beta*sigma/rho*(1 - cosd(theta_m))*grad(w; like=h)
+    line = h/(h + h_crit)*beta*sigma/rho*(1 - cosd(theta_m))*grad(wet; like=h)
     U_eqn = Time(h, U) + Divergence(phif_U, U) + Si(K, U) == h*tangential(G, n) + K*wall_velocity + gas + line
     solve!(U_eqn; force=-h*∇p_L/rho)
     U .= tangential(U, n)
 
     H, r = split_pressure(U_eqn)
     k = by_condition(!fixes_value, U; inside=true)*r*h^2 # none where the velocity is given, so that the inflow is
-    D = -k*mean(w; scheme=Smallest())*G_n # of the gravity of a film that lies on its wall; that of a hanging one is negative, and explicit
+    D = -k*mean(wet; scheme=Smallest())*G_n # of the gravity of a film that lies on its wall; that of a hanging one is negative, and explicit
     D⁺, F = max(D, 0), similar(film_flux)
     h_eqn = Time(h) + Divergence(wet_flux(self), h) - Laplacian(D⁺, h) == -div(F)
     for i ∈ 1:inner_loops
         phif .= passable(self, flux(mean(tangential(H, n); conditions=U)))
-        F .= (k*w*normal_gradient(p_σ; like=h)/rho - min(D, 0)*normal_gradient(h))*area
-        F .= F*upwind(w, F)
+        F .= (k*wet*normal_gradient(p_σ; like=h)/rho - min(D, 0)*normal_gradient(h))*area
+        F .= F*upwind(wet, F)
         solve!(h_eqn; relaxation=FieldRelaxation(), bounds=(0, Inf))
         film_flux .= F + flux(h_eqn) # what moved the thickness carries the momentum
         relax!(h_eqn; final=last_pass(self) && i == inner_loops)
-        wet!(self)
         U .= tangential(H - r*h/rho*tangential(∇p_L, n), n)
     end
+    w .= wet
     U .= U*w
     carry_momentum!(self)
 end
@@ -83,14 +84,14 @@ end
 
 # NEW SECTION: the wetted surface
 
-@maths wet!((; h, w, wetting_mode, h_crit)::FilmPISO) = w .= wetting.(wetting_mode, h, h_crit)
-# the wetted fraction of a cell of film thickness h
+# the wetted fraction where the film has the thickness h, on a boundary face that of its condition
+@maths wetted((; h, wetting_mode, h_crit)::FilmPISO) = stored(wetting.(wetting_mode, h, h_crit))
 @inline wetting(::Val{:allwet}, h, h_crit) = one(h)
 @inline wetting(::Val{:smooth}, h, h_crit) = (s = clamp(h/max(h_crit, eps(h_crit)), zero(h), one(h)); s*s*(3 - 2*s))
 @inline wetting(mode, h, h_crit) = ifelse(h > h_crit, one(h), zero(h))
 
 # no film leaves a dry cell: a flux takes the wetting of the cell it comes from
-@maths wet_flux((; w, phif)::FilmPISO) = phif*upwind(w, phif)
+@maths wet_flux((; phif, self)::FilmPISO) = phif*upwind(wetted(self), phif)
 # a film enters only where its thickness is given, and passes no wall or symmetry plane
 @maths passable((; h)::FilmPISO, ϕ) = clamp(ϕ, by_condition(bc -> bc isa AbstractDirichlet ? -Inf : 0, h; inside=-Inf), by_condition(bc -> bc isa Union{Wall,Symmetry} ? 0 : Inf, h; inside=Inf))
 

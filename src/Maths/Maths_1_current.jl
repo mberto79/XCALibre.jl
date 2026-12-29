@@ -12,11 +12,11 @@ mutable struct Maker{F,R}
     const across::Any # what it reads in the two cells of a face, whose ghost cells it needs
     const timed::Bool # reads the time
     const checked::Bool
-    seen::Tuple{Int,Float64}
+    seen::Tuple{Int,Int,Float64}
 end
-_state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), m.timed ? Float64(m.region.clock.time) + m.region.clock.step : 0.0)
+_state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), (m.timed ? (Int(m.region.clock.step), Float64(m.region.clock.time)) : (0, 0.0))...)
 stamp!(m::Maker) = (m.seen = _state(m); nothing)
-forget!(m::Maker) = (m.seen = (-1, NaN); nothing)
+forget!(m::Maker) = (m.seen = (-1, 0, NaN); nothing)
 
 current!(::Nothing) = nothing
 function current!(@nospecialize(m::Maker))
@@ -51,7 +51,7 @@ function made_by!(make::F, region::Region, result, reads...; across=true, checke
     t = track(result)
     isnothing(t.maker) || return result
     (; tracks, timed) = visit(Reads(region), reads)
-    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], checked, (-1, NaN))
+    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], checked, (-1, 0, NaN))
     t.maker = m
     push!(region.refresh, () -> forget!(m)) # the geometry changed
     result

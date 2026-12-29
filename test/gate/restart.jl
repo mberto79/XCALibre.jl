@@ -168,7 +168,7 @@ end
             msg(() -> restart("heat_transient_tri")))
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
         write1("film")
-        @test oriented("phif") && oriented("phif_U") && !oriented("hf")
+        @test oriented("film_flux") && oriented("phif_U") && !oriented("h")
         write1("simple_laminar")
         @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))

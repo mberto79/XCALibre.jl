@@ -81,7 +81,7 @@ function store!(self, φ::ScalarField, x::AbstractVector{<:Real})
     m = mesh(self.region)
     length(x) == n_owned_cells(m) || length(x) == length(φ) || throw(DimensionMismatch("$(label(self.region, φ)) takes a value for each of its $(n_owned_cells(m)) cells, got $(length(x))"))
     RECORDING[] && return φ
-    view(φ.values, eachindex(x)) .= x
+    copyto!(φ.values, 1, x, 1, length(x))
     wrote!(φ; ghosts=false)
     exchange!(m, φ)
     _after_store!(self.region, φ)

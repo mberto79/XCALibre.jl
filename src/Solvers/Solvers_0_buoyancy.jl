@@ -12,8 +12,8 @@ end
 @maths function weight((; p, gravity, centre, self)::PressureBasedAlgorithm)
     isnothing(gravity) && return false
     g = once(checked_gravity, mesh(self.region), gravity)
-    driving_force(mean(weighed_density(self); scheme=Midpoint())*normal_gradient(g ⋅ centre), p)
+    driving_force(weighed_density(self)*normal_gradient(g ⋅ centre), p)
 end
-@maths weighed_density((; rho)::PressureBasedAlgorithm) = rho
+@maths weighed_density((; rho, rhof)::PressureBasedAlgorithm) = mean(rho; scheme=Midpoint(), boundary=rhof)
 # where the pressure of a flow of constant density is less its hydrostatic part at Tref (Boussinesq)
-@maths weighed_density((; T, Tref, beta)::IncompressibleFamily) = beta*(Tref - T)
+@maths weighed_density((; T, Tref, beta)::IncompressibleFamily) = mean(beta*(Tref - T); scheme=Midpoint())

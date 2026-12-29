@@ -90,7 +90,7 @@ function pressure_gradient!(s, seen)
     t = track(_velocity(s))
     writes, t.writes = t.writes, seen
     wrote!(_pressure(s))
-    current!(maker(s.∇p.result))
+    _make!(maker(s.∇p.result)) # not `current!`: the check mode would make the values of the start again
     t.writes = writes
 end
 

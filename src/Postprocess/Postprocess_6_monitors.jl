@@ -154,8 +154,9 @@ _each_or_one(fields) = all(f -> f isa Symbol, fields) || length(fields) == 1 ? f
     throw(ArgumentError("a monitor takes names, or one formula: give each formula a monitor of its own"))
 
 @maths measure((; field, self)::FieldMinMax) = $(_columns(name -> extremes(self, name), field))
-@maths measure((; field, group, self)::VolumeAverage) = $(_columns(name -> _parts(name, volume_average(self.region, name; group), :mean), field))
-@maths measure((; field, group, self)::VolumeIntegral) = $(_columns(name -> _parts(name, volume_integral(self.region, name; group), :integral), field))
+@maths measure((; field, self)::Union{VolumeAverage,VolumeIntegral}) = $(_columns(name -> over_the_volume(self, name), field))
+@maths over_the_volume((; group)::VolumeAverage, name) = _parts(name, volume_average(quantity(name); group), :mean)
+@maths over_the_volume((; group)::VolumeIntegral, name) = _parts(name, volume_integral(quantity(name); group), :integral)
 @maths function extremes((; self)::FieldMinMax, name)
     φ = quantity(name)
     a = value_like(φ) isa Number ? φ : norm(φ)

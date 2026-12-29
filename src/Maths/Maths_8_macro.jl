@@ -63,8 +63,8 @@ end
 function command(self, f::F, args...; kw...) where F
     ours = _reads_on(f)
     RECORDING[] && return ours ? (f(args...; kw...); nothing) : nothing
+    ours && return f(args...; kw...) # it reads what it names
     all_current!(self.region)
-    ours && return f(args...; kw...)
     foreach(x -> x isa AbstractField && refresh_reads!(self.region, x), args)
     y = f(args...; kw...)
     foreach(x -> x isa AbstractField && isnothing(maker(x)) && wrote!(x; ghosts=false), args)

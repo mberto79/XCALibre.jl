@@ -51,7 +51,7 @@ function apply(self, ::typeof(newton!), d₁::Model, ds::Model...; solver=FieldS
     s = system_of(self, (d₁, ds...), solver)
     RECORDING[] ? (; converged=true, iterations=0, residual=0.0, linear_iterations=0) : newton!(() -> _follow!(s), s; kw...)
 end
-# what the equations read, made from their unknowns as they now stand
-_follow!((; equations)::System) = (foreach(e -> wrote!(e.unknown), equations); foreach(e -> e.state.prepare(), equations))
+# what the equations read follows their unknowns, and is made again as each is evaluated
+_follow!((; equations)::System) = foreach(e -> wrote!(e.unknown), equations)
 _solve_together!(s; kw...) = solve!(s; kw...)
 _solve_together!(s::System{<:Any,FieldSplit}; reference) = newton!(() -> _follow!(s), s; iterations=1, step=Equations.FullStep(), s.blocks.rtol, reference)

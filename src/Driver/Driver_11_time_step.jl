@@ -105,6 +105,7 @@ end
 _limit_dt!(ctrl, model) = _limit_dt!(ctrl, ctrl.limits, model)
 _limit_dt!(ctrl, ::Tuple{}, model) = nothing
 function _limit_dt!(ctrl, limits::Tuple, model)
+    ctrl.courant.prepare()
     dt_max = global_min(minimum(map(l -> plain(max_time_step(l, model)), limits)), model.domain)
     dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing

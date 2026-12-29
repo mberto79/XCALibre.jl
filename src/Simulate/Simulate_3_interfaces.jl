@@ -237,6 +237,7 @@ function _send!(s, to::InterfaceSide, on_patch, relax)
         on_film(to) && exchange!(to.bound, values(receivers(d.condition.law, d.condition.side, to.fields)))
     end
     foreach(((n, φ),) -> relaxed!(() -> map_faces!(φ, on_patch(s, n), to.map), arrays(φ), relax), to.received)
+    boundary_data_changed!(to.bound)
 end
 # `f()` gives `xs` their new values
 function relaxed!(f, xs, relax)

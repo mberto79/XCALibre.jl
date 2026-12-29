@@ -36,6 +36,7 @@ end
 
 # the temperature of the pass, by Newton steps in T where ρh(T) is not linear
 @maths function update!((; T, alpha, nu, nut, kappa, kappaf, Pr_t, material, self)::MixtureEnthalpy)
+    once(refuse_bounded, self.region, T)
     c = heat_capacity.(material, alpha, T)
     kappaf .= mean(kappa; scheme=Harmonic()) + c*eddy_diffusivity(nut, nu*c/kappa; Pr_t) # no eddy carries latent heat along ∇T
     converged = false
@@ -47,6 +48,8 @@ end
     end
     converged || not_converged(self)
 end
+refuse_bounded(region, T) = bounded(schemes_of(region, T).divergence) && throw(ArgumentError("schemes.T: `Bounded(...)` drops T ∇⋅F, part of the energy " *
+    "the phases carry: give the convection scheme alone"))
 not_converged(self) = is_report_rank(mesh(self.region)) && @warn "The temperature of the two-phase energy equation is not converged after 20 Newton steps: " *
     "reduce the time step or tighten `solvers.T`" maxlog=1
 

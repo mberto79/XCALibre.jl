@@ -117,8 +117,10 @@ function mean end
 function apply(self, ::typeof(mean), φ; scheme=Linear(), boundary=nothing, conditions=nothing)
     φ === false && return false
     φ = _done(φ)
-    _scheme_at_faces(self.region, φ, scheme, nothing, !isnothing(boundary) ? in_precision(value_type(φ), uniform(boundary)) : isnothing(conditions) ? nothing : Maths.conditions(self.region, conditions))
+    _scheme_at_faces(self.region, φ, scheme, nothing, !isnothing(boundary) ? _outer_values(φ, boundary) : isnothing(conditions) ? nothing : Maths.conditions(self.region, conditions))
 end
+_outer_values(φ, x) = in_precision(value_type(φ), uniform(x))
+_outer_values(φ, x::AbstractField) = x
 # `given`: a value for every boundary face
 function _scheme_at_faces(r, φ, scheme, ϕ, given=nothing)
     _cached(r, :at_faces, φ, scheme, ϕ, given) do

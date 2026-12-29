@@ -36,7 +36,7 @@ struct LinearSolve{D,S,R,G,C,Y}
     correctors::Int
     grad::G         # gradient of a pressure equation
     correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
-    reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
+    reference::Y    # copy of the unknown before each pass, read where a condition lags its value (`nothing` without)
     fixed # the conditions of the velocity, which fix the flux of a pressure equation; untyped, as Configuration.boundaries
 end
 
@@ -184,7 +184,7 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
         NTuple{N,SolveStats{F}}[], NaN, Track(), -1, () -> nothing)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
-            _reference(bcs, unknown), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
+            _reference(bcs, unknown, mesh), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
         ((), _start_density(time_term, region, name, rho_old)))...)
     e = Equation(name, unknown, eqn, method, couplings, bcs, gradients, levels, bounds, mesh, clock, state)
@@ -520,10 +520,11 @@ end
 _first_dir(::AbstractScalarField) = ()
 _first_dir(::AbstractVectorField) = (XDir(),)
 
-# an Extrapolated patch of a scalar takes the unknown before each pass as its face value, which the
+# a condition that lags the value of a scalar takes the unknown before each pass as its face value, which the
 # face-flux correction reads
-_reference(bcs, φ) = nothing
-_reference(bcs, φ::AbstractScalarField) = any(bc -> bc isa Extrapolated, bcs) ? _like(φ) : nothing
+_reference(bcs, φ, mesh) = nothing
+_reference(bcs, φ::AbstractScalarField, mesh) = any(bc -> _lags(bc, mesh), bcs) ? _like(φ) : nothing
+_lags(bc, mesh) = LaggedValue <: Base.promote_op(respond, typeof(bc), typeof(BoundaryFace(mesh.faces, one(Int32), one(Int32), one(Int32))), float_type(mesh))
 
 _bind_relaxation(r, φ) = r
 _bind_relaxation(::FieldRelaxation, φ) = FieldRelaxation(_like(φ), false)

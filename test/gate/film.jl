@@ -195,6 +195,13 @@ if TB.name === :cpu
         sim[:h].values./hN, sim[:U].x.values./UN
     end
 
+    @testset "a film enters a dry plate where its thickness is given" begin
+        model, config, kw = film(TB; iterations=20, mesh=test_mesh_2d(12, 2; lengths=(0.05, 0.004)), ridge=x -> -1.0)
+        sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
+        h, h_in = host_cells(TB, model.domain, sim[:h]), last(sim.region.numerics.boundaries.h[1].value)
+        @test h[1] > 0.1h_in && h[12] == 0
+    end
+
     @testset "film steady state independent of Δt; σ = 0 survives a localised initial residual" begin
         (h1, u1), (h2, u2) = film_run(2e-4), film_run(6e-4)
         @test all(isfinite, h1) && all(isfinite, h2)

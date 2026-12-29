@@ -72,10 +72,11 @@ Reads(r::Region) = Reads(r, Track[], Ref(false))
 _read!(v::Reads, t::Track) = (any(k -> k === t, v.tracks) || push!(v.tracks, t); nothing)
 reads(r::Region, x) = visit(Reads(r), x)
 
-visit(v, x) = (_visit(v, x); v)
+# reads are found once: this is not compiled for each kind of formula
+visit(v, @nospecialize(x)) = (_visit(v, x); v)
 _visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString,Track,UnitRange,Region}) = nothing
 _visit(v, ::Union{Function,XCALibreUserFunctor}) = (v.timed[] = true; nothing) # a value given as a function of position and time
-_visit(v, x::Union{Tuple,NamedTuple}) = foreach(y -> _visit(v, y), x)
+_visit(v, @nospecialize(x::Union{Tuple,NamedTuple})) = for k ∈ 1:nfields(x) _visit(v, getfield(x, k)) end
 _visit(v, p::Pointwise) = _visit(v, p.fields)
 _visit(v, x::NamedValue) = _read!(v, x.track)
 _visit(v, φ::AbstractField) = (t = track(φ); isnothing(t) ? _visit_parts(v, φ) : _read!(v, t))
@@ -84,8 +85,8 @@ _visit(v, x::Union{Grad,Div}) = _read!(v, track(x.result))
 _visit(v, x::FaceView) = isnothing(maker(x.result)) ? _visit(v, (x.field, x.flux, x.scheme, x.grad, x.bcs)) : _read!(v, track(x.result))
 _visit(v, e::Equation) = _read!(v, e.state.track)
 _visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_parts(v, bc))
-_visit(v, x) = _visit_parts(v, x)
-_visit_parts(v, x::T) where T = isbitstype(T) ? nothing : foreach(n -> isdefined(x, n) && _visit(v, getfield(x, n)), fieldnames(T))
+_visit(v, @nospecialize(x)) = _visit_parts(v, x)
+_visit_parts(v, @nospecialize(x)) = isbits(x) || for k ∈ 1:nfields(x) isdefined(x, k) && _visit(v, getfield(x, k)) end
 
 # what x reads, made current, with the ghost cells of what it reads across faces
 function refresh_reads!(r::Region, x)

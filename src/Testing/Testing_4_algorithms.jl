@@ -75,7 +75,7 @@ function test_algorithm(algorithm::AbstractAlgorithm, case; outer_loops=(1,))
                 end
                 finish!(sim2)
                 @test sim2.clock.step == sim.clock.step && sim2.clock.time == sim.clock.time
-                @test isequal(map(_arrays, sim2.region.fields), map(_arrays, sim.region.fields))
+                @test all(n -> isequal(_arrays(sim2[n]), _arrays(sim[n])), keys(sim.region.fields))
             end
         end
     end

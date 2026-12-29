@@ -21,7 +21,7 @@ forget!(m::Maker) = (m.seen = (-1, 0, NaN); nothing)
 current!(::Nothing) = nothing
 function current!(m::Maker)
     RECORDING[] && return nothing
-    foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
+    _inputs_current!(m)
     if m.seen != _state(m)
         _make!(m)
     elseif CHECKING[] && m.checked
@@ -31,6 +31,21 @@ function current!(m::Maker)
             "$(made_from(m)), was read stale: one of them changed without a counted write (`wrote!`)")
     end
     nothing
+end
+_inputs_current!(m) = foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
+# the gradients among them that are to be made, in one loop over the faces and one over the cells; then the others
+function current!(tracks::Vector{Track})
+    RECORDING[] || CHECKING[] || _gradients_together!(Maker[t.maker for t ∈ tracks if !isnothing(t.maker) && in_one_loop(t.maker.make)])
+    foreach(t -> current!(t.maker), tracks)
+end
+function _gradients_together!(ms)
+    length(ms) > 1 || return
+    foreach(_inputs_current!, ms)
+    filter!(m -> m.seen != _state(m), ms)
+    unique!(m -> objectid(m.make.buffer), ms)
+    length(ms) > 1 || return
+    foreach(m -> read_ghosts!(mesh(m.region), m.across), ms)
+    grad!(Tuple(m.make for m ∈ ms))
 end
 function _make!(m)
     read_ghosts!(mesh(m.region), m.across)
@@ -91,7 +106,7 @@ _visit_parts(v, @nospecialize(x)) = isbits(x) || for k ∈ 1:nfields(x) isdefine
 # what x reads, made current, with the ghost cells of what it reads across faces
 function refresh_reads!(r::Region, x)
     RECORDING[] && return x
-    foreach(t -> current!(t.maker), reads(r, x).tracks)
+    current!(reads(r, x).tracks)
     read_ghosts!(mesh(r), x)
     x
 end

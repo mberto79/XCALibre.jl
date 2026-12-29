@@ -21,8 +21,12 @@ function _bound_grad(b, d)
     s = _schemes(b, _name(b, d.field))
     limiter = d.limited ? s.limiter : NoLimiter()
     raw = limiter isa NoLimiter ? nothing : get(b.cache, _key(b, grad(d.field; limited=false)), nothing) # it limits a copy
-    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_own_conditions(b, d.field), raw)
+    kw = isnothing(raw) && b.boundaries === region_boundaries(b.common.region) ? _work_faces(s.gradient, b.common.region, d.field) : (;)
+    Grad(d.field; b.common..., scheme=s.gradient, limiter, bcs=_own_conditions(b, d.field), raw, kw...)
 end
+# Gauss' theorem takes the linear face values, those of the face field declared for φ: they are kept there
+_work_faces(scheme, region, φ) = (;)
+_work_faces(::Gauss, r::Region, φ) = (φf = declared_face_values(r, φ); isnothing(φf) ? (;) : (; buffer=φf))
 _schemes(b, name) = b.common.region isa Region ? _field_schemes(b.common.region, name, Schemes()) : get(b.schemes, name, Schemes()) # the defaults for a field no equation solves
 _key(b::Bindings, d::GradDescription) = (n = _name(b, d.field); s = _schemes(b, n); (Grad, n, typeof(s.gradient), d.limited ? s.limiter : NoLimiter()))
 

@@ -20,7 +20,7 @@ end
 function gradient(r, φ; limited=true)
     get(r.fields, something(_name(r, φ), :none), nothing) !== φ ? _cached(() -> _gradient(r, φ, schemes_of(r, φ), limited), r, :gradient, φ, limited) : begin
         g = bind!(Bindings(r), grad(φ; limited))
-        isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, φ, g.bcs, g.raw)
+        isnothing(maker(g.result)) && made_by!(g, r, g.result, φ, g.bcs, g.raw)
         g
     end
 end
@@ -28,12 +28,12 @@ function _gradient(r, φ, s, limited, cells_only=false)
     if of_faces(φ) # Gauss' theorem with the values given
         f = apply((; region=r), stored, φ)
         g = Grad(f; region=r, bcs=Prefilled(), buffer=f)
-        made_by!(() -> grad!(g), r, g.result, f)
+        made_by!(g, r, g.result, f)
         return g
     end
     bcs = cells_only ? CellsOnly() : φ isa Pointwise ? at_faces(r, φ) : something(conditions(r, φ), ())
     g = Grad(φ; region=r, scheme=s.gradient, limiter=limited ? s.limiter : NoLimiter(), bcs)
-    made_by!(() -> grad!(g), r, g.result, φ, bcs)
+    made_by!(g, r, g.result, φ, bcs)
     g
 end
 

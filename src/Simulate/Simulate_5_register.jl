@@ -66,6 +66,13 @@ shared_field(r::Region, name::Symbol) = entry(r, :shared, name)
 # a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
 lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
     something(shared_field(region, name), restart_field(region, name), Some(nothing))
+# the face field declared as the values of φ at the faces (`FieldSpec(...; of=:U)`), if there is one
+function declared_face_values(r::Region, φ)
+    n = registered_name(r, φ)
+    isnothing(n) && return nothing
+    s = get(r.register.declared, Symbol(n, :f), nothing)
+    s isa FieldSpec && s.of === n ? lookup(r, Symbol(n, :f)) : nothing
+end
 registry_names(r::Region) = unique((keys(r.fields)..., first.(entries(r, :shared))..., first.(entries(r, :restart))...))
 
 # NEW SECTION. Fields carried from step to step

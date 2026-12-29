@@ -137,7 +137,7 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     e
 end
 function _keep_current!(r, e, d, posed=d; explicit)
-    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
+    foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(g, r, g.result, g.field, g.bcs, g.raw), e.gradients)
     e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
     reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks
     kept = Tuple((k.flux, t.flux) for (k, t) ∈ zip(posed.terms, d.terms) if k.flux !== t.flux)
@@ -154,7 +154,7 @@ _made_from(x::Track, of) = any(o -> o === x, of) || !isnothing(x.maker) && any(i
 _predicted!(r, e) = isnothing(e.levels.term) || TimeIntegration.extrapolated!(r.history, e.unknown, (-Inf, Inf))
 # what the terms, sources and conditions of an equation read, current: before each assembly, whoever asks for it
 function _current_reads!(r, reads, terms)
-    foreach(t -> current!(t.maker), reads)
+    current!(reads)
     foreach(t -> read_ghosts!(mesh(r), t.flux), terms)
 end
 

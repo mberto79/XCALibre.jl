@@ -54,7 +54,7 @@ end
 steps!(sim, n, K) = (for _ ∈ 1:n; step!(sim); end; after(sim, K))
 # this rank's part of checkpoint `p`
 part(p) = is_distributed(TB) ? joinpath("checkpoints", "processor$(D.MPI.Comm_rank(TB.comm))", p) : joinpath("checkpoints", p)
-region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
+region_fields(sim) = (ns = keys(sim.region.fields); NamedTuple{ns}(map(n -> XCALibre.Testing._arrays(sim[n]), ns)))
 
 @testset "snapshot, 10 steps, restore!, the same 10 steps: bitwise" begin
     for (name, (c, K, pp)) ∈ ROWS

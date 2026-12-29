@@ -65,7 +65,7 @@ function _at_faces(r, φ, scheme, ϕ; own=false)
     of_owner = own ? _own_face_values(r, φ) : nothing
     isnothing(of_owner) || return of_owner
     m = mesh(r)
-    φb = something(scheme isa Linear ? _companion(r, φ) : nothing, _patch_values(φ, m))
+    φb = something(scheme isa Linear ? Simulate.declared_face_values(r, φ) : nothing, _patch_values(φ, m))
     bcs = conditions(r, φ)
     made_by!(() -> _fill_patches!(m, φb, φ, bcs, r.clock.time, scheme, ϕ), r, φb, φ, bcs, ϕ, scheme)
     AtFaces(scheme, φ, φb, ϕ, m.faces, m.cells, length(m.boundary_cellsID))
@@ -76,8 +76,7 @@ _patch_store(::VectorField, m, n) = FaceVectorField(Fields.as_one(ntuple(_ -> Fa
 _patch_store(::TensorField, m, n) = throw(ArgumentError("a tensor has no values at the faces: read its product with a vector there"))
 function _fill_patches!(m, φb, φ, bcs, time, scheme, ϕ)
     cells = m.boundary_cellsID
-    foreach_face(f -> (@inbounds φb[f] = φ[cells[f]]; nothing), cells)
-    Discretise.correct_boundaries!(m, φb, φ, bcs, time)
+    Calculate.patch_values!(m, φb, φ, bcs, time)
     # between the cell and the face, as between two cells
     scheme isa Midpoint && foreach_face(f -> (@inbounds φb[f] = (φ[cells[f]] + φb[f])/2; nothing), cells)
     scheme isa Linear || Calculate.connection_loop!(Calculate._scheme_pair!, m, φb, φ, scheme, ϕ, nothing)
@@ -105,13 +104,7 @@ end
 _name(r, φ) = Simulate.registered_name(r, φ)
 _spec(r, n) = get(r.register.declared, n, nothing)
 _face_name(n) = Symbol(n, :f)
-# the face field declared as the boundary values of φ (`FieldSpec(...; of=:U)`), and the one whose values the owner of φ gives
-function _companion(r, φ)
-    n = _name(r, φ)
-    isnothing(n) && return nothing
-    s = _spec(r, _face_name(n))
-    s isa FieldSpec && s.of === n ? Simulate.lookup(r, _face_name(n)) : nothing
-end
+# the face field whose values the owner of φ gives
 function _own_face_values(r, φ)
     n = _name(r, φ)
     isnothing(n) && return nothing

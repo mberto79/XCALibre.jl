@@ -93,6 +93,7 @@ _specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :bou
 Base.@nospecializeinfer _bound_data(@nospecialize(bcs), @nospecialize(fields), @nospecialize(mesh), @nospecialize(models), @nospecialize(sides)) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
+region_boundaries(::Nothing) = nothing
 prepare_boundaries!(r::Region) = (prepare_boundaries!(region_boundaries(r), r.domain, r.clock); boundary_data_changed!(r))
 # what the conditions hold beside fields was written: the values made from them follow
 boundary_data_changed!(r::Region) = (r.prepared.writes += 1; nothing)

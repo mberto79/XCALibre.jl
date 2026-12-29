@@ -100,11 +100,13 @@ Several bound gradients of one mesh: with the scheme `Gauss()` and a face buffer
 the cells.
 """
 function grad!(∇s::Tuple)
-    all(∇ -> ∇ isa Grad{Gauss} && isnothing(∇.raw) && !(∇.bcs isa Prefilled), ∇s) && allunique(map(∇ -> objectid(∇.buffer), ∇s)) ||
-        return foreach(grad!, ∇s)
-    _gauss!(∇s, map(∇ -> ∇.bcs, ∇s))
-    foreach(limit!, ∇s)
+    all(in_one_loop, ∇s) && allunique(map(∇ -> objectid(∇.buffer), ∇s)) || return foreach(grad!, ∇s)
+    _gauss!(∇s, map(∇ -> ∇.bcs, ∇s), kept_patch_values!) # a condition of one may read the face values of another
+    foreach(∇ -> (limit!(∇); made!(∇.result)), ∇s)
 end
+in_one_loop(∇::Grad) = ∇ isa Grad{Gauss} && isnothing(∇.raw) && !(∇.bcs isa Prefilled)
+in_one_loop(x) = false
+(∇φ::Grad)() = grad!(∇φ) # what makes its result
 function grad!(∇φ::Grad, bcs)
     _compute!(∇φ, ∇φ.raw, bcs)
     limit!(∇φ.limiter, ∇φ, ∇φ.field, ∇φ.work)
@@ -176,12 +178,12 @@ end
 
 ## Gauss (uncorrected) gradient calculation
 
-_grad!(grad::Grad{Gauss}, phif, phi, BCs, time) = _gauss!((grad,), (BCs,))
-function _gauss!(∇s, bcs)
+_grad!(grad::Grad{Gauss}, phif, phi, BCs, time) = _gauss!((grad,), (BCs,), patch_values!)
+function _gauss!(∇s, bcs, boundary!::B) where B
     (; mesh, clock) = first(∇s)
     φ, φf = map(∇ -> ∇.field, ∇s), map(∇ -> ∇.buffer, ∇s)
-    _face_values!(mesh, φf, φ, Linear(), nothing, nothing)
-    foreach((φf, φ, b) -> correct_boundaries!(mesh, φf, φ, b, clock.time), φf, φ, bcs)
+    _face_values!(mesh, φf, φ, Linear(), nothing, nothing; from=length(mesh.boundary_cellsID))
+    foreach((φf, φ, b) -> boundary!(mesh, φf, φ, b, clock.time), φf, φ, bcs)
     green_gauss!(∇s, φf)
     foreach(∇ -> exchange!(mesh, ∇.result), ∇s)
 end

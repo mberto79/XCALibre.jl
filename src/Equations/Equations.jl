@@ -31,7 +31,7 @@ using XCALibre.Simulate
 import XCALibre.Simulate: mesh
 import XCALibre.Solve: owned
 using XCALibre.Simulate: region_mesh, case_name, region_clock, declared_view, register!, old, keep_rate!,
-    restart_data!, lookup, registry_names, field_units, region_boundaries, registered_name, face_source, user_sources, source_keys, make_once, frame_flux, pooled
+    restart_data!, lookup, registry_names, field_units, region_boundaries, registered_name, face_source, user_sources, source_keys, make_once, declared_face_values, frame_flux, pooled
 using XCALibre.ModelFramework: field_owner
 import XCALibre.ModelFramework: scoped_name, _scoped
 using XCALibre.ModelFramework: TurnedPairs, turned_pairs

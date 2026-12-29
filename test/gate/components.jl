@@ -340,6 +340,14 @@ TB.name === :cpu && @testset "the mass flow of MassFlowInlet, inclined; the spee
     water = (flow=Incompressible(), energy=nothing, material=Newtonian(nu=1e-5, rho=1000.0), p=0.0)
     sim = inlet_run((U=[FlowDirection(:left), Zerogradient(:right)], p=[TotalPressure(:left, 50.0), Dirichlet(:right, 0.0)]); U=[8.0, 0, 0], algorithm=SIMPLEC(), water...)
     @test all(u -> isapprox(u, [10, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
+    # gradients made in one loop are those made alone: the total pressure reads the velocity at the inlet, which is not that of its cells
+    sim = inlet_run((U=[FlowDirection(:left, [1.0, 0.2, 0.0]), Zerogradient(:right)], p=[TotalPressure(:left, 50.0), Dirichlet(:right, 0.0)]);
+        U=[8.0, 0, 0], algorithm=SIMPLEC(), iterations=1, water...)
+    makers = [XCALibre.Fields.maker(XCALibre.Maths.gradient(sim.region, sim[n]).result) for n ∈ (:p, :U)]
+    initialise!(sim, :U, [10.0, 3.0, 0.0]); XCALibre.Driver.changed_by_hand!(sim.region)
+    together = (XCALibre.Maths.current!([XCALibre.Fields.track(m.result) for m ∈ makers]); map(m -> map(copy, XCALibre.Fields.arrays(m.result)), makers))
+    foreach(m -> (XCALibre.Maths.forget!(m); XCALibre.Maths.current!(m)), makers)
+    @test together == map(m -> XCALibre.Fields.arrays(m.result), makers) && any(!iszero, together[1][1])
     sim = inlet_run((U=[MassFlowInlet(:left, t -> 200.0), Zerogradient(:right)], p=[Zerogradient(:left), Dirichlet(:right, 0.0)]); U=[1.0, 0, 0], algorithm=PISO(), dt=0.01, iterations=50, water...)
     @test all(u -> isapprox(u, [2, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
     fails(ends; kw...) = errmsg(() -> inlet_run(ends; U=[8.0, 0, 0], iterations=1, kw...))

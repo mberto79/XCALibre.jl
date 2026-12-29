@@ -142,15 +142,26 @@ function face_values!(mesh, phif, phi, bcs, time, scheme=Linear(), flux=nothing;
     scheme isa Linear || connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad) # those of `correct_boundaries!` are linear
 end
 
-function _face_values!(mesh, phif, phi, scheme, flux, grad)
+# the boundary faces of φf alone, linear on connections
+function patch_values!(mesh, φf, φ, bcs, time)
+    cells = mesh.boundary_cellsID
+    foreach_face(f -> (@inbounds φf[f] = φ[cells[f]]; nothing), cells)
+    correct_boundaries!(mesh, φf, φ, bcs, time)
+end
+# those that the framework keeps for a field of the region are made only where they are not current
+kept_patch_values!(mesh, φf, φ, bcs, time) = (m = Fields.maker(φf); isnothing(m) ? patch_values!(mesh, φf, φ, bcs, time) : current!(m))
+
+# `from`: the first faces left out, those of the boundary
+function _face_values!(mesh, phif, phi, scheme, flux, grad; from=0)
     (; faces, cells) = mesh
     read_ghosts!(mesh, phi)
     read_ghosts!(mesh, scheme)
-    launch!(_interpolate_faces!, length(faces), phif, phi, scheme, flux, grad, faces, cells)
+    launch!(_interpolate_faces!, length(faces) - from, phif, phi, scheme, flux, grad, faces, cells, from)
 end
 
-@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells) # one field or a tuple
-    fID = @index(Global)
+@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells, from) # one field or a tuple
+    i = @index(Global)
+    fID = i + from
     c1, c2 = faces.ownerCells[fID]
     face = OrientedFace(faces, cells, fID, 1)
     _store!(phif, fID, c1 == c2 ? _value(phi, c1) : _each(φ -> face_value(scheme, face, _face_flux(flux, fID), CellPair(φ, grad, c1, c2)), phi))

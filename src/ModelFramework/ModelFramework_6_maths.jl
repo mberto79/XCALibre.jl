@@ -41,7 +41,7 @@ geometry `centre`, `volume` of the cells and `centre`, `normal`, `area`, `delta`
 - `f.(k, omega)` applies a function of numbers of your own at each point; arithmetic and the usual functions need no dot.
 
 `self` is the bound component. A formula is current whenever it is read: nothing is refreshed or ordered by hand. What is expensive is kept and made again only when what
-it reads changed. For what a formula does not say (several results from one pass) there are the loops [`@cells`](@ref) and [`@faces`](@ref).
+it reads changed. For what a formula does not say (several results from one pass) there are the loops [`@cells`](@ref XCALibre.Maths.@cells) and [`@faces`](@ref XCALibre.Maths.@faces).
 """
 macro maths(ex)
     ex isa Expr && ex.head ∈ (:function, :(=)) && ex.args[1] isa Expr || error("@maths marks a function")
@@ -60,7 +60,9 @@ macro maths(ex)
     id = Val(Symbol(__module__, :_, hash((f, T, map(_type_of, args), params)))) # an edited method replaces its names
     esc(quote
         Base.@__doc__ $(Expr(:function, under(head), Expr(:block, __source__, body.args...)))
-        $(GlobalRef(@__MODULE__, :signature))(::$(typeof(id))) = $(GlobalRef(@__MODULE__, :Signature))($f, $(under(:(Tuple{$T,$(map(_type_of, args)...)}))), $(names), $place)
+        let s = $(GlobalRef(@__MODULE__, :Signature))($f, $(under(:(Tuple{$T,$(map(_type_of, args)...)}))), $(names), $place) # as it is now: its module may lose the names
+            $(GlobalRef(@__MODULE__, :signature))(::$(typeof(id))) = s
+        end
         $f
     end)
 end

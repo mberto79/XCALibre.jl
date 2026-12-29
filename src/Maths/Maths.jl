@@ -4,7 +4,8 @@ present fields wherever they stand, `=` names a formula and `.=` stores into a f
 """
 module Maths
 
-using Adapt, StaticArrays, LinearAlgebra, Base.ScopedValues
+using Adapt, StaticArrays, LinearAlgebra
+using ScopedValues: ScopedValue, with
 using XCALibre.Multithread, XCALibre.Mesh, XCALibre.Fields, XCALibre.ModelFramework, XCALibre.TimeIntegration
 using XCALibre.Discretise, XCALibre.Solve, XCALibre.Simulate, XCALibre.Calculate, XCALibre.Equations
 using KernelAbstractions

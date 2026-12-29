@@ -15,7 +15,7 @@ its options and implements:
 - `writes(::Type{<:A})` (optional): fields of other parts it writes; default `()`.
 - `residuals(solver)` (optional): normalised residuals of an algorithm that calls no `solve!`.
 
-Each is a function marked [`@maths`](@ref) whose signature names what it uses. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
+Each is a function marked [`@maths`](@ref XCALibre.ModelFramework.@maths) whose signature names what it uses. The driver (`run!(sim)`) owns the loop, the clock, the log, stops and output.
 """
 abstract type AbstractAlgorithm end
 

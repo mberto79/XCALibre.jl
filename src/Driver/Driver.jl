@@ -42,7 +42,6 @@ import TOML
 import DataAPI: describe # one function with DataFrames' describe
 using ScopedValues: with
 using Accessors: @set
-using KernelAbstractions
 
 export run!
 

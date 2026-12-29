@@ -12,7 +12,7 @@ export spindex, spindex_csc
 
 A source `S = Su + Sp·φ` of the equation of a solved field, given in `Physics(sources = (φ = (...),))`, with
 `Sp ≤ 0` for stability (`+ Si(D, φ)` on the left-hand side is the same with `D = -Sp`): a number or vector, a formula of the names of fields `@field(...)`, a function
-`(x, t) -> Su` of the cell centre and the time, a [`LinearSource`](@ref), or a type of your own whose [`source`](@ref) gives the formulas.
+`(x, t) -> Su` of the cell centre and the time, a [`LinearSource`](@ref XCALibre.Equations.LinearSource), or a type of your own whose [`source`](@ref) gives the formulas.
 
 A source with a field `group`, a cell group's name (`add_cellgroup!`), acts in that group only. The key `continuity` gives a source of the continuity
 equation, `alpha` one of the volume fraction. A model with a source for another equation lists it in `sources(model, physics)`.

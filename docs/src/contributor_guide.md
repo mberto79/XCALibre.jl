@@ -414,7 +414,7 @@ A source adds `S = Su + Sp·φ` (per unit volume) to the equation of the solved 
 
 A source that is a shorthand for others defines `Equations.bind_source(src, region, φ, N, owner)`, which binds them, and may add sources to other equations through `Simulate.implied_sources(src, models, name)`; one that moves the frame of its cells sets `Simulate.moves_frame(src) = true` and gives the flux of the frame with `Simulate.frame_flux!(flux, src, mesh)`, which `flux(U)` subtracts. `RotatingZone` does all three.
 
-## Boundary conditions
+## [Boundary conditions](@id contributor-boundary-conditions)
 
 A boundary condition is a subtype of `AbstractBoundary` with a field `patch` and, usually, `value`, and its law, [`boundary_law`](@ref). The law gives the response of the field at a face of the patch. A total pressure at an inlet:
 
@@ -503,7 +503,7 @@ end
 
 It runs on the host, once per coupling pass before the regions, with the same inputs on every rank. Its named values are written to `postProcessing/<name>/values.csv`, kept by checkpoints, and the change of each in a pass is its residual, tested by the coupling loop and `Converged()`; `tolerance(component, name)` sets the limit (`1e-6`). `begin_step!` starts a time step, `max_dt` limits it.
 
-A component that needs the faces of a patch rather than averages names the patches among its ports, `ports(c) = (:gas => :liner, :disc => :rim)`. It gives data per face with a `PatchFieldSpec`, which the condition of the patch reads with `on_patch(:name)` ([Boundary conditions](@ref)); `SurfaceRadiation` is an example.
+A component that needs the faces of a patch rather than averages names the patches among its ports, `ports(c) = (:gas => :liner, :disc => :rim)`. It gives data per face with a `PatchFieldSpec`, which the condition of the patch reads with `on_patch(:name)` ([Boundary conditions](@ref contributor-boundary-conditions)); `SurfaceRadiation` is an example.
 
 ## Implementing new material laws
 

@@ -6,7 +6,7 @@ export AbstractMonitor, Recorded, CSV, TXT, TextTable, measure
     AbstractMonitor
 
 Supertype of run-time monitors (`FieldAverage`, `Forces`, ...): what a simulation computes from a region during a run, for the results or a time series. A monitor is a
-parameter struct, plain data, and one or more functions marked [`@maths`](@ref) of what they name (import them from `XCALibre.Driver` to add methods):
+parameter struct, plain data, and one or more functions marked [`@maths`](@ref XCALibre.ModelFramework.@maths) of what they name (import them from `XCALibre.Driver` to add methods):
 
 - `measure(monitor)`: a `NamedTuple` of numbers and vectors, a line of its time series each time its schedule fires (`F` of a vector gives the columns `Fx`, `Fy`, `Fz`).
   Every rank calls it: the reductions of the framework (`surface_integral`, `maximum`, ...) are over all of them, others need [`allreduce`](@ref).
@@ -20,7 +20,7 @@ parameter struct, plain data, and one or more functions marked [`@maths`](@ref) 
 - `finish!(monitor)`: at the end of each run, before the final write.
 - `accumulates(::Type{<:MyMonitor})`: `true` for a monitor updated every step of its window (an average), whose fields a checkpoint keeps; default `false`.
 
-[`quantity`](@ref)`(field)` is what a parameter names, a field or a formula of names. When a monitor is taken and where its series goes is no part of it: the keywords of
+[`quantity`](@ref XCALibre.Maths.quantity)`(field)` is what a parameter names, a field or a formula of names. When a monitor is taken and where its series goes is no part of it: the keywords of
 [`Recorded`](@ref), which the constructor of every monitor takes (`Forces(:wall; every=Iterations(10))`). [`measure`](@ref)`(sim, monitor)` gives its numbers now.
 `XCALibre.Testing.test_monitor` checks a monitor; `docs/templates/monitor_template.jl` is one.
 """

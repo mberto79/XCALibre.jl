@@ -136,7 +136,7 @@ function _pose(r, φ, d::Model; increment=false, bounds=nothing, kw...)
     foreach(e -> _keep_current!(r, e, d, posed; explicit=haskey(kw, :integrator)), Equations._equations(e))
     e
 end
-function _keep_current!(r, e, d, posed; explicit)
+function _keep_current!(r, e, d, posed=d; explicit)
     foreach(g -> g isa Grad && isnothing(maker(g.result)) && made_by!(() -> grad!(g), r, g.result, g.field, g.bcs, g.raw), e.gradients)
     e.unknown isa Union{ScalarField,VectorField} && !explicit && _predicted!(r, e)
     reads = visit(Reads(r), (map(t -> (t.flux, t.grad, t.type), d.terms), e.eqn.model.sources, e.bcs)).tracks

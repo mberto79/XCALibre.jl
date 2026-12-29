@@ -257,7 +257,8 @@ end
         sim = cd(() -> run!(Simulation(model, config; kw...)), mktempdir())
         fresh = Grad(sim[:U]; mesh=model.domain, bcs=sim.region.numerics.boundaries.U)
         grad!(fresh)
-        @test all(c -> Array(getfield(fresh.buffer, c).values) == Array(getfield(sim[:Uf], c).values), (:x, :y, :z))
+        same = TB.name === :cpu ? (==) : (≈) # a GPU rounds a product and a sum once where they meet in one kernel
+        @test all(c -> same(Array(getfield(fresh.buffer, c).values), Array(getfield(sim[:Uf], c).values)), (:x, :y, :z))
     end
 end
 

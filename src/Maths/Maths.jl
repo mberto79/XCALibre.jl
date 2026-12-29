@@ -13,7 +13,7 @@ using XCALibre.Fields: arrays, Track, track, maker, wrote!, uniform, ghosts_curr
 using XCALibre.ModelFramework: find_term, FieldSpec, Stored, AnyTerm, AnySource, Operator, Model, TermSum, params, NamedValue, Bound, signatures, component_type
 using Accessors: @set
 using XCALibre.Discretise: source_field, orientation, connects, cell_values!, fixes_value, prepares
-using XCALibre.Simulate: mesh, Region, Passes, field_units
+using XCALibre.Simulate: mesh, Region, Passes, field_units, make_once
 using XCALibre.Calculate: TogetherScheme, Grad, FaceView, Div, NormalGradient, FaceJump, AbstractJump, Reconstruction, ByCondition, FromSolved, value_like, by_condition,
     reconstruct!, OrientedFace, CellPair, corrected, unconnected, face_work, pooled, Centre, Prefilled, CellsOnly, beyond, conductance, is_paired, pair_side
 using XCALibre.Equations: Equation, Elimination, Bindings, rate, ddt!, _nzval, _A

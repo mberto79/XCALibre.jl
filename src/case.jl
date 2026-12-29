@@ -439,7 +439,7 @@ function _initial!(region, initial)
         NamedTuple{keys(initial)}(keys(initial)))
     union!(region.register.given, keys(initial))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
-    foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
+    foreach(((n, v),) -> v isa PotentialFlow && Base.inferencebarrier(_potential_flow!)(n, v, region), pairs(initial))
 end
 # the region of the same name, or that of a one-region run
 _region_of(sim, name) = (r = sim.regions; length(r) == 1 ? only(r) : Driver.find_run(sim, name).region)

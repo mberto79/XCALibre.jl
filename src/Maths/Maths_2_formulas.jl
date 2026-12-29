@@ -138,16 +138,16 @@ function like(r::Region, x)
         v isa Number ? ScalarField(mesh(r)) : v isa StaticVector ? VectorField(mesh(r)) : TensorField(mesh(r))
 end
 # similar(x): a field to store values of the kind of x in, one for each place of the code
-fresh(self, x, place) = get!(() -> like(self.region, _done(x)), self.cache, place)
+fresh(self, x, place) = make_once(() -> like(self.region, _done(x)), self.cache, place)
 
-_cached(make, r, key...) = get!(make, r.cache, key)
+_cached(make, r, key...) = pooled(make, r, key)
 """
     once(f, args...)
 
 In a function marked [`@maths`](@ref): `f(args...)`, computed at the first call and kept (a table, a network, the workspace of a solver).
 """
 function once end
-keep_once(self, place, f, args...; kw...) = get!(() -> f(args...; kw...), self.cache, place)
+keep_once(self, place, f, args...; kw...) = make_once(() -> f(args...; kw...), self.cache, place)
 
 # NEW SECTION: reductions
 

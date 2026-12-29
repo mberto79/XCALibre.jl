@@ -16,7 +16,7 @@ Fields._described(::Type{ViscousTraction}, name::Symbol) = TractionDescription(n
 
 The bound gradient of the field `φ` of `b`, with the schemes and conditions of its name. An identical earlier request returns the same object.
 """
-bind!(b::Bindings, d::GradDescription) = get!(() -> _bound_grad(b, d), b.cache, _key(b, d))
+bind!(b::Bindings, d::GradDescription) = make_once(() -> _bound_grad(b, d), b.cache, _key(b, d))
 function _bound_grad(b, d)
     s = _schemes(b, _name(b, d.field))
     limiter = d.limited ? s.limiter : NoLimiter()
@@ -34,7 +34,7 @@ function _own_conditions(b, φ)
     solved, value = isnothing(b.common.region) ? (nothing, nothing) : face_source(b.common.region.models, name)
     solved === name || isnothing(solved) ? nothing : FromSolved(_face_view(b, solved), value)
 end
-_face_view(b, name) = get!(() -> FaceView(b.fields[name]; b.common..., bcs=b.boundaries[name]), b.cache, (FaceView, name))
+_face_view(b, name) = make_once(() -> FaceView(b.fields[name]; b.common..., bcs=b.boundaries[name]), b.cache, (FaceView, name))
 
 _field_name(b::Bindings, φ) = findfirst(v -> v === φ, b.fields)
 _name(b::Bindings, φ) = @something(_field_name(b, φ), throw(ArgumentError("the field is none of $(join(keys(b.fields), ", "))")))

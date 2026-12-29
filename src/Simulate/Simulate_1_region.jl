@@ -151,8 +151,10 @@ on_geometry!(::Nothing, f) = (f(); nothing)
 
 # the region's work array for `key`, made by `make()` once: its values live inside one framework call (the face values
 # of a gradient or a flux, a limiter's work), so the calls that share it never nest; a new one outside a region
-pooled(make, r::Region, key) = get!(make, r.cache, key)
+pooled(make, r::Region, key) = make_once(make, r.cache, key)
 pooled(make, ::Nothing, key) = make()
+# `make()` is compiled when it runs: inferred by its callers, it would bring in every solver, scheme and format that it could be
+make_once(make, cache, key) = get!(() -> Base.inferencebarrier(make)(), cache, key)
 
 """
     old(region, φ, k=1)

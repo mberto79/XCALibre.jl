@@ -8,3 +8,4 @@
 * changed: `div` of a face formula evaluates each face once.
 * fixed: Flows driven by buoyancy or surface tension keep a fluid at rest beside a boundary of given pressure that lets it enter, and on periodic pairs.
 * fixed: A condition whose parameters are functions of time follows it where it sets wall cells, and across interfaces.
+* fixed: The flux of a thin film that carries its momentum is what moved its thickness, at an outlet and across a periodic pair too.

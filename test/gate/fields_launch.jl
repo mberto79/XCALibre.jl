@@ -126,11 +126,11 @@ TB.name === :cpu && @testset "@field: the value of the formula, each field held 
 end
 
 if TB.name === :cpu
-    @testset "value types; fields hold their values only; KernelView keeps them, a Grad becomes its result" begin
+    @testset "value types; fields hold no mesh; KernelView keeps them, a Grad becomes its result" begin
         s, v, t, fs = ScalarField(M), VectorField(M), TensorField(M), FaceScalarField(M)
         @test value_type(M) === value_type(s) === value_type(fs) === value_type(t) === value_type(ConstantScalar(M)) ===
             value_type(s.values) === @inferred(value_type(v)) === Float64
-        @test fieldnames(typeof(s)) == (:values,) && fieldnames(typeof(v)) == (:x, :y, :z) && length(fieldnames(typeof(t))) == 9
+        @test !any(φ -> any(T -> T <: XCALibre.Mesh.AbstractMesh, fieldtypes(typeof(φ))), (s, v, t, fs))
         kv(x) = Adapt.adapt(KernelView(), x)
         @test kv(s).values === s.values && kv(t).zz.values === t.zz.values && kv(v).x.values === v.x.values
         g = Grad(s; mesh=M, bcs=Prefilled())

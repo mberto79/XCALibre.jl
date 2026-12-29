@@ -341,7 +341,8 @@ function ddt end
 function apply(self, ::typeof(ddt), φ)
     r, φ = self.region, stored_field(self, φ)
     d = _cached(() -> rate(φ; region=r, result=zero(φ)), r, :ddt, φ)
-    made_by!(() -> ddt!(d), r, d.result, φ, Live(TimeNow(r.clock), typeof(r.clock.time)))
+    held() = keeps_rate(d.scheme) && r.history.closed[]
+    made_by!(() -> held() || ddt!(d), r, d.result, φ, Live(TimeNow(r.clock), typeof(r.clock.time)))
 end
 stored_field(self, x) = apply(self, stored, x)
 """

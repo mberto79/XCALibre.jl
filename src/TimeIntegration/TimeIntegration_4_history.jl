@@ -17,8 +17,9 @@ struct TimeHistory
     held::Vector{AbstractField}
     rates::Vector{NamedTuple}  # (; phi, weight, rate, source) of a Time term, (; result, part) of a rate()
     stepped::Base.RefValue{Bool} # the driver has them: no other old level is kept
+    closed::Base.RefValue{Bool}  # between two steps: a rate the scheme keeps is that it ended the step with
 end
-TimeHistory() = TimeHistory(Pair[], Pair[], Pair[], Pair[], AbstractField[], AbstractField[], NamedTuple[], Ref(false))
+TimeHistory() = TimeHistory(Pair[], Pair[], Pair[], Pair[], AbstractField[], AbstractField[], NamedTuple[], Ref(false), Ref(true))
 
 _find(pairs, φ) = (i = findfirst(p -> p.first === φ, pairs); isnothing(i) ? nothing : pairs[i].second)
 _declare!(pairs, φ, x) = (any(p -> p.first === φ, pairs) || push!(pairs, φ => x); nothing)

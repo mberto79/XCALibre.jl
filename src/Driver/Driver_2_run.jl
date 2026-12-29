@@ -546,6 +546,7 @@ function start_step!(sim::Simulation, s)
     cold = open_step!(w, c, s)
     ratio = prediction_ratio!(w, c, s)
     foreach(r -> _launched(() -> begin_step!(r.levels, c, ratio, cold), r), sim.runs)
+    foreach(r -> r.region.history.closed[] = false, sim.runs)
     evaluate_at!(w, c, s)
 end
 function begin_region_step!(region, solver)
@@ -581,6 +582,7 @@ function end_step!(sim::Simulation, s)
     c = sim.clock
     step = StepData(c)
     close_step!(sim.window, c, s)
+    foreach(r -> r.region.history.closed[] = true, sim.runs)
     foreach(r -> _launched(() -> end_step!(r.levels, step, c, sim.window), r), sim.runs)
 end
 

@@ -1,4 +1,4 @@
-export GradientTogether, together
+export GradientTogether
 
 # NEW SECTION: two fields convected as one
 

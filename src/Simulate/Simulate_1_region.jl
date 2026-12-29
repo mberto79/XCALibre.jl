@@ -35,13 +35,14 @@ the fields by name, the numerics (schemes, solver settings, boundary conditions)
 the mesh through `mesh(region)` and the domain through `domain(region)`. Objects bound with
 `region=` take its mesh and clock; equations bound so are logged by the run.
 """
-mutable struct Region{D<:AbstractDomain,C<:Clock,F<:NamedTuple,N,M,S}
+# not parameters: the fields, the numerics and the models of the case, or every case would compile all that takes a region
+mutable struct Region{D<:AbstractDomain,C<:Clock,S}
     const name::Symbol
     const domain::D
     const clock::C
-    const fields::F
-    const numerics::N
-    const models::M
+    const fields::NamedTuple
+    const numerics::Any
+    const models::Any
     const scheme::S # the time scheme, or the explicit integrator; `SteadyState()` without a time history
     const register::Register # what its parts register by name
     const cache::IdDict{Any,Any} # key => object made once: bound gradients and views, cell views, work arrays

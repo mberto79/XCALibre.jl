@@ -4,9 +4,9 @@ const RECORDING = ScopedValue(false) # the first reading of a function: it binds
 const CHECKING = Ref(false)          # makes every value again where it is read as current, and compares the numbers
 
 # makes the values of `result` by `make()`; `inputs`: the tracks of all it reads
-mutable struct Maker{F,R}
-    const make::F
-    const result::R
+mutable struct Maker
+    const make::Any
+    const result::Any
     const region::Region
     const inputs::Vector{Track}
     const across::Any # what it reads in the two cells of a face, whose ghost cells it needs
@@ -19,7 +19,7 @@ stamp!(m::Maker) = (m.seen = _state(m); nothing)
 forget!(m::Maker) = (m.seen = (-1, 0, NaN); nothing)
 
 current!(::Nothing) = nothing
-function current!(@nospecialize(m::Maker))
+function current!(m::Maker)
     RECORDING[] && return nothing
     foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
     if m.seen != _state(m)
@@ -47,7 +47,7 @@ Declares that `make()` gives the values of the field `result` from `reads`, anyt
 read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have; `checked=false`: it also reads what it keeps from an
 earlier moment on purpose, which the check mode leaves. Returns `result`.
 """
-function made_by!(make::F, region::Region, result, reads...; across=true, checked=true) where F
+function made_by!(@nospecialize(make), region::Region, @nospecialize(result), @nospecialize(reads...); across=true, checked=true)
     t = track(result)
     isnothing(t.maker) || return result
     (; tracks, timed) = visit(Reads(region), reads)

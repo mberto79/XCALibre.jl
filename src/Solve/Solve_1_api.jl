@@ -226,9 +226,7 @@ function _warn_unconverged(eqn::ModelEquation, setup, component, reason, iterati
 end
 
 _component_tag(::Nothing) = ""
-_component_tag(::XDir) = "x component"
-_component_tag(::YDir) = "y component"
-_component_tag(::ZDir) = "z component"
+_component_tag(d::Direction) = "$("xyz"[d.value]) component"
 
 # the shadow vector D⁻¹(b - Ax₀) is Krylov.jl's initial residual under M = D⁻¹, as in PETSc
 _shadow(solver, s) = (;)

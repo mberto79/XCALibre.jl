@@ -11,22 +11,21 @@ each side takes from it. A law implements (from `XCALibre.Simulate`; import them
 
 - `coupled_fields(law)`: required. The fields whose condition on both patches is the law's, `(:T,)`; or
   `coupled_fields(law, model)` where they depend on the `Physics` of the region.
-- `boundary_laws(law, side, face, data)`: required. The response of the coupled field at `face` of the patch, a
-  `BoundaryResponse` (`Mixed`, `Value`, ...).
+- `@maths boundary_law((; names...)::MyLaw, side) = response`: required. The response of the coupled field at a face of the patch, a
+  `BoundaryResponse` (`Mixed`, `Value`, ...), written as the law of a boundary condition ([`boundary_law`](@ref)): the names are the parameters of
+  the law, fields of the region of that side and the geometry of the face, and `other` holds what the other side sends, `other.h`.
 - `sends(law)`, or `sends(law, side)`: the names of what each side gives the other per face, `(:h, :T)`, and
-  `sent(law, side, face, data)`: their values, a `NamedTuple`. The other side reads them as
-  `data.other.h[face.patch_index]`. Default: nothing sent.
-- `coupled_flux(law, side, face, data)`: required. The flux per unit area through `face` into its region, as the
+  `@maths sent((; names...)::MyLaw, side) = (; h, T)`: their values, a `NamedTuple`. Default: nothing sent.
+- `@maths coupled_flux((; names...)::MyLaw, side)`: required. The flux per unit area through a face into the region of the side, as the
   equation of the region takes it: at convergence the fluxes of the two sides cancel. `flux_name(law, side)`: optional,
   its name in the balance and at a port (`:flux`), `nothing` for a field without one.
-- `implicit_exchange(law, side, face, data)`: optional. What `Monolithic` needs to solve the coupled field of the two
-  regions together: `(; slope, response)`, the change of the flux `boundary_laws` gives this side with the field of the other
+- `@maths implicit_exchange((; names...)::MyLaw, side)`: optional. What `Monolithic` needs to solve the coupled field of the two
+  regions together: `(; slope, response)`, the change of the flux `boundary_law` gives this side with the field of the other
   (`∂q₁/∂T₂`), and that of what this side sends with the unknown of its own equation (`∂T/∂φ`, one where the field
   is the unknown). Without it the field is exchanged between the solves of the two regions.
-- `flux_scale(law, side, face, data)`: optional. A flux per unit area below which the imbalance does not count (`0`).
+- `@maths flux_scale((; names...)::MyLaw, side)`: optional. A flux per unit area below which the imbalance does not count (`0`).
 - `imbalance(law, sums)`: optional. The measure `rtol` tests, from the sums over the interface of `|q₁ + q₂|A`, `|q₁|A`,
   `|q₂|A` and `q_ref A` (the first over the largest of the others).
-- `dependencies(law, side)`: optional. The fields of its region a side reads, as those of a boundary condition.
 - `bind_side(law, side, model, patch)`: optional. The law with what a side takes from the parts of its region (a
   material law); an error where it cannot couple them. `patch` has `centres`, `normals` and `areas`.
 - `acts_as_wall(law, side)`: optional. Whether its condition of the velocity is that of a wall (`false`).
@@ -51,22 +50,20 @@ condition: `receivers(law, side, fields)` names the cell fields of its region th
 """
 abstract type AbstractInterfaceLaw end
 
-struct Side{K,name} end
-struct PortSide{K,name} end
+struct Side{K,name} <: AbstractSide end
+struct PortSide{K,name} <: AbstractSide end
 Adapt.adapt_structure(to, s::Union{Side,PortSide}) = s
 
 function coupled_fields end
 coupled_fields(law, model) = coupled_fields(law)
-function boundary_laws end
 function coupled_flux end
 flux_name(law, side) = :flux
 sends(law) = ()
 sends(law, side) = sends(law)
-sent(law, side, face, data) = (;)
-flux_scale(law, side, face, data) = zero(face.area)
-implicit_exchange(law, side, face, data) = nothing
+sent(law, side, here) = (;)
+flux_scale(law, side, here) = zero(here.face.area)
+implicit_exchange(law, side, here) = nothing
 imbalance(law, sums) = first(sums)/max(sums[2], sums[3], sums[4], floatmin(eltype(sums)))
-dependencies(law::AbstractInterfaceLaw, side) = ()
 bind_side(law, side, model, patch) = law
 acts_as_wall(law, side) = false
 maps(law) = (Any,)
@@ -75,8 +72,8 @@ needs(law, side) = sends(law, side)
 starts_from(law, name) = name
 port_flux(law, ::PortSide{K,name}, given, taken) where {K,name} = taken[flux_name(law, Side{K,name}())]
 
-contract(::Type{<:AbstractInterfaceLaw}) = (required=(coupled_fields, boundary_laws, coupled_flux),
-    optional=(sends, sent, flux_name, implicit_exchange, flux_scale, imbalance, dependencies, bind_side, acts_as_wall, receivers, maps, needs, starts_from, port_flux,
+contract(::Type{<:AbstractInterfaceLaw}) = (required=(coupled_fields, boundary_law, coupled_flux),
+    optional=(sends, sent, flux_name, implicit_exchange, flux_scale, imbalance, bind_side, acts_as_wall, receivers, maps, needs, starts_from, port_flux,
     checkpoint_state, restore_state!))
 
 # NEW SECTION: the condition of a coupled field
@@ -88,9 +85,17 @@ struct InterfaceCondition{P,L,S,N} <: AbstractBoundary
     side::S
     received::Val{N} # the names the other side sends
 end
-dependencies(bc::InterfaceCondition) = dependencies(bc.law, bc.side)
-setup(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))
-@inline boundary_law(bc::InterfaceCondition, face, data, step) = boundary_laws(bc.law, bc.side, face, data)
+# the coupled field too, which a law written for any of them finds by the name in its side
+function Discretise.condition_reads(bc::InterfaceCondition, known)
+    name = coupled_name(bc.side)
+    own = haskey(known, name) && !hasproperty(bc.law, name) ? NamedTuple{(name,)}((name,)) : (;)
+    (; own..., Discretise.reads_of(bc, known, bc.side, acting(bc.law, bc.side))...)
+end
+coupled_name(::Union{Side{K,name},PortSide{K,name}}) where {K,name} = name
+# the law whose functions a side runs, where a law is made of others
+acting(law, side) = law
+fields(bc::InterfaceCondition{<:Any,<:Any,<:Any,N}, patch) where N = (; other=NamedTuple{N}(map(_ -> face_array(patch), N)))
+@inline boundary_law(bc::InterfaceCondition, here) = boundary_law(bc.law, bc.side, here)
 iswall(bc::InterfaceCondition) = acts_as_wall(bc.law, bc.side)
 impermeable(bc::InterfaceCondition) = iswall(bc)
 
@@ -151,19 +156,19 @@ join_sides!(a, b) = (a.other = b; b.other = a; (a, b))
 side_type(s::InterfaceSide, k) = Side{s.index,s.names[k]}()
 
 # the values another side sends of a field, on the faces of the patch of `bc`
-function received!(sides, d::OtherSide, bc, mesh, label)
-    here = [s for s ∈ sides if s isa InterfaceSide && s.position == patch_index(bc) && (isnothing(d.interface) || s.interface === d.interface)]
-    length(here) == 1 || throw(ArgumentError("$label reads other_side(:$(d.field)): " * (isempty(here) ?
-        "its patch is on no interface" * (isnothing(d.interface) ? "" : " named $(d.interface)") :
-        "its patch is on several interfaces, give one, `other_side(:$(d.field); interface=:$(first(here).interface))`")))
+function received!(sides, ::OtherSide{field,interface}, bc, mesh, label) where {field,interface}
+    here = [s for s ∈ sides if s isa InterfaceSide && s.position == patch_index(bc) && (isnothing(interface) || s.interface === interface)]
+    length(here) == 1 || throw(ArgumentError("$label reads other_side(:$field): " * (isempty(here) ?
+        "its patch is on no interface" * (isnothing(interface) ? "" : " named $interface") :
+        "its patch is on several interfaces, give one, `other_side(:$field; interface=:$(first(here).interface))`")))
     s = only(here)
-    s.other isa InterfaceSide || throw(ArgumentError("$label reads other_side(:$(d.field)) across the interface " *
+    s.other isa InterfaceSide || throw(ArgumentError("$label reads other_side(:$field) across the interface " *
         "$(s.interface), whose other side is a port: a condition of its own there is the law of the interface"))
-    haskey(s.other.fields, d.field) || throw(ArgumentError("$label reads other_side(:$(d.field)), not a field of the region " *
+    haskey(s.other.fields, field) || throw(ArgumentError("$label reads other_side(:$field), not a field of the region " *
         "$(s.other.region); its fields are $(join(keys(s.other.fields), ", "))"))
-    i = findfirst(p -> p.first === d.field, s.received)
+    i = findfirst(p -> p.first === field, s.received)
     isnothing(i) || return s.received[i].second
-    push!(s.received, d.field => patch_field(s.other.fields[d.field], PatchView(mesh, bc)))
+    push!(s.received, field => patch_field(s.other.fields[field], PatchView(mesh, bc)))
     last(s.received).second
 end
 # the condition of the k-th field on the surface of a film: what its law reads of the region, and the fields of the region that take
@@ -171,7 +176,7 @@ end
 function film_condition(s::InterfaceSide, k, law)
     side = side_type(s, k)
     bc = InterfaceCondition(BoundPatch(0, s.faces), law, side, Val(sends(law, side_type(s.other, k))))
-    data = map(d -> s.fields[d], ModelFramework.reads(bc))
+    data = map(d -> s.fields[d], Discretise.condition_reads(bc, s.fields))
     @set bc.patch = BoundPatch(0, s.faces, (; data..., other=map(φ -> φ.values, receivers(law, side, s.fields))), patch_cells(s.geometry, s.faces))
 end
 # values like those of φ on the faces of a patch
@@ -195,7 +200,8 @@ end
 
 # what a law takes `on_patch` where a component gives it, one does on a side at least
 function check_given(sides...)
-    asked(c) = (n => d.name for (n, d) ∈ pairs(reads(c.condition)) if d isa OnPatch && d.optional)
+    asked(c) = (n => name_of(d) for (n, d) ∈ pairs(Discretise.condition_reads(c.condition, (;))) if d isa OnPatch{<:Any,true})
+    name_of(::OnPatch{name}) where name = name
     conditions = [c for s ∈ sides if s isa InterfaceSide for c ∈ s.coupled]
     for c ∈ conditions, (n, name) ∈ asked(c)
         any(c -> !isnothing(get(patch_data(c.condition), n, nothing)), conditions) || throw(ArgumentError("the law of the interface " *
@@ -223,7 +229,7 @@ send_initial!(s, other::InterfaceSide) = _send!(s, other, cells_on_patch, 1.0)
 # each value moves the fraction `relax` of the way to its new one; a flux of the balance is not relaxed
 function _send!(s, to::InterfaceSide, on_patch, relax)
     foreach(s.coupled, to.coupled) do c, d
-        side_values!(c, s.geometry)
+        side_values!(c, s.geometry, s.bound.clock.time)
         received = values(patch_data(d.condition).other)
         relaxed!(received, relax) do
             map_faces!((received..., d.flux_other), (values(c.out)..., c.flux), to.map)
@@ -231,6 +237,7 @@ function _send!(s, to::InterfaceSide, on_patch, relax)
         on_film(to) && exchange!(to.bound, values(receivers(d.condition.law, d.condition.side, to.fields)))
     end
     foreach(((n, φ),) -> relaxed!(() -> map_faces!(φ, on_patch(s, n), to.map), arrays(φ), relax), to.received)
+    boundary_data_changed!(to.bound)
 end
 # `f()` gives `xs` their new values
 function relaxed!(f, xs, relax)
@@ -239,16 +246,16 @@ function relaxed!(f, xs, relax)
     foreach((x, x₀) -> isempty(x) || (r = eltype(x)(relax); x .= x₀ .+ r.*(x .- x₀)), xs, old)
 end
 
-function side_values!((; condition, out, flux, scale), mesh)
+function side_values!((; condition, out, flux, scale), mesh, time)
     (; faces, boundary_cellsID) = mesh
     i0 = first(patch_faces(condition)) - 1
     isempty(flux) || foreach_face(flux) do i
         (; law, side) = condition
-        face, data = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition)
-        _set_each!(values(out), values(sent(law, side, face, data)), i)
+        here = Here(BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i), patch_data(condition), time)
+        _set_each!(values(out), values(sent(law, side, here)), i)
         isnothing(flux_name(law, side)) && return nothing
-        flux[i] = coupled_flux(law, side, face, data)
-        scale[i] = flux_scale(law, side, face, data)
+        flux[i] = coupled_flux(law, side, here)
+        scale[i] = flux_scale(law, side, here)
         nothing
     end
 end
@@ -277,7 +284,7 @@ end
 @inline _place(φ, face) = face.cell
 @inline _place(::Union{FaceScalarField,FaceVectorField}, face) = face.index
 @inline _face_value(::Nothing, φP, face, time) = φP
-@inline _face_value(bc, φP, face, time) = face_value(bc, boundary_law(bc, face, patch_data(bc), (; time)), φP, face)
+@inline _face_value(bc, φP, face, time) = face_value(bc, respond(bc, face, time), φP, face)
 
 """
     face_source(models, name) -> (solved, value)
@@ -317,21 +324,22 @@ end
 # whether the law of an interface has the exchange, both its sides regions
 has_exchange(a::InterfaceSide, b::InterfaceSide, law) = _defines(implicit_exchange, law)
 has_exchange(a, b, law) = false
-_defines(f, law) = which(f, Tuple{typeof(law),Any,Any,Any}) !== which(f, Tuple{Any,Any,Any,Any})
+_defines(f, law) = which(f, Tuple{typeof(law),Any,Any}) !== which(f, Tuple{Any,Any,Any})
 
 function linearise!(x::ImplicitExchange)
     (; side, index, slope, beyond, here) = x
-    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, side.geometry)
-    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, side.other.geometry)
+    _exchange_part!((q, face) -> q.slope*face.area, slope, side.coupled[index].condition, side)
+    _exchange_part!((q, face) -> q.response, beyond, side.other.coupled[index].condition, side.other)
     map_faces!(here, beyond, side.map)
     slope .*= here
 end
-function _exchange_part!(f, to, condition, (; faces, boundary_cellsID))
+function _exchange_part!(f, to, condition, s)
+    (; faces, boundary_cellsID), time = s.geometry, s.bound.clock.time
     i0 = first(patch_faces(condition)) - 1
     isempty(to) || foreach_face(to) do i
         (; law, side) = condition
         face = BoundaryFace(faces, i + i0, boundary_cellsID[i+i0], i)
-        to[i] = f(implicit_exchange(law, side, face, patch_data(condition)), face)
+        to[i] = f(implicit_exchange(law, side, Here(face, patch_data(condition), time)), face)
     end
 end
 

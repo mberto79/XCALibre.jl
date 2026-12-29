@@ -51,6 +51,7 @@ function _solve!(e::Equation{<:StateField}, extra, reference)
         foreach(((k, R),) -> get_component!(R, x, k, N), enumerate(arrays(residual)))
         α, limit = value_type(m)(e.method.setup.relax), _clamps(e.bounds)
         foreach_cell(i -> @inbounds(W[i] = _limited(limit, map((w, d) -> w + α*d, W[i], residual[i]))), W)
+        note_solved!(e)
         exchange!(m, W)
     end
     seconds = device_time(W) - t0
@@ -72,12 +73,10 @@ function _state_source(s::Source{<:NamedTuple}, W, name)
     QuantitySources(map((k, φ) -> haskey(s.field, k) ? (Source(uniform(s.field[k]), s.sign),) : (), _names(W), W.fields))
 end
 _names(W) = NamedTuple{keys(W.fields)}(keys(W.fields))
-function bind_sources(region::Region, name, W::StateField, bindings, N)
-    found = map((k, φ) -> bind_sources(region, k, φ, bindings, _solved(φ, region_mesh(region))), keys(W.fields), values(W.fields))
-    all(isempty ∘ first, found) && return ((), ())
-    ((QuantitySources(NamedTuple{keys(W.fields)}(map(first, found))),), Tuple(unique(objectid, (g for x ∈ found for g ∈ last(x)))))
+function bind_sources(region::Region, name, W::StateField, N)
+    found = map((k, φ) -> bind_sources(region, k, φ, _solved(φ, region_mesh(region))), _names(W), W.fields)
+    all(isempty, found) ? () : (QuantitySources(found),)
 end
-_update_source!(s::QuantitySources, clock) = foreach(q -> update_sources!(q, clock), s.sources)
 assembly_source(s::QuantitySources) = map(q -> map(assembly_source, q), s.sources)
 _add_cells!(R::StateField, W::StateField, terms, sources, cells, step) =
     foreach(s -> map((r, φ, q) -> isempty(q) ? nothing : _add_cells!(r, φ, (), q, cells, step), values(R.fields), values(W.fields), values(s)), sources)

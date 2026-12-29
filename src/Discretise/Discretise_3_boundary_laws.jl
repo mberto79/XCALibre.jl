@@ -1,4 +1,4 @@
-export BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
+export XCALibreUserFunctor, BoundaryResponse, Value, Gradient, Mixed, DiffusiveFlux, Tangential, Directed, LaggedValue
 export boundary_law, face_value, normal_gradient, impermeable, upwind_biased, fixes_value, iswall, wall_patches, carries_shear, outflow, out_of_plane, connects, leaves_value, foam_patch_type
 
 # NEW SECTION: responses
@@ -99,14 +99,86 @@ end
 
 _float(face::BoundaryFace) = eltype(getfield(face, :faces).area)
 
-"""
-    boundary_law(bc, face, data, step) -> BoundaryResponse
+# NEW SECTION: a law and what it names
 
-The law of boundary condition `bc` at boundary face `face` (`face.index`, `face.cell`,
-`face.patch_index`, `face.area`, `face.normal`, `face.centre`, `face.delta`); `step.time` is the
-time. Required for every boundary condition (`check_bc`).
+# the face of a law, what the condition reads and keeps by name, and the time
+struct Here{F,D,T}
+    face::F
+    data::D
+    time::T
+end
+
+"""
+    @maths boundary_law((; names...)::MyBC) = response
+
+The law of a boundary condition at a face of its patch, a [`BoundaryResponse`](@ref) of numbers. The signature names what it uses, and each name stands for the value there:
+
+- a parameter of the condition (a function of position, time and face index, `(x, t, i)`: its value at the face);
+- a field of the region: `U` in the cell of the face, a field of the faces (`Uf`, `phif`) on it; `grad` and other formulas are no names;
+- what the condition keeps (`fields(bc, patch)`);
+- `normal` (out of the region), `centre`, `area` of the face, its distance `delta` to the centre of the cell, and `time`.
+
+Required for every boundary condition (`check_bc`). `cell_source`, `cell_constraint` and `cell_value` are written the same way.
+
+# Example
+    # a total pressure
+    @maths boundary_law((; U, p0)::TotalPressure) = Value(p0 - (U⋅U)/2)
 """
 function boundary_law end
+# the response of a condition at a face
+@inline respond(bc, face, time) = boundary_law(bc, Here(face, patch_data(bc), time))
+
+function ModelFramework.of_a_place((; f, args, options, names, T, body))
+    hidden = !isempty(args) && ModelFramework._last_name(args) === :here ? [] : [:here]
+    unpacked = (:($n = $(at)(self, here, $(Val(n)))) for n ∈ names if n ∉ (:self, :here))
+    Expr(:call, f, options..., :(self::$T), args..., hidden...), Expr(:block, Expr(:meta, :inline), unpacked..., body)
+end
+
+# which patch of an interface, or of a component, a law is asked for
+abstract type AbstractSide end
+# parameters that name what another part of the case gives
+abstract type Reference end
+
+# what `name` stands for in a function of x, a condition or one of its parts: a parameter of x, what is read or kept, the place
+@inline function at(x::X, here, name::Val{S}) where {X,S}
+    own = hasfield(X, S)
+    own && !(fieldtype(X, S) <: Union{Nothing,Reference}) && return given(getfield(x, S), here)
+    has(here.data, name) ? there(getfield(here.data, S), here) : own ? nothing : place(here, name)
+end
+@inline has(::Nothing, name) = false
+@inline has(::D, ::Val{S}) where {D<:NamedTuple,S} = hasfield(D, S)
+"""
+    XCALibreUserFunctor
+
+Supertype of structs that are called as a function of position, time and the index of the face on its patch, `f(x, t, i)`, where a condition takes one.
+"""
+abstract type XCALibreUserFunctor end
+# a parameter that is a function of position, time and the index of the face
+@inline given(x, here) = x
+@inline given(x::Base.IEEEFloat, here::Here) = _like(here.face.area, x)
+@inline given(x::StaticArray, here::Here) = map(v -> given(v, here), x)
+@inline _like(area::Base.IEEEFloat, x) = oftype(area, x)
+@inline _like(area, x) = x # a mesh that carries derivatives
+@inline given(f::Union{Function,XCALibreUserFunctor}, here::Here) = at_face(f, here)
+@inline at_face(value::Union{Number,StaticArray}, here) = value
+@inline at_face(f, here) = f(here.face.centre, here.time, here.face.patch_index)
+# at the face: the value of its cell, of the face itself, or of the face in an array of the patch
+@inline there(x, here::Here) = x
+@inline there(φ::Union{AbstractField,Pointwise}, here::Here) = @inbounds φ[here.face.cell]
+@inline there(φ::Union{FaceScalarField,FaceVectorField}, here::Here) = @inbounds φ[here.face.index]
+@inline there(xs::AbstractVector, here::Here) = @inbounds xs[here.face.patch_index]
+@inline there(x::StaticArray, here::Here) = x
+@inline there(x::StaticVector, here::Here) = x
+@inline there(v::NamedValue, here::Here) = v[]
+@inline there(xs::NamedTuple, here::Here) = map(x -> there(x, here), xs)
+const PLACE_NAMES = (:face, :time, :normal, :centre, :area, :delta, :patch_index)
+@inline place(here::Here, ::Val{:face}) = here.face
+@inline place(here::Here, ::Val{:time}) = here.time
+for n ∈ PLACE_NAMES[3:end]
+    @eval @inline place(here::Here, ::Val{$(QuoteNode(n))}) = here.face.$n
+end
+@inline place(here::Here, ::Val{S}) where S = _names_nothing(S)
+@noinline _names_nothing(S) = throw(ArgumentError(string("a law reads `", S, "`, which is no parameter of the condition, no field it was bound to and nothing of the face")))
 
 """
     impermeable(bc)
@@ -262,7 +334,7 @@ The boundary face value of response `r`, with `φP` the owner-cell value.
     @inbounds begin
         cID = boundary_cellsID[fID]
         face = BoundaryFace(faces, fID, cID, fID - patch_faces(BC).start + 1)
-        phif[fID] = face_value(BC, boundary_law(BC, face, patch_data(BC), (; time)), phi[cID], face)
+        phif[fID] = face_value(BC, respond(BC, face, time), phi[cID], face)
     end
     nothing
 end
@@ -297,7 +369,7 @@ from its boundary law (`normal_gradient`); `Mc` itself where the law gives none.
 """
 @inline function boundary_gradient(BC, Uc, Mc, faces, fID, time)
     @inbounds face = BoundaryFace(faces, fID, faces.ownerCells[fID][1], fID - patch_faces(BC).start + 1)
-    _patch_gradient(Mc, normal_gradient(BC, boundary_law(BC, face, patch_data(BC), (; time)), Uc, face), face.normal)
+    _patch_gradient(Mc, normal_gradient(BC, respond(BC, face, time), Uc, face), face.normal)
 end
 
 # the viscous stress per unit viscosity through boundary face `fID`, (M_b + dev2(M_bᵀ))·n: the Laplacian and transpose

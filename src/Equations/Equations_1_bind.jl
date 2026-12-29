@@ -36,7 +36,7 @@ struct LinearSolve{D,S,R,G,C,Y}
     correctors::Int
     grad::G         # gradient of a pressure equation
     correction::C   # face store of the non-orthogonal correction (`nothing` when not corrected)
-    reference::Y    # copy of the unknown before each pass, read at Extrapolated patches (`nothing` without)
+    reference::Y    # copy of the unknown before each pass, read where a condition lags its value (`nothing` without)
     fixed # the conditions of the velocity, which fix the flux of a pressure equation; untyped, as Configuration.boundaries
 end
 
@@ -58,7 +58,7 @@ name gives the schemes, boundary conditions, solver settings and declared bounds
 of the region share one matrix storage. Each term without a scheme takes the one of `schemes` (the
 `Schemes` of the unknown). The cell gradient of the unknown that its terms read (a convection scheme that
 requires it, a `Corrected()` Laplacian, a `ViscousStress`) is `grad` when given, else the one of `bindings` (same field,
-gradient scheme and limiter). The equation refreshes it before each assembly, unless its owner keeps it current (`kept!`).
+gradient scheme and limiter). The equation refreshes it before each assembly.
 
 Every term acts on the unknown, but those marked `Implicit(term)` or `Explicit(term)` may act on another scalar field of
 the region (or of `bindings`), whose boundary conditions and schemes they take. In a region the rate and the convection carry one
@@ -107,9 +107,16 @@ function _from_region(r::Region, phi, terms)
         "Equation: its unknown is none of the region's fields ($(join(keys(r.fields), ", "))); give `name`, `bcs`, `schemes` and `solver`"))
     n = r.numerics
     spec = get(r.register.declared, field, nothing)
-    (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=n.schemes[field], solver=get(n.solvers, field, nothing),
+    (; name=case_name(n.solvers, field), region=r, bcs=n.boundaries[field], schemes=field_schemes(r, field), solver=get(n.solvers, field, nothing),
         bounds=isnothing(spec) ? () : spec.bounds, storage=_shared(r, phi), bindings=Bindings(r),
         velocity=_carries_continuity(r, field) ? r.fields.U : nothing)
+end
+# the schemes of a field: what its entry in the case gives, then the default of the algorithm or model that solves it, then the `default` of the case
+field_schemes(r, field) = _field_schemes(r, field, nothing)
+function _field_schemes(r, field, missing_entry)
+    s, default = hasproperty(r.numerics, :schemes) ? r.numerics.schemes : (;), get(r.default_schemes, field, nothing)
+    isnothing(default) || haskey(s, case_name(s, field)) || return default
+    filled(isnothing(missing_entry) ? s[field] : get(s, field, missing_entry), default)
 end
 # the pressure of a flow, whose equation completes the flux of `U`
 _carries_continuity(r, field) = haskey(r.fields, :U) && :continuity ∈ source_keys(r.models, field)
@@ -169,16 +176,15 @@ function _equation(model::Model; name::Symbol, region=nothing, mesh=region_mesh(
     couplings = _couplings(others, unknown, name, bindings, region, mesh, clock, time)
     time_term = _time_term(name, terms...)
     _check_correctors(name, correctors, grad, terms)
-    user, source_gradients = bind_sources(region, name, unknown, bindings, N)
-    gradients = (coefficients..., (isnothing(∇φ) ? () : (∇φ,))..., source_gradients...)
-    sources = (map(s -> _bind_source(s, unknown, mesh, name), model.sources)..., user...)
+    gradients = (coefficients..., (isnothing(∇φ) ? () : (∇φ,))...)
+    sources = (map(s -> _bind_source(s, unknown, mesh, name), model.sources)..., bind_sources(region, name, unknown, N)...)
     bound = Model{length(terms),length(sources)}(terms, sources)
     eqn, seam = _system(integrator, bound, unknown, mesh, bcs, region; name, solver, storage, preconditioner, petsc_options)
     F = float_type(mesh)
     state = EquationState{N,F}(ntuple(_ -> SolveStats{F}(), N), region !== nothing,
-        NTuple{N,SolveStats{F}}[], NaN)
+        NTuple{N,SolveStats{F}}[], NaN, Track(), -1, () -> nothing)
     method = isnothing(integrator) ? LinearSolve(seam, solver, _bind_relaxation(relaxation, unknown), Int(correctors), grad, correction,
-            _reference(bcs, unknown), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
+            _reference(bcs, unknown, mesh), _flux_conditions(velocity, region)) : stepper(integrator, bounds, terms, unknown, region, mesh)
     levels = OldLevels(time_term, (isnothing(integrator) ? _old_levels(time_term, region, name, old, rho_old) :
         ((), _start_density(time_term, region, name, rho_old)))...)
     e = Equation(name, unknown, eqn, method, couplings, bcs, gradients, levels, bounds, mesh, clock, state)
@@ -514,10 +520,11 @@ end
 _first_dir(::AbstractScalarField) = ()
 _first_dir(::AbstractVectorField) = (XDir(),)
 
-# an Extrapolated patch of a scalar takes the unknown before each pass as its face value, which the
+# a condition that lags the value of a scalar takes the unknown before each pass as its face value, which the
 # face-flux correction reads
-_reference(bcs, φ) = nothing
-_reference(bcs, φ::AbstractScalarField) = any(bc -> bc isa Extrapolated, bcs) ? _like(φ) : nothing
+_reference(bcs, φ, mesh) = nothing
+_reference(bcs, φ::AbstractScalarField, mesh) = any(bc -> _lags(bc, mesh), bcs) ? _like(φ) : nothing
+_lags(bc, mesh) = LaggedValue <: Base.promote_op(respond, typeof(bc), typeof(BoundaryFace(mesh.faces, one(Int32), one(Int32), one(Int32))), float_type(mesh))
 
 _bind_relaxation(r, φ) = r
 _bind_relaxation(::FieldRelaxation, φ) = FieldRelaxation(_like(φ), false)
@@ -577,8 +584,7 @@ _rank_string(W::StateField) = "state of $(join(keys(W.fields), ", "))"
 _term_string(kind) = string(kind, "(…)")
 _sign(s) = hasproperty(s, :sign) ? s.sign : 1
 _source_string(s) = string(nameof(typeof(s)), "(…)")
-_source_string(s::Union{PointSource,FieldSource}) = _source_string(s.src)
-_source_string(s::FunctionSource) = "f(x, t)"
+_source_string(::PointSource{N,name}) where {N,name} = name === :f ? "f(x, t)" : "$name(…)"
 _condition_string(bc) = string(nameof(typeof(bc)))
 _condition_string(c::NamedTuple) = join(map(_condition_string, values(c)), "/")
 _integrator_string(s) = string(nameof(typeof(s)), "()")

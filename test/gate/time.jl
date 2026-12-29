@@ -309,19 +309,20 @@ end
 end
 
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
+    elimination(sim) = only(m for (k, m) ∈ sim.region.cache if k isa Tuple && k[1] === :elimination && k[2] === sim[:U])
     steady = bound(incompressible(TB; iterations=1))
-    @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(steady.algorithm.m.old_flux)
+    @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(elimination(steady).old_flux)
     @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.history.old) # energy rates
     model, config, kw = incompressible(TB; iterations=1, transient=true)
     euler = Simulation(model, config; kw...) # the face memory asks for old(U) and old(phif), nothing is predicted
     @test length(euler.levels.carried) == 2 && all(q -> isnothing(q.start), euler.levels.carried)
     cn = bound(sw_case(TB, 0.05, CrankNicolson(); n=1))
-    m0 = cn.algorithm.m.old_flux.m0
-    @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn.algorithm.flux.values))) === only(m0).values
+    m0 = elimination(cn).old_flux.m0
+    @test only(first(only(q.levels for q ∈ cn.levels.carried if first(q.values) === cn[:phif].values))) === only(m0).values
     # BDF2: the Time term of k reads two levels, shifted with k (a predicted field) in its one pass
     bdf = bound(sw_case(TB, 0.05, BDF2(); n=1))
     k, old = bdf[:k], XCALibre.Simulate.old
-    @test first(bdf.algorithm.models).k_eqn.levels.old === (old(bdf.region, k), old(bdf.region, k, 2))
+    @test solved(bdf, :k).levels.old === (old(bdf.region, k), old(bdf.region, k, 2))
     @test all(map(===, only(only(q.levels for q ∈ bdf.levels.carried if first(q.values) === k.values)),
         (old(bdf.region, k).values, old(bdf.region, k, 2).values)))
 end
@@ -358,7 +359,7 @@ end
 struct Drag <: AbstractSource
     c::Float64
 end
-@inline XCALibre.source(d::Drag, cell, data, step) = (0.0, -d.c)
+@maths XCALibre.source((; c)::Drag) = (0.0, -c)
 function dragged(tb, scheme)
     mesh, gamma = backend_mesh(tb, test_mesh_2d(4, 1); periodic_patches=[(:left, :right), (:bottom, :top)]), 1.4
     model = Physics(flow=Compressible(), energy=TotalEnergy(), domain=mesh,
@@ -471,12 +472,8 @@ struct Transported{I} <: XCALibre.ModelFramework.AbstractModel
     integrator::I
 end
 XCALibre.ModelFramework.fields(::Transported) = (phi=FieldSpec(ScalarField),)
-function XCALibre.ModelFramework.setup(m::Transported, (; phi, region))
-    flux = FaceScalarField(region.domain)
-    flux.values .= getindex.(region.domain.faces.normal, 1) .* region.domain.faces.area
-    (; eqn=Equation(Time(phi) + Divergence(flux, phi) - Laplacian(ConstantScalar(0.01), phi) == 0; region, m.integrator))
-end
-XCALibre.ModelFramework.update!(m::Bound{<:Transported}) = advance!(m.eqn)
+@maths XCALibre.ModelFramework.update!((; phi, integrator, normal, area)::Transported) =
+    advance!(Time(phi) + Divergence(($(SVector(1.0, 0.0, 0.0)) ⋅ normal)*area, phi) - Laplacian(0.01, phi) == 0; integrator)
 
 function transported(tb, integrator, dt; scheme=Euler(), tend=0.2)
     m = backend_mesh(tb, HEAT)
@@ -564,7 +561,7 @@ end
 # the MUSCL face states read gradients limited as their fields: p, and ρ (no schemes of its own), with the limiter of p
 @testset "godunov! reconstruction gradients take the limiter of p" begin
     sim = bound(godunov(TB; iterations=1, plimiter=MFaceBased()))
-    @test sim.algorithm.gradP.limiter isa MFaceBased && sim.algorithm.gradRho.limiter isa MFaceBased
+    @test all(n -> all(g -> g.limiter isa MFaceBased, [g for g ∈ values(sim.region.cache) if g isa Grad && g.field === sim[n]]), (:p, :rho))
 end
 
 # the diffusive rate reads ν + ν_t of the current cells, the initial ones at the first time step

@@ -28,9 +28,7 @@ function _solve!(e::Equation{<:AbstractScalarField}, extra, reference)
     _keep_start!(e.method.relaxation, e.unknown)
     stats = _pass!(e, extra, reference, _renews(e))
     for _ ∈ 1:e.method.correctors
-        ∇s = filter(g -> g isa Grad, e.gradients)
-        foreach(grad!, ∇s) # the pass before changed the unknown, also of a gradient its owner keeps
-        stats = kept!(() -> _pass!(e, extra, reference, false), ∇s...)
+        stats = _pass!(e, extra, reference, false)
     end
     finish_solve!(e)
     stats
@@ -40,7 +38,10 @@ end
 function finish_solve!(e)
     foreach(b -> apply_bound!(b, e), e.bounds)
     _note_solve!(e.method.relaxation)
+    note_solved!(e)
 end
+note_solved!(e) = (Fields.wrote!(e.unknown); e.state.track.writes += 1; e.state.solved_at = _writes(e.unknown); nothing)
+_writes(φ) = (t = Fields.track(φ); isnothing(t) ? 0 : t.writes)
 # the values a solve starts from: read by the relaxation, and by the patches of Extrapolated before each pass
 _keep_start!(e) = (_keep_start!(e.method.relaxation, e.unknown); _keep_reference!(e))
 _keep_reference!(e) = isnothing(e.method.reference) || (e.method.reference .= e.unknown)
@@ -65,6 +66,7 @@ function _pass!(e, extra, reference, renew)
     assemble_system!(e, extra; reference)
     stats = _stats(_linear_solve!(e, e.unknown, nothing; renew), e, t0)
     _keep!(e.state, (stats,))
+    Fields.wrote!(e.unknown)
     stats
 end
 
@@ -82,6 +84,7 @@ function _solve!(e::Equation{<:AbstractVectorField}, extra, reference)
     seconds = device_time(U) - t0
     stats = map(r -> SolveStats(r..., seconds), results)
     _keep!(e.state, stats)
+    note_solved!(e)
     stats
 end
 
@@ -100,7 +103,7 @@ function _component_system!(e, φ, dir, first; reference=nothing, relaxation=e.m
     apply_boundary_conditions!(m, e.eqn, e.bcs, dir, e.clock.time)
     setReference!(e.method.seam, reference, 1)
     _relax_matrix!(relaxation, e, φ, dir)
-    cell_constraints!(e.eqn, e.bcs, m)
+    cell_constraints!(e.eqn, e.bcs, m, e.clock.time)
     first && _update_preconditioner!(e)
 end
 
@@ -136,9 +139,9 @@ function _assemble!(e, extra, solved=())
 end
 # what its terms and sources read, made from the current fields
 function _refresh!(e, mesh)
+    e.state.prepare()
     foreach(refresh!, e.gradients)
-    cell_sources!(e.eqn.model.sources, e.bcs, mesh)
-    update_sources!(e.eqn.model.sources, e.clock)
+    cell_sources!(e.eqn.model.sources, e.bcs, mesh, e.clock.time)
 end
 
 """
@@ -248,8 +251,8 @@ Solve.rhs(e::Equation) = rhs(e.eqn)
 Adds to the face field `F` the flux of the unknown of the solved equation `eqn` out of the owner of each face, that of all
 its `Laplacian` and `Divergence` terms as the matrix balances them: the outward fluxes of a cell sum to its row of `A φ - b`,
 less sources. A non-orthogonal correction is the one last assembled. Where a condition lags the boundary value, the flux
-takes the change of the solve only on patches whose condition of the `velocity` given to a pressure equation leaves the flux free
-(`fixes_value`).
+takes the change of the solve; that of a pressure equation only on patches whose condition of its `velocity` leaves the flux
+free (`fixes_value`).
 """
 function add_flux!(F, e::Equation)
     terms = map(unmarked, e.eqn.model.terms)
@@ -272,7 +275,7 @@ _check_face_flux(t::Operator{<:Any,<:Any,<:Any,<:Divergence}) = isempty(requires
     f = face.index
     v = with_condition(g.bcs, f) do bc, i
         here = BoundaryFace(face.faces, f, face.cell, i)
-        at = (; bc, law=boundary_law(bc, here, patch_data(bc), (; g.time)), g.previous, lagged=!_fixes_value(g.fixed, f))
+        at = (; bc, law=respond(bc, here, g.time), g.previous, lagged=isempty(g.fixed) || !_fixes_value(g.fixed, f))
         fold_terms(_with_solved_flux, F[f], g.terms, here, at)
     end
     something(v, F[f])

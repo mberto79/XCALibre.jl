@@ -26,21 +26,17 @@ end
 end
 
 const SIMPLEFamily = Union{SIMPLE,SIMPLEC}
-
 built_on(::Type{<:SIMPLEFamily}) = :flow
 accepts(::Type{<:SIMPLEFamily}, fluid) = fluid isa Incompressible
 default_algorithm(::Incompressible, ::Steady) = SIMPLE()
 supports(::Type{<:SIMPLEFamily}, ::Euler) = false
-restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.flux
+restart_flux(solver::Bound{<:SIMPLEFamily}) = solver.phif
 
-setup(algorithm::SIMPLEFamily, state) =
-    incompressible_setup(state; algorithm.ncorrectors, consistent=algorithm isa SIMPLEC)
-
-function iterate!(solver::Bound{<:SIMPLEFamily})
-    (; U_eqn, ∇p, m) = solver
-    drive!(solver)
-    solve!(U_eqn, -∇p)
-    eliminate!(m)
-    correct_pressure!(solver)
-    corrected_gradients!(solver)
+@maths function iterate!((; U, p, phif, nu, nut, self)::SIMPLEFamily)
+    U_eqn = Time(U) + Divergence(phif, U) - ViscousStress(nu + nut, U) == 0
+    b = weight(self)
+    solve!(U_eqn; force=-grad(p; less=b))
+    correct_pressure!(self, U_eqn, b, p; memory=NoFluxMemory(), consistent=consistent(self.params, p))
 end
+consistent(::SIMPLE, p) = nothing
+consistent(::SIMPLEC, p) = p

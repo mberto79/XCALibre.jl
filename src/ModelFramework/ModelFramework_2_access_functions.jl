@@ -5,29 +5,13 @@ export get_sparse_fields
 export XDir, YDir, ZDir, get_values
 export get_backend
 
-# Components
-struct XDir{T} 
-    value::T
+# a component of a vector; one type for the three, so that what is done for each compiles once
+struct Direction
+    value::Int
 end
-Adapt.@adapt_structure XDir
-XDir() = XDir(1)
-
-struct YDir{T}  
-    value::T
-end
-Adapt.@adapt_structure YDir
-YDir() = YDir(2)
-
-struct ZDir{T}
-    value::T
-end
-Adapt.@adapt_structure ZDir
-ZDir() = ZDir(3)
-
-# Functor to allow these structs to return a vector in the direction of the component
-(x::XDir{I})() where I = SVector{3,I}(1,0,0)
-(x::YDir{I})() where I = SVector{3,I}(0,1,0)
-(x::ZDir{I})() where I = SVector{3,I}(0,0,1)
+XDir() = Direction(1)
+YDir() = Direction(2)
+ZDir() = Direction(3)
 
 ## MODEL ACCESSORS
 
@@ -58,17 +42,10 @@ end
 @inline _A(eqn::ModelEquation{T,M,E,S,P}) where {T<:VectorModel,M,E,S,P} = begin
     eqn.equation.A
 end
-@inline _b(eqn::ModelEquation{T,M,E,S,P}, c::XDir) where {T<:VectorModel,M,E,S,P} = begin
-    eqn.equation.bx
+@inline function _b(eqn::ModelEquation{<:VectorModel}, c::Direction)
+    (; bx, by, bz) = eqn.equation
+    (bx, by, bz)[c.value]
 end
-@inline _b(eqn::ModelEquation{T,M,E,S,P}, c::YDir) where {T<:VectorModel,M,E,S,P} = begin
-    eqn.equation.by
-end
-@inline _b(eqn::ModelEquation{T,M,E,S,P}, c::ZDir) where {T<:VectorModel,M,E,S,P} = begin
-    eqn.equation.bz
-end
-
-
 
 @inline _nzval(A::SparseXCSR) = parent(A).nzval
 @inline _rowptr(A::SparseXCSR) = parent(A).rowptr
@@ -91,6 +68,4 @@ end
 KernelAbstractions.get_backend(A::SparseMatricesCSR.SparseMatrixCSR) = CPU()
 
 @inline get_values(phi::ScalarField, component::Nothing) = phi.values
-@inline get_values(psi::VectorField, component::XDir) = psi.x.values
-@inline get_values(psi::VectorField, component::YDir) = psi.y.values
-@inline get_values(psi::VectorField, component::ZDir) = psi.z.values
+@inline get_values(psi::VectorField, component::Direction) = (psi.x, psi.y, psi.z)[component.value].values

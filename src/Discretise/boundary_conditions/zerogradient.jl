@@ -19,4 +19,4 @@ end
 
 Zerogradient(name::Symbol) = Zerogradient(name , 0)
 
-@inline boundary_law(bc::Zerogradient, face, data, step) = Gradient(0)
+@maths boundary_law(::Zerogradient) = Gradient(0)

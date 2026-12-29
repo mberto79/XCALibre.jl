@@ -2,7 +2,7 @@
 # gives it back, hotter and at the same mass flow plus the fuel, at the nozzle
 using XCALibre
 # using CUDA # Run this if using NVIDIA GPU
-import XCALibre.ModelFramework: ports, fields, update!, residuals, set!
+import XCALibre.ModelFramework: ports, fields, update!, set!
 include("nacelle_mesh.jl")
 
 backend = CPU() # CUDABackend()
@@ -19,20 +19,14 @@ domain = adapt(backend, nacelle_mesh())
     heating_value::T = 43e6  # J/kg
 end
 ports(::EngineCore) = (:inlet, :nozzle)
-fields(::EngineCore) = (mdot=ScalarSpec(), mdot_fuel=ScalarSpec(), change=ScalarSpec())
+fields(::EngineCore) = (mdot=ScalarSpec(), mdot_fuel=ScalarSpec())
 
-function update!(core::Bound{<:EngineCore})
-    (; corrected_flow, T05, cp, heating_value) = core.params
-    (; inlet, nozzle) = core
-    mdot = corrected_flow*(inlet.p0/101325)/sqrt(inlet.T0/288.15)
-    fuel = mdot*cp*(T05 - inlet.T0)/heating_value
-    set!(core.change, abs(mdot - core.mdot[])/mdot)
-    set!(core.mdot, mdot)
-    set!(core.mdot_fuel, fuel)
+@maths function update!((; mdot, mdot_fuel, corrected_flow, T05, cp, heating_value, inlet, nozzle)::EngineCore)
+    mdot .= corrected_flow*(inlet.p0/101325)/sqrt(inlet.T0/288.15)
+    mdot_fuel .= mdot*cp*(T05 - inlet.T0)/heating_value
     set!(inlet; mdot)
-    set!(nozzle; mdot=mdot + fuel, T0=T05, k=10.0, omega=2000.0)
+    set!(nozzle; mdot=mdot + mdot_fuel, T0=T05, k=10.0, omega=2000.0)
 end
-residuals(core::Bound{<:EngineCore}) = (; mdot=core.change[])
 
 # NEW SECTION: the flow
 

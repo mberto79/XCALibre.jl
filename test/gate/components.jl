@@ -23,24 +23,14 @@ cells(sim, at, n=:T) = host_cells(TB, SI.mesh(DR.find_run(sim, at).region), sim[
     dt_max::Float64 = Inf
     into::Float64 = 1.0 # -1 where the interface names the port first: its flux is then out of the body
 end
-const BoundBody = MF.Bound{Body}
 MF.ports(::Body) = :skin
-MF.fields(::Body) = (T=ScalarSpec(), T0=ScalarSpec())
-MF.setup(::Body, state) = (; change=Ref(Inf))
-MF.start!(m::BoundBody) = (set!(m.T, 300.0); set!(m.T0, 300.0))
-MF.begin_step!(m::BoundBody) = set!(m.T0, m.T[])
-MF.residuals(m::BoundBody) = (; T=m.change[])
-MF.max_dt(m::BoundBody) = m.params.dt_max
-function MF.update!(m::BoundBody)
-    (; C, G, P, h, into) = m.params
-    per_dt = iszero(C) ? 0.0 : C/m.region.clock.dt
-    T = (per_dt*m.T0[] + G*300.0 + P + into*m.skin.Q)/(per_dt + G)
-    m.change[] = abs(T - m.T[])/T
-    set!(m.T, T)
-    set!(m.skin; T, h)
+MF.fields(::Body) = (T=ScalarSpec(300.0),)
+MF.max_dt(m::MF.Bound{Body}) = m.params.dt_max
+@maths function MF.update!((; T, C, G, P, h, into, skin, Δt)::Body)
+    per_dt = iszero(C) ? 0.0 : C/Δt
+    T .= (per_dt*old(T) + G*300.0 + P + into*skin.Q)/(per_dt + G)
+    set!(skin; T, h)
 end
-MF.checkpoint_state(m::BoundBody) = (; change=m.change[])
-MF.restore_state!(m::BoundBody, s::NamedTuple) = (m.change[] = s.change; nothing)
 
 cell_volumes(sim) = gather_cells(TB, SI.mesh(first(sim.regions)), SI.mesh(first(sim.regions)).cells.volume)
 
@@ -69,7 +59,7 @@ end
     slab = (; a=(first(a), Configuration(; last(a).schemes, last(a).solvers, last(a).initial, boundaries=(T=Zerogradient.([:left, :bottom, :top]),))))
     case(dir; iterations=6, kw...) = on_body(; body=Body(C=2.0, P=5.0), slab, iterations, dt=1e-2, passes=30, rtol=1e-11,
         output=Output(every=Iterations(6)), directory=dir, checkpoint=Checkpoint(every=Iterations(3)), overwrite=true, kw...)
-    values(sim) = (cells(sim, :a), sim[:body => :T][], sim[:body => :T0][], only(sim.components).model.change[], sim.log.body.T.initial_residual, sim.log.contact.imbalance)
+    values(sim) = (cells(sim, :a), sim[:body => :T][], only(sim.components).model.cache[:change].T, sim.log.body.T.initial_residual, sim.log.contact.imbalance)
     sim = run!(case(straight))
     volume = cell_volumes(sim)
     @test sum(volume.*(cells(sim, :a) .- 350)) + 2*(sim[:body => :T][] - 300) ≈ 5*0.06 rtol=1e-8
@@ -90,7 +80,7 @@ end
     root() || return
     lines = readlines(joinpath(straight, "postProcessing", "body", "values.csv"))
     @test read(joinpath(split, "postProcessing", "body", "values.csv"), String) == join(lines .* "\n") && length(lines) == 7
-    @test startswith(lines[1], "time [s],T,T0")
+    @test startswith(lines[1], "time [s],T,residual_T")
     @test occursin("body Body, ports :skin", described) && occursin("Body", read(joinpath(straight, "case.json"), String))
 end
 
@@ -128,11 +118,12 @@ function MF.update!(m::MF.Bound{Heater})
     foreach((q, k) -> fill!(q, k*m.params.q), m.q, (1, 2))
     set!(m.total, m.params.q*0.3)
 end
-struct Heated{P} <: AbstractBoundary
+struct Heated{P,Q} <: AbstractBoundary
     patch::P
+    q::Q
 end
-XCALibre.dependencies(::Type{<:Heated}) = (q=on_patch(:q),)
-XCALibre.boundary_law(::Heated, face, data, step) = DiffusiveFlux(data.q[face.patch_index])
+Heated(patch) = Heated(patch, on_patch(:q))
+@maths XCALibre.boundary_law((; q)::Heated) = DiffusiveFlux(q)
 heated(slabs) = (a=with(slabs.a, Heated(:right)), b=with(slabs.b, Heated(:left)))
 with((model, c), bc) = (model, Configuration(; c.schemes, c.solvers, c.initial, boundaries=(T=[c.boundaries.T; bc],)))
 @testset "a component heats the patches it faces; restore! and restart" begin
@@ -349,6 +340,14 @@ TB.name === :cpu && @testset "the mass flow of MassFlowInlet, inclined; the spee
     water = (flow=Incompressible(), energy=nothing, material=Newtonian(nu=1e-5, rho=1000.0), p=0.0)
     sim = inlet_run((U=[FlowDirection(:left), Zerogradient(:right)], p=[TotalPressure(:left, 50.0), Dirichlet(:right, 0.0)]); U=[8.0, 0, 0], algorithm=SIMPLEC(), water...)
     @test all(u -> isapprox(u, [10, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
+    # gradients made in one loop are those made alone: the total pressure reads the velocity at the inlet, which is not that of its cells
+    sim = inlet_run((U=[FlowDirection(:left, [1.0, 0.2, 0.0]), Zerogradient(:right)], p=[TotalPressure(:left, 50.0), Dirichlet(:right, 0.0)]);
+        U=[8.0, 0, 0], algorithm=SIMPLEC(), iterations=1, water...)
+    makers = [XCALibre.Fields.maker(XCALibre.Maths.gradient(sim.region, sim[n]).result) for n ∈ (:p, :U)]
+    initialise!(sim, :U, [10.0, 3.0, 0.0]); XCALibre.Driver.changed_by_hand!(sim.region)
+    together = (XCALibre.Maths.current!([XCALibre.Fields.track(m.result) for m ∈ makers]); map(m -> map(copy, XCALibre.Fields.arrays(m.result)), makers))
+    foreach(m -> (XCALibre.Maths.forget!(m); XCALibre.Maths.current!(m)), makers)
+    @test together == map(m -> XCALibre.Fields.arrays(m.result), makers) && any(!iszero, together[1][1])
     sim = inlet_run((U=[MassFlowInlet(:left, t -> 200.0), Zerogradient(:right)], p=[Zerogradient(:left), Dirichlet(:right, 0.0)]); U=[1.0, 0, 0], algorithm=PISO(), dt=0.01, iterations=50, water...)
     @test all(u -> isapprox(u, [2, 0, 0]; rtol=1e-5), cells(sim, :main, :U))
     fails(ends; kw...) = errmsg(() -> inlet_run(ends; U=[8.0, 0, 0], iterations=1, kw...))

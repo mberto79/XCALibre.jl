@@ -22,7 +22,6 @@ energy_variable(model) = :T
 
 # Energy models
 include("temperature_conditions.jl")
-include("viscous_work.jl")
 include("he_energy.jl")
 include("temperature.jl")
 include("mixture_enthalpy.jl")

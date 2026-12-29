@@ -128,9 +128,9 @@ end
 # (member_ptr, members) with members ascending; the map is structural, so built once
 function _amg_composed_members(st::MatrixFreeHierarchy, dev)
     ft = st.fused_top
-    ft > 0 || return Any[]
-    dst = collect(Int32, 1:st.levels[1].n)
     out = Any[]
+    ft > 0 || return out
+    dst = collect(Int32, 1:st.levels[1].n)
     for l in 1:(ft + 1)
         lv = st.levels[l]
         rm = Array(lv.row_macro); cp = Array(lv.coarse_pos)

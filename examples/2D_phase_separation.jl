@@ -1,5 +1,5 @@
 using XCALibre
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 
 # Two fluids that part from their mixture, the Cahn-Hilliard equation with a mobility that falls in the pure phases:
 #   ∂φ/∂t = ∇·(M(1 − φ²)∇μ),   μ = φ³ − φ − κ∇²φ
@@ -12,15 +12,11 @@ end
 fields(::PhaseSeparation) = (phi=FieldSpec(ScalarField), mu=FieldSpec(ScalarField))
 units(::Type{<:PhaseSeparation}) = (M=SI.kinematic_viscosity, kappa=SI.area)
 
-function setup((; M, kappa)::PhaseSeparation, state)
-    (; phi, mu, region) = state
-    mobility = map(φ -> M*max(1 - φ^2, 0.01), phi)
-    phi_eqn = Equation(Time(phi) - Implicit(Laplacian(mobility, mu)) == 0; region)
-    mu_eqn = Equation(Si(1, mu) + Implicit(Laplacian(kappa, phi)) == Source(map(φ -> φ^3 - φ, phi)); region)
-    (; system=System(phi_eqn, mu_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4)))
+@maths function update!((; phi, mu, M, kappa)::PhaseSeparation)
+    phi_eqn = Time(phi) - Laplacian(M*max(1 - phi^2, 0.01), mu) == 0
+    mu_eqn = Si(1, mu) + Laplacian(kappa, phi) == phi^3 - phi
+    newton!(phi_eqn, mu_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4), rtol=1e-8)
 end
-
-update!(m::Bound{<:PhaseSeparation}) = newton!(m.system; rtol=1e-8)
 
 mesh = UNV2D_mesh(joinpath(pkgdir(XCALibre, "examples/0_GRIDS"), "laplace_2d_mesh.unv"), scale=0.001)
 walls = [Zerogradient(n) for n ∈ (:left_wall, :right_wall, :bottom_wall, :upper_wall)]

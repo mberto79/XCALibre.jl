@@ -40,4 +40,4 @@ units(::Type{<:NeumannFunction}) = (value=SI.of_field/SI.distance,)
 
 # face-normal gradient g of patch face `fID` (local index `i`) at `time`
 
-@inline boundary_law(bc::NeumannFunction, face, data, step) = Gradient(bc.value(face.centre, step.time, face.patch_index))
+@maths boundary_law((; value, here)::NeumannFunction) = Gradient(at_face(value, here))

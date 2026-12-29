@@ -2,7 +2,7 @@
 # The whole contract is in `?AbstractModel`; XCALibre's CI runs this file (test/gate/models.jl, on 1 and 2 ranks).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.ModelFramework: fields, setup, update!
+import XCALibre.ModelFramework: fields, update!
 
 # an eddy viscosity inferred from cell features; it owns `nut_ml` (`nut` when given as `turbulence=` in place of a model)
 struct LearnedViscosity{N,F} <: AbstractModel
@@ -12,15 +12,10 @@ end
 
 fields(::LearnedViscosity) = (nut_ml=FieldSpec(ScalarField; units=SI.kinematic_viscosity),)
 
-# once: the feature matrix, a row per feature and a column per owned cell, on the device of the mesh
-setup(m::LearnedViscosity, state) = (; X=FeatureBuffer(state.region, m.features))
-
-# each pass: gather the features, infer on the owned cells, then fill the ghost cells (a broadcast exchanges nothing)
-function update!(m::Bound{<:LearnedViscosity})
-    (; X, nut_ml, region) = m
-    pack!(X)
-    owned(region, nut_ml) .= vec(m.params.network(X.data))
-    exchange!(region, nut_ml)
+# each pass: the features, a row each and a column per cell on the device of the mesh, and what the network makes of them
+@maths function update!((; nut_ml, network, features)::LearnedViscosity)
+    X = feature_matrix(features)
+    nut_ml .= $(vec(network(X)))
 end
 
 # a stand-in for a trained network: Prandtl's mixing length (κy)²√(2S:S) from the rows (S:S, W:W, y)
@@ -29,9 +24,9 @@ struct MixingLength{T}
 end
 (n::MixingLength)(X) = (eltype(X)(n.kappa) .* X[3:3, :]).^2 .* sqrt.(2 .* X[1:1, :])
 
-const FEATURES = (invariants(:gradU), :wall_distance)
+const FEATURES = (invariants(grad(:U)), :wall_distance)
 
-# binds, runs, and restarts from a snapshot after setup is rebuilt with the same fields
+# binds, runs, and restarts from a snapshot after it is bound again with the same fields
 test_model(LearnedViscosity(MixingLength(0.41), FEATURES),
     () -> cavity_case(transient=true, iterations=4, models=(LearnedViscosity(MixingLength(0.41), FEATURES),)))
 

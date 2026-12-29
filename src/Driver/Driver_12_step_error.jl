@@ -57,7 +57,7 @@ function _accept_step!(e::ErrorControl, sim, before, tries)
     evaluate_at!(w, c, s)
     foreach((r, states) -> _launched(() -> restart_region!(r, states), r), sim.runs, before.regions)
     foreach((i, state) -> restore_sides!(i.sides, state), sim.interfaces, before.interfaces)
-    foreach((k, state) -> (restore_values!(k, state); begin_step!(k.model)), sim.components, before.components)
+    foreach((k, state) -> (restore_values!(k, state); begin_step!(k)), sim.components, before.components)
     false
 end
 note_error!(e::ErrorControl, error, dt) = ((e.previous, e.error, e.dt) = (iszero(e.error) ? one(error) : e.error, error, dt); nothing)
@@ -70,9 +70,7 @@ end
 function restart_region!((; region, algorithm), before)
     restore_boundary_states!(region_boundaries(region), before.boundaries)
     foreach(restore_state!, algorithm.models, before.models)
-    # the gradients of the fields put back, those an algorithm keeps first: ∇U gives the face velocity that a pressure condition may read
-    ∇s = filter(x -> x isa Grad, collect(Any, getfield(algorithm, :parts)))
-    foreach(grad!, sort!(∇s; by=∇ -> !∇.kept[]))
+    changed_by_hand!(region)
     begin_region_step!(region, algorithm)
     foreach(q -> empty!(q.state.history), region.equations) # the log holds the solves of the step taken
 end

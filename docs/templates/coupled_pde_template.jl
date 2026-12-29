@@ -3,7 +3,7 @@
 # XCALibre's CI runs this file (test/gate/conventions.jl).
 using XCALibre
 using XCALibre.Testing
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 
 # the Cahn-Hilliard equation, a mixture φ that parts into its two phases:
 #   ∂φ/∂t = ∇·(M∇μ),   μ = φ³ − φ − κ∇²φ
@@ -15,16 +15,13 @@ end
 fields(::PhaseField) = (phi=FieldSpec(ScalarField), mu=FieldSpec(ScalarField))
 units(::Type{<:PhaseField}) = (M=SI.kinematic_viscosity, kappa=SI.area)
 
-# a term on the unknown of another equation is marked `Implicit`; a coefficient or source that is a function of the unknowns is
-# `map(f, φ, ...)`, or the function alone for the unknown of the equation: `Laplacian(φ -> 1 + φ^2, φ)`, `Time(θ, h)`
-function setup((; M, kappa)::PhaseField, state)
-    (; phi, mu, region) = state
-    phi_eqn = Equation(Time(phi) - Implicit(Laplacian(M, mu)) == 0; region)
-    mu_eqn = Equation(Si(1, mu) + Implicit(Laplacian(kappa, phi)) == Source(map(φ -> φ^3 - φ, phi)); region)
-    (; system=System(phi_eqn, mu_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4)))
+# each equation is that of its first unknown no equation before it has; its terms on the others are implicit too. Coefficients and sources may be
+# functions of the unknowns, `Laplacian(1 + phi^2, phi)`, `Time(phi + phi^3)`, and so may what they are made from, `grad(phi)`, `ddt(phi)`
+@maths function update!((; phi, mu, M, kappa)::PhaseField)
+    phi_eqn = Time(phi) - Laplacian(M, mu) == 0
+    mu_eqn = Si(1, mu) + Laplacian(kappa, phi) == phi^3 - phi
+    newton!(phi_eqn, mu_eqn; solver=SolverSetup(solver=Gmres(), rtol=1e-4), rtol=1e-8)
 end
-
-update!(m::Bound{<:PhaseField}) = newton!(m.system; rtol=1e-8)
 
 test_model(PhaseField(1.0, 1e-2))
 

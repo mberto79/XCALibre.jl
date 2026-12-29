@@ -17,6 +17,8 @@ LinearTransform(distance) = LinearTransform(I, distance)
 Adapt.@adapt_structure LinearTransform
 const Turn{R<:SMatrix} = LinearTransform{R}
 
+Base.inv(t::LinearTransform) = LinearTransform(t.rotation', -rotate(t.rotation', t.distance))
+
 # a point beside the owning face moved beside the partner face, and back
 @inline to_partner(t::LinearTransform, x) = rotate(t.rotation, x) + t.distance
 @inline to_owner(t::LinearTransform, x) = rotate(t.rotation', x - t.distance)

@@ -21,10 +21,8 @@ units(::Type{<:InletOutlet}) = (value=SI.of_field,)
 
 InletOutlet(name::Symbol) = InletOutlet(name, 0)
 
-dependencies(::Type{<:InletOutlet}) = (phif=:phif,)
-
 # one response type for both directions, so no Union reaches the kernel
-@inline boundary_law(bc::InletOutlet, face, data, step) = inlet_outlet((@inbounds data.phif[face.index]), bc.value)
+@maths boundary_law((; phif, value)::InletOutlet) = inlet_outlet(phif, value)
 @inline inlet_outlet(flux::T, value) where T = flux < zero(T) ? Mixed(one(T), zero(T), value) : Mixed(zero(T), one(T), zero(value))
 
 fixes_value(::InletOutlet) = false

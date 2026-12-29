@@ -29,10 +29,10 @@ exchange!(df::DistributedField) = (halo_exchange!(df.field, df.halo); nothing)
 _width(x) = length(arrays(x))
 _halo(dm::DistributedMesh, width) = get!(() -> HaloExchange(dm, width), getfield(dm, :halos), width)
 
-exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); nothing)
+exchange!(dm::DistributedMesh, x) = (_width(x) == 0 || halo_exchange!(x, _halo(dm, _width(x))); Fields.exchanged!(x))
 # at most 16 arrays a message: a longer tuple loses its element types in the pack kernels
 exchange!(dm::DistributedMesh, t::Tuple) = _width(t) <= 16 || length(t) == 1 ?
-    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); nothing) :
+    (_width(t) == 0 || halo_exchange!(t, _halo(dm, _width(t))); foreach(Fields.exchanged!, t)) :
     (exchange!(dm, t[1:end÷2]); exchange!(dm, t[end÷2+1:end]))
 
 exchange!(dm::DistributedMesh, W::StateField) = exchange!(dm, values(W.fields))

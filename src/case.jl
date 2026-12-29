@@ -42,7 +42,7 @@ function check_physics(m::Physics, time)
     flow isa Incompressible && _check_heat(e, flow, mat)
     e isa Conduction && !(mat isa ConductingSolid) &&
         _refuse("Conduction() needs rho, cp and kappa from a material: give `material = ConductingSolid(...)`")
-    mat !== nothing && :T ∈ values(map(ModelFramework.registry_name, ModelFramework.reads(mat))) && e === nothing &&
+    mat !== nothing && :T ∈ ModelFramework.dependencies(mat) && e === nothing &&
         _refuse("a law of the material reads T: give an energy model, $_GIVES_T")
     nothing
 end
@@ -222,9 +222,10 @@ end
 # a region of a case for the driver: its inputs in SI, its conditions bound, those of the interfaces on its `sides` among
 # them, its initial values applied, its algorithm set up
 function bind_region(name, model, given::Configuration, clock, sides; time, output, options, launch)
-    algorithm = to_si(given.algorithm, nothing, "the algorithm")
+    in_si(a) = to_si(a, nothing, "the algorithm")
+    algorithm = in_si(given.algorithm)
     check_physics(model, time)
-    algorithm = something(algorithm, default_algorithm(model, time), Some(nothing))
+    algorithm = something(algorithm, in_si(default_algorithm(model, time)), Some(nothing))
     algorithm === nothing && throw(ArgumentError("no algorithm solves a $(nameof(typeof(params(model.flow)))) " *
         "$(lowercase(string(nameof(typeof(time))))) case: give `Configuration(algorithm=...)`"))
     check_algorithm(model, algorithm, time)
@@ -438,7 +439,7 @@ function _initial!(region, initial)
         NamedTuple{keys(initial)}(keys(initial)))
     union!(region.register.given, keys(initial))
     foreach(((n, v),) -> _initial_value!(n, v, region), pairs(initial)) # potential flow reads the others: they come first
-    foreach(((n, v),) -> v isa PotentialFlow && _potential_flow!(n, v, region), pairs(initial))
+    foreach(((n, v),) -> v isa PotentialFlow && Base.inferencebarrier(_potential_flow!)(n, v, region), pairs(initial))
 end
 # the region of the same name, or that of a one-region run
 _region_of(sim, name) = (r = sim.regions; length(r) == 1 ? only(r) : Driver.find_run(sim, name).region)

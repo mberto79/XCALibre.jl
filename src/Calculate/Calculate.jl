@@ -17,14 +17,14 @@ using XCALibre.Multithread
 using XCALibre.Mesh
 using XCALibre.Mesh: orthogonal_coefficient, local_index, turns, to_partner, turns_to_root, joined, boundary_index, rotate
 using XCALibre.Fields
-using XCALibre.Fields: field_kind, uniform
-import XCALibre.Fields: value_type, stored
+using XCALibre.Fields: field_kind, uniform, wrote!, maker, ghosts_current
+import XCALibre.Fields: value_type, its_values
 using XCALibre.Fields: arrays, parts
 using XCALibre.ModelFramework
 using XCALibre.TimeIntegration
 using XCALibre.ModelFramework: Removed08
 using XCALibre.Discretise
-using XCALibre.Discretise: ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
+using XCALibre.Discretise: face_weights, face_correction, ConnectionFace, CellPair, OrientedFace, BoundaryFace, bind_patches,
     face_flux, boundary_stress, _assembled_sum, boundary_flux, unconnected, is_paired, pair_side, scaled, conductance, to_side, from_across, connects,
     own_cell, other_cell, _own_face, joins_cells, reconstruct, patch_face_values!, patch_faces, patch_data
 import XCALibre.Discretise: specialise
@@ -52,5 +52,6 @@ include("Calculate_6_integrals.jl")
 include("Calculate_7_connections.jl")
 include("Calculate_8_nodes.jl")
 include("Calculate_9_interface.jl")
+include("Calculate_10_together.jl")
 
 end

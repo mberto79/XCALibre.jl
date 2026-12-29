@@ -237,6 +237,7 @@ end
 @inline from_owner(f::OrientedFace) = OrientedFace(_field(f, :faces), _field(f, :cells), _field(f, :fID), one(_field(f, :ns)))
 @inline orientation(f::OrientedFace) = _field(f, :ns)
 @inline conductance(f::OrientedFace, gDiff) = gDiff[_field(f, :fID)] # |S_f|/(n⋅d)
+@inline conductance(f::NamedTuple, gDiff) = gDiff[f.id]
 @inline _owner(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[2] : c[1])
 @inline _other(f) = (c = _field(f, :faces).ownerCells[_field(f, :fID)]; signbit(_field(f, :ns)) ? c[1] : c[2])
 @inline _face_property(f, ::Val{:weight}) =
@@ -266,6 +267,7 @@ end
 @inline Base.getproperty(f::ConnectionFace, s::Symbol) = _pair_property(f, Val(s))
 @inline from_owner(f::ConnectionFace) = f
 @inline orientation(f::ConnectionFace) = Int8(1)
+@inline orientation(f::NamedTuple) = f.side
 @inline conductance(face) = orthogonal_coefficient(face.normal, face.e, face.area, face.delta)
 @inline _store_beyond!(store, face::ConnectionFace, value) = (@inbounds store[face.partner] = value; nothing)
 @inline conductance(f::ConnectionFace, gDiff) = conductance(f)

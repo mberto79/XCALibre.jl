@@ -54,7 +54,7 @@ end
 steps!(sim, n, K) = (for _ ∈ 1:n; step!(sim); end; after(sim, K))
 # this rank's part of checkpoint `p`
 part(p) = is_distributed(TB) ? joinpath("checkpoints", "processor$(D.MPI.Comm_rank(TB.comm))", p) : joinpath("checkpoints", p)
-region_fields(sim) = map(XCALibre.Testing._arrays, sim.region.fields)
+region_fields(sim) = (ns = keys(sim.region.fields); NamedTuple{ns}(map(n -> XCALibre.Testing._arrays(sim[n]), ns)))
 
 @testset "snapshot, 10 steps, restore!, the same 10 steps: bitwise" begin
     for (name, (c, K, pp)) ∈ ROWS
@@ -168,7 +168,7 @@ end
             msg(() -> restart("heat_transient_tri")))
         oriented(f) = occursin("oriented", read(part(joinpath("1", f)), String)) # as OpenFOAM reads a flux
         write1("film")
-        @test oriented("phif") && oriented("phif_U") && !oriented("hf")
+        @test oriented("film_flux") && oriented("phif_U") && !oriented("h")
         write1("simple_laminar")
         @test oriented("phi") && !oriented("U")
         @test occursin(r"lacks the field\(s\) .*\bk\b", msg(() -> restart("simple_komega_variant")))
@@ -282,7 +282,7 @@ end
             # the flow's face flux is filled by the restart only; the algorithm's is compared below
             solution(sim) = Base.structdiff(region_fields(sim), NamedTuple{(:phif,)})
             @test isequal(solution(resumed), solution(straight))
-            @test resumed.algorithm.flux.values == straight.algorithm.flux.values
+            @test flux_of(resumed).values == flux_of(straight).values
         end
         rank = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
         rank == 0 && @test any(contains("(OpenFOAM output): iteration $K"), eachline("log.txt"))

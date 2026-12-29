@@ -15,6 +15,6 @@ struct Dirichlet{P,V} <: AbstractDirichlet
 end
 units(::Type{<:Dirichlet}) = (value=SI.of_field,)
 
-@inline boundary_law(bc::Dirichlet, face, data, step) = Value(bc.value)
+@maths boundary_law((; value)::Dirichlet) = Value(value)
 
 foam_patch_type(::Dirichlet{<:Any,<:Union{Number,SVector}}) = :fixedValue

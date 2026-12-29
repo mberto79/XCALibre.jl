@@ -12,6 +12,7 @@ using XCALibre.FoamMesh
 import XCALibre.FoamMesh: read_neighbour, polymesh, read_facezones
 import XCALibre.Mesh: weight_delta_e
 using XCALibre.Fields
+import XCALibre.Fields as Fields
 using XCALibre.Fields: parts, arrays
 using XCALibre.Multithread
 using XCALibre.Multithread: Stash, stash!, unstash!

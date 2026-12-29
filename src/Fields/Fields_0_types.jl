@@ -74,25 +74,31 @@ ConstantVector(value::Nothing) = nothing
 Values at the cell centres of `mesh`, on its backend and in its precision. The field holds its values only:
 operations take the mesh from the region or the bound object (`Grad`, `Equation`, ...) they act through.
 """
-struct ScalarField{VF} <: AbstractScalarField
+struct ScalarField{VF,K<:Union{Track,Nothing}} <: AbstractScalarField
     values::VF
+    track::K # its writes; none in a kernel
 end
-Adapt.@adapt_structure ScalarField
+ScalarField(values::AbstractArray) = ScalarField(values, Track())
+Adapt.adapt_structure(to, φ::ScalarField) = (v = adapt(to, φ.values); ScalarField(v, adapted_track(to, v, φ)))
 ScalarField(mesh::AbstractMesh) = ScalarField(_zeros(mesh, length(mesh.cells)))
 
 _zeros(mesh, n) = KernelAbstractions.zeros(_get_backend(mesh), value_type(mesh), n)
 
-struct FaceScalarField{VF} <: AbstractScalarField
+struct FaceScalarField{VF,K<:Union{Track,Nothing}} <: AbstractScalarField
     values::VF
+    track::K # its writes; none in a kernel
 end
-Adapt.@adapt_structure FaceScalarField
+FaceScalarField(values::AbstractArray) = FaceScalarField(values, Track())
+Adapt.adapt_structure(to, φ::FaceScalarField) = (v = adapt(to, φ.values); FaceScalarField(v, adapted_track(to, v, φ)))
 FaceScalarField(mesh::AbstractMesh) = FaceScalarField(_zeros(mesh, length(mesh.faces)))
 
 # values at the mesh nodes, as made by `node(φ)`
-struct NodeScalarField{VF} <: AbstractScalarField
+struct NodeScalarField{VF,K<:Union{Track,Nothing}} <: AbstractScalarField
     values::VF
+    track::K # its writes; none in a kernel
 end
-Adapt.@adapt_structure NodeScalarField
+NodeScalarField(values::AbstractArray) = NodeScalarField(values, Track())
+Adapt.adapt_structure(to, φ::NodeScalarField) = (v = adapt(to, φ.values); NodeScalarField(v, adapted_track(to, v, φ)))
 NodeScalarField(mesh::AbstractMesh) = NodeScalarField(_zeros(mesh, length(mesh.nodes)))
 
 Base.getindex(s::AbstractScalarField, i::I) where I<:Integer = begin
@@ -117,24 +123,24 @@ struct VectorField{S1<:ScalarField,S2,S3} <: AbstractVectorField
     y::S2
     z::S3
 end
-Adapt.@adapt_structure VectorField
-VectorField(mesh::AbstractMesh) = VectorField(ntuple(_ -> ScalarField(mesh), 3)...)
+Adapt.adapt_structure(to, U::VectorField) = VectorField(as_one(map(c -> adapt(to, c), parts(U)))...)
+VectorField(mesh::AbstractMesh) = VectorField(as_one(ntuple(_ -> ScalarField(mesh), 3))...)
 
 struct FaceVectorField{S1<:FaceScalarField,S2,S3} <: AbstractVectorField
     x::S1
     y::S2
     z::S3
 end
-Adapt.@adapt_structure FaceVectorField
-FaceVectorField(mesh::AbstractMesh) = FaceVectorField(ntuple(_ -> FaceScalarField(mesh), 3)...)
+Adapt.adapt_structure(to, U::FaceVectorField) = FaceVectorField(as_one(map(c -> adapt(to, c), parts(U)))...)
+FaceVectorField(mesh::AbstractMesh) = FaceVectorField(as_one(ntuple(_ -> FaceScalarField(mesh), 3))...)
 
 struct NodeVectorField{S1<:NodeScalarField,S2,S3} <: AbstractVectorField
     x::S1
     y::S2
     z::S3
 end
-Adapt.@adapt_structure NodeVectorField
-NodeVectorField(mesh::AbstractMesh) = NodeVectorField(ntuple(_ -> NodeScalarField(mesh), 3)...)
+Adapt.adapt_structure(to, U::NodeVectorField) = NodeVectorField(as_one(map(c -> adapt(to, c), parts(U)))...)
+NodeVectorField(mesh::AbstractMesh) = NodeVectorField(as_one(ntuple(_ -> NodeScalarField(mesh), 3))...)
 
 Base.getindex(v::AbstractVectorField, i::Integer) = @inbounds SVector{3}(v.x[i], v.y[i], v.z[i])
 Base.setindex!(v::AbstractVectorField, vec::SVector{3, T}, i::Integer) where T= begin
@@ -171,7 +177,9 @@ The scalar field `f(φ, ...)`, evaluated where it is read (`Pointwise`).
 """
 Base.map(f, φ::AbstractField, fields::AbstractField...) = Pointwise(f, φ, fields...)
 Pointwise(f, fields...) = Pointwise(f, fields)
-Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(map(a -> a[i], p.fields)...)
+Base.@propagate_inbounds Base.getindex(p::Pointwise, i::Integer) = p.f(_values_at(p.fields, i)...)
+Base.@propagate_inbounds _values_at(fields::Tuple, i) = (first(fields)[i], _values_at(Base.tail(fields), i)...)
+_values_at(::Tuple{}, i) = ()
 Base.length(p::Pointwise) = length(_carrier(p))
 # the first operand with a value per index (a constant has one)
 _carrier(p::Pointwise) = p.fields[something(findfirst(a -> !(a isa Union{ConstantScalar,ConstantVector}), p.fields), 1)]
@@ -189,8 +197,8 @@ struct TensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     zy::S8
     zz::S9
 end
-Adapt.@adapt_structure TensorField
-TensorField(mesh::AbstractMesh) = TensorField(ntuple(_ -> ScalarField(mesh), 9)...)
+Adapt.adapt_structure(to, U::TensorField) = TensorField(as_one(map(c -> adapt(to, c), parts(U)))...)
+TensorField(mesh::AbstractMesh) = TensorField(as_one(ntuple(_ -> ScalarField(mesh), 9))...)
 
 struct NodeTensorField{S1<:NodeScalarField,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
     xx::S1
@@ -203,8 +211,8 @@ struct NodeTensorField{S1<:NodeScalarField,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractT
     zy::S8
     zz::S9
 end
-Adapt.@adapt_structure NodeTensorField
-NodeTensorField(mesh::AbstractMesh) = NodeTensorField(ntuple(_ -> NodeScalarField(mesh), 9)...)
+Adapt.adapt_structure(to, U::NodeTensorField) = NodeTensorField(as_one(map(c -> adapt(to, c), parts(U)))...)
+NodeTensorField(mesh::AbstractMesh) = NodeTensorField(as_one(ntuple(_ -> NodeScalarField(mesh), 9))...)
 
 
 Base.@propagate_inbounds Base.setindex!(T::Union{TensorField,NodeTensorField}, t::SMatrix{3,3,F,9}, i::Integer) where F = begin
@@ -271,9 +279,8 @@ struct SymmetricTensorField{S1,S2,S3,S4,S5,S6,S7,S8,S9} <: AbstractTensorField
 end
 _symmetric(xx, xy, xz, yy, yz, zz) = SymmetricTensorField(xx, xy, xz, xy, yy, yz, xz, yz, zz)
 location(S::SymmetricTensorField) = location(S.xx) # cell or node, as its components
-Adapt.adapt_structure(to, S::SymmetricTensorField) =
-    _symmetric(adapt(to, S.xx), adapt(to, S.xy), adapt(to, S.xz), adapt(to, S.yy), adapt(to, S.yz), adapt(to, S.zz))
-SymmetricTensorField(mesh::AbstractMesh) = _symmetric(ntuple(_ -> ScalarField(mesh), 6)...)
+Adapt.adapt_structure(to, S::SymmetricTensorField) = _symmetric(as_one(map(c -> adapt(to, c), parts(S)))...)
+SymmetricTensorField(mesh::AbstractMesh) = _symmetric(as_one(ntuple(_ -> ScalarField(mesh), 6))...)
 # the upper triangle of a symmetric matrix
 Base.@propagate_inbounds Base.setindex!(S::SymmetricTensorField, t::SMatrix{3,3}, i::Integer) =
     (S.xx[i], S.xy[i], S.xz[i], S.yy[i], S.yz[i], S.zz[i]) = (t[1,1], t[1,2], t[1,3], t[2,2], t[2,3], t[3,3])
@@ -290,14 +297,17 @@ arrays(::Union{ConstantScalar,ConstantVector}) = ()
 arrays(a::AbstractArray) = (a,)
 arrays(t::Tuple) = (arrays(first(t))..., arrays(Base.tail(t))...)
 arrays(::Tuple{}) = ()
+track(f::Union{ScalarField,FaceScalarField,NodeScalarField}) = f.track
+track(f::Union{VectorField,FaceVectorField,NodeVectorField}) = f.x.track
+track(f::Union{TensorField,SymmetricTensorField,NodeTensorField}) = f.xx.track
 # the component names of `parts(f)`
 part_names(f::AbstractVectorField) = ("x", "y", "z")
 part_names(f::AbstractTensorField) = ("xx", "xy", "xz", "yx", "yy", "yz", "zx", "zy", "zz")
 part_names(f::SymmetricTensorField) = ("xx", "xy", "xz", "yy", "yz", "zz")
 # the zero field of the kind, size and backend of `f`
 Base.zero(f::F) where F<:Union{ScalarField,FaceScalarField,NodeScalarField} = F.name.wrapper(zero(f.values))
-Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(map(c -> zero(getfield(f, c)), fieldnames(F))...)
-Base.zero(S::SymmetricTensorField) = _symmetric(map(c -> zero(getfield(S, c)), (:xx, :xy, :xz, :yy, :yz, :zz))...)
+Base.zero(f::F) where F<:_ComponentField = F.name.wrapper(as_one(map(zero, parts(f)))...)
+Base.zero(S::SymmetricTensorField) = _symmetric(as_one(map(zero, parts(S)))...)
 
 Base.@propagate_inbounds Base.getindex(T::Union{TensorField,SymmetricTensorField,NodeTensorField}, i::Integer) = begin
     Tf = eltype(T.xx.values)
@@ -445,6 +455,7 @@ Adapt.adapt_structure(to, W::StateField) = StateField(map(f -> adapt(to, f), W.f
 
 Base.@propagate_inbounds Base.getindex(W::StateField, i::Integer) = map(f -> f[i], values(W.fields))
 Base.@propagate_inbounds Base.setindex!(W::StateField, w::Tuple, i::Integer) = (map((f, x) -> (f[i] = x; nothing), values(W.fields), w); W)
+wrote!(W::StateField; ghosts=true) = foreach(φ -> wrote!(φ; ghosts), values(W.fields))
 Base.length(W::StateField) = length(first(W.fields))
 Base.zero(W::StateField) = StateField(map(zero, W.fields))
 Base.copyto!(a::StateField, b::StateField) = (foreach(copyto!, values(a.fields), values(b.fields)); a)
@@ -454,5 +465,5 @@ _flat(::Tuple{}) = ()
 value_type(W::StateField) = value_type(first(W.fields))
 
 # what two fields share when a work array of one serves the other
-field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ)))
+field_kind(φ::AbstractField) = (nameof(typeof(φ)), length(parts(φ))) # that of a formula: its values (Calculate)
 field_kind(W::StateField) = map(field_kind, values(W.fields))

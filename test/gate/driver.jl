@@ -15,8 +15,6 @@ function heat(tb; transient=true, every=nothing, stop_at=nothing, iterations=20,
     model, config, (; stop_at, time=transient ? Transient(; dt, iterations, end_time) : Steady(; iterations, stop_when=Converged(1e-8)),
         output=every === nothing ? nothing : Output(format=VTK(), every=Iterations(every)))
 end
-with_boundaries(c; extra...) = Configuration(; c.algorithm, c.schemes, c.solvers, boundaries=(; c.boundaries..., extra...),
-    c.initial)
 
 rank() = is_distributed(TB) ? D.MPI.Comm_rank(TB.comm) : 0
 last_rank() = is_distributed(TB) ? D.MPI.Comm_size(TB.comm) - 1 : 0
@@ -148,18 +146,15 @@ end
 struct PointCloud <: AbstractDomain end
 struct OtherMesh <: XCALibre.Mesh.AbstractMesh end
 struct NoIterate <: AbstractAlgorithm end
-XCALibre.Driver.setup(::NoIterate, state) = (;)
 struct NaNAt2 <: AbstractAlgorithm end
-XCALibre.Driver.setup(::NaNAt2, state) = (;)
 XCALibre.Driver.iterate!(s::Bound{NaNAt2}) = nothing
 XCALibre.Driver.residuals(s::Bound{NaNAt2}) = (; balance=s.region.clock.step == 2 ? NaN : 1.0)
 struct Counter <: AbstractAlgorithm end
-XCALibre.Driver.setup(::Counter, state) = (; n=Ref(0))
-XCALibre.Driver.iterate!(s::Bound{Counter}) = (s.n[] += 1; nothing)
+XCALibre.Driver.fields(::Counter) = (n=ScalarSpec(Int),)
+@maths XCALibre.Driver.iterate!((; n)::Counter) = n .+= 1
 XCALibre.Driver.residuals(s::Bound{Counter}) = (; balance=1.0/s.n[])
 struct OnePass <: AbstractAlgorithm end
 XCALibre.Driver.max_outer_loops(::Type{OnePass}) = 1
-XCALibre.Driver.setup(::OnePass, state) = (;)
 struct Recorder
     dirs::Vector{String}
 end
@@ -168,15 +163,15 @@ XCALibre.Driver.write_output!(o::Recorder, sim, run) = push!(o.dirs, pwd())
 struct PrepareCount{P} <: AbstractBoundary
     patch::P
 end
-XCALibre.Discretise.setup(::PrepareCount, patch) = (; n=face_array(patch))
-XCALibre.Discretise.prepare!(::PrepareCount, patch, data, clock) = (data.n .+= 1; nothing)
-XCALibre.Discretise.boundary_law(::PrepareCount, face, data, step) = Gradient(0)
+XCALibre.Discretise.fields(::PrepareCount, patch) = (; n=face_array(patch))
+@maths XCALibre.Discretise.prepare!((; n)::PrepareCount) = n .+= 1
+@maths XCALibre.boundary_law(::PrepareCount) = Gradient(0)
 # a BC with state of its own: steps begun, kept by checkpoint_state and restore_state!
 struct StepCount{P} <: AbstractBoundary
     patch::P
 end
-XCALibre.Discretise.setup(::StepCount, patch) = (; n=face_array(patch))
-XCALibre.Discretise.boundary_law(::StepCount, face, data, step) = Gradient(0)
+XCALibre.Discretise.fields(::StepCount, patch) = (; n=face_array(patch))
+@maths XCALibre.boundary_law(::StepCount) = Gradient(0)
 XCALibre.Discretise.begin_step!(bc::StepCount, clock) = (patch_data(bc).n .+= 1; nothing)
 XCALibre.Driver.checkpoint_state(bc::StepCount) = copy(patch_data(bc).n)
 XCALibre.Driver.restore_state!(bc::StepCount, n) = (copyto!(patch_data(bc).n, n); nothing)
@@ -311,7 +306,7 @@ if TB.name === :cpu
             phif, mdotf, rhof = (XCALibre.Simulate.lookup(r, n) for n ∈ (:phif, :mdotf, :rhof))
             @test any(!iszero, (phif[f] for f ∈ eachindex(r.domain.faces))) && all(f -> mdotf[f] ≈ rhof[f]*phif[f], eachindex(r.domain.faces))
             rho, c = XCALibre.Simulate.lookup(r, :rho), ScalarField(r.domain)
-            equation(terms) = Equation(terms == 0; region=r, name=:c, bcs=(), schemes=Schemes(), solver=SolverSetup(), relaxation=nothing)
+            equation(terms) = Equation(terms == 0; region=r, name=:c, bcs=(), schemes=Schemes(), solver=SolverSetup(), relaxation=nothing, old=c) # made after the run, so without its old levels
             @test all(t -> equation(t) isa Equation, (Time(rho, c) + Divergence(mdotf, c), Time(c) + Divergence(phif, c)))
             @test_throws "with a volume flux" equation(Time(rho, c) + Divergence(phif, c))
             @test_throws "with a mass flux" equation(Time(c) + Divergence(mdotf, c))
@@ -353,11 +348,11 @@ if TB.name === :cpu
         model, c, kw = incompressible(TB; iterations=1, turbulence=KOmega())
         with_nut(nut) = Configuration(; c.algorithm, c.schemes, c.solvers, c.boundaries,
             initial=(; Base.structdiff(c.initial, (; nut=0))..., (isnothing(nut) ? (;) : (; nut))...))
-        function started(cfg; rebound=false)
+        function started(cfg; rebound=false) # ν + ν_t
             sim = Simulation(model, cfg; kw...)
             rebound && rebind!(sim, sim.region.domain) # keeps what the case gave
             start_run!(sim)
-            r = (host_cells(TB, sim.region.domain, sim[:nut]), maximum(Array(sim.algorithm.nueff.values)))
+            r = (host_cells(TB, sim.region.domain, sim[:nut]), maximum(Array(sim[@field(:nu + :nut)].values)))
             finish!(sim); r
         end
         nut, nueff = started(with_nut(3.0); rebound=true)

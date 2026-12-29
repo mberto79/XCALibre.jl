@@ -15,7 +15,7 @@ _arrays(f::ConstantScalar) = (f.values,)
 _arrays(f) = ()
 
 function fingerprint(sim)
-    fields = Dict{String,Any}(string(k) => _arrays(v) for (k, v) ∈ pairs(sim.region.fields))
+    fields = Dict{String,Any}(string(k) => _arrays(sim[k]) for k ∈ keys(sim.region.fields))
     residuals = Dict{String,Any}(string(k) => (s.step, s.initial_residual) for (k, s) ∈ sim.log.series)
     solves = Dict{String,Any}(string(k) => s.iterations for (k, s) ∈ sim.log.series)
     Dict{String,Any}("fields" => fields, "residuals" => residuals, "solves" => solves,

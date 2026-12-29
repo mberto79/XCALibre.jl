@@ -195,7 +195,7 @@ function _derive_from!(r, name)
     owners = filter(m -> haskey(fields(m.params), name), models) # none for a field of the flow
     names = (name, Iterators.flatten(keys(fields(m.params)) for m ∈ owners)...)
     foreach(derived!, owners)
-    foreach(m -> any(n -> registry_name(n) ∈ names, values(reads(m.params))) && derived!(m), models)
+    foreach(m -> any(∈(names), read_names(m.params)) && derived!(m), models)
 end
 
 # NEW SECTION. Values and balance
@@ -204,8 +204,9 @@ _sides(sim) = Iterators.flatten(i.sides for i ∈ sim.interfaces)
 faced(sim, s) = any(c -> faces(c, s), sim.components)
 # a relaxed value moves once in a pass, so what was last sent stays
 send_all!(sim, sides=_sides(sim)) = foreach(s -> _on_side(send!, sim, s), (s for s ∈ sides if s isa InterfaceSide && (s.fresh || s.relax == 1)))
-_on_side(f, sim, s::InterfaceSide) = _launched(() -> f(s), find_run(sim, s.region))
-_on_side(f, sim, p::Port) = _launched(() -> f(p), find_run(sim, p.other.region))
+_on_side(f, sim, s::InterfaceSide) = _on_side(f, s, find_run(sim, s.region))
+_on_side(f, sim, p::Port) = _on_side(f, p, find_run(sim, p.other.region))
+_on_side(f, s, run::RegionRun) = _launched(() -> (all_current!(run.region); f(s)), run) # of the values its conditions read
 
 # the imbalance of the fluxes the two sides last sent
 function balance!(i::BoundInterface)
@@ -238,12 +239,13 @@ end
 spans_regions(::InterfaceBalance) = true
 monitor_name(m::InterfaceBalance) = String(m.interface)
 series_file(m::InterfaceBalance, r::Recorded, folder) = joinpath("postProcessing", String(m.interface), something(r.name, "balance") * _extension(r.format))
-function setup(m::InterfaceBalance, (; region))
-    i = findfirst(x -> x.name === m.interface, region.interfaces)
-    isnothing(i) && throw(ArgumentError("InterfaceBalance: no interface $(m.interface); the interfaces are " *
+function _interface_of((; region, params)::Bound{InterfaceBalance})
+    i = findfirst(x -> x.name === params.interface, region.interfaces)
+    isnothing(i) && throw(ArgumentError("InterfaceBalance: no interface $(params.interface); the interfaces are " *
         join((x.name for x ∈ region.interfaces), ", ")))
-    (interface=region.interfaces[i],)
+    region.interfaces[i]
 end
-row((; interface)::Bound{InterfaceBalance}) = (; (Symbol(n, :_, first(place(s))) => q for (n, qs) ∈ pairs(interface.fluxes) for (s, q) ∈ zip(interface.sides, qs))...,
-    interface.imbalance, iterations=interface.passes)
+define!(m::Bound{InterfaceBalance}) = (_interface_of(m); m)
+measure(m::Bound{InterfaceBalance}) = (i = _interface_of(m); (; (Symbol(n, :_, first(place(s))) => q for (n, qs) ∈ pairs(i.fluxes) for (s, q) ∈ zip(i.sides, qs))...,
+    i.imbalance, iterations=i.passes))
 checkpoint_state(::Bound{InterfaceBalance}) = nothing # that of the interface

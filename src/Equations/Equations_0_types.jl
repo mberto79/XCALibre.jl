@@ -127,25 +127,15 @@ mutable struct EquationState{N,F}
     logged::Bool # bound inside a Simulation: every solve is kept in `history` until the log reads it
     history::Vector{NTuple{N,SolveStats{F}}}
     prepared::Float64 # time at which its preconditioner was last made
+    const track::Track # its writes count the solves, each with a matrix of its own
+    solved_at::Int # the writes of the unknown when it was solved
+    prepare::Any # makes what its terms, sources and conditions read current, before each assembly
 end
 
-# descriptions record a field and options and allocate nothing; bind! makes the bound object
-struct GradDescription{F,B}
+# what a formula of names holds beside a field
+struct GradDescription{F}
     field::F
     limited::Bool
-    buffer::B
-end
-struct FaceDescription{F,S,Q,G,B,FB}
-    field::F
-    scheme::S
-    flux::Q
-    grad::G
-    bcs::B
-    buffer::FB
-end
-struct DivDescription{F,R}
-    flux::F
-    result::R
 end
 Fields._named(::GradDescription{Symbol}) = true
 Fields.field_names(d::GradDescription{Symbol}) = (d.field,)
@@ -154,23 +144,13 @@ struct TractionDescription
 end
 Fields._named(::TractionDescription) = true
 Fields.field_names(d::TractionDescription) = (d.velocity,)
-struct NodeDescription{F,B}
-    field::F
-    buffer::B
-end
 
 """
-    Bindings(; region, schemes, boundaries, fields)
+    Bindings(region)
     Bindings(; mesh, schemes, boundaries, fields, clock=Clock(F))
 
-Binds the `grad`, `face`, `node` and `div` descriptions of a solver and its models with `bind!`. `fields`
-names the cell fields (`(; U, p)`); a field takes the schemes and boundary conditions of the same
-name in `schemes` and `boundaries`. Identical requests bind to one object: two gradients are
-identical when they name the same field, gradient scheme and limiter (`NoLimiter()` for a raw
-gradient). A limited gradient bound after the raw gradient of its field limits a copy of it, An
-`Equation` bound with `bindings=b` reads from `b` the gradients its convection scheme and its
-`ViscousStress` term use. Objects bound with `region=` take its mesh and clock and register their
-geometry refresh with it.
+The gradients of the cell fields `fields`, `(; U, p)`, each made once (`bind!`) and shared by the equations that read it, with the schemes and conditions of its name. Two are the
+same when they have the field, gradient scheme and limiter in common. A limited gradient made after the raw gradient of its field limits a copy of it.
 """
 struct Bindings{K,S,N}
     common::K # (; region, mesh, clock), given to every bound object

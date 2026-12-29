@@ -21,31 +21,23 @@ units(::Type{<:FilmEnergy}) = (T_wall=SI.temperature, q_wall=SI.heat_flux, T_lim
 _exchange_fields(names...) = NamedTuple{names}((work_field(ScalarField; units=SI.temperature), work_field(ScalarField)))
 fields(::FilmEnergy) = (T=FieldSpec(ScalarField; units=SI.temperature, predicted=false),
     _exchange_fields(:T_gas, :h_gas)..., _exchange_fields(:T_under, :h_under)...) # and the conductances (W/m²/K) beyond the film
-dependencies(::Type{<:FilmEnergy}) = (:h, :hf, :U, :wall_velocity, :film_flux)
 slot(::FilmEnergy) = AfterFlow()
+heat_scale(::FilmEnergy, material) = material.rho*material.cp
 
-# ∂(hT)/∂t + ∇⋅(hU T) - ∇⋅(αh ∇T) = [H_g(T_g - T) + H_w(T_w - T) + q_w]/ρcₚ
-function setup(m::FilmEnergy, state)
-    (; T, h, hf, U, wall_velocity, film_flux, T_gas, h_gas, T_under, h_under, region) = state
-    F = value_type(mesh(region))
-    depth = FilmDepth(region.models, F)
-    isnothing(m.T_wall) || (initialise!(T_under, m.T_wall); initialise!(h_under, Inf))
-    ρcp, q, α = depth.ρcp, F(m.q_wall), depth.κ/depth.ρcp
-    half, H, S = (ScalarField(region) for _ ∈ 1:3)
-    ε = eps(F)*α/depth.h_min
-    T_eqn = Equation(Time(h, T) + Divergence(film_flux, T) - Laplacian(@field(α*hf), T) + Si(H, T) == Source(S);
-        region, bounds=something(m.T_limits, ()))
-    (; T_eqn, half, H, S, depth, ρcp, q, ε)
+@maths function start!((; T_under, h_under, T_wall)::FilmEnergy)
+    isnothing(T_wall) || (initialise!(T_under, T_wall); initialise!(h_under, Inf))
 end
 
-heat_scale(::FilmEnergy, material) = material.rho*material.cp
-update!(m::Bound{<:FilmEnergy}) = (linearise!(m); solve!(m.T_eqn))
-function linearise!(m::Bound{<:FilmEnergy})
-    (; T, h, U, wall_velocity, T_gas, h_gas, T_under, h_under, half, H, S, depth, ρcp, q, ε) = m
-    @. half = conductance($(Ref(depth)), U - wall_velocity, h)
+# ∂(hT)/∂t + ∇⋅(hU T) - ∇⋅(αh ∇T) = [H_g(T_g - T) + H_w(T_w - T) + q_w]/ρcₚ
+@maths function update!((; T, h, U, wall_velocity, film_flux, T_gas, h_gas, T_under, h_under, q_wall, T_limits, self)::FilmEnergy)
+    film = once(FilmDepth, self.region.models, value_type(T))
+    (; ρcp, κ, h_min) = film
+    half = conductance.(film, U - wall_velocity, h)
+    H_g, H_w = harmonic.(h_gas, half), harmonic.(h_under, half)
     # a dry cell takes no heat from q, and by ε keeps its temperature where nothing else gives it one
-    @. H = (harmonic(h_gas, half) + harmonic(h_under, half))/ρcp + ε*(h <= depth.h_min)
-    @. S = (harmonic(h_gas, half)*T_gas + harmonic(h_under, half)*T_under + q*(h > depth.h_min))/ρcp + ε*(h <= depth.h_min)*T
+    dry, ε = h <= h_min, eps(κ)*κ/ρcp/h_min
+    T_eqn = Time(h, T) + Divergence(film_flux, T) - Laplacian(κ/ρcp*h, T) + Si((H_g + H_w)/ρcp + ε*dry, T) == (H_g*T_gas + H_w*T_under + q_wall*(1 - dry))/ρcp + ε*dry*T
+    solve!(T_eqn; bounds=something(T_limits, ()))
 end
 
 # what the profile of a film across its depth gives, in the precision F: its closure and properties
@@ -72,9 +64,8 @@ function conducting_side(e::FilmEnergy, model, patch)
     isnothing(e.T_wall) || throw(ArgumentError("ConjugateHeat() gives the wall of the film its temperature: leave `T_wall` out of FilmEnergy"))
     FilmDepth(model, value_type(model.domain))
 end
-conducting_fields(::FilmDepth) = (T=:T, h=:h, U=:U, Uw=:wall_velocity)
-@inline cell_conductance(d::FilmDepth, face, data) = (i = face.cell; conductance(d, data.U[i] - data.Uw[i], data.h[i]))
-@inline temperature_slope(::FilmDepth, data, cell) = one(data.T[cell])
+@maths cell_conductance((; U, wall_velocity, h, self)::FilmDepth, here) = conductance(self, U - wall_velocity, h)
+@maths temperature_slope((; T)::FilmDepth, here) = one(T)
 @inline in_equation(d::FilmDepth, q) = q/d.ρcp
 receivers(::PlainConjugateHeat, side, fields) = (h=fields.h_under, T=fields.T_under)
 receivers(::ConjugateHeat, side, fields) = throw(ArgumentError("ConjugateHeat(extra_flux=...) does not join a film: give the film the heat by FilmEnergy(q_wall=...)"))
@@ -119,34 +110,30 @@ end
 _heat(law::FilmSurface{<:Any,<:FilmDepth}) = ConjugateHeat(nothing, law.heat.dT_ref, law.own)
 _heat(law) = law.heat
 
-dependencies(law::FilmSurface, side) = dependencies(_heat(law), side)
-@inline sent(law::FilmSurface, side, face, data) = sent(_heat(law), side, face, data)
-@inline boundary_laws(law::FilmSurface, side, face, data) = boundary_laws(_heat(law), side, face, data)
-@inline coupled_flux(law::FilmSurface, side, face, data) = coupled_flux(_heat(law), side, face, data)
-@inline flux_scale(law::FilmSurface, side, face, data) = flux_scale(_heat(law), side, face, data)
-@inline implicit_exchange(law::FilmSurface, side, face, data) = implicit_exchange(_heat(law), side, face, data)
+acting(law::FilmSurface, side) = _heat(law)
+acting(law::FilmSurface, ::Side{K,:U}) where K = law
+parts_of(::FilmSurface) = ()
+for f ∈ (:sent, :boundary_law, :coupled_flux, :flux_scale, :implicit_exchange)
+    @eval @inline $f(law::FilmSurface, side, here) = $f(_heat(law), side, here)
+end
 receivers(::FilmSurface, side, fields) = (h=fields.h_gas, T=fields.T_gas)
 receivers(::FilmSurface, ::Side{K,:U}, (; tau_gas, p_gas)) where K =
     (; tau_gas.x, tau_gas.y, tau_gas.z, p=p_gas)
 
 # the gas: its shear on the film and its pressure; it moves with the surface of the film
 const OverFilm = FilmSurface{<:Any,GasOver}
-dependencies(::OverFilm, ::Side{K,:U}) where K = (U=:U, Uf=:Uf, nuf=:nuf, nutf=:nutf, rhof=:rhof, pf=:pf)
-@inline function sent(law::OverFilm, ::Side{K,:U}, face, data) where K
-    f, ρ = face.index, data.rhof[face.index]
-    x, y, z = ρ*(data.nuf[f] + data.nutf[f])*tangential(data.U[face.cell] - data.Uf[f], face.normal)/face.delta
-    (; x, y, z, p=law.own.kinematic ? ρ*data.pf[f] : data.pf[f])
+@maths function sent((; U, Uf, nuf, nutf, rhof, pf, normal, delta, own)::OverFilm, ::Side{K,:U}) where K
+    x, y, z = rhof*(nuf + nutf)*tangential(U - Uf, normal)/delta
+    (; x, y, z, p=own.kinematic ? rhof*pf : pf)
 end
-@inline boundary_laws(::OverFilm, ::Side{K,:U}, face, data) where K = (i = face.patch_index; (; x, y, z) = data.other; Value(SVector(x[i], y[i], z[i])))
+@maths boundary_law((; other)::OverFilm, ::Side{K,:U}) where K = Value(SVector(other.x, other.y, other.z))
 
 # the film: the velocity of its surface, that of the wall where it is dry
 const UnderGas = FilmSurface{<:Any,<:FilmDepth}
-dependencies(::UnderGas, ::Side{K,:U}) where K = (U=:U, Uw=:wall_velocity, h=:h, tau=:tau_gas)
-@inline function sent((; own)::UnderGas, ::Side{K,:U}, face, data) where K
-    (; closure, ν, ρ, h_min), i = own, face.cell
-    Uw, h = data.Uw[i], data.h[i]
-    x, y, z = h > h_min ? surface_velocity(closure, data.U[i], Uw, data.tau[i]/ρ, h, ν) : Uw
+@maths function sent((; U, wall_velocity, h, tau_gas, own)::UnderGas, ::Side{K,:U}) where K
+    (; closure, ν, ρ, h_min) = own
+    x, y, z = h > h_min ? surface_velocity(closure, U, wall_velocity, tau_gas/ρ, h, ν) : wall_velocity
     (; x, y, z, p=zero(x))
 end
-@inline coupled_flux(::Union{OverFilm,UnderGas}, ::Side{K,:U}, face, data) where K = zero(face.area)
-@inline flux_scale(::Union{OverFilm,UnderGas}, ::Side{K,:U}, face, data) where K = zero(face.area)
+@maths coupled_flux((; area)::Union{OverFilm,UnderGas}, ::Side{K,:U}) where K = zero(area)
+@maths flux_scale((; area)::Union{OverFilm,UnderGas}, ::Side{K,:U}) where K = zero(area)

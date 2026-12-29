@@ -33,15 +33,22 @@ function SurfaceRadiation(; patches, emissivity, T_environment=nothing)
     SurfaceRadiation(patches, emissivity isa Number ? map(_ -> emissivity, patches) : Tuple(emissivity), T_environment)
 end
 units(::Type{<:SurfaceRadiation}) = (T_environment=SI.temperature,)
-const BoundRadiation = ModelFramework.Bound{<:SurfaceRadiation}
 
 ports(c::SurfaceRadiation) = c.patches
 # q_rad: the heat absorbed, linear about the surface temperature
 fields(c::SurfaceRadiation) = (q_rad=PatchFieldSpec(c.patches, SVector{3}), Q=ScalarSpec(SVector{length(c.patches)}))
 
-# J = εσT⁴ + (1 - ε)G and G = F J + F∞ σT∞⁴
-function setup(c::SurfaceRadiation, state)
-    sides = map(s -> surfaces(s), state.patches)
+# the space between the patches: the view factors F of all their faces, and J = εσT⁴ + (1 - ε)G with G = F J + F∞ σT∞⁴
+struct Enclosure{L}
+    F::Matrix{Float64}
+    area::Vector{Float64}
+    ε::Vector{Float64}
+    G_outside::Vector{Float64}
+    of_patch::Vector{Int}
+    radiosity::L
+end
+function Enclosure(c::SurfaceRadiation, patches)
+    sides = map(s -> surfaces(s), patches)
     polygons, normals = (reduce(vcat, map(x -> x[k], sides)) for k ∈ 1:2)
     length(polygons) <= 12_000 || throw(ArgumentError("SurfaceRadiation: $(length(polygons)) faces, of at most 12000: give fewer or coarser patches"))
     of_patch = reduce(vcat, map((s, k) -> fill(k, length(first(s))), sides, eachindex(sides)))
@@ -49,8 +56,7 @@ function setup(c::SurfaceRadiation, state)
     F, area = view_factors(polygons, normals; closed=!open)
     ε = Float64[c.emissivity[k] for k ∈ of_patch]
     outside = open ? 1 .- vec(sum(F; dims=2)) : zeros(length(area))
-    G_outside = outside.*STEFAN_BOLTZMANN*Float64(something(c.T_environment, 0))^4
-    (; F, area, ε, G_outside, of_patch, radiosity=lu!(I - (1 .- ε).*F), change=Ref(Inf))
+    Enclosure(F, area, ε, outside.*STEFAN_BOLTZMANN*Float64(something(c.T_environment, 0))^4, of_patch, lu!(I - (1 .- ε).*F))
 end
 
 # the corners and the normals into the gap of the faces of a patch, those of every rank
@@ -62,8 +68,8 @@ function surfaces(s)
     first(allgather(s.bound, face_polygons(m, s.faces))), first(allgather(s.bound, normals))
 end
 
-function update!(m::BoundRadiation)
-    (; F, area, ε, G_outside, of_patch, radiosity) = m
+@maths update!((; patches, self)::SurfaceRadiation) = radiate!(self, once(Enclosure, self.params, patches))
+function radiate!(m, (; F, area, ε, G_outside, of_patch, radiosity)::Enclosure)
     gathered = map(s -> allgather(s.bound, Float64.(Array(values_on_patch(s, :T).values))), m.patches)
     T = reduce(vcat, map(first, gathered))
     emitted = STEFAN_BOLTZMANN.*T.^4
@@ -75,13 +81,8 @@ function update!(m::BoundRadiation)
         copyto!(x, eltype(x)[SVector(q[i], -4ε[i]*STEFAN_BOLTZMANN*T[i]^3, T[i]) for i ∈ own])
         start += length(all)
     end
-    Q = typeof(m.Q[])(ntuple(k -> sum(q[i]*area[i] for i ∈ eachindex(q) if of_patch[i] == k; init=0.0), length(m.patches)))
-    m.change[] = norm(Q - m.Q[])/max(sum(abs(q)*a for (q, a) ∈ zip(q, area)), floatmin())
-    set!(m.Q, Q)
+    set!(m.Q, ntuple(k -> sum(q[i]*area[i] for i ∈ eachindex(q) if of_patch[i] == k; init=0.0), length(m.patches)))
 end
-residuals(m::BoundRadiation) = (; Q=m.change[])
-checkpoint_state(m::BoundRadiation) = (; change=m.change[])
-restore_state!(m::BoundRadiation, s::NamedTuple) = (m.change[] = s.change; nothing)
 
 # NEW SECTION: the outer surface of a wall
 
@@ -99,14 +100,14 @@ component gives on the patch (`SurfaceRadiation`).
 struct ExternalWall{P,V,X,S} <: AbstractBoundary
     patch::P
     value::V # the Surroundings
-    extra_flux::X # the name in a Val
+    extra_flux::X # that of a component
     own::S # how the region conducts, set when the condition binds
 end
 function ExternalWall(patch::Symbol; h=0.0, T_inf=nothing, emissivity=0.0, T_rad=T_inf, extra_flux=nothing)
     h >= zero(h) && 0 <= emissivity <= 1 || throw(ArgumentError("ExternalWall(:$patch): `h` is not negative and `emissivity` between 0 and 1, got $h and $emissivity"))
     iszero(h) || !isnothing(T_inf) || throw(ArgumentError("ExternalWall(:$patch): `h` needs the temperature of the fluid, `T_inf`"))
     iszero(emissivity) || !isnothing(T_rad) || throw(ArgumentError("ExternalWall(:$patch): `emissivity` needs that of the surroundings, `T_rad`"))
-    ExternalWall(patch, Surroundings(h, something(T_inf, InSI(0.0)), emissivity, something(T_rad, InSI(0.0))), _named(extra_flux), nothing)
+    ExternalWall(patch, Surroundings(h, something(T_inf, InSI(0.0)), emissivity, something(T_rad, InSI(0.0))), _given_by(extra_flux), nothing)
 end
 
 struct Surroundings{H,T,E,R}
@@ -123,12 +124,11 @@ convert_value(::Type{E}, (; h, T_inf, emissivity, T_rad)::Surroundings) where E 
     h*(T_inf - T) + εσ*(T_rad - T)*(T_rad + T)*(T_rad^2 + T^2), -h - 4εσ*T^3
 end
 
-dependencies(bc::ExternalWall) = (; conducting_fields(bc.own)..., absorbed_fields(bc.extra_flux)...)
-@inline function boundary_law(bc::ExternalWall, face, data, step)
-    Tc = data.T[face.cell]
+@maths function boundary_law((; T, value, extra_flux, own, here)::ExternalWall)
+    Tc = T
     # from the warmest of what it sees, where Newton falls to the root without overshoot
-    k, T = cell_conductance(bc.own, face, data), max(Tc, bc.value.T_inf, bc.value.T_rad)
-    heat(T) = map(+, heat_at(bc.value, T), absorbed(bc.extra_flux, face, data, T))
+    k, T = cell_conductance(own, here), max(Tc, value.T_inf, value.T_rad)
+    heat(T) = map(+, heat_at(value, T), heat_at(extra_flux, T))
     # the surface temperature that balances the cell and the surroundings, by Newton
     for _ ∈ 1:30
         q, dq = heat(T)
@@ -137,5 +137,5 @@ dependencies(bc::ExternalWall) = (; conducting_fields(bc.own)..., absorbed_field
         abs(ΔT) <= sqrt(eps(T))*T && break
     end
     q, dq = heat(T)
-    heat_exchange(bc.own, face, data, -dq, T, q)
+    heat_exchange(own, -dq, T, q, here)
 end

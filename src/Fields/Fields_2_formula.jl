@@ -41,14 +41,22 @@ Adapt.@adapt_structure Term
 @inline _part(t::Term, x) = t.f(_parts(t.args, x)...)
 @inline _parts(args::Tuple, x) = (_part(first(args), x), _parts(Base.tail(args), x)...)
 @inline _parts(::Tuple{}, x) = ()
+# a formula inside a formula is always the smaller one, which Julia 1.10 does not see: it gives up the type of the value
+VERSION < v"1.11" && for m ∈ (methods(_part)..., methods(_parts)..., methods(_values_at)..., which(getindex, Tuple{Pointwise,Integer}))
+    m.recursion_relation = Returns(true)
+end
 
-function _formula(expression)
-    t, fields = _term((), expression)
-    any(_named, fields) && return Pointwise(t, fields) # their precision is known once they are found
+const Untyped = Vector{Any} # parts of any type: what takes them compiles once
+_formula(name::Symbol) = _formula(Ref(name))
+# made once for each place that writes it, by a walk that is not compiled for each expression
+Base.@nospecializeinfer function _formula(@nospecialize(expression))
+    fields = Untyped()
+    t = _term!(fields, nothing, expression)
+    any(_named, fields) && return Pointwise(t, (fields...,)) # their precision is known once they are found
     T = @something(_first_precision(fields), _precision(expression), Some(nothing))
-    t, fields = _term((), _in_precision(T, expression)) # before the constants among them are combined
+    t = _term!(empty!(fields), T, expression) # its constants in this precision before they are combined
     t isa Uniform && return uniform(_in_precision(T, t.value))
-    _of_fields(t, fields, T)
+    _of_fields(t, (fields...,), T)
 end
 # constants in the precision of the fields, else of the constant fields
 _of_fields(::Slot, fields, T=nothing) = only(fields)
@@ -61,6 +69,7 @@ _precision(::Union{Number,StaticArray,Base.RefValue}) = nothing
 _precision(bc::Broadcast.Broadcasted) = _first_precision(bc.args)
 _first_precision(::Tuple{}) = nothing
 _first_precision(xs::Tuple) = (T = _precision(first(xs)); isnothing(T) ? _first_precision(Base.tail(xs)) : T)
+_first_precision(xs::Untyped) = (for x ∈ xs; T = _precision(x); isnothing(T) || return T; end; nothing)
 _named(φ) = φ isa FieldName
 _named(p::Pointwise) = any(_named, p.fields)
 # the fields a formula names, and the formula with `found(φ)` in their place
@@ -70,37 +79,30 @@ field_names(n::Symbol) = (n,)
 field_names(x::Union{Tuple,AbstractVector}) = Tuple(n for y ∈ x for n ∈ field_names(y))
 resolve(found, p::Pointwise) = _of_fields(p.f, map(φ -> _named(φ) ? found(φ) : φ, p.fields))
 
-# the part of an expression, and the fields of the formula with those it adds, each once
-function _term(fields, bc::Broadcast.Broadcasted)
-    x = first(bc.args)
-    d = x isa Base.RefValue{Symbol} ? _described(bc.f, x[]) : nothing
-    isnothing(d) || return _term(fields, d)
-    args, fields = _terms(fields, bc.args)
-    (all(a -> a isa Union{Uniform,UniformType}, args) ? Uniform(bc.f(map(_constant, args)...)) : Term(_callable(bc.f), args)), fields
+# the part of the formula an expression is, its constants in the precision T; `fields` takes the fields it adds, each once
+Base.@nospecializeinfer function _term!(fields::Untyped, T, @nospecialize(x))
+    x isa Broadcast.Broadcasted && return _call!(fields, T, getfield(x, :f), getfield(x, :args))
+    x isa Union{Number,StaticArray} && return Uniform(_in_precision(T, x))
+    x isa Union{ConstantScalar,ConstantVector} && return Uniform(x[1])
+    x isa Base.RefValue && (x[] isa Symbol || return Uniform(x[]); x = FieldName(x[]))
+    x isa Pointwise && return _within(x.f, _terms!(fields, T, x.fields))
+    k = findfirst(φ -> φ === x, fields)
+    isnothing(k) && (push!(fields, x); k = length(fields))
+    Slot{k}()
 end
-_term(fields, x::Union{Number,StaticArray}) = Uniform(x), fields
-_term(fields, x::Base.RefValue) = Uniform(x[]), fields
-_term(fields, x::Base.RefValue{Symbol}) = _term(fields, FieldName(x[]))
-_term(fields, c::Union{ConstantScalar,ConstantVector}) = Uniform(c[1]), fields
-function _term(fields, p::Pointwise)
-    args, fields = _terms(fields, p.fields)
-    _within(p.f, args), fields
+Base.@nospecializeinfer function _call!(fields, T, @nospecialize(f), @nospecialize(args))
+    x = first(args)
+    d = x isa Base.RefValue{Symbol} ? _described(f, x[]) : nothing
+    isnothing(d) || return _term!(fields, T, d)
+    parts = _terms!(fields, T, args)
+    all(a -> a isa Union{Uniform,UniformType}, parts) ? Uniform(f(map(_constant, parts)...)) : Term(_callable(f), (parts...,))
 end
+Base.@nospecializeinfer _terms!(fields, T, @nospecialize(xs)) = _each(k -> _term!(fields, T, getfield(xs, k)), nfields(xs))
+_each(f, n) = (parts = Untyped(undef, n); for k ∈ 1:n parts[k] = f(k) end; parts)
 # a formula with `args` for its fields: one tree, as a call inside a call is beyond the inference of Julia 1.10
-_within(f, args) = Term(f, args)
-_within(t::Term, args) = Term(t.f, map(a -> _within(a, args), t.args))
-_within(::Slot{K}, args) where K = args[K]
-_within(c::Union{Uniform,UniformType}, args) = c
-function _term(fields, φ) # a field or an array
-    k = findfirst(x -> x === φ, fields)
-    isnothing(k) ? (Slot{length(fields) + 1}(), (fields..., φ)) : (Slot{k}(), fields)
-end
-_terms(fields, ::Tuple{}) = (), fields
-function _terms(fields, xs::Tuple)
-    t, fields = _term(fields, first(xs))
-    ts, fields = _terms(fields, Base.tail(xs))
-    (t, ts...), fields
-end
+Base.@nospecializeinfer _within(@nospecialize(t), args::Untyped) = t isa Term ? Term(t.f, (_each(k -> _within(getfield(t.args, k), args), nfields(t.args))...,)) :
+    t isa Slot ? args[_index(t)] : t isa Union{Uniform,UniformType} ? t : Term(t, (args...,))
+_index(::Slot{K}) where K = K
 _constant(c::Uniform) = c.value
 _constant(::UniformType{T}) where T = T
 

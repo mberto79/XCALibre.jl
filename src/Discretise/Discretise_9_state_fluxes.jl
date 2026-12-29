@@ -49,7 +49,7 @@ has_jacobian(F) = !isempty(methods(state_jacobian, Tuple{typeof(F),Vararg}))
 # the flux of a term through a face between two cells, and through a boundary face by the conditions `c` of its patch
 @inline face_flux(t::Operator{<:StateFlux,<:Any,<:Any,<:Divergence}, face, gDiff) = scaled(t.sign, state_flux(t.flux, face, t.type.scheme))
 @inline patch_flux(t::Operator{<:StateFlux}, c, face, step) = scaled(t.sign, state_flux(t.flux, face, c, patch_laws(c, face, step)))
-@inline patch_laws(c, face, step) = map(bc -> (@inline; boundary_law(bc, face, patch_data(bc), (; step.time))), c)
+@inline patch_laws(c, face, step) = map(bc -> (@inline; respond(bc, face, step.time)), c)
 
 # the values of a scheme either side of a face, for a flux out of its owner and into it, from those `c` of its two cells
 @inline face_states(s, φ, ∇φ, face) = face_states(s, CellPair(φ, ∇φ, face.P, face.N), face)

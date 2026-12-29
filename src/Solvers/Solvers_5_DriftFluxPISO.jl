@@ -17,63 +17,36 @@ end
 accepts(::Type{<:DriftFluxPISO}, flow) = flow isa DriftFlux
 default_algorithm(::DriftFlux, ::Transient) = DriftFluxPISO()
 
-function setup(algorithm::DriftFluxPISO, state)
-    (; model, region) = state
-    (; U, alpha, alphaf, phif) = model.flow
-    mesh = model.domain
-    ∇alpha = kept!(bind!(region, grad(alpha; buffer=alphaf)))
-    gradU = velocity_gradient(region, model.flow)
-    (; diameter, Sc_t) = params(model.flow)
-    Ur, ϕ_d, slip = VectorField(mesh), FaceScalarField(mesh), FaceScalarField(mesh)
-    # of the slip Ur⋅S: van Leer, none through a boundary face but a connection
-    Urface = bind!(region, face(Ur, TVD(VanLeer()); flux=phif, grad=Grad(Ur; region, bcs=()), bcs=ConstantVector(mesh)))
-    grainface = bind!(region, face(alpha, Upwind(); flux=slip)) # α as the grains carry it
-    dUdt = rate(U; region, result=VectorField(mesh)) # of the pass before
-    restart_data!(region, :Ur, Ur)
-    restart_data!(region, :dUdt, dUdt.result)
-    D = @field $(_nutf(model.turbulence))/Sc_t # of the turbulent dispersion
-    α_eqn = Equation(Time(alpha) + Divergence(phif, alpha; scheme=Bounded(TVD(VanLeer()))) + FaceFlux(ϕ_d, alpha) - Laplacian(D, alpha) == 0;
-        region, integrator=FEuler(), grad=∇alpha, bounds=FluxCorrected((0, 1))) # not local extrema: a uniform α keeps its drift flux
-    δ = FaceScalarField(mesh)
-    on_geometry!(region, () -> cell_distance!(δ, mesh))
-    continuous, dispersed = values(params(model.material).phases)
-    mu = dynamic_viscosity(continuous)
-    ρ1ρ2, rhof = continuous.rho*dispersed.rho, model.material.rhof
+default_schemes(::DriftFluxPISO) = (alpha=Schemes(divergence=Bounded(TVD(VanLeer()))), Ur=Schemes(divergence=TVD(VanLeer())))
+# the drift velocity, that of the dispersed phase relative to the continuous one, its flux, and ∂U/∂t of the pass before
+fields(::DriftFluxPISO) = (; _phase_fluxes()..., Ur=work_field(VectorField; units=SI.velocity, restart=true), drift_flux=work_field(FaceScalarField; units=SI.volume_flux),
+    dUdt=work_field(VectorField; units=SI.acceleration, restart=true))
+
+@maths courant_criteria((; alpha, phif, drift_flux, nut, area, delta, Sc_t)::DriftFluxPISO) = (ConvectiveCo(),
+    FluxCo(:phase, faster_phase.(phif, drift_flux, upwind(alpha, drift_flux), nut/Sc_t*area/delta)))
+
+@maths function iterate!((; U, alpha, phif, mdotf, rho, nu, nut, Ur, drift_flux, dUdt, Δt, flow, material, Sc_t, self)::DriftFluxPISO)
+    Ur .= drift_velocity.(old(Ur), alpha, rho, dUdt + grad(U)*U, Δt, once(grains, material, flow), flow)
+    U_r = convected(Ur, phif; boundary=zero(flow.gravity)) # no drift through a boundary
+    drift_flux .= flux(U_r)
+    α_c = upwind(alpha, drift_flux) # as the grains carry it
+    # not within local extrema: a uniform α keeps its drift flux
+    advance_fraction!(self, Time(alpha) + Divergence(phif, alpha) + FaceFlux(-drift_flux*α_c*(1 - α_c), alpha) - Laplacian(nut/Sc_t, alpha) == 0, FluxCorrected((0, 1)))
+
     # ∇⋅(α(1 - α)ρ₁ρ₂/ρ Ur⊗Ur), the momentum the phases carry relative to the mixture
-    stress = bind!(region, div(@field(alphaf*(1 - alphaf)*ρ1ρ2/rhof*slip*Urface.result)))
-    (; mixture_setup(algorithm, state, α_eqn, ∇alpha; gradU, source=-Source(stress.result))..., ϕ_d, slip, Ur, Urface, grainface, D, δ,
-        stress, dUdt, DUDt=@field(dUdt.result + gradU.result*U), old_Ur=old(region, Ur),
-        particle=(; dispersed.rho, tau=dispersed.rho*diameter^2/18mu, reynolds=continuous.rho*diameter/mu)) # Re per m/s
-end
-
-courant_criteria((; model, phif, slip, grainface, D, δ)::Bound{<:DriftFluxPISO}) = (ConvectiveCo(),
-    FluxCo(:phase, @field(faster_phase(phif, slip, $(grainface.result), D*$(model.domain.faces.area)/δ))))
-
-function iterate!(solver::Bound{<:DriftFluxPISO})
-    grad!(solver.∇alpha)
-    drift_velocity!(solver)
-    drift_flux!(solver)
-    advance_alpha!(solver)
-    update_models!(solver, AfterPhase()) # the material's mixture of the new alpha first
-    derived!(solver)
-    mass_flux!(solver)
-    div!(solver.stress)
-    piso_step!(solver)
-    ddt!(solver.dUdt)
+    ρ₁, ρ₂ = phase_densities(material)
+    U_eqn = Time(rho, U) + Divergence(mdotf, U) - ViscousStress(rho*(nu + nut), U) == -div(alpha*(1 - alpha)*ρ₁*ρ₂/rho*drift_flux*U_r)
+    piso_step!(self, U_eqn, false)
+    dUdt .= ddt(U)
 end
 
 # NEW SECTION: the drift of the dispersed phase
 
-# Ur over the step, on the faces, and its flux
-function drift_velocity!((; model, region, Ur, old_Ur, Urface, slip, DUDt, particle))
-    Ur .= drift_velocity.(old_Ur, model.flow.alpha, model.material.rho, DUDt, region.clock.dt, Ref(particle), Ref(params(model.flow)))
-    flux!(slip, Urface)
-end
-
-# the drift of the dispersed phase 1 - α, with α upwind by the sign of the drift flux
-function drift_flux!((; ϕ_d, slip, grainface))
-    interpolate!(grainface)
-    @. ϕ_d = -slip*grainface*(1 - grainface)
+# the grains: their density, their response time τ under the drag of Stokes, and their Reynolds number per m/s
+function grains(material, flow)
+    continuous, dispersed = values(material.phases)
+    μ = dynamic_viscosity(continuous)
+    (; dispersed.rho, tau=dispersed.rho*flow.diameter^2/18μ, reynolds=continuous.rho*flow.diameter/μ)
 end
 
 # dUr/dt = (Uₑ - Ur)/τᵣ over a step: Uₑ balances the drag of Schiller and Naumann and the buoyancy of the relative acceleration

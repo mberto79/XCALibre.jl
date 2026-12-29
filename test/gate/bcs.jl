@@ -109,7 +109,7 @@ flow_cells(tb, sim) = [SVector(u..., p) for (u, p) ∈
 
 bc_args(term, cID, cells, faces, fID, i, comp) = (; term, face=XCALibre.Discretise.BoundaryFace(faces, fID, cID, i), comp)
 # (diagonal, right-hand side) of condition `bc` for one term at one face, from its law
-coef(bc, a) = XCALibre.Discretise.lower(a.term, bc, boundary_law(bc, a.face, nothing, (; time=0.0)), a.face, a.comp)
+coef(bc, a) = XCALibre.Discretise.lower(a.term, bc, XCALibre.Discretise.respond(bc, a.face, 0.0), a.face, a.comp)
 
 # NEW SECTION: physical constraints (functor internals, CPU only)
 if TB.name === :cpu
@@ -188,7 +188,7 @@ if TB.name === :cpu
                     wall_ac, wall_su = coef(wall, args)
                     @test wall_ac*U[cID][k] - wall_su ≈ flux*(wall_value[k] - U[cID][k])
                     rot_ac, rot_su = coef(rotating, args)
-                    @test rot_ac*U[cID][k] - rot_su ≈ flux*(rotating.value(face)[k] - U[cID][k])
+                    @test rot_ac*U[cID][k] - rot_su ≈ flux*(rotating.value(face.centre)[k] - U[cID][k])
                 end
                 ac, su = coefficients
                 vc = U[cID]
@@ -205,6 +205,7 @@ if TB.name === :cpu
 end
 
 # NEW SECTION: bind, the boundary value in the element type of its field
+const A_FACE = (m = test_mesh_2d(2, 2); XCALibre.Discretise.Here(XCALibre.Discretise.BoundaryFace(m.faces, 1, m.boundary_cellsID[1], 1), nothing, 0.0))
 if TB.name === :cpu
     @testset "specialise to the field element type" begin
         m = test_mesh_2d(2, 2)
@@ -212,10 +213,10 @@ if TB.name === :cpu
         patches(bcs) = Tuple(XCALibre.Discretise.bind_patches(bcs, m))
         su = specialise(patches([Wall(:left), Wall(:right, (1, 0, 0)), Dirichlet(:bottom, 0), Zerogradient(:top)]), U, m, :U)
         @test su[1].value === SVector(0.0, 0.0, 0.0) && su[2].value === SVector(1.0, 0.0, 0.0) && su[3].value === SVector(0.0, 0.0, 0.0)
-        @test boundary_law(su[1], nothing, nothing, nothing) isa Value
+        @test boundary_law(su[1], A_FACE) isa Value
         @test specialise(su, U, m, :U) === su
         sp = specialise(patches([Wall(:left), Dirichlet(:bottom, 1)]), p, m, :p)
-        @test sp[1].value === 0.0 && sp[2].value === 1.0 && boundary_law(sp[1], nothing, nothing, nothing) isa Gradient
+        @test sp[1].value === 0.0 && sp[2].value === 1.0 && boundary_law(sp[1], A_FACE) isa Gradient
         message(bcs, φ, name) = try specialise(patches(bcs), φ, m, name); "" catch e; e isa ArgumentError ? e.msg : "" end
         @test occursin("Dirichlet(:bottom) on field `U`", message([Dirichlet(:bottom, 5.0)], U, :U))
         @test occursin("Dirichlet(:left) on field `p`", message([Dirichlet(:left, [1, 0, 0])], p, :p))
@@ -349,7 +350,7 @@ end
             bc = NeumannFunction(BP(4, top), nf_gv_sn)
             for (i, fID) ∈ enumerate(top)
                 face = XCALibre.Discretise.BoundaryFace(faces, fID, boundary_cellsID[fID], i)
-                @test normal_gradient(bc, boundary_law(bc, face, nothing, (; time=2.0)), SVector(1.0, 2.0, 3.0), face) ==
+                @test normal_gradient(bc, XCALibre.Discretise.respond(bc, face, 2.0), SVector(1.0, 2.0, 3.0), face) ==
                     nf_gv_sn(faces.centre[fID], 2.0, i)
             end
         end
@@ -425,14 +426,13 @@ struct Parabola # host-only parameters, as a network's
     w::Vector{Float64}
 end
 (n::Parabola)(h) = n.w[1] .* h .* (1 .- h)
-XCALibre.Discretise.setup(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
-function XCALibre.Discretise.prepare!(bc::NNInlet, patch, data, clock)
-    H = bc.H
-    map!(c -> c[2]/H, vec(data.height), patch.centres)
-    data.Ux .= bc.Umax .* vec(bc.network(data.height))
+XCALibre.Discretise.fields(bc::NNInlet, patch) = (height=face_array(patch, 1), Ux=face_array(patch))
+@maths function XCALibre.Discretise.prepare!((; height, Ux, network, Umax, H, centre)::NNInlet)
+    map!(c -> c[2]/H, vec(height), centre)
+    Ux .= Umax .* vec(network(height))
 end
 XCALibre.Discretise.kernel_view(bc::NNInlet) = NNInlet(bc.patch, nothing, bc.Umax, bc.H)
-@inline XCALibre.Discretise.boundary_law(bc::NNInlet, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+@maths XCALibre.boundary_law((; Ux)::NNInlet) = Value(SVector(Ux, 0, 0))
 
 @testset "a BC with setup, prepare! and a host network equals the same profile as a DirichletFunction" begin
     a = on_backend(tb -> nf_channel(tb, nf_inflow, Zerogradient(:right), Zerogradient(:left), Wall(:top)); rtol=1e-6)
@@ -446,9 +446,9 @@ struct PressureLift{P,T} <: AbstractBoundary
     patch::P
     c::T
 end
-XCALibre.Discretise.setup(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U, :cell_volume)), Ux=face_array(patch))
-XCALibre.Discretise.prepare!(bc::PressureLift, patch, data, clock) = (pack!(data.X); data.Ux .= bc.c .* view(data.X.data, 1, :))
-@inline XCALibre.Discretise.boundary_law(bc::PressureLift, face, data, step) = Value(SVector(data.Ux[face.patch_index], 0, 0))
+XCALibre.Discretise.fields(bc::PressureLift, patch) = (X=FeatureBuffer(patch, (:p, :U, :cell_volume)), Ux=face_array(patch))
+@maths XCALibre.Discretise.prepare!((; X, Ux, c)::PressureLift) = (pack!(X); Ux .= c .* view(X.data, 1, :))
+@maths XCALibre.boundary_law((; Ux)::PressureLift) = Value(SVector(Ux, 0, 0))
 
 @testset "a BC's features on its patch: the values of its cells, packed by prepare!" begin
     m = backend_mesh(TB, NF_MESH)
@@ -613,7 +613,7 @@ function dff_flux(tb, Uin, pout; transient)
         schemes=(U=Schemes(), p=Schemes()), boundaries=dff_bcs(Uin, pout))
     time = transient ? Transient(dt=0.01, iterations=5) : Steady(iterations=20, stop_when=Converged(1e-15))
     sim = run!(Simulation(model, config; time, output=nothing))
-    mdot, fc = Array(sim.algorithm.flux.values), Array(m.face_centre)
+    mdot, fc = Array(flux_of(sim).values), Array(m.face_centre)
     area, normal = Array(m.face_area), Array(m.face_normal)
     patch_cells(f -> SVector(mdot[f], Uin(fc[f], 0.0, 0)⋅(area[f]*normal[f])), tb, m, :left, SVector{2,Float64})
 end

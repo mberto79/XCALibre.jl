@@ -29,41 +29,23 @@ Frame(z::RotatingZone, T) = Frame(RigidRotation(z.omega, z.axis, z.origin), T)
 
 # NEW SECTION: the momentum source
 
-# -ρ Ω × U as Sp = -ρ [Ω]×, whose zero diagonal leaves it explicit; `density` is Val(:rho) when the momentum is ρU
-struct Coriolis{G,V,D} <: AbstractSource
-    group::G
-    Ω::V
-    density::D
-end
-ModelFramework.dependencies(::Type{<:Coriolis{G,V,Val{:rho}}}) where {G,V} = (rho=:rho,)
-@inline ModelFramework.source(c::Coriolis, cell, data, step) =
-    (zero(c.Ω), -_density(c.density, data, cell)*cross_matrix(c.Ω))
-@inline _density(::Val{:rho}, data, cell) = data.rho[cell]
-@inline _density(::Nothing, data, cell) = true
-
-function Equations.bind_source(z::RotatingZone, region, b, φ, N, owner)
+# -ρ Ω × U as Sp = -ρ [Ω]×, whose zero diagonal leaves it explicit; ρ is that of the momentum, one where the flow solves U alone
+function Equations.bind_source(z::RotatingZone, region, φ, N, owner)
     ρ = ModelPhysics.momentum_density(ModelFramework.params(region.models.flow))
-    Ω = Frame(z, value_type(region_mesh(region))).Ω
-    Equations.bind_source(Coriolis(z.group, Ω, isnothing(ρ) ? nothing : Val(ρ)), region, b, φ, N, owner)
+    C = -cross_matrix(Frame(z, value_type(region_mesh(region))).Ω)
+    Equations.bind_source(LinearSource(0, isnothing(ρ) ? C : Pointwise(ρ -> ρ*C, (FieldName(ρ),)); z.group), region, φ, N, owner, :Coriolis)
 end
 
 # NEW SECTION: the energy source
 
 # -(Ω × r)·∇p, the work of the pressure on the frame, with which the total enthalpy keeps the rothalpy; the internal
 # energy, which carries no kinetic energy, takes none
-struct RothalpyWork{G,F} <: AbstractSource
-    group::G
-    frame::F
-end
-ModelFramework.dependencies(::Type{<:RothalpyWork}) = (gradp=grad(:p),)
-@inline ModelFramework.source(w::RothalpyWork, cell, data, step) =
-    (-w.frame(data.centre[cell]) ⋅ data.gradp[cell], zero(eltype(w.frame.Ω)))
-
 function Simulate.implied_sources(z::RotatingZone, m::Physics, name)
     (isnothing(m.flow) || isnothing(m.energy)) && return ()
     ModelFramework.params(m.energy) isa SensibleEnthalpy || return ()
     name === :T || return ()
-    (RothalpyWork(z.group, Frame(z, value_type(m.domain))),)
+    velocity = Frame(z, value_type(m.domain))
+    (LinearSource(@field(-(velocity(:centre) ⋅ grad(:p))), 0; z.group),)
 end
 
 # NEW SECTION: the frame flux

@@ -68,6 +68,7 @@ case_name(entries, name) = name
 given(s::Settings) = _part(s, :entries) # what the case gives, with `default`
 given(entries) = entries
 Base.keys(s::Settings) = keys(_part(s, :entries))
+Base.haskey(s::Settings, name::Symbol) = haskey(_part(s, :entries), name)
 Base.getproperty(s::Settings, name::Symbol) = s[name]
 function Base.get(s::Settings, name::Symbol, missing_entry)
     entries, key = _part(s, :entries), case_name(s, name)
@@ -81,12 +82,12 @@ function Base.getindex(s::Settings, name::Symbol)
 end
 
 # an entry that nothing read has no effect: a misspelt name, or a field without an equation
-function check_read(s::Settings, equations)
-    unread = setdiff(keys(s), _part(s, :read), (:default,))
+function check_read(s::Settings, equations, others=())
+    unread = setdiff(keys(s), _part(s, :read), (:default,), others)
     isempty(unread) || throw(ArgumentError("$(join(("`$(_part(s, :what)).$n`" for n ∈ unread), ", ")): nothing in this case reads it; " *
         (isempty(equations) ? "it solves no equation" : "its equations are those of $(join(equations, ", "))")))
 end
-check_read(s, equations) = nothing
+check_read(s, equations, others=()) = nothing
 
 # the entry the case gives under the name of the equation `name`, `nothing` where it takes that of `default`
 own_entry(s::Settings, name) = get(_part(s, :entries), name, nothing)

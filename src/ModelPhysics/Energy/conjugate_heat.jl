@@ -14,11 +14,11 @@ the heat flow `Q` (W).
 `dT_ref` (K) sets the flux `H dT_ref` below which the imbalance does not count: that of an isothermal start.
 """
 struct ConjugateHeat{X,T,S} <: AbstractInterfaceLaw
-    extra_flux::X # the name in a Val
+    extra_flux::X # that of a component
     dT_ref::T
     own::S # how the region of a side conducts, set when the side binds
 end
-ConjugateHeat(; extra_flux=nothing, dT_ref=1e-3) = ConjugateHeat(_named(extra_flux), dT_ref, nothing)
+ConjugateHeat(; extra_flux=nothing, dT_ref=1e-3) = ConjugateHeat(_given_by(extra_flux; optional=true), dT_ref, nothing)
 units(::Type{<:ConjugateHeat}) = (dT_ref=SI.temperature_difference,)
 const PlainConjugateHeat = ConjugateHeat{Nothing}
 
@@ -27,58 +27,44 @@ sends(::ConjugateHeat) = (:h, :T)
 sends(::ConjugateHeat, ::Side) = (:h, :T, :q, :dq)
 sends(::PlainConjugateHeat, ::Side) = (:h, :T)
 flux_name(::ConjugateHeat, side) = :Q
-dependencies(law::ConjugateHeat, side) = (; conducting_fields(law.own)..., absorbed_fields(law.extra_flux; optional=true)...)
-@inline sent(law::PlainConjugateHeat, side, face, data) = (h=cell_conductance(law.own, face, data), T=data.T[face.cell])
-@inline function sent(law::ConjugateHeat, side, face, data)
-    T = data.T[face.cell]
-    q, dq = absorbed(law.extra_flux, face, data, T)
-    (h=cell_conductance(law.own, face, data), T, q, dq)
+@maths sent((; T, own, here)::PlainConjugateHeat, side) = (h=cell_conductance(own, here), T)
+@maths function sent((; T, extra_flux, own, here)::ConjugateHeat, side)
+    q, dq = heat_at(extra_flux, T)
+    (h=cell_conductance(own, here), T, q, dq)
 end
-@inline function boundary_laws(law::ConjugateHeat, side, face, data)
-    h, T = data.other.h[face.patch_index], data.other.T[face.patch_index]
-    q, dq = absorbed_by_both(law, face, data, T)
-    heat_exchange(law.own, face, data, h - dq, T, q)
+@maths function boundary_law((; other, extra_flux, own, here)::ConjugateHeat, side)
+    q, dq = absorbed_by_both(extra_flux, other, other.T)
+    heat_exchange(own, other.h - dq, other.T, q, here)
 end
-@inline coupled_flux(law::PlainConjugateHeat, side, face, data) =
-    conductance(law, face, data)*(data.other.T[face.patch_index] - data.T[face.cell])
+@maths coupled_flux((; T, other, own, here)::PlainConjugateHeat, side) = harmonic(cell_conductance(own, here), other.h)*(other.T - T)
 # conducted into the region less what its own patch absorbs, at the surface temperature that balances the two sides
-@inline function coupled_flux(law::ConjugateHeat, side, face, data)
-    h₁, T₁ = cell_conductance(law.own, face, data), data.T[face.cell]
-    h₂, T₂ = data.other.h[face.patch_index], data.other.T[face.patch_index]
-    q, dq = absorbed_by_both(law, face, data, T₂)
-    T = T₂ + (h₁*(T₁ - T₂) + q)/(h₁ + h₂ - dq)
-    h₁*(T - T₁) - first(absorbed(law.extra_flux, face, data, T))
+@maths function coupled_flux((; T, other, extra_flux, own, here)::ConjugateHeat, side)
+    h₁, h₂ = cell_conductance(own, here), other.h
+    q, dq = absorbed_by_both(extra_flux, other, other.T)
+    Tw = other.T + (h₁*(T - other.T) + q)/(h₁ + h₂ - dq)
+    h₁*(Tw - T) - first(heat_at(extra_flux, Tw))
 end
-@inline implicit_exchange(law::ConjugateHeat, side, face, data) =
-    (slope=in_equation(law.own, exchange_slope(law, face, data)), response=temperature_slope(law.own, data, face.cell))
+@maths implicit_exchange((; other, extra_flux, own, here)::ConjugateHeat, side) =
+    (slope=in_equation(own, exchange_slope(cell_conductance(own, here), other.h, last(absorbed_by_both(extra_flux, other, other.T)))), response=temperature_slope(own, here))
 # ∂q₁/∂T₂ = h₁h₂/(h₁ + h₂ - dq), dq the slope of the heat absorbed between the two sides
-@inline exchange_slope(law::PlainConjugateHeat, face, data) = conductance(law, face, data)
-@inline function exchange_slope(law, face, data)
-    h₁, h₂, T = cell_conductance(law.own, face, data), data.other.h[face.patch_index], data.other.T[face.patch_index]
-    h₁*(h₂/(h₁ + h₂ - last(absorbed_by_both(law, face, data, T))))
-end
+@inline exchange_slope(h₁, h₂, dq) = iszero(dq) ? harmonic(h₁, h₂) : h₁*(h₂/(h₁ + h₂ - dq))
 @inline in_equation(own, q) = q # a heat flux as the equation of the side has it
-@inline flux_scale(law::ConjugateHeat, side, face, data) = (H = conductance(law, face, data); H*oftype(H, law.dT_ref))
-@inline conductance(law, face, data) = harmonic(cell_conductance(law.own, face, data), data.other.h[face.patch_index])
+@maths flux_scale((; other, dT_ref, own, here)::ConjugateHeat, side) = (H = harmonic(cell_conductance(own, here), other.h); H*oftype(H, dT_ref))
 # of two conductances in series, the first infinite where a surface has a given temperature
 @inline harmonic(a, b) = isinf(a) ? b : iszero(a + b) ? zero(a) : a*b/(a + b)
 
-# NEW SECTION: the heat a component gives a surface, `on_patch(name)`: a number (W/m²), or `SVector(q, dq/dT, T)`, linear
-# about the temperature T
+# NEW SECTION: the heat a component gives a surface: a number (W/m²), or `SVector(q, dq/dT, T)`, linear about the temperature T
 
-_named(::Nothing) = nothing
-_named(name::Symbol) = Val(name)
-absorbed_fields(::Nothing; optional=false) = (;)
-absorbed_fields(::Val{name}; optional=false) where name = (; extra=on_patch(name; optional))
+_given_by(::Nothing; optional=false) = nothing
+_given_by(name::Symbol; optional=false) = on_patch(name; optional)
 # (q, dq/dT) at the surface temperature T
-@inline absorbed(::Nothing, face, data, T) = (zero(T), zero(T))
-@inline absorbed(::Val, face, data, T) = isnothing(data.extra) ? (zero(T), zero(T)) : heat_at(data.extra[face.patch_index], T)
+@inline heat_at(::Nothing, T) = (zero(T), zero(T))
 @inline heat_at(q::Number, T) = (q, zero(q))
 @inline heat_at((q, dq, T₀)::SVector{3}, T) = (q + dq*(T - T₀), dq)
 # by the patches of both sides of an interface, the other known at its cell temperature T
-@inline function absorbed_by_both(law, face, data, T)
-    q, dq = absorbed(law.extra_flux, face, data, T)
-    haskey(data.other, :q) ? (q + data.other.q[face.patch_index], dq + data.other.dq[face.patch_index]) : (q, dq)
+@inline function absorbed_by_both(extra_flux, other, T)
+    q, dq = heat_at(extra_flux, T)
+    haskey(other, :q) ? (q + other.q, dq + other.dq) : (q, dq)
 end
 
 # NEW SECTION: a side in a solid
@@ -86,15 +72,12 @@ end
 struct ConductionSide{K}
     kappa::K # an Orthotropic tensor; `nothing` where the region holds the face conductivity
 end
-conducting_fields(::Nothing) = (;)
-conducting_fields(::ConductionSide{Nothing}) = (T=:T, k=:kappaf)
-conducting_fields(::ConductionSide) = (T=:T,)
-@inline cell_conductance(s::ConductionSide, face, data) = normal_conductivity(s.kappa, face, data)/face.delta
-@inline normal_conductivity(::Nothing, face, data) = (k = data.k[face.index]; max(k, floatmin(k))) # zero before the first update
-@inline normal_conductivity(kappa, face, data) = (n = face.normal; n⋅(kappa(face.centre)*n))
-@inline temperature_slope(::ConductionSide, data, cell) = one(data.T[cell])
+@maths cell_conductance((; delta, self)::ConductionSide, here) = normal_conductivity(self, here)/delta
+@maths normal_conductivity((; kappaf)::ConductionSide{Nothing}, here) = max(kappaf, floatmin(kappaf)) # zero before the first update
+@maths normal_conductivity((; kappa, normal, centre)::ConductionSide, here) = normal⋅(kappa(centre)*normal)
+@maths temperature_slope((; T)::ConductionSide, here) = one(T)
 # the flux q at the surface temperature T that falls by h per degree
-@inline heat_exchange(s::ConductionSide, face, data, h, T, q) = Mixed(h, normal_conductivity(s.kappa, face, data), h*T + q)
+@inline heat_exchange(s::ConductionSide, h, T, q, here) = Mixed(h, normal_conductivity(s, here), h*T + q)
 
 # NEW SECTION: a side in a flow, on the energy variable e with c = ∂e/∂T
 
@@ -102,18 +85,15 @@ struct EnthalpySide{E,M}
     energy::E
     material::M
 end
-conducting_fields(::EnthalpySide) = (T=:T, e=:he, keff=:keff)
 @inline specific_capacity(s::EnthalpySide, T) = value_at(capacity(s.energy, s.material), T)
 # keff is zero before the first viscosity
-@inline cell_conductance(s::EnthalpySide, face, data) =
-    (Γ = data.keff[face.index]; max(Γ, floatmin(Γ))*specific_capacity(s, data.T[face.cell])/face.delta)
-@inline temperature_slope(s::EnthalpySide, data, cell) = inv(specific_capacity(s, data.T[cell]))
+@maths cell_conductance((; T, keff, delta, self)::EnthalpySide, here) = max(keff, floatmin(keff))*specific_capacity(self, T)/delta
+@maths temperature_slope((; T, self)::EnthalpySide, here) = inv(specific_capacity(self, T))
 # T linear in e about the cell
-@inline function heat_exchange(s::EnthalpySide, face, data, h, T, q)
-    Tc, Γ = data.T[face.cell], data.keff[face.index]
-    a = h/specific_capacity(s, Tc)
-    iszero(Γ + a) && return Mixed(a, one(Γ), a) # nothing fixes the surface yet: that of the cell
-    Mixed(a, max(Γ, floatmin(Γ)), h*(T - Tc) + q + a*data.e[face.cell])
+@maths function heat_exchange((; T, he, keff, self)::EnthalpySide, h, Tw, q, here)
+    a = h/specific_capacity(self, T)
+    iszero(keff + a) && return Mixed(a, one(keff), a) # nothing fixes the surface yet: that of the cell
+    Mixed(a, max(keff, floatmin(keff)), h*(Tw - T) + q + a*he)
 end
 
 bind_side(law::ConjugateHeat, side, model, patch) =

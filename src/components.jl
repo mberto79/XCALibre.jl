@@ -1,6 +1,6 @@
 # NEW SECTION: extension points and their kinds, found in the loaded modules (no registry)
 
-const EXTENSION_POINTS = (algorithms=AbstractAlgorithm, monitors=AbstractMonitor, boundary_conditions=AbstractBoundary,
+const EXTENSION_POINTS = (models=AbstractModel, algorithms=AbstractAlgorithm, monitors=AbstractMonitor, boundary_conditions=AbstractBoundary,
     time_schemes=TimeScheme, convection_schemes=ConvectionScheme, diffusion_schemes=DiffusionScheme,
     gradient_schemes=GradientScheme, gradient_limiters=GradientLimiter, sources=AbstractSource,
     courant_criteria=Driver.CourantCriterion, time_step_limits=Driver.TimeStepLimit,

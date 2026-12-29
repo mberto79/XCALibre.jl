@@ -19,11 +19,12 @@ end
 
 # explicit: dt never held above the stability limit by min_shrink; dt: the clock's step, so a rebound run continues it
 function TimeStepControl(criteria::Tuple, model; mode=nothing, dt, limits::Tuple=(), explicit::Bool=false,
-        scheme=nothing, rate=ScalarField(model.domain).values)
+        scheme=nothing, rate=ScalarField(model.domain).values, prepare=() -> nothing)
     _check_mode(mode, criteria, limits, explicit)
     TF = float_type(model.domain)
-    ctrl = TimeStepControl(CourantNumbers(criteria, rate, TF(dt)), limits, mode, explicit,
+    ctrl = TimeStepControl(CourantNumbers(criteria, rate, TF(dt); prepare), limits, mode, explicit,
         error_control(mode, scheme, TF), TF(dt))
+    prepare()
     _limit_dt!(ctrl, model)
     return ctrl
 end
@@ -104,6 +105,7 @@ end
 _limit_dt!(ctrl, model) = _limit_dt!(ctrl, ctrl.limits, model)
 _limit_dt!(ctrl, ::Tuple{}, model) = nothing
 function _limit_dt!(ctrl, limits::Tuple, model)
+    ctrl.courant.prepare()
     dt_max = global_min(minimum(map(l -> plain(max_time_step(l, model)), limits)), model.domain)
     dt_max < ctrl.dt && set_time_step!(ctrl, typeof(ctrl.dt)(dt_max))
     return nothing
@@ -142,7 +144,9 @@ function time_step_control(s::Bound{<:AbstractAlgorithm}, mode)
     limits = (time_step_limits(s)..., map(ModelLimit, reduce((a, m) -> (a..., step_limits(m)...), s.models; init=()))...)
     rate, scheme = ScalarField(domain(s.region)), s.region.scheme
     mode isa LocalTimeStepping && restart_data!(s.region, :cell_dt, rate) # made at the end of a step for the next
-    ctrl = TimeStepControl(courant_criteria(s), s.region.models; mode, limits, rate=rate.values, explicit=scheme isa AbstractIntegrator, dt=s.region.clock.dt, scheme)
+    criteria = courant_criteria(s)
+    prepare() = (refresh_reads!(s.region, (criteria, limits)); nothing)
+    ctrl = TimeStepControl(criteria, s.region.models; prepare, mode, limits, rate=rate.values, explicit=scheme isa AbstractIntegrator, dt=s.region.clock.dt, scheme)
     s.region.cache[(CourantNumbers,)] = ctrl.courant # read by a Courant monitor
     ctrl
 end

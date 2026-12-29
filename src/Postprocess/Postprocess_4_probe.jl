@@ -19,18 +19,18 @@ built; on a distributed mesh the rank owning it samples the field and rank 0 wri
 """
 Probe
 units(::Type{<:Probe}) = (point=SI.distance,)
-dependencies(m::Probe) = (φ=m.field,)
-function setup(m::Probe, (; region, φ))
-    check_cells(m, φ)
-    domain = mesh(region)
-    index, best_centre = find_nearest_cell_index(Array(domain.cell_centre), SVector{3,Float64}(m.point...), domain)
-    is_report_rank(domain) && @info "Nearest cell centre located at $best_centre "
-    (; index)
+@maths function measure((; field, point, self)::Probe)
+    φ = quantity(field)
+    (; f=value_in(φ, once(nearest_cell, self, φ)))
 end
-row(m::Bound{<:Probe}) = _per_component(value_in(m.region, m.φ, m.index))
-row_units(m::Bound{<:Probe}) = map(_ -> units_of(m.region, m.params.field), _per_component(value_like(m.φ)))
-_per_component(x::Number) = (f=x,)
-_per_component(x::StaticVector{3}) = (fx=x[1], fy=x[2], fz=x[3])
+measure_units(m::Bound{<:Probe}) = (f=units_of(m.region, m.params.field),)
+function nearest_cell((; region, params), φ)
+    check_cells(params, φ)
+    domain = mesh(region)
+    index, best_centre = find_nearest_cell_index(Array(domain.cell_centre), SVector{3,Float64}(params.point...), domain)
+    is_report_rank(domain) && @info "Nearest cell centre located at $best_centre "
+    index
+end
 
 # Nearest owned cell centre, ties to the lowest mesh-wide cell id (the serial choice). `centres` are
 # the cell centres on the host, `pmesh` the mesh with the ranks; index is 0 on the other ranks.

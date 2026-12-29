@@ -13,10 +13,10 @@ const CONVENTION_RULES = (
     untyped_lookup = "untyped container (`Dict()`, `Any` element type): give the key and value types",
     nested_index = "`@index` inside an expression or assigned into an array: bind it alone (`i = @index(Global)`); KernelAbstractions below 0.9.45 rejects the rest",
     periodic = "periodic name in solver or model code (src/Solvers, src/ModelPhysics): reach face pairs through the connection loop (Calculate_7_connections.jl)",
-    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths with framework operations (`Equation` terms, formulas of fields); add the missing generic operation to the framework",
-    loop_formula = "a loop (`foreach_cell`, `foreach_face`, `face_term!`) or a function over fields (`Pointwise(f, ...)`) in solver, model or monitor code: write the formula, stored with `@.` or read where it is needed with `@field`",
+    solver_kernel = "`@kernel` or `launch!` in solver or model code: write the maths, formulas and equations in a function marked `@maths`; add the missing generic operation to the framework",
+    loop_formula = "a loop (`@cells`, `@faces`, `foreach_cell`, `foreach_face`, `face_term!`) or a function over fields (`Pointwise(f, ...)`) in solver, model or monitor code: write the formula in a function marked `@maths`, a long or branching one with a function of numbers used with a dot; where one pass gives several results or iterates in a cell, say so in a comment above the loop, `# loop: ...`",
     mesh_traversal = "mesh connectivity (`ownerCells`, `cell_faces`, `cell_neighbours`, boundary cell tables) in solver or model code: use a framework operation over faces or cells",
-    unbound_interpolation = "`interpolate!` given its fields, scheme or mesh in solver or model code: describe the face values once in `setup`, `φface = bind!(region, face(φ, scheme; flux, grad))`, then `interpolate!(φface)`",
+    unbound_interpolation = "`interpolate!` given its fields, scheme or mesh in solver or model code: name the face values in a function marked `@maths`, `mean(φ)`, `upwind(φ, ϕ)` or `convected(φ, ϕ)`",
     case_name = "function named after a case (`_internal`, `_boundary`, `kernel`, `2D`, `3D`): one generic operation that dispatches on the kind",
     matrix_leak = "sparse-matrix internals (`nzval`, `rowval`, `rowptr`, `colval`) outside src/Solve, src/Discretise, src/Equations, src/ModelFramework: use or add a matrix operation there",
     io_leak = "file-system call (`open`, `mkpath`, `isfile`, `readdir`, ...) outside src/IOFormats, src/Driver and the mesh readers: use or add an IO operation there",
@@ -55,7 +55,8 @@ function check_conventions(path::AbstractString; exclude=())
         [joinpath(d, f) for (d, _, fs) ∈ walkdir(path) for f ∈ fs if endswith(f, ".jl")] : [path]
     for file ∈ sort(files)
         basename(file) ∈ exclude && continue
-        ex = Meta.parseall(read(file, String); filename=file)
+        text = read(file, String)
+        ex, lines = Meta.parseall(text; filename=file), split(text, '\n')
         signatures = IdDict{Expr,Nothing}() # a definition's own signature is not a call
         _walk(ex, 0) do e, line
             haskey(signatures, e) && return
@@ -65,12 +66,13 @@ function check_conventions(path::AbstractString; exclude=())
                 isnothing(call) || _duplicate!(hits, bodies, call, e, file, line)
             end
             rule = _rule(e)
-            isnothing(rule) || !_in_scope(rule, file) || push!(hits[rule], (file, line))
+            isnothing(rule) || !_in_scope(rule, file) || rule === :loop_formula && _has_reason(lines, line) || push!(hits[rule], (file, line))
         end
     end
     hits
 end
 
+_has_reason(lines, line) = line > 1 && startswith(lstrip(lines[line-1]), "# loop:")
 # a one-line body of some size (a formula, not a forward or a constant) that another function name already has
 function _duplicate!(hits, bodies, call, e, file, line)
     e.head === :(=) && call.args[1] isa Symbol || return
@@ -102,6 +104,7 @@ function _rule(e::Expr)
     e.head === :<: && last(e.args) === :AbstractFloat && return :abstractfloat_bound
     e.head === :macrocall && e.args[1] === Symbol("@generated") && return :generated
     e.head === :macrocall && e.args[1] === Symbol("@kernel") && return :solver_kernel
+    e.head === :macrocall && e.args[1] ∈ (Symbol("@cells"), Symbol("@faces")) && return :loop_formula
     e.head === :call && e.args[1] === :launch! && return :solver_kernel
     if e.head ∈ (:function, :(=)) && length(e.args) == 2
         call = _signature_call(e.args[1])

@@ -12,9 +12,9 @@ abstract type AbstractLaw end
 
 Base.broadcastable(law::AbstractLaw) = Ref(law)
 
-# a property given as a constant or a law, as a formula of the fields the law reads; `at` the names of those at the faces
-property(c::Real, m, at=identity) = c
-property(law::AbstractLaw, m, at=identity) = (fields = map(n -> getproperty(m, at(n)), dependencies(law)); @field law(fields...))
+# a property given as a constant or a law, as a formula of the fields the law reads
+property(c::Real, m) = c
+property(law::AbstractLaw, m) = (fields = map(n -> hasproperty(m, n) ? getproperty(m, n) : quantity_of(m.region, n), dependencies(law)); @field law(fields...))
 # its value at `x`
 @inline value_at(c::Real, x) = oftype(x, c)
 @inline value_at(law::AbstractLaw, x) = law(x)

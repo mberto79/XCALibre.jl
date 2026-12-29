@@ -264,8 +264,8 @@ if TB.name === :mpi
         # these tight solves (1e-14 to 1e-9, serial to 1e-3); stale ghosts gave 1e-4 to 1e-1
         @test all(k -> isapprox(sim.log.series[k].final_residual, REF.final[k]; rtol=1e-2), keys(REF.final))
         @test flow_close(m, sim)
-        (; ∇p, U_eqn, p_eqn, flux) = sim.algorithm
-        U, p = sim[:U], sim[:p]
+        U, p, flux = sim[:U], sim[:p], FaceScalarField(m)
+        U_eqn, p_eqn, ∇p = solved(sim, :U), solved(sim, :p), XCALibre.Maths.gradient(sim.region, p)
         @test all(f -> check_ghosts(m, f) == 0, (U, p, ∇p.result))
         # exchanges ∇U, U, r, H, ∇p of the corrected pass, p, ∇p; all-reduces U's and p's residuals and the stop flags
         @test rounds == (7, 3)

@@ -36,17 +36,19 @@ weight(e) = nothing
 # NEW SECTION: quantities
 
 # a field with its old levels, how a step starts and how it ends
-struct Carried{V,L,P,E}
+struct Carried{V,L,P,E,K}
     values::V # component arrays
     levels::L # per component, the levels old(φ), old(φ, 2), ...
     start::P  # an Extrapolation; `nothing`: from φⁿ
     stop::E
+    track::K
 end
 # the solution of an equation without a Time term: under a midpoint scheme it stays at tⁿ⁺ᵅᶠ from step to step, `before`
 # holding it there while the field holds the value written at tⁿ⁺¹
-struct Held{V,B}
+struct Held{V,B,K}
     values::V
     before::B
+    track::K
 end
 # the rates of an integrated product wφ (per component, that of the step before and those of the stages of a multi-stage
 # step) and the source array its assembly reads
@@ -59,10 +61,11 @@ struct KeptRates{V,W,VO,WO,D,B}
     source::B
 end
 # the rates of an explicit quantity at the stages of a multi-stage step, and their sum its evaluation reads
-struct StageRates{R,D} # arrays of each component, as KeptRates
+struct StageRates{R,D,K} # arrays of each component, as KeptRates
     result::R
     rates::D # the first the old level of the result
     part::R
+    track::K
 end
 
 # what the driver steps: the quantities of a region, and `derive()`, what follows from them after a midpoint advance
@@ -93,13 +96,13 @@ function TimeLevels(h::TimeHistory, s::TimeScheme; derive=nothing)
     kept = [Carried(h, f, nothing) for (f, _) ∈ h.old if !among(f, deeper) && !among(f, first.(listed))]
     # a field advanced as wφ reads w where the scheme solves: it goes before w
     carried = sort!([extrapolated; kept]; by=q -> isnothing(weight(q.stop)))
-    TimeLevels(s, Tuple(carried), midpoint ? Tuple(Held(arrays(p), arrays(last_solved(h, p))) for p ∈ h.held) : (),
+    TimeLevels(s, Tuple(carried), midpoint ? Tuple(Held(arrays(p), arrays(last_solved(h, p)), Fields.track(p)) for p ∈ h.held) : (),
         Tuple(KeptRates(h, r, M) for r ∈ h.rates if hasproperty(r, :source)),
         Tuple(StageRates(h, r, M) for r ∈ h.rates if M > 1 && hasproperty(r, :result)), isnothing(predictor(s)) ? nothing : derive)
 end
 function Carried(h::TimeHistory, φ, start)
     levels = map(arrays, _levels(h, old(h, φ)))
-    Carried(arrays(φ), ntuple(c -> map(l -> l[c], levels), length(first(levels))), start, _ending(h, φ))
+    Carried(arrays(φ), ntuple(c -> map(l -> l[c], levels), length(first(levels))), start, _ending(h, φ), Fields.track(φ))
 end
 function _ending(h, φ)
     any(x -> x === φ, h.explicit) && return EndValue()
@@ -115,7 +118,7 @@ function KeptRates(h::TimeHistory, r, stages)
         ntuple(c -> map(d -> d[c], rates), length(first(rates))), arrays(r.source))
 end
 StageRates(h::TimeHistory, r, stages) = StageRates(arrays(r.result),
-    (arrays(old(h, r.result)), ntuple(_ -> arrays(zero(r.result)), stages - 1)...), arrays(r.part))
+    (arrays(old(h, r.result)), ntuple(_ -> arrays(zero(r.result)), stages - 1)...), arrays(r.part), Fields.track(r.result))
 
 # NEW SECTION: the quantities through a step
 
@@ -126,7 +129,10 @@ function begin_step!(tl::TimeLevels, c::Clock, ratio, cold)
     foreach(q -> shift!(q, ratio, α, cold), tl.carried)
     cold || foreach(q -> foreach(copyto!, q.values, q.before), tl.held)
     make_sources!(tl, step, 1)
+    count_writes!(tl)
 end
+# what the levels step was written: the values made from it follow
+count_writes!(tl) = foreach(q -> isnothing(q.track) || (q.track.writes += 1), (tl.carried..., tl.held..., tl.results...))
 
 # at the end of a step of a midpoint scheme: the rates from the solution, then every quantity advanced to tⁿ⁺¹, what is
 # derived from them, and each held field written there; `step`, from before the clock closed it
@@ -136,9 +142,10 @@ function end_step!(tl::TimeLevels{<:AlphaScheme}, step, c::Clock, w::StepWindow)
     foreach(q -> update_rate!(q, (one(step.dt),), tl.scheme, step), tl.rates)
     foreach(q -> advance!(q, fraction(q.stop, α)), tl.carried)
     αf = α[2]
+    count_writes!(tl)
     isone(αf) || tl.derive()
     foreach(q -> advance!(q, (1 - αf)*c.dt/w.interval), tl.held) # from the two last solves
-    nothing
+    count_writes!(tl)
 end
 end_step!(tl::TimeLevels{<:MultistageScheme}, step, c::Clock, w::StepWindow) = end_stage!(tl, step, n_stages(tl.scheme))
 
@@ -150,6 +157,7 @@ function next_stage!(tl::TimeLevels, c::Clock, stage)
     end_stage!(tl, step, stage - 1)
     predict!(tl, at[stage - 1]/at[stage])
     make_sources!(tl, step, stage)
+    count_writes!(tl)
 end
 # the rates of `stage`; that of the last, at tⁿ⁺¹, is the first of the next step
 function end_stage!(tl, step, stage)
@@ -164,6 +172,7 @@ predict!(tl, α) = foreach(q -> isnothing(q.start) || advance!(q, α, nothing), 
 function reject_step!(tl::TimeLevels, c::Clock, dt)
     predict!(tl, c.dt/(first_fraction(tl.scheme, StepData(c))*dt))
     foreach(q -> isnothing(q.start) && foreach(copyto!, q.values, map(first, q.levels)), tl.carried)
+    count_writes!(tl)
     isnothing(tl.derive) || tl.derive()
     nothing
 end

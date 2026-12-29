@@ -28,7 +28,7 @@ _node_buffer(::SymmetricTensorField, mesh) = Fields._symmetric(ntuple(_ -> NodeS
 Base.@propagate_inbounds Base.getindex(v::NodeView, i::Integer) = v.result[i]
 Base.length(v::NodeView) = length(v.result)
 Adapt.adapt_structure(a::KernelView, v::NodeView) = Adapt.adapt(a, v.result)
-stored(v::NodeView) = v.result
+its_values(v::NodeView) = v.result
 refresh!(v::NodeView) = interpolate!(v)
 
 """

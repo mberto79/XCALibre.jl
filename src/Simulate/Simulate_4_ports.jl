@@ -27,11 +27,11 @@ end
 Base.show(io::IO, s::FacedPatch) = print(io, "FacedPatch(:", s.region, " => :", s.patch, ")")
 place(s::FacedPatch) = s.region => s.patch
 
-function patch_values!(sides, d::OnPatch, bc, label)
-    i = findfirst(s -> s isa FacedPatch && s.position == patch_index(bc) && haskey(s.data, d.name), sides)
-    isnothing(i) && d.optional && return nothing
-    isnothing(i) && throw(ArgumentError("$label reads on_patch(:$(d.name)), which no component of the simulation gives on its patch"))
-    sides[i].data[d.name]
+function patch_values!(sides, ::OnPatch{name,optional}, bc, label) where {name,optional}
+    i = findfirst(s -> s isa FacedPatch && s.position == patch_index(bc) && haskey(s.data, name), sides)
+    isnothing(i) && optional && return nothing
+    isnothing(i) && throw(ArgumentError("$label reads on_patch(:$name), which no component of the simulation gives on its patch"))
+    sides[i].data[name]
 end
 
 # NEW SECTION: a patch against a port
@@ -85,6 +85,9 @@ function Base.getproperty(p::Port, s::Symbol)
     getfield(p, s)
 end
 
+port_value(x) = x # a number, or a function of the position
+port_value(x::ModelFramework.NamedValue) = x[]
+
 """
     set!(port; names...)
 
@@ -94,7 +97,7 @@ again stays. A checkpoint keeps the numbers; a function is set again by `start!`
 function set!(p::Port; names...)
     unknown = setdiff(keys(names), keys(p.given))
     isempty(unknown) || throw(ArgumentError("the port $(getfield(p, :name)) takes $(join(keys(p.given), ", ")), not $(join(unknown, ", "))"))
-    p.given = merge(p.given, NamedTuple(names))
+    p.given = merge(p.given, map(port_value, NamedTuple(names)))
     p
 end
 
@@ -121,7 +124,7 @@ _union(names) = Tuple(unique(Iterators.flatten(names)))
 # the averages and fluxes of the patch, one reduction for all its fields
 function _send!(s::InterfaceSide, p::Port, on_patch, relax)
     r, weight = s.bound, _weights(getfield(p, :map).weight, s.bound)
-    sums = mapreduce(c -> (side_values!(c, mesh(r)); collect(Float64, station_sums(c, s.faces, mesh(r).faces.area, weight))), vcat, s.coupled)
+    sums = mapreduce(c -> (side_values!(c, mesh(r), r.clock.time); collect(Float64, station_sums(c, s.faces, mesh(r).faces.area, weight))), vcat, s.coupled)
     sums = allreduce(r, +, sums)
     now, crossing, i, σ = p.values, p.crossing, 0, s.index == 1 ? -1 : 1
     for c ∈ s.coupled

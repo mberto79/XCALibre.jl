@@ -18,7 +18,7 @@ Div(flux; mesh, result=_div_result(flux, mesh)) = Div(flux, result, mesh)
 _div_result(flux, mesh) = ScalarField(mesh)
 _div_result(flux::Pointwise, mesh) = value_like(flux) isa Number ? ScalarField(mesh) : VectorField(mesh)
 Adapt.adapt_structure(a::KernelView, d::Div) = Adapt.adapt(a, d.result)
-stored(d::Div) = d.result
+its_values(d::Div) = d.result
 value_type(d::Div) = value_type(d.result)
 Base.length(d::Div) = length(d.result)
 Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
@@ -28,10 +28,11 @@ Base.@propagate_inbounds Base.getindex(d::Div, i::Integer) = d.result[i]
 
 Computes the bound divergence `d` from its face field. There is no halo exchange.
 """
-div!(d::Div) = (_div!(d.result, d.flux, d.mesh); nothing)
+div!(d::Div) = (_div!(d.result, d.flux, d.mesh); made!(d.result; ghosts=false))
 
 # a face operation reading a divergence first gives its ghost cells their owners' values (div! fills owned cells only)
-read_ghosts!(mesh, d::Div) = exchange!(mesh, d.result)
+read_ghosts!(mesh, d::Div) = read_ghosts!(mesh, d.result)
+read_ghosts!(mesh, φ::AbstractField) = ghosts_current(φ) || exchange!(mesh, φ)
 read_ghosts!(mesh, p::Pointwise) = foreach(a -> read_ghosts!(mesh, a), p.fields)
 read_ghosts!(mesh, xs::Tuple) = foreach(x -> read_ghosts!(mesh, x), xs)
 read_ghosts!(mesh, x) = nothing

@@ -212,14 +212,13 @@ TB.name === :cpu && @testset "the first step is the smallest any region allows; 
     @test run!(sim).clock.time ≈ 1e-3
 end
 
-# the value of a field on the other side, copied; its name a type: a kernel takes no Symbol
+# the value of a field on the other side, copied
 struct Follows{P,F} <: AbstractBoundary
     patch::P
-    field::F
+    beyond::F
 end
-Follows(patch, field::Symbol) = Follows(patch, Val(field))
-XCALibre.dependencies(::Type{<:Follows{<:Any,Val{F}}}) where F = (other=other_side(F),)
-XCALibre.boundary_law(::Follows, face, data, step) = Value(data.other[face.patch_index])
+Follows(patch, field::Symbol) = Follows(patch, other_side(field))
+@maths XCALibre.boundary_law((; beyond)::Follows) = Value(beyond)
 
 @testset "other_side: a condition reads the face values of the other region" begin
     regions = slab_regions(; kappa=(1.0, 1.0), on_backend=on)

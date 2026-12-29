@@ -19,16 +19,12 @@ CylindricalVelocity(field::Union{Symbol,AbstractField}=:U; axis, origin=(0, 0, 0
     Recorded(CylindricalVelocity(_by_name(:CylindricalVelocity, field), String(name), axis, origin); schedule...)
 units(::Type{<:CylindricalVelocity}) = (axis=SI.dimensionless, origin=SI.distance)
 
-fields(m::CylindricalVelocity) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{:source}),))
-dependencies(m::CylindricalVelocity) = (source=m.field,)
-function setup(m::CylindricalVelocity, state)
-    (; region, source) = state
-    _vector(m, source)
-    (; axis, origin, name) = m
-    a, x₀, x = normalize(SVector{3}(axis)), SVector{3}(origin), mesh(region).cells.centre
-    (Up=state[Symbol(name)], components=@field(cylindrical(source, x - x₀, a)))
+fields(m::CylindricalVelocity) = NamedTuple{(Symbol(m.name),)}((FieldSpec(Like{:field}),))
+roles(::CylindricalVelocity) = (:components,)
+@maths function update!((; components, field, axis, origin, centre)::CylindricalVelocity)
+    a, x₀ = $(normalize(SVector{3}(axis))), $(SVector{3}(origin))
+    components .= cylindrical.(quantity(field), centre - x₀, a)
 end
-update!((; Up, components)::Bound{<:CylindricalVelocity}) = @. Up = components
 
 # (u·e_r, u·e_θ, u·a), e_r the unit radius of r off the unit axis a, e_θ = a × e_r
 @inline function cylindrical(u, r, a)

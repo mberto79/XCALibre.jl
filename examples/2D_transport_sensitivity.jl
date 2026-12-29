@@ -1,6 +1,6 @@
 using XCALibre, ForwardDiff
 using LinearAlgebra, StaticArrays
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 import XCALibre.Simulate: mesh
 
 # How the steady distribution of a scalar carried by a uniform stream depends on its diffusivity and on its value at
@@ -12,19 +12,10 @@ struct ScalarTransport{T,V} <: AbstractModel
     U::V
 end
 
-fields(::ScalarTransport) = (phi=FieldSpec(ScalarField), phif=FieldSpec(FaceScalarField))
+fields(::ScalarTransport) = (phi=FieldSpec(ScalarField),)
 units(::Type{<:ScalarTransport}) = (D=SI.kinematic_viscosity, U=SI.velocity)
 
-function setup(m::ScalarTransport, state)
-    (; phi, phif, region) = state
-    (; face_normal, face_area) = mesh(region)
-    U = m.U
-    foreach_face(f -> phif[f] = (U ⋅ face_normal[f])*face_area[f], phif)
-    eqn = Equation(Divergence(phif, phi) - Laplacian(m.D, phi) == 0; region)
-    (; eqn)
-end
-
-update!(m::Bound{<:ScalarTransport}) = solve!(m.eqn)
+@maths update!((; phi, U, D, normal, area)::ScalarTransport) = solve!(Divergence((U ⋅ normal)*area, phi) - Laplacian(D, phi) == 0)
 
 grids_dir = pkgdir(XCALibre, "examples/0_GRIDS")
 domain = adapt(CPU(), UNV2D_mesh(joinpath(grids_dir, "laplace_2d_mesh.unv"), scale=0.001))

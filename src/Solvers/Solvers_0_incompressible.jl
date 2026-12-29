@@ -1,39 +1,17 @@
-# NEW SECTION: what SIMPLE, SIMPLEC, PISO and Coupled share
+# NEW SECTION: what the segregated algorithms of a flow of constant density share, and those of a mixture, whose volume flux satisfies the same continuity
 
-# the momentum equation, the velocity eliminated from it and the pressure equation of SIMPLE, PISO and Coupled;
-# `consistent`: the coefficient of SIMPLEC
-function incompressible_setup(state; ncorrectors=0, preconditioner=nothing, memory=NoFluxMemory(), consistent=false)
-    (; model, config, region) = state
-    (; boundaries) = config
-    (; U, p, Uf, phif) = model.flow
-    mesh = model.domain
+@maths start!((; U, phif)::IncompressibleFamily) = phif .= flux(U)
 
-    (∇p, buoyancy), gradU = driving_gradient(state), velocity_gradient(region, model.flow)
-    nueff = FaceScalarField(mesh)
-    stress = viscous_stress(state, nueff, U, cell_nueff(model.material.nu, model.turbulence))
-    U_eqn = Equation(Time(U) + Divergence(phif, U) - stress == 0; region, preconditioner)
-    m = Elimination(U_eqn; region, memory, consistent=consistent ? driving_jump(∇p, config.schemes.p.laplacian) : nothing)
-    div_flux = bind!(region, div(phif))
-    p_eqn = Equation(weighted(-Laplacian(m.rf, p), buoyancy, m.rf, p) == -Source(div_flux.result);
-        region, relaxation=FieldRelaxation(), correctors=ncorrectors, grad=∇p, preconditioner)
-
-    flow_restart_data!(region, phif, gradU, ∇p)
-    Uface = bind!(region, face(U; buffer=Uf))
-    (; model, config, U, p, flux=phif, nueff, m, div_flux, ∇p, buoyancy, gradU, U_eqn, p_eqn, Uface)
+# the pressure p that makes the flux of the velocity H - r∇p satisfy continuity, then the flux and the velocity of it; b: the force on the faces beside p
+@maths function correct_pressure!((; U, phif, pref, ncorrectors)::Union{Segregated,TwoPhasePISO}, U_eqn, b, p; final=false, coupling...)
+    H, r = split_pressure(U_eqn, phif; coupling...)
+    p_eqn = -Laplacian(r, p) == -div(phif)
+    phif .= flux(H) + flux(r*b)
+    solve!(p_eqn; reference=pref, correctors=ncorrectors)
+    phif .= phif + flux(p_eqn)
+    relax!(p_eqn; final)
+    U .= H - r*grad(p; less=b)
 end
 
-const IncompressibleFamily = Union{SIMPLEFamily,PISO,Coupled}
-
-# what the first iteration reads
-function start!(solver::Bound{<:IncompressibleFamily})
-    (; flux, ∇p, gradU, Uface) = solver
-    flux!(flux, Uface)
-    weigh!(solver.buoyancy)
-    grad!(∇p)
-    grad!(gradU) # for the stress term
-    derived!(solver)
-    foreach(ModelPhysics.diffusivity!, solver.models)
-end
-derived!(solver::Bound{<:IncompressibleFamily}) = update_nueff!(solver.nueff, solver.model.material.nu, solver.model.turbulence)
-
-predicted_flux!(solver::Bound{<:Union{SIMPLEFamily,PISO}}) = (flux!(solver.flux, solver.m); add_consistent!(solver.flux, solver.m))
+# the old flux the faces of a transient run keep: what the algorithm asks, or what suits the turbulence model
+face_memory((; params, region)) = something(params.flux_memory, default_flux_memory(ModelFramework.params(region.models.turbulence)))

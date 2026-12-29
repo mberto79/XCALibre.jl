@@ -14,12 +14,8 @@ struct MushyZoneDarcy{T} <: AbstractSource
 end
 MushyZoneDarcy(; C) = MushyZoneDarcy(_float(C))
 units(::Type{<:MushyZoneDarcy}) = (C=SI.density*SI.frequency,)
-dependencies(::Type{<:MushyZoneDarcy}) = (f_l=:f_l, solid=:alpha_solid)
-@inline function source(s::MushyZoneDarcy, cell, data, step)
-    f, solid = data.f_l[cell], data.solid[cell]
-    solid = max(solid, zero(solid)) # α passes its bounds by round-off
-    zero(SVector{3,typeof(f)}), -oftype(f, s.C)*solid*(1 - f)/(f^3 + oftype(f, 1e-3))
-end
+# α passes its bounds by round-off
+@maths source((; C, f_l, alpha_solid)::MushyZoneDarcy) = (0, -C*max(alpha_solid, 0)*(1 - f_l)/(f_l^3 + 1e-3))
 
 # NEW SECTION: evaporation
 
@@ -50,8 +46,7 @@ fields(::Evaporation) = (mdot_ev=FieldSpec(ScalarField; units=SI.density/SI.time
     p_recoil=FieldSpec(ScalarField; units=SI.pressure, solved=false, predicted=false),
     dalpha_ev=FieldSpec(ScalarField; units=SI.frequency, solved=false, output=false, predicted=false))
 slot(::Evaporation) = BeforeFlow()
-setup(e::Evaporation, state) = (; alpha0=old(state.region, state.alpha), kinetics=_kinetics(e), _exchange(e, ModelFramework.params(state.region.models.material))...)
-dependencies(::Type{<:Evaporation}) = (alpha=:alpha, T=lagged(:T), grad_alpha=grad(:alpha))
+lagged(::Evaporation) = (:T,)
 _kinetics(e) = (; e.T_boiling, e.L, e.molar_mass, e.p_boiling, e.accommodation, e.recoil)
 _exchange(e, material) = throw(ArgumentError("Evaporation(:$(e.phase)) needs a TwoPhaseMixture, got $(nameof(typeof(material)))"))
 # whether the first phase, of fraction α, evaporates; the density of the liquid and the volume a unit of mass gains
@@ -65,24 +60,22 @@ end
 
 # one rate for every equation of the pass; the surface density 2x|∇x| of the liquid fraction x adds up to the area and
 # vanishes with the liquid
-function update!(m::Bound{<:Evaporation})
-    (; mdot_ev, p_recoil, dalpha_ev, alpha, alpha0, T, grad_alpha, kinetics, first, rho_liquid, expansion) = m
-    (; dt) = m.region.clock
-    refresh!(grad_alpha)
-    e, x, x₀ = Ref(kinetics), @field(phase_fraction(first, alpha)), @field(phase_fraction(first, alpha0))
-    pₛ = @field vapour_pressure(e, T)
-    @. p_recoil = kinetics.recoil*pₛ
+@maths function update!((; mdot_ev, p_recoil, dalpha_ev, alpha, T, Δt, material, self)::Evaporation)
+    e = $(_kinetics(self.params))
+    (; first, rho_liquid, expansion) = $(_exchange(self.params, material))
+    x, x₀ = phase_fraction.(first, alpha), phase_fraction.(first, old(alpha))
+    pₛ = vapour_pressure.(e, T)
+    p_recoil .= e.recoil*pₛ
     # ∂x/∂t; the volume flux still holds the expansion of the rate before, which the equation of α takes as x∇⋅ϕ
-    @. dalpha_ev = -x₀*mdot_ev*expansion
-    @. mdot_ev = clamp(2x*norm(grad_alpha)*evaporation_flux(e, T, pₛ), 0, max(rho_liquid*x₀/dt, 0))
-    @. dalpha_ev = (2first - 1)*(dalpha_ev - mdot_ev/rho_liquid)
+    dalpha_ev .= -x₀*mdot_ev*expansion
+    mdot_ev .= clamp(2x*norm(grad(alpha))*evaporation_flux.(e, T, pₛ), 0, max(rho_liquid*x₀/Δt, 0))
+    dalpha_ev .= (2first - 1)*(dalpha_ev - mdot_ev/rho_liquid)
 end
 function sources(e::Evaporation, physics)
     flow = ModelFramework.params(physics.flow)
     flow isa VOF || throw(ArgumentError("Evaporation needs the flow VOF, which holds a surface, got $(nameof(typeof(flow)))"))
     (; first, expansion) = _exchange(e, ModelFramework.params(physics.material))
-    (alpha=ProportionalTo(:dalpha_ev), continuity=ProportionalTo(:mdot_ev, expansion), T=ProportionalTo(:mdot_ev, -e.L),
-        interface_pressure=ProportionalTo(:p_recoil, first ? 1.0 : -1.0))
+    (alpha=@field(:dalpha_ev), continuity=@field(expansion*:mdot_ev), T=@field(-e.L*:mdot_ev), interface_pressure=@field((first ? 1 : -1)*:p_recoil))
 end
 
 @inline vapour_pressure(e, T) = oftype(T, e.p_boiling)*exp(oftype(T, e.L*e.molar_mass/GAS_CONSTANT)*(1/oftype(T, e.T_boiling) - 1/T))

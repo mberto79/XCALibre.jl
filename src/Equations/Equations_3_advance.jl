@@ -49,7 +49,7 @@ end
 
 # through a boundary face: a φ_P - b by the law of its condition; a state has the conditions of several fields on a patch,
 # read together by each term
-@inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, boundary_law(bc, face, patch_data(bc), (; step.time)), face)
+@inline patch_flux(terms::Tuple, φP, bc, face, step) = law_flux(terms, φP, bc, respond(bc, face, step.time), face)
 @inline patch_flux(terms::Tuple, φP::Tuple, c, face, step) =
     fold_terms(_with_patch_flux, _each(zero, φP), terms, c, face, step)
 @inline _with_patch_flux(F, t, c, face, step) = _add_flux(F, patch_flux(t, c, face, step))
@@ -121,6 +121,7 @@ function advance!(between, e::Equation; dt=e.clock.dt)
     stats = _advance!(e.method, between, e, dt isa Number ? float_type(mesh(e))(dt) : dt)
     stats = map(r -> (@set r.seconds = device_time(e.unknown) - t0), stats)
     _keep!(e.state, stats)
+    note_solved!(e)
     length(stats) == 1 ? only(stats) : stats
 end
 _advance!(::LinearSolve, between, e, dt) = throw(ArgumentError("advance!($(e.name)): the equation has no explicit integrator; bind it with " *
@@ -138,7 +139,6 @@ function _advance!(s::Stepper, between, e, dt)
         for (k, stage) ∈ enumerate(stages(s.integrator))
             clock.time = start + oftype(now, stage.from)*step
             k == 1 || between()
-            k == 1 || foreach(g -> g isa Grad && g.kept[] && grad!(g), e.gradients) # the last stage changed φ, not its owner
             residual!(s.residual, e; buffer=s.fluxes)
             if k == 1
                 stats = _advance_stats(relative_residuals(s.residual, e, dt, m), e, t0)

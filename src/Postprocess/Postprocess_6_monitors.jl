@@ -26,21 +26,16 @@ units(::Type{<:ForceCoefficients}) = (Uref=SI.velocity, Aref=SI.distance^2, lref
 
 monitor_name(m::ForceCoefficients) = "coefficients_" * join(_patches_of(m.forces.patch), '_')
 watches(m::ForceCoefficients, r) = watches(m.forces, r)
-dependencies(m::ForceCoefficients) = dependencies(m.forces)
-function setup(m::ForceCoefficients, state)
-    region = state.region
-    rho_ref = something(m.forces.rho, is_kinematic(region) ? Float64(region.models.material.rho[1]) :
-        throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a flow of variable density")))
-    (; setup(m.forces, state)..., rho_ref)
+@maths function measure((; forces, Uref, Aref, lref, drag, lift, centre, self)::ForceCoefficients)
+    (; patch, rho, p_ref, point) = forces
+    fₚ, fᵥ = surface_forces(self, rho, p_ref)
+    F, r = surface_integral(fₚ + fᵥ, patch), centre - $(SVector{3}(point))
+    q = $(reference_density(self.region, rho)*Uref^2*Aref/2)
+    (Cd=$((F ⋅ drag)/q), Cl=$((F ⋅ lift)/q), Cm=surface_integral((r × (fₚ + fᵥ)) ⋅ $(drag × lift), patch)/(q*lref))
 end
-function row(b::Bound{<:ForceCoefficients})
-    (; forces, Uref, Aref, lref, drag, lift) = b.params
-    (; pressure, viscous, moment) = _forces(b, b.region, forces.patch)
-    q = b.rho_ref*Uref^2*Aref/2
-    F = pressure + viscous
-    (Cd=(F ⋅ drag)/q, Cl=(F ⋅ lift)/q, Cm=(moment ⋅ (drag × lift))/(q*lref))
-end
-row_units(::Bound{<:ForceCoefficients}) = (Cd=SI.dimensionless, Cl=SI.dimensionless, Cm=SI.dimensionless)
+reference_density(region, given) = something(given, is_kinematic(region) ? Float64(region.models.material.rho[1]) :
+    throw(ArgumentError("ForceCoefficients: give rho, the reference density, in a flow of variable density")))
+measure_units(::Bound{<:ForceCoefficients}) = (Cd=SI.dimensionless, Cl=SI.dimensionless, Cm=SI.dimensionless)
 
 # NEW SECTION. Wall and cell numbers
 
@@ -56,21 +51,15 @@ its last row on the patch are written with the results as the wall field `yplus`
 struct YPlus <: AbstractMonitor
     patch::Symbol
 end
-dependencies(::YPlus) = (∇U=grad(:U),)
-function setup(::YPlus, (; region, ∇U))
-    (; normal, delta) = mesh(region).faces
-    (; material) = model = region.models
-    τ = ViscousTraction(∇U, Equations.viscosity_at_faces(model)) # over the density
-    (; ∇U, yplus=@field(delta*sqrt(norm(tangential(τ, normal)))/material.nuf), last=Ref{Union{Nothing,PatchField}}(nothing))
+@maths function measure((; patch, U, nu, nut, normal, delta, self)::YPlus)
+    τ = traction(ViscousStress(nu + nut, U)) # over the density
+    y⁺ = delta*sqrt(norm(tangential(τ, normal)))/nu
+    keep_patch!(self, patch, y⁺)
+    (min=minimum(y⁺, patch), mean=surface_average(y⁺, patch), max=maximum(y⁺, patch))
 end
-outputs(m::Bound{YPlus}) = m.last[] === nothing ? () : (:yplus => m.last[],)
-function row((; region, params, ∇U, yplus, last)::Bound{YPlus})
-    refresh!(∇U)
-    (; patch) = params
-    last[] = PatchField(region, patch, yplus)
-    (min=minimum(region, yplus, patch), mean=surface_average(region, yplus, patch), max=maximum(region, yplus, patch))
-end
-row_units(::Bound{YPlus}) = (min=SI.dimensionless, mean=SI.dimensionless, max=SI.dimensionless)
+measure_units(::Bound{YPlus}) = (min=SI.dimensionless, mean=SI.dimensionless, max=SI.dimensionless)
+keep_patch!(self, patch, y⁺) = self.cache[:yplus] = PatchField(self.region, patch, y⁺)
+outputs(m::Bound{YPlus}) = haskey(m.cache, :yplus) ? (:yplus => m.cache[:yplus],) : ()
 
 # NEW SECTION. Flow through patches
 
@@ -84,9 +73,8 @@ flow of constant density; negative inwards). Column `flow`; series
 struct FlowRate <: AbstractMonitor
     patch::Symbol
 end
-row(m::Bound{FlowRate}) = (flow=_flow(m.region, m.params.patch),)
-row_units(m::Bound{FlowRate}) = (flow=_flow_units(m.region),)
-_flow(region, patch) = surface_integral(region, 1, patch; weight=MassFlux())
+@maths measure((; patch)::FlowRate) = (; flow=surface_integral(1, patch; weight=MassFlux()))
+measure_units(m::Bound{FlowRate}) = (flow=_flow_units(m.region),)
 _flow_units(region) = mass_flux_units(params(region.models.flow), region)
 
 """
@@ -97,12 +85,13 @@ Monitor of the flow out through every patch (as [`FlowRate`](@ref)), one column 
 `postProcessing/massbalance.csv`.
 """
 struct MassBalance <: AbstractMonitor end
-setup(::MassBalance, (; region)) = (patches=Tuple(b.name for b ∈ get_boundaries(mesh(region).boundaries)),)
-function row(m::Bound{MassBalance})
-    flows = map(p -> _flow(m.region, p), m.patches)
-    NamedTuple{(m.patches..., :total)}((flows..., sum(flows)))
+function measure((; region)::Bound{MassBalance})
+    patches = _all_patches(region)
+    flows = map(p -> surface_integral(region, 1, p; weight=MassFlux()), patches)
+    NamedTuple{(patches..., :total)}((flows..., sum(flows)))
 end
-row_units(m::Bound{MassBalance}) = NamedTuple{(m.patches..., :total)}(map(_ -> _flow_units(m.region), (m.patches..., :total)))
+_all_patches(region) = Tuple(b.name for b ∈ get_boundaries(mesh(region).boundaries))
+measure_units((; region)::Bound{MassBalance}) = (names = (_all_patches(region)..., :total); NamedTuple{names}(map(_ -> _flow_units(region), names)))
 
 """
     MomentumFlux(patch; p_ref=0, rho=nothing, every=Iterations(1), start=nothing, stop=nothing, name=nothing,
@@ -120,18 +109,13 @@ struct MomentumFlux{T,R} <: AbstractMonitor
 end
 MomentumFlux(patch::Symbol; p_ref=0.0, rho=nothing, schedule...) = Recorded(MomentumFlux(patch, p_ref, rho); schedule...)
 units(::Type{<:MomentumFlux}) = (p_ref=SI.of(:p), rho=SI.density)
-dependencies(::MomentumFlux) = (U=face(:U), p=face(:p))
-function setup((; p_ref, rho)::MomentumFlux, (; region, U, p))
-    (; normal) = mesh(region).faces
-    (thrust=@field((p - p_ref)*normal), rho=is_kinematic(region) ? something(rho, Float64(region.models.material.rho[1])) : 1.0)
-end
 # ∫ U dṁ + ∫ (p - p_ref) n dA
-function row((; region, params, U, p, thrust, rho)::Bound{<:MomentumFlux})
-    boundary_values!(p, params.patch)
-    F = rho*(surface_integral(region, U, params.patch; weight=MassFlux()) + surface_integral(region, thrust, params.patch))
+@maths function measure((; U, p, patch, p_ref, rho, normal, self)::MomentumFlux)
+    ρ = is_kinematic(self.region) ? $(something(self.params.rho, Float64(self.region.models.material.rho[1]))) : 1.0
+    F = ρ*(surface_integral(U, patch; weight=MassFlux()) + surface_integral((p - p_ref)*normal, patch))
     (x=F[1], y=F[2], z=F[3])
 end
-row_units(::Bound{<:MomentumFlux}) = (x=SI.force, y=SI.force, z=SI.force)
+measure_units(::Bound{<:MomentumFlux}) = (x=SI.force, y=SI.force, z=SI.force)
 
 # NEW SECTION. Field extremes and averages
 
@@ -169,18 +153,19 @@ VolumeIntegral(fields::Union{Symbol,Pointwise}...; group=nothing, schedule...) =
 _each_or_one(fields) = all(f -> f isa Symbol, fields) || length(fields) == 1 ? fields :
     throw(ArgumentError("a monitor takes names, or one formula: give each formula a monitor of its own"))
 
-setup(m::OfCells, (; region)) = (φ=map(f -> Equations.named(f, region, m), m.field),)
-row((; region, params, φ)::Bound{<:FieldMinMax}) = _columns(params, (a, name) -> (m = _magnitude(a); refresh!(a);
-    _label(name, (min=minimum(region, m), max=maximum(region, m)))), φ)
-row((; region, params, φ)::Bound{<:VolumeAverage}) = _columns(params, (a, name) -> _parts(name, volume_average(region, a; params.group), :mean), φ)
-row((; region, params, φ)::Bound{<:VolumeIntegral}) = _columns(params, (a, name) -> _parts(name, volume_integral(region, a; params.group), :integral), φ)
-row_units((; region, params, φ)::Bound{<:FieldMinMax}) = _columns(params, (a, name) -> (u = units_of(region, name); _label(name, (min=u, max=u))), φ)
-row_units((; region, params, φ)::Bound{<:VolumeAverage}) =
-    _columns(params, (a, name) -> map(_ -> units_of(region, name), _parts(name, value_like(a), :mean)), φ)
-row_units((; region, params, φ)::Bound{<:VolumeIntegral}) =
-    _columns(params, (a, name) -> map(_ -> _times(units_of(region, name), SI.distance^3), _parts(name, value_like(a), :integral)), φ)
-_columns(params, f, φ) = merge(map(f, φ, params.field)...)
-_magnitude(φ) = value_like(φ) isa Number ? φ : @field norm(φ)
+@maths measure((; field, self)::FieldMinMax) = $(_columns(name -> extremes(self, name), field))
+@maths measure((; field, self)::Union{VolumeAverage,VolumeIntegral}) = $(_columns(name -> over_the_volume(self, name), field))
+@maths over_the_volume((; group)::VolumeAverage, name) = _parts(name, volume_average(quantity(name); group), :mean)
+@maths over_the_volume((; group)::VolumeIntegral, name) = _parts(name, volume_integral(quantity(name); group), :integral)
+@maths function extremes((; self)::FieldMinMax, name)
+    φ = quantity(name)
+    a = value_like(φ) isa Number ? φ : norm(φ)
+    _label(name, (min=minimum(a), max=maximum(a)))
+end
+measure_units((; region, params)::Bound{<:FieldMinMax}) = _columns(name -> (u = units_of(region, name); _label(name, (min=u, max=u))), params.field)
+measure_units((; region, params)::Bound{<:VolumeAverage}) = _columns(name -> map(_ -> units_of(region, name), _parts(name, _like(region, name), :mean)), params.field)
+measure_units((; region, params)::Bound{<:VolumeIntegral}) = _columns(name -> map(_ -> _times(units_of(region, name), SI.distance^3), _parts(name, _like(region, name), :integral)), params.field)
+_columns(f, names) = merge(map(f, names)...)
 _label(name::Symbol, x::NamedTuple) = NamedTuple{map(n -> Symbol(name, :_, n), keys(x))}(values(x))
 _label(formula, x::NamedTuple) = x
 _parts(name::Symbol, x::Number, kind) = NamedTuple{(name,)}((x,))

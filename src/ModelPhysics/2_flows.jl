@@ -149,12 +149,11 @@ struct PrescribedMotion{M} <: AbstractFlow
 end
 fields(::PrescribedMotion) = (U=FieldSpec(VectorField; units=SI.velocity, solved=false, predicted=false),
     phif=work_field(FaceScalarField; units=SI.volume_flux))
-# U and its flux at the cell and face centres, again after the mesh moves
-function setup(f::PrescribedMotion, state)
-    (; region, U, phif) = state
-    u = Frame(f.motion, value_type(mesh(region)))
-    on_geometry!(region, () -> (m = mesh(region); initialise!(m, U, (x, y, z) -> u(SVector(x, y, z))); face_flux!(phif, m, u)))
-    (;)
+# the velocity of the body in its cells, and its flux from that at the face centres
+@maths function derived!((; U, phif, motion, centre, volume)::PrescribedMotion)
+    u = $(Frame(motion, value_type(volume)))
+    U .= u.(centre)
+    phif .= flux(u.(centre))
 end
 update!(::Bound{<:PrescribedMotion}) = nothing
 _turbulence(::Nothing, ::PrescribedMotion) = nothing # a moving body has no closure
@@ -224,15 +223,14 @@ _flux(names...) = NamedTuple{names}(map(flux_field, names))
 
 fields(f::Union{AbstractIncompressible,AbstractCompressible}) = (; _pressure_based_fields(_pressure(f))..., _flux(conserved_flux(f))...)
 _pressure_based_fields(p) = (U=FieldSpec(VectorField; units=SI.velocity), p=FieldSpec(ScalarField; units=p),
-    Uf=work_field(FaceVectorField; units=SI.velocity), pf=work_field(FaceScalarField; units=p))
+    Uf=face_values(FaceVectorField, :U; units=SI.velocity), pf=face_values(FaceScalarField, :p; units=p))
 fields(f::AbstractMultiphase) = (_pressure_based_fields(_pressure(f))..., _flux(:phif, :mdotf)...,
     alpha=FieldSpec(ScalarField; units=SI.dimensionless), alphaf=work_field(FaceScalarField),
-    p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=work_field(FaceScalarField; units=SI.pressure),
-    gh=work_field(ScalarField), ghf=work_field(FaceScalarField))
+    p_rgh=FieldSpec(ScalarField; units=SI.pressure), p_rghf=face_values(FaceScalarField, :p_rgh; units=SI.pressure))
 fields(::EFM) = (U=FieldSpec(VectorField; units=SI.velocity), h=FieldSpec(ScalarField; units=SI.distance),
-    Uf=work_field(FaceVectorField; units=SI.velocity), hf=work_field(FaceScalarField; units=SI.distance), _flux(:phif)...,
-    film_flux=work_field(FaceScalarField), wall_velocity=work_field(VectorField; units=SI.velocity), # h U⋅S; that of the surface
-    tau_gas=work_field(VectorField; units=SI.pressure), p_gas=work_field(ScalarField; units=SI.pressure))
+    Uf=face_values(FaceVectorField, :U; units=SI.velocity), hf=face_values(FaceScalarField, :h; units=SI.distance), _flux(:phif)...,
+    film_flux=work_field(FaceScalarField; restart=true), wall_velocity=work_field(VectorField; units=SI.velocity), # h U⋅S; that of the surface
+    tau_gas=work_field(VectorField; units=SI.pressure, restart=true), p_gas=work_field(ScalarField; units=SI.pressure, restart=true))
 
 # a flux not yet computed (no run has stored one): what a continued run checks
 prime!(d::Declared{<:AbstractFlow}) = (fill!(getproperty(d, conserved_flux(d.params)).values, NaN); d)

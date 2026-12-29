@@ -23,7 +23,7 @@ end
 Empty(patch::Symbol) = Empty(patch, 0)
 
 # zero gradient that adds nothing to any matrix; the face value is zero
-@inline boundary_law(bc::Empty, face, data, step) = Gradient(0)
+@maths boundary_law(::Empty) = Gradient(0)
 @inline lower(::Divergence, scheme, ::Empty, r, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
 @inline lower_bounded(::Empty, ::Gradient, face, ϕ, φ, i) = (zero(ϕ), zero(ϕ))
 @inline face_value(::Empty, r, φP, face) = zero(φP)

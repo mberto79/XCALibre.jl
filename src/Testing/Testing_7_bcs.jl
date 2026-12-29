@@ -5,9 +5,9 @@ const BC_PATCHES = (:left, :right, :bottom, :top)
 
 Conformance tests for a boundary condition, run as a `@testset` (returned). `bc` sits on its patch of
 `test_mesh_2d` (`:left`, `:right`, `:bottom` or `:top`), the other patches `Zerogradient`, on a vector field when
-`vector` (default: its value is a vector). Its dependencies resolve by name on `fields` merged over fields made
+`vector` (default: its value is a vector). The names of its functions resolve on `fields` merged over fields made
 on the mesh (`U`, `Uf`, `k`, `omega`, `nut`, `nu`, `rho`), as a Region binds them.
-- contract: `check_bc`; bind, `specialise` and the dependencies resolve;
+- contract: `check_bc`; bind, `specialise` and the names of its functions resolve;
 - law: `boundary_law` inferred and allocation-free, a response at every face; face values and normal gradients
   finite; cell hooks inferred;
 - lowerings: `Time`, `Divergence` (each of `schemes`), `Laplacian` and `Si` assemble finite rows;
@@ -51,19 +51,19 @@ function _bc_checks(bc, vector, user, schemes, TF)
     raw = Discretise.bind_patches((φ=[n === bc.patch ? bc : Zerogradient(n) for n ∈ BC_PATCHES],), mesh)
     bcs = specialise(bind_data(raw, merge(_bc_fields(mesh, TF), user), mesh).φ, φ, mesh, :φ)
     b = bcs[findfirst(==(bc.patch), BC_PATCHES)]
-    data, step = patch_data(b), (; time=zero(TF))
+    at_place(face) = Discretise.Here(face, patch_data(b), zero(TF))
     face(fID) = BoundaryFace(mesh.faces, fID, mesh.boundary_cellsID[fID], fID - first(patch_faces(b)) + 1)
     f1 = face(first(patch_faces(b)))
     φP = vector ? SVector{3,TF}(1, -0.5, 0.25) : TF(1.5)
     @testset "law" begin
-        ldata = law_reads_data(b) ? data : nothing # a law that reads no data gets none in the shared kernel
-        @test (@inferred boundary_law(b, f1, ldata, step)) isa BoundaryResponse
-        @test _allocations(boundary_law, b, f1, ldata, step) == 0
-        rs = [(face(f), boundary_law(b, face(f), ldata, step)) for f ∈ patch_faces(b)]
+        law, here = Discretise.depends(b) ? b : Discretise._law_view(b), at_place(f1) # a law that reads no data gets none in the shared kernel
+        @test (@inferred Discretise.respond(law, f1, zero(TF))) isa BoundaryResponse
+        @test _allocations(Discretise.respond, law, f1, zero(TF)) == 0
+        rs = [(face(f), Discretise.respond(law, face(f), zero(TF))) for f ∈ patch_faces(b)]
         @test all(((f, r),) -> _finite(face_value(b, r, φP, f)) && _finite(normal_gradient(b, r, φP, f)), rs)
-        has_cell_source(b) && @test (@inferred cell_source(b, Production(ScalarField(mesh)), f1, data)) isa TF
-        has_cell_constraint(b) && @test (@inferred cell_constraint(b, f1, data)) isa TF
-        has_cell_value(b) && @test cell_value(b, f1, data) isa Union{TF,Nothing}
+        has_cell_source(b) && @test (@inferred cell_source(b, Production(ScalarField(mesh)), here)) isa TF
+        has_cell_constraint(b) && @test (@inferred cell_constraint(b, here)) isa TF
+        has_cell_value(b) && @test cell_value(b, here) isa Union{TF,Nothing}
     end
     mdotf, sp = FaceScalarField(mesh), ScalarField(mesh)
     clock = Clock(TF; dt=one(TF))
@@ -73,7 +73,7 @@ function _bc_checks(bc, vector, user, schemes, TF)
         _fill!(φ, φP)
         @test all(_finite, _assembled(mesh, s, mdotf, sp, φ, bcs, clock))
     end
-    c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], law_reads_data(b) ? data : nothing, step)
+    c = _kept_constant(b, φP, [face(f) for f ∈ patch_faces(b)], zero(TF))
     c === nothing || @testset "constant solution kept" begin
         mdotf.values .= zero(TF)
         sp.values .= zero(TF)
@@ -87,15 +87,15 @@ _fill!(φ::ScalarField, c) = (φ.values .= c; φ)
 _fill!(U::VectorField, c) = (U.x.values .= c[1]; U.y.values .= c[2]; U.z.values .= c[3]; U)
 
 # a uniform value the law keeps at every face with no normal gradient (from φP, or from the law's face value)
-function _kept_constant(b, φP, faces, data, step)
+function _kept_constant(b, φP, faces, time)
     kept(c) = all(faces) do f
-        r = boundary_law(b, f, data, step)
+        r = Discretise.respond(b, f, time)
         g = normal_gradient(b, r, c, f)
         g !== nothing && all(abs.(g) .<= 100eps(eltype(c))*max(1, maximum(abs, c))) &&
             isapprox(face_value(b, r, c, f), c; atol=100eps(eltype(c))*max(1, maximum(abs, c)))
     end
     kept(φP) && return φP
-    c = face_value(b, boundary_law(b, first(faces), data, step), φP, first(faces))
+    c = face_value(b, Discretise.respond(b, first(faces), time), φP, first(faces))
     kept(c) ? c : nothing
 end
 

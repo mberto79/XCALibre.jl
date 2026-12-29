@@ -18,8 +18,7 @@ The face values of the cell field `φ`: `interpolate!(φf)` fills `φf.result`. 
 - `buffer`: the face field written (a new one if not given).
 
 With `region=` it takes the region's mesh and clock, whose time the time-dependent boundary values read, and for a vector its
-`frame_flux`, which `flux!` subtracts; outside a simulation give `mesh` (and `clock`). In a `setup`,
-`bind!(region, face(φ, scheme; ...))` also finds the conditions of `φ`.
+`frame_flux`, which `flux!` subtracts; outside a simulation give `mesh` (and `clock`).
 """
 struct FaceView{S,F,R,Q,G,M,C,FR} <: AbstractField
     scheme::S
@@ -48,9 +47,10 @@ _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W
 
 # cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
 cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
+Fields.field_kind(φ::Pointwise) = value_like(φ) isa Number ? (:ScalarField, 1) : (:VectorField, 3)
 face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
-stored(v::FaceView) = v.result
+its_values(v::FaceView) = v.result
 value_type(v::FaceView) = value_type(v.result)
 Base.length(v::FaceView) = length(v.result)
 Base.@propagate_inbounds Base.getindex(v::FaceView, i::Integer) = v.result[i]
@@ -64,6 +64,7 @@ interpolate!(v::FaceView{<:Any,<:ConstantScalar,<:ConstantScalar}) = nothing # o
 function interpolate!((; mesh, result, field, scheme, flux, grad, bcs, clock)::FaceView)
     grad isa Grad && refresh!(grad) # a field given as the gradient is read as it is
     face_values!(mesh, result, field, bcs, clock.time, scheme, flux; grad)
+    made!(result)
 end
 refresh!(v::FaceView) = interpolate!(v)
 
@@ -104,12 +105,12 @@ function Discretise.correct_boundaries!(mesh, φf, φ, b::FromSolved, time)
 end
 FaceJump(v::FaceView) = FaceJump(v.field, v.result, v)
 
-Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs)
+Discretise.cell_values!(v::FaceView) = cell_values!(v.mesh, v.field, v.bcs, v.clock.time)
 
 # the boundary faces of φf from a boundary expression, or left as they are (nothing); a pair takes its interior value
 Discretise.correct_boundaries!(mesh, φf, φ, ::Nothing, time) =
     isempty(mesh.connections) ? nothing : correct_boundaries!(mesh, φf, φ, (), time)
-function Discretise.correct_boundaries!(mesh, φf, φ, b::Union{Pointwise,ConstantScalar,ConstantVector}, time)
+function Discretise.correct_boundaries!(mesh, φf, φ, b::Union{Pointwise,ConstantScalar,ConstantVector,FaceScalarField,FaceVectorField}, time)
     foreach_face(mesh.boundary_cellsID) do f
         @inbounds φf[f] = b[f]
     end
@@ -141,15 +142,26 @@ function face_values!(mesh, phif, phi, bcs, time, scheme=Linear(), flux=nothing;
     scheme isa Linear || connection_loop!(_scheme_pair!, mesh, phif, phi, scheme, flux, grad) # those of `correct_boundaries!` are linear
 end
 
-function _face_values!(mesh, phif, phi, scheme, flux, grad)
+# the boundary faces of φf alone, linear on connections
+function patch_values!(mesh, φf, φ, bcs, time)
+    cells = mesh.boundary_cellsID
+    foreach_face(f -> (@inbounds φf[f] = φ[cells[f]]; nothing), cells)
+    correct_boundaries!(mesh, φf, φ, bcs, time)
+end
+# those that the framework keeps for a field of the region are made only where they are not current
+kept_patch_values!(mesh, φf, φ, bcs, time) = (m = Fields.maker(φf); isnothing(m) ? patch_values!(mesh, φf, φ, bcs, time) : current!(m))
+
+# `from`: the first faces left out, those of the boundary
+function _face_values!(mesh, phif, phi, scheme, flux, grad; from=0)
     (; faces, cells) = mesh
     read_ghosts!(mesh, phi)
     read_ghosts!(mesh, scheme)
-    launch!(_interpolate_faces!, length(faces), phif, phi, scheme, flux, grad, faces, cells)
+    launch!(_interpolate_faces!, length(faces) - from, phif, phi, scheme, flux, grad, faces, cells, from)
 end
 
-@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells) # one field or a tuple
-    fID = @index(Global)
+@kernel inbounds=true function _interpolate_faces!(phif, phi, scheme, flux, grad, faces, cells, from) # one field or a tuple
+    i = @index(Global)
+    fID = i + from
     c1, c2 = faces.ownerCells[fID]
     face = OrientedFace(faces, cells, fID, 1)
     _store!(phif, fID, c1 == c2 ? _value(phi, c1) : _each(φ -> face_value(scheme, face, _face_flux(flux, fID), CellPair(φ, grad, c1, c2)), phi))

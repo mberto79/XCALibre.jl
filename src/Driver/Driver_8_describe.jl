@@ -49,13 +49,13 @@ function _describe_region(sim, run)
         fields=[(; _describe_field(name, f, name ∈ written, m, r.equations)..., units=_unit_name(field_units(r, name)))
             for (name, f) ∈ pairs(r.fields)],
         equations=[e.name for e ∈ r.equations],
-        monitors=[(; _data(s.given)..., row_units=map(_unit_name, row_units(s.monitor))) for s ∈ sim.monitors if s.owner === run])
+        monitors=[(; _data(s.given)..., units=map(_unit_name, measure_units(s.monitor))) for s ∈ sim.monitors if s.owner === run])
 end
 
 # the models in update order, with their slot and each read marked "this pass" or "previous pass"
 _update_order(solver) = [(model=model_name(m.params), slot=string(nameof(typeof(slot(solver.params, m.params)))),
-    reads=[(name=registry_name(d), pass=behind(solver.params, solver.models, i, d) ? "previous pass" : "this pass")
-        for d ∈ values(reads(m.params))]) for (i, m) ∈ _in_update_order(solver)]
+    reads=[(name=n, pass=behind(solver.params, solver.models, i, n) ? "previous pass" : "this pass")
+        for n ∈ read_names(m.params) if !isnothing(lookup(m.region, n)) && n ∉ keys(fields(m.params))]) for (i, m) ∈ _in_update_order(solver)]
 _in_update_order(s) = [(i, s.models[i]) for i ∈ sort(eachindex(s.models); by=i -> _position(s.params, s.models, i))]
 
 function _describe_field(name, f, written, m, equations)
@@ -101,6 +101,7 @@ _data(x::Union{Type,IO,Ptr,AbstractField,AbstractDomain}, d) = x isa Type ? stri
 _data(x::Union{Tuple,NamedTuple}, d) = map(v -> _data(v, d + 1), x)
 _data(x::ConstantScalar, d) = x.values
 _data(s::Settings, d) = _data(getfield(s, :entries), d) # as the case gives them
+_data(s::Schemes, d) = (; type="Schemes", (n => _data(getfield(s, n), d + 1) for n ∈ (:divergence, :laplacian, :gradient, :limiter))...)
 _data(x::Declared, d) = _data(x.params, d) # the description, not its fields
 _data(::Val{x}, d) where x = string(x)
 _data(r::Recorded, d) = (; _record(_data(r.monitor, d))..., every=_data(r.every), start=_data(r.start), stop=_data(r.stop),

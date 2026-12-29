@@ -14,6 +14,7 @@ function wall_shear_stress(sim, name)
     bc = only(bc for bc ∈ region_boundaries(region).U if patch_index(bc) == k)
     connects(bc) || out_of_plane(bc) ? throw(ArgumentError(
         "patch $patch has a $(nameof(typeof(bc))) velocity condition, which carries no wall shear")) : nothing
-    τ = ViscousTraction(velocity_gradient(region), Equations.viscosity_at_faces(region.models))
-    PatchField(region, patch, @field -τ)
+    PatchField(region, patch, wall_shear(bound_to(region, WallShear())))
 end
+struct WallShear end
+@maths wall_shear((; U, nu, nut)::WallShear) = -traction(ViscousStress(nu + nut, U))

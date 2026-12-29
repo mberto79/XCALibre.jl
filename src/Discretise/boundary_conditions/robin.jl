@@ -42,4 +42,4 @@ end
 
 # φf = (value·δ + b·φP)/(a·δ + b), so ∇φ·n = (value - a·φP)/(a·δ + b)
 
-@inline boundary_law(bc::Robin, face, data, step) = Mixed(bc.value.a, bc.value.b, bc.value.value)
+@maths boundary_law((; value)::Robin) = Mixed(value.a, value.b, value.value)

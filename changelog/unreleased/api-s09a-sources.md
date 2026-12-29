@@ -1,6 +1,5 @@
 * added: `Physics(sources = (φ = (...),))` reaches the equation of any solved field: functions `(x, t) -> Su`, pointwise `AbstractSource`s (`source` returns `(Su, Sp)`, `Sp ≤ 0`) and field sources.
 * added: Source keys `continuity` (mass source of the pressure equation) and `alpha` (volume fraction, taken by MULES as `Su + Sp α`).
-* added: `dependencies` of sources and models may name gradients, `grad(:T)`, sharing the one an algorithm binds.
 * added: `test_source` in `XCALibre.Testing` and `docs/templates/source_template.jl`.
 * added: Cell groups: `add_cellgroup!(mesh, :name, shape)` with `Box`, `Sphere`, `Cylinder`, `Cone`, `Rectangle`, `Circle`, `∪`, `∩`, `setdiff` or a predicate; `cellgroups`, `cellgroup`.
 * added: OpenFOAM `cellZones` and UNV volume groups are read as cell groups; groups are written as `cellZones` and as the binary VTK cell array `cellgroup`.

@@ -51,14 +51,14 @@ function restart_data!(r::Region, name::Symbol, field; oriented=false)
 end
 restart_data!(::Nothing, name, field; oriented=false) = nothing
 
-# the field marked `name` with restart_data! (the face flux `phi`, a gradient `gradU`), or nothing
+# the field marked `name` with restart_data! (the face flux `phi`, the rate of a time scheme), or nothing
 restart_field(r::Region, name::Symbol) = entry(r, :restart, name)
 
 """
     share!(region, name, field)
 
-Offers `field`, made by the algorithm (the effective viscosity `mueff`), to the models of `region` under
-`name`: a model lists `name` in its `dependencies`. Interim until the flow model owns these fields.
+Offers `field`, made by the algorithm (the effective viscosity `nueff`), to the models of `region` under
+`name`.
 """
 share!(r::Region, name::Symbol, field) = (push!(r.register.entries, Entry(:shared, name, field, false)); field)
 shared_field(r::Region, name::Symbol) = entry(r, :shared, name)
@@ -66,6 +66,13 @@ shared_field(r::Region, name::Symbol) = entry(r, :shared, name)
 # a registry entry by name: a field of the region, one shared with it or state marked with restart_data!; else nothing
 lookup(region, name) = haskey(region.fields, name) ? region.fields[name] :
     something(shared_field(region, name), restart_field(region, name), Some(nothing))
+# the face field declared as the values of φ at the faces (`FieldSpec(...; of=:U)`), if there is one
+function declared_face_values(r::Region, φ)
+    n = registered_name(r, φ)
+    isnothing(n) && return nothing
+    s = get(r.register.declared, Symbol(n, :f), nothing)
+    s isa FieldSpec && s.of === n ? lookup(r, Symbol(n, :f)) : nothing
+end
 registry_names(r::Region) = unique((keys(r.fields)..., first.(entries(r, :shared))..., first.(entries(r, :restart))...))
 
 # NEW SECTION. Fields carried from step to step
@@ -78,38 +85,25 @@ _carried(_) = false
 
 `name => field` pairs of every field `region` carries from one step to the next: its cell and face fields, the
 restart data marked with `restart_data!`, then each field the driver keeps old levels of and those
-levels (`<name>_0`, `<name>_0_0`), and the values of the last solve of a midpoint scheme (`<name>_solved`). A field that is not the region's takes the name it has in the parts of the
-algorithm or model that made it (`name_parts!`), or else `level<i>`, its place in the list.
+levels (`<name>_0`, `<name>_0_0`), and the values of the last solve of a midpoint scheme (`<name>_solved`). A field that is not the region's is `level<i>`, its place in the list.
 """
 function state_fields(r::Region)
     list = Pair{Symbol,Any}[n => f for (n, f) ∈ pairs(r.fields) if _carried(f)]
     known(f) = findfirst(p -> p.second === f, list)
-    parts = entries(r, :part)
     taken(name) = any(p -> p.first === name, list)
     add!(name, f) = (isnothing(known(f)) && push!(list, (taken(name) ? Symbol(:level, length(list) + 1) : name) => f); list[known(f)].first)
     # a cell or face field marked as restart data takes that name: the face flux is `phi`, as in OpenFOAM's files
     foreach(((n, f),) -> (i = known(f); isnothing(i) ? push!(list, n => f) : (list[i] = n => f)), entries(r, :restart))
     for (kept, suffix) ∈ ((r.history.old, :_0), (r.history.solved, :_solved)), (f, o) ∈ kept
-        i = findfirst(p -> p.second === f, parts)
-        name = add!(isnothing(i) ? Symbol(:level, length(list) + 1) : parts[i].first, f)
+        name = add!(Symbol(:level, length(list) + 1), f)
         add!(Symbol(name, suffix), o)
     end
     list
 end
 
-# names the fields of `parts` (a gradient by its result), each by its key, unless the field or the name is taken
-function name_parts!(r::Region, parts::NamedTuple)
-    for (n, v) ∈ pairs(parts)
-        f = hasproperty(v, :result) && getproperty(v, :result) isa AbstractField ? v.result : v
-        f isa AbstractField && !any(e -> e.role === :part && (e.field === f || e.name === n), r.register.entries) &&
-            push!(r.register.entries, Entry(:part, n, f, false))
-    end
-    nothing
-end
-
 # the face fluxes the region carries and their old levels, whose sign follows the faces
 function oriented_fields(r::Region)
-    fluxes = Any[e.field for e ∈ r.register.entries if e.oriented]
+    fluxes = Fields.Untyped([e.field for e ∈ r.register.entries if e.oriented])
     foreach(((φ, o),) -> any(x -> x === φ, fluxes) && push!(fluxes, o), Iterators.flatten((r.history.old, r.history.solved)))
     fluxes
 end

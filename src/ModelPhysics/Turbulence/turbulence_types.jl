@@ -2,7 +2,6 @@ export AbstractTurbulenceModel
 export AbstractRANSModel
 export AbstractLESModel
 export AbstractDummyTurbulenceModel
-export face_viscosity!
 
 abstract type AbstractTurbulenceModel <: AbstractModel end
 abstract type AbstractRANSModel <: AbstractTurbulenceModel end
@@ -20,11 +19,4 @@ check_time_model(::Steady, m::AbstractLESModel) = throw(ArgumentError(
 default_flux_memory(turbulence) = FullFluxMemory()
 default_flux_memory(::AbstractLESModel) = NoFluxMemory()
 
-"""
-    face_viscosity!(nutface)
-
-The face values of the eddy viscosity from its cells, after those a wall function sets; `nutface = bind!(bindings, face(nut))`.
-"""
-face_viscosity!(nutface) = (cell_values!(nutface); interpolate!(nutface))
-# the first pass solves U before the model updates: its face ν_t is that of the cells
-start!(model::Bound{<:AbstractTurbulenceModel}) = hasproperty(model, :nutface) ? face_viscosity!(model.nutface) : nothing
+update!(::Bound{<:AbstractTurbulenceModel}) = nothing # an algebraic one is its derived!

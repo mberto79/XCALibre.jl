@@ -29,6 +29,7 @@ using XCALibre.Simulate
 using XCALibre.Simulate: mesh
 using XCALibre.ModelPhysics
 using XCALibre.Driver
+using XCALibre.Maths
 using XCALibre.Distribute
 import XCALibre.Driver as Driver
 import XCALibre.ModelFramework as ModelFramework

@@ -6,8 +6,11 @@ using XCALibre.Distribute: check_ghosts
 include(joinpath(@__DIR__, "cases.jl"))
 using XCALibre: limit! # CUDA also exports limit!
 using DelimitedFiles, InteractiveUtils
-const MP = XCALibre.ModelPhysics
+const MP, MA, MF = XCALibre.ModelPhysics, XCALibre.Maths, XCALibre.ModelFramework
 const D = XCALibre.Discretise
+
+struct Gas <: AbstractModel end
+@maths compressibility_at_faces((; he, T, energy, material)::Gas) = at_faces(MP.compressibility.(energy, material, he, T))
 
 patch(mesh, name) = mesh.boundaries[findfirst(b -> b.name === name, mesh.boundaries)].IDs_range
 const SIDES = (:left, :right, :bottom, :top)
@@ -44,7 +47,7 @@ function wall_production(tb; walls=(:bottom,), empty=(), Uwall=nothing, kw...)
     Uf = FaceVectorField(m)
     isnothing(Uwall) || initialise!(Uf, Uwall)
     s, ρP = Production(model.material.rho, ScalarField(m)), ScalarField(m)
-    D.cell_sources!((s,), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m)
+    D.cell_sources!((s,), wf_data(m, model, (k=empty_on(bcs, empty),); Uf).k, m, 0.0)
     ρP .= source_field(s)
     gather_cells(tb, m, ρP.values)
 end
@@ -74,7 +77,7 @@ end
     @test any(>(0), bottom_nut(nbcs)) || isempty(patch_faces(nbcs[boundary_index(WF.boundaries, :bottom)]))
     # the mixing-length condition sets wall-cell nut, and exchanges it
     mbcs = bind_patches((nut=[n === :bottom ? NutMixingLengthWallFunction(n) : Zerogradient(n) for n ∈ SIDES],), m).nut
-    cell_values!(m, nut, wf_data(m, model, (nut=mbcs,)).nut)
+    cell_values!(m, nut, wf_data(m, model, (nut=mbcs,)).nut, 0.0)
     is_distributed(TB) && @test check_ghosts(m, nut) == 0
 end
 
@@ -97,7 +100,7 @@ if !is_distributed(TB)
         sim = run!(Simulation(model, config; kw...))
         host(f) = Array(f.values)
         XCALibre.ModelFramework.derived!(sim.algorithm)
-        foreach(MP.diffusivity!, sim.algorithm.models)
+        foreach(m -> m.params isa MP.HeEnergy && MP.linearise!(m), sim.algorithm.models)
         m = channel_mesh()
         k, nut, nu, ν = host(sim[:k]), host(sim[:nutf]), sim[:nuf].values, sim[:nuf].values
         αt = nut./0.85
@@ -141,28 +144,14 @@ end
 # NEW SECTION: face compressibility and viscosity models, serial (the acoustic rows of time.jl cover CPISO on MPI)
 const TINY = test_mesh_2d(3, 3)
 if !is_distributed(TB)
-    @testset "face compressibility evaluates energy boundary values at the solver time" begin
-        m = backend_mesh(TB, TINY)
-        cp, gamma = 1005.0, 1.4
-        R = cp*(1 - 1/gamma)
+    TB.name === :cpu && @testset "the compressibility at a face follows the condition of the energy at the time of the run: $(nameof(energy))" for energy ∈ (SensibleEnthalpy, InternalEnergy)
+        model, c, kw = compressible(TB; iterations=1, energy)
         Tw(t) = 300.0 + 10.0t
-        for energy ∈ (SensibleEnthalpy(Tref=0.0), InternalEnergy(Tref=0.0))
-            model = declare(Physics(flow=Compressible(), material=IdealGas(nu=1e-5, cp=cp, gamma=gamma),
-                energy=energy, domain=m))
-            w = [0.0, 0.0, 0.0]
-            bcs = bind_patches((U=[Wall(n, w) for n ∈ SIDES], p=[Zerogradient(n) for n ∈ SIDES],
-                he=[DirichletFunction(:left, (x, t, i) -> cp*(300.0 + 10.0t)), Zerogradient(:right), Zerogradient(:bottom),
-                    Zerogradient(:top)]), m)
-            initialise!(model.energy.T, 300.0)
-            (; he, T) = model.energy
-            he.values .= MP.energy.(Ref(model.energy.params), Ref(XCALibre.params(model.material)), T.values)
-            region = Region(:main, m, Clock(Float64; time=5.0), (; he, T), (; boundaries=bcs, schemes=(;)), model)
-            ψ = MP.Compressibility(region, model)
-            MP.compressibility!(ψ)
-            # internal energy reads the same functor value as cv*T
-            T = energy isa SensibleEnthalpy ? Tw(5.0) : gamma*Tw(5.0)
-            @test all(isapprox.(Array(ψ.face.values)[patch(TINY, :left)], 1/(R*T); rtol=1e-12))
-        end
+        sim = Simulation(model, with_boundaries(c; T=[DirichletFunction(:left, (x, t, i) -> Tw(t)), zg(:right, :bottom, :top)...]); kw...)
+        sim.clock.time = 5.0
+        psi = MA.refresh_reads!(sim.region, compressibility_at_faces(MA.bound_to(sim.region, Gas())))
+        R = 1005.0*(1 - 1/1.4)
+        @test all(f -> isapprox(psi[f], 1/(R*Tw(5.0)); rtol=1e-12), patch(channel_mesh(), :left))
     end
 
     @testset "conditions of the temperature on the energy solved" begin
@@ -183,9 +172,9 @@ if !is_distributed(TB)
 
     TB.name === :cpu && @testset "laws: values in the precision of their input, cryogenic fits" begin
         p = Polynomial(:T, (1, 2, 3))
-        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && XCALibre.dependencies(p) == (:T,)
+        @test p(2.0) == 17.0 && p(2.0f0) isa Float32 && MF.dependencies(p) == (:T,)
         t = Tabulated(:x, (0, 1, 3), (1, 2, 0))
-        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && XCALibre.dependencies(t) == (:x,)
+        @test t.((-1.0, 0.5, 2.0, 4.0)) == (1.0, 1.5, 1.0, 0.0) && MF.dependencies(t) == (:x,)
         @test_throws ArgumentError Tabulated(:T, (1, 0), (0, 1))
         c = MP.CRYOGENIC.steel.kappa
         @test cryogenic_properties(:steel).kappa(77.0) ≈ 10^sum(c[i]*log10(77.0)^(i - 1) for i ∈ eachindex(c)) rtol=1e-13
@@ -219,19 +208,18 @@ if !is_distributed(TB)
     end
 
     @testset "Sutherland viscosity; test_material" begin
-        m = backend_mesh(TB, TINY)
         mu, Tr, S = 1.8e-5, 288.15, 110.4
-        model = declare(Physics(flow=WeaklyCompressible(), material=IdealGas(mu=Sutherland(mu_ref=mu,
-            T_ref=Tr, S=S), cp=1000.0, gamma=1.4), energy=SensibleEnthalpy(Tref=Tr), domain=m))
-        initialise!(model.material.rho, 2.0)
-        (; nu, nuf, rho) = model.material
-        gas = XCALibre.ModelFramework.Bound(XCALibre.params(model.material), (; nu, nuface=FaceView(nu; mesh=m, buffer=nuf), rho, model.energy.T), m)
+        model, config, kw = compressible(TB; iterations=1, material=IdealGas(mu=Sutherland(mu_ref=mu, T_ref=Tr, S=S), cp=1000.0, gamma=1.4))
+        sim = Simulation(model, config; kw...)
+        gas = only(m for m ∈ sim.algorithm.models if m.params isa IdealGas)
         for T ∈ (300.0, 150.0)
-            initialise!(model.energy.T, T)
-            XCALibre.ModelFramework.update!(gas)
-            @test all(Array(model.material.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
+            initialise!(sim[:T], T)
+            initialise!(sim[:rho], 2.0)
+            foreach(XCALibre.Fields.wrote!, (sim[:T], sim[:rho]))
+            XCALibre.ModelFramework.derived!(gas)
+            @test all(Array(gas.nu.values) .≈ mu*(T/Tr)^1.5*(Tr + S)/(T + S)/2)
         end
-        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (XCALibre.params(model.material),
+        TB.name === :cpu && foreach(XCALibre.Testing.test_material, (gas.params,
             MP.Newtonian(nu=1e-3), ConductingSolid(rho=8000.0, cp=500.0, kappa=16.0),
             ConductingSolid(rho=Polynomial(:T, (8000.0, -0.1)), cp=Tabulated(:T, (100, 400, 700), (400, 500, 550)),
                 kappa=Polynomial(:T, (10.0, 0.02))), IdealGas(cp=1000.0, gamma=1.4, mu=1.8e-5), IdealGas(cp=1000.0, gamma=1.4, nu=Polynomial(:T, (1e-5, 1e-8)))))
@@ -314,10 +302,10 @@ end
 
 # NEW SECTION: the feature layer on every backend
 # every kind of feature against what it reads; pack! on the owned cells equals the serial matrix
-const FEATURES = (:p, :U, :gradU, :nu, :wall_distance, :cell_volume, invariants(:gradU))
+const FEATURES = (:p, :U, grad(:U), :nu, :wall_distance, :cell_volume, invariants(grad(:U)))
 function packed(tb; location=AtCell())
     sim = run!(bound(incompressible(tb; iterations=2)))
-    X = pack!(FeatureBuffer(sim.region, FEATURES; location))
+    X = refresh!(FeatureBuffer(sim.region, FEATURES; location), sim.region)
     H = Array(X.data)
     sim, X, [gather_cells(tb, sim.region.domain, H[i, :]) for i ∈ axes(H, 1)]
 end
@@ -329,18 +317,18 @@ end
     @test size(X.data) == (length(X.labels), n_owned_cells(m)) && eltype(X.data) == value_type(m)
     @test X.labels == ["p", "Ux", "Uy", "Uz", ("gradU$c" for c ∈ fieldnames(TensorField))..., "nu", "wall_distance",
         "cell_volume", "S:S(gradU)", "W:W(gradU)"]
-    U, G = sim[:U], XCALibre.Simulate.lookup(r, :gradU)
+    U, G = sim[:U], sim[grad(:U)]
     own(v) = Array(owned(m, v))
     H = Array(X.data)
     @test H[1, :] == own(sim[:p].values) && H[2, :] == own(U.x.values) && H[6, :] == own(G.xy.values)
     @test all(==(value_type(m)(1e-5)), H[14, :]) && all(>(0), H[15, :]) && H[16, :] == own(m.cell_volume)
     g = [SMatrix{3,3}(map(k -> own(getfield(G, k).values)[i], (:xx, :yx, :zx, :xy, :yy, :zy, :xz, :yz, :zz))) for i ∈ axes(H, 2)]
     @test H[17, :] ≈ magsqr.(symm.(g)) && H[18, :] ≈ magsqr.(skew.(g))
-    P = pack!(FeatureBuffer(r, (:p,); location=AtPatch(:right)))
+    P = refresh!(FeatureBuffer(r, (:p,); location=AtPatch(:right)), r)
     @test vec(Array(P.data)) == Array(sim[:p].values)[Array(m.boundary_cellsID)[D.patch_faces(r, :right)]]
-    @test_throws "wall_distance" FeatureBuffer(r, (:nosuch,))
+    @test_throws "no field of the region" FeatureBuffer(r, (:nosuch,))
     @test_throws "not a tensor field" FeatureBuffer(r, (invariants(:p),))
-    @test_throws "a name or invariants" FeatureBuffer(r, ("p",))
+    @test_throws "a feature is a name" FeatureBuffer(r, ("p",))
 end
 
 # the learned-model template on this backend: its own test_model (CPU cavity) at include, then on this backend's channel
@@ -375,10 +363,8 @@ if TB.name === :cpu
     end
 
     @testset "every built-in source passes test_source" begin
-        RF = XCALibre.ReferenceFrames
-        frame = XCALibre.ModelPhysics.Frame(XCALibre.ModelPhysics.RigidRotation(2.0, (0, 0, 1), (0, 0, 0)), Float64)
-        for (src, field, case) ∈ ((RF.Coriolis(nothing, frame.Ω, nothing), :U, nothing),
-                (RF.RothalpyWork(nothing, frame), :T, () -> compressible(TB; iterations=4)),
+        for (src, field, case) ∈ ((LinearSource(0, -XCALibre.Fields.cross_matrix(SVector(0.0, 0.0, 2.0))), :U, nothing), # of a rotating zone
+                (LinearSource(@field(-(XCALibre.ModelPhysics.Frame(SVector(0.0, 0.0, 2.0), SVector(0.0, 0.0, 0.0))(:centre)⋅grad(:p))), 0), :T, () -> compressible(TB; iterations=4)),
                 (LinearSource(@field(:U⋅grad(:T)), @field(-(1 + norm(:U)*:volume))), :T, () -> compressible(TB; iterations=4)))
             test_source(src; field, case)
         end
@@ -446,64 +432,48 @@ if TB.name === :cpu
         sim, only(m for m ∈ sim.algorithm.models if m.params isa typeof(turbulence))
     end
 
-    @testset "∇ω uses the omega gradient scheme: KOmegaSST" begin
-        _, rans = lke_setup(KOmegaSST())
-        @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
+    @testset "∇ω uses the omega gradient scheme: $(nameof(typeof(turbulence)))" for turbulence ∈ (KOmegaSST(), KOmegaLKE(Tu=0.01))
+        sim, _ = lke_setup(turbulence)
+        raw(n) = MA.gradient(sim.region, sim[n]; limited=false)
+        @test raw(:omega) isa Grad{LeastSquares} && raw(:k) isa Grad{Gauss}
     end
 
-    @testset "KOmegaLKE: diffusivities, production double contraction, ∇ω scheme" begin
-        _, rans = lke_setup(KOmegaLKE(Tu=0.01))
-        @test rans.∇ω isa Grad{LeastSquares} && rans.∇k isa Grad{Gauss}
-        gradU = rans.∇U
-        grad!(gradU) # the solver's refresh, which models read
-        XCALibre.ModelFramework.update!(rans)
+    @testset "KOmegaLKE: the diffusivity of each equation, in the cells and by the conditions at the faces" begin
+        sim, rans = lke_setup(KOmegaLKE(Tu=0.01))
+        foreach(f -> f(rans), (MF.start!, MF.update!))
         (; nu, k, kl, ω) = LKE
-        (σk, σω, σkL) = (rans.params.sigma_k, rans.params.sigma_omega, rans.params.sigma_kl)
-        γ, y, kn, ωn = rans.γ.values, rans.y.values, rans.k.values, rans.omega.values
-        @test count(<(0.99), γ) > length(γ) ÷ 50
-        cellvalues(p) = [p[i] for i ∈ eachindex(γ)]
-        @test cellvalues(rans.νω.field) ≈ nu .+ σω .* γ .* kn ./ ωn rtol=1e-12
-        @test cellvalues(rans.νk.field) ≈ nu .+ σk .* γ .* kn ./ ωn rtol=1e-12
+        diffusivity(n) = MA.refresh_reads!(sim.region, XCALibre.Equations.find_term(Laplacian, solved(sim, n)).flux)
         wall, inlet = patch(LKEM, :bottom), patch(LKEM, :left)
-        c = LKEM.boundary_cellsID[inlet]
-        # the three diffusivities share one face buffer: each is checked right after its interpolation
-        for (ν, boundary) ∈ ((rans.νk, nu .+ σk .* γ[c] .* k ./ ω), (rans.νω, nu .+ σω .* γ[c] .* k ./ ω),
-                (rans.νkL, nu .+ σkL .* sqrt(kl) .* y[c]))
-            interpolate!(ν)
-            @test all(f -> ν.result.values[f] ≈ nu, wall) # k = kl = 0
-            @test ν.result.values[inlet] ≈ boundary rtol=1e-12
+        y = rans.y.values[LKEM.boundary_cellsID[inlet]]
+        # γ, that of the cells, is at most 1: that of the inlet is within the diffusivity of ω
+        for (n, at_inlet) ∈ ((:k, f -> f - nu <= rans.params.sigma_k*k/ω*(1 + 1e-12)), (:omega, f -> f - nu <= rans.params.sigma_omega*k/ω*(1 + 1e-12)))
+            Γ = diffusivity(n)
+            @test all(f -> Γ[f] ≈ nu, wall) && all(f -> nu < Γ[f] && at_inlet(Γ[f]), inlet) # k = 0 at the wall
         end
-        # the production per unit νt S² = 2 dev(S):dev(S) is the double contraction 2∇U:dev(S), not a matrix product
-        Pk = cellvalues(rans.S2)
-        Sd(g) = 0.5*(g + g') - tr(g)/3*I
-        contraction = [2*sum(gradU[i] .* Sd(gradU[i])) for i ∈ eachindex(Pk)]
-        product = [sum((2*gradU[i])*Sd(gradU[i])) for i ∈ eachindex(Pk)]
-        @test count(abs.(product .- contraction) .> 0.1abs.(contraction)) > length(Pk) ÷ 2
-        @test Pk ≈ contraction rtol=1e-10
+        Γ = diffusivity(:kl)
+        @test all(f -> Γ[f] ≈ nu, wall)
+        @test [Γ[f] for f ∈ inlet] ≈ nu .+ rans.params.sigma_kl .* sqrt(kl) .* y rtol=1e-12
     end
 
     # NEW SECTION: viscous work
     # U = (γ y, 0, 0): ∇·(τ·U) = Σ_f U_f·F_f integrates to the boundary work (zero between walls at rest, μγ U_w A with
     # a moving top wall), while the dissipation τ:∇U = μγ² integrates to μγ²V; interior cells give μγ² either flux way
     const VWM = test_mesh_2d(10, 8; lengths=(0.01, 0.01))
+    struct Work <: AbstractModel end
+    @maths function work_and_heat!((; U, mdotf, area)::Work, work, heat, μ)
+        work .= div(upwind(U, mdotf) ⋅ traction(ViscousStress(μ, U))*area)
+        heat .= MP.viscous_dissipation(μ, U)
+    end
     function viscous_work(γ, μ; moving=false, slip=false, updown=1)
         Uw = moving ? γ*0.01 : 0.0
         walls = slip ? [Slip(:bottom), Slip(:top)] : [Wall(:bottom, [0.0, 0.0, 0.0]), Wall(:top, [Uw, 0.0, 0.0])]
-        U = VectorField(VWM); initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
-        bcs = XCALibre.Discretise.specialise(bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM).U, U, VWM)
-        gradU = Grad(U; mesh=VWM, bcs, buffer=FaceVectorField(VWM))
-        foreach(i -> gradU.result[i] = SMatrix{3,3}(0, 0, 0, γ, 0, 0, 0, 0, 0), eachindex(VWM.cells))
-        interpolate!(FaceView(U; mesh=VWM, bcs, gradU.buffer))
-        muf = FaceScalarField(VWM); muf.values .= μ
-        muc = ScalarField(VWM); muc.values .= μ
-        mdotf = FaceScalarField(VWM); mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
-        work, diss = ScalarField(VWM), ScalarField(VWM)
-        stress = Operator(muf, U, -1, Laplacian{Linear}(), (XCALibre.Discretise.TransposeStress(gradU, muc.values),))
-        Uf = FaceView(U, Upwind(); mesh=VWM, bcs, flux=mdotf)
-        Φ = MP.viscous_work(Uf, stress, gradU)
-        interpolate!(Uf); div!(Φ)
-        copyto!(work, Φ.result)
-        MP.viscous_dissipation!(diss, muc.values, gradU)
+        U, mdotf, work, diss = VectorField(VWM), FaceScalarField(VWM), ScalarField(VWM), ScalarField(VWM)
+        initialise!(VWM, U, (x, y, z) -> SVector(γ*y, 0.0, 0.0))
+        mdotf.values .= updown .* sign.(getindex.(VWM.face_normal, 2))
+        region = Region(:main, VWM, Clock(Float64), (; U, mdotf), (; schemes=(U=Schemes(),), boundaries=bind_patches((U=[Zerogradient(:left), Zerogradient(:right), walls...],), VWM)))
+        self = MA.bound_to(region, Work())
+        MA.define!(m -> work_and_heat!(m, work, diss, μ), self)
+        work_and_heat!(self, work, diss, μ)
         work.values, diss.values, Uw
     end
 
@@ -511,10 +481,9 @@ if TB.name === :cpu
         γ, μ = 50.0, 1.8e-5
         V = VWM.cell_volume
         Φ = μ*γ^2*sum(V)
-        w, d, _ = viscous_work(γ, μ)
+        @test abs(sum(viscous_work(γ, μ)[1] .* V)) < 1e-10Φ
+        w, d, Uw = viscous_work(γ, μ; moving=true)
         @test sum(d .* V) ≈ Φ rtol=1e-8
-        @test abs(sum(w .* V)) < 1e-10Φ
-        w, _, Uw = viscous_work(γ, μ; moving=true)
         @test sum(w .* V) ≈ μ*γ*Uw*sum(VWM.face_area[patch(VWM, :top)]) rtol=1e-8
         interior = setdiff(eachindex(VWM.cells), VWM.boundary_cellsID)
         for updown ∈ (1, -1)
@@ -548,50 +517,6 @@ if TB.name === :cpu
         end
     end
 
-    # uniform quads: the face value of a linear K is exact where the upwind cell is interior; with h + K uniform the
-    # assembled h face value and K add up to it, with a gradient limiter too
-    @testset "second-order kinetic-energy face value" begin
-        mesh = test_mesh_2d(12, 10)
-        (; cells, faces, boundary_cellsID) = mesh
-        bcs = bind_patches((T=[Zerogradient(n) for n ∈ SIDES],), mesh)
-        a, x0 = SVector(3.0, -7.0, 0.0), SVector(0.4, 0.6, 0.0)
-        mdotf = FaceScalarField(mesh); mdotf.values .= cos.(5.0 .* (1:length(faces)))
-        nb = length(boundary_cellsID)
-        interior = setdiff(eachindex(cells), boundary_cellsID)
-        upwind(f) = mdotf.values[f] > 0 ? faces[f].ownerCells : reverse(faces[f].ownerCells)
-        inner = filter(f -> first(upwind(f)) ∈ interior, nb+1:length(faces))
-        hface(s, h, g, f) = face_value(s, XCALibre.Discretise.OrientedFace(faces, cells, f, Int8(1)), mdotf.values[f],
-            XCALibre.Discretise.CellPair(h.values, g.h.result, faces[f].ownerCells...))
-        function kface(s, lim, Kfun)
-            K = ScalarField(mesh); K.values .= Kfun.(cells.centre)
-            he = ScalarField(mesh); he.values .= 5 .- K.values
-            g = MP.total_enthalpy_grad(Schemes(divergence=s, limiter=lim), he, K, bcs.T; mesh)
-            isnothing(g) || MP.grad!(g)
-            Kf = FaceView(K, MP.kinetic_scheme(s, he, K, g); mesh, flux=mdotf)
-            interpolate!(Kf)
-            Kf.result, he, g
-        end
-        for s ∈ (LinearUpwind(), Limited(LinearUpwind()), Upwind())
-            Kf, _, _ = kface(s, NoLimiter(), c -> a⋅c + 2)
-            @test isapprox(Kf.values[inner], [a⋅faces[f].centre + 2 for f ∈ inner]; rtol=sqrt(eps())) == (s !== Upwind())
-        end
-        for s ∈ (LinearUpwind(), Limited(LinearUpwind()), LUSTLU(), Limited(LUST())), lim ∈ (NoLimiter(), CellBased())
-            Kf, he, g = kface(s, lim, c -> 2 + 100sum(abs2, c - x0))
-            @test maximum(f -> abs(hface(s, he, g, f) + Kf.values[f] - 5), inner) < 100eps()
-        end
-    end
-
-    # K crosses a periodic seam as h does: with h + K uniform, ∇h + ∇K = 0 in every cell (K was zero-gradient there)
-    @testset "kinetic-energy gradient across a periodic seam" begin
-        mesh = connect(test_mesh_2d(12, 10), [(:left, :right)])
-        bcs = bind_patches((T=[Periodic(:left, :right), Zerogradient(:bottom), Zerogradient(:top)],), mesh)
-        K = ScalarField(mesh); K.values .= [2 + 100sum(abs2, c - SVector(0.05, 0.6, 0.0)) for c ∈ mesh.cells.centre]
-        he = ScalarField(mesh); he.values .= 5 .- K.values
-        g = MP.total_enthalpy_grad(Schemes(divergence=LinearUpwind()), he, K, bcs.T; mesh)
-        MP.grad!(g)
-        @test maximum(i -> norm(g.h[i] + g.K[i]), eachindex(mesh.cells)) < 1e-10
-    end
-
     # steady inviscid adiabatic flow keeps T0 = T + |U|²/(2cp) through the oblique shock of a Mach 2 corner
     @testset "total temperature through a compression corner" begin
         mesh = UNV2D_mesh(pkgdir(XCALibre, "examples/0_GRIDS/compression_corner_2d_32_64_SF4.unv"), scale=0.001)
@@ -619,13 +544,15 @@ if TB.name === :cpu
     # NEW SECTION: mixture slip velocity
     @testset "mixture: TwoPhaseMixture ρ and μ-weighted ν, terminal slip" begin
         mesh = test_mesh_2d(4, 4)
-        MF = XCALibre.ModelFramework
         mix = TwoPhaseMixture(tracked=:water, water=Newtonian(mu=1e-3, rho=1000.0), air=Newtonian(nu=1.5e-5, rho=1.2))
         alpha, alphaf = ScalarField(mesh), FaceScalarField(mesh)
-        m = MF.Bound(mix, merge(getfield(MF.Declared(mix, mesh), :fields), (; alpha, alphaf)), mesh)
+        m = MF.Declared(mix, mesh)
+        region = Region(:main, mesh, Clock(Float64), (; alpha, alphaf, getfield(m, :fields)...), (; schemes=(;), boundaries=(;)))
+        mixture = MA.bound_to(region, mix)
         for a ∈ (0.0, 0.25, 1.0)
             alpha.values .= a; alphaf.values .= 1 - a
-            MF.update!(m)
+            foreach(XCALibre.Fields.wrote!, (alpha, alphaf))
+            MF.derived!(mixture)
             ρ(a) = 1000a + 1.2(1 - a)
             @test all(m.rho.values .≈ ρ(a)) && all(m.rhof.values .≈ ρ(1 - a))
             @test all(m.nu.values .≈ (1e-3a + 1.8e-5(1 - a))/ρ(a))

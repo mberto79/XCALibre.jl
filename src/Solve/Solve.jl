@@ -27,7 +27,7 @@ import XCALibre.Mesh: n_owned_cells, global_cell_index
 using XCALibre.Fields
 using XCALibre.ModelFramework
 using XCALibre.ModelFramework: Sparsity, find_term, InSI, Removed08
-import XCALibre.ModelFramework: units, _nzval, _rowptr, _colval
+import XCALibre.ModelFramework: Direction, units, _nzval, _rowptr, _colval
 using XCALibre.Discretise
 
 # using Reexport

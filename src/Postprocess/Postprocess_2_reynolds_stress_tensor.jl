@@ -16,11 +16,11 @@ ReynoldsStress(field=:U; name="Reynolds_Stress", schedule...) =
     Recorded(ReynoldsStress(_by_name(:ReynoldsStress, field), String(name)); schedule...)
 
 fields(m::ReynoldsStress) = NamedTuple{(Symbol(m.name), Symbol(m.name, :_mean))}(
-    (FieldSpec(SymmetricTensorField; units=SI.velocity^2), FieldSpec(Like{:source}; output=false)))
-roles(::ReynoldsStress) = (:stress, :mean)
-setup(m::ReynoldsStress, state) = (_vector(m, state.source); invoke(setup, Tuple{AbstractAccumulator,Any}, m, state))
-function add_sample!((; stress, mean, source)::Bound{ReynoldsStress}, α)
-    @. stress += α*((1 - α)*square(source - mean) - stress)
-    @. mean += α*(source - mean)
+    (FieldSpec(SymmetricTensorField; units=SI.velocity^2), FieldSpec(Like{:field}; output=false)))
+roles(::ReynoldsStress) = (:stress, :average)
+@maths function add_sample!((; stress, average, field)::ReynoldsStress, α)
+    u = quantity(field)
+    stress .+= α*((1 - α)*outer.(u - average) - stress)
+    average .+= α*(u - average)
 end
-@inline square(u) = u*u' # the tensor u⊗u
+@inline outer(u) = u*u' # the tensor u⊗u

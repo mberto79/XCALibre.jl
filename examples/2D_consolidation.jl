@@ -1,6 +1,6 @@
 using XCALibre, XCALibre.Testing
 using LinearAlgebra, StaticArrays
-import XCALibre.ModelFramework: fields, units, setup, update!
+import XCALibre.ModelFramework: fields, units, update!
 
 # A water-filled soil under a strip load: the water carries the load at first and passes it to the soil as it drains through the
 # surface beside the strip (Biot):
@@ -16,28 +16,15 @@ end
 fields(::Poroelastic) = (u=FieldSpec(VectorField; units=SI.distance), p=FieldSpec(ScalarField; units=SI.pressure))
 units(::Type{<:Poroelastic}) = (λ=SI.pressure, μ=SI.pressure, M=SI.pressure)
 
-function setup((; λ, μ, M, k)::Poroelastic, state)
-    (; u, p, region) = state
-    ∇p, ∇u = bind!(region, grad(p)), kept!(bind!(region, grad(u)))
-    strain = ScalarField(region)
-    strain_rate = rate(strain; region, result=ScalarField(region))
-    β = 1/((λ + 2μ)*dt) # what the soil gives way under p: it speeds up the solution and is not part of it
-    u_eqn = Equation(-ElasticStress(λ, μ, u) == -Source(∇p.result); region)
-    p_eqn = Equation(Time(1/M, p) - Laplacian(k, p) + Si(β, p) - Explicit(Si(β, p)) == -Source(strain_rate.result); region)
-    (; ∇p, ∇u, strain, strain_rate, system=System(u_eqn, p_eqn))
+@maths function update!((; u, p, λ, μ, M, k, Δt)::Poroelastic)
+    strain = tr(grad(u))
+    β = 1/((λ + 2μ)*Δt) # what the soil gives way under p: it speeds up the solution and is not part of it
+    u_eqn = -ElasticStress(λ, μ, u) == -grad(p)
+    p_eqn = Time(1/M, p) - Laplacian(k, p) + Si(β, p) - Explicit(Si(β, p)) == -ddt(strain)
+    newton!(u_eqn, p_eqn; rtol=1e-6)
 end
 
-function update!(m::Bound{<:Poroelastic})
-    (; ∇p, ∇u, strain, strain_rate) = m
-    newton!(m.system; rtol=1e-6) do
-        grad!(∇p)
-        grad!(∇u)
-        foreach_cell(i -> strain[i] = tr(∇u[i]), strain)
-        ddt!(strain_rate)
-    end
-end
-
-const dt = 5.0 # s
+dt = 5.0 # s
 mesh = test_mesh_2d(40, 20; lengths=(10.0, 5.0)) # m
 E, ν = 1e7, 0.3
 λ, μ = E*ν/((1 + ν)*(1 - 2ν)), E/(2*(1 + ν))

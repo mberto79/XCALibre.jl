@@ -76,8 +76,19 @@ A formula also names the geometry, `:centre` and `:volume` of a cell and `:centr
 the wall puts on the fluid. The power a moving wall gives a fluid is then `SurfaceIntegral(@field((ViscousTraction(:U) - :rho*:p*:normal)⋅:U), :lid; name="power")`,
 with a kinematic pressure (`Incompressible`).
 
+After the run a formula or a gradient of names gives a field of the present values, and any monitor can be read at once:
+
+```julia
+p0 = sim[total_pressure]        # a ScalarField
+G = sim[grad(:U)]               # a TensorField
+measure(sim, Forces(:wall))     # the line the monitor would write
+```
+
+A monitor of your own is a struct with a function `measure`, written as its formula ([Implementing new monitors](@ref)).
+
 ```@docs; canonical=false
 @field
+measure
 ```
 
 The header of each series names the units of its columns (`time [s],Fpx [N],...,Mz [N*m]`, `Cd [-]`), and

@@ -309,7 +309,7 @@ end
 end
 
 TB.name === :cpu && @testset "old levels: made when asked, one per field" begin
-    elimination(sim) = sim.region.cache[(:elimination, sim[:U])]
+    elimination(sim) = only(m for (k, m) ∈ sim.region.cache if k isa Tuple && k[1] === :elimination && k[2] === sim[:U])
     steady = bound(incompressible(TB; iterations=1))
     @test isempty(steady.levels.carried) && isempty(steady.region.history.old) && isnothing(elimination(steady).old_flux)
     @test isempty(bound(compressible(TB; iterations=1, transient=false)).region.history.old) # energy rates

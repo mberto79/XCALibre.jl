@@ -193,6 +193,8 @@ function equation_at(sim, clock, x)
     pass!(sim, [φ.values], clock)
     φ.values .= x
     wrote!(φ)
+    run = first(sim.runs)
+    Driver._launched(() -> foreach(derived!, (run.algorithm.models..., run.algorithm)), run) # the properties at x, not at what the pass left
     set_clock!(e.clock, clock)
     prepare_boundaries!(first(sim.runs).region)
     e

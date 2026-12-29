@@ -2,10 +2,17 @@ export @maths, names_read, unwrapped
 
 # NEW SECTION: functions written as their maths
 
-# one method for each function marked @maths, so that those of a package compiled by itself are kept: (function, the types it takes, names, whether
-# it is of one place)
+# what a function marked @maths takes; untyped, or whatever reads them compiles for each
+struct Signature
+    f::Any
+    takes::Any
+    names::Vector{Symbol}
+    of_a_place::Bool
+end
+# one method for each function, so that those of a package compiled by itself are kept
 function signature end
-signatures() = Any[signature(m.sig.parameters[2].instance) for m ∈ methods(signature)]
+signatures() = Signature[signature(m.sig.parameters[2].instance) for m ∈ methods(signature)]
+component_type(s::Signature) = component_type(s.takes)
 component_type(S) = Base.unwrap_unionall(S).parameters[1] |> T -> Base.rewrap_unionall(T, S)
 
 unwrapped(m) = m
@@ -15,7 +22,7 @@ unwrapped(w::AbstractModifier) = unwrapped(w.model)
 
 The names in the signatures of the functions marked [`@maths`](@ref) of the component type `T`.
 """
-names_read(T::Type) = Tuple(unique(n for (_, S, names) ∈ signatures() if T <: component_type(S) for n ∈ names))
+names_read(T::Type) = Tuple(unique!(Symbol[n for s ∈ signatures() if T <: component_type(s) for n ∈ s.names]))
 
 # functions of one place: the names of their signatures stand for the values there, and their bodies are plain Julia
 const OF_A_PLACE = (:boundary_law, :cell_source, :cell_constraint, :cell_value, :prepare!, :sent, :coupled_flux, :flux_scale, :implicit_exchange)
@@ -50,10 +57,10 @@ macro maths(ex)
     s = (; f, args, options, names, T, under, body)
     place = _name_of(f) ∈ OF_A_PLACE || _last_name(args) === :here
     head, body = place ? of_a_place(s) : of_fields(s)
-    id = Val(Symbol(__module__, :_, hash(ex)))
+    id = Val(Symbol(__module__, :_, hash((f, T, map(_type_of, args), params)))) # an edited method replaces its names
     esc(quote
         Base.@__doc__ $(Expr(:function, under(head), Expr(:block, __source__, body.args...)))
-        $(GlobalRef(@__MODULE__, :signature))(::$(typeof(id))) = ($f, $(under(:(Tuple{$T,$(map(_type_of, args)...)}))), $(Tuple(names)), $place)
+        $(GlobalRef(@__MODULE__, :signature))(::$(typeof(id))) = $(GlobalRef(@__MODULE__, :Signature))($f, $(under(:(Tuple{$T,$(map(_type_of, args)...)}))), $(names), $place)
         $f
     end)
 end

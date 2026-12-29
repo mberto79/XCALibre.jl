@@ -11,6 +11,7 @@ mutable struct Maker{F,R}
     const inputs::Vector{Track}
     const across::Any # what it reads in the two cells of a face, whose ghost cells it needs
     const timed::Bool # reads the time
+    const checked::Bool
     seen::Tuple{Int,Float64}
 end
 _state(m::Maker) = (sum(t -> t.writes, m.inputs; init=0), m.timed ? Float64(m.region.clock.time) + m.region.clock.step : 0.0)
@@ -23,7 +24,7 @@ function current!(@nospecialize(m::Maker))
     foreach(t -> isnothing(t.maker) || t.maker === m || current!(t.maker), m.inputs)
     if m.seen != _state(m)
         _make!(m)
-    elseif CHECKING[]
+    elseif CHECKING[] && m.checked
         kept = map(Array, arrays(m.result))
         _make!(m)
         all(map(isequal, kept, map(Array, arrays(m.result)))) || error("$(label(m.region, m.result)), made from " *
@@ -40,16 +41,17 @@ function _make!(m)
 end
 
 """
-    made_by!(make, region, result, reads...; across=true)
+    made_by!(make, region, result, reads...; across=true, checked=true)
 
 Declares that `make()` gives the values of the field `result` from `reads`, anything that holds fields. The framework calls it where `result` is
-read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have. Returns `result`.
+read after one of them changed, and never otherwise; `across=false`: it reads each cell alone, and gives ghost cells what theirs have; `checked=false`: it also reads what it keeps from an
+earlier moment on purpose, which the check mode leaves. Returns `result`.
 """
-function made_by!(make::F, region::Region, result, reads...; across=true) where F
+function made_by!(make::F, region::Region, result, reads...; across=true, checked=true) where F
     t = track(result)
     isnothing(t.maker) || return result
     (; tracks, timed) = visit(Reads(region), reads)
-    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], (-1, NaN))
+    m = Maker(make, result, region, filter!(k -> k !== t, tracks), across ? reads : nothing, timed[], checked, (-1, NaN))
     t.maker = m
     push!(region.refresh, () -> forget!(m)) # the geometry changed
     result
@@ -70,10 +72,11 @@ Reads(r::Region) = Reads(r, Track[], Ref(false))
 _read!(v::Reads, t::Track) = (any(k -> k === t, v.tracks) || push!(v.tracks, t); nothing)
 reads(r::Region, x) = visit(Reads(r), x)
 
-visit(v, x) = (_visit(v, x); v)
+# reads are found once: this is not compiled for each kind of formula
+visit(v, @nospecialize(x)) = (_visit(v, x); v)
 _visit(v, ::Union{Number,Symbol,AbstractArray,AbstractMesh,Nothing,Type,AbstractString,Track,UnitRange,Region}) = nothing
-_visit(v, ::Function) = (v.timed[] = true; nothing) # a value given as a function of position and time
-_visit(v, x::Union{Tuple,NamedTuple}) = foreach(y -> _visit(v, y), x)
+_visit(v, ::Union{Function,XCALibreUserFunctor}) = (v.timed[] = true; nothing) # a value given as a function of position and time
+_visit(v, @nospecialize(x::Union{Tuple,NamedTuple})) = for k ∈ 1:nfields(x) _visit(v, getfield(x, k)) end
 _visit(v, p::Pointwise) = _visit(v, p.fields)
 _visit(v, x::NamedValue) = _read!(v, x.track)
 _visit(v, φ::AbstractField) = (t = track(φ); isnothing(t) ? _visit_parts(v, φ) : _read!(v, t))
@@ -82,8 +85,8 @@ _visit(v, x::Union{Grad,Div}) = _read!(v, track(x.result))
 _visit(v, x::FaceView) = isnothing(maker(x.result)) ? _visit(v, (x.field, x.flux, x.scheme, x.grad, x.bcs)) : _read!(v, track(x.result))
 _visit(v, e::Equation) = _read!(v, e.state.track)
 _visit(v, bc::AbstractBoundary) = (prepares(bc) && _read!(v, v.region.prepared); _visit_parts(v, bc))
-_visit(v, x) = _visit_parts(v, x)
-_visit_parts(v, x::T) where T = isbitstype(T) ? nothing : foreach(n -> isdefined(x, n) && _visit(v, getfield(x, n)), fieldnames(T))
+_visit(v, @nospecialize(x)) = _visit_parts(v, x)
+_visit_parts(v, @nospecialize(x)) = isbits(x) || for k ∈ 1:nfields(x) isdefined(x, k) && _visit(v, getfield(x, k)) end
 
 # what x reads, made current, with the ghost cells of what it reads across faces
 function refresh_reads!(r::Region, x)

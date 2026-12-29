@@ -89,7 +89,7 @@ end
 _specialised(numerics, fields, mesh, models, sides) = hasproperty(numerics, :boundaries) && numerics.boundaries isa NamedTuple ?
     (@set numerics.boundaries = specialise(_bound_data(numerics.boundaries, fields, mesh, models, sides), fields, mesh)) : numerics
 # a region without fields (a force or wall-shear query) binds no boundary data
-_bound_data(bcs, fields, mesh, models, sides) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
+Base.@nospecializeinfer _bound_data(@nospecialize(bcs), @nospecialize(fields), @nospecialize(mesh), @nospecialize(models), @nospecialize(sides)) = isempty(fields) ? bcs : bind_data(bcs, fields, mesh, models; sides)
 
 region_boundaries(r::Region) = hasproperty(r.numerics, :boundaries) ? r.numerics.boundaries : nothing
 prepare_boundaries!(r::Region) = (prepare_boundaries!(region_boundaries(r), r.domain, r.clock); boundary_data_changed!(r))

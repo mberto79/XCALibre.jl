@@ -2,8 +2,8 @@ export geometry, made_with_geometry, resolved, is_maths, define!, all_current!
 
 # NEW SECTION: the names of a signature
 
-is_maths(T::Type) = any(((_, S, _),) -> T <: component_type(S), signatures())
-is_maths(f, T::Type) = any(((g, S, _),) -> g === f && T <: component_type(S), signatures())
+is_maths(T::Type) = any(s -> T <: component_type(s), signatures())
+is_maths(f, T::Type) = any(s -> s.f === f && T <: component_type(s), signatures())
 is_maths(b::Bound) = is_maths(typeof(unwrapped(b.params)))
 
 # what the signatures of a component name beside its own fields, found once when it is bound; a name nothing has is an error where it is read

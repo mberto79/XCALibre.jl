@@ -481,10 +481,9 @@ if TB.name === :cpu
         γ, μ = 50.0, 1.8e-5
         V = VWM.cell_volume
         Φ = μ*γ^2*sum(V)
-        w, d, _ = viscous_work(γ, μ)
+        @test abs(sum(viscous_work(γ, μ)[1] .* V)) < 1e-10Φ
+        w, d, Uw = viscous_work(γ, μ; moving=true)
         @test sum(d .* V) ≈ Φ rtol=1e-8
-        @test abs(sum(w .* V)) < 1e-10Φ
-        w, _, Uw = viscous_work(γ, μ; moving=true)
         @test sum(w .* V) ≈ μ*γ*Uw*sum(VWM.face_area[patch(VWM, :top)]) rtol=1e-8
         interior = setdiff(eachindex(VWM.cells), VWM.boundary_cellsID)
         for updown ∈ (1, -1)

@@ -47,6 +47,7 @@ _face_buffer(W::StateField, mesh) = StateField(map(f -> _face_buffer(f, mesh), W
 
 # cell and face values like φ written and read inside one call (`grad!`, `flux!`): the region's pooled fields of their kind
 cell_work(region, φ) = pooled(() -> zero(φ), region, (cell_work, field_kind(φ)))
+Fields.field_kind(φ::Pointwise) = value_like(φ) isa Number ? (:ScalarField, 1) : (:VectorField, 3)
 face_work(region, φ, mesh=region_mesh(region)) = pooled(() -> _face_buffer(φ, mesh), region, (face_work, field_kind(φ)))
 Adapt.adapt_structure(a::KernelView, v::FaceView) = Adapt.adapt(a, v.result)
 its_values(v::FaceView) = v.result

@@ -45,10 +45,9 @@ end
     h₁*(Tw - T) - first(heat_at(extra_flux, Tw))
 end
 @maths implicit_exchange((; other, extra_flux, own, here)::ConjugateHeat, side) =
-    (slope=in_equation(own, exchange_slope(cell_conductance(own, here), other, extra_flux)), response=temperature_slope(own, here))
+    (slope=in_equation(own, exchange_slope(cell_conductance(own, here), other.h, last(absorbed_by_both(extra_flux, other, other.T)))), response=temperature_slope(own, here))
 # ∂q₁/∂T₂ = h₁h₂/(h₁ + h₂ - dq), dq the slope of the heat absorbed between the two sides
-@inline exchange_slope(h₁, other, ::Nothing) = harmonic(h₁, other.h)
-@inline exchange_slope(h₁, other, extra_flux) = h₁*(other.h/(h₁ + other.h - last(absorbed_by_both(extra_flux, other, other.T))))
+@inline exchange_slope(h₁, h₂, dq) = iszero(dq) ? harmonic(h₁, h₂) : h₁*(h₂/(h₁ + h₂ - dq))
 @inline in_equation(own, q) = q # a heat flux as the equation of the side has it
 @maths flux_scale((; other, dT_ref, own, here)::ConjugateHeat, side) = (H = harmonic(cell_conductance(own, here), other.h); H*oftype(H, dT_ref))
 # of two conductances in series, the first infinite where a surface has a given temperature

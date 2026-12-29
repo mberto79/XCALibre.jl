@@ -72,7 +72,8 @@ function command(self, f::F, args...; kw...) where F
 end
 # found once for each function, again when a simulation is built
 const READS_ON = IdDict{Any,Bool}()
-_reads_on(f) = RECORDING[] ? (READS_ON[f] = any(s -> first(s) === f, signatures())) : get(READS_ON, f, false)
+_reads_on(f) = RECORDING[] ? (READS_ON[f] = _marked(f)) : get!(() -> _marked(f), READS_ON, f)
+_marked(f) = any(s -> s.f === f, signatures())
 # the fields of the region that are made from others and the rates its time scheme keeps, current for a function that reads them as they are
 all_current!(r) = (foreach(φ -> current!(maker(φ)), values(r.fields)); foreach(q -> hasproperty(q, :result) && current!(maker(q.result)), r.history.rates))
 

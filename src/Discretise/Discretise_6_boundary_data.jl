@@ -206,22 +206,28 @@ CellGather(mesh) = (z() = KernelAbstractions.zeros(KernelAbstractions.get_backen
     value_type(mesh), length(mesh.cells)); CellGather(z(), z()))
 
 # the names the functions marked @maths of `x`, a condition or an interface law, and of its parts use; `side`: only those of that side
-function names_used(x, side=nothing, functions=nothing)
+Base.@nospecializeinfer function names_used(@nospecialize(x), @nospecialize(side=nothing), @nospecialize(functions=nothing))
     used = Symbol[]
-    here = [s for s ∈ ModelFramework.signatures() if last(s) && _takes(s, x, side) && (isnothing(functions) || first(s) ∈ functions)]
-    for (f, S, names) ∈ here # of several methods of a function, the one it would call
-        any(((g, R, _),) -> g === f && R !== S && R <: S, here) || append!(used, names)
+    here = [s for s ∈ ModelFramework.signatures() if s.of_a_place && _takes(s, x, side) && (isnothing(functions) || s.f ∈ functions)]
+    for s ∈ here # of several methods of a function, the one it would call
+        any(r -> r.f === s.f && r.takes !== s.takes && _shadows(r.takes, s.takes, side), here) || append!(used, s.names)
     end
     foreach(p -> append!(used, names_used(p)), parts_of(x))
     unique!(used)
 end
-_takes((f, S, _), x, ::Nothing) = typeof(x) <: ModelFramework.component_type(S)
-_takes((f, S, _), x, side) = Tuple{typeof(x),typeof(side)} <: S || Tuple{typeof(x)} <: S
-parts_of(x) = [getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))]
+_takes(s, x, ::Nothing) = typeof(x) <: ModelFramework.component_type(s)
+_takes(s, x, side) = _takes(s, x, nothing) && (!_of_a_side(s.takes) || _on_side(s.takes, typeof(side)))
+_second(S) = (p = Base.unwrap_unionall(S).parameters; length(p) > 1 ? Base.rewrap_unionall(p[2], S) : Any)
+_of_a_side(S) = _second(S) !== Any && typeintersect(_second(S), AbstractSide) !== Union{}
+_on_side(S, side) = side <: _second(S)
+# of two methods for x and its side, the one called
+_shadows(R, S, ::Nothing) = R <: S
+_shadows(R, S, side) = R <: S || _of_a_side(R) && _of_a_side(S) && Base.morespecific(R, S)
+Base.@nospecializeinfer parts_of(@nospecialize(x)) = Any[getfield(x, n) for n ∈ fieldnames(typeof(x)) if n !== :patch && _is_part(getfield(x, n))]
 _is_part(x) = !(x isa Union{Number,Symbol,AbstractArray,Function,Nothing,Reference,Val,Type,AbstractString,Tuple,NamedTuple}) && isstructtype(typeof(x))
 
 # what a condition reads: fields of its region by name, and what its parameters refer to
-function reads_of(bc, known, side=nothing, x=bc)
+Base.@nospecializeinfer function reads_of(@nospecialize(bc), @nospecialize(known), @nospecialize(side=nothing), @nospecialize(x=bc))
     own = fieldnames(typeof(x))
     names = filter(n -> n ∉ (:self, :here, :patch, :faces, :other, PLACE_NAMES...) && (n ∉ own || isnothing(getfield(x, n)) && haskey(known, n)), names_used(x, side))
     parts = Iterators.flatten((parts_of(x),))
@@ -232,9 +238,10 @@ end
 
 # each field's BCs with what they read (by the names of the region, scoped as the model of `models` that owns the
 # field), the values they keep and the cell gather; `sides` those of the interfaces on the region
-bind_data(bcs::NamedTuple, known::NamedTuple, mesh, models=nothing; sides=()) =
+# binding happens once: it is not compiled for each set of conditions
+Base.@nospecializeinfer bind_data(@nospecialize(bcs::NamedTuple), @nospecialize(known::NamedTuple), @nospecialize(mesh), @nospecialize(models=nothing); @nospecialize(sides=())) =
     NamedTuple{keys(bcs)}(map(k -> _bind_data(bcs[k], known, mesh, k, field_owner(models, k), sides), keys(bcs)))
-function _bind_data(bcs::Tuple, known, mesh, name, owner, sides)
+Base.@nospecializeinfer function _bind_data(@nospecialize(bcs::Tuple), @nospecialize(known), @nospecialize(mesh), name, @nospecialize(owner), @nospecialize(sides))
     gather = any(has_cell_hook, bcs) ? CellGather(mesh) : nothing
     map(bc -> _bind_data(bc, known, mesh, name, owner, sides, gather), bcs)
 end
@@ -252,7 +259,7 @@ function received! end
 function patch_values! end
 
 condition_reads(bc, known) = reads_of(bc, known)
-function _bind_data(bc, known, mesh, name, owner, sides, gather)
+Base.@nospecializeinfer function _bind_data(@nospecialize(bc), @nospecialize(known), @nospecialize(mesh), name, @nospecialize(owner), @nospecialize(sides), @nospecialize(gather))
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return bc
     storage = map(s -> bind_storage(s, known, owner), fields(bc, PatchView(mesh, bc)))
@@ -264,14 +271,14 @@ function _bind_data(bc, known, mesh, name, owner, sides, gather)
     @set bc.patch = BoundPatch(p.index, p.faces, data, patch_cells(mesh, p.faces), Val(law_reads(bc, data)))
 end
 # whether the law itself reads any of it, or its functions of the cells alone
-function law_reads(bc, data)
+Base.@nospecializeinfer function law_reads(@nospecialize(bc), @nospecialize(data))
     names = names_used(bc, nothing, (boundary_law,))
-    :here ∈ names || any(n -> haskey(data, n), names) || !any(((f, S, _),) -> f === boundary_law && typeof(bc) <: ModelFramework.component_type(S), ModelFramework.signatures())
+    :here ∈ names || any(n -> haskey(data, n), names) || !any(s -> s.f === boundary_law && _takes(s, bc, nothing), ModelFramework.signatures())
 end
 
 # a BC that reads data must have been through bind_data (a Region does it); checked when an equation,
 # gradient or face view binds its BCs
-function check_bound(bc, mesh, name)
+Base.@nospecializeinfer function check_bound(@nospecialize(bc), @nospecialize(mesh), name)
     p = bc.patch
     p isa BoundPatch && p.data === nothing || return nothing
     reads = keys(condition_reads(bc, (;)))

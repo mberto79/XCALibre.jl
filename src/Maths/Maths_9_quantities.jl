@@ -77,7 +77,7 @@ store!(self, v::NamedValue, x) = (RECORDING[] || ModelFramework.set!(v, number(_
 store!(self, v::Live{<:NamedValue}, x) = store!(self, v.source, x)
 
 # a value for each cell from a function of the whole of a matrix (a network): the owned cells, then the ghosts
-function store!(self, φ::ScalarField, x::AbstractVector{<:AbstractFloat})
+function store!(self, φ::ScalarField, x::AbstractVector{<:Real})
     m = mesh(self.region)
     length(x) == n_owned_cells(m) || length(x) == length(φ) || throw(DimensionMismatch("$(label(self.region, φ)) takes a value for each of its $(n_owned_cells(m)) cells, got $(length(x))"))
     RECORDING[] && return φ

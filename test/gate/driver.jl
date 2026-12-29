@@ -306,7 +306,7 @@ if TB.name === :cpu
             phif, mdotf, rhof = (XCALibre.Simulate.lookup(r, n) for n ∈ (:phif, :mdotf, :rhof))
             @test any(!iszero, (phif[f] for f ∈ eachindex(r.domain.faces))) && all(f -> mdotf[f] ≈ rhof[f]*phif[f], eachindex(r.domain.faces))
             rho, c = XCALibre.Simulate.lookup(r, :rho), ScalarField(r.domain)
-            equation(terms) = Equation(terms == 0; region=r, name=:c, bcs=(), schemes=Schemes(), solver=SolverSetup(), relaxation=nothing)
+            equation(terms) = Equation(terms == 0; region=r, name=:c, bcs=(), schemes=Schemes(), solver=SolverSetup(), relaxation=nothing, old=c) # made after the run, so without its old levels
             @test all(t -> equation(t) isa Equation, (Time(rho, c) + Divergence(mdotf, c), Time(c) + Divergence(phif, c)))
             @test_throws "with a volume flux" equation(Time(rho, c) + Divergence(phif, c))
             @test_throws "with a mass flux" equation(Time(c) + Divergence(mdotf, c))

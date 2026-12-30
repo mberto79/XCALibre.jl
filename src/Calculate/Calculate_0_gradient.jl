@@ -205,18 +205,17 @@ _grad!(grad::Grad{Gauss}, phif, phi, time) = (green_gauss!(grad, phif); exchange
 # ½(φ_P + φ_N), then twice corrected to the face centre with the mean of the two cell gradients
 function _grad!(grad::Grad{Midpoint}, phif, phi, BCs, time)
     (; mesh) = grad
-    half, result = value_type(phif)(0.5), unlimited(grad) # limited after the last pass
+    half, result = value_type(phif)(0.5), unlimited(grad)
     face_values!(mesh, phif, phi, BCs, time, Midpoint())
     green_gauss!((result,), (phif,), mesh)
-    for _ ∈ 1:2
+    for made ∈ (result, destination(grad)) # limited in the last pass
         exchange!(mesh, result)
         interior_face_values!(mesh, phif) do face, f, P, N
             half*(phi[P] + phi[N]) + reconstruct(half*(result[P] + result[N]), half*(face.dP + face.dN))
         end
-        green_gauss!((result,), (phif,), mesh)
+        green_gauss!((made,), (phif,), mesh)
     end
-    exchange!(mesh, result)
-    limit!(grad)
+    exchange!(grad)
 end
 
 ## Least-squares gradients (LeastSquares). See Calculate_1_least_squares.jl

@@ -56,6 +56,10 @@ end
     of(interpolation) = tb -> (r = linear_region(tb; interpolation); a = ScalarField(r.domain); read(bound_on(r), m -> stored_divergence!(m, a)); values_of(tb, r, a))
     @test all(≈(1; atol=1e-11), on_backend(of(SkewCorrected()); rtol=1e-11))
     TB.name === :cpu && @test !all(≈(1; atol=1e-3), of(Linear())(TB))
+    if TB.name === :cpu # a gradient of the velocity for its boundary values alone would be one more in every iteration
+        r = linear_region(TB; interpolation=SkewCorrected()); U = XCALibre.Maths.at_faces(r, r.fields.U)
+        @test XCALibre.Fields.track(U.gradient) ∉ XCALibre.Fields.maker(U.boundary).inputs
+    end
 end
 
 # a flux carries h + K as one: with K = 5 - h both sides of ∇⋅(ϕ(h + K)) = ∇⋅(5ϕ) agree on every face, limited gradients and a periodic seam included

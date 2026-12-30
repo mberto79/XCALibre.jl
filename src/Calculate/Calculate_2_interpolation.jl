@@ -240,21 +240,22 @@ end
     flux!(ϕ, φf::FaceView[, rhof])
 
 The face flux `ϕ = φf⋅S_f` of the bound face values (times `rhof` when given), in one loop: of `φf.result` only the
-boundary faces are filled for a linear scheme. A reader of the others calls `interpolate!(φf)`.
+boundary faces are filled, but for a convection scheme. A reader of the others calls `interpolate!(φf)`.
 """
 flux!(ϕ::FaceScalarField, v::FaceView, rhof=nothing) = (interpolate!(v); _flux!(ϕ, v, rhof))
 _flux!(ϕ, (; mesh, result, frame)::FaceView, rhof) = flux!(mesh, ϕ, result, rhof, frame)
-function flux!(ϕ::FaceScalarField, v::FaceView{Linear}, rhof=nothing)
-    (; mesh, field, result, bcs, clock, frame) = v
+function flux!(ϕ::FaceScalarField, v::FaceView{<:Any,<:Any,<:Any,Nothing}, rhof=nothing)
+    (; mesh, field, scheme, grad, result, bcs, clock, frame) = v
     (; faces, cells, boundary_cellsID) = mesh
-    foreach_face(f -> (@inbounds result[f] = field[boundary_cellsID[f]]; nothing), boundary_cellsID)
-    correct_boundaries!(mesh, result, field, bcs, clock.time)
-    read_ghosts!(mesh, field)
+    grad isa Grad && refresh!(grad)
+    patch_values!(mesh, result, field, bcs, clock.time)
+    scheme isa Linear || connection_loop!(_scheme_pair!, mesh, result, field, scheme, nothing, grad)
+    read_ghosts!(mesh, (field, scheme, grad))
     nb = length(boundary_cellsID)
     foreach_face(ϕ) do f
         @inbounds begin
             face = OrientedFace(faces, cells, f, Int8(1))
-            φf = f <= nb ? result[f] : face_value(Linear(), face, nothing, CellPair(field, nothing, face.P, face.N))
+            φf = f <= nb ? result[f] : face_value(scheme, face, nothing, CellPair(field, grad, face.P, face.N))
             ϕ[f] = _times(_relative(φf ⋅ (face.area*face.normal), frame, f), rhof, f)
         end
     end

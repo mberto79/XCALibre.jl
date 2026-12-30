@@ -191,7 +191,7 @@ fields(::Elastic) = (u=FieldSpec(VectorField), converged=ScalarSpec(false))
     taken = newton!(-ElasticStress(λ, μ, u) == 0; solver=FieldSplit(itmax=300, memory=60), rtol=1e-9)
     converged .= taken.converged
 end
-elastic(m, mesh, u) = run_model(m, mesh; time=Steady(iterations=1), boundaries=(; u), solvers=(u=settings(Cg(); rtol=1e-1),), schemes=(u=Schemes(gradient=LeastSquares()),))
+elastic(m, mesh, u; gradient=LeastSquares()) = run_model(m, mesh; time=Steady(iterations=1), boundaries=(; u), solvers=(u=settings(Cg(); rtol=1e-1),), schemes=(u=Schemes(; gradient),))
 @testset "elasticity: a uniform strain is exact on an orthogonal mesh and close to it on others ($name)" for (name, ν, tol, mesh) ∈ on_device((
         ("ν = 0.3", 0.3, 1e-8, test_mesh_2d(6, 5)), ("ν = 0.49", 0.49, 1e-8, test_mesh_2d(6, 5)),
         ("jittered", 0.3, 1e-2, test_mesh_2d(8, 8; jitter=0.2)), ("triangles", 0.3, 3e-2, test_mesh_2d(8, 8; cells=:tri))), 1)
@@ -200,9 +200,9 @@ elastic(m, mesh, u) = run_model(m, mesh; time=Steady(iterations=1), boundaries=(
     @test sim[:converged][]
     @test maximum(((u, x),) -> norm(u - G*x), zip(values_of(sim, :u), centres(mesh))) < 1e-4*tol
 end
-@testset "elasticity: a bar pulled by a Traction, its sides free" begin
+@testset "elasticity: a bar pulled by a Traction, its sides free: $gradient" for gradient ∈ on_device((LeastSquares(), LsqMidpoint()), 1)
     mesh, σ = test_mesh_2d(8, 4; lengths=(2.0, 1.0)), 1e6
-    sim = elastic(Elastic(lame(E, ν)...), mesh, [Symmetry(:left), Symmetry(:bottom), Traction(:right, (σ, 0, 0)), Traction(:top, (0, 0, 0))])
+    sim = elastic(Elastic(lame(E, ν)...), mesh, [Symmetry(:left), Symmetry(:bottom), Traction(:right, (σ, 0, 0)), Traction(:top, (0, 0, 0))]; gradient)
     ε = SVector((1 - ν^2)*σ/E, -ν*(1 + ν)*σ/E, 0) # plane strain
     @test maximum(((u, x),) -> norm(u - ε .* x), zip(values_of(sim, :u), centres(mesh))) < 1e-6*norm(ε)
 end

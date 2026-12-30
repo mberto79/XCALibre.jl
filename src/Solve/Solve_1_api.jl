@@ -87,10 +87,10 @@ The discretisation schemes of one field, given per field name in `Configuration(
 
 - `divergence`: convection scheme, a `ConvectionScheme` such as `Upwind()`, `LUST()` or `Bounded(Upwind())`
 - `laplacian`: Laplacian scheme, `Corrected()` or `Orthogonal()`
-- `gradient`: gradient scheme, `Gauss()`, `LeastSquares()` or `Midpoint()`
+- `gradient`: gradient scheme, `Gauss()`, `LeastSquares()`, `Midpoint()` or `LsqMidpoint()`
 - `limiter`: gradient limiter, `NoLimiter()`, `CellBased()`, `Venkatakrishnan(K)`, `FaceBased()` or `MFaceBased()`
 - `interpolation`: of the field to the faces where no convection scheme is asked, as for the flux of the velocity: `Linear()` or, on meshes with skewed
-  faces such as tetrahedra, `SkewCorrected()`, best with `gradient=Midpoint()`
+  faces such as tetrahedra, `SkewCorrected()`, best with `gradient=LsqMidpoint()` or `Midpoint()`
 
 What is left out is what the algorithm or model that solves the field takes by default (van Leer for the fraction of `VOF`), else the values above.
 """

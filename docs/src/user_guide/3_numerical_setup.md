@@ -120,6 +120,9 @@ At an outlet or a far field the flow leaves with the values of the cell, and not
 | Gauss | Green-Gauss uncorrected gradient scheme |
 | Midpoint | Green-Gauss skew corrected scheme (2 iterations - hardcoded) |
 | LeastSquares | Least-squares gradient over the face neighbours, weighted by the inverse squared distance (boundary faces use the boundary value); exact for linear fields on any mesh |
+| LsqMidpoint | As `Midpoint`, from the least-squares gradient in one pass: costs less and is exact for linear fields on any mesh with plane faces |
+
+In thin layers of triangles or tetrahedra along a curved wall the cells beside a cell lie at other distances from the wall, and the gradient of `LeastSquares` normal to the wall can fail once their aspect ratio passes about 100, and a run then diverges. The pass of `LsqMidpoint` over the faces restores it; on quadrilaterals and hexahedra in layers all four schemes agree. Where the triangles of such a layer are irregular as well, no scheme is reliable; use quadrilaterals or prisms there.
 
 #### Interpolation to the faces
 
@@ -130,7 +133,7 @@ The flux of the velocity, and any other value at a face for which no convection 
 | Linear | Linear along the line between the two cell centres (default) |
 | SkewCorrected | `Linear` with a step to the centre of the face by the gradient of the field, for meshes where that line passes beside it |
 
-On a mesh of tetrahedra or strongly distorted cells the error of `Linear` does not vanish as the mesh is refined. For laminar flow between parallel plates on tetrahedra it leaves the pressure drop 9 % too high at any resolution; `U = Schemes(interpolation=SkewCorrected(), gradient=Midpoint())` with `p = Schemes(gradient=Midpoint())` brings it within 0.3 %. The two schemes are the same on a mesh without skewness, where `SkewCorrected` only costs time. An iteration takes 5 to 16 % longer with it, and about 30 % longer with `Midpoint()` too.
+On a mesh of tetrahedra or strongly distorted cells the error of `Linear` does not vanish as the mesh is refined. For laminar flow between parallel plates on tetrahedra it leaves the pressure drop 9 % too high at any resolution; `U = Schemes(interpolation=SkewCorrected(), gradient=LsqMidpoint())` with `p = Schemes(gradient=LsqMidpoint())` brings it within 0.3 %, as does `Midpoint()`. The two schemes are the same on a mesh without skewness, where `SkewCorrected` only costs time. An iteration takes 5 to 16 % longer with it, 15 to 21 % longer with `LsqMidpoint()` too, and about 30 % longer with `Midpoint()` instead.
 
 #### Gradient limiters
 

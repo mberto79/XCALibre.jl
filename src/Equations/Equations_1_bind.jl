@@ -424,8 +424,8 @@ end
 
 # the implicit Laplacian on 2μ + λ with the rest of the stress as a face flux
 function _lower(::Unbound{ElasticStress}, (; λ, μ), phi, schemes, b)
-    b.raw isa Grad{LeastSquares} || !any(leaves_value, b.raw.bcs) || throw(ArgumentError("ElasticStress: a Traction condition leaves the " *
-        "displacement of its patch open, which needs `Schemes(gradient=LeastSquares())`"))
+    b.raw isa Grad{<:Fitted} || !any(leaves_value, b.raw.bcs) || throw(ArgumentError("ElasticStress: a Traction condition leaves the " *
+        "displacement of its patch open, which needs `Schemes(gradient=LeastSquares())` or `LsqMidpoint()`"))
     Operator(Formula((λ, μ) -> 2μ + λ, λ, μ), phi, 1, Laplacian{Linear}(), (_nonorthogonal(schemes.laplacian, b.raw, nothing)..., ElasticRest(b.raw, λ, μ)))
 end
 

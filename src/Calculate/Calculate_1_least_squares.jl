@@ -25,8 +25,9 @@ least_squares!(grad::Grad{LeastSquares}, phif, phi, skip=()) = _least_squares!(g
 
 # G⁻¹ Σ w J_f dᵀ over a cell's faces but the `skip` face ranges: the gradient whose face differences fit the jumps J
 # (∇ψ[a,b] = ∂ψ_a/∂x_b for a vector ψ)
-_least_squares!(grad, J, skip=()) = (read_ghosts!(grad.mesh, J); _fit!(grad, evaluated(J), skip))
-function _fit!(grad, J, skip)
+_least_squares!(grad, J, skip=()) = (_fit!(destination(grad), grad, J, skip); exchange!(grad))
+_fit!(G, grad, J, skip) = (read_ghosts!(grad.mesh, J); _fit_loop!(G, grad, evaluated(J), skip))
+function _fit_loop!(G, grad, J, skip)
     (; mesh) = grad
     (; cells, faces) = mesh
     Ginv = grad.correctors.Ginv
@@ -36,11 +37,9 @@ function _fit!(grad, J, skip)
     end
     # J d is the same from either side
     pair(side) = to_side(side, lsq_term(jump(J, side.face), side.face.dPN))
-    surface_sum!(destination(grad), mesh; boundary, pair, last=(sum, i) -> lsq_solve(Ginv[i], sum)) do f, s, i, j
+    surface_sum!(G, mesh; boundary, pair, last=(sum, i) -> lsq_solve(Ginv[i], sum)) do f, s, i, j
         lsq_term(jump(J, (; id=f, P=i, N=j, side=s)), cells.centre[j] - cells.centre[i])
     end
-    exchange!(grad)
-    nothing
 end
 
 @inline _in(fID, ::Tuple{}) = false

@@ -818,7 +818,7 @@ TB.name === :cpu && @testset "Qcriterion across a periodic seam: cells and nodes
     wb = bind_patches((U=[Zerogradient(s) for s ∈ SIDES],), W).U
     near(pts, x) = argmin(i -> norm(pts[i] - x), eachindex(pts))
     shift(x) = x[1] < 0.5 ? x + SVector(1.0, 0.0, 0.0) : x # the seam is the middle of the doubled domain
-    for scheme ∈ (Gauss(), Midpoint(), LeastSquares())
+    for scheme ∈ (Gauss(), Midpoint(), LeastSquares(), LsqMidpoint())
         (cp, np), (cw, nw) = quietly(() -> q_of(P, pb, u_seam, scheme)), q_of(W, wb, u_seam, scheme)
         seam = [i for (i, x) ∈ enumerate(P.cell_centre) if !(1/6 < x[1] < 5/6)]
         @test maximum(i -> abs(cp[i] - cw[near(W.cell_centre, shift(P.cell_centre[i]))]), seam) < 1e-12*maximum(abs, cw.values)
